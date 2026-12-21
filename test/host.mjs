@@ -8141,6 +8141,49 @@ for (const renderer of renderers) {
     } catch (e) { check('labels drawn with the canvas, no readback: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// With antialiasing, a frame draws into textures (the glyphs that the canvas drew) only before its first draw on the
+// screen, and the canvas keeps its picture between frames, so that the browser does not clear the multisampled buffer at
+// a draw into a texture. Otherwise the frame is split on the GPU: in Chromium on an Apple M4, a turn in a tilted city at
+// 5120 × 2880 drew 49 frames each second, and 54 with this (#4647). The check watches the calls of WebGL in each frame of
+// the main renderer.
+{
+    const page = await browser.newPage({viewport: {width: 900, height: 600}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        const out = {};
+        for (const antialias of [true, false]) {
+            out[antialias] = await page.evaluate(async antialias => {
+                const P = WebGL2RenderingContext.prototype, seen = {frames: 0, textures: 0, late: 0}, bound = new WeakMap();
+                let screen = false;
+                const raf = window.requestAnimationFrame;
+                window.requestAnimationFrame = cb => raf.call(window, t => { screen = false; seen.frames++; cb(t); });
+                const bind = P.bindFramebuffer, draws = ['clear', 'drawArrays', 'drawElements'].map(k => [k, P[k]]);
+                P.bindFramebuffer = function (target, fb) { if (target !== this.READ_FRAMEBUFFER) bound.set(this, fb); return bind.call(this, target, fb); };
+                for (const [k, f] of draws) P[k] = function (...a) {
+                    if (bound.get(this)) { seen.textures++; if (screen) seen.late++; } else screen = true;
+                    return f.apply(this, a);
+                };
+                const lib = await import('/dist/map-jr-gl.js'), words = ['大阪', '梅田', '難波', '天王寺', '京橋', '心斎橋', '本町', '淀屋橋', '北浜', '堺筋', '日本橋', '鶴橋'];
+                const point = (i, j) => [135.48 + (i % 4) * 0.012, 34.66 + Math.floor(i / 4) * 0.008 + j * 0.004];
+                const features = words.flatMap((w, i) => [0, 1].map(j => ({type: 'Feature', properties: {name: `${w}${j ? '駅' : '橋'}`}, geometry: {type: 'Point', coordinates: point(i, j)}})));
+                const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'names', type: 'symbol', source: 'p', layout: {'text-field': ['get', 'name'], 'text-size': 20, 'text-allow-overlap': true}}]};
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99'}));
+                const host = lib.createMap(el, {style, renderer: 'main', antialias, initialView: {center: [135.5, 34.675], zoom: 12.5}, attribution: false});
+                const idle = () => Promise.race([new Promise(r => host.state.subscribe(s => s.idle, v => v && r(true))), new Promise(r => setTimeout(() => r(false), 20000))]);
+                const loaded = await idle();
+                const keeps = el.querySelector('canvas').getContext('webgl2').getContextAttributes().preserveDrawingBuffer, used = host.state.get().renderer;
+                host.destroy(); el.remove();
+                window.requestAnimationFrame = raf; P.bindFramebuffer = bind; for (const [k, f] of draws) P[k] = f;
+                return {idle: loaded, used, keeps, ...seen};
+            }, antialias);
+        }
+        const ok = r => r.idle && r.used === 'main' && r.frames > 0 && r.textures > 0 && r.late === 0;
+        check('[main] antialias: a frame draws the glyphs into their texture before its first draw on the screen, and the canvas keeps its picture only with antialias (#4647)',
+            ok(out.true) && ok(out.false) && out.true.keeps === true && out.false.keeps === false, JSON.stringify(out));
+    } catch (e) { check('[main] antialias, glyphs before the screen: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // Each texture that the engine fills in parts has defined contents first (#3059): Firefox warns "Texture has not been
 // initialized prior to a partial upload" for a texSubImage2D or copyTexSubImage2D into a texture that texImage2D made
 // with null. The check counts these uploads in the page and in every worker, for each renderer, in a map with labels

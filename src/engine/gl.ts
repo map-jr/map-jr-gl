@@ -1039,8 +1039,20 @@ export class GLRenderer {
     /** The longest side of a texture (MAX_TEXTURE_SIZE): a longer image is refused before it is sent to the GPU (#4068). */
     readonly maxTexture: number;
 
+    /**
+     * With antialiasing the canvas keeps its picture between frames (`preserveDrawingBuffer`), and each frame clears
+     * color, depth and stencil itself. Otherwise the browser clears the multisampled buffer at the first draw call of a
+     * frame, also at one into a texture (the glyphs of `glyphs`, the ground of 3D terrain), and the draws into the texture
+     * after that clear split the frame on the GPU: the samples of the whole canvas are written out and read back. In
+     * Chromium on an Apple M4, a turn in a tilted city at 5120 × 2880 drew 49 frames each second, and 54 with this
+     * (#4647). A kept picture costs time too (a globe zoom at that size: 94 frames each second without the frame rate of
+     * the screen, and 88 with it), so a map without antialiasing, whose split costs little, does not keep it.
+     */
+    private keep: boolean;
+
     constructor(private canvas: HTMLCanvasElement | OffscreenCanvas, antialias = false) {
-        const gl = canvas.getContext('webgl2', {antialias, alpha: true, premultipliedAlpha: true, stencil: true, depth: true}) as WebGL2RenderingContext | null;
+        this.keep = antialias;
+        const gl = canvas.getContext('webgl2', {antialias, preserveDrawingBuffer: antialias, alpha: true, premultipliedAlpha: true, stencil: true, depth: true}) as WebGL2RenderingContext | null;
         if (!gl) throw new Error('WebGL2 is not available');
         this.gl = gl;
         this.parallel = !!gl.getExtension('KHR_parallel_shader_compile');
@@ -2462,10 +2474,13 @@ export class GLRenderer {
         this.globe = undefined;
         const behind = s.terrain ? s.terrain.code.updateDrapes.call(this, s) : false;
         this.globe = s.globe;
+        // The glyphs that the placement drew on the canvas go to the atlas before the first draw on the screen, so that the
+        // frame is one pass on the GPU (see `keep`).
+        if (this.sdfVersion !== s.atlas.version) this.glyphs(s.atlas);
         gl.viewport(0, 0, this.canvas.width, this.canvas.height);
         // (The overdraw view starts from black, as in MapLibre GL JS.)
         gl.clearColor(0, 0, 0, +!!this.debug?.linked);
-        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.clear(this.keep ? gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT : gl.COLOR_BUFFER_BIT);
         this.current = null;
         this.extrusionDepth = false;
         this.drawSky(s);
