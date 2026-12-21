@@ -149,12 +149,13 @@ A change is done when all of these that apply are true. The pull request templat
 
 ## Code and methods from other projects
 
-A change may follow a method of another project, or copy its code, texts or CSS, without the owner when the license
-is permissive (MIT, ISC, BSD-2-Clause, BSD-3-Clause, 0BSD, Apache-2.0, or public domain) and `ACKNOWLEDGEMENTS.md`
-names the project. Copied text also keeps its notice in `THIRD-PARTY-LICENSES.md`. Do not copy from GPL, LGPL, AGPL,
-MPL or CC BY-SA sources (CC BY-SA includes answers on Stack Overflow), or from code that has no license. Read "Code
-and methods from other projects" in `docs/development.md` before you follow or copy anything: it has each condition.
-A library that the built files contain is a dependency, and it needs the owner. Ask the owner when a case is unclear.
+A change may follow a method of another project, or copy its code, texts or CSS, without the owner when the license is
+permissive (MIT, ISC, BSD-2-Clause, BSD-3-Clause, 0BSD, Apache-2.0, Unicode-3.0 (the Unicode License v3), or public
+domain) and `ACKNOWLEDGEMENTS.md` names the project. Copied text also keeps its notice in `THIRD-PARTY-LICENSES.md`.
+Do not copy from GPL, LGPL, AGPL, MPL or CC BY-SA sources (CC BY-SA includes answers on Stack Overflow), or from code
+that has no license. Read "Code and methods from other projects" in `docs/development.md` before you follow or copy
+anything: it has each condition. A library that the built files contain is a dependency, and it needs the owner. Ask
+the owner when a case is unclear.
 
 ## Writing
 
