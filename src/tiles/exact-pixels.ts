@@ -62,12 +62,15 @@ export interface Pixels { width: number; height: number; data: Uint8Array | Uint
 /** Turns an encoded image into pixels. Needed where there is no browser to do it, e.g. for WebP tiles on a server. */
 export type ImageDecoder = (bytes: Uint8Array) => Promise<Pixels> | Pixels;
 
+/** Whether this thread can decode an image and read its pixels (not in Node, nor in a worker without `OffscreenCanvas`). */
+export const browserDecodes = () => typeof createImageBitmap != 'undefined' && typeof OffscreenCanvas != 'undefined';
+
 /** The pixels of an elevation tile image, from `decode` if given and otherwise from the browser. */
 export async function decodePixels(bytes: Uint8Array | ImageBitmap, decode?: ImageDecoder): Promise<Pixels> {
     // (An `ImageBitmap` is the answer of a custom protocol, which is on a page: a server has none.)
     const given = !('length' in bytes);
     if (decode && !given) return decode(bytes);
-    if (typeof createImageBitmap === 'undefined' || typeof OffscreenCanvas === 'undefined') throw Object.assign(new Error('Elevation tiles need a browser or decodeImage'), {final: true}); // (The same on every request: the engine does not ask again, see `finalFailure`, #3014.)
+    if (!browserDecodes()) throw Object.assign(new Error('Elevation tiles need a browser or decodeImage'), {final: true}); // (The same on every request: the engine does not ask again, see `finalFailure`, #3014.)
     const image = given ? bytes : await createImageBitmap(new Blob([bytes as BlobPart]), {premultiplyAlpha: 'none', colorSpaceConversion: 'none'});
     const {width, height} = image; // read before close(), which zeroes them
     // Heights are in the color channels, so pixels must be exact: see `imagePixels`.
