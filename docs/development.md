@@ -931,9 +931,10 @@ owner: a line from `match`, a line to `error` or `skipped`, and a move of more t
 A change may follow a method of another project, or copy its code, texts or CSS, without the owner when all of the
 following are true. Otherwise leave the pull request open and ask the owner.
 
-- **The license is permissive:** MIT, ISC, BSD-2-Clause, BSD-3-Clause, 0BSD, Apache-2.0, or public domain (CC0,
-  Unlicense). Read the license file of the project at the version that you use. Do not copy from GPL, LGPL, AGPL,
-  MPL or CC BY-SA sources (CC BY-SA includes answers on Stack Overflow), or from code that has no license.
+- **The license is permissive:** MIT, ISC, BSD-2-Clause, BSD-3-Clause, 0BSD, Apache-2.0, Unicode-3.0 (the Unicode
+  License v3, for the data of the Unicode Character Database), or public domain (CC0, Unlicense). Read the license
+  file of the project at the version that you use. Do not copy from GPL, LGPL, AGPL, MPL or CC BY-SA sources (CC BY-SA
+  includes answers on Stack Overflow), or from code that has no license.
 - **A font for the test suite may be under the SIL Open Font License 1.1** (the owner allows it, decision on #3315,
   2026-12-06), when the suite downloads it with a checksum into `.cache` and it is neither committed nor part of the
   built files or of the package. `ACKNOWLEDGEMENTS.md` names it and says that the suite alone uses it.
