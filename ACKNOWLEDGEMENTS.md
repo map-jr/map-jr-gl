@@ -161,6 +161,8 @@ BSD-3-Clause.
   `src/geo/projection/mercator_transform.ts`, `src/webgl/context.ts`, BSD-3-Clause): the values that `render` gets,
   the GL state before the code of the layer, and the names of the functions of the shader prelude for the Mercator
   projection. `MercatorCoordinate` follows `src/geo/mercator_coordinate.ts` and uses the same radius of the earth.
+  `renderTerrainHeightMap` follows `drawTerrainHeightMap` of MapLibre GL JS 6.21 (`src/webgl/draw/draw_terrain.ts`,
+  BSD-3-Clause): the place of each ground tile in `bounds`, and the heights times the exaggeration in red.
   The code is new.
 - The cut of fills and lines for the globe (`src/tiles/subdivide.ts`) follows the subdivision of MapLibre GL JS 6.17
   (`src/render/subdivision.ts`, BSD-3-Clause): the triangles of a polygon are clipped to the cells of a grid and share
