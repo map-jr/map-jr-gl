@@ -72,41 +72,61 @@ export default async function demoMap({page, mode, workerCan}) {
     else if (!workerCan || browserName === 'firefox') console.log(`INFO  [worker] not tested in this browser: keeps animating while the main thread is blocked (${frames} frames vs ${shared.mainFrames})`);
     else check('[worker] keeps animating while the main thread is blocked', frames > shared.mainFrames, `${frames} frames vs ${shared.mainFrames} on the main thread`);
 
-    // #4931: while a worker map eases for 6 s, a new worker of the page gets its WebGL context within those 6 s. In Firefox
-    // with software GL the engine of the demo map queued about 300 frames for the GPU in a 6 s ease, and the context of a
-    // new worker came 7 to 23 s after it was asked for, when the GPU had drawn them: a new map waited as long for its
-    // first frame (#4350). The engine now waits for the GPU (`gpuBehind` in engine.ts). (The check asks for a context in
-    // a worker of its own rather than in a new map: the start of a map takes page time, and with CPU_THROTTLE=6 a map
-    // that loads in 0.4 s took 5 to 8 s; the context is what waited.)
+    // #4931: while a worker map eases for 6 s, the GPU stays within a few frames of its engine, so that a new map of the
+    // page gets its WebGL context. In Firefox with software GL the engine of the demo map queued about 300 frames for the
+    // GPU in a 6 s ease, and the context of a new worker came 7 to 23 s after it was asked for, when the GPU had drawn
+    // them: a new map waited as long for its first frame (#4350). The engine now waits for the GPU (`gpuBehind` in
+    // engine.ts). A worker with a context of its own, made before the ease, sends one small piece of GPU work at a time
+    // (a clear and a readPixels), and each answer comes when the GPU has done what was queued before it. The check counts
+    // the frames that the map reports while one piece waits. In Firefox without the fence the longest wait of an ease was
+    // 173 to 219 frames, and with the fence it is at most 2. In Chromium it is at most 3, also with CPU_THROTTLE=6 and two
+    // CPU burners, and with the GPU process on one busy core.
+    // (Until #4999 the check compared the time of the context of a new worker with the planned end of the ease. In
+    // Chromium the creation of a context waits several times for the GPU, each time behind the frame that the GPU draws,
+    // so that where software GL is slow the context came after the end of the ease with a GPU 1 to 3 frames behind, and
+    // with the main renderer too. The time of that context is in the detail.)
     if (mode === 'worker' && workerCan) {
         const order = await page.evaluate(async () => {
             const m = window.map, waitFor = (test, ms) => new Promise(r => { const t0 = performance.now(), poll = () => test() || performance.now() - t0 > ms ? r() : setTimeout(poll, 50); poll(); });
             // (The ease of the check before can still run: its end must not count as the end of this one.)
             if (m.isMoving()) await new Promise(r => { m.once('moveend', r); m.stop(); setTimeout(r, 5000); });
             const before = {center: m.getCenter(), zoom: m.getZoom(), bearing: m.getBearing(), pitch: m.getPitch()};
+            const gpuSrc = 'const gl = new OffscreenCanvas(8, 8).getContext("webgl2"); onmessage = () => { gl.clear(gl.COLOR_BUFFER_BIT); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); postMessage(0); }';
+            const gpuUrl = URL.createObjectURL(new Blob([gpuSrc], {type: 'text/javascript'})), gpu = new Worker(gpuUrl);
+            const ready = await Promise.race([new Promise(r => { gpu.onmessage = () => r(true); gpu.postMessage(0); }), new Promise(r => setTimeout(r, 15000, false))]);
             // (The ease of the start view of the demo over Manhattan at zoom 14.3 is one that queued frames; one at zoom 15
             // queued fewer.)
             m.jumpTo({center: [-74.0065, 40.7085], zoom: 14.3, bearing: 0, pitch: 0});
             await waitFor(() => m.areTilesLoaded() && !m.isMoving(), 15000);
-            const t0 = performance.now(), at = {};
+            const t0 = performance.now(), at = {}, renders = [], trips = [], now = () => Math.round(performance.now() - t0);
+            const onRender = () => renders.push(now());
+            m.on('render', onRender);
             m.easeTo({center: [-73.99, 40.72], duration: 6000});
-            // (The context is asked for when the ease has drawn two frames.)
-            await new Promise(r => { let n = 0; const f = () => { if (++n >= 2) { m.off('render', f); r(); } }; m.on('render', f); setTimeout(r, 5000); });
-            const ended = new Promise(r => m.once('moveend', () => r(at.moveend = Math.round(performance.now() - t0))));
+            // (One piece of work at a time, from the start of the ease to its end. The last one is awaited after the end.)
+            let tripDone = Promise.resolve();
+            const trip = () => { if (at.moveend !== undefined || !ready) return; const sent = now(); tripDone = new Promise(r => { gpu.onmessage = () => { trips.push([sent, now()]); r(); setTimeout(trip, 50); }; }); gpu.postMessage(0); };
+            const ended = new Promise(r => m.once('moveend', () => r(at.moveend = now())));
+            trip();
+            // (A new worker asks for a context when the ease has drawn two frames.)
+            await new Promise(r => { const f = () => { if (renders.length >= 2) { m.off('render', f); r(); } }; m.on('render', f); setTimeout(r, 5000); });
             const src = 'onmessage = () => { const gl = new OffscreenCanvas(8, 8).getContext("webgl2"); gl.clear(gl.COLOR_BUFFER_BIT); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); postMessage(0); }';
             const url = URL.createObjectURL(new Blob([src], {type: 'text/javascript'})), w = new Worker(url);
-            const context = new Promise(r => { w.onmessage = () => r(at.context = Math.round(performance.now() - t0)); });
-            at.asked = Math.round(performance.now() - t0);
+            const context = new Promise(r => { w.onmessage = () => r(at.context = now()); });
+            at.asked = now();
             w.postMessage(0);
-            await Promise.race([Promise.all([ended, context]), new Promise(r => setTimeout(r, 40000))]);
-            w.terminate(); URL.revokeObjectURL(url);
+            const late = new Promise(r => setTimeout(r, 40000, 'late'));
+            at.timedOut = await Promise.race([Promise.all([ended, context]).then(() => tripDone), late]) === 'late' || undefined;
+            m.off('render', onRender);
+            w.terminate(); URL.revokeObjectURL(url); gpu.terminate(); URL.revokeObjectURL(gpuUrl);
             m.jumpTo(before);
-            return at;
+            // (The frames of a piece of work are the `render` events between the time that it was sent and its answer.)
+            const behind = trips.map(([a, b]) => renders.filter(t => t > a && t <= b).length);
+            return {ready, renders: renders.length, trips: trips.length, behind: Math.max(...behind), ...at, lastTrip: trips.at(-1)};
         });
-        // (The end is the planned one, 6 s after the start: without the fence the `moveend` of the ease came late too, 15 ms
-        // after the context, at 7.6 and 8.1 s. With CPU_THROTTLE=6 the context came at 2.9 to 4.3 s.)
-        check('[worker] while a worker map eases for 6 s, a new worker of the page gets its WebGL context within those 6 s (#4931, #4350)',
-            order.context !== undefined && order.context < 6000, JSON.stringify(order));
+        // (A reading needs the worker of the work, the frames of an ease and its end, and three answers.)
+        const read = order.ready && !order.timedOut && order.renders >= 5 && order.trips >= 3;
+        check('[worker] while a worker map eases for 6 s, the GPU stays within 8 frames of its engine, so a new worker of the page gets its WebGL context (#4931, #4350, #4999)',
+            read && order.context !== undefined && order.behind <= 8, (read ? '' : 'no reading (the GPU worker did not start, a step timed out after 40 s, or the ease drew fewer than 5 frames): ') + JSON.stringify(order));
     }
 
     // #4063: on a slow page (a `render` listener that is busy for 40 ms, about 24 frames per second) the camera of the page
