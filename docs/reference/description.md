@@ -2009,6 +2009,13 @@ until it is reloaded.
 In the compat entry (`@map-jr/map-jr-gl/maplibre-compat`), a map with `'auto'` or `'worker'` moves to the main thread
 at its first custom layer (see [Custom layers](maplibre-differences.md#custom-layers)).
 
+While a map that draws in a worker has an element of [`overlay()`](map.md#overlay) on it (a `Marker` or a `Popup` in the
+compat entry), the worker sends each frame to the page as an `ImageBitmap`. The page shows it in a second canvas over
+the canvas of the map, in the same frame as the elements that it places for that frame, so that the elements move with
+the map in every motion. Each frame then reaches the screen about one frame later than without such an element.
+
+The second canvas has `aria-hidden` and takes no pointer events, and the canvas of the map has `opacity: 0` while it is there.
+
 `renderer` of [the state of the map](state.md#mapstate) is the thread that draws. See [Loading](../guide/loading.md) for the worker file and how the map loads it.
 
 ## `attribution`
