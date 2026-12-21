@@ -2756,9 +2756,11 @@ for (const renderer of renderers) {
                 await wait(400);
                 out.jump = shift(a, await row(p));
                 await set({'line-dash-offset': 3, 'line-dash-offset-transition': {duration: 4000}});
-                await wait(800); out.mid1 = shift(a, await row(p));
+                // (At 1600 ms of 4000 the cubic ease has moved 0.256 of the 16 px, so `mid1` is 8 + 4.1 = 12 where the limit is 10; at 2400 ms
+                // it is 20. At 800 ms it was 8.5, half a pixel above the limit. Without a transition `mid1` is 24.)
+                await wait(1600); out.mid1 = shift(a, await row(p));
                 await wait(800); out.mid2 = shift(a, await row(p));
-                await wait(2800); out.end = shift(a, await row(p));
+                await wait(2000); out.end = shift(a, await row(p));
                 await set({}, {animations: [{layer: 'dash', paint: {'line-dash-offset': [0, 4]}, duration: 1000}]});
                 await wait(300); const l1 = shift(a, await row(p));
                 await wait(250); out.loop = [l1, shift(a, await row(p))];
@@ -2785,7 +2787,7 @@ for (const renderer of renderers) {
         })();
         const d = dashOffset;
         check(`[${renderer}] line-dash-offset moves the dashes toward the end of the line with no tile work, a transition moves them smoothly, animations loops them, and the compat entry moves them the same way with no error (#4362)`,
-            d.dashes > 80 && d.jump === 8 && d.mid1 > 8 && d.mid1 < d.mid2 && d.mid2 < 24 && d.end === 24 && d.loop?.[0] !== d.loop?.[1] && d.tiles?.length === 0 && d.warnings?.length === 0
+            d.dashes > 80 && d.jump === 8 && d.mid1 > 10 && d.mid1 < 20 && d.mid1 < d.mid2 && d.mid2 < 24 && d.end === 24 && d.loop?.[0] !== d.loop?.[1] && d.tiles?.length === 0 && d.warnings?.length === 0
             && d.compat === 8 && d.compatErrors === 0, JSON.stringify(d));
         // With a style of vector tiles and labels, a map that follows a live point fed once a second, with a loop, stays
         // idle once loaded: the moves of the follow, the placement of labels and the new positions do not clear `idle` (#1870).
