@@ -1241,7 +1241,7 @@ for (const renderer of renderers) {
         // the image in the `render` event of its own frame, with the main renderer and with the worker. The fill, the line and the
         // circle share a map; the hillshade has a map of its own, because it covers the world. The world is 512 px at zoom 0 in a
         // view of 600 by 400 px, so that the corners of the view are outside the world, where the background is not drawn (alpha 0), as in `identity` (#2796).
-        const flatName = `[${renderer}] flat projections: a fill, a line, a circle and a hillshade are drawn where project() puts them, in equal-earth and in equirectangular (#2978)`;
+        const flatName = `[${renderer}] flat projections: a fill, a line, a circle, an icon, a text label and a hillshade are drawn where project() puts them, in equal-earth and in equirectangular (#2978)`;
         if (!decodes || !drawsInWorker) skip(flatName, !drawsInWorker ? noWorkerRender : 'no OffscreenCanvas in workers');
         else {
         const flat = await page.evaluate(async renderer => {
@@ -1250,7 +1250,10 @@ for (const renderer of renderers) {
             const data = {type: 'FeatureCollection', features: [
                 feature({type: 'Polygon', coordinates: [[[-60, -20], [60, -20], [60, 20], [-60, 20], [-60, -20]]]}, {k: 'fill'}),
                 feature({type: 'LineString', coordinates: [[-80, 55], [-40, 55], [0, 55], [40, 55], [80, 55]]}, {k: 'line'}),
-                feature({type: 'Point', coordinates: [120, -45]}, {k: 'circle'})]};
+                feature({type: 'Point', coordinates: [120, -45]}, {k: 'circle'}),
+                feature({type: 'Point', coordinates: [-120, 30]}, {k: 'icon'}),
+                feature({type: 'Point', coordinates: [100, 30]}, {k: 'text'})]};
+            const square = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect width="24" height="24" fill="#ff8000"/></svg>';
             const bgColor = '#ffffff';
             const dem = document.createElement('canvas'); dem.width = dem.height = 256;
             const g = dem.getContext('2d');
@@ -1258,20 +1261,24 @@ for (const renderer of renderers) {
             const layers = {
                 shapes: [{id: 'f', type: 'fill', source: 'g', filter: ['==', ['get', 'k'], 'fill'], paint: {'fill-color': '#ff0000', 'fill-antialias': false}},
                     {id: 'l', type: 'line', source: 'g', filter: ['==', ['get', 'k'], 'line'], paint: {'line-color': '#0000ff', 'line-width': 10}},
-                    {id: 'c', type: 'circle', source: 'g', filter: ['==', ['get', 'k'], 'circle'], paint: {'circle-color': '#00c000', 'circle-radius': 12}}],
+                    {id: 'c', type: 'circle', source: 'g', filter: ['==', ['get', 'k'], 'circle'], paint: {'circle-color': '#00c000', 'circle-radius': 12}},
+                    {id: 'si', type: 'symbol', source: 'g', filter: ['==', ['get', 'k'], 'icon'], layout: {'icon-image': 'sq', 'icon-allow-overlap': true}},
+                    {id: 'st', type: 'symbol', source: 'g', filter: ['==', ['get', 'k'], 'text'], layout: {'text-field': 'MMMM', 'text-size': 24, 'text-allow-overlap': true}, paint: {'text-color': '#000000'}}],
                 relief: [{id: 'h', type: 'hillshade', source: 'dem', paint: {'hillshade-shadow-color': '#000000', 'hillshade-highlight-color': '#000000', 'hillshade-accent-color': '#000000', 'hillshade-exaggeration': 1}}]};
             for (const type of ['equal-earth', 'equirectangular']) for (const what of ['shapes', 'relief']) {
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
                 const style = {version: 8, sources: what === 'shapes' ? {g: {type: 'geojson', data}} : {dem: {type: 'raster-dem', tiles: [dem.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 0}},
                     layers: [{id: 'bg', type: 'background', paint: {'background-color': bgColor}}, ...layers[what]]};
-                const host = t.lib.createMap(el, {style, projection: {type}, initialView: {center: [0, 0], zoom: 0}, renderer, attribution: false});
+                const host = t.lib.createMap(el, {style, projection: {type}, initialView: {center: [0, 0], zoom: 0}, renderer, attribution: false, ...what === 'shapes' ? {images: {sq: square}} : {}});
                 try {
                     await t.idle(host);
                     const bmp = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
                     c.drawImage(bmp, 0, 0);
+                    // The count of black pixels of the label in a window of 80 by 40 CSS px around its point.
+                    const ink = lngLat => { const p = host.project(lngLat), w = Math.round(80 * bmp.width / 600), h = Math.round(40 * bmp.width / 600), d = c.getImageData(Math.round(p.x * bmp.width / 600) - w / 2, Math.round(p.y * bmp.width / 600) - h / 2, w, h).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] < 80 && d[i + 1] < 80 && d[i + 2] < 80 && d[i + 3] > 200) n++; return n; };
                     const k = bmp.width / 600, px = lngLat => { const p = host.project(lngLat); return [...c.getImageData(Math.round(p.x * k), Math.round(p.y * k), 1, 1).data]; };
                     const corner = [...c.getImageData(2, 2, 1, 1).data];
-                    if (what === 'shapes') out[type + ' shapes'] = {fill: px([0, 0]), line: px([0, 55]), circle: px([120, -45]), between: px([0, 38]), corner};
+                    if (what === 'shapes') out[type + ' shapes'] = {fill: px([0, 0]), line: px([0, 55]), circle: px([120, -45]), icon: px([-120, 30]), ink: ink([100, 30]), between: px([0, 38]), corner};
                     else {
                         const d = c.getImageData(0, 0, bmp.width, bmp.height).data; let dark = 0;
                         for (let i = 0; i < d.length; i += 4) if (d[i] < 200) dark++;
@@ -1285,7 +1292,7 @@ for (const renderer of renderers) {
         const near = (px, want) => Array.isArray(px) && px.every((v, i) => Math.abs(v - want[i]) <= 40);
         const flatOk = ['equal-earth', 'equirectangular'].every(type => {
             const s = flat[type + ' shapes'], r = flat[type + ' relief'];
-            return s && near(s.fill, [255, 0, 0, 255]) && near(s.line, [0, 0, 255, 255]) && near(s.circle, [0, 192, 0, 255]) && near(s.between, [255, 255, 255, 255])
+            return s && near(s.fill, [255, 0, 0, 255]) && near(s.line, [0, 0, 255, 255]) && near(s.circle, [0, 192, 0, 255]) && near(s.icon, [255, 128, 0, 255]) && s.ink > 40 && near(s.between, [255, 255, 255, 255])
                 && r && r.darkShare > 0.02 && s.corner[3] === 0 && r.corner[3] === 0;
         });
         check(flatName, flatOk, JSON.stringify(flat));
