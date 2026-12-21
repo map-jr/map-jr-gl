@@ -502,6 +502,8 @@ export class Engine {
     private reportFrames = false;
     /** The page shows each frame itself: see `present` of `EngineCommand`. 2 until the first frame after it was turned off. */
     private present: boolean | 2 = false;
+    /** The number of the last frame that went to the page as a picture (`present`). */
+    private shownFrames = 0;
     private preFrames = false;
     /** The images that the last `beforeFrame` event named. */
     private preImages: string[] = [];
@@ -3123,7 +3125,9 @@ export class Engine {
             .then(value => this.emit({type: 'result', id: c.id, value}), err => this.emit({type: 'result', id: c.id, error: '[map-jr-gl] E44 toBlob(): the browser could not encode the image as ' + c.mime + '. ' + err}));
         // A frame of the map at rest goes to the canvas too, as a copy, so that a read of the canvas gets it.
         const show = this.present === true && !hold && !lost && !!canvas.transferToImageBitmap;
-        if (show && idle) createImageBitmap(canvas).then(picture => this.emit({type: 'picture', picture}), () => {});
+        // (A copy that comes after the picture of a later frame is dropped.)
+        const n = show ? ++this.shownFrames : 0;
+        if (show && idle) createImageBitmap(canvas).then(picture => n === this.shownFrames ? this.emit({type: 'picture', picture}) : picture.close(), () => {});
         let picture = show && !idle ? canvas.transferToImageBitmap() : undefined;
         if (this.present === 2 && !hold) { this.present = false; this.emit({type: 'picture'}); }
         if (cameraChanged || animating !== this.moving || proposed || this.easeSent) {

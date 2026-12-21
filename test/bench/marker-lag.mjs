@@ -3,8 +3,13 @@
 // image for each frame of the compositor) records each motion. In each image the script finds the circle and the marker,
 // and the lag is the gap between the two (along the motion of the circle) divided by the speed of the circle, in frames.
 // A positive lag means that the marker trails the map. Each figure is the median over the images in which the circle moves.
+// For a drag it also gives how far the map trails the pointer, in frames, from the time at which the script sent each
+// pointer event: this includes the time of the DevTools protocol, so it compares two builds or two renderers on one machine.
+// The motions are a mouse drag, a throw (only the frames after the release count), a pinch with two touch points, a mouse
+// wheel, a trackpad (small wheel steps), `easeTo` and `flyTo`; the scenes are a flat map, the globe, and 3D terrain at a
+// pitch of 55 degrees.
 //
-//   node scripts/marker-lag.mjs [--entry=main,compat] [--renderer=worker,main] [--scene=flat,globe,terrain]
+//   node test/bench/marker-lag.mjs [--entry=main,compat] [--renderer=worker,main] [--scene=flat,globe,terrain]
 //       [--motion=drag,fling,pinch,wheel,trackpad,ease,fly] [--runs=1] [--dist=<folder>] [--headless] [--json=<file>]
 //
 // It needs `pnpm build` (or `--dist` with a built folder), and the network for the terrain scene (styles.map-jr.org).
@@ -16,11 +21,11 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createRequire} from 'node:module';
 import {PNG} from 'pngjs';
-import {chromiumOptions} from '../test/launch.mjs';
+import {chromiumOptions} from '../launch.mjs';
 
 const require = createRequire(import.meta.url);
 const {chromium} = require('playwright');
-const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const arg = (name, fallback) => process.argv.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback;
 const list = (name, fallback) => arg(name, fallback).split(',').filter(Boolean);
 const entries = list('entry', 'main,compat'), renderers = list('renderer', 'worker,main'), scenes = list('scene', 'flat,globe,terrain');
@@ -98,12 +103,13 @@ async function paced(count, every, step) {
 // Each motion returns the time window (screencast clock, seconds) in which the lag is read, or null for the whole run.
 const motionsDef = {
     async drag(cdp) {
-        const mouse = (type, x, y, extra = {}) => cdp.send('Input.dispatchMouseEvent', {type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, ...extra});
+        // (`track` has the time and the place of each pointer event, for the lag of the map behind the pointer.)
+        const track = [], mouse = (type, x, y) => { track.push([Date.now() / 1000, x, y]); return cdp.send('Input.dispatchMouseEvent', {type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1}); };
         await mouse('mousePressed', 250, 300);
         await paced(150, 8, i => mouse('mouseMoved', 250 + 3 * (i + 1), 300 + 0.6 * (i + 1)));
         await sleep(400);
         await mouse('mouseReleased', 700, 390);
-        return null;
+        return {track};
     },
     async fling(cdp) {
         const mouse = (type, x, y) => cdp.send('Input.dispatchMouseEvent', {type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1});
@@ -153,13 +159,17 @@ function centroid(png, test) {
 }
 const isCircle = (r, g, b) => r > 200 && g < 70 && b > 200, isMarker = (r, g, b) => r < 70 && g > 200 && b > 200;
 
-function analyse(frames, frameMs, win) {
+function analyse(frames, frameMs, run) {
+    const win = Array.isArray(run) ? run : null, track = run?.track;
     const pts = frames.map(f => {
         const png = PNG.sync.read(Buffer.from(f.data, 'base64')), k = W / png.width;
         const c = centroid(png, isCircle), m = centroid(png, isMarker);
         return c && m ? {t: f.t, c: {x: c.x * k, y: c.y * k}, m: {x: m.x * k, y: m.y * k - OFFSET}} : {t: f.t};
     });
-    const lags = [];
+    const lags = [], behind = [];
+    // (Where the pointer was at the time `t`, from the events of `track`.)
+    const pointer = t => { let k = track.findIndex(e => e[0] > t); if (k < 0) k = track.length; if (k === 0) return null; const e = track[k - 1]; return {x: e[1], y: e[2]}; };
+    const rest = track && pts.find(p => p.c && p.t < track[0][0]), d0 = rest && {x: rest.c.x - track[0][1], y: rest.c.y - track[0][2]};
     for (let i = 1; i < pts.length - 1; i++) {
         const a = pts[i - 1], p = pts[i], b = pts[i + 1];
         if (!a.c || !p.c || !b.c) continue;
@@ -168,10 +178,14 @@ function analyse(frames, frameMs, win) {
         if (dt <= 0 || dt > 0.1 || Math.sqrt(v2) < 60) continue;
         const gx = p.m.x - p.c.x, gy = p.m.y - p.c.y;
         lags.push(-(gx * vx + gy * vy) / v2 * 1000 / frameMs);
+        // The map behind the pointer: the circle keeps its distance from the pointer `d0` when the map follows it at once.
+        const at = d0 && pointer(p.t);
+        if (at) { const hx = p.c.x - d0.x - at.x, hy = p.c.y - d0.y - at.y; behind.push(-(hx * vx + hy * vy) / v2 * 1000 / frameMs); }
     }
+    behind.sort((x, y) => x - y);
     lags.sort((x, y) => x - y);
     const q = f => lags.length ? lags[Math.min(lags.length - 1, Math.floor(f * lags.length))] : NaN;
-    return {median: q(0.5), p10: q(0.1), p90: q(0.9), n: lags.length, images: frames.length};
+    return {median: q(0.5), p10: q(0.1), p90: q(0.9), n: lags.length, images: frames.length, input: behind.length ? behind[behind.length >> 1] : undefined};
 }
 
 const server = await serve(), port = server.address().port;
@@ -203,7 +217,7 @@ try {
             if (process.env.LAG_SAVE) for (const [i, f] of frames.entries()) if (i % 20 == 0) await writeFile(`${process.env.LAG_SAVE}-${motion}-${i}.png`, Buffer.from(f.data, 'base64'));
             const r = {entry, renderer: drew, scene, motion, frameMs: +frameMs.toFixed(2), ...analyse(frames, frameMs, win)};
             results.push(r);
-            console.log(`${entry.padEnd(6)} ${String(drew).padEnd(6)} ${scene.padEnd(7)} ${motion.padEnd(8)} lag ${r.median.toFixed(2).padStart(5)} frames (p10 ${r.p10.toFixed(2)}, p90 ${r.p90.toFixed(2)}; ${r.n} of ${r.images} images; frame ${r.frameMs} ms)`);
+            console.log(`${entry.padEnd(6)} ${String(drew).padEnd(6)} ${scene.padEnd(7)} ${motion.padEnd(8)} lag ${r.median.toFixed(2).padStart(5)} frames (p10 ${r.p10.toFixed(2)}, p90 ${r.p90.toFixed(2)}; ${r.n} of ${r.images} images; frame ${r.frameMs} ms)${r.input === undefined ? '' : `; map behind the pointer ${r.input.toFixed(2)} frames`}`);
         }
         await context.close();
     }

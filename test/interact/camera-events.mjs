@@ -494,6 +494,43 @@ export default async function cameraEvents({page, mode}) {
         if (mode === 'main') check(`[${mode}] a drag pan: a marker stays on its point in every frame and does not jump at the release (#479)`,
             // (The first 3 px of a drag do not pan, so the marker stays that far behind the pointer from the start.)
             flatDrag.lag?.every(v => Math.abs(v - flatDrag.lag[0]) <= 1) && Math.abs(flatDrag.jump) <= 3, JSON.stringify(flatDrag));
+        // #4960: while a map of the worker renderer has an HTML marker, the worker sends each frame to the page, which shows it
+        // over the canvas in the task in which it places the marker. In each `move` of an easeTo, the picture on the page has
+        // the circle of the point where `project()` puts the marker. At rest the canvas has the frame too (for a read of it),
+        // and without markers the page shows the frames of the canvas again.
+        if (mode !== 'main') {
+            const shown = await page.evaluate(async () => {
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
+                const point = [12, 45], m = new mod.Map({container: el, renderer: 'worker', center: [10, 45], zoom: 5, attributionControl: false, style: {version: 8, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: point}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#808080'}}, {id: 'p', type: 'circle', source: 'p', paint: {'circle-color': '#ff00ff', 'circle-radius': 10}}]}});
+                await new Promise(r => m.once('load', r));
+                const idle = () => new Promise(r => { let t; const go = () => { clearTimeout(t); t = setTimeout(r, 300); }; m.on('idle', go); go(); });
+                await idle();
+                const marker = new mod.Marker().setLngLat(point).addTo(m);
+                await idle();
+                // (The color of the frame of `canvas` at the point, as a word: the canvas has the size of the drawing buffer.)
+                const probe = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d', {willReadFrequently: true});
+                const at = canvas => { const p = m.project(point), k = canvas.width / el.clientWidth; probe.clearRect(0, 0, 1, 1); probe.drawImage(canvas, p.x * k, p.y * k, 1, 1, 0, 0, 1, 1); const [r, g, b] = probe.getImageData(0, 0, 1, 1).data; return r > 200 && g < 60 && b > 200 ? 'circle' : `${r},${g},${b}`; };
+                const pictures = el.querySelectorAll('canvas').length, moves = [];
+                m.on('move', () => { const c = el.querySelectorAll('canvas'); moves.push(at(c[c.length - 1])); });
+                m.easeTo({center: [11, 45.5], duration: 600});
+                await new Promise(r => m.once('moveend', r));
+                await idle();
+                const rest = at(m.getCanvas());
+                marker.remove();
+                await new Promise(r => setTimeout(r, 300));
+                m.triggerRepaint();
+                await idle();
+                const after = el.querySelectorAll('canvas').length, read = at(m.getCanvas()), renderer = m.renderer;
+                m.remove(); el.remove();
+                return {renderer, pictures, missed: moves.filter(v => v !== 'circle'), moves: moves.length, rest, after, read};
+            }).catch(e => ({error: String(e)}));
+            if (shown.renderer !== 'worker') skip(`[${mode}] with an HTML marker, the worker renderer shows each frame on the page with the camera that places the marker (#4960)`, 'the map does not draw in a worker here');
+            else check(`[${mode}] with an HTML marker, the worker renderer shows each frame on the page with the camera that places the marker (#4960)`,
+                // (The last `move` can come with a frame of the map at rest, whose copy comes in a later task.)
+                shown.pictures === 2 && shown.moves >= 5 && shown.missed.length <= 1 && shown.rest === 'circle' && shown.after === 1 && shown.read === 'circle', JSON.stringify(shown));
+        }
         // A `drag` listener that calls jumpTo: the drag goes on from the new camera, and the map ends where MapLibre GL JS
         // (served at /ml/) ends. With the worker renderer the ground that the drag held before the jump put the camera
         // back at the release (#2140).
