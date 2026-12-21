@@ -19,6 +19,8 @@
 //                       the library, the workers and the cached answers; the answers share one link
 //   --dpr=<n>           the device pixel ratio of the page (1): a positive number, for example 2 for a Retina screen, so that
 //                       text and symbols are measured at the size that a phone or a Mac draws them
+//   --marker            puts an HTML marker (`Marker`) at the center of each map of each library, so that the cost of
+//                       placing it, and the way the worker renderer then shows its frames (#4960), are in the numbers
 //   --list              prints the scenarios and stops
 //
 // How it measures:
@@ -43,7 +45,7 @@ import {chromiumOptions} from '../launch.mjs';
 const require = createRequire(import.meta.url), {chromium} = require('playwright');
 const root = path.resolve(import.meta.dirname, '../..');
 const arg = (name, def) => { const a = process.argv.find(a => a.startsWith(`--${name}=`)); return a ? a.slice(name.length + 3) : def; };
-const known = /^--(base|only|skip|runs|gl|libs|json|profile|net|dpr)=|^--list$/, unknown = process.argv.slice(2).filter(a => !known.test(a));
+const known = /^--(base|only|skip|runs|gl|libs|json|profile|net|dpr)=|^--(list|marker)$/, unknown = process.argv.slice(2).filter(a => !known.test(a));
 if (unknown.length) { console.error(`[bench] Unknown option ${unknown.join(' ')}. The options are at the head of test/bench/compare.mjs.`); process.exit(2); }
 const base = arg('base') && path.resolve(arg('base')), runs = +arg('runs', 3), only = arg('only') && new RegExp(arg('only')), skip = arg('skip') && new RegExp(arg('skip'));
 const modes = arg('gl', 'software,gpu').split(','), libs = arg('libs', 'maplibre,main,worker').split(',');
@@ -75,7 +77,11 @@ const B = window.B = {
     /** The style of the benchmark, without terrain and sky (each library then draws the same layers). */
     async style() { const s = await (await fetch(${JSON.stringify(STYLE)})).json(); delete s.terrain; delete s.sky; return s; },
     box(css = 'position:absolute;inset:0') { return document.getElementById('stage').appendChild(Object.assign(document.createElement('div'), {style: css})); },
-    make(el, style, view, more = {}) { return lib === 'maplibre' ? new mod.Map({container: el, style, ...view, attributionControl: false, ...more}) : new mod.Map({container: el, style, ...view, renderer: lib, attributionControl: false, ...more}); },
+    make(el, style, view, more = {}) {
+        const map = lib === 'maplibre' ? new mod.Map({container: el, style, ...view, attributionControl: false, ...more}) : new mod.Map({container: el, style, ...view, renderer: lib, attributionControl: false, ...more});
+        if (q.has('marker')) new mod.Marker().setLngLat(view?.center ?? [0, 0]).addTo(map);
+        return map;
+    },
     /** The next idle of the map, at most \`limit\` ms from now: the time, or NaN. */
     idle(map, limit = 60000) { return new Promise(r => { map.once('idle', () => r(performance.now())); setTimeout(() => r(NaN), limit); }); },
     /** Makes a map and waits for its first idle: the times from its creation. */
@@ -393,7 +399,7 @@ async function once(browser, s, v) {
         });
         const page = await context.newPage(), errors = [];
         page.on('pageerror', e => errors.push(e.message));
-        await page.goto(`${v.origin}/bench-page?lib=${v.lib}${s.cold ? '&cold' : ''}`);
+        await page.goto(`${v.origin}/bench-page?lib=${v.lib}${s.cold ? '&cold' : ''}${process.argv.includes('--marker') ? '&marker' : ''}`);
         await page.waitForFunction(() => window.benchReady, null, {timeout: 60000});
         const cdp = arg('profile') ? await context.newCDPSession(page) : null;
         if (cdp) { await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', {interval: 200}); await cdp.send('Profiler.start'); }

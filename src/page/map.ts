@@ -648,7 +648,7 @@ export class Map {
                 this.canvas.replaceWith(fresh);
                 for (const fn of this.inputCleanup.splice(0)) fn();
                 this.canvas = fresh;
-                this.picture?.remove(); this.picture = undefined;
+                this.dropPicture();
                 // (The input listens again at once: a click while the engine chunk loads is not lost. The commands that it sends wait in the queue.)
                 this.bindInput();
                 // The commands that the page sent so far went to the worker, which does not answer them. Until the new
@@ -756,7 +756,7 @@ export class Map {
             const fresh = this.canvas.cloneNode() as HTMLCanvasElement, tr = this.tr;
             this.canvas.replaceWith(fresh);
             this.canvas = fresh;
-            this.picture?.remove(); this.picture = undefined;
+            this.dropPicture();
             // (The input listens again at once: a click while the new engine starts is not lost. The constructor binds it for the first start; #4721.)
             this.bindInput();
             this.options = {...this.options, style: this.rawStyle, center: [tr.lng, tr.lat], zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, ...(main && {renderer: 'main' as const})};
@@ -1072,10 +1072,12 @@ export class Map {
         const on = this.overlays.size > 0;
         if (on !== this.presenting) { this.presenting = on; this.post({type: 'present', on}); }
     }
+    /** The style of the canvas that `picture` has taken. */
+    private pictureCss?: string;
     private showPicture(p?: ImageBitmap) {
         let c = this.picture;
         // (The engine has drawn into its canvas again: that frame shows before the picture goes.)
-        if (!p) { this.picture = undefined; if (c) requestAnimationFrame(() => c!.remove()); return; }
+        if (!p) { if (c) requestAnimationFrame(() => { if (this.picture === c) this.dropPicture(); }); return; }
         if (this.removed) return p.close();
         if (!c) {
             c = this.picture = document.createElement('canvas');
@@ -1085,9 +1087,15 @@ export class Map {
         // (The canvas shows a picture in its own size, as the canvas of the worker shows a frame: see `object-fit` in the constructor.)
         if (c.width !== p.width || c.height !== p.height) Object.assign(c, {width: p.width, height: p.height});
         c.getContext('bitmaprenderer')!.transferFromImageBitmap(p);
-        // (It has the size, the place and the visibility of the canvas, and the input goes to the canvas below it.)
-        const css = this.canvas.style.cssText + ';pointer-events:none';
-        if (c.style.cssText !== css) c.style.cssText = css;
+        // It has the size, the place and the visibility of the canvas, and the input goes to the canvas below it. The canvas
+        // below is transparent: where the map is transparent (around the globe), it showed an older frame through the picture.
+        this.canvas.style.opacity = '0';
+        if (this.pictureCss !== this.canvas.style.cssText) c.style.cssText = (this.pictureCss = this.canvas.style.cssText) + ';opacity:1;pointer-events:none';
+    }
+    private dropPicture() {
+        this.picture?.remove();
+        this.picture = this.pictureCss = undefined;
+        this.canvas.style.opacity = '';
     }
     /** The `idle` report of the worker that waited for the page to show its frame (see `onEngineEvent`). */
     private shown?: EngineEvent;
