@@ -138,12 +138,6 @@ layout(location=14) in float a_pi; uniform vec4 u_pr[${MAX_IMAGES}]; uniform vec
 bool image() { int k = int(a_pi + 0.5); v_rect = u_pr[k]; v_ps = u_ps[k]; return v_rect.z > 0.0; }
 vec2 patAt(vec2 q) { return (u_pat * vec3(q, 0.0)).xy / abs(v_ps.xy) + v_ps.zw; }
 #endif`;
-/** The sample of an image with a transparent border, for the programs `icon` and `sprite`. */
-const BORDERED = `// The image whose corner in the sheet is lo and whose size is wh (width * 4096 + height), with a transparent border of
-// one texel around it, as the padding of MapLibre GL JS's atlas: the filter fades the edge into it and does not read the next image of a sprite sheet.
-// (fade is the share of the image in the sample, and the result is the sample of the image alone, which the caller multiplies by fade.)
-vec4 bordered(vec2 lo, float wh, out float fade) { vec2 size = vec2(floor(wh / 4096.0), mod(wh, 4096.0)), p = v_uv * u_tex - lo, k = clamp(min(p, size - p) + 0.5, 0.0, 1.0); fade = k.x * k.y; return texture(u_img, clamp(v_uv, (lo + 0.5) / u_tex, (lo + size - 0.5) / u_tex)); }
-`;
 /**
  * Samples the repeating image of the vertex (see `PAT_VS`) at a position in units of the image. With ONE (the program
  * `patternOne`, for a pattern that does not depend on the feature), the table has one image, the shaders read it from
@@ -664,7 +658,7 @@ void main() {
 layout(location=0) in vec4 a_v; layout(location=1) in vec3 a_d; layout(location=2) in float a_angle; layout(location=3) in vec2 a_size; layout(location=4) in float a_alpha;
 uniform float u_zt; uniform float u_size; uniform float u_north; uniform float u_persp; uniform float u_dpr; uniform float u_opacity; uniform float u_nearest;
 uniform vec2 u_offset; uniform vec2 u_anchor; uniform vec2 u_translate; uniform vec2 u_tex; uniform vec4 u_clip;
-out vec2 v_uv; out float v_alpha; out float v_sdf; flat out vec3 v_box;
+out vec2 v_uv; out vec2 v_c; out float v_alpha; out float v_sdf; flat out vec4 v_box; flat out vec2 v_half;
 void main() {
   vec4 c = toClip3(a_v.xy, ground(a_v.xy / ${EXTENT}.0));
   float s = mix(a_size.x, a_size.y, u_zt) * u_size, a = u_north + a_angle;
@@ -681,17 +675,19 @@ void main() {
   if (a == 0.0 && u_nearest > 0.5 && z == 0.0) { vec2 corner = centre - ext; centre += floor(corner * u_dpr + 0.5) / u_dpr - corner; }
   // An icon that the filter reads has a border of one transparent texel, as in \`iconQuads\` (#5035).
   vec2 side = sign(a_d.xy), size = floor(abs(a_d.xy) * 2.0 * ratio + 0.5), edge = z > 0.5 || u_nearest > 0.5 && z > -0.5 ? vec2(0.0) : side;
-  v_box = vec3(a_v.zw - max(side, 0.0) * size, size.x * 4096.0 + size.y);
+  // The bounds that the texture coordinates are held in, half a texel inside the image, and the place from its center for the fade into the border.
+  vec2 lo = a_v.zw - max(side, 0.0) * size;
+  v_box = vec4(lo + 0.5, lo + size - 0.5) / u_tex.xyxy; v_half = size * 0.5 + 0.5; v_c = side * size * 0.5 + edge;
   vec2 p = centre + turn * (a_d.xy + edge / ratio) * s;
   v_uv = (a_v.zw + edge) / u_tex; v_alpha = clamp(a_alpha * u_opacity, 0.0, 1.0); v_sdf = z;
   bool inside = a_v.x >= u_clip.x && a_v.y >= u_clip.y && a_v.x < u_clip.z && a_v.y < u_clip.w;
   gl_Position = inside && c.w > 0.0 && shown(c) ? vec4((p / u_view * 2.0 - 1.0) * vec2(1.0, -1.0), 0.0, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
 }`, `
-uniform sampler2D u_img; uniform vec4 u_color; uniform vec2 u_tex; uniform float u_nearest; in vec2 v_uv; in float v_alpha; in float v_sdf; flat in vec3 v_box; out vec4 o;
-${BORDERED}void main() {
+uniform sampler2D u_img; uniform vec4 u_color; uniform vec2 u_tex; uniform float u_nearest; in vec2 v_uv; in vec2 v_c; in float v_alpha; in float v_sdf; flat in vec4 v_box; flat in vec2 v_half; out vec4 o;
+void main() {
   vec4 t = texture(u_img, v_uv); float fade = 1.0;
-  // An unscaled, unturned icon on a still, flat map reads single texels, as MapLibre GL JS does. v_sdf is -1 for an image whose pixel ratio is not the map's.
-  if (v_sdf < 0.5) { if (u_nearest > 0.5 && v_sdf > -0.5) t = texelFetch(u_img, ivec2(floor(v_uv * u_tex)), 0); else t = bordered(v_box.xy, v_box.z, fade); o = t * fade * v_alpha; return; }
+  // An unscaled, unturned icon on a still map that is not tilted reads single texels, as MapLibre GL JS does. v_sdf is -1 for an image whose pixel ratio is not the map's.
+  if (v_sdf < 0.5) { if (u_nearest > 0.5 && v_sdf > -0.5) t = texelFetch(u_img, ivec2(floor(v_uv * u_tex)), 0); else { vec2 k = clamp(v_half - abs(v_c), 0.0, 1.0); fade = k.x * k.y; t = texture(u_img, clamp(v_uv, v_box.xy, v_box.zw)); } o = t * fade * v_alpha; return; }
   float g = max(fwidth(t.a) * 0.7, 0.01), a = smoothstep(0.75 - g, 0.75 + g, t.a) * u_color.a * v_alpha;
   o = vec4(u_color.rgb * a, a);
 }`],
@@ -702,7 +698,11 @@ out vec2 v_uv; out float v_alpha; flat out vec4 v_color;
 // (a_w is the distance of an icon on the ground of the globe from the camera, so that its picture is drawn in perspective; else 1.)
 void main() { v_uv = a_v.zw / u_tex; v_alpha = a_alpha; v_color = a_color; vec2 c = a_v.xy / u_view * 2.0 - 1.0; gl_Position = vec4(c.x, -c.y, 0.0, 1.0) * a_w; }`, `
 uniform sampler2D u_img; uniform vec2 u_tex; in vec2 v_uv; in float v_alpha; flat in vec4 v_color; out vec4 o;
-${BORDERED}void main() {
+// The image whose corner in the sheet is lo and whose size is wh (width * 4096 + height), with a transparent border of
+// one texel around it, as the padding of MapLibre GL JS's atlas: the filter fades the edge into it and does not read the next image of a sprite sheet.
+// (fade is the share of the image in the sample, and the result is the sample of the image alone, which the caller multiplies by fade.)
+vec4 bordered(vec2 lo, float wh, out float fade) { vec2 size = vec2(floor(wh / 4096.0), mod(wh, 4096.0)), p = v_uv * u_tex - lo, k = clamp(min(p, size - p) + 0.5, 0.0, 1.0); fade = k.x * k.y; return texture(u_img, clamp(v_uv, (lo + 0.5) / u_tex, (lo + size - 0.5) / u_tex)); }
+void main() {
   vec4 t = texture(u_img, v_uv), c = v_color; float fade = 1.0;
   // The half width of the edge, in units of the field: about one device pixel (fwidth).
   float e = max(fwidth(t.a) * 0.7, 0.01);
