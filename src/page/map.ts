@@ -342,27 +342,28 @@ export class Map {
     private firstDrawings = new globalThis.Map<string, {turn: number}>();
     /** The names of the images that the engine that runs now was given. */
     private engineImages = new Set<string>();
-    /** The `idle` of the engine that waits for them, and the end of that wait, 10 s after the first `idle` that it held. */
+    /** The `idle` of the engine that waits for them, and the end of that wait, 10 s after the first `idle` that it held (`null`: that time is over, and no `idle` has fired since). */
     private idleLater?: EngineEvent;
-    private imageDeadline?: ReturnType<typeof setTimeout>;
+    private imageDeadline?: ReturnType<typeof setTimeout> | null;
     /**
      * Whether the report `e` waits for the first drawing of an image; it is then run again by `idleAgain` (#4980). A new
      * engine (a restart, a fall back) draws each image for the first time again. A later change of the image does not count
      * (another turn: also a removal), so that an image that changes all the time does not keep the map from `load` and
      * `idle`. The deadline is for all images together: a browser can fail to finish one, and new variants of a template can
-     * keep coming.
+     * keep coming. After it, no image holds a report until an `idle` has fired (`endImageWait`): the engine can need more
+     * reports, when commands follow each other.
      */
     private holdsForImages(e: EngineEvent) {
-        for (const [name, {turn}] of this.firstDrawings) if (this.imageTurns.get(name) === turn) {
+        if (this.imageDeadline !== null) for (const [name, {turn}] of this.firstDrawings) if (this.imageTurns.get(name) === turn) {
             this.idleLater = e;
-            this.imageDeadline ??= setTimeout(() => { this.imageDeadline = undefined; this.firstDrawings.clear(); this.idleAgain(); }, 10000);
+            this.imageDeadline ??= setTimeout(() => { this.imageDeadline = null; this.firstDrawings.clear(); this.idleAgain(); }, 10000);
             return true;
         }
-        this.endImageWait();
+        this.idleLater = undefined;
         return false;
     }
     private endImageWait() {
-        clearTimeout(this.imageDeadline);
+        clearTimeout(this.imageDeadline!);
         this.imageDeadline = this.idleLater = undefined;
     }
     /** (An image that was drawn is a new command: the engine reports `idle` after it, and the report that waited is then old.) */
@@ -1286,7 +1287,7 @@ export class Map {
             }
             // (As in MapLibre GL JS, a video that plays, or a canvas source that plays, keeps the map from `idle`. A pause sends a frame, and then `idle` fires.)
             if (this.queryStale.size) { this.queryStale.clear(); this.staleCleared(); }
-            if (!this.videos || !this.videos.playing()) this.fire('idle');
+            if (!this.videos || !this.videos.playing()) { this.endImageWait(); this.fire('idle'); }
             this.settled = true; this.pause();
         } else if (e.type === 'heights') {
             if (e.grid) this.heights.set(e.key, e.grid); else this.heights.delete(e.key);

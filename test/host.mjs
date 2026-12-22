@@ -5506,6 +5506,41 @@ for (const renderer of renderers) {
         check(`[${renderer}] an SVG image that changes all the time does not hold load and idle (#4980)`, afterStill(firstDrawings.changing), JSON.stringify(firstDrawings.changing));
         check(`[${renderer}] removing an SVG image that still loads releases load and idle (#4980)`, afterStill(firstDrawings.removed), JSON.stringify(firstDrawings.removed));
 
+        // #4980: the 10 s are for all images together, also when new variants of a template never stop coming. Each value
+        // here is new, and its variant finishes loading only when the next one starts to load, so that one always loads.
+        // Each timer of 10 s takes 1 s here, and a new value comes right before it ends: the report that waited is then old,
+        // and `load` comes with a later one. `ms` shows that `load` waited for the limit.
+        const gaveUp = await page.evaluate(async renderer => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), decode = HTMLImageElement.prototype.decode, later = window.setTimeout;
+            const data = v => ({type: 'FeatureCollection', features: [{type: 'Feature', properties: {n: v}, geometry: {type: 'Point', coordinates: [0, 0]}}]});
+            const spec = {renderer, attribution: false, view: {center: [0, 0], zoom: 3},
+                images: {pin: '<svg viewBox="0 0 4 4"><rect width="4" height="4" data-test="endless-4980" data-n="{{n}}"/></svg>'},
+                style: {version: 8, sources: {p: {type: 'geojson', data: data(0)}}, layers: [{id: 'p', type: 'symbol', source: 'p', layout: {'icon-image': 'pin', 'icon-allow-overlap': true}}]}};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:200px;z-index:100'}));
+            let h, v = 0, ms = 0, release, next;
+            const change = () => h.update({...spec, style: {...spec.style, sources: {p: {type: 'geojson', data: data(++v)}}}});
+            HTMLImageElement.prototype.decode = function () {
+                if (!String(this.src).includes('endless-4980')) return decode.call(this);
+                release?.();
+                clearTimeout(next);
+                next = later.call(window, change, 300);
+                const gate = new Promise(r => { release = r; });
+                return decode.call(this).then(() => gate);
+            };
+            window.setTimeout = function (run, time, ...rest) { return time === 10000 ? later.call(window, () => { change(); run(); }, 1000) : later.call(window, run, time, ...rest); };
+            try {
+                const start = performance.now();
+                h = t.lib.createMap(el, spec);
+                h.listen('load', () => { ms = Math.round(performance.now() - start); });
+                for (let i = 0; i < 200 && !ms; i++) await wait(50);
+                return {ms, values: v};
+            } finally {
+                window.setTimeout = later; HTMLImageElement.prototype.decode = decode; clearTimeout(next);
+                h?.destroy(); el.remove();
+            }
+        }, renderer);
+        check(`[${renderer}] new variants of a template that never stop coming hold load for no longer than the limit (#4980)`, gaveUp.ms >= 1000 && gaveUp.values > 1, JSON.stringify(gaveUp));
+
         // Icons that need no place among the labels are drawn from buffers of the tiles. The picture is the same as for
         // icons that are placed with the labels (a sort key makes the layer use that way). The style has no labels here:
         // a label is drawn over a placed icon.
