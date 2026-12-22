@@ -1,7 +1,8 @@
 # Change the sky and the light
 
-The sky appears above the horizon when the user tilts the map, and the light shades the sides of 3D buildings. Both work as
-they do in MapLibre. Map Jr. GL also adds the properties `space-color` and `star-intensity`, which draw a night sky with stars.
+The sky appears above the horizon when the user tilts the map, and the light shades the sides of 3D buildings. Both work
+as they do in MapLibre. Map Jr. GL also adds the properties `space-color` and `star-intensity`, which draw a night sky
+with stars.
 
 <!-- example:sky:start -->
 **Map Jr**
@@ -234,12 +235,11 @@ const time = ref('day');
       :max-pitch="85"
       :controls="[navigation()]"
       :attribution="{compact: true}"
-    >
-      <select v-model="time" aria-label="Time of day">
-        <option v-for="(_, name) in times" :key="name">{{ name }}</option>
-      </select>
-    </MapJr>
+    />
   </div>
+  <select v-model="time" aria-label="Time of day">
+    <option v-for="(_, name) in times" :key="name">{{ name }}</option>
+  </select>
 </template>
 ```
 
@@ -314,12 +314,11 @@ const time = ref('day');
       :max-pitch="85"
       :controls="[navigationControl()]"
       :attribution="{compact: true}"
-    >
-      <select v-model="time" aria-label="Time of day">
-        <option v-for="(_, name) in times" :key="name">{{ name }}</option>
-      </select>
-    </MapJr>
+    />
   </div>
+  <select v-model="time" aria-label="Time of day">
+    <option v-for="(_, name) in times" :key="name">{{ name }}</option>
+  </select>
 </template>
 ```
 
@@ -387,27 +386,28 @@ const controls = [navigation()];
 export default function Sky() {
   const [time, setTime] = useState('day');
   return (
-    <div style={{height: 400}}>
-      <MapJr
-        mapStyle={style}
-        sky={times[time].sky}
-        light={times[time].light}
-        initialView={initialView}
-        maxPitch={85}
-        controls={controls}
-        attribution={{compact: true}}
+    <>
+      <div style={{height: 400}}>
+        <MapJr
+          mapStyle={style}
+          sky={times[time].sky}
+          light={times[time].light}
+          initialView={initialView}
+          maxPitch={85}
+          controls={controls}
+          attribution={{compact: true}}
+        />
+      </div>
+      <select
+        aria-label="Time of day"
+        value={time}
+        onChange={e => setTime(e.target.value)}
       >
-        <select
-          aria-label="Time of day"
-          value={time}
-          onChange={e => setTime(e.target.value)}
-        >
-          {Object.keys(times).map(name => (
-            <option key={name}>{name}</option>
-          ))}
-        </select>
-      </MapJr>
-    </div>
+        {Object.keys(times).map(name => (
+          <option key={name}>{name}</option>
+        ))}
+      </select>
+    </>
   );
 }
 ```
@@ -577,8 +577,8 @@ export default function Sky() {
 ```
 <!-- example:sky:end -->
 
-`sky` and `light` replace the sky and the light of the style. `anchor: 'map'` keeps the light in the same compass direction
-when the user rotates the map. The example sets `maxPitch` to 85, because the default limit of 60 degrees hides most of the
-sky.
+`sky` and `light` replace the sky and the light of the style. `anchor: 'map'` keeps the light in the same compass
+direction when the user rotates the map. The example sets `maxPitch` to 85, because the default limit of 60 degrees
+hides most of the sky.
 
 See [Globe](../guide/globe.md) to show the stars around a globe.

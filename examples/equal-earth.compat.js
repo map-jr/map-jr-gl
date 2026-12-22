@@ -6,7 +6,7 @@ const projections = ['mercator', 'globe', 'equal-earth', 'equirectangular'];
 const map = new Map({
   container: 'map',
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
-  center: [10, 30],
+  center: [10, 0],
   zoom: 1,
   attributionControl: {compact: true},
 });

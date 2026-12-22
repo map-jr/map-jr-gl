@@ -531,8 +531,8 @@ export default function Clusters() {
 ```
 <!-- example:clusters:end -->
 
-`cluster: true` on the source turns the clusters on, and `clusterRadius` is the distance in pixels within which points form
-a cluster. A cluster has the property `point_count`, so the filters of the layers use it to tell clusters and single
-points apart. `clusterExpansionZoom` returns the zoom at which a cluster divides.
+`cluster: true` on the source turns the clusters on, and `clusterRadius` is the distance in pixels within which points
+form a cluster. A cluster has the property `point_count`, so the filters of the layers use it to tell clusters and
+single points apart. `clusterExpansionZoom` returns the zoom at which a cluster divides.
 
 See [Show your data](../guide/data.md) to draw points, lines and areas from your own data.

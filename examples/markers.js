@@ -45,5 +45,4 @@ const map = createMap(container, {
   },
 });
 
-map.listen('stats', e => { readout.textContent = `50,000 markers, ${e.fps.toFixed(0)} frames per second. Past zoom 12, 500 of them become pins.`; });
 readout.textContent = '50,000 markers. Zoom in past 12: 500 of them become pins. Click one.';

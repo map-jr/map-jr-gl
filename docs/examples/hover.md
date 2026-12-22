@@ -402,8 +402,8 @@ export default function Hover() {
 <!-- example:hover:end -->
 
 `hoverState: true` sets the state `hover` on the feature under the pointer, and the paint properties read it with
-`['feature-state', 'hover']`. Each feature needs an `id`. With the MapLibre compat entry, the example sets the state with
-`setFeatureState`.
+`['feature-state', 'hover']`. Each feature needs an `id`. With the MapLibre compat entry, the example sets the state
+with `setFeatureState`.
 
 ## See also
 

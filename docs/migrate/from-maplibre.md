@@ -1,10 +1,11 @@
 # Move from MapLibre GL JS
 
-The MapLibre compat entry, `@map-jr/map-jr-gl/maplibre-compat`, uses the same API as MapLibre GL JS 6. Your styles, layers,
-markers and event handlers stay as they are. You change the imports, add `await` to the queries, and replace the few calls
-that work in another way.
+The MapLibre compat entry, `@map-jr/map-jr-gl/maplibre-compat`, uses the same API as MapLibre GL JS 6. Your styles,
+layers, markers and event handlers stay as they are. You change the imports, add `await` to the queries, and replace the
+few calls that work in another way.
 
-A coding agent can do this work. See [Migrate with a coding agent](#migrate-with-a-coding-agent) to copy a prompt for it.
+A coding agent can do this work. See [Migrate with a coding agent](#migrate-with-a-coding-agent) to copy a prompt for
+it.
 
 ## Change the imports
 
@@ -12,8 +13,8 @@ A coding agent can do this work. See [Migrate with a coding agent](#migrate-with
 npm install @map-jr/map-jr-gl
 ```
 
-Replace the name of the module. Then remove the CSS file and the worker file of MapLibre GL JS. Map Jr. GL adds its own CSS
-and loads its own worker.
+Replace the name of the module. Then remove the CSS file and the worker file of MapLibre GL JS. Map Jr. GL adds its own
+CSS and loads its own worker.
 
 Before:
 
@@ -31,10 +32,11 @@ After:
 import {Map, Marker} from '@map-jr/map-jr-gl/maplibre-compat';
 ```
 
-A default import, such as `import maplibregl from 'maplibre-gl'`, also needs only the new name. Your own CSS for classes such as
-`maplibregl-popup` still works, because the map uses the same class names.
+A default import, such as `import maplibregl from 'maplibre-gl'`, also needs only the new name. Your own CSS for classes
+such as `maplibregl-popup` still works, because the map uses the same class names.
 
-If you use a wrapper such as react-map-gl, or a plugin, see [Wrappers and plugins](wrappers.md) to make it use Map Jr. GL.
+If you use a wrapper such as react-map-gl, or a plugin, see [Wrappers and plugins](wrappers.md) to make it use Map Jr.
+GL.
 
 ## Wait for the results of queries
 
@@ -87,19 +89,20 @@ Open each page of your app that has a map, and use the map. Remove `strict: true
 | `setRTLTextPlugin(…)` | Remove the call. Arabic and Hebrew labels work without a plugin. |
 | A layer with `type: 'custom'` | Keep the layer, and add `renderer: 'main'` to the options of the map. A custom layer needs the WebGL context of the page. |
 | Private members, such as `map.style._layers[id]` | Use a public method, such as `map.getLayer(id)`. |
-| `addSourceType`, `setNow` | Map Jr. GL has no replacement. |
+| `addSourceType` | Map Jr. GL has no custom source types. Use a `geojson` source, or load the data with `addProtocol`. |
 
 See [What is not available](../reference/maplibre-differences.md#what-is-not-available) for the complete list.
 
 ## Check your style
 
-Map Jr. GL reads the same styles as MapLibre GL JS. During development, the map reports a mistake in a style as an `error`
-event, as MapLibre GL JS does. The production build does not check the style, so test a new style in development first.
+Map Jr. GL reads the same styles as MapLibre GL JS. During development, the map reports a mistake in a style as an
+`error` event, as MapLibre GL JS does. The production build does not check the style, so test a new style in development
+first.
 
 ## Migrate with a coding agent
 
-Copy this prompt into Claude Code, Codex, Cursor or a similar tool. The package contains this documentation, so the agent reads
-the pages for the version that you install.
+Copy this prompt into Claude Code, Codex, Cursor or a similar tool. The package contains this documentation, so the
+agent reads the pages for the version that you install.
 
 ```text
 Migrate this project from MapLibre GL JS to Map Jr. GL.
@@ -121,4 +124,5 @@ Migrate this project from MapLibre GL JS to Map Jr. GL.
 ## Next step
 
 The compat entry is a complete way to use Map Jr. GL, so the migration can end here. See
-[Move to the main API](compat-to-main-api.md) to describe the map in one object, or to use the components for Vue and React.
+[Move to the main API](compat-to-main-api.md) to describe the map in one object, or to use Map Jr. in Vue, React, Svelte
+or HTML.

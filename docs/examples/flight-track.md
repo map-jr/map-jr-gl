@@ -1,7 +1,7 @@
 # Draw a flight track in the air
 
-A line can rise above the ground to show the track of a flight or a power line. The third coordinate of each point is its
-height in meters, and `heightMode` tells the map to draw the line at that height.
+A line can rise above the ground to show the track of a flight or a power line. The third coordinate of each point is
+its height in meters, and `heightMode` tells the map to draw the line at that height.
 
 <!-- example:flight-track:start -->
 **Map Jr**
@@ -481,8 +481,8 @@ like the shadow of the track.
 
 ## Measure the height from the terrain
 
-`heightMode: 'absolute'` measures the height from sea level. A drone usually flies at a fixed height above the ground. Use `'ground'` to
-measure the height from the terrain below each point:
+`heightMode: 'absolute'` measures the height from sea level. A drone usually flies at a fixed height above the ground.
+On a map with [3D terrain](../guide/terrain.md), use `'ground'` to measure the height from the terrain below each point:
 
 ```js
 const sources = {flight: {type: 'geojson', heightMode: 'ground'}};
@@ -490,8 +490,8 @@ const sources = {flight: {type: 'geojson', heightMode: 'ground'}};
 
 ## Add a label to the plane
 
-A label stays on the ground by default. To draw it next to the plane, store the height in the properties of the feature, and
-raise the label by that height:
+A label stays on the ground by default. To draw it next to the plane, store the height in the properties of the feature,
+and raise the label by that height:
 
 ```js
 const plane = {
@@ -513,5 +513,5 @@ const label = {
 };
 ```
 
-See [Draw the path behind the point](../guide/animation.md#draw-the-path-behind-the-point) to draw a track that grows while
-the plane moves.
+See [Draw the path behind the point](../guide/animation.md#draw-the-path-behind-the-point) to draw a track that grows
+while the plane moves.

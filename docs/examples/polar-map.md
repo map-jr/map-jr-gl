@@ -1,7 +1,7 @@
 # Show a polar map
 
-The usual projection of web maps, Mercator, cannot show the poles. A polar map needs another projection, and tiles that were
-made for it. This map of the Arctic uses the projection EPSG:3413 and satellite images from NASA. The library
+The usual projection of web maps, Mercator, cannot show the poles. A polar map needs another projection, and tiles that
+were made for it. This map of the Arctic uses the projection EPSG:3413 and satellite images from NASA. The library
 [proj4](https://github.com/proj4js/proj4js) calculates the projection.
 
 ```sh
@@ -362,8 +362,8 @@ The map does not convert tiles, so the tiles must be in the projection that you 
 
 - `name` is the name that the style uses in `projection`. It must contain a colon.
 - `projection` is the result of `proj4`. See [epsg.io](https://epsg.io/) to find the definition of a projection.
-- `tileMatrixSet` describes the grid of the tiles. `origin` is the top-left corner of the first tile and `extentAtZoom0` is
-  its width, both in the units of the projection. The documentation of the tile server has these values.
+- `tileMatrixSet` describes the grid of the tiles. `origin` is the top-left corner of the first tile and `extentAtZoom0`
+  is its width, both in the units of the projection. The documentation of the tile server has these values.
 
 NASA offers its images as a WMS service, which has no tile addresses. In the URL of a WMS service, the map replaces
 `{bbox}` with the corners of each tile.

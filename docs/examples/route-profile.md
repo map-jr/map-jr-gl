@@ -1,7 +1,7 @@
 # Draw the elevation profile of a route
 
-An elevation profile shows how steep a route is before a hiker or a cyclist starts. `queryElevation` reads the heights along
-a route from elevation tiles, and it calculates the length, the climb and the descent.
+An elevation profile shows how steep a route is before a hiker or a cyclist starts. `queryElevation` reads the heights
+along a route from elevation tiles, and it calculates the length, the climb and the descent.
 
 <!-- example:route-profile:start -->
 **Map Jr**
@@ -497,8 +497,8 @@ export default function RouteProfile() {
 ```
 <!-- example:route-profile:end -->
 
-`spacing` is the distance in meters between two heights. A smaller value finds smaller hills, so the climb and the descent
-get larger.
+`spacing` is the distance in meters between two heights. A smaller value finds smaller hills, so the climb and the
+descent get larger.
 
 ## Read the elevation without a map
 

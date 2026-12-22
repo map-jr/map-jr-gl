@@ -1,7 +1,7 @@
 # Show the progress along a route
 
-This example draws only the first part of a route, such as the part that a delivery driver has completed. The slider sets
-how much of the route the map draws.
+This example draws only the first part of a route, such as the part that a delivery driver has completed. The slider
+sets how much of the route the map draws.
 
 <!-- example:trim-route:start -->
 **Map Jr**
@@ -430,7 +430,7 @@ export default function TrimRoute() {
 ```
 <!-- example:trim-route:end -->
 
-`line-gradient` sets the color along the line, and `step` changes the color at `progress`. To show the rest of the route in
-another color, replace `'rgba(0, 0, 0, 0)'` with that color.
+`line-gradient` sets the color along the line, and `step` changes the color at `progress`. To show the rest of the route
+in another color, replace `'rgba(0, 0, 0, 0)'` with that color.
 
 See [Move a point smoothly](../guide/animation.md#move-a-point-smoothly) to show the driver on the route.

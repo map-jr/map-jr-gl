@@ -8,7 +8,7 @@
   const description = $derived({
     style: 'https://styles.map-jr.org/1/elevation-zero.json',
     projection: {type: projection},
-    initialView: {center: [10, 30], zoom: 1},
+    initialView: {center: [10, 0], zoom: 1},
     controls: [navigation()],
     attribution: {compact: true},
   });

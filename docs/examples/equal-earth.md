@@ -1,7 +1,8 @@
 # Show the world in Equal Earth
 
 The Mercator projection makes countries near the poles look much larger than they are. The Equal Earth projection shows
-every country at its true relative size. It suits world maps that compare countries, such as a map of population density.
+every country at its true relative size. It suits world maps that compare countries, such as a map of population
+density.
 
 <!-- example:equal-earth:start -->
 **Map Jr**
@@ -28,7 +29,7 @@ container.after(select);
 const map = createMap(container, {
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
   projection: {type: select.value},
-  initialView: {center: [10, 30], zoom: 1},
+  initialView: {center: [10, 0], zoom: 1},
   controls: [navigation()],
   attribution: {compact: true},
 });
@@ -49,7 +50,7 @@ const projections = ['mercator', 'globe', 'equal-earth', 'equirectangular'];
 const map = new Map({
   container: 'map',
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
-  center: [10, 30],
+  center: [10, 0],
   zoom: 1,
   attributionControl: {compact: true},
 });
@@ -91,15 +92,14 @@ const projection = ref('equal-earth');
     <MapJr
       :map-style="style"
       :projection="{type: projection}"
-      :initial-view="{center: [10, 30], zoom: 1}"
+      :initial-view="{center: [10, 0], zoom: 1}"
       :controls="[navigation()]"
       :attribution="{compact: true}"
-    >
-      <select v-model="projection" aria-label="Projection">
-        <option v-for="name in projections" :key="name">{{ name }}</option>
-      </select>
-    </MapJr>
+    />
   </div>
+  <select v-model="projection" aria-label="Projection">
+    <option v-for="name in projections" :key="name">{{ name }}</option>
+  </select>
 </template>
 ```
 
@@ -120,15 +120,14 @@ const projection = ref('equal-earth');
     <MapJr
       :map-style="style"
       :projection="{type: projection}"
-      :initial-view="{center: [10, 30], zoom: 1}"
+      :initial-view="{center: [10, 0], zoom: 1}"
       :controls="[navigationControl()]"
       :attribution="{compact: true}"
-    >
-      <select v-model="projection" aria-label="Projection">
-        <option v-for="name in projections" :key="name">{{ name }}</option>
-      </select>
-    </MapJr>
+    />
   </div>
+  <select v-model="projection" aria-label="Projection">
+    <option v-for="name in projections" :key="name">{{ name }}</option>
+  </select>
 </template>
 ```
 
@@ -141,31 +140,32 @@ import {navigation} from '@map-jr/map-jr-gl/controls';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
 const projections = ['mercator', 'globe', 'equal-earth', 'equirectangular'];
-const initialView = {center: [10, 30], zoom: 1};
+const initialView = {center: [10, 0], zoom: 1};
 const controls = [navigation()];
 
 export default function EqualEarth() {
   const [projection, setProjection] = useState('equal-earth');
   return (
-    <div style={{height: 400}}>
-      <MapJr
-        mapStyle={style}
-        projection={{type: projection}}
-        initialView={initialView}
-        controls={controls}
-        attribution={{compact: true}}
+    <>
+      <div style={{height: 400}}>
+        <MapJr
+          mapStyle={style}
+          projection={{type: projection}}
+          initialView={initialView}
+          controls={controls}
+          attribution={{compact: true}}
+        />
+      </div>
+      <select
+        aria-label="Projection"
+        value={projection}
+        onChange={e => setProjection(e.target.value)}
       >
-        <select
-          aria-label="Projection"
-          value={projection}
-          onChange={e => setProjection(e.target.value)}
-        >
-          {projections.map(name => (
-            <option key={name}>{name}</option>
-          ))}
-        </select>
-      </MapJr>
-    </div>
+        {projections.map(name => (
+          <option key={name}>{name}</option>
+        ))}
+      </select>
+    </>
   );
 }
 ```
@@ -183,7 +183,7 @@ export default function EqualEarth() {
   const description = $derived({
     style: 'https://styles.map-jr.org/1/elevation-zero.json',
     projection: {type: projection},
-    initialView: {center: [10, 30], zoom: 1},
+    initialView: {center: [10, 0], zoom: 1},
     controls: [navigation()],
     attribution: {compact: true},
   });
@@ -207,7 +207,7 @@ export default function EqualEarth() {
   id="map"
   map-style="https://styles.map-jr.org/1/elevation-zero.json"
   projection="equal-earth"
-  center="10,30"
+  center="10,0"
   zoom="1"
   style="height: 500px"
 ></map-jr>
@@ -233,13 +233,13 @@ export default function EqualEarth() {
 ```
 <!-- example:equal-earth:end -->
 
-Every projection works with your existing style and data. When the user zooms in, the map changes to Mercator between zoom
-4 and 8, so streets look as on other maps.
+These projections work with your existing style and data. When the user zooms in, Equal Earth changes to Mercator
+between zoom 4 and 8, so streets look as on other maps.
 
 ## Show one country
 
-`albers` is a projection with true areas for a map of one country. `center` is the center of the country. `parallels` are two
-latitudes inside the country, one near its southern edge and one near its northern edge:
+`albers` is a projection with true areas for a map of one country. `center` is the center of the country. `parallels`
+are two latitudes inside the country, one near its southern edge and one near its northern edge:
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -257,7 +257,7 @@ const map = createMap('map', {
 
 ## See also
 
-- [`projection`](../reference/description.md#projection), to find every projection and to change the zoom at which the map
-  becomes Mercator
+- [`projection`](../reference/description.md#projection), to find every projection and to change the zoom at which the
+  map becomes Mercator
 - [Globe](../guide/globe.md), to show the world as a globe
 - [Show a polar map](polar-map.md), to show the Arctic or the Antarctic

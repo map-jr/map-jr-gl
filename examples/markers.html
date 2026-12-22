@@ -3,7 +3,7 @@
 <title>Tens of thousands of markers, drawn on the canvas</title>
 <map-jr id="map" map-style="https://styles.map-jr.org/1/elevation-zero.json" center="-74.0065,40.7085" zoom="11.4"
         interactive-layers="pins dots-below-pins dots" style="height: 500px"></map-jr>
-<p id="readout">50,000 markers. Zoom in past 12: 500 of them become pins. Click one.</p>
+<p>50,000 markers. Zoom in past 12: 500 of them become pins. Click one.</p>
 <script type="module">
   import '@map-jr/map-jr-gl/element';
   import {points} from '@map-jr/map-jr-gl';
@@ -22,7 +22,6 @@
   const always = {'icon-image': 'dot', 'icon-allow-overlap': true, 'icon-ignore-placement': true};
 
   const map = document.getElementById('map');
-  const readout = document.getElementById('readout');
   map.attribution = {compact: true};
   map.images = {dot, pin};
   map.data = {rest: pointsOf(places.slice(500)), some: pointsOf(some)};
@@ -42,8 +41,5 @@
     const at = marker.geometry.coordinates, text = document.createElement('div');
     text.textContent = `Marker at ${at.map(v => v.toFixed(3)).join(', ')}`;
     popup = map.map.overlay(text, {lngLat: at, popup: true, offset: [0, marker.layer.id === 'pins' ? -30 : -6], onClose: () => { popup?.remove(); popup = null; }});
-  });
-  map.addEventListener('map-stats', event => {
-    readout.textContent = `50,000 markers, ${event.detail.fps.toFixed(0)} frames per second. Past zoom 12, 500 of them become pins.`;
   });
 </script>

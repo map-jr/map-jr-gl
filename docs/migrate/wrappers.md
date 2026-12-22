@@ -1,11 +1,11 @@
 # Wrappers and plugins
 
 Wrappers such as react-map-gl import `maplibre-gl`, and so do a few plugins. An alias makes that name load Map Jr. GL
-instead, so the wrapper or the plugin works without a change to its code. Most plugins receive the map from your code, and they
-need no alias.
+instead, so the wrapper or the plugin works without a change to its code. Most plugins receive the map from your code,
+and they need no alias.
 
-For new code, Map Jr. GL has its own components. See [Vue and Nuxt](../guide/vue.md), [React and Next.js](../guide/react.md) and
-[Svelte](../guide/svelte.md) to use them.
+For new code, Map Jr. GL has its own components. See [Vue and Nuxt](../guide/vue.md),
+[React and Next.js](../guide/react.md) and [Svelte](../guide/svelte.md) to use them.
 
 ## Set the alias
 
@@ -15,8 +15,8 @@ Install Map Jr. GL. Keep `maplibre-gl` installed too, because the wrapper needs 
 npm install @map-jr/map-jr-gl
 ```
 
-The alias must match the exact name `maplibre-gl`, and not longer names such as `maplibre-gl/dist/maplibre-gl.css`. With Vite,
-use a pattern:
+The alias must match the exact name `maplibre-gl`, and not longer names such as `maplibre-gl/dist/maplibre-gl.css`. With
+Vite, use a pattern:
 
 ```js
 // vite.config.js
@@ -35,7 +35,8 @@ export default defineConfig({
 });
 ```
 
-`optimizeDeps` is for Vite 5, which does not find the worker file in development without it.
+Vite 5 needs the setting `optimizeDeps` to find the worker file of Map Jr. GL in development. Vite 8 does not need this
+setting.
 
 Then remove the import of `maplibre-gl.css`, and the `workerUrl` prop if you use react-map-gl.
 
@@ -51,8 +52,8 @@ See [Next.js](../reference/loading.md#nextjs) to set the alias there. On a page 
 </script>
 ```
 
-Copy every file of `node_modules/@map-jr/map-jr-gl/dist/` to the folder `/map-jr/`, because the map loads its other files from
-the same place.
+Copy every file of `node_modules/@map-jr/map-jr-gl/dist/` to the folder `/map-jr/`, because the map loads its other
+files from the same place.
 
 ## Wrappers that work
 
@@ -64,8 +65,8 @@ These wrappers were tested with a map, a layer, a marker and a control:
 | `@indoorequal/vue-maplibre-gl` | 9.0 |
 | `svelte-maplibre-gl` | 2.2 |
 
-`vue-maplibre-gl`, `svelte-maplibre` and `@maplibre/ngx-maplibre-gl` use only methods that Map Jr. GL has, but they were not
-tested.
+`vue-maplibre-gl`, `svelte-maplibre` and `@maplibre/ngx-maplibre-gl` use only methods that Map Jr. GL has, but they were
+not tested.
 
 ## Plugins that work
 
@@ -82,11 +83,12 @@ These plugins were tested with the alias, because they import `maplibre-gl`:
 - `@maplibre/maplibre-gl-inspect`
 - `@watergis/maplibre-gl-export`
 
-Another plugin usually works when it calls only public methods. A plugin that reads private members, such as `map.painter`, does
-not work. See [Plugins and frameworks](https://github.com/map-jr/map-jr-gl/blob/main/docs/ecosystem.md) for the version of each
-plugin and for more plugins.
+Another plugin usually works when it calls only public methods. A plugin that reads private members, such as
+`map.painter`, does not work. See
+[Plugins and frameworks](https://github.com/map-jr/map-jr-gl/blob/main/docs/ecosystem.md) for the version of each plugin
+and for more plugins.
 
 ## Import the types
 
-In TypeScript code for a wrapper, import types such as `MapLayerMouseEvent` from `maplibre-gl`, and not from Map Jr. GL. The
-wrapper expects the types of `maplibre-gl`, and the alias does not change them.
+In TypeScript code for a wrapper, import types such as `MapLayerMouseEvent` from `maplibre-gl`, and not from Map Jr. GL.
+The wrapper expects the types of `maplibre-gl`, and the alias does not change them.

@@ -4,6 +4,7 @@
   const dot = lngLat => ({type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: lngLat}});
   const START = [-74.0065, 40.7085];
   let position = $state(START);
+  let dragging = $state(false);
   let map;
 
   const description = {
@@ -16,10 +17,11 @@
     // The map reports the drag, and this code moves the dot.
     onFeatureDrag: event => {
       position = event.lngLat;
+      dragging = event.phase !== 'end';
       map?.patch({data: {dot: dot(event.lngLat)}});
     },
   };
 </script>
 
 <div use:mapJr={{description, ready: m => { map = m; }}} style="height: 500px"></div>
-<p>Drag the dot. It is at {position[0].toFixed(5)}, {position[1].toFixed(5)}</p>
+<p>{dragging ? 'Moving:' : 'Drag the dot. It is at'} {position[0].toFixed(5)}, {position[1].toFixed(5)}</p>

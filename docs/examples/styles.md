@@ -1,7 +1,7 @@
 # Switch between map styles
 
-A list of styles lets the user choose how the map looks. The button in the corner opens the list, which shows an image of
-each style for the place that the map shows.
+A list of styles lets the user choose how the map looks. The button in the corner opens the list, which shows an image
+of each style for the place that the map shows.
 
 <!-- example:styles:start -->
 **Map Jr**
@@ -27,35 +27,32 @@ const container = document.getElementById('map');
 const readout = document.createElement('p');
 container.after(readout);
 
-let entry = entries[0],
+let label = entries[0].label,
   scheme = 'auto';
 const show = () => {
-  readout.textContent = `${entry.label}, ${scheme}`;
+  readout.textContent = `${label}, ${scheme}`;
 };
-const controls = [
-  styles({
-    entries,
-    onStyleChange: chosen => {
-      entry = chosen;
-      show();
-    },
-  }),
-  navigation(),
-];
-const describe = () => ({
-  style: entry.style,
-  terrain: entry.terrain,
-  globalState: entry.globalState,
-  colorScheme: scheme,
+
+const map = createMap(container, {
+  style: elevation,
+  colorScheme: 'auto',
   onColorSchemeChange: value => {
     scheme = value;
     show();
   },
   initialView: {center: [7.6586, 45.9763], zoom: 11.8, pitch: 72, bearing: 30},
-  controls,
+  controls: [
+    styles({
+      entries,
+      onStyleChange: chosen => {
+        label = chosen.label;
+        show();
+      },
+    }),
+    navigation(),
+  ],
   attribution: {compact: true},
 });
-const map = createMap(container, describe());
 show();
 ```
 
@@ -385,8 +382,9 @@ export default function StyleSwitcher() {
 Each entry of `entries` is one choice in the list. `colorSchemes: true` shows the style in light and in dark colors. The
 second entry uses the same style, and its `terrain` and `globalState` turn off the 3D mountains and the shading.
 
-When you pass a complete description to the map later, use the style that the user chose. `onStyleChange` and
-`onColorSchemeChange` receive the choice, so the example stores both values.
+The list changes the style of the map. `onStyleChange` and `onColorSchemeChange` tell your code what the user chose, and
+the example shows the choice below the map. In Vue and React, keep both values in the state of the component, because
+the component passes them to the map again.
 
 ## Offer a separate style for dark mode
 

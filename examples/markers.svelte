@@ -16,7 +16,6 @@
   const always = {'icon-image': 'dot', 'icon-allow-overlap': true, 'icon-ignore-placement': true};
 
   let map = null, popup = null;
-  let text = $state('50,000 markers. Zoom in past 12: 500 of them become pins. Click one.');
   // A plain object, so that Svelte doesn't make 50,000 points reactive.
   const description = {
     style: 'https://styles.map-jr.org/1/elevation-zero.json',
@@ -43,11 +42,8 @@
     },
   };
 
-  function ready(instance) {
-    map = instance;
-    map.listen('stats', e => text = `50,000 markers, ${e.fps.toFixed(0)} frames per second. Past zoom 12, 500 of them become pins.`);
-  }
+  const ready = instance => { map = instance; };
 </script>
 
 <div use:mapJr={{description, ready}} style="height: 500px"></div>
-<p>{text}</p>
+<p>50,000 markers. Zoom in past 12: 500 of them become pins. Click one.</p>

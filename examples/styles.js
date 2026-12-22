@@ -12,21 +12,18 @@ const container = document.getElementById('map');
 const readout = document.createElement('p');
 container.after(readout);
 
-let entry = entries[0], scheme = 'auto';
-const show = () => { readout.textContent = `${entry.label}, ${scheme}`; };
-const controls = [
-  styles({entries, onStyleChange: chosen => { entry = chosen; show(); }}),
-  navigation(),
-];
-const describe = () => ({
-  style: entry.style,
-  terrain: entry.terrain,
-  globalState: entry.globalState,
-  colorScheme: scheme,
+let label = entries[0].label, scheme = 'auto';
+const show = () => { readout.textContent = `${label}, ${scheme}`; };
+
+const map = createMap(container, {
+  style: elevation,
+  colorScheme: 'auto',
   onColorSchemeChange: value => { scheme = value; show(); },
   initialView: {center: [7.6586, 45.9763], zoom: 11.8, pitch: 72, bearing: 30},
-  controls,
+  controls: [
+    styles({entries, onStyleChange: chosen => { label = chosen.label; show(); }}),
+    navigation(),
+  ],
   attribution: {compact: true},
 });
-const map = createMap(container, describe());
 show();

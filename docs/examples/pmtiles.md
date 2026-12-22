@@ -1,7 +1,7 @@
 # Show a PMTiles file
 
-[PMTiles](https://docs.protomaps.com/pmtiles/) is a format that stores all the tiles of a map in one file. You upload the
-file to a file host such as Amazon S3 or Cloudflare R2, and you do not need a tile server.
+[PMTiles](https://docs.protomaps.com/pmtiles/) is a format that stores all the tiles of a map in one file. You upload
+the file to a file host such as Amazon S3 or Cloudflare R2, and you do not need a tile server.
 
 <!-- example:pmtiles:start -->
 **Map Jr**
@@ -330,12 +330,12 @@ file has the countries and states of [Natural Earth](https://www.naturalearthdat
 ## Host your own file
 
 The file host must support HTTP range requests, so that the browser downloads only the parts of the file for the area in
-view. When the file and your page are on different domains, the file host must also allow requests from your page with CORS
-headers.
+view. When the file and your page are on different domains, the file host must also allow requests from your page with
+CORS headers.
 
 See [Create PMTiles](https://docs.protomaps.com/pmtiles/create) to make a file from your own data.
 
 ## See also
 
-- [Query what is at a position](query.md), to find every option of `querySource`
+- [`querySource`](../reference/map.md#querysource), to find every option of the query
 - [Show your data](../guide/data.md), to draw data that is not in tiles

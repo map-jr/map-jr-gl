@@ -1,7 +1,8 @@
 # Follow a moving vehicle
 
-This car sends its position once a second. The map moves the car smoothly between the positions, draws a trail behind it, and
-follows it. When the user moves the map, the map stops following the car, and a button starts it again.
+This car sends its position once a second. The map moves the car smoothly between the positions, draws a trail behind
+it, and follows it. When the user moves the map, the map stops following the car. The button Follow makes the map follow
+the car again.
 
 <!-- example:animation:start -->
 **Map Jr**
@@ -194,6 +195,16 @@ setInterval(() => {
   map.getSource('me-trail')?.setData({type: 'LineString', coordinates: trail});
 }, 1000);
 map.on('load', () => {
+  map.addSource('route', {
+    type: 'geojson',
+    data: {type: 'LineString', coordinates: [FROM, TO]},
+  });
+  map.addLayer({
+    id: 'route',
+    type: 'line',
+    source: 'route',
+    paint: {'line-color': '#1d6fdc', 'line-width': 4, 'line-dasharray': [3, 4]},
+  });
   map.addSource('me-trail', {
     type: 'geojson',
     data: {type: 'LineString', coordinates: [start, start]},

@@ -58,6 +58,8 @@ setInterval(() => {
   map.getSource('me-trail')?.setData({type: 'LineString', coordinates: trail});
 }, 1000);
 map.on('load', () => {
+  map.addSource('route', {type: 'geojson', data: {type: 'LineString', coordinates: [FROM, TO]}});
+  map.addLayer({id: 'route', type: 'line', source: 'route', paint: {'line-color': '#1d6fdc', 'line-width': 4, 'line-dasharray': [3, 4]}});
   map.addSource('me-trail', {type: 'geojson', data: {type: 'LineString', coordinates: [start, start]}});
   map.addLayer({id: 'me-trail', type: 'line', source: 'me-trail', layout: {'line-cap': 'round', 'line-join': 'round'},
     paint: {'line-color': '#9cc3ec', 'line-width': 4}});

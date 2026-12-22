@@ -1,7 +1,8 @@
 # Use deck.gl and other plugins
 
-Map Jr. GL works with plugins that were written for MapLibre GL JS. This example uses deck.gl, a library that draws large
-data sets and 3D shapes. Each arc shows the trips from one neighborhood to an office, and a wider arc means more riders.
+Map Jr. GL works with plugins that were written for MapLibre GL JS. This example uses deck.gl, a library that draws
+large data sets and 3D shapes. Each arc shows the trips from one neighborhood to an office, and a wider arc means more
+riders.
 
 ```sh
 npm install @deck.gl/core \
@@ -278,14 +279,14 @@ export default function Trips() {
 ```
 <!-- example:plugins:end -->
 
-Pass the plugins when you create the map, because a map that starts without a plugin cannot add one later. To change the
+Pass at least one plugin when you create the map. A map that starts without plugins cannot add one later. To change the
 deck.gl layers, call `overlay.setProps({layers})`.
 
 ## Add a plugin that is not a control
 
-deck.gl is a control: an object that you would pass to `addControl` in MapLibre GL JS. Some plugins take the map instead,
-such as the drawing tool terra-draw. For these plugins, pass a function that starts the plugin and returns a function that
-stops it:
+deck.gl is a control: an object that you would pass to `addControl` in MapLibre GL JS. Some plugins take the map
+instead, such as the drawing tool terra-draw. For these plugins, pass a function that starts the plugin and returns a
+function that stops it. Install `terra-draw` and `terra-draw-maplibre-gl-adapter` first:
 
 ```js
 import {plugin} from '@map-jr/map-jr-gl/maplibre-compat';
@@ -307,6 +308,9 @@ Then add `drawing` to `plugins`.
 
 ## Choose the corner for the buttons of a plugin
 
+`position` sets the corner of the map for the buttons of a plugin. This code puts the buttons of Mapbox Draw, from the
+package `@mapbox/mapbox-gl-draw`, at the top left:
+
 ```js
 import MapboxDraw from '@mapbox/mapbox-gl-draw';
 import '@mapbox/mapbox-gl-draw/dist/mapbox-gl-draw.css';
@@ -318,4 +322,4 @@ const buttons = plugin(new MapboxDraw(), {position: 'top-left'});
 ## See also
 
 - [Plugins](../ecosystem.md), to find the plugins that were tested
-- [`plugins`](../reference/description.md#plugins), to add and remove plugins while the map runs
+- [`plugins`](../reference/description.md#plugins), to find the options of a plugin

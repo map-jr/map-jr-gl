@@ -1,7 +1,7 @@
 # Draw road shields
 
-A road shield shows the number of a road. There are too many road numbers to prepare an image for each one, so this example
-creates each shield when the map needs it. Move the map to other roads to create more shields.
+A road shield shows the number of a road. There are too many road numbers to prepare an image for each one, so this
+example creates each shield when the map needs it. Move the map to other roads to create more shields.
 
 <!-- example:shields:start -->
 **Map Jr**
@@ -603,8 +603,8 @@ export default function Shields() {
 ```
 <!-- example:shields:end -->
 
-The layer builds the name of each image from the network and the number of the road, such as `shield|US:I|95`. When the map
-does not have an image with that name, it sends the event `styleimagemissing`. The example then creates an SVG image and adds
-it under the same name.
+The layer builds the name of each image from the network and the number of the road, such as `shield|US:I|95`. When the
+map does not have an image with that name, it sends the event `styleimagemissing`. The example then creates an SVG image
+and adds it under the same name.
 
 See [Icons and labels](../guide/images-and-fonts.md) to add images that you know in advance.

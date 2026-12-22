@@ -1,7 +1,7 @@
 # Query what is at a position
 
-`queryFeatures` returns the features that the map draws at a position, with the top feature first. Use it to show details
-about the place that the user clicked, such as a road or a building of the style.
+`queryFeatures` returns the features that the map draws at a position, with the top feature first. Use it to show
+details about the place that the user clicked, such as a road or a building of the style.
 
 <!-- example:query:start -->
 **Map Jr**
@@ -216,15 +216,15 @@ export default function Query() {
 ```
 <!-- example:query:end -->
 
-`radius` is the distance in pixels to search around the click. Each feature has its data in `properties`, the name of its
-`source` and `sourceLayer`, and the `layer` that draws it.
+`radius` is the distance in pixels to search around the click. Each feature has its data in `properties`, the name of
+its `source` and `sourceLayer`, and the `layer` that draws it.
 
 To respond to clicks on your own layers, use [`interactiveLayers`](../guide/clicks-and-queries.md) instead of a query.
 
 ## Find features that the map does not draw
 
-A style draws only a part of its data. `querySource` searches all the data of a source, and it can filter the result. This
-query finds only paths:
+A style draws only a part of its data. `querySource` searches all the data of a source, and it can filter the result.
+This query finds only paths:
 
 ```js uses=map,event
 const paths = await map.querySource('openmaptiles', event.lngLat, {
@@ -253,5 +253,5 @@ A large feature can appear more than once, because each tile contains a part of 
 
 - [Query without a map](../guide/clicks-and-queries.md#query-without-a-map), to search map data on a server
 - [`watchFeatures`](../reference/map.md#watchfeatures), to update the result while the map moves
-- [`queryFeatures`](../reference/map.md#queryfeatures) and [`querySource`](../reference/map.md#querysource), to find every
-  option
+- [`queryFeatures`](../reference/map.md#queryfeatures) and [`querySource`](../reference/map.md#querysource), to find
+  every option

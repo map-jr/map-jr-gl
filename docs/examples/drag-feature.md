@@ -122,7 +122,7 @@ map.on('load', () => {
     map.on(type, event => {
       if (!dragging) return;
       dragging = false;
-      show(`Dropped at ${at(event.lngLat ?? map.getCenter())}`);
+      show(`Dropped at ${at(event.lngLat)}`);
     });
   }
 });
@@ -137,6 +137,7 @@ import {computed, ref} from 'vue';
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
+const NYC = [-74.0065, 40.7085];
 const layers = [
   {
     id: 'dot',
@@ -152,7 +153,7 @@ const layers = [
 ];
 const interactiveLayers = [{layer: 'dot', draggable: true}];
 
-const position = ref([-74.0065, 40.7085]);
+const position = ref(NYC);
 const dragging = ref(false);
 const data = computed(() => ({
   dot: {
@@ -174,19 +175,18 @@ function drag(event) {
   <div style="height: 400px">
     <MapJr
       :map-style="style"
-      :initial-view="{center: position, zoom: 14}"
+      :initial-view="{center: NYC, zoom: 14}"
       :attribution="{compact: true}"
       :data="data"
       :layers="layers"
       :interactive-layers="interactiveLayers"
       @featuredrag="drag"
-    >
-      <p class="note">
-        {{ dragging ? 'Moving' : 'Drag the dot.' }} It is at
-        {{ position[0].toFixed(5) }}, {{ position[1].toFixed(5) }}
-      </p>
-    </MapJr>
+    />
   </div>
+  <p>
+    {{ dragging ? 'Moving:' : 'Drag the dot. It is at' }}
+    {{ position[0].toFixed(5) }}, {{ position[1].toFixed(5) }}
+  </p>
 </template>
 ```
 
@@ -197,6 +197,7 @@ import {useMemo, useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
+const NYC = [-74.0065, 40.7085];
 const layers = [
   {
     id: 'dot',
@@ -213,7 +214,7 @@ const layers = [
 const interactiveLayers = [{layer: 'dot', draggable: true}];
 
 export default function DragFeature() {
-  const [position, setPosition] = useState([-74.0065, 40.7085]);
+  const [position, setPosition] = useState(NYC);
   const [dragging, setDragging] = useState(false);
   const data = useMemo(
     () => ({
@@ -234,22 +235,23 @@ export default function DragFeature() {
   }
 
   return (
-    <div style={{height: 400}}>
-      <MapJr
-        mapStyle={style}
-        initialView={{center: position, zoom: 14}}
-        attribution={{compact: true}}
-        data={data}
-        layers={layers}
-        interactiveLayers={interactiveLayers}
-        onFeatureDrag={drag}
-      >
-        <p className="note">
-          {dragging ? 'Moving' : 'Drag the dot.'} It is at{' '}
-          {position[0].toFixed(5)}, {position[1].toFixed(5)}
-        </p>
-      </MapJr>
-    </div>
+    <>
+      <div style={{height: 400}}>
+        <MapJr
+          mapStyle={style}
+          initialView={{center: NYC, zoom: 14}}
+          attribution={{compact: true}}
+          data={data}
+          layers={layers}
+          interactiveLayers={interactiveLayers}
+          onFeatureDrag={drag}
+        />
+      </div>
+      <p>
+        {dragging ? 'Moving:' : 'Drag the dot. It is at'}{' '}
+        {position[0].toFixed(5)}, {position[1].toFixed(5)}
+      </p>
+    </>
   );
 }
 ```
@@ -268,6 +270,7 @@ export default function DragFeature() {
   });
   const START = [-74.0065, 40.7085];
   let position = $state(START);
+  let dragging = $state(false);
   let map;
 
   const description = {
@@ -292,6 +295,7 @@ export default function DragFeature() {
     // The map reports the drag, and this code moves the dot.
     onFeatureDrag: event => {
       position = event.lngLat;
+      dragging = event.phase !== 'end';
       map?.patch({data: {dot: dot(event.lngLat)}});
     },
   };
@@ -306,7 +310,10 @@ export default function DragFeature() {
   }}
   style="height: 500px"
 ></div>
-<p>Drag the dot. It is at {position[0].toFixed(5)}, {position[1].toFixed(5)}</p>
+<p>
+  {dragging ? 'Moving:' : 'Drag the dot. It is at'}
+  {position[0].toFixed(5)}, {position[1].toFixed(5)}
+</p>
 ```
 
 **`<map-jr>`**
@@ -363,11 +370,11 @@ export default function DragFeature() {
 <!-- example:drag-feature:end -->
 
 `draggable: true` in `interactiveLayers` makes the features of a layer draggable. During the drag, the map calls
-`onFeatureDrag` with the new position in `lngLat`. The map does not change your data, so the example writes each position
-into `data`.
+`onFeatureDrag` with the new position in `lngLat`. The map does not change your data, so the example writes each
+position into `data`.
 
-`phase` is `'start'`, `'move'` or `'end'`. Save the position to your server when `phase` is `'end'`, which is when the user
-drops the feature.
+`phase` is `'start'`, `'move'` or `'end'`. Save the position to your server when `phase` is `'end'`, which is when the
+user drops the feature.
 
 The keyboard cannot move a feature. To let the user move a point with the arrow keys too, use a
 [draggable marker](draggable-marker.md).

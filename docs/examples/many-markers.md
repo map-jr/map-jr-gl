@@ -86,9 +86,6 @@ const map = createMap(container, {
   },
 });
 
-map.listen('stats', e => {
-  readout.textContent = `50,000 markers, ${e.fps.toFixed(0)} frames per second. Past zoom 12, 500 of them become pins.`;
-});
 readout.textContent =
   '50,000 markers. Zoom in past 12: 500 of them become pins. Click one.';
 ```
@@ -176,10 +173,8 @@ for (const id of ['pins', 'dots-below-pins', 'dots'])
       .setText(`Marker at ${at.map(v => v.toFixed(3)).join(', ')}`)
       .addTo(map);
   });
-map.on('stats', e => {
-  const fps = e.fps.toFixed(0);
-  readout.textContent = `50,000 markers, ${fps} frames per second.`;
-});
+readout.textContent =
+  '50,000 markers. Zoom in past 12: 500 of them become pins. Click one.';
 ```
 
 **Vue**
@@ -385,9 +380,6 @@ export default function Markers() {
 
   let map = null,
     popup = null;
-  let text = $state(
-    '50,000 markers. Zoom in past 12: 500 of them become pins. Click one.',
-  );
   // A plain object, so that Svelte doesn't make 50,000 points reactive.
   const description = {
     style: 'https://styles.map-jr.org/1/elevation-zero.json',
@@ -435,18 +427,13 @@ export default function Markers() {
     },
   };
 
-  function ready(instance) {
+  const ready = instance => {
     map = instance;
-    map.listen(
-      'stats',
-      e =>
-        (text = `50,000 markers, ${e.fps.toFixed(0)} frames per second. Past zoom 12, 500 of them become pins.`),
-    );
-  }
+  };
 </script>
 
 <div use:mapJr={{description, ready}} style="height: 500px"></div>
-<p>{text}</p>
+<p>50,000 markers. Zoom in past 12: 500 of them become pins. Click one.</p>
 ```
 
 **`<map-jr>`**
@@ -463,9 +450,7 @@ export default function Markers() {
   interactive-layers="pins dots-below-pins dots"
   style="height: 500px"
 ></map-jr>
-<p id="readout">
-  50,000 markers. Zoom in past 12: 500 of them become pins. Click one.
-</p>
+<p>50,000 markers. Zoom in past 12: 500 of them become pins. Click one.</p>
 <script type="module">
   import '@map-jr/map-jr-gl/element';
   import {points} from '@map-jr/map-jr-gl';
@@ -495,7 +480,6 @@ export default function Markers() {
   };
 
   const map = document.getElementById('map');
-  const readout = document.getElementById('readout');
   map.attribution = {compact: true};
   map.images = {dot, pin};
   map.data = {rest: pointsOf(places.slice(500)), some: pointsOf(some)};
@@ -539,9 +523,6 @@ export default function Markers() {
       },
     });
   });
-  map.addEventListener('map-stats', event => {
-    readout.textContent = `50,000 markers, ${event.detail.fps.toFixed(0)} frames per second. Past zoom 12, 500 of them become pins.`;
-  });
 </script>
 ```
 <!-- example:markers:end -->
@@ -551,8 +532,8 @@ export default function Markers() {
 `icon-allow-overlap` and `icon-ignore-placement` tell the map to draw every icon without checking whether it overlaps
 another icon or a label. This check takes most of the time in a large layer, and these settings turn it on again:
 
-- **Text in the same layer.** Put the names in a second layer, and set its `minzoom` so that the names appear only when the
-  map is zoomed in.
+- **Text in the same layer.** Put the names in a second layer, and set its `minzoom` so that the names appear only when
+  the map is zoomed in.
 - **A different `icon-color` for each marker.** Use `{{color}}` in the SVG image instead.
 - **A different `icon-anchor` or `icon-offset` for each marker.** Use one layer for each value.
 - **`symbol-sort-key`.** Put the markers that belong on top in a separate layer.

@@ -34,7 +34,7 @@ map.on('load', () => {
     map.on(type, event => {
       if (!dragging) return;
       dragging = false;
-      show(`Dropped at ${at(event.lngLat ?? map.getCenter())}`);
+      show(`Dropped at ${at(event.lngLat)}`);
     });
   }
 });

@@ -1,16 +1,16 @@
 # Move to the main API
 
-With the main API, you describe the whole map in one object: its style, view, data, layers and controls. To change the map,
-you pass the part that changed. Your code does not wait for the `load` event, and it does not track which sources and layers
-exist.
+With the main API, you describe the whole map in one object: its style, view, data, layers and controls. To change the
+map, you pass the part that changed. Your code does not wait for the `load` event, and it does not track which sources
+and layers exist.
 
-The components for Vue and React use the same description. In each step, the code under "Before" works with MapLibre GL JS
-and with the MapLibre compat entry.
+Map Jr. uses the same description in Vue, React, Svelte and HTML. In each step, the code under "Before" works with
+MapLibre GL JS and with the MapLibre compat entry.
 
 ## Create the map
 
-Pass the container as the first argument, and move the position of the camera into `initialView`. Add your data and layers to
-the description instead of adding them after `load`.
+Pass the container as the first argument, and move the position of the camera into `initialView`. Add your data and
+layers to the description instead of adding them after `load`.
 
 Before:
 
@@ -91,12 +91,13 @@ map.patch({
 });
 ```
 
-`layers` replaces the whole list, so pass every layer that you want to keep. A layer that did not change stays on the map
-without a reload.
+`layers` replaces the whole list, so pass every layer that you want to keep. A layer that did not change stays on the
+map without a reload.
 
 ## Handle clicks and other events
 
-List the layers that the user can click in `interactiveLayers`. The pointer changes over these layers without more code.
+List the layers that the user can click in `interactiveLayers`. The cursor becomes a hand over the features of these
+layers.
 
 Before:
 
@@ -117,8 +118,8 @@ map.patch({
 map.listen('moveend', () => console.log(map.state.get().view.zoom));
 ```
 
-`onClick` also runs for a click next to the features, and `features` is then empty. `listen` returns a function that removes
-the listener.
+`onClick` also runs for a click next to the features, and `features` is then empty. `listen` returns a function that
+removes the listener.
 
 ## Add markers and popups
 
@@ -169,7 +170,7 @@ See [Markers and popups](../guide/markers-and-popups.md) to open a popup when th
 | `jumpTo(view)` | `moveTo(view)` |
 | `easeTo(view)` | `moveTo({...view, duration: 500})` |
 | `flyTo(view)` | `moveTo({...view, fly: true})` |
-| `fitBounds(bounds)` | `fitBounds(bounds)` |
+| `fitBounds(bounds, {padding, maxZoom})` | `fitBounds(bounds, {fitPadding, fitMaxZoom, fly: true})` |
 | `getCenter()`, `getZoom()`, `getBounds()` | `state.get().view` |
 | `on(type, fn)`, `off(type, fn)` | `const stop = listen(type, fn)`, `stop()` |
 | `once(type, fn)` | `await once(type)` |
@@ -179,13 +180,16 @@ See [Markers and popups](../guide/markers-and-popups.md) to open a popup when th
 | `getCanvas().style.cursor` | `cursor` |
 | `remove()` | `destroy()` |
 
+`moveTo` and `fitBounds` move the camera without an animation unless you set `duration` or `fly`.
+
 A position is always an array, `[lng, lat]`, and so is `lngLat` of an event.
 
 ## Defaults that differ
 
 - **Missing vector tiles:** when the server has no tile for a place, the main API shows the tile of a lower zoom level
   there. Set `sparse: false` on the source to leave the place empty.
-- **Loading grid:** the main API shows a faint grid where tiles are still loading. Set `loadingGrid: false` to remove it.
+- **Loading grid:** the main API shows a faint grid where tiles are still loading. Set `loadingGrid: false` to remove
+  it.
 
 ## When to keep the compat entry
 
@@ -195,4 +199,5 @@ Keep the compat entry for a map that needs one of these:
 - a change to one property of a layer that belongs to the style, without loading the style yourself
 - a wrapper that imports `maplibre-gl`
 
-Plugins for MapLibre GL JS also work with the main API. See [Use deck.gl and other plugins](../examples/plugins.md) to add one.
+Plugins for MapLibre GL JS also work with the main API. See [Use deck.gl and other plugins](../examples/plugins.md) to
+add one.

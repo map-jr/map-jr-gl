@@ -13,13 +13,12 @@ const projection = ref('equal-earth');
     <MapJr
       :map-style="style"
       :projection="{type: projection}"
-      :initial-view="{center: [10, 30], zoom: 1}"
+      :initial-view="{center: [10, 0], zoom: 1}"
       :controls="[navigation()]"
       :attribution="{compact: true}"
-    >
-      <select v-model="projection" aria-label="Projection">
-        <option v-for="name in projections" :key="name">{{ name }}</option>
-      </select>
-    </MapJr>
+    />
   </div>
+  <select v-model="projection" aria-label="Projection">
+    <option v-for="name in projections" :key="name">{{ name }}</option>
+  </select>
 </template>

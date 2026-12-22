@@ -33,10 +33,9 @@ const time = ref('day');
       :max-pitch="85"
       :controls="[navigation()]"
       :attribution="{compact: true}"
-    >
-      <select v-model="time" aria-label="Time of day">
-        <option v-for="(_, name) in times" :key="name">{{ name }}</option>
-      </select>
-    </MapJr>
+    />
   </div>
+  <select v-model="time" aria-label="Time of day">
+    <option v-for="(_, name) in times" :key="name">{{ name }}</option>
+  </select>
 </template>

@@ -1,12 +1,19 @@
 # Show a static image of a map in Nuxt
 
-An image of a map loads faster than a map that the user can move, because the page loads no map code. Use it for a list of
-places or for a page where the user only needs to see a location. `MapJrImage` renders the image on the server.
+An image of a map loads faster than a map that the user can move, because the page loads no map code. Use it for a list
+of places or for a page where the user only needs to see a location. `MapJrImage` renders the image on the server.
 
-Add the Map Jr. GL module to `nuxt.config.ts`, and install the package that creates the images:
+Install Map Jr. GL and the package that creates the images:
 
 ```sh
-npm install @takumi-rs/core
+npm install @map-jr/map-jr-gl @takumi-rs/core
+```
+
+Add the module to `nuxt.config.ts`:
+
+```ts nocheck
+// nuxt.config.ts
+export default defineNuxtConfig({modules: ['@map-jr/map-jr-gl/nuxt']});
 ```
 
 <!-- example:static-image:start -->
@@ -35,9 +42,9 @@ const NYC = [-74.0065, 40.7085];
 ```
 <!-- example:static-image:end -->
 
-`MapJrImage` takes the props of `MapJr` that describe the map, such as `map-style`, `data` and `layers`. `width` and `height`
-are the size of the image, and `alt` describes it for a screen reader. The page shows the attribution of the map below the
-image.
+`MapJrImage` takes the props of `MapJr` that describe the map, such as `map-style`, `data` and `layers`. `width` and
+`height` are the size of the image, and `alt` describes it for a screen reader. The page shows the attribution of the
+map below the image.
 
 ## Use the fonts of your page
 
@@ -55,6 +62,6 @@ export default defineNuxtConfig({
 
 ## See also
 
-- [Render on the server](../guide/server-rendering.md), to create an image with another framework, or to show an image while
-  the map loads
+- [Render on the server](../guide/server-rendering.md), to create an image with another framework, or to show an image
+  while the map loads
 - [`MapJrImage`](../reference/nuxt.md#static-images-mapjrimage), to change the format and the attribution
