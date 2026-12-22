@@ -270,11 +270,11 @@ export interface DraggableLayer {
 }
 /** The argument of `onFeatureDrag`: a drag of a feature of a draggable entry of `interactiveLayers`. */
 export interface FeatureDrag {
-    /** `start` when the pointer has moved 3 pixels from the press, `move` at most once in each frame after it, and `end` at the release. */
+    /** The part of the drag: `'start'` once, `'move'` for each movement, and `'end'` at the release. */
     phase: 'start' | 'move' | 'end';
     /** The id of the feature in its source, or `undefined` when it has none. */
     id?: number | string;
-    /** The id of the GeoJSON source of the feature. */
+    /** The id of the feature's source. */
     source: string;
     /** The id of the style layer whose feature the user pressed. */
     layer: string;
@@ -361,7 +361,7 @@ export interface StylePair {
 
 /** A sprite of the field `sprite` of `MapDescription`: its `id`, which a layer writes before the image name (`id:name`), and the URL of the sprite without its extension. */
 export interface SpriteInput {
-    /** The prefix of the images of this sprite: a layer writes `id:name`. */
+    /** The name of the sprite. A layer writes `id:name` for an icon. */
     id: string;
     /** The URL of the sprite without a file extension. The map requests `url.json` and `url.png`, or `url@2x.json` and `url@2x.png` on a screen with a pixel ratio above 1. */
     url: string;
@@ -395,14 +395,12 @@ export interface MapDescription extends MapSetup {
      */
     terrain?: TerrainSpecification | null;
     /**
-     * The sky instead of the `sky` of the style: the gradient above the horizon, the fog on 3D terrain, the atmosphere of
-     * the globe and space with its stars, for example `{'sky-color': '#88c6fc'}`. Without this field, the map uses the `sky`
+     * The sky, the fog, and the space around the globe, instead of the `sky` of the style. Without this field, the map uses the `sky`
      * of the style. As with `terrain`, `null` is not the same as leaving the field out: `null` removes the `sky` of the style.
      */
     sky?: SkySpecification | null;
     /**
-     * The light instead of the `light` of the style: the light on `fill-extrusion` layers and the direction of the sun of
-     * the atmosphere of the globe, for example `{anchor: 'map', intensity: 0.6}`. Without this field, the map uses the
+     * The light on 3D buildings and on the globe, instead of the `light` of the style. Without this field, the map uses the
      * `light` of the style. As with `terrain`, `null` removes the `light` of the style, and the map uses the default light.
      */
     light?: LightSpecification | null;
@@ -505,13 +503,12 @@ export interface MapDescription extends MapSetup {
     /** Called for each click on the map, with the point, the position and the features of `interactiveLayers` at the point. */
     onClick?: ((event: MapPointer) => void) | null;
     /**
-     * Called while the user drags a feature of a draggable entry of `interactiveLayers`: once with `phase: 'start'`, at most
-     * once in each frame with `'move'`, and once with `'end'`. The map does not move the feature: write its new position into
+     * Called while the user drags a feature of a draggable layer, with the `phase` `'start'`, `'move'` or `'end'`. The map does not move the feature: write its new position into
      * `data` here, for example with `patch`.
      */
     onFeatureDrag?: ((event: FeatureDrag) => void) | null;
     /**
-     * Called with each error of the map, such as a style or a tile that does not load, and without it the map writes each error to the console.
+     * Called with each error, such as a tile that does not load. The default writes the errors to the console.
      * The second argument is an object: its `sourceId` names the source when the error belongs to a source (a tile, TileJSON,
      * GeoJSON URL, PMTiles archive or image that failed to load), and it has no `sourceId` otherwise.
      */
@@ -532,21 +529,19 @@ export interface MapDescription extends MapSetup {
      */
     maxPitch?: number | null;
     /**
-     * The height of the map center in meters above sea level, which keeps the camera above the ground at a pitch above 90
-     * when it is high enough. The camera keeps its distance and pitch from that point. Without this field, the center is on
+     * The height of the map center in meters above sea level. Set it to look up with a pitch above 90. The camera keeps its distance and pitch from that point. Without this field, the center is on
      * the ground (3D terrain, or sea level) and follows it. While it is set, the center does not follow 3D terrain.
      */
     centerElevation?: number | null;
     /**
-     * Whether copies of the world are drawn beside it, as in MapLibre GL JS. With `false`, the view stays inside -180 to
+     * Whether a flat map repeats the world to the east and west. With `false`, the view stays inside -180 to
      * 180 degrees of longitude, no tiles of other copies load, and markers and popups stay at the longitude that they were given.
      * A change to `false` in `update` moves the view inside.
      * @default true
      */
     renderWorldCopies?: boolean | null;
     /**
-     * Whether the map draws a faint grid where it has no tile to draw yet, nor a tile of another
-     * zoom level that stands in, so that a movement shows while the tiles load. A tile of a source that only `hillshade`
+     * Whether the map shows a faint grid where the tiles have not loaded yet. A tile of a source that only `hillshade`
      * or `color-relief` layers use does not count, unless the map draws no other source of tiles. `true` takes the color of the lines from the
      * background of the style (darker on a light background, lighter on a dark one), a CSS color sets it, and `false`
      * turns the grid off. The grid follows the pitch, the globe and 3D terrain, and a style without a source of tiles has none.
@@ -604,8 +599,7 @@ export interface MapDescription extends MapSetup {
      */
     locale?: Record<string, string> | null;
     /**
-     * Space in CSS pixels at the sides of the map that the view keeps free, for example under a side panel: one number
-     * for all sides, or `{top, right, bottom, left}` with 0 for a side that is left out.
+     * Space in CSS pixels to keep free at the sides of the map: one number, or `{top, right, bottom, left}`.
      * @default 0
      */
     padding?: PaddingInput | null;
@@ -623,7 +617,7 @@ export interface AttributionOptions {
      * @default true when the map is 640 CSS pixels wide or narrower, else false
      */
     compact?: boolean;
-    /** Credits that the attribution shows with the credits of the sources of the style. It shows the credits from the shortest to the longest and leaves out a credit that a longer one contains, as MapLibre GL JS does. */
+    /** Your own credits, in addition to those of the sources. It shows the credits from the shortest to the longest and leaves out a credit that a longer one contains, as MapLibre GL JS does. */
     customAttribution?: string | string[];
 }
 /** The fields of the description that the map reads only when it is created. To change one, destroy the map and create a new one. */
