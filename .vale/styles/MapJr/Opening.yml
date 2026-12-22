@@ -1,0 +1,8 @@
+extends: existence
+message: "'%s' announces the page. Start with the thing itself."
+level: error
+ignorecase: true
+nonword: true
+tokens:
+  - '\bthis (?:page|guide|section|recipe|example) (?:shows|helps|explains|describes|covers|lists|compares|says)\b'
+  - '\b(?:here is|here''s|below is) (?:a|an|the|how)\b'

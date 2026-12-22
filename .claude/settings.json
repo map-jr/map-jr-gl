@@ -3,5 +3,19 @@
     "allow": [
       "mcp__claude-code-remote__create_session"
     ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/docs-prose.mjs\" --hook",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
   }
 }

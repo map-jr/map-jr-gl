@@ -1,0 +1,7 @@
+extends: existence
+message: "'%s' tacks a rare case onto a sentence. Cut it, or give it a sentence of its own."
+level: error
+nonword: true
+tokens:
+  - ', (?:also|even|not only) (?:when|where|if|for|in|with|after|while)\b'
+  - '\([^()]{70,}\)'

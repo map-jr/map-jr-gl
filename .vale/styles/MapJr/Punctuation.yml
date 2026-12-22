@@ -1,0 +1,7 @@
+extends: existence
+message: "'%s': use two sentences, or a comma."
+level: error
+nonword: true
+tokens:
+  - ';(?= )'
+  - '\s?—\s?'

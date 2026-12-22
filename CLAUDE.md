@@ -69,6 +69,7 @@ to protect those qualities.
   - adds a dependency to the built files, or takes code or a method from a project whose license is not on the list
     in "Code and methods from other projects";
   - changes this file or the release process (the workflow `Release` included);
+  - raises a limit of `scripts/docs-prose.mjs` or a cap of `docs/prose-debt.json`, or weakens a rule of `.vale/`;
   - changes what the CI workflows check: removes or skips a job or a test, lowers a floor (a worse line of
     `test/conformance/render-tests.json` is a lower floor, except the case in the next item), or makes a job pass when
     a check fails. A change of how a workflow runs needs no owner: a retry, a cache, a timeout, a version of a tool
@@ -124,10 +125,10 @@ A change is done when all of these that apply are true. The pull request templat
    entry gets it too. Things that exist only to be MapLibre-compatible go in `src/compat/compat-map.ts`, not in the core.
 3. **Every adapter.** A new field of the description (`MapDescription`) is a prop of the Vue component and reaches React
    and Svelte. `pnpm test:consistency` fails if the Vue prop or the documentation is missing.
-4. **Documentation.** `docs/reference/` for each function, field, event and type (`description.md`, `map.md`,
-   `vue.md`, `react.md`, `svelte.md`, `element.md` and the others), `docs/guide/` or `docs/recipes/` when a task
-   changes, and `docs/reference/maplibre-differences.md` when behavior differs from MapLibre (including anything
-   accepted that has no effect). If the README shows it, update the README.
+4. **Documentation.** The smallest text that lets someone use the change: usually one row or one line of
+   `docs/reference/`. A fix usually changes no page. A guide or a recipe changes only when its task does, and
+   `docs/reference/maplibre-differences.md` when a MapLibre app would notice. See "Changing the docs" in
+   `docs/style-guide.md`.
 5. **Examples.** An example has seven forms in `examples/` (`.js`, `.compat.js`, `.vue`, `.nuxt.vue`, `.jsx`,
    `.svelte`, and `.html` for `<map-jr>`), each complete on its own, and its recipe in `docs/recipes/` shows them.
    Comments in examples must stay true: reread them when behavior changes.
@@ -159,36 +160,23 @@ the owner when a case is unclear.
 
 ## Writing
 
-Documentation, comments, issue text and messages to the user follow the same rules. The aim is that a developer in
-a hurry gets the right answer on the first read.
+**The user docs show how to use the library. They do not describe it.** Read `docs/style-guide.md` before you change a
+page of `docs/guide/`, `docs/recipes/`, `docs/reference/` or `docs/migrate/`, the README, an example or a TSDoc
+comment on a public type. The three rules that agents break most:
 
-What belongs on a page of the user docs, the page types and their templates are in `docs/style-guide.md`. Read it
-before you write or change a page of the docs or a TSDoc comment on a public type.
+- **Leave it out unless the reader would write different code.** How the library works inside, rare cases, messages for
+  mistakes, history and measurements are not in the user docs, however true they are.
+- **A page has a word limit** (`node scripts/docs-prose.mjs`, in CI). To add a sentence to a page of
+  `docs/prose-debt.json`, cut one. Do not raise a limit or a cap: that needs the owner.
+- **A review of the docs only cuts.** It never asks for an explanation, an exception or a caveat.
 
-- **Write complete sentences.** Each sentence has a subject and a verb, and it says one thing. Do not write clipped
-  fragments, and do not string short phrases together with commas where sentences belong. For example, write
-  "An example has all of its imports and uses a real URL", not a list of three noun phrases.
-- **Do not write in slogans.** Avoid the patterns that make text sound generated: groups of three, "no X, no Y"
-  constructions, a short punchy sentence after a colon, and a closing line that restates the point. Say the thing
-  once, in ordinary words.
-- **Start with what the reader needs.** Say what the thing does first, then how to use it, and then the exceptions.
-- **Use the active voice and the present tense.** When several items are parallel, use a list or a table instead
-  of a long paragraph.
-- **Use one name for each thing, and use the standard name.** Write "attribution", "hillshade", "pitch", "hash",
-  "popup", "image", "render", "URL", "GPU" and "required", because these are the words that developers search for.
-  Do not replace a standard term with a plainer synonym, and do not use two words for one concept. "The
-  description" is `MapDescription`; say so once and keep to it. Use US spelling ("color", "behavior", "gray",
-  "center", "license", "initialize"); names of code, CSS and the style specification stay as they are.
-- **Describe what this library does, not what MapLibre GL JS lacks.** The user docs, the recipes and the comments of
-  the examples do not say that a property or an option has no effect or fails in MapLibre GL JS. The one place that
-  compares the two is `docs/reference/maplibre-differences.md`, in a short entry.
-- **Say which entry** an example or a statement belongs to (`@map-jr/map-jr-gl` or `@map-jr/map-jr-gl/maplibre-compat`).
-- **Be exact.** State the default, the unit, what happens on failure and what is not supported. If you did not
-  verify a claim, do not write it as a fact.
-- **An example must run as it is written.** It has all of its imports, it uses real URLs, and it does not leave out
-  setup. `pnpm test:examples` compiles the examples of `examples/`.
-- **Do not use sales language** such as "blazing", "simply" or "just". Leave out sentences that carry no
-  information, and do not apologize.
+For issues, pull requests, comments in the source and messages to the owner:
+
+- Write short, complete sentences in the active voice. Say what the reader needs first.
+- Do not write in slogans: groups of three, "no X, no Y", a punchy sentence after a colon, a closing line that repeats
+  the point.
+- Use the standard name of a thing, and one name for it. Use US spelling.
+- If you did not verify a claim, do not write it as a fact.
 - **An error or warning message** starts with `[map-jr-gl]`, names the thing by the name that the user wrote, and
   says what to do. For example:
   `[map-jr-gl] update(): the description has no "style". Pass the complete description.`

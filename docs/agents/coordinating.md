@@ -404,8 +404,9 @@ Keep out of: `src/compat/compat-map.ts` (another worker, #7).
   each view and prints the tile requests of each map by zoom level.
 
 **Every pull request that changes the docs gets a review before it merges** (the owner, 2026-11-23). The reviewer
-reads the changed pages against `docs/style-guide.md` and the "Writing" rules of `CLAUDE.md`, and checks each claim
-against the source, the changelog or a run. A small change of wording can share one reviewer with others.
+is the agent `docs-editor` (`.claude/agents/docs-editor.md`), which only cuts: a request for a clarification, a caveat
+or an exception is not a finding. Then check each claim that is left against the source or a run. A small change of
+wording can share one reviewer with others.
 
 Ask for an independent review of a change of about 100 lines or more of `src/` before you turn on auto-merge (#4714). Ask for a review when a pull request changes how every map starts or draws, rewrites code that it did not need to
 touch, or leaves less than a few hundred bytes of a budget. The reviewer is a new worker that gets the branch and a

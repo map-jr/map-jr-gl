@@ -1,0 +1,190 @@
+{
+  "docs/guide/accessibility.md": {
+    "words": 965,
+    "findings": 7
+  },
+  "docs/guide/browser-support.md": {
+    "words": 710,
+    "findings": 8
+  },
+  "docs/guide/color-scheme.md": {
+    "words": 1044,
+    "findings": 6
+  },
+  "docs/guide/controls.md": {
+    "words": 1488,
+    "findings": 14
+  },
+  "docs/guide/data.md": {
+    "words": 1721,
+    "findings": 20
+  },
+  "docs/guide/globe.md": {
+    "words": 1696,
+    "findings": 22
+  },
+  "docs/guide/images-and-fonts.md": {
+    "words": 1911,
+    "findings": 27
+  },
+  "docs/guide/loading.md": {
+    "words": 3519,
+    "findings": 44
+  },
+  "docs/guide/server-rendering.md": {
+    "words": 3973,
+    "findings": 51
+  },
+  "docs/guide/size-and-speed.md": {
+    "words": 871,
+    "findings": 5
+  },
+  "docs/guide/terrain.md": {
+    "words": 1825,
+    "findings": 16
+  },
+  "docs/guide/view-and-camera.md": {
+    "words": 1602,
+    "findings": 18
+  },
+  "docs/recipes/animation.md": {
+    "words": 1024,
+    "findings": 18
+  },
+  "docs/recipes/drag-feature.md": {
+    "words": 286,
+    "findings": 2
+  },
+  "docs/recipes/equal-earth.md": {
+    "words": 287,
+    "findings": 3
+  },
+  "docs/recipes/flight-track.md": {
+    "words": 264,
+    "findings": 1
+  },
+  "docs/recipes/plugins.md": {
+    "words": 329,
+    "findings": 3
+  },
+  "docs/recipes/pmtiles.md": {
+    "words": 371,
+    "findings": 2
+  },
+  "docs/recipes/polar-map.md": {
+    "words": 442,
+    "findings": 3
+  },
+  "docs/recipes/reactive.md": {
+    "words": 259,
+    "findings": 4
+  },
+  "docs/recipes/route-profile.md": {
+    "words": 370,
+    "findings": 8
+  },
+  "docs/recipes/sky.md": {
+    "words": 330,
+    "findings": 5
+  },
+  "docs/recipes/stores.md": {
+    "words": 412,
+    "findings": 4
+  },
+  "docs/recipes/styles.md": {
+    "words": 558,
+    "findings": 4
+  },
+  "docs/recipes/terrain.md": {
+    "words": 429,
+    "findings": 2
+  },
+  "docs/recipes/trim-route.md": {
+    "words": 276,
+    "findings": 2
+  },
+  "docs/migrate/compat-to-main-api.md": {
+    "words": 956,
+    "findings": 5
+  },
+  "docs/migrate/from-maplibre.md": {
+    "words": 1044,
+    "findings": 6
+  },
+  "docs/migrate/prompt.md": {
+    "words": 122,
+    "findings": 1
+  },
+  "docs/migrate/wrappers.md": {
+    "words": 726,
+    "findings": 3
+  },
+  "docs/reference/controls.md": {
+    "words": 3604,
+    "findings": 36
+  },
+  "docs/reference/create-map.md": {
+    "words": 302,
+    "findings": 2
+  },
+  "docs/reference/css.md": {
+    "words": 680,
+    "findings": 10
+  },
+  "docs/reference/description.md": {
+    "words": 9502,
+    "findings": 122
+  },
+  "docs/reference/element.md": {
+    "words": 1605,
+    "findings": 11
+  },
+  "docs/reference/events.md": {
+    "words": 1625,
+    "findings": 24
+  },
+  "docs/reference/exports.md": {
+    "words": 2628,
+    "findings": 56
+  },
+  "docs/reference/map.md": {
+    "words": 4107,
+    "findings": 70
+  },
+  "docs/reference/maplibre-compat.md": {
+    "words": 2625,
+    "findings": 64
+  },
+  "docs/reference/maplibre-differences.md": {
+    "words": 25955,
+    "findings": 462
+  },
+  "docs/reference/nuxt.md": {
+    "words": 3526,
+    "findings": 59
+  },
+  "docs/reference/react.md": {
+    "words": 1540,
+    "findings": 13
+  },
+  "docs/reference/server.md": {
+    "words": 11137,
+    "findings": 173
+  },
+  "docs/reference/state.md": {
+    "words": 726,
+    "findings": 6
+  },
+  "docs/reference/svelte.md": {
+    "words": 602,
+    "findings": 3
+  },
+  "docs/reference/types.md": {
+    "words": 763,
+    "findings": 8
+  },
+  "docs/reference/vue.md": {
+    "words": 2450,
+    "findings": 27
+  }
+}

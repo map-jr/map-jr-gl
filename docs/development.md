@@ -826,6 +826,13 @@ other than `src/maplibre-compat.ts` imports a value from `src/compat/` (#3048).
 
 The same command runs `node scripts/docs-lint.mjs --strict`, which fails on any finding in the user docs (a table
 cell of more than 200 characters, a block without its import, a line of code that is too long, a broken link).
+It also runs `node scripts/docs-prose.mjs`, which keeps the user docs short. It runs [Vale](https://vale.sh) with the
+rules of `.vale/styles/MapJr/`, and it checks the word limits of `docs/style-guide.md`. The script downloads the pinned
+Vale to `.cache/` once. `docs/prose-debt.json` has a cap for each page that is older than the rules. Such a page can
+only get better, and `--write` lowers its cap. `--strict` shows what is left to fix on it. For a new rule, add a file to
+`.vale/styles/MapJr/` and a line that it must find to `test/fixtures/prose/bad.md`. In Claude Code, a hook of
+`.claude/settings.json` runs the same check after each edit of a page.
+
 `pnpm test:examples` also runs `node test/doc-snippets.mjs`. It compiles each `js`, `ts`, `jsx`, `vue` and `svelte` fence
 of `docs/**/*.md` and fails on an import of a name that the package entry does not export. It also fails on a name that
 the fence uses and neither declares nor imports, unless a browser defines it. A fence that continues an earlier one

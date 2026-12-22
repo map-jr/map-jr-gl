@@ -1,0 +1,8 @@
+extends: existence
+message: "'%s' compares with MapLibre GL JS. Only docs/reference/maplibre-differences.md and docs/migrate/ do that."
+level: error
+nonword: true
+tokens:
+  - '\b[Aa]s (?:in |with )?MapLibre GL JS\b'
+  - '\bMapLibre GL JS (?:does|has|draws|ignores|rejects|calls|needs|accepts|shows)\b'
+  - '\blike MapLibre GL JS\b'

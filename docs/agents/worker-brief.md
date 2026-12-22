@@ -86,6 +86,9 @@ writing); this brief has the steps.
 - Do not add a design document, or any other working document, to `docs/`. A design goes into the body of its issue,
   or into a tracking issue with one issue for each part. A worker does not edit issues: put the design into the pull
   request and write "Design for #N" in the report, and the coordinator moves it into the issue.
+- The user docs show how to use the library, in the fewest words. A fix usually changes no page, and a new option
+  usually gets one row. Do not document the edge case that you fixed. `docs/style-guide.md` has the rules, and
+  `node scripts/docs-prose.mjs` checks them.
 - The user docs, the recipes and the comments of the examples say what this library does. They do not say that a
   property or an option has no effect or fails in MapLibre GL JS; only `docs/reference/maplibre-differences.md`
   compares the two.
