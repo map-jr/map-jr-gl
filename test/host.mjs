@@ -11787,6 +11787,40 @@ for (const renderer of renderers) {
     } catch (e) { check(`[${renderer}] the text-font stack was checked`, false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }
 }
+// The tiles that the view does not need have a limit in bytes on the GPU, and not only in number (#5038). The map visits six
+// places with 3,000 round buildings each (about 30 MB of buffers at a place) and goes back. The check adds up the sizes of the live buffers.
+if (renderers.includes('main')) {
+    const page = await browser.newPage({viewport: {width: 400, height: 300}});
+    try {
+        await page.goto(`${origin}/bench`);
+        const r = await page.evaluate(async () => {
+            const G = WebGL2RenderingContext.prototype, sizes = new Map(), bound = {}, {bindBuffer, bufferData, deleteBuffer} = G;
+            G.bindBuffer = function (t, b) { bound[t] = b; bindBuffer.call(this, t, b); };
+            G.bufferData = function (t, d, ...rest) { sizes.set(bound[t], d.byteLength ?? d); bufferData.call(this, t, d, ...rest); };
+            G.deleteBuffer = function (b) { sizes.delete(b); deleteBuffer.call(this, b); };
+            const lib = await import('/dist/map-jr-gl.js'), places = [0, 10, 20, 30, 40, 50], features = [];
+            for (const lng of places) for (let i = 0; i < 3000; i++) {
+                const x = lng + (i % 60 - 30) * 0.0002, y = (Math.floor(i / 60) - 25) * 0.0002, ring = [];
+                for (let k = 0; k <= 40; k++) ring.push([x + 0.00008 * Math.cos(k % 40 * Math.PI / 20), y + 0.00008 * Math.sin(k % 40 * Math.PI / 20)]);
+                features.push({type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [ring]}});
+            }
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
+            const map = lib.createMap(el, {renderer: 'main', attribution: false, initialView: {center: [0, 0], zoom: 15},
+                style: {version: 8, sources: {b: {type: 'geojson', data: {type: 'FeatureCollection', features}, tolerance: 0}}, layers: [{id: 'b', type: 'fill-extrusion', source: 'b', paint: {'fill-extrusion-color': '#c00', 'fill-extrusion-height': 20}}]}});
+            const idle = async () => { for (let i = 0; i < 400; i++) { await new Promise(r => setTimeout(r, 50)); if (map.state.get().idle) return; } throw new Error('no idle within 20 s'); };
+            const total = () => Math.round([...sizes.values()].reduce((a, b) => a + b, 0) / 1e6), mb = [];
+            await idle(); mb.push(total());
+            for (const lng of [...places.slice(1), 0]) { await map.moveTo({center: [lng, 0], zoom: 15}, {duration: 0}); await idle(); mb.push(total()); }
+            const shown = (await map.queryFeatures({layers: ['b']})).length;
+            map.destroy(); el.remove(); Object.assign(G, {bindBuffer, bufferData, deleteBuffer});
+            return {mb, shown};
+        });
+        // (The limit is 64 MB for the tiles that the view does not need, and the tiles of the view, about 30 MB, come on top. Without it: 197 MB.)
+        check('[main] the tiles of places that the map has left take a limited size on the GPU, and a place shows again on the way back (#5038)',
+            r.mb[0] > 10 && Math.max(...r.mb) < 110 && r.shown > 100, JSON.stringify(r));
+    } catch (e) { check('[main] the size of the kept tiles was checked (#5038)', false, String(e.message).split('\n')[0]); }
+    finally { await page.close(); }
+}
 // (Chromium on 2026-11-19 printed 158 results with RENDERER=main and 94 with RENDERER=worker.)
 tally((renderers.includes('main') ? 150 : 0) + (renderers.includes('worker') ? 89 : 0));
 await browser.close();
