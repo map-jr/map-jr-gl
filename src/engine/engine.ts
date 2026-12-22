@@ -134,8 +134,8 @@ export type Command =
     /** The compat entry, with the engine on the main thread: the answer gives the context, the texture and the place of a runtime image (#2784). */
     | {type: 'glImages'; id: number}
     | {type: 'bound'; id: number; fn: ((tr: Transform) => void) | null}
-    /** A function that changes the camera before each frame (`setTransformCameraUpdate` of the compat entry; main thread only). */
-    | {type: 'cameraUpdate'; fn: ((tr: Transform) => void) | null};
+    /** A function that changes the camera before each frame (`setTransformCameraUpdate` of the compat entry; main thread only). With `step`, a step of a gesture comes: the function puts the camera that the gesture asked for back. */
+    | {type: 'cameraUpdate'; fn: ((tr: Transform, step?: boolean) => void) | null};
 export type EngineEvent =
     | {type: 'camera'; lng: number; lat: number; zoom: number; bearing: number; pitch: number; roll: number; /** Ground height at the center with 3D terrain, else 0. */ elevation: number; exaggeration: number; /** The level of the elevation tiles that the camera heights read (see `demZoom`). */ dem: number; groundRange?: [number, number]; padding: [number, number, number, number]; moving: boolean; /** The camera moves only because it follows a live point (#1870): the page keeps `idle`. */ follow?: boolean; /** Every tile of the view has loaded and the sprite and the glyphs are ready: a page that has only jumped since `idle` keeps `loaded()` true (#4431). */ tiles?: boolean;
         /** During a drag: the ground that it grabbed, and the number of the command that grabbed it (#38). */
@@ -1418,6 +1418,8 @@ export class Engine {
                 return;
             case 'jump': // (A change of the field of view alone keeps a running animation, as in MapLibre GL JS; #1858.)
                 if (!c.gesture && (c.center || c.zoom !== undefined || c.bearing !== undefined || c.pitch !== undefined)) this.unpreload();
+                // (During a drag the jump keeps the parts that it does not give as the drag asked for them, as in MapLibre GL JS.)
+                if (c.gesture) this.unadjust();
                 if (Object.keys(c).some(k => k !== 'type' && k !== 'seq' && k !== 'fov')) this.stop();
                 if (c.center) this.unfollow();
                 if (c.padding) tr.padding = c.padding; if (c.fov) tr.fov = c.fov; tr.set(c.center, c.zoom, c.bearing, c.pitch, c.roll); if (c.center || c.zoom !== undefined) this.centreGiven = true;
@@ -1682,7 +1684,7 @@ export class Engine {
             case 'tileLoads': this.tellLoads = c.on; return;
             case 'custom': this.renderer.custom = c.draw; this.emit({type: 'result', id: c.id, value: this.renderer.gl}); break;
             case 'glImages': this.emit({type: 'result', id: c.id, value: (name: string) => { const i = this.images.get(name); return i && [this.renderer.gl, this.renderer.spriteTexture(), i.x, i.y, i.width, i.height, i]; }}); break;
-            case 'cameraUpdate': this.cameraUpdate = c.fn as typeof this.cameraUpdate; this.cameraUpdated = this.requested = undefined; break;
+            case 'cameraUpdate': this.cameraUpdate = c.fn as typeof this.cameraUpdate; this.cameraUpdated = this.cameraNow(); break;
             case 'bound': tr.customConstrain = c.fn as typeof tr.customConstrain; tr.set(undefined); this.emit({type: 'result', id: c.id, value: 0}); break;
         }
         this.repaint();
@@ -1951,6 +1953,8 @@ export class Engine {
         }
         const w = this.wheel;
         if (w && w.doneAt === undefined) {
+            // (Before the zoom at which the ease starts is read, as in MapLibre GL JS.)
+            this.unadjust();
             if (w.delta) {
                 // Each batch of scrolling multiplies the scale by up to 2, saturating smoothly for big deltas.
                 const rate = w.kind === 'wheel' && Math.abs(w.delta) > WHEEL_STEP ? WHEEL_RATE : TRACKPAD_RATE;
@@ -1987,7 +1991,6 @@ export class Engine {
                     done = t >= 1;
                 }
                 // Trackpads report fine-grained deltas, so they are applied directly: any smoothing would feel like lag.
-                this.unadjust();
                 this.zoomAround(zoom, w.x, w.y);
                 if (done) w.doneAt = now;
             }
@@ -2463,24 +2466,15 @@ export class Engine {
 
     private stats = {since: 0, frames: 0, cpu: 0};
 
-    private cameraUpdate: ((tr: Transform) => void) | null = null;
-    /** The camera after the last call of `cameraUpdate`: as in MapLibre GL JS, the function runs only when the camera changed, so that a map whose function always changes the camera still goes idle (#1970). */
-    private cameraUpdated?: number[];
+    private cameraUpdate: ((tr: Transform, step?: boolean) => void) | null = null;
     /**
-     * The camera that the gesture asked for, as it was before `cameraUpdate` changed it (center, zoom, bearing, pitch, roll), and the
-     * time of that call. As in MapLibre GL JS, the next step of a gesture (a pan, a zoom, a turn, a frame of the inertia) starts from
-     * it, and the function is applied to the result: a function that adds to the bearing turns the map once and not once for each step.
+     * The camera after the last call of `cameraUpdate`, or when the function was set: as in MapLibre GL JS, the function runs only when the
+     * camera changed, so that a map whose function always changes the camera still goes idle (#1970), and a map at rest stays where it is (#5047).
      */
-    private requested?: number[];
-    private requestedAt = 0;
-    /** Puts the camera that the gesture asked for back before a step of a gesture, when nothing else has set the camera since the function did. A pause of 300 ms ends the movement: the next gesture starts from the camera that was drawn. */
-    private unadjust() {
-        const r = this.requested, d = this.cameraUpdated, tr = this.tr;
-        this.requested = undefined;
-        if (!r || !d || performance.now() - this.requestedAt > 300) return;
-        if ([tr.lng, tr.lat, tr.zoom, tr.bearing, tr.pitch, tr.roll].some((v, i) => v !== d[i])) return;
-        tr.set([r[0], r[1]], r[2], r[3], r[4], r[5]);
-    }
+    private cameraUpdated?: number[];
+    private cameraNow() { const tr = this.tr; return [tr.lng, tr.lat, tr.zoom, tr.bearing, tr.pitch, tr.roll, tr.elevation, ...tr.padding]; }
+    /** Before a step of a gesture (a pan, a zoom, a turn, a frame of the inertia): it starts from the camera that the gesture asked for (see `cameraFrame` of the compat entry). */
+    private unadjust() { this.cameraUpdate?.(this.tr, true); }
     // A frame has one time, the time at its start, as in MapLibre GL JS: the camera of a follow and the live point that it
     // follows are placed at it (#4512). The time of `requestAnimationFrame` is earlier by the callbacks that ran before this one.
     private frame() {
@@ -2519,16 +2513,13 @@ export class Engine {
         if (this.fling) this.unadjust();
         const cameraAnimating = this.animate(frozen ?? now), animating = cameraAnimating;
         // (As in MapLibre GL JS, the camera that the function returns is the one that the frame draws, #1711.)
-        const cameraNow = () => [tr.lng, tr.lat, tr.zoom, tr.bearing, tr.pitch, tr.roll, tr.elevation, ...tr.padding];
         let proposed = false;
-        if (this.cameraUpdate && !this.cameraUpdated?.every((v, i) => v === cameraNow()[i])) {
-            const before = cameraNow().join(), asked = cameraNow().slice(0, 6);
+        if (this.cameraUpdate && !this.cameraUpdated?.every((v, i) => v === this.cameraNow()[i])) {
+            const before = this.cameraNow().join();
             try { this.cameraUpdate(tr); } catch (e) { this.emit({type: 'error', message: String((e as Error)?.message ?? e)}); }
-            this.cameraUpdated = cameraNow();
+            this.cameraUpdated = this.cameraNow();
             // (A function that sets the camera back leaves the camera as it was, but the page still gets the move that proposed the change: a controlled map follows it with its state, #3605.)
             proposed = before !== this.cameraUpdated.join();
-            this.requested = proposed ? asked : undefined;
-            this.requestedAt = performance.now();
         }
         this.flushUploads(this.wentIdle && (cameraAnimating || began - this.cameraMovedAt < 200));
 

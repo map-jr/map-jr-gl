@@ -2822,7 +2822,7 @@ export class Map {
     }
 
     // ---- input ----
-    private dragging = false;
+    protected dragging = false;
     /** True from `dragstart` to `dragend`: a pinch whose center does not move has no drag events, as in MapLibre GL JS (#2530). */
     private dragged = false;
     /** @internal Set by the input: ends the gesture of the pointers that are down, as `stop()` of MapLibre GL JS does. */

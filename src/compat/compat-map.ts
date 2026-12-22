@@ -488,7 +488,13 @@ export class Map extends CoreMap {
         if (this.cameraUpdate && !this.recent) {
             this.recent = [];
             this.on('move', () => this.checkCameraUpdate());
-            this.on('moveend', () => this.endCameraUpdate());
+            this.on('moveend', () => {
+                // (A wheel zoom ends 200 ms after its last frame, as in MapLibre GL JS: an event before that goes on with it.)
+                clearTimeout(this.wheelRest);
+                if (this.scrollZoom.isActive()) this.wheelRest = setTimeout(() => { if (!this.isMoving()) this.asked = undefined; }, 200);
+                else this.asked = undefined;
+                this.endCameraUpdate();
+            });
         }
         return this;
     }
@@ -509,11 +515,25 @@ export class Map extends CoreMap {
         if (!this.warned.has('camera-update-invalid')) { this.warned.add('camera-update-invalid'); console.warn(`[map-jr-gl] E3261 setTransformCameraUpdate: the function ${bad}. The map ignores that result. Return only finite numbers for center, zoom, bearing, pitch and roll.`); }
         return undefined;
     }
-    /** The function that the engine calls before each frame: it applies the camera that the function of `setTransformCameraUpdate` returns. */
+    /**
+     * The function that the engine calls before each frame: it applies the camera that the function of `setTransformCameraUpdate` returns.
+     * The engine also calls it before each step of a gesture (`step`). As in MapLibre GL JS, the step starts from the camera that the
+     * gesture asked for, and the frame applies the function to the result: a function that adds to the bearing turns the map once and not
+     * once for each step (#3255). That holds until the movement ends, however long the pointer rests (#5042).
+     */
     private cameraFrame() {
-        return this.cameraUpdate ? (t: typeof this.tr) => {
-            const fn = this.cameraUpdate;
+        return this.cameraUpdate ? (t: typeof this.tr, step?: boolean) => {
+            const fn = this.cameraUpdate, pose = () => [t.lng, t.lat, t.zoom, t.bearing, t.pitch, t.roll], asked = this.asked;
+            if (step) {
+                // (Something else can have set the camera since the frame, such as new limits: the gesture goes on from there.)
+                if (asked?.[1]?.every((v, i) => v === pose()[i])) { const [lng, lat, ...rest] = asked[0]; t.set([lng, lat], ...rest); }
+                this.asked = [];
+                return;
+            }
+            // (A frame with no step before it, as of a jump or an ease, gives the next gesture nothing to start from.)
+            this.asked = undefined;
             if (!fn) return;
+            const before = pose();
             const given = [t.lng, t.lat, t.zoom, t.bearing, t.pitch, t.roll, t.elevation];
             const r = this.cameraResult(() => fn({center: new LngLat(t.lng, t.lat), zoom: t.zoom, bearing: t.bearing, pitch: t.pitch, roll: t.roll, padding: this.getPadding(), elevation: t.elevation}));
             this.fed = [given, [t.lng, t.lat, t.zoom, t.bearing, t.pitch]];
@@ -521,6 +541,7 @@ export class Map extends CoreMap {
             const c = r.center as LngLatLike | undefined;
             t.set(c ? toLngLat(c) : undefined, r.zoom, r.bearing, r.pitch, r.roll);
             this.drawn = this.fed[1] = [t.lng, t.lat, t.zoom, t.bearing, t.pitch];
+            if (asked) this.asked = [before, pose()];
         } : null;
     }
     /**
@@ -579,6 +600,10 @@ export class Map extends CoreMap {
     declare private drawn?: number[];
     /** With the main renderer, the camera that the function was given in the last frame and the camera that the frame drew. */
     declare private fed?: number[][];
+    /** With the main renderer, during a gesture: the camera that it asked for in the last frame and the camera that the function made of it. Empty from a step to the next frame. */
+    declare private asked?: number[][];
+    /** The wait for the end of a wheel zoom. */
+    declare private wheelRest?: ReturnType<typeof setTimeout>;
     declare private cameraUpdate?: (tr: CameraLike) => CameraChanges | undefined;
     /** The last cameras of the map: a controlled map's state can be a few `move` events behind, and that is no change. */
     declare private recent?: {lng: number; lat: number; zoom: number; bearing: number; pitch: number}[];
@@ -676,7 +701,9 @@ export class Map extends CoreMap {
     /** @internal As in MapLibre GL JS, the inertia of a rotate drag that ends closer to north than bearingSnap ends at bearing 0 (#1834). */
     protected override spinBearing(bearing: number) { const b = (bearing % 360 + 540) % 360 - 180; return b !== 0 && Math.abs(b) < this.bearingSnap ? 0 : bearing; }
     protected override post(c: Command, transfer?: Transferable[]) {
-        if (c.type === 'wheel' && this.zoomSnap > 0) c.snap = this.zoomSnap;
+        if (c.type === 'wheel') { clearTimeout(this.wheelRest); if (this.zoomSnap > 0) c.snap = this.zoomSnap; }
+        // (A press ends the inertia, also when the drag of that press begins before the `moveend`.)
+        if (c.type === 'stop' && !this.dragging) this.asked = undefined;
         // As in MapLibre GL JS, the inertia of a pan that ends closer to north than bearingSnap ends at bearing 0 (#1834).
         if (c.type === 'fling' && this.tr.bearing !== 0 && Math.abs(this.tr.bearing) < this.bearingSnap) c.bearing = 0;
         super.post(c, transfer);
