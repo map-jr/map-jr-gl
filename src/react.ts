@@ -19,7 +19,7 @@ type Undotted<K extends string> = K extends `${infer A}.${infer B}` ? `${A}${B}`
  */
 export type MapEventProps = {[K in Exclude<keyof MapEvents, 'click' | 'load' | 'idle' | 'error'> as `on${Capitalize<Undotted<K>>}`]?: (event: MapEvents[K]) => void};
 /** The props that are not an event of the map itself. */
-const OWN = new Set(['onViewChange', 'onClick', 'onFeatureDrag', 'onHover', 'onLoad', 'onIdle', 'onError', 'onFollowEnd']);
+const OWN = new Set(['onViewChange', 'onClick', 'onFeatureDrag', 'onHover', 'onLoad', 'onIdle', 'onError', 'onFollowEnd', 'onColorSchemeChange']);
 
 export interface MapJrProps extends Omit<MapDescription, 'style' | 'onViewChange'>, MapEventProps {
     /** The style: a style object, the URL of a style, or `{light, dark}`. The prop `style` is the CSS style of the element. */
