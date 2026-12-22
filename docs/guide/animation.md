@@ -1,15 +1,19 @@
 # Animation
 
-The map can move a point smoothly between two positions, draw the path behind the point, and follow the point. It can also
-repeat an effect, such as a pulse. You set each animation as an option, and the map draws the frames.
+A map can show something that moves, such as a bus or a delivery. Its position usually arrives every few seconds. The map
+moves the point smoothly from each position to the next, so that the point does not jump. You pass the new positions, and
+the map draws every frame in between.
+
+The map can also repeat an effect on a layer. For example, a circle that pulses draws attention to a place, and moving
+dashes show the direction of a route.
 
 The options on this page work with `createMap`, Vue, React, Svelte and `<map-jr>`. The MapLibre compat entry does not
 have these options.
 
 ## Move a point smoothly
 
-A position usually arrives every few seconds, for example from a bus. Without an animation, the point jumps. The option
-`live` with a `glide` moves the point from the last position to the new one:
+This bus sends a new position once a second. The option `live` with a `glide` moves the bus from its last position to the
+new one:
 
 **Map Jr**
 
