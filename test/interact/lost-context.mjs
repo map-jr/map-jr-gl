@@ -61,6 +61,35 @@ export default async function lostContext({page, mode, workerCan}) {
         const got4721 = await page.evaluate(() => ({...s4721}));
         check(`[${mode}] a click while the map starts again after a lost WebGL context reaches the map (#4721)`, got4721.restored && got4721.clicks === got4721.sent && got4721.sent > 5, JSON.stringify(got4721));
         await page.evaluate(() => { m4721.remove(); document.getElementById('map4721').remove(); });
+        // A drag goes on over the restart (#4979): the release after it finds the map under the pointer, with one dragstart and one dragend.
+        for (const button of [0, 2]) {
+            const kept = await page.evaluate(async button => {
+                const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99999'}));
+                const m = new Map({container: el, renderer: 'main', center: [0, 0], zoom: 3, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}}), log = [];
+                await new Promise(r => m.once('load', r));
+                for (const type of ['webglcontextlost', 'webglcontextrestored', 'dragstart', 'dragend']) m.on(type, () => log.push(type));
+                const old = m.getCanvas();
+                const ev = (type, x, buttons) => m.getCanvas().dispatchEvent(new PointerEvent(type, {bubbles: true, pointerId: 7, pointerType: 'mouse', button: type === 'pointermove' ? -1 : button, buttons, clientX: x, clientY: 150}));
+                const down = button ? 2 : 1;
+                ev('pointerdown', 200, down);
+                for (let x = 210; x <= 250; x += 10) { ev('pointermove', x, down); await wait(16); }
+                old.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
+                for (let i = 0; i < 500 && m.getCanvas() === old; i++) await wait(10);
+                for (let x = 260; x <= 300; x += 10) { ev('pointermove', x, down); await wait(16); }
+                for (let i = 0; i < 100 && !log.includes('webglcontextrestored'); i++) await wait(100);
+                await wait(300);
+                ev('pointerup', 300, 0);
+                await wait(300);
+                const end = {x: +m.project([0, 0]).x.toFixed(1), bearing: +m.getBearing().toFixed(1), moving: m.isMoving()};
+                ev('pointermove', 100, 0); await wait(200);
+                const r = {...end, still: Math.abs(m.project([0, 0]).x - end.x) < 0.1 && Math.abs(m.getBearing() - end.bearing) < 0.1, swapped: m.getCanvas() !== old, log: log.join()};
+                m.remove(); el.remove();
+                return r;
+            }, button);
+            check(`[${mode}] a drag with the ${button ? 'right' : 'left'} button goes on after a lost WebGL context, and its release ends it (#4979)`,
+                kept.swapped && kept.still && !kept.moving && (button ? Math.abs(Math.abs(kept.bearing) - 80) < 1 && kept.log === 'webglcontextlost,webglcontextrestored' : Math.abs(kept.x - 300) < 2 && kept.log === 'dragstart,webglcontextlost,webglcontextrestored,dragend'), JSON.stringify(kept));
+        }
     }
 
     // A lost WebGL context during an `easeTo`: the new engine runs the animation for the time that is left, so the camera
