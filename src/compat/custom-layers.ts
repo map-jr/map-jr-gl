@@ -177,7 +177,8 @@ function base(gl: WebGL2RenderingContext, align: number) {
     gl.cullFace(gl.BACK);
     gl.clearDepth(1);
     gl.clearStencil(0);
-    for (let i = 0; i < 4; i++) gl.bindSampler(i, null);
+    // (The engine reads the units 0 to 5: see TEXTURE5 in gl.ts.)
+    for (let i = 0; i < 6; i++) gl.bindSampler(i, null);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);

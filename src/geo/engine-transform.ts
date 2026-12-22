@@ -12,6 +12,9 @@ function deepWalk(gap: (t: number) => number, rise: number, a: number, ga: numbe
     return gm < 0 ? [a, m] : deepWalk(gap, rise, a, ga, m, gm, k - 1) ?? deepWalk(gap, rise, m, gm, b, gb, k - 1);
 }
 
+/** The point in work in `projectPoints`. */
+const POINT: [number, number, number] = [0, 0, 0];
+
 /** The camera with what only the engine needs: the tiles that cover the view, the matrices of a tile, the far plane. The page uses `Transform`. */
 export class EngineTransform extends Transform {
     /**
@@ -48,13 +51,34 @@ export class EngineTransform extends Transform {
      * With `out`, the result is written into it and it is returned (on the globe, a new array is still made).
      */
     projectTile(id: TileID, x: number, y: number, meters?: number, out?: [number, number, number]): [number, number, number] {
-        const ws = this.worldSize, n = 2 ** id.z, s = ws / n / EXTENT;
+        const t = this.terms, {ws} = t, n = 2 ** id.z, s = ws / n / EXTENT;
         meters ??= this.heightAt ? this.heightAt((id.x + x / EXTENT) / n, (id.y + y / EXTENT) / n) : this.globeness ? this.elevation : 0;
+        const dx = (id.x + id.w * n) * ws / n - t.mx * ws + x * s, dy = id.y * ws / n - t.my * ws + y * s, up = (meters - this.elevation) * t.ppm;
         if (this.globeness) {
-            const flat = this.view((id.x + id.w * n) * ws / n - this.mx * ws + x * s, id.y * ws / n - this.my * ws + y * s, (meters - this.elevation) * this.pixelsPerMetre);
+            const flat = this.view(dx, dy, up, undefined, t);
             return this.globe!.toScreen(this, (id.x + x / EXTENT) / n, (id.y + y / EXTENT) / n, meters, flat);
         }
-        return this.view((id.x + id.w * n) * ws / n - this.mx * ws + x * s, id.y * ws / n - this.my * ws + y * s, (meters - this.elevation) * this.pixelsPerMetre, out);
+        return this.view(dx, dy, up, out, t);
+    }
+
+    /**
+     * `projectTile` of the first `count` points of `xy` (x and y of each), which all have the height `meters`: it writes the x,
+     * the y and the distance of each into `out`. A number that is not an integer is an object when it is passed to a
+     * function, so text along lines projects its points through these lists (#5071).
+     */
+    projectPoints(id: TileID, xy: Float64Array, count: number, out: Float64Array, meters?: number) {
+        if (this.heightAt || this.globeness) {
+            for (let i = 0; i < count; i++) { const p = this.projectTile(id, xy[i * 2], xy[i * 2 + 1], meters, POINT); out[i * 3] = p[0]; out[i * 3 + 1] = p[1]; out[i * 3 + 2] = p[2]; }
+            return;
+        }
+        // (The same steps as `projectTile` and `view`, in the same order, so that the result is the same to the last bit.)
+        const {ws, mx, my, ppm, d, cos, sin, cp, sp} = this.terms, n = 2 ** id.z, s = ws / n / EXTENT, ox = (id.x + id.w * n) * ws / n - mx * ws, oy = id.y * ws / n - my * ws;
+        const z = ((meters ?? 0) - this.elevation) * ppm, zc = z * cp, zs = z * sp, cx = this.cx, cy = this.cy, r = this.roll * Math.PI / 180, rc = Math.cos(r), rs = Math.sin(r);
+        for (let i = 0; i < count; i++) {
+            const dx = ox + xy[i * 2] * s, dy = oy + xy[i * 2 + 1] * s, rx = cos * dx - sin * dy, ry = sin * dx + cos * dy, depth = d - ry * sp - zc, k = d / depth;
+            const x = rx * k, y = (ry * cp - zs) * k;
+            out[i * 3] = (r ? rc * x + rs * y : x) + cx; out[i * 3 + 1] = (r ? rc * y - rs * x : y) + cy; out[i * 3 + 2] = depth;
+        }
     }
 
     /** The distances of the near and the far plane from the camera, in pixels (the w of a point in clip space). */

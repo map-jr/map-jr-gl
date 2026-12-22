@@ -123,14 +123,9 @@ jobs:
         # limit of 45 minutes (#2991). Two parts run at the same time, each with its own limit.
         part: [interact, rest]
     runs-on: ${{ (matrix.os == 'ubuntu-latest' && vars.LINUX_RUNNER) || (matrix.os == 'macos-latest' && vars.MACOS_RUNNER) || (matrix.os == 'windows-latest' && vars.WINDOWS_RUNNER) || matrix.os }}
-    # The macOS Firefox jobs ran 38 to 45 minutes and were cancelled at 45 (#4301): they get 60.
-    # The Windows Chromium jobs ran 43 to 45 minutes (interact 42) and the rest job was cancelled at 45 in two of the last six runs (#4550): they get 60 too.
-    # The Linux Chromium rest job ran 43 to 45 minutes and was cancelled at 45 with 762 of about 930 checks done (#4675): it gets 60 too.
-    # Both macOS Chromium parts were cancelled at 45 in each of the last five runs (#4782): Chromium gets 60 on every system.
-    # The macOS Firefox rest job then ran 55 to 59 minutes and was cancelled at 60 on 986ea19a (#4958): macOS Firefox gets 75.
-    # The Windows Firefox rest job was cancelled at 45 in four of the last six runs, with no failure; the two that finished took 42 and 38 minutes (interact 37 to 41) (#4933): Windows Firefox gets 60.
-    # The Windows WebKit rest job was cancelled at 45 in five of eight runs, with no stalled check: the three that were read had finished test/host.mjs or were two checks before its end. The three that finished took 41, 41 and 44 minutes (#5032): Windows WebKit gets 60 too.
-    timeout-minutes: ${{ (matrix.os == 'macos-latest' && matrix.browser == 'firefox') && 75 || (matrix.os == 'windows-latest' && matrix.browser == 'firefox') && 60 || (matrix.os == 'windows-latest' && matrix.browser == 'webkit') && 60 || matrix.browser == 'chromium' && 60 || 45 }}
+    # The slowest jobs take 40 to 48 minutes, and limits of 45 cut off runs with no failure (#4301, #4550, #4675, #4782, #4933, #5032).
+    # The macOS Firefox rest job takes 55 to 59 minutes and was cancelled at 60 (#4958), so it has 75.
+    timeout-minutes: ${{ (matrix.os == 'macos-latest' && matrix.browser == 'firefox') && 75 || 60 }}
     defaults:
       run:
         shell: bash

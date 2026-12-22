@@ -6,7 +6,7 @@ import {compileLayer} from '../../src/style/style.ts';
 import {buildTile, toGL, ROOF} from '../../src/tiles/tile.ts';
 import {prepareGeoJSON, prepareSource, sliceGeoJSON} from '../../src/tiles/geojson.ts';
 import {EXTENT} from '../../src/geo/geo.ts';
-import {fourNumbers} from './building-vertices.ts';
+import {fourNumbers, withWallVertices} from './building-vertices.ts';
 
 test('fill-extrusion: every vertex carries the centroid of its own polygon', () => {
     const z = 10, tx = 300, ty = 380, n = 2 ** z;
@@ -15,7 +15,7 @@ test('fill-extrusion: every vertex carries the centroid of its own polygon', () 
     const data = sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: {type: 'MultiPolygon',
         coordinates: [sq(lng, 0.02), sq(lng + 0.1, 0.04)]}} as any), z, tx, ty);
     const ir = buildTile(data, z, [compileLayer({id: 'b', type: 'fill-extrusion', source: 'g', paint: {'fill-extrusion-height': 10}})!], false);
-    const b = fourNumbers(toGL(ir).tile.layers.b);
+    const b = fourNumbers(toGL(withWallVertices(ir)).tile.layers.b);
     assert.ok(b.c, 'the batch has centroids');
     assert.equal(b.c.length, b.v.length / 2);
     const seen = new Map<string, number[]>();
@@ -36,7 +36,7 @@ const z = 15, tx = 17090, ty = 11656;
 const lng = (x: number) => x / 2 ** z * 360 - 180, lat = (y: number) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / 2 ** z))) * 180 / Math.PI;
 const wide = (x1 = 1.9) => prepareSource({type: 'Polygon', coordinates: [[[lng(tx + 0.6), lat(ty + 0.7)], [lng(tx + x1), lat(ty + 0.7)],
     [lng(tx + x1), lat(ty + 0.3)], [lng(tx + 0.6), lat(ty + 0.3)], [lng(tx + 0.6), lat(ty + 0.7)]]]}, {buffer: 128});
-const building = (x: number, x1?: number) => fourNumbers(toGL(buildTile(sliceGeoJSON(wide(x1), z, x, ty), z, [compileLayer({id: 'b', type: 'fill-extrusion', source: 'g', paint: {'fill-extrusion-height': 10}})!], false)).tile.layers.b);
+const building = (x: number, x1?: number) => fourNumbers(toGL(withWallVertices(buildTile(sliceGeoJSON(wide(x1), z, x, ty), z, [compileLayer({id: 'b', type: 'fill-extrusion', source: 'g', paint: {'fill-extrusion-height': 10}})!], false))).tile.layers.b);
 
 // MapLibre GL JS lifts each piece of a polygon by the ground at the centroid of the piece in its tile, so the centroid
 // lies in the elevation tile under that tile (#2287). A GeoJSON source does the same.

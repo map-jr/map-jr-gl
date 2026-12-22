@@ -9,7 +9,7 @@ import {compileLayer} from '../../src/style/style.ts';
 import {LINE_VERTEX, buildTile, globeBuild, globeGrid, tessellate as tessellateCut, toGL as toGLCut, type Batch, type GLBatch, type GlobeBuild} from '../../src/tiles/tile.ts';
 import {NORTH_POLE, SOUTH_POLE, cutFill, cutLine, cutRings, globeFill} from '../../src/tiles/subdivide.ts';
 import {sphere} from '../../src/geo/globe.ts';
-import {fourNumbers} from './building-vertices.ts';
+import {fourNumbers, wallVertices, withWallVertices, withoutDistances} from './building-vertices.ts';
 
 const bytes = new Uint8Array(readFileSync(new URL('../fixtures/14-4823-6160.pbf', import.meta.url)));
 const layers = [
@@ -22,7 +22,7 @@ const layers = [
 const cut = (globe?: GlobeBuild) => globe && {...globe, cutFill, cutLine, cutRings, globeFill};
 const tessellate = (b: Batch, globe?: GlobeBuild) => tessellateCut(b, cut(globe));
 const toGL = (ir: Parameters<typeof toGLCut>[0], globe?: GlobeBuild) => toGLCut(ir, cut(globe));
-const tile = (globe?: GlobeBuild) => toGL(buildTile(bytes, 14, layers, false), globe).tile as any;
+const tile = (globe?: GlobeBuild) => toGL(withWallVertices(buildTile(bytes, 14, layers, false)), globe).tile as any;
 const square = (x0: number, y0: number, x1: number, y1: number, hole?: number[]): Batch => ({type: 'fill', antialias: false,
     geom: {coords: Int16Array.from([x0, y0, x1, y0, x1, y1, x0, y1, ...hole ?? []]), ringEnds: Uint32Array.from(hole ? [4, 8] : [4]), featEnds: Uint32Array.from([hole ? 2 : 1])}});
 const area = (pos: ArrayLike<number>, idx: ArrayLike<number>, skip = (_: number) => false) => {
@@ -54,7 +54,7 @@ test('globe: a tile without globe is byte for byte what it was before the cut ex
     // #1806, which starts the line distance of a polygon ring with its closing segment.)
     // (The hash is of the batches before `cellsOf` sorts their triangles by cell and adds `cells`: test/unit/cells.test.ts
     // checks that the tile has the same triangles after that step.)
-    const h = createHash('sha256'), ir = buildTile(bytes, 14, layers, false), flat = {layers: Object.fromEntries(Object.entries(ir.layers).map(([id, b]) => [id, fourNumbers(tessellate(b))]))};
+    const h = createHash('sha256'), ir = withWallVertices(buildTile(bytes, 14, layers, false)), flat = {layers: withoutDistances(Object.fromEntries(Object.entries(ir.layers).map(([id, b]) => [id, fourNumbers(tessellate(b))])))};
     assert.deepEqual(Object.keys(flat.layers).sort(), Object.keys(tile().layers).sort());
     // (A field that is undefined carries no data, and is left out: #2075 gave a line and a building such fields. The
     // code of main before #2075 gives the same hash.)
@@ -179,6 +179,7 @@ test('globe: a building has a roof cut along the grid and a wall under every pie
     // A square across the whole tile with a hole, 8 cells a side: the edges of the roof and the walls are at most one
     // cell long, the roof keeps its area, and a Mercator tile is built as before (one wall per edge).
     const b = {...square(0, 0, 4096, 4096, [1024, 1024, 1024, 3072, 3072, 3072, 3072, 1024]), height: Float32Array.from([30])};
+    wallVertices({b});
     const flat = fourNumbers(tessellate(b)), cut = fourNumbers(tessellate(b, {grid: 8}));
     const walls = (t: any) => Array.from({length: t.v.length / 4}, (_, i) => i).filter(i => t.v[i * 4 + 3] !== -1);
     assert.equal(walls(flat).length, 8 * 4);
