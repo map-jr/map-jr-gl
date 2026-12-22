@@ -1491,8 +1491,9 @@ export class GLRenderer {
 
     /**
      * Whether the plain icons of a layer read single texels (NEAREST) instead of filtering: the icons are not scaled or
-     * turned (`icon-size` 1 and `icon-rotate` 0 for the layer, with no zoom function or expression) and the map is still,
-     * flat and not tilted. MapLibre GL JS decides this per draw call in the same way (`atlasInterpolation`). A distance
+     * turned (`icon-size` 1 and `icon-rotate` 0 for the layer, with no zoom function or expression) and the map is still and
+     * not tilted. This holds on the globe too, where the perspective makes an icon smaller: MapLibre GL JS decides this per
+     * draw call in the same way (`atlasInterpolation`), and a filtered icon there had soft edges that it does not draw. A distance
      * field is always filtered, and an image whose pixel ratio is not the map's is too (see `fillIcons`).
      */
     /** Whether `icon-pitch-alignment` or `text-pitch-alignment` is `map` once `auto` is resolved: it follows the rotation alignment, which is `map` along a line. */
@@ -1501,7 +1502,7 @@ export class GLRenderer {
     }
     private iconNearest(L: CompiledLayer, tr: Transform, moving?: boolean) {
         const {iconSize: z, iconRotate: r, iconPitch: pitch, iconAlign: align} = L.p, k = tr.zoom;
-        return !moving && !tr.pitch && !tr.globeness && !this.pitchesWithMap(L, k, pitch.eval(k), align.eval(k)) && !z.dd && !z.zoom && z.eval(k) === 1 && !r.dd && !r.zoom && r.eval(k) === 0;
+        return !moving && !tr.pitch && !this.pitchesWithMap(L, k, pitch.eval(k), align.eval(k)) && !z.dd && !z.zoom && z.eval(k) === 1 && !r.dd && !r.zoom && r.eval(k) === 0;
     }
 
     /** The style's sprite sheet (icons for symbol layers). `scale` is its pixel density. */
