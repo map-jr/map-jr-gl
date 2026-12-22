@@ -83,8 +83,8 @@ A position in an event is `[lng, lat]`, and a box is `[[west, south], [east, nor
 - `remove` fires during [`destroy()`](map.md#destroy), before the pending queries reject.
 - `load` and `idle` wait until each image that is given as SVG text, and each variant of an SVG template, is drawn
   for the first time, for at most 10 s. Later changes of an image do not delay them. After the map starts again (a lost
-  WebGL context, or a move to the main thread), `idle` waits in the same way until the images are drawn again. They do not wait for the file of
-  an image that is given as a URL.
+  WebGL context, or a move to the main thread), `idle` waits in the same way until the images are drawn again. Neither
+  event waits for the file of an image that is given as a URL.
 - `idle` waits for the tiles of the view. A tile whose request fails with a network error or an HTTP status 408, 429 or 5xx
   is handled as follows:
   - It is requested again after 0.5 s, 1 s and 2 s. The first failure fires `error`, and the retries fire none.
