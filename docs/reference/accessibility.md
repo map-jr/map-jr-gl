@@ -33,7 +33,7 @@ const map = createMap('map', {
 ```
 
 In `@map-jr/map-jr-gl/maplibre-compat`, `map.keyboard.disable()` turns the keys off. The main API has no setting that turns off only the keys.
-[`interactive: false`](../reference/description.md) of the description turns off the keys, the mouse and touch.
+[`interactive: false`](description.md) of the description turns off the keys, the mouse and touch.
 
 ## Move a draggable marker with the keyboard
 
@@ -59,7 +59,7 @@ default pin or with an element of your own. With the focus on the element:
 | A draggable marker in either entry | `tabindex="0"` while it is draggable, unless the element has a `tabindex` of its own. The marker removes the `tabindex` that it set when it is no longer draggable and has no popup. |
 | The SVG of the server renderer | `role="img"` and the `aria-label` from the option `label`. The default is "Map". |
 
-To change the names of the controls, the popup and the marker, set [`locale`](../reference/description.md#locale) of the description, or the option
+To change the names of the controls, the popup and the marker, set [`locale`](description.md#locale) of the description, or the option
 `locale` of `new Map()` in `@map-jr/map-jr-gl/maplibre-compat`. Both take the keys of MapLibre GL JS, such as
 `'Popup.Close'`.
 
@@ -84,7 +84,7 @@ To move the focus into such a popup, give an element of its content `tabindex="0
 ## Larger labels
 
 The map does not follow the text size of the browser or of the system, because its labels are drawn in the canvas.
-To show larger labels to a reader who asks for them, set [`scaleFactor`](../reference/description.md#scalefactor) of
+To show larger labels to a reader who asks for them, set [`scaleFactor`](description.md#scalefactor) of
 the description. It draws the text and the icons of every symbol layer that many times larger and places the labels
 again, so that larger labels do not overlap. A change does not load the style again.
 
@@ -106,7 +106,7 @@ In `@map-jr/map-jr-gl/maplibre-compat`, `map.setScaleFactor(1.5)` does the same.
 
 - **Symbol layers are part of the canvas.** Assistive technology cannot read them. When the places on the map carry
   information that a user needs, show the same information in the page, for example as a list next to the map. For
-  a few places, use [`overlay`](markers-and-popups.md) in `@map-jr/map-jr-gl` or `Marker` in
+  a few places, use [`overlay`](../guide/markers-and-popups.md) in `@map-jr/map-jr-gl` or `Marker` in
   `@map-jr/map-jr-gl/maplibre-compat`, which are elements of the page.
 - **The server renderer draws one image.** A screen reader reads its label and not the names on it. Pass a `label`
   that says what the map shows, such as "Map of the hotels in Bern". The `ssr` prop of the Vue component passes no
@@ -116,6 +116,6 @@ In `@map-jr/map-jr-gl/maplibre-compat`, `map.setScaleFactor(1.5)` does the same.
 
 ## See also
 
-- [Markers and popups](markers-and-popups.md) for elements of the page on the map.
-- [Controls](controls.md) for the buttons of the map.
-- [`RenderOptions`](../reference/server.md#renderoptions) for the option `label` of the server renderer.
+- [Markers and popups](../guide/markers-and-popups.md) for elements of the page on the map.
+- [Controls](../guide/controls.md) for the buttons of the map.
+- [`RenderOptions`](server.md#renderoptions) for the option `label` of the server renderer.

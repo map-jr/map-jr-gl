@@ -25,11 +25,8 @@ sections:
       - animation.md
       - terrain.md
       - globe.md
-      - loading.md
-      - browser-support.md
-      - accessibility.md
-      - size-and-speed.md
       - server-rendering.md
+      - deploy.md
   - title: Recipes
     folder: recipes
     pages:
@@ -64,6 +61,10 @@ sections:
       - react.md
       - svelte.md
       - element.md
+      - loading.md
+      - browser-support.md
+      - size-and-speed.md
+      - accessibility.md
       - maplibre-compat.md
       - maplibre-differences.md
   - title: Migrate

@@ -142,13 +142,13 @@ The `stats` event gives the frames per second and the work for each frame.
 
 ### `supported()`
 
-A function of the module. It returns `false` in a browser without WebGL2. MapLibre GL JS has no such function. A map that cannot start fires one `error` and shows a message in the container (the class is `map-jr-unavailable`). See [A browser without WebGL2](../guide/browser-support.md).
+A function of the module. It returns `false` in a browser without WebGL2. MapLibre GL JS has no such function. A map that cannot start fires one `error` and shows a message in the container (the class is `map-jr-unavailable`). See [A browser without WebGL2](browser-support.md).
 
 ### Controls without a CSS file
 
 The library adds the styles for its controls to the root node of the container, so a map inside a shadow root has styled controls. You change the colors with `--map-control-*` custom properties. The rules for the buttons and links of the controls use one class of specificity, as in MapLibre GL JS, so a page rule for `button`, `a` or `svg` does not change them and a page rule for a button needs two classes.
 
-The other rules (the groups, the attribution, the scale, the icons) have no specificity, so a page rule with one class, such as `.maplibregl-ctrl-group {background: #010101}`, wins. The map option `nonce` sets the nonce of a strict `style-src` on the `<style>` element that a browser without constructed style sheets gets. See [Content Security Policy](../guide/loading.md#content-security-policy).
+The other rules (the groups, the attribution, the scale, the icons) have no specificity, so a page rule with one class, such as `.maplibregl-ctrl-group {background: #010101}`, wins. The map option `nonce` sets the nonce of a strict `style-src` on the `<style>` element that a browser without constructed style sheets gets. See [Content Security Policy](loading.md#content-security-policy).
 
 ### The look of the controls
 
@@ -428,7 +428,7 @@ One difference stays: `extend()` replaces the corners of the bounds with new `Ln
   its worker and its attribution.
 - This library also passes the HTML of `Popup.setHTML` through that policy. Without a policy, it uses its own policy
   `map-jr-gl` for its icons, its attribution and its worker files, so that such a page works with no call. See
-  [Trusted Types](../guide/loading.md#trusted-types).
+  [Trusted Types](loading.md#trusted-types).
 
 ### Private members that wrappers read
 

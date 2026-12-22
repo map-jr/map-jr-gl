@@ -80,7 +80,7 @@ ignores a change in a later description. To change one, destroy the map and crea
 | `antialias` | `boolean \| null` | `false` | Whether the canvas uses multisample antialiasing. |
 | [`attribution`](#attribution) | `false \| `[`AttributionOptions`](#attributionoptions)` \| null` | | The options of the built-in attribution (`{compact, customAttribution}`), or `false` to hide it when the page shows the credits itself. |
 | [`hash`](#hash) | `boolean \| string \| null` | `false` | `true` keeps the view in the hash of the URL (`#zoom/lat/lng/bearing/pitch`), and a string keeps it in the parameter of that name. |
-| `nonce` | `string \| null` | | The nonce of a [Content Security Policy](../guide/loading.md#content-security-policy) with `style-src 'nonce-…'`, for the style sheet of the map. |
+| `nonce` | `string \| null` | | The nonce of a [Content Security Policy](loading.md#content-security-policy) with `style-src 'nonce-…'`, for the style sheet of the map. |
 <!-- ref:MapSetup:end -->
 
 ## `style`
@@ -690,7 +690,7 @@ createMap('map', {
   not wait for a loop.
 - The code of the animations loads on demand, with one request, at the first item of `animations`, the first
   [`live`](#live) source or the first [`follow`](#follow-and-onfollowend). A map without them does not request it. See
-  [Loading](../guide/loading.md).
+  [Loading](loading.md).
 
 ### `LayerAnimation`
 
@@ -1777,7 +1777,7 @@ therefore differ in the other work:
 A map whose container is in another window (`window.open` or Document Picture-in-Picture) draws new data also while the
 page that made it is hidden, when it draws in a worker. Its loops of `animations` stop.
 
-`renderer` of [the state of the map](state.md#mapstate) is the thread that draws. See [Loading](../guide/loading.md) for the worker file and how the map loads it.
+`renderer` of [the state of the map](state.md#mapstate) is the thread that draws. See [Loading](loading.md) for the worker file and how the map loads it.
 
 ## `attribution`
 

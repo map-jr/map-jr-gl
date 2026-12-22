@@ -263,8 +263,8 @@ Keep the version in the URL, so that a new release cannot change your page. See
 ## Where to go next
 
 - [Markers and popups](markers-and-popups.md)
-- [Data that changes](data.md)
-- [The view and the camera](view-and-camera.md)
-- [Query the data of a map](../recipes/query.md), with or without a map on the page
-- [Browser support](browser-support.md), with a check for browsers that cannot show a map
-- [Content Security Policy](loading.md#content-security-policy), for a page that has one
+- [Show your data](data.md)
+- [Clicks, hover and queries](clicks-and-queries.md), with or without a map on the page
+- [Move the map](view-and-camera.md)
+- [Styles and dark mode](color-scheme.md)
+- [Deploy your map](deploy.md), for a Content Security Policy, a CDN, older browsers and accessibility

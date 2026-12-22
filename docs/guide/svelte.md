@@ -217,7 +217,7 @@ export async function load() {
 ```
 
 The picture needs an element with `position: relative`. The `catch` keeps the page working when the server cannot load the
-style. See [Server rendering](server-rendering.md) to set the size of the picture, support dark mode and cache the picture.
+style. See [Render on the server](server-rendering.md) to set the size of the picture, support dark mode and cache the picture.
 
 ## Example: a store finder
 

@@ -80,8 +80,8 @@ changes.
 - Name a value by what it is ("an SVG string"), not by how the code recognizes it.
 - When two settings conflict, say which one wins: "`view` overrides `initialView`".
 - When you say that something does not happen, say how to get it.
-- Put a link on the words that it explains. To send the reader to another page, write "See [Server rendering](guide/server-rendering.md)
-  to set the size of the picture", and not "[Server rendering](guide/server-rendering.md) has the size of the picture".
+- Put a link on the words that it explains. To send the reader to another page, write "See [Render on the server](guide/server-rendering.md)
+  to set the size of the picture", and not "[Render on the server](guide/server-rendering.md) has the size of the picture".
 - US spelling.
 
 ## Length

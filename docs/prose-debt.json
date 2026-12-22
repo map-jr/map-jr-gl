@@ -1,28 +1,23 @@
 {
-  "docs/guide/accessibility.md": {
-    "words": 965,
-    "comments": 17,
-    "findings": 10
-  },
-  "docs/guide/browser-support.md": {
-    "words": 710,
-    "comments": 14,
-    "findings": 8
-  },
-  "docs/guide/loading.md": {
-    "words": 3519,
-    "comments": 108,
-    "findings": 51
-  },
-  "docs/guide/server-rendering.md": {
-    "words": 4163,
-    "comments": 118,
-    "findings": 56
-  },
-  "docs/guide/size-and-speed.md": {
-    "words": 871,
+  "docs/migrate/compat-to-main-api.md": {
+    "words": 956,
     "comments": 0,
-    "findings": 5
+    "findings": 6
+  },
+  "docs/migrate/from-maplibre.md": {
+    "words": 1044,
+    "comments": 29,
+    "findings": 13
+  },
+  "docs/migrate/prompt.md": {
+    "words": 122,
+    "comments": 37,
+    "findings": 2
+  },
+  "docs/migrate/wrappers.md": {
+    "words": 726,
+    "comments": 1,
+    "findings": 8
   },
   "docs/recipes/drag-feature.md": {
     "words": 286,
@@ -79,24 +74,14 @@
     "comments": 456,
     "findings": 3
   },
-  "docs/migrate/compat-to-main-api.md": {
-    "words": 956,
-    "comments": 0,
-    "findings": 6
+  "docs/reference/accessibility.md": {
+    "words": 965,
+    "comments": 17,
+    "findings": 10
   },
-  "docs/migrate/from-maplibre.md": {
-    "words": 1044,
-    "comments": 29,
-    "findings": 13
-  },
-  "docs/migrate/prompt.md": {
-    "words": 122,
-    "comments": 37,
-    "findings": 2
-  },
-  "docs/migrate/wrappers.md": {
-    "words": 726,
-    "comments": 1,
+  "docs/reference/browser-support.md": {
+    "words": 710,
+    "comments": 14,
     "findings": 8
   },
   "docs/reference/controls.md": {
@@ -134,6 +119,11 @@
     "comments": 60,
     "findings": 58
   },
+  "docs/reference/loading.md": {
+    "words": 3519,
+    "comments": 108,
+    "findings": 51
+  },
   "docs/reference/map.md": {
     "words": 4107,
     "comments": 14,
@@ -163,6 +153,11 @@
     "words": 11408,
     "comments": 35,
     "findings": 176
+  },
+  "docs/reference/size-and-speed.md": {
+    "words": 871,
+    "comments": 0,
+    "findings": 5
   },
   "docs/reference/state.md": {
     "words": 726,

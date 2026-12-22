@@ -183,7 +183,7 @@ export function partsComing(o: LoadOptions, workers: {postMessage(m: unknown): v
  * Referer, and Chromium does not give it the policy of a `<meta name="referrer">`. The policy is that of the last such
  * element with a valid value (of the old values, only `never` is read). A `Referrer-Policy` header of the page cannot be
  * read here: Chromium then sends the requests of the workers under the default policy, and Firefox and WebKit apply the
- * header (docs/guide/loading.md).
+ * header (docs/reference/loading.md).
  */
 export function pageReferrer(): [string, string] | undefined {
     if (!globalThis.document) return;

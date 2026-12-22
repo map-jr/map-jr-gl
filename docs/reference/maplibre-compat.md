@@ -60,7 +60,7 @@ available, and of the types that differ.
 | `fontFamily` | `string` | `'"Noto Sans", "Helvetica Neue", Arial, sans-serif'` | The CSS font family for labels that have no glyph file and no web font. |
 | `loadingGrid` | `boolean \| string` | `false` | Whether the map draws a faint grid where it has no tile to draw yet: see [`loadingGrid`](description.md#loadinggrid) of the main API. `setLoadingGrid` changes it. |
 | `scaleFactor` | `number` | `1` | How many times larger the map draws the text and the icons of every symbol layer: see [`scaleFactor`](description.md#scalefactor) of the main API. `setScaleFactor` changes it. |
-| `nonce` | `string` | | The nonce of a [Content Security Policy](../guide/loading.md#content-security-policy) with `style-src 'nonce-…'`. |
+| `nonce` | `string` | | The nonce of a [Content Security Policy](loading.md#content-security-policy) with `style-src 'nonce-…'`. |
 
 These options of MapLibre GL JS have no effect: `canvasContextAttributes` other than `antialias`, `logoPosition`,
 `fadeDuration` other than 300, `pitchWithRotate: false`, `terrainSkirtLength` as a number, `localIdeographFontFamily` (also in the
@@ -412,7 +412,7 @@ them.
 | `addProtocol`, `removeProtocol` | Add and remove a function of the page that loads the URLs that start with a name. |
 | `addProjection`, `removeProjection`, `importScriptInWorkers` | Register a projection, and run the script that sets the projection handler of the workers. A projection without `tileMatrixSet` is only in this library. See [`addProjection`](exports.md#addprojection). |
 | `supported()` | Only in this library: returns `false` in a browser without WebGL2. |
-| `configure(options)` | Only in this library: sets how the library loads its workers. See [Loading](../guide/loading.md). |
+| `configure(options)` | Only in this library: sets how the library loads its workers. See [Loading](loading.md). |
 | `setWorkerUrl`, `getWorkerUrl` | Set and read the URL of the worker file of this library. A URL of the worker file of MapLibre GL JS is ignored. |
 | `setWorkerCount`, `getWorkerCount` | Set and read the number of tile workers. |
 | `now()`, `setNow(ms)`, `restoreNow()`, `isTimeFrozen()` | The clock of MapLibre GL JS that plugins import. `now()` returns `performance.now()` or the frozen time. The animations of the map follow it, as in MapLibre GL JS. |
@@ -525,9 +525,9 @@ page, also to the maps of `@map-jr/map-jr-gl` on the same page.
   `setHTML` through its policy.
 - The icons of the controls and the marker, the attribution and the URLs of the worker files go through the policy
   too. Without one, the library uses its own policy `map-jr-gl` for them (see
-  [Trusted Types](../guide/loading.md#trusted-types)).
+  [Trusted Types](loading.md#trusted-types)).
 - The workers do not use the policy of `setTrustedTypesPolicy`: they use the policy `map-jr-gl`, so a `trusted-types`
-  directive must allow `map-jr-gl` (see [Trusted Types](../guide/loading.md#trusted-types)).
+  directive must allow `map-jr-gl` (see [Trusted Types](loading.md#trusted-types)).
 
 ## Exports of `maplibre-gl` that the entry lacks
 

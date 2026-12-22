@@ -30,7 +30,7 @@ if (supported()) {
 ```
 
 `@map-jr/map-jr-gl/maplibre-compat` exports `supported()` too. See
-[A browser without WebGL2](../reference/create-map.md#a-browser-without-webgl2) to change the text that the map shows.
+[A browser without WebGL2](create-map.md#a-browser-without-webgl2) to change the text that the map shows.
 
 ## What each renderer needs
 
@@ -47,7 +47,7 @@ The worker renderer draws the map in a worker, and the main-thread renderer draw
 | CSS color names, such as `"red"` in a style or in the properties of a feature | `OffscreenCanvas` with a 2d context in a worker | The tile workers load one more file, `map-jr-gl-worker-colors.js`. The colors are the same. |
 
 The map also changes to the main thread after it started when the worker renderer fails, for example when it loses
-its WebGL context twice within 10 seconds. See [A lost WebGL context](../reference/events.md#a-lost-webgl-context) for each case.
+its WebGL context twice within 10 seconds. See [A lost WebGL context](events.md#a-lost-webgl-context) for each case.
 
 To read the renderer that the map uses, read `map.state.get().renderer` in `@map-jr/map-jr-gl`, or `map.renderer` in
 `@map-jr/map-jr-gl/maplibre-compat`. The state has the value once the map has loaded, and `undefined` before. The
@@ -104,4 +104,4 @@ per second there than over https. To test on a phone, serve the page over https.
 
 - [Loading](loading.md) for the option `renderer` and what happens when a worker cannot start.
 - [Size and speed](size-and-speed.md) for the speed of each browser of the workflow.
-- [Quick start](getting-started.md) to show a first map.
+- [Quick start](../guide/getting-started.md) to show a first map.

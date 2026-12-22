@@ -49,7 +49,7 @@ export function statusBlock(f) {
 }
 
 /**
- * The size table of docs/guide/size-and-speed.md: the sizes of the status block, with no links, because the links of
+ * The size table of docs/reference/size-and-speed.md: the sizes of the status block, with no links, because the links of
  * the README do not lead anywhere from that page.
  * @param f the figures of docs/status.json, as for `statusBlock`.
  */
@@ -98,7 +98,7 @@ export function speedFigures(show) {
  * @param speed `date`, `commit`, `maplibre` (the version that the run measured, when it recorded one) and `rows`. A row has `system`, `browser` and, for each key of `speedMeasures`, the
  * pair `{maplibre, mapJr}` or null when the run has no result for it.
  * @param installed the version of MapLibre GL JS in node_modules, for a run that recorded none.
- * @param options `page: true` for docs/guide/size-and-speed.md, whose first sentence has no date and no commit.
+ * @param options `page: true` for docs/reference/size-and-speed.md, whose first sentence has no date and no commit.
  */
 export function speedBlock(speed, installed, {page = false} = {}) {
     // The version that the run measured, or the installed one for results of a run that did not record it (#2765).

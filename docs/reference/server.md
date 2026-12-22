@@ -722,7 +722,7 @@ draws: each pixel mixes the colors of the two stops of `color-relief-color` arou
 image has `color-relief-opacity`.
 
 The images of a hillshade are large, because a hillshade has fine detail that PNG does not compress well:
-[Size and speed](../guide/size-and-speed.md#download-size) gives the size of one tile and of a view.
+[Size and speed](size-and-speed.md#download-size) gives the size of one tile and of a view.
 
 - An elevation tile follows the rule of a raster tile in the [table of errors](#rendertosvg). When the source is also
   that of 3D terrain, a tile that fails gives the warning E3212 of 3D terrain and is drawn as the part of an ancestor.
@@ -759,8 +759,7 @@ render function, the mean width of the line on the screen, and its dashes have o
 
 A raster tile can be up to about 15 px off at pitch 60. In a very high pitch with a tile far past the `maxzoom` of its
 source, some parts of the tile are left out and the background shows there. A tile more than about 14 levels past its
-`maxzoom` can leave the bottom of the view empty. A tile is cut into cells and halved at most 1024 times, and a cell
-that is still far off then is left out.
+`maxzoom` can leave the bottom of the view empty.
 
 A view shows the horizon above a pitch of about 72 degrees, so `maxPitch` must be above its default of 60. The render
 then draws the `sky` of the style as a gradient above the horizon, from `sky-color` to `horizon-color`. A style
@@ -901,11 +900,9 @@ The SVG is in a box with `position: absolute; inset: 0; overflow: hidden`, and b
   same part of the bounds. A new size of the element after the hand-off fits the bounds again, unless the map has
   moved since it started.
 
-The ids of the SVG differ between maps, so two first views can share a page. With a chance of about 1 in 1,296, two
-different first views on one page get the same ids, and parts of the second one are cut off, missing or drawn with
-the shapes of the first until the live map replaces it.
+The ids of the SVG differ between maps, so two first views can share a page.
 
-The guide [Server rendering](../guide/server-rendering.md#show-the-first-view-before-the-script-runs) shows the cases.
+See [Render on the server](../guide/server-rendering.md) for examples.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
@@ -995,7 +992,7 @@ Without `controls`, the HTML has the credits in a plain box and no controls. Wit
   takes over. Until then the controls of the map are hidden, and they are in the same places as the markup.
 
 The buttons of the markup do nothing until the map takes over. The
-[guide](../guide/server-rendering.md#controls-in-the-first-view) shows an example.
+[guide](../guide/server-rendering.md#show-controls-and-dark-mode-in-the-picture) shows an example.
 
 **Returns** a promise of a [`FirstViewResult`](#firstviewresult). The promise rejects in the cases of
 [`renderToSVG`](#rendertosvg).
@@ -1177,7 +1174,7 @@ renderToImage(options: ImageOptions): Promise<ImageResult>
 ```
 
 Draws the view as a JPEG, WebP or PNG image with `rasteriser`. It always embeds raster tiles and the icon sheet,
-because the rasterizer cannot load linked images, so `ImageOptions` has no `inlineImages`. A JavaScript caller that passes it gets a warning once. The default of
+because the rasterizer cannot load linked images, so `ImageOptions` has no `inlineImages`. The default of
 `highDensity` is `true` when `pixelRatio` is more than 1, and a value that you pass overrides it.
 
 | Name | Type | Default | Description |
@@ -1205,6 +1202,43 @@ The size of the image in pixels is `width` and `height` times `pixelRatio`, each
 <!-- ref:ImageOptions:end -->
 
 The image has no accessible name, so `label` has no effect.
+
+### Images on Cloudflare Workers
+
+Use the WebAssembly build of Takumi, `@takumi-rs/wasm`, and start it once for each instance of the Worker. Use the
+format `'jpeg'` or `'png'`, because this build writes only large, lossless WebP images.
+
+```js
+import {renderToImage} from '@map-jr/map-jr-gl/server';
+import init, {Renderer} from '@takumi-rs/wasm';
+import wasm from '@takumi-rs/wasm/takumi_wasm_bg.wasm';
+
+let rasteriser;
+
+export default {
+  async fetch() {
+    if (!rasteriser) {
+      await init({module_or_path: wasm});
+      rasteriser = new Renderer();
+    }
+    const {image, contentType} = await renderToImage({
+      style: 'https://styles.map-jr.org/1/elevation-zero.json',
+      center: [-74.0065, 40.7085],
+      zoom: 14.3,
+      width: 800,
+      height: 500,
+      rasteriser,
+      format: 'jpeg',
+    });
+    return new Response(image, {headers: {'content-type': contentType}});
+  },
+};
+```
+
+### Memory of a server that creates images
+
+A Node.js server that creates many images can use 400 MB of memory. On Linux, set the environment variable
+`MALLOC_ARENA_MAX=2` to use less, and limit how many renders run at once.
 
 ### `ImageResult`
 

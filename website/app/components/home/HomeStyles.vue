@@ -21,7 +21,7 @@ const points: {icon: string; title: string; to?: string; link?: string; text: st
         text: 'Each style has a light and a dark branch. With the automatic color scheme, the map, its controls and its popups follow the setting of the system, and the map loads no second style.'},
     {icon: 'i-lucide-shield', title: 'Road shields of more than 70 countries',
         text: 'The styles draw the road shields of 780 networks in more than 70 countries and territories on six continents, with no setup. Each shield has the shape and the colors of the real sign, from the shield definitions of OSM Americana.'},
-    {icon: 'i-lucide-server', title: 'A small first view', to: '/guide/server-rendering', link: 'Server rendering',
+    {icon: 'i-lucide-server', title: 'A small first view', to: '/guide/server-rendering', link: 'Render on the server',
         text: 'Each layer says in its metadata what the server renderer keeps of it for the first view. The server renderer draws that view as SVG into the page.', more: {to: '/ssr', link: 'Tune the first view'}},
 ];
 </script>

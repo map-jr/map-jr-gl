@@ -35,7 +35,7 @@ const banned = [
     [/(?<![\w&/])#\d{2,}\b/, 'has an issue or pull request number. The issue has the history.'],
     [/\b[Cc]hecked:|\bseen in\b|\bmeasured\b/, 'gives a test log as evidence. State the fact.'],
     [/\b[Uu]p to version \d|\b[Bb]efore version \d|\bno longer exists\b/, 'tells history. CHANGELOG.md has it.'],
-    [/\b\d+(?:\.\d+)? KB\b/, 'has a size in bytes. guide/size-and-speed.md is the home of sizes.'],
+    [/\b\d+(?:\.\d+)? KB\b/, 'has a size in bytes. reference/size-and-speed.md is the home of sizes.'],
     [/\b(?:simply|blazing|obviously)\b/i, 'uses a word that the writing rules exclude.'],
 ];
 /** The variant that a line names (`**Vue**`, or **`<map-jr>`**), or undefined for any other line. */
@@ -64,7 +64,7 @@ for (const file of files) {
     const rel = path.relative(root, file);
     const find = (line, what) => findings.push(`${rel}:${line + 1}: ${what}`);
     const lines = readFileSync(file, 'utf8').split('\n');
-    const sizes = rel.endsWith(path.join('guide', 'size-and-speed.md'));
+    const sizes = rel.endsWith(path.join('reference', 'size-and-speed.md'));
     let fence = false, h1 = 0, callouts = 0, lastCallout = -9, paragraph = [], paragraphStart = 0;
     // The code of the open fence with its language and its line, the `##` section, and whether an example block is open.
     let code = [], lang = '', takes = [], fenceLine = 0, section = '', copied = false, ownOrder = false;

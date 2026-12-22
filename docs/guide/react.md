@@ -229,7 +229,7 @@ export default async function Page() {
 ```
 
 `firstViewOptions` takes the same fields as the props of the map, so that the picture and the map look the same. The `catch`
-keeps the page working when the server cannot load the style. See [Server rendering](server-rendering.md) to set the size of
+keeps the page working when the server cannot load the style. See [Render on the server](server-rendering.md) to set the size of
 the picture, support dark mode and cache the picture.
 
 ## Example: a store finder

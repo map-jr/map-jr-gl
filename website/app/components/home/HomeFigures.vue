@@ -28,14 +28,14 @@ const number = 'home-figure-number font-sans text-3xl/tight font-semibold text-p
       <template #leading><p :class="number" data-home-smaller>{{ smaller('main') }} smaller</p></template>
       <template #title>download than MapLibre GL JS</template>
       <template #description>A map with <code>@map-jr/map-jr-gl</code> downloads <span data-home-size>{{ kb(home.sizes.main.total) }}</span> KB (gzip), and one with <code>@map-jr/map-jr-gl/maplibre-compat</code> {{ kb(home.sizes.compat.total) }} KB ({{ smaller('compat') }} smaller). MapLibre GL JS {{ site.maplibre.version }} downloads {{ kb(home.sizes.maplibre.total) }} KB.</template>
-      <template #footer><UButton to="/guide/size-and-speed" variant="link" trailing-icon="i-lucide-arrow-right" class="px-0">Size and speed</UButton></template>
+      <template #footer><UButton to="/reference/size-and-speed" variant="link" trailing-icon="i-lucide-arrow-right" class="px-0">Size and speed</UButton></template>
     </UPageCard>
 
     <UPageCard variant="ghost" :as="{title: 'h3'}" :ui="card" data-figure="speed">
       <template #leading><p :class="number">{{ percent(home.speed.loadRatio[0]!) }} to {{ percent(home.speed.loadRatio[1]!) }}</p></template>
       <template #title>of the time of MapLibre GL JS to idle</template>
       <template #description>The map draws in a worker, so the page stays free while it loads and moves. The figure is from {{ home.speed.rows }} browsers on {{ home.speed.systems }} systems on {{ home.speed.date }}.</template>
-      <template #footer><UButton to="/guide/size-and-speed#speed-in-browsers" variant="link" trailing-icon="i-lucide-arrow-right" class="px-0">Speed in browsers</UButton></template>
+      <template #footer><UButton to="/reference/size-and-speed#speed-in-browsers" variant="link" trailing-icon="i-lucide-arrow-right" class="px-0">Speed in browsers</UButton></template>
     </UPageCard>
 
     <UPageCard variant="ghost" :as="{title: 'h3'}" :ui="card" data-figure="render-tests">

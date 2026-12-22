@@ -28,7 +28,7 @@ that this page lists. The page is written for an application that uses MapLibre 
    ```
 
 3. Remove the CSS file and the worker file of MapLibre GL JS. The library adds its own styles and loads its own
-   worker file. See [Loading](../guide/loading.md) for a page with a Content Security Policy or files on a CDN.
+   worker file. See [Deploy your map](../guide/deploy.md) for a Content Security Policy or a CDN.
 
    Before:
 

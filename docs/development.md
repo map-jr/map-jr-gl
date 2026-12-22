@@ -1103,7 +1103,7 @@ the tag `v<version>`, and makes the release on GitHub. Nobody pushes a tag or ma
    [the style guide](style-guide.md), and each of these pull requests gets a review by a reviewer that did not write
    it, against the style guide and the changelog, before it merges.
 5. **Open a pull request for the release** (`docs/release-0.4.0`). It changes `"version"` in `package.json`, adds
-   the section `## 0.4.0 (date)` to [CHANGELOG.md](../CHANGELOG.md), and updates [Browser support](guide/browser-support.md)
+   the section `## 0.4.0 (date)` to [CHANGELOG.md](../CHANGELOG.md), and updates [Browser support](reference/browser-support.md)
    when the results of the browsers changed. The entry is written for a reader who decides whether to update:
    breaking changes first, then what is new, then what was fixed, each with a link to its pull request. The text of
    the section, without its heading, becomes the text of the release on GitHub.
@@ -1232,7 +1232,7 @@ faulty version with `npm deprecate` and a message that names the version to use.
 
 ## Facts about browsers that the code depends on
 
-See [Browser support](guide/browser-support.md) for what was seen in which browser.
+See [Browser support](reference/browser-support.md) for what was seen in which browser.
 
 - **WebGL2 is required.** `supported()` of both entries tests for it. Without it the map fires one `error` and puts
   a message into the container (`.map-jr-unavailable`; see `cannotShow` in `src/page/map.ts`).

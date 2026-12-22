@@ -145,7 +145,7 @@ npm install @takumi-rs/core
 
 - With an edge preset, the module turns on the support of Nitro for WebAssembly (`nitro.experimental.wasm`). The
   WebAssembly file of Takumi then counts toward the size limit of the Worker.
-- With `@takumi-rs/wasm`, use `format: 'jpeg'` or `'png'`: see [Create an image](../guide/server-rendering.md#create-an-image).
+- With `@takumi-rs/wasm`, use `format: 'jpeg'` or `'png'`: see [Images on Cloudflare Workers](server.md#images-on-cloudflare-workers).
 - When server code imports `#map-jr-gl/rasteriser` and the package for the preset is not installed, the build stops with
   the error [E3392](messages.md#e3392), which names the package. An application that does not import
   `#map-jr-gl/rasteriser` needs neither package.
@@ -333,7 +333,7 @@ How the image is made:
   cannot replace the image of another page. Under a hash that belongs to other options, which only a collision of
   SHA-256 can give, a server render replaces that entry and removes its images.
 - One image renders at a time in a server process, to bound the memory (see
-  [Memory](../guide/server-rendering.md#memory)). The server render that finds the attribution of an image waits in the
+  [Memory](server.md#memory-of-a-server-that-creates-images)). The server render that finds the attribution of an image waits in the
   same queue. The first request of an image takes from a fraction of a second to a
   few seconds, so prerender the pages or keep the storage.
 - `nuxt generate` writes each image of a prerendered page as a file of `.output/public/_map-jr/`.
@@ -470,6 +470,6 @@ Vitest without Nuxt, the `vi.mock` call is the same, and `mount` of `@vue/test-u
 
 - [Vue](vue.md) for the props, events and slots of the components.
 - [The `ssr` prop of `<MapJr>`](server.md#the-ssr-prop-of-mapjr) for the first view from the server.
-- [Create an image](../guide/server-rendering.md#create-an-image) for `renderToImage` outside Nuxt.
+- [Create an image](../guide/server-rendering.md#create-an-image-for-an-email-or-a-link-preview) for `renderToImage` outside Nuxt.
 - [Show a static image of a map](../recipes/static-image.md) for `MapJrImage` in a page.
 - [Controls](../guide/controls.md) for the options of each control.

@@ -22,7 +22,7 @@ The file `vue.js` of `@map-jr/map-jr-gl/vue` and what it imports up front are ab
 when `MapJr` is mounted.
 
 A server render of a city as SVG can be some hundred KB. `renderFirstView` draws fills and lines with coarser defaults
-of `simplify` and `minSize` than `renderToSVG` (see [`overrides`](../reference/server.md#overrides)). On OpenFreeMap
+of `simplify` and `minSize` than `renderToSVG` (see [`overrides`](server.md#overrides)). On OpenFreeMap
 Liberty at 1024 by 768 pixels, they make the first view smaller after gzip as follows:
 
 | View | Before | With the defaults of `renderFirstView` |
@@ -33,10 +33,10 @@ Liberty at 1024 by 768 pixels, they make the first view smaller after gzip as fo
 
 Three overrides of the server render (no buildings, no building outlines, no small roads) make a page of 245 KB into
 one of 115 KB. The export of the browser example in
-[Server rendering](server-rendering.md#export-an-svg-in-the-browser) gives an SVG of 428 KB in 0.8 s in Chromium and
+[Server rendering](../guide/server-rendering.md#save-the-map-as-an-svg-file) gives an SVG of 428 KB in 0.8 s in Chromium and
 0.4 s in WebKit; Firefox and Safari on a device are not tested.
 
-The server render embeds a [`hillshade` layer](../reference/server.md#hillshade-and-color-relief) in the SVG as PNG images.
+The server render embeds a [`hillshade` layer](server.md#hillshade-and-color-relief) in the SVG as PNG images.
 `simplify` of the layer is the size of a shaded pixel in pixels of the view. It is 1 by default in `renderToSVG` and
 `renderToImage`, and 3 in `renderFirstView`, whose bytes are in the page.
 

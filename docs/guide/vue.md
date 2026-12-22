@@ -216,7 +216,7 @@ With `ssr`, the page from the server has a picture of the map, so people see the
 />
 ```
 
-See [Server rendering](server-rendering.md) to set the size of the picture, support dark mode and cache the picture.
+See [Render on the server](server-rendering.md) to set the size of the picture, support dark mode and cache the picture.
 
 ### Load the map when people scroll to it, in Nuxt
 

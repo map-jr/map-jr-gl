@@ -26,7 +26,7 @@ size of each file.
 `configure` sets the loading options for each map that is created after the call. Both entries
 export it. In `@map-jr/map-jr-gl/maplibre-compat`, each option is also an option of `new Map()`, and the option of
 `new Map()` overrides `configure` for that map. The reference describes each option under
-[`LoadOptions`](../reference/exports.md#loadoptions).
+[`LoadOptions`](exports.md#loadoptions).
 
 | Option | Type | Default | Description |
 |---|---|---|---|
@@ -38,7 +38,7 @@ export it. In `@map-jr/map-jr-gl/maplibre-compat`, each option is also an option
 To change `tileWorkers`, destroy every map of the page (`destroy()` in `@map-jr/map-jr-gl`, `remove()` in
 `@map-jr/map-jr-gl/maplibre-compat`), then call `configure`, then create the maps again.
 
-In `@map-jr/map-jr-gl`, `renderer` is also a field of the [description](../reference/description.md), and the field
+In `@map-jr/map-jr-gl`, `renderer` is also a field of the [description](description.md), and the field
 overrides `configure` for that map.
 
 **Map Jr**
@@ -165,7 +165,7 @@ origin reads the header only when the tile server lists it in `Access-Control-Ex
 A response with the status 404
 is not an error, and the map does not request the tile again. In `@map-jr/map-jr-gl`, a `vector` source is sparse by
 default, so the map draws the nearest ancestor tile in place of the missing tile (see
-[`sparse`](../reference/description.md#sparse)). A vector source with `sparse: false` and a vector source of
+[`sparse`](description.md#sparse)). A vector source with `sparse: false` and a vector source of
 `@map-jr/map-jr-gl/maplibre-compat` without `sparse: true` draw nothing there.
 
 A tile that fails is reported once to `onError` of `@map-jr/map-jr-gl` and to the `error` event of
@@ -322,7 +322,7 @@ A popup of `@map-jr/map-jr-gl` masks its blur to the shape of its box and its ti
 `data:` in `img-src`, the first popup writes one console error, and in Chrome the blur can show below the box when
 the map element has rounded corners.
 
-`nonce` is a field of the [description](../reference/description.md) in `@map-jr/map-jr-gl`, and an option of
+`nonce` is a field of the [description](description.md) in `@map-jr/map-jr-gl`, and an option of
 `new Map()` in `@map-jr/map-jr-gl/maplibre-compat`.
 
 Without `blob:` in `worker-src`, the map starts its workers from the URL of the file and still draws with the worker
@@ -331,7 +331,7 @@ worker file once more for each.
 
 Two things of the application need `style-src 'unsafe-inline'`, because the policy blocks `style` attributes:
 
-- the markup of the [server renderer](server-rendering.md) in the page;
+- the markup of the [server renderer](../guide/server-rendering.md) in the page;
 - a `style` attribute in HTML that the application passes to a popup or a marker. Use classes instead.
 
 ### Trusted Types
@@ -352,13 +352,13 @@ to `setTrustedTypesPolicy`. A classic script of `importScriptInWorkers()` needs 
 policy.
 
 When the directive does not allow `map-jr-gl`, a worker cannot load its parts, and the console shows the error
-[E31846](../reference/messages.md#e31846) for each part, for example `map-jr-gl-worker-geojson.js`.
+[E31846](messages.md#e31846) for each part, for example `map-jr-gl-worker-geojson.js`.
 
 `Popup.setHTML` of `@map-jr/map-jr-gl/maplibre-compat` uses only the policy that `setTrustedTypesPolicy` sets,
 because its HTML comes from the application. Without that policy, pass a `TrustedHTML` to it. A string then throws a
-`TypeError` with the message [E2763](../reference/messages.md#e2763). A policy of the page whose `createHTML` throws
+`TypeError` with the message [E2763](messages.md#e2763). A policy of the page whose `createHTML` throws
 for the attribution leaves the map without attribution and writes the warning
-[E12763](../reference/messages.md#e12763) once. The map goes on.
+[E12763](messages.md#e12763) once. The map goes on.
 
 ```js
 import {Popup, setTrustedTypesPolicy} from '@map-jr/map-jr-gl/maplibre-compat';
@@ -475,7 +475,7 @@ the types that TypeScript reads: see [Types](../migrate/wrappers.md#types) for t
 
 The server can import both entries. The library uses no browser API until `createMap()` or `new Map()` runs, so
 create the map in the function that runs after the component is in the page, such as `onMounted` or `useEffect`. To
-show a map before the script runs, see [Server rendering](server-rendering.md).
+show a map before the script runs, see [Server rendering](../guide/server-rendering.md).
 
 ## TypeScript
 
@@ -491,7 +491,7 @@ The package contains its type declarations. TypeScript finds the types of every 
 
 The development build of `@map-jr/map-jr-gl` writes warnings for common mistakes, such as an id in
 `interactiveLayers` that is not in the style. It also checks the style and the `sources` and `layers` of the description
-against the style specification, and writes one warning ([E3830](../reference/messages.md#e3830)) for each value that the
+against the style specification, and writes one warning ([E3830](messages.md#e3830)) for each value that the
 specification does not allow, such as a `line-width` of -1 or a `line-cap` of `"foo"`. The map draws what it can.
 
 The development build of `@map-jr/map-jr-gl/maplibre-compat` writes the
@@ -517,11 +517,11 @@ Warnings about what happens at run time are in both builds, such as a failed req
 layer type that the library does not draw, or a worker file of another version. A few warnings for a mistake of
 configuration or for a call with no effect are in the development build only, for example a `maxPitch` above 180, a
 `pixelRatio` that is not a number above 0, `configure({tileWorkers})` after the tile workers exist, and
-`addProtocol('pmtiles')`. See [Messages](../reference/messages.md) for the texts.
+`addProtocol('pmtiles')`. See [Messages](messages.md) for the texts.
 
 ## See also
 
-- [Quick start](getting-started.md) to install the package and show a first map.
+- [Quick start](../guide/getting-started.md) to install the package and show a first map.
 - [Browser support](browser-support.md) for what each renderer needs.
 - [Size and speed](size-and-speed.md) for the size of each file.
 - [Wrappers and plugins](../migrate/from-maplibre.md#wrappers-and-plugins) for the alias of `maplibre-gl`.

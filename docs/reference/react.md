@@ -263,7 +263,7 @@ export default async function Page() {
 }
 ```
 
-See [Show the first view before the script runs](../guide/server-rendering.md#show-the-first-view-before-the-script-runs) for the size of the render and how the page shows it.
+See [Show a picture of the map](../guide/server-rendering.md#show-a-picture-of-the-map-while-the-page-loads) for the size of the render and how the page shows it.
 
 To render the first view flat while the map keeps its 3D terrain, pass `terrain: null` in the second argument:
 `firstViewOptions({style, initialView, terrain}, {terrain: null})`. Without it, the first view takes the `terrain` of the

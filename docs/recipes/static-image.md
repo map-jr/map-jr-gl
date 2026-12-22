@@ -3,7 +3,7 @@
 This page of a Nuxt app shows a map as an image that the server renders, with the attribution under it. The
 recipe needs the module `@map-jr/map-jr-gl/nuxt`. In another framework, render the image with
 [`renderToImage`](../reference/server.md#rendertoimage) in a route of your server, as in
-[Create an image](../guide/server-rendering.md#create-an-image).
+[Create an image](../guide/server-rendering.md#create-an-image-for-an-email-or-a-link-preview).
 
 <!-- example:static-image:start -->
 **Nuxt**
@@ -76,5 +76,5 @@ The fragments change the attributes of `<MapJrImage>` above.
 ## See also
 
 - [Nuxt](../reference/nuxt.md#static-images-mapjrimage) for the props, the route and the storage.
-- [Show the first view before the script runs](../guide/server-rendering.md#show-the-first-view-before-the-script-runs)
+- [Show a picture of the map while the page loads](../guide/server-rendering.md#show-a-picture-of-the-map-while-the-page-loads)
   for a map that the user can move.
