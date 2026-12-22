@@ -297,7 +297,7 @@ rejects.
 <!-- ref:FeatureOptions:start -->
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `layers` | `string[]` | | The ids of the style layers to look in. |
+| `layers` | `string[]` | | The ids of the style layers to look in (default: all). |
 | `filter` | `FilterSpecification` | | A filter expression of the MapLibre style specification: the query returns only the features that pass it. |
 | `radius` | `number` | `0` | At a point or a position, the distance in CSS pixels around the place within which a feature is found. |
 <!-- ref:FeatureOptions:end -->
@@ -354,7 +354,7 @@ const inView = await map.querySource('openmaptiles', {sourceLayers: ['park']});
 <!-- ref:SourceOptions:start -->
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `sourceLayers` | `string[]` | | The names of the layers of a vector tile source to look in. |
+| `sourceLayers` | `string[]` | | The names of the layers of a vector tile source to look in (default: all). |
 | `filter` | `FilterSpecification` | | A filter expression of the MapLibre style specification: the query returns only the features that pass it. |
 | `radius` | `number` | `3` | At a point or a position, the distance in CSS pixels around the place within which a feature is found. |
 | `geometry` | `boolean` | `false` | Whether each feature has `geometry`, at a point, at a position and in a query of the view. |

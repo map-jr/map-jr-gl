@@ -315,7 +315,8 @@ To recolor the marker that someone selects, give its record another `color` and 
 
 ## Open a popup when the user clicks a marker
 
-List the layer in `interactiveLayers`. `onClick` then receives the markers under the pointer, the top one first.
+List the id of your layer in `interactiveLayers`. `onClick` then gets the clicked markers in `event.features`, the top one
+first.
 
 **Map Jr**
 

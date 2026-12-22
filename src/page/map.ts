@@ -154,7 +154,7 @@ export type PointLike = {x: number; y: number} | [number, number];
 export type FeaturePlace = {x: number; y: number} | readonly number[] | readonly {x: number; y: number}[];
 /** The options of `queryFeatures`. */
 export interface FeatureOptions {
-    /** The ids of the style layers to look in. Without it, the query looks in all style layers. */
+    /** The ids of the style layers to look in (default: all). */
     layers?: string[];
     /** A filter expression of the MapLibre style specification: the query returns only the features that pass it. */
     filter?: FilterSpecification;
@@ -168,7 +168,7 @@ export interface FeatureOptions {
 }
 /** The options of `querySource`. */
 export interface SourceOptions {
-    /** The names of the layers of a vector tile source to look in. Without it, the query looks in all of them. */
+    /** The names of the layers of a vector tile source to look in (default: all). */
     sourceLayers?: string[];
     /** A filter expression of the MapLibre style specification: the query returns only the features that pass it. */
     filter?: FilterSpecification;
