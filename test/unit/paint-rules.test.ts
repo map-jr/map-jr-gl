@@ -6,6 +6,7 @@ import {layerRules} from '../../src/engine/rules.ts';
 import {compileLayer} from '../../src/style/style.ts';
 import {buildTile, toGL} from '../../src/tiles/tile.ts';
 import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
+import {fourNumbers} from './building-vertices.ts';
 
 const same = (a: any, b: any) => JSON.stringify(layerRules(a)) === JSON.stringify(layerRules(b));
 const symbol = (paint: object) => ({id: 's', type: 'symbol', source: 'v', layout: {'text-field': 'A', 'icon-image': 'x'}, paint});
@@ -35,7 +36,7 @@ test('fill-extrusion paint and fill-outline-color need no new tiles, unless a va
 
 test('fill-extrusion: a height for the whole layer is drawn by the page, and the tile has walls for it', () => {
     const square = {type: 'Feature', properties: {h: 30}, geometry: {type: 'Polygon', coordinates: [[[0.1, 0.1], [0.3, 0.1], [0.3, 0.3], [0.1, 0.3], [0.1, 0.1]]]}};
-    const build = (paint: object) => toGL(buildTile(sliceGeoJSON(prepareGeoJSON(square as any), 0, 0, 0), 0, [compileLayer({id: 'b', type: 'fill-extrusion', source: 'g', paint})!], false)).tile.layers.b as any;
+    const build = (paint: object) => fourNumbers(toGL(buildTile(sliceGeoJSON(prepareGeoJSON(square as any), 0, 0, 0), 0, [compileLayer({id: 'b', type: 'fill-extrusion', source: 'g', paint})!], false)).tile.layers.b);
     // (A height of 0 has walls too: a transition can raise it.)
     const layer = build({'fill-extrusion-height': 0}), each = build({'fill-extrusion-height': ['get', 'h']});
     assert.equal(layer.lift, true);

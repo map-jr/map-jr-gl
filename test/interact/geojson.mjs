@@ -96,40 +96,51 @@ export default async function geojson({page, mode, canWorker}) {
     }
     check(`[${mode}] on('mousedown', layerId, fn) for a vector-tile feature is called for a press at once after the pointer arrived, and stops the drag pan`, quickResult.calls === 1 && quickResult.moved < 1e-5, JSON.stringify(quickResult));
     // A drag that is released while the press still waits for the engine is not lost: the map pans by the whole distance (#4877).
-    const flick = await page.evaluate(async () => {
-        const m = window.map; m.jumpTo({center: [8.5417, 47.3769], zoom: 16, bearing: 0, pitch: 0});
-        m.addLayer({id: 'probe-flick', type: 'fill', source: 'omt', 'source-layer': 'building', minzoom: 13, paint: {'fill-color': '#f00'}});
-        await new Promise(r => m.once('idle', r));
-        let hit = null;
-        search: for (let r = 0; r <= 300; r += 10) for (let k = 0; k < 8; k++) {
-            const x = 500 + Math.round(r * Math.cos(k * Math.PI / 4)), y = 350 + Math.round(r * Math.sin(k * Math.PI / 4));
-            if ((await m.queryRenderedFeatures([x, y], {layers: ['probe-flick']})).length) { hit = [x, y]; break search; }
+    // The same when the release comes 500 ms after the last move, and a listener that prevents the press after that move stops the drag (#5025).
+    for (const [n, kind] of ['at once', 'late', 'prevented'].entries()) {
+        const flick = await page.evaluate(async ([n, kind]) => {
+            const m = window.map; m.jumpTo({center: [8.5417, 47.3769], zoom: 16, bearing: 0, pitch: 0});
+            m.addLayer({id: 'probe-flick', type: 'fill', source: 'omt', 'source-layer': 'building', minzoom: 13, paint: {'fill-color': '#f00'}});
+            await new Promise(r => m.once('idle', r));
+            let hit = null;
+            search: for (let r = 0; r <= 300; r += 10) for (let k = 0; k < 8; k++) {
+                const x = 500 + Math.round(r * Math.cos(k * Math.PI / 4)), y = 350 + Math.round(r * Math.sin(k * Math.PI / 4));
+                if ((await m.queryRenderedFeatures([x, y], {layers: ['probe-flick']})).length) { hit = [x, y]; break search; }
+            }
+            // (Each kind has a view of its own, for which the map has no answer yet.)
+            m.jumpTo({center: [8.5417 + 1e-7 * (n + 1), 47.3769]});
+            await new Promise(r => setTimeout(r, 300));
+            const w = window.flick = {calls: 0, dragstart: 0, dragend: 0, from: m.getCenter().lng, hit};
+            w.press = e => { w.calls++; if (kind === 'prevented') e.preventDefault(); };
+            w.start = () => { w.dragstart++; }; w.end = () => { w.dragend++; };
+            m.on('mousedown', 'probe-flick', w.press); m.on('dragstart', w.start);
+            m.on('dragend', w.end);
+            return {hit};
+        }, [n, kind]);
+        if (flick.hit) {
+            await page.mouse.move(20, 20); await page.mouse.move(flick.hit[0] + 1, flick.hit[1] + 1);
+            // (A point that no query asked about, so that the press has no answer yet. Events of one task: the press, ten moves and the release come before the answer of the engine.)
+            await page.evaluate(async ([x, y, late]) => {
+                const canvas = window.map.getCanvas(), box = canvas.getBoundingClientRect();
+                const ev = (type, dx, buttons) => new PointerEvent(type, {pointerId: 7, pointerType: 'mouse', clientX: box.left + x + dx, clientY: box.top + y, button: 0, buttons, bubbles: true, cancelable: true, isPrimary: true});
+                canvas.dispatchEvent(ev('pointerdown', 0, 1));
+                for (let i = 1; i <= 10; i++) canvas.dispatchEvent(ev('pointermove', i * 10, 1));
+                window.flick.inTask = window.flick.dragstart;
+                if (late) await new Promise(r => setTimeout(r, 500));
+                window.flick.before = window.flick.dragstart;
+                canvas.dispatchEvent(ev('pointerup', 100, 0));
+            }, [flick.hit[0] + 1, flick.hit[1] + 1, kind !== 'at once']);
         }
-        m.jumpTo({center: [8.5417 + 1e-7, 47.3769]});
-        await new Promise(r => setTimeout(r, 300));
-        const w = window.flick = {dragend: 0, from: m.getCenter().lng, hit};
-        m.on('mousedown', 'probe-flick', () => {});
-        m.on('dragend', () => { w.dragend++; });
-        return w;
-    });
-    if (flick.hit) {
-        await page.mouse.move(20, 20); await page.mouse.move(flick.hit[0] + 1, flick.hit[1] + 1);
-        // (A point that no query asked about, so that the press has no answer yet. Events of one task: the press, ten moves and the release come before the answer of the engine.)
-        await page.evaluate(([x, y]) => {
-            const canvas = window.map.getCanvas(), box = canvas.getBoundingClientRect();
-            const ev = (type, dx, buttons) => new PointerEvent(type, {pointerId: 7, pointerType: 'mouse', clientX: box.left + x + dx, clientY: box.top + y, button: 0, buttons, bubbles: true, cancelable: true, isPrimary: true});
-            canvas.dispatchEvent(ev('pointerdown', 0, 1));
-            for (let i = 1; i <= 10; i++) canvas.dispatchEvent(ev('pointermove', i * 10, 1));
-            canvas.dispatchEvent(ev('pointerup', 100, 0));
-        }, [flick.hit[0] + 1, flick.hit[1] + 1]);
+        let flickResult = {error: 'no feature of the vector layer in view'};
+        if (flick.hit) {
+            await page.waitForTimeout(800); await settle(page);
+            flickResult = await page.evaluate(() => { const {calls, inTask, before, dragend, from} = window.flick; return {calls, inTask, before, dragend, moved: Math.abs(window.map.getCenter().lng - from)}; });
+            await page.evaluate(async () => { const m = window.map, w = window.flick; m.off('mousedown', 'probe-flick', w.press); m.off('dragstart', w.start); m.off('dragend', w.end); m.removeLayer('probe-flick'); m.jumpTo({center: [-74.0065, 40.7085], zoom: 14.3, bearing: 0, pitch: 0}); await new Promise(r => m.once('idle', r)); });
+        }
+        if (kind === 'at once') check(`[${mode}] a press, a drag and the release before the engine answers still pan the map and fire dragend (a layer mousedown listener holds the press)`, flickResult.dragend === 1 && flickResult.moved > 1e-4, JSON.stringify(flickResult));
+        else if (kind === 'late') check(`[${mode}] a press and a drag before the engine answers pan the map when the answer comes, before a late release (#5025)`, flickResult.inTask === 0 && flickResult.before === 1 && flickResult.dragend === 1 && flickResult.moved > 1e-4, JSON.stringify(flickResult));
+        else check(`[${mode}] a layer mousedown listener that prevents the press after the last move of the drag stops the drag pan (#5025)`, flickResult.calls === 1 && flickResult.before === 0 && flickResult.dragend === 0 && flickResult.moved < 1e-5, JSON.stringify(flickResult));
     }
-    let flickResult = {error: 'no feature of the vector layer in view'};
-    if (flick.hit) {
-        await page.waitForTimeout(800); await settle(page);
-        flickResult = await page.evaluate(() => ({dragend: window.flick.dragend, moved: Math.abs(window.map.getCenter().lng - window.flick.from)}));
-        await page.evaluate(async () => { const m = window.map; m.removeLayer('probe-flick'); m.jumpTo({center: [-74.0065, 40.7085], zoom: 14.3, bearing: 0, pitch: 0}); await new Promise(r => m.once('idle', r)); });
-    }
-    check(`[${mode}] a press, a drag and the release before the engine answers still pan the map and fire dragend (a layer mousedown listener holds the press)`, flickResult.dragend === 1 && flickResult.moved > 1e-4, JSON.stringify(flickResult));
     // A hover query that is in flight when the pointer leaves the canvas fires no mouseenter after it left (#3670).
     await page.mouse.move(760, 90);
     await page.waitForFunction(() => window.leaves.at(-1) === 'leave:0', null, {timeout: 5000}).catch(() => {});

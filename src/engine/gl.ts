@@ -514,7 +514,7 @@ void main() {
 
     // Buildings: roofs and walls with a height in meters and a baked light level.
     extrusion: [`${VS_COMMON} ${TERRAIN_GLSL}
-layout(location=0) in vec4 a_v; layout(location=1) in vec4 a_color; layout(location=3) in vec2 a_centroid; layout(location=4) in vec4 a_roof; layout(location=7) in vec4 a_rs; layout(location=12) in vec4 a_color1; uniform vec2 u_ct; out vec4 v_color; out float v_side;
+layout(location=0) in vec2 a_pos; layout(location=5) in vec2 a_h; layout(location=1) in vec4 a_color; layout(location=3) in vec2 a_centroid; layout(location=4) in vec4 a_roof; layout(location=7) in vec4 a_rs; layout(location=12) in vec4 a_color1; uniform vec2 u_ct; out vec4 v_color; out float v_side;
 // (fill-extrusion-pattern has its own program, extrusionPattern, with PATTERN defined: PAT is 1 there and 0 here.)
 #ifdef PATTERN
 layout(location=2) in float a_ed; uniform float u_hf; out vec2 v_p;
@@ -525,6 +525,7 @@ const float PAT = 0.0;
 #endif
 uniform vec4 u_roof; uniform float u_rh; uniform vec3 u_hb; uniform vec4 u_color; uniform vec3 u_lightPos; uniform vec3 u_lightGlobe; uniform vec3 u_lightColor; uniform float u_lightIntensity; uniform float u_gradient;
 void main() {
+  vec4 a_v = vec4(a_pos, a_h);
 #ifdef PATTERN
   // (A building whose image is missing is not drawn.)
   if (!image()) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
@@ -1295,8 +1296,9 @@ export class GLRenderer {
                     gl.bindVertexArray(vao);
                 }
             } else if (b.type === 'extrusion') {
-                vertices = b.v.length / 4;
-                attr(0, b.v, 4, gl.FLOAT);
+                vertices = b.v.length / 2;
+                attr(0, b.pos, 2, b.pos instanceof Float32Array ? gl.FLOAT : gl.SHORT);
+                attr(5, b.v, 2, gl.FLOAT);
                 colors(b);
                 if (b.ed) attr(2, b.ed, 1, gl.FLOAT);
                 if (b.roof) attr(4, b.roof, 4, gl.UNSIGNED_BYTE, true);

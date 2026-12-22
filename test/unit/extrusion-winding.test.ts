@@ -5,6 +5,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {tessellate} from '../../src/tiles/tile.ts';
+import {fourNumbers} from './building-vertices.ts';
 
 /** A square of 100 units with a hole of 40 units in its middle; `flip` runs both rings the other way. */
 const square = (flip: boolean) => {
@@ -15,7 +16,7 @@ const square = (flip: boolean) => {
 
 for (const flip of [false, true]) {
     test(`fill-extrusion: the roof and the outside of each wall wind the same way (${flip ? 'rings reversed' : 'rings as in a vector tile'})`, () => {
-        const b = tessellate({type: 'fill', geom: square(flip), height: Float32Array.from([30]), base: Float32Array.from([0])}) as any;
+        const b = fourNumbers(tessellate({type: 'fill', geom: square(flip), height: Float32Array.from([30]), base: Float32Array.from([0])}));
         const p = (i: number) => [b.v[i * 4], b.v[i * 4 + 1], b.v[i * 4 + 2]];
         const signs = new Set<number>();
         for (let t = 0; t < b.idx.length; t += 3) {
