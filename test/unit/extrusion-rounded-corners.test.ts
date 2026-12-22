@@ -7,6 +7,7 @@ import {geo} from '../../src/style/expr.ts';
 import {buildTile, corners, toGL, ROOF} from '../../src/tiles/tile.ts';
 import * as code from '../../src/tiles/round-corners.ts';
 import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
+import {fourNumbers} from './building-vertices.ts';
 
 const z = 16, tx = 32768, ty = 32768, n = 2 ** z;
 const lng = (tx + 0.25) / n * 360 - 180, lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (ty + 0.25) / n))) * 180 / Math.PI;
@@ -51,7 +52,7 @@ test('fill-extrusion-rounded-corner-distance: the radius is at most a fifth of a
 test('fill-extrusion-rounded-corner-distance: the walls of an arc share their normals where they meet', () => {
     // (Each wall has four vertices: the bottom at its start, the bottom at its end, then the top at its end and at its start.)
     const walls = (b: ReturnType<typeof build>) => {
-        const v = (toGL({layers: {b}, labels: {}}).tile.layers.b as any).v as Float32Array, out: number[][] = [];
+        const v = fourNumbers(toGL({layers: {b}, labels: {}}).tile.layers.b).v as Float32Array, out: number[][] = [];
         for (let i = 0; i < v.length; i += 16) if (v[i + 3] !== ROOF) out.push([v[i + 3], v[i + 7]]);
         return out;
     };

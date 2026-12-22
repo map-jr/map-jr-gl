@@ -66,14 +66,15 @@ import {readFileSync} from 'node:fs';
 import {compileLayer} from '../../src/style/style.ts';
 import {CELL, CELL_HEAD, LINE_NORMAL, LINE_VERTEX, buildTile, toGL, type GLBatch} from '../../src/tiles/tile.ts';
 import {cellRanges, lineReach} from '../../src/engine/gl.ts';
+import {fourNumbersOf} from './building-vertices.ts';
 
 const WIDTH = 24, HEIGHT = 30;
-const tile = toGL(buildTile(new Uint8Array(readFileSync(new URL('../fixtures/14-4823-6160.pbf', import.meta.url))), 14, [
+const tile = fourNumbersOf(toGL(buildTile(new Uint8Array(readFileSync(new URL('../fixtures/14-4823-6160.pbf', import.meta.url))), 14, [
     {id: 'water', type: 'fill', source: 's', 'source-layer': 'water'},
     {id: 'roads', type: 'line', source: 's', 'source-layer': 'transportation', layout: {'line-join': 'round', 'line-cap': 'round'}, paint: {'line-width': WIDTH}},
     {id: 'buildings', type: 'fill-extrusion', source: 's', 'source-layer': 'building', paint: {'fill-extrusion-height': ['get', 'render_height']}},
     {id: 'slabs', type: 'fill-extrusion', source: 's', 'source-layer': 'building', paint: {'fill-extrusion-height': HEIGHT}},
-].map(l => compileLayer(l as any)!), false)).tile.layers;
+].map(l => compileLayer(l as any)!), false)).tile.layers);
 /** The place of each vertex of a batch as its program draws it, in tile units: x, y and height. `scale` is pixels per tile unit. */
 function drawn(g: GLBatch, scale: number): Float64Array {
     if (g.type === 'line') {

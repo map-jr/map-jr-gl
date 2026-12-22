@@ -5,13 +5,14 @@ import assert from 'node:assert/strict';
 import {compileLayer} from '../../src/style/style.ts';
 import {buildTile, tessellate} from '../../src/tiles/tile.ts';
 import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
+import {fourNumbers} from './building-vertices.ts';
 
 test('fill-extrusion-pattern: the walls carry the distance along the ring', () => {
     const z = 10, tx = 300, ty = 380, n = 2 ** z;
     const lng = (tx + 0.5) / n * 360 - 180, lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (ty + 0.5) / n))) * 180 / Math.PI;
     const data = sliceGeoJSON(prepareGeoJSON({type: 'FeatureCollection', features: [{type: 'Feature', properties: {}, geometry: {type: 'Polygon',
         coordinates: [[[lng, lat], [lng + 0.01, lat], [lng + 0.01, lat + 0.01], [lng, lat + 0.01], [lng, lat]]]}}]} as any), z, tx, ty);
-    const build = (paint: Record<string, unknown>) => tessellate(buildTile(data, z, [compileLayer({id: 'b', type: 'fill-extrusion', source: 'g', paint})!], false).layers.b) as any;
+    const build = (paint: Record<string, unknown>) => fourNumbers(tessellate(buildTile(data, z, [compileLayer({id: 'b', type: 'fill-extrusion', source: 'g', paint})!], false).layers.b));
     assert.equal(build({'fill-extrusion-height': 10}).ed, undefined, 'without a pattern the walls carry no distances');
     const g = build({'fill-extrusion-height': 10, 'fill-extrusion-pattern': 'brick'});
     assert.ok(g.ed instanceof Float32Array, 'with a pattern the walls carry distances');

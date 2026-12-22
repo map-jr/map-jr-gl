@@ -3167,8 +3167,13 @@ for (const renderer of renderers) {
             // (moveTo ends the lock and the follow of the control; the description has no `follow`, so its onFollowEnd is not called. A click locks again.)
             const moved = await geoPage.evaluate(async () => { g.host.moveTo({center: [10.01, 40]}); await new Promise(r => setTimeout(r, 500)); const out = {state: g.state(), lng: g.lng(), ended: g.ended}; g.button().click(); return out; });
             await geoPage.waitForFunction(() => Math.abs(g.lng() - 10.002) < 1e-6 && g.state() === 'map-jr-ctrl-geolocate-active' && g.host.state.get().idle, null, {timeout: 10000}).catch(() => {});
-            // (Inertia carries the drag on a little.)
-            await geoPage.mouse.move(300, 200); await geoPage.mouse.down(); await geoPage.mouse.move(250, 200, {steps: 5}); await geoPage.mouse.move(200, 200, {steps: 5}); await geoPage.mouse.up();
+            // (The pointer rests until the map shows the whole drag, and then 250 ms more. A drag that is released at once goes on by its
+            // inertia, up to 1300 px as in MapLibre GL JS, and the distance depends on the time between the events, #4672.)
+            const lngDragged = 10.002 + 100 * 360 / (512 * 2 ** 15);
+            await geoPage.mouse.move(300, 200); await geoPage.mouse.down(); await geoPage.mouse.move(250, 200, {steps: 5}); await geoPage.mouse.move(200, 200, {steps: 5});
+            await geoPage.waitForFunction(lng => Math.abs(g.lng() - lng) < 1e-6, lngDragged, {timeout: 10000}).catch(() => {});
+            await geoPage.evaluate(() => new Promise(r => setTimeout(r, 250)));
+            await geoPage.mouse.up();
             await geoPage.waitForTimeout(800);
             const dragged = await geoPage.evaluate(async () => ({state: g.state(), lng: g.lng(), dot: (await g.row()).dot}));
             await geoPage.context().setGeolocation({latitude: 40, longitude: 10.004, accuracy: 50});
@@ -3183,7 +3188,7 @@ for (const renderer of renderers) {
                 first.state === 'map-jr-ctrl-geolocate-active' && Math.abs(first.dot - 300) < 1.5 && first.dotWidth > 10 && first.dotWidth < 16 && Math.abs(first.circle - radius) < 2 && first.elements === 0
                 && glide.mid.lng > 10.0002 && glide.mid.lng < 10.0018 && Math.abs(glide.end.lng - 10.002) < 1e-6 && Math.abs(glide.mid.dot - 300) < 2 && Math.abs(glide.end.dot - 300) < 1.5 && glide.state === 'map-jr-ctrl-geolocate-active'
                 && moved.state === 'map-jr-ctrl-geolocate-background' && Math.abs(moved.lng - 10.01) < 1e-6 && moved.ended === 0
-                && dragged.state === 'map-jr-ctrl-geolocate-background' && dragged.dot < 280 && dragged.dot > 150 && Math.abs(after.end.lng - dragged.lng) < 1e-9
+                && dragged.state === 'map-jr-ctrl-geolocate-background' && Math.abs(dragged.lng - lngDragged) < 1e-6 && Math.abs(dragged.dot - 200) < 1.5 && Math.abs(after.end.lng - dragged.lng) < 1e-9
                 && after.mid.dot > dragged.dot + 5 && after.mid.dot < dragged.dot + step - 5 && Math.abs(after.end.dot - dragged.dot - step) < 2 && after.ended === 0
                 && off.state === '' && off.dot === null && off.circle === 0,
                 JSON.stringify({first, glide, moved, dragged, after, off}));
@@ -3362,6 +3367,78 @@ for (const renderer of renderers) {
             }, renderer);
             check(`[${renderer}] a drag whose moves all arrive before a frame gives onFeatureDrag start, move and end (#4981)`,
                 out.length === 3 && out[0].startsWith('start:') && out[1].startsWith('move:') && out[2].startsWith('end:') && Math.abs(parseFloat(out[2].slice(4)) - 8.79) < 0.3, JSON.stringify(out));
+        }
+        // The query of the features under a press answers after the last move of the drag, and the release comes 500 ms later (#5025): the
+        // drag starts when the answer comes. The press and the moves go out in one task, so that the answer always comes after them.
+        {
+            const out = await page.evaluate(async renderer => {
+                const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms));
+                const run = async (kind, extra = {}) => {
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:1000'}));
+                    const log = [], features = [], h = t.lib.createMap(el, {renderer, attribution: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 3},
+                        sources: {d: {type: 'geojson'}}, data: {d: {type: 'FeatureCollection', features: [{type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}]}},
+                        layers: [{id: 'dot', type: 'circle', source: 'd', paint: {'circle-radius': 20}}], interactiveLayers: ['dot'], ...extra, ...extra.onFeatureDrag && {onFeatureDrag: e => log.push(e.phase)}});
+                    if (kind !== 'feature') h.listen('mousedown', e => { features.push(e.features.length); if (kind === 'prevented') e.preventDefault(); });
+                    for (const type of ['dragstart', 'dragend']) h.listen(type, () => log.push(type));
+                    await t.idle(h);
+                    const c = el.querySelector('canvas'), b = c.getBoundingClientRect();
+                    const ev = (type, x, buttons) => c.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, composed: true, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: type === 'pointermove' ? -1 : 0, buttons, clientX: b.left + x, clientY: b.top + 200}));
+                    ev('pointerdown', 300, 1);
+                    for (let i = 1; i <= 10; i++) ev('pointermove', 300 + i * 10, 1);
+                    const inTask = log.length;
+                    // (The mouse goes on after a release that waits for the answer too.)
+                    if (kind === 'released') { ev('pointerup', 400, 0); ev('pointermove', 450, 0); }
+                    await wait(500);
+                    const before = [...log];
+                    if (kind !== 'released') ev('pointerup', 400, 0);
+                    await wait(300);
+                    const r = {features, inTask, before, log, x: +h.project([0, 0]).x.toFixed(1)};
+                    h.destroy(); el.remove();
+                    return r;
+                };
+                const out = {pan: await run('pan'), released: await run('released')};
+                // (A loaded runner can answer after 300 ms: the press then has no feature, and the gesture is repeated on a new map.)
+                for (let i = 0; i < 3 && !out.prevented?.features[0]; i++) out.prevented = await run('prevented');
+                for (let i = 0; i < 3 && out.feature?.before[0] !== 'start'; i++) out.feature = await run('feature', {interactiveLayers: [{layer: 'dot', draggable: true}], onFeatureDrag: true});
+                return out;
+            }, renderer);
+            const {pan, released, prevented, feature} = out, near = (r, x) => Math.abs(r.x - x) < 2;
+            check(`[${renderer}] a drag whose moves all come before the answer of the press pans the map when the answer comes, before a late release (#5025)`,
+                pan.inTask === 0 && pan.before.join() === 'dragstart' && pan.log.join() === 'dragstart,dragend' && near(pan, 400), JSON.stringify(pan));
+            check(`[${renderer}] a drag and its release before the answer of the press pan the map, also when the mouse moves on after the release (#5025)`,
+                released.log.join() === 'dragstart,dragend' && near(released, 400), JSON.stringify(released));
+            check(`[${renderer}] a listener that prevents the press after the last move of the drag keeps the map from panning (#5025)`,
+                prevented.features[0] === 1 && prevented.log.length === 0 && near(prevented, 300), JSON.stringify(prevented));
+            check(`[${renderer}] a drag of a feature whose moves all come before the answer of the press starts when the answer comes (#5025)`,
+                feature.inTask === 0 && feature.before[0] === 'start' && feature.log.at(-1) === 'end' && !feature.log.includes('dragstart') && near(feature, 300), JSON.stringify(feature));
+        }
+        // After the last listener of `mousedown` is removed, a press does not wait for the query of the features under it (#5034): the drag
+        // starts in the task of the moves. With the listener it waits.
+        {
+            const out = await page.evaluate(async renderer => {
+                const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:1000'}));
+                const h = t.lib.createMap(el, {renderer, attribution: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 3},
+                    sources: {d: {type: 'geojson'}}, data: {d: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}, layers: [{id: 'dot', type: 'circle', source: 'd', paint: {'circle-radius': 20}}], interactiveLayers: ['dot']});
+                let starts = 0;
+                h.listen('dragstart', () => { starts++; });
+                await t.idle(h);
+                const c = el.querySelector('canvas'), b = c.getBoundingClientRect();
+                const ev = (type, x, buttons) => c.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, composed: true, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: type === 'pointermove' ? -1 : 0, buttons, clientX: b.left + x, clientY: b.top + 200}));
+                const drag = async () => {
+                    starts = 0;
+                    ev('pointerdown', 300, 1); ev('pointermove', 320, 1); ev('pointermove', 340, 1);
+                    const inTask = starts;
+                    ev('pointerup', 340, 0);
+                    await new Promise(r => setTimeout(r, 500));
+                    return inTask;
+                };
+                const off = h.listen('mousedown', () => {}), listening = await drag();
+                off();
+                const removed = await drag();
+                h.destroy(); el.remove();
+                return {listening, removed};
+            }, renderer);
+            check(`[${renderer}] a press does not wait for the features under it after the last mousedown listener is removed (#5034)`, out.listening === 0 && out.removed === 1, JSON.stringify(out));
         }
         // A double tap on a feature of a draggable entry zooms in, as a double tap on a feature of a plain entry does, and each tap is a click (#4875).
         if (cdpTouch) {
