@@ -2931,16 +2931,20 @@ export class Map {
          * Fires a map event for a DOM event. Returns true if a listener called preventDefault(): the map then does not act on it.
          * `act` is what the map does when no listener prevents it. It waits when `fire` sends the event later (see `fire`).
          */
-        let holding: Promise<void> | null = null, heldMove: PointerEvent | null = null;
+        let holding: Promise<void> | null = null;
+        /** The last move of each pointer since a press that waits for its listeners. */
+        const heldMoves = new globalThis.Map<number, PointerEvent>();
+        const applyHeld = () => { const moves = [...heldMoves.values()]; heldMoves.clear(); if (!this.removed) for (const m of moves) move(m); };
         const mouseEvent = (type: string, e: MouseEvent, extra = {}, act?: () => void) => {
             const point = pos(e);
             let prevented = false;
             const sent = this.fire(type, {point, lngLat: this.unproject(point), originalEvent: e, preventDefault() { prevented = true; }, get defaultPrevented() { return prevented; }, ...extra});
             // A press whose listeners are not all done (a compat layer listener waits for the engine) holds the drag: the moves and the
-            // release wait for it, and a listener that prevents the press then takes the gesture (#4877).
+            // release wait for it, and a listener that prevents the press then takes the gesture (#4877). The moves apply when the listeners
+            // are done: the pointer can rest from then until the release (#5025).
             if (sent && (type === 'mousedown' || type === 'touchstart') && !prevented) {
-                heldMove = null;
-                const h: Promise<void> = holding = Promise.resolve(sent).then(() => { if (prevented && pointers.size && !this.removed) { inert = true; rest(); } }).finally(() => { if (holding === h) holding = null; });
+                heldMoves.delete((e as PointerEvent).pointerId);
+                const h: Promise<void> = holding = Promise.resolve(sent).then(() => { if (prevented && pointers.size && !this.removed) { inert = true; rest(); } }).finally(() => { if (holding === h) { holding = null; if (el === this.canvas) applyHeld(); } });
             }
             if (sent) sent.then(() => { if (!prevented && !this.removed) act?.(); });
             else if (!prevented) act?.();
@@ -3083,7 +3087,9 @@ export class Map {
                 mouseEvent('mousemove', e);
                 return;
             }
-            if (holding) { heldMove = e; pointerEvent('move', e); return; } // (the press waits for its listeners: the last move after it applies the whole distance, also when the release comes first)
+            // (The press waits for its listeners: the last move after it applies the whole distance. A move of the mouse after the
+            // release, which waits too, is not a part of the drag.)
+            if (holding) { if (e.pointerType !== 'mouse' || e.buttons) heldMoves.set(e.pointerId, e); pointerEvent('move', e); return; }
             pointers.set(e.pointerId, p);
             const dx = p.x - prev.x, dy = p.y - prev.y;
             moved += Math.abs(dx) + Math.abs(dy);
@@ -3248,7 +3254,7 @@ export class Map {
         };
         listen('pointermove', move);
         const up = (e: PointerEvent): void => {
-            if (holding) { holding.then(() => { const m = heldMove; heldMove = null; if (this.removed) return; if (m) move(m); up(e); }); return; }
+            if (holding) { holding.then(() => { applyHeld(); if (!this.removed) up(e); }); return; }
             if (!pointers.has(e.pointerId)) return;
             // (The pan of the moves of this frame comes before the end of the drag, as in MapLibre GL JS.)
             flushPan();
