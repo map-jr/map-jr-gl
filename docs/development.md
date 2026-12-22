@@ -582,6 +582,27 @@ and the build stops when an entry no longer matches `src/`. In a module that imp
 worker file, the function `messageHead` of that file writes the code and the link, so the number of the code is in the
 built file once.
 
+The last step for the files that a map downloads up front (the page scripts of both entries with their chunks, and the
+worker file) is `scripts/compact.mjs` (#2861). The minifier makes the text short, and this step makes more of the text
+repeat, which is what gzip and brotli compress. It changes only names and the order of declarations:
+
+- `chooseNames` gives each local variable the one-letter name with which the text around it most often has a copy
+  elsewhere in the file. In the worker file, it also renames the private members that `private-names.mjs` has shortened,
+  except the members that a part of the worker reads.
+- `orderPieces` moves top-level functions and the methods of classes next to similar ones. A function that a variable
+  holds stays before the first statement that can call it when the file loads.
+
+The build proves the new local names: it minifies the names of the text before and after the step again, and it stops
+when the two results differ. The step gives the same files for the same input on each system. It takes about 30 seconds on
+threads of its own, and its results are kept in `.cache/compact-*`, so a build that does not change a file does not
+repeat the work for it. The development build, the standalone files, the parts of the worker and `server.js` do not have
+this step. `COMPACT=0 node build.mjs` leaves it out.
+
+A small change of `src/` can change many of the names that the step chooses, so the size of a compacted file also moves by up
+to about NOISE bytes for no reason of the change. To measure what a change of less than about 1 KB adds, build both commits
+with `COMPACT=0` and compare the output of `pnpm test:size`. The limits of `pnpm test:size` are for the files that the
+package publishes, which have the step.
+
 Each built file has a source map beside it (`dist/<file>.js.map`), and its last line names the map. A browser fetches
 a source map only when its developer tools are open, and `pnpm test:size` does not count the maps. The map contains
 the text of the files of `src/`. A plugin of the build that changes code must return a source map of its change

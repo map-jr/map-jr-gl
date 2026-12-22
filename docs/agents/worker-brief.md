@@ -99,6 +99,8 @@ writing); this brief has the steps.
 - A fault that your own change causes is not a "Found" line: fix it in your pull request, with a check (#1071).
 - Measure the size before the change on `origin/main` (`pnpm test:size` in the copy of `without-fix.mjs`, or in a
   worktree of `origin/main`); do not write "not measured".
+  For a change of less than about 1 KB, build both with `COMPACT=0 pnpm build`, because the step that chooses names
+  (`scripts/compact.mjs`) moves the size of a file by itself.
 - A file with the decision `wontfix` in `test/conformance/render-expectations/` needs the owner: write it under
   "Needs owner".
 - A new text or check kind of `src/page/mistakes.ts` takes the number of its issue (the comment above `texts[30]` says
