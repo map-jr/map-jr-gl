@@ -3020,15 +3020,15 @@ export class GLRenderer {
                     if (!g.w) continue;
                     const k = s * (g.scale ?? 1), ga = curve[i * 3 + 2], x0 = (g.left - B) * k, y0 = (-g.top - B) * k + (g.dy ?? 0) * s, along = ground?.[i * 3] ?? 1;
                     if (sec) { for (let j = 0; j < 6; j++) curveSecond[j + 4] = sec[i * 6 + j]; q = curveSecond; }
-                    // Rich text: this glyph has its own color or size. The label's values come back after it.
-                    const keep = [c0, c1, c2, gamma, haloGamma, hedge];
+                    // Rich text: this glyph has its own color. The label's color comes back after it.
+                    const keep = g.color && [c0, c1, c2];
                     if (g.color) { c0 = Math.round(g.color[0] * 255); c1 = Math.round(g.color[1] * 255); c2 = Math.round(g.color[2] * 255); }
                     const gcos = Math.cos(ga) * along, gsin = Math.sin(ga) * along;
                     G[OX] = l.x + curve[i * 3]; G[OY] = l.y + curve[i * 3 + 1]; G[COS] = gcos; G[SIN] = gsin; G[X0] = x0; G[Y0] = y0; G[X1] = x0 + g.w / (g.res ?? 1) * k; G[Y1] = y0 + g.h / (g.res ?? 1) * k;
                     G[PX] = ground?.[i * 3 + 1] ?? -gsin; G[PY] = ground?.[i * 3 + 2] ?? gcos; G[10] = hedge; G[11] = gamma; G[12] = haloGamma;
                     glyph(g);
                     q = undefined;
-                    [c0, c1, c2, gamma, haloGamma, hedge] = keep;
+                    if (keep) [c0, c1, c2] = keep;
                 }
                 continue;
             }

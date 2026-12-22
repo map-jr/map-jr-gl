@@ -45,3 +45,18 @@ test('CollisionGrid: hitsBox and insertBox take a box of four numbers and a circ
     for (const p of probes) assert.equal(b.hitsBox(p), a.hits(p[0], p[1], p[2], p[3], p[4]), `probe ${p}`);
     assert.deepEqual(probes.map(p => a.hitsBox(p)), [true, false, true, false, true, false]);
 });
+
+test('projectPoints: gives the numbers of projectTile, to the last bit, and makes no object for a point on flat ground (#5071)', () => {
+    const id = tile(14, 4825, 6157), xy = Float64Array.from([0, 0, 4096, 17.25, -300.5, 5000, 2048, 2048]), out = new Float64Array(12);
+    const cameras: [string, Partial<Transform>][] = [['flat', {}], ['tilted', {pitch: 60, bearing: 33}], ['with a roll', {pitch: 45, bearing: -100, roll: 12}],
+        ['with an elevation of the center', {pitch: 50, elevation: 120}], ['with padding', {pitch: 50, padding: [10, 0, 0, 80]}], ['on 3D terrain', {pitch: 60, elevation: 40, heightAt: (x: number, y: number) => 30 + (x + y) % 1 * 10}]];
+    for (const [name, o] of cameras) for (const meters of [undefined, 25]) {
+        const tr = Object.assign(new Transform(), {width: 800, height: 600, lng: -73.98, lat: 40.75, zoom: 15.6}, o), expected = [0, 1, 2, 3].flatMap(i => tr.projectTile(id, xy[i * 2], xy[i * 2 + 1], meters));
+        let single = 0;
+        const project = tr.projectTile.bind(tr);
+        tr.projectTile = (...a: Parameters<typeof project>) => { single++; return project(...a); };
+        tr.projectPoints(id, xy, 4, out, meters);
+        assert.deepEqual([...out], expected, `${name}, ${meters}`);
+        assert.equal(single, tr.heightAt ? 4 : 0, name);
+    }
+});
