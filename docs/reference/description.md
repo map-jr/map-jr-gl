@@ -2010,6 +2010,18 @@ until it is reloaded.
 In the compat entry (`@map-jr/map-jr-gl/maplibre-compat`), a map with `'auto'` or `'worker'` moves to the main thread
 at its first custom layer (see [Custom layers](maplibre-differences.md#custom-layers)).
 
+### A map on a hidden page
+
+While the page is hidden (`document.hidden` is `true`, for example in a background tab), a map that has reported its first `idle` draws no frame for new
+data, for feature state, for new pixels of an image or for a loop of `animations`. When the page shows again, the map draws its latest state,
+and `idle` comes after that frame. [`queryFeatures`](map.md#queryfeatures) finds the latest data while the page is hidden.
+
+The two renderers differ in the other work, because a browser stops the animation frames of a hidden page and not those of a worker:
+
+- A map that draws in a worker loads its first view, draws a move of the camera and a new style, and answers
+  [`toBlob()`](map.md#toblob) and [`once('idle')`](map.md#once) while the page is hidden. A call that waits for `idle` makes the map draw until `idle` comes.
+- A map that draws on the main thread does this when the page shows again.
+
 `renderer` of [the state of the map](state.md#mapstate) is the thread that draws. See [Loading](../guide/loading.md) for the worker file and how the map loads it.
 
 ## `attribution`
