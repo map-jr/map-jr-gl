@@ -9,7 +9,7 @@ thousands of them slow the browser down.
 ## Draw markers with a symbol layer
 
 You need three things: an image, a list of places, and a layer that draws the image at each place. The pin in this example
-is an SVG string. Its `{{color}}` is replaced with the `color` of each place, so one image gives you pins in any color.
+is an SVG string. Its `{{color}}` is replaced with the `color` of each place, so one image works for pins of every color.
 
 **Map Jr**
 

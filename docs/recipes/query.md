@@ -216,8 +216,8 @@ export default function Query() {
 - `radius` is the distance to search around the click, in pixels. In the compat entry, pass a box instead.
 - Each feature has its `properties`, its `source` and `sourceLayer`, and the style `layer` that draws it.
 - A second click can come before the first answer, so the example shows only the answer to the latest click.
-- In Vue, the [template ref](../reference/vue.md#the-template-ref) gives you the map. In React, the
-  [ref](../reference/react.md#the-ref) does.
+- To call `queryFeatures` in Vue, use the [template ref](../reference/vue.md#the-template-ref) of the component. In React,
+  use its [ref](../reference/react.md#the-ref).
 
 To react to clicks on your own layers, you do not need a query. List the layers in
 [`interactiveLayers`](../reference/description.md#interactivelayers), and `onClick` receives their features.

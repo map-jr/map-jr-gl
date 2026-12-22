@@ -16,6 +16,7 @@ swap:
   allows you to: lets you
   utili[sz]e: use
   prior to: before
+  (?:gives?|gets?|hands?|buys?) you: (say what the thing is or does)
   applications?: app
   (?:in|at) the event (?:of|that): if
   has the ability to: can
