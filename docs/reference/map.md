@@ -1115,6 +1115,9 @@ const popup = map.overlay(content, {
 The map places the element at the fractional pixel position of `lngLat` and does not round it to whole
 pixels.
 
+With `renderer: 'auto'` (the default), the first element moves the map to the main thread, so that the element moves in
+the same frame as the map. See [`renderer`](description.md#renderer).
+
 The pointer events of an overlay reach the page as usual, and a press on an overlay does not pan the map. A drag of an
 element with `draggable` starts once the pointer has moved 3 pixels. A click without that move calls no drag
 callback, and the click at the end of a drag does not reach the element.
