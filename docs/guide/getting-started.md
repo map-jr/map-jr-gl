@@ -1,7 +1,5 @@
 # Getting started
 
-Install the package, show a map, and make it react to your code.
-
 ## Install
 
 **npm**

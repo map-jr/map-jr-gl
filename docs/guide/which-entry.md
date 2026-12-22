@@ -1,7 +1,7 @@
 # Which entry to use
 
 Starting something new? Use the main API, or the component for your framework. Moving an app that uses MapLibre GL JS?
-Use the compat entry, which keeps your code as it is.
+Use the compat entry, which has the same API.
 
 | You have | Import from |
 |---|---|
@@ -31,7 +31,7 @@ function showRelief() {
 }
 ```
 
-The framework components take the same fields as props, so your map updates like the rest of your page.
+The framework components take the same fields as props.
 
 ## The compat entry
 

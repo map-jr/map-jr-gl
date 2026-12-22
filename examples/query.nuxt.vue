@@ -9,7 +9,7 @@ async function query(event) {
   const click = ++clicks;
   const features = await map.value.queryFeatures(event.point, {radius: 8});
   if (click !== clicks) return; // a newer click is waiting for its answer
-  const list = features.map(f => `${f.layer.id} ${f.properties.name ?? ''}`.trim()).join(', ');
+  const list = features.map(f => `${f.sourceLayer} ${f.properties.name ?? ''}`.trim()).join(', ');
   answer.value = `${features.length} features within 8 pixels: ${list}`;
 }
 </script>

@@ -25,7 +25,7 @@ const map = createMap(container, {
     const features = await map.queryFeatures(event.point, {radius: 8});
     if (click !== clicks) return; // a newer click is waiting for its answer
     const list = features
-      .map(f => `${f.layer.id} ${f.properties.name ?? ''}`.trim())
+      .map(f => `${f.sourceLayer} ${f.properties.name ?? ''}`.trim())
       .join(', ');
     output.textContent = `${features.length} features within 8 pixels: ${list}`;
   },
@@ -60,7 +60,7 @@ map.on('click', async event => {
   ]);
   if (click !== clicks) return; // a newer click is waiting for its answer
   const list = features
-    .map(f => `${f.layer.id} ${f.properties.name ?? ''}`.trim())
+    .map(f => `${f.sourceLayer} ${f.properties.name ?? ''}`.trim())
     .join(', ');
   output.textContent = `${features.length} features within 8 pixels: ${list}`;
 });
@@ -82,7 +82,7 @@ async function query(event) {
   const features = await map.value.queryFeatures(event.point, {radius: 8});
   if (click !== clicks) return; // a newer click is waiting for its answer
   const list = features
-    .map(f => `${f.layer.id} ${f.properties.name ?? ''}`.trim())
+    .map(f => `${f.sourceLayer} ${f.properties.name ?? ''}`.trim())
     .join(', ');
   answer.value = `${features.length} features within 8 pixels: ${list}`;
 }
@@ -119,7 +119,7 @@ export default function Query() {
     // a newer click is waiting for its answer
     if (click !== clicks.current) return;
     const list = features
-      .map(f => `${f.layer.id} ${f.properties.name ?? ''}`.trim())
+      .map(f => `${f.sourceLayer} ${f.properties.name ?? ''}`.trim())
       .join(', ');
     setAnswer(`${features.length} features within 8 pixels: ${list}`);
   }
@@ -160,7 +160,7 @@ export default function Query() {
       const features = await map.queryFeatures(event.point, {radius: 8});
       if (click !== clicks) return; // a newer click is waiting for its answer
       const list = features
-        .map(f => `${f.layer.id} ${f.properties.name ?? ''}`.trim())
+        .map(f => `${f.sourceLayer} ${f.properties.name ?? ''}`.trim())
         .join(', ');
       answer = `${features.length} features within 8 pixels: ${list}`;
     },
@@ -205,7 +205,7 @@ export default function Query() {
     // for its answer
     if (click !== clicks) return;
     const list = features
-      .map(f => `${f.layer.id} ${f.properties.name ?? ''}`.trim())
+      .map(f => `${f.sourceLayer} ${f.properties.name ?? ''}`.trim())
       .join(', ');
     output.textContent = `${features.length} features within 8 pixels: ${list}`;
   });
@@ -213,9 +213,9 @@ export default function Query() {
 ```
 <!-- example:query:end -->
 
-- `radius` is how far from the click to look, in pixels. The default is 3. The compat entry takes a box instead.
+- `radius` is how far from the click to look, in pixels. The compat entry takes a box instead.
 - Each feature has `properties`, `source`, `sourceLayer` and `layer`, the style layer that draws it.
-- The answer is a promise, and a second click can come before it. The example shows only the last answer.
+- The example shows only the answer to the last click.
 
 To get the map in a framework, see the template ref in [Vue](../reference/vue.md#the-template-ref), or the ref in
 [React](../reference/react.md).
@@ -230,7 +230,9 @@ Replace the query in the click handler.
 ### Get everything in the data
 
 ```js
-const features = await map.querySource('openmaptiles', e.lngLat, {radius: 8});
+const features = await map.querySource('openmaptiles', event.lngLat, {
+  radius: 8,
+});
 ```
 
 The first argument is the id of the source: a key of `sources` in the style, or in your description.
@@ -238,7 +240,7 @@ The first argument is the id of the source: a key of `sources` in the style, or 
 ### Ask for some layers, or filter
 
 ```js
-const features = await map.querySource('openmaptiles', e.lngLat, {
+const features = await map.querySource('openmaptiles', event.lngLat, {
   radius: 8,
   sourceLayers: ['transportation'],
   filter: ['==', ['get', 'class'], 'path'],

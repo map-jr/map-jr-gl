@@ -5,8 +5,6 @@ markers with buttons or rich content, or for one that people can drag.
 
 ## Draw markers with a symbol layer
 
-You need an image, a point for each marker, and a layer that draws the image at the points.
-
 **Map Jr**
 
 ```js [Map Jr]
@@ -211,7 +209,6 @@ These settings of the layer change how markers behave:
 | Show markers that overlap each other | `'icon-allow-overlap': true` in `layout` |
 | Let markers cover the labels of the map | `'icon-ignore-placement': true` in `layout` |
 | Show markers only when zoomed in | `minzoom` on the layer |
-| Add a label | `'text-field': ['get', 'name']` in `layout` |
 
 ## Change the markers
 
@@ -555,9 +552,9 @@ export function Places({places}) {
 }
 ```
 
-If `event.features` is empty, the layer is missing from `interactiveLayers`.
+If `event.features` is always empty, the layer is missing from `interactiveLayers`.
 
-`offset` is `[right, down]` in pixels. A single number keeps the popup that far from the position on every side.
+`offset` is `[right, down]` in pixels, or one number for the distance.
 
 ## Put an element of the page on the map, and let the user move it
 

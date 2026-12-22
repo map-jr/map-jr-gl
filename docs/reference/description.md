@@ -157,7 +157,7 @@ style with the same id. [`layers`](#layers) has an example.
 - **GeoJSON that changes:** put the features in [`data`](#data) under the same id, and only the options here.
 - **Video and canvas:** see [Data](../guide/data.md#show-a-video-or-a-canvas).
 
-These options are not in the specification:
+More options:
 
 | Option | Source types | Use it to |
 |---|---|---|
@@ -203,12 +203,11 @@ const map = createMap('map', description('none'));
 map.update(description('visible'));
 ```
 
-The tiles load after the visible ones, and `idle` doesn't wait for them. You download them even if nobody turns on the
-layer.
+Your users download these tiles even if they never turn on the layer.
 
 ### Size bounds of files
 
-A file above its limit doesn't load. The rest of the map does.
+A file above its limit doesn't load.
 
 | File | Limit |
 |---|---|
@@ -895,8 +894,7 @@ map.update(
 );
 ```
 
-Any move of the camera on the way ends the follow. To change an option of the move, pass a new `follow`, which starts
-the move again.
+Any move of the camera on the way ends the follow.
 
 ### `FollowInput`
 

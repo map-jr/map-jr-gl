@@ -10,7 +10,7 @@ export default function Query() {
     const click = ++clicks.current;
     const features = await map.current.queryFeatures(event.point, {radius: 8});
     if (click !== clicks.current) return; // a newer click is waiting for its answer
-    const list = features.map(f => `${f.layer.id} ${f.properties.name ?? ''}`.trim()).join(', ');
+    const list = features.map(f => `${f.sourceLayer} ${f.properties.name ?? ''}`.trim()).join(', ');
     setAnswer(`${features.length} features within 8 pixels: ${list}`);
   }
 

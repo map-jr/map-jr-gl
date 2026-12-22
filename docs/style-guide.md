@@ -1,7 +1,8 @@
 # Style guide for the docs
 
 For everyone who writes `docs/guide/`, `docs/recipes/`, `docs/reference/`, `docs/migrate/`, the README, the comments
-of `examples/` or a TSDoc comment. `node scripts/docs-prose.mjs` and `node scripts/docs-lint.mjs` check most of it.
+of `examples/` or a TSDoc comment. `node scripts/docs-prose.mjs` and `node scripts/docs-lint.mjs` check most of it on the pages of
+those four folders.
 
 ## The reader
 

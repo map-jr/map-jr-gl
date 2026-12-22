@@ -1,5 +1,5 @@
 extends: existence
-message: "'%s' compares with MapLibre GL JS. Only docs/reference/maplibre-differences.md and docs/migrate/ do that."
+message: "'%s' compares with MapLibre GL JS. Only docs/migrate/ and docs/reference/maplibre-*.md do that."
 level: error
 nonword: true
 tokens:

@@ -9870,7 +9870,7 @@ for (const code of ['core', 'compat']) {
             const map = window.maps.query, name = code === 'core' ? 'queryFeatures' : 'queryRenderedFeatures', ask = map[name], wait = ms => new Promise(r => setTimeout(r, ms));
             window.asked = 0;
             // The first question gets a marked answer 2 seconds late. The questions after it are not changed.
-            map[name] = function (...a) { const answer = ask.apply(this, a); return window.asked++ ? answer : answer.then(async () => { await wait(2000); return [{layer: {id: 'first-click'}, properties: {}}]; }); };
+            map[name] = function (...a) { const answer = ask.apply(this, a); return window.asked++ ? answer : answer.then(async () => { await wait(2000); return [{sourceLayer: 'first-click', layer: {id: 'first-click'}, properties: {}}]; }); };
         }, code);
         await page.mouse.click(live.x + 80, top + 300);
         await page.waitForFunction(() => window.asked === 1, null, {timeout: 10000});

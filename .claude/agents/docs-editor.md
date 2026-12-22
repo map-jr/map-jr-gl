@@ -14,7 +14,8 @@ Read `docs/style-guide.md`. Then, for each page in your prompt:
    not, delete it. You do not need to be sure: a missing rare fact costs less than a page that nobody finishes.
 3. Shorten what is left. Turn "The map does X when Y" into "To get X, do Y".
 4. Read the page aloud in your head. Rewrite each sentence that no person would say to a colleague.
-5. Run `node scripts/docs-prose.mjs <page>` and `node scripts/docs-lint.mjs --strict <page>`.
+5. Run `node scripts/docs-prose.mjs <page>` and `node scripts/docs-lint.mjs --strict <page>`. They read the pages of the
+   four folders and not the README.
 
 Rules:
 

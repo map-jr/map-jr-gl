@@ -40,17 +40,27 @@ const CODE = '\0\n';
 
 const count = text => text.replace(/\]\([^)]*\)/g, ']').split(/\s+/).filter(w => /[\p{L}\p{N}]/u.test(w)).length;
 
+/** The text of the comments of a fence, also of those at the end of a line of code. */
+const commentsOf = code => (code.match(/(?<=^|\s)\/\/.*|^\s*#(?!\w).*|\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->/gm) ?? []).join(' ');
+
+/** Splits a page into its prose and the comments of each fence. A fence ends as in CommonMark: at least as long as it began, with any indent. */
+function split(text) {
+    const prose = [], comments = [];
+    let fence, code = [];
+    for (const line of text.split(/\r?\n/)) {
+        const mark = line.match(/^\s*(`{3,}|~{3,})(.*)$/);
+        if (!fence && mark && !(mark[1][0] === '`' && mark[2].includes('`'))) { fence = mark[1]; code = []; prose.push(CODE.trimEnd()); }
+        else if (fence && mark && !mark[2].trim() && mark[1].startsWith(fence)) { comments.push(count(commentsOf(code.join('\n')))); fence = undefined; }
+        else (fence ? code : prose).push(line);
+    }
+    if (fence) comments.push(count(commentsOf(code.join('\n'))));
+    return {prose: prose.join('\n'), comments};
+}
+
 /** The words of a page by part. Code, HTML comments and generated reference tables do not count. */
 export function measure(text) {
-    const comments = [];
-    const prose = text
-        .replace(/<!-- ref:([\w.]+):start -->[\s\S]*?<!-- ref:\1:end -->/g, '')
-        .replace(/^( *)```[^\n]*\n([\s\S]*?)^\1```$/gm, (_, indent, code) => {
-            const lines = code.match(/^\s*(?:\/\/|\/?\*(?!\/)|#(?!\w)).*$|\{?\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->/gm) ?? [];
-            comments.push(count(lines.join(' ')));
-            return CODE;
-        })
-        .replace(/<!--[\s\S]*?-->/g, '');
+    const {prose: all, comments} = split(text.replace(/<!-- ref:([\w.]+):start -->[\s\S]*?<!-- ref:\1:end -->/g, ''));
+    const prose = all.replace(/<!--[\s\S]*?-->/g, '');
     const [top, ...rest] = prose.split(/^(?=###? )/m), start = top.replace(/^# .*$/m, '');
     const opening = start.split(/^(?=\||\0)/m, 1)[0];
     return {
@@ -100,37 +110,56 @@ async function selfTest() {
     return missing.length + (found[good]?.length ?? 0);
 }
 
+/** CI must have Vale. A machine with no network still gets the word limits. */
+function noVale(e) {
+    if (process.env.CI) throw e;
+    console.error(`docs-prose: Vale did not run, so only the word limits are checked: ${e.message}`);
+}
+
 async function main(args) {
-    if (args.includes('--self-test')) return await selfTest() ? 1 : 0;
-    let pages = ['guide', 'recipes', 'migrate', 'reference'].flatMap(d => readdirSync(path.join(root, 'docs', d))
-        .filter(f => f.endsWith('.md')).map(f => `docs/${d}/${f}`)).filter(p => !skipped.includes(p));
+    if (args.includes('--self-test')) {
+        try { return await selfTest() ? 1 : 0; } catch (e) { return noVale(e) ?? 0; }
+    }
+    let pages = Object.keys(limits).flatMap(d => readdirSync(path.join(root, 'docs', d), {recursive: true})
+        .filter(f => f.endsWith('.md')).map(f => `docs/${d}/${f.split(path.sep).join('/')}`)).filter(p => !skipped.includes(p));
     const hook = args.includes('--hook');
-    const asked = hook ? [JSON.parse(readFileSync(0, 'utf8')).tool_input?.file_path ?? ''] : args.filter(a => !a.startsWith('--'));
+    let asked = args.filter(a => !a.startsWith('--'));
+    if (hook) {
+        const input = readFileSync(0, 'utf8');
+        let file;
+        try { file = JSON.parse(input)?.tool_input?.file_path; } catch { /* no input: nothing to check */ }
+        if (typeof file !== 'string') return 0;
+        // A page of another worktree is checked by the script and the caps of that worktree.
+        const [, other] = path.resolve(file).match(/^(.*)[\\/]docs[\\/](?:guide|recipes|migrate|reference)[\\/]/) ?? [], script = other && path.join(other, 'scripts/docs-prose.mjs');
+        if (other && other !== root && existsSync(script)) {
+            const run = spawnSync(process.execPath, [script, '--hook'], {input, stdio: ['pipe', 'inherit', 'inherit']});
+            return run.status ?? 0;
+        }
+        asked = [file];
+    }
     if (hook || asked.length) {
-        const wanted = asked.map(f => path.relative(root, path.resolve(f)));
+        const wanted = asked.map(f => path.relative(root, path.resolve(f))), unknown = wanted.filter(p => !pages.includes(p));
+        if (!hook && unknown.length) { console.error(`docs-prose: ${unknown.join(', ')} is not a page of docs/guide, recipes, migrate or reference.`); return 1; }
         pages = pages.filter(p => wanted.includes(p));
         if (!pages.length) return 0;
     }
     const debt = existsSync(debtFile) ? JSON.parse(readFileSync(debtFile, 'utf8')) : {}, problems = [];
     let found;
-    try { found = await lint(pages); } catch (e) {
-        // CI must have Vale. A machine with no network still gets the word limits.
-        if (process.env.CI) throw e;
-        console.error(`docs-prose: Vale did not run, so only the word limits are checked: ${e.message}`);
-    }
+    try { found = await lint(pages); } catch (e) { noVale(e); }
     for (const page of pages) {
         const text = readFileSync(path.join(root, page), 'utf8'), over = overLimits(page, text);
         const lines = (found?.[page] ?? []).map(f => `${page}:${f.Line}: ${f.Message} (${f.Check})`), old = args.includes('--strict') ? undefined : debt[page];
         if (!old) { problems.push(...over, ...lines); continue; }
-        const now = {words: measure(text).page, findings: lines.length};
+        const m = measure(text), now = {words: m.page, comments: m.comments.reduce((a, b) => a + b, 0), findings: lines.length};
         if (args.includes('--write') && found) {
             if (!over.length && !lines.length) delete debt[page];
-            else debt[page] = {words: Math.min(old.words, now.words), findings: Math.min(old.findings, now.findings)};
+            else debt[page] = Object.fromEntries(Object.entries(now).map(([k, n]) => [k, Math.min(old[k] ?? n, n)]));
             continue;
         }
         // (Without this, a page that was cut could grow back to its old size.)
         if (now.words < old.words * 0.9 || !over.length && !lines.length && found) problems.push(`${page}: the page is better than its cap. Run \`node scripts/docs-prose.mjs --write\` to keep it so.`);
         if (now.words > old.words) problems.push(`${page}: the page has ${now.words} words and its cap is ${old.words}. This page is too long already: cut ${now.words - old.words} words from it.`);
+        if (now.comments > old.comments) problems.push(`${page}: the comments of its code have ${now.comments} words and the cap is ${old.comments}. Cut ${now.comments - old.comments} words from them.`);
         if (now.findings > old.findings) problems.push(`${page}: ${now.findings} findings and the cap is ${old.findings}. Fix the ones in your lines:`, ...lines.map(l => `  ${l}`));
     }
     if (args.includes('--write')) writeFileSync(debtFile, `${JSON.stringify(debt, null, 2)}\n`);
