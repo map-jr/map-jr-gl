@@ -119,6 +119,8 @@ with a filter"). Do not use a heading that fits every page, such as "Complete ex
 - Comment only what would surprise the reader. A comment never repeats the line below it or explains the library.
 - Use real names (`stations`, `selectedTrail`) and the styles at `https://styles.map-jr.org/1/`: `elevation-zero.json`
   by default, `elevation.json` for terrain.
+- The text above a complete example says how its parts work together and what to try. Leave the text out when it would only
+  repeat what the example shows ("Each button moves the map to its store.").
 - The code of a recipe comes from `examples/`. `node scripts/recipes.mjs` writes it into the page.
 
 Write one fence for each variant whose code differs, in this order, with the label in bold before it:
