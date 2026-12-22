@@ -50,11 +50,13 @@ async function formatted(raw, language) {
 
 const read = name => readFileSync(path.join(root, 'examples', name), 'utf8').replace(/\n+$/, '');
 
-async function block(id) {
+async function block(id, first) {
     const parts = [];
     // (An example of <MapJrImage> has only its Nuxt form, because only the module for Nuxt has that component; #3395.)
     const nuxtOnly = !existsSync(path.join(root, 'examples', id + '.js'));
-    for (const [label, suffix, language] of forms) {
+    // (The sort is stable: the other forms keep their order. Nuxt stays behind Vue.)
+    const leads = ([label]) => label === first || (first === 'Vue' && label === 'Nuxt');
+    for (const [label, suffix, language] of [...forms].sort((a, b) => leads(b) - leads(a))) {
         if (nuxtOnly && label !== 'Nuxt') continue;
         const raw = read(id + suffix);
         if (label === 'Nuxt' && !nuxtOnly && body(raw) === body(read(id + '.vue'))) continue;
@@ -77,22 +79,27 @@ for (const file of pages) {
     const text = readFileSync(path.join(root, 'docs', file), 'utf8');
     let out = text;
     const blocks = [
-        ...[...text.matchAll(/^<!-- (example):([\w-]+):start -->\n([\s\S]*?)^<!-- example:\2:end -->$/gm)],
+        ...[...text.matchAll(/^<!-- (example):([\w-]+):start(?: first=(\w+))? -->\n([\s\S]*?)^<!-- example:\2:end -->$/gm)].map(([whole, kind, id, first, current]) => [whole, kind, id, current, first]),
         ...[...text.matchAll(/^<!-- (file):([\w./-]+):start -->\n([\s\S]*?)^<!-- file:\2:end -->$/gm)],
     ];
-    for (const [whole, kind, id, current] of blocks) {
+    for (const [whole, kind, id, current, first] of blocks) {
+        if (first && !forms.some(([label]) => label === first)) {
+            console.log(`docs/${file}: first=${first} of the example "${id}" is not a variant. Write the label of a variant, for example first=Vue.`);
+            failures++;
+            continue;
+        }
         if (!existsSync(path.join(root, 'examples', kind === 'file' ? id : id + '.js')) && (kind === 'file' || !existsSync(path.join(root, 'examples', id + '.nuxt.vue')))) {
             console.log(`docs/${file}: ${kind === 'file' ? `the file examples/${id} does not exist` : `the example "${id}" has no files in examples/`}.`);
             failures++;
             continue;
         }
-        const wanted = kind === 'file' ? await fileBlock(id) : await block(id);
+        const wanted = kind === 'file' ? await fileBlock(id) : await block(id, first);
         if (current.replace(/\n$/, '') === wanted) continue;
         if (check) {
             console.log(`docs/${file}: the code of "${id}" differs from examples/${kind === 'file' ? id : id + '.*'}. Change the example, then run node scripts/recipes.mjs.`);
             failures++;
         }
-        out = out.replace(whole, `<!-- ${kind}:${id}:start -->\n${wanted}\n<!-- ${kind}:${id}:end -->`);
+        out = out.replace(whole, `<!-- ${kind}:${id}:start${first ? ` first=${first}` : ''} -->\n${wanted}\n<!-- ${kind}:${id}:end -->`);
     }
     if (!check && out !== text) {
         writeFileSync(path.join(root, 'docs', file), out);

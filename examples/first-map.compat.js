@@ -7,5 +7,3 @@ const map = new Map({
   center: [-74.0065, 40.7085],
   zoom: 13.6,
 });
-
-map.on('zoomend', () => console.log(map.getZoom()));

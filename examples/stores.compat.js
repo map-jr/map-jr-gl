@@ -1,5 +1,4 @@
-// The module script of a page that has <div id="map" style="height: 500px"></div>. The map shows three stores, and a
-// button below the map for each store moves the map to it.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';

@@ -117,7 +117,8 @@ with a filter"). Do not use a heading that fits every page, such as "Complete ex
 - The code of a recipe comes from `examples/`. `node scripts/recipes.mjs` writes it into the page.
 
 Write one fence for each variant whose code differs, in this order, with the label in bold before it:
-`Map Jr`, `MapLibre`, `Vue`, `Nuxt`, `React`, `Svelte`, `<map-jr>`. Install commands use `npm`, `pnpm`, `yarn`, `bun`.
+`Map Jr`, `MapLibre`, `Vue`, `Nuxt`, `React`, `Svelte`, `<map-jr>`. On the page of a framework, `first=Vue` in the mark of an
+example puts that framework first. Install commands use `npm`, `pnpm`, `yarn`, `bun`.
 
 ````markdown
 **Vue**

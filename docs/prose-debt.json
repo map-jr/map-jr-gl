@@ -40,9 +40,9 @@
     "findings": 49
   },
   "docs/guide/server-rendering.md": {
-    "words": 3973,
+    "words": 4163,
     "comments": 118,
-    "findings": 52
+    "findings": 54
   },
   "docs/guide/size-and-speed.md": {
     "words": 871,
@@ -95,7 +95,7 @@
     "findings": 4
   },
   "docs/recipes/reactive.md": {
-    "words": 259,
+    "words": 258,
     "comments": 475,
     "findings": 8
   },
@@ -111,7 +111,7 @@
   },
   "docs/recipes/stores.md": {
     "words": 412,
-    "comments": 358,
+    "comments": 184,
     "findings": 5
   },
   "docs/recipes/styles.md": {
@@ -165,14 +165,14 @@
     "findings": 10
   },
   "docs/reference/description.md": {
-    "words": 9690,
+    "words": 9984,
     "comments": 74,
-    "findings": 128
+    "findings": 133
   },
   "docs/reference/element.md": {
-    "words": 1605,
+    "words": 1658,
     "comments": 0,
-    "findings": 13
+    "findings": 14
   },
   "docs/reference/events.md": {
     "words": 1625,
@@ -195,9 +195,9 @@
     "findings": 70
   },
   "docs/reference/maplibre-differences.md": {
-    "words": 25955,
+    "words": 26103,
     "comments": 0,
-    "findings": 468
+    "findings": 471
   },
   "docs/reference/nuxt.md": {
     "words": 3526,
@@ -205,14 +205,14 @@
     "findings": 75
   },
   "docs/reference/react.md": {
-    "words": 1540,
+    "words": 1585,
     "comments": 51,
     "findings": 15
   },
   "docs/reference/server.md": {
-    "words": 11137,
+    "words": 11408,
     "comments": 35,
-    "findings": 174
+    "findings": 176
   },
   "docs/reference/state.md": {
     "words": 726,
@@ -220,7 +220,7 @@
     "findings": 7
   },
   "docs/reference/svelte.md": {
-    "words": 602,
+    "words": 637,
     "comments": 14,
     "findings": 4
   },
@@ -230,7 +230,7 @@
     "findings": 12
   },
   "docs/reference/vue.md": {
-    "words": 2450,
+    "words": 2500,
     "comments": 8,
     "findings": 29
   }

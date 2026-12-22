@@ -10,9 +10,7 @@ In a Nuxt app with the [module for Nuxt](../reference/nuxt.md), the Vue code wor
 **Map Jr**
 
 ```js [Map Jr]
-// The module script of a page that has <div id="map" style="height:
-// 500px"></div>. The map shows three stores, and a button below the map for
-// each store moves the map to it.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {createMap, points} from '@map-jr/map-jr-gl';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
@@ -27,8 +25,6 @@ const map = createMap(container, {
   style,
   initialView: {center: [-73.995, 40.72], zoom: 11.5},
   attribution: {compact: true},
-  // A key of `data` makes a GeoJSON source with that id. A circle layer draws
-  // its points.
   data: {
     stores: points(stores, {
       lngLat: s => s.at,
@@ -65,9 +61,7 @@ container.after(
 **MapLibre**
 
 ```js [MapLibre]
-// The module script of a page that has <div id="map" style="height:
-// 500px"></div>. The map shows three stores, and a button below the map for
-// each store moves the map to it.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
@@ -136,8 +130,6 @@ const stores = [
   {name: 'Midtown', at: [-73.9857, 40.7484]},
   {name: 'Brooklyn', at: [-73.9903, 40.6928]},
 ];
-// A key of `data` makes a GeoJSON source with that id. A circle layer draws its
-// points.
 const data = {
   stores: points(stores, {
     lngLat: s => s.at,
@@ -192,8 +184,6 @@ const stores = [
   {name: 'Midtown', at: [-73.9857, 40.7484]},
   {name: 'Brooklyn', at: [-73.9903, 40.6928]},
 ];
-// A key of `data` makes a GeoJSON source with that id. A circle layer draws its
-// points.
 const data = {
   stores: points(stores, {
     lngLat: s => s.at,
@@ -258,8 +248,6 @@ export default function Stores() {
     style: 'https://styles.map-jr.org/1/elevation-zero.json',
     initialView: {center: [-73.995, 40.72], zoom: 11.5},
     attribution: {compact: true},
-    // A key of `data` makes a GeoJSON source with that id. A circle layer draws
-    // its points.
     data: {
       stores: points(stores, {
         lngLat: s => s.at,
@@ -323,10 +311,6 @@ export default function Stores() {
     {name: 'Brooklyn', at: [-73.9903, 40.6928]},
   ];
   const map = document.getElementById('map');
-  // A key of `data` makes a
-  // GeoJSON source with that id.
-  // A circle layer draws its
-  // points.
   map.data = {
     stores: points(stores, {
       lngLat: s => s.at,
@@ -394,16 +378,11 @@ with `react` from `@vitejs/plugin-react`.
 ```js
 // @vitest-environment happy-dom
 
-// A test of the component stores.vue, with Vitest, @vue/test-utils and
-// happy-dom.
 import {describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
 import Stores from '../stores.vue';
 
-// happy-dom has no WebGL, so the test replaces MapJr with a stub. The stub
-// declares the props that the test reads, and its template ref has `moveTo`, as
-// the template ref of MapJr has. The other exports of the adapter stay as they
-// are.
+// The stub has the props and the method that the test checks.
 const {moveTo} = vi.hoisted(() => ({moveTo: vi.fn()}));
 vi.mock('@map-jr/map-jr-gl/vue', async importOriginal => {
   const {defineComponent, h} = await import('vue');

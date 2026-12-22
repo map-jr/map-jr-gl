@@ -67,7 +67,7 @@ for (const file of files) {
     const sizes = rel.endsWith(path.join('guide', 'size-and-speed.md'));
     let fence = false, h1 = 0, callouts = 0, lastCallout = -9, paragraph = [], paragraphStart = 0;
     // The code of the open fence with its language and its line, the `##` section, and whether an example block is open.
-    let code = [], lang = '', takes = [], fenceLine = 0, section = '', copied = false;
+    let code = [], lang = '', takes = [], fenceLine = 0, section = '', copied = false, ownOrder = false;
     let group = [], groupEnd = -9; // the labels of the fences that follow each other, and the line where the last one ended
     const endParagraph = () => {
         const words = paragraph.join(' ').split(/\s+/).filter(Boolean).length;
@@ -94,7 +94,7 @@ for (const file of files) {
                     const name = variantOf(lines.slice(0, i).findLast(l => l.trim()) ?? '');
                     if (name !== label) find(i, `the line before this fence is not the name of its variant. Write **${label.startsWith('<') ? '`' + label + '`' : label}** on a line of its own before the fence, because GitHub does not show the label.`);
                     if (group.length && setOf(label) !== setOf(group.at(-1))) find(i, `[${label}] follows [${group.at(-1)}]. A group has the labels of one table of the style guide: put text between the two groups.`);
-                    else if (group.length && labels.indexOf(label) <= labels.indexOf(group.at(-1))) find(i, `[${label}] comes after [${group.at(-1)}]. Keep the order of the style guide, each variant once.`);
+                    else if (group.length && !ownOrder && labels.indexOf(label) <= labels.indexOf(group.at(-1))) find(i, `[${label}] comes after [${group.at(-1)}]. Keep the order of the style guide, each variant once.`);
                     group.push(label);
                 }
             } else {
@@ -113,7 +113,7 @@ for (const file of files) {
             return;
         }
         if (fence) { code.push(line); return; }
-        if (/^<!--\s*(?:example:[\w-]+|ref:[\w.]+):(start|end)\s*-->/.test(line)) copied = line.includes(':start');
+        if (/^<!--\s*(?:example:[\w-]+|ref:[\w.]+):(start|end)(?:\s+first=\w+)?\s*-->/.test(line)) { copied = line.includes(':start'); ownOrder = line.includes(' first='); }
         const prose = line.replace(/`[^`]*`/g, '').replace(/\]\([^)]*\)/g, ']');
         for (const [pattern, what] of banned) {
             if (sizes && String(pattern).includes('KB')) continue;

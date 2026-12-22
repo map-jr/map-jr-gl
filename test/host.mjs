@@ -10141,6 +10141,20 @@ for (const form of ['react', 'vue', 'svelte', 'element']) {
     } catch (e) { check(`examples, harness page (#4413): the test run of the ${form} form was completed`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// Each button of the example `stores` moves the map to its store, in every form (#5039). The Vue form calls `moveTo` on a
+// template ref, which the harness must pass on from its own `MapJr` (examples/harness/vue.js).
+for (const form of ['core', 'compat', 'vue', 'react', 'svelte', 'element']) {
+    const page = await browser.newPage({viewport: {width: 800, height: 600}}), errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    try {
+        await page.goto(`${origin}/site/examples/run.html?id=stores&form=${form}`);
+        await page.waitForFunction(() => window.exampleError || window.maps?.stores?.state?.get().idle || window.maps?.stores?.loaded?.(), null, {timeout: 30000});
+        await page.locator('button', {hasText: 'Midtown'}).click();
+        const moved = await page.waitForFunction(() => { const m = window.maps.stores; return (m.getZoom ? m.getZoom() : m.state.get().view.zoom) === 15; }, null, {timeout: 5000}).then(() => true, () => false);
+        check(`examples, harness page: a button of stores in the ${form} form moves the map (#5039)`, moved && !errors.length, errors.join(' | '));
+    } catch (e) { check(`examples, harness page (#5039): the test run of the ${form} form of stores was completed`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // The Svelte and <map-jr> forms of each example run on the harness page and reach idle, with their line of text in
 // .readout and their buttons in .actions (#1115).
 for (const form of ['svelte', 'element']) {

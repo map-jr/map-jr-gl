@@ -687,4 +687,4 @@ that code has loaded, also in `onMounted`.
 - [The description](description.md) for what each prop does.
 - [Nuxt](nuxt.md) for the module and `LazyMapJr`.
 - [The server renderer](server.md) for the first view from the server.
-- [Getting started](../guide/getting-started.md) for the installation.
+- [Quick start](../guide/getting-started.md) for the installation.

@@ -104,4 +104,4 @@ per second there than over https. To test on a phone, serve the page over https.
 
 - [Loading](loading.md) for the option `renderer` and what happens when a worker cannot start.
 - [Size and speed](size-and-speed.md) for the speed of each browser of the workflow.
-- [Getting started](getting-started.md) to show a first map.
+- [Quick start](getting-started.md) to show a first map.

@@ -10,7 +10,6 @@ const stores = [
   {name: 'Midtown', at: [-73.9857, 40.7484]},
   {name: 'Brooklyn', at: [-73.9903, 40.6928]},
 ];
-// A key of `data` makes a GeoJSON source with that id. A circle layer draws its points.
 const data = {stores: points(stores, {lngLat: s => s.at, properties: s => ({name: s.name})})};
 const layers = [{id: 'stores', type: 'circle', source: 'stores', paint: {'circle-radius': 7, 'circle-color': '#d6453d', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2}}];
 

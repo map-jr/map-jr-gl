@@ -521,7 +521,7 @@ configuration or for a call with no effect are in the development build only, fo
 
 ## See also
 
-- [Getting started](getting-started.md) to install the package and show a first map.
+- [Quick start](getting-started.md) to install the package and show a first map.
 - [Browser support](browser-support.md) for what each renderer needs.
 - [Size and speed](size-and-speed.md) for the size of each file.
 - [Wrappers and plugins](../migrate/from-maplibre.md#wrappers-and-plugins) for the alias of `maplibre-gl`.

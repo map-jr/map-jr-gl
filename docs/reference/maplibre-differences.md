@@ -138,7 +138,7 @@ The `stats` event gives the frames per second and the work for each frame.
 
 ### `supported()`
 
-A function of the module. It returns `false` in a browser without WebGL2. MapLibre GL JS has no such function. A map that cannot start fires one `error` and shows a message in the container (the class is `map-jr-unavailable`). See [A browser without WebGL2](../guide/getting-started.md#browsers-without-webgl2).
+A function of the module. It returns `false` in a browser without WebGL2. MapLibre GL JS has no such function. A map that cannot start fires one `error` and shows a message in the container (the class is `map-jr-unavailable`). See [A browser without WebGL2](../guide/browser-support.md).
 
 ### Controls without a CSS file
 

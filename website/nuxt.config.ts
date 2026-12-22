@@ -105,7 +105,7 @@ export default defineNuxtConfig({
         experimental: {sqliteConnector: 'native'},
         build: {markdown: {highlight: {theme: {light: 'github-light-default', default: 'github-light-default', dark: 'github-dark-default'},
             // The languages of the fences of docs/. The default list of Nuxt Content has no shell and no Svelte.
-            langs: ['bash', 'css', 'html', 'js', 'json', 'jsx', 'markdown', 'sh', 'shellscript', 'svelte', 'ts', 'vue']}}},
+            langs: ['bash', 'css', 'diff', 'html', 'js', 'json', 'jsx', 'markdown', 'sh', 'shellscript', 'svelte', 'ts', 'vue']}}},
     },
     llms: {
         domain: 'https://map-jr.org',

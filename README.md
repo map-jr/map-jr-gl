@@ -35,7 +35,7 @@ The library adds its own styles, so there is no CSS file to import. To change th
 
 | You use | Start here |
 |---|---|
-| JavaScript or TypeScript | [Getting started](docs/guide/getting-started.md) |
+| JavaScript or TypeScript | [Quick start](docs/guide/getting-started.md) |
 | Vue or Nuxt | [Vue](docs/reference/vue.md), [Nuxt](docs/reference/nuxt.md) |
 | React | [React](docs/reference/react.md) |
 | Svelte | [Svelte](docs/reference/svelte.md) |

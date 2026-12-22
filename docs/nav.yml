@@ -11,7 +11,7 @@ sections:
     folder: guide
     pages:
       - getting-started.md
-      - which-entry.md
+      - vue.md
       - markers-and-popups.md
       - view-and-camera.md
       - data.md

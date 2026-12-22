@@ -68,7 +68,7 @@ export async function formatFences(markdown: string): Promise<string> {
 
 // Puts the code between the marks of an example into a `live-example` block of MDC.
 export const liveExamples = (markdown: string) => markdown
-    .replace(/^<!-- example:([\w-]+):start -->$/gm, '::live-example{id="$1"}')
+    .replace(/^<!-- example:([\w-]+):start(?: first=\w+)? -->$/gm, '::live-example{id="$1"}')
     .replace(/^<!-- example:[\w-]+:end -->$/gm, '::');
 
 const isPhoneForm = (node: Node | undefined) => Array.isArray(node) && node[0] === 'pre' && String(node[1]?.meta ?? '').split(/\s+/).includes(phoneMark);

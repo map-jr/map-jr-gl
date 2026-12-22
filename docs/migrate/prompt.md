@@ -22,7 +22,7 @@ The docs are in `node_modules/@map-jr/map-jr-gl/docs/`. Read these before you ch
 - `migrate/compat-to-main-api.md` for the main API.
 - `migrate/wrappers.md` for wrappers and plugins.
 - `reference/maplibre-differences.md` for every difference and for what is not available.
-- `reference/` for `MapDescription`, the map and the state. `guide/which-entry.md` for the choice of entry.
+- `reference/` for `MapDescription`, the map and the state. `guide/getting-started.md` for the two entries.
 
 ## 3. Choose the entry
 

@@ -12,7 +12,6 @@
     style: 'https://styles.map-jr.org/1/elevation-zero.json',
     initialView: {center: [-73.995, 40.72], zoom: 11.5},
     attribution: {compact: true},
-    // A key of `data` makes a GeoJSON source with that id. A circle layer draws its points.
     data: {stores: points(stores, {lngLat: s => s.at, properties: s => ({name: s.name})})},
     layers: [{id: 'stores', type: 'circle', source: 'stores', paint: {'circle-radius': 7, 'circle-color': '#d6453d', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2}}],
   };

@@ -222,6 +222,37 @@ export default function Query() {
 To react to clicks on your own layers, you do not need a query. List the layers in
 [`interactiveLayers`](../reference/description.md#interactivelayers), and `onClick` receives their features.
 
+## Query without a map
+
+Two functions of the package read the tiles of a source directly. They need no map, and they run in a page, a worker or
+Node.js. This script lists the mountain peaks near Zermatt, and the height of the ground at the Matterhorn:
+
+```js
+import {queryElevation, querySource} from '@map-jr/map-jr-gl';
+
+const peaks = await querySource(
+  {url: 'https://tiles.openfreemap.org/planet'},
+  [7.62, 45.96, 7.7, 46.0],
+  {sourceLayers: ['mountain_peak'], zoom: 12},
+);
+console.log(peaks.map(peak => peak.properties.name));
+
+const {height} = await queryElevation(
+  {
+    tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'],
+    encoding: 'terrarium',
+    tileSize: 512,
+    maxzoom: 12,
+  },
+  [7.6586, 45.9763],
+);
+console.log(`${Math.round(height)} m`);
+```
+
+The place is a position `[longitude, latitude]`, or for `querySource` also a rectangle `[west, south, east, north]`.
+[`querySource`](../reference/exports.md#querysource) and [`queryElevation`](../reference/exports.md#queryelevation) have
+every option. [Draw the elevation profile of a route](route-profile.md) uses both.
+
 ## Variations
 
 Each variation replaces the query in the click handler.

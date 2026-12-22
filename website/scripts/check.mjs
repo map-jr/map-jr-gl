@@ -446,7 +446,7 @@ try {
             check('package managers: a choice of a code variant does not change the package manager', await shownPm() === 'pnpm', await shownPm());
             await page.locator('aside').getByRole('link', {name: 'Markers and popups', exact: true}).click();
             await page.waitForURL('**' + variantsPage);
-            await page.locator('aside').getByRole('link', {name: 'Getting started', exact: true}).click();
+            await page.locator('aside').getByRole('link', {name: 'Quick start', exact: true}).click();
             await page.waitForURL('**' + installPage);
             await group.waitFor();
             // waitForURL can return before the page of the new URL is rendered, so the check waits for the value it reads
