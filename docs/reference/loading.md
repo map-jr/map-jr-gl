@@ -438,7 +438,7 @@ export default nextConfig;
 ```
 
 In Next.js 14.2, the Turbopack setting is `experimental: {turbo: {resolveAlias: {...}}}`. The alias does not change
-the types that TypeScript reads: see [Types](../migrate/wrappers.md#types) for the types to import.
+the types that TypeScript reads: see [Import the types](../migrate/wrappers.md#import-the-types).
 
 ## Frameworks that render on the server
 
@@ -493,4 +493,4 @@ configuration or for a call with no effect are in the development build only, fo
 - [Quick start](../guide/getting-started.md) to install the package and show a first map.
 - [Browser support](browser-support.md) for what each renderer needs.
 - [Size and speed](size-and-speed.md) for the size of each file.
-- [Wrappers and plugins](../migrate/from-maplibre.md#wrappers-and-plugins) for the alias of `maplibre-gl`.
+- [Wrappers and plugins](../migrate/wrappers.md) for the alias of `maplibre-gl`.

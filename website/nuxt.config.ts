@@ -114,7 +114,7 @@ export default defineNuxtConfig({
         // /llms-full.txt has the text of every page. Each page is also at /raw/<page>.md.
         full: {title: 'Complete documentation', description: 'The text of every page of this site in one file.'},
         notes: [
-            'To move a project from MapLibre GL JS, give an agent the prompt at https://map-jr.org/raw/migrate/prompt.md.',
+            'To move a project from MapLibre GL JS, give an agent the prompt of the section "Migrate with a coding agent" at https://map-jr.org/raw/migrate/from-maplibre.md.',
             'The package has the same pages as markdown in node_modules/@map-jr/map-jr-gl/docs/, and AGENTS.md for agents.',
         ],
     },

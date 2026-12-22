@@ -20,12 +20,12 @@ const surround = computed(() => {
     return [link(pages.value[index - 1]), link(pages.value[index + 1])];
 });
 // "Copy page as markdown" and "Copy migration prompt" put the raw markdown of /raw/ on the clipboard. The prompt is the
-// block of docs/migrate/prompt.md, without its page. `copied` names the button that shows "Copied" for two seconds.
+// `text` block of docs/migrate/from-maplibre.md, without its page. `copied` names the button that shows "Copied" for two seconds.
 const copied = ref('');
 async function copyRaw(name: string, file: string, block = false) {
     const read = async () => {
         const text = await $fetch<string>(`/raw/${file}`, {responseType: 'text'});
-        return block ? /^```[^\n]*\n([\s\S]*?)\n```$/m.exec(text)?.[1] ?? text : text;
+        return block ? /^```text\n([\s\S]*?)\n```$/m.exec(text)?.[1] ?? text : text;
     };
     try {
         // The clipboard write starts inside the click and takes the text as a promise. Safari refuses a write that
@@ -50,7 +50,7 @@ const links = computed(() => {
     });
     return [
         {label: copied.value === 'page' ? 'Copied' : 'Copy page as markdown', icon: copied.value === 'page' ? 'i-lucide-check' : 'i-lucide-copy', onClick: () => copyRaw('page', entry.value!.file)},
-        {label: copied.value === 'prompt' ? 'Copied' : 'Copy migration prompt', icon: copied.value === 'prompt' ? 'i-lucide-check' : 'i-lucide-sparkles', onClick: () => copyRaw('prompt', 'migrate/prompt.md', true)},
+        {label: copied.value === 'prompt' ? 'Copied' : 'Copy migration prompt', icon: copied.value === 'prompt' ? 'i-lucide-check' : 'i-lucide-sparkles', onClick: () => copyRaw('prompt', 'migrate/from-maplibre.md', true)},
         // A page of /styles is written from the text of another repository, which `editUrl` names.
         {label: 'Edit this page', icon: 'i-lucide-pencil', to: page.value?.editUrl ?? `${site.repository}/edit/main/docs/${entry.value.file}`, target: '_blank'},
         {label: 'Report a problem with this page', icon: 'i-lucide-flag', to: `${site.repository}/issues/new?${report}`, target: '_blank'},

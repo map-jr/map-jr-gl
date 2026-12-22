@@ -1220,14 +1220,14 @@ try {
         {
             const text = async path => { const response = await fetch(base + path); return {status: response.status, body: await response.text()}; };
             const llms = await text('/llms.txt');
-            check('/llms.txt: answers with the title and a link to the raw prompt', llms.status === 200 && llms.body.startsWith('# Map Jr. GL') && llms.body.includes('/raw/migrate/prompt.md'), String(llms.status));
+            check('/llms.txt: answers with the title and a link to the raw prompt', llms.status === 200 && llms.body.startsWith('# Map Jr. GL') && llms.body.includes('/raw/migrate/from-maplibre.md'), String(llms.status));
             const full = await text('/llms-full.txt');
-            check('/llms-full.txt: answers with the text of the pages', full.status === 200 && full.body.length > 100000 && full.body.includes('Migration prompt'), `${full.status}, ${full.body.length} characters`);
-            const prompt = await text('/raw/migrate/prompt.md');
-            const source = readFileSync(new URL('../../docs/migrate/prompt.md', import.meta.url), 'utf8');
-            check('/raw/migrate/prompt.md: equals docs/migrate/prompt.md', prompt.body === source);
-            const block = /^```[^\n]*\n([\s\S]*?)\n```$/m.exec(source)?.[1] ?? '';
-            check('docs/migrate/prompt.md: the prompt is between 2,000 and 8,000 characters (about 2,000 tokens at most)', block.length >= 2000 && block.length <= 8000, `${block.length} characters`);
+            check('/llms-full.txt: answers with the text of the pages', full.status === 200 && full.body.length > 100000 && full.body.includes('Migrate with a coding agent'), `${full.status}, ${full.body.length} characters`);
+            const prompt = await text('/raw/migrate/from-maplibre.md');
+            const source = readFileSync(new URL('../../docs/migrate/from-maplibre.md', import.meta.url), 'utf8');
+            check('/raw/migrate/from-maplibre.md: equals docs/migrate/from-maplibre.md', prompt.body === source);
+            const block = /^```text\n([\s\S]*?)\n```$/m.exec(source)?.[1] ?? '';
+            check('docs/migrate/from-maplibre.md: the prompt is between 1,000 and 4,000 characters (about 1,000 tokens at most)', block.length >= 1000 && block.length <= 4000, `${block.length} characters`);
 
             // The clipboard needs its own context with the permission, and a page of its own.
             const context = await browser.newContext({viewport: {width: 1440, height: 900}});

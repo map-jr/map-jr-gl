@@ -2,7 +2,7 @@
 
 The entry `@map-jr/map-jr-gl/maplibre-compat` uses the same API as MapLibre GL JS 6.21, so that code and plugins for
 MapLibre GL JS run with a change of the import. This page lists what the entry exports and every member of its `Map`.
-See [From MapLibre GL JS](../migrate/from-maplibre.md) to move an application to it.
+See [Move from MapLibre GL JS](../migrate/from-maplibre.md) to move an application to it.
 
 ```js
 import {
@@ -41,7 +41,7 @@ These differences change the code of most applications:
 - The production build does not validate the style. The development build checks the required fields, the types of
   the values and the types of expressions, and fires `error` with the text of MapLibre GL JS; the map option
   `validateStyle: false` turns that check off. A property that the library does not read has no effect: see
-  [The style is not validated](../migrate/from-maplibre.md#the-style-is-not-validated).
+  [Check your style](../migrate/from-maplibre.md#check-your-style).
 - When the browser cannot start WebGL2, the constructor does not throw a `GPUInitializationError`. The map fires
   `error` with that error and shows a message in the container. Call `supported()` before you create the map.
 
@@ -543,7 +543,7 @@ time. The last table of [Types](maplibre-differences.md#types) says why each gro
 
 ## See also
 
-- [From MapLibre GL JS](../migrate/from-maplibre.md) for the steps to move an application to this entry.
-- [From compat to the main API](../migrate/compat-to-main-api.md) for the calls of the main API that
+- [Move from MapLibre GL JS](../migrate/from-maplibre.md) for the steps to move an application to this entry.
+- [Move to the main API](../migrate/compat-to-main-api.md) for the calls of the main API that
   replace the methods of `Map`.
 - [Wrappers and plugins](../migrate/wrappers.md) for react-map-gl and the other wrappers.

@@ -17,7 +17,7 @@ decides which API you write.
 
 The package contains its documentation as markdown, so you read the version that the project uses.
 
-- `node_modules/@map-jr/map-jr-gl/docs/guide/which-entry.md` chooses the entry.
+- `node_modules/@map-jr/map-jr-gl/docs/guide/` shows how to do the usual tasks, with code for each entry.
 - `node_modules/@map-jr/map-jr-gl/docs/reference/` has every option, method, event and type.
 - `node_modules/@map-jr/map-jr-gl/docs/examples/` has complete examples.
 - `node_modules/@map-jr/map-jr-gl/docs/reference/maplibre-differences.md` lists each difference from MapLibre GL JS.
@@ -25,9 +25,9 @@ The package contains its documentation as markdown, so you read the version that
 
 ## Migrate from MapLibre GL JS
 
-Follow `node_modules/@map-jr/map-jr-gl/docs/migrate/prompt.md`. It tells you how to find the use of MapLibre GL JS,
-which entry to choose, which names change, what not to do, and how to check the result. The pages beside it hold the
-steps with code: `from-maplibre.md`, `compat-to-main-api.md` and `wrappers.md`.
+Follow `node_modules/@map-jr/map-jr-gl/docs/migrate/from-maplibre.md`. The section "Migrate with a coding agent" has the
+steps and the checks. For a project with a wrapper or a plugin, also read `wrappers.md` in the same folder. To move to the main
+API, read `compat-to-main-api.md`.
 
 ## Rules
 

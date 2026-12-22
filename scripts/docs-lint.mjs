@@ -81,7 +81,7 @@ for (const file of files) {
             if (!fence) {
                 const info = open[2].trim();
                 code = []; lang = info.split(/\s/)[0]; fenceLine = i;
-                takes = /^docs[\\/](guide|examples)/.test(rel) ? info.match(/\buses=(\S+)/)?.[1].split(',') ?? [] : [];
+                takes = /^docs[\\/](guide|examples|migrate)/.test(rel) ? info.match(/\buses=(\S+)/)?.[1].split(',') ?? [] : [];
                 if (!info) find(i, 'this code fence has no language.');
                 const label = info.match(/\[(.+)\]\s*$/)?.[1];
                 if (label !== undefined && !labels.includes(label)) find(i, `the label [${label}] is not a variant. The labels are ${labels.map(l => `[${l}]`).join(', ')}.`);
@@ -106,7 +106,7 @@ for (const file of files) {
                 // (A snippet of a guide continues an earlier block and names what it takes from it, as test/doc-snippets.mjs reads it.)
                 if ((lang === 'js' || lang === 'ts') && !copied && section !== 'Variations') {
                     if (/\b(?:createMap|new Map)\(/.test(text) && !/^\s*import\s|\bawait import\(/m.test(text)) find(fenceLine, 'this block creates a map and has no import. Every block is complete: add the import.');
-                    if (/\bmap\.\w/.test(text) && !/\b(?:const|let|var)\s+map\b/.test(text) && !takes.includes('map')) find(fenceLine, 'this block uses `map` and does not declare it. Create the map in the block. In a guide or an example page, a snippet that continues an earlier block can name what it takes from it: ```js uses=map.');
+                    if (/\bmap\.\w/.test(text) && !/\b(?:const|let|var)\s+map\b/.test(text) && !takes.includes('map')) find(fenceLine, 'this block uses `map` and does not declare it. Create the map in the block. In a guide, an example page or a migration page, a snippet that continues an earlier block can name what it takes from it: ```js uses=map.');
                 }
             }
             fence = !fence;
@@ -189,7 +189,6 @@ const codeNames = {
 };
 /** Data that is spelled this way on purpose: each line that contains one of these is not checked there. */
 const quoted = [
-    ['docs/migrate/from-maplibre.md', "'circle-colour'"], // a misspelled paint property, the point of the example
     ['docs/ecosystem.md', 'render_min_height, colour, hide_3d'], // property names of the tiles that Maputnik reads
 ];
 const spellingFiles = named.length ? files : ['docs', 'src', 'examples'].flatMap(function all(dir) {

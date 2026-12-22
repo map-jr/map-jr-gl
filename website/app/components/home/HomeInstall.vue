@@ -19,7 +19,7 @@ const {copied, copy} = useCopy();
       <UButton to="/migrate/from-maplibre" color="neutral" variant="outline">Migration guide</UButton>
     </div>
     <p class="mt-4 home-note">
-      More guides: <NuxtLink class="underline" to="/migrate/wrappers">wrappers such as react-map-gl</NuxtLink> and <NuxtLink class="underline" to="/migrate/compat-to-main-api">from the compat entry to the main API</NuxtLink>.
+      More guides: <NuxtLink class="underline" to="/migrate/wrappers">wrappers such as react-map-gl</NuxtLink> and <NuxtLink class="underline" to="/migrate/compat-to-main-api">moving to the main API</NuxtLink>.
     </p>
   </div>
 </template>

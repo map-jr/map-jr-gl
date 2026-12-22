@@ -1,24 +1,4 @@
 {
-  "docs/migrate/compat-to-main-api.md": {
-    "words": 956,
-    "comments": 0,
-    "findings": 6
-  },
-  "docs/migrate/from-maplibre.md": {
-    "words": 1041,
-    "comments": 29,
-    "findings": 13
-  },
-  "docs/migrate/prompt.md": {
-    "words": 122,
-    "comments": 37,
-    "findings": 2
-  },
-  "docs/migrate/wrappers.md": {
-    "words": 726,
-    "comments": 1,
-    "findings": 8
-  },
   "docs/reference/accessibility.md": {
     "words": 965,
     "comments": 17,
@@ -65,7 +45,7 @@
     "findings": 58
   },
   "docs/reference/loading.md": {
-    "words": 3437,
+    "words": 3434,
     "comments": 103,
     "findings": 50
   },
@@ -75,7 +55,7 @@
     "findings": 74
   },
   "docs/reference/maplibre-compat.md": {
-    "words": 2624,
+    "words": 2623,
     "comments": 0,
     "findings": 70
   },
@@ -90,7 +70,7 @@
     "findings": 75
   },
   "docs/reference/react.md": {
-    "words": 1581,
+    "words": 1580,
     "comments": 51,
     "findings": 15
   },
@@ -110,7 +90,7 @@
     "findings": 7
   },
   "docs/reference/svelte.md": {
-    "words": 634,
+    "words": 633,
     "comments": 14,
     "findings": 4
   },

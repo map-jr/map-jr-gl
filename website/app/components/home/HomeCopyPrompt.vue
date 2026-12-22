@@ -1,5 +1,5 @@
 <!--
-  The button "Copy prompt" of the home page: it puts the migration prompt (docs/migrate/prompt.md) on the clipboard, for a
+  The button "Copy prompt" of the home page: it puts the migration prompt (docs/migrate/from-maplibre.md) on the clipboard, for a
   coding agent that moves a project from MapLibre GL JS. The section on the compat entry and the install block show it.
 -->
 <script setup lang="ts">

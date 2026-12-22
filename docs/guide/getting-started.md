@@ -221,7 +221,7 @@ app, change the import and remove the CSS file:
 +import {Map, Marker} from '@map-jr/map-jr-gl/maplibre-compat';
 ```
 
-A few calls work in another way: see [From MapLibre GL JS](../migrate/from-maplibre.md). For a new app, use the main API or the
+A few calls work in another way: see [Move from MapLibre GL JS](../migrate/from-maplibre.md). For a new app, use the main API or the
 component of your framework. Both APIs can run in the same app, so you can move an app one map at a time.
 
 ## Load the library from a CDN

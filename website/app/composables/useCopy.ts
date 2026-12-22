@@ -22,9 +22,9 @@ export function useCopy() {
     return {copied, copy};
 }
 
-// The migration prompt: the block of docs/migrate/prompt.md, which /raw/migrate/prompt.md serves, without its page.
-export const migrationPromptUrl = '/raw/migrate/prompt.md';
+// The migration prompt: the `text` block of docs/migrate/from-maplibre.md, which /raw/ serves, without its page.
+export const migrationPromptUrl = '/raw/migrate/from-maplibre.md';
 export async function migrationPrompt() {
     const text = await $fetch<string>(migrationPromptUrl, {responseType: 'text'});
-    return /^```[^\n]*\n([\s\S]*?)\n```$/m.exec(text)?.[1] ?? text;
+    return /^```text\n([\s\S]*?)\n```$/m.exec(text)?.[1] ?? text;
 }

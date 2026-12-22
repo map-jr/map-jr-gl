@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {misplaced} from '../../scripts/docs-places.mjs';
 
 test('docs-places: the user docs, the notes for contributors and the three files for agents are in their place', () => {
-    for (const file of ['guide/terrain.md', 'reference/map.md', 'examples/pmtiles.md', 'migrate/prompt.md', 'development.md',
+    for (const file of ['guide/terrain.md', 'reference/map.md', 'examples/pmtiles.md', 'migrate/wrappers.md', 'development.md',
         'style-guide.md', 'ecosystem.md', 'development/error-codes.md',
         'agents/coordinating.md', 'agents/worker-brief.md', 'agents/subagent-models.md']) {
         assert.equal(misplaced(file), undefined, file);
