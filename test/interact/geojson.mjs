@@ -97,8 +97,8 @@ export default async function geojson({page, mode, canWorker}) {
     check(`[${mode}] on('mousedown', layerId, fn) for a vector-tile feature is called for a press at once after the pointer arrived, and stops the drag pan`, quickResult.calls === 1 && quickResult.moved < 1e-5, JSON.stringify(quickResult));
     // A drag that is released while the press still waits for the engine is not lost: the map pans by the whole distance (#4877).
     // The same when the release comes 500 ms after the last move, and a listener that prevents the press after that move stops the drag (#5025).
-    for (const kind of ['at once', 'late', 'prevented']) {
-        const flick = await page.evaluate(async kind => {
+    for (const [n, kind] of ['at once', 'late', 'prevented'].entries()) {
+        const flick = await page.evaluate(async ([n, kind]) => {
             const m = window.map; m.jumpTo({center: [8.5417, 47.3769], zoom: 16, bearing: 0, pitch: 0});
             m.addLayer({id: 'probe-flick', type: 'fill', source: 'omt', 'source-layer': 'building', minzoom: 13, paint: {'fill-color': '#f00'}});
             await new Promise(r => m.once('idle', r));
@@ -107,7 +107,8 @@ export default async function geojson({page, mode, canWorker}) {
                 const x = 500 + Math.round(r * Math.cos(k * Math.PI / 4)), y = 350 + Math.round(r * Math.sin(k * Math.PI / 4));
                 if ((await m.queryRenderedFeatures([x, y], {layers: ['probe-flick']})).length) { hit = [x, y]; break search; }
             }
-            m.jumpTo({center: [8.5417 + 1e-7, 47.3769]});
+            // (Each kind has a view of its own, for which the map has no answer yet.)
+            m.jumpTo({center: [8.5417 + 1e-7 * (n + 1), 47.3769]});
             await new Promise(r => setTimeout(r, 300));
             const w = window.flick = {calls: 0, dragstart: 0, dragend: 0, from: m.getCenter().lng, hit};
             w.press = e => { w.calls++; if (kind === 'prevented') e.preventDefault(); };
@@ -115,7 +116,7 @@ export default async function geojson({page, mode, canWorker}) {
             m.on('mousedown', 'probe-flick', w.press); m.on('dragstart', w.start);
             m.on('dragend', w.end);
             return {hit};
-        }, kind);
+        }, [n, kind]);
         if (flick.hit) {
             await page.mouse.move(20, 20); await page.mouse.move(flick.hit[0] + 1, flick.hit[1] + 1);
             // (A point that no query asked about, so that the press has no answer yet. Events of one task: the press, ten moves and the release come before the answer of the engine.)
