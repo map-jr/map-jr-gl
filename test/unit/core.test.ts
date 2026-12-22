@@ -16,7 +16,7 @@ import {cleanCredits} from '../../src/server/svg.ts';
 import {decodePNG, decodeWebPLossless} from '../../src/server/webp.ts';
 import {deflateSync} from 'node:zlib';
 import {createHash} from 'node:crypto';
-import {fourNumbers} from './building-vertices.ts';
+import {fourNumbers, wallVertices} from './building-vertices.ts';
 
 // A real OpenMapTiles tile of lower Manhattan (© OpenStreetMap contributors, via OpenFreeMap).
 const TILE = {z: 14, x: 4823, y: 6160}, bytes = new Uint8Array(readFileSync(new URL('../fixtures/14-4823-6160.pbf', import.meta.url)));
@@ -457,7 +457,7 @@ test('tessellation: lines and buildings produce well-formed meshes', () => {
         assert.ok(Math.abs(view.getFloat32(last + 12, true) - 200) < 1e-3, 'the last vertex is 200 units along the line');
     }
     const box = {coords: Int16Array.from([0, 0, 10, 0, 10, 10, 0, 10]), ringEnds: Uint32Array.from([4]), featEnds: Uint32Array.from([1])};
-    const building = fourNumbers(tessellate({type: 'fill', geom: box, height: Float32Array.from([30]), base: Float32Array.from([0])}));
+    const building = fourNumbers(tessellate(wallVertices({b: {type: 'fill', geom: box, height: Float32Array.from([30]), base: Float32Array.from([0])} as const}).b));
     assert.equal(building.type, 'extrusion');
     assert.equal(building.idx.length, (2 + 4 * 2) * 3); // two roof triangles and two per wall
     assert.equal(Math.max(...Array.from(building.v as Float32Array).filter((_, i) => i % 4 === 2)), 30);
@@ -1262,6 +1262,8 @@ test('labels: text along a line that is too short for it is rejected before the 
         let calls = 0;
         const project = tr.projectTile.bind(tr);
         tr.projectTile = (...a: Parameters<typeof project>) => { calls++; return project(...a); };
+        const projectPoints = tr.projectPoints.bind(tr);
+        tr.projectPoints = (...a: Parameters<typeof projectPoints>) => { calls += a[2]; projectPoints(...a); };
         const place = (l: typeof real) => { calls = 0; return placeLabels(tr, renderItems(tr, [id], () => ({labels: {names: [l]}})), [layer], new EstimateShaper(), new CollisionGrid()); };
         assert.equal(place(line(1)).length, 0);
         assert.equal(calls, 2, `pitch ${pitch}: only the anchor and the direction of the line are projected`);

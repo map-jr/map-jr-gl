@@ -160,6 +160,7 @@ export class ScaleControl implements Control {
         const el = this.el = document.createElement('div');
         el.className = cls(map, 'ctrl', 'ctrl-scale');
         const maxWidth = this.options.maxWidth ?? 100;
+        let shown = '';
         this.update = () => {
             // As in MapLibre GL JS: the distance between the positions at the two ends of a bar at the center of the map, which
             // is right for the globe and for `identity` too.
@@ -173,10 +174,13 @@ export class ScaleControl implements Control {
             let max = metresPerPixel * maxWidth, unit = 'Meters', perUnit = 1;
             if (this.unit === 'imperial') { max *= 3.28084; unit = 'Feet'; perUnit = 1 / 3.28084; if (max > 5280) { max /= 5280; unit = 'Miles'; perUnit = 1609.344; } } else if (this.unit === 'nautical') { max /= 1852; unit = 'NauticalMiles'; perUnit = 1852; } else if (max >= 1000) { max /= 1000; unit = 'Kilometers'; perUnit = 1000; }
             const pow = 10 ** Math.floor(Math.log10(max)), lead = max / pow, nice = (lead >= 5 ? 5 : lead >= 3 ? 3 : lead >= 2 ? 2 : 1) * pow;
-            const width = nice * perUnit / metresPerPixel + 'px';
+            const px = nice * perUnit / metresPerPixel, width = px + 'px', text = `${nice >= 1 ? nice : +nice.toPrecision(1)}\u00a0${ui(map, 'ScaleControl.' + unit, units[unit])}`;
+            // (Each write makes the browser lay out and paint the controls in that frame. A pan changes the length by parts
+            // of a pixel, with the latitude, so the bar is written only when it looks different.)
+            if (shown === (shown = px.toFixed(1) + text)) return;
             el.style.width = width;
             el.style.setProperty('--map-jr-scale', width); // (the length of the bar of the main API, which draws it after the text)
-            el.textContent = `${nice >= 1 ? nice : +nice.toPrecision(1)}\u00a0${ui(map, 'ScaleControl.' + unit, units[unit])}`;
+            el.textContent = text;
         };
         map.on('move', this.update);
         map.on('projectiontransition', this.update);

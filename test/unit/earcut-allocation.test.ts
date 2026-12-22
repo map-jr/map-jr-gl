@@ -10,13 +10,13 @@ import {createHash} from 'node:crypto';
 import {Session} from 'node:inspector/promises';
 import {compileLayer} from '../../src/style/style.ts';
 import {buildTile, toGL} from '../../src/tiles/tile.ts';
-import {fourNumbersOf} from './building-vertices.ts';
+import {fourNumbersOf, withWallVertices, withoutDistances} from './building-vertices.ts';
 
 const GOLDEN = '0250922877cc486c8fd5a87dae97fc628b4c536b89fe3bd772dbf435ccd51e40';
 const bytes = new Uint8Array(readFileSync(new URL('../fixtures/14-4823-6160.pbf', import.meta.url)));
 const layer = (id: string, source: string, type = 'fill', paint: object = {}) => compileLayer({id, type, source: 's', 'source-layer': source, paint} as never)!;
 const layers = [layer('w', 'water'), layer('lc', 'landcover'), layer('lu', 'landuse'), layer('p', 'park'), layer('a', 'aeroway'), layer('b', 'building'), layer('bx', 'building', 'fill-extrusion', {'fill-extrusion-height': 20, 'fill-extrusion-color': '#ccc'})];
-const ir = () => buildTile(bytes, 14, layers, 14);
+const ir = () => withWallVertices(buildTile(bytes, 14, layers, 14));
 
 test('toGL: the buffers of the fills and extrusions of a tile are the ones of main', () => {
     const hash = createHash('sha256');
@@ -31,7 +31,7 @@ test('toGL: the buffers of the fills and extrusions of a tile are the ones of ma
     // (Twice: the second build reuses what the first one left in the pools of earcut.)
     toGL(ir());
     const {tile} = toGL(ir());
-    walk({...tile, layers: fourNumbersOf(tile.layers)} as never);
+    walk({...tile, layers: withoutDistances(fourNumbersOf(tile.layers))} as never);
     assert.equal(buffers, 24);
     assert.equal(hash.digest('hex'), GOLDEN);
 });
