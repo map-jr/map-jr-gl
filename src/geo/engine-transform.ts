@@ -48,13 +48,14 @@ export class EngineTransform extends Transform {
      * With `out`, the result is written into it and it is returned (on the globe, a new array is still made).
      */
     projectTile(id: TileID, x: number, y: number, meters?: number, out?: [number, number, number]): [number, number, number] {
-        const ws = this.worldSize, n = 2 ** id.z, s = ws / n / EXTENT;
+        const t = this.terms, {ws} = t, n = 2 ** id.z, s = ws / n / EXTENT;
         meters ??= this.heightAt ? this.heightAt((id.x + x / EXTENT) / n, (id.y + y / EXTENT) / n) : this.globeness ? this.elevation : 0;
+        const dx = (id.x + id.w * n) * ws / n - t.mx * ws + x * s, dy = id.y * ws / n - t.my * ws + y * s, up = (meters - this.elevation) * t.ppm;
         if (this.globeness) {
-            const flat = this.view((id.x + id.w * n) * ws / n - this.mx * ws + x * s, id.y * ws / n - this.my * ws + y * s, (meters - this.elevation) * this.pixelsPerMetre);
+            const flat = this.view(dx, dy, up, undefined, t);
             return this.globe!.toScreen(this, (id.x + x / EXTENT) / n, (id.y + y / EXTENT) / n, meters, flat);
         }
-        return this.view((id.x + id.w * n) * ws / n - this.mx * ws + x * s, id.y * ws / n - this.my * ws + y * s, (meters - this.elevation) * this.pixelsPerMetre, out);
+        return this.view(dx, dy, up, out, t);
     }
 
     /** The distances of the near and the far plane from the camera, in pixels (the w of a point in clip space). */
