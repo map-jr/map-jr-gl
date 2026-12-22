@@ -304,6 +304,44 @@ Without the helper, pass these fields to `renderFirstView` by hand.
 - Each map carries its own copy of the style sheet of the controls, so the output for a page with several maps grows
   with each map.
 
+### Controls without the picture
+
+A page can have the controls and the attribution from the first paint without the picture of the first view. The
+server then reads the style and the TileJSON of its sources for the credits, and requests no tile and no GeoJSON
+file, so it answers sooner and the page is smaller. Use it when the server cannot draw the style, or when the
+picture costs too much time on the server or too many bytes in the page.
+
+The area of the map is empty until the map has loaded its first view. The map then shows its canvas and its own
+controls in the places of the markup.
+
+In the Vue component, set the prop `ssr` to `'controls'`. It is short for `:ssr="{controlsOnly: true}"`, and an object
+with `controlsOnly: true` can set the other options of the render, such as `timeout`.
+
+```vue
+<script setup>
+import {MapJr} from '@map-jr/map-jr-gl/vue';
+import {navigation, scale} from '@map-jr/map-jr-gl/controls';
+
+const controls = [navigation(), scale()];
+</script>
+
+<template>
+  <div style="height: 500px">
+    <MapJr
+      map-style="https://styles.map-jr.org/1/elevation-zero.json"
+      :initial-view="{center: [-74.0065, 40.7085], zoom: 13.6}"
+      :controls="controls"
+      ssr="controls"
+    />
+  </div>
+</template>
+```
+
+With React or Svelte, pass `controlsOnly: true` to `firstViewOptions`, and pass the `html` of the result to the
+component: `renderFirstView(firstViewOptions(description, {controlsOnly: true}))`. For `<map-jr>`, pass it to
+`renderElement`: `renderElement(description, {controlsOnly: true})`. Without `controls` in the description, the HTML has
+the attribution control only.
+
 The entry `@map-jr/map-jr-gl/maplibre-compat` has no description, so it has no server render of its own. Its controls
 also have another look than those of the main API, which the markup has, so the markup of `controls` does not match
 the controls of a map of that entry.

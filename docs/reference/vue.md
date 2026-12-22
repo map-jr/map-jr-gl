@@ -82,7 +82,7 @@ new `key`.
 | `nonce` | `string \| null` | | The nonce of a Content Security Policy with `style-src 'nonce-…'`, for the style sheet of the map. |
 | `attribution` | `false \| `[`AttributionOptions`](description.md#attributionoptions)` \| null` | | The options of the built-in attribution, or `false` to hide it. |
 | `hash` | `string \| boolean \| null` | `false` | Whether the view is kept in the hash of the URL; a string is the name of the parameter. |
-| [`ssr`](#ssr) | `boolean \| `[`MapJrSSROptions`](server.md#the-ssr-prop-of-mapjr) | `false` | Whether a server renders the first view as SVG into the page: `true`, or options. |
+| [`ssr`](#ssr) | `'controls' \| boolean \| `[`MapJrSSROptions`](server.md#the-ssr-prop-of-mapjr) | `false` | Whether a server renders the first view into the page: `true` (with its picture as SVG), `'controls'` (without the picture), or options. |
 | [`startOnVisible`](#startonvisible) | `boolean` | `false` | Whether the map starts (and its code loads) when the element comes into the viewport, not when the component mounts. |
 <!-- ref:VueMapJrProps:end -->
 
@@ -237,6 +237,10 @@ the props that the server render uses. Without `ssr`, the server renders an empt
 in the browser.
 
 To render the first view flat while the map keeps its [`terrain`](#terrain), set `ssr: {terrain: null}`.
+
+With `ssr="controls"`, the server renders only the controls of the prop `controls` and the attribution, with their
+style sheet, and no picture. It requests no tile. The map shows its canvas and its own controls in the same places when
+it has loaded its first view. See [Without the picture](server.md#without-the-picture).
 
 ### `startOnVisible`
 
