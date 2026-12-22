@@ -7,7 +7,7 @@
  */
 import {EXTENT, TILE_SIZE} from '../geo/geo.ts';
 import {type EngineTransform as Transform} from '../geo/engine-transform.ts';
-import {SHADERS, VS_COMMON, FS_CLIP_SCREEN, TERRAIN_GLSL, type GLTile, type Scene} from './gl.ts';
+import {SHADERS, VS_COMMON, FS_CLIP_SCREEN, TERRAIN_GLSL, type GLTile, type Scene, type Uniforms} from './gl.ts';
 import type {CompiledLayer} from '../style/style.ts';
 import {paintT} from '../style/expr.ts';
 import {LIGHTS, hillshadeLights} from '../style/hillshade-lights.ts';
@@ -116,22 +116,22 @@ void main() {
 }
 
 /** Sets the uniforms of a `hillshade` or a `color-relief` layer (`u`: the uniforms of its program) before its tiles are drawn. */
-export function demUniforms(this: any, L: CompiledLayer, u: Record<string, WebGLUniformLocation>, zoom: number, bearing: number) {
+export function demUniforms(this: any, L: CompiledLayer, u: Uniforms, zoom: number, bearing: number) {
     const gl: WebGL2RenderingContext = this.gl, p = L.p;
     if (L.relief) {
-        gl.uniform1f(u.u_opacity, p.opacity.eval(zoom));
-        gl.uniform1i(u.u_ramp, 1); gl.uniform1i(u.u_stops, 2);
+        this.set(u.u_opacity, p.opacity.eval(zoom));
+        this.setInt(u.u_ramp, 1); this.setInt(u.u_stops, 2);
         gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.rampTexture(L.ramp!));
         gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.rampTexture(L.relief));
         gl.activeTexture(gl.TEXTURE0);
         return;
     }
     const h = hillshadeLights(p, zoom, p.anchor.eval(zoom) === 'viewport' ? bearing * Math.PI / 180 : 0); // the map's bearing, also when drawing a terrain tile's picture
-    gl.uniform3f(u.u_light, p.exaggeration.eval(zoom), h.method, h.n);
-    gl.uniform2fv(u.u_sun, h.sun);
-    gl.uniform4fv(u.u_shadow, h.shadow);
-    gl.uniform4fv(u.u_highlight, h.highlight);
-    const c = p.accent.eval(zoom); gl.uniform4f(u.u_accent, c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3]);
+    this.set(u.u_light, p.exaggeration.eval(zoom), h.method, h.n);
+    gl.uniform2fv(u.u_sun!, h.sun);
+    gl.uniform4fv(u.u_shadow!, h.shadow);
+    gl.uniform4fv(u.u_highlight!, h.highlight);
+    const c = p.accent.eval(zoom); this.set(u.u_accent, c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3]);
 }
 
 /**
@@ -168,9 +168,9 @@ function heatPass(this: any, L: CompiledLayer, tr: Transform, items: RenderItem<
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.blendFunc(gl.ONE, gl.ONE);
     let u = this.use('heat', tr);
-    gl.uniform1f(u.u_weight, L.p.weight.dd ? 1 : L.p.weight.eval(zoom));
-    gl.uniform1f(u.u_intensity, L.p.intensity.eval(zoom));
-    gl.uniform1f(u.u_radius, L.p.radius.dd ? 0 : L.p.radius.eval(zoom));
+    this.set(u.u_weight, L.p.weight.dd ? 1 : L.p.weight.eval(zoom));
+    this.set(u.u_intensity, L.p.intensity.eval(zoom));
+    this.set(u.u_radius, L.p.radius.dd ? 0 : L.p.radius.eval(zoom));
     // (The heights are those of the ground under the tile on 3D terrain, and 0 otherwise. u_dem is then still set to a
     // unit that the density picture is not bound to, or the draw would read the picture that it writes.)
     const terrain = s?.terrain && !this.globe ? s.terrain : undefined;
@@ -179,20 +179,20 @@ function heatPass(this: any, L: CompiledLayer, tr: Transform, items: RenderItem<
     // center (its radiusCorrectionFactor is 1 there), so its bumps are 1 / cos(latitude) times as large on the sphere
     // as without terrain. The heatmap does the same, so that it looks as in MapLibre GL JS. (`use` sets u_cosLat again
     // in the next frame.)
-    if (s?.terrain && this.globe) gl.uniform1f(u.u_cosLat, 1);
+    if (s?.terrain && this.globe) this.set(u.u_cosLat, 1);
     for (const it of items) {
         const b = it.tile.batches[L.id];
         if (!b) continue;
         if (terrain) this.bindDem(u, terrain.dem(it.id), terrain.exaggeration, s!.tr.elevation);
         this.placeTile(u, it.id, it.matrix4);
-        gl.uniform4fv(u.u_clip, it.clip);
-        gl.uniform1f(u.u_scale, it.scale);
-        gl.uniform1f(u.u_corner, b.grid ? 1 / 7 : 1);
+        this.setAll(u.u_clip, it.clip);
+        this.set(u.u_scale, it.scale);
+        this.set(u.u_corner, b.grid ? 1 / 7 : 1);
         const tz = it.tile.z ?? it.id.z;
-        gl.uniform2f(u.u_zt, paintT(L.p.weight, tz, zoom), paintT(L.p.radius, tz, zoom));
+        this.set(u.u_zt, paintT(L.p.weight, tz, zoom), paintT(L.p.radius, tz, zoom));
         gl.bindVertexArray(b.vao);
-        if (!b.scalar) { gl.vertexAttrib1f(3, 1); gl.vertexAttrib1f(5, 1); }
-        if (!b.stroke) gl.vertexAttrib1f(6, 0);
+        if (!b.scalar) { this.fix(3, 1); this.fix(5, 1); }
+        if (!b.stroke) this.fix(6, 0);
         gl.drawElements(gl.TRIANGLES, b.count, b.indexType, 0);
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, back);
@@ -202,8 +202,8 @@ function heatPass(this: any, L: CompiledLayer, tr: Transform, items: RenderItem<
     u = this.use('heatColor', tr);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, ramp);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t.tex);
-    gl.uniform1i(u.u_heat, 0); gl.uniform1i(u.u_ramp, 1);
-    gl.uniform1f(u.u_opacity, L.p.opacity.eval(zoom));
+    this.setInt(u.u_heat, 0); this.setInt(u.u_ramp, 1);
+    this.set(u.u_opacity, L.p.opacity.eval(zoom));
     gl.bindVertexArray(this.quad);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     this.current = null;
