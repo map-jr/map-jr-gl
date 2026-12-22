@@ -18,7 +18,7 @@ import {part} from '../engine/parts.ts';
 /** How many times a glyph file whose request failed is requested again (#2951). */
 const GLYPH_RETRIES = 12;
 /** The glyph files that the atlas keeps whole, in bytes: past it, those that were not read for GLYPH_AGE ms keep only the glyphs that were used (#5076). */
-const GLYPH_BYTES = 8e6, GLYPH_AGE = 5000;
+const GLYPH_BYTES = 8e6, GLYPH_AGE = 30000;
 type FileGlyph = {bitmap?: Uint8Array; [field: number]: number};
 /** A glyph file: its glyphs by character, the characters that were asked for, its size (0 when only those are left), and when it was last read. */
 interface GlyphFile { glyphs: Map<number, FileGlyph | undefined>; asked: Set<number>; bytes: number; read: number; part?: boolean }

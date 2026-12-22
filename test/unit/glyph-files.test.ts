@@ -50,7 +50,7 @@ test('glyph files: old files shrink to the glyphs that were used, which need no 
     try {
         for (let r = 0x50; r < 0x50 + 80; r++) { await draw(code(r, 1)); await draw(code(r, 2)); state.now += 1000; }
         assert.equal(requests.length, 80);
-        // (80 files have about 14 MB. The limit is 8 MB, and the files of the last 5 seconds stay.)
+        // (80 files have about 14 MB. The limit is 8 MB, and the files of the last 30 seconds stay.)
         assert.ok(kept() < 8.3e6, `${kept()} bytes`);
         assert.ok(kept() > 6e6, 'the newest files stay whole');
         atlas.clear();
@@ -98,7 +98,7 @@ test('glyph files: a map that rests lets the files go some seconds later', async
         for (let r = 0x50; r < 0x50 + 80; r++) await draw(code(r, 1));
         assert.ok(kept() > 13e6, `${kept()} bytes`);
         assert.equal(later.length, 1, 'one timer');
-        state.now += 5000; later.shift()!();
+        state.now += 30000; later.shift()!();
         assert.ok(kept() < 8.3e6, `${kept()} bytes`);
         assert.equal(later.length, 0, 'no timer when there is nothing left to do');
     } finally { clock.mock.restore(); timers.mock.restore(); }
