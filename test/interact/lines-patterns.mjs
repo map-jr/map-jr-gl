@@ -6,6 +6,35 @@ import {browserName, noWorkerRender} from '../launch.mjs';
 import {PNG} from 'pngjs';
 
 export default async function linesPatterns({page, mode, decodes, canWorker}) {
+    // #5092: a uniform is set only when its value changes. These calls were most of the WebGL calls of a frame. The view has
+    // fills with outlines, buildings, lines, circles and several tiles, and it is drawn again without a change.
+    if (mode === 'main') {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+            const features = [];
+            for (let x = -4; x < 4; x++) for (let y = -3; y < 3; y++) {
+                const a = x / 100, b = y / 100, ring = [[a, b], [a + 0.006, b], [a + 0.006, b + 0.006], [a, b + 0.006], [a, b]];
+                features.push({type: 'Feature', properties: {k: 'area'}, geometry: {type: 'Polygon', coordinates: [ring]}}, {type: 'Feature', properties: {k: 'line'}, geometry: {type: 'LineString', coordinates: [[a, b], [a + 0.01, b + 0.01]]}}, {type: 'Feature', properties: {k: 'point'}, geometry: {type: 'Point', coordinates: [a, b]}});
+            }
+            const of = (type, k, paint) => ({id: type, type, source: 's', filter: ['==', ['get', 'k'], k], paint});
+            const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, center: [0, 0], zoom: 13.4, pitch: 50, style: {version: 8, sources: {s: {type: 'geojson', data: {type: 'FeatureCollection', features}}}, layers: [
+                {id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, of('fill', 'area', {'fill-color': '#8c8', 'fill-outline-color': '#484'}), of('line', 'line', {'line-width': 3, 'line-color': '#c60'}),
+                {...of('line', 'line', {'line-width': 2, 'line-color': '#00c', 'line-dasharray': [2, 2]}), id: 'dashes'}, of('circle', 'point', {'circle-radius': 5, 'circle-color': '#c00'}), of('fill-extrusion', 'area', {'fill-extrusion-height': 200, 'fill-extrusion-color': '#88c'})]}});
+            await new Promise(res => { m.once('idle', res); setTimeout(res, 10000); });
+            const P = WebGL2RenderingContext.prototype, names = ['uniform1i', 'uniform1f', 'uniform2f', 'uniform3f', 'uniform4f'], own = names.map(n => P[n]), has = new Map();
+            let calls = 0, repeated = 0, counting = false;
+            names.forEach((n, i) => { P[n] = function (l, ...v) {
+                if (l && this.canvas === m.getCanvas()) { const k = v.join(); if (counting) { calls++; if (has.get(l) === k) repeated++; } has.set(l, k); }
+                return own[i].call(this, l, ...v);
+            }; });
+            const draw = () => new Promise(res => { m.once('render', res); m.triggerRepaint(); });
+            try { await draw(); counting = true; await draw(); await draw(); } finally { names.forEach((n, i) => { P[n] = own[i]; }); }
+            m.remove(); el.remove();
+            return {calls, repeated};
+        });
+        check('[main] a frame sets a uniform only when its value changes (#5092)', r.calls > 20 && r.repeated === 0, JSON.stringify(r));
+    }
     // #1698: line-gradient on a GeoJSON source is drawn whether `lineMetrics` is true, false or missing (the library
     // measures the line for each source that a gradient uses). MapLibre GL JS rejects the style without `lineMetrics: true`.
     if (mode === 'main') {
