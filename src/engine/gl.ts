@@ -138,6 +138,12 @@ layout(location=14) in float a_pi; uniform vec4 u_pr[${MAX_IMAGES}]; uniform vec
 bool image() { int k = int(a_pi + 0.5); v_rect = u_pr[k]; v_ps = u_ps[k]; return v_rect.z > 0.0; }
 vec2 patAt(vec2 q) { return (u_pat * vec3(q, 0.0)).xy / abs(v_ps.xy) + v_ps.zw; }
 #endif`;
+/** The sample of an image with a transparent border, for the programs `icon` and `sprite`. */
+const BORDERED = `// The image whose corner in the sheet is lo and whose size is wh (width * 4096 + height), with a transparent border of
+// one texel around it, as the padding of MapLibre GL JS's atlas: the filter fades the edge into it and does not read the next image of a sprite sheet.
+// (fade is the share of the image in the sample, and the result is the sample of the image alone, which the caller multiplies by fade.)
+vec4 bordered(vec2 lo, float wh, out float fade) { vec2 size = vec2(floor(wh / 4096.0), mod(wh, 4096.0)), p = v_uv * u_tex - lo, k = clamp(min(p, size - p) + 0.5, 0.0, 1.0); fade = k.x * k.y; return texture(u_img, clamp(v_uv, (lo + 0.5) / u_tex, (lo + size - 0.5) / u_tex)); }
+`;
 /**
  * Samples the repeating image of the vertex (see `PAT_VS`) at a position in units of the image. With ONE (the program
  * `patternOne`, for a pattern that does not depend on the feature), the table has one image, the shaders read it from
@@ -656,7 +662,7 @@ void main() {
 layout(location=0) in vec4 a_v; layout(location=1) in vec3 a_d; layout(location=2) in float a_angle; layout(location=3) in vec2 a_size; layout(location=4) in float a_alpha;
 uniform float u_zt; uniform float u_size; uniform float u_north; uniform float u_persp; uniform float u_dpr; uniform float u_opacity; uniform float u_nearest;
 uniform vec2 u_offset; uniform vec2 u_anchor; uniform vec2 u_translate; uniform vec2 u_tex; uniform vec4 u_clip;
-out vec2 v_uv; out float v_alpha; out float v_sdf;
+out vec2 v_uv; out float v_alpha; out float v_sdf; flat out vec3 v_box;
 void main() {
   vec4 c = toClip3(a_v.xy, ground(a_v.xy / ${EXTENT}.0));
   float s = mix(a_size.x, a_size.y, u_zt) * u_size, a = u_north + a_angle;
@@ -669,16 +675,20 @@ void main() {
   // that the filter reads (it is scaled, turned or tilted, or the image's pixel ratio is not the map's) is drawn where it
   // falls, as in MapLibre GL JS (see \`iconQuads\`; #4078, #3968). A distance field is drawn where it falls too (#4148).
   if (a == 0.0 && u_nearest > 0.5 && a_d.z > -0.5 && a_d.z < 0.5) { vec2 corner = centre - ext; centre += floor(corner * u_dpr + 0.5) / u_dpr - corner; }
-  vec2 p = centre + turn * a_d.xy * s;
-  v_uv = a_v.zw / u_tex; v_alpha = clamp(a_alpha * u_opacity, 0.0, 1.0); v_sdf = a_d.z;
+  // An icon that the filter reads has a border of one transparent texel, as in \`iconQuads\` (#5035). a_d.z is -1 - pixelRatio for an image whose pixel ratio is not the map's.
+  float ratio = a_d.z < -0.5 ? -1.0 - a_d.z : u_dpr;
+  vec2 side = sign(a_d.xy), size = floor(abs(a_d.xy) * 2.0 * ratio + 0.5), edge = a_d.z > 0.5 || u_nearest > 0.5 && a_d.z > -0.5 ? vec2(0.0) : side;
+  v_box = vec3(a_v.zw - max(side, 0.0) * size, size.x * 4096.0 + size.y);
+  vec2 p = centre + turn * (a_d.xy + edge / ratio) * s;
+  v_uv = (a_v.zw + edge) / u_tex; v_alpha = clamp(a_alpha * u_opacity, 0.0, 1.0); v_sdf = a_d.z;
   bool inside = a_v.x >= u_clip.x && a_v.y >= u_clip.y && a_v.x < u_clip.z && a_v.y < u_clip.w;
   gl_Position = inside && c.w > 0.0 && shown(c) ? vec4((p / u_view * 2.0 - 1.0) * vec2(1.0, -1.0), 0.0, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
 }`, `
-uniform sampler2D u_img; uniform vec4 u_color; uniform vec2 u_tex; uniform float u_nearest; in vec2 v_uv; in float v_alpha; in float v_sdf; out vec4 o;
-void main() {
-  vec4 t = texture(u_img, v_uv);
-  // An unscaled, unturned icon on a still, flat map reads single texels, as MapLibre GL JS does. v_sdf is -1 for an image whose pixel ratio is not the map's.
-  if (v_sdf < 0.5) { if (u_nearest > 0.5 && v_sdf > -0.5) t = texelFetch(u_img, ivec2(floor(v_uv * u_tex)), 0); o = t * v_alpha; return; }
+uniform sampler2D u_img; uniform vec4 u_color; uniform vec2 u_tex; uniform float u_nearest; in vec2 v_uv; in float v_alpha; in float v_sdf; flat in vec3 v_box; out vec4 o;
+${BORDERED}void main() {
+  vec4 t = texture(u_img, v_uv); float fade = 1.0;
+  // An unscaled, unturned icon on a still, flat map reads single texels, as MapLibre GL JS does. v_sdf is below -0.5 for an image whose pixel ratio is not the map's.
+  if (v_sdf < 0.5) { if (u_nearest > 0.5 && v_sdf > -0.5) t = texelFetch(u_img, ivec2(floor(v_uv * u_tex)), 0); else t = bordered(v_box.xy, v_box.z, fade); o = t * fade * v_alpha; return; }
   float g = max(fwidth(t.a) * 0.7, 0.01), a = smoothstep(0.75 - g, 0.75 + g, t.a) * u_color.a * v_alpha;
   o = vec4(u_color.rgb * a, a);
 }`],
@@ -689,11 +699,7 @@ out vec2 v_uv; out float v_alpha; flat out vec4 v_color;
 // (a_w is the distance of an icon on the ground of the globe from the camera, so that its picture is drawn in perspective; else 1.)
 void main() { v_uv = a_v.zw / u_tex; v_alpha = a_alpha; v_color = a_color; vec2 c = a_v.xy / u_view * 2.0 - 1.0; gl_Position = vec4(c.x, -c.y, 0.0, 1.0) * a_w; }`, `
 uniform sampler2D u_img; uniform vec2 u_tex; in vec2 v_uv; in float v_alpha; flat in vec4 v_color; out vec4 o;
-// The image whose corner in the sheet is lo and whose size is wh (width * 4096 + height), with a transparent border of
-// one texel around it, as the padding of MapLibre GL JS's atlas: the filter fades the edge into it and does not read the next image of a sprite sheet.
-// (fade is the share of the image in the sample, and the result is the sample of the image alone, which the caller multiplies by fade.)
-vec4 bordered(vec2 lo, float wh, out float fade) { vec2 size = vec2(floor(wh / 4096.0), mod(wh, 4096.0)), p = v_uv * u_tex - lo, k = clamp(min(p, size - p) + 0.5, 0.0, 1.0); fade = k.x * k.y; return texture(u_img, clamp(v_uv, (lo + 0.5) / u_tex, (lo + size - 0.5) / u_tex)); }
-void main() {
+${BORDERED}void main() {
   vec4 t = texture(u_img, v_uv), c = v_color; float fade = 1.0;
   // The half width of the edge, in units of the field: about one device pixel (fwidth).
   float e = max(fwidth(t.a) * 0.7, 0.01);
@@ -703,8 +709,8 @@ void main() {
   // in units of the field, 0.105 / (icon-size * the ratio of device pixels), which the stretch does not narrow.
   if (c.a < -9.5) { e = 10.5 / floor(c.b / 4096.0); t = bordered(vec2(c.g, mod(c.b, 4096.0)), -10.0 - c.a, fade); c = vec4(floor(c.r / 65536.0), mod(floor(c.r / 256.0), 256.0), mod(c.r, 256.0), 255.0) / 255.0; }
   // A color alpha of -3 marks an image inside text (see iconQuads): its color holds the corner of its place in the sheet and its size (width * 4096 + height).
-  // A color alpha of -4 marks an image whose quad has the border: an icon on the ground of the globe (see groundBorder)
-  // and an icon that icon-text-fit stretches (see iconQuads).
+  // A color alpha of -4 marks an image whose quad has the border: an icon on the ground of the globe (see groundBorder),
+  // an icon that icon-text-fit stretches and a plain icon that the filter reads (see iconQuads).
   else if (c.a < -3.5) { o = bordered(c.rg, c.b, fade) * fade * fract(v_alpha) / 0.999; return; }
   // The texture coordinates stay inside the image by half a texel, as the padding of 1 px of MapLibre GL JS does, so that the filter never reads the next image.
   if (c.a < -2.5) { vec2 lo = c.rg + 0.5, size = vec2(floor(c.b / 4096.0), mod(c.b, 4096.0)); o = texture(u_img, clamp(v_uv, lo / u_tex, (lo + size - 1.0) / u_tex)) * fract(v_alpha) / 0.999; return; }
@@ -1376,7 +1382,7 @@ export class GLRenderer {
             const w = m.width / m.pixelRatio, h = m.height / m.pixelRatio, o = i * 4;
             for (let k = 0; k < 4; k++) {
                 const cx = k & 1, cy = k >> 1;
-                v.set([pos[i * 2], pos[i * 2 + 1], m.x + cx * m.width, m.y + cy * m.height, (cx - 0.5) * w, (cy - 0.5) * h, m.sdf ? 1 : m.pixelRatio === this.dpr ? 0 : -1], (o + k) * ICON_VERTEX);
+                v.set([pos[i * 2], pos[i * 2 + 1], m.x + cx * m.width, m.y + cy * m.height, (cx - 0.5) * w, (cy - 0.5) * h, m.sdf ? 1 : m.pixelRatio === this.dpr ? 0 : -1 - m.pixelRatio], (o + k) * ICON_VERTEX);
             }
         }
         gl.bindVertexArray(b.vao);
@@ -2802,10 +2808,12 @@ export class GLRenderer {
                 // (An icon on the ground of a tilted map has a frame: where one pixel across and one pixel down it go.)
                 const fr = i.frame, cos = fr ? fr[0] : Math.cos(i.angle), sin = fr ? fr[1] : Math.sin(i.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, {x: sx, y: sy, width: sw, height: sh} = i.img;
                 // Plain icons are one quad; stretched ones are a grid whose fixed cells keep their size.
-                // (On the globe a plain icon has a border of one transparent pixel of the image: see `groundBorder`.)
+                // (A plain icon that the filter reads, and one on the ground of the globe, has a border of one transparent pixel of the
+                // image, as in MapLibre GL JS's atlas. Without it the edges are cut at whole pixels of the screen, and a scaled icon
+                // looks up to 0.24 px off its point: #5035.)
                 // (`z` is the icon-size, against which MapLibre GL JS measures the halo of a distance field (`fontScale`), not the pixelRatio of the image: #4382.)
                 const pr = lookup?.(i.name)?.pixelRatio, z = i.k * (pr ?? 1), sharp = !i.color && nearest(layer, false) && pr === dpr, glide = !!s?.glide && (!!labels[j].shaped || !sharp), up = i.angle === 0 && sharp && !glide;
-                const gc = i.corners, fit = !!(i.gx || i.gy) && (glide || !sharp), ex = gc && !i.gx && !i.gy && !i.color ? 1 / sw : 0, ey = ex && 1 / sh;
+                const gc = i.corners, fit = !!(i.gx || i.gy) && (glide || !sharp), ex = (gc || glide || !sharp) && !i.gx && !i.gy && !i.color ? 1 / sw : 0, ey = ex && 1 / sh;
                 let gx = i.gx ?? [-sw * ex, -i.w * ex, sw * (1 + ex), i.w * (1 + ex)], gy = i.gy ?? [-sh * ey, -i.h * ey, sh * (1 + ey), i.h * (1 + ey)];
                 // An icon that `icon-text-fit` stretches has a cell of one transparent texel on each side, as the padding of
                 // MapLibre GL JS's atlas (`getIconQuads`): the filter fades its edge into it, and the halo of a distance field

@@ -409,6 +409,7 @@ export default async function images({page, mode}) {
     });
     check(`[${mode}] addImage with ImageData reads no canvas back`, reads === 0, `${reads} canvas reads for 20 images`);
     await iconsAtRest({page, mode});
+    await scaledIcons({page, mode});
 }
 
 // #3968: icons of a layer with `icon-allow-overlap` (and no text) are drawn by the buffered `icon` shader. At rest, an icon whose
@@ -443,4 +444,38 @@ async function iconsAtRest({page, mode}) {
     const [s, f] = [res[1], res[2]], near = (v, t) => Math.abs(v - t) < 0.07;
     check(`[${mode}] at rest, a buffered icon at the pixel ratio of the map is on a whole device pixel (#3968)`, !res.error && s?.[2] === 200 && near(s[0], 100) && near(s[1], 101), JSON.stringify(res));
     check(`[${mode}] at rest, a buffered icon whose image is not at the pixel ratio of the map is drawn where it falls (#3968)`, !res.error && near(f[0], 100.3) && near(f[1], 100.6), JSON.stringify(res));
+}
+
+// #5035: the edges of a scaled icon fade into a transparent border of one texel, as in MapLibre GL JS. Without the border they are cut
+// at whole pixels, and at some fractions of a pixel one side is a column of pixels wider: the icon looks up to 0.24 px off its point
+// (0.09 px with the border, the same as in MapLibre GL JS). One image has 20 icons at 20 fractions of a pixel for each of the two ways to draw
+// an icon: from a buffer of the tile (`icon-allow-overlap`) and from the placement of the labels.
+async function scaledIcons({page, mode}) {
+    const res = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:400px;height:160px'}));
+        const m = new mod.Map({container: el, renderer, attributionControl: false, center: [0, 0], zoom: 5, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
+        await new Promise(r => m.once('load', r));
+        const data = new Uint8Array(12 * 12 * 4);
+        for (let i = 3; i < data.length; i += 4) data[i] = 255;
+        await m.addImage('square', {width: 12, height: 12, data});
+        const cells = Array.from({length: 40}, (_, i) => ({col: i % 10, row: Math.floor(i / 10), x: i % 10 * 40 + 20 + i % 20 / 20, y: Math.floor(i / 10) * 40 + 20 + i % 20 / 20}));
+        const points = part => ({type: 'geojson', data: {type: 'MultiPoint', coordinates: part.map(c => m.unproject([c.x, c.y]).toArray())}});
+        for (const [id, part, overlap] of [['buffered', cells.slice(0, 20), true], ['placed', cells.slice(20), false]]) {
+            m.addSource(id, points(part));
+            m.addLayer({id, type: 'symbol', source: id, layout: {'icon-image': 'square', 'icon-size': 1.3, 'icon-allow-overlap': overlap}});
+        }
+        await new Promise(r => m.once('idle', r));
+        const bmp = await createImageBitmap(await m.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d'), k = bmp.width / 400;
+        g.drawImage(bmp, 0, 0);
+        const off = cells.map(c => {
+            const n = 40 * k, d = g.getImageData(c.col * n, c.row * n, n, n).data;
+            let w = 0, sx = 0, sy = 0;
+            for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const v = 255 - d[(y * n + x) * 4]; w += v; sx += v * (x + 0.5); sy += v * (y + 0.5); }
+            return Math.max(Math.abs(c.col * 40 + sx / w / k - c.x), Math.abs(c.row * 40 + sy / w / k - c.y)); // (NaN when the cell has no icon)
+        });
+        m.remove(); el.remove();
+        return {buffered: +Math.max(...off.slice(0, 20)).toFixed(3), placed: +Math.max(...off.slice(20)).toFixed(3)};
+    }, mode).catch(e => ({error: String(e.message)}));
+    for (const way of ['buffered', 'placed']) check(`[${mode}] a scaled icon (${way}) is centered on its point at each fraction of a pixel (#5035)`, res[way] < 0.15, JSON.stringify(res));
 }
