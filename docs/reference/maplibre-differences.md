@@ -40,6 +40,8 @@ The renderer can run in a worker. The option is `renderer: 'auto'`, `'worker'` o
 
 `addImage` accepts an SVG string. The image is sharp on each screen. Its size in CSS pixels is the size of its `viewBox`, or else of its `width` and `height` attributes, or 24 by 24.
 
+`load` and `idle` wait until an SVG string is drawn, for at most 10 s for each image. MapLibre GL JS fires both without waiting for an image that a `styleimagemissing` listener still loads.
+
 ### Many icons
 
 A symbol layer draws an icon that is always shown (no text, `icon-allow-overlap`) at a cost per frame that does not grow with the number of icons. Such an icon is not hidden by ground in front of it with 3D terrain, does not fade in, and is drawn below the labels of the symbol layers next to its layer (those with no other visible layer between them) unless its layer is above each layer with labels. See [Which icons are fast](../guide/markers-and-popups.md#keep-many-markers-fast).
