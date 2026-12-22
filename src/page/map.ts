@@ -338,18 +338,32 @@ export class Map {
     /** The time in ms that the drawings of images have taken since the last frame, and whether the next frame is awaited (`drawPlanned`). */
     private drawnMs = 0;
     private drawPlanned = false;
-    /** The images given as SVG text (also the variants of templates) that have not been drawn yet: they load, or wait in `drawQueue`. */
-    private svgWaits = 0;
-    /** The `idle` of the engine that came while images waited to be drawn. */
+    /** The names of the images given as SVG text (also the variants of templates) whose first drawing has not ended. */
+    private firstDrawings = new Set<string>();
+    /** The `idle` of the engine that waits for them, and the end of that wait, 10 s after the first `idle` that it held. */
     private idleLater?: EngineEvent;
+    private imageDeadline?: ReturnType<typeof setTimeout>;
     /**
-     * Runs the `idle` that waited, once no image waits. (An image that was drawn is a new command, and the engine reports
-     * `idle` after it: the report that waited is then old and does nothing. It counts when the images were not needed any more.)
+     * Whether the report `e` waits for the first drawing of an image; it is then run again by `idleAgain` (#4980). A later
+     * change of the image does not count (a second turn: also a removal, or a restart, which gives each image again), so
+     * that an image that changes all the time does not keep the map from `load` and `idle`. The deadline is for all images
+     * together: a browser can fail to finish one, and new variants of a template can keep coming.
      */
-    private idleAgain() {
-        const e = this.idleLater;
-        if (e && !this.svgWaits && !this.drawQueue.length) { this.idleLater = undefined; this.onEngineEvent(e); }
+    private holdsForImages(e: EngineEvent) {
+        for (const name of this.firstDrawings) if (this.imageTurns.get(name) === 1) {
+            this.idleLater = e;
+            this.imageDeadline ??= setTimeout(() => { this.imageDeadline = undefined; this.firstDrawings.clear(); this.idleAgain(); }, 10000);
+            return true;
+        }
+        this.endImageWait();
+        return false;
     }
+    private endImageWait() {
+        clearTimeout(this.imageDeadline);
+        this.imageDeadline = this.idleLater = undefined;
+    }
+    /** (An image that was drawn is a new command: the engine reports `idle` after it, and the report that waited is then old.) */
+    private idleAgain() { if (this.idleLater) this.onEngineEvent(this.idleLater); }
     /**
      * Runs `draw` now if the drawings of images since the last frame have taken less than DRAW_BUDGET ms, or else in
      * a later frame. The drawings keep their order. (A zoom loads many images at once: one task drew up to 22 of them,
@@ -376,7 +390,6 @@ export class Map {
             if (this.removed) return;
             while (this.drawQueue.length && (document.hidden || this.drawnMs < DRAW_BUDGET)) this.drawQueue.shift()!();
             if (this.drawQueue.length || this.drawnMs) this.planDrawing();
-            this.idleAgain();
         };
         requestAnimationFrame(next); setTimeout(next, 200);
     }
@@ -541,7 +554,7 @@ export class Map {
     private firstChange?: StyleChange;
     private async start() {
         const o = this.options;
-        this.idleLater = undefined; // (of the engine before, when this is a restart)
+        this.endImageWait(); // (of the engine before, when this is a restart)
         if (!o.style) return; // the style comes later, with setStyle
         // (`setStyle` during this request gives another style: that one is fetched, and this answer is not used.)
         // The workers start now, at the same time as the request for the style: each is a download of its own.
@@ -1185,9 +1198,9 @@ export class Map {
             // (A report from before the last command: the engine sends another after that command.)
             // (While a style of `setStyle` loads, the map is not idle: its `idle` comes after that style; #1167.)
             if (e.seq !== this.seq && (this.isLoaded || e.seq < this.nonJumpSeq) || this.restyled !== this.restyles || this.resolved?.waiting || this.styleLoading || this.holdIdle()) return;
-            // (Images that wait to be drawn are part of the picture. With slow frames, `idle` fired after each of them. The map
-            // does not wait for the file of an image that has a URL.)
-            if (this.svgWaits || this.drawQueue.length) { this.idleLater = e; return; }
+            // (Images are part of the picture. With slow frames, `idle` fired after each of them. This line holds `load` and
+            // `idle`; the map does not wait for the file of an image that has a URL.)
+            if (this.holdsForImages(e)) return;
             // An engine in a worker sends `idle` in a task after the one that sent its frame to the page (see `frame` in
             // engine.ts; #555). The page does not wait for its own next frame: those frames can come 100 to 1,500 ms late
             // (WebGL in software on a loaded machine), and a timer of 100 ms then fired `idle` (#3901). The canvas of the page
@@ -2545,12 +2558,11 @@ export class Map {
      * that the map has. A variant is not an image that the page added, and it is not looked at for slots.
      */
     protected putImage(name: string, source: Parameters<Map['addImage']>[1], options: ImageOptions, variant?: () => boolean, update?: boolean): Promise<this> {
+        const first = !this.imageTurns.has(name) && typeof source === 'string' && source.trimStart().startsWith('<');
         const put = this.loadImageOf(name, source, options, variant, update);
-        if (typeof source === 'string' && source.trimStart().startsWith('<')) {
-            // (For at most 10 s: a browser that never ends the loading of one image must not keep the map from `load` and `idle`.)
-            this.svgWaits++;
-            let timer: ReturnType<typeof setTimeout> | undefined = setTimeout(() => done(), 10000);
-            const done = () => { if (timer === undefined) return; clearTimeout(timer); timer = undefined; this.svgWaits--; this.idleAgain(); };
+        if (first) {
+            this.firstDrawings.add(name);
+            const done = () => { this.firstDrawings.delete(name); this.idleAgain(); };
             put.then(done, done);
         }
         return put;
@@ -3524,6 +3536,7 @@ export class Map {
         for (const fn of this.inputCleanup) fn();
         this.tilePool?.release();
         this.drawQueue = [];
+        this.endImageWait();
         this.observer?.disconnect();
         this.viewWatch?.disconnect();
         for (const fn of this.cleanup) fn();

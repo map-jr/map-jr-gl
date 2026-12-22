@@ -40,7 +40,7 @@ The renderer can run in a worker. The option is `renderer: 'auto'`, `'worker'` o
 
 `addImage` accepts an SVG string. The image is sharp on each screen. Its size in CSS pixels is the size of its `viewBox`, or else of its `width` and `height` attributes, or 24 by 24.
 
-`load` and `idle` wait until an SVG string is drawn, for at most 10 s for each image. MapLibre GL JS fires both without waiting for an image that a `styleimagemissing` listener still loads.
+`load` and `idle` wait until an SVG string that you pass to `addImage` is drawn for the first time, for at most 10 s.
 
 ### Many icons
 

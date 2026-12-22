@@ -5312,8 +5312,8 @@ for (const renderer of renderers) {
         // 150 ms here, as a frame of WebGL in software can, so the map had the time to report `idle` between two of them.
         // `idles` has the number of variants that were drawn at each `idle` after the first drawing. The second case takes
         // the template away while its variants wait: nothing more is drawn, and `idle` still comes. In the third case the
-        // variants finish to load 250 ms after each other, as in WebKit, which ends one `decode()` in each frame. In the last
-        // case one variant never finishes to load, and `idle` comes after 10 s without it.
+        // variants finish loading 250 ms after each other, as in WebKit, which ends one `decode()` in each frame. In the last
+        // case one variant never finishes loading, and `idle` comes after 10 s without it.
         const waiting = await page.evaluate(async () => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), c = t.host.unproject({x: 450, y: 300}), before = t.spec;
             const proto = CanvasRenderingContext2D.prototype, draw = proto.drawImage, decode = HTMLImageElement.prototype.decode, out = {};
@@ -5364,6 +5364,42 @@ for (const renderer of renderers) {
             waiting.all.drawn === 8 && waiting.all.idles.length > 0 && waiting.all.idles.every(n => n === 8) && waiting.dropped.less && waiting.dropped.idle
                 && waiting.loading.drawn === 8 && waiting.loading.idles.length > 0 && waiting.loading.idles.every(n => n === 8)
                 && waiting.never.drawn === 7 && waiting.never.idles.length > 0, JSON.stringify(waiting));
+
+        // #4980: only the first drawing of an image holds `load` and `idle`. `still` is drawn 3 s after the others, so both
+        // events come after it. The first map changes `moving` every 50 ms, each version slower to load than that; the second
+        // removes `never`, which does not finish loading, long before the 10 s limit. `[drawn, ms]` is taken at each event.
+        const firstDrawings = await page.evaluate(async renderer => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), decode = HTMLImageElement.prototype.decode;
+            const svg = (mark, n = 0) => `<svg viewBox="0 0 4 4"><rect width="4" height="4" data-test="${mark}-4980" data-n="${n}"/></svg>`;
+            let drawn = false;
+            HTMLImageElement.prototype.decode = function () {
+                const src = String(this.src);
+                if (src.includes('never-4980')) return new Promise(() => {});
+                return decode.call(this).then(async () => { if (src.includes('still-4980')) { await wait(3000); drawn = true; } else if (src.includes('moving-4980')) await wait(100); });
+            };
+            const run = async (images, change) => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:200px;z-index:100'}));
+                const spec = {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, renderer, attribution: false, images};
+                drawn = false;
+                const start = performance.now(), h = t.lib.createMap(el, spec), at = {};
+                for (const type of ['load', 'idle']) h.listen(type, () => { at[type] ??= [drawn, Math.round(performance.now() - start)]; });
+                const timer = change(h, spec);
+                for (let i = 0; i < 160 && !at.idle; i++) await wait(50);
+                clearInterval(timer);
+                h.destroy(); el.remove();
+                return at;
+            };
+            try {
+                let n = 0;
+                return {
+                    changing: await run({moving: svg('moving'), still: svg('still')}, (h, spec) => setInterval(() => h.update({...spec, images: {...spec.images, moving: svg('moving', ++n)}}), 50)),
+                    removed: await run({never: svg('never'), still: svg('still')}, (h, spec) => setTimeout(() => h.update({...spec, images: {still: spec.images.still}}), 200)),
+                };
+            } finally { HTMLImageElement.prototype.decode = decode; }
+        }, renderer);
+        const afterStill = at => at.load?.[0] === true && at.idle?.[0] === true && at.idle[1] < 8000;
+        check(`[${renderer}] an SVG image that changes all the time does not hold load and idle (#4980)`, afterStill(firstDrawings.changing), JSON.stringify(firstDrawings.changing));
+        check(`[${renderer}] removing an SVG image that still loads releases load and idle (#4980)`, afterStill(firstDrawings.removed), JSON.stringify(firstDrawings.removed));
 
         // Icons that need no place among the labels are drawn from buffers of the tiles. The picture is the same as for
         // icons that are placed with the labels (a sort key makes the layer use that way). The style has no labels here:
