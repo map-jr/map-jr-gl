@@ -98,7 +98,9 @@ cut one. Raising a limit or a cap needs the owner.
 
 Start with the content. No "This page shows…", no list of rules first, no "Overview".
 
-A heading names the task ("Open a popup on click") or the member. No level below `###`.
+A heading names the task ("Open a popup on click"), the member, or what an example builds ("Example: museums and parks
+with a filter"). Do not use a heading that fits every page, such as "Complete example" or "How it works". No level below
+`###`.
 
 ## Code
 

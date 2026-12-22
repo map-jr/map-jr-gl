@@ -543,7 +543,7 @@ export default function Markers() {
 ```
 <!-- example:markers:end -->
 
-## How it works
+## Keep a large layer fast
 
 With `icon-allow-overlap` and `icon-ignore-placement` both set to `true`, a map with 100,000 markers moves as smoothly as
 a map with 100. No marker has to be checked against the others, or against the names on the map.

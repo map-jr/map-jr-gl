@@ -461,9 +461,9 @@ data.value = {places: points(parks, {lngLat: place => place.lngLat})};
 Create a new object for each change, as `points` does. The main API and the components do not see a change inside the old
 object.
 
-## Complete example
+## Example: museums and parks with a filter
 
-This map has every step above. Click a pin to open its popup, and use the button to show only the museums.
+This example combines the steps above. Click a pin to open its popup, and use the button to show only the museums.
 
 <!-- example:places:start -->
 **Map Jr**

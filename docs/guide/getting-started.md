@@ -376,7 +376,7 @@ if (supported()) {
 }
 ```
 
-## Next
+## Where to go next
 
 - [Markers and popups](markers-and-popups.md)
 - [Data that changes](data.md)

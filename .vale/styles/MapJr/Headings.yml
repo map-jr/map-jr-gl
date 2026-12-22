@@ -1,0 +1,7 @@
+extends: existence
+message: "The heading '%s' fits every page. Name the task, or what the example builds."
+level: error
+scope: heading
+nonword: true
+tokens:
+  - '^(?:(?:Complete |Full )?[Ee]xamples?|Overview|Introduction|How it works|Usage|Notes?|Details|Next)$'

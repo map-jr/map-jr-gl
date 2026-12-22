@@ -62,42 +62,42 @@
   "docs/recipes/animation.md": {
     "words": 1024,
     "comments": 1395,
-    "findings": 18
+    "findings": 19
   },
   "docs/recipes/drag-feature.md": {
     "words": 286,
     "comments": 273,
-    "findings": 2
+    "findings": 3
   },
   "docs/recipes/equal-earth.md": {
     "words": 287,
     "comments": 319,
-    "findings": 3
+    "findings": 4
   },
   "docs/recipes/flight-track.md": {
     "words": 264,
     "comments": 387,
-    "findings": 1
+    "findings": 2
   },
   "docs/recipes/plugins.md": {
     "words": 329,
     "comments": 582,
-    "findings": 3
+    "findings": 4
   },
   "docs/recipes/pmtiles.md": {
     "words": 371,
     "comments": 366,
-    "findings": 2
+    "findings": 3
   },
   "docs/recipes/polar-map.md": {
     "words": 442,
     "comments": 1055,
-    "findings": 3
+    "findings": 4
   },
   "docs/recipes/reactive.md": {
     "words": 259,
     "comments": 475,
-    "findings": 7
+    "findings": 8
   },
   "docs/recipes/route-profile.md": {
     "words": 370,
@@ -107,27 +107,27 @@
   "docs/recipes/sky.md": {
     "words": 330,
     "comments": 652,
-    "findings": 5
+    "findings": 6
   },
   "docs/recipes/stores.md": {
     "words": 412,
     "comments": 358,
-    "findings": 4
+    "findings": 5
   },
   "docs/recipes/styles.md": {
     "words": 558,
     "comments": 677,
-    "findings": 4
+    "findings": 5
   },
   "docs/recipes/terrain.md": {
     "words": 429,
     "comments": 608,
-    "findings": 2
+    "findings": 3
   },
   "docs/recipes/trim-route.md": {
     "words": 276,
     "comments": 456,
-    "findings": 2
+    "findings": 3
   },
   "docs/migrate/compat-to-main-api.md": {
     "words": 956,
