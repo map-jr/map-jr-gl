@@ -28,7 +28,8 @@ function bar(options = {}) {
 test('scale bar: a pan writes nothing while the bar looks the same', () => {
     const {tr, css, el, move} = bar();
     assert.match(el.textContent, /^\d+\u00a0m$/);
-    assert.match(css.width, /^\d+(\.\d)?px$/);
+    // (The width that is written is exact, as in MapLibre GL JS: only the decision to write rounds it.)
+    assert.match(css.width, /^\d+\.\d{3,}px$/);
     assert.equal(css['--map-jr-scale'], css.width);
     let writes = 0;
     for (let i = 0; i < 240; i++) { tr.lng += 0.0001; tr.lat += 0.00005; writes += move(); }
