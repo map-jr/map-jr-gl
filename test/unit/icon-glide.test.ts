@@ -31,10 +31,10 @@ function place(text = true): {layer: any; label: any} {
 }
 
 /** The x of the first corner of the icon and of the first glyph, and the tint of the icon, as the renderer writes them. */
-async function corners(layer: any, label: any, dpr: number, moving = true, ratio = dpr) {
+async function corners(layer: any, label: any, dpr: number, moving = true, ratio = dpr, view: any = tr, turning = false) {
     const {GLRenderer} = await import('../../src/engine/gl.ts');
-    const self = Object.assign(Object.create(GLRenderer.prototype), {iconData: new Float32Array(0), textData: new ArrayBuffer(0), textF: new Float32Array(0), textB: new Uint8Array(0), glyphArgs: new Float64Array(13), paint: new Map(), dpr, turning: false});
-    const icon: Float32Array = self.iconQuads([label], false, () => ({x: 0, y: 0, width: 20 * ratio, height: 20 * ratio, pixelRatio: ratio}), {layers: [layer], tr, moving, glide: moving});
+    const self = Object.assign(Object.create(GLRenderer.prototype), {iconData: new Float32Array(0), textData: new ArrayBuffer(0), textF: new Float32Array(0), textB: new Uint8Array(0), glyphArgs: new Float64Array(13), paint: new Map(), dpr, turning});
+    const icon: Float32Array = self.iconQuads([label], false, () => ({x: 0, y: 0, width: 20 * ratio, height: 20 * ratio, pixelRatio: ratio}), {layers: [layer], tr: view, moving, glide: moving});
     const text: Uint8Array = label.shaped ? self.textQuads([label], tr, [0, 1], []) : new Uint8Array(4);
     return {icon: icon[0], tint: icon[8], text: new Float32Array(text.buffer, text.byteOffset, 1)[0]};
 }
@@ -87,5 +87,23 @@ test('at rest, an icon whose image is not at the pixel ratio of the map is drawn
         const place = q.icon.x - q.icon.w / 2 - 1;
         assert.ok(Math.abs(icon - place) < 1e-3, `the corner of the icon with its border is at ${icon} pixels, and its place is ${place}`);
         assert.equal(tint, -4, 'the icon is filtered');
+    }
+});
+
+// #5035: with the border only at rest or only while the map moves, the edges of each icon changed when a zoom of the globe started or ended.
+test('on the globe, an unscaled icon is filtered without the border, still or moving (#5035)', async () => {
+    const {GLRenderer} = await import('../../src/engine/gl.ts');
+    const globe = Object.create(tr, {globeness: {value: 1}});
+    for (const text of [true, false]) {
+        const {layer, label: p} = place(text), q = moved(p, 0.33), corner = q.icon.x - q.icon.w / 2;
+        for (const [moving, turning] of [[false, false], [true, false], [true, true]]) {
+            const {icon, tint} = await corners(layer, q, 1, moving, 1, globe, turning), state = JSON.stringify({text, moving, turning});
+            assert.equal(tint, -1, `the icon is filtered without the border: ${state}`);
+            assert.ok(Math.abs(icon - corner) < 1e-3, `the corner of the icon is at ${icon}, and its place is ${corner}: ${state}`);
+            // (The value of `u_nearest` of the icons that are drawn from the buffers of a tile.)
+            assert.equal((Object.create(GLRenderer.prototype) as any).iconNearest(layer, globe, turning), 2, state);
+        }
+        // An image at another pixel ratio than the map keeps the border.
+        assert.equal((await corners(layer, q, 1, false, 2, globe)).tint, -4);
     }
 });

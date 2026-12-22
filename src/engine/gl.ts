@@ -1494,10 +1494,11 @@ export class GLRenderer {
     /**
      * How the plain icons of a layer are read. 1: in single texels (NEAREST) instead of filtered, because the icons are not
      * scaled or turned (`icon-size` 1 and `icon-rotate` 0 for the layer, with no zoom function or expression) and the map is
-     * still, flat and not tilted. MapLibre GL JS decides this per draw call in the same way (`atlasInterpolation`). 2: the same
-     * on the globe, where the perspective makes an icon smaller: it is filtered, but without the transparent border, whose soft
-     * edges MapLibre GL JS does not draw there (it reads single texels: #2201, #5035). 0: filtered, with the border. A distance
-     * field is always filtered, and an image whose pixel ratio is not the map's is too, with the border (see `fillIcons`).
+     * still, flat and not tilted. MapLibre GL JS decides this per draw call in the same way (`atlasInterpolation`). 2: such
+     * icons on the globe, where the perspective makes an icon smaller: they are filtered, but without the transparent border,
+     * whose soft edges MapLibre GL JS does not draw on a still globe (it reads single texels: #2201, #5035). They have no border
+     * while the map moves either, so that their edges do not change when a movement starts or ends. 0: filtered, with the
+     * border. A distance field is always filtered, and an image whose pixel ratio is not the map's is too, with the border (see `fillIcons`).
      */
     /** Whether `icon-pitch-alignment` or `text-pitch-alignment` is `map` once `auto` is resolved: it follows the rotation alignment, which is `map` along a line. */
     private pitchesWithMap(L: CompiledLayer, zoom: number, pitch: unknown, align: unknown) {
@@ -1505,7 +1506,7 @@ export class GLRenderer {
     }
     private iconNearest(L: CompiledLayer, tr: Transform, moving?: boolean) {
         const {iconSize: z, iconRotate: r, iconPitch: pitch, iconAlign: align} = L.p, k = tr.zoom;
-        return moving || tr.pitch || this.pitchesWithMap(L, k, pitch.eval(k), align.eval(k)) || z.dd || z.zoom || z.eval(k) !== 1 || r.dd || r.zoom || r.eval(k) !== 0 ? 0 : tr.globeness ? 2 : 1;
+        return moving && !tr.globeness || tr.pitch || this.pitchesWithMap(L, k, pitch.eval(k), align.eval(k)) || z.dd || z.zoom || z.eval(k) !== 1 || r.dd || r.zoom || r.eval(k) !== 0 ? 0 : tr.globeness ? 2 : 1;
     }
 
     /** The style's sprite sheet (icons for symbol layers). `scale` is its pixel density. */
@@ -2816,11 +2817,11 @@ export class GLRenderer {
                 // Plain icons are one quad; stretched ones are a grid whose fixed cells keep their size.
                 // (A plain icon that the filter reads, and one on the ground of the globe, has a border of one transparent pixel of the
                 // image, as in MapLibre GL JS's atlas. Without it the edges are cut at whole pixels of the screen, and a scaled icon
-                // looks up to 0.24 px off its point: #5035. `bare`: an icon of a still globe that would read single texels on a flat
-                // map has none, see `iconNearest`.)
+                // looks up to 0.24 px off its point: #5035. `bare`: an icon on the globe that would read single texels on a still,
+                // flat map has none, still or moving, see `iconNearest`.)
                 // (`z` is the icon-size, against which MapLibre GL JS measures the halo of a distance field (`fontScale`), not the pixelRatio of the image: #4382.)
                 const pr = lookup?.(i.name)?.pixelRatio, z = i.k * (pr ?? 1), read = !i.color && pr === dpr ? nearest(layer, false) : 0, sharp = read === 1, glide = !!s?.glide && (!!labels[j].shaped || !sharp), up = i.angle === 0 && sharp && !glide;
-                const gc = i.corners, fit = !!(i.gx || i.gy) && (glide || !sharp), bare = read === 2 && !(glide && labels[j].shaped), ex = (gc || !bare && (glide || !sharp)) && !i.gx && !i.gy && !i.color ? 1 / sw : 0, ey = ex && 1 / sh;
+                const gc = i.corners, fit = !!(i.gx || i.gy) && (glide || !sharp), bare = read === 2, ex = (gc || !bare && (glide || !sharp)) && !i.gx && !i.gy && !i.color ? 1 / sw : 0, ey = ex && 1 / sh;
                 let gx = i.gx ?? [-sw * ex, -i.w * ex, sw * (1 + ex), i.w * (1 + ex)], gy = i.gy ?? [-sh * ey, -i.h * ey, sh * (1 + ey), i.h * (1 + ey)];
                 // An icon that `icon-text-fit` stretches has a cell of one transparent texel on each side, as the padding of
                 // MapLibre GL JS's atlas (`getIconQuads`): the filter fades its edge into it, and the halo of a distance field
