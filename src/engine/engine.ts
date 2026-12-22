@@ -867,7 +867,7 @@ export class Engine {
     }
     private upload(tile: TileGL, wanted: () => boolean, outdated?: () => boolean): Promise<GLTile> {
         let bytes = 0;
-        for (const b of Object.values(tile.layers)) for (const v of Object.values(b)) if (ArrayBuffer.isView(v)) bytes += v.byteLength;
+        for (const b of new Set(Object.values(tile.layers))) for (const v of Object.values(b)) if (ArrayBuffer.isView(v)) bytes += v.byteLength;
         // (A tile that is no longer wanted when its turn comes is not sent.)
         return this.paced(bytes, () => { if (!wanted()) return emptyTile(); this.quiet = !!outdated?.(); try { return this.sized(tile, this.renderer.createTile(tile)); } finally { this.quiet = false; } });
     }

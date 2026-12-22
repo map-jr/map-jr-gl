@@ -1679,13 +1679,35 @@ export function cellsOf(g: GLBatch, list: Groups, ordered?: boolean) {
     g.cells = o < cells.length ? cells.slice(0, o) : cells;
 }
 
+/** Whether two values of a batch are the same: numbers, texts, and lists and objects of them, compared by what they hold. */
+function alike(a: any, b: any): boolean {
+    if (a === b) return true;
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || a.length !== b.length) return false;
+    if (ArrayBuffer.isView(a)) { for (let i = 0; i < (a as Uint8Array).length; i++) if ((a as Uint8Array)[i] !== b[i]) return false; return true; }
+    for (const k in {...a, ...b}) if (!alike(a[k], b[k])) return false;
+    return true;
+}
+
 /** `globe`: the tile is built for a map that can show the globe (see `tessellate`), with the code of the cut. */
 export function toGL(ir: TileIR, globe?: GlobeCut): {tile: TileGL; transfer: ArrayBuffer[]} {
     const groups: Groups = {a: new Float64Array(0), n: 0};
     const tile: TileGL = {layers: Object.create(null), labels: ir.labels, icons: ir.icons, z: ir.z, expires: ir.expires, etag: ir.etag, unchanged: ir.unchanged, empty: ir.empty, same: ir.same, cut: ir.cut}, transfer = new Set<ArrayBuffer>(), next: Record<string, number> = Object.create(null);
     for (const b of Object.values(ir.icons ?? {})) for (const a of Object.values(b)) if (ArrayBuffer.isView(a)) transfer.add(a.buffer as ArrayBuffer);
+    // Styles draw the same features in more than one layer: the casing of a road and the road, a fill and its pattern. Such
+    // batches are often equal in all that the vertices are made of, and then the layers share one batch and its buffers.
+    const built: [Batch, GLBatch][] = [];
+    const add = (id: string, g: GLBatch) => {
+        // (The batches of a layer are numbered again without gaps: one that has no triangles is left out.)
+        const base = id.split('\0')[0], k = next[base] ?? 0;
+        next[base] = k + 1;
+        tile.layers[patternKey(base, k)] = g;
+    };
     for (const id in ir.layers) {
         const b = ir.layers[id];
+        // (The outline of a fill is drawn with the edges that smooth it, so it only matters to the vertices without them.)
+        if (b.type === 'fill') b.outline ||= b.antialias !== false;
+        const twin = built.find(([o]) => o.type === b.type && o.geom.coords.length === b.geom.coords.length && alike(o, b));
+        if (twin) { add(id, twin[1]); continue; }
         // (A tile that is cut for the globe is drawn on the sphere, where the cells are not used. A circle has none. A line
         // with a gap, a blur or an offset for each feature has none: its reach past its vertices is not known to the renderer.)
         const cells = !(globe || b.type === 'circle' || b.type === 'line' && (b.feat || b.offset));
@@ -1702,10 +1724,8 @@ export function toGL(ir: TileIR, globe?: GlobeCut): {tile: TileGL; transfer: Arr
         } else if (cells) cellsOf(g, groups, b.ordered);
         if (b.pats) g.pats = b.pats;
         if (b.dash) g.dash = b.dash;
-        // (The batches of a layer are numbered again without gaps: one that has no triangles is left out.)
-        const base = id.split('\0')[0], k = next[base] ?? 0;
-        next[base] = k + 1;
-        tile.layers[patternKey(base, k)] = g;
+        built.push([b, g]);
+        add(id, g);
         for (const a of Object.values(g)) if (ArrayBuffer.isView(a)) transfer.add(a.buffer as ArrayBuffer);
     }
     return {tile, transfer: [...transfer]};
