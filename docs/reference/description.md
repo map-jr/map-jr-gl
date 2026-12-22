@@ -649,7 +649,7 @@ createMap('map', {
   the message [E11870](messages.md#e11870). In a layer of a [`live`](#live) source, a value can read the properties
   of the point.
 - The paint property `line-dash-offset` of this library moves the dashes of a line, and an item that animates it
-  makes the dashes move along the line. See [Show a moving location dot that the map follows](../recipes/animation.md), where the route has moving dashes.
+  makes the dashes move along the line. See [Move the dashes of a line](../guide/animation.md#move-the-dashes-of-a-line).
 - While an item is in `animations`, its values replace the paint values of the layer. When the item is removed, the
   layer returns to its own paint value.
 - When the user asks for reduced motion (`prefers-reduced-motion: reduce`), the layer keeps the first of the two
@@ -1596,7 +1596,7 @@ scheme of the map and then calls `onColorSchemeChange` with the new value.
 An application that keeps the description in its state must store the value there. Otherwise its next `update`
 passes the old value and changes the map back.
 
-See [Dark mode](../guide/color-scheme.md) for a style that follows the scheme.
+See [Styles and dark mode](../guide/color-scheme.md) for a style that follows the scheme.
 
 ## `darkModeSelector`
 
@@ -1630,7 +1630,7 @@ createMap('map', {
   before and after the map takes over.
 
 The control [`colorScheme()`](controls.md#colorscheme) changes the map only. It does not change the class of the page.
-See [Follow the dark mode of a site](../guide/color-scheme.md#follow-the-dark-mode-of-a-site) for Tailwind CSS and Nuxt.
+See [Follow the dark mode of your site](../guide/color-scheme.md#follow-the-dark-mode-of-your-site) for Tailwind CSS and Nuxt.
 
 ## `locale`
 

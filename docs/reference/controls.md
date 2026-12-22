@@ -253,7 +253,7 @@ The button shows a sun while the map is light and a moon while it is dark, also 
 of the description and calls `onColorSchemeChange` with the new value. When `colorScheme` is `'auto'`, a click sets
 the scheme opposite to that of the system, and the next click sets `'auto'` again. With
 `'light'`, `'dark'` or no value, a click switches between `'light'` and `'dark'`. See
-[Light and dark maps](../guide/color-scheme.md#let-the-user-switch-the-scheme) for an example.
+[an example with this button](../guide/color-scheme.md#example-a-map-with-a-button-for-dark-mode).
 
 With [`darkModeSelector`](description.md#darkmodeselector), the scheme that the selector gives takes the place of the
 scheme of the system. The control changes the map only, and it does not change the class of the page.
@@ -450,7 +450,7 @@ The picture of an entry shows its `terrain`, and its `globalState` over the `glo
   return the focus to the button.
 
 The control uses the variables `--map-control-background`, `--map-control-radius` and `--map-control-focus` of
-[Change the look of the controls](../guide/controls.md#change-the-look-of-the-controls). The control works only in
+[Match the design of your site](../guide/controls.md#match-the-design-of-your-site). The control works only in
 `controls` of a map of `createMap`; the compat entry does not have it.
 
 ### An entry with a light and a dark form

@@ -116,7 +116,7 @@ archive still load. MapLibre GL JS with the `pmtiles` plugin has no such limit.
     warning in the development build. A change of the value transitions as other paint values do and builds no tile.
   - An item of [`animations`](description.md#animations) moves it in a loop: `paint: {'line-dash-offset': [0, 7]}` on a
     layer with `'line-dasharray': [3, 4]` moves the dashes by one period in each pass, with no jump at the end of the pass.
-    See [Show a moving location dot that the map follows](../recipes/animation.md), where the route has moving dashes.
+    See [Move the dashes of a line](../guide/animation.md#move-the-dashes-of-a-line).
   - In SVG and in the canvas 2D API, a positive dash offset moves the dashes toward the start of the path, which is the
     other direction.
   - A style that has it works in MapLibre GL JS only after the property is removed, so a style written for the compat
@@ -128,7 +128,9 @@ archive still load. MapLibre GL JS with the `pmtiles` plugin has no such limit.
 
 ### Images in the style
 
-`metadata["map-jr:images"]` of a style gives images by name. The main entry (`@map-jr/map-jr-gl`), the compat entry (`@map-jr/map-jr-gl/maplibre-compat`) and the server renderer draw them; MapLibre GL JS ignores the key. An image of the style wins over the sprite image of the same name. In the compat entry, an image that the page adds with `addImage` wins over an image of the style with the same name, and `setMissingStyleImageResolver` gets only the names that the style does not have. See [Images in the style](../guide/images-and-fonts.md#put-images-into-a-style).
+`metadata["map-jr:images"]` holds the images of a style by name. A value is an SVG document, the URL of an image (relative to the URL of the style) or `{image, width, height}`. Both entries and the server renderer draw these images, and MapLibre GL JS ignores the key.
+
+An image of the style overrides the image of the sprite, and an image from `images` or `addImage` overrides the image of the style. A style can have 500 images of 200,000 characters each. `setMissingStyleImageResolver` gets only names that the style does not have.
 
 ### `toBlob(type, quality)`
 

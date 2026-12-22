@@ -1,8 +1,6 @@
 <!doctype html>
 <meta charset="utf-8">
 <title>Switch between styles</title>
-<!-- A button of the map opens a list of four pictures: the style Elevation with and without 3D terrain, each in a
-     light and a dark form. Below the map, a line of text names the choice. -->
 <map-jr id="map" map-style="https://styles.map-jr.org/1/elevation.json" center="7.6586,45.9763" zoom="11.8" pitch="72"
         bearing="30" color-scheme="auto" attribution-compact style="height: 500px"></map-jr>
 <p id="readout">Elevation, auto</p>
@@ -11,8 +9,6 @@
   import {navigation, styles} from '@map-jr/map-jr-gl/controls';
 
   const elevation = 'https://styles.map-jr.org/1/elevation.json';
-  // `colorSchemes` gives an entry a light and a dark picture. `terrain: null` and `relief: false` turn off the terrain,
-  // the hillshade and the labels of peaks of the style, so that the map loads no elevation tiles.
   const entries = [
     {label: 'Elevation', style: elevation, colorSchemes: true},
     {label: 'Elevation flat', style: elevation, terrain: null, globalState: {relief: false}, colorSchemes: true},
@@ -22,8 +18,6 @@
   const readout = document.getElementById('readout');
   let label = entries[0].label;
   const show = () => { readout.textContent = `${label}, ${map.colorScheme ?? 'auto'}`; };
-  // Store the choice on the element. Otherwise the next change of a property passes the attributes map-style and
-  // color-scheme again, and the map shows the first entry again.
   map.controls = [styles({entries, onStyleChange: entry => {
     map.mapStyle = entry.style;
     map.terrain = entry.terrain;

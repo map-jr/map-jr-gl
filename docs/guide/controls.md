@@ -1,491 +1,278 @@
 # Controls
 
-This page shows how to add the buttons of the map (zoom, compass, scale, full screen and others), change their texts
-and their look, and put a button of your own into a corner of the map.
+Controls are the buttons and the scale bar on the map. A new map has no controls, so add the
+controls that people need.
 
 ## Add controls to the map
 
-In the main API and the adapters, [`controls`](../reference/description.md#controls) is the list of the controls that
-the map shows. Each function of `@map-jr/map-jr-gl/controls` creates one item of the list.
-
-<!-- example:basic:start -->
 **Map Jr**
 
 ```js [Map Jr]
-// The module script of a page that has <div id="map" style="height:
-// 500px"></div>. A line of text below the map says which thread draws it.
 import {createMap} from '@map-jr/map-jr-gl';
-import {navigation, scale, fullscreen} from '@map-jr/map-jr-gl/controls';
+import {fullscreen, navigation, scale} from '@map-jr/map-jr-gl/controls';
 
-const style = 'https://styles.map-jr.org/1/elevation-zero.json';
-const NYC = [-74.0065, 40.7085];
-
-const container = document.getElementById('map');
-const readout = document.createElement('p');
-container.after(readout);
-const show = text => {
-  readout.textContent = text;
-};
-
-const map = createMap(container, {
-  style,
-  initialView: {center: NYC, zoom: 13.6},
-  controls: [
-    navigation(),
-    scale({position: 'bottom-left'}),
-    fullscreen({position: 'top-left'}),
-  ],
-  attribution: {compact: true},
+const map = createMap('map', {
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  initialView: {center: [-74.0065, 40.7085], zoom: 13},
+  controls: [navigation(), fullscreen(), scale({position: 'bottom-left'})],
 });
-
-// The thread that draws is known when the map has started.
-map.state.subscribe(
-  state => state.renderer,
-  renderer => show(`${renderer} rendering`),
-);
-map.listen('stats', e => {
-  const fps = e.fps.toFixed(0);
-  show(`${map.state.get().renderer} rendering, ${fps} frames per second`);
-});
-show('Starting');
 ```
 
 **MapLibre**
 
 ```js [MapLibre]
-// The module script of a page that has <div id="map" style="height:
-// 500px"></div>. A line of text below the map says which thread draws it.
 import {
+  FullscreenControl,
   Map,
   NavigationControl,
   ScaleControl,
-  FullscreenControl,
 } from '@map-jr/map-jr-gl/maplibre-compat';
-
-const style = 'https://styles.map-jr.org/1/elevation-zero.json';
-const NYC = [-74.0065, 40.7085];
 
 const map = new Map({
   container: 'map',
-  style,
-  center: NYC,
-  zoom: 13.6,
-  attributionControl: {compact: true},
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  center: [-74.0065, 40.7085],
+  zoom: 13,
 });
-const readout = document.createElement('p');
-map.getContainer().after(readout);
 
 map.addControl(new NavigationControl());
+map.addControl(new FullscreenControl());
 map.addControl(new ScaleControl(), 'bottom-left');
-map.addControl(new FullscreenControl(), 'top-left');
-
-map.once('load', () => {
-  readout.textContent = `${map.renderer} rendering`;
-});
-readout.textContent = 'Starting';
 ```
 
 **Vue**
 
 ```vue [Vue]
 <script setup>
-// The map fills its parent element, so give the parent a height.
 import {MapJr} from '@map-jr/map-jr-gl/vue';
-import {navigation, scale, fullscreen} from '@map-jr/map-jr-gl/controls';
+import {fullscreen, navigation, scale} from '@map-jr/map-jr-gl/controls';
 
-const style = 'https://styles.map-jr.org/1/elevation-zero.json';
-const NYC = [-74.0065, 40.7085];
-</script>
-
-<template>
-  <MapJr
-    :map-style="style"
-    :initial-view="{center: NYC, zoom: 13.6}"
-    :controls="[
-      navigation(),
-      scale({position: 'bottom-left'}),
-      fullscreen({position: 'top-left'}),
-    ]"
-    :attribution="{compact: true}"
-    v-slot="{state}"
-  >
-    <p class="note">
-      {{ state?.renderer ? `${state.renderer} rendering` : 'Starting' }}
-    </p>
-  </MapJr>
-</template>
-```
-
-**Nuxt**
-
-```vue [Nuxt]
-<script setup>
-// A page of a Nuxt app whose nuxt.config.ts has modules:
-// ['@map-jr/map-jr-gl/nuxt']. The map fills its parent element, so give the
-// parent a height.
-
-const style = 'https://styles.map-jr.org/1/elevation-zero.json';
-const NYC = [-74.0065, 40.7085];
-</script>
-
-<template>
-  <MapJr
-    :map-style="style"
-    :initial-view="{center: NYC, zoom: 13.6}"
-    :controls="[
-      navigationControl(),
-      scaleControl({position: 'bottom-left'}),
-      fullscreenControl({position: 'top-left'}),
-    ]"
-    :attribution="{compact: true}"
-    v-slot="{state}"
-  >
-    <p class="note">
-      {{ state?.renderer ? `${state.renderer} rendering` : 'Starting' }}
-    </p>
-  </MapJr>
-</template>
-```
-
-**React**
-
-```jsx [React]
-// The map fills its parent element, so give the parent a height.
-import {MapJr, useMapState} from '@map-jr/map-jr-gl/react';
-import {navigation, scale, fullscreen} from '@map-jr/map-jr-gl/controls';
-
-const style = 'https://styles.map-jr.org/1/elevation-zero.json';
-const NYC = [-74.0065, 40.7085];
-
-function Renderer() {
-  const renderer = useMapState(state => state.renderer);
-  return (
-    <p className="note">{renderer ? `${renderer} rendering` : 'Starting'}</p>
-  );
-}
-
-export default function Basic() {
-  return (
-    <MapJr
-      mapStyle={style}
-      initialView={{center: NYC, zoom: 13.6}}
-      controls={[
-        navigation(),
-        scale({position: 'bottom-left'}),
-        fullscreen({position: 'top-left'}),
-      ]}
-      attribution={{compact: true}}
-    >
-      <Renderer />
-    </MapJr>
-  );
-}
-```
-
-**Svelte**
-
-```svelte [Svelte]
-<script>
-  import {mapJr, mapState} from '@map-jr/map-jr-gl/svelte';
-  import {navigation, scale, fullscreen} from '@map-jr/map-jr-gl/controls';
-
-  const description = {
-    style: 'https://styles.map-jr.org/1/elevation-zero.json',
-    initialView: {center: [-74.0065, 40.7085], zoom: 13.6},
-    controls: [
-      navigation(),
-      scale({position: 'bottom-left'}),
-      fullscreen({position: 'top-left'}),
-    ],
-    attribution: {compact: true},
-  };
-  let map = $state(null);
-  // The state of the map as a store, once the map exists.
-  const live = $derived(map && mapState(map));
-</script>
-
-<div
-  use:mapJr={{description, ready: instance => (map = instance)}}
-  style="height: 500px"
-></div>
-<p>{$live?.renderer ? `${$live.renderer} rendering` : 'Starting'}</p>
-```
-
-**`<map-jr>`**
-
-```html [<map-jr>]
-<!doctype html>
-<meta charset="utf-8" />
-<title>A MapLibre style, drawn off the main thread</title>
-<!--
-  A line of text below the map
-  says which thread draws it.
--->
-<map-jr
-  id="map"
-  map-style="https://styles.map-jr.org/1/elevation-zero.json"
-  center="-74.0065,40.7085"
-  zoom="13.6"
-  style="height: 500px"
-></map-jr>
-<p id="readout">Starting</p>
-<script type="module">
-  import '@map-jr/map-jr-gl/element';
-  import {navigation, scale, fullscreen} from '@map-jr/map-jr-gl/controls';
-
-  const map = document.getElementById('map');
-  const readout = document.getElementById('readout');
-  // Objects are properties of the
-  // element. Set before the map
-  // starts, they are part of the
-  // first description.
-  map.controls = [
-    navigation(),
-    scale({position: 'bottom-left'}),
-    fullscreen({position: 'top-left'}),
-  ];
-  map.attribution = {compact: true};
-
-  // The thread that draws is
-  // known when the map has
-  // started.
-  map.addEventListener('map-ready', () => {
-    map.state.subscribe(
-      state => state.renderer,
-      renderer => {
-        readout.textContent = `${renderer} rendering`;
-      },
-    );
-  });
-  map.addEventListener('map-stats', event => {
-    readout.textContent = `${map.state.get().renderer} rendering, ${event.detail.fps.toFixed(0)} frames per second`;
-  });
-</script>
-```
-<!-- example:basic:end -->
-
-The map shows the zoom buttons and the compass in the top right corner, the scale bar in the bottom left corner and
-the button for the full screen in the top left corner. A line of text below the map names the thread that renders the
-map and the frames per second.
-
-- `position` is `'top-right'` (the default), `'top-left'`, `'bottom-left'` or `'bottom-right'`. When the map is
-  created, the first control of a corner in the list is nearest to the corner. A control that a later description
-  adds goes after the controls that the corner has.
-- In the main API, the controls appear a moment after the map, because their code loads when the map adds the first
-  control.
-- The attribution of the data is not in this list. The map shows it without a control: see
-  [`attribution`](../reference/description.md#attribution) to change it or to turn it off. The example makes it compact.
-- In the compat entry, each control is a class of MapLibre GL JS that `addControl` adds.
-- The line of text reads [`renderer`](../reference/state.md#mapstate) of the state (`'worker'` or `'main'`; in the
-  compat entry, `map.renderer`) and the [`stats`](../reference/events.md#mapevents) event, which reports the frames per
-  second about once a second while the map renders. See
-  [What each renderer needs](browser-support.md#what-each-renderer-needs) for the choice of the thread.
-
-These functions are available. Each one also accepts `position`.
-
-| Function | Control | Options and their defaults |
-|---|---|---|
-| `navigation()` | Buttons to zoom in and out, and a compass that turns the map to the north | `showZoom: true`, `showCompass: true`, `visualizePitch: false`, `visualizeRoll: true` |
-| `scale()` | A scale bar | `maxWidth: 100` (CSS pixels), `unit: 'metric'` (or `'imperial'`, `'nautical'`) |
-| `fullscreen()` | A button that shows the map on the full screen | |
-| `geolocate()` | A button that moves the map to the position of the user | `zoom` (no default: the map fits the accuracy circle, to zoom 15 at most), `positionOptions`, `trackUserLocation: false`, `showUserLocation: true` |
-| `terrain({source})` | A button that turns 3D terrain on and off | `source` (required): the id of an elevation source of the style; `exaggeration` |
-| `globe()` | A button that switches the projection between the globe and Mercator | |
-| `colorScheme()` | A button that switches the map between light and dark: see [Light and dark maps](color-scheme.md#let-the-user-switch-the-scheme) | |
-| `styles({entries})` | A button that opens a list of styles with a picture of each, and sets the chosen style: see [`styles()`](../reference/controls.md#styles) | `entries` (required): `{label, style, colorSchemes}` for each style, with `terrain` and `globalState` where an entry sets them; `preview`, `onStyleChange` |
-| `custom({key, element})` | A control of your own: see [Add a control of your own](#add-a-control-of-your-own) | |
-
-See [Controls](../reference/controls.md) for what each option does.
-
-## Change or remove a control
-
-Pass a new list of controls in the description, for example with [`map.patch`](../reference/map.md#patch) in the main
-API.
-
-```js
-import {createMap} from '@map-jr/map-jr-gl';
-import {navigation, scale} from '@map-jr/map-jr-gl/controls';
-
-const map = createMap('map', {
-  style: 'https://styles.map-jr.org/1/elevation-zero.json',
-  initialView: {center: [-74.0065, 40.7085], zoom: 13},
-  controls: [navigation(), scale()],
-});
-
-function useMiles() {
-  map.patch({controls: [navigation(), scale({unit: 'imperial'})]});
-}
-
-function hideControls() {
-  map.patch({controls: []});
-}
-```
-
-The map keeps a control that the new list has with the same options. It removes a control that the list no longer
-has, and it replaces a control whose options changed. In `useMiles`, the zoom buttons stay, and the scale bar is
-removed and added again with miles.
-
-In the compat entry, call `map.removeControl(control)` with the object that `addControl` was passed.
-
-## Let the user choose the style
-
-The control [`styles()`](../reference/controls.md#styles) of `@map-jr/map-jr-gl/controls` is a button that opens a
-list of styles with a picture of each. A choice sets `style` and keeps the camera. In a component, keep the style in
-your own state with `onStyleChange`, because the component passes its `style` again at the next change. This example
-uses the component `MapJr` of `@map-jr/map-jr-gl/vue`:
-
-```vue
-<script setup>
-import {ref} from 'vue';
-import {MapJr} from '@map-jr/map-jr-gl/vue';
-import {navigation, styles} from '@map-jr/map-jr-gl/controls';
-
-const entries = [
-  {
-    label: 'Elevation',
-    style: 'https://styles.map-jr.org/1/elevation-zero.json',
-  },
-  {
-    label: 'Positron',
-    style: 'https://styles.map-jr.org/1/openfreemap-positron.json',
-  },
-  {label: 'Dark', style: 'https://styles.map-jr.org/1/openfreemap-dark.json'},
-];
-const mapStyle = ref(entries[0].style);
-const controls = [
-  navigation(),
-  styles({
-    entries,
-    onStyleChange: entry => {
-      mapStyle.value = entry.style;
-    },
-  }),
-];
+const controls = [navigation(), fullscreen(), scale({position: 'bottom-left'})];
 </script>
 
 <template>
   <div style="height: 400px">
     <MapJr
-      :map-style="mapStyle"
-      :initial-view="{center: [8.33, 47.03], zoom: 11}"
+      map-style="https://styles.map-jr.org/1/elevation-zero.json"
+      :initial-view="{center: [-74.0065, 40.7085], zoom: 13}"
       :controls="controls"
     />
   </div>
 </template>
 ```
 
-The pictures are drawn after the map is first idle, so they do not delay the map. Without `preview`, they show the
-area around the center of the map and follow its view. See [`StylesPreview`](../reference/controls.md#stylespreview) to
-set the view of the pictures.
+**React**
 
-An entry with `colorSchemes: true` (for a style that reads the global state `color-scheme`, as the official styles
-do) or with `style: {light, dark}` shows a light and a dark picture. A choice of one sets the style and `colorScheme`,
-so a list of such entries replaces the control `colorScheme()`. See
-[An entry with a light and a dark form](../reference/controls.md#an-entry-with-a-light-and-a-dark-form).
+```jsx [React]
+import {MapJr} from '@map-jr/map-jr-gl/react';
+import {fullscreen, navigation, scale} from '@map-jr/map-jr-gl/controls';
 
-## Translate the texts of the controls
+const controls = [navigation(), fullscreen(), scale({position: 'bottom-left'})];
 
-[`locale`](../reference/description.md#locale) sets the texts of the buttons, by the keys of the option `locale` of
-MapLibre GL JS. A key that is not set keeps the English text.
+export default function App() {
+  return (
+    <div style={{height: 400}}>
+      <MapJr
+        mapStyle="https://styles.map-jr.org/1/elevation-zero.json"
+        initialView={{center: [-74.0065, 40.7085], zoom: 13}}
+        controls={controls}
+      />
+    </div>
+  );
+}
+```
+
+The position of a control is a corner: `top-right`, `top-left`, `bottom-right` or `bottom-left`. When you do
+not set a position, the scale bar goes to `bottom-left`, and the other controls go to `top-right`. Controls in the same corner are stacked in the order in which you add them.
+
+These controls are available:
+
+| Control | MapLibre class | What people can do with it |
+|---|---|---|
+| `navigation()` | `NavigationControl` | Zoom in and out, and turn the map back to north |
+| `scale()` | `ScaleControl` | Read distances on the map |
+| `fullscreen()` | `FullscreenControl` | Show the map on the full screen |
+| `geolocate()` | `GeolocateControl` | Go to their own position |
+| `terrain()` | `TerrainControl` | Turn 3D terrain on and off |
+| `globe()` | `GlobeControl` | Switch between a globe and a flat map |
+| `colorScheme()` | | Switch between a light and a dark map |
+| `styles()` | | Choose a style from a list with pictures |
+
+See [the reference of the controls](../reference/controls.md) to find the options of each control.
+
+## Show people where they are
+
+`geolocate` adds a button that moves the map to the position of the device. With `trackUserLocation`, a blue dot shows the
+position, and the map follows the dot while the person moves:
 
 **Map Jr**
 
-```js [Map Jr]
-import {createMap} from '@map-jr/map-jr-gl';
-import {navigation, fullscreen} from '@map-jr/map-jr-gl/controls';
+```js uses=map,navigation,fullscreen,scale [Map Jr]
+import {geolocate} from '@map-jr/map-jr-gl/controls';
 
-const map = createMap('map', {
-  style: 'https://styles.map-jr.org/1/elevation-zero.json',
-  initialView: {center: [2.3522, 48.8566], zoom: 12},
-  controls: [navigation(), fullscreen()],
-  locale: {
-    'NavigationControl.ZoomIn': 'Zoom avant',
-    'NavigationControl.ZoomOut': 'Zoom arrière',
-    'NavigationControl.ResetBearing': 'Orienter vers le nord',
-    'FullscreenControl.Enter': 'Plein écran',
-    'FullscreenControl.Exit': 'Quitter le plein écran',
-  },
+map.patch({
+  controls: [
+    navigation(),
+    fullscreen(),
+    scale({position: 'bottom-left'}),
+    geolocate({trackUserLocation: true}),
+  ],
 });
 ```
 
 **MapLibre**
 
-```js [MapLibre]
-import {
-  Map,
-  NavigationControl,
-  FullscreenControl,
-} from '@map-jr/map-jr-gl/maplibre-compat';
+```js uses=map [MapLibre]
+import {GeolocateControl} from '@map-jr/map-jr-gl/maplibre-compat';
 
-const map = new Map({
-  container: 'map',
-  style: 'https://styles.map-jr.org/1/elevation-zero.json',
-  center: [2.3522, 48.8566],
-  zoom: 12,
-  locale: {
-    'NavigationControl.ZoomIn': 'Zoom avant',
-    'NavigationControl.ZoomOut': 'Zoom arrière',
-    'NavigationControl.ResetBearing': 'Orienter vers le nord',
-    'FullscreenControl.Enter': 'Plein écran',
-    'FullscreenControl.Exit': 'Quitter le plein écran',
-  },
-});
-
-map.addControl(new NavigationControl());
-map.addControl(new FullscreenControl());
+map.addControl(new GeolocateControl({trackUserLocation: true}));
 ```
 
-The texts are the labels that a screen reader reads and the titles that the browser shows over a button. See
-[The texts of the controls](../reference/controls.md#the-texts-of-the-controls) for every key and its English text. The library
-includes no translations, and `locale` does not change the language of the labels of the map.
+**Vue**
 
-## Change the look of the controls
+```vue uses=MapJr [Vue]
+<script setup>
+import {geolocate} from '@map-jr/map-jr-gl/controls';
 
-Set these CSS custom properties on the container of the map or on an element above it. They also apply to the
-attribution, the scale bar and the popup.
+const controls = [geolocate({trackUserLocation: true})];
+</script>
+
+<template>
+  <MapJr :controls="controls" />
+</template>
+```
+
+**React**
+
+```jsx uses=MapJr [React]
+import {geolocate} from '@map-jr/map-jr-gl/controls';
+
+const controls = [geolocate({trackUserLocation: true})];
+
+function StoreMap() {
+  return <MapJr controls={controls} />;
+}
+```
+
+The browser asks people for permission when they click the button. Browsers allow this only on pages with HTTPS, and on
+`localhost`.
+
+## Change the controls later
+
+A control stays on the map until you remove it. This code shows a scale bar in miles:
+
+**Map Jr**
+
+```js uses=map,navigation,fullscreen,scale [Map Jr]
+map.patch({
+  controls: [
+    navigation(),
+    fullscreen(),
+    scale({position: 'bottom-left', unit: 'imperial'}),
+  ],
+});
+```
+
+**MapLibre**
+
+```js uses=map [MapLibre]
+import {ScaleControl} from '@map-jr/map-jr-gl/maplibre-compat';
+
+const scaleBar = new ScaleControl();
+map.addControl(scaleBar, 'bottom-left');
+
+scaleBar.setUnit('imperial');
+```
+
+**Vue**
+
+```vue uses=MapJr,navigation,scale [Vue]
+<script setup>
+import {computed, ref} from 'vue';
+
+const unit = ref('metric');
+const controls = computed(() => [
+  navigation(),
+  scale({position: 'bottom-left', unit: unit.value}),
+]);
+</script>
+
+<template>
+  <MapJr :controls="controls" />
+  <button @click="unit = 'imperial'">Miles</button>
+</template>
+```
+
+**React**
+
+```jsx uses=MapJr,navigation,scale [React]
+import {useState} from 'react';
+
+function StoreMap() {
+  const [unit, setUnit] = useState('metric');
+  return (
+    <>
+      <MapJr
+        controls={[navigation(), scale({position: 'bottom-left', unit})]}
+      />
+      <button onClick={() => setUnit('imperial')}>Miles</button>
+    </>
+  );
+}
+```
+
+In the Map Jr, Vue and React code, `controls` is always the complete list. The map removes a control that is not in the new
+list.
+
+In the MapLibre code, keep the control in a variable when you add it. You need this variable to change the control, or to remove
+it with `map.removeControl`.
+
+## Translate the texts
+
+Each button has a text that people see when they point at the button, and that a screen reader reads. The texts are in
+English. Set your own texts with `locale`:
+
+```js
+const locale = {
+  'NavigationControl.ZoomIn': 'Ampliar',
+  'NavigationControl.ZoomOut': 'Reducir',
+  'NavigationControl.ResetBearing': 'Girar hacia el norte',
+};
+```
+
+Pass `locale` to `createMap`, to a MapLibre `Map` or as a prop. A text that you leave out stays in English. See
+[the texts of the controls](../reference/controls.md#the-texts-of-the-controls) to find every key.
+
+## Match the design of your site
+
+CSS custom properties on the element of the map, or on an element around it, set the look of all controls:
 
 ```css
 #map {
   --map-control-size: 40px;
-  --map-control-color: #1d3557;
-  --map-control-background: #f1faee;
+  --map-control-radius: 8px;
+  --map-control-color: #1b4332;
+  --map-control-background: #d8f3dc;
 }
 ```
 
-| Custom property | What it sets | Default |
-|---|---|---|
-| `--map-control-size` | The width and the height of a button | `32px`, and `44px` on a touch screen |
-| `--map-control-color` | The color of the icons and the text | `#222`, dark `#e6e6e6`. The text of the attribution and the scale bar: `rgb(0 0 0 / .62)`, dark `rgb(255 255 255 / .66)` |
-| `--map-control-background` | The background of a group of buttons | white, dark `rgb(30 30 34)`, both translucent |
-| `--map-control-opacity` | The opacity of that background, from 0 to 1 (main API only) | `.55`, dark `.45` |
-| `--map-control-radius` | The radius of the corners of a group of buttons | half of `--map-control-size` |
-| `--map-control-focus` | The color of the outline of the button that has the keyboard focus | `#2f7fd1` |
-| `--map-attribution-background` | The background of the attribution and the scale bar | as the controls |
-| `--map-popup-opacity` | The opacity of the background of a popup, from 0 to 1 (main API only) | `.85`, dark `.8` |
-| `--map-popup-background` | The background of a popup | white at `.85`, dark `rgb(43 43 43)` at `.8` |
-| `--map-popup-color` | The text of a popup | `#222`, dark `#e6e6e6` |
+`--map-control-size` is the width and height of a button. See [CSS](../reference/css.md#custom-properties) to find the
+other properties, which also cover popups and the attribution.
 
-The defaults in the table are those of the main API. The dark values apply while the
-[color scheme](color-scheme.md) of the map is dark. A rule of your page for these elements overrides the rules of the
-library.
+## Example: your own button on the map
 
-The controls of the main API are translucent and blur the map behind them. A browser without `backdrop-filter` shows
-opaque controls with corners of 6 pixels. The compat entry reads the same custom properties except
-`--map-control-opacity`. Its defaults are those of the controls of MapLibre GL JS: opaque white controls with corners
-of 6 pixels.
+This map has a button that changes the style, and the text below the map shows the name of the current style. Click the button to
+go through the three styles.
 
-## Add a control of your own
-
-`custom` puts an element of your page into a corner of the map. `key` names the control, and the map keeps the
-control while the list has a control with that `key`.
+`custom` places any element of your page in a corner of the map. Its `key` is a name of your choice. When you pass a new list with
+the same `key`, the map keeps the button. The MapLibre code uses an object with the methods `onAdd` and `onRemove` instead of
+`custom`.
 
 <!-- example:control:start -->
 **Map Jr**
 
 ```js [Map Jr]
-// The module script of a page that has <div id="map" style="height:
-// 500px"></div>. A button of your own in the top left corner of the map shows
-// the next style, and a line of text below the map names the style.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {createMap} from '@map-jr/map-jr-gl';
 import {navigation, custom} from '@map-jr/map-jr-gl/controls';
 
@@ -498,8 +285,6 @@ const readout = document.createElement('p');
 container.after(readout);
 readout.textContent = `Style: ${styles[current]}`;
 
-// The element of the control. The map places it in its corner and gives it the
-// class map-jr-ctrl, which lets it take clicks. Its look is yours.
 const button = document.createElement('button');
 button.textContent = 'Next style';
 button.style.cssText =
@@ -514,8 +299,6 @@ const map = createMap(container, {
   style: styleUrl(styles[current]),
   initialView: {center: [-74.0065, 40.7085], zoom: 13},
   attribution: {compact: true},
-  // `key` names the control: the map keeps it while the list has a control with
-  // this key.
   controls: [
     navigation(),
     custom({key: 'next-style', position: 'top-left', element: button}),
@@ -526,22 +309,16 @@ const map = createMap(container, {
 **MapLibre**
 
 ```js [MapLibre]
-// The module script of a page that has <div id="map" style="height:
-// 500px"></div>. A button of your own in the top left corner of the map shows
-// the next style, and a line of text below the map names the style.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {Map, NavigationControl} from '@map-jr/map-jr-gl/maplibre-compat';
 
 const styles = ['elevation-zero', 'openfreemap-positron', 'openfreemap-dark'];
 const styleUrl = name => `https://styles.map-jr.org/1/${name}.json`;
 let current = 0;
 
-// A control of MapLibre GL JS: an object with onAdd, which returns the element
-// of the control, and onRemove.
 class NextStyleControl {
   onAdd(map) {
     this.container = document.createElement('div');
-    // The class maplibregl-ctrl lets the element take clicks. Its look is
-    // yours.
     this.container.className = 'maplibregl-ctrl';
     const button = this.container.appendChild(document.createElement('button'));
     button.textContent = 'Next style';
@@ -584,15 +361,11 @@ import {navigation, custom} from '@map-jr/map-jr-gl/controls';
 
 const styles = ['elevation-zero', 'openfreemap-positron', 'openfreemap-dark'];
 const current = ref(0);
-// The element of the control, made in the browser only, because `document` does
-// not exist during server rendering. The map places it in its corner, and
-// <Teleport> renders the button into it.
+// The server has no `document`, so the browser creates the element.
 const corner = shallowRef(null);
 const controls = shallowRef([navigation()]);
 onMounted(() => {
   corner.value = document.createElement('div');
-  // `key` names the control: the map keeps it while the list has a control with
-  // this key.
   controls.value = [
     navigation(),
     custom({key: 'next-style', position: 'top-left', element: corner.value}),
@@ -640,15 +413,11 @@ onMounted(() => {
 
 const styles = ['elevation-zero', 'openfreemap-positron', 'openfreemap-dark'];
 const current = ref(0);
-// The element of the control, made in the browser only, because `document` does
-// not exist during server rendering. The map places it in its corner, and
-// <Teleport> renders the button into it.
+// The server has no `document`, so the browser creates the element.
 const corner = shallowRef(null);
 const controls = shallowRef([navigationControl()]);
 onMounted(() => {
   corner.value = document.createElement('div');
-  // `key` names the control: the map keeps it while the list has a control with
-  // this key.
   controls.value = [
     navigationControl(),
     customControl({
@@ -713,13 +482,9 @@ const button = {
 
 export default function Control() {
   const [current, setCurrent] = useState(0);
-  // The element of the control, made in the browser only, because `document`
-  // does not exist during server rendering. The map places it in its corner,
-  // and the portal renders the button into it.
+  // The server has no `document`, so the browser creates the element.
   const [corner, setCorner] = useState(null);
   useEffect(() => setCorner(document.createElement('div')), []);
-  // `key` names the control: the map keeps it while the list has a control with
-  // this key.
   const controls = useMemo(
     () =>
       corner
@@ -764,17 +529,11 @@ export default function Control() {
 
   const styles = ['elevation-zero', 'openfreemap-positron', 'openfreemap-dark'];
   let current = $state(0);
-  // The element of the control. The map moves it into its corner once the
-  // element exists. (The <div> around it stays where it is, so that Svelte
-  // finds its own elements when it removes the component.)
   let button = $state(null);
-  // A change is a new description. The map finds what is different.
   const description = $derived({
     style: `https://styles.map-jr.org/1/${styles[current]}.json`,
     initialView: {center: [-74.0065, 40.7085], zoom: 13},
     attribution: {compact: true},
-    // `key` names the control: the map keeps it while the list has a control
-    // with this key.
     controls: button
       ? [
           navigation(),
@@ -816,12 +575,6 @@ export default function Control() {
 <!doctype html>
 <meta charset="utf-8" />
 <title>A control of your own</title>
-<!--
-  A button of your own in the top
-  left corner of the map shows the
-  next style, and a line of text
-  below the map names the style.
--->
 <map-jr
   id="map"
   map-style="https://styles.map-jr.org/1/elevation-zero.json"
@@ -840,12 +593,6 @@ export default function Control() {
   const map = document.getElementById('map');
   const readout = document.getElementById('readout');
 
-  // The element of the control.
-  // The map places it in its
-  // corner and gives it the class
-  // map-jr-ctrl, which lets it
-  // take clicks. Its look is
-  // yours.
   const button = document.createElement('button');
   button.textContent = 'Next style';
   button.style.cssText =
@@ -858,9 +605,6 @@ export default function Control() {
     );
     readout.textContent = `Style: ${styles[current]}`;
   });
-  // `key` names the control: the
-  // map keeps it while the list
-  // has a control with this key.
   map.controls = [
     navigation(),
     custom({key: 'next-style', position: 'top-left', element: button}),
@@ -869,31 +613,8 @@ export default function Control() {
 ```
 <!-- example:control:end -->
 
-A button "Next style" shows in the top left corner, and each click shows the next style. A line of text below the map
-names the style.
-
-- The element of `custom` shows at once, before the code of the other controls has loaded.
-- The map adds the class `map-jr-ctrl` to the element. Without it, the element receives no clicks. Add your own
-  classes with `classList.add`: an assignment to `className` after the control is added removes `map-jr-ctrl`.
-- The map keeps the element that it received first for a `key`. To show another element, pass it with a new `key`.
-- In Vue and React, the element is a `<div>` that the component creates once in the browser, because `document` does
-  not exist during server rendering. `<Teleport>` or `createPortal` renders the button into it, so the button is part
-  of the component. In Svelte, `bind:this` gives the button itself to `custom`.
-- In the compat entry, a control is an object with `onAdd(map)` and `onRemove(map)`, which `addControl` adds, as in
-  MapLibre GL JS.
-
-A control written for MapLibre GL JS also works in the main API. Pass its methods to `custom`:
-`custom({key: 'ruler', onAdd: map => ruler.onAdd(map), onRemove: map => ruler.onRemove(map)})`. `onAdd` receives the
-map on which the main API is built, and not the object that `createMap` returns. That map has methods such as `on`,
-`off`, `getContainer`, `getCanvas`, `project`, `unproject`, `getZoom`, `getCenter` and `getBearing`, but not every
-method of a map of MapLibre GL JS. A control that calls another method, such as `queryRenderedFeatures` or
-`loadImage`, works only in the compat entry.
-
 ## See also
 
-- [`controls`](../reference/description.md#controls), [`locale`](../reference/description.md#locale) and
-  [`attribution`](../reference/description.md#attribution) in the reference of the description.
-- [Controls](../reference/controls.md) for every option of each control.
-- [Light and dark maps](color-scheme.md) for the colors of the controls in a dark map.
-- [Switch between map styles](../recipes/styles.md) for a style control in each variant, with the chosen style kept
-  in the description.
+- [Styles and dark mode](color-scheme.md), to add a button for dark mode
+- [Switch between map styles](../recipes/styles.md), to let people choose a style from pictures
+- [Use a MapLibre plugin](../recipes/plugins.md), to add a control that was written for MapLibre GL JS

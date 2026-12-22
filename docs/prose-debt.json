@@ -9,25 +9,10 @@
     "comments": 14,
     "findings": 8
   },
-  "docs/guide/color-scheme.md": {
-    "words": 1044,
-    "comments": 312,
-    "findings": 6
-  },
-  "docs/guide/controls.md": {
-    "words": 1488,
-    "comments": 646,
-    "findings": 15
-  },
   "docs/guide/globe.md": {
     "words": 1696,
     "comments": 327,
     "findings": 22
-  },
-  "docs/guide/images-and-fonts.md": {
-    "words": 1911,
-    "comments": 1232,
-    "findings": 28
   },
   "docs/guide/loading.md": {
     "words": 3519,
@@ -48,11 +33,6 @@
     "words": 1825,
     "comments": 51,
     "findings": 18
-  },
-  "docs/recipes/animation.md": {
-    "words": 1024,
-    "comments": 1395,
-    "findings": 19
   },
   "docs/recipes/drag-feature.md": {
     "words": 286,
@@ -102,11 +82,6 @@
   "docs/recipes/stores.md": {
     "words": 412,
     "comments": 184,
-    "findings": 5
-  },
-  "docs/recipes/styles.md": {
-    "words": 558,
-    "comments": 677,
     "findings": 5
   },
   "docs/recipes/terrain.md": {

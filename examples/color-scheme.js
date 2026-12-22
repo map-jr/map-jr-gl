@@ -1,5 +1,4 @@
-// The module script of a page that has <div id="map" style="height: 500px"></div>. A line of text below the map names
-// the scheme that the button of the map set.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {createMap} from '@map-jr/map-jr-gl';
 import {navigation, colorScheme} from '@map-jr/map-jr-gl/controls';
 
@@ -14,6 +13,5 @@ const map = createMap(container, {
   controls: [navigation(), colorScheme()],
   attribution: {compact: true},
   colorScheme: 'auto',
-  // The button has changed the scheme of the map. A later `update` must pass this value, or the map changes back.
   onColorSchemeChange: scheme => { readout.textContent = `Scheme: ${scheme}`; },
 });

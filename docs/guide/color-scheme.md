@@ -1,24 +1,33 @@
-# Light and dark maps
+# Styles and dark mode
 
-This page shows how to draw the map in light or dark colors, follow the setting of the operating system, and let the
-user switch.
+A style decides what the map shows and in which colors: the roads, the buildings, the names and the land around them. You
+can choose a ready-made style, and the map can change to dark colors together with your site.
 
-## Follow the color scheme of the system
+## Choose a style
 
-Set [`colorScheme`](../reference/description.md#colorscheme-and-oncolorschemechange) to `'auto'`. The map then follows
-the media query `prefers-color-scheme` of the browser, also when it changes while the page is open.
+`style` is the URL of a style:
 
 **Map Jr**
 
 ```js [Map Jr]
 import {createMap} from '@map-jr/map-jr-gl';
-import {navigation} from '@map-jr/map-jr-gl/controls';
 
 const map = createMap('map', {
-  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  style: 'https://styles.map-jr.org/1/openfreemap-positron.json',
   initialView: {center: [-74.0065, 40.7085], zoom: 13},
-  controls: [navigation()],
-  colorScheme: 'auto',
+});
+```
+
+**MapLibre**
+
+```js [MapLibre]
+import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
+
+const map = new Map({
+  container: 'map',
+  style: 'https://styles.map-jr.org/1/openfreemap-positron.json',
+  center: [-74.0065, 40.7085],
+  zoom: 13,
 });
 ```
 
@@ -26,19 +35,17 @@ const map = createMap('map', {
 
 ```vue [Vue]
 <script setup>
+import {ref} from 'vue';
 import {MapJr} from '@map-jr/map-jr-gl/vue';
-import {navigation} from '@map-jr/map-jr-gl/controls';
 
-const controls = [navigation()];
+const style = ref('https://styles.map-jr.org/1/openfreemap-positron.json');
 </script>
 
 <template>
   <div style="height: 400px">
     <MapJr
-      map-style="https://styles.map-jr.org/1/elevation-zero.json"
+      :map-style="style"
       :initial-view="{center: [-74.0065, 40.7085], zoom: 13}"
-      :controls="controls"
-      color-scheme="auto"
     />
   </div>
 </template>
@@ -47,213 +54,233 @@ const controls = [navigation()];
 **React**
 
 ```jsx [React]
+import {useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
-import {navigation} from '@map-jr/map-jr-gl/controls';
 
-const controls = [navigation()];
-
-export function CityMap() {
+export default function App() {
+  const [style, setStyle] = useState(
+    'https://styles.map-jr.org/1/openfreemap-positron.json',
+  );
   return (
     <div style={{height: 400}}>
       <MapJr
-        mapStyle="https://styles.map-jr.org/1/elevation-zero.json"
+        mapStyle={style}
         initialView={{center: [-74.0065, 40.7085], zoom: 13}}
-        controls={controls}
-        colorScheme="auto"
       />
     </div>
   );
 }
 ```
 
-On a system with a dark appearance, the map, the controls and the attribution are dark.
+These styles are free to use, and they need no key:
 
-- `colorScheme` is `'light'` (the default), `'dark'` or `'auto'`. Without the field, the map is light also on a dark
-  system, so write `colorScheme: 'auto'` to follow the system.
-- The scheme sets the colors of the controls, the popups and the attribution. While the scheme is dark, the
-  container of the map has the class `map-jr-dark`.
-- The canvas follows the scheme only when the style reads it. Of the official styles at
-  `https://styles.map-jr.org/1/`, `elevation-zero.json`, `elevation.json` and `elevation-radar.json` read it. The
-  `openfreemap-*` styles do not. For another style, see
-  [Write a style that follows the scheme](#write-a-style-that-follows-the-scheme) and
-  [Use a light style and a dark style](#use-a-light-style-and-a-dark-style).
-- The scheme that the map shows, `'light'` or `'dark'`, is `colorScheme` of [the state](../reference/state.md#mapstate), the store of the values that the map reports:
-  `map.state.get().colorScheme`.
+| Style | Use it for |
+|---|---|
+| `elevation-zero.json` | A map for most sites. It has a light and a dark form. |
+| `elevation.json` | The same map with hills and mountains in 3D. |
+| `openfreemap-positron.json` | A light gray background that lets your data stand out. |
+| `openfreemap-dark.json` | A dark background for your data. |
+| `openfreemap-liberty.json` | A colorful street map. |
 
-The compat entry has no `colorScheme`. See [In the compat entry](#in-the-compat-entry).
+See [the styles page](https://map-jr.org/styles) to compare them on a map. Styles from other providers work too, if they
+follow the [MapLibre style specification](https://maplibre.org/maplibre-style-spec/).
 
-## Follow the dark mode of a site
+## Switch to another style
 
-A site whose dark mode is a class on `<html>` passes the selector of that class as
-[`darkModeSelector`](../reference/description.md#darkmodeselector), with `colorScheme: 'auto'`. The map is then dark
-while the class is there, whatever the scheme of the browser is, and it changes when the toggle of the site adds or
-removes the class. Tailwind CSS with `darkMode: 'class'` and the color mode module of Nuxt (`@nuxtjs/color-mode`) both
-set the class `dark`.
+**Map Jr**
+
+```js uses=map [Map Jr]
+map.patch({style: 'https://styles.map-jr.org/1/openfreemap-liberty.json'});
+```
+
+**MapLibre**
+
+```js uses=map [MapLibre]
+map.setStyle('https://styles.map-jr.org/1/openfreemap-liberty.json');
+```
+
+**Vue**
+
+```vue uses=style [Vue]
+<script setup>
+function showStreets() {
+  style.value = 'https://styles.map-jr.org/1/openfreemap-liberty.json';
+}
+</script>
+```
+
+**React**
+
+```jsx uses=setStyle [React]
+function showStreets() {
+  setStyle('https://styles.map-jr.org/1/openfreemap-liberty.json');
+}
+```
+
+The map keeps its position. In the Map Jr, Vue and React code, the map also keeps your `data`, `layers` and `images`. In the
+MapLibre code, the new style replaces the layers that you added, so add them again in the event `style.load`.
+
+## Follow the dark mode of the device
+
+With `colorScheme: 'auto'`, the map is dark when people use dark mode on their device. The controls and popups change
+together with the map.
 
 **Map Jr**
 
 ```js [Map Jr]
-// The module script of a page that has <button id="theme">Dark mode</button>
-// and <div id="map" style="height: 500px"></div>.
 import {createMap} from '@map-jr/map-jr-gl';
-import {navigation} from '@map-jr/map-jr-gl/controls';
 
-createMap('map', {
+const map = createMap('map', {
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
   initialView: {center: [-74.0065, 40.7085], zoom: 13},
-  controls: [navigation()],
   colorScheme: 'auto',
-  darkModeSelector: '.dark',
-});
-
-// The toggle of the site sets the class that Tailwind CSS reads.
-document.getElementById('theme').addEventListener('click', () => {
-  document.documentElement.classList.toggle('dark');
 });
 ```
 
 **Vue**
 
-```vue [Vue]
-<script setup>
-import {MapJr} from '@map-jr/map-jr-gl/vue';
-import {navigation} from '@map-jr/map-jr-gl/controls';
-
-const controls = [navigation()];
-const toggle = () => document.documentElement.classList.toggle('dark');
-</script>
-
-<template>
-  <button @click="toggle">Dark mode</button>
-  <div style="height: 400px">
-    <MapJr
-      map-style="https://styles.map-jr.org/1/elevation-zero.json"
-      :initial-view="{center: [-74.0065, 40.7085], zoom: 13}"
-      :controls="controls"
-      color-scheme="auto"
-      dark-mode-selector=".dark"
-    />
-  </div>
-</template>
-```
-
-**Nuxt**
-
-```vue [Nuxt] uses=useColorMode
-<script setup>
-// A page of a Nuxt app whose nuxt.config.ts has
-// modules: ['@nuxtjs/color-mode', '@map-jr/map-jr-gl/nuxt'].
-const colorMode = useColorMode();
-const controls = [navigationControl()];
-const toggle = () => {
-  colorMode.preference = colorMode.value === 'dark' ? 'light' : 'dark';
-};
-</script>
-
-<template>
-  <button @click="toggle">Dark mode</button>
-  <div style="height: 400px">
-    <MapJr
-      map-style="https://styles.map-jr.org/1/elevation-zero.json"
-      :initial-view="{center: [-74.0065, 40.7085], zoom: 13}"
-      :controls="controls"
-      color-scheme="auto"
-      dark-mode-selector=".dark"
-    />
-  </div>
-</template>
+```vue uses=MapJr [Vue]
+<MapJr
+  map-style="https://styles.map-jr.org/1/elevation-zero.json"
+  :initial-view="{center: [-74.0065, 40.7085], zoom: 13}"
+  color-scheme="auto"
+/>
 ```
 
 **React**
 
-```jsx [React]
-import {MapJr} from '@map-jr/map-jr-gl/react';
-import {navigation} from '@map-jr/map-jr-gl/controls';
+```jsx uses=MapJr [React]
+<MapJr
+  mapStyle="https://styles.map-jr.org/1/elevation-zero.json"
+  initialView={{center: [-74.0065, 40.7085], zoom: 13}}
+  colorScheme="auto"
+/>
+```
 
-const controls = [navigation()];
+The colors of the map change only when the style has a dark form, as `elevation-zero.json` and `elevation.json` do. See
+[Use a separate style for dark mode](#use-a-separate-style-for-dark-mode) to use other styles.
 
-export function CityMap() {
-  return (
-    <>
-      <button onClick={() => document.documentElement.classList.toggle('dark')}>
-        Dark mode
-      </button>
-      <div style={{height: 400}}>
-        <MapJr
-          mapStyle="https://styles.map-jr.org/1/elevation-zero.json"
-          initialView={{center: [-74.0065, 40.7085], zoom: 13}}
-          controls={controls}
-          colorScheme="auto"
-          darkModeSelector=".dark"
-        />
-      </div>
-    </>
-  );
+The MapLibre API has no option for this. Set the state `color-scheme` of the style from your own code instead:
+
+```js uses=map
+const dark = window.matchMedia('(prefers-color-scheme: dark)');
+
+function applyScheme() {
+  map.setGlobalStateProperty('color-scheme', dark.matches ? 'dark' : 'light');
 }
+
+map.on('load', applyScheme);
+dark.addEventListener('change', applyScheme);
 ```
 
-**Svelte**
+## Follow the dark mode of your site
 
-```svelte [Svelte]
-<script>
-  import {mapJr} from '@map-jr/map-jr-gl/svelte';
-  import {navigation} from '@map-jr/map-jr-gl/controls';
+When your site has its own switch for dark mode, tell the map how to recognize it. Many sites, including those with Tailwind
+CSS or the color mode module of Nuxt, put the class `dark` on the `<html>` element:
 
-  const description = {
-    style: 'https://styles.map-jr.org/1/elevation-zero.json',
-    initialView: {center: [-74.0065, 40.7085], zoom: 13},
-    controls: [navigation()],
-    colorScheme: 'auto',
-    darkModeSelector: '.dark',
-  };
-  const toggle = () => document.documentElement.classList.toggle('dark');
-</script>
+**Map Jr**
 
-<button onclick={toggle}>Dark mode</button>
-<div use:mapJr={{description}} style="height: 400px"></div>
+```js uses=map [Map Jr]
+map.patch({colorScheme: 'auto', darkModeSelector: '.dark'});
 ```
 
-**`<map-jr>`**
+**Vue**
 
-```html [<map-jr>]
-<button id="theme">Dark mode</button>
-<map-jr
-  map-style="https://styles.map-jr.org/1/elevation-zero.json"
-  center="-74.0065,40.7085"
-  zoom="13"
+```vue uses=MapJr [Vue]
+<MapJr color-scheme="auto" dark-mode-selector=".dark" />
+```
+
+**React**
+
+```jsx uses=MapJr [React]
+<MapJr colorScheme="auto" darkModeSelector=".dark" />
+```
+
+`darkModeSelector` is a CSS selector. The map is dark while the selector matches the map or an element around it. When your
+switch adds or removes the class, the map changes at once. For a site that uses an attribute, pass a selector such as
+`[data-theme="dark"]`.
+
+## Use a separate style for dark mode
+
+Some providers publish one style for light mode and another for dark mode. Pass both, and the map uses the one that fits:
+
+**Map Jr**
+
+```js uses=map [Map Jr]
+map.patch({
+  style: {
+    light: 'https://styles.map-jr.org/1/openfreemap-positron.json',
+    dark: 'https://styles.map-jr.org/1/openfreemap-dark.json',
+  },
+  colorScheme: 'auto',
+});
+```
+
+**Vue**
+
+```vue uses=MapJr [Vue]
+<MapJr
+  :map-style="{
+    light: 'https://styles.map-jr.org/1/openfreemap-positron.json',
+    dark: 'https://styles.map-jr.org/1/openfreemap-dark.json',
+  }"
   color-scheme="auto"
-  dark-mode-selector=".dark"
-  style="height: 400px"
-></map-jr>
-<script type="module">
-  import '@map-jr/map-jr-gl/element';
-
-  document.getElementById('theme').addEventListener('click', () => {
-    document.documentElement.classList.toggle('dark');
-  });
-</script>
+/>
 ```
 
-- A site that marks its dark mode with an attribute passes a selector of the attribute, such as
-  `'[data-theme="dark"]'`. A list of selectors, such as `'.dark, [data-theme="dark"]'`, also works.
-- The [first view of the server](server-rendering.md#follow-the-color-scheme-of-the-browser) reads the same field. A
-  page that renders the map on the server therefore shows the same scheme before and after the map takes over.
-- The control `colorScheme()` changes the map only. On such a page, it sets the scheme opposite to the class, and the
-  next click sets `'auto'` again (see [`colorScheme()`](../reference/controls.md#colorscheme)). To switch the whole
-  site, give the site its own toggle, as above.
+**React**
 
-## Let the user switch the scheme
+```jsx uses=MapJr [React]
+<MapJr
+  mapStyle={{
+    light: 'https://styles.map-jr.org/1/openfreemap-positron.json',
+    dark: 'https://styles.map-jr.org/1/openfreemap-dark.json',
+  }}
+  colorScheme="auto"
+/>
+```
 
-The control `colorScheme()` of `@map-jr/map-jr-gl/controls` is a button that switches the map between light and dark.
-It shows a sun while the map is light and a moon while it is dark.
+A style with a dark form changes its colors at once. With two separate styles, the map has to load the other style first,
+so the change takes a moment.
+
+## Choose dark colors for your own layers
+
+A color that is easy to see on a light map can be hard to see on a dark map. An expression can choose the color by the mode:
+
+```js
+const routeLayer = {
+  id: 'route',
+  type: 'line',
+  source: 'route',
+  paint: {
+    'line-width': 5,
+    'line-color': [
+      'match',
+      ['global-state', 'color-scheme'],
+      'dark',
+      '#ffb4a8',
+      '#b3261e',
+    ],
+  },
+};
+```
+
+This route is light red on a dark map, and dark red on a light map. The same expression works in a style that you write
+yourself, for example for the color of the water.
+
+## Example: a map with a button for dark mode
+
+The map starts with the mode of the device. Click the button in the corner to switch the map to the other mode. The text below
+the map shows the current value of `colorScheme`, which you can store for the next visit.
+
+In the MapLibre code, the button is below the map. It sets the state `color-scheme` of the style, and there is no text with the
+value.
 
 <!-- example:color-scheme:start -->
 **Map Jr**
 
 ```js [Map Jr]
-// The module script of a page that has <div id="map" style="height:
-// 500px"></div>. A line of text below the map names the scheme that the button
-// of the map set.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {createMap} from '@map-jr/map-jr-gl';
 import {navigation, colorScheme} from '@map-jr/map-jr-gl/controls';
 
@@ -268,8 +295,6 @@ const map = createMap(container, {
   controls: [navigation(), colorScheme()],
   attribution: {compact: true},
   colorScheme: 'auto',
-  // The button has changed the scheme of the map. A later `update` must pass
-  // this value, or the map changes back.
   onColorSchemeChange: scheme => {
     readout.textContent = `Scheme: ${scheme}`;
   },
@@ -279,10 +304,7 @@ const map = createMap(container, {
 **MapLibre**
 
 ```js [MapLibre]
-// The module script of a page that has <div id="map" style="height:
-// 500px"></div>. The compat entry has no colorScheme and no control for it, so
-// a button below the map sets the global state property `color-scheme`, which
-// the style reads.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {Map, NavigationControl} from '@map-jr/map-jr-gl/maplibre-compat';
 
 const map = new Map({
@@ -320,7 +342,6 @@ import {navigation, colorScheme} from '@map-jr/map-jr-gl/controls';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
 const controls = [navigation(), colorScheme()];
-// v-model writes the value that the button sets back into `scheme`.
 const scheme = ref('auto');
 </script>
 
@@ -331,9 +352,8 @@ const scheme = ref('auto');
     :controls="controls"
     :attribution="{compact: true}"
     v-model:color-scheme="scheme"
-  >
-    <p class="note">Scheme: {{ scheme }}</p>
-  </MapJr>
+  />
+  <p>Scheme: {{ scheme }}</p>
 </template>
 ```
 
@@ -347,7 +367,6 @@ const scheme = ref('auto');
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
 const controls = [navigationControl(), colorSchemeControl()];
-// v-model writes the value that the button sets back into `scheme`.
 const scheme = ref('auto');
 </script>
 
@@ -358,9 +377,8 @@ const scheme = ref('auto');
     :controls="controls"
     :attribution="{compact: true}"
     v-model:color-scheme="scheme"
-  >
-    <p class="note">Scheme: {{ scheme }}</p>
-  </MapJr>
+  />
+  <p>Scheme: {{ scheme }}</p>
 </template>
 ```
 
@@ -376,20 +394,19 @@ const style = 'https://styles.map-jr.org/1/elevation-zero.json';
 const controls = [navigation(), colorScheme()];
 
 export default function SchemeMap() {
-  // Store the value that the button sets, or the next render passes the old one
-  // and the map changes back.
   const [scheme, setScheme] = useState('auto');
   return (
-    <MapJr
-      mapStyle={style}
-      initialView={{center: [-74.0065, 40.7085], zoom: 13}}
-      controls={controls}
-      attribution={{compact: true}}
-      colorScheme={scheme}
-      onColorSchemeChange={setScheme}
-    >
-      <p className="note">Scheme: {scheme}</p>
-    </MapJr>
+    <>
+      <MapJr
+        mapStyle={style}
+        initialView={{center: [-74.0065, 40.7085], zoom: 13}}
+        controls={controls}
+        attribution={{compact: true}}
+        colorScheme={scheme}
+        onColorSchemeChange={setScheme}
+      />
+      <p>Scheme: {scheme}</p>
+    </>
   );
 }
 ```
@@ -402,8 +419,6 @@ export default function SchemeMap() {
   import {navigation, colorScheme} from '@map-jr/map-jr-gl/controls';
 
   let scheme = $state('auto');
-  // A new description updates the map, so it passes the value that the button
-  // set.
   const description = $derived({
     style: 'https://styles.map-jr.org/1/elevation-zero.json',
     initialView: {center: [-74.0065, 40.7085], zoom: 13},
@@ -424,11 +439,6 @@ export default function SchemeMap() {
 <!doctype html>
 <meta charset="utf-8" />
 <title>A map that follows the color scheme</title>
-<!--
-  A line of text below the map
-  names the scheme that the button
-  of the map set.
--->
 <map-jr
   id="map"
   map-style="https://styles.map-jr.org/1/elevation-zero.json"
@@ -447,13 +457,6 @@ export default function SchemeMap() {
   map.controls = [navigation(), colorScheme()];
   map.attribution = {compact: true};
 
-  // Store the value that the
-  // button set on the element.
-  // Otherwise the next
-  // description, after a change
-  // of another attribute or
-  // property, passes "auto" again
-  // and the map changes back.
   map.addEventListener('map-colorschemechange', event => {
     map.colorScheme = event.detail;
     readout.textContent = `Scheme: ${event.detail}`;
@@ -462,216 +465,9 @@ export default function SchemeMap() {
 ```
 <!-- example:color-scheme:end -->
 
-A click on the button changes `colorScheme` of the map and then calls
-[`onColorSchemeChange`](../reference/description.md#colorscheme-and-oncolorschemechange) with the new value.
-
-A line of text below the map names the value that the button set.
-
-- Store the new value where the description comes from, as the Vue, React, Svelte and `<map-jr>` examples do. Otherwise the next
-  description passes the old value, and the map changes back.
-- With `'auto'`, the first click sets the opposite of the system, `'light'` or `'dark'`. The next click returns to the
-  scheme of the system and sets `'auto'` again.
-- With `'light'` or `'dark'`, each click sets the other value.
-- To switch the scheme with a button of your own, pass the value: `map.patch({colorScheme: 'dark'})`.
-- The compat entry has no `colorScheme` and no such control. Its example sets the global state property `color-scheme`
-  from a button below the map: see [In the compat entry](#in-the-compat-entry).
-
-## Write a style that follows the scheme
-
-The map sets the global state property `color-scheme` of the style to `'light'` or `'dark'`. An expression of the
-style reads it with `['global-state', 'color-scheme']`.
-
-```js
-import {createMap} from '@map-jr/map-jr-gl';
-
-// The dark color when the scheme is dark, and the light color otherwise.
-const scheme = (dark, light) => [
-  'match',
-  ['global-state', 'color-scheme'],
-  'dark',
-  dark,
-  light,
-];
-
-const map = createMap('map', {
-  style: {
-    version: 8,
-    // The default is the value for MapLibre GL JS and the compat entry, which
-    // do not set the property.
-    state: {'color-scheme': {default: 'light'}},
-    sources: {
-      parks: {
-        type: 'geojson',
-        data: {
-          type: 'Polygon',
-          coordinates: [
-            [
-              [-73.981, 40.768],
-              [-73.958, 40.8],
-              [-73.949, 40.797],
-              [-73.973, 40.764],
-              [-73.981, 40.768],
-            ],
-          ],
-        },
-      },
-    },
-    layers: [
-      {
-        id: 'background',
-        type: 'background',
-        paint: {'background-color': scheme('#1b1d21', '#f4f1ea')},
-      },
-      {
-        id: 'parks',
-        type: 'fill',
-        source: 'parks',
-        paint: {'fill-color': scheme('#2f5d3a', '#b9dca0')},
-      },
-    ],
-  },
-  initialView: {center: [-73.965, 40.782], zoom: 12},
-  colorScheme: 'auto',
-});
-```
-
-The background and Central Park are light on a light system and dark on a dark system.
-
-- A change of the scheme requests neither the style nor the tiles. A paint property that reads `color-scheme` changes
-  at the next frame.
-- When a layout property, a filter or a parameter of an [image template](../reference/description.md#images) reads
-  `color-scheme`, a change of the scheme makes the map build the tiles of its source again, with no request.
-- A style that already uses a state property `color-scheme` for something else receives the value of the map. Rename
-  the property of the style.
-
-### Keep the map dark while the controls follow the system
-
-A value for `color-scheme` in [`globalState`](../reference/description.md#globalstate) overrides the scheme in the
-style. The controls still follow `colorScheme`.
-
-```js
-import {createMap} from '@map-jr/map-jr-gl';
-import {navigation} from '@map-jr/map-jr-gl/controls';
-
-const map = createMap('map', {
-  style: 'https://styles.map-jr.org/1/elevation-zero.json',
-  initialView: {center: [-74.0065, 40.7085], zoom: 13},
-  controls: [navigation()],
-  colorScheme: 'auto',
-  globalState: {'color-scheme': 'dark'},
-});
-```
-
-When a later description leaves `color-scheme` out of `globalState`, the style follows the scheme again.
-
-## Use a light style and a dark style
-
-When a provider publishes a light style and a dark style, set `style` to the pair `{light, dark}`. Each value is the
-URL of a style or a style object.
-
-**Map Jr**
-
-```js [Map Jr]
-import {createMap} from '@map-jr/map-jr-gl';
-
-const map = createMap('map', {
-  style: {
-    light: 'https://styles.map-jr.org/1/openfreemap-positron.json',
-    dark: 'https://styles.map-jr.org/1/openfreemap-dark.json',
-  },
-  initialView: {center: [-74.0065, 40.7085], zoom: 13},
-  colorScheme: 'auto',
-});
-```
-
-**Vue**
-
-```vue [Vue]
-<script setup>
-import {MapJr} from '@map-jr/map-jr-gl/vue';
-
-const styles = {
-  light: 'https://styles.map-jr.org/1/openfreemap-positron.json',
-  dark: 'https://styles.map-jr.org/1/openfreemap-dark.json',
-};
-</script>
-
-<template>
-  <div style="height: 400px">
-    <MapJr
-      :map-style="styles"
-      :initial-view="{center: [-74.0065, 40.7085], zoom: 13}"
-      color-scheme="auto"
-    />
-  </div>
-</template>
-```
-
-**React**
-
-```jsx [React]
-import {MapJr} from '@map-jr/map-jr-gl/react';
-
-const styles = {
-  light: 'https://styles.map-jr.org/1/openfreemap-positron.json',
-  dark: 'https://styles.map-jr.org/1/openfreemap-dark.json',
-};
-
-export function CityMap() {
-  return (
-    <div style={{height: 400}}>
-      <MapJr
-        mapStyle={styles}
-        initialView={{center: [-74.0065, 40.7085], zoom: 13}}
-        colorScheme="auto"
-      />
-    </div>
-  );
-}
-```
-
-The map draws the style of the scheme that it shows.
-
-- A change of the scheme loads the other style: the map requests it and draws the map from the start. The view, and
-  the `sources`, `layers`, `data` and `images` of the description, stay.
-- The map shows the old style in the old scheme until the other style has loaded. `colorScheme` of the state and the
-  class `map-jr-dark` change when the map applies the other style, so code that reads them right after the change
-  still gets the old scheme.
-- A style that reads `color-scheme` changes its colors without a request. Prefer it when you can write or edit the
-  style.
-- A pair with only one of the two values uses that style for both schemes.
-
-## In the compat entry
-
-The compat entry (`@map-jr/map-jr-gl/maplibre-compat`) has no `colorScheme`, and its controls keep the light look of
-MapLibre GL JS. A style that reads `color-scheme` follows the scheme when the page sets the property.
-
-```js
-import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
-
-const map = new Map({
-  container: 'map',
-  style: 'https://styles.map-jr.org/1/elevation-zero.json',
-  center: [-74.0065, 40.7085],
-  zoom: 13,
-});
-
-const dark = window.matchMedia('(prefers-color-scheme: dark)');
-const applyScheme = () =>
-  map.setGlobalStateProperty('color-scheme', dark.matches ? 'dark' : 'light');
-map.on('load', applyScheme);
-dark.addEventListener('change', applyScheme);
-```
-
-For two styles, call `map.setStyle` with the other style when the media query changes.
-
 ## See also
 
-- [`colorScheme` and `onColorSchemeChange`](../reference/description.md#colorscheme-and-oncolorschemechange),
-  [`style`](../reference/description.md#style) and [`globalState`](../reference/description.md#globalstate) in the
-  reference of the description.
-- [Change the look of the controls](controls.md#change-the-look-of-the-controls) for the colors of the controls in
-  each scheme.
-- [Server rendering](server-rendering.md) for the scheme of an image that a server renders.
-- [Let the user choose the style](controls.md#let-the-user-choose-the-style) for the control `styles()`, whose entries
-  can have a light and a dark style.
+- [Switch between map styles](../recipes/styles.md), to let people choose a style from pictures
+- [Controls](controls.md), to change the look of the buttons
+- [`style`](../reference/description.md#style) and
+  [`colorScheme`](../reference/description.md#colorscheme-and-oncolorschemechange), for every option

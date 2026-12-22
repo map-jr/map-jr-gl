@@ -4,7 +4,6 @@
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
 const controls = [navigationControl(), colorSchemeControl()];
-// v-model writes the value that the button sets back into `scheme`.
 const scheme = ref('auto');
 </script>
 
@@ -15,7 +14,6 @@ const scheme = ref('auto');
     :controls="controls"
     :attribution="{compact: true}"
     v-model:color-scheme="scheme"
-  >
-    <p class="note">Scheme: {{ scheme }}</p>
-  </MapJr>
+  />
+  <p>Scheme: {{ scheme }}</p>
 </template>

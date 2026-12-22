@@ -4,13 +4,11 @@
 
 const styles = ['elevation-zero', 'openfreemap-positron', 'openfreemap-dark'];
 const current = ref(0);
-// The element of the control, made in the browser only, because `document` does not exist during server rendering.
-// The map places it in its corner, and <Teleport> renders the button into it.
+// The server has no `document`, so the browser creates the element.
 const corner = shallowRef(null);
 const controls = shallowRef([navigationControl()]);
 onMounted(() => {
   corner.value = document.createElement('div');
-  // `key` names the control: the map keeps it while the list has a control with this key.
   controls.value = [navigationControl(), customControl({key: 'next-style', position: 'top-left', element: corner.value})];
 });
 </script>

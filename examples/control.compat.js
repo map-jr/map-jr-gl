@@ -1,16 +1,13 @@
-// The module script of a page that has <div id="map" style="height: 500px"></div>. A button of your own in the top
-// left corner of the map shows the next style, and a line of text below the map names the style.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {Map, NavigationControl} from '@map-jr/map-jr-gl/maplibre-compat';
 
 const styles = ['elevation-zero', 'openfreemap-positron', 'openfreemap-dark'];
 const styleUrl = name => `https://styles.map-jr.org/1/${name}.json`;
 let current = 0;
 
-// A control of MapLibre GL JS: an object with onAdd, which returns the element of the control, and onRemove.
 class NextStyleControl {
   onAdd(map) {
     this.container = document.createElement('div');
-    // The class maplibregl-ctrl lets the element take clicks. Its look is yours.
     this.container.className = 'maplibregl-ctrl';
     const button = this.container.appendChild(document.createElement('button'));
     button.textContent = 'Next style';

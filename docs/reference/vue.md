@@ -480,7 +480,7 @@ const layers = [
 - The slot receives a prop for each name of `params`. Bind it to an attribute (`:fill="color"`) or write it as text
   (`<text>{{ label }}</text>`). With TypeScript, a prop of the slot that is not in `params` is a type error.
 - Each feature of the layer sets the parameters: from the property of the feature with that name, or from `params`
-  of an `image` expression of the layer. See [Images and fonts](../guide/images-and-fonts.md).
+  of an `image` expression of the layer. See [Icons and labels](../guide/images-and-fonts.md).
 - When the content of the slot changes, the map receives the new image.
 - The SVG is not in the page, so a `<style>` or an `id` inside it has no effect on the page.
 - An image of `MapImage` overrides the image of the prop `images` with the same name. When two `MapImage` have

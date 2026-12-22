@@ -1,33 +1,344 @@
-# Show a moving location dot that the map follows
+# Animation
 
-This example shows a location dot with a pulsing halo, which glides to each new position of a simulated GPS while the
-center of the map follows it. A line behind the dot shows its last two minutes, and a dashed line shows the road, with
-dashes that move along it. A drag ends the follow, and a button "Follow" starts it again.
+The map can move a point smoothly between two positions, draw the path behind the point, and follow the point. It can also
+repeat an effect, such as a pulse. You set each animation as an option, and the map draws the frames.
+
+The options on this page work with `createMap`, Vue, React, Svelte and `<map-jr>`. The MapLibre API does not have these options.
+
+## Move a point smoothly
+
+A position usually arrives every few seconds, for example from a bus. Without an animation, the point jumps. The option
+`live` with a `glide` moves the point from the last position to the new one:
+
+**Map Jr**
+
+```js [Map Jr]
+import {createMap} from '@map-jr/map-jr-gl';
+
+const stops = [
+  [-74.0063, 40.7041],
+  [-74.0045, 40.7055],
+  [-74.0026, 40.7066],
+  [-74.0008, 40.7077],
+];
+const busAt = position => ({
+  type: 'Feature',
+  id: 'bus-12',
+  properties: {},
+  geometry: {type: 'Point', coordinates: position},
+});
+
+const map = createMap('map', {
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  initialView: {center: [-74.0035, 40.706], zoom: 15},
+  sources: {buses: {type: 'geojson', live: {glide: 1000}}},
+  data: {buses: busAt(stops[0])},
+  layers: [
+    {
+      id: 'buses',
+      type: 'circle',
+      source: 'buses',
+      paint: {'circle-radius': 8, 'circle-color': '#d6453d'},
+    },
+  ],
+});
+
+let step = 0;
+setInterval(() => {
+  step = (step + 1) % stops.length;
+  map.patch({data: {buses: busAt(stops[step])}});
+}, 1000);
+```
+
+**Vue**
+
+```vue [Vue]
+<script setup>
+import {onMounted, onUnmounted, shallowRef} from 'vue';
+import {MapJr} from '@map-jr/map-jr-gl/vue';
+
+const stops = [
+  [-74.0063, 40.7041],
+  [-74.0045, 40.7055],
+  [-74.0026, 40.7066],
+  [-74.0008, 40.7077],
+];
+const busAt = position => ({
+  type: 'Feature',
+  id: 'bus-12',
+  properties: {},
+  geometry: {type: 'Point', coordinates: position},
+});
+const sources = {buses: {type: 'geojson', live: {glide: 1000}}};
+const data = shallowRef({buses: busAt(stops[0])});
+const layers = [
+  {
+    id: 'buses',
+    type: 'circle',
+    source: 'buses',
+    paint: {'circle-radius': 8, 'circle-color': '#d6453d'},
+  },
+];
+
+let step = 0;
+let timer;
+onMounted(() => {
+  timer = setInterval(() => {
+    step = (step + 1) % stops.length;
+    data.value = {buses: busAt(stops[step])};
+  }, 1000);
+});
+onUnmounted(() => clearInterval(timer));
+</script>
+
+<template>
+  <div style="height: 400px">
+    <MapJr
+      map-style="https://styles.map-jr.org/1/elevation-zero.json"
+      :initial-view="{center: [-74.0035, 40.706], zoom: 15}"
+      :sources="sources"
+      :data="data"
+      :layers="layers"
+    />
+  </div>
+</template>
+```
+
+**React**
+
+```jsx [React]
+import {useEffect, useMemo, useState} from 'react';
+import {MapJr} from '@map-jr/map-jr-gl/react';
+
+const stops = [
+  [-74.0063, 40.7041],
+  [-74.0045, 40.7055],
+  [-74.0026, 40.7066],
+  [-74.0008, 40.7077],
+];
+const busAt = position => ({
+  type: 'Feature',
+  id: 'bus-12',
+  properties: {},
+  geometry: {type: 'Point', coordinates: position},
+});
+const sources = {buses: {type: 'geojson', live: {glide: 1000}}};
+const layers = [
+  {
+    id: 'buses',
+    type: 'circle',
+    source: 'buses',
+    paint: {'circle-radius': 8, 'circle-color': '#d6453d'},
+  },
+];
+
+export default function BusMap() {
+  const [step, setStep] = useState(0);
+  const data = useMemo(() => ({buses: busAt(stops[step])}), [step]);
+
+  useEffect(() => {
+    const timer = setInterval(
+      () => setStep(step => (step + 1) % stops.length),
+      1000,
+    );
+    return () => clearInterval(timer);
+  }, []);
+
+  return (
+    <div style={{height: 400}}>
+      <MapJr
+        mapStyle="https://styles.map-jr.org/1/elevation-zero.json"
+        initialView={{center: [-74.0035, 40.706], zoom: 15}}
+        sources={sources}
+        data={data}
+        layers={layers}
+      />
+    </div>
+  );
+}
+```
+
+Set `glide` to the time between two positions, in milliseconds. The bus then arrives at one position when the next position
+comes in, and it never stops on the way.
+
+The `id` of the feature tells the map which bus moved, so each bus needs an `id` that stays the same. You can send many
+buses at once, as a `FeatureCollection`.
+
+## Draw the path behind the point
+
+Add `trail` to the source, and draw it with a `line` layer:
+
+```js
+const sources = {
+  buses: {type: 'geojson', live: {glide: 1000, trail: {positions: 60}}},
+};
+const trailLayer = {
+  id: 'bus-trail',
+  type: 'line',
+  source: 'buses',
+  paint: {'line-color': '#e9a19c', 'line-width': 4},
+};
+```
+
+The line goes through the last 60 positions of each bus. Put the trail before the bus in `layers`, so that the bus is drawn on
+top of the line.
+
+## Follow the point
+
+`follow` keeps the point in the center of the map while the point moves:
+
+**Map Jr**
+
+```js uses=map [Map Jr]
+map.patch({
+  follow: {source: 'buses', id: 'bus-12'},
+  onFollowEnd: () => map.patch({follow: null}),
+});
+```
+
+**Vue**
+
+```vue uses=MapJr,sources,data,layers [Vue]
+<script setup>
+import {ref} from 'vue';
+
+const follow = ref({source: 'buses', id: 'bus-12'});
+</script>
+
+<template>
+  <MapJr
+    :sources="sources"
+    :data="data"
+    :layers="layers"
+    :follow="follow"
+    @followend="follow = null"
+  />
+</template>
+```
+
+**React**
+
+```jsx uses=MapJr,sources,data,layers [React]
+import {useState} from 'react';
+
+function BusMap() {
+  // Keep the state, the data and the timer of the first BusMap here.
+  const [follow, setFollow] = useState({source: 'buses', id: 'bus-12'});
+  return (
+    <MapJr
+      sources={sources}
+      data={data}
+      layers={layers}
+      follow={follow}
+      onFollowEnd={() => setFollow(null)}
+    />
+  );
+}
+```
+
+People can still zoom and turn the map. When they drag the map, the map stops following the point and calls `onFollowEnd`. In
+Vue, the component sends the event `followend` instead. Set `follow` to `null` when this happens, as this code does. To follow
+the point again, for example after a click on a button, set `follow` to the point again.
+
+## Turn an icon in the direction of travel
+
+Send the direction as the property `heading` of the point, in degrees clockwise from north. Then replace the `circle` layer of
+the bus with a `symbol` layer, which can turn its icon:
+
+```js
+const busArrow = `<svg viewBox="0 0 24 24">
+  <path fill="#d6453d" d="M12 2l8 20-8-5-8 5z" />
+</svg>`;
+const busLayer = {
+  id: 'buses',
+  type: 'symbol',
+  source: 'buses',
+  layout: {
+    'icon-image': 'busArrow',
+    'icon-rotate': ['get', 'heading'],
+    'icon-rotation-alignment': 'map',
+  },
+};
+```
+
+See [Icons and labels](images-and-fonts.md#draw-an-icon-with-a-name) to add `busArrow` to `images`. The icon turns as
+smoothly as the point moves. With `icon-rotation-alignment` set to `map`, the arrow still points along the
+street when people turn the map.
+
+## Make a point pulse
+
+`animations` changes a value of a layer again and again. This circle grows and fades out, once every 1.5 seconds:
+
+```js
+const haloLayer = {
+  id: 'bus-halo',
+  type: 'circle',
+  source: 'buses',
+  paint: {'circle-color': '#d6453d'},
+};
+const animations = [
+  {
+    layer: 'bus-halo',
+    paint: {'circle-radius': [8, 24], 'circle-opacity': [0.6, 0]},
+    duration: 1500,
+    easing: 'ease-out',
+  },
+];
+```
+
+Put `haloLayer` before the bus in `layers`, so that the halo is drawn below the bus, and pass `animations` to the map. Each value
+goes from the first number to the second number, and then starts again at the first number. To make a value go back and forth,
+set `repeat: 'alternate'`.
+
+When people have turned on reduced motion in their system, the layer keeps the first value. Set `essential: true` when the
+animation carries information that people need.
+
+## Move the dashes of a line
+
+Moving dashes show the direction of a route. Animate `line-dash-offset` on a line that has a `line-dasharray`:
+
+```js
+const routeLayer = {
+  id: 'route',
+  type: 'line',
+  source: 'route',
+  paint: {'line-color': '#1d6fdc', 'line-width': 4, 'line-dasharray': [3, 4]},
+};
+const animations = [
+  {layer: 'route', paint: {'line-dash-offset': [0, 7]}, duration: 1000},
+];
+```
+
+Add the line of the route to `data` with the name `route`, and pass `animations` to the map. The second number, 7, is the length of one dash and one gap together (3 + 4). With this number, the dashes move without a
+jump. To change the direction, write `[7, 0]`.
+
+## Example: a car that the map follows
+
+A simulated car sends its position once a second. The map moves the car smoothly, follows it, and draws a pulsing halo and a
+trail. The dashes of the route move toward the end of the road. Drag the map to stop following the car, and click Follow to
+start again.
+
+The MapLibre code has no route. It calculates each frame itself, because the MapLibre API does not have these options. It moves
+a marker and the map with `requestAnimationFrame`, and it draws the halo with CSS.
 
 <!-- example:animation:start -->
 **Map Jr**
 
 ```js [Map Jr]
-// The module script of a page that has <div id="map" style="height:
-// 500px"></div>. The map follows a location dot with a pulsing halo. Below the
-// map, it adds a button "Follow", which is shown after a drag ends the follow.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {createMap} from '@map-jr/map-jr-gl';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
 
-// A simulated GPS: a car that drives up FDR Drive and back, with a new position
-// each second.
+// A simulated car on FDR Drive, which sends its position once a second.
 const FROM = [-74.0063, 40.7041];
 const TO = [-74.0008, 40.7077];
 const STEPS = 45;
 let step = 0;
 const nextPosition = () => {
-  // `t` goes from 0 to 1 in STEPS seconds, and back to 0.
   const t = 1 - Math.abs((step++ % (2 * STEPS)) - STEPS) / STEPS;
   return [FROM[0] + (TO[0] - FROM[0]) * t, FROM[1] + (TO[1] - FROM[1]) * t];
 };
-// The position as a GeoJSON point. The map knows it as the same point because
-// it keeps its `id`.
 const located = lngLat => ({
   type: 'Feature',
   id: 'me',
@@ -35,28 +346,22 @@ const located = lngLat => ({
   geometry: {type: 'Point', coordinates: lngLat},
 });
 
-// The road of the car, with dashes that move toward its end.
 const route = {
   type: 'Feature',
   properties: {},
   geometry: {type: 'LineString', coordinates: [FROM, TO]},
 };
 
-// A point of a `live` source glides from its last position to a new one in
-// `glide` milliseconds, and `trail` keeps its last 120 positions (two minutes
-// here) as a line, which ends at the point in every frame.
 const sources = {
   me: {type: 'geojson', live: {glide: 1000, trail: {positions: 120}}},
 };
 const layers = [
-  // The dashed line of the road, under the trail.
   {
     id: 'route',
     type: 'line',
     source: 'route',
     paint: {'line-color': '#1d6fdc', 'line-width': 4, 'line-dasharray': [3, 4]},
   },
-  // A line layer on the live source draws the trail.
   {
     id: 'me-trail',
     type: 'line',
@@ -82,9 +387,6 @@ const layers = [
     },
   },
 ];
-// The halo grows from 8 to 24 pixels and fades out in 1.5 seconds, and starts
-// again. The dashes of the road move by one period (3 + 4 line widths) each
-// second, so the loop has no jump.
 const animations = [
   {
     layer: 'me-halo',
@@ -113,9 +415,6 @@ const map = createMap(container, {
   animations,
   data: {me: located(start), route},
   follow: FOLLOW,
-  // A drag, or `moveTo` with `center` or `bounds`, ends the follow. The map
-  // does not follow the dot again while `follow` stays the same, so the page
-  // removes it here.
   onFollowEnd: () => {
     map.patch({follow: null});
     followButton.hidden = false;
@@ -135,35 +434,22 @@ setInterval(
 **MapLibre**
 
 ```js [MapLibre]
-// The module script of a page that has <div id="map" style="height:
-// 500px"></div>. The map follows a location dot with a pulsing halo. Below the
-// map, it adds a button "Follow", which is shown after a drag ends the follow.
-// The compat entry has no `animations`, `live` sources or `follow`, so the page
-// draws the dot as a Marker and moves it and the camera in each frame, as with
-// MapLibre GL JS. A GeoJSON source that changes in each frame would build its
-// tiles again each time, so the trail behind the dot is a line that the page
-// sets again once a second.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {Map, Marker} from '@map-jr/map-jr-gl/maplibre-compat';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
 
-// A simulated GPS: a car that drives up FDR Drive and back, with a new position
-// each second.
+// A simulated car on FDR Drive, which sends its position once a second.
 const FROM = [-74.0063, 40.7041];
 const TO = [-74.0008, 40.7077];
 const STEPS = 45;
 let step = 0;
 const nextPosition = () => {
-  // `t` goes from 0 to 1 in STEPS seconds, and back to 0.
   const t = 1 - Math.abs((step++ % (2 * STEPS)) - STEPS) / STEPS;
   return [FROM[0] + (TO[0] - FROM[0]) * t, FROM[1] + (TO[1] - FROM[1]) * t];
 };
 
 const start = nextPosition();
-// The marker element is a dot with a halo. The CSS animation grows the halo
-// from 8 to 24 pixels (the scale 1 to 3 of a circle of 8 pixels of radius) and
-// fades it out in 1.5 seconds, and it stops when the user asks for reduced
-// motion.
 document.head.append(
   Object.assign(document.createElement('style'), {
     textContent: `
@@ -201,8 +487,6 @@ const followButton = Object.assign(document.createElement('button'), {
 });
 map.getContainer().after(followButton);
 
-// The dot glides from its last position (`from`) to the new one (`to`) in one
-// second, from the time `since`.
 let from = start,
   to = start,
   since = 0;
@@ -211,8 +495,6 @@ let following = true,
 map.once('idle', () => {
   started = true;
 });
-// The trail: the last 120 places where a glide started. Its line ends where the
-// last glide started, so the dot is ahead.
 const trail = [start];
 const shown = () => {
   const t = Math.min(1, (performance.now() - since) / 1000);
@@ -224,7 +506,6 @@ setInterval(() => {
   since = performance.now();
   trail.push(from);
   if (trail.length > 120) trail.shift();
-  // One call of setData a second, not one in each frame.
   map.getSource('me-trail')?.setData({type: 'LineString', coordinates: trail});
 }, 1000);
 map.on('load', () => {
@@ -245,13 +526,10 @@ const marker = new Marker({element}).setLngLat(start).addTo(map);
 const frame = () => {
   const lngLat = shown();
   marker.setLngLat(lngLat);
-  // The camera follows from the first `idle`: a move in each frame before that
-  // would keep the map from being idle.
   if (following && started) map.jumpTo({center: lngLat});
   requestAnimationFrame(frame);
 };
 requestAnimationFrame(frame);
-// A drag ends the follow.
 map.on('dragstart', () => {
   following = false;
   followButton.hidden = false;
@@ -272,19 +550,15 @@ import {MapJr} from '@map-jr/map-jr-gl/vue';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
 
-// A simulated GPS: a car that drives up FDR Drive and back, with a new position
-// each second.
+// A simulated car on FDR Drive, which sends its position once a second.
 const FROM = [-74.0063, 40.7041];
 const TO = [-74.0008, 40.7077];
 const STEPS = 45;
 let step = 0;
 const nextPosition = () => {
-  // `t` goes from 0 to 1 in STEPS seconds, and back to 0.
   const t = 1 - Math.abs((step++ % (2 * STEPS)) - STEPS) / STEPS;
   return [FROM[0] + (TO[0] - FROM[0]) * t, FROM[1] + (TO[1] - FROM[1]) * t];
 };
-// The position as a GeoJSON point. The map knows it as the same point because
-// it keeps its `id`.
 const located = lngLat => ({
   type: 'Feature',
   id: 'me',
@@ -292,28 +566,22 @@ const located = lngLat => ({
   geometry: {type: 'Point', coordinates: lngLat},
 });
 
-// The road of the car, with dashes that move toward its end.
 const route = {
   type: 'Feature',
   properties: {},
   geometry: {type: 'LineString', coordinates: [FROM, TO]},
 };
 
-// A point of a `live` source glides from its last position to a new one in
-// `glide` milliseconds, and `trail` keeps its last 120 positions (two minutes
-// here) as a line, which ends at the point in every frame.
 const sources = {
   me: {type: 'geojson', live: {glide: 1000, trail: {positions: 120}}},
 };
 const layers = [
-  // The dashed line of the road, under the trail.
   {
     id: 'route',
     type: 'line',
     source: 'route',
     paint: {'line-color': '#1d6fdc', 'line-width': 4, 'line-dasharray': [3, 4]},
   },
-  // A line layer on the live source draws the trail.
   {
     id: 'me-trail',
     type: 'line',
@@ -339,9 +607,6 @@ const layers = [
     },
   },
 ];
-// The halo grows from 8 to 24 pixels and fades out in 1.5 seconds, and starts
-// again. The dashes of the road move by one period (3 + 4 line widths) each
-// second, so the loop has no jump.
 const animations = [
   {
     layer: 'me-halo',
@@ -365,11 +630,6 @@ onUnmounted(() => clearInterval(timer));
 </script>
 
 <template>
-  <!--
-    A drag, or `moveTo` with `center` or `bounds`, ends the follow and emits
-    `followend`. The map does not follow the dot again while `follow` stays the
-    same, so the page sets it to null there.
-  -->
   <MapJr
     :map-style="style"
     :initial-view="{center: start, zoom: 16}"
@@ -394,19 +654,15 @@ import {MapJr} from '@map-jr/map-jr-gl/react';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
 
-// A simulated GPS: a car that drives up FDR Drive and back, with a new position
-// each second.
+// A simulated car on FDR Drive, which sends its position once a second.
 const FROM = [-74.0063, 40.7041];
 const TO = [-74.0008, 40.7077];
 const STEPS = 45;
 let step = 0;
 const nextPosition = () => {
-  // `t` goes from 0 to 1 in STEPS seconds, and back to 0.
   const t = 1 - Math.abs((step++ % (2 * STEPS)) - STEPS) / STEPS;
   return [FROM[0] + (TO[0] - FROM[0]) * t, FROM[1] + (TO[1] - FROM[1]) * t];
 };
-// The position as a GeoJSON point. The map knows it as the same point because
-// it keeps its `id`.
 const located = lngLat => ({
   type: 'Feature',
   id: 'me',
@@ -414,28 +670,22 @@ const located = lngLat => ({
   geometry: {type: 'Point', coordinates: lngLat},
 });
 
-// The road of the car, with dashes that move toward its end.
 const route = {
   type: 'Feature',
   properties: {},
   geometry: {type: 'LineString', coordinates: [FROM, TO]},
 };
 
-// A point of a `live` source glides from its last position to a new one in
-// `glide` milliseconds, and `trail` keeps its last 120 positions (two minutes
-// here) as a line, which ends at the point in every frame.
 const sources = {
   me: {type: 'geojson', live: {glide: 1000, trail: {positions: 120}}},
 };
 const layers = [
-  // The dashed line of the road, under the trail.
   {
     id: 'route',
     type: 'line',
     source: 'route',
     paint: {'line-color': '#1d6fdc', 'line-width': 4, 'line-dasharray': [3, 4]},
   },
-  // A line layer on the live source draws the trail.
   {
     id: 'me-trail',
     type: 'line',
@@ -461,9 +711,6 @@ const layers = [
     },
   },
 ];
-// The halo grows from 8 to 24 pixels and fades out in 1.5 seconds, and starts
-// again. The dashes of the road move by one period (3 + 4 line widths) each
-// second, so the loop has no jump.
 const animations = [
   {
     layer: 'me-halo',
@@ -483,9 +730,6 @@ export default function Animation() {
     const timer = setInterval(() => setHere(located(nextPosition())), 1000);
     return () => clearInterval(timer);
   }, []);
-  // A drag, or `moveTo` with `center` or `bounds`, ends the follow and calls
-  // `onFollowEnd`. The map does not follow the dot again while `follow` stays
-  // the same, so the page sets it to null there.
   return (
     <>
       <MapJr
@@ -511,19 +755,15 @@ export default function Animation() {
 <script>
   import {mapJr} from '@map-jr/map-jr-gl/svelte';
 
-  // A simulated GPS: a car that drives up FDR Drive and back, with a new
-  // position each second.
+  // A simulated car on FDR Drive, which sends its position once a second.
   const FROM = [-74.0063, 40.7041];
   const TO = [-74.0008, 40.7077];
   const STEPS = 45;
   let step = 0;
   const nextPosition = () => {
-    // `t` goes from 0 to 1 in STEPS seconds, and back to 0.
     const t = 1 - Math.abs((step++ % (2 * STEPS)) - STEPS) / STEPS;
     return [FROM[0] + (TO[0] - FROM[0]) * t, FROM[1] + (TO[1] - FROM[1]) * t];
   };
-  // The position as a GeoJSON point. The map knows it as the same point because
-  // it keeps its `id`.
   const located = lngLat => ({
     type: 'Feature',
     id: 'me',
@@ -531,21 +771,16 @@ export default function Animation() {
     geometry: {type: 'Point', coordinates: lngLat},
   });
 
-  // The road of the car, with dashes that move toward its end.
   const route = {
     type: 'Feature',
     properties: {},
     geometry: {type: 'LineString', coordinates: [FROM, TO]},
   };
 
-  // A point of a `live` source glides from its last position to a new one in
-  // `glide` milliseconds, and `trail` keeps its last 120 positions (two minutes
-  // here) as a line, which ends at the point in every frame.
   const sources = {
     me: {type: 'geojson', live: {glide: 1000, trail: {positions: 120}}},
   };
   const layers = [
-    // The dashed line of the road, under the trail.
     {
       id: 'route',
       type: 'line',
@@ -556,7 +791,6 @@ export default function Animation() {
         'line-dasharray': [3, 4],
       },
     },
-    // A line layer on the live source draws the trail.
     {
       id: 'me-trail',
       type: 'line',
@@ -582,9 +816,6 @@ export default function Animation() {
       },
     },
   ];
-  // The halo grows from 8 to 24 pixels and fades out in 1.5 seconds, and starts
-  // again. The dashes of the road move by one period (3 + 4 line widths) each
-  // second, so the loop has no jump.
   const animations = [
     {
       layer: 'me-halo',
@@ -597,7 +828,6 @@ export default function Animation() {
   const FOLLOW = {source: 'me', id: 'me'};
 
   const start = nextPosition();
-  // (`$state.raw`: the map gets the feature itself, not a proxy of it.)
   let here = $state.raw(located(start)),
     following = $state(true);
   $effect(() => {
@@ -613,9 +843,6 @@ export default function Animation() {
     animations,
     data: {me: here, route},
     follow: following ? FOLLOW : null,
-    // A drag, or `moveTo` with `center` or `bounds`, ends the follow. The map
-    // does not follow the dot again while `follow` stays the same, so the page
-    // sets it to null here.
     onFollowEnd: () => (following = false),
   });
 </script>
@@ -630,12 +857,6 @@ export default function Animation() {
 <!doctype html>
 <meta charset="utf-8" />
 <title>Show a moving location dot that the map follows</title>
-<!--
-  The map follows a location dot
-  with a pulsing halo. A button
-  "Follow" below the map is shown
-  after a drag ends the follow.
--->
 <map-jr
   id="map"
   map-style="https://styles.map-jr.org/1/elevation-zero.json"
@@ -647,25 +868,17 @@ export default function Animation() {
 <script type="module">
   import '@map-jr/map-jr-gl/element';
 
-  // A simulated GPS: a car that
-  // drives up FDR Drive and back,
-  // with a new position each
-  // second.
+  // A simulated car on FDR Drive,
+  // which sends its position once
+  // a second.
   const FROM = [-74.0063, 40.7041];
   const TO = [-74.0008, 40.7077];
   const STEPS = 45;
   let step = 0;
   const nextPosition = () => {
-    // `t` goes from 0 to 1 in
-    // STEPS seconds, and back to
-    // 0.
     const t = 1 - Math.abs((step++ % (2 * STEPS)) - STEPS) / STEPS;
     return [FROM[0] + (TO[0] - FROM[0]) * t, FROM[1] + (TO[1] - FROM[1]) * t];
   };
-  // The position as a GeoJSON
-  // point. The map knows it as
-  // the same point because it
-  // keeps its `id`.
   const located = lngLat => ({
     type: 'Feature',
     id: 'me',
@@ -673,29 +886,16 @@ export default function Animation() {
     geometry: {type: 'Point', coordinates: lngLat},
   });
 
-  // The road of the car, with
-  // dashes that move toward its
-  // end.
   const route = {
     type: 'Feature',
     properties: {},
     geometry: {type: 'LineString', coordinates: [FROM, TO]},
   };
 
-  // A point of a `live` source
-  // glides from its last position
-  // to a new one in `glide`
-  // milliseconds, and `trail`
-  // keeps its last 120 positions
-  // (two minutes here) as a line,
-  // which ends at the point in
-  // every frame.
   const sources = {
     me: {type: 'geojson', live: {glide: 1000, trail: {positions: 120}}},
   };
   const layers = [
-    // The dashed line of the
-    // road, under the trail.
     {
       id: 'route',
       type: 'line',
@@ -706,8 +906,6 @@ export default function Animation() {
         'line-dasharray': [3, 4],
       },
     },
-    // A line layer on the live
-    // source draws the trail.
     {
       id: 'me-trail',
       type: 'line',
@@ -733,13 +931,6 @@ export default function Animation() {
       },
     },
   ];
-  // The halo grows from 8 to 24
-  // pixels and fades out in 1.5
-  // seconds, and starts again.
-  // The dashes of the road move
-  // by one period (3 + 4 line
-  // widths) each second, so the
-  // loop has no jump.
   const animations = [
     {
       layer: 'me-halo',
@@ -760,14 +951,6 @@ export default function Animation() {
   map.data = {me: located(nextPosition()), route};
   map.follow = FOLLOW;
 
-  // A drag, or `moveTo` with
-  // `center` or `bounds`, ends
-  // the follow and dispatches
-  // `map-followend`. The map does
-  // not follow the dot again
-  // while `follow` stays the
-  // same, so the page sets it to
-  // null here.
   map.addEventListener('map-followend', () => {
     map.follow = null;
     followButton.hidden = false;
@@ -781,148 +964,8 @@ export default function Animation() {
 ```
 <!-- example:animation:end -->
 
-## How it works
-
-- [`animations`](../reference/description.md#animations) makes the layer `me-halo` go from a radius of 8 to 24 pixels
-  and from an opacity of 0.6 to 0 in 1500 ms, again and again. When the user asks for reduced motion
-  (`prefers-reduced-motion: reduce`), the halo keeps the first values, 8 pixels and 0.6, and stays hidden under the
-  dot. Set `essential: true` on an animation that must run then too.
-- The option [`live`](../reference/description.md#live) of the source `me` makes its point glide. Each new position in
-  [`data`](../reference/description.md#data) has the same `id`, so the point moves from its last position to the new
-  one in `glide` milliseconds. Here `glide` is 1000, the time between two positions of the GPS.
-- `trail: {positions: 120}` of the option `live` keeps the last 120 positions of the point, and the line layer
-  `me-trail` on the source `me` draws them. The line ends where the dot is drawn in each frame, so it has no gap behind
-  the dot and does not run ahead of it while the dot glides. See
-  [The trail of a live point](../reference/description.md#the-trail-of-a-live-point).
-- The layer `route` draws the road as a dashed line, and the second item of `animations` moves its dashes. The paint
-  property `line-dash-offset` is in line widths, so an animation from `0` to the sum of `line-dasharray` (3 + 4 = 7)
-  moves the dashes by one period in each pass, and the loop has no jump. A value that grows moves the dashes toward the
-  end of the line, and `[7, 0]` moves them toward its start. Both entries draw `line-dash-offset`, and MapLibre GL JS
-  rejects it; see [MapLibre differences](../reference/maplibre-differences.md#the-paint-property-line-dash-offset).
-- [`follow`](../reference/description.md#follow-and-onfollowend) keeps the center of the map on the point with the `id`
-  `me` of the source `me`, in each frame. The user can still zoom, rotate and tilt the map, and the map does it around
-  the dot.
-- A drag, or a call of [`moveTo`](../reference/map.md#moveto) with `center` or `bounds`, ends the follow and calls
-  `onFollowEnd`. The map does not follow the same point again while `follow` stays the same, so the code sets `follow`
-  to `null` there and shows the button. The button sets `follow` again. In Vue the callback is the event `followend`,
-  and `<map-jr>` dispatches the event `map-followend`.
-- A map with animations still reports `idle` once its style and tiles have loaded. The code of the animations loads on
-  demand, with one request.
-
-The compat example (`@map-jr/map-jr-gl/maplibre-compat`) draws the dot as a `Marker`, as an app for MapLibre GL JS does. The
-element of the marker has the dot and the halo, and a CSS animation pulses the halo (it stops under
-`prefers-reduced-motion`). The page calls `marker.setLngLat` in each frame with a position between the last two
-positions, and `jumpTo` for the camera in each frame from the first `idle` until the event `dragstart`. A `jumpTo` that needs no new tile keeps `map.loaded()` true.
-
-The page does not call `setData` in each frame, because a GeoJSON source that changes in each frame builds its tiles
-again each time. It calls `setData` once a second for the trail, with the line of the last
-places where a glide started.
-
-## Limits
-
-- `animations`, `live` and `follow` exist only in `@map-jr/map-jr-gl`. The compat entry has none of them.
-- Only `circle` and `symbol` layers draw a `live` source, and `line` layers draw its trails. A symbol layer draws its
-  icons without collision, and its text only when `text-allow-overlap` and `text-ignore-placement` are both `true`.
-- A trail keeps at most 10,000 positions, and it does not draw `line-gradient`. While a point glides on 3D terrain, the end of its trail can be up to 100 ms of the glide behind the point.
-- [`onClick`](../reference/description.md#onclick), `state.hover` and [`queryFeatures`](../reference/map.md#queryfeatures)
-  find the points of a `live` source where a layer draws them now, with their current properties. A circle layer is
-  tested with `circle-radius` and `circle-stroke-width`, and a symbol layer with the boxes of its icon and its text of
-  the last frame. They do not find a trail.
-
-## Variations
-
-Each variation changes the Map Jr example.
-
-### Make the halo breathe
-
-Replace `animations` with an animation that goes back and forth:
-
-```js
-const animations = [
-  {
-    layer: 'me-halo',
-    paint: {'circle-radius': [8, 16]},
-    duration: 1200,
-    easing: 'ease',
-    repeat: 'alternate',
-  },
-];
-```
-
-### Draw the dot where the car is now
-
-The dot of the example reaches each position when the next one arrives, so it is one second behind the car. With
-[`extrapolate`](../reference/description.md#extrapolation), the dot moves on from each position at the `speed` (meters
-per second) and the `heading` (degrees clockwise from north) of its feature. Replace `sources` and `located` with
-these:
-
-```js
-// The dot moves on for at most 3 s after its last position, and a new
-// position blends in over 1 s.
-const sources = {me: {type: 'geojson', live: {glide: 1000, extrapolate: 3000}}};
-// The speed and the heading of the simulated car, from its last position. A
-// GPS gives them as coords.speed and coords.heading of watchPosition().
-let last;
-const located = lngLat => {
-  // (Meters per degree: 111320 north, and less to the east by the cosine of
-  // the latitude.)
-  const from = last ?? lngLat;
-  const cos = Math.cos((lngLat[1] * Math.PI) / 180);
-  const east = (lngLat[0] - from[0]) * 111320 * cos;
-  const north = (lngLat[1] - from[1]) * 111320;
-  last = lngLat;
-  return {
-    type: 'Feature',
-    id: 'me',
-    properties: {
-      speed: Math.hypot(east, north),
-      heading: (Math.atan2(east, north) * 180) / Math.PI,
-    },
-    geometry: {type: 'Point', coordinates: lngLat},
-  };
-};
-```
-
-When the car turns back at the end of its road, the dot runs on past the end for one second and then blends back over
-one second.
-
-### Draw the car as an arrow
-
-A `symbol` layer draws a live point as an icon, and `icon-rotate` turns the icon with the `heading` of the feature. The
-icon of a live point is drawn without collision, so it never hides. This variation needs the `heading` of the previous
-variation. Replace the layer `me-dot` with a symbol layer, and add `images`:
-
-```js
-// The arrow points up (north) and turns by the heading of the car.
-const images = {
-  car: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#2f7fd1" stroke="#fff" stroke-width="1.5" stroke-linejoin="round" d="M12 2.5 19 20 12 16 5 20z"/></svg>',
-};
-const arrow = {
-  id: 'me-dot',
-  type: 'symbol',
-  source: 'me',
-  layout: {
-    'icon-image': 'car',
-    'icon-size': 1.2,
-    'icon-rotate': ['get', 'heading'],
-    'icon-rotation-alignment': 'map',
-  },
-};
-```
-
-Write `images` in `createMap`. While the point glides, `icon-rotate` turns the short way between two headings. The text
-of a symbol layer of a live source is drawn only when the layer sets `text-allow-overlap` and `text-ignore-placement`
-to `true`.
-
-### Start with the map still
-
-Remove the line `follow: FOLLOW,` from `createMap`, and create the button with `hidden: false`. The map follows the dot
-after a click on "Follow".
-
 ## See also
 
-- [`animations`](../reference/description.md#animations), [`live`](../reference/description.md#live) and
-  [`follow`](../reference/description.md#follow-and-onfollowend) for every option and limit.
-- [`patch`](../reference/map.md#patch) for a change of some fields of the description.
-- [`geolocate()`](../reference/controls.md#geolocate) of `@map-jr/map-jr-gl/controls` draws the location dot of the user as
-  a live point, which glides to each new position and which the camera follows while tracking is locked.
+- [`live`](../reference/description.md#live), to show where a point is now and not where it was a moment ago
+- [Move the map](view-and-camera.md), to fly to a place
+- [Draw a flight track in the air](../recipes/flight-track.md), to draw a path above the ground

@@ -292,7 +292,7 @@ function showStations(stations) {
 In the Map Jr, Vue and React code, create a new object for each change, as `points` does. The map does not show a change
 that you make inside the old object, such as `features.push(station)`.
 
-See [Show a moving location dot](../recipes/animation.md) to move a point, such as a bus, smoothly between two
+See [Animation](animation.md) to move a point, such as a bus, smoothly between two
 positions.
 
 ## Load the data from a file

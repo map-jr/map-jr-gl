@@ -1,26 +1,19 @@
-// The module script of a page that has <div id="map" style="height: 500px"></div>. The map follows a location dot
-// with a pulsing halo. Below the map, it adds a button "Follow", which is shown after a drag ends the follow.
-// The compat entry has no `animations`, `live` sources or `follow`, so the page draws the dot as a Marker and moves
-// it and the camera in each frame, as with MapLibre GL JS. A GeoJSON source that changes in each frame would build its
-// tiles again each time, so the trail behind the dot is a line that the page sets again once a second.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {Map, Marker} from '@map-jr/map-jr-gl/maplibre-compat';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
 
-// A simulated GPS: a car that drives up FDR Drive and back, with a new position each second.
+// A simulated car on FDR Drive, which sends its position once a second.
 const FROM = [-74.0063, 40.7041];
 const TO = [-74.0008, 40.7077];
 const STEPS = 45;
 let step = 0;
 const nextPosition = () => {
-  // `t` goes from 0 to 1 in STEPS seconds, and back to 0.
   const t = 1 - Math.abs(step++ % (2 * STEPS) - STEPS) / STEPS;
   return [FROM[0] + (TO[0] - FROM[0]) * t, FROM[1] + (TO[1] - FROM[1]) * t];
 };
 
 const start = nextPosition();
-// The marker element is a dot with a halo. The CSS animation grows the halo from 8 to 24 pixels (the scale 1 to 3 of a
-// circle of 8 pixels of radius) and fades it out in 1.5 seconds, and it stops when the user asks for reduced motion.
 document.head.append(Object.assign(document.createElement('style'), {textContent: `
   .me { position: relative; width: 0; height: 0; }
   .me::before, .me::after {
@@ -45,11 +38,9 @@ const map = new Map({container: 'map', style, center: start, zoom: 16, attributi
 const followButton = Object.assign(document.createElement('button'), {textContent: 'Follow', hidden: true});
 map.getContainer().after(followButton);
 
-// The dot glides from its last position (`from`) to the new one (`to`) in one second, from the time `since`.
 let from = start, to = start, since = 0;
 let following = true, started = false;
 map.once('idle', () => { started = true; });
-// The trail: the last 120 places where a glide started. Its line ends where the last glide started, so the dot is ahead.
 const trail = [start];
 const shown = () => {
   const t = Math.min(1, (performance.now() - since) / 1000);
@@ -61,7 +52,6 @@ setInterval(() => {
   since = performance.now();
   trail.push(from);
   if (trail.length > 120) trail.shift();
-  // One call of setData a second, not one in each frame.
   map.getSource('me-trail')?.setData({type: 'LineString', coordinates: trail});
 }, 1000);
 map.on('load', () => {
@@ -74,12 +64,10 @@ const marker = new Marker({element}).setLngLat(start).addTo(map);
 const frame = () => {
   const lngLat = shown();
   marker.setLngLat(lngLat);
-  // The camera follows from the first `idle`: a move in each frame before that would keep the map from being idle.
   if (following && started) map.jumpTo({center: lngLat});
   requestAnimationFrame(frame);
 };
 requestAnimationFrame(frame);
-// A drag ends the follow.
 map.on('dragstart', () => {
   following = false;
   followButton.hidden = false;

@@ -1,9 +1,6 @@
-// The module script of a page that has <div id="map" style="height: 500px"></div>. The map draws a highway shield for
-// each route, and a line of text below the map counts the shields that the page made.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
 
-// A small style of roads and water. Its layer "shields" asks for an image named from the network and the number of the
-// first route of each road, such as "shield|US:I|95", and no sprite has such images.
 const style = {
   version: 8,
   sources: {openmaptiles: {type: 'vector', url: 'https://tiles.openfreemap.org/planet'}},
@@ -21,11 +18,9 @@ const style = {
   ],
 };
 
-// The SVG of the shield for an image name such as "shield|US:I|95": blue for an Interstate, white for a US highway and
-// yellow for other routes. The width grows with the number. The number comes from the tiles, so the characters that
-// XML reserves are escaped.
 function shield(name) {
   const [, network, ref] = name.split('|');
+  // The number comes from the tiles, so escape the characters that XML reserves.
   const text = ref.replace(/[&<>]/g, c => `&#${c.charCodeAt(0)};`);
   const width = 10 + 7 * ref.length;
   const [fill, color] = network === 'US:I' ? ['#2a57a5', '#fff'] : network === 'US:US' ? ['#fff', '#222'] : ['#fdf6d8', '#5b4f1f'];
@@ -37,8 +32,6 @@ const map = new Map({container: 'map', style, center: [-74.0, 40.75], zoom: 10.5
 const readout = document.createElement('p');
 map.getContainer().after(readout);
 
-// The map reports each image name that a layer asks for and that it does not have, and draws the image that the page
-// adds. An SVG document as the image is an addition of this library: MapLibre GL JS needs pixels.
 let made = 0;
 map.on('styleimagemissing', e => {
   if (!e.id.startsWith('shield|')) return;
