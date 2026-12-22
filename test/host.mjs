@@ -152,7 +152,7 @@ for (const renderer of renderers) {
 
         // 1-c. Without `renderer`, a map with an element of overlay() draws on the main thread, where the element moves in the
         // same frame as the map (#4960): an overlay right after createMap makes the map start there, and one after `load`
-        // moves it there. A map without one, and `renderer: 'worker'`, keep the worker.
+        // moves it there. A map without one, and `renderer: 'worker'`, keep the worker, and so does an overlay removed before the start.
         if (renderer === 'worker' && !await workerRenders(page)) skip(`[${renderer}] a map with an element of overlay() draws on the main thread unless the description asks for the worker (#4960)`, noWorkerRender);
         else if (renderer === 'worker') {
             const p = await browser.newPage({viewport: {width: 600, height: 400}});
@@ -165,21 +165,22 @@ for (const renderer of renderers) {
                         const host = lib.createMap(el, {style, initialView: {center: [-74.0065, 40.7085], zoom: 14}, attribution: false, ...spec});
                         const add = () => host.overlay(document.createElement('div'), {lngLat: [-74.0065, 40.7085]});
                         if (when === 'start') add();
+                        if (when === 'gone') add().remove(); // (gone before the start: no move)
                         await new Promise(r => host.state.subscribe(s => s.loaded, l => l && r()));
                         const atLoad = host.state.get().renderer;
                         if (when === 'load') add();
                         const until = Date.now() + 10000;
-                        await new Promise(r => setTimeout(r, 300));
+                        await new Promise(r => setTimeout(r, when === 'gone' ? 1500 : 300));
                         if (when === 'load' && !spec.renderer) while (host.state.get().renderer !== 'main' && Date.now() < until) await new Promise(r => setTimeout(r, 100));
                         const out = {atLoad, now: host.state.get().renderer};
                         host.destroy(); el.remove();
                         return out;
                     };
-                    return {none: await one(), start: await one('start'), load: await one('load'), worker: await one('load', {renderer: 'worker'})};
+                    return {none: await one(), start: await one('start'), load: await one('load'), worker: await one('load', {renderer: 'worker'}), gone: await one('gone')};
                 });
                 check(`[${renderer}] a map with an element of overlay() draws on the main thread unless the description asks for the worker (#4960)`,
                     html.none.atLoad === 'worker' && html.none.now === 'worker' && html.start.atLoad === 'main' && html.start.now === 'main'
-                    && html.load.atLoad === 'worker' && html.load.now === 'main' && html.worker.atLoad === 'worker' && html.worker.now === 'worker', JSON.stringify(html));
+                    && html.load.atLoad === 'worker' && html.load.now === 'main' && html.worker.atLoad === 'worker' && html.worker.now === 'worker' && html.gone.atLoad === 'worker' && html.gone.now === 'worker', JSON.stringify(html));
             } finally { await p.close(); }
         }
 

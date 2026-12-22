@@ -1994,9 +1994,12 @@ frame. Set `renderer: 'worker'` to keep the worker with elements of `overlay()`.
 
 - A map that gets its first element before it starts to draw, for example from `overlay()` right after `createMap()`,
   draws on the main thread from its start.
-- A map that gets it later moves to the main thread. The last picture of the worker stays on the screen until the new
-  renderer has the tiles of the view, which took about 100 to 200 ms on an Apple M4 with the tiles in the HTTP cache. A
-  movement of the camera in progress goes on, and the picture holds still for that time.
+- A map that gets it later moves to the main thread once no pointer is down and the camera stands still, so that a
+  drag, a pinch, a wheel zoom or an `easeTo` in progress ends first (a movement that goes on for more than 10 seconds
+  does not hold the move longer). The last picture of the worker stays on the screen until the new renderer has the
+  tiles of the view, until the camera moves, or for 1 second at most. With the tiles in the HTTP cache, this took
+  about 150 ms on an Apple M4.
+- An element that is removed before the map starts to draw moves nothing.
 - A map stays on the main thread when its last element is removed.
 
 A map that draws in a worker moves to the main thread when the worker does not draw or answer within 5 seconds while
