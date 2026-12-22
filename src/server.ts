@@ -64,7 +64,7 @@ export interface RenderOptionsBase {
      * With `colorScheme: 'auto'`, `renderFirstView` and `renderElement` render both.
      */
     style: unknown;
-    /** The color scheme to draw. With `'auto'`, `renderFirstView` and `renderElement` draw both schemes, and the other functions draw `'light'`. */
+    /** The color scheme to draw: `'light'`, `'dark'` or `'auto'`. With `'auto'`, `renderFirstView` and `renderElement` draw both schemes, and the other functions draw `'light'`. */
     colorScheme?: ColorScheme;
     /**
      * Values for the `global-state` expressions of the style, by name. A value here

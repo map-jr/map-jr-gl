@@ -322,18 +322,22 @@ function table(name, links, page) {
     // table has no column Default.)
     const rows = input ? ['| Name | Type | Default | Description |', '|---|---|---|---|'] : ['| Name | Type | Description |', '|---|---|---|'];
     const self = blockDeclaration(name);
-    for (const {member, node, getter, readonly, key} of list) {
+    // (In a type with members that MapLibre GL JS does not have, those come first, and the others are in the order of their names.)
+    const added = m => !!docOf(m.member)?.startsWith('Only in this library');
+    const order = list.some(added) ? [...list].sort((a, b) => added(b) - added(a) || a.member.name.localeCompare(b.member.name)) : list;
+    for (const {member, node, getter, readonly, key} of order) {
         const optional = !!(member.flags & SymbolFlags.Optional), method = !!(member.flags & SymbolFlags.Method);
         const doc = docOf(member);
         if (!doc) problems.push(`ref:${name}: the member \`${member.name}\` has no TSDoc comment. Add one in ${path.relative(root, list.find(m => m.member === member).file)}.`);
         const label = code(member.name), linked = links.has(key) ? `[${label}](${links.get(key)})` : label;
         const marks = [input && !optional && !method && !readonly ? ' **required**' : '', readonly ? ' (read only)' : ''].join('');
         const fallback = defaultOf(member);
-        // (A method with overloads has one row for each form, so that the table shows every form, #4372.)
+        // (A method with overloads has one row for each form, so that the table shows every form, #4372. A method with a
+        // section of its own has one row, because the section shows every form.)
         const forms = method ? member.declarations.map(d => d.resolve(project)).filter(n => n?.parameters) : [];
         const formDoc = new Map(member.declarations.map(d => [d.resolve(project), method ? ownDoc(d, d.resolve(project))?.text : null]));
         if (forms.some(n => !n.body && !formDoc.get(n))) formDoc.clear();
-        for (const form of forms.length > 1 ? forms.filter(n => !n.body) : [node]) {
+        for (const form of forms.length > 1 ? forms.filter(n => !n.body).slice(0, links.has(key) ? 1 : undefined) : [node]) {
             const {type, note} = shortType(typeText(member, optional, form, getter), page, self, form), description = withNote(describe(firstSentence(formDoc.get(form) || doc), page), note);
             rows.push(line(input ? [linked + marks, type, fallback ? cell(/^`.*`$/.test(fallback) || /\s/.test(fallback.replace(/'[^']*'/g, '')) ? fallback : code(fallback)) : '', description] : [linked + marks, type, description]));
         }

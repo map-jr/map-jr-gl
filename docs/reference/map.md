@@ -27,16 +27,10 @@ map.moveTo({zoom: 15, duration: 500});
 | [`queryFeatures`](#queryfeatures) | `(at?: FeaturePlace \| `[`FeatureOptions`](#featureoptions)`, options?: `[`FeatureOptions`](#featureoptions)`) => Promise<`[`RenderedFeature`](types.md#renderedfeature)`[]>` | Returns the features that the style layers render at a place, the top one first. |
 | [`querySource`](#querysource) | `(sourceId: string, at?: FeaturePlace \| `[`SourceOptions`](#sourceoptions)`, options?: `[`SourceOptions`](#sourceoptions)`) => Promise<`[`QueriedFeature`](types.md#queriedfeature)`[]>` | Returns the features in the data of a source, also features that no layer draws. |
 | [`watchFeatures`](#watchfeatures) | `(listener: (features: `[`RenderedFeature`](types.md#renderedfeature)`[]) => void) => () => void` | Calls `listener` with the result of `queryFeatures` now and again each time that the result changes. |
-| [`watchFeatures`](#watchfeatures) | `(options: `[`FeatureOptions`](#featureoptions)`, listener: (features: `[`RenderedFeature`](types.md#renderedfeature)`[]) => void) => () => void` | Calls `listener` with the result of `queryFeatures` now and again each time that the result changes. |
-| [`watchFeatures`](#watchfeatures) | `(at: FeaturePlace \| undefined, options: `[`FeatureOptions`](#featureoptions)`, listener: (features: `[`RenderedFeature`](types.md#renderedfeature)`[]) => void) => () => void` | Calls `listener` with the result of `queryFeatures` now and again each time that the result changes. |
 | [`watchSource`](#watchsource) | `(sourceId: string, listener: (features: `[`QueriedFeature`](types.md#queriedfeature)`[]) => void) => () => void` | Calls `listener` with the result of `querySource` now and again each time that the result changes. |
-| [`watchSource`](#watchsource) | `(sourceId: string, options: `[`SourceOptions`](#sourceoptions)`, listener: (features: `[`QueriedFeature`](types.md#queriedfeature)`[]) => void) => () => void` | Calls `listener` with the result of `querySource` now and again each time that the result changes. |
-| [`watchSource`](#watchsource) | `(sourceId: string, at: FeaturePlace \| undefined, options: `[`SourceOptions`](#sourceoptions)`, listener: (features: `[`QueriedFeature`](types.md#queriedfeature)`[]) => void) => () => void` | Calls `listener` with the result of `querySource` now and again each time that the result changes. |
 | [`setFeatureState`](#setfeaturestate) | `(target: {source: string; sourceLayer?: string; id: number \| string}, state: Record<string, unknown>) => void` | Merges `state` into the feature state of one feature, which `feature-state` expressions read. |
 | [`removeFeatureState`](#removefeaturestate) | `(target: {source: string; sourceLayer?: string; id?: number \| string}, key?: string) => void` | Removes one key of a feature's state, or its whole state when `key` is left out. |
 | [`queryElevation`](#queryelevation) | `(at: Position \| {x: number; y: number}, options?: {source?: string; zoom?: number}) => Promise<number \| null>` | Returns the height of the ground at a position (`[lng, lat]`) or a point of the screen, from the style's `raster-dem` source. |
-| [`queryElevation`](#queryelevation) | `(at: {type: 'LineString'; coordinates: readonly Position[]}, options?: `[`MapElevationOptions`](#mapelevationoptions)`) => Promise<`[`ElevationProfile`](exports.md#elevationprofile)`>` | Returns the elevation profile of a route, also outside the view. |
-| [`queryElevation`](#queryelevation) | `(at: readonly Position[], options?: `[`MapElevationOptions`](#mapelevationoptions)`) => Promise<Elevations>` | Returns the height of the ground at each position of a list, also outside the view. |
 | [`toBlob`](#toblob) | `(type?: string, quality?: number) => Promise<Blob>` | Returns the map as an image once the map is idle, in the size of the canvas in device pixels. |
 | [`clusterExpansionZoom`](#clusterexpansionzoom) | `(sourceId: string, clusterId: number) => Promise<number>` | Returns the zoom level at which a cluster of a GeoJSON source with `cluster: true` divides. |
 | [`clusterChildren`](#clusterchildren) | `(sourceId: string, clusterId: number) => Promise<`[`ClusterFeature`](types.md#clusterfeature)`[]>` | Returns the clusters and points that a cluster divides into at the next zoom level. |
@@ -86,8 +80,9 @@ function selectCrosshair() {
 
 To change the data of a source, pass a new object in `data`. A change inside the old object does not update the map.
 
-A changed color or size of a layer moves to its new value in 300 ms. Set `transition: {duration: 0}` in the style to
-change it without an animation, or set a property such as `'fill-color-transition'` in `paint` for one value.
+A changed color or size of a layer moves to its new value in 300 ms. Set [`transition`](description.md#transition) to
+`{duration: 0}` to change it without an animation, or set a property such as `'fill-color-transition'` in `paint` for
+one value.
 
 ## `patch`
 
@@ -190,9 +185,9 @@ const map = createMap('map', {
 await map.once('idle');
 const nearby = await map.queryFeatures(
   {x: 200, y: 150},
-  {layers: ['park', 'building-3d'], radius: 8},
+  {layers: ['building'], radius: 8},
 );
-const all = await map.queryFeatures({layers: ['building-3d']});
+const all = await map.queryFeatures({layers: ['building']});
 ```
 
 Lines and points are small, so set `radius` to find them near the pointer too. To ask for data that no layer draws, call
@@ -329,7 +324,7 @@ const map = createMap('map', {
 });
 const stop = map.watchFeatures(
   {x: 200, y: 150},
-  {layers: ['building-3d']},
+  {layers: ['building']},
   buildings => {
     console.log(buildings.length);
   },
@@ -599,7 +594,7 @@ To read heights without a map, call [`queryElevation`](exports.md#queryelevation
 |---|---|---|---|
 | `source` | `string` | the first `raster-dem` source of the style | The ID of the `raster-dem` source. |
 | `zoom` | `number` | the source's `maxzoom` | The zoom of the DEM tiles, rounded down and clamped to the source. |
-| `spacing` | `number` | | For a `LineString`: the largest distance in meters between two samples. |
+| `spacing` | `number` | | For a `LineString`: the largest distance in meters between two samples (by default, only the positions of `coordinates` are sampled). |
 | `maxSamples` | `number` | `100000` | The most samples of one call. |
 | `maxTiles` | `number` | `256` | The most tiles that one call loads. |
 | `signal` | `AbortSignal` | | Aborts the call: the promise rejects with the reason of the signal, and the open requests stop. |
@@ -619,7 +614,7 @@ toBlob(type?: string, quality?: number): Promise<Blob>
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `type` | `string` | | The MIME type of the image. |
+| `type` | `string` | | The MIME type of the image, such as `'image/jpeg'` (`'image/png'` by default). |
 | `quality` | `number` | | From 0 to 1, for `'image/jpeg'` and `'image/webp'`. |
 
 **Returns:** `Promise<Blob>`. A promise of the image. It rejects when the map is destroyed first.
@@ -1023,7 +1018,7 @@ listen(type: K, fn: (event: MapEvents[K]) => void): () => void
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `type` **required** | `K` | | The name of the event. |
+| `type` **required** | `K` | | The name of an event of `MapEvents`, such as `'moveend'`. |
 | `fn` **required** | `(event: `[`MapEvents`](events.md#mapevents)`[K]) => void` | | Called with the event. |
 
 **Returns:** `() => void`. A function that stops the calls.
@@ -1051,7 +1046,7 @@ once(type: K): Promise<MapEvents[K]>
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `type` **required** | `K` | | The name of the event. |
+| `type` **required** | `K` | | The name of an event of `MapEvents`, such as `'moveend'`. |
 
 **Returns:** `Promise<`[`MapEvents`](events.md#mapevents)`[K]>`. A promise of the event. It rejects when the map is destroyed first.
 <!-- ref:MapInstance.once:end -->

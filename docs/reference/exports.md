@@ -293,6 +293,12 @@ The height is `null` where the source has no data. A smaller `spacing` finds mor
 | `maxSamples` | `number` | `100000` | The most samples of one call. |
 <!-- ref:ElevationOptions:end -->
 
+### `ProfileOptions`
+
+For a `LineString`, `queryElevation` accepts the options of [`ElevationOptions`](#elevationoptions) and `spacing`, the
+largest distance in meters between two samples. By default, the result has a height only for each position of
+`coordinates`.
+
 ### `Elevation`
 
 <!-- ref:Elevation:start -->
@@ -300,6 +306,16 @@ The height is `null` where the source has no data. A smaller `spacing` finds mor
 |---|---|---|
 | `height` | `number \| null` | The height in meters, or `null` where the tile has no data or failed. |
 <!-- ref:Elevation:end -->
+
+### `attribution` and `errors`
+
+Every result of `querySource` and `queryElevation` also has these two properties, and so do the arrays `SourceFeatures`
+and `Elevations`:
+
+| Name | Type | Description |
+|---|---|---|
+| `attribution` | `string[]` | The attribution of the source. Show it with the result. |
+| `errors` | `Error[]` | The tiles that failed to load. Their features are missing, and their heights are `null`. |
 
 ### `ElevationProfile`
 
@@ -566,7 +582,7 @@ addProjection({
 const handler = new Blob(
   [
     `
-  import proj4 from 'https://cdn.jsdelivr.net/npm/proj4@2.15.0/+esm';
+  import proj4 from 'https://cdn.jsdelivr.net/npm/proj4@2.23.0/+esm';
   self.setProjectionHandler(definition => proj4(definition));
 `,
   ],
@@ -640,7 +656,7 @@ import {
 const handler = new Blob(
   [
     `
-  import proj4 from 'https://cdn.jsdelivr.net/npm/proj4@2.15.0/+esm';
+  import proj4 from 'https://cdn.jsdelivr.net/npm/proj4@2.23.0/+esm';
   self.setProjectionHandler(definition => proj4(definition));
 `,
   ],

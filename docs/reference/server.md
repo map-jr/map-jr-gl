@@ -340,7 +340,7 @@ of the [description](description.md) with the same name work the same way.
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `style` **required** | `unknown` | | The style: a style object, the URL of a style, or `{light, dark}` with one of them for each color scheme. |
-| `colorScheme` | `ColorScheme` | | The color scheme to draw. |
+| `colorScheme` | `ColorScheme` | | The color scheme to draw: `'light'`, `'dark'` or `'auto'`. |
 | `globalState` | `Record<string, unknown> \| null` | | Values for the `global-state` expressions of the style, by name. |
 | `center` | `LngLatLike` | | The center of the view, `[lng, lat]`. |
 | `zoom` | `number` | | The zoom level of the view. |
@@ -593,19 +593,20 @@ Without `inlineImages`, the SVG contains links to raster tiles and icons. The br
 
 ## Handle a failed render
 
-The promise rejects when a file that the image needs does not load, or when a [limit](#limit-the-requests) is reached.
-The error of a failed request has the HTTP status in `status`, which is `0` when there was no response.
+The promise rejects when a needed file does not load, or at a [limit](#limit-the-requests). The error of a failed
+request has the HTTP status in `status`, or `0` when the server could not be reached. The error of a time limit has no
+`status`.
 
 | File | When it does not load |
 |---|---|
 | The style, a source, the GeoJSON data, the icons | The promise rejects. |
-| A tile that the server does not have (404) | The image shows the tile of a lower zoom level, or leaves the place empty. |
+| A tile that the server does not have (404) | The image shows the tile of a lower zoom level, or an empty place. |
 | A tile that fails for another reason | The promise rejects. |
 | A tile of 3D terrain | The ground is less exact or flat there. |
 | A font file of `glyphs` | The server estimates the width of the text. |
 | An image of `images` that the server does not have | The image shows no icon there. |
 
-`renderElement` and the [`ssr` prop](#the-ssr-prop-of-mapjr) do not reject. They leave the image out.
+`renderElement` and the [`ssr` prop](#the-ssr-prop-of-mapjr) do not reject. They leave out the image.
 
 ## What the server renderer does not draw
 

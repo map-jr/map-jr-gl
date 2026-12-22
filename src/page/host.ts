@@ -923,7 +923,7 @@ export interface MapElevationOptions extends Pick<TileRequestOptions, 'signal' |
     source?: string;
     /** The zoom of the DEM tiles, rounded down and clamped to the source. @default the source's `maxzoom` */
     zoom?: number;
-    /** For a `LineString`: the largest distance in meters between two samples. Without it, only the vertices are sampled. */
+    /** For a `LineString`: the largest distance in meters between two samples (by default, only the positions of `coordinates` are sampled). */
     spacing?: number;
     /** The most samples of one call. `0` sets no limit. @default 100000 */
     maxSamples?: number;
@@ -1048,7 +1048,7 @@ export interface MapInstance {
     queryElevation(at: readonly Position[], options?: MapElevationOptions): Promise<Elevations>;
     /**
      * Returns the map as an image once the map is idle, in the size of the canvas in device pixels. Markers, popups and controls are not in the image.
-     * @param type The MIME type of the image. Default `'image/png'`.
+     * @param type The MIME type of the image, such as `'image/jpeg'` (`'image/png'` by default).
      * @param quality From 0 to 1, for `'image/jpeg'` and `'image/webp'`.
      * @returns A promise of the image. It rejects when the map is destroyed first.
      */
@@ -1123,14 +1123,14 @@ export interface MapInstance {
     overlay(element: HTMLElement, options: OverlayOptions): MapOverlay;
     /**
      * Calls `fn` for each event of a type of `MapEvents`.
-     * @param type The name of the event.
+     * @param type The name of an event of `MapEvents`, such as `'moveend'`.
      * @param fn Called with the event.
      * @returns A function that stops the calls.
      */
     listen<K extends keyof MapEvents>(type: K, fn: (event: MapEvents[K]) => void): () => void;
     /**
      * Waits for the next event of a type of `MapEvents`. On a map that has loaded, `once('load')` resolves immediately.
-     * @param type The name of the event.
+     * @param type The name of an event of `MapEvents`, such as `'moveend'`.
      * @returns A promise of the event. It rejects when the map is destroyed first.
      */
     once<K extends keyof MapEvents>(type: K): Promise<MapEvents[K]>;

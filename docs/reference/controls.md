@@ -75,7 +75,8 @@ Without `zoom`, the map zooms to fit the accuracy of the position, and not close
 With `trackUserLocation: true`, the map shows the position as a blue dot and follows it. When the user drags the map,
 the map stops following, and the dot keeps moving. A click on the button follows the position again.
 
-The map fires an event for each position and for each error, such as a denied permission:
+The map fires `geolocate` for each position. When the user denies the permission, `onError` of the description receives
+the error:
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -85,6 +86,7 @@ const map = createMap('map', {
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
   initialView: {center: [-74.0065, 40.7085], zoom: 13},
   controls: [geolocate({trackUserLocation: true})],
+  onError: error => console.log(error.message),
 });
 
 map.listen('geolocate', event => {
@@ -274,6 +276,27 @@ const map = createMap('map', {
   initialView: {center: [-74.0065, 40.7085], zoom: 13},
   controls: [
     custom({key: 'reset-view', position: 'top-left', element: button}),
+  ],
+});
+```
+
+For a control written for MapLibre GL JS, call its methods `onAdd` and `onRemove`:
+
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+import {custom} from '@map-jr/map-jr-gl/controls';
+import {ZoomLabel} from './zoom-label.js';
+
+const label = new ZoomLabel();
+const map = createMap('map', {
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  initialView: {center: [-74.0065, 40.7085], zoom: 13},
+  controls: [
+    custom({
+      key: 'zoom-label',
+      onAdd: map => label.onAdd(map),
+      onRemove: map => label.onRemove(map),
+    }),
   ],
 });
 ```

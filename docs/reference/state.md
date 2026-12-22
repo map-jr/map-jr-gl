@@ -8,8 +8,8 @@ import {createMap} from '@map-jr/map-jr-gl';
 
 const map = createMap('map', {
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
-  initialView: {center: [-74.0065, 40.7085], zoom: 13.6},
-  interactiveLayers: ['building-3d'],
+  initialView: {center: [-74.0065, 40.7085], zoom: 15},
+  interactiveLayers: ['building'],
 });
 
 console.log(map.state.get().view.zoom);
