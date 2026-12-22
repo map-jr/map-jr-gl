@@ -149,4 +149,79 @@ export default async function lostContext({page, mode, workerCan}) {
         check(`[${mode}] a lost WebGL context during an easeTo and a restart slower than the ease${before ? ', with the page blocked before the loss is seen' : ''}: the camera ends at the target (#1757)`,
             (slow.events.join() === 'webglcontextlost,webglcontextrestored,moveend' || before && slow.events.join() === 'moveend,webglcontextlost,moveend,webglcontextrestored') && Math.abs(slow.lng - 20) < 1e-6 && Math.abs(slow.lat - 10) < 1e-6 && Math.abs(slow.zoom - 4) < 1e-6, JSON.stringify(slow));
     }
+
+    // The images of the page after a lost context, and after a fall back from a worker without WebGL to the main thread
+    // (#5058). Once the old engine is gone, each image takes 100 ms longer to load than the one before it, so
+    // they come one by one. In the first map, `i3` does not load again: the seven
+    // others are back, all loaded at the same time. In the second, `moving` changes every 50 ms and
+    // each version takes 100 ms to load; `still` takes 2 s, and `late` got a new version just before the loss. `idles` has the
+    // number of images drawn at each `idle`, and the time since the last one was (the limit of 10 s would give about 8 s).
+    for (const kind of mode === 'main' ? ['a lost WebGL context'] : ['a lost WebGL context', 'a fall back to the main thread']) {
+        const falls = kind.startsWith('a fall'), names = [`the images load at the same time, and one that fails does not stop the others (#5058)`, `an image that got a new version before it keeps that version (#5058)`].map(name => `[${mode}] after ${kind}, ${name}`);
+        if (!falls && !workerCan) { for (const name of names) skip(name, noWorkerRender); continue; }
+        const again = await page.evaluate(async ([mode, falls]) => {
+            const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+            const proto = CanvasRenderingContext2D.prototype, draw = proto.drawImage, decode = HTMLImageElement.prototype.decode;
+            const svg = (name, v = 0) => `<svg viewBox="0 0 4 4"><rect width="4" height="4" data-test="again-5058 ${name} ${v} "/></svg>`;
+            const markOf = img => /again-5058 (\w+) (\d+) /.exec(decodeURIComponent(String(img?.src)))?.slice(1);
+            const real = location.origin + '/dist/map-jr-gl-worker.js';
+            const patch = falls ? `const end = Date.now() + 1500; if (/webgl/.test(kind)) { while (Date.now() < end); return null; } return get.call(this, kind, ...rest);`
+                : `const gl = get.call(this, kind, ...rest); if (gl && /webgl/.test(kind)) self.addEventListener('message', e => { if (e.data === 'lose-5058') gl.getExtension('WEBGL_lose_context').loseContext(); }); return gl;`;
+            const patched = URL.createObjectURL(new Blob([`if (self.OffscreenCanvas) { const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { ${patch} }; } importScripts(${JSON.stringify(real)});`], {type: 'text/javascript'}));
+            const run = async (images, last, time, change) => {
+                let gone = false, loading = 0, end;
+                const out = {most: 0, drawn: [], idles: [], loads: 0, errors: 0, asked: 0}, workers = [];
+                HTMLImageElement.prototype.decode = async function () {
+                    const mark = markOf(this);
+                    if (!mark || !gone) return decode.call(this);
+                    out.most = Math.max(out.most, ++loading);
+                    try { await decode.call(this); await wait(await time(...mark)); } finally { loading--; }
+                };
+                proto.drawImage = function (image, ...rest) { const mark = gone && markOf(image); if (mark) { out.drawn.push(mark.join('')); if (mark[0] === last.slice(0, -1)) end = performance.now(); } return draw.call(this, image, ...rest); };
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:99999'}));
+                const features = Object.keys(images).map((name, i) => ({type: 'Feature', properties: {name}, geometry: {type: 'Point', coordinates: [i, 0]}}));
+                const m = new Map({container: el, renderer: mode, center: [0, 0], zoom: 3, fadeDuration: 0, attributionControl: false,
+                    style: {version: 8, sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features}}}, layers: [{id: 'p', type: 'symbol', source: 'p', layout: {'icon-image': ['get', 'name'], 'icon-allow-overlap': true}}]},
+                    ...(mode === 'worker' && {createWorker: () => {
+                        const w = new Worker(gone ? real : patched);
+                        w.addEventListener('message', e => { if (e.data?.type === 'fatal') begin(); });
+                        workers.push(w);
+                        return w;
+                    }})});
+                let timer;
+                const begin = () => { if (gone) return; gone = true; timer = change?.(m); };
+                m.on('load', () => out.loads++);
+                m.on('error', () => { if (gone) out.errors++; });
+                m.on('idle', () => { if (gone) out.idles.push([new Set(out.drawn.map(d => d.slice(0, -1))).size, end && Math.round(performance.now() - end)]); });
+                // (As the demo page does: the resolver gives the image again when the new engine asks for it.)
+                m.setMissingStyleImageResolver(name => { if (gone) { out.asked++; } return m.addImage(name, images[name]); });
+                for (const name in images) m.addImage(name, images[name]).catch(() => {});
+                if (!falls) {
+                    await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+                    await wait(300);
+                    m.once('webglcontextlost', begin);
+                    if (mode === 'main') m.getCanvas().getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
+                    else for (const w of workers) w.postMessage('lose-5058');
+                }
+                for (let i = 0; i < 500 && !(out.idles.length && out.drawn.includes(last)); i++) await wait(50);
+                await wait(500);
+                clearInterval(timer);
+                out.renderer = m.renderer;
+                m.remove(); el.remove();
+                return out;
+            };
+            try {
+                const eight = Object.fromEntries(Array.from({length: 8}, (_, i) => [`i${i}`, svg(`i${i}`)]));
+                let v = 0;
+                return {
+                    eight: await run(eight, 'i70', name => name === 'i3' ? Promise.reject(new Error('no')) : 100 * (+name.slice(1) + 1)),
+                    changing: await run({moving: svg('moving'), late: svg('late'), still: svg('still')}, 'still0', (name, version) => name === 'still' ? 2000 : name === 'late' && version === '1' ? 700 : 100,
+                        m => { m.addImage('late', svg('late', 1)); return setInterval(() => m.addImage('moving', svg('moving', ++v % 10)), 50); }),
+                };
+            } finally { proto.drawImage = draw; HTMLImageElement.prototype.decode = decode; }
+        }, [mode, falls]);
+        const {eight, changing} = again;
+        check(names[0], eight.most === 8 && new Set(eight.drawn).size === 7 && !eight.drawn.includes('i30') && eight.errors > 0, JSON.stringify(eight));
+        check(names[1], changing.drawn.filter(d => d.startsWith('late')).at(-1) === 'late1', JSON.stringify(changing));
+    }
 }
