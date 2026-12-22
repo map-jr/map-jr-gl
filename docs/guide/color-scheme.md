@@ -137,7 +137,7 @@ const routeLayer = {
 ```
 
 This route is light red when the scheme is dark, and dark red when the scheme is light. The expression works in your own
-`layers` and in a style that you write. Map Jr. styles such as `elevation-zero.json` use it for their colors.
+`layers` and in a style that you write. Map Jr. Styles such as `elevation-zero.json` use it for their colors.
 
 When the scheme changes, the map keeps the style and draws it with the other colors. The controls and popups change too.
 

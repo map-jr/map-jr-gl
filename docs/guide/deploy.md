@@ -12,8 +12,8 @@ console before you deploy. A page without a build step gets the checks from the 
 
 ## Allow the map in a Content Security Policy
 
-A Content Security Policy is a header that lists what a page can load. This policy allows a map with the styles of Map
-Jr.:
+A Content Security Policy is a header that lists what a page can load. This policy allows a map with
+[Map Jr. Styles](https://map-jr.org/styles):
 
 ```http
 Content-Security-Policy:
