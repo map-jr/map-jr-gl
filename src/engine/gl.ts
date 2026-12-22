@@ -2797,7 +2797,7 @@ export class GLRenderer {
             }
             for (let k = 1; k + 1 < q.length; k++) for (const v of [q[0], q[k], q[k + 1]]) vertex(v[0], v[1], v[2], v[3], alpha, tint, v[4]);
         };
-        const plain = [0, 0, 0, -1], still2 = [0, 0, 0, -2];
+        const still2 = [0, 0, 0, -2];
         for (let c = 0; c + 1 < cuts.length; c++) {
             starts.push(o);
             for (let j = cuts[c]; j < cuts[c + 1]; j++) {
@@ -2837,7 +2837,7 @@ export class GLRenderer {
                 // pixel ratio such as 1.1 sits up to half a device pixel off (#3968).
                 // An axis that `icon-text-fit` stretches is not snapped either: its size is a fraction of a pixel, and moving
                 // its top or left edge would move its bottom or right edge and its stretch cuts by up to one pixel (#3958).
-                const col = i.color ? P[5] ?? i.color : !glide && sharp ? still2 : fit || ex ? [sx, sy, sw * 4096 + sh, -4] : plain, hw = i.w / 2, hh = i.h / 2;
+                const col = i.color ? P[5] ?? i.color : !glide && sharp ? still2 : [sx, sy, sw * 4096 + sh, -4], hw = i.w / 2, hh = i.h / 2;
                 const ox = up && !i.gx ? snap(i.x - hw) - (i.x - hw) : 0, oy = up && !i.gy ? snap(i.y - hh) - (i.y - hh) : 0;
                 const x = i.x + ox, y = i.y + oy;
                 // (On the globe a point of the icon is between its corners, which `groundCorners` projected: x, y, w and the side times w.)

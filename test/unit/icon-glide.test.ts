@@ -53,8 +53,9 @@ for (const dpr of [1, 2]) {
         }
         const range = Math.max(...offsets) - Math.min(...offsets);
         assert.ok(range < 1e-3, `the text moves by ${range.toFixed(3)} pixels against its icon: ${offsets.map(v => v.toFixed(3)).join(', ')}`);
-        // (An icon off the pixel grid is filtered: a read of single texels would move its picture by whole pixels.)
-        assert.ok(tints.every(t => t === -1), `the icon is filtered while the map moves (tints ${tints.join(', ')})`);
+        // (An icon off the pixel grid is filtered: a read of single texels would move its picture by whole pixels. The tint -4 is a filtered icon with a
+        // transparent border of one texel, #5035.)
+        assert.ok(tints.every(t => t === -4), `the icon is filtered while the map moves (tints ${tints.join(', ')})`);
     });
 
     test(`at rest, the icon of a label with text is on whole device pixels and reads single texels (device pixel ratio ${dpr})`, async () => {
@@ -82,7 +83,9 @@ test('at rest, an icon whose image is not at the pixel ratio of the map is drawn
     const {layer, label: p} = place(false);
     for (const d of [0.03, 0.33, 0.73]) {
         const q = moved(p, d), {icon, tint} = await corners(layer, q, 1.1, false, 1);
-        assert.ok(Math.abs(icon - (q.icon.x - q.icon.w / 2)) < 1e-3, `the corner of the icon is at ${icon} pixels, and its place is ${q.icon.x - q.icon.w / 2}`);
-        assert.equal(tint, -1, 'the icon is filtered');
+        // (The quad has a transparent border of one pixel of the image, #5035.)
+        const place = q.icon.x - q.icon.w / 2 - 1;
+        assert.ok(Math.abs(icon - place) < 1e-3, `the corner of the icon with its border is at ${icon} pixels, and its place is ${place}`);
+        assert.equal(tint, -4, 'the icon is filtered');
     }
 });
