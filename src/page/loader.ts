@@ -3,7 +3,7 @@
  * next to this module. Everything can be overridden per map or globally with `configure()`.
  */
 import type {Renderer} from './host.ts';
-import {LOSE_CONTEXT, RARE_LAYERS, hasSpace} from '../engine/gl-names.ts';
+import {LOSE_CONTEXT, rareLayer, hasSpace} from '../engine/gl-names.ts';
 import {flatName, globeStops, typeOf} from '../geo/geo.ts';
 import {trustedScriptURL} from './trusted.ts';
 import {isPmtiles} from '../style/pmtiles-url.ts';
@@ -154,7 +154,7 @@ export function prefetchParts(o: LoadOptions, style: {sources?: Record<string, {
     const names: string[] = Object.values(style?.sources ?? {}).map(s => s?.type === 'geojson' ? 'geojson' : s?.type === 'contour' ? 'dem'
         : typeof s?.url === 'string' && isPmtiles(s.url) || (Array.isArray(s?.tiles) ? s.tiles : []).some(u => typeof u === 'string' && u.startsWith('pmtiles://')) ? 'pmtiles' : s?.encoding === 'mlt' ? 'mlt' : '');
     if (style?.terrain && engineWorker) names.push('dem');
-    if (engineWorker && Array.isArray(style?.layers) && style.layers.some(l => RARE_LAYERS.test(l?.type))) names.push('layers');
+    if (engineWorker && Array.isArray(style?.layers) && style.layers.some(rareLayer)) names.push('layers');
     // (The tile workers cut the tiles of a globe with the part `subdivide`, also when the engine is on the page.)
     const type = typeOf(style?.projection);
     if (globeStops(type)) names.push('subdivide', ...engineWorker ? ['globe', ...flatName(type) ? ['reproject'] : []] : []);

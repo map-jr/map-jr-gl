@@ -1063,6 +1063,7 @@ export function svgParts(s: SVGScene): SVGParts {
         op[0] = !L.p.opacity || L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom);
         const p = L.p, opacity = op[0], dem = L.type === 'hillshade' || L.type === 'color-relief', image = L.type === 'raster' || dem, key = dem ? HILLSHADE + L.id : L.source!;
         const uniform = !p.color || p.color.dd ? null : p.color.eval(zoom) as RGBA;
+        if (L.type === 'raster' && L.paint?.['raster-color'] != null) { s.skipped?.(L.id, 'raster-color'); continue; } // drawn by the client only (#4106)
         if (L.type === 'line' && (p.pattern.dd || p.pattern.eval(zoom))) { s.skipped?.(L.id, 'line-pattern'); continue; } // a pattern along a line is not drawn in SVG output
         // (A fill or a fill-extrusion with an image pattern: the name of each batch, or of the layer.)
         const patterned = (L.type === 'fill' || L.type === 'fill-extrusion') && !!(p.pattern.dd || p.pattern.eval(zoom));

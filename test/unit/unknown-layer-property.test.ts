@@ -10,10 +10,13 @@ import {check, layerProperties, zoomCurveErrors, type Checked} from '../../src/p
 const require = createRequire(createRequire(import.meta.url).resolve('maplibre-gl/package.json'));
 const spec = JSON.parse(readFileSync(require.resolve('@maplibre/maplibre-gl-style-spec/package.json').replace(/package\.json$/, 'dist/latest.json'), 'utf8'));
 
-test('the known properties of each layer type are those of the style specification', () => {
+// (The properties that this library adds to a layer type, which the specification does not have: #4106.)
+const added: Record<string, string[]> = {raster: ['raster-color', 'raster-color-mix', 'raster-color-range']};
+
+test('the known properties of each layer type are those of the style specification and those that this library adds', () => {
     for (const type of Object.keys(spec.layer.type.values)) {
         // (line-dash-offset is a property of this library, in both entries, #4362.)
-        const want = [...Object.keys(spec['paint_' + type] ?? {}), ...Object.keys(spec['layout_' + type] ?? {}), ...type === 'line' ? ['line-dash-offset'] : []].sort();
+        const want = [...Object.keys(spec['paint_' + type] ?? {}), ...Object.keys(spec['layout_' + type] ?? {}), ...added[type] ?? [], ...type === 'line' ? ['line-dash-offset'] : []].sort();
         assert.deepEqual([...new Set(layerProperties(type))].sort(), want, type);
     }
     assert.equal(layerProperties('custom'), undefined);

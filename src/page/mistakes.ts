@@ -111,6 +111,8 @@ texts[13814] = layer => `${layer}: "fill-extrusion-roof-shape" has no effect on 
 texts[33814] = (layer, property) => `${layer}: "${property}" ${property === 'fill-extrusion-roof-direction' ? 'is below 0 or above 360, so the map draws the roof as if the direction were not set. Write a bearing from 0 to 360 degrees' : 'is below 0, so the map draws the roof at its default height. Write a height of 0 or more'}. MapLibre GL JS rejects the style.`;
 texts[4420] = (layer, count) => `${layer}: "line-dasharray" has ${count} values, and the map draws the first 16. Write 16 values or fewer.`;
 texts[43814] = (layer, shape) => `${layer}: "fill-extrusion-roof-shape" is ${shape}, which is not a roof shape, so the map draws a flat roof. Write one of ${shapeNames}.`;
+texts[4106] = (layer, property) => `${layer}: "${property}" reads ["raster-value"], which has a value only in "raster-color" of a raster layer, so it is 0 here. Write ["raster-value"] only in "raster-color".`;
+texts[14106] = (layer, property) => `${layer}: "${property}" has no effect without "raster-color". Add "raster-color" with a ramp on ["raster-value"], or remove "${property}".`;
 texts[1139] = (where, near) => `${where}: a layer of this type has no such property in the style specification, so the map ignores it. ${near ? `Write "${near}".` : 'Check the name in the style specification, or remove it.'}`;
 texts[1748] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The map draws what it can, but MapLibre GL JS rejects the style. Correct it as the style specification requires.`;
 texts[3830] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The style specification does not allow this, so the map draws what it can. Correct it as the style specification requires.`;
@@ -510,7 +512,7 @@ const rootValues = {
 const differ = (a: unknown, b: unknown) => a !== b && JSON.stringify(a) !== JSON.stringify(b);
 /** The properties of the style specification that the map does not read (and so are not in `SPEC` of src/style/style.ts), by layer type. */
 const unread: Record<string, string> = {line: 'line-gradient', symbol: 'symbol-avoid-edges', heatmap: 'heatmap-color',
-    'color-relief': 'color-relief-color', 'fill-extrusion': 'fill-extrusion-ambient-occlusion-wall-intensity fill-extrusion-ambient-occlusion-wall-radius fill-extrusion-ambient-occlusion-ground-intensity fill-extrusion-ambient-occlusion-ground-radius'};
+    'color-relief': 'color-relief-color', raster: 'raster-color', 'fill-extrusion': 'fill-extrusion-ambient-occlusion-wall-intensity fill-extrusion-ambient-occlusion-wall-radius fill-extrusion-ambient-occlusion-ground-intensity fill-extrusion-ambient-occlusion-ground-radius'};
 /** The paint and layout properties of the style specification for the layer type `type` (with line-dash-offset of this library, #4362), or undefined for a type that the map does not know or that has none. */
 export const layerProperties = (type: string) => Object.hasOwn(SPEC, type) && type !== 'custom'
     ? [...Object.values(SPEC[type]).map(p => p[0]).filter(n => n !== 'heatmap-no-such-property'), 'visibility', ...unread[type]?.split(' ') ?? []] : undefined;
@@ -591,6 +593,11 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         unknownProperties(layers, (l, g, k, near, right) => right ? warn(1683, `the ${l.type} layer "${l.id}", ${g} property "${k}"`, right) : warn(1139, `the ${l.type} layer "${l.id}", ${g} property "${k}"`, near));
         // (Accepted, and read neither here nor by MapLibre GL JS 6.17: #1692.)
         for (const l of Array.isArray(layers) ? layers : []) if (l?.type === 'symbol' && l.layout?.['symbol-avoid-edges'] != null) warn(1692, `the symbol layer "${l.id}"`);
+        // (`raster-value` has a value only in `raster-color`, and `raster-color-mix` and `raster-color-range` act only with it: #4106.)
+        for (const l of Array.isArray(layers) ? layers : []) for (const g of ['paint', 'layout']) for (const k in l?.[g]) {
+            if (k !== 'raster-color' && (JSON.stringify(l[g][k]) ?? '').includes('["raster-value"]')) warn(4106, `the ${l.type} layer "${l.id}"`, k);
+            else if (/^raster-color-(mix|range)$/.test(k) && l.paint?.['raster-color'] == null) warn(14106, `the ${l.type} layer "${l.id}"`, k);
+        }
         // (The ambient occlusion of 27.3.0 is accepted and not drawn: #4498.)
         for (const l of Array.isArray(layers) ? layers : []) if (l?.type === 'fill-extrusion') for (const k in l.paint) if (k.startsWith('fill-extrusion-ambient-occlusion-') && !k.endsWith('-transition') && l.paint[k] != null) warn(4498, `the fill-extrusion layer "${l.id}"`, k);
         // (Vertical text stays horizontal on the ground of a tilted map: #1009.)
