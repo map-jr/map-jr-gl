@@ -258,7 +258,7 @@ when your own condition is true.
 | `update:colorScheme` | `'auto' \| 'light' \| 'dark'` | When a control sets the color scheme. With `v-model:color-scheme`, the prop follows. |
 | `click` | `{point: {x, y}, lngLat: [lng, lat], features}` | At each click on the map. `features` are those of `interactiveLayers` at the point. |
 | `featuredrag` | [`FeatureDrag`](description.md#onfeaturedrag) | While the user drags a feature of a draggable entry of `interactiveLayers`, with `phase` `start`, `move` and `end`. Write the new position into the prop `data` here. |
-| `hover` | `{point: {x, y}, lngLat: [lng, lat], features}` | When the features of `interactiveLayers` under the pointer change. `features` are the top one first. The position is that of the pointer, or its last one over the map after it has left. |
+| `hover` | `{point: {x, y}, lngLat: [lng, lat], features}` | At each move of the pointer over features of `interactiveLayers`, and once with `features: []` when it leaves them. `features` are the top one first. |
 | `load` | `MapInstance` | Once, when the style and the first tiles have loaded. The map is not yet idle then. |
 | `idle` | none | Each time the map has drawn everything and nothing moves. |
 | `followend` | none | When a drag or `moveTo` ends the follow of the prop `follow`. Set `follow` to `null` here (`@followend="follow = null"`). |
@@ -276,6 +276,15 @@ The component checks for a listener of `error` and of each of these events once,
 that is added later, for example in a `v-on` object that changes, is not called. To listen later, call `map.listen`
 on the map of the [template ref](#the-template-ref). `map.listen` also receives the events of the map named
 `click`, `load`, `idle` and `error`, whose values differ from those of the component events.
+
+The event `hover` comes at each move of the pointer while features of `interactiveLayers` are under it, with the new
+`point` and `lngLat`, so a popup at `lngLat` follows the pointer. It also comes when the features under the pointer
+change. When the pointer leaves the features or the map, the event comes once with `features: []`, and then not
+again until the pointer is over a feature. After the pointer has left the map, the position is its last one over the
+map.
+
+Each event has the features that the map found at its position, so an event can come a frame after its move. A
+listener of `hover` that is added later is called too.
 
 ### The slot
 

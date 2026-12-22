@@ -544,17 +544,17 @@ const MapJrComponent = defineComponent({
         const {map: host, state} = mapIn(el, spec, '<MapJr>', () => props.startOnVisible);
         provide(HOST, host);
         // The other events of the map, each one only when the component has a listener for it.
-        const listeners = getCurrentInstance()?.vnode.props ?? {};
+        const self = getCurrentInstance(), listeners = self?.vnode.props ?? {};
         // (`load` and `idle` come from the store of the map and not from a watcher: a watcher runs after both have
         // changed, and a listener of `load` would find the map idle already.)
         watch(host, map => {
             if (map) map.state.subscribe(s => s.loaded, v => { if (v) emit('load', map); });
             if (map) map.state.subscribe(s => s.idle, v => { if (v) emit('idle'); });
             if (map) for (const name of FORWARDED) { const event = name.replace('.', '') as 'move'; if (listeners['on' + event[0].toUpperCase() + event.slice(1)]) map.listen(name as 'move', e => emit(event, e)); }
+            // (`hover` comes at each move over the features, #5006, and reads the listeners of the current vnode; the map code
+            // has loaded when the map is there.)
+            if (map) void import('./page/vue-host.ts').then(m => m.watchHover(map.state, e => emit('hover', e), () => !!self?.vnode.props?.onHover));
         }, {immediate: true});
-        // (The position is `state.pointer`, and the last one over the map after the pointer has left.)
-        let at = {point: {x: 0, y: 0}, lngLat: [0, 0] as [number, number]};
-        watch(() => state.value?.hover, features => { if (features) { at = state.value!.pointer ?? at; emit('hover', {features, point: {...at.point}, lngLat: [...at.lngLat]}); } });
         // The members of the map, read when they are used. Before the map has loaded, the members are undefined; in the
         // development build, a method is a function that throws a message. (Functions are bound to the map, because Vue calls them on its
         // own proxy, and each one is bound once for each map, so that a read gives the same function again.)

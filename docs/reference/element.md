@@ -170,12 +170,17 @@ Each event of the map is a `CustomEvent` that bubbles, named `map-` and the name
 | `map-idle` | `null`, each time the camera is still and nothing loads. |
 | `map-click` | `{point, lngLat, features}`, with the features of `interactive-layers` at the point. |
 | `map-featuredrag` | [`FeatureDrag`](description.md#onfeaturedrag), while the user drags a feature of a draggable entry of `interactive-layers`, with `phase` `start`, `move` and `end`. Write the new position into the property `data` here. |
-| `map-hover` | `{point, lngLat, features}`, when the features under the pointer change. `features` are the top one first. The position is that of the pointer, or its last one over the map after it has left. |
+| `map-hover` | `{point, lngLat, features}`, at each move of the pointer over features of `interactive-layers`, and once with `features: []` when it leaves them. `features` are the top one first. |
 | `map-viewchange` | The view, `{center, zoom, bearing, pitch, bounds}`: once with the first view before `map-load`, and then at each change of the view. |
 | `map-colorschemechange` | The `colorScheme` that the control `colorScheme()` set. |
 | `map-followend` | `null`, when a drag or `moveTo` ends the follow of the property `follow`. Set `follow` to `null` here. |
 | `map-error` | Each error of the map, an `Error`. When the error belongs to a source, such as a tile or a GeoJSON URL that does not load, the `Error` has the property `sourceId` with the id of that source. |
 | `map-` and the name of each other event | The event object of [`listen`](map.md#listen): `map-moveend`, `map-sourcedata` and the others. `style.load` is `map-styleload`. |
+
+`map-hover` comes at each move of the pointer while features of `interactive-layers` are under it, with the new
+`point` and `lngLat`, so a popup at `lngLat` follows the pointer. It also comes when the features under the pointer
+change. When the pointer leaves the features or the map, it comes once with `features: []`, and then not again until
+the pointer is over a feature. After the pointer has left the map, the position is its last one over the map.
 
 The element writes each error to the console, unless a listener of `map-error` calls `event.preventDefault()`.
 
