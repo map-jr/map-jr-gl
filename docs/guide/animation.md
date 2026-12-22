@@ -1,14 +1,12 @@
 # Animation
 
-A map can show something that moves, such as a bus or a delivery. Its position usually arrives every few seconds. The map
-moves the point smoothly from each position to the next, so that the point does not jump. You pass the new positions, and
-the map draws every frame in between.
+A map can show something that moves, such as a bus or a delivery. When a new position arrives, the point moves
+there smoothly and does not jump.
 
 The map can also repeat an effect on a layer. For example, a circle that pulses draws attention to a place, and moving
 dashes show the direction of a route.
 
-The options on this page work with `createMap`, Vue, React, Svelte and `<map-jr>`. The MapLibre compat entry does not
-have these options.
+These options work with `createMap`, Vue, React, Svelte and `<map-jr>`, but not with the MapLibre compat entry.
 
 ## Move a point smoothly
 
@@ -163,8 +161,9 @@ export default function BusMap() {
 }
 ```
 
-Set `glide` to the time between two positions, in milliseconds. The bus then arrives at one position when the next position
-comes in, and it never stops on the way.
+`glide` is the time that the bus takes to move to a new position, in milliseconds. This bus sends a position every second, so
+`glide` is 1000. The bus then reaches each position when the next position arrives, and it moves without a stop. For a bus
+that sends a position every 5 seconds, set `glide` to 5000.
 
 The `id` of the feature tells the map which bus moved, so each bus needs an `id` that stays the same. You can send many
 buses at once, as a `FeatureCollection`.
