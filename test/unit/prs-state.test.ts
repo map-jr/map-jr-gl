@@ -2,7 +2,11 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 // @ts-expect-error (a plain module of the agent tools, without types)
-import {headState, outOfQueue} from '../../scripts/agents/prs.mjs';
+import * as prs from '../../scripts/agents/prs.mjs';
+// @ts-expect-error (a plain module of the agent tools, without types)
+import {prAction} from '../../scripts/agents/dispatch.mjs';
+
+const {headState, outOfQueue} = prs;
 
 type Job = {name: string, status: string, conclusion: string | null};
 const done = (name: string, conclusion = 'success'): Job => ({name, status: 'completed', conclusion});
@@ -13,6 +17,7 @@ const parts = ['browser-interact-main', 'browser-interact-main-slow', 'browser-i
 function api(runs: {id: number, status: string}[], jobs: Job[]) {
     return (path: string) => {
         if (path.startsWith('actions/workflows/ci.yml/runs?event=pull_request&head_sha=abc&')) return {workflow_runs: runs};
+        if (path.startsWith('actions/runs?head_sha=abc&')) return {workflow_runs: []};
         if (runs.length && path.startsWith(`actions/runs/${runs[0].id}/jobs?`)) return {jobs};
         throw new Error(`unexpected path ${path}`);
     };
@@ -41,6 +46,53 @@ test('prs: a failed or cancelled job, or a finished run without a gating job, is
     assert.equal(headState('abc', api([{id: 1, status: 'completed'}], [done('changes'), done('checks', 'failure'), done('nuxt'), done('render', 'skipped')])).text,
         'failed: checks');
     assert.equal(headState('abc', api([{id: 1, status: 'completed'}], [])).text, 'failed: checks, nuxt');
+});
+
+type Run = {id: number, status?: string, conclusion?: string | null, at: string, jobs: Job[]};
+
+/** REST answers for a head with a green CI run and the given runs of the workflow Docs site, newest first. */
+function withSite(site: Run[], ci: Job[] = [done('changes'), done('checks'), done('nuxt')]) {
+    const green = api([{id: 1, status: 'completed'}], ci);
+    return (path: string) => {
+        const id = /^actions\/runs\/(\d+)\/jobs\?/.exec(path)?.[1];
+        if (path.startsWith('actions/runs?head_sha=abc&')) return {workflow_runs: [
+            {id: 1, workflow_id: 10, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success', run_started_at: '00:01'},
+            ...site.map(r => ({id: r.id, workflow_id: 20, path: '.github/workflows/site.yml', name: 'Docs site', status: r.status ?? 'completed', conclusion: r.conclusion === undefined ? 'success' : r.conclusion, run_started_at: r.at})),
+        ]};
+        if (id && +id !== 1) return {jobs: site.find(r => r.id === +id)!.jobs};
+        return green(path);
+    };
+}
+
+const failedSite: Run = {id: 2, conclusion: 'failure', at: '00:01', jobs: [done('changes'), done('site', 'failure')]};
+
+test('prs: a failed job of another workflow is named and stops the auto-merge action (#5028)', () => {
+    // The fault: #5027 read "green" while the job `site` of Docs site had failed.
+    const s = headState('abc', withSite([failedSite]));
+    assert.deepEqual(s, {done: true, empty: false, text: 'green, but site failed'});
+    assert.equal(prAction({ci: s.text, mergeable_state: 'clean', auto_merge: false}), 'send the failure to its author');
+    assert.equal(headState('abc', withSite([failedSite], [done('checks', 'failure'), done('nuxt')])).text, 'failed: checks, site');
+});
+
+test('prs: of two jobs of one workflow with the same name, the newest one that was not skipped counts (#5028)', () => {
+    const newer = (conclusion: string, status = 'completed'): Run => ({id: 3, status, conclusion: status === 'completed' ? 'success' : null, at: '00:30', jobs: [done('changes'), done('site', conclusion)]});
+    assert.equal(headState('abc', withSite([newer('success'), failedSite])).text, 'green', 'a newer run passed');
+    // A label that builds nothing starts a run that skips `site`.
+    assert.equal(headState('abc', withSite([newer('skipped'), failedSite])).text, 'green, but site failed');
+    const cancelled: Run = {id: 2, conclusion: 'cancelled', at: '00:01', jobs: [done('site', 'cancelled')]};
+    assert.equal(headState('abc', withSite([newer('success'), cancelled])).text, 'green', 'cancelled and replaced');
+    assert.equal(headState('abc', withSite([{id: 3, status: 'queued', conclusion: null, at: '00:30', jobs: []}, cancelled])).text, 'green', 'replaced by a run with no job yet');
+    assert.equal(headState('abc', withSite([cancelled])).text, 'green, but site failed', 'cancelled and not replaced');
+    assert.equal(headState('abc', withSite([{id: 2, conclusion: 'startup_failure', at: '00:01', jobs: []}])).text, 'green, but Docs site failed');
+});
+
+test('prs: --watch prints a line when a job of another workflow fails after CI finished (#5028)', () => {
+    const state = (text: string, finished = true) => ({done: finished, text});
+    assert.equal(prs.isNews(state('green'), state('green, but site failed')), true);
+    assert.equal(prs.isNews(state('green, but site failed'), state('green, but site failed')), false);
+    assert.equal(prs.isNews(state('green, but site failed'), state('green')), true, 'the job passed when run again');
+    assert.equal(prs.isNews(state('CI pending (1 of 3 jobs done)', false), state('CI pending (2 of 3 jobs done), but site failed', false)), true);
+    assert.equal(prs.isNews(state('CI pending (2 of 3 jobs done), but site failed', false), state('CI pending (3 of 4 jobs done), but site failed', false)), false);
 });
 
 test('prs: a green pull request with auto-merge on that stays out of the queue for 30 minutes is reported (#3287)', () => {

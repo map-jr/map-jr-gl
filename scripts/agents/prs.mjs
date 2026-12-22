@@ -4,9 +4,12 @@
 //                                          the CI run of a push to main) finishes; it runs until it is stopped
 // A head is green only when the latest run of the workflow `CI` for it has the jobs that a pull request runs (`checks`
 // and `nuxt`; the `browser-*` jobs and `render` run in the merge queue, #3558) and each of its jobs has passed or was skipped. The summary job
-// `browser` does not count (#1602), and other workflows (`Docs site`) never make a head green (#2052).
+// `browser` does not count (#1602), and other workflows (`Docs site`) never make a head green (#2052). A failed job of
+// another workflow is named: "green, but site failed" (#5028). Of two jobs of one workflow with the same name, the newest
+// one that was not skipped counts. A job of another workflow that still runs does not hold the line back.
 // A line reads "#525 ci/519-browser-jobs 1a2b3c4d green", "... failed: browser-host-main", "... CI pending (3 of 6
-// jobs done)" or "... CI pending (no run yet)". In --watch, a head that still has no CI run after 5 minutes gets one
+// jobs done)" or "... CI pending (no run yet)". In --watch, a line also comes when a job of another workflow fails, and
+// again when it passes after that. In --watch, a head that still has no CI run after 5 minutes gets one
 // line "... CI missing": GitHub can skip the event of a pull request, and closing and opening the pull request again
 // starts CI.
 // A pull request that is green, has auto-merge on and has not been in the merge queue for 30 minutes since it turned
@@ -38,10 +41,61 @@ const ok = new Set(['success', 'skipped', 'neutral']), summary = 'browser';
 const gates = ['checks', 'nuxt'];
 
 /**
- * The state of the CI run of a pull request head: pending, green or failed (with the names of the jobs). `api(path)`
- * answers a REST path of the repository; the unit test passes fixed answers.
+ * The names of the failed jobs of the workflows other than CI for a head. For each name in a workflow, the newest job
+ * that was not skipped counts: a run that a label starts skips `site` and must not hide its failure. A cancelled job
+ * does not count while a newer run of its workflow has not finished.
+ */
+function failedElsewhere(sha, api) {
+    const workflows = new Map(), failed = new Set();
+    for (const run of api(`actions/runs?head_sha=${sha}&per_page=100`).workflow_runs ?? []) {
+        if (run.path === '.github/workflows/ci.yml') continue;
+        if (!workflows.has(run.workflow_id)) workflows.set(run.workflow_id, []);
+        workflows.get(run.workflow_id).push(run);
+    }
+    for (const runs of workflows.values()) {
+        // A run that was started again keeps its id and its creation time, and gets a new start time.
+        runs.sort((a, b) => b.run_started_at.localeCompare(a.run_started_at));
+        // The oldest run that can have a failed job; the runs before it need no request.
+        const last = runs.findLastIndex(r => r.status !== 'completed' || !ok.has(r.conclusion));
+        const seen = new Set();
+        let replacing = false;
+        for (const [i, run] of runs.slice(0, last + 1).entries()) {
+            const jobs = api(`actions/runs/${run.id}/jobs?per_page=100`).jobs;
+            // A workflow file with a fault gives a failed run with no job.
+            if (!i && !jobs.length && ['failure', 'startup_failure'].includes(run.conclusion)) failed.add(run.name);
+            for (const j of jobs) {
+                if (j.conclusion === 'skipped' || seen.has(j.name)) continue;
+                seen.add(j.name);
+                if (j.status === 'completed' && !ok.has(j.conclusion) && !(j.conclusion === 'cancelled' && replacing)) failed.add(j.name);
+            }
+            replacing ||= run.status !== 'completed';
+        }
+    }
+    return [...failed];
+}
+
+/**
+ * The state of a pull request head: the CI run is pending, green or failed (with the names of the jobs), and the failed
+ * jobs of other workflows are named. `done` tells whether the CI run has finished. `api(path)` answers a REST path of
+ * the repository; the unit test passes fixed answers.
  */
 export function headState(sha, api) {
+    const state = ciState(sha, api), other = failedElsewhere(sha, api);
+    if (!other.length) return state;
+    const names = other.join(', ');
+    return {...state, text: state.text.startsWith('failed: ') ? `${state.text}, ${names}` : `${state.text}, but ${names} failed`};
+}
+
+/** Whether the text of a head state names a failed job. */
+export const hasFailure = text => text.startsWith('failed') || text.endsWith(' failed');
+
+const otherFailure = text => / but (.*) failed$/.exec(text ?? '')?.[1] ?? '';
+
+/** Whether --watch prints a line: CI finished, a finished result changed, or a job of another workflow failed. */
+export const isNews = (before, now) => now.done ? !before?.done || before.text !== now.text
+    : !!otherFailure(now.text) && otherFailure(now.text) !== otherFailure(before?.text);
+
+function ciState(sha, api) {
     // The newest run first; a run started again keeps its id, and the jobs of its latest attempt are listed.
     const [run] = api(`actions/workflows/ci.yml/runs?event=pull_request&head_sha=${sha}&per_page=5`).workflow_runs ?? [];
     if (!run) return {done: false, empty: true, text: 'CI pending (no run yet)'};
@@ -123,7 +177,7 @@ async function main() {
                 const before = seen.get(key);
                 if (!first.has(key)) first.set(key, Date.now());
                 if (s.stuck) { if (!before) console.log(`${stamp()} ${s.line}`); continue; }
-                if (s.done && !before?.done) console.log(`${stamp()} ${s.line}`);
+                if (isNews(before, s)) console.log(`${stamp()} ${s.line}`);
                 else if (!before) console.log(`${stamp()} ${s.line} (new head)`);
                 if (s.empty && !warned.has(key) && Date.now() - first.get(key) > 5 * 60_000) {
                     warned.add(key);

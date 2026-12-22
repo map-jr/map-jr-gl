@@ -23,7 +23,7 @@
 // It needs `gh` with access to the repository and uses only REST (`gh api`): GraphQL is blocked in cloud sessions.
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {headState} from './prs.mjs';
+import {hasFailure, headState} from './prs.mjs';
 
 const HELP = `Usage: node scripts/agents/dispatch.mjs [--json] [--repo owner/name] [--help]
 Prints the plan of the coordinator: the open pull requests with their action, the cluster issues
@@ -168,7 +168,7 @@ export function sessionId(body) {
 export function prAction(pr) {
     if (pr.branch?.startsWith('draft/')) return 'parked draft: do not merge';
     if (pr.mergeable_state === 'dirty') return 'merge main';
-    if (pr.ci.startsWith('failed')) return 'send the failure to its author';
+    if (hasFailure(pr.ci)) return 'send the failure to its author';
     if (pr.queued) return 'in the merge queue';
     if (pr.ci === 'green' && !pr.auto_merge) return 'read the diff and turn on auto-merge';
     if (pr.ci === 'green') return 'in the queue (auto-merge on)';
