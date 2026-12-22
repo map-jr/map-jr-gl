@@ -1212,6 +1212,30 @@ for (const renderer of renderers) {
         check(`[${renderer}] projection: the description replaces the projection of the style, null gives it back, and globe() switches it`,
             JSON.stringify(projection) === JSON.stringify({start: 'globe', cleared: 'vertical-perspective', mercator: 'mercator', again: 'mercator', clicked: 'globe', kept: 'globe', events: ['globe', 'vertical-perspective', 'mercator', 'globe']}), JSON.stringify(projection));
 
+        // An overlay takes its place on the flat map when the projection changes, without a movement of the map.
+        const switched = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
+            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]};
+            const host = t.lib.createMap(el, {style, projection: {type: 'globe'}, renderer, attribution: false, initialView: {center: [0, 0], zoom: 1}});
+            for (let i = 0; i < 100 && !host.state.get().idle; i++) await new Promise(r => setTimeout(r, 50));
+            const at = [60, 40], pin = document.createElement('div');
+            pin.style.cssText = 'width:10px;height:10px';
+            host.overlay(pin, {lngLat: at});
+            const off = () => {
+                const p = pin.getBoundingClientRect(), m = el.getBoundingClientRect(), {x, y} = host._map.project(at);
+                return Math.round(Math.hypot(p.x + p.width / 2 - m.x - x, p.y + p.height / 2 - m.y - y));
+            };
+            const before = pin.getBoundingClientRect().x, out = {globe: off()};
+            host.patch({projection: {type: 'mercator'}});
+            await new Promise(r => setTimeout(r, 1500));
+            out.flat = off();
+            out.moved = Math.abs(pin.getBoundingClientRect().x - before) > 5;
+            host.destroy(); el.remove();
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        check(`[${renderer}] projection: a marker takes its place on the flat map after a switch from the globe, without a movement`,
+            switched.globe <= 1 && switched.flat <= 1 && switched.moved, JSON.stringify(switched));
+
         // 3b1. The projection `identity` of MapLibre GL JS 6 (#1729): x is the longitude and y the latitude, tile 0/0/0
         // spans -90..90. Two maps on one page, one in `identity` and one in Mercator, each keep their own: a point of a
         // GeoJSON source is drawn and found where its projection puts it, and the tile workers give its position back.
