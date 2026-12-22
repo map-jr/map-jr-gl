@@ -317,8 +317,23 @@ export class Transform {
     /** The projection (see `Proj`). */
     proj: Proj = MERCATOR;
     /** The world position of the map center (see `Proj`). */
-    get mx() { return this.proj.x(this.lng, this.lat); }
-    get my() { return this.proj.y(this.lng, this.lat); }
+    get mx() { return this.terms.mx; }
+    get my() { return this.terms.my; }
+    /**
+     * What the fields of the camera give: the world position of the center, the size of the world, the distance of the
+     * camera, the pixels per meter, and the cosines and sines of the angle and the pitch. They are worked out again only
+     * when a field has changed, because a frame projects thousands of points with one camera. (A copy of a transform by
+     * `Object.assign` shares the object, so it is never written to.)
+     */
+    private kept?: ReturnType<Transform['termsNow']>;
+    protected get terms() {
+        const k = this.kept;
+        return k && k.zoom === this.zoom && k.lng === this.lng && k.lat === this.lat && k.bearing === this.bearing && k.pitch === this.pitch && k.height === this.height && k.fov === this.fov && k.proj === this.proj ? k : this.kept = this.termsNow();
+    }
+    private termsNow() {
+        const {zoom, lng, lat, bearing, pitch, height, fov, proj} = this, ws = TILE_SIZE * 2 ** zoom, a = this.angle, p = pitch * Math.PI / 180;
+        return {zoom, lng, lat, bearing, pitch, height, fov, proj, ws, mx: proj.x(lng, lat), my: proj.y(lng, lat), d: 0.5 / Math.tan(fov / 2) * height, ppm: ws / proj.m(lat), cos: Math.cos(a), sin: Math.sin(a), cp: Math.cos(p), sp: Math.sin(p)};
+    }
     /** Raster tiles are filtered anisotropically when the pitch is above this many degrees (`setAnisotropicFilterPitch`). */
     aniso = 20;
     /** `scaleFactor` of the description (#4105): text and icons are drawn and placed this many times larger. */
@@ -375,7 +390,7 @@ export class Transform {
     /** How much of a globe is drawn at this zoom: 1 is the globe, 0 is Mercator (and always 0 until globe.ts has loaded). */
     get globeness() { return this.globe ? globenessAt(this.globeStops, this.zoom) : 0; }
 
-    get worldSize() { return TILE_SIZE * 2 ** this.zoom; }
+    get worldSize() { return this.terms.ws; }
     protected get angle() { return -this.bearing * Math.PI / 180; }
     /** The angle on the screen, in degrees, by which the map is turned with the bearing and the roll at a pitch of 0. */
     get turn() { return this.bearing + this.roll; }
@@ -505,9 +520,9 @@ export class Transform {
     /** The vertical field of view in radians: 36.87 degrees by default, as in MapLibre GL JS (`setVerticalFieldOfView` of the compat entry). */
     fov = FOV;
     /** Distance from the camera to the map center in pixels, from the vertical field of view. */
-    get cameraDistance() { return 0.5 / Math.tan(this.fov / 2) * this.height; }
+    get cameraDistance() { return this.terms.d; }
     /** Pixels per meter of height at the map center. */
-    get pixelsPerMetre() { return this.worldSize / this.proj.m(this.lat); }
+    get pixelsPerMetre() { return this.terms.ppm; }
 
     /**
      * The camera model, shared by every projection below. A point (dx, dy) pixels from the center on the map plane
@@ -515,12 +530,11 @@ export class Transform {
      * `cameraDistance` away, then turned by the roll about the map center on the screen. With no pitch this reduces to the plain 2D rotation.
      * `tileProjector` repeats these steps for many points: change both together.
      */
-    protected view(dx: number, dy: number, z = 0, out?: [number, number, number]): [number, number, number] {
-        const a = this.angle, cos = Math.cos(a), sin = Math.sin(a), p = this.pitch * Math.PI / 180, d = this.cameraDistance;
-        const rx = cos * dx - sin * dy, ry = sin * dx + cos * dy;
-        const depth = d - ry * Math.sin(p) - z * Math.cos(p), k = d / depth;
+    protected view(dx: number, dy: number, z = 0, out?: [number, number, number], terms = this.terms): [number, number, number] {
+        const {cos, sin, cp, sp, d} = terms, rx = cos * dx - sin * dy, ry = sin * dx + cos * dy;
+        const depth = d - ry * sp - z * cp, k = d / depth;
         const o = out ?? [0, 0, 0];
-        let x = rx * k, y = (ry * Math.cos(p) - z * Math.sin(p)) * k;
+        let x = rx * k, y = (ry * cp - z * sp) * k;
         if (this.roll) [x, y] = this.rolled(x, y);
         o[0] = x + this.cx; o[1] = y + this.cy; o[2] = depth;
         return o;
