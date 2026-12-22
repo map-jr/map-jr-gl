@@ -2,6 +2,7 @@
 import {ref, useTemplateRef} from 'vue';
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 
+// The template ref has the methods of the map.
 const map = useTemplateRef('map');
 const answer = ref('Click the map to list what is there.');
 let clicks = 0;

@@ -93,6 +93,7 @@ function showBrooklyn() {
 
 ```js uses=map [MapLibre]
 function showBrooklyn() {
+  // The default duration of easeTo is 500 milliseconds.
   map.easeTo({center: [-73.9903, 40.6928], zoom: 15, duration: 800});
 }
 ```
@@ -115,8 +116,7 @@ function showBrooklyn() {
 }
 ```
 
-The movement takes `duration` milliseconds. With `createMap`, Vue or React, the map jumps to the place when you leave
-out `duration`.
+The movement takes `duration` milliseconds. When you leave out `duration`, the map jumps to the place.
 
 Leave out each value that should stay the same. For example, with only `zoom: 15`, the map goes to zoom level 15 and
 keeps its center.
@@ -172,6 +172,7 @@ map.fitBounds([-74.019, 40.693, -73.978, 40.715], {
 **MapLibre**
 
 ```js uses=map [MapLibre]
+// To start with this box, pass bounds and fitBoundsOptions to Map.
 map.fitBounds([-74.019, 40.693, -73.978, 40.715], {
   padding: 40,
   duration: 800,
@@ -205,8 +206,7 @@ function showAll() {
 The box is `[west, south, east, north]`. The code leaves a space of 40 pixels around the box, so that a marker at the
 edge of the box is not cut off.
 
-To show the box when the map starts, set `bounds` and `fitPadding` in `initialView`. With the MapLibre compat entry, set
-the options `bounds` and `fitBoundsOptions` of `Map` instead.
+To show the box when the map starts, set `bounds` and `fitPadding` in `initialView`.
 
 ## Limit where people can go
 

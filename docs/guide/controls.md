@@ -241,6 +241,8 @@ map.patch({
 ```js uses=map [MapLibre]
 import {ScaleControl} from '@map-jr/map-jr-gl/maplibre-compat';
 
+// Keep the control in a variable, to change it later or to remove it with
+// map.removeControl(scaleBar).
 const scaleBar = new ScaleControl();
 map.addControl(scaleBar, 'bottom-left');
 
@@ -286,11 +288,7 @@ function StoreMap() {
 }
 ```
 
-With `createMap`, Vue or React, `controls` is always the complete list. The map removes a control that is not in the new
-list.
-
-With the MapLibre compat entry, keep the control in a variable when you add it. You need this variable to change the
-control, or to remove it with `map.removeControl`.
+`controls` is always the complete list. The map removes a control that is not in the new list.
 
 ## Translate the labels
 
@@ -330,8 +328,7 @@ This map has a button that changes the style, and the text below the map shows t
 go through the three styles.
 
 `custom` places any element of your page in a corner of the map. Its `key` is a name of your choice. When you pass a new
-list with the same `key`, the map keeps the button. With the MapLibre compat entry, use an object with the methods
-`onAdd` and `onRemove` instead of `custom`.
+list with the same `key`, the map keeps the button.
 
 <!-- example:control:start -->
 **Map Jr**
@@ -381,6 +378,7 @@ const styles = ['elevation-zero', 'openfreemap-positron', 'openfreemap-dark'];
 const styleUrl = name => `https://styles.map-jr.org/1/${name}.json`;
 let current = 0;
 
+// Your own control is an object with the methods onAdd and onRemove.
 class NextStyleControl {
   onAdd(map) {
     this.container = document.createElement('div');

@@ -79,6 +79,7 @@ map.on('load', () => {
   });
 });
 
+// Only a click on a feature of the layer stations calls this function.
 map.on('click', 'stations', event => {
   alert(`${event.features[0].properties.bikes} bikes`);
 });
@@ -181,9 +182,8 @@ export default function Stations() {
 `event.features` lists the stations under the pointer, with the top station first. The fields of a station are in its
 `properties`, and `event.lngLat` is the position of the click.
 
-With `createMap`, Vue or React, `interactiveLayers` lists the layers that people can click. A click that misses every
-station also calls the function, with an empty `event.features`, so the code checks that there is a `station`. With the
-MapLibre compat entry, the second argument of `map.on` names the layer that people can click.
+`interactiveLayers` lists the layers that people can click. A click that misses every station also calls the function,
+with an empty `event.features`, so the code checks that there is a `station`.
 
 ## Highlight the feature under the pointer
 
@@ -214,6 +214,7 @@ map.patch({hoverState: true});
 **MapLibre**
 
 ```js uses=map [MapLibre]
+// hoverState is an option of createMap. This code sets the state itself.
 let hovered = null;
 
 map.on('mousemove', 'stations', event => {
@@ -256,8 +257,8 @@ function setHovered(id) {
 />
 ```
 
-With `createMap`, Vue or React, `hoverState` turns `hover` on for the feature under the pointer, in every layer that
-`interactiveLayers` lists. When the pointer leaves the feature, `hoverState` turns `hover` off again.
+`hoverState` turns `hover` on for the feature under the pointer, in every layer that `interactiveLayers` lists. When the
+pointer leaves the feature, `hoverState` turns `hover` off again.
 
 A state belongs to the `id` of a feature, so each station needs an `id`. The first code on this page sets the `id` from
 the record. When your GeoJSON has no `id`, set `promoteId` on the source to the name of the field to use instead, such

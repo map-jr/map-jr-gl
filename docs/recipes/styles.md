@@ -3,8 +3,6 @@
 The button in the corner opens a list with a picture of each style. The list offers the style Elevation with 3D mountains and
 without 3D mountains, each in light and in dark colors. Click a picture to change the map.
 
-The MapLibre compat entry does not have `styles()`. Its example has a `<select>` with the same four choices.
-
 <!-- example:styles:start -->
 **Map Jr**
 
@@ -75,6 +73,7 @@ const choices = [
 ];
 const terrain = {source: 'terrarium', exaggeration: 0.5};
 
+// styles() is a control of createMap. This <select> has the same four choices.
 class StylesControl {
   onAdd(map) {
     this.container = document.createElement('div');

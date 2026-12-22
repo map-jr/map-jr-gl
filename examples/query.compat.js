@@ -17,6 +17,7 @@ let clicks = 0;
 map.on('click', async event => {
   const click = ++clicks;
   const {x, y} = event.point;
+  // A box of 8 pixels around the click.
   const features = await map.queryRenderedFeatures([[x - 8, y - 8], [x + 8, y + 8]]);
   if (click !== clicks) return; // a newer click is waiting for its answer
   const list = features.map(f => `${f.sourceLayer} ${f.properties.name ?? ''}`.trim()).join(', ');

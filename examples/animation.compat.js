@@ -1,6 +1,9 @@
 // Needs <div id="map" style="height: 500px"></div> on the page.
 import {Map, Marker} from '@map-jr/map-jr-gl/maplibre-compat';
 
+// live, follow and animations are options of createMap. This code moves a marker
+// and the map in each frame.
+
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
 
 // A simulated car on FDR Drive, which sends its position once a second.

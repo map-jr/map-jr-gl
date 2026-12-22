@@ -88,6 +88,8 @@ map.patch({style: 'https://styles.map-jr.org/1/elevation-zero.json'});
 **MapLibre**
 
 ```js uses=map [MapLibre]
+// The new style replaces the layers that you added. Add them again in the event
+// style.load.
 map.setStyle('https://styles.map-jr.org/1/elevation-zero.json');
 ```
 
@@ -109,9 +111,7 @@ function showElevation() {
 }
 ```
 
-The map keeps its position. With `createMap`, Vue or React, the map also keeps your `data`, `layers` and `images`. With
-the MapLibre compat entry, the new style replaces the layers that you added, so add them again in the event
-`style.load`.
+The map keeps its position, and it keeps your `data`, `layers` and `images`.
 
 ## Use one style for light and dark
 
@@ -157,6 +157,21 @@ const map = createMap('map', {
 });
 ```
 
+**MapLibre**
+
+```js uses=map [MapLibre]
+// colorScheme is an option of createMap. This code sets the global state
+// itself.
+const dark = window.matchMedia('(prefers-color-scheme: dark)');
+
+function applyScheme() {
+  map.setGlobalStateProperty('color-scheme', dark.matches ? 'dark' : 'light');
+}
+
+map.on('load', applyScheme);
+dark.addEventListener('change', applyScheme);
+```
+
 **Vue**
 
 ```vue uses=MapJr [Vue]
@@ -175,19 +190,6 @@ const map = createMap('map', {
   initialView={{center: [-74.0065, 40.7085], zoom: 13}}
   colorScheme="auto"
 />
-```
-
-The MapLibre compat entry has no `colorScheme`. Set the global state from your own code instead:
-
-```js uses=map
-const dark = window.matchMedia('(prefers-color-scheme: dark)');
-
-function applyScheme() {
-  map.setGlobalStateProperty('color-scheme', dark.matches ? 'dark' : 'light');
-}
-
-map.on('load', applyScheme);
-dark.addEventListener('change', applyScheme);
 ```
 
 ## Follow the dark mode of your site
@@ -265,9 +267,6 @@ The map has to load the other style when the scheme changes, so the change takes
 The map starts with the mode of the device. Click the button in the corner to switch the map to the other mode. The text below
 the map shows the current value of `colorScheme`, which you can store for the next visit.
 
-With the MapLibre compat entry, the button is below the map. It sets the global state `color-scheme`, and there is no
-text with the value.
-
 <!-- example:color-scheme:start -->
 **Map Jr**
 
@@ -308,6 +307,8 @@ const map = new Map({
 });
 map.addControl(new NavigationControl());
 
+// colorScheme is an option of createMap. Here, a button below the map sets the
+// global state that the style reads.
 const dark = window.matchMedia('(prefers-color-scheme: dark)');
 let scheme = dark.matches ? 'dark' : 'light';
 const button = document.createElement('button');

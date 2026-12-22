@@ -33,6 +33,8 @@ const map = new Map({
   zoom: 13,
 });
 
+// The tip of the default pin is at the position. For your own design, pass an
+// HTML element: new Marker({element}).
 new Marker().setLngLat([-73.9857, 40.7484]).addTo(map);
 ```
 
@@ -49,6 +51,7 @@ import {MapJr, MapOverlay} from '@map-jr/map-jr-gl/vue';
       map-style="https://styles.map-jr.org/1/elevation-zero.json"
       :initial-view="{center: [-73.9857, 40.7484], zoom: 13}"
     >
+      <!-- For your own design, put the content inside MapOverlay. -->
       <MapOverlay :lng-lat="[-73.9857, 40.7484]" anchor="bottom" />
     </MapJr>
   </div>
@@ -67,6 +70,7 @@ export default function App() {
         mapStyle="https://styles.map-jr.org/1/elevation-zero.json"
         initialView={{center: [-73.9857, 40.7484], zoom: 13}}
       >
+        {/* For your own design, put the content inside MapOverlay. */}
         <MapOverlay lngLat={[-73.9857, 40.7484]} anchor="bottom" />
       </MapJr>
     </div>
@@ -75,11 +79,9 @@ export default function App() {
 ```
 
 Positions are `[longitude, latitude]`, with the longitude first. The `anchor` is the part of the marker that is at the
-position. With the `anchor` set to `bottom`, the tip of the pin is there. The `Marker` of the MapLibre compat entry does
-this for the default pin.
+position. With the `anchor` set to `bottom`, the tip of the pin is there.
 
-For your own design, pass another HTML element instead of `defaultPin()`. In Vue and React, put the content inside
-`MapOverlay`. With the MapLibre compat entry, use `new Marker({element})`. To let people move the marker, set
+For your own design, pass another HTML element instead of `defaultPin()`. To let people move the marker, set
 [`draggable`](../recipes/draggable-marker.md).
 
 ## Add a popup
@@ -106,6 +108,7 @@ map.overlay(text, {
 ```js uses=map,Marker [MapLibre]
 import {Popup} from '@map-jr/map-jr-gl/maplibre-compat';
 
+// setPopup places the popup above the pin. A click on the pin opens the popup.
 new Marker()
   .setLngLat([-73.9857, 40.7484])
   .setPopup(new Popup().setText('Empire State Building'))
@@ -140,8 +143,7 @@ new Marker()
 </MapOverlay>
 ```
 
-The default pin is 41 pixels tall, so an `offset` of `[0, -41]` places the popup above it. With the MapLibre compat
-entry, `setPopup` sets the offset for you, and the popup opens when someone clicks the marker.
+The default pin is 41 pixels tall, so an `offset` of `[0, -41]` places the popup above it.
 
 ## Show a list of places
 
@@ -339,7 +341,7 @@ With the text in the same layer as the pin, a pin disappears wherever its name d
 ## Open a popup on click
 
 The click handler receives the markers that were clicked, with the top one first. List the layers that people can click
-in `interactiveLayers`. With the MapLibre compat entry, name the layer in `map.on` instead.
+in `interactiveLayers`.
 
 **Map Jr**
 
@@ -370,6 +372,8 @@ map.patch({
 ```js uses=map [MapLibre]
 import {Popup} from '@map-jr/map-jr-gl/maplibre-compat';
 
+// Only a click on a marker of the layer pins calls this function. The next
+// click on the map closes the popup.
 map.on('click', 'pins', event => {
   const place = event.features[0];
   new Popup({anchor: 'bottom', offset: [0, -31]})
@@ -420,8 +424,7 @@ map.on('click', 'pins', event => {
 </MapJr>
 ```
 
-With `createMap`, Vue or React, `event.features` is empty when the click misses every marker, which is when the popup
-closes. With the MapLibre compat entry, a popup closes at the next click on the map.
+`event.features` is empty when the click misses every marker, which is when the popup closes.
 
 ## Change the markers
 
@@ -461,8 +464,7 @@ data.value = {places: points(parks, {lngLat: place => place.lngLat})};
 <Places places={places.filter(place => place.name.includes('Park'))} />
 ```
 
-Create a new object for each change, as `points` does. With `createMap`, Vue or React, the map does not show a change
-inside the old object.
+Create a new object for each change, as `points` does. The map does not show a change inside the old object.
 
 ## Example: museums and parks with a filter
 

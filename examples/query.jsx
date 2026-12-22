@@ -2,6 +2,7 @@ import {useRef, useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 
 export default function Query() {
+  // The ref has the methods of the map.
   const map = useRef(null);
   const clicks = useRef(0);
   const [answer, setAnswer] = useState('Click the map to list what is there.');

@@ -5,6 +5,7 @@ const styles = ['elevation-zero', 'openfreemap-positron', 'openfreemap-dark'];
 const styleUrl = name => `https://styles.map-jr.org/1/${name}.json`;
 let current = 0;
 
+// Your own control is an object with the methods onAdd and onRemove.
 class NextStyleControl {
   onAdd(map) {
     this.container = document.createElement('div');

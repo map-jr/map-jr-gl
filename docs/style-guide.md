@@ -50,10 +50,10 @@ After the code, explain only the names that a newcomer cannot guess, and what ha
 
 > The default pin is 41 pixels tall, so an `offset` of `[0, -41]` places the popup above it.
 
-The text next to a group of tabs must be true for the code of every tab, because the reader sees one tab. When only one
-variant has something to explain, give it a snippet of its own with the text beside it, or name the variant by its API:
-"With the MapLibre compat entry, …" or "With `createMap`, Vue or React, …". Do not write "in the MapLibre code": the reader
-cannot tell which code that is.
+The reader sees one tab of a group. The text explains the code of the main API. When another variant works in another way,
+put that fact into a comment in the code of that variant, next to the line that it explains. The code of an example has the
+comment in `examples/`. Where the variant has no tab, name its API in the text: "With the MapLibre compat entry, …". Do not
+write "in the MapLibre code".
 
 A reference entry has less room. It says what the option sets, when to use it, the default, and what the other value
 changes.

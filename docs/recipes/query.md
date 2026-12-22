@@ -54,6 +54,7 @@ let clicks = 0;
 map.on('click', async event => {
   const click = ++clicks;
   const {x, y} = event.point;
+  // A box of 8 pixels around the click.
   const features = await map.queryRenderedFeatures([
     [x - 8, y - 8],
     [x + 8, y + 8],
@@ -73,6 +74,7 @@ map.on('click', async event => {
 import {ref, useTemplateRef} from 'vue';
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 
+// The template ref has the methods of the map.
 const map = useTemplateRef('map');
 const answer = ref('Click the map to list what is there.');
 let clicks = 0;
@@ -109,6 +111,7 @@ import {useRef, useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 
 export default function Query() {
+  // The ref has the methods of the map.
   const map = useRef(null);
   const clicks = useRef(0);
   const [answer, setAnswer] = useState('Click the map to list what is there.');
@@ -213,11 +216,9 @@ export default function Query() {
 ```
 <!-- example:query:end -->
 
-- `radius` is the distance to search around the click, in pixels. With the MapLibre compat entry, pass a box instead.
+- `radius` is the distance to search around the click, in pixels.
 - Each feature has its `properties`, its `source` and `sourceLayer`, and the style `layer` that draws it.
 - A second click can come before the first answer, so the example shows only the answer to the latest click.
-- To call `queryFeatures` in Vue, use the [template ref](../reference/vue.md#the-template-ref) of the component. In React,
-  use its [ref](../reference/react.md#the-ref).
 
 To react to clicks on your own layers, you do not need a query. List the layers in
 [`interactiveLayers`](../reference/description.md#interactivelayers), and `onClick` receives their features.

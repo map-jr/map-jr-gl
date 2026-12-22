@@ -208,6 +208,7 @@ const follow = ref({source: 'buses', id: 'bus-12'});
 </script>
 
 <template>
+  <!-- The event followend is the same as onFollowEnd of createMap. -->
   <MapJr
     :sources="sources"
     :data="data"
@@ -239,9 +240,9 @@ function BusMap() {
 }
 ```
 
-People can still zoom and turn the map. When they drag the map, the map stops following the point and calls `onFollowEnd`. In
-Vue, the component sends the event `followend` instead. Set `follow` to `null` when this happens, as this code does. To follow
-the point again, for example after a click on a button, set `follow` to the point again.
+People can still zoom and turn the map. When they drag the map, the map stops following the point and calls
+`onFollowEnd`. Set `follow` to `null` when this happens, as this code does. To follow the point again, for example after a
+click on a button, set `follow` to the point again.
 
 ## Turn an icon in the direction of travel
 
@@ -312,17 +313,15 @@ const animations = [
 ];
 ```
 
-Add the line of the route to `data` with the name `route`, and pass `animations` to the map. The second number, 7, is the length of one dash and one gap together (3 + 4). With this number, the dashes move without a
-jump. To change the direction, write `[7, 0]`.
+Add the line of the route to `data` with the name `route`, and pass `animations` to the map. The second number, 7, is the
+length of one dash and one gap together (3 + 4). With this number, the dashes move without a jump. To change the
+direction, write `[7, 0]`.
 
 ## Example: a car that the map follows
 
 A simulated car sends its position once a second. The map moves the car smoothly, follows it, and draws a pulsing halo and a
 trail. The dashes of the route move toward the end of the road. Drag the map to stop following the car, and click Follow to
 start again.
-
-The example for the MapLibre compat entry has no route. It calculates each frame itself, because the entry does not have
-these options. It moves a marker and the map with `requestAnimationFrame`, and it draws the halo with CSS.
 
 <!-- example:animation:start -->
 **Map Jr**
@@ -439,6 +438,9 @@ setInterval(
 ```js [MapLibre]
 // Needs <div id="map" style="height: 500px"></div> on the page.
 import {Map, Marker} from '@map-jr/map-jr-gl/maplibre-compat';
+
+// live, follow and animations are options of createMap. This code moves a
+// marker and the map in each frame.
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
 

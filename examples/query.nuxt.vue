@@ -1,6 +1,7 @@
 <script setup>
 // A page of a Nuxt app whose nuxt.config.ts has modules: ['@map-jr/map-jr-gl/nuxt'].
 
+// The template ref has the methods of the map.
 const map = useTemplateRef('map');
 const answer = ref('Click the map to list what is there.');
 let clicks = 0;

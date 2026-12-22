@@ -289,8 +289,8 @@ function showStations(stations) {
 }
 ```
 
-With `createMap`, Vue or React, create a new object for each change, as `points` does. The map does not show a change
-that you make inside the old object, such as `features.push(station)`.
+Create a new object for each change, as `points` does. The map does not show a change that you make inside the old
+object, such as `features.push(station)`.
 
 See [Animation](animation.md) to move a point, such as a bus, smoothly between two
 positions.

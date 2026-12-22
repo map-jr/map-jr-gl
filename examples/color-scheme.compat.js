@@ -10,6 +10,8 @@ const map = new Map({
 });
 map.addControl(new NavigationControl());
 
+// colorScheme is an option of createMap. Here, a button below the map sets the
+// global state that the style reads.
 const dark = window.matchMedia('(prefers-color-scheme: dark)');
 let scheme = dark.matches ? 'dark' : 'light';
 const button = document.createElement('button');

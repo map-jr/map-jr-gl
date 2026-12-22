@@ -9,6 +9,7 @@ const choices = [
 ];
 const terrain = {source: 'terrarium', exaggeration: 0.5};
 
+// styles() is a control of createMap. This <select> has the same four choices.
 class StylesControl {
   onAdd(map) {
     this.container = document.createElement('div');
