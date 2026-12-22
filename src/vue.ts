@@ -268,53 +268,52 @@ export const MapImage = defineComponent(<P extends string>(props: MapImageProps<
 /** The options of the prop `ssr` of `MapJr`: how the server renders the first view as SVG. */
 export interface MapJrSSROptions {
     /**
-     * 3D terrain of the first view, as `terrain` of `renderFirstView`. `null` renders the first view flat, while the map keeps the
+     * 3D terrain of the image, or `null` for a flat image, while the map keeps the
      * prop `terrain`. When it is absent, the first view takes the prop `terrain`.
      */
     terrain?: object | null;
     /**
-     * Whether the first view has only the controls and the attribution, with their style sheet, and no image, as `controlsOnly` of
-     * `renderFirstView`. The server then requests no tile. `ssr="controls"` is short for `:ssr="{controlsOnly: true}"`. @default false
+     * Whether the server renders only the controls and the attribution, and no image. The server then requests no tile. `ssr="controls"` is short for `:ssr="{controlsOnly: true}"`. @default false
      */
     controlsOnly?: boolean;
     /** The width in CSS pixels that the map has on most screens. @default 800 */
     width?: number;
     /** The height in CSS pixels that the map has on most screens. @default 500 */
     height?: number;
-    /** Changes for the server render, for each id of a style layer, as `overrides` of `renderToSVG`. */
+    /** Changes of layers for the server render, by the id of the layer. */
     overrides?: false | Record<string, FirstViewOverrides>;
-    /** The attribution to show, as HTML. The prop `:attribution="false"` overrides it and shows none. @default the attribution of the sources */
+    /** The attribution as HTML, instead of that of the sources. The prop `:attribution="false"` overrides it and shows none. @default the attribution of the sources */
     attribution?: string | string[];
-    /** The time in milliseconds that all requests of the render can take together, as `timeout` of `renderToSVG`. `0` sets no limit. @default 30000 */
+    /** The most time in milliseconds for all requests of one render. `0` sets no limit. @default 30000 */
     timeout?: number;
-    /** The time in milliseconds that one request can take, as `requestTimeout` of `renderToSVG`. `0` sets no limit. @default 10000 */
+    /** The most time in milliseconds for one request. `0` sets no limit. @default 10000 */
     requestTimeout?: number;
-    /** The largest body of one response in bytes, after decompression, as `maxBytes` of `renderToSVG`. `0` sets no limit. @default 0 */
+    /** The largest response in bytes, after decompression, or `0` for no limit. @default 0 */
     maxBytes?: number;
-    /** The host names that the render can request, as `allowHosts` of `renderToSVG`. Without it, all hosts are allowed. */
+    /** The host names that the render can request, for example `['tiles.openfreemap.org']`. Without it, all hosts are allowed. */
     allowHosts?: string[];
-    /** The number of zoom levels below the zoom of the render at which the server loads vector tiles, as `tileZoomOffset` of `renderToSVG`. @default 0 */
+    /** How many zoom levels lower than usual the vector tiles are, as a whole number. @default 0 */
     tileZoomOffset?: number;
-    /** The step in pixels to which the points of fills and lines are rounded, as `precision` of `renderFirstView`. @default 1 */
+    /** The grid in pixels to which the points of fills and lines are rounded, from 0.01 to 10. @default 1 */
     precision?: number;
     /**
-     * The `aria-label` of the SVG, as `label` of `renderToSVG`. Say what the map shows, for example "Map of the hotels in Bern".
+     * What the map shows, for screen readers. Say what the map shows, for example "Map of the hotels in Bern".
      * @default `Map.Title` of the prop `locale`, else `'Map'`
      */
     label?: string;
-    /** The function that the render uses for its requests, as `fetch` of `renderToSVG`. @default globalThis.fetch */
+    /** The function that loads each file. @default globalThis.fetch */
     fetch?: typeof fetch;
-    /** The most tiles that the view can need from one source, as `maxTiles` of `renderToSVG`. `0` sets no limit. @default 1000 */
+    /** The most tiles from one source. `0` sets no limit. @default 1000 */
     maxTiles?: number;
-    /** Whether raster tiles and the images of `image` sources are embedded as data URIs, as `inlineImages` of `renderFirstView`. @default false */
+    /** Whether the image contains the raster tiles and the icons, instead of links to them. @default false */
     inlineImages?: boolean;
-    /** A function that decodes images of another format than PNG and lossless WebP, such as lossy WebP, as `decodeImage` of `renderToSVG`. */
+    /** A function that decodes images other than PNG and lossless WebP. */
     decodeImage?: ImageDecoder;
-    /** A function that returns an SVG icon for an image name that the sprite does not have, as `resolveImage` of `renderToSVG`. */
+    /** A function that returns an SVG icon for an image name that the sprite does not have. */
     resolveImage?: (name: string) => {svg: string; width: number; height: number} | undefined;
-    /** A function that returns `false` for the ids of style layers to leave out of the render, as `layerFilter` of `renderToSVG`. */
+    /** A function that returns `false` for the id of each layer to leave out. */
     layerFilter?: (layerId: string) => boolean;
-    /** Whether the render uses the high-density (@2x) icon sheet and requests raster tiles at @2x, as `highDensity` of `renderToSVG`. @default false */
+    /** Whether icons and raster tiles are loaded in high density (@2x). @default false */
     highDensity?: boolean;
 }
 

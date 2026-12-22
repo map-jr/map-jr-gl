@@ -46,28 +46,28 @@ export type RenderOptions = RenderOptionsBase & RenderView;
 
 /** The settings of `firstView` of the render options, for all layers: the keys of `metadata["map-jr:first-view"]` at the root of the style. */
 export interface FirstViewSettings {
-    /** The step in pixels to which the points of fills and lines are rounded, from 0.01 to 10, as `precision` of the render. */
+    /** The grid in pixels to which the points of fills and lines are rounded, from 0.01 to 10. */
     precision?: number;
-    /** How much of fills and lines to drop in pixels, for each fill, fill-extrusion and line layer that sets no `simplify`. */
+    /** How much of the shape of fills and lines to drop, in pixels, for each layer that sets no `simplify`. */
     simplify?: number;
-    /** The size in pixels under which a feature of a fill, fill-extrusion or line layer is left out, for each layer that sets no `minSize`. */
+    /** The size in pixels under which a fill or a line is left out, for each layer that sets no `minSize`. */
     minSize?: number;
-    /** The number of zoom levels below the zoom of the render at which the server loads vector tiles, as a whole number of 0 or more. */
+    /** How many zoom levels lower than usual the vector tiles are, as a whole number of 0 or more. */
     tileZoomOffset?: number;
 }
 
 /** The members of `RenderOptions`, with `center` and `zoom` optional. `RenderOptions` adds that a view is required. */
 export interface RenderOptionsBase {
     /**
-     * The style: a style object, the URL of a style, or `{light, dark}` with one style or URL for each scheme, as
-     * `style` of `MapDescription`. Of `{light, dark}`, the server renders `dark` when `colorScheme` is `'dark'`, and `light` otherwise.
+     * The style: a style object, the URL of a style, or `{light, dark}` with one of them for each color scheme.
+     * Of `{light, dark}`, the server renders `dark` when `colorScheme` is `'dark'`, and `light` otherwise.
      * With `colorScheme: 'auto'`, `renderFirstView` and `renderElement` render both.
      */
     style: unknown;
-    /** The color scheme that selects the style of `{light, dark}` in `style`, and the colors of the credits of `renderFirstView`. */
+    /** The color scheme to draw. With `'auto'`, `renderFirstView` and `renderElement` draw both schemes, and the other functions draw `'light'`. */
     colorScheme?: ColorScheme;
     /**
-     * Values for the `global-state` expressions of the style, by name, as `globalState` of `MapDescription`. A value here
+     * Values for the `global-state` expressions of the style, by name. A value here
      * overrides the default in `state` of the style; a name that is left out or set to `null` uses the default. Unless
      * `globalState` sets it, the global state `color-scheme` is the scheme, as in the map. The server has no browser, so
      * `'auto'` and no value are `'light'` here, while the map follows `prefers-color-scheme` for `'auto'`. `renderFirstView`
@@ -89,57 +89,56 @@ export interface RenderOptionsBase {
      */
     pitch?: number;
     /**
-     * The largest pitch in degrees, as `maxPitch` of the description. A `pitch` above it is drawn at it, and the limit is at most 180.
+     * The largest pitch in degrees. A `pitch` above it is drawn at it, and the limit is at most 180.
      * @default 60
      */
     maxPitch?: number | null;
     /**
-     * How many times larger text and icons are drawn, as `scaleFactor` of the description. A value that is not a number above 0 counts as 1.
+     * How many times larger text and icons are drawn. A value that is not a number above 0 counts as 1.
      * @default 1
      */
     scaleFactor?: number | null;
     /**
-     * The roll of the view in degrees: the turn of the camera about its line of sight.
+     * The roll of the view in degrees.
      * @default 0
      */
     roll?: number;
     /** A box `[west, south, east, north]` to fit into the view. It overrides `center` and `zoom`. */
     bounds?: LngLatBoundsInput;
     /**
-     * Space in CSS pixels around `bounds` for the fit: one number, or `{top, right, bottom, left}`.
+     * The space in CSS pixels between `bounds` and the sides of the image: one number, or `{top, right, bottom, left}`.
      * @default 0
      */
     padding?: PaddingInput;
     /**
-     * The highest zoom of the fit to `bounds`, as `initialView.fitMaxZoom` of the description.
+     * The highest zoom level for a view of `bounds`.
      * In `renderFirstView`, `maxZoom` is the default.
      * @default 22
      */
     fitMaxZoom?: number | null;
     /**
-     * Space in CSS pixels at the sides of the view that the map keeps free, as `padding` of the description: one number,
-     * or `{top, right, bottom, left}`. The center of the view is in the middle of what is left, and a fit to `bounds` fits into it.
+     * The space in CSS pixels that the map keeps free at its sides, which is `padding` in the description. The center of the view is in the middle of what is left, and a fit to `bounds` fits into it.
      * @default 0
      */
     viewPadding?: PaddingInput | null;
     /**
-     * Whether copies of the world are drawn beside it, as `renderWorldCopies` of the description. With `false`, the view stays inside -180 to 180 degrees of longitude.
+     * Whether copies of the world are drawn beside it. With `false`, the view stays inside -180 to 180 degrees of longitude.
      * @default true
      */
     renderWorldCopies?: boolean | null;
-    /** A box that the view cannot leave, as `maxBounds` of the description: `[[west, south], [east, north]]` or `[west, south, east, north]`. */
+    /** The box that the view cannot leave. */
     maxBounds?: LngLatBoundsInput | null;
     /**
-     * The height of the center of the view in meters above sea level, as `centerElevation` of the description, from -11000 to 100000. The camera keeps its distance and its pitch from that point.
+     * The height in meters above sea level of the point at the center, from -11000 to 100000. The camera keeps its distance and its pitch from that point.
      * @default 0
      */
     centerElevation?: number | null;
-    /** The width of the render in CSS pixels, at most 16384 (E3500). */
+    /** The width in CSS pixels, at most 16384. */
     width: number;
-    /** The height of the render in CSS pixels, at most 16384 (E3500). */
+    /** The height in CSS pixels, at most 16384. */
     height: number;
     /**
-     * Images for the style layers, by name: an SVG document as a string, or `{image, width, height}` with the size in CSS pixels.
+     * Images for the layers, by name: an SVG document as a string, or `{image, width, height}`.
      * An SVG with slots (`{{name}}`) is a template. An image that is not an SVG document is not rendered.
      */
     images?: Record<string, string | {image: string; width?: number; height?: number}>;
@@ -149,21 +148,21 @@ export interface RenderOptionsBase {
      */
     fontFamily?: string;
     /**
-     * Web fonts for labels, by `text-font` name, as `fonts` of the description and `font-faces` of the style. `renderFirstView`
+     * Web fonts for labels, by their name in `text-font`. `renderFirstView`
      * writes an `@font-face` rule for each font of these and of the style, so that the first view shows the labels in them. The
      * server does not load a font. An URL that is not `http:`, `https:` or `data:`, or whose host is not in `allowHosts`, is left out with a warning.
      */
     fonts?: FontFaces;
     /**
-     * The `aria-label` of the SVG, which has `role="img"`. Say what the map shows, for example "Map of the hotels in Bern".
+     * What the map shows, for screen readers. Say what the map shows, for example "Map of the hotels in Bern".
      * The image of `renderToImage` has no label.
      * @default 'Map'
      */
     label?: string;
-    /** A function that returns `false` for the ids of style layers to leave out of the render, for example dense building footprints. */
+    /** A function that returns `false` for the id of each layer to leave out. */
     layerFilter?: (layerId: string) => boolean;
     /**
-     * Whether raster tiles, the images of `image` sources and the icon sheet are embedded as data URIs instead of linked.
+     * Whether the SVG contains the raster tiles and the icons, instead of links to them.
      * A rasterized SVG needs it. `renderToSVG` always embeds the raster tiles of a PMTiles archive, because a browser cannot load a
      * `pmtiles://` URL. `renderFirstView` and `renderElement` leave a raster layer of an archive out with the warning E2434 unless
      * `inlineImages` is set, and the map draws it when it takes over.
@@ -172,108 +171,107 @@ export interface RenderOptionsBase {
      */
     inlineImages?: boolean;
     /**
-     * Whether the render uses the high-density (@2x) icon sheet and requests raster tiles at @2x. In `renderToImage`, the
+     * Whether icons and raster tiles are loaded in high density (@2x). In `renderToImage`, the
      * default is `true` when `pixelRatio` is above 1.
      * @default false
      */
     highDensity?: boolean;
     /**
-     * A function that returns an SVG icon for an image name that the sprite does not have, or `undefined` for a name that
+     * A function that returns an SVG icon for an image name that the sprite does not have. It returns `undefined` for a name that
      * it does not handle. It is the server counterpart of `map.setMissingStyleImageResolver`.
      */
     resolveImage?: (name: string) => {svg: string; width: number; height: number} | undefined;
     /**
-     * Changes for the server render, for each id of a style layer: the same values as `map-jr:first-view` in the metadata of a
+     * Changes of layers for the server render, by the id of the layer. The values are the same as `map-jr:first-view` in the metadata of a
      * layer, for example `{building: {hidden: true}, 'road-minor': {minzoom: 15}}`. A value here overrides the value in
      * the style, and `false` ignores every `map-jr:first-view` of the style.
      */
     overrides?: false | Record<string, FirstViewOverrides>;
     /**
-     * Whether the render applies the settings of the style for the first view, `metadata["map-jr:first-view"]` of its layers
-     * and of its root, and the coarser defaults of `simplify` and `minSize`. An object applies them too, and its values
+     * Whether the image shows less detail, by the settings of the style for a first view. These are `metadata["map-jr:first-view"]` of its layers
+     * and of its root, and the larger defaults of `simplify` and `minSize`. An object applies them too, and its values
      * come before those of the root of the style. `false` draws the style as the map draws it.
-     * @default `false`; `true` in `renderFirstView` and `renderElement`
+     * @default `false`, and `true` in `renderFirstView` and `renderElement`
      */
     firstView?: boolean | FirstViewSettings;
-    /** Sources to add to the style, by id, as `sources` in the description of a map (`MapDescription`). */
+    /** Sources to add to the style, by id. */
     sources?: Record<string, object>;
-    /** Layers to add to the layers of the style, as `layers` in the description of a map (`MapDescription`). */
+    /** Layers to add to the style. */
     layers?: ({id: string; before?: string} & Record<string, unknown>)[];
     /**
-     * Sprites to add to the sprite of the style, as `sprite` in the description of a map (`MapDescription`):
+     * Sprites to add to the style, for example
      * `[{id: 'pins', url: 'https://example.com/sprites/pins'}]`. An `icon-image` names an image of such a sprite as `id:name`.
      * A relative URL is relative to the URL of the style.
      */
     sprite?: SpriteInput[];
-    /** 3D terrain, as `terrain` in the description of a map (`MapDescription`). It overrides the `terrain` of the style, and `null` renders none. */
+    /** 3D terrain, which replaces the `terrain` of the style, or `null` for none. */
     terrain?: object | null;
-    /** The sky, as `sky` in the description of a map (`MapDescription`). It overrides the `sky` of the style, and `null` renders none. */
+    /** The sky, which replaces the `sky` of the style, or `null` for none. */
     sky?: object | null;
-    /** The light, as `light` in the description of a map (`MapDescription`). It overrides the `light` of the style, and `null` renders the default light. */
+    /** The light, which replaces the `light` of the style, or `null` for the default light. */
     light?: object | null;
-    /** GeoJSON data for GeoJSON sources of the style, by the id of the source, as `data` in the description of a map. */
+    /** GeoJSON data, by the id of the source. */
     data?: Record<string, unknown>;
     /**
-     * The function that the render uses for its requests.
+     * The function that loads each file.
      * @default globalThis.fetch
      */
     fetch?: typeof fetch;
     /**
-     * The time in milliseconds that all requests of one render can take together. The render rejects when the time is over, and `0` sets no limit.
+     * The most time in milliseconds for all requests of one render. The render rejects when the time is over, and `0` sets no limit.
      * @default 30000
      */
     timeout?: number;
     /**
-     * The time in milliseconds that one request can take, with its redirects and its body. The render rejects when a request takes longer, and `0` sets no limit.
+     * The most time in milliseconds for one request. The render rejects when a request takes longer, and `0` sets no limit.
      * @default 10000
      */
     requestTimeout?: number;
     /**
-     * The largest body of one response in bytes, after decompression. The render rejects for a larger body, and `0` sets no limit.
+     * The largest response in bytes, after decompression, or `0` for no limit. The render rejects for a larger body, and `0` sets no limit.
      * @default 0
      */
     maxBytes?: number;
     /**
-     * The most tiles that the view can need from one source. The render rejects when a source needs more, and `0` sets no limit.
+     * The most tiles from one source. The render rejects when a source needs more, and `0` sets no limit.
      * A view needs many tiles when it is large, or when its `pitch` is high with a low `zoom`.
      * @default 1000
      */
     maxTiles?: number;
     /**
-     * The host names that the render can request, for example `['tiles.openfreemap.org']`, compared with the host of the
-     * URL without the port. The render rejects for a request or a redirect to another host, and for a URL with no host
+     * The host names that the render can request, for example `['tiles.openfreemap.org']`. The render rejects for a request or a redirect to another host, and for a URL with no host
      * name, such as a `file:` or `blob:` URL. A `data:` URL reaches no host and passes. Without it, all hosts are allowed.
      */
     allowHosts?: string[];
     /**
-     * A function that decodes images of another format than PNG and lossless WebP, such as lossy WebP. The render calls it for elevation tiles, for raster tiles with alpha in a warped view,
+     * A function that decodes images other than PNG and lossless WebP. The render calls it for elevation tiles, for raster tiles with alpha in a warped view,
      * and for an `image` source that lacks a `width` or a `height`, which the render then reads from the decoded image.
      * It returns `{width, height, data}` with RGBA bytes.
      */
     decodeImage?: ImageDecoder;
     /**
-     * The number of zoom levels below the zoom of the render at which the server loads vector tiles, as a whole number.
+     * How many zoom levels lower than usual the vector tiles are, as a whole number.
      * With 2, a render at zoom 12 uses tiles of zoom 10, which makes the SVG smaller and coarser; a negative value loads more detailed tiles.
      * @default 0
      */
     tileZoomOffset?: number;
     /**
-     * The step in pixels of the render to which the points of fills and lines are rounded, from 0.01 to 10. A larger step writes
+     * The grid in pixels to which the points of fills and lines are rounded, from 0.01 to 10. A larger step writes
      * fewer bytes, and a point moves by up to half of it. A page that shows a first view larger than `width` by `height` (an
      * element that is larger, or `bounds`) shows the step larger by the same factor. It overrides `precision` in `map-jr:first-view` of a layer
      * and of the style, and `overrides` of a layer overrides it.
      * The default is 1 in `renderFirstView` and `renderElement`.
-     * @default `0.25`; `0.5` with pitch, 3D terrain or the globe
+     * @default `0.25`, and `0.5` with pitch, 3D terrain or the globe
      */
     precision?: number;
 }
 /** The result of `renderToSVG`. */
 export interface RenderResult {
-    /** The SVG document of the render. */
+    /** The SVG document. */
     svg: string;
-    /** The URLs of the tiles of the view, except the tiles of a PMTiles archive. Write them as `<link rel="preload" as="fetch" crossorigin>` so that the browser loads them early. */
+    /** The URLs of the tiles in view. The tiles of a PMTiles archive are not in the list. Write them as `<link rel="preload" as="fetch" crossorigin>` so that the browser loads them early. */
     tiles: string[];
-    /** The credits of the sources that a visible layer uses at the zoom of the view, as HTML. Show them with the render. */
+    /** The attribution of the sources in view, as HTML. Show it with the image. */
     attribution: string[];
 }
 
@@ -1301,34 +1299,35 @@ export type FirstViewOptions = FirstViewOptionsBase & RenderView;
 
 /** The members of `FirstViewOptions`, with `center` and `zoom` optional. `FirstViewOptions` adds that a view is required. */
 export interface FirstViewOptionsBase extends RenderOptionsBase {
-    /** The credits to show instead of those of the sources, as HTML. `false` shows none, and leaves out the attribution of the controls as well. */
+    /** The attribution as HTML, instead of that of the sources, or `false` for none. */
     attribution?: string | string[] | false;
     /**
-     * The controls of the description, for example `[navigation(), scale()]`. With this option (also `[]`), the first view has the
+     * The controls of the map, for example `[navigation(), scale()]`. With this option (also `[]`), the first view has the
      * attribution and these controls as static markup, with the style sheet of the controls, as the map has them at its first frame.
      * A control from `custom()` is left out. Without the option, the first view has a plain element for the credits and no controls.
      */
     controls?: ControlSpec[];
     /**
-     * Whether the first view has only the controls and the attribution, with their style sheet, and no image of the view. Without
+     * Whether the HTML has only the controls and the attribution, and no image. Without
      * `controls`, it has the attribution only. With `true`, the render reads the style and the TileJSON of its sources for the
      * attribution, and requests no tile and no GeoJSON file. `tiles` of the result is then empty.
      * @default false
      */
     controlsOnly?: boolean;
-    /** The texts of the controls, as `locale` of the description. It has an effect with `controls`. */
+    /** The texts of the controls. It has an effect with `controls`. */
     locale?: Record<string, string> | null;
-    /** The nonce of a Content Security Policy with `style-src 'nonce-…'`, for the style sheet of the first view, as `nonce` of the description. Without it, the first view has `style` attributes. */
+    /** The nonce of a Content Security Policy with `style-src 'nonce-…'`. Without it, the first view has `style` attributes. */
     nonce?: string | null;
-    /** The limits of the zoom of the description, which disable a zoom button with `controls`. Without `fitMaxZoom`, `maxZoom` is the highest zoom of the fit to `bounds`. */
+    /** The lowest zoom level of the map, at which the button to zoom out is disabled. */
     minZoom?: number | null;
+    /** The highest zoom level of the map, at which the button to zoom in is disabled. Without `fitMaxZoom`, it is also the highest zoom of the fit to `bounds`. */
     maxZoom?: number | null;
-    /** The projection of the description, which takes the place of the projection of the style. With `{type: 'globe'}`, the render draws the globe and the globe control is on. */
+    /** The projection, which replaces that of the style. With `{type: 'globe'}`, the render draws the globe and the globe control is on. */
     projection?: {type?: unknown} | null;
-    /** The options of the attribution, as `attribution` of the description. They have an effect with `controls`. */
+    /** The options of the attribution control, such as `{compact: true}`. They have an effect with `controls`. */
     attributionOptions?: AttributionOptions | null;
     /**
-     * A CSS selector that matches an ancestor of the element of the map while the page is dark, for example `'.dark'` for
+     * The CSS selector of the element that your site marks in dark mode, for example `'.dark'` for
      * `<html class="dark">`. With `colorScheme: 'auto'`, the first view then shows its dark scheme inside such an element,
      * and no longer follows the media query `prefers-color-scheme`. The image, the attribution and the controls follow it,
      * as the map does with `darkModeSelector` of the description.
@@ -1338,20 +1337,19 @@ export interface FirstViewOptionsBase extends RenderOptionsBase {
 
 /** The result of `renderFirstView`. */
 export interface FirstViewResult {
-    /** The HTML of the first view: put it into the element of the map. It is a `<style>` element with `css`, when there is any, and then `markup`. */
+    /** The HTML for the element of the map. It is a `<style>` element with `css`, when there is any, and then `markup`. */
     html: string;
     /**
-     * The CSS rules of the first view, for a page that writes them into its head or a style sheet and puts `markup`
-     * into the element: the rule of the dark scheme with `colorScheme: 'auto'`, the style sheet of the controls with
+     * The CSS of `html`, for a page that writes its styles somewhere else. It has the rule of the dark scheme with `colorScheme: 'auto'`, the style sheet of the controls with
      * `controls`, and the positions with a `nonce`. It is `''` when the first view has no rule.
      */
     css: string;
-    /** The HTML of the first view without its `<style>` element, for a page that uses `css`. */
+    /** The HTML without its `<style>` element, for a page that uses `css`. */
     markup: string;
-    /** The URLs of the tiles of the view, as `tiles` of `RenderResult`. Write them as `<link rel="preload" as="fetch" crossorigin>` so that the browser loads them early. */
+    /** The URLs of the tiles in view. Write them as `<link rel="preload" as="fetch" crossorigin>` so that the browser loads them early. */
     tiles: string[];
     /**
-     * The glyph files and the sprite that the map in the browser loads for the first view. Write them as `<link rel="preload" as="fetch" crossorigin>`,
+     * The font and icon files that the map loads for this view. Write them as `<link rel="preload" as="fetch" crossorigin>`,
      * with a `media` query for each `pixelRatio`.
      */
     resources: FirstViewResource[];
@@ -1361,9 +1359,9 @@ export interface FirstViewResult {
 export interface FirstViewResource {
     /** The URL of the file. */
     url: string;
-    /** The kind of the file, by the names of the resource types of `transformRequest`: a glyph file, or the JSON file or the image of the sprite. */
+    /** The kind of the file: a font file, or the list or the image of the icons. */
     type: 'Glyphs' | 'SpriteJSON' | 'SpriteImage';
-    /** For a file of the sprite: 2 for the `@2x` file, which the map loads when the pixel ratio of the screen is above 1, and 1 for the other one. */
+    /** For an icon file, `2` for screens with a pixel ratio above 1, and `1` for other screens. */
     pixelRatio?: 1 | 2;
 }
 
@@ -1470,26 +1468,26 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
 /** The options of `renderElement`: those of `renderToSVG` that the description does not give, and the attributes of the element. */
 export interface ElementRenderOptions extends Omit<RenderOptionsBase, 'style' | 'colorScheme' | 'globalState' | 'center' | 'zoom' | 'bearing' | 'pitch' | 'roll' | 'bounds' | 'padding' | 'fitMaxZoom' | 'viewPadding' | 'renderWorldCopies' | 'maxBounds' | 'centerElevation' | 'scaleFactor' | 'width' | 'height' | 'images' | 'fontFamily' | 'sources' | 'layers' | 'sprite' | 'terrain' | 'sky' | 'light' | 'data' | 'fonts'> {
     /**
-     * The width in CSS pixels that the element has on most screens.
+     * The width in CSS pixels that the map has on most screens.
      * @default 800
      */
     width?: number;
     /**
-     * The height in CSS pixels that the element has on most screens.
+     * The height in CSS pixels that the map has on most screens.
      * @default 500
      */
     height?: number;
-    /** The credits to show, when the server must not take them from the sources of the style. */
+    /** The attribution as HTML, instead of that of the sources. */
     attribution?: string | string[];
-    /** Whether the first view has only the controls and the attribution, with no image, as `controlsOnly` of `renderFirstView`. @default false */
+    /** Whether the HTML has only the controls and the attribution, and no image. @default false */
     controlsOnly?: boolean;
     /**
-     * 3D terrain of the first view, as `terrain` of `renderFirstView`. `null` renders the first view flat, while the map keeps the terrain of the
+     * 3D terrain of the image, or `null` for a flat image, while the map keeps the terrain of the
      * description. When it is absent, the first view takes the `terrain` of the description.
      */
     terrain?: object | null;
     /**
-     * More attributes of the element, by name, for example `{id: 'map', class: 'map', style: 'height:400px'}`. The text of
+     * More attributes of the element, for example `{id: 'map', style: 'height: 400px'}`. The text of
      * `style` is appended to `display:block;position:relative;overflow:hidden`. A name that starts with `on` throws.
      * An entry whose name the element already has, from the description or from an earlier entry, is left out. Names are compared without letter case.
      */
@@ -1590,7 +1588,7 @@ export type ImageOptions = ImageOptionsBase & RenderView;
 
 /** The members of `ImageOptions`, with `center` and `zoom` optional. `ImageOptions` adds that a view is required. */
 export interface ImageOptionsBase extends Omit<RenderOptionsBase, 'inlineImages'> {
-    /** The renderer that converts the SVG to an image. */
+    /** The `Renderer` of Takumi, which creates the image. */
     rasteriser: Rasteriser;
     /**
      * The format of the image. Lossy `'webp'` works only with `@takumi-rs/core`.
@@ -1598,7 +1596,7 @@ export interface ImageOptionsBase extends Omit<RenderOptionsBase, 'inlineImages'
      */
     format?: 'jpeg' | 'webp' | 'png';
     /**
-     * The quality of a `'jpeg'` or `'webp'` image, as the rasterizer reads it: a number from 0 to 100 (E4261), rounded to a whole number.
+     * The quality of a `'jpeg'` or `'webp'` image, from 0 to 100. It is rounded to a whole number.
      * @default 75
      */
     quality?: number;
@@ -1607,18 +1605,18 @@ export interface ImageOptionsBase extends Omit<RenderOptionsBase, 'inlineImages'
      * @default 1
      */
     pixelRatio?: number;
-    /** The projection of the description, which takes the place of the projection of the style, as in `renderFirstView`. With `{type: 'globe'}`, the image draws the globe. */
+    /** The projection, which replaces that of the style. With `{type: 'globe'}`, the image draws the globe. */
     projection?: {type?: unknown} | null;
 }
 /** The result of `renderToImage`: the bytes of the image, its MIME type (`image/jpeg` and others), the URLs of the tiles and the credits. */
 export interface ImageResult {
-    /** The bytes of the image, in the format of `format`. */
+    /** The bytes of the image. */
     image: Uint8Array;
-    /** The media type of the image, for example `image/jpeg`, for the `Content-Type` header. */
+    /** The value for the `Content-Type` header, for example `image/jpeg`. */
     contentType: string;
-    /** The URLs of the tiles that the render used, as in `RenderResult`. */
+    /** The URLs of the tiles in view. */
     tiles: string[];
-    /** The credits of the sources that a visible layer uses at the zoom of the view, as HTML, as in `RenderResult`. Show them with the image. */
+    /** The attribution of the sources in view, as HTML. Show it with the image. */
     attribution: string[];
 }
 
