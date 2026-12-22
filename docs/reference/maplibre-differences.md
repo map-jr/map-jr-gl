@@ -42,7 +42,7 @@ The renderer can run in a worker. The option is `renderer: 'auto'`, `'worker'` o
 
 ### Many icons
 
-A symbol layer draws an icon that is always shown (no text, `icon-allow-overlap`) at a cost per frame that does not grow with the number of icons. Such an icon is not hidden by ground in front of it with 3D terrain, does not fade in, and is drawn below the labels of the symbol layers next to its layer (those with no other visible layer between them) unless its layer is above each layer with labels. See [Which icons are fast](../guide/markers-and-popups.md#keep-many-markers-fast).
+A symbol layer draws an icon that is always shown (no text, `icon-allow-overlap`) at a cost per frame that does not grow with the number of icons. Such an icon is not hidden by ground in front of it with 3D terrain, does not fade in, and is drawn below the labels of the symbol layers next to its layer (those with no other visible layer between them) unless its layer is above each layer with labels. See [Which icons are fast](../recipes/many-markers.md).
 
 ### SVG templates
 

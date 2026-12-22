@@ -1,53 +1,172 @@
 # Markers and popups
 
-There are two ways to put markers on a map. A symbol layer draws them as part of the map, and can draw 100,000 or more. An
-HTML element sits on top of the map, so it can hold a button or a form, and people can drag it.
+A marker can be an HTML element that sits on the map, or an image that the map draws from your data. Use an element for
+one marker or a few. Use a layer for a list of places.
 
-Start with a symbol layer unless you need one of those. HTML elements work well for up to a few hundred markers, but
-thousands of them slow the browser down.
+## Add a marker
 
-## Draw markers with a symbol layer
+**Map Jr**
 
-You need three things: an image, a list of places, and a layer that draws the image at each place. The pin in this example
-is an SVG string. Its `{{color}}` is replaced with the `color` of each place, so one image works for pins of every color.
+```js [Map Jr]
+import {createMap, defaultPin} from '@map-jr/map-jr-gl';
+
+const map = createMap('map', {
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  initialView: {center: [-73.9857, 40.7484], zoom: 13},
+});
+
+map.overlay(defaultPin(), {
+  lngLat: [-73.9857, 40.7484],
+  anchor: 'bottom',
+});
+```
+
+**MapLibre**
+
+```js [MapLibre]
+import {Map, Marker} from '@map-jr/map-jr-gl/maplibre-compat';
+
+const map = new Map({
+  container: 'map',
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  center: [-73.9857, 40.7484],
+  zoom: 13,
+});
+
+new Marker().setLngLat([-73.9857, 40.7484]).addTo(map);
+```
+
+**Vue**
+
+```vue [Vue]
+<script setup>
+import {MapJr, MapOverlay} from '@map-jr/map-jr-gl/vue';
+</script>
+
+<template>
+  <div style="height: 400px">
+    <MapJr
+      map-style="https://styles.map-jr.org/1/elevation-zero.json"
+      :initial-view="{center: [-73.9857, 40.7484], zoom: 13}"
+    >
+      <MapOverlay :lng-lat="[-73.9857, 40.7484]" anchor="bottom" />
+    </MapJr>
+  </div>
+</template>
+```
+
+**React**
+
+```jsx [React]
+import {MapJr, MapOverlay} from '@map-jr/map-jr-gl/react';
+
+export default function App() {
+  return (
+    <div style={{height: 400}}>
+      <MapJr
+        mapStyle="https://styles.map-jr.org/1/elevation-zero.json"
+        initialView={{center: [-73.9857, 40.7484], zoom: 13}}
+      >
+        <MapOverlay lngLat={[-73.9857, 40.7484]} anchor="bottom" />
+      </MapJr>
+    </div>
+  );
+}
+```
+
+Positions are `[longitude, latitude]`, with the longitude first. With `anchor: 'bottom'`, the tip of the pin points at the
+position. Without it, the center of the pin is there.
+
+For your own design, pass another HTML element instead of `defaultPin()`. In Vue and React, put the content inside
+`MapOverlay`. To let people move the marker, set [`draggable`](../recipes/draggable-marker.md).
+
+## Add a popup
+
+A popup is an overlay too, with `popup: true`.
+
+**Map Jr**
+
+```js uses=map [Map Jr]
+const text = document.createElement('p');
+text.textContent = 'Empire State Building';
+
+map.overlay(text, {
+  lngLat: [-73.9857, 40.7484],
+  popup: true,
+  anchor: 'bottom',
+  offset: [0, -41],
+  closeButton: true,
+});
+```
+
+**MapLibre**
+
+```js uses=map,Marker [MapLibre]
+import {Popup} from '@map-jr/map-jr-gl/maplibre-compat';
+
+new Marker()
+  .setLngLat([-73.9857, 40.7484])
+  .setPopup(new Popup().setText('Empire State Building'))
+  .addTo(map);
+```
+
+**Vue**
+
+```vue uses=MapOverlay [Vue]
+<MapOverlay
+  :lng-lat="[-73.9857, 40.7484]"
+  popup
+  anchor="bottom"
+  :offset="[0, -41]"
+  close-button
+>
+  Empire State Building
+</MapOverlay>
+```
+
+**React**
+
+```jsx uses=MapOverlay [React]
+<MapOverlay
+  lngLat={[-73.9857, 40.7484]}
+  popup
+  anchor="bottom"
+  offset={[0, -41]}
+  closeButton
+>
+  Empire State Building
+</MapOverlay>
+```
+
+The default pin is 41 pixels tall, so an `offset` of `[0, -41]` places the popup above it. In the compat entry, `setPopup`
+sets the offset for you, and the popup opens when someone clicks the marker.
+
+## Show a list of places
+
+HTML elements slow the browser down when there are thousands of them. For a list of places, let the map draw the markers.
+Add three fields to the description: the image of the marker, the places, and a layer that draws the image at each place.
 
 **Map Jr**
 
 ```js [Map Jr]
 import {createMap, points} from '@map-jr/map-jr-gl';
 
-// Each marker fills {{color}} from its own `color` property.
-const pin =
-  '<svg viewBox="0 0 24 31"><path fill="{{color}}" stroke="#fff" d="M12 30C12 30 2 17 2 11a10 10 0 0 1 20 0c0 6-10 19-10 19z"/></svg>';
 const places = [
-  {id: 1, name: 'City Hall', lng: -74.006, lat: 40.7128, color: '#d6453d'},
-  {
-    id: 2,
-    name: 'Empire State Building',
-    lng: -73.9857,
-    lat: 40.7484,
-    color: '#2f7fd1',
-  },
+  {name: 'The Met', color: '#8a4fd3', lngLat: [-73.9632, 40.7794]},
+  {name: 'Bryant Park', color: '#2e9d5b', lngLat: [-73.9832, 40.7536]},
 ];
-const toPoints = records =>
-  points(records, {lngLat: r => [r.lng, r.lat], id: r => r.id});
 
 const map = createMap('map', {
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
-  initialView: {center: [-73.996, 40.73], zoom: 11.5},
-  images: {pin},
-  data: {places: toPoints(places)},
+  initialView: {center: [-73.975, 40.765], zoom: 12},
+  images: {pin: '/pin.svg'},
+  data: {places: points(places, {lngLat: place => place.lngLat})},
   layers: [
     {
-      id: 'places',
+      id: 'pins',
       type: 'symbol',
       source: 'places',
-      layout: {
-        'icon-image': 'pin',
-        'icon-anchor': 'bottom',
-        'icon-allow-overlap': true,
-        'icon-ignore-placement': true,
-      },
+      layout: {'icon-image': 'pin', 'icon-anchor': 'bottom'},
     },
   ],
 });
@@ -55,50 +174,31 @@ const map = createMap('map', {
 
 **MapLibre**
 
-```js [MapLibre]
-import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
-
-// Each marker fills {{color}} from its own `color` property.
-const pin =
-  '<svg viewBox="0 0 24 31"><path fill="{{color}}" stroke="#fff" d="M12 30C12 30 2 17 2 11a10 10 0 0 1 20 0c0 6-10 19-10 19z"/></svg>';
+```js uses=map [MapLibre]
 const places = {
   type: 'FeatureCollection',
   features: [
     {
       type: 'Feature',
-      id: 1,
-      properties: {name: 'City Hall', color: '#d6453d'},
-      geometry: {type: 'Point', coordinates: [-74.006, 40.7128]},
+      properties: {name: 'The Met', color: '#8a4fd3'},
+      geometry: {type: 'Point', coordinates: [-73.9632, 40.7794]},
     },
     {
       type: 'Feature',
-      id: 2,
-      properties: {name: 'Empire State Building', color: '#2f7fd1'},
-      geometry: {type: 'Point', coordinates: [-73.9857, 40.7484]},
+      properties: {name: 'Bryant Park', color: '#2e9d5b'},
+      geometry: {type: 'Point', coordinates: [-73.9832, 40.7536]},
     },
   ],
 };
 
-const map = new Map({
-  container: 'map',
-  style: 'https://styles.map-jr.org/1/elevation-zero.json',
-  center: [-73.996, 40.73],
-  zoom: 11.5,
-});
-
 map.on('load', async () => {
-  await map.addImage('pin', pin);
+  await map.addImage('pin', '/pin.svg');
   map.addSource('places', {type: 'geojson', data: places});
   map.addLayer({
-    id: 'places',
+    id: 'pins',
     type: 'symbol',
     source: 'places',
-    layout: {
-      'icon-image': 'pin',
-      'icon-anchor': 'bottom',
-      'icon-allow-overlap': true,
-      'icon-ignore-placement': true,
-    },
+    layout: {'icon-image': 'pin', 'icon-anchor': 'bottom'},
   });
 });
 ```
@@ -111,33 +211,19 @@ import {shallowRef} from 'vue';
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 import {points} from '@map-jr/map-jr-gl';
 
-// Each marker fills {{color}} from its own `color` property.
-const pin =
-  '<svg viewBox="0 0 24 31"><path fill="{{color}}" stroke="#fff" d="M12 30C12 30 2 17 2 11a10 10 0 0 1 20 0c0 6-10 19-10 19z"/></svg>';
 const places = [
-  {id: 1, name: 'City Hall', lng: -74.006, lat: 40.7128, color: '#d6453d'},
-  {
-    id: 2,
-    name: 'Empire State Building',
-    lng: -73.9857,
-    lat: 40.7484,
-    color: '#2f7fd1',
-  },
+  {name: 'The Met', color: '#8a4fd3', lngLat: [-73.9632, 40.7794]},
+  {name: 'Bryant Park', color: '#2e9d5b', lngLat: [-73.9832, 40.7536]},
 ];
 const data = shallowRef({
-  places: points(places, {lngLat: r => [r.lng, r.lat], id: r => r.id}),
+  places: points(places, {lngLat: place => place.lngLat}),
 });
 const layers = [
   {
-    id: 'places',
+    id: 'pins',
     type: 'symbol',
     source: 'places',
-    layout: {
-      'icon-image': 'pin',
-      'icon-anchor': 'bottom',
-      'icon-allow-overlap': true,
-      'icon-ignore-placement': true,
-    },
+    layout: {'icon-image': 'pin', 'icon-anchor': 'bottom'},
   },
 ];
 </script>
@@ -146,8 +232,8 @@ const layers = [
   <div style="height: 400px">
     <MapJr
       map-style="https://styles.map-jr.org/1/elevation-zero.json"
-      :initial-view="{center: [-73.996, 40.73], zoom: 11.5}"
-      :images="{pin}"
+      :initial-view="{center: [-73.975, 40.765], zoom: 12}"
+      :images="{pin: '/pin.svg'}"
       :data="data"
       :layers="layers"
     />
@@ -162,39 +248,26 @@ import {useMemo} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 import {points} from '@map-jr/map-jr-gl';
 
-// Each marker fills {{color}} from its own `color` property.
-const pin =
-  '<svg viewBox="0 0 24 31"><path fill="{{color}}" stroke="#fff" d="M12 30C12 30 2 17 2 11a10 10 0 0 1 20 0c0 6-10 19-10 19z"/></svg>';
-const images = {pin};
+const images = {pin: '/pin.svg'};
 const layers = [
   {
-    id: 'places',
+    id: 'pins',
     type: 'symbol',
     source: 'places',
-    layout: {
-      'icon-image': 'pin',
-      'icon-anchor': 'bottom',
-      'icon-allow-overlap': true,
-      'icon-ignore-placement': true,
-    },
+    layout: {'icon-image': 'pin', 'icon-anchor': 'bottom'},
   },
 ];
 
-// `places` is a list of records such as {id: 1, name: 'City Hall', lng:
-// -74.006, lat: 40.7128, color: '#d6453d'}.
-export function Places({places}) {
+export default function Places({places}) {
   const data = useMemo(
-    () => ({
-      places: points(places, {lngLat: r => [r.lng, r.lat], id: r => r.id}),
-    }),
+    () => ({places: points(places, {lngLat: place => place.lngLat})}),
     [places],
   );
-
   return (
     <div style={{height: 400}}>
       <MapJr
         mapStyle="https://styles.map-jr.org/1/elevation-zero.json"
-        initialView={{center: [-73.996, 40.73], zoom: 11.5}}
+        initialView={{center: [-73.975, 40.765], zoom: 12}}
         images={images}
         data={data}
         layers={layers}
@@ -204,157 +277,610 @@ export function Places({places}) {
 }
 ```
 
-[`points`](data.md#convert-records-to-points) turns a list of records into GeoJSON. If your data is already GeoJSON, pass
-it directly.
+`/pin.svg` is an image on your site. [`points`](data.md#convert-records-to-points) turns a list of records into GeoJSON,
+the format that map data uses. The other fields of a record, such as `name` and `color`, stay available to the layer and
+to your click handler.
 
-The three options after `icon-image` suit most pins:
+### Color each marker
 
-- `icon-anchor: 'bottom'` puts the tip of the pin on the place. By default, the center of the image is there.
-- `icon-allow-overlap` keeps every pin visible in a crowded area. By default, a pin is hidden when it would overlap
-  another pin or a label.
-- `icon-ignore-placement` keeps the labels of the map visible around the pins. By default, a label is hidden when a pin
-  is in its place.
+Write the image as an SVG string, with `{{color}}` where the color goes. Each marker then has the `color` of its record.
 
-The pin has the size of its `viewBox`, 24 by 31 pixels. For a larger one, use `{image: pin, width: 36, height: 46}` as the
-image.
+```js
+const pin = `<svg viewBox="0 0 24 31">
+  <path
+    fill="{{color}}"
+    d="M12 30C12 30 2 17 2 11a10 10 0 0 1 20 0c0 6-10 19-10 19z"
+  />
+</svg>`;
+const images = {pin};
+```
 
-To show a name next to each pin, add a second symbol layer for the text. If the pin and its name share a layer, the pin
-disappears wherever the name does not fit.
+The `viewBox` sets the size of the marker, here 24 by 31 pixels. For another size, use
+`{image: pin, width: 36, height: 46}`.
 
-## Change the markers
+### Show every marker in a crowded area
 
-The markers follow the data. To add, move or remove one, change your list and pass it to the map again. This example has
-one function that moves a place and one that removes them all.
+The map hides a marker that would overlap another one. To show them all, add these two options to the layer:
+
+```js
+const layout = {
+  'icon-image': 'pin',
+  'icon-anchor': 'bottom',
+  'icon-allow-overlap': true,
+  'icon-ignore-placement': true,
+};
+```
+
+`icon-allow-overlap` shows the markers that would be hidden. `icon-ignore-placement` does the same for the street and
+place names around them.
+
+### Add names
+
+Add a second layer that draws text from the same places.
+
+```js
+const names = {
+  id: 'names',
+  type: 'symbol',
+  source: 'places',
+  layout: {
+    'text-field': ['get', 'name'],
+    'text-font': ['Noto Sans Regular'],
+    'text-size': 12,
+    'text-anchor': 'top',
+  },
+};
+```
+
+With the text in the same layer as the pin, a pin disappears wherever its name does not fit.
+
+## Open a popup on click
+
+List the layer in `interactiveLayers`. The click handler then receives the markers that were clicked, with the top one
+first.
 
 **Map Jr**
 
+```js uses=map [Map Jr]
+let popup = null;
+
+map.patch({
+  interactiveLayers: ['pins'],
+  onClick: event => {
+    popup?.remove();
+    const place = event.features[0];
+    if (!place) return;
+
+    const text = document.createElement('p');
+    text.textContent = place.properties.name;
+    popup = map.overlay(text, {
+      lngLat: place.geometry.coordinates,
+      popup: true,
+      anchor: 'bottom',
+      offset: [0, -31],
+    });
+  },
+});
+```
+
+**MapLibre**
+
+```js uses=map [MapLibre]
+import {Popup} from '@map-jr/map-jr-gl/maplibre-compat';
+
+map.on('click', 'pins', event => {
+  const place = event.features[0];
+  new Popup({anchor: 'bottom', offset: [0, -31]})
+    .setLngLat(place.geometry.coordinates)
+    .setText(place.properties.name)
+    .addTo(map);
+});
+```
+
+**Vue**
+
+```vue uses=MapJr,MapOverlay,selected [Vue]
+<MapJr
+  :interactive-layers="['pins']"
+  @click="selected = $event.features[0] ?? null"
+>
+  <MapOverlay
+    v-if="selected"
+    :lng-lat="selected.geometry.coordinates"
+    popup
+    anchor="bottom"
+    :offset="[0, -31]"
+    @close="selected = null"
+  >
+    {{ selected.properties.name }}
+  </MapOverlay>
+</MapJr>
+```
+
+**React**
+
+```jsx uses=MapJr,MapOverlay,selected,setSelected [React]
+<MapJr
+  interactiveLayers={['pins']}
+  onClick={event => setSelected(event.features[0] ?? null)}
+>
+  {selected && (
+    <MapOverlay
+      lngLat={selected.geometry.coordinates}
+      popup
+      anchor="bottom"
+      offset={[0, -31]}
+      onClose={() => setSelected(null)}
+    >
+      {selected.properties.name}
+    </MapOverlay>
+  )}
+</MapJr>
+```
+
+`event.features` is empty when the click misses every marker, which is when the popup closes.
+
+## Change the markers
+
+Pass the new list, and the map updates to match. This is how you add, move, filter or remove markers.
+
+**Map Jr**
+
+```js uses=map,points,places [Map Jr]
+const parks = places.filter(place => place.name.includes('Park'));
+
+map.patch({
+  data: {places: points(parks, {lngLat: place => place.lngLat})},
+});
+```
+
+**MapLibre**
+
+```js uses=map,places [MapLibre]
+const parks = places.features.filter(place =>
+  place.properties.name.includes('Park'),
+);
+
+map.getSource('places').setData({type: 'FeatureCollection', features: parks});
+```
+
+**Vue**
+
+```js uses=data,points,places [Vue]
+const parks = places.filter(place => place.name.includes('Park'));
+
+data.value = {places: points(parks, {lngLat: place => place.lngLat})};
+```
+
+**React**
+
+```jsx uses=Places,places [React]
+<Places places={places.filter(place => place.name.includes('Park'))} />
+```
+
+Create a new object for each change, as `points` does. The main API and the components do not see a change inside the old
+object.
+
+## Complete example
+
+This map has every step above. Click a pin to open its popup, and use the button to show only the museums.
+
+<!-- example:places:start -->
+**Map Jr**
+
 ```js [Map Jr]
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {createMap, points} from '@map-jr/map-jr-gl';
 
-let places = [
-  {id: 1, lng: -74.006, lat: 40.7128},
-  {id: 2, lng: -73.9857, lat: 40.7484},
+const colors = {museum: '#8a4fd3', park: '#2e9d5b'};
+const places = [
+  {name: 'The Met', kind: 'museum', lngLat: [-73.9632, 40.7794]},
+  {name: 'MoMA', kind: 'museum', lngLat: [-73.9776, 40.7614]},
+  {name: 'Whitney Museum', kind: 'museum', lngLat: [-74.0089, 40.7396]},
+  {name: 'Central Park', kind: 'park', lngLat: [-73.9712, 40.7747]},
+  {name: 'Bryant Park', kind: 'park', lngLat: [-73.9832, 40.7536]},
+  {name: 'Battery Park', kind: 'park', lngLat: [-74.0165, 40.7033]},
 ];
-const toPoints = records =>
-  points(records, {lngLat: r => [r.lng, r.lat], id: r => r.id});
+const toPoints = list =>
+  points(list, {
+    lngLat: place => place.lngLat,
+    properties: ({name, kind}) => ({name, kind, color: colors[kind]}),
+  });
 
+const pin =
+  '<svg viewBox="0 0 24 31"><path fill="{{color}}" stroke="#fff" d="M12 30C12 30 2 17 2 11a10 10 0 0 1 20 0c0 6-10 19-10 19z"/></svg>';
+const layers = [
+  {
+    id: 'pins',
+    type: 'symbol',
+    source: 'places',
+    layout: {
+      'icon-image': 'pin',
+      'icon-anchor': 'bottom',
+      'icon-allow-overlap': true,
+      'icon-ignore-placement': true,
+    },
+  },
+  {
+    id: 'names',
+    type: 'symbol',
+    source: 'places',
+    layout: {
+      'text-field': ['get', 'name'],
+      'text-font': ['Noto Sans Regular'],
+      'text-size': 12,
+      'text-anchor': 'top',
+      'text-offset': [0, 0.3],
+    },
+    paint: {'text-halo-color': '#fff', 'text-halo-width': 1.5},
+  },
+];
+
+let popup = null;
 const map = createMap('map', {
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
-  initialView: {center: [-73.996, 40.73], zoom: 11.5},
+  initialView: {center: [-73.985, 40.742], zoom: 11.4},
+  attribution: {compact: true},
+  images: {pin},
   data: {places: toPoints(places)},
-  layers: [
-    {
-      id: 'places',
-      type: 'circle',
-      source: 'places',
-      paint: {'circle-radius': 7, 'circle-color': '#d6453d'},
-    },
-  ],
+  layers,
+  interactiveLayers: ['pins'],
+  onClick: event => {
+    popup?.remove();
+    const place = event.features[0];
+    if (!place) return;
+    const text = document.createElement('div');
+    text.textContent = `${place.properties.name} (${place.properties.kind})`;
+    popup = map.overlay(text, {
+      lngLat: place.geometry.coordinates,
+      popup: true,
+      anchor: 'bottom',
+      offset: [0, -31],
+      closeButton: true,
+    });
+  },
 });
 
-function movePlace(id, lng, lat) {
-  places = places.map(place =>
-    place.id === id ? {...place, lng, lat} : place,
-  );
-  map.patch({data: {places: toPoints(places)}});
-}
-
-function removePlaces() {
-  map.patch({data: {places: null}, layers: []});
-}
+let museumsOnly = false;
+const button = document.createElement('button');
+button.textContent = 'Show only museums';
+button.onclick = () => {
+  museumsOnly = !museumsOnly;
+  popup?.remove();
+  map.patch({
+    data: {
+      places: toPoints(
+        museumsOnly ? places.filter(place => place.kind === 'museum') : places,
+      ),
+    },
+  });
+  button.textContent = museumsOnly ? 'Show all places' : 'Show only museums';
+};
+document.getElementById('map').after(button);
 ```
 
 **MapLibre**
 
 ```js [MapLibre]
-import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
+// Needs <div id="map" style="height: 500px"></div> on the page.
+import {Map, Popup} from '@map-jr/map-jr-gl/maplibre-compat';
 
-const places = {
+const colors = {museum: '#8a4fd3', park: '#2e9d5b'};
+const places = [
+  {name: 'The Met', kind: 'museum', lngLat: [-73.9632, 40.7794]},
+  {name: 'MoMA', kind: 'museum', lngLat: [-73.9776, 40.7614]},
+  {name: 'Whitney Museum', kind: 'museum', lngLat: [-74.0089, 40.7396]},
+  {name: 'Central Park', kind: 'park', lngLat: [-73.9712, 40.7747]},
+  {name: 'Bryant Park', kind: 'park', lngLat: [-73.9832, 40.7536]},
+  {name: 'Battery Park', kind: 'park', lngLat: [-74.0165, 40.7033]},
+];
+const toPoints = list => ({
   type: 'FeatureCollection',
-  features: [
-    {
-      type: 'Feature',
-      id: 1,
-      properties: {},
-      geometry: {type: 'Point', coordinates: [-74.006, 40.7128]},
+  features: list.map(({name, kind, lngLat}) => ({
+    type: 'Feature',
+    properties: {name, kind, color: colors[kind]},
+    geometry: {type: 'Point', coordinates: lngLat},
+  })),
+});
+
+const pin =
+  '<svg viewBox="0 0 24 31"><path fill="{{color}}" stroke="#fff" d="M12 30C12 30 2 17 2 11a10 10 0 0 1 20 0c0 6-10 19-10 19z"/></svg>';
+const layers = [
+  {
+    id: 'pins',
+    type: 'symbol',
+    source: 'places',
+    layout: {
+      'icon-image': 'pin',
+      'icon-anchor': 'bottom',
+      'icon-allow-overlap': true,
+      'icon-ignore-placement': true,
     },
-    {
-      type: 'Feature',
-      id: 2,
-      properties: {},
-      geometry: {type: 'Point', coordinates: [-73.9857, 40.7484]},
+  },
+  {
+    id: 'names',
+    type: 'symbol',
+    source: 'places',
+    layout: {
+      'text-field': ['get', 'name'],
+      'text-font': ['Noto Sans Regular'],
+      'text-size': 12,
+      'text-anchor': 'top',
+      'text-offset': [0, 0.3],
     },
-  ],
-};
+    paint: {'text-halo-color': '#fff', 'text-halo-width': 1.5},
+  },
+];
 
 const map = new Map({
   container: 'map',
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
-  center: [-73.996, 40.73],
-  zoom: 11.5,
+  center: [-73.985, 40.742],
+  zoom: 11.4,
+  attributionControl: {compact: true},
+});
+map.on('load', async () => {
+  await map.addImage('pin', pin);
+  map.addSource('places', {type: 'geojson', data: toPoints(places)});
+  for (const layer of layers) map.addLayer(layer);
 });
 
-map.on('load', () => {
-  map.addSource('places', {type: 'geojson', data: places});
-  map.addLayer({
-    id: 'places',
-    type: 'circle',
-    source: 'places',
-    paint: {'circle-radius': 7, 'circle-color': '#d6453d'},
-  });
+const popup = new Popup({anchor: 'bottom', offset: [0, -31]});
+map.on('click', 'pins', event => {
+  const place = event.features[0];
+  popup
+    .setLngLat(place.geometry.coordinates)
+    .setText(`${place.properties.name} (${place.properties.kind})`)
+    .addTo(map);
 });
 
-function movePlace(id, lng, lat) {
-  places.features.find(feature => feature.id === id).geometry.coordinates = [
-    lng,
-    lat,
-  ];
-  map.getSource('places').setData(places);
-}
-
-function removePlaces() {
-  map.removeLayer('places');
-  map.removeSource('places');
-}
+let museumsOnly = false;
+const button = document.createElement('button');
+button.textContent = 'Show only museums';
+button.onclick = () => {
+  museumsOnly = !museumsOnly;
+  popup.remove();
+  map
+    .getSource('places')
+    ?.setData(
+      toPoints(
+        museumsOnly ? places.filter(place => place.kind === 'museum') : places,
+      ),
+    );
+  button.textContent = museumsOnly ? 'Show all places' : 'Show only museums';
+};
+map.getContainer().after(button);
 ```
 
-In the main API, always pass a new object, as the example does. A change inside the old object has no effect.
-[`patch`](../reference/map.md#patch) leaves your other sources as they are.
+**Vue**
 
-The same approach works for a selected marker. Change its `color` in the list, and pass the list again.
+```vue [Vue]
+<script setup>
+// The map fills its parent element, so give the parent a height.
+import {computed, ref, shallowRef} from 'vue';
+import {MapJr, MapOverlay} from '@map-jr/map-jr-gl/vue';
+import {points} from '@map-jr/map-jr-gl';
 
-## Open a popup when the user clicks a marker
+const style = 'https://styles.map-jr.org/1/elevation-zero.json';
 
-To make a layer clickable, add its id to `interactiveLayers`. `onClick` then receives the clicked markers in
-`event.features`, with the top one first. In the compat entry, pass the id of the layer to `map.on` instead.
-
-**Map Jr**
-
-```js [Map Jr]
-import {createMap, points} from '@map-jr/map-jr-gl';
+const colors = {museum: '#8a4fd3', park: '#2e9d5b'};
+const places = [
+  {name: 'The Met', kind: 'museum', lngLat: [-73.9632, 40.7794]},
+  {name: 'MoMA', kind: 'museum', lngLat: [-73.9776, 40.7614]},
+  {name: 'Whitney Museum', kind: 'museum', lngLat: [-74.0089, 40.7396]},
+  {name: 'Central Park', kind: 'park', lngLat: [-73.9712, 40.7747]},
+  {name: 'Bryant Park', kind: 'park', lngLat: [-73.9832, 40.7536]},
+  {name: 'Battery Park', kind: 'park', lngLat: [-74.0165, 40.7033]},
+];
+const toPoints = list =>
+  points(list, {
+    lngLat: place => place.lngLat,
+    properties: ({name, kind}) => ({name, kind, color: colors[kind]}),
+  });
 
 const pin =
   '<svg viewBox="0 0 24 31"><path fill="{{color}}" stroke="#fff" d="M12 30C12 30 2 17 2 11a10 10 0 0 1 20 0c0 6-10 19-10 19z"/></svg>';
-const places = [
-  {id: 1, name: 'City Hall', lng: -74.006, lat: 40.7128, color: '#d6453d'},
+const layers = [
   {
-    id: 2,
-    name: 'Empire State Building',
-    lng: -73.9857,
-    lat: 40.7484,
-    color: '#2f7fd1',
+    id: 'pins',
+    type: 'symbol',
+    source: 'places',
+    layout: {
+      'icon-image': 'pin',
+      'icon-anchor': 'bottom',
+      'icon-allow-overlap': true,
+      'icon-ignore-placement': true,
+    },
+  },
+  {
+    id: 'names',
+    type: 'symbol',
+    source: 'places',
+    layout: {
+      'text-field': ['get', 'name'],
+      'text-font': ['Noto Sans Regular'],
+      'text-size': 12,
+      'text-anchor': 'top',
+      'text-offset': [0, 0.3],
+    },
+    paint: {'text-halo-color': '#fff', 'text-halo-width': 1.5},
   },
 ];
-let popup = null;
 
-const map = createMap('map', {
-  style: 'https://styles.map-jr.org/1/elevation-zero.json',
-  initialView: {center: [-73.996, 40.73], zoom: 11.5},
-  images: {pin},
-  data: {places: points(places, {lngLat: r => [r.lng, r.lat], id: r => r.id})},
-  layers: [
+const museumsOnly = ref(false);
+const selected = shallowRef(null);
+const data = computed(() => ({
+  places: toPoints(
+    museumsOnly.value
+      ? places.filter(place => place.kind === 'museum')
+      : places,
+  ),
+}));
+
+function toggle() {
+  museumsOnly.value = !museumsOnly.value;
+  selected.value = null;
+}
+</script>
+
+<template>
+  <MapJr
+    :map-style="style"
+    :initial-view="{center: [-73.985, 40.742], zoom: 11.4}"
+    :attribution="{compact: true}"
+    :images="{pin}"
+    :data="data"
+    :layers="layers"
+    :interactive-layers="['pins']"
+    @click="selected = $event.features[0] ?? null"
+  >
+    <MapOverlay
+      v-if="selected"
+      :lng-lat="selected.geometry.coordinates"
+      popup
+      anchor="bottom"
+      :offset="[0, -31]"
+      @close="selected = null"
+    >
+      {{ selected.properties.name }} ({{ selected.properties.kind }})
+    </MapOverlay>
+  </MapJr>
+  <button @click="toggle">
+    {{ museumsOnly ? 'Show all places' : 'Show only museums' }}
+  </button>
+</template>
+```
+
+**React**
+
+```jsx [React]
+// The map fills its parent element, so give the parent a height.
+import {useMemo, useState} from 'react';
+import {MapJr, MapOverlay} from '@map-jr/map-jr-gl/react';
+import {points} from '@map-jr/map-jr-gl';
+
+const style = 'https://styles.map-jr.org/1/elevation-zero.json';
+
+const colors = {museum: '#8a4fd3', park: '#2e9d5b'};
+const places = [
+  {name: 'The Met', kind: 'museum', lngLat: [-73.9632, 40.7794]},
+  {name: 'MoMA', kind: 'museum', lngLat: [-73.9776, 40.7614]},
+  {name: 'Whitney Museum', kind: 'museum', lngLat: [-74.0089, 40.7396]},
+  {name: 'Central Park', kind: 'park', lngLat: [-73.9712, 40.7747]},
+  {name: 'Bryant Park', kind: 'park', lngLat: [-73.9832, 40.7536]},
+  {name: 'Battery Park', kind: 'park', lngLat: [-74.0165, 40.7033]},
+];
+const toPoints = list =>
+  points(list, {
+    lngLat: place => place.lngLat,
+    properties: ({name, kind}) => ({name, kind, color: colors[kind]}),
+  });
+
+const pin =
+  '<svg viewBox="0 0 24 31"><path fill="{{color}}" stroke="#fff" d="M12 30C12 30 2 17 2 11a10 10 0 0 1 20 0c0 6-10 19-10 19z"/></svg>';
+const layers = [
+  {
+    id: 'pins',
+    type: 'symbol',
+    source: 'places',
+    layout: {
+      'icon-image': 'pin',
+      'icon-anchor': 'bottom',
+      'icon-allow-overlap': true,
+      'icon-ignore-placement': true,
+    },
+  },
+  {
+    id: 'names',
+    type: 'symbol',
+    source: 'places',
+    layout: {
+      'text-field': ['get', 'name'],
+      'text-font': ['Noto Sans Regular'],
+      'text-size': 12,
+      'text-anchor': 'top',
+      'text-offset': [0, 0.3],
+    },
+    paint: {'text-halo-color': '#fff', 'text-halo-width': 1.5},
+  },
+];
+
+export default function Places() {
+  const [museumsOnly, setMuseumsOnly] = useState(false);
+  const [selected, setSelected] = useState(null);
+  const data = useMemo(
+    () => ({
+      places: toPoints(
+        museumsOnly ? places.filter(place => place.kind === 'museum') : places,
+      ),
+    }),
+    [museumsOnly],
+  );
+
+  function toggle() {
+    setMuseumsOnly(!museumsOnly);
+    setSelected(null);
+  }
+
+  return (
+    <>
+      <MapJr
+        mapStyle={style}
+        initialView={{center: [-73.985, 40.742], zoom: 11.4}}
+        attribution={{compact: true}}
+        images={{pin}}
+        data={data}
+        layers={layers}
+        interactiveLayers={['pins']}
+        onClick={event => setSelected(event.features[0] ?? null)}
+      >
+        {selected && (
+          <MapOverlay
+            lngLat={selected.geometry.coordinates}
+            popup
+            anchor="bottom"
+            offset={[0, -31]}
+            onClose={() => setSelected(null)}
+          >
+            {selected.properties.name} ({selected.properties.kind})
+          </MapOverlay>
+        )}
+      </MapJr>
+      <button onClick={toggle}>
+        {museumsOnly ? 'Show all places' : 'Show only museums'}
+      </button>
+    </>
+  );
+}
+```
+
+**Svelte**
+
+```svelte [Svelte]
+<script>
+  import {mapJr} from '@map-jr/map-jr-gl/svelte';
+  import {points} from '@map-jr/map-jr-gl';
+
+  const colors = {museum: '#8a4fd3', park: '#2e9d5b'};
+  const places = [
+    {name: 'The Met', kind: 'museum', lngLat: [-73.9632, 40.7794]},
+    {name: 'MoMA', kind: 'museum', lngLat: [-73.9776, 40.7614]},
+    {name: 'Whitney Museum', kind: 'museum', lngLat: [-74.0089, 40.7396]},
+    {name: 'Central Park', kind: 'park', lngLat: [-73.9712, 40.7747]},
+    {name: 'Bryant Park', kind: 'park', lngLat: [-73.9832, 40.7536]},
+    {name: 'Battery Park', kind: 'park', lngLat: [-74.0165, 40.7033]},
+  ];
+  const toPoints = list =>
+    points(list, {
+      lngLat: place => place.lngLat,
+      properties: ({name, kind}) => ({name, kind, color: colors[kind]}),
+    });
+
+  const pin =
+    '<svg viewBox="0 0 24 31"><path fill="{{color}}" stroke="#fff" d="M12 30C12 30 2 17 2 11a10 10 0 0 1 20 0c0 6-10 19-10 19z"/></svg>';
+  const layers = [
     {
-      id: 'places',
+      id: 'pins',
       type: 'symbol',
       source: 'places',
       layout: {
@@ -364,902 +890,65 @@ const map = createMap('map', {
         'icon-ignore-placement': true,
       },
     },
-  ],
-  interactiveLayers: ['places'],
-  onClick: event => {
-    popup?.remove();
-    popup = null;
-    const place = event.features[0];
-    if (!place) return;
-    const content = document.createElement('div');
-    content.textContent = place.properties.name;
-    popup = map.overlay(content, {
-      lngLat: place.geometry.coordinates,
-      popup: true,
-      offset: [0, -30], // above the pin
-      closeButton: true,
-    });
-  },
-});
-```
-
-**MapLibre**
-
-```js [MapLibre]
-import {Map, Popup} from '@map-jr/map-jr-gl/maplibre-compat';
-
-const pin =
-  '<svg viewBox="0 0 24 31"><path fill="{{color}}" stroke="#fff" d="M12 30C12 30 2 17 2 11a10 10 0 0 1 20 0c0 6-10 19-10 19z"/></svg>';
-const places = {
-  type: 'FeatureCollection',
-  features: [
     {
-      type: 'Feature',
-      id: 1,
-      properties: {name: 'City Hall', color: '#d6453d'},
-      geometry: {type: 'Point', coordinates: [-74.006, 40.7128]},
-    },
-    {
-      type: 'Feature',
-      id: 2,
-      properties: {name: 'Empire State Building', color: '#2f7fd1'},
-      geometry: {type: 'Point', coordinates: [-73.9857, 40.7484]},
-    },
-  ],
-};
-
-const map = new Map({
-  container: 'map',
-  style: 'https://styles.map-jr.org/1/elevation-zero.json',
-  center: [-73.996, 40.73],
-  zoom: 11.5,
-});
-
-map.on('load', async () => {
-  await map.addImage('pin', pin);
-  map.addSource('places', {type: 'geojson', data: places});
-  map.addLayer({
-    id: 'places',
-    type: 'symbol',
-    source: 'places',
-    layout: {
-      'icon-image': 'pin',
-      'icon-anchor': 'bottom',
-      'icon-allow-overlap': true,
-      'icon-ignore-placement': true,
-    },
-  });
-});
-
-map.on('click', 'places', event => {
-  const place = event.features[0];
-  new Popup({offset: 30})
-    .setLngLat(place.geometry.coordinates)
-    .setText(place.properties.name)
-    .addTo(map);
-});
-```
-
-**Vue**
-
-```vue [Vue]
-<script setup>
-import {shallowRef} from 'vue';
-import {MapJr, MapOverlay} from '@map-jr/map-jr-gl/vue';
-import {points} from '@map-jr/map-jr-gl';
-
-const pin =
-  '<svg viewBox="0 0 24 31"><path fill="{{color}}" stroke="#fff" d="M12 30C12 30 2 17 2 11a10 10 0 0 1 20 0c0 6-10 19-10 19z"/></svg>';
-const places = [
-  {id: 1, name: 'City Hall', lng: -74.006, lat: 40.7128, color: '#d6453d'},
-  {
-    id: 2,
-    name: 'Empire State Building',
-    lng: -73.9857,
-    lat: 40.7484,
-    color: '#2f7fd1',
-  },
-];
-const data = shallowRef({
-  places: points(places, {lngLat: r => [r.lng, r.lat], id: r => r.id}),
-});
-const layers = [
-  {
-    id: 'places',
-    type: 'symbol',
-    source: 'places',
-    layout: {
-      'icon-image': 'pin',
-      'icon-anchor': 'bottom',
-      'icon-allow-overlap': true,
-      'icon-ignore-placement': true,
-    },
-  },
-];
-const selected = shallowRef(null);
-</script>
-
-<template>
-  <div style="height: 400px">
-    <MapJr
-      map-style="https://styles.map-jr.org/1/elevation-zero.json"
-      :initial-view="{center: [-73.996, 40.73], zoom: 11.5}"
-      :images="{pin}"
-      :data="data"
-      :layers="layers"
-      :interactive-layers="['places']"
-      @click="event => (selected = event.features[0] ?? null)"
-    >
-      <MapOverlay
-        v-if="selected"
-        :lng-lat="selected.geometry.coordinates"
-        :offset="[0, -30]"
-        popup
-        @close="selected = null"
-      >
-        {{ selected.properties.name }}
-      </MapOverlay>
-    </MapJr>
-  </div>
-</template>
-```
-
-**React**
-
-```jsx [React]
-import {useMemo, useState} from 'react';
-import {MapJr, MapOverlay} from '@map-jr/map-jr-gl/react';
-import {points} from '@map-jr/map-jr-gl';
-
-const pin =
-  '<svg viewBox="0 0 24 31"><path fill="{{color}}" stroke="#fff" d="M12 30C12 30 2 17 2 11a10 10 0 0 1 20 0c0 6-10 19-10 19z"/></svg>';
-const images = {pin};
-const layers = [
-  {
-    id: 'places',
-    type: 'symbol',
-    source: 'places',
-    layout: {
-      'icon-image': 'pin',
-      'icon-anchor': 'bottom',
-      'icon-allow-overlap': true,
-      'icon-ignore-placement': true,
-    },
-  },
-];
-const interactiveLayers = ['places'];
-
-export function Places({places}) {
-  const data = useMemo(
-    () => ({
-      places: points(places, {lngLat: r => [r.lng, r.lat], id: r => r.id}),
-    }),
-    [places],
-  );
-  const [selected, setSelected] = useState(null);
-
-  return (
-    <div style={{height: 400}}>
-      <MapJr
-        mapStyle="https://styles.map-jr.org/1/elevation-zero.json"
-        initialView={{center: [-73.996, 40.73], zoom: 11.5}}
-        images={images}
-        data={data}
-        layers={layers}
-        interactiveLayers={interactiveLayers}
-        onClick={event => setSelected(event.features[0] ?? null)}
-      >
-        {selected && (
-          <MapOverlay
-            lngLat={selected.geometry.coordinates}
-            offset={[0, -30]}
-            popup
-            onClose={() => setSelected(null)}
-          >
-            {selected.properties.name}
-          </MapOverlay>
-        )}
-      </MapJr>
-    </div>
-  );
-}
-```
-
-`onClick` also runs when someone clicks an empty part of the map. `event.features` is empty then, and the example only
-closes the open popup.
-
-The tip of the pin is on the place, so a popup there would cover the pin. The `offset` moves it up by 30 pixels, about the
-height of the pin.
-
-## Use an HTML element as a marker
-
-[`overlay`](../reference/map.md#overlay) puts any HTML element on the map and keeps it at its place while the map moves. In
-Vue and React, use the `MapOverlay` component. This example adds a pin that people can drag with the mouse, a finger or
-the arrow keys, and shows where they drop it.
-
-<!-- example:draggable:start -->
-**Map Jr**
-
-```js [Map Jr]
-// Needs <div id="map" style="height: 500px"></div> on the page.
-import {createMap, defaultPin} from '@map-jr/map-jr-gl';
-
-const style = 'https://styles.map-jr.org/1/elevation-zero.json';
-const NYC = [-74.0065, 40.7085];
-
-const container = document.getElementById('map');
-const readout = document.createElement('p');
-container.after(readout);
-const show = text => {
-  readout.textContent = text;
-};
-const at = ([lng, lat]) => `${lng.toFixed(5)}, ${lat.toFixed(5)}`;
-
-const map = createMap(container, {
-  style,
-  initialView: {center: NYC, zoom: 14},
-  attribution: {compact: true},
-});
-
-map.overlay(defaultPin({color: '#d6453d'}), {
-  lngLat: NYC,
-  anchor: 'bottom',
-  draggable: true,
-  onDrag: lngLat => show(`Moving: ${at(lngLat)}`),
-  onDragEnd: lngLat => show(`Dropped at ${at(lngLat)}`),
-});
-show(`Drag the pin. It is at ${at(NYC)}`);
-```
-
-**MapLibre**
-
-```js [MapLibre]
-// Needs <div id="map" style="height: 500px"></div> on the page.
-import {Map, Marker} from '@map-jr/map-jr-gl/maplibre-compat';
-
-const style = 'https://styles.map-jr.org/1/elevation-zero.json';
-const NYC = [-74.0065, 40.7085];
-
-const at = ({lng, lat}) => `${lng.toFixed(5)}, ${lat.toFixed(5)}`;
-
-const map = new Map({
-  container: 'map',
-  style,
-  center: NYC,
-  zoom: 14,
-  attributionControl: {compact: true},
-});
-const readout = document.createElement('p');
-map.getContainer().after(readout);
-const show = text => {
-  readout.textContent = text;
-};
-
-const marker = new Marker({color: '#d6453d', draggable: true})
-  .setLngLat(NYC)
-  .addTo(map);
-marker.on('drag', () => show(`Moving: ${at(marker.getLngLat())}`));
-marker.on('dragend', () => show(`Dropped at ${at(marker.getLngLat())}`));
-show(`Drag the pin. It is at ${at(marker.getLngLat())}`);
-```
-
-**Vue**
-
-```vue [Vue]
-<script setup>
-// The map fills its parent element, so give the parent a height.
-import {ref} from 'vue';
-import {MapJr, MapOverlay} from '@map-jr/map-jr-gl/vue';
-
-const style = 'https://styles.map-jr.org/1/elevation-zero.json';
-const pin = ref([-74.0065, 40.7085]);
-const moving = ref(false);
-</script>
-
-<template>
-  <MapJr
-    :map-style="style"
-    :initial-view="{center: pin, zoom: 14}"
-    :attribution="{compact: true}"
-  >
-    <MapOverlay
-      :lng-lat="pin"
-      anchor="bottom"
-      color="#d6453d"
-      draggable
-      @dragstart="moving = true"
-      @dragend="
-        p => {
-          pin = p;
-          moving = false;
-        }
-      "
-    />
-    <p class="note">
-      {{
-        moving ? 'Moving' : `Pin at ${pin[0].toFixed(5)}, ${pin[1].toFixed(5)}`
-      }}
-    </p>
-  </MapJr>
-</template>
-```
-
-**React**
-
-```jsx [React]
-// The map fills its parent element, so give the parent a height.
-import {useState} from 'react';
-import {MapJr, MapOverlay} from '@map-jr/map-jr-gl/react';
-
-const style = 'https://styles.map-jr.org/1/elevation-zero.json';
-const NYC = [-74.0065, 40.7085];
-
-export default function Draggable() {
-  const [pin, setPin] = useState(NYC);
-  const [moving, setMoving] = useState(false);
-  return (
-    <MapJr
-      mapStyle={style}
-      initialView={{center: NYC, zoom: 14}}
-      attribution={{compact: true}}
-    >
-      <MapOverlay
-        lngLat={pin}
-        anchor="bottom"
-        color="#d6453d"
-        draggable
-        onDragStart={() => setMoving(true)}
-        onDragEnd={p => {
-          setPin(p);
-          setMoving(false);
-        }}
-      />
-      <p className="note">
-        {moving
-          ? 'Moving'
-          : `Pin at ${pin[0].toFixed(5)}, ${pin[1].toFixed(5)}`}
-      </p>
-    </MapJr>
-  );
-}
-```
-
-**Svelte**
-
-```svelte [Svelte]
-<script>
-  import {mapJr} from '@map-jr/map-jr-gl/svelte';
-  import {defaultPin} from '@map-jr/map-jr-gl';
-
-  const NYC = [-74.0065, 40.7085];
-  const description = {
-    style: 'https://styles.map-jr.org/1/elevation-zero.json',
-    initialView: {center: NYC, zoom: 14},
-    attribution: {compact: true},
-  };
-  const at = ([lng, lat]) => `${lng.toFixed(5)}, ${lat.toFixed(5)}`;
-  let text = $state(`Drag the pin. It is at ${at(NYC)}`);
-
-  function ready(map) {
-    map.overlay(defaultPin({color: '#d6453d'}), {
-      lngLat: NYC,
-      anchor: 'bottom',
-      draggable: true,
-      onDrag: lngLat => (text = `Moving: ${at(lngLat)}`),
-      onDragEnd: lngLat => (text = `Dropped at ${at(lngLat)}`),
-    });
-  }
-</script>
-
-<div use:mapJr={{description, ready}} style="height: 500px"></div>
-<p>{text}</p>
-```
-
-**`<map-jr>`**
-
-```html [<map-jr>]
-<!doctype html>
-<meta charset="utf-8" />
-<title>A draggable pin</title>
-<map-jr
-  id="map"
-  map-style="https://styles.map-jr.org/1/elevation-zero.json"
-  center="-74.0065,40.7085"
-  zoom="14"
-  style="height: 500px"
-></map-jr>
-<p id="readout"></p>
-<script type="module">
-  import '@map-jr/map-jr-gl/element';
-  import {defaultPin} from '@map-jr/map-jr-gl';
-
-  const NYC = [-74.0065, 40.7085];
-  const map = document.getElementById('map');
-  const readout = document.getElementById('readout');
-  const at = ([lng, lat]) => `${lng.toFixed(5)}, ${lat.toFixed(5)}`;
-  map.attribution = {compact: true};
-
-  map.addEventListener('map-ready', event => {
-    event.detail.overlay(defaultPin({color: '#d6453d'}), {
-      lngLat: NYC,
-      anchor: 'bottom',
-      draggable: true,
-      onDrag: lngLat => {
-        readout.textContent = `Moving: ${at(lngLat)}`;
-      },
-      onDragEnd: lngLat => {
-        readout.textContent = `Dropped at ${at(lngLat)}`;
-      },
-    });
-  });
-  readout.textContent = `Drag the pin. It is at ${at(NYC)}`;
-</script>
-```
-<!-- example:draggable:end -->
-
-`defaultPin` creates a standard map pin. For your own design, pass any other element in its place.
-
-If your markers are in a symbol layer, you do not need HTML elements to make them draggable. See
-[Drag a feature](../recipes/drag-feature.md).
-
-## Keep many markers fast
-
-With `icon-allow-overlap` and `icon-ignore-placement` both set to `true`, a map with 100,000 markers moves as smoothly as
-a map with 100. No marker has to be checked against the others, or against the labels.
-
-A few settings bring that check back. Avoid them in a large layer:
-
-- **Text in the same layer.** Put the names in a second layer, with a `minzoom` so that they appear only up close.
-- **A different `icon-color` for each marker.** Use `{{color}}` in the SVG instead.
-- **A different `icon-anchor` or `icon-offset` for each marker.** Use one layer for each value.
-- **`symbol-sort-key`.** Put the markers that belong on top in a layer of their own.
-
-A large source also takes time to load. With 100,000 points, expect several seconds before the map is ready.
-
-This example has 50,000 markers. They are all dots when zoomed out, and 500 of them become pins at zoom 12.
-
-<!-- example:markers:start -->
-**Map Jr**
-
-```js [Map Jr]
-// Needs <div id="map" style="height: 500px"></div> on the page.
-import {createMap, points} from '@map-jr/map-jr-gl';
-
-const style = 'https://styles.map-jr.org/1/elevation-zero.json';
-const NYC = [-74.0065, 40.7085];
-const dot =
-  '<svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.5" fill="{{color}}" stroke="#fff" stroke-width="1.5"/></svg>';
-const pin =
-  '<svg viewBox="0 0 24 31"><path d="M12 30C12 30 2 19 2 11.5a10 10 0 1 1 20 0C22 19 12 30 12 30z" fill="{{color}}" stroke="#fff" stroke-width="1.5"/><circle cx="12" cy="11.5" r="4" fill="#fff"/></svg>';
-
-const colors = ['#d6453d', '#2f7fd1', '#2e9d5b', '#8a4fd3', '#e08a1e'];
-const places = Array.from({length: 50000}, (_, i) => {
-  const r = Math.sqrt(Math.random()) * 0.35,
-    a = Math.random() * 2 * Math.PI;
-  return {
-    lngLat: [NYC[0] + r * Math.cos(a) * 1.3, NYC[1] + r * Math.sin(a)],
-    props: {color: colors[i % 5]},
-  };
-});
-const some = places.slice(0, 500);
-const pointsOf = list =>
-  points(list, {lngLat: p => p.lngLat, properties: p => p.props});
-const always = {
-  'icon-image': 'dot',
-  'icon-allow-overlap': true,
-  'icon-ignore-placement': true,
-};
-
-const container = document.getElementById('map');
-const readout = document.createElement('p');
-container.after(readout);
-
-let popup = null;
-const map = createMap(container, {
-  style,
-  initialView: {center: NYC, zoom: 11.4},
-  attribution: {compact: true},
-  images: {dot, pin},
-  data: {rest: pointsOf(places.slice(500)), some: pointsOf(some)},
-  layers: [
-    {id: 'dots', type: 'symbol', source: 'rest', layout: always},
-    // Dots below zoom 12, pins from zoom 12.
-    {
-      id: 'dots-below-pins',
+      id: 'names',
       type: 'symbol',
-      source: 'some',
-      maxzoom: 12,
-      layout: always,
-    },
-    // Pins hide when they would overlap.
-    {
-      id: 'pins',
-      type: 'symbol',
-      source: 'some',
-      minzoom: 12,
-      layout: {'icon-image': 'pin', 'icon-anchor': 'bottom'},
-    },
-  ],
-  interactiveLayers: ['pins', 'dots-below-pins', 'dots'],
-  onClick: e => {
-    popup?.remove();
-    popup = null;
-    const marker = e.features[0];
-    if (!marker) return;
-    const at = marker.geometry.coordinates,
-      text = document.createElement('div');
-    text.textContent = `Marker at ${at.map(v => v.toFixed(3)).join(', ')}`;
-    popup = map.overlay(text, {
-      lngLat: at,
-      popup: true,
-      offset: [0, marker.layer.id === 'pins' ? -30 : -6],
-      onClose: () => {
-        popup?.remove();
-        popup = null;
+      source: 'places',
+      layout: {
+        'text-field': ['get', 'name'],
+        'text-font': ['Noto Sans Regular'],
+        'text-size': 12,
+        'text-anchor': 'top',
+        'text-offset': [0, 0.3],
       },
-    });
-  },
-});
-
-map.listen('stats', e => {
-  readout.textContent = `50,000 markers, ${e.fps.toFixed(0)} frames per second. Past zoom 12, 500 of them become pins.`;
-});
-readout.textContent =
-  '50,000 markers. Zoom in past 12: 500 of them become pins. Click one.';
-```
-
-**MapLibre**
-
-```js [MapLibre]
-// Needs <div id="map" style="height: 500px"></div> on the page.
-import {Map, Popup} from '@map-jr/map-jr-gl/maplibre-compat';
-
-const style = 'https://styles.map-jr.org/1/elevation-zero.json';
-const NYC = [-74.0065, 40.7085];
-const dot =
-  '<svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.5" fill="{{color}}" stroke="#fff" stroke-width="1.5"/></svg>';
-const pin =
-  '<svg viewBox="0 0 24 31"><path d="M12 30C12 30 2 19 2 11.5a10 10 0 1 1 20 0C22 19 12 30 12 30z" fill="{{color}}" stroke="#fff" stroke-width="1.5"/><circle cx="12" cy="11.5" r="4" fill="#fff"/></svg>';
-
-const colors = ['#d6453d', '#2f7fd1', '#2e9d5b', '#8a4fd3', '#e08a1e'];
-const places = Array.from({length: 50000}, (_, i) => {
-  const r = Math.sqrt(Math.random()) * 0.35,
-    a = Math.random() * 2 * Math.PI;
-  return {
-    lngLat: [NYC[0] + r * Math.cos(a) * 1.3, NYC[1] + r * Math.sin(a)],
-    props: {color: colors[i % 5]},
-  };
-});
-const some = places.slice(0, 500);
-
-const points = list => ({
-  type: 'FeatureCollection',
-  features: list.map((place, id) => ({
-    type: 'Feature',
-    id,
-    properties: place.props,
-    geometry: {type: 'Point', coordinates: place.lngLat},
-  })),
-});
-
-const map = new Map({
-  container: 'map',
-  style,
-  center: NYC,
-  zoom: 11.4,
-  attributionControl: {compact: true},
-});
-const readout = document.createElement('p');
-map.getContainer().after(readout);
-
-map.on('load', async () => {
-  await map.addImage('dot', dot);
-  await map.addImage('pin', pin);
-  map.addSource('rest', {type: 'geojson', data: points(places.slice(500))});
-  map.addSource('some', {type: 'geojson', data: points(some)});
-  const always = {
-    'icon-image': 'dot',
-    'icon-allow-overlap': true,
-    'icon-ignore-placement': true,
-  };
-  map.addLayer({id: 'dots', type: 'symbol', source: 'rest', layout: always});
-  // Dots below zoom 12, pins from zoom 12.
-  map.addLayer({
-    id: 'dots-below-pins',
-    type: 'symbol',
-    source: 'some',
-    maxzoom: 12,
-    layout: always,
-  });
-  // Pins hide when they would overlap.
-  map.addLayer({
-    id: 'pins',
-    type: 'symbol',
-    source: 'some',
-    minzoom: 12,
-    layout: {'icon-image': 'pin', 'icon-anchor': 'bottom'},
-  });
-});
-
-let popup = null;
-for (const id of ['pins', 'dots-below-pins', 'dots'])
-  map.on('click', id, e => {
-    const at = e.features[0].geometry.coordinates;
-    popup?.remove();
-    popup = new Popup({offset: id === 'pins' ? 30 : 6})
-      .setLngLat(at)
-      .setText(`Marker at ${at.map(v => v.toFixed(3)).join(', ')}`)
-      .addTo(map);
-  });
-map.on('stats', e => {
-  const fps = e.fps.toFixed(0);
-  readout.textContent = `50,000 markers, ${fps} frames per second.`;
-});
-```
-
-**Vue**
-
-```vue [Vue]
-<script setup>
-// The map fills its parent element, so give the parent a height.
-import {shallowRef} from 'vue';
-import {MapJr, MapOverlay} from '@map-jr/map-jr-gl/vue';
-import {points} from '@map-jr/map-jr-gl';
-
-const style = 'https://styles.map-jr.org/1/elevation-zero.json';
-const NYC = [-74.0065, 40.7085];
-const dot =
-  '<svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.5" fill="{{color}}" stroke="#fff" stroke-width="1.5"/></svg>';
-const pin =
-  '<svg viewBox="0 0 24 31"><path d="M12 30C12 30 2 19 2 11.5a10 10 0 1 1 20 0C22 19 12 30 12 30z" fill="{{color}}" stroke="#fff" stroke-width="1.5"/><circle cx="12" cy="11.5" r="4" fill="#fff"/></svg>';
-
-const colors = ['#d6453d', '#2f7fd1', '#2e9d5b', '#8a4fd3', '#e08a1e'];
-const places = Array.from({length: 50000}, (_, i) => {
-  const r = Math.sqrt(Math.random()) * 0.35,
-    a = Math.random() * 2 * Math.PI;
-  return {
-    lngLat: [NYC[0] + r * Math.cos(a) * 1.3, NYC[1] + r * Math.sin(a)],
-    props: {color: colors[i % 5]},
-  };
-});
-const some = places.slice(0, 500);
-const pointsOf = list =>
-  points(list, {lngLat: p => p.lngLat, properties: p => p.props});
-// A plain object, so that Vue doesn't make 50,000 points reactive.
-const data = {rest: pointsOf(places.slice(500)), some: pointsOf(some)};
-const always = {
-  'icon-image': 'dot',
-  'icon-allow-overlap': true,
-  'icon-ignore-placement': true,
-};
-const layers = [
-  {id: 'dots', type: 'symbol', source: 'rest', layout: always},
-  // Dots below zoom 12, pins from zoom 12.
-  {
-    id: 'dots-below-pins',
-    type: 'symbol',
-    source: 'some',
-    maxzoom: 12,
-    layout: always,
-  },
-  // Pins hide when they would overlap.
-  {
-    id: 'pins',
-    type: 'symbol',
-    source: 'some',
-    minzoom: 12,
-    layout: {'icon-image': 'pin', 'icon-anchor': 'bottom'},
-  },
-];
-const selected = shallowRef(null);
-</script>
-
-<template>
-  <MapJr
-    :map-style="style"
-    :initial-view="{center: NYC, zoom: 11.4}"
-    :images="{dot, pin}"
-    :data="data"
-    :layers="layers"
-    :interactive-layers="['pins', 'dots-below-pins', 'dots']"
-    @click="e => (selected = e.features[0] ?? null)"
-  >
-    <MapOverlay
-      v-if="selected"
-      :lng-lat="selected.geometry.coordinates"
-      :offset="[0, selected.layer.id === 'pins' ? -30 : -6]"
-      popup
-      @close="selected = null"
-    >
-      Marker at
-      {{ selected.geometry.coordinates.map(v => v.toFixed(3)).join(', ') }}
-    </MapOverlay>
-  </MapJr>
-</template>
-```
-
-**React**
-
-```jsx [React]
-// The map fills its parent element, so give the parent a height.
-import {useMemo, useState} from 'react';
-import {MapJr, MapOverlay} from '@map-jr/map-jr-gl/react';
-import {points} from '@map-jr/map-jr-gl';
-
-const style = 'https://styles.map-jr.org/1/elevation-zero.json';
-const NYC = [-74.0065, 40.7085];
-const dot =
-  '<svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.5" fill="{{color}}" stroke="#fff" stroke-width="1.5"/></svg>';
-const pin =
-  '<svg viewBox="0 0 24 31"><path d="M12 30C12 30 2 19 2 11.5a10 10 0 1 1 20 0C22 19 12 30 12 30z" fill="{{color}}" stroke="#fff" stroke-width="1.5"/><circle cx="12" cy="11.5" r="4" fill="#fff"/></svg>';
-
-const colors = ['#d6453d', '#2f7fd1', '#2e9d5b', '#8a4fd3', '#e08a1e'];
-const places = Array.from({length: 50000}, (_, i) => {
-  const r = Math.sqrt(Math.random()) * 0.35,
-    a = Math.random() * 2 * Math.PI;
-  return {
-    lngLat: [NYC[0] + r * Math.cos(a) * 1.3, NYC[1] + r * Math.sin(a)],
-    props: {color: colors[i % 5]},
-  };
-});
-const some = places.slice(0, 500);
-const pointsOf = list =>
-  points(list, {lngLat: p => p.lngLat, properties: p => p.props});
-const always = {
-  'icon-image': 'dot',
-  'icon-allow-overlap': true,
-  'icon-ignore-placement': true,
-};
-const layers = [
-  {id: 'dots', type: 'symbol', source: 'rest', layout: always},
-  // Dots below zoom 12, pins from zoom 12.
-  {
-    id: 'dots-below-pins',
-    type: 'symbol',
-    source: 'some',
-    maxzoom: 12,
-    layout: always,
-  },
-  // Pins hide when they would overlap.
-  {
-    id: 'pins',
-    type: 'symbol',
-    source: 'some',
-    minzoom: 12,
-    layout: {'icon-image': 'pin', 'icon-anchor': 'bottom'},
-  },
-];
-
-export default function Markers() {
-  const [selected, setSelected] = useState(null);
-  const images = useMemo(() => ({dot, pin}), []);
-  // Keep the same object between renders, or the map loads the data again.
-  const data = useMemo(
-    () => ({rest: pointsOf(places.slice(500)), some: pointsOf(some)}),
-    [],
-  );
-
-  return (
-    <MapJr
-      mapStyle={style}
-      initialView={{center: NYC, zoom: 11.4}}
-      images={images}
-      data={data}
-      layers={layers}
-      interactiveLayers={['pins', 'dots-below-pins', 'dots']}
-      onClick={e => setSelected(e.features[0] ?? null)}
-    >
-      {selected && (
-        <MapOverlay
-          lngLat={selected.geometry.coordinates}
-          offset={[0, selected.layer.id === 'pins' ? -30 : -6]}
-          popup
-          onClose={() => setSelected(null)}
-        >
-          Marker at{' '}
-          {selected.geometry.coordinates.map(v => v.toFixed(3)).join(', ')}
-        </MapOverlay>
-      )}
-    </MapJr>
-  );
-}
-```
-
-**Svelte**
-
-```svelte [Svelte]
-<script>
-  import {mapJr} from '@map-jr/map-jr-gl/svelte';
-  import {points} from '@map-jr/map-jr-gl';
-
-  const NYC = [-74.0065, 40.7085];
-  const dot =
-    '<svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.5" fill="{{color}}" stroke="#fff" stroke-width="1.5"/></svg>';
-  const pin =
-    '<svg viewBox="0 0 24 31"><path d="M12 30C12 30 2 19 2 11.5a10 10 0 1 1 20 0C22 19 12 30 12 30z" fill="{{color}}" stroke="#fff" stroke-width="1.5"/><circle cx="12" cy="11.5" r="4" fill="#fff"/></svg>';
-
-  const colors = ['#d6453d', '#2f7fd1', '#2e9d5b', '#8a4fd3', '#e08a1e'];
-  const places = Array.from({length: 50000}, (_, i) => {
-    const r = Math.sqrt(Math.random()) * 0.35,
-      a = Math.random() * 2 * Math.PI;
-    return {
-      lngLat: [NYC[0] + r * Math.cos(a) * 1.3, NYC[1] + r * Math.sin(a)],
-      props: {color: colors[i % 5]},
-    };
-  });
-  const some = places.slice(0, 500);
-  const pointsOf = list =>
-    points(list, {lngLat: p => p.lngLat, properties: p => p.props});
-  const always = {
-    'icon-image': 'dot',
-    'icon-allow-overlap': true,
-    'icon-ignore-placement': true,
-  };
+      paint: {'text-halo-color': '#fff', 'text-halo-width': 1.5},
+    },
+  ];
 
   let map = null,
     popup = null;
-  let text = $state(
-    '50,000 markers. Zoom in past 12: 500 of them become pins. Click one.',
-  );
-  // A plain object, so that Svelte doesn't make 50,000 points reactive.
-  const description = {
+  let museumsOnly = $state(false);
+  const description = $derived({
     style: 'https://styles.map-jr.org/1/elevation-zero.json',
-    initialView: {center: NYC, zoom: 11.4},
+    initialView: {center: [-73.985, 40.742], zoom: 11.4},
     attribution: {compact: true},
-    images: {dot, pin},
-    data: {rest: pointsOf(places.slice(500)), some: pointsOf(some)},
-    layers: [
-      {id: 'dots', type: 'symbol', source: 'rest', layout: always},
-      // Dots below zoom 12, pins from zoom 12.
-      {
-        id: 'dots-below-pins',
-        type: 'symbol',
-        source: 'some',
-        maxzoom: 12,
-        layout: always,
-      },
-      // Pins hide when they would overlap.
-      {
-        id: 'pins',
-        type: 'symbol',
-        source: 'some',
-        minzoom: 12,
-        layout: {'icon-image': 'pin', 'icon-anchor': 'bottom'},
-      },
-    ],
-    interactiveLayers: ['pins', 'dots-below-pins', 'dots'],
-    onClick: e => {
+    images: {pin},
+    data: {
+      places: toPoints(
+        museumsOnly ? places.filter(place => place.kind === 'museum') : places,
+      ),
+    },
+    layers,
+    interactiveLayers: ['pins'],
+    onClick: event => {
       popup?.remove();
-      popup = null;
-      const marker = e.features[0];
-      if (!marker) return;
-      const at = marker.geometry.coordinates,
-        content = document.createElement('div');
-      content.textContent = `Marker at ${at.map(v => v.toFixed(3)).join(', ')}`;
-      popup = map.overlay(content, {
-        lngLat: at,
+      const place = event.features[0];
+      if (!place) return;
+      const text = document.createElement('div');
+      text.textContent = `${place.properties.name} (${place.properties.kind})`;
+      popup = map.overlay(text, {
+        lngLat: place.geometry.coordinates,
         popup: true,
-        offset: [0, marker.layer.id === 'pins' ? -30 : -6],
-        onClose: () => {
-          popup?.remove();
-          popup = null;
-        },
+        anchor: 'bottom',
+        offset: [0, -31],
+        closeButton: true,
       });
     },
-  };
+  });
 
-  function ready(instance) {
-    map = instance;
-    map.listen(
-      'stats',
-      e =>
-        (text = `50,000 markers, ${e.fps.toFixed(0)} frames per second. Past zoom 12, 500 of them become pins.`),
-    );
+  function toggle() {
+    museumsOnly = !museumsOnly;
+    popup?.remove();
   }
 </script>
 
-<div use:mapJr={{description, ready}} style="height: 500px"></div>
-<p>{text}</p>
+<div
+  use:mapJr={{description, ready: instance => (map = instance)}}
+  style="height: 500px"
+></div>
+<button onclick={toggle}
+  >{museumsOnly ? 'Show all places' : 'Show only museums'}</button
+>
 ```
 
 **`<map-jr>`**
@@ -1267,103 +956,103 @@ export default function Markers() {
 ```html [<map-jr>]
 <!doctype html>
 <meta charset="utf-8" />
-<title>Tens of thousands of markers, drawn on the canvas</title>
+<title>Places with popups</title>
 <map-jr
   id="map"
   map-style="https://styles.map-jr.org/1/elevation-zero.json"
-  center="-74.0065,40.7085"
+  center="-73.985,40.742"
   zoom="11.4"
-  interactive-layers="pins dots-below-pins dots"
+  interactive-layers="pins"
   style="height: 500px"
 ></map-jr>
-<p id="readout">
-  50,000 markers. Zoom in past 12: 500 of them become pins. Click one.
-</p>
+<button id="filter">Show only museums</button>
 <script type="module">
   import '@map-jr/map-jr-gl/element';
   import {points} from '@map-jr/map-jr-gl';
 
-  const NYC = [-74.0065, 40.7085];
-  const dot =
-    '<svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.5" fill="{{color}}" stroke="#fff" stroke-width="1.5"/></svg>';
-  const pin =
-    '<svg viewBox="0 0 24 31"><path d="M12 30C12 30 2 19 2 11.5a10 10 0 1 1 20 0C22 19 12 30 12 30z" fill="{{color}}" stroke="#fff" stroke-width="1.5"/><circle cx="12" cy="11.5" r="4" fill="#fff"/></svg>';
+  const colors = {museum: '#8a4fd3', park: '#2e9d5b'};
+  const places = [
+    {name: 'The Met', kind: 'museum', lngLat: [-73.9632, 40.7794]},
+    {name: 'MoMA', kind: 'museum', lngLat: [-73.9776, 40.7614]},
+    {name: 'Whitney Museum', kind: 'museum', lngLat: [-74.0089, 40.7396]},
+    {name: 'Central Park', kind: 'park', lngLat: [-73.9712, 40.7747]},
+    {name: 'Bryant Park', kind: 'park', lngLat: [-73.9832, 40.7536]},
+    {name: 'Battery Park', kind: 'park', lngLat: [-74.0165, 40.7033]},
+  ];
+  const toPoints = list =>
+    points(list, {
+      lngLat: place => place.lngLat,
+      properties: ({name, kind}) => ({name, kind, color: colors[kind]}),
+    });
 
-  const colors = ['#d6453d', '#2f7fd1', '#2e9d5b', '#8a4fd3', '#e08a1e'];
-  const places = Array.from({length: 50000}, (_, i) => {
-    const r = Math.sqrt(Math.random()) * 0.35,
-      a = Math.random() * 2 * Math.PI;
-    return {
-      lngLat: [NYC[0] + r * Math.cos(a) * 1.3, NYC[1] + r * Math.sin(a)],
-      props: {color: colors[i % 5]},
-    };
-  });
-  const some = places.slice(0, 500);
-  const pointsOf = list =>
-    points(list, {lngLat: p => p.lngLat, properties: p => p.props});
-  const always = {
-    'icon-image': 'dot',
-    'icon-allow-overlap': true,
-    'icon-ignore-placement': true,
-  };
+  const pin =
+    '<svg viewBox="0 0 24 31"><path fill="{{color}}" stroke="#fff" d="M12 30C12 30 2 17 2 11a10 10 0 0 1 20 0c0 6-10 19-10 19z"/></svg>';
 
   const map = document.getElementById('map');
-  const readout = document.getElementById('readout');
   map.attribution = {compact: true};
-  map.images = {dot, pin};
-  map.data = {rest: pointsOf(places.slice(500)), some: pointsOf(some)};
+  map.images = {pin};
+  map.data = {places: toPoints(places)};
   map.layers = [
-    {id: 'dots', type: 'symbol', source: 'rest', layout: always},
-    // Dots below zoom 12, pins
-    // from zoom 12.
-    {
-      id: 'dots-below-pins',
-      type: 'symbol',
-      source: 'some',
-      maxzoom: 12,
-      layout: always,
-    },
-    // Pins hide when they would
-    // overlap.
     {
       id: 'pins',
       type: 'symbol',
-      source: 'some',
-      minzoom: 12,
-      layout: {'icon-image': 'pin', 'icon-anchor': 'bottom'},
+      source: 'places',
+      layout: {
+        'icon-image': 'pin',
+        'icon-anchor': 'bottom',
+        'icon-allow-overlap': true,
+        'icon-ignore-placement': true,
+      },
+    },
+    {
+      id: 'names',
+      type: 'symbol',
+      source: 'places',
+      layout: {
+        'text-field': ['get', 'name'],
+        'text-font': ['Noto Sans Regular'],
+        'text-size': 12,
+        'text-anchor': 'top',
+        'text-offset': [0, 0.3],
+      },
+      paint: {'text-halo-color': '#fff', 'text-halo-width': 1.5},
     },
   ];
+
   let popup = null;
   map.addEventListener('map-click', event => {
     popup?.remove();
-    popup = null;
-    const marker = event.detail.features[0];
-    if (!marker) return;
-    const at = marker.geometry.coordinates,
-      text = document.createElement('div');
-    text.textContent = `Marker at ${at.map(v => v.toFixed(3)).join(', ')}`;
+    const place = event.detail.features[0];
+    if (!place) return;
+    const text = document.createElement('div');
+    text.textContent = `${place.properties.name} (${place.properties.kind})`;
     popup = map.map.overlay(text, {
-      lngLat: at,
+      lngLat: place.geometry.coordinates,
       popup: true,
-      offset: [0, marker.layer.id === 'pins' ? -30 : -6],
-      onClose: () => {
-        popup?.remove();
-        popup = null;
-      },
+      anchor: 'bottom',
+      offset: [0, -31],
+      closeButton: true,
     });
   });
-  map.addEventListener('map-stats', event => {
-    readout.textContent = `50,000 markers, ${event.detail.fps.toFixed(0)} frames per second. Past zoom 12, 500 of them become pins.`;
-  });
+
+  let museumsOnly = false;
+  const button = document.getElementById('filter');
+  button.onclick = () => {
+    museumsOnly = !museumsOnly;
+    popup?.remove();
+    map.data = {
+      places: toPoints(
+        museumsOnly ? places.filter(place => place.kind === 'museum') : places,
+      ),
+    };
+    button.textContent = museumsOnly ? 'Show all places' : 'Show only museums';
+  };
 </script>
 ```
-<!-- example:markers:end -->
-
-If the markers are too crowded to tell apart, [group them into clusters](data.md#group-points-into-clusters). Each cluster
-is one circle that shows how many markers it contains.
+<!-- example:places:end -->
 
 ## See also
 
-- [Every option of `overlay`](../reference/map.md#overlayoptions)
-- [SVG templates](../reference/description.md#an-image-that-is-a-template), for images that depend on the data
-- [Query what is at a position](../recipes/query.md), for places that are not markers
+- [Draw 50,000 markers](../recipes/many-markers.md)
+- [Group points into clusters](data.md#group-points-into-clusters)
+- [Every option of an overlay](../reference/map.md#overlayoptions)

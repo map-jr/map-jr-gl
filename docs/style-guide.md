@@ -42,17 +42,13 @@ A limit or a cost stays only when a correct program can hit it. Write it as what
 The docs sound like someone who knows the library well and is explaining it to a colleague. State facts plainly, and give
 the reason when it helps the reader choose. [Markers and popups](guide/markers-and-popups.md) is the model for a guide.
 
-**Explain the code.** Most of a page is examples, and the text exists to make them clear:
+**Plan the page before you write it.** Do not edit the old page sentence by sentence. List what a reader comes to do, put
+the most common task first, and start with the least code that does it. Leave out what is not a step to one of those tasks.
 
-1. Before an example, say what the reader is about to build and which pieces it needs.
-2. After it, explain the names that a newcomer cannot guess, in the order of the code. For an option, say what it does
-   here and what happens without it.
-3. Then give the changes that people make next, such as another size or color.
+**Explain the code.** Most of a page is code, and the text exists to make it clear. Say what the reader is about to add.
+After the code, explain only the names that a newcomer cannot guess, and what happens without an option:
 
-| Not | But |
-|---|---|
-| Let markers cover the labels of the map: `'icon-ignore-placement': true` in `layout` | `icon-ignore-placement` keeps the labels of the map visible around the pins. By default, a label is hidden when a pin is in its place. |
-| `offset` moves the popup away from the position, so that it does not cover the marker. | The tip of the pin is on the place, so a popup there would cover the pin. The `offset` moves it up by 30 pixels, about the height of the pin. |
+> The default pin is 41 pixels tall, so an `offset` of `[0, -41]` places the popup above it.
 
 A reference entry has less room. It says what the option sets, when to use it, the default, and what the other value
 changes.
@@ -91,7 +87,8 @@ cut one. Raising a limit or a cap needs the owner.
 
 ## Pages
 
-- **Guide:** how to do the usual tasks of one topic. One line, code, then the one thing that trips people up.
+- **Guide:** how to do the usual tasks of one topic, from the simplest to the most complete. Each task is a short snippet
+  with a few sentences. The page ends with a complete example that has every step.
 - **Recipe:** one goal and complete code. Then up to five points on the lines that are not obvious, and variations.
 - **Reference:** what each member is, its type and its default. Start with what it is for. Show the shape of a value
   as code. No advice.
@@ -103,8 +100,11 @@ A heading names the task ("Open a popup on click") or the member. No level below
 
 ## Code
 
-- An example runs as pasted: imports, a real URL, setup. Only a block under "Variations" of a recipe is a fragment,
-  and it changes the example above it.
+- An example runs as pasted: imports, a real URL, setup. The first block of a guide and its complete example are examples,
+  and so is the code of a recipe.
+- Between those two, a guide uses snippets: only the lines that the step adds. A snippet names what it takes from an
+  earlier block (` ```js uses=map [Map Jr] `), and it must run after that block.
+- A block under "Variations" of a recipe is a snippet that changes the example above it.
 - Show the smallest program that does the job. Leave out the panel, the styling and the error handling that the
   topic does not need.
 - Comment only what would surprise the reader. A comment never repeats the line below it or explains the library.

@@ -67,7 +67,7 @@ for (const file of files) {
     const sizes = rel.endsWith(path.join('guide', 'size-and-speed.md'));
     let fence = false, h1 = 0, callouts = 0, lastCallout = -9, paragraph = [], paragraphStart = 0;
     // The code of the open fence with its language and its line, the `##` section, and whether an example block is open.
-    let code = [], lang = '', fenceLine = 0, section = '', copied = false;
+    let code = [], lang = '', takes = [], fenceLine = 0, section = '', copied = false;
     let group = [], groupEnd = -9; // the labels of the fences that follow each other, and the line where the last one ended
     const endParagraph = () => {
         const words = paragraph.join(' ').split(/\s+/).filter(Boolean).length;
@@ -81,6 +81,7 @@ for (const file of files) {
             if (!fence) {
                 const info = open[2].trim();
                 code = []; lang = info.split(/\s/)[0]; fenceLine = i;
+                takes = rel.startsWith(path.join('docs', 'guide')) ? info.match(/\buses=(\S+)/)?.[1].split(',') ?? [] : [];
                 if (!info) find(i, 'this code fence has no language.');
                 const label = info.match(/\[(.+)\]\s*$/)?.[1];
                 if (label !== undefined && !labels.includes(label)) find(i, `the label [${label}] is not a variant. The labels are ${labels.map(l => `[${l}]`).join(', ')}.`);
@@ -102,9 +103,10 @@ for (const file of files) {
                 // The fragments under "Variations" of a recipe, the copied files of an example block and the signatures of a
                 // reference block are not checked.
                 const text = code.join('\n');
+                // (A snippet of a guide continues an earlier block and names what it takes from it, as test/doc-snippets.mjs reads it.)
                 if ((lang === 'js' || lang === 'ts') && !copied && section !== 'Variations') {
                     if (/\b(?:createMap|new Map)\(/.test(text) && !/^\s*import\s|\bawait import\(/m.test(text)) find(fenceLine, 'this block creates a map and has no import. Every block is complete: add the import.');
-                    if (/\bmap\.\w/.test(text) && !/\b(?:const|let|var)\s+map\b/.test(text)) find(fenceLine, 'this block uses `map` and does not declare it. Every block is complete: create the map in the block.');
+                    if (/\bmap\.\w/.test(text) && !/\b(?:const|let|var)\s+map\b/.test(text) && !takes.includes('map')) find(fenceLine, 'this block uses `map` and does not declare it. Create the map in the block. In a guide, a snippet that continues an earlier block can name what it takes from it: ```js uses=map.');
                 }
             }
             fence = !fence;

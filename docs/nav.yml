@@ -12,6 +12,7 @@ sections:
     pages:
       - getting-started.md
       - which-entry.md
+      - markers-and-popups.md
       - view-and-camera.md
       - data.md
       - controls.md
@@ -29,6 +30,9 @@ sections:
     pages:
       - reactive.md
       - query.md
+      - many-markers.md
+      - draggable-marker.md
+      - drag-feature.md
       - pmtiles.md
       - terrain.md
       - sky.md

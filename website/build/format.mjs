@@ -206,7 +206,9 @@ export async function prettierFormat(code, language, width) {
     const show = text => text.replace(/^(\s*)(<script type="importmap">)<\/script>\s*<!--importmap-(\d+)-->/gm, (_, indent, open, index) => `${indent}${open}${maps[index]}</script>`);
     const format = async text => show((await prettier.format(hide(text), {...options, parser, printWidth: width, plugins: [sveltePlugin]})).replace(/\n$/, ''));
     try {
-        return await format(code);
+        const out = await format(code);
+        // Prettier ends an expression with ";", which a snippet that is only JSX does not have.
+        return /^\s*</.test(code) && !/;\s*$/.test(code) && /^(?:babel|typescript)/.test(parser) ? out.replace(/;$/, '') : out;
     } catch {}
     // A list of signatures, as in the reference pages ("decodePNG(bytes: Uint8Array): Promise<…>"), parses as
     // declarations of functions.

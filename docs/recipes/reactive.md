@@ -520,5 +520,5 @@ and queries the features under the pointer itself.
 - [Keep the view in the application](../guide/view-and-camera.md#keep-the-view-in-the-application) for the view as state
   of a framework.
 - [Set the data of a source](../guide/data.md#set-the-data-of-a-source) for `data` and its updates.
-- [Draw markers with a symbol layer](../guide/markers-and-popups.md#draw-markers-with-a-symbol-layer) for the image of
+- [Show a list of places](../guide/markers-and-popups.md#show-a-list-of-places) for the image of
   the markers.
