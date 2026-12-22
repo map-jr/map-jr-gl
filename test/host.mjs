@@ -3373,6 +3373,34 @@ for (const renderer of renderers) {
             check(`[${renderer}] a drag of a feature whose moves all come before the answer of the press starts when the answer comes (#5025)`,
                 feature.inTask === 0 && feature.before[0] === 'start' && feature.log.at(-1) === 'end' && !feature.log.includes('dragstart') && near(feature, 300), JSON.stringify(feature));
         }
+        // After the last listener of `mousedown` is removed, a press does not wait for the query of the features under it (#5034): the drag
+        // starts in the task of the moves. With the listener it waits.
+        {
+            const out = await page.evaluate(async renderer => {
+                const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:1000'}));
+                const h = t.lib.createMap(el, {renderer, attribution: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 3},
+                    sources: {d: {type: 'geojson'}}, data: {d: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}, layers: [{id: 'dot', type: 'circle', source: 'd', paint: {'circle-radius': 20}}], interactiveLayers: ['dot']});
+                let starts = 0;
+                h.listen('dragstart', () => { starts++; });
+                await t.idle(h);
+                const c = el.querySelector('canvas'), b = c.getBoundingClientRect();
+                const ev = (type, x, buttons) => c.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, composed: true, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: type === 'pointermove' ? -1 : 0, buttons, clientX: b.left + x, clientY: b.top + 200}));
+                const drag = async () => {
+                    starts = 0;
+                    ev('pointerdown', 300, 1); ev('pointermove', 320, 1); ev('pointermove', 340, 1);
+                    const inTask = starts;
+                    ev('pointerup', 340, 0);
+                    await new Promise(r => setTimeout(r, 500));
+                    return inTask;
+                };
+                const off = h.listen('mousedown', () => {}), listening = await drag();
+                off();
+                const removed = await drag();
+                h.destroy(); el.remove();
+                return {listening, removed};
+            }, renderer);
+            check(`[${renderer}] a press does not wait for the features under it after the last mousedown listener is removed (#5034)`, out.listening === 0 && out.removed === 1, JSON.stringify(out));
+        }
         // A double tap on a feature of a draggable entry zooms in, as a double tap on a feature of a plain entry does, and each tap is a click (#4875).
         if (cdpTouch) {
             await page.evaluate(async renderer => {

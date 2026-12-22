@@ -1392,7 +1392,7 @@ export class Map {
         // The main API gives a press the features under it (#4874). The query is asynchronous, so the listeners wait for it, up to 300 ms
         // (as the compat entry does for a layer listener, #4879), and the press holds the drag until they are done. A late answer is empty.
         const press = this.pressFeatures;
-        if (press && list && data.point && (type === 'mousedown' || type === 'touchstart')) {
+        if (press && list?.length && data.point && (type === 'mousedown' || type === 'touchstart')) {
             const found = press(data.point as {x: number; y: number});
             if (!found) call({features: []});
             else return Promise.race([found, new Promise<RenderedFeature[]>(r => setTimeout(r, 300, []))]).then(features => { if (!this.removed) call({features}); });
