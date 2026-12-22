@@ -239,7 +239,7 @@ export interface TileIR { layers: Record<string, Batch>; labels: Record<string, 
 
 export type GLBatch = {/** See `Batch.pats` and `Batch.dash`. */ pats?: string[]; /** See `Batch.pi`, for each vertex (fills, lines and extrusions). */ pi?: Uint8Array; dash?: number[]; /** See `cellsOf`. */ cells?: Float32Array; /** See `Batch.color1`, for each vertex. */ color1?: Uint8Array} & (
     | {type: 'fill'; /** Whole tile units, or floats where a GeoJSON polygon has halves of a unit. */ pos: Int16Array | Float32Array; idx: Uint32Array; color?: Uint8Array; /** See `Batch.opacity`, for each vertex. */ opacity?: Uint8Array; /** Polygon edges as vertex index pairs, drawn as one-pixel antialiased lines. */ edges?: Uint32Array; /** See `Batch.edge` and `Batch.edge1`: for each vertex. */ edge?: Uint8Array; edge1?: Uint8Array}
-    | {type: 'extrusion'; v: Float32Array; idx: Uint32Array; /** fill-extrusion-roof-shape, four numbers a vertex: the part of the roof height at the vertex (0 at the eaves, 1 at the top; below 0 where the vertex keeps its height), the roof height (see `tessellateExtrusion`), and the normal of a roof face at a roof height of 1 m (see `RoofMesh` of roof-shapes.ts). */ rs?: Float32Array; color?: Uint8Array; /** Distance along the ring per vertex, for a pattern. */ ed?: Float32Array; /** See `Batch.lift`. */ lift?: boolean; /** See `Batch.roof`, for each vertex (the walls ignore it). */ roof?: Uint8Array; /** The centroid of each vertex's polygon, in tile units: on 3D terrain the ground under it lifts the polygon. */ c: Int16Array}
+    | {type: 'extrusion'; /** Whole tile units, or floats (see the end of `tessellateExtrusion`). */ pos: Int16Array | Float32Array; /** Two numbers a vertex: its height in meters, and what it is (see `WALL_OTHER`). */ v: Float32Array; idx: Uint32Array; /** fill-extrusion-roof-shape, four numbers a vertex: the part of the roof height at the vertex (0 at the eaves, 1 at the top; below 0 where the vertex keeps its height), the roof height (see `tessellateExtrusion`), and the normal of a roof face at a roof height of 1 m (see `RoofMesh` of roof-shapes.ts). */ rs?: Float32Array; color?: Uint8Array; /** Distance along the ring per vertex, for a pattern. */ ed?: Float32Array; /** See `Batch.lift`. */ lift?: boolean; /** See `Batch.roof`, for each vertex (the walls ignore it). */ roof?: Uint8Array; /** The centroid of each vertex's polygon, in tile units: on 3D terrain the ground under it lifts the polygon. */ c: Int16Array}
     | {type: 'line'; /** Packed vertices, LINE_VERTEX bytes each: see tessellateLine. */ v: Uint8Array; idx: Uint32Array; /** See `Geom.heights`, for each vertex. */ h?: Float32Array; color?: Uint8Array; width?: Float32Array; width1?: Float32Array; /** See `Batch.feat`, for each vertex. */ feat?: Float32Array; featMask?: number; /** See `Batch.most`. */ most?: number[]}
     | {type: 'circle'; /** x, y, cornerX, cornerY per vertex: floats where a GeoJSON point has halves of a tile unit. */ pos: Int16Array | Float32Array; idx: Uint32Array; /** See `Geom.heights`, for each vertex. */ h?: Float32Array; color?: Uint8Array; radius?: Float32Array; radius1?: Float32Array; /** Each point is a grid of 4 × 4 corners, in sevenths (see `tessellate`). */ grid?: boolean; /** See `Batch.stroke`, `Batch.sb`, `Batch.feat` and `Batch.stroke1`, for each vertex. */ stroke?: Uint8Array; sb?: Float32Array; feat?: Float32Array; featMask?: number; stroke1?: Uint8Array});
 export interface TileGL { layers: Record<string, GLBatch>; labels: Record<string, LabelSrc[]>; icons?: Record<string, IconBatch>; z?: number; expires?: number; etag?: string; /** See `TileIR.unchanged`. */ unchanged?: true; /** See `TileIR.empty`. */ empty?: true; /** See `TileIR.same`. */ same?: boolean; /** See `TileIR.cut`. */ cut?: true;
@@ -1137,7 +1137,7 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
     // roof and four for its wall, and 9 indices a point; `room` adds more for a polygon with many holes), so they are filled without a copy: a tile of a city
     // has hundreds of thousands of these numbers, and lists that grow were a third of the time of this function.
     const {featEnds} = geom, points = geom.coords.length / 2;
-    let v = new Float32Array(points * 20), idx = new Uint32Array(points * 9), feats = new Uint32Array(points * 5), ed = new Float32Array(b.ed ? points * 5 : 0), c = new Int16Array(points * 10);
+    let pos = new Float32Array(points * 10), v = new Float32Array(points * 10), idx = new Uint32Array(points * 9), feats = new Uint32Array(points * 5), ed = new Float32Array(b.ed ? points * 5 : 0), c = new Int16Array(points * 10);
     let count = 0, used = 0;
     // fill-extrusion-roof-shape: four numbers a vertex (see `GLBatch` of the extrusions), -1 first where a vertex is not on a roof shape.
     const shapes = !!b.shape && !globe;
@@ -1147,7 +1147,7 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
     const room = (nv: number, ni: number) => {
         if (count + nv > feats.length) {
             const n = Math.max(feats.length * 2, count + nv);
-            v = grow(v, n * 4); feats = grow(feats, n); c = grow(c, n * 2);
+            pos = grow(pos, n * 2); v = grow(v, n * 2); feats = grow(feats, n); c = grow(c, n * 2);
             if (b.ed) ed = grow(ed, n);
             if (shapes) { const at = rs.length; rs = grow(rs, n * 4); rs.fill(-1, at); }
         }
@@ -1184,14 +1184,14 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
             const sv = shaped.v, si = shaped.idx, base = count;
             room(sv.length / 5, si.length);
             for (let i = 0; i < sv.length; i += 5, count++) {
-                const o = count * 4; v[o] = sv[i]; v[o + 1] = sv[i + 1]; v[o + 2] = top; v[o + 3] = ROOF; feats[count] = f;
+                const o = count * 4, k = count * 2; pos[k] = sv[i]; pos[k + 1] = sv[i + 1]; v[k] = top; v[k + 1] = ROOF; feats[count] = f;
                 rs[o] = sv[i + 2]; rs[o + 1] = R; rs[o + 2] = sv[i + 3]; rs[o + 3] = sv[i + 4];
             }
             for (let i = 0; i < si.length; i++) idx[used++] = base + si[i];
         } else {
-            const roof = count, cut = globe && globe.cutFill([[{coords, holes}]], {grid: globe.grid}), pos = cut ? cut.pos : coords, tris = cut ? cut.idx : earcut(coords as any, holes);
-            room(pos.length / 2, tris.length);
-            for (let i = 0; i < pos.length; i += 2, count++) { const o = count * 4; v[o] = pos[i]; v[o + 1] = pos[i + 1]; v[o + 2] = top; v[o + 3] = ROOF; feats[count] = f; }
+            const roof = count, cut = globe && globe.cutFill([[{coords, holes}]], {grid: globe.grid}), at = cut ? cut.pos : coords, tris = cut ? cut.idx : earcut(coords as any, holes);
+            room(at.length / 2, tris.length);
+            for (let i = 0; i < at.length; i += 2, count++) { const k = count * 2; pos[k] = at[i]; pos[k + 1] = at[i + 1]; v[k] = top; v[k + 1] = ROOF; feats[count] = f; }
             for (let i = 0; i < tris.length; i++) idx[used++] = roof + tris[i];
         }
         if (top <= bottom) return centroid(first, cx, cy, cn);
@@ -1231,11 +1231,10 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
                 if (k) room(4, 6);
                 const t0 = stops ? stops[k] : 0, t1 = stops ? stops[k + 2] : 1, px = ax + (bx - ax) * t0, py = ay + (by - ay) * t0, qx = ax + (bx - ax) * t1, qy = ay + (by - ay) * t1;
                 // The four corners of the wall: the two at the bottom, then the two at the top.
-                const q = count, o = q * 4;
-                v[o] = px; v[o + 1] = py; v[o + 2] = bottom; v[o + 3] = low;
-                v[o + 4] = qx; v[o + 5] = qy; v[o + 6] = bottom; v[o + 7] = low1;
-                v[o + 8] = qx; v[o + 9] = qy; v[o + 10] = top; v[o + 11] = high1;
-                v[o + 12] = px; v[o + 13] = py; v[o + 14] = top; v[o + 15] = high;
+                const q = count, o = q * 4, w = q * 2;
+                pos[w] = pos[w + 6] = px; pos[w + 1] = pos[w + 7] = py; pos[w + 2] = pos[w + 4] = qx; pos[w + 3] = pos[w + 5] = qy;
+                v[w] = v[w + 2] = bottom; v[w + 4] = v[w + 6] = top;
+                v[w + 1] = low; v[w + 3] = low1; v[w + 5] = high1; v[w + 7] = high;
                 feats[q] = feats[q + 1] = feats[q + 2] = feats[q + 3] = f;
                 if (b.ed) { ed[q] = ed[q + 3] = d + len * (1 - t0); ed[q + 1] = ed[q + 2] = d + len * (1 - t1); }
                 if (stops) { rs[o + 8] = stops[k + 3]; rs[o + 12] = stops[k + 1]; rs[o + 9] = rs[o + 13] = R; }
@@ -1258,7 +1257,11 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
         eachPolygon(geom, f, polygon);
     }
     if (!used) return null;
-    return {type: 'extrusion', v: v.slice(0, count * 4), idx: idx.slice(0, used), color: perVertex(b.color, feats.subarray(0, count), featEnds.length), color1: perVertex(b.color1, feats.subarray(0, count), featEnds.length), ed: b.ed ? ed.slice(0, count) : undefined, pi: perVertex(b.pi, feats.subarray(0, count), featEnds.length), roof: perVertex(b.roof, feats.subarray(0, count), featEnds.length), rs: shapes ? rs.slice(0, count * 4) : undefined, c: c.slice(0, count * 2), lift: b.lift};
+    // (Nearly all geometry is in whole tile units, and 16-bit positions take half the memory. Float positions stay where one has a
+    // fraction or lies outside the range of 16 bits.)
+    let whole: Int16Array | Float32Array = new Int16Array(pos = pos.subarray(0, count * 2));
+    for (let i = 0; i < pos.length; i++) if (whole[i] !== pos[i]) { whole = pos.slice(); break; }
+    return {type: 'extrusion', pos: whole, v: v.slice(0, count * 2), idx: idx.slice(0, used), color: perVertex(b.color, feats.subarray(0, count), featEnds.length), color1: perVertex(b.color1, feats.subarray(0, count), featEnds.length), ed: b.ed ? ed.slice(0, count) : undefined, pi: perVertex(b.pi, feats.subarray(0, count), featEnds.length), roof: perVertex(b.roof, feats.subarray(0, count), featEnds.length), rs: shapes ? rs.slice(0, count * 4) : undefined, c: c.slice(0, count * 2), lift: b.lift};
 }
 
 const ARC_STEP = Math.PI / 5;

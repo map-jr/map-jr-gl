@@ -24,7 +24,7 @@ for (const [type, prop] of [['fill', 'fill-pattern'], ['line', 'line-pattern'], 
         assert.deepEqual(Object.keys(tile.layers), ['p']);
         assert.deepEqual(b.pats, ['brick', 'wave']);
         // (One place for each vertex: the vertices of the second feature have the second image.)
-        const vertices = b.type === 'fill' ? b.pos.length / 2 : b.type === 'extrusion' ? b.v.length / 4 : b.type === 'line' ? b.v.length / 16 : 0;
+        const vertices = b.type === 'fill' ? b.pos.length / 2 : b.type === 'extrusion' ? b.pos.length / 2 : b.type === 'line' ? b.v.length / 16 : 0;
         assert.equal(b.pi!.length, vertices);
         assert.deepEqual([...new Set(b.pi)].sort(), [0, 1]);
     });
