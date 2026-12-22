@@ -292,10 +292,10 @@ list.
 With the MapLibre compat entry, keep the control in a variable when you add it. You need this variable to change the
 control, or to remove it with `map.removeControl`.
 
-## Translate the texts
+## Translate the labels
 
-Each button has a text, which appears under the pointer and which a screen reader reads. The texts are in English. Set
-your own texts with `locale`:
+Each button has a label, which appears under the pointer and which a screen reader reads. The labels are in English. Set
+your own labels with `locale`:
 
 ```js
 const locale = {
@@ -305,7 +305,7 @@ const locale = {
 };
 ```
 
-Pass `locale` to `createMap`, to a MapLibre `Map` or as a prop. A text that you leave out stays in English. See
+Pass `locale` to `createMap`, to a MapLibre `Map` or as a prop. A label that you leave out stays in English. See
 [the texts of the controls](../reference/controls.md#the-texts-of-the-controls) to find every key.
 
 ## Match the design of your site

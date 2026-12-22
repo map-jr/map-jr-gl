@@ -1,6 +1,6 @@
 # Icons and labels
 
-A `symbol` layer draws an icon, a text or both at each point of your data. When icons and texts would
+A `symbol` layer draws an icon, a label or both at each point of your data. When icons and labels would
 cover each other or the names of the style, the map hides some of them.
 
 ## Draw an icon with a name
@@ -34,7 +34,6 @@ const map = createMap('map', {
       layout: {
         'icon-image': 'star',
         'text-field': ['get', 'name'],
-        'text-font': ['Noto Sans Regular'],
         'text-size': 13,
         'text-anchor': 'left',
         'text-offset': [1, 0],
@@ -86,7 +85,6 @@ map.on('load', () => {
     layout: {
       'icon-image': 'star',
       'text-field': ['get', 'name'],
-      'text-font': ['Noto Sans Regular'],
       'text-size': 13,
       'text-anchor': 'left',
       'text-offset': [1, 0],
@@ -123,7 +121,6 @@ const layers = [
     layout: {
       'icon-image': 'star',
       'text-field': ['get', 'name'],
-      'text-font': ['Noto Sans Regular'],
       'text-size': 13,
       'text-anchor': 'left',
       'text-offset': [1, 0],
@@ -173,7 +170,6 @@ const layers = [
     layout: {
       'icon-image': 'star',
       'text-field': ['get', 'name'],
-      'text-font': ['Noto Sans Regular'],
       'text-size': 13,
       'text-anchor': 'left',
       'text-offset': [1, 0],
@@ -201,13 +197,13 @@ export default function Places() {
 pixels. `icon-image` is the name of the image. Your image replaces an image of the style that has the same name, so choose a
 name that the style does not use.
 
-`text-field` is the text, which comes from the field `name` of each place. `text-anchor: 'left'` puts the left side of the
-text at the point, and `text-offset` moves the text to the right, past the icon. The offset counts in letter heights, not in
-pixels. The white halo keeps the text readable on top of roads.
+`text-field` is the label, here the `name` of each place. `text-anchor` and `text-offset` put the label to the right of the
+icon.
 
 ## Choose the icon from the data
 
-Add a second image with the name `tree` next to `star`. An expression can then choose the image for each place:
+An expression can choose the image for each place. Here, a park has the icon `tree`, and every other place has the icon
+`star`:
 
 ```js
 const layout = {
@@ -215,14 +211,26 @@ const layout = {
 };
 ```
 
-A place of the kind `park` has the icon `tree`, and every other place has the icon `star`.
-
 To draw one icon in many colors, use a single SVG with a placeholder for the color. See
 [Color each marker](markers-and-popups.md#color-each-marker) to do this.
 
-## Use your own font
+## Choose the font of a label
 
-`text-font` names the font of a text. To use a web font, connect this name to a font file with `fonts`:
+`text-font` names the font of a label. The map can draw labels in the fonts of the browser, such as `system-ui`, `serif` or
+`monospace`, which need no font file:
+
+```js
+const layout = {
+  'text-field': ['get', 'name'],
+  'text-font': ['system-ui Bold'],
+};
+```
+
+The name can end with a weight and a style, such as `Semibold`, `Bold` or `Bold Italic`. The Elevation styles also use the
+fonts of the browser. Many other MapLibre styles load font files from a server, and the map looks for the name on that server
+first.
+
+To use a web font, connect a name to a font file with `fonts`, and use the name in `text-font`:
 
 **Map Jr**
 
@@ -276,91 +284,13 @@ function Places() {
 }
 ```
 
-Then use the name in the layer:
-
-```js
-const layout = {
-  'text-field': ['get', 'name'],
-  'text-font': ['Inter Semibold'],
-};
-```
-
-The name can end with a weight and a style, such as `Semibold`, `Bold` or `Bold Italic`. To change the font
-of the streets and cities too, use the font names of the map style in `fonts`. For example, `openfreemap-positron.json` uses the
-name `Noto Sans Regular`. See
+To change the font of the streets and cities too, set a font file for the names that the map style has in `text-font`. See
 [`fonts`](../reference/description.md#fonts) to use a font that has several files.
 
 ## Use the icons of a sprite
 
-A sprite is one picture that contains many icons, and many icon sets are published in this form. Add the sprite with a name
-of your choice:
-
-**Map Jr**
-
-```js uses=map [Map Jr]
-map.patch({
-  sprite: [
-    {
-      id: 'maki',
-      url: 'https://demotiles.maplibre.org/styles/osm-bright-gl-style/sprite',
-    },
-  ],
-});
-```
-
-**MapLibre**
-
-```js uses=map [MapLibre]
-map.addSprite(
-  'maki',
-  'https://demotiles.maplibre.org/styles/osm-bright-gl-style/sprite',
-);
-```
-
-**Vue**
-
-```vue [Vue]
-<script setup>
-import {MapJr} from '@map-jr/map-jr-gl/vue';
-
-const sprite = [
-  {
-    id: 'maki',
-    url: 'https://demotiles.maplibre.org/styles/osm-bright-gl-style/sprite',
-  },
-];
-</script>
-
-<template>
-  <MapJr :sprite="sprite" />
-</template>
-```
-
-**React**
-
-```jsx [React]
-import {MapJr} from '@map-jr/map-jr-gl/react';
-
-const sprite = [
-  {
-    id: 'maki',
-    url: 'https://demotiles.maplibre.org/styles/osm-bright-gl-style/sprite',
-  },
-];
-
-function Places() {
-  return <MapJr sprite={sprite} />;
-}
-```
-
-An icon of the sprite has the name of the sprite in front of its own name:
-
-```js
-const layout = {'icon-image': 'maki:rail_metro_11'};
-```
-
-The names of the icons are in the file `sprite.json` next to the picture. The `url` has no file extension, because the map
-loads both files.
+The map supports MapLibre sprites, so `icon-image` can name any icon in the sprite of the style. See
+[`sprite`](../reference/description.md#sprite) to add another sprite to the map.
 
 ## Fill an area with a pattern
 
@@ -386,9 +316,6 @@ source `zone` contains the area as a polygon. To draw a pattern along a line, us
 Each place has a pin with its name. The pin is green for a park and red for every other place. The pin is one SVG image with
 `{{color}}` in the place of its color, and the `params` of `icon-image` set this color from the `kind`. To give another kind its
 own color, add the kind and the color to `match`.
-
-With the MapLibre compat entry, each color is an image of its own, because `params` is not part of the MapLibre API. To
-add a color there, add another image, and add the kind and the name of the image to `match`.
 
 <!-- example:images:start -->
 **Map Jr**
@@ -449,7 +376,7 @@ const map = createMap(document.getElementById('map'), {
         ],
         'icon-anchor': 'bottom',
         'text-field': ['get', 'name'],
-        'text-font': ['Noto Sans Regular'],
+        'text-font': ['system-ui Regular'],
         'text-size': 13,
         'text-anchor': 'left',
         'text-offset': [0.9, -1.1],
@@ -472,8 +399,7 @@ import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
 const pin =
-  '<svg viewBox="0 0 24 31"><path d="M12 30C12 30 2 19 2 11.5a10 10 0 1 1 20 0C22 19 12 30 12 30z" fill="#d6453d" stroke="#fff" stroke-width="1.5"/><circle cx="12" cy="11.5" r="4" fill="#fff"/></svg>';
-const parkPin = pin.replace('#d6453d', '#2e9d5b');
+  '<svg viewBox="0 0 24 31"><path d="M12 30C12 30 2 19 2 11.5a10 10 0 1 1 20 0C22 19 12 30 12 30z" fill="{{color}}" stroke="#fff" stroke-width="1.5"/><circle cx="12" cy="11.5" r="4" fill="#fff"/></svg>';
 const places = {
   type: 'FeatureCollection',
   features: [
@@ -509,17 +435,24 @@ const map = new Map({
 });
 map.on('load', () => {
   map.addImage('pin', pin);
-  map.addImage('pin-park', parkPin);
   map.addSource('places', {type: 'geojson', data: places});
   map.addLayer({
     id: 'places',
     type: 'symbol',
     source: 'places',
     layout: {
-      'icon-image': ['match', ['get', 'kind'], 'park', 'pin-park', 'pin'],
+      'icon-image': [
+        'image',
+        'pin',
+        {
+          params: {
+            color: ['match', ['get', 'kind'], 'park', '#2e9d5b', '#d6453d'],
+          },
+        },
+      ],
       'icon-anchor': 'bottom',
       'text-field': ['get', 'name'],
-      'text-font': ['Noto Sans Regular'],
+      'text-font': ['system-ui Regular'],
       'text-size': 13,
       'text-anchor': 'left',
       'text-offset': [0.9, -1.1],
@@ -587,7 +520,7 @@ const additions = {
         ],
         'icon-anchor': 'bottom',
         'text-field': ['get', 'name'],
-        'text-font': ['Noto Sans Regular'],
+        'text-font': ['system-ui Regular'],
         'text-size': 13,
         'text-anchor': 'left',
         'text-offset': [0.9, -1.1],
@@ -667,7 +600,7 @@ const additions = {
         ],
         'icon-anchor': 'bottom',
         'text-field': ['get', 'name'],
-        'text-font': ['Noto Sans Regular'],
+        'text-font': ['system-ui Regular'],
         'text-size': 13,
         'text-anchor': 'left',
         'text-offset': [0.9, -1.1],
@@ -751,7 +684,7 @@ export default function Images() {
           ],
           'icon-anchor': 'bottom',
           'text-field': ['get', 'name'],
-          'text-font': ['Noto Sans Regular'],
+          'text-font': ['system-ui Regular'],
           'text-size': 13,
           'text-anchor': 'left',
           'text-offset': [0.9, -1.1],
@@ -834,7 +767,7 @@ export default function Images() {
         ],
         'icon-anchor': 'bottom',
         'text-field': ['get', 'name'],
-        'text-font': ['Noto Sans Regular'],
+        'text-font': ['system-ui Regular'],
         'text-size': 13,
         'text-anchor': 'left',
         'text-offset': [0.9, -1.1],
