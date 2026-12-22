@@ -104,7 +104,8 @@ A screen reader cannot read what the map draws. Show the same places as text on 
 the map. See [Vue and Nuxt](vue.md#example-a-store-finder) and [React and Next.js](react.md#example-a-store-finder) for a
 map with such a list.
 
-The labels on the map do not follow the text size of the browser. Offer a setting for larger labels with `scaleFactor`:
+The labels on the map grow when a visitor zooms the page in the browser. The font size setting of the browser changes
+only the text of the page. To make the labels larger too, set `scaleFactor`:
 
 **Map Jr**
 

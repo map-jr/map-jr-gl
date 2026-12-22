@@ -83,7 +83,7 @@ To move the focus into such a popup, give an element of its content `tabindex="0
 
 ## Larger labels
 
-The map does not follow the text size of the browser or of the system, because its labels are drawn in the canvas.
+The labels grow with the page when a reader zooms in the browser. They do not follow the font size setting of the browser.
 To show larger labels to a reader who asks for them, set [`scaleFactor`](description.md#scalefactor) of
 the description. It draws the text and the icons of every symbol layer that many times larger and places the labels
 again, so that larger labels do not overlap. A change does not load the style again.
