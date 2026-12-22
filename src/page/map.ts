@@ -494,6 +494,8 @@ export class Map {
         this.sendRequestRules(); // before the style, so that the first requests follow the rules
         this.cleanup.push(() => protocolListeners.delete(this.sendRequestRules));
         this.cleanup.push(() => c.classList.remove(...mapClass));
+        document.addEventListener('visibilitychange', this.pause);
+        this.cleanup.push(() => document.removeEventListener('visibilitychange', this.pause));
         // As in MapLibre GL JS, the four corners of the controls exist from the start: apps query them before they add a control.
         this.styles();
         for (const pos of ['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const) {
@@ -941,6 +943,7 @@ export class Map {
         if (this.beforeFrame) this.post({type: 'beforeFrames', on: true});
         if (this.videos) this.videos.frame();
         for (const source of Object.keys(this.featureStates)) this.post({type: 'featureState', source, states: this.featureStates[source], replace: true});
+        if (this.asleep) this.post({type: 'pause', on: true});
         if (this.animations) this.sendAnimations();
         for (const source in this.livePoints) this.post({type: 'live', source, ...this.livePoints[source]});
         if (this.followed) this.post({type: 'follow', ...this.followed});
@@ -1015,7 +1018,7 @@ export class Map {
     protected post(c: Command, transfer?: Transferable[]) {
         // (A command that changes or reads the images goes after the updates of this task. A repaint does not wait.)
         if (c.type === 'style' || c.type === 'templates' || c.type === 'removeImage' || c.type === 'snapshot' || c.type === 'image' && !c.update) this.sendUpdates();
-        if (c.type !== 'query' && c.type !== 'elevation' && c.type !== 'queryRendered' && c.type !== 'frames' && c.type !== 'beforeFrames' && c.type !== 'snapshot' && c.type !== 'tileReport' && c.type !== 'tileLoads' && c.type !== 'live' && c.type !== 'animations') { this.flushRelease(); if (c.type !== 'stop') this.awaitingRest = false; if (c.type === 'jump' && !this.jumpDirty) { this.jumpDirty = true; this.jumpFrame = false; this.jumpSeq = this.seq + 1; requestAnimationFrame(() => { this.jumpFrame = true; this.jumpEnd(); }); setTimeout(() => this.jumpEnd(true), 250); }
+        if (c.type !== 'query' && c.type !== 'elevation' && c.type !== 'queryRendered' && c.type !== 'frames' && c.type !== 'beforeFrames' && c.type !== 'snapshot' && c.type !== 'tileReport' && c.type !== 'tileLoads' && c.type !== 'live' && c.type !== 'animations' && c.type !== 'pause') { this.flushRelease(); if (c.type !== 'stop') this.awaitingRest = false; if (c.type === 'jump' && !this.jumpDirty) { this.jumpDirty = true; this.jumpFrame = false; this.jumpSeq = this.seq + 1; requestAnimationFrame(() => { this.jumpFrame = true; this.jumpEnd(); }); setTimeout(() => this.jumpEnd(true), 250); }
         if ((c.type === 'jump' || c.type === 'geojson') && (this.tilesLoaded || this.onlyJumps)) { this.onlyJumps = true; if (c.type === 'geojson') { this.tilesLoaded = false; this.dataSeq = this.seq + 1; } } else this.tilesLoaded = this.onlyJumps = false; (c as {seq?: number}).seq = ++this.seq; if (c.type !== 'jump') this.nonJumpSeq = this.seq; }
         if (c.type === 'query' || c.type === 'queryRendered') this.tilePool?.wake(); // (#824)
         if (!this.ready) this.queue.push([c, transfer]); else if (this.batched) this.batched.push(c); else this.deliver(c, transfer);
@@ -1057,6 +1060,19 @@ export class Map {
     readonly overlays = new Set<() => void>();
     /** The `idle` report of the worker that waited for the page to show its frame (see `onEngineEvent`). */
     private shown?: EngineEvent;
+    /** The map has reported its first `idle`: a hidden page draws until then. */
+    private settled = false;
+    /** The last `pause` that the engine got. */
+    private asleep = false;
+    /** How many calls wait for `idle` or for an image: the map draws for them on a hidden page too. */
+    private waits = 0;
+    /** Tells the engine whether it draws new data: not while the page is hidden and no call waits for the frame (#4915). */
+    private pause = () => {
+        const on = document.hidden && this.settled && !this.waits;
+        if (on !== this.asleep && !this.removed) this.post({type: 'pause', on: this.asleep = on});
+    };
+    /** @internal A call that waits for `idle` starts (1) or ends (-1); see `waits`. */
+    _wait(n: number) { this.waits += n; this.pause(); }
     /** The size of the drawing buffer after the last resize, as the engine reports it, and the time until which an `idle` waits for the canvas to have it (see `onEngineEvent`). */
     private buffer?: [number, number, number];
     /**
@@ -1215,6 +1231,7 @@ export class Map {
             // (As in MapLibre GL JS, a video that plays, or a canvas source that plays, keeps the map from `idle`. A pause sends a frame, and then `idle` fires.)
             if (this.queryStale.size) { this.queryStale.clear(); this.staleCleared(); }
             if (!this.videos || !this.videos.playing()) this.fire('idle');
+            this.settled = true; this.pause();
         } else if (e.type === 'heights') {
             if (e.grid) this.heights.set(e.key, e.grid); else this.heights.delete(e.key);
             heightsChanged(this.heights);
@@ -1431,7 +1448,8 @@ export class Map {
      * drawing buffer of the main renderer can be cleared after each frame, so the image is taken in the same task as the frame.
      */
     toBlob(type = 'image/png', quality?: number): Promise<Blob> {
-        return new Promise((resolve, reject) => {
+        this._wait(1);
+        return new Promise<Blob>((resolve, reject) => {
             const gone = () => reject(new Error('[map-jr-gl] E10044 toBlob(): the map was removed before its image was taken.'));
             const shoot = () => {
                 if (this.removed) return gone();
@@ -1455,7 +1473,7 @@ export class Map {
                 queueMicrotask(shoot);
             }, check = () => { if (playing()) done(); };
             this.on('idle', done); this.on('render', check);
-        });
+        }).finally(() => this._wait(-1));
     }
     /**
      * As in MapLibre: `false` from a call of `setStyle`, a style edit, a source change or a camera move until the next
@@ -2074,7 +2092,7 @@ export class Map {
     /** The last data of each live source, with the time that the page made it (`at`, `Date.now()`): a new engine gets that time too, so a point that moves on is not placed one interval behind (#4492). */
     private livePoints: Record<string, {data: unknown; glide: number; extrapolate?: number; trail?: number; at: number}> = {};
     private followed?: {source: string; id: string | number};
-    /** Whether the element of the map is out of view (an `IntersectionObserver`, made at the first animation). A hidden page (`visibilitychange`, #688) stops the loops in the same way. */
+    /** Whether the element of the map is out of view (an `IntersectionObserver`, made at the first animation). A hidden page stops the loops too (see `pause`, #688). */
     private outOfView = false;
     private viewWatch?: IntersectionObserver;
     private motion?: MediaQueryList;
@@ -2087,7 +2105,7 @@ export class Map {
     // (The commands `live` and `animations` load nothing: they keep the map loaded and idle, see `post`.)
     private sendAnimations() {
         const still = !!this.motion?.matches;
-        this.post({type: 'animations', list: this.animations!.map(a => ({...a, still: still && !a.essential})), hidden: this.outOfView || document.hidden});
+        this.post({type: 'animations', list: this.animations!.map(a => ({...a, still: still && !a.essential})), hidden: this.outOfView});
     }
     /** The paint loops of `animations` (#1870), in place of the ones before. */
     _animations(list: LayerAnimation[]) {
@@ -2097,10 +2115,6 @@ export class Map {
             this.viewWatch.observe(this.container);
             this.motion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
             this.motion?.addEventListener('change', () => { if (this.animations && !this.removed) this.sendAnimations(); });
-            // (A page that is hidden draws no loop, and the first frame after it shows again is the next one of the engine: the same command ends the pause.)
-            const shown = () => { if (this.animations && !this.removed) this.sendAnimations(); };
-            document.addEventListener('visibilitychange', shown);
-            this.cleanup.push(() => document.removeEventListener('visibilitychange', shown));
         }
         this.sendAnimations();
     }
