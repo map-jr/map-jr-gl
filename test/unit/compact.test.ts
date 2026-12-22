@@ -2,7 +2,10 @@
 // change what a file does: these tests run a file before and after the step, and compare.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {bindingsOf, chooseNames, compact, deflateSize, moveMappings, orderPieces, plainNames, propertyNames} from '../../scripts/compact.mjs';
+import {mkdtempSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {bindingsOf, chooseNames, compact, compactAll, deflateSize, moveMappings, orderPieces, plainNames, propertyNames} from '../../scripts/compact.mjs';
 
 /** The text of `code` with the edits of `chooseNames`. */
 const renamed = (code: string, options = {}) => {
@@ -37,7 +40,7 @@ test('compact: the name of a class expression is not the name of the class that 
 
 test('compact: a file with a name that the step cannot follow stops the build', () => {
     assert.throws(() => bindingsOf('var a=1;eval("a")'), /calls eval\(\)/);
-    assert.throws(() => bindingsOf('if(1){function f(){}}'), /"f" is declared inside a block/);
+    assert.throws(() => bindingsOf('if(1){function f(){}}'), /declared inside a block of a classic script\. .*function f\(\)/);
 });
 
 test('compact: classes that extend each other do not share a member name, and other classes can', () => {
@@ -88,6 +91,58 @@ test('compact: the methods of a class in a variable move too, and its constructo
     const after = ordered(code);
     assert.deepEqual(run(after), run(code));
     assert.match(after, /return r\}(one|three)\(e\)/);
+});
+
+// (The minifier writes no `;` behind the last field of a class and the last statement of a function. A method that moved behind `late=e=>{...}`
+// gave a file with a syntax error, and the build did not see it.)
+test('compact: a method or a function that moves behind a last field or statement that ends in `}` has a `;` before it', () => {
+    const body = (n: number) => `{let t=e.length,r=[];for(let n=0;n<t;n++)r.push(e[n]*${n}+e.at(-1));return r}`;
+    const far = `[${Array.from({length: 900}, (_, i) => Math.imul(i + 1, 0x9E3779B1) >>> 8)}]`;
+    for (const [open, field] of [['class Q{', 'late'], ['class Q{', 'static late'], ['var Q=class{', 'late']]) {
+        const code = `${open}one(e)${body(3)}big(){return${far}}${field}=e=>${body(4)}}RESULT=[new Q().one([1,2]),(new Q().late??Q.late)([1,2])];`, after = ordered(open[0] === 'v' ? code.replace('}RESULT', '};RESULT') : code);
+        assert.deepEqual(run(after), [[5, 8], [6, 10]], after.replace(far, '[]'));
+        assert.match(after, /return r\};one\(e\)/);
+    }
+    // (A block needs no `;`, and `if(x)y={}` does. The step compares the file before and after, and it stops when a unit is new or missing.)
+    const blocks = `var log=[];try{log.push(1)}catch{}if(log)log.x={};;function one(e)${body(3)}function big(){return${far}}for(let e of[2])log.push(e);function two(e)${body(4)}RESULT=[one([1,2]),two([1,2]),log.length]`;
+    assert.deepEqual(run(compact(blocks).code), [[5, 8], [6, 10], 2]);
+    // The form of the worker file: one function that the file calls.
+    const code = `var W=(function(x){function one(e)${body(3)}function big(){return${far}}x.one=one;x.big=big;x.late=e=>${body(4)}})(globalThis.RESULT={});`, after = ordered(code);
+    assert.deepEqual((run(after) as {one: (e: number[]) => number[]}).one([1, 2]), [5, 8]);
+    assert.match(after, /return r\};function one/);
+});
+
+test('compact: a class whose parent is a parameter or a local name does not take the names of that parent', () => {
+    // (`e` is also the name of another class. The parent is `P`, so the fields of both must differ.)
+    for (const mix of ['mix=e=>class extends e{BODY}', 'mix=n=>{let e=n;return class extends e{BODY}}', 'mix=n=>{let e=class{};[e]=[n];return class extends e{BODY}}']) {
+        const code = 'var e=class{_ae=5;_af=6;o(){return this._ae*this._af}},P=class{_aa=1;_ab=2;p(){return this._aa+this._ab}},'
+            + mix.replace('BODY', '_ac=10;_ad=20;c(){return this._ac+this._ad+this.p()}') + ',C=mix(P);RESULT=[new C().c(),new e().o()];';
+        for (let i = 0; i < 4; i++) assert.deepEqual(run(renamed(code + ';'.repeat(i), members(code, ['_aa', '_ab', '_ac', '_ad', '_ae', '_af']))), [33, 30], mix);
+    }
+});
+
+test('compact: the globals of a classic script keep their names, and a function inside a block of a module works', () => {
+    const code = 'var Global=(function(e){let value=e.a;return e.b=value+value,e})({a:2});';
+    assert.match(renamed(code, {script: true}), /^var Global=\(function\(\w\)\{let (?!value)/);
+    assert.doesNotMatch(renamed(code), /Global/);
+    // (A one-letter global is still taken inside the functions that read it.)
+    const short = 'var t=2;RESULT=(function(first){let second=first+t;return second*t})(3);';
+    assert.equal(run(renamed(short, {script: true})), 10);
+    const inBlock = '"use strict";var f=e=>{if(e){function inner(){return e+1}return inner()}return 0};RESULT=f(2);';
+    assert.equal(run(renamed(inBlock)), 3);
+});
+
+test('compact: files on threads, a damaged file of the cache, a file without a source map, and an error with the name of the file', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'compact-')), file = (name: string, code: string) => ({name, code, map: null});
+    try {
+        const files = [file('a.js', 'var alpha=1;RESULT=alpha+1;'), file('b.js', 'var beta=2;RESULT=beta+1;')], first = await compactAll(files, dir);
+        assert.deepEqual(first.map(r => [run(r.code), r.map]), [[2, null], [3, null]]);
+        for (const f of readdirSync(dir)) writeFileSync(path.join(dir, f), '{"code":');
+        assert.deepEqual(await compactAll(files, dir), first);
+        // Two builds that share the folder.
+        assert.deepEqual(await Promise.all([compactAll(files, dir), compactAll(files.slice(1), dir)]), [first, first.slice(1)]);
+        await assert.rejects(compactAll([file('bad.js', 'eval("1")')], dir), /dist\/bad\.js: .*eval/);
+    } finally { rmSync(dir, {recursive: true, force: true}); }
 });
 
 test('compact: the source map follows each name to its new place', () => {

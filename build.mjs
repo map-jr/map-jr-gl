@@ -2,7 +2,7 @@
 import {build, parseAst} from 'vite';
 import {gzipSync, brotliCompressSync} from 'node:zlib';
 import {execFileSync} from 'node:child_process';
-import {mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import path from 'node:path';
 import MagicString from 'magic-string';
@@ -335,13 +335,13 @@ for (const {name, entry} of workerParts) {
 // a build that is looked at and not measured.)
 // The private members of the worker file get new names too, without the `_` that they have on the page: no code of an
 // application can reach an object of the worker. A name that a part of the worker reads keeps its name.
-const readBuilt = name => ({name, code: fromDist(name), map: JSON.parse(fromDist(name + '.map'))});
-const compacting = [], compactLater = (names, options) => { if (process.env.COMPACT !== '0') compacting.push({names, done: compactAll(names.map(n => ({...readBuilt(n), options: options?.(n)})), `.cache/compact-${compacting.length}`)}); };
+const readBuilt = name => ({name, code: fromDist(name), map: existsSync(`dist/${name}.map`) ? JSON.parse(fromDist(name + '.map')) : null});
+const compacting = [], compactLater = (names, options) => { if (process.env.COMPACT !== '0') compacting.push({names, done: compactAll(names.map(n => ({...readBuilt(n), options: options?.(n)})))}); };
 {
     const file = 'map-jr-gl-worker.js', parts = workerParts.map(p => `map-jr-gl-worker-${p.name}.js`), own = propertyNames(readBuilt(file).code);
     const others = new Set(parts.flatMap(p => [...propertyNames(readBuilt(p).code)])), members = new Set([...privateNames().values()].filter(n => own.has(n) && !others.has(n)));
     const taken = new Set([...others, ...[...own].filter(n => !members.has(n))]);
-    compactLater([file], () => ({members, taken}));
+    compactLater([file], () => ({members, taken, script: true}));
 }
 
 // The default build. The page loads map-jr-gl.js, which is small; it finds map-jr-gl-worker.js beside itself, and the
@@ -374,7 +374,7 @@ const production = Object.fromEntries(readdirSync('dist').map(f => [f, readFileS
 compactLater([...new Set(['map-jr-gl.js', 'map-jr-gl-maplibre-compat.js'].flatMap(f => [...withStaticImports(f, fromDist)]))]);
 await run(esm(entries, {entryFileNames: '[name].dev.js'}), {__WORKER_SRC__: '""', __DEV__: 'true'}, [controlCss, noColorsOnPage]);
 for (const f in production) if (readFileSync('dist/' + f, 'utf8') !== production[f]) throw new Error(`The development build changed dist/${f}, a file of the production build.`);
-for (const {names, done} of compacting) (await done).forEach((r, i) => { writeFileSync('dist/' + names[i], r.code); writeFileSync(`dist/${names[i]}.map`, JSON.stringify(r.map)); });
+for (const {names, done} of compacting) (await done).forEach((r, i) => { writeFileSync('dist/' + names[i], r.code); if (r.map) writeFileSync(`dist/${names[i]}.map`, JSON.stringify(r.map)); });
 
 // Standalone: one self-contained file with the worker embedded, for places where shipping several files is awkward.
 // (One for each of the two APIs. The checks for common mistakes are inside the file of the main API, as the worker is:

@@ -8,7 +8,7 @@
 // makes no other request. The result depends on the text alone (no clock, no zlib, whose output differs between
 // systems), so two builds of one commit give the same files.
 import {createHash} from 'node:crypto';
-import {mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {availableParallelism} from 'node:os';
 import {pathToFileURL} from 'node:url';
@@ -19,6 +19,8 @@ const {parseAst} = await rolldown('parseAst'), {minifySync} = await rolldown('ut
 
 const WORD = /[A-Za-z_$][\w$]*|[\d.]+|[^]/g;
 const isNode = v => v && typeof v === 'object';
+/** Without the last digits, in which the logarithms of two systems can differ. */
+const rounded = x => Math.round(x * 0x100000) / 0x100000;
 /** A generator of numbers from 0 to 1 that gives the same numbers in each build. */
 const random = (seed = 12345) => () => (seed = Math.imul(seed, 1103515245) + 12345 & 0x7fffffff) / 0x7fffffff;
 
@@ -29,13 +31,14 @@ const random = (seed = 12345) => () => (seed = Math.imul(seed, 1103515245) + 123
  * statement stops the build and is not renamed by a guess.
  */
 export function bindingsOf(code, ast = parseAst(code)) {
-    const bindings = [], refs = [], free = new Map();
+    const bindings = [], refs = [], free = new Map(), strict = ast.body.some(n => /^(Im|Ex)port/.test(n.type) || n.directive === 'use strict');
     // (`group`: a function and its parameters are two scopes for the lookup of a name, and one scope for a conflict: a
     // `let` of the body cannot have the name of a parameter. The same is true of a `catch` and its parameter.)
     const scope = (parent, fn = false, same = null) => { const s = {parent, fn, names: new Map(), params: same}; s.group = same ? same.group : {}; return s; };
     const declare = (s, id) => {
         let b = s.names.get(id.name);
-        if (!b) { b = {name: id.name, scope: s, group: s.group, occ: [], live: new Set([s.group])}; bindings.push(b); s.names.set(id.name, b); }
+        if (!b) { b = {name: id.name, scope: s, group: s.group, occ: [], declared: [], live: new Set([s.group])}; bindings.push(b); s.names.set(id.name, b); }
+        b.declared.push(id.start);
         refs.push([id, s]);
     };
     const pattern = (p, id, value) => {
@@ -54,8 +57,8 @@ export function bindingsOf(code, ast = parseAst(code)) {
     const hoist = (body, s) => {
         for (const n of body) {
             if (n.type === 'FunctionDeclaration') {
-                // (In a classic script, a function inside a block is also a variable of the function around it.)
-                if (!s.fn) throw new Error(`compact.mjs: the function "${n.id.name}" is declared inside a block. Write it as a constant.`);
+                // (In a classic script, a function inside a block is also a variable of the function around it. In a module it is not.)
+                if (!s.fn && !strict) throw new Error(`compact.mjs: a function is declared inside a block of a classic script. Write it as a constant. Its code starts with: ${code.slice(n.start, n.start + 80)}`);
                 declare(s, n.id);
             } else if (n.type === 'ClassDeclaration') declare(s, n.id);
             else if (n.type === 'ImportDeclaration') for (const i of n.specifiers) { if (i.imported?.start === i.local.start) i.local.importShort = true; declare(s, i.local); }
@@ -176,22 +179,26 @@ export function propertyNames(code) {
  * (`_aB`) and that no other file of the same download reads. A name that is read only as `this._aB` is a name of its own for each class, so that two
  * classes can use one name. A class and the classes that extend it count as one class.
  */
-function membersOf(ast, members) {
-    const family = new Map(), byName = new Map(), uses = new Map(), root = c => { while (family.get(c) !== c) c = family.get(c); return c; };
-    const isClass = n => n?.type === 'ClassDeclaration' || n?.type === 'ClassExpression', named = (name, c) => byName.set(name, [...byName.get(name) ?? [], c]);
+function membersOf(ast, members, bindings) {
+    const family = new Map(), uses = new Map(), root = c => { while (family.get(c) !== c) c = family.get(c); return c; };
+    const isClass = n => n?.type === 'ClassDeclaration' || n?.type === 'ClassExpression', isId = n => n?.type === 'Identifier';
+    // The classes that a binding can hold, and the bindings that can also hold something else (a parameter, another value).
+    const at = new Map(bindings.flatMap(b => b.occ.map(o => [o.start, b]))), holds = new Map(), other = new Set(), asClass = new Set();
+    const hold = (id, c) => { const b = at.get(id.start); asClass.add(id.start); if (c) holds.set(b, [...holds.get(b) ?? [], c]); };
+    const mixed = n => walkThis(n, m => { if (isId(m)) other.add(at.get(m.start)); });
     walkThis(ast, n => {
-        if (isClass(n)) { family.set(n, n); if (n.id) named(n.id.name, n); }
+        if (isClass(n)) { family.set(n, n); if (n.id) hold(n.id, n); }
         // (The bundler writes `var a=class{...}`, and a class that extends it names the variable: `class extends a`.)
-        else if (n.type === 'VariableDeclarator' && isClass(n.init) && n.id.type === 'Identifier') named(n.id.name, n.init);
-        else if (n.type === 'AssignmentExpression' && isClass(n.right) && n.left.type === 'Identifier') named(n.left.name, n.right);
+        else if (n.type === 'VariableDeclarator' && isId(n.id) && (!n.init || isClass(n.init))) hold(n.id, n.init);
+        else if (n.type === 'AssignmentExpression') { if (isId(n.left) && isClass(n.right)) hold(n.left, n.right); else if (n.left.type !== 'MemberExpression') mixed(n.left); }
+        else if (n.type === 'ForInStatement' || n.type === 'ForOfStatement') mixed(n.left);
     });
-    // (The names of classes are compared as text: when two classes have one name, both are joined, which is only stricter.
-    // A class that extends something else, such as a class of the browser, keeps the names of its members.)
+    // A class that extends something else, such as a class of the browser or a parameter, keeps the names of its members.
     const unknown = new Set();
     for (const c of [...family.keys()]) if (c.superClass) {
-        const parents = c.superClass.type === 'Identifier' ? byName.get(c.superClass.name) : null;
-        if (!parents) unknown.add(c);
-        for (const b of parents ?? []) family.set(root(c), root(b));
+        const b = isId(c.superClass) ? at.get(c.superClass.start) : null;
+        if (!b || !holds.has(b) || other.has(b) || b.declared.some(i => !asClass.has(i))) unknown.add(c);
+        else for (const p of holds.get(b)) family.set(root(c), root(p));
     }
     const keeps = new Set([...unknown].map(root));
     walkThis(ast, (n, parent, owner) => {
@@ -225,11 +232,14 @@ const LETTERS = [...'etnriaoscludfpmhgvy_bxCwTOSEAkjIPDzFMLRNBUHWG$VqKJQXYZ'];
  * once, so the search is simulated annealing: early passes also take a name that is a little worse.
  * @returns the edits `[start, end, text, member]`, in the order of `code` (`member`: the name of a member, not of a binding).
  */
-export function chooseNames(code, {members = new Set(), taken = new Set(), passes = 100} = {}) {
+export function chooseNames(code, {members = new Set(), taken = new Set(), passes = 100, script = false} = {}) {
     // (WEIGHT: the value of a piece of 2, 3, 4 and 6 words. These numbers, the heat and the passes gave the smallest worker file of those that #2861 measured.)
     const WEIGHT = [0, 0, 0.5, 2, 3, 0, 3], MAX = WEIGHT.length - 1, HEAT = 8, BLOCK = 14000, BITS = 22, MASK = (1 << BITS) - 1;
-    const ast = parseAst(code), {bindings, globals} = bindingsOf(code, ast);
-    const ownMembers = membersOf(ast, members), vars = [...bindings, ...ownMembers.vars].filter(v => v.occ.length);
+    const ast = parseAst(code), {bindings: found, globals} = bindingsOf(code, ast);
+    // (`script`: the names at the top level of a classic script are globals, which other scripts of the page or the worker see: they stay.)
+    const stays = b => script && !b.scope.parent, bindings = found.filter(b => !stays(b));
+    globals.push(...found.filter(stays));
+    const ownMembers = membersOf(ast, members, found), vars = [...bindings, ...ownMembers.vars].filter(v => v.occ.length);
     const uses = vars.flatMap(v => v.occ.map(id => ({id, v}))).sort((a, b) => a.id.start - b.id.start);
     // The words of the text, each as a number.
     const numbers = new Map(), number = s => { let i = numbers.get(s); if (i === undefined) numbers.set(s, i = numbers.size); return i; };
@@ -321,7 +331,7 @@ export function chooseNames(code, {members = new Set(), taken = new Set(), passe
                     h = Math.imul(h ^ h >>> 15 ^ salts[j], 0x5bd1e995); h ^= h >>> 13;
                     s += worth[j] * (value[all[h & MASK]] + value[near[(Math.imul(h ^ places[j], 0x5bd1e995) >>> 9) & MASK]]);
                 }
-                if (noise) s -= noise * Math.log(-Math.log(rand() + 1e-12) + 1e-12); else if (c === v.name) s += 1e-6;
+                if (noise) s -= noise * rounded(Math.log(-Math.log(rand() + 1e-12) + 1e-12)); else if (c === v.name) s += 1e-6;
                 if (s > top) { top = s; best = c; }
             }
             v.name = best;
@@ -392,7 +402,7 @@ export function deflateMeter(size) {
         for (const [a, b] of [[0, 300], [300, 332]]) {
             let all = 0;
             for (let c = a; c < b; c++) all += counts[c];
-            for (let c = a; c < b; c++) bits[c] = Math.log2((all + 1) / (counts[c] + .5));
+            for (let c = a; c < b; c++) bits[c] = rounded(Math.log2((all + 1) / (counts[c] + .5)));
         }
         return sum;
     };
@@ -414,14 +424,11 @@ export function deflateSize(bytes) {
 }
 
 /**
- * Puts pieces of the file that look alike near each other. The pieces are the functions at the top level of the file (of
- * the function around the worker) and the methods of its classes. What the file does when it loads keeps its order: a
- * constant that holds a function never moves behind a statement that ran after it, a field, a static member and a
- * member with a computed name stay in their order, and a class, a value, an import and an export do not move.
- * @returns the pieces `[start, end]` of `code` and new text between them, in the new order.
+ * The parts of a file that `orderPieces` can put in another order. Each unit has a place in `code`, `kind` (the word of a declaration that it
+ * needs in front), `free` (it can move) and `limited` (a constant that holds a function: it stays before the next unit that can call it). A class
+ * has `members`, and `field` and `statement` say that a `;` belongs behind the unit.
  */
-export function orderPieces(code) {
-    const ast = parseAst(code);
+function unitsOf(ast) {
     let body = ast.body;
     // (The worker file is one function that the file calls: `var MapJrWorker=(function(e){...})({})`.)
     const calls = body.flatMap(n => n.type === 'VariableDeclaration' ? n.declarations.map(d => d.init) : []).filter(n => n?.type === 'CallExpression');
@@ -430,20 +437,39 @@ export function orderPieces(code) {
         while (f.type === 'ParenthesizedExpression') f = f.expression;
         if (/^(Arrow)?FunctionExpression$/.test(f.type) && f.body.body?.length) body = f.body.body;
     }
-    // Each unit: a place in `code`, `kind` (the word of a declaration that it needs in front), `free` (it can move) and `limit`
-    // (a constant stays before the next unit that runs). A class has `members`.
     const top = [], unit = (start, end, more) => ({start, end, ...more});
     const membersOfClass = c => {
         const names = new Map(), key = m => m.computed ? null : (m.static ? 'static ' : '') + (m.key?.name ?? m.key?.value);
         for (const m of c.body.body) names.set(key(m), (names.get(key(m)) ?? 0) + 1);
-        return {open: c.body.start + 1, members: c.body.body.map(m => unit(m.start, m.end, {runs: m.static || m.computed || m.type === 'StaticBlock', free: m.type === 'MethodDefinition' && !m.computed && !m.static && names.get(key(m)) === 1}))};
+        return {open: c.body.start + 1, members: c.body.body.map(m => unit(m.start, m.end, {runs: m.static || m.computed || m.type === 'StaticBlock', field: /^(Accessor)?Property/.test(m.type), free: m.type === 'MethodDefinition' && !m.computed && !m.static && names.get(key(m)) === 1}))};
     };
     for (const n of body) {
         if (n.type === 'FunctionDeclaration') top.push(unit(n.start, n.end, {free: true, name: n.id.start}));
         else if (n.type === 'ClassDeclaration') top.push(unit(n.start, n.end, {name: n.id.start, ...membersOfClass(n)}));
         else if (n.type === 'VariableDeclaration') for (const d of n.declarations) top.push(unit(d.start, d.end, {kind: n.kind, name: d.id.start, ...d.init?.type === 'ClassExpression' ? membersOfClass(d.init) : {limited: n.kind === 'var' && /^(Arrow)?FunctionExpression$/.test(d.init?.type)}}));
-        else top.push(unit(n.start, n.end, {}));
+        else if (n.type !== 'EmptyStatement') top.push(unit(n.start, n.end, {statement: !/^(Try|Switch|Block)Statement$/.test(n.type)}));
     }
+    return {body, top};
+}
+
+/**
+ * What must be the same before and after `orderPieces`: the text of each unit, and the order of the units that cannot move.
+ */
+function contentOf(code) {
+    const text = (a, b) => code.slice(a, b).replace(/;$/, ''), list = (units, of) => [units.filter(u => u.free || u.limited).map(of).sort(), units.filter(u => !u.free && !u.limited).map(of)];
+    const member = m => text(m.start, m.end);
+    return JSON.stringify(list(unitsOf(parseAst(code)).top, u => JSON.stringify([u.kind ?? '', u.members ? [text(u.start, u.open), list(u.members, member)] : text(u.start, u.end)])));
+}
+
+/**
+ * Puts pieces of the file that look alike near each other. The pieces are the functions at the top level of the file (of
+ * the function around the worker) and the methods of its classes. What the file does when it loads keeps its order: a
+ * constant that holds a function never moves behind a statement that ran after it, a field, a static member and a
+ * member with a computed name stay in their order, and a class, a value, an import and an export do not move.
+ * @returns the pieces `[start, end]` of `code` and new text between them, in the new order.
+ */
+export function orderPieces(code) {
+    const ast = parseAst(code), {body, top} = unitsOf(ast);
     // The units that share the most pieces of six words with each unit, the rare pieces first.
     const all = top.flatMap(u => u.members?.length ? [u, ...u.members.map(m => Object.assign(m, {owner: u}))] : [u]), holders = new Map();
     for (const u of all) {
@@ -508,10 +534,10 @@ export function orderPieces(code) {
         kind = u.kind;
         if (u.members?.length) {
             out.push([u.start, u.open]);
-            for (const m of u.members) { out.push([m.start, m.end]); if (!/[;}]$/.test(code.slice(m.start, m.end)) || !m.free && code[m.end] === ';') out.push(';'); }
+            for (const m of u.members) { out.push([m.start, m.end]); if (m.field && code[m.end - 1] !== ';' && m !== u.members.at(-1)) out.push(';'); }
             out.push('}');
         } else out.push([u.start, u.end]);
-        if (!kind && !/[;}]$/.test(code.slice(u.start, u.end))) out.push(';');
+        if (u.statement && code[u.end - 1] !== ';' && u !== top.at(-1)) out.push(';');
     }
     if (kind) out.push(';');
     out.push([body.at(-1).end, code.length]);
@@ -591,25 +617,28 @@ export function compact(code, map = null, options = {}) {
     const edits = chooseNames(code, options), renamed = moveMappings('', code, edited(code, edits.filter(e => !e[3]))).code;
     if (plainNames(renamed) !== plainNames(code)) throw new Error('compact.mjs: the new names of the local variables change what the file does.');
     apply(edited(code, edits));
+    const before = contentOf(code);
     apply(orderPieces(code));
+    if (contentOf(code) !== before) throw new Error('compact.mjs: the new order of the functions and methods changes what the file does.');
     return {code, map};
 }
 
 /**
  * Compacts files on several threads. Each file is `{name, code, map, options}`, and the result has the same order. The
- * result of a file is kept in `cache`, so a build compacts only the files that changed.
+ * result of a file is kept in `cache`, so a build compacts only the files that changed. Builds of two checkouts can share the folder: it
+ * keeps the last KEEP files that a build used.
  */
+const KEEP = 40;
 export async function compactAll(files, cache = '.cache/compact') {
     mkdirSync(cache, {recursive: true});
-    const self = readFileSync(import.meta.filename), kept = new Set();
+    const self = readFileSync(import.meta.filename);
     const jobs = files.map((f, i) => {
-        const {members = [], taken = []} = f.options ?? {};
-        const key = createHash('sha256').update(self).update(f.code).update(f.map?.mappings ?? '').update([...members, 0, ...taken].join()).digest('hex').slice(0, 24) + '.json';
-        kept.add(key);
+        const {members = [], taken = [], script = false} = f.options ?? {};
+        const key = createHash('sha256').update(self).update(f.code).update(f.map?.mappings ?? '').update([script, ...members, 0, ...taken].join()).digest('hex').slice(0, 24) + '.json';
         return {...f, i, key};
     });
     const out = [], todo = [];
-    for (const j of jobs) try { const r = JSON.parse(readFileSync(`${cache}/${j.key}`, 'utf8')); out[j.i] = {code: r.code, map: j.map && {...j.map, mappings: r.mappings}}; } catch { todo.push(j); }
+    for (const j of jobs) try { const r = JSON.parse(readFileSync(`${cache}/${j.key}`, 'utf8')); out[j.i] = {code: r.code, map: j.map && {...j.map, mappings: r.mappings}}; utimesSync(`${cache}/${j.key}`, new Date(), new Date()); } catch { todo.push(j); }
     todo.sort((a, b) => b.code.length - a.code.length);
     await Promise.all(Array.from({length: Math.min(todo.length, availableParallelism())}, () => new Promise((resolve, reject) => {
         const thread = new Worker(new URL(import.meta.url), {workerData: 'compact'});
@@ -619,7 +648,8 @@ export async function compactAll(files, cache = '.cache/compact') {
         thread.on('error', e => reject(new Error(`compact.mjs: dist/${job.name}: ${e.message}`, {cause: e})));
         next();
     })));
-    for (const f of readdirSync(cache)) if (!kept.has(f)) rmSync(`${cache}/${f}`);
+    const used = f => statSync(`${cache}/${f}`, {throwIfNoEntry: false})?.mtimeMs ?? 0;
+    for (const [f] of readdirSync(cache).map(f => [f, used(f)]).sort((a, b) => b[1] - a[1]).slice(KEEP)) rmSync(`${cache}/${f}`, {force: true});
     return out;
 }
 if (!isMainThread && workerData === 'compact') parentPort.on('message', ({code, map, options}) => parentPort.postMessage(compact(code, map, options)));
