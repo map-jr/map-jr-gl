@@ -247,8 +247,8 @@ interface LabelState { placed: Placed; opacity: number; target: number; drawn?: 
 
 const raf: (cb: () => void) => unknown = globalThis.requestAnimationFrame
     ? cb => globalThis.requestAnimationFrame(cb) : cb => setTimeout(cb, 16);
-/** The commands that give the map new data or pixels: they wake no engine that rests on a hidden page (see `rest`). */
-const DATA = /^(geojson|live|animations|featureState|image|frame|repaint|resourceResult)$/;
+/** The commands that give the map new data or pixels, and `many`, whose commands come one by one: they wake no engine that rests on a hidden page (see `rest`). */
+const DATA = /^(geojson|live|animations|featureState|image|frame|repaint|resourceResult|many)$/;
 const MAX_TILES = 160;
 /** The keys of feature state whose change a source remembers, for the tiles that are built for them later (see `rebuildState`). */
 const STATE_LOG = 256;
@@ -1399,7 +1399,7 @@ export class Engine {
         // container both send the size after one change. It gets no new canvas and no frame at once.)
         const cv = this.canvas, sameSize = c.type === 'resize' && c.width === tr.width && c.height === tr.height && c.dpr === this.dpr && !!c.width && !!c.height
             && cv.width === Math.max(1, Math.round(c.width * c.dpr)) && cv.height === Math.max(1, Math.round(c.height * c.dpr)) && !this.lost;
-        if (c.type !== 'query' && c.type !== 'elevation' && c.type !== 'queryRendered' && c.type !== 'ping' && c.type !== 'tileReport' && c.type !== 'tileLoads' && c.type !== 'pause') this.wasIdle = false;
+        if (c.type !== 'query' && c.type !== 'elevation' && c.type !== 'queryRendered' && c.type !== 'ping' && c.type !== 'tileReport' && c.type !== 'tileLoads' && c.type !== 'pause') { this.wasIdle = false; if (!DATA.test(c.type)) this.rest = false; }
         // (The page numbers its commands. `idle` and `source` carry the last number, so that the page can tell a report
         // about a state from before its last command.)
         const seq = (c as {seq?: number}).seq;
@@ -1694,7 +1694,6 @@ export class Engine {
             case 'cameraUpdate': this.cameraUpdate = c.fn as typeof this.cameraUpdate; this.cameraUpdated = this.requested = undefined; break;
             case 'bound': tr.customConstrain = c.fn as typeof tr.customConstrain; tr.set(undefined); this.emit({type: 'result', id: c.id, value: 0}); break;
         }
-        if (!DATA.test(c.type)) this.rest = false;
         this.repaint();
     }
 
@@ -1860,7 +1859,8 @@ export class Engine {
      * The browser stops the animation frames of a hidden page, and not those of a worker. So the page says when it is hidden
      * (`paused`), and an engine that rests then asks for no frame: `wants` keeps the request, and the end of the pause draws
      * it (#4915). `rest`: the engine has sent `idle` since the last command that is not one of `DATA`. A move of the camera or
-     * a new style is thus drawn to its `idle` on a hidden page too.
+     * a new style is thus drawn to its `idle` on a hidden page too. (Only a command that also resets `wasIdle` ends the rest:
+     * the next `idle` then begins it again. A `ping` does not, or a loop of `animations` would draw on after it.)
      */
     private paused = false;
     private rest = false;
