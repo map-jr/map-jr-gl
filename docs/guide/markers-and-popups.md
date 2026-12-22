@@ -1,9 +1,14 @@
 # Markers and popups
 
-Draw markers with a symbol layer when they look alike. It handles 100,000 of them. Use an HTML element for a few
-markers with buttons or rich content, or for one that people can drag.
+Use a symbol layer for most markers. The map draws them itself, so it can handle 100,000 or more, and a click tells you
+which marker was hit.
+
+Use an HTML element for a marker that contains a button or a form, or that people can drag. Each one is an element of
+your page, so keep them to a few hundred. The browser slows down with thousands.
 
 ## Draw markers with a symbol layer
+
+A symbol layer needs an image and a GeoJSON source with a point for each marker. It draws the image at each point.
 
 **Map Jr**
 
@@ -198,10 +203,10 @@ export function Places({places}) {
 }
 ```
 
-[`points`](data.md#convert-records-to-points) turns your records into GeoJSON. An SVG is drawn at the size of its
-`viewBox`. For another size, use `{image: pin, width: 36, height: 46}`.
+[`points`](data.md#convert-records-to-points) converts your records to GeoJSON. The map draws an SVG at the size of its
+`viewBox`. To set another size, pass an object such as `{image: pin, width: 36, height: 46}`.
 
-These settings of the layer change how markers behave:
+These settings control how the markers behave:
 
 | To | Set |
 |---|---|
@@ -210,9 +215,13 @@ These settings of the layer change how markers behave:
 | Let markers cover the labels of the map | `'icon-ignore-placement': true` in `layout` |
 | Show markers only when zoomed in | `minzoom` on the layer |
 
+To add labels, draw them in a second symbol layer. When the text is in the same layer, a marker disappears if its label
+has no room.
+
 ## Change the markers
 
-Pass new data for the source. The map notices a new object, not a change inside the old one.
+To add, move or remove markers, pass new data for the source. Pass a new object each time, because the map does not see a
+change inside the old one.
 
 **Map Jr**
 
@@ -306,14 +315,14 @@ function removePlaces() {
 }
 ```
 
-[`patch`](../reference/map.md#patch) changes only the sources that you name. `null` removes one.
+[`patch`](../reference/map.md#patch) changes only the sources that you name, and `null` removes a source.
 
-To recolor the marker that someone selects, give its record another `color` and pass the data again.
+To highlight a selected marker, give its record another `color` and pass the data again.
 
 ## Open a popup when the user clicks a marker
 
-List the id of your layer in `interactiveLayers`. `onClick` then gets the clicked markers in `event.features`, the top one
-first.
+List the id of the layer in `interactiveLayers`. `onClick` then receives the markers at the click in `event.features`, with
+the top one first.
 
 **Map Jr**
 
@@ -552,14 +561,15 @@ export function Places({places}) {
 }
 ```
 
-If `event.features` is always empty, the layer is missing from `interactiveLayers`.
+`offset` moves the popup away from the position, so that it does not cover the marker. It is `[right, down]` in pixels, or
+one number for the distance.
 
-`offset` is `[right, down]` in pixels, or one number for the distance.
+If `event.features` is always empty, check that the layer is in `interactiveLayers`.
 
 ## Put an element of the page on the map, and let the user move it
 
-[`overlay`](../reference/map.md#overlay) places any HTML element at a position, and `MapOverlay` does it in Vue and
-React. With `draggable`, people can move it with the mouse, a finger or the arrow keys.
+[`overlay`](../reference/map.md#overlay) places an HTML element at a position on the map. In Vue and React, use the
+component `MapOverlay`. With `draggable`, people can move the element with the mouse, a finger or the arrow keys.
 
 <!-- example:draggable:start -->
 **Map Jr**
@@ -781,20 +791,23 @@ export default function Draggable() {
 ```
 <!-- example:draggable:end -->
 
-`defaultPin()` returns the classic pin. Pass your own element for a custom one.
+`defaultPin()` returns a standard pin. To use your own design, pass another element.
 
-To drag points of a layer instead, see [Drag a feature](../recipes/drag-feature.md).
+People can also drag the points of a layer. See [Drag a feature](../recipes/drag-feature.md).
 
 ## Keep many markers fast
 
-With both `icon-allow-overlap` and `icon-ignore-placement` set to `true`, 100,000 markers move as smoothly as 100.
-Three things make a large layer slow again:
+Set both `icon-allow-overlap` and `icon-ignore-placement` to `true`. The map then does not check the markers for overlap,
+and 100,000 of them move as smoothly as 100. These settings make a large layer slow again:
 
-- text in the same layer (put labels in a second layer with a `minzoom`)
-- `symbol-sort-key`
-- an `icon-color`, `icon-anchor` or `icon-offset` that differs between markers (use `{{color}}` in the SVG)
+- Text in the same layer. Put the labels in a second layer with a `minzoom`.
+- An `icon-color` that differs between markers. Use `{{color}}` in the SVG instead.
+- An `icon-anchor` or `icon-offset` that differs between markers. Use one layer for each value.
+- A `symbol-sort-key`.
 
-This map has 50,000 markers. It shows dots when zoomed out, and pins for 500 of them from zoom 12.
+A source with 100,000 points needs several seconds to load.
+
+This example has 50,000 markers. All of them are dots at first, and 500 become pins from zoom 12.
 
 <!-- example:markers:start -->
 **Map Jr**
@@ -1337,10 +1350,11 @@ export default function Markers() {
 ```
 <!-- example:markers:end -->
 
-To show one circle with a count for nearby markers, [group them into clusters](data.md#group-points-into-clusters).
+When markers are too close together to read, [group them into clusters](data.md#group-points-into-clusters). A cluster is
+one circle with a count.
 
 ## See also
 
 - [Every option of `overlay`](../reference/map.md#overlayoptions)
 - [SVG templates](../reference/description.md#an-image-that-is-a-template), for images that depend on the data
-- [Query what is at a position](../recipes/query.md), for places that aren't markers
+- [Query what is at a position](../recipes/query.md), for places that are not markers

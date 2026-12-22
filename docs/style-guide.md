@@ -1,8 +1,8 @@
 # Style guide for the docs
 
 For everyone who writes `docs/guide/`, `docs/recipes/`, `docs/reference/`, `docs/migrate/`, the README, the comments
-of `examples/` or a TSDoc comment. `node scripts/docs-prose.mjs` and `node scripts/docs-lint.mjs` check most of it on the pages of
-those four folders.
+of `examples/` or a TSDoc comment. `node scripts/docs-prose.mjs` and `node scripts/docs-lint.mjs` check most
+of it on the pages of those four folders.
 
 ## The reader
 
@@ -13,8 +13,8 @@ source and do not want to.
 
 Write what the reader types and what they get. Leave out how the library does it.
 
-For each sentence, ask: **would the reader write different code without it?** If not, delete it. When in doubt,
-delete it. A question that nobody asks needs no answer in the docs.
+For each sentence, ask: **would the reader write different code without it?** If not, delete it. Keep the
+reason for a choice and the situation in which someone needs it: they are how the reader decides.
 
 These never go into the user docs, however true they are:
 
@@ -34,30 +34,56 @@ A limit or a cost stays only when a correct program can hit it. Write it as what
 |---|---|
 | The map compares each value by identity. To change the data, pass a new object: a change inside the old object has no effect. | To change the data, pass a new object. |
 | `getSource` returns the source, or `undefined` for an id that the style does not have, as in MapLibre GL JS. | Returns the source with this id, or `undefined`. |
+| Yes, in one app: old pages can stay on the compat entry while new ones use the main API. | Both entries can run in the same app, so you can move an existing app one page at a time. |
 | When the user asks for reduced motion (`prefers-reduced-motion: reduce`), the layer keeps the first of the two values, unless the item has `essential: true`. | With reduced motion on, the layer stays at the first value. Set `essential: true` to animate anyway. |
 
 ## Voice
 
-- Talk to the reader: "you", "your map", "Pass…", "Set…". "The user" is the person who looks at their map.
-- Short sentences, one idea each, at most 25 words. Contractions are fine.
-- Say what to do, then what happens. Skip "in order to", "note that", "it is possible to".
-- Use the word that developers search for, and use it every time: attribution, popup, pitch, hash, render.
+The docs sound like someone who knows the library well and has time for one good answer. State facts plainly, and give
+the reason when it helps the reader choose. These three are the model:
+
+> Use a symbol layer for most markers. The map draws them itself, so it can handle 100,000 or more, and a click tells you
+> which marker was hit.
+>
+> Use an HTML element for a marker that contains a button or a form, or that people can drag. Each one is an element of
+> your page, so keep them to a few hundred. The browser slows down with thousands.
+
+> Sets what the map shows where the server has no vector tile. Many tilesets leave out empty tiles, such as open ocean,
+> and answer HTTP 404 for them.
+>
+> By default, the map fills the gap with the nearest tile from a lower zoom level. Set `sparse: false` to leave the area
+> empty. This also avoids the extra requests for the lower zoom levels.
+
+> One object, the description, defines everything that the map shows. To change the map, pass the fields that change to
+> `patch`. The map keeps the other fields and updates to match, so the main API has no methods such as `addLayer` or
+> `setStyle`.
+
+- Write complete sentences, without contractions. Only a reference entry can start with its verb: "Sets…", "Returns…".
+- One idea in each sentence, at most 25 words. Connect sentences with "so", "because" and "when", and do not leave the
+  reader to guess how two facts belong together.
+- Say what a thing is for before you say how to set it. Give the default, and what the other value changes.
+- Do not coach ("Think of the map as…"), ask questions ("Starting something new?") or give an opinion.
+- Do not cut a sentence to a label ("Supports 100,000 markers."). If a sentence is worth its place, finish it.
+- Use "you" for the reader. People who look at the map are "people" or "the user".
+- Use the active voice, and the word that developers search for: attribution, popup, pitch, hash, render.
 - Name a value by what it is ("an SVG string"), not by how the code recognizes it.
 - When two settings conflict, say which one wins: "`view` overrides `initialView`".
 - When you say that something does not happen, say how to get it.
-- Put a link on the words that it explains. A sentence that only points somewhere is a "See also" item.
+- Put a link on the words that it explains.
 - US spelling.
 
 ## Length
 
 | | Whole page | Opening | One section |
 |---|---:|---:|---:|
-| Guide | 1000 words | 50 | 150 |
-| Recipe | 300 | 50 | 150 |
+| Guide | 1000 words | 80 | 150 |
+| Recipe | 400 | 80 | 150 |
 | Migration | 1000 | 80 | 150 |
-| Reference | – | 80 | 120 |
+| Reference | – | 80 | 150 |
 
-The opening ends at the first code, table or heading. Code and generated tables do not count. The comments of one code block have at most 40 words.
+These are limits and not targets. A page that is clear at half the length is done, and a page that lost its reasons is
+too short. The opening ends at the first code, table or heading. Code and generated tables do not count. The comments of one
+code block have at most 40 words.
 
 `docs/prose-debt.json` lists the pages that are older than these limits. Such a page has a cap: to add a sentence,
 cut one. Raising a limit or a cap needs the owner.
@@ -111,10 +137,10 @@ does for the user, in one sentence. Add `@default`, and `@param` where the name 
    one. It gets a section, a guide or a recipe only when it is a task of its own.
 2. **A fix of the library usually changes no page.** Do not document the edge case that you just fixed.
 3. Run `node scripts/docs-prose.mjs` and `pnpm test:consistency`.
-4. Get a review from the agent `docs-editor`. It only cuts. A reviewer who finds a sentence unclear deletes it or
-   replaces it with a shorter one, and never adds an explanation.
+4. Get a review from the agent `docs-editor`. It cuts what the reader does not need, and it completes a sentence that is
+   too clipped. It does not add facts or caveats.
 5. Check what is left against the source or by running it.
 6. Put one before and after of each changed page into the pull request, so that the owner can judge the voice.
 
-When the API needs a paragraph to explain it, the API is the problem. Write the shortest true sentence, and file an
+When the API needs a paragraph to explain it, the API is the problem. Write the shortest text that is clear, and file an
 issue with the label `area: dx`.

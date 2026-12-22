@@ -2,6 +2,10 @@
 
 The map compares the data by identity.
 
+The map doesn't load the file.
+
+The data is loaded by the map.
+
 A wrong value gets the message E1870.
 
 The key `fonts` works as in MapLibre GL JS.

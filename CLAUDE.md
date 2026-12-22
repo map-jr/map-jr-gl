@@ -168,7 +168,8 @@ comment on a public type. The three rules that agents break most:
   mistakes, history and measurements are not in the user docs, however true they are.
 - **A page has a word limit** (`node scripts/docs-prose.mjs`, in CI). To add a sentence to a page of
   `docs/prose-debt.json`, cut one. Do not raise a limit or a cap: that needs the owner.
-- **A review of the docs only cuts.** It never asks for an explanation, an exception or a caveat.
+- **Short does not mean clipped.** Write full sentences in a factual voice, and keep the reason that helps the reader
+  choose. The guide has three models. A review of the docs never asks for an exception or a caveat.
 
 For issues, pull requests, comments in the source and messages to the owner:
 

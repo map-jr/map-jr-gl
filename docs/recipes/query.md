@@ -1,7 +1,7 @@
 # Query what is at a position
 
-Use `queryFeatures` to find out what people clicked: it returns what the map draws there, the top one first. Use
-`querySource` for everything in the data, drawn or not.
+`queryFeatures` returns the features that the map draws at a position, with the top one first. Use it to find out what
+people clicked. To search all the data of a source, use `querySource`. It also finds features that no layer draws.
 
 <!-- example:query:start -->
 **Map Jr**
@@ -213,21 +213,20 @@ export default function Query() {
 ```
 <!-- example:query:end -->
 
-- `radius` is how far from the click to look, in pixels. The compat entry takes a box instead.
-- Each feature has `properties`, `source`, `sourceLayer` and `layer`, the style layer that draws it.
-- The example shows only the answer to the last click.
+- `radius` is the distance to search around the click, in pixels. In the compat entry, pass a box instead.
+- Each feature has its `properties`, its `source` and `sourceLayer`, and the style `layer` that draws it.
+- A second click can come before the first answer, so the example shows only the answer to the latest click.
+- In Vue, the [template ref](../reference/vue.md#the-template-ref) gives you the map. In React, the
+  [ref](../reference/react.md#the-ref) does.
 
-To get the map in a framework, see the template ref in [Vue](../reference/vue.md#the-template-ref), or the ref in
-[React](../reference/react.md).
-
-If you only need the features of layers that you added, skip the query: list the layers in
+To react to clicks on your own layers, you do not need a query. List the layers in
 [`interactiveLayers`](../reference/description.md#interactivelayers), and `onClick` receives their features.
 
 ## Variations
 
-Replace the query in the click handler.
+Each variation replaces the query in the click handler.
 
-### Get everything in the data
+### Search all the data of a source
 
 ```js
 const features = await map.querySource('openmaptiles', event.lngLat, {
@@ -235,9 +234,9 @@ const features = await map.querySource('openmaptiles', event.lngLat, {
 });
 ```
 
-The first argument is the id of the source: a key of `sources` in the style, or in your description.
+The first argument is the id of the source. It is a key of `sources` in the style or in your description.
 
-### Ask for some layers, or filter
+### Search some layers, or filter
 
 ```js
 const features = await map.querySource('openmaptiles', event.lngLat, {
@@ -247,7 +246,7 @@ const features = await map.querySource('openmaptiles', event.lngLat, {
 });
 ```
 
-### Get everything in the view, with its geometry
+### Search the whole view, and get the geometry
 
 ```js
 const features = await map.querySource('openmaptiles', {
@@ -256,7 +255,7 @@ const features = await map.querySource('openmaptiles', {
 });
 ```
 
-Large features come back in pieces, cut at the edges of the tiles.
+A large feature can come back in several pieces, because each tile holds a part of it.
 
 ## See also
 

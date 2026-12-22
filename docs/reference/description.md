@@ -1,8 +1,9 @@
 # The description
 
-The description is one object with everything that your map shows: its style, data, layers, view and controls. To change
-the map, pass the fields that change to [`patch`](map.md#patch), or a complete new description to
-[`update`](map.md#update). With `update`, a field that you leave out goes back to its default.
+The description is one object that defines everything the map shows: its style, data, layers, view and controls.
+
+To change the map, pass the fields that change to [`patch`](map.md#patch). To replace the whole description, pass a new
+one to [`update`](map.md#update), which resets each field that you leave out to its default.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -13,8 +14,8 @@ const map = createMap('map', {
 });
 ```
 
-`null` is the same as leaving a field out. For [`terrain`](#terrain), [`sky`](#sky), [`light`](#light) and
-[`transition`](#transition), it also removes what the style sets.
+A field with the value `null` is the same as a field that you leave out. For [`terrain`](#terrain), [`sky`](#sky),
+[`light`](#light) and [`transition`](#transition), `null` also removes the value that the style sets.
 
 ## `MapDescription`
 
@@ -149,15 +150,16 @@ A string that cannot be read is not a color, and the property uses its default v
 
 ## `sources`
 
-Adds sources to the style, by id, in the form of the
-[MapLibre style specification](https://maplibre.org/maplibre-style-spec/sources/). A source here replaces the one in the
-style with the same id. [`layers`](#layers) has an example.
+Adds sources to the style, by id. The [MapLibre style specification](https://maplibre.org/maplibre-style-spec/sources/)
+describes the form of a source. A source with the id of a source in the style replaces it. [`layers`](#layers) has an
+example.
 
-- **[PMTiles](../recipes/pmtiles.md):** use a `url` that ends in `.pmtiles`.
-- **GeoJSON that changes:** put the features in [`data`](#data) under the same id, and only the options here.
-- **Video and canvas:** see [Data](../guide/data.md#show-a-video-or-a-canvas).
+- To read a [PMTiles](../recipes/pmtiles.md) archive, give a `url` that ends in `.pmtiles`.
+- When the features of a GeoJSON source change, put them in [`data`](#data) under the same id. Set only the options of
+  the source here.
+- [Data](../guide/data.md#show-a-video-or-a-canvas) shows how to use a video or a canvas.
 
-More options:
+Map Jr. GL adds these options to the specification:
 
 | Option | Source types | Use it to |
 |---|---|---|
@@ -169,13 +171,16 @@ More options:
 
 ### `sparse`
 
-Where a tile is missing (HTTP 404), the map shows the tile of a lower zoom level. Set `sparse: false` on a `vector`
-source to leave the area empty. The default is `true`.
+Sets what the map shows where the server has no vector tile. Many tilesets leave out empty tiles, such as open ocean, and
+answer HTTP 404 for them.
+
+By default, the map fills the gap with the nearest tile from a lower zoom level. Set `sparse: false` to leave the area
+empty. This also avoids the extra requests for the lower zoom levels.
 
 ### `preload`
 
-With `preload: true`, the source loads its tiles while its layers are hidden, so a layer shows at once when you turn it
-on. Use it for a layer behind a button. The default is `false`.
+Loads the tiles of a source while its layers are hidden, so that a layer appears at once when you show it. Set
+`preload: true` for a layer that people turn on with a button, such as traffic or relief shading. The default is `false`.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -203,11 +208,11 @@ const map = createMap('map', description('none'));
 map.update(description('visible'));
 ```
 
-Your users download these tiles even if they never turn on the layer.
+Every visitor downloads these tiles, including those who never show the layer.
 
 ### Size bounds of files
 
-A file above its limit doesn't load.
+The map does not load a file that is larger than its limit. The rest of the map still loads.
 
 | File | Limit |
 |---|---|
@@ -219,8 +224,8 @@ A file above its limit doesn't load.
 
 ### `geometrySeed`
 
-Some tiles merge many buildings, fields or points into one feature. `geometrySeed: true` on a `vector` source gives each
-shape a number of its own, `$seed`, so that you can color or size them differently.
+Gives each shape in a feature a number of its own, so that you can color or size the shapes differently. Use it when a
+tileset merges many buildings, fields or points into one feature. They then share one id and one set of properties.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -260,27 +265,27 @@ createMap('map', {
 });
 ```
 
-`$seed` is a whole number from 0 to 4294967295. Use `%` to pick one of a few values. For another property name, pass the
-name: `geometrySeed: 'tone'`.
+The number is the property `$seed`, a whole number from 0 to 4294967295. Use `%` to choose one of a few values from it, as
+the example does. To use another property name, pass that name, such as `geometrySeed: 'tone'`.
 
-You can read it in paint properties, and in the layout properties of a `symbol` layer. Filters and queries don't have it.
-A shape can get another seed when the zoom changes, so don't use it as an id.
+Paint properties can read the seed, and so can the layout properties of a `symbol` layer. Filters and queries cannot. A
+shape can have a different seed at another zoom level, so do not use it as an id.
 
 ### `heightMode`
 
 Draws the lines and circles of a `geojson` source at the height of their third coordinate, in meters. Use it for a flight
-track or a power line. See [Draw a flight track in the air](../recipes/flight-track.md).
+track or a power line. [Draw a flight track in the air](../recipes/flight-track.md) has a complete example.
 
-| Value | `[lng, lat, z]` is drawn |
+| Value | Position of `[lng, lat, z]` |
 |---|---|
 | `'none'` | On the ground. This is the default. |
 | `'ground'` | `z` meters above the terrain. |
 | `'absolute'` | `z` meters above sea level. |
 
-- To lift a symbol, set `'symbol-height-offset': ['get', 'h']` and `'symbol-height-anchor': 'absolute'` on its layer, with
-  the height in the property `h`. Fills stay on the ground.
-- A click finds a raised line at its place on the ground, not where it is drawn.
-- Server rendering draws the line on the ground.
+- Symbols and fills stay on the ground. To raise a symbol, put its height in a property `h`. Then set
+  `'symbol-height-offset': ['get', 'h']` and `'symbol-height-anchor': 'absolute'` on its layer.
+- A click finds a raised line at its place on the ground, and not where the map draws it.
+- Server rendering draws a raised line on the ground.
 
 ## `layers`
 
@@ -531,8 +536,8 @@ application stored a moment ago, call `map.moveTo(stored)`.
 
 ## `data`
 
-The features of your GeoJSON sources, by source id: GeoJSON, or the URL of a GeoJSON file. A source that doesn't exist
-yet is created.
+Sets the features of GeoJSON sources, by source id. Use it for data that changes while the map is on the page. Each value
+is GeoJSON or the URL of a GeoJSON file. If the source does not exist yet, the map creates it.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -561,9 +566,9 @@ const map = createMap('map', {
 map.patch({data: {routes: route([-73.95, 40.78])}});
 ```
 
-- To change the data, pass a new object.
-- To set options such as `cluster` or `promoteId`, add the source to [`sources`](#sources) under the same id.
-- To remove the data with `patch`, pass `null` for its id, and remove the layers that draw it.
+- To change the data, pass a new object. The map does not see a change inside the old one.
+- To set options such as `cluster` or `promoteId`, add a source with the same id to [`sources`](#sources).
+- To remove the data with `patch`, pass `null` for its id. Remove the layers that draw it in the same call.
 
 ## `animations`
 
@@ -649,8 +654,8 @@ createMap('map', {
 
 ## `live`
 
-For points that move, such as vehicles. Set `live` on a GeoJSON source and send new positions through [`data`](#data).
-Each point glides to its new position.
+Draws points that move, such as vehicles. Set `live` on a GeoJSON source, and send each new position through
+[`data`](#data). With `glide`, a point moves smoothly to its new position instead of jumping.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -697,23 +702,23 @@ setTimeout(
 | `extrapolate` | `number` | none | Milliseconds to keep moving without a new position. See [Extrapolation](#extrapolation). |
 | `trail` | `{positions: number} \| null` | `null` | Draws [a line](#the-trail-of-a-live-point) through the last positions, at most 10,000. |
 
-- Each feature is a `Point` with an `id`.
-- Number properties glide too, so `'icon-rotate': ['get', 'heading']` turns smoothly.
-- Draw the points with `circle` and `symbol` layers. Icons never hide each other. To show text, set
-  `text-allow-overlap` and `text-ignore-placement` to `true`.
-- `data` can't be a URL here.
+- Each feature must be a `Point` with an `id`. The `id` tells the map which point moved.
+- Number properties glide with the position, so `'icon-rotate': ['get', 'heading']` turns an icon smoothly.
+- Use `circle` and `symbol` layers. Icons can always overlap. To show text, set `text-allow-overlap` and
+  `text-ignore-placement` to `true`.
+- The `data` of a live source must be an object, and not a URL.
 
 ### Extrapolation
 
-Without `extrapolate`, a point arrives at each position one `glide` late. With it, the point keeps moving at its own
-speed and shows where it is now. Give each feature these properties:
+A point reaches each position one `glide` after you send it, so it is always slightly behind. With `extrapolate`, the
+point keeps moving at its last speed and heading, and shows where it is now. Give each feature these properties:
 
 | Property | Unit |
 |---|---|
 | `speed` | Meters per second |
 | `heading` | Degrees clockwise from north |
 
-`coords.speed` and `coords.heading` of the browser's geolocation already have these units.
+The geolocation of the browser uses the same units for `coords.speed` and `coords.heading`.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -753,11 +758,13 @@ navigator.geolocation.watchPosition(
 );
 ```
 
-At a turn or a stop, the point overshoots until the next position arrives. A lower `extrapolate` limits how far.
+When a vehicle turns or stops, its point runs past that place until the next position arrives. A lower `extrapolate`
+limits the distance.
 
 ### The trail of a live point
 
-Set `trail` to draw where each point has been. A `line` layer of the same source draws it.
+Draws a line through the last positions of each point, up to the point itself. Set `trail` on the source, and add a `line`
+layer of the same source.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -805,15 +812,16 @@ const moved = {
 setTimeout(() => map.patch({data: {buses: moved}}), 1000);
 ```
 
-- The map collects the positions as you send them. To start with a history, add `trail` to the feature the first time.
-- The line has the properties of its point, so `'line-color': ['get', 'color']` works.
-- `line-gradient` doesn't work on a trail.
-- A click finds the point, not its trail.
+- The map collects the positions as you send them. To start with a history, add `trail` to the feature the first time that
+  you send it.
+- The line has the properties of its point, so `'line-color': ['get', 'color']` gives each trail its own color.
+- A trail cannot use `line-gradient`.
+- A click finds the point, and not its trail.
 
 ## `follow` and `onFollowEnd`
 
-Keeps a point of a [`live`](#live) source at the center of the map. With [`padding`](#padding), that is the center of
-the free area.
+Keeps a point of a [`live`](#live) source at the center of the map while the point moves. With [`padding`](#padding), it
+stays at the center of the area that the padding leaves free.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -854,13 +862,13 @@ const map = createMap(
 | Zoom, turn and tilt: the wheel, the buttons, a pinch near the point | A drag, the arrow keys, a pinch away from the point |
 | `moveTo` without `center` or `bounds` | `moveTo` with `center` or `bounds`, a new `view` with another center |
 
-- Set `follow` to `null` in `onFollowEnd`. To follow again, set it again.
-- A new object with the same content changes nothing, so you can create it on each render.
+- Set `follow` to `null` in `onFollowEnd`. To follow the point again, set `follow` again.
+- An object with the same content changes nothing, so a component can create it on each render.
 
 ### Moving the camera to the point
 
-Without more options, the map jumps to the point. Add `duration` or `fly` to move there, and `zoom`, `bearing` or `pitch`
-for the view at the end:
+By default, the map jumps to the point. To move there instead, set `duration` or `fly`. The options `zoom`, `bearing` and
+`pitch` set the view at the end of the move.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -894,7 +902,7 @@ map.update(
 );
 ```
 
-Any move of the camera on the way ends the follow.
+Any other move of the camera on the way ends the follow.
 
 ### `FollowInput`
 

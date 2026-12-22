@@ -1,7 +1,8 @@
 # Which entry to use
 
-Starting something new? Use the main API, or the component for your framework. Moving an app that uses MapLibre GL JS?
-Use the compat entry, which has the same API.
+The package has two APIs for the same map. For a new app, use the main API or the component for your framework. For an
+app that already uses MapLibre GL JS, use the compat entry. It has the API of MapLibre GL JS, so your code keeps its
+calls.
 
 | You have | Import from |
 |---|---|
@@ -15,8 +16,8 @@ Use the compat entry, which has the same API.
 
 ## The main API
 
-You write down the map that you want as one object, [the description](../reference/description.md): its style, data,
-layers and controls. To change the map, pass the fields that change.
+In the main API, one object defines the whole map: its style, data, layers and controls. This object is
+[the description](../reference/description.md). To change the map, pass the fields that change to `patch`.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -31,12 +32,12 @@ function showRelief() {
 }
 ```
 
-The framework components take the same fields as props.
+The components for Vue and React take the same fields as props. The action for Svelte takes the description itself.
 
 ## The compat entry
 
-This is the API of MapLibre GL JS 6: `new Map()`, `map.on()`, `map.addLayer()`, `Marker` and `Popup`. Change the import
-and most code runs. [From MapLibre GL JS](../migrate/from-maplibre.md) lists the few calls to check.
+The compat entry has the API of MapLibre GL JS 6, with `new Map()`, `map.on()`, `map.addLayer()`, `Marker` and `Popup`.
+Most code runs after you change the import. [From MapLibre GL JS](../migrate/from-maplibre.md) lists the calls to check.
 
 ```js
 import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
@@ -62,12 +63,12 @@ map.on('load', () => {
 });
 ```
 
-Wrappers such as react-map-gl work too, with [an alias for `maplibre-gl`](../migrate/wrappers.md).
+Wrappers such as react-map-gl also work, through [an alias for `maplibre-gl`](../migrate/wrappers.md).
 
-## Can I mix them?
+## Use both in one app
 
-Yes, in one app: old pages can stay on the compat entry while new ones use the main API. Each map has one API. A map
-from `createMap` has no `addLayer`, and a `new Map` has no `patch`.
+Both entries can run in the same app, so you can move an existing app one page at a time. Each map has one API: a map
+from `createMap` has no `addLayer`, and a map from `new Map` has no `patch`.
 
-You don't need the compat entry for a plugin such as deck.gl or a draw tool. Pass it to
-[`plugins`](../reference/description.md#plugins) of the main API.
+A plugin for MapLibre GL JS, such as deck.gl or a draw tool, also works in the main API. Pass it to
+[`plugins`](../reference/description.md#plugins).

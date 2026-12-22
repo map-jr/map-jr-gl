@@ -20,8 +20,8 @@ test('docs-prose: the comments of a fence count, also at the end of a line, and 
 
 test('docs-prose: the opening ends at the first code, table or heading', () => {
     const page = 'docs/guide/x.md';
-    assert.deepEqual(overLimits(page, `# T\n\n${words(50)}\n\n\`\`\`js\na();\n\`\`\`\n\n${words(100)}`), []);
-    assert.match(overLimits(page, `# T\n\n${words(51)}`)[0], /the opening .* has 51 words/);
+    assert.deepEqual(overLimits(page, `# T\n\n${words(80)}\n\n\`\`\`js\na();\n\`\`\`\n\n${words(100)}`), []);
+    assert.match(overLimits(page, `# T\n\n${words(81)}`)[0], /the opening .* has 81 words/);
     assert.match(overLimits(page, `# T\n\n## A\n\n${words(151)}`)[0], /the section "A" has 151 words/);
 });
 

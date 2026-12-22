@@ -1,5 +1,8 @@
 # Getting started
 
+Map Jr. GL is one npm package for plain JavaScript and TypeScript. It also has components for Vue and React, an action
+for Svelte, and an HTML element.
+
 ## Install
 
 **npm**
@@ -26,7 +29,7 @@ yarn add @map-jr/map-jr-gl
 bun add @map-jr/map-jr-gl
 ```
 
-There's no CSS file to import.
+The library adds its own styles, so there is no CSS file to import.
 
 ## Show a map
 
@@ -170,16 +173,19 @@ export default function CityMap() {
 ```
 <!-- example:first-map:end -->
 
-The map fills its container, so the container needs a height. If the page stays blank, check that first: a parent with
-only `min-height` doesn't count.
+The map fills its container, so the container needs a height. Without one, the page stays blank. A parent that has only a
+`min-height` does not give the container a height.
 
-`map-style` (`mapStyle` in React) is the URL of any MapLibre style. The other styles that we host are on the
-[styles page](https://map-jr.org/styles).
+The style sets the data and the look of the map. It can be the URL of any MapLibre style. The
+[styles page](https://map-jr.org/styles) shows the ones that this project hosts.
 
 ## Change the map
 
-The main API has no `addLayer` or `setStyle`. You describe the map you want, and pass the fields that change to
-[`patch`](../reference/map.md#patch). In a framework, change the props.
+One object, [the description](../reference/description.md), defines everything that the map shows. To change the map, pass
+the fields that change to [`patch`](../reference/map.md#patch). The map keeps the other fields and updates to match, so
+the main API has no methods such as `addLayer` or `setStyle`.
+
+In Vue and React, the fields are props, and a new value of a prop updates the map.
 
 **Map Jr**
 
@@ -290,8 +296,8 @@ export default function OfficeMap() {
 
 ## Use it without a bundler
 
-Load the built file from a CDN. Keep the version in the URL, and change it to the
-[latest one](https://www.npmjs.com/package/@map-jr/map-jr-gl).
+A page without a build step can load the library from a CDN. Keep the version in the URL, so that a new release cannot
+change your page. [npm](https://www.npmjs.com/package/@map-jr/map-jr-gl) shows the latest version.
 
 **Map Jr**
 
@@ -348,12 +354,12 @@ Load the built file from a CDN. Keep the version in the URL, and change it to th
 ></map-jr>
 ```
 
-With a Content Security Policy, see [the policy that a map needs](loading.md#content-security-policy).
+If your page has a Content Security Policy, add [the sources that a map needs](loading.md#content-security-policy).
 
 ## Browsers without WebGL2
 
-The map needs WebGL2, which [every current browser](browser-support.md) has. To show something else in the rest, ask
-`supported()` first.
+The map needs WebGL2, which [current browsers](browser-support.md) support. To show other content in a browser without
+it, call `supported()` before you create the map.
 
 ```js
 import {createMap, supported} from '@map-jr/map-jr-gl';

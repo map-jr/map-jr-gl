@@ -1,0 +1,9 @@
+extends: existence
+message: "Write '%s' in full. The docs have no contractions."
+level: error
+ignorecase: true
+nonword: true
+tokens:
+  - "\\b(?:are|ca|could|did|does|do|had|has|have|is|should|was|were|wo|would)n['’]t\\b"
+  - "\\b(?:it|that|there|what|here|let)['’]s\\b"
+  - "\\b(?:you|we|they)['’](?:re|ve|ll)\\b"

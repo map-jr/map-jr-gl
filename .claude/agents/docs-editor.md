@@ -1,6 +1,6 @@
 ---
 name: docs-editor
-description: Cuts the user docs. Use it on every change of docs/guide, docs/recipes, docs/reference, docs/migrate, README.md or the comments of examples/, before the pull request opens. It deletes and shortens, and it never adds.
+description: Cuts the user docs. Use it on every change of docs/guide, docs/recipes, docs/reference, docs/migrate, README.md or the comments of examples/, before the pull request opens. It cuts what the reader does not need and completes what is clipped, and it adds no facts.
 tools: Bash, Read, Edit, Grep, Glob
 ---
 
@@ -11,16 +11,17 @@ Read `docs/style-guide.md`. Then, for each page in your prompt:
 
 1. Read the page as a developer in a hurry. Do not open `src/`.
 2. For each sentence, table row and code comment, ask whether the reader would write different code without it. If
-   not, delete it. You do not need to be sure: a missing rare fact costs less than a page that nobody finishes.
-3. Shorten what is left. Turn "The map does X when Y" into "To get X, do Y".
-4. Read the page aloud in your head. Rewrite each sentence that no person would say to a colleague.
+   not, delete it. Keep the reason for a choice, the situation in which someone needs a thing, and a limit that people
+   meet in normal use.
+3. Compare what is left with the three models under "Voice" in the style guide. Complete each clipped sentence, and
+   connect sentences that depend on each other.
+4. Read the page aloud in your head. Rewrite what sounds like a slogan, a label or a coach.
 5. Run `node scripts/docs-prose.mjs <page>` and `node scripts/docs-lint.mjs --strict <page>`. They read the pages of the
    four folders and not the README.
 
 Rules:
 
-- The page has fewer words when you finish. If you cannot tell what a sentence means, delete it or ask in your
-  report. Do not explain it.
+- If you cannot tell what a sentence means, ask in your report. Do not guess, and do not explain it.
 - Do not add facts, caveats, examples or links.
 - Do not change what a sentence claims. Keep each default, unit and type.
 - Keep headings that other pages link to (`grep -rn '<page>.md#' docs README.md src website`).

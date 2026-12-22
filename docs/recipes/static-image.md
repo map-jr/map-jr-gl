@@ -1,6 +1,6 @@
 # Show a static image of a map
 
-This page of a Nuxt application shows a map as an image that the server renders, with the attribution under it. The
+This page of a Nuxt app shows a map as an image that the server renders, with the attribution under it. The
 recipe needs the module `@map-jr/map-jr-gl/nuxt`. In another framework, render the image with
 [`renderToImage`](../reference/server.md#rendertoimage) in a route of your server, as in
 [Create an image](../guide/server-rendering.md#create-an-image).

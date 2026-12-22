@@ -1,7 +1,7 @@
 # Map Jr. GL
 
-A small, fast WebGL map for the web. It reads MapLibre styles, has components for Vue, React and Svelte, and can replace
-MapLibre GL JS in an app that you already have.
+Map Jr. GL is a small, fast WebGL map library that reads MapLibre styles. It has components for Vue and React, an action
+for Svelte, and a compat entry that can replace MapLibre GL JS in an existing app.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/map-jr/map-jr-gl/main/docs/images/lead-dark.jpg">
@@ -30,7 +30,8 @@ npm install @map-jr/map-jr-gl
 </script>
 ```
 
-There is no CSS file to import. To change the map later, pass the fields that change to `map.patch`.
+The library adds its own styles, so there is no CSS file to import. To change the map later, pass the fields that change to
+`map.patch`.
 
 | You use | Start here |
 |---|---|
@@ -43,12 +44,16 @@ There is no CSS file to import. To change the map later, pass the fields that ch
 
 ## Why use it
 
-- **Small.** A page downloads about 40% of what MapLibre GL JS needs. [Sizes](#status)
-- **Smooth.** The map draws in a worker, so your page stays responsive while the map moves.
-- **Many markers.** [100,000 markers](docs/guide/markers-and-popups.md#keep-many-markers-fast) from one SVG.
-- **Terrain included.** 3D terrain, hillshade, contour lines and elevation queries, with no plugin.
-- **Server rendering.** Send the first view as [SVG or an image](docs/guide/server-rendering.md).
-- **Works with MapLibre plugins**, such as mapbox-gl-draw and terra-draw. [Tested plugins](docs/ecosystem.md)
+- **It is small.** A page downloads about 40% of what MapLibre GL JS needs. [Status](#status) has the size of each entry.
+- **It keeps your page responsive.** The map draws in a worker, so your page can do other work while the map moves.
+- **It handles many markers.** A symbol layer can draw
+  [100,000 markers](docs/guide/markers-and-popups.md#keep-many-markers-fast) from one SVG image.
+- **It includes terrain.** You do not need a plugin for 3D terrain, hillshade, contour lines or elevation queries.
+- **It renders on a server.** Node.js and Cloudflare Workers can render the first view as
+  [SVG or an image](docs/guide/server-rendering.md), without a browser.
+- **It searches the source data.** [`querySource`](docs/recipes/query.md) finds features that no style layer draws.
+- **It works with MapLibre plugins.** mapbox-gl-draw, terra-draw and others run without changes.
+  [Plugins and frameworks](docs/ecosystem.md) lists the ones that were run.
 
 The library is new. Read [what is not available](docs/reference/maplibre-differences.md#what-is-not-available) before
 you use it in production.
@@ -136,8 +141,9 @@ Frames per second while a map with 10,000 markers moves. A ratio above 1 means t
 | Windows, WebKit | 4 | 27 | 7.03 |
 <!-- speed:end -->
 
-These are virtual machines, and those for Linux and Windows have no GPU, so read only the ratios. To measure your own
-device, open the [benchmark page](https://map-jr.org/bench/).
+The tests run on virtual machines, and those for Linux and Windows have no GPU. Use the ratios to compare the two
+libraries, and not the numbers as the speed of a real device. To measure your own device, open the
+[benchmark page](https://map-jr.org/bench/).
 
 ## How this project is made
 
