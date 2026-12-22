@@ -66,6 +66,8 @@ try {
             await page.waitForFunction(() => document.getElementById('state')?.textContent === 'loaded', null, {timeout: 60000}).catch(() => {});
             const seen = await page.evaluate(() => ({loaded: document.getElementById('state')?.textContent, canvas: !!document.querySelector('#frame canvas')}));
             check(`${def.server.name}: the map loads and draws a canvas`, seen.loaded === 'loaded' && seen.canvas, JSON.stringify(seen));
+            const drawn = await page.waitForFunction(() => document.getElementById('dots')?.textContent === '1', null, {timeout: 20000}).then(() => true, () => false);
+            check(`${def.server.name}: the map draws the point of data (#5089)`, drawn);
             check(`${def.server.name}: no error and no hydration warning`, errors.length === 0, errors.join(' | '));
             await page.close();
         } finally { child.kill(); }
