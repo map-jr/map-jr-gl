@@ -5421,9 +5421,9 @@ for (const renderer of renderers) {
         const waiting = await page.evaluate(async () => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), c = t.host.unproject({x: 450, y: 300}), before = t.spec;
             const proto = CanvasRenderingContext2D.prototype, draw = proto.drawImage, decode = HTMLImageElement.prototype.decode, out = {};
-            let drawn = 0, idles = [], slow = 150;
+            let drawn = 0, idles = [], slow = 150, onDraw;
             proto.drawImage = function (image, ...rest) {
-                if (String(image?.src).includes('waiting-4980')) { drawn++; for (const end = performance.now() + slow; performance.now() < end;); }
+                if (String(image?.src).includes('waiting-4980')) { drawn++; onDraw?.(); for (const end = performance.now() + slow; performance.now() < end;); }
                 return draw.call(this, image, ...rest);
             };
             const off = t.host.listen('idle', () => { if (drawn) idles.push(drawn); });
@@ -5440,10 +5440,10 @@ for (const renderer of renderers) {
                 await until(() => drawn === 8 && idles.length);
                 await wait(300);
                 out.all = {drawn, idles};
-                show('dropped');
-                await until(() => drawn >= 2);
+                // (The template goes away during the second drawing, so that a slow page has not drawn all of them by then.)
                 const {images: _, ...rest} = before;
-                t.host.update(t.spec = {...rest, style: t.style});
+                onDraw = () => { if (drawn === 2) { onDraw = undefined; t.host.update(t.spec = {...rest, style: t.style}); } };
+                show('dropped');
                 await until(() => idles.length);
                 out.dropped = {less: drawn < 8, idle: idles.length > 0};
                 let loads = 0;
@@ -5471,7 +5471,8 @@ for (const renderer of renderers) {
 
         // #4980: only the first drawing of an image holds `load` and `idle`. `still` is drawn 3 s after the others, so both
         // events come after it. The first map changes `moving` every 50 ms, each version slower to load than that; the second
-        // removes `never`, which does not finish loading, long before the 10 s limit. `[drawn, ms]` is taken at each event.
+        // removes `never`, which does not finish loading. Each event gives `[ms since the start, ms since still was loaded]`, or
+        // false when `still` was not. (The limit of 10 s would give the event about 7 s after `still`.)
         const firstDrawings = await page.evaluate(async renderer => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), decode = HTMLImageElement.prototype.decode;
             const svg = (mark, n = 0) => `<svg viewBox="0 0 4 4"><rect width="4" height="4" data-test="${mark}-4980" data-n="${n}"/></svg>`;
@@ -5479,16 +5480,16 @@ for (const renderer of renderers) {
             HTMLImageElement.prototype.decode = function () {
                 const src = String(this.src);
                 if (src.includes('never-4980')) return new Promise(() => {});
-                return decode.call(this).then(async () => { if (src.includes('still-4980')) { await wait(3000); drawn = true; } else if (src.includes('moving-4980')) await wait(100); });
+                return decode.call(this).then(async () => { if (src.includes('still-4980')) { await wait(3000); drawn = performance.now(); } else if (src.includes('moving-4980')) await wait(100); });
             };
             const run = async (images, change) => {
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:200px;z-index:100'}));
                 const spec = {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, renderer, attribution: false, images};
                 drawn = false;
                 const start = performance.now(), h = t.lib.createMap(el, spec), at = {};
-                for (const type of ['load', 'idle']) h.listen(type, () => { at[type] ??= [drawn, Math.round(performance.now() - start)]; });
+                for (const type of ['load', 'idle']) h.listen(type, () => { at[type] ??= [Math.round(performance.now() - start), drawn && Math.round(performance.now() - drawn)]; });
                 const timer = change(h, spec);
-                for (let i = 0; i < 160 && !at.idle; i++) await wait(50);
+                for (let i = 0; i < 500 && !at.idle; i++) await wait(50);
                 clearInterval(timer);
                 h.destroy(); el.remove();
                 return at;
@@ -5501,7 +5502,7 @@ for (const renderer of renderers) {
                 };
             } finally { HTMLImageElement.prototype.decode = decode; }
         }, renderer);
-        const afterStill = at => at.load?.[0] === true && at.idle?.[0] === true && at.idle[1] < 8000;
+        const afterStill = at => ['load', 'idle'].every(type => typeof at[type]?.[1] === 'number' && at[type][1] < 5000);
         check(`[${renderer}] an SVG image that changes all the time does not hold load and idle (#4980)`, afterStill(firstDrawings.changing), JSON.stringify(firstDrawings.changing));
         check(`[${renderer}] removing an SVG image that still loads releases load and idle (#4980)`, afterStill(firstDrawings.removed), JSON.stringify(firstDrawings.removed));
 
