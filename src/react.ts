@@ -48,7 +48,7 @@ export interface MapJrProps extends Omit<MapDescription, 'style' | 'onViewChange
     className?: string;
     /** The CSS style of the element, merged over `{position: 'relative', width: '100%', height: '100%'}`. */
     style?: CSSProperties;
-    /** Content over the map, and `MapOverlay` elements. */
+    /** `MapOverlay` elements, and other content over the map, which needs `position: absolute`. */
     children?: ReactNode;
 }
 

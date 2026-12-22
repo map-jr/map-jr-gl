@@ -58,7 +58,7 @@ prop with the same name, and `style` is `mapStyle`. The component also has these
 | [`startOnVisible`](#startonvisible) | `boolean` | `false` | Whether the map starts when the element comes into the viewport, not when the component mounts. |
 | `className` | `string` | | A CSS class to add to the element, after the class `map-jr-react`. |
 | `style` | `CSSProperties` | | The CSS style of the element, merged over `{position: 'relative', width: '100%', height: '100%'}`. |
-| `children` | `ReactNode` | | Content over the map, and `MapOverlay` elements. |
+| `children` | `ReactNode` | | `MapOverlay` elements, and other content over the map, which needs `position: absolute`. |
 <!-- ref:ReactMapJrProps:end -->
 
 ### Data in props

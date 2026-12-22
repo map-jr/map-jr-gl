@@ -113,11 +113,17 @@ function runReact(Component, stage, actions) {
     // (The map starts while React renders, so `actions` has the size of `stage` until the element has moved there.)
     const was = actions.style.cssText, {width, height} = stage.getBoundingClientRect();
     Object.assign(actions.style, {display: 'block', position: 'absolute', visibility: 'hidden', width: width + 'px', height: height + 'px'});
+    // (The element has a height of its own, and a map with `bounds` reads the size when it starts, so it fills `actions` before that.)
+    const fill = document.head.appendChild(document.createElement('style'));
+    actions.dataset.starting = '';
+    fill.textContent = '[data-starting] > :first-child { height: 100% !important; }';
     flushReact(() => createRoot(actions).render(createElement(Component)));
     const element = actions.firstElementChild;
     if (!element) throw new Error('[map-jr-gl] examples: the form made no element.');
     Object.assign(element.style, {height: '100%', display: 'flow-root'});
     stage.append(element);
+    fill.remove();
+    delete actions.dataset.starting;
     actions.style.cssText = was;
     return map;
 }

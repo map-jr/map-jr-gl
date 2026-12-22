@@ -199,7 +199,7 @@ export default function StoreMap() {
 }
 ```
 
-Only `Zoom` renders again while people move the map. The value is `undefined` until the map exists. See
+Only `Zoom` renders again while the user moves the map. The value is `undefined` until the map exists. See
 [the state of the map](../reference/state.md#mapstate) for the other values.
 
 ## Render the first view on the server with Next.js

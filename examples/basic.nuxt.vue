@@ -3,6 +3,7 @@
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
 const NYC = [-74.0065, 40.7085];
+const renderer = ref(null);
 </script>
 
 <template>
@@ -12,9 +13,8 @@ const NYC = [-74.0065, 40.7085];
       :initial-view="{center: NYC, zoom: 13.6}"
       :controls="[navigationControl(), scaleControl({position: 'bottom-left'}), fullscreenControl({position: 'top-left'})]"
       :attribution="{compact: true}"
-      v-slot="{state}"
-    >
-      <p class="note">{{ state?.renderer ? `${state.renderer} rendering` : 'Starting' }}</p>
-    </MapJr>
+      @load="map => renderer = map.state.get().renderer"
+    />
   </div>
+  <p>{{ renderer ? `${renderer} rendering` : 'Starting' }}</p>
 </template>

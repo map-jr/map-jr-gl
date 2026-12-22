@@ -237,8 +237,9 @@ event `style.load` is `@styleload`.
 
 ### The slot
 
-The default slot shows its content over the map. The slot receives `map` and [`state`](state.md#mapstate), which are
-`null` until the map is created:
+The default slot shows its content over the map. Give the content `position: absolute`, as in this example, because the
+map covers an element that has no position. The slot receives `map` and [`state`](state.md#mapstate), which are `null`
+until the map is created:
 
 ```vue
 <script setup>
@@ -251,10 +252,18 @@ import {MapJr} from '@map-jr/map-jr-gl/vue';
       map-style="https://styles.map-jr.org/1/elevation-zero.json"
       v-slot="{state}"
     >
-      <p v-if="state && !state.loaded">Loading the map</p>
+      <p v-if="state && !state.loaded" class="loading">Loading the map</p>
     </MapJr>
   </div>
 </template>
+
+<style scoped>
+.loading {
+  position: absolute;
+  inset: 10px auto auto 10px;
+  margin: 0;
+}
+</style>
 ```
 
 ### The template ref

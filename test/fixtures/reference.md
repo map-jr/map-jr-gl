@@ -72,7 +72,7 @@ props of the Vue and React components, the options of the Svelte action, and the
 | `startOnVisible` | `boolean` | `false` | Whether the map starts when the element comes into the viewport, not when the component mounts. |
 | `className` | `string` | | A CSS class to add to the element, after the class `map-jr-react`. |
 | `style` | `CSSProperties` | | The CSS style of the element, merged over `{position: 'relative', width: '100%', height: '100%'}`. |
-| `children` | `ReactNode` | | Content over the map, and `MapOverlay` elements. |
+| `children` | `ReactNode` | | `MapOverlay` elements, and other content over the map, which needs `position: absolute`. |
 <!-- ref:ReactMapJrProps:end -->
 
 ## `SvelteMapAction`
