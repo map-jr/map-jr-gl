@@ -1248,9 +1248,11 @@ export class GLRenderer {
     }
 
     createTile(t: TileGL): GLTile {
-        const gl = this.gl, batches: Record<string, GLBuffers> = Object.create(null);
+        const gl = this.gl, batches: Record<string, GLBuffers> = Object.create(null), sent = new Map<GLBatch, GLBuffers>();
         for (const id in t.layers) {
-            const b = t.layers[id], bufs: WebGLBuffer[] = [];
+            const b = t.layers[id], bufs: WebGLBuffer[] = [], twin = sent.get(b);
+            // (Layers that draw the same triangles share one batch: see `toGL`.)
+            if (twin) { batches[id] = twin; continue; }
             const vao = gl.createVertexArray()!;
             gl.bindVertexArray(vao);
             const attr = (loc: number, data: ArrayBufferView, size: number, type: number, norm = false, stride = 0, offset = 0, instanced = false, reuse = false) => {
@@ -1367,7 +1369,7 @@ export class GLRenderer {
                 index(b.idx);
                 count = b.idx.length;
             }
-            batches[id] = {wall, type: b.type, vao, count, indexType, color: !!b.color, opacity: b.type === 'fill' && !!b.opacity, scalar, stroke: b.type === 'circle' ? (b.stroke ? 1 : 0) | (b.sb ? 2 : 0) : b.type === 'extrusion' ? (b.roof ? 1 : 0) | (b.rs ? 2 : 0) : 0, bufs, edgeVao, edgeCount: b.type === 'fill' ? b.edges?.length : undefined, edge: b.type === 'fill' && !!b.edge, pats: b.pats, dash: b.dash, cells: b.cells, grid: b.type === 'circle' && b.grid, lift: b.type === 'extrusion' && b.lift};
+            sent.set(b, batches[id] = {wall, type: b.type, vao, count, indexType, color: !!b.color, opacity: b.type === 'fill' && !!b.opacity, scalar, stroke: b.type === 'circle' ? (b.stroke ? 1 : 0) | (b.sb ? 2 : 0) : b.type === 'extrusion' ? (b.roof ? 1 : 0) | (b.rs ? 2 : 0) : 0, bufs, edgeVao, edgeCount: b.type === 'fill' ? b.edges?.length : undefined, edge: b.type === 'fill' && !!b.edge, pats: b.pats, dash: b.dash, cells: b.cells, grid: b.type === 'circle' && b.grid, lift: b.type === 'extrusion' && b.lift});
         }
         let icons: Record<string, IconBuffers> | undefined;
         for (const id in t.icons) {
@@ -1619,7 +1621,12 @@ export class GLRenderer {
      */
     replaceBatches(t: GLTile, ids: string[], tile: TileGL) {
         const fresh = this.createTile({...tile, labels: {}, icons: undefined}).batches;
-        for (const id of ids) for (let k = 0, key; t.batches[key = patternKey(id, k)]; k++) { this.freeBatch(t.batches[key]); delete t.batches[key]; }
+        for (const id of ids) for (let k = 0, key; t.batches[key = patternKey(id, k)]; k++) {
+            const b = t.batches[key];
+            delete t.batches[key];
+            // (Another layer can still draw it: see `createTile`.)
+            if (!Object.values(t.batches).includes(b)) this.freeBatch(b);
+        }
         Object.assign(t.batches, fresh);
         // (What keeps a picture of the tile, as the ground of 3D terrain does, knows the tile by this number: it draws again.)
         t.uid = ++this.uids;
@@ -1628,7 +1635,7 @@ export class GLRenderer {
     destroyTile(t: GLTile) {
         if (t.tex) this.gl.deleteTexture(t.tex);
         if (t.raw) this.gl.deleteTexture(t.raw);
-        for (const b of Object.values(t.batches)) this.freeBatch(b);
+        for (const b of new Set(Object.values(t.batches))) this.freeBatch(b);
         for (const b of Object.values(t.icons ?? {})) { this.gl.deleteVertexArray(b.vao); for (const buf of b.bufs) this.gl.deleteBuffer(buf); }
     }
 
