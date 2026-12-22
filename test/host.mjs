@@ -5236,6 +5236,48 @@ for (const renderer of renderers) {
         check(`[${renderer}] variants of a template that load at once are drawn within a budget of time per frame (#4541)`,
             burst.reduce((sum, n) => sum + n, 0) === 24 && Math.max(...burst) <= 2, JSON.stringify(burst));
 
+        // #4980: `idle` waits for the variants that have loaded and wait for a later frame to be drawn. Each drawing takes
+        // 150 ms here, as a frame of WebGL in software can, so the map had the time to report `idle` between two of them.
+        // `idles` has the number of variants that were drawn at each `idle` after the first drawing. The last case takes
+        // the template away while its variants wait: nothing more is drawn, and `idle` still comes.
+        const waiting = await page.evaluate(async () => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), c = t.host.unproject({x: 450, y: 300}), before = t.spec;
+            const proto = CanvasRenderingContext2D.prototype, draw = proto.drawImage, out = {};
+            let drawn = 0, idles = [];
+            proto.drawImage = function (image, ...rest) {
+                if (String(image?.src).includes('waiting-4980')) { drawn++; for (const end = performance.now() + 150; performance.now() < end;); }
+                return draw.call(this, image, ...rest);
+            };
+            const off = t.host.listen('idle', () => { if (drawn) idles.push(drawn); });
+            const until = async test => { for (let i = 0; i < 300 && !test(); i++) await wait(50); };
+            const show = name => {
+                const features = Array.from({length: 8}, (_, i) => ({type: 'Feature', id: i, properties: {n: i}, geometry: {type: 'Point', coordinates: [c[0] + i * 1e-4, c[1]]}}));
+                const style = {...t.style, sources: {...t.style.sources, [name]: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
+                    layers: [...t.style.layers, {id: name, type: 'symbol', source: name, layout: {'icon-image': name, 'icon-allow-overlap': true, 'icon-ignore-placement': true}}]};
+                drawn = 0; idles = [];
+                t.host.update(t.spec = {...before, style, images: {[name]: `<svg viewBox="0 0 4 4"><rect width="4" height="4" data-test="waiting-4980" data-name="${name}" data-n="{{n}}"/></svg>`}});
+            };
+            try {
+                show('waiting');
+                await until(() => drawn === 8 && idles.length);
+                await wait(300);
+                out.all = {drawn, idles};
+                show('dropped');
+                await until(() => drawn >= 2);
+                const {images: _, ...rest} = before;
+                t.host.update(t.spec = {...rest, style: t.style});
+                await until(() => idles.length);
+                out.dropped = {less: drawn < 8, idle: idles.length > 0};
+            } finally {
+                proto.drawImage = draw; off();
+                const {images: _, ...rest} = before;
+                t.host.update(t.spec = {...rest, style: t.style});
+            }
+            return out;
+        });
+        check(`[${renderer}] idle waits for the variants of a template that wait to be drawn, and comes when they are not needed any more (#4980)`,
+            waiting.all.drawn === 8 && waiting.all.idles.length > 0 && waiting.all.idles.every(n => n === 8) && waiting.dropped.less && waiting.dropped.idle, JSON.stringify(waiting));
+
         // Icons that need no place among the labels are drawn from buffers of the tiles. The picture is the same as for
         // icons that are placed with the labels (a sort key makes the layer use that way). The style has no labels here:
         // a label is drawn over a placed icon.
