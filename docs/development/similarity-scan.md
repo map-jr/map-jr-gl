@@ -60,6 +60,35 @@ project and changes the table. The version of MapLibre GL JS is the one in `pack
 version that `test/conformance` and the docs compare with. When a project of `ACKNOWLEDGEMENTS.md` is not in the table,
 add it.
 
+## Result of 2026-12-21
+
+The scan ran for the release 0.16.0 on `main` at the commit `eee660ce`, with 43,159 lines of TypeScript in `src/` and
+78,040 lines in the source of MapLibre GL JS 6.21.0 (test files and `.d.ts` files left out). The other projects were
+supercluster 9.1.0, kdbush 4.1.0, maplibre-contour 0.2.0 and geojson-vt 5.0.4. Each is still the latest version, and
+`package.json` still names MapLibre GL JS 6.21.0 (npm has 6.23.0), so the table does not change. The draft
+maplibre/maplibre-gl-js#9213 was not compared, because the session that ran the scan could not read that repository
+on GitHub. The code that follows it (`src/tiles/roof-shapes.ts`, `layersOf` in `src/tiles/tiles.ts` and the roofs of
+the extrusion program in `src/engine/gl.ts`) has not changed since `v0.15.0`, except the uniforms of the patterns of
+that program (#4916).
+
+- **jscpd** (25 tokens) found 12 clones between `src/` and the other projects. They are the clones of 2026-12-16 at
+  their new lines (declarations of types and options of the compat entry, `AJAXError`, the `createTileMesh` options,
+  the constructor of `LngLat`, and the `gl.texParameteri` calls of `src/engine/gl.ts:1097-1100`), and the types of
+  custom layers in `src/compat/compat-types.ts:158-184` now include `renderTerrainHeightMap` (#4246). The longest has 94
+  tokens (`compat-types.ts:396-413`, the `StyleImageInterface` type).
+- **`scripts/similarity-scan.mjs`** found 138 runs of at least 40 tokens. The longest run has 212 tokens (`IDEO_BREAK`,
+  `src/labels/text.ts:177`, copied and acknowledged). The runs of 2026-12-16 are at their new lines, and the decisions
+  of that table hold. The runs on lines that changed since `v0.15.0` are these:
+
+| Tokens | Map Jr. GL | Other project | Decision |
+|---|---|---|---|
+| 42 | `src/compat/custom-layers.ts:233` (`renderTerrainHeightMap`, #4246) | MapLibre `webgl/draw/draw_terrain.ts:86-89` (`drawTerrainHeightMap`) | Method: the place of a ground tile in `bounds`, the formula that the API defines. #4246 says that the function follows `drawTerrainHeightMap` of MapLibre GL JS 6.21. Notice added in #5005: the entry for custom layers in `ACKNOWLEDGEMENTS.md` names that function. |
+| 142, 59, 58, 52, 50, 48, 44, 41, 40 | `src/index.ts:3`, `src/maplibre-compat.ts:447-451`, `src/tile-query.ts:8-15`, `src/page/host.ts:20-23`, `src/engine/engine.ts:236`, `:9-10`, `src/vue.ts:11-17`, `src/server.ts:11-13`, `src/tiles/query.ts:1-8` | MapLibre `index.ts`, imports and type declarations | Unrelated: lists of exported and imported names, and the declaration of a type. |
+| 71, 64, 42, 40 | `src/page/mistakes.ts:174-177`, `src/element.ts:26-27`, `src/engine/gl.ts:823` | MapLibre `util/dom.ts:10-17` | Unrelated: lists of names in strings, and the same DOM calls. |
+| 68, 54, 49, 43, 42 | `src/labels/label-shape.ts:14-17`, `src/vue.ts:532-534` | MapLibre `style/style.ts:1588-1599`, `render/image_manager.ts:320-328`, `camera/project_camera.ts:73-79` | Unrelated: object literals that copy fields by name, and lists of property names. |
+
+No block is a copy of code without its notice.
+
 ## Result of 2026-12-16
 
 The scan ran for the release 0.15.0 on `main` at the commit `c9a8c793`, with 41,593 lines of TypeScript in `src/` and
