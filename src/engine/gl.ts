@@ -672,8 +672,8 @@ void main() {
   // falls, as in MapLibre GL JS (see \`iconQuads\`; #4078, #3968). A distance field is drawn where it falls too (#4148).
   // (z: 1 for a distance field, 0 for an image with the pixel ratio of the map, else -1.)
   float ratio = -1.0 - a_d.z, z = a_d.z > 0.5 ? 1.0 : abs(ratio - u_dpr) < 0.001 ? 0.0 : -1.0;
-  if (a == 0.0 && u_nearest > 0.5 && z == 0.0) { vec2 corner = centre - ext; centre += floor(corner * u_dpr + 0.5) / u_dpr - corner; }
-  // An icon that the filter reads has a border of one transparent texel, as in \`iconQuads\` (#5035).
+  if (a == 0.0 && u_nearest == 1.0 && z == 0.0) { vec2 corner = centre - ext; centre += floor(corner * u_dpr + 0.5) / u_dpr - corner; }
+  // An icon that the filter reads has a border of one transparent texel, as in \`iconQuads\` (#5035), but not with u_nearest 2 (see \`iconNearest\`).
   vec2 side = sign(a_d.xy), size = floor(abs(a_d.xy) * 2.0 * ratio + 0.5), edge = z > 0.5 || u_nearest > 0.5 && z > -0.5 ? vec2(0.0) : side;
   // The bounds that the texture coordinates are held in, half a texel inside the image, and the place from its center for the fade into the border.
   vec2 lo = a_v.zw - max(side, 0.0) * size;
@@ -686,8 +686,8 @@ void main() {
 uniform sampler2D u_img; uniform vec4 u_color; uniform vec2 u_tex; uniform float u_nearest; in vec2 v_uv; in vec2 v_c; in float v_alpha; in float v_sdf; flat in vec4 v_box; flat in vec2 v_half; out vec4 o;
 void main() {
   vec4 t = texture(u_img, v_uv); float fade = 1.0;
-  // An unscaled, unturned icon on a still map that is not tilted reads single texels, as MapLibre GL JS does. v_sdf is -1 for an image whose pixel ratio is not the map's.
-  if (v_sdf < 0.5) { if (u_nearest > 0.5 && v_sdf > -0.5) t = texelFetch(u_img, ivec2(floor(v_uv * u_tex)), 0); else { vec2 k = clamp(v_half - abs(v_c), 0.0, 1.0); fade = k.x * k.y; t = texture(u_img, clamp(v_uv, v_box.xy, v_box.zw)); } o = t * fade * v_alpha; return; }
+  // An unscaled, unturned icon on a still, flat map reads single texels, as MapLibre GL JS does. On the globe (u_nearest 2) it is filtered without the border. v_sdf is -1 for an image whose pixel ratio is not the map's.
+  if (v_sdf < 0.5) { if (u_nearest > 0.5 && v_sdf > -0.5) { if (u_nearest < 1.5) t = texelFetch(u_img, ivec2(floor(v_uv * u_tex)), 0); } else { vec2 k = clamp(v_half - abs(v_c), 0.0, 1.0); fade = k.x * k.y; t = texture(u_img, clamp(v_uv, v_box.xy, v_box.zw)); } o = t * fade * v_alpha; return; }
   float g = max(fwidth(t.a) * 0.7, 0.01), a = smoothstep(0.75 - g, 0.75 + g, t.a) * u_color.a * v_alpha;
   o = vec4(u_color.rgb * a, a);
 }`],
@@ -1466,7 +1466,7 @@ export class GLRenderer {
                     gl.uniform2f(u.u_translate, translate[0], translate[1]);
                     gl.uniform4f(u.u_color, color[0], color[1], color[2], color[3]);
                     gl.uniform1i(u.u_img, 0);
-                    gl.uniform1f(u.u_nearest, this.iconNearest(L, tr, this.turning) ? 1 : 0);
+                    gl.uniform1f(u.u_nearest, this.iconNearest(L, tr, this.turning));
                 }
                 this.bindDem(u, s.terrain ? s.terrain.dem(it.id) : null, s.terrain?.exaggeration ?? 0, s.terrain ? s.tr.elevation : 0);
                 this.placeTile(u, it.id, moveTile(it, move[0], move[1]), [move[0] / it.scale, move[1] / it.scale]);
@@ -1492,11 +1492,12 @@ export class GLRenderer {
     }
 
     /**
-     * Whether the plain icons of a layer read single texels (NEAREST) instead of filtering: the icons are not scaled or
-     * turned (`icon-size` 1 and `icon-rotate` 0 for the layer, with no zoom function or expression) and the map is still and
-     * not tilted. This holds on the globe too, where the perspective makes an icon smaller: MapLibre GL JS decides this per
-     * draw call in the same way (`atlasInterpolation`), and a filtered icon there had soft edges that it does not draw. A distance
-     * field is always filtered, and an image whose pixel ratio is not the map's is too (see `fillIcons`).
+     * How the plain icons of a layer are read. 1: in single texels (NEAREST) instead of filtered, because the icons are not
+     * scaled or turned (`icon-size` 1 and `icon-rotate` 0 for the layer, with no zoom function or expression) and the map is
+     * still, flat and not tilted. MapLibre GL JS decides this per draw call in the same way (`atlasInterpolation`). 2: the same
+     * on the globe, where the perspective makes an icon smaller: it is filtered, but without the transparent border, whose soft
+     * edges MapLibre GL JS does not draw there (it reads single texels: #2201, #5035). 0: filtered, with the border. A distance
+     * field is always filtered, and an image whose pixel ratio is not the map's is too, with the border (see `fillIcons`).
      */
     /** Whether `icon-pitch-alignment` or `text-pitch-alignment` is `map` once `auto` is resolved: it follows the rotation alignment, which is `map` along a line. */
     private pitchesWithMap(L: CompiledLayer, zoom: number, pitch: unknown, align: unknown) {
@@ -1504,7 +1505,7 @@ export class GLRenderer {
     }
     private iconNearest(L: CompiledLayer, tr: Transform, moving?: boolean) {
         const {iconSize: z, iconRotate: r, iconPitch: pitch, iconAlign: align} = L.p, k = tr.zoom;
-        return !moving && !tr.pitch && !this.pitchesWithMap(L, k, pitch.eval(k), align.eval(k)) && !z.dd && !z.zoom && z.eval(k) === 1 && !r.dd && !r.zoom && r.eval(k) === 0;
+        return moving || tr.pitch || this.pitchesWithMap(L, k, pitch.eval(k), align.eval(k)) || z.dd || z.zoom || z.eval(k) !== 1 || r.dd || r.zoom || r.eval(k) !== 0 ? 0 : tr.globeness ? 2 : 1;
     }
 
     /** The style's sprite sheet (icons for symbol layers). `scale` is its pixel density. */
@@ -2767,13 +2768,13 @@ export class GLRenderer {
     private iconQuads(labels: Placed[], custom: boolean, lookup: Scene['icon'] | undefined, s?: Scene, cuts = [0, labels.length], starts: number[] = [], from = 0): Float32Array {
         let f = this.iconData, o = from;
         // (`still` by the id of the layer, for icons and for images in text: no key is made for each icon.)
-        const layers = s ? this.indexOf(s.layers).byId : undefined, stills = [new Map<string, boolean>(), new Map<string, boolean>()];
-        /** Whether the icons of a layer, or the images in its text, read single texels (`iconNearest`). */
+        const layers = s ? this.indexOf(s.layers).byId : undefined, stills = [new Map<string, number>(), new Map<string, number>()];
+        /** How the icons of a layer are read (`iconNearest`), and whether the images in its text read single texels (1 or 0). */
         const nearest = (id: string, inText: boolean) => {
-            // (A label that fades out can belong to a removed layer whose id now names a layer of another type: false.)
+            // (A label that fades out can belong to a removed layer whose id now names a layer of another type: 0.)
             const L = layers?.get(id), still = stills[+inText];
-            if (L?.type !== 'symbol' || !s) return false;
-            if (!still.has(id)) still.set(id, inText ? !this.turning && !s.tr.pitch && !s.tr.globeness && !this.pitchesWithMap(L, s.tr.zoom, L.p.textPitch.eval(s.tr.zoom), L.p.textAlign.eval(s.tr.zoom)) && !L.p.size.zoom : this.iconNearest(L, s.tr, this.turning));
+            if (L?.type !== 'symbol' || !s) return 0;
+            if (!still.has(id)) still.set(id, inText ? +(!this.turning && !s.tr.pitch && !s.tr.globeness && !this.pitchesWithMap(L, s.tr.zoom, L.p.textPitch.eval(s.tr.zoom), L.p.textAlign.eval(s.tr.zoom)) && !L.p.size.zoom) : this.iconNearest(L, s.tr, this.turning));
             return still.get(id)!;
         };
         const dpr = this.dpr, snap = (v: number) => Math.round(v * dpr) / dpr;
@@ -2802,7 +2803,7 @@ export class GLRenderer {
             }
             for (let k = 1; k + 1 < q.length; k++) for (const v of [q[0], q[k], q[k + 1]]) vertex(v[0], v[1], v[2], v[3], alpha, tint, v[4]);
         };
-        const still2 = [0, 0, 0, -2];
+        const plain = [0, 0, 0, -1], still2 = [0, 0, 0, -2];
         for (let c = 0; c + 1 < cuts.length; c++) {
             starts.push(o);
             for (let j = cuts[c]; j < cuts[c + 1]; j++) {
@@ -2815,10 +2816,11 @@ export class GLRenderer {
                 // Plain icons are one quad; stretched ones are a grid whose fixed cells keep their size.
                 // (A plain icon that the filter reads, and one on the ground of the globe, has a border of one transparent pixel of the
                 // image, as in MapLibre GL JS's atlas. Without it the edges are cut at whole pixels of the screen, and a scaled icon
-                // looks up to 0.24 px off its point: #5035.)
+                // looks up to 0.24 px off its point: #5035. `bare`: an icon of a still globe that would read single texels on a flat
+                // map has none, see `iconNearest`.)
                 // (`z` is the icon-size, against which MapLibre GL JS measures the halo of a distance field (`fontScale`), not the pixelRatio of the image: #4382.)
-                const pr = lookup?.(i.name)?.pixelRatio, z = i.k * (pr ?? 1), sharp = !i.color && nearest(layer, false) && pr === dpr, glide = !!s?.glide && (!!labels[j].shaped || !sharp), up = i.angle === 0 && sharp && !glide;
-                const gc = i.corners, fit = !!(i.gx || i.gy) && (glide || !sharp), ex = (gc || glide || !sharp) && !i.gx && !i.gy && !i.color ? 1 / sw : 0, ey = ex && 1 / sh;
+                const pr = lookup?.(i.name)?.pixelRatio, z = i.k * (pr ?? 1), read = !i.color && pr === dpr ? nearest(layer, false) : 0, sharp = read === 1, glide = !!s?.glide && (!!labels[j].shaped || !sharp), up = i.angle === 0 && sharp && !glide;
+                const gc = i.corners, fit = !!(i.gx || i.gy) && (glide || !sharp), bare = read === 2 && !(glide && labels[j].shaped), ex = (gc || !bare && (glide || !sharp)) && !i.gx && !i.gy && !i.color ? 1 / sw : 0, ey = ex && 1 / sh;
                 let gx = i.gx ?? [-sw * ex, -i.w * ex, sw * (1 + ex), i.w * (1 + ex)], gy = i.gy ?? [-sh * ey, -i.h * ey, sh * (1 + ey), i.h * (1 + ey)];
                 // An icon that `icon-text-fit` stretches has a cell of one transparent texel on each side, as the padding of
                 // MapLibre GL JS's atlas (`getIconQuads`): the filter fades its edge into it, and the halo of a distance field
@@ -2842,7 +2844,7 @@ export class GLRenderer {
                 // pixel ratio such as 1.1 sits up to half a device pixel off (#3968).
                 // An axis that `icon-text-fit` stretches is not snapped either: its size is a fraction of a pixel, and moving
                 // its top or left edge would move its bottom or right edge and its stretch cuts by up to one pixel (#3958).
-                const col = i.color ? P[5] ?? i.color : !glide && sharp ? still2 : [sx, sy, sw * 4096 + sh, -4], hw = i.w / 2, hh = i.h / 2;
+                const col = i.color ? P[5] ?? i.color : !glide && sharp ? still2 : fit || ex ? [sx, sy, sw * 4096 + sh, -4] : plain, hw = i.w / 2, hh = i.h / 2;
                 const ox = up && !i.gx ? snap(i.x - hw) - (i.x - hw) : 0, oy = up && !i.gy ? snap(i.y - hh) - (i.y - hh) : 0;
                 const x = i.x + ox, y = i.y + oy;
                 // (On the globe a point of the icon is between its corners, which `groundCorners` projected: x, y, w and the side times w.)
