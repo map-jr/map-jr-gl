@@ -132,6 +132,85 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
         check('maplibre-compat: options with no effect (logoPosition, fadeDuration, pitchWithRotate and locationOccludedOpacity of Popup) each warn once, and validateStyle (#1748), visualizePitch, crossSourceCollisions (#1728) and opacityWhenCovered do not warn',
             Object.entries(r).every(([k, n]) => n === (k === 'validateStyle' || k === 'visualizePitch' || k === 'opacityWhenCovered' || k === 'crossSourceCollisions' ? 0 : 1)), JSON.stringify(r));
     }
+    // #1925: the handler classes of MapLibre GL JS that `@maptiler/sdk` imports. `instanceof` is true for the handler of
+    // the map with the same name, and `new` of a class and the methods of an instance warn once in the development build.
+    {
+        const r = await page.evaluate(async () => {
+            const names = ['DragPanHandler', 'DragRotateHandler', 'DoubleClickZoomHandler', 'KeyboardHandler', 'ScrollZoomHandler', 'BoxZoomHandler', 'CooperativeGesturesHandler',
+                'TwoFingersTouchPitchHandler', 'TwoFingersTouchRotateHandler', 'TwoFingersTouchZoomHandler', 'TwoFingersTouchZoomRotateHandler', 'Style'];
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), dev = await import('/dist/map-jr-gl-maplibre-compat.dev.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const m = new mod.Map({container: el, attributionControl: false, style: {version: 8, sources: {}, layers: []}});
+            const handlers = {DragPanHandler: m.dragPan, DragRotateHandler: m.dragRotate, DoubleClickZoomHandler: m.doubleClickZoom, KeyboardHandler: m.keyboard, ScrollZoomHandler: m.scrollZoom,
+                BoxZoomHandler: m.boxZoom, CooperativeGesturesHandler: m.cooperativeGestures, TwoFingersTouchPitchHandler: m.touchPitch, TwoFingersTouchZoomRotateHandler: m.touchZoomRotate};
+            const out = {missing: names.filter(n => typeof mod[n] !== 'function'), wrong: [], noEffect: []};
+            for (const [n, h] of Object.entries(handlers)) for (const k of names) if ((h instanceof mod[k]) !== (k === n)) out.wrong.push(n + ' ' + k);
+            for (const n of ['TwoFingersTouchRotateHandler', 'TwoFingersTouchZoomHandler', 'Style']) if (m.touchZoomRotate instanceof mod[n] || {} instanceof mod[n]) out.noEffect.push(n);
+            out.made = new mod.DragPanHandler() instanceof mod.DragPanHandler;
+            m.remove(); el.remove();
+            const warns = [], warn = console.warn;
+            console.warn = (...a) => warns.push(String(a[0]));
+            try {
+                for (const n of names) { const x = new dev[n](); x.enable?.(); x.disable?.(); x.isEnabled?.(); new dev[n](); }
+            } finally { console.warn = warn; }
+            out.warns = names.map(n => warns.filter(w => w.includes('E1925') && w.includes(n + '(')).length).join('');
+            return out;
+        });
+        check('maplibre-compat: the handler classes of MapLibre GL JS and Style are exported, instanceof matches the handler of the map with the same name, and a class warns once in the development build (#1925)',
+            !r.missing.length && !r.wrong.length && !r.noEffect.length && r.made && r.warns === '111111111111', JSON.stringify(r));
+    }
+    // #1925: the classes of the pointer events that `@maptiler/sdk` imports. `instanceof` holds for the events that the map fires, by their type.
+    {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:200px'}));
+            const m = new mod.Map({container: el, attributionControl: false, style: {version: 8, sources: {}, layers: []}});
+            const got = [];
+            for (const t of ['click', 'mousemove', 'touchstart', 'wheel']) m.on(t, e => got.push(t + ':' + [e instanceof mod.MapMouseEvent, e instanceof mod.MapTouchEvent, e instanceof mod.MapWheelEvent].map(Number).join('')));
+            for (const t of ['click', 'mousemove', 'touchstart', 'wheel']) m.fire(t, {});
+            const made = new mod.MapMouseEvent('click', {x: 1}), out = {got: got.join(' '), made: made.type + made.x + (made instanceof mod.MapMouseEvent), plain: ({type: 'load'}) instanceof mod.MapMouseEvent};
+            m.remove(); el.remove();
+            return out;
+        });
+        check('maplibre-compat: MapMouseEvent, MapTouchEvent and MapWheelEvent are exported and instanceof follows the type of the event (#1925)',
+            r.got === 'click:100 mousemove:100 touchstart:010 wheel:001' && r.made === 'click1true' && !r.plain, JSON.stringify(r));
+    }
+    // #1925: `@maptiler/sdk` re-exports addSourceType. It adds no source type, resolves, and warns once in the development build.
+    {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), dev = await import('/dist/map-jr-gl-maplibre-compat.dev.js');
+            const warns = [], warn = console.warn;
+            console.warn = (...a) => warns.push(String(a[0]));
+            try { await dev.addSourceType('x', class {}); await dev.addSourceType('y', class {}); } finally { console.warn = warn; }
+            return {type: typeof mod.addSourceType, warns: warns.filter(w => w.includes('E1926') && w.includes('"x"')).length, all: warns.length};
+        });
+        check('maplibre-compat: addSourceType is exported, resolves, and warns once in the development build (#1925)', r.type === 'function' && r.warns === 1 && r.all === 1, JSON.stringify(r));
+    }
+    // #4935: setWorkerUrl ignores a blob: URL (`@maptiler/sdk` passes a blob that imports the worker of MapLibre GL JS) and warns once.
+    {
+        const r = await page.evaluate(async () => {
+            const dev = await import('/dist/map-jr-gl-maplibre-compat.dev.js?blob');
+            const warns = [], warn = console.warn;
+            console.warn = (...a) => warns.push(String(a[0]));
+            try { dev.setWorkerUrl(URL.createObjectURL(new Blob(['import "https://example.com/maplibre-gl-worker.mjs";']))); dev.setWorkerUrl('blob:http://x/2'); } finally { console.warn = warn; }
+            return {url: dev.getWorkerUrl(), warns: warns.filter(w => w.includes('E241')).length};
+        });
+        check('maplibre-compat: setWorkerUrl ignores a blob: URL and warns once (#4935)', r.url === '' && r.warns === 1, JSON.stringify(r));
+    }
+    // #4934: a wrapper that overrides getProjection() as this.style.getProjection() (`@maptiler/sdk`) must not recurse through the style getter.
+    {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:200px'}));
+            class Wrapped extends mod.Map { getProjection() { return this.style.getProjection(); } }
+            const m = new Wrapped({container: el, attributionControl: false, style: {version: 8, sources: {}, layers: [], projection: {type: 'globe'}}}), out = {};
+            await new Promise(r => m.once('load', r));
+            try { out.type = m.getProjection()?.type; out.granularity = typeof m.style.projection.subdivisionGranularity.fill.getGranularityForZoomLevel(2); } catch (e) { out.error = e.message; }
+            m.remove(); el.remove();
+            return out;
+        });
+        check('maplibre-compat: the style getter does not recurse into an overridden getProjection, and map.style.getProjection() returns the projection (#4934)', r.type === 'globe' && r.granularity === 'number', JSON.stringify(r));
+    }
     // #3136: fire() leaves the `points` of a custom event as they are when they are not coordinates (mapbox-gl-draw fires
     // `draw.selectionchange` with GeoJSON features), and still turns a list of [x, y] into Points.
     {

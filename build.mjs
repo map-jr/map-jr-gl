@@ -414,7 +414,7 @@ const browserOnly = () => {
     };
     return {
         name: 'server-browser-only',
-        load: id => srcBase(id) === 'exact-pixels.ts' ? 'export const decodePixels = async (bytes, decode) => decode(bytes);' : null,
+        load: id => srcBase(id) === 'exact-pixels.ts' ? 'export const decodePixels = async (bytes, decode) => decode(bytes); export const browserDecodes = () => false;' : null,
         // (Before the private names are shortened, so that the names here are those of src/.)
         transform: {order: 'pre', handler(code, id) {
             const file = srcBase(id), drops = serverDrops[file];

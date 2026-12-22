@@ -40,10 +40,10 @@ The worker renderer draws the map in a worker, and the main-thread renderer draw
 
 | Feature | What it needs | Without it |
 |---|---|---|
-| Worker renderer | `transferControlToOffscreen` on a canvas, and WebGL2 in a worker | The map draws on the main thread. |
+| Worker renderer | `transferControlToOffscreen` on a canvas, `OffscreenCanvas` on the page, and WebGL2 in a worker | The map draws on the main thread. |
 | Main-thread renderer | WebGL2 on the page | The container shows "This browser cannot show the map." (a bar over the first view, when the page has one). |
 | Tile workers | A page that is allowed to start workers | The map builds the tiles on the main thread and writes a warning. |
-| 3D terrain | `OffscreenCanvas` in a worker | The terrain is flat. Elevation queries still return heights. |
+| Elevation tiles (3D terrain, hillshade, color-relief, contours) | `OffscreenCanvas` in a worker | The tile workers load one more file, `map-jr-gl-worker-webp.js`, which decodes PNG and lossless WebP. An elevation tile in another format gives an `error` event, and the map draws no heights from it. |
 | CSS color names, such as `"red"` in a style or in the properties of a feature | `OffscreenCanvas` with a 2d context in a worker | The tile workers load one more file, `map-jr-gl-worker-colors.js`. The colors are the same. |
 
 The map also changes to the main thread after it started when the worker renderer fails, for example when it loses
@@ -78,7 +78,7 @@ each browser uses there.
 |---|---|---|---|
 | macOS | Worker renderer | Worker renderer | Worker renderer |
 | Linux | Worker renderer | Worker renderer | Main-thread renderer |
-| Windows | Worker renderer | Worker renderer | Main-thread renderer, and flat terrain, because WebKit has no `OffscreenCanvas` there |
+| Windows | Worker renderer | Worker renderer | Main-thread renderer, because WebKit has no `OffscreenCanvas` there |
 
 > [!NOTE]
 > The WebKit of Playwright is not Safari.

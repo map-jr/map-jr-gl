@@ -125,6 +125,7 @@ export function partUrls(o: LoadOptions): Record<string, string> | undefined {
         vertical: at('vertical', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-vertical.js?no-inline', import.meta.url)),
         space: at('space', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-space.js?no-inline', import.meta.url)),
         animate: at('animate', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-animate.js?no-inline', import.meta.url)),
+        webp: at('webp', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-webp.js?no-inline', import.meta.url)),
     };
     if (!out.geojson && !warnedParts) {
         warnedParts = true;
@@ -299,14 +300,19 @@ let channels = 0;
 /** The pool of tile workers is shared by the maps that make their workers the same way. */
 const poolKey = (o: LoadOptions): unknown => o.createWorker ?? defaults.createWorker ?? String(o.workerUrl ?? defaults.workerUrl ?? '');
 /**
- * The ways of making workers (the key of the pool) whose engine did not draw or answer within its 5 seconds on this page.
- * A later map with the same key draws on the main thread at once: it does not wait 5 seconds for a worker that hangs in
- * the same way (#4196). Safari 27.2 on the macOS runner of CI hangs each engine worker, and it ended the page after a
- * few of them. The set belongs to the page and not to a map on purpose, as the pool does: the browser and the worker file
- * cause the hang.
+ * The ways of making workers (the key of the pool) whose engine did not draw or answer within its 5 seconds on this page,
+ * with the number of such engines that have not answered since. A later map with the same key draws on the main thread at
+ * once: it does not wait 5 seconds for a worker that hangs in the same way (#4196). Safari 27.2 on the macOS runner of CI
+ * hangs each engine worker, and it ended the page after a few of them. The count belongs to the page and not to a map on
+ * purpose, as the pool does: the browser and the worker file cause the hang. `mark` 1 counts an engine that missed its
+ * watch, and -1 takes it back when that engine answers later: it was busy and not hung (#4931).
  */
-const stalled = new Set<unknown>();
-export const workerStalled = (o: LoadOptions, mark?: boolean) => mark ? !!stalled.add(poolKey(o)) : stalled.has(poolKey(o));
+const stalled = new Map<unknown, number>();
+export const workerStalled = (o: LoadOptions, mark?: 1 | -1) => {
+    const key = poolKey(o), n = (stalled.get(key) ?? 0) + (mark ?? 0);
+    if (mark) stalled.set(key, n);
+    return n > 0;
+};
 type Pool = {key: unknown; count: number; workers: Promise<Worker[]>; ws?: Worker[]; users: number; end?: ReturnType<typeof setTimeout>};
 let pool: Pool | null = null;
 /**

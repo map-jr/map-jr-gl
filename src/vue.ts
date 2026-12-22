@@ -8,7 +8,7 @@
 import {Comment, computed, defineComponent, Fragment, getCurrentInstance, h, inject, mergeProps, provide, isProxy, isReactive, onBeforeUnmount, onMounted, onServerPrefetch, shallowRef, Teleport, toRaw, toValue, watch, type AllowedComponentProps, type ComponentCustomProps, type SetupContext, type SlotsType, type VNode, type VNodeProps, type MaybeRefOrGetter, type PropType, type ShallowRef} from 'vue';
 declare const __DEV__: boolean;
 import {earlyMethod, mistake} from './page/mistakes.ts';
-import type {AttributionOptions, ColorScheme, Renderer, SpriteInput, ControlSpec, FeatureOptions, FeaturePlace, SourceOptions, MapInstance, MapOverlay as Overlay, OverlayOptions, MapEvents, MapPointer, FeatureDrag, MapDescription, Gestures, MapErrorInfo, MapState, View, ViewInput, InitialView} from './page/host.ts';
+import type {AttributionOptions, ColorScheme, Renderer, SpriteInput, ControlSpec, PluginSpec, FeatureOptions, FeaturePlace, SourceOptions, MapInstance, MapOverlay as Overlay, OverlayOptions, MapEvents, MapPointer, FeatureDrag, MapDescription, Gestures, MapErrorInfo, MapState, View, ViewInput, InitialView} from './page/host.ts';
 import {FORWARDED, type Forwarded} from './page/map-events.ts';
 import type {FirstViewOverrides} from './style/style.ts';
 import type {ImageDecoder} from './tiles/exact-pixels.ts';
@@ -425,6 +425,8 @@ const MapJrComponent = defineComponent({
         padding: [Number, Object] as PropType<MapDescription['padding']>,
         /** Controls from `@map-jr/map-jr-gl/controls`, for example `[navigation(), scale()]`. */
         controls: Array as PropType<ControlSpec[] | null>,
+        /** Plugins for MapLibre GL JS, each made with `plugin()` of `@map-jr/map-jr-gl/maplibre-compat`. The first description of the map must have a plugin. */
+        plugins: Array as PropType<PluginSpec[] | null>,
         /** The projection, as `{type: 'globe'}` or `{type: 'albers', center: [-96, 37.5], parallels: [29.5, 45.5]}`, or the name of a projection of `addProjection`. It overrides the `projection` of the style. */
         projection: Object as PropType<MapDescription['projection']>,
         /** Values for the `global-state` expressions of the style, by name, for example `{season: 'winter'}`. */
@@ -530,10 +532,11 @@ const MapJrComponent = defineComponent({
         });
         const layers = computed(() => props.interactiveLayers && [...props.interactiveLayers]);
         const controls = computed(() => props.controls && [...props.controls].map(c => toRaw(c)));
+        const plugins = computed(() => props.plugins && [...props.plugins].map(p => toRaw(p)));
         const listensForError = !!getCurrentInstance()?.vnode.props?.onError;
         const spec = computed<MapDescription>(() => {
             const out: MapDescription = {
-                style: style.value, sources: sources.value, layers: added.value, terrain: terrain.value, sky: sky.value, light: light.value, transition: transition.value, view: view.value, initialView: props.initialView && toRaw(props.initialView), images: images.value, data: data.value, interactiveLayers: layers.value, hoverState: props.hoverState, controls: controls.value, animations: props.animations && toRaw(props.animations), follow: props.follow && toRaw(props.follow),
+                style: style.value, sources: sources.value, layers: added.value, terrain: terrain.value, sky: sky.value, light: light.value, transition: transition.value, view: view.value, initialView: props.initialView && toRaw(props.initialView), images: images.value, data: data.value, interactiveLayers: layers.value, hoverState: props.hoverState, controls: controls.value, plugins: plugins.value, animations: props.animations && toRaw(props.animations), follow: props.follow && toRaw(props.follow),
                 minZoom: props.minZoom, maxZoom: props.maxZoom, maxPitch: props.maxPitch, renderWorldCopies: props.renderWorldCopies, loadingGrid: props.loadingGrid, scaleFactor: props.scaleFactor, centerElevation: props.centerElevation, maxBounds: props.maxBounds && toRaw(props.maxBounds), cursor: props.cursor, transformRequest: props.transformRequest, cooperativeGestures: props.cooperativeGestures, colorScheme: props.colorScheme, darkModeSelector: props.darkModeSelector, locale: props.locale && toRaw(props.locale), padding: props.padding && typeof props.padding === 'object' ? toRaw(props.padding) : props.padding, projection: props.projection && toRaw(props.projection), globalState: props.globalState && toRaw(props.globalState),
                 fonts: props.fonts && toRaw(props.fonts), sprite: props.sprite && toRaw(props.sprite), renderer: props.renderer, fontFamily: props.fontFamily, interactive: props.interactive, antialias: props.antialias,
                 attribution: (props.attribution as unknown) === true ? undefined : props.attribution && toRaw(props.attribution), hash: props.hash, nonce: props.nonce,
@@ -547,17 +550,17 @@ const MapJrComponent = defineComponent({
         const {map: host, state} = mapIn(el, spec, '<MapJr>', () => props.startOnVisible);
         provide(HOST, host);
         // The other events of the map, each one only when the component has a listener for it.
-        const listeners = getCurrentInstance()?.vnode.props ?? {};
+        const self = getCurrentInstance(), listeners = self?.vnode.props ?? {};
         // (`load` and `idle` come from the store of the map and not from a watcher: a watcher runs after both have
         // changed, and a listener of `load` would find the map idle already.)
         watch(host, map => {
             if (map) map.state.subscribe(s => s.loaded, v => { if (v) emit('load', map); });
             if (map) map.state.subscribe(s => s.idle, v => { if (v) emit('idle'); });
             if (map) for (const name of FORWARDED) { const event = name.replace('.', '') as 'move'; if (listeners['on' + event[0].toUpperCase() + event.slice(1)]) map.listen(name as 'move', e => emit(event, e)); }
+            // (`hover` comes at each move over the features, #5006, and reads the listeners of the current vnode; the map code
+            // has loaded when the map is there.)
+            if (map) void import('./page/vue-host.ts').then(m => m.watchHover(map.state, e => emit('hover', e), () => !!self?.vnode.props?.onHover));
         }, {immediate: true});
-        // (The position is `state.pointer`, and the last one over the map after the pointer has left.)
-        let at = {point: {x: 0, y: 0}, lngLat: [0, 0] as [number, number]};
-        watch(() => state.value?.hover, features => { if (features) { at = state.value!.pointer ?? at; emit('hover', {features, point: {...at.point}, lngLat: [...at.lngLat]}); } });
         // The members of the map, read when they are used. Before the map has loaded, the members are undefined; in the
         // development build, a method is a function that throws a message. (Functions are bound to the map, because Vue calls them on its
         // own proxy, and each one is bound once for each map, so that a read gives the same function again.)

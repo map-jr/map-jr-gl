@@ -1145,6 +1145,14 @@ server render: "<option name>" is <option value>. Pass a number that is 0 (no li
 server render: "darkModeSelector" is <selector>, which is not a CSS selector of at most 200 characters without <, >, {, }, ;, @, \ or a comment, so it matches nothing and the first view is light, as the map is. Pass a CSS selector that matches an ancestor of the map while the page is dark, for example darkModeSelector: ".dark".
 ```
 
+## E1925
+
+`Warning` `Compat entry` `Development build only`
+
+```text
+<call>: this class of MapLibre GL JS exists for instanceof checks only, so it has no effect. Use map.dragPan, map.scrollZoom and the other handlers of the map.
+```
+
 ## E10025
 
 `Error` `Server renderer`
@@ -1271,6 +1279,14 @@ server render: the response of <first> is larger than "maxBytes" (<max> bytes). 
 
 ```text
 <map-jr>: the attribute <attribute> cannot be read, so the element ignores it. Write "mercator", "globe", "equal-earth", "equirectangular", "identity" or the name of a projection of addProjection, for example "EPSG:3413".
+```
+
+## E1926
+
+`Warning` `Compat entry` `Development build only`
+
+```text
+addSourceType("<type>"): custom source types are not supported, so no source of this type works. Use a "geojson" source or addProtocol() for the data.
 ```
 
 ## E10826
@@ -2114,17 +2130,13 @@ server render: the options have no "center" and no "zoom", and no "bounds". Pass
 `Production build`
 
 ```text
-[map-jr-gl] E2040 https://map-jr.org/e/2040 id=… type=… maxRuns=… grouped=…
+[map-jr-gl] E2040 https://map-jr.org/e/2040 id=… type=… maxRuns=…
 ```
 
 `Development build`
 
 ```text
 layer "<id>": in the order of "<type>-sort-key", the features of a tile form more than <MAX_RUNS> runs with the same "line-dasharray", so the key orders the features only within each value. Give the features of one value keys next to each other, or make a layer for each value.
-```
-
-```text
-layer "<id>": in the order of "<type>-sort-key", the features of a tile form more than <MAX_RUNS> runs with the same "<type>-pattern", so the key orders the features only within each value. Give the features of one value keys next to each other, or make a layer for each value.
 ```
 
 ## E11640
@@ -2148,7 +2160,7 @@ server render: the options have "center" but no "zoom", and no "bounds". Pass "c
 `Warning` `Compat entry` `Development build only`
 
 ```text
-setWorkerUrl(): this is the worker file of MapLibre GL JS, which this library cannot use. Remove the call; the library finds map-jr-gl-worker.js itself.
+setWorkerUrl(): this is the worker file of MapLibre GL JS or a blob: URL, which this library cannot use. Remove the call; the library finds map-jr-gl-worker.js itself.
 ```
 
 ## E541
@@ -3389,6 +3401,14 @@ createMap(): no element with the id "<container>".
 getSource("<id>").setClusterOptions(options): "options" must be an object with cluster, clusterMaxZoom or clusterRadius.
 ```
 
+## E267
+
+`Error` `Main API` `Development build only`
+
+```text
+plugins: a plugin was added after the map was made, and this map was not made for plugins, so the plugin is not added. Put a plugin into the first description, or make the map again.
+```
+
 ## E2867
 
 `Warning` `Main API` `Development build only`
@@ -3407,6 +3427,22 @@ styles(): "<key>" is not an option of an entry, so it has no effect. To give an 
 
 ```text
 sources.<source id>.geometrySeed: <written> is not true, false or the name of a property, so the features of the source get no seed. Write "geometrySeed": true for the property "$seed", or the name of a property, such as "geometrySeed": "tone".
+```
+
+## E10267
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E10267 https://map-jr.org/e/10267
+```
+
+`Development build`
+
+```text
+plugin(): the argument is not a plugin. Pass an object with onAdd and onRemove methods, or a function that receives the map, as plugin(map => { … return () => { … }; }).
 ```
 
 ## E12967

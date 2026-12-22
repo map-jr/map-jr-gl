@@ -31,7 +31,7 @@ pnpm install
 | `node scripts/repeated-code.mjs` | Finds code of `src/` that is written more than once: functions, statements and runs of statements that are the same when the names of their local variables are ignored. Types do not count. `--min=<n>` sets the shortest piece in characters (160), and `--filter=<regex>` takes other files than those that a page or a worker loads (#4426). |
 | `pnpm test:package` | Packs the tarball with `pnpm pack` into `.cache/package` and runs `publint` and `arethetypeswrong` (profile `esm-only`) on it. Then it unpacks the tarball into `node_modules` of a copy of the application in `test/consumer`, which imports `@map-jr/map-jr-gl`, `@map-jr/map-jr-gl/controls` and `@map-jr/map-jr-gl/maplibre-compat`, and builds that application with Vite in production mode. This step needs no network. Fails if the build of the application fails, if a file that `package.json` names is not in the tarball, if a source map points at the wrong lines of `src/`, if an image is in the tarball, or if `README.md` shows an image by a relative path (npm shows the README without the images of the repository, so the README uses `https://raw.githubusercontent.com/map-jr/map-jr-gl/main/docs/images/...`). Run `pnpm build` first. |
 | `node test/conformance/ecosystem.mjs --write` | Reads the plugins and frameworks for MapLibre GL JS of the catalog of Make with MapLibre, and the packages of `EXTRA` in the script, from npm and writes which parts of the MapLibre API they use that the entry `@map-jr/map-jr-gl/maplibre-compat` does not have, or accepts with no effect (`docs/ecosystem.md`). It reads that entry with `test/conformance/compat-surface.mjs`. |
-| `node test/conformance/plugins.mjs --write` | Runs plugins with the library in a browser, each in a short scenario. The plugins come from the catalog of Make with MapLibre (`test/conformance/catalog.mjs`, downloaded into `.cache/catalog` and kept for a day); `NOT_RUN` in the script lists those that it does not run, with the reason. `--uncovered` prints the entries of the catalog for MapLibre GL JS that no tool covers. |
+| `node test/conformance/plugins.mjs --write` | Runs plugins with the library in a browser, each in a short scenario. The plugins come from the catalog of Make with MapLibre (`test/conformance/catalog.mjs`, downloaded into `.cache/catalog` and kept for a day); `NOT_RUN` in the script lists those that it does not run, with the reason. `--uncovered` prints the entries of the catalog for MapLibre GL JS that no tool covers. `--main` runs deck.gl, mapbox-gl-draw and terra-draw through `plugins` of the main API, in a map of `createMap` and of the Vue `MapJr` (#267), and the harness page of the examples (`pnpm site`) then runs the example `plugins` with the packages that the script installed. |
 | `node test/conformance/examples.mjs --write` | Runs each example page of the MapLibre documentation with MapLibre GL JS and with the library, and writes the pages that give an error or a different image into `docs/ecosystem.md`. It takes about 30 minutes. `--filter=<regex>` runs a part of the pages. |
 | `node test/conformance/maputnik.mjs --write` | Runs Maputnik, the style editor (the fork `map-jr/maputnik`), with MapLibre GL JS and with the library: Maputnik's own end-to-end tests and a few scenarios of its use. It writes the comparison into `docs/ecosystem.md`. It takes about 10 minutes, needs `pnpm build` and a free port 8888; `--no-suite` runs only the scenarios. |
 | `node test/conformance/styles.mjs --write` | Draws the free styles of the catalog of Make with MapLibre and those of `EXTRA` in the script with MapLibre GL JS and with the library, side by side, and writes how much each pair of images differs into `docs/ecosystem.md`. Start `pnpm demo` first. |
@@ -761,7 +761,7 @@ FAIL, or `all` when a failure belongs to no area, such as the floor). The second
 those areas; with `all`, or with no such line (a crash), it runs the whole suite again.
 
 On a loaded runner, the watch of a map can move a slow but working engine worker to the main thread (E798, #4549), and
-each later map of that page then starts on the main thread (#4196). In `test/interact.mjs` and `test/host.mjs`, a check
+each later map of that page then starts on the main thread until the moved worker answers, within 10 seconds (#4196, #4931). In `test/interact.mjs` and `test/host.mjs`, a check
 named `[worker]` during which such a move came fails, and its detail names the move (`test/worker-moves.mjs`). A check
 that moves a map on purpose on a page of its own calls `moves.expect(page)`. In `test/interact.mjs`, the next area then
 runs on a new page. The area `raster` runs each block of its checks in the worker renderer through `fresh`
@@ -900,7 +900,7 @@ beyond the repository's own. Each prints its use with no arguments (`suite.mjs -
 |---|---|
 | `node scripts/agents/suite.mjs test/host.mjs` | Runs one browser suite: it builds `dist/` and `site-dist/` when they are older than their sources, starts the demo server on a free port for a suite that reads `PORT`, sets `BROWSER=chromium` when `BROWSER` names no browser of Playwright, prints the PASS and FAIL counts and the FAIL lines, and stops the server also on failure or interruption. The output is in `.cache/agents/`. |
 | `node scripts/agents/without-fix.mjs -- <command>` | Runs a command in a temporary worktree in `.cache/agents/` that has the files of this checkout, with `src/` as at the point where the branch left `origin/main` (`--paths`, `--base` change that). It removes the worktree afterwards and does not change the checkout. |
-| `node scripts/agents/prs.mjs [--watch]` | Prints the state of the CI run of each open pull request and of the last CI run on `main`. A head is green only when the jobs of `CI` that gate a merge have passed; other workflows do not count. With `--watch` it prints one line each time the CI run of a head finishes, for a `Monitor`. Needs `gh`. |
+| `node scripts/agents/prs.mjs [--watch]` | Prints the state of the CI run of each open pull request and of the last CI run on `main`. A head is green only when the jobs of `CI` that gate a merge have passed; other workflows never make a head green, and a failed job of one is named ("green, but site failed"). With `--watch` it prints one line each time the CI run of a head finishes or its result changes, for a `Monitor`. Needs `gh`. |
 | `node scripts/agents/clean-worktrees.mjs [--apply]` | Lists the worktrees under `.claude/worktrees/` that it would remove, and keeps a worktree that is locked, has changed or untracked files, or has a commit that is neither in `origin/main` nor in a merged pull request. With `--apply` it removes the others and deletes their local branches. |
 
 The MapLibre tests are pinned to one commit (in `test/conformance/maplibre-checkout.mjs` and `expressions.mjs`), so the counts
@@ -931,9 +931,10 @@ owner: a line from `match`, a line to `error` or `skipped`, and a move of more t
 A change may follow a method of another project, or copy its code, texts or CSS, without the owner when all of the
 following are true. Otherwise leave the pull request open and ask the owner.
 
-- **The license is permissive:** MIT, ISC, BSD-2-Clause, BSD-3-Clause, 0BSD, Apache-2.0, or public domain (CC0,
-  Unlicense). Read the license file of the project at the version that you use. Do not copy from GPL, LGPL, AGPL,
-  MPL or CC BY-SA sources (CC BY-SA includes answers on Stack Overflow), or from code that has no license.
+- **The license is permissive:** MIT, ISC, BSD-2-Clause, BSD-3-Clause, 0BSD, Apache-2.0, Unicode-3.0 (the Unicode
+  License v3, for the data of the Unicode Character Database), or public domain (CC0, Unlicense). Read the license
+  file of the project at the version that you use. Do not copy from GPL, LGPL, AGPL, MPL or CC BY-SA sources (CC BY-SA
+  includes answers on Stack Overflow), or from code that has no license.
 - **A font for the test suite may be under the SIL Open Font License 1.1** (the owner allows it, decision on #3315,
   2026-12-06), when the suite downloads it with a checksum into `.cache` and it is neither committed nor part of the
   built files or of the package. `ACKNOWLEDGEMENTS.md` names it and says that the suite alone uses it.
@@ -1204,9 +1205,9 @@ See [Browser support](guide/browser-support.md) for what was seen in which brows
 - **The page file and the worker file must be of one version.** The build puts the version of `package.json` into
   both (`__VERSION__`). The worker sends its version with its first message, and the page warns once when the two
   differ (`workerReady` in `src/page/loader.ts`).
-- **Worker rendering** needs `transferControlToOffscreen` and WebGL2 in a worker. Where one is missing, the map
-  renders on the main thread. WebKit on Linux and Windows (the builds that Playwright uses) is such a case; Safari
-  on macOS and iOS can render in a worker.
+- **Worker rendering** needs `transferControlToOffscreen`, `OffscreenCanvas` on the page and WebGL2 in a worker.
+  Where one is missing, the map renders on the main thread. WebKit on Linux and Windows (the builds that Playwright
+  uses) is such a case; Safari on macOS and iOS can render in a worker.
 - **The worker is the default renderer in every browser, Safari included.** Measured on an iPhone and on an Apple
   M4 on 2026-11-12, the worker and the main thread draw the same frames (60 and 120 per second), and the worker
   keeps the page thread free. On virtual macOS machines WebKit drew 6 to 14% fewer frames in a worker with 3D

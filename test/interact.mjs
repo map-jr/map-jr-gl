@@ -56,6 +56,10 @@ for (const mode of renderers) {
         // Elevation tiles are decoded in the tile workers, which needs OffscreenCanvas there. Safari before 16.4 and the
         // WebKit build for Windows do not have it: the map then has no heights, and the checks of heights have nothing to test.
         const decodes = await inWorker(page, 'typeof OffscreenCanvas !== "undefined" && typeof createImageBitmap !== "undefined"');
+        // A page error belongs to the area that ran when it arrived, so the second run of CI takes only that area (#4939).
+        const errorAreas = new Set();
+        let seen = errors.length, lastArea;
+        const ownErrors = name => { lastArea = name; if (errors.length > seen) { errorAreas.add(name); seen = errors.length; } };
         for (const name of areas.filter(runs)) {
             try {
                 // (The areas share the page, as the checks did when they were one file: a new page for each area made a
@@ -78,9 +82,14 @@ for (const mode of renderers) {
                 await page?.close().catch(() => {});
                 page = undefined;
             }
+            ownErrors(name);
         }
         await page?.close().catch(() => {});
-        check(`[${mode}] no page errors`, errors.length === 0, errors.slice(0, 3).join(' | '));
+        // An error that arrives after the last area ended (while the page closes) belongs to the last area.
+        if (lastArea) ownErrors(lastArea);
+        const failedBefore = shared.failed;
+        check(`[${mode}] no page errors`, errors.length === 0, errors.slice(0, 3).join(' | ') + (errorAreas.size ? ` (in the areas ${[...errorAreas].join(', ')})` : ''));
+        if (shared.failed > failedBefore && errorAreas.size) { for (const name of errorAreas) failedAreas.add(name); owned += shared.failed - failedBefore; }
     } catch (err) {
         check(`[${mode}] the test run was completed`, false, message(err));
         await page?.close().catch(() => {});

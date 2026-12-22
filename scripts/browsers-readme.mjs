@@ -11,9 +11,10 @@ export function behaviorRows(files) {
     const pass = lines.filter((l) => l.startsWith('PASS')).length
     const fail = lines.filter((l) => l.startsWith('FAIL')).length
     const done = lines.includes('DONE')
+    const stopped = lines.find((l) => l.startsWith('STOPPED '))
     return done
       ? `| ${name} | ${pass} | ${fail} |`
-      : `| ${name} | not complete (${pass} passed, ${fail} failed before the job stopped) | not complete |`
+      : `| ${name} | not complete (${pass} passed, ${fail} failed before the job stopped${stopped ? `; ${stopped.replace(/^STOPPED /, '').replace(/\|/g, '/')}` : ''}) | not complete |`
   })
 }
 

@@ -70,6 +70,7 @@ new `key`.
 | `locale` | `Record<string, string> \| null` | | The texts of the controls by the keys of MapLibre GL JS, for example `{'NavigationControl.ZoomIn': 'Zoom avant'}`. |
 | `padding` | `PaddingInput \| null` | `0` | Space in CSS pixels at the sides of the map that the view keeps free: one number, or `{top, right, bottom, left}`. |
 | `controls` | `ControlSpec[] \| null` | | Controls from `@map-jr/map-jr-gl/controls`, for example `[navigation(), scale()]`. |
+| `plugins` | `PluginSpec[] \| null` | | Plugins for MapLibre GL JS, each made with `plugin()` of `@map-jr/map-jr-gl/maplibre-compat`. |
 | `projection` | `ProjectionSpecification \| null` | | The projection, as `{type: 'globe'}` or `{type: 'albers', center: [-96, 37.5], parallels: [29.5, 45.5]}`, or the name of a projection of `addProjection`. |
 | `globalState` | `Record<string, unknown> \| null` | | Values for the `global-state` expressions of the style, by name, for example `{season: 'winter'}`. |
 | `transformRequest` | `RequestTransform \| null` | | A function that changes a request before the map sends it, as `transformRequest` of MapLibre GL JS. |
@@ -261,7 +262,7 @@ when your own condition is true.
 | `update:colorScheme` | `'auto' \| 'light' \| 'dark'` | When a control sets the color scheme. With `v-model:color-scheme`, the prop follows. |
 | `click` | `{point: {x, y}, lngLat: [lng, lat], features}` | At each click on the map. `features` are those of `interactiveLayers` at the point. |
 | `featuredrag` | [`FeatureDrag`](description.md#onfeaturedrag) | While the user drags a feature of a draggable entry of `interactiveLayers`, with `phase` `start`, `move` and `end`. Write the new position into the prop `data` here. |
-| `hover` | `{point: {x, y}, lngLat: [lng, lat], features}` | When the features of `interactiveLayers` under the pointer change. `features` are the top one first. The position is that of the pointer, or its last one over the map after it has left. |
+| `hover` | `{point: {x, y}, lngLat: [lng, lat], features}` | At each move of the pointer over features of `interactiveLayers`, and once with `features: []` when it leaves them. `features` are the top one first. |
 | `load` | `MapInstance` | Once, when the style and the first tiles have loaded. The map is not yet idle then. |
 | `idle` | none | Each time the map has drawn everything and nothing moves. |
 | `followend` | none | When a drag or `moveTo` ends the follow of the prop `follow`. Set `follow` to `null` here (`@followend="follow = null"`). |
@@ -279,6 +280,15 @@ The component checks for a listener of `error` and of each of these events once,
 that is added later, for example in a `v-on` object that changes, is not called. To listen later, call `map.listen`
 on the map of the [template ref](#the-template-ref). `map.listen` also receives the events of the map named
 `click`, `load`, `idle` and `error`, whose values differ from those of the component events.
+
+The event `hover` comes at each move of the pointer while features of `interactiveLayers` are under it, with the new
+`point` and `lngLat`, so a popup at `lngLat` follows the pointer. It also comes when the features under the pointer
+change. When the pointer leaves the features or the map, the event comes once with `features: []`, and then not
+again until the pointer is over a feature. After the pointer has left the map, the position is its last one over the
+map.
+
+Each event has the features that the map found at its position, so an event can come a frame after its move. A
+listener of `hover` that is added later is called too.
 
 ### The slot
 
@@ -624,11 +634,35 @@ an object that is created once.
 
 ## Plugins that need a MapLibre map
 
-`MapJr` does not support plugins that take a MapLibre map object, such as deck.gl `MapboxOverlay` (`@deck.gl/mapbox`),
-`@mapbox/mapbox-gl-draw` and terra-draw with `terra-draw-maplibre-gl-adapter`. The `MapInstance` of
-`@map-jr/map-jr-gl` is not a MapLibre map. Create the map with `new Map()` of `@map-jr/map-jr-gl/maplibre-compat` in
-your component, in place of `MapJr`, and give that map to the plugin. deck.gl in its default (non-interleaved) mode,
-mapbox-gl-draw and terra-draw in polygon mode run this way.
+The prop `plugins` runs plugins for MapLibre GL JS, such as deck.gl `MapboxOverlay` (`@deck.gl/mapbox`),
+`@mapbox/mapbox-gl-draw` and terra-draw. Make each item with `plugin()` of `@map-jr/map-jr-gl/maplibre-compat`, and
+pass the list from the first render: a map that started without a plugin reports `E267` as an error in the development build when
+`plugins` gets one. See [`plugins`](description.md#plugins).
+
+```vue
+<script setup>
+import {MapJr} from '@map-jr/map-jr-gl/vue';
+import {plugin} from '@map-jr/map-jr-gl/maplibre-compat';
+import MapboxDraw from '@mapbox/mapbox-gl-draw';
+import '@mapbox/mapbox-gl-draw/dist/mapbox-gl-draw.css';
+
+const draw = new MapboxDraw({
+  displayControlsDefault: false,
+  controls: {polygon: true, trash: true},
+});
+const plugins = [plugin(draw, {position: 'top-left'})];
+</script>
+
+<template>
+  <MapJr
+    map-style="https://styles.map-jr.org/1/elevation-zero.json"
+    :plugins="plugins"
+    style="height: 500px"
+  />
+</template>
+```
+
+The recipe [deck.gl and a draw tool](../recipes/plugins.md) shows deck.gl and terra-draw in each form.
 
 ## Load `MapJr` lazily without Nuxt
 

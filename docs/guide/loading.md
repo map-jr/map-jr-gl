@@ -293,7 +293,7 @@ Import the entry from the CDN with the version in the URL. The map finds the wor
 
 ```js
 const {createMap} = await import(
-  'https://unpkg.com/@map-jr/map-jr-gl@0.15.0/dist/map-jr-gl.js'
+  'https://unpkg.com/@map-jr/map-jr-gl@0.16.0/dist/map-jr-gl.js'
 );
 
 // The page has <div id="map" style="height: 400px"></div>.
@@ -315,8 +315,12 @@ The map needs no `'unsafe-eval'` and no `'unsafe-inline'`. Both entries need the
 | `script-src` | The origin of the library files. With `blob:`, a worker loads a part of the worker without waiting: without it, the worker loads the part from its URL and writes one console error. |
 | `worker-src` | The origin of the worker file, and `blob:`. |
 | `connect-src` | The origin of the worker file, and the hosts of the style, the TileJSON, the tiles, the glyphs, the sprite and the `fonts` of the description. |
-| `img-src` | The URL of each image that `images` of the description or `addImage` loads, and `data:` for an image passed as SVG text. |
+| `img-src` | The URL of each image that `images` of the description or `addImage` loads, and `data:` for an image passed as SVG text. In `@map-jr/map-jr-gl`, a popup needs `data:` too (see below). |
 | `style-src` | Nothing for the map itself in Chrome and Edge 73, Firefox 101 and Safari 16.4 or later. In an older browser, pass the nonce of the policy as `nonce`. |
+
+A popup of `@map-jr/map-jr-gl` masks its blur to the shape of its box and its tip with a `data:` image. Without
+`data:` in `img-src`, the first popup writes one console error, and in Chrome the blur can show below the box when
+the map element has rounded corners.
 
 `nonce` is a field of the [description](../reference/description.md) in `@map-jr/map-jr-gl`, and an option of
 `new Map()` in `@map-jr/map-jr-gl/maplibre-compat`.

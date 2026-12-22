@@ -193,7 +193,7 @@ scope.onmessage = e => {
         };
         // (The browser gives the context when the GPU has done the work queued before, which took 5 to 15 s after a map with
         // 3D terrain in software GL: the page knows from this message that the worker waits for the GPU; #4831.)
-        after(m.options.style, () => { scope.postMessage({type: 'context'}); try { engine = new Engine(m.canvas, m.options, m.ports.map((p: MessagePort) => new PortBackend(p)), emit); engine.ahead = ahead; } catch (err) { fatal(err as Error); } });
+        after(m.options.style, () => { scope.postMessage({type: 'context'}); try { engine = new Engine(m.canvas, m.options, m.ports.map((p: MessagePort) => new PortBackend(p)), emit); engine.ahead = ahead; engine.waiting = on => scope.postMessage({type: on ? 'context' : 'linked'}); } catch (err) { fatal(err as Error); } });
     }
 };
 

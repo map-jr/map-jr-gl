@@ -23,7 +23,7 @@ declare const __DEV__: boolean;
  * The fields of the description that are properties of the element, by the name of the property: `style` is
  * `mapStyle`. `nonce` is the property of every HTML element, and the callbacks are events (`onClick` is `map-click`).
  */
-const PROPERTIES = ['mapStyle', 'sources', 'layers', 'terrain', 'sky', 'light', 'transition', 'fonts', 'initialView', 'view', 'data', 'images', 'sprite', 'controls', 'projection', 'globalState', 'interactiveLayers', 'hoverState', 'animations', 'follow',
+const PROPERTIES = ['mapStyle', 'sources', 'layers', 'terrain', 'sky', 'light', 'transition', 'fonts', 'initialView', 'view', 'data', 'images', 'sprite', 'controls', 'plugins', 'projection', 'globalState', 'interactiveLayers', 'hoverState', 'animations', 'follow',
     'minZoom', 'maxZoom', 'maxPitch', 'renderWorldCopies', 'loadingGrid', 'scaleFactor', 'centerElevation', 'maxBounds', 'cursor', 'cooperativeGestures', 'colorScheme', 'darkModeSelector', 'locale', 'padding', 'transformRequest', 'renderer', 'fontFamily', 'interactive', 'antialias', 'attribution', 'hash'] as const;
 type Field = Exclude<keyof MapDescription, 'style' | 'nonce' | 'onViewChange' | 'onClick' | 'onFeatureDrag' | 'onError' | 'onColorSchemeChange' | 'onFollowEnd'> | 'mapStyle';
 // (The type check fails here when the description gets a field that the list does not have.)

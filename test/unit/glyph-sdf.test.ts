@@ -37,3 +37,12 @@ test('the distance field inside the ink takes the two passes too, and no read of
     assert.doesNotMatch(fs, /lessThan\(q, lo\)|greaterThan\(q, hi\)/);
     assert.match(fs, /for \(int x = max\(-R, lo\.x - p\.x\); x <= min\(R, hi\.x - p\.x\)/);
 });
+
+// In Linux WebKit a uint that a bool selects (by ?: or by an index) reads 0, so every pixel of the field had the value of
+// the edge (191) and text drew faint or not at all (#4975). The second pass chooses between the floats instead.
+test('the column pass chooses between the two distances after it turns them into floats (#4975)', () => {
+    const [, fs] = SHADERS.glyphSdf;
+    assert.doesNotMatch(fs, /uintBitsToFloat\([^()]*\?/);
+    assert.doesNotMatch(fs, /\bt\[[^\]]*\?/);
+    assert.match(fs, /in_ \? uintBitsToFloat\(t\.g\) : uintBitsToFloat\(t\.r\)/);
+});

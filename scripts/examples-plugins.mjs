@@ -3,12 +3,27 @@
 // package gets it.
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
+import {existsSync} from 'node:fs';
 import {normalizePath} from 'vite';
 import {parse, compileScript} from 'vue/compiler-sfc';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 /** The entries of the package as the built files in dist/. */
 export const alias = [{find: '@map-jr/map-jr-gl/controls', replacement: path.join(root, '../dist/controls.js')}, {find: '@map-jr/map-jr-gl/element', replacement: path.join(root, '../dist/element.js')}, {find: '@map-jr/map-jr-gl/vue', replacement: path.join(root, '../dist/vue.js')}, {find: '@map-jr/map-jr-gl/react', replacement: path.join(root, '../dist/react.js')}, {find: '@map-jr/map-jr-gl/svelte', replacement: path.join(root, '../dist/svelte.js')}, {find: '@map-jr/map-jr-gl/maplibre-compat', replacement: path.join(root, '../dist/map-jr-gl-maplibre-compat.js')}, {find: /^@map-jr\/map-jr-gl$/, replacement: path.join(root, '../dist/map-jr-gl.js')}];
+/**
+ * The plugins for MapLibre GL JS that the example `plugins` imports (deck.gl, terra-draw) are not packages of the project.
+ * They come from .cache/plugins, where `node test/conformance/plugins.mjs` installs them. Without that folder, they stay
+ * imports of the built page, and the harness shows the error of the example when it runs one of its forms.
+ */
+const pluginFolder = path.join(root, '../.cache/plugins/node_modules');
+export const examplePlugins = {
+    name: 'map-jr-example-plugins',
+    enforce: 'pre',
+    async resolveId(source, importer, options) {
+        if (!/^(@deck\.gl\/|@luma\.gl\/|@math\.gl\/|@loaders\.gl\/|terra-draw$|terra-draw-maplibre-gl-adapter$)/.test(source) || importer?.startsWith(pluginFolder)) return;
+        return (existsSync(pluginFolder) && await this.resolve(source, path.join(pluginFolder, 'index.js'), {...options, skipSelf: true})) || {id: source, external: true};
+    },
+};
 /**
  * Loads an example file (examples/<id>.js or examples/<id>.compat.js) imported with `?mount` as a module whose default
  * export is a function. An example file is the module script of a page, so an import of it would run it once; the

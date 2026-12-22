@@ -77,6 +77,18 @@ export interface ControlSpec {
     options?: object;
 }
 
+/** A plugin for `plugins` of the description, as `plugin()` of `@map-jr/map-jr-gl/maplibre-compat` returns it. */
+export interface PluginSpec {
+    /** The identity of the plugin: the `key` of `plugin()`, or else the object or the function that `plugin()` received. A new description with a plugin of the same `key` keeps the plugin on the map. */
+    readonly key: unknown;
+    /** @internal Adds the plugin to the map, and returns the function that removes it. */
+    add(map: Map): () => void;
+    /** @internal Makes the map of a description whose first version has a plugin: a map that plugins for MapLibre GL JS can use. */
+    make(options: MapOptions): Map;
+    /** @internal The text of the item in JSON, which names the plugin without its object. */
+    toJSON(): string;
+}
+
 /**
  * A position as `[lng, lat]` in degrees, for example `[-74, 40.7]`. A plain `number[]` is accepted. A position that the
  * map returns, such as `state.view.center`, has the type `[number, number]`.
@@ -288,12 +300,31 @@ export interface MapPointer {
 }
 
 /**
- * Calls `fn` with a `MapPointer` each time the features under the pointer change. The position is the one in `state.pointer`,
- * and when the pointer has left the map it is the last position over the map.
+ * For each map, the functions that hear each query of `state.hover`, with the `state.pointer` that it was asked at (#5006).
+ * (A move sets `state.pointer` at once and `state.hover` a frame later, and a query that finds the same features sets nothing.)
  */
-export const watchHover = (state: Readable<MapState>, fn: (event: MapPointer) => void) => {
-    let at: PointerPosition = {point: {x: 0, y: 0}, lngLat: [0, 0]};
-    return state.subscribe(s => s.hover, (features, s) => { at = s.pointer ?? at; fn({features, point: {...at.point}, lngLat: [...at.lngLat]}); });
+const hoverQueries = new WeakMap<Readable<MapState>, Set<(asked: PointerPosition | null) => void>>();
+
+/**
+ * Calls `fn` with a `MapPointer` each time the features under the pointer change, and at each move of the pointer while
+ * features are under it (#5006). Each call pairs the features with the position where they were found: a move waits for
+ * the query of its position. When the pointer has left the map, the position is the last one over the map. `wanted`
+ * says whether anyone listens, so that a move without a listener makes no object.
+ */
+export const watchHover = (state: Readable<MapState>, fn: (event: MapPointer) => void, wanted = () => true) => {
+    let {hover, pointer: last} = state.get(), at: PointerPosition = last ?? {point: {x: 0, y: 0}, lngLat: [0, 0]};
+    const heard = (asked: PointerPosition | null) => {
+        const now = state.get().hover;
+        // (A new position counts while features are under it; leaving the map is one event, when `hover` becomes `[]`.)
+        if (now === hover && (asked === last || !asked || !now.length)) return;
+        hover = now;
+        last = asked;
+        at = asked ?? at;
+        if (wanted()) fn({features: hover, point: {...at.point}, lngLat: [...at.lngLat]});
+    };
+    const all = hoverQueries.get(state);
+    all?.add(heard);
+    return () => { all?.delete(heard); };
 };
 
 /** The fields of `MapDescription` that add to the parts of the style: `sources`, `layers` and `terrain`. */
@@ -438,6 +469,13 @@ export interface MapDescription extends MapSetup {
     sprite?: SpriteInput[] | null;
     /** Controls from `@map-jr/map-jr-gl/controls`, for example `[navigation(), scale()]`. */
     controls?: ControlSpec[] | null;
+    /**
+     * Plugins for MapLibre GL JS, each made with `plugin()` of `@map-jr/map-jr-gl/maplibre-compat`, for example
+     * `[plugin(new MapboxOverlay({layers}))]`. Each plugin receives a map with the members of a map of MapLibre GL JS.
+     * The map removes a plugin when a later description does not have it. Only a map whose first description has a
+     * plugin can take plugins: a plugin in a later description is not added, and the development build reports an error.
+     */
+    plugins?: PluginSpec[] | null;
     /**
      * The projection in place of the `projection` of the style, as `{type: 'globe'}`: `type` is a built-in name, such as
      * `equal-earth` or `albers`, or a name of `addProjection` (`EPSG:3413`). The built-in names are `mercator`, `globe`,
@@ -1125,6 +1163,9 @@ function complete(spec: MapDescription, method: string, fix: string) {
  * layer behind it draws the shadow of the same shape, cut out where the box is: a shadow under the translucent box would
  * show through it, and a `filter` on an element above the box would stop the blur of its background.
  */
+/** Whether the page can load a `data:` image (its Content Security Policy can forbid it); the popup tests it once. */
+let dataImages: Promise<boolean> | undefined;
+
 class GlassPopup extends Popup {
     protected outline() {
         const b = this.box;
@@ -1147,7 +1188,12 @@ class GlassPopup extends Popup {
         const shape = (o: number) => `M${at(o, r, 0)}L${at(o, L - r, 0)}Q${at(o, L, 0, L, r)}L${at(o, L, B - r)}Q${at(o, L, B, L - r, B)}` +
             (T ? `L${at(o, c + 8, B)}L${at(o, c + 1.5, D - 1.3)}Q${at(o, c, D, c - 1.5, D - 1.3)}L${at(o, c - 8, B)}` : '') +
             `L${at(o, r, B)}Q${at(o, 0, B, 0, B - r)}L${at(o, 0, r)}Q${at(o, 0, 0, r, 0)}Z`;
-        b.style.clipPath = `path('${shape(0)}')`;
+        const d = shape(0), mask = `url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='${w}' height='${h}'><path d='${d}'/></svg>") no-repeat`;
+        b.style.clipPath = `path('${d}')`;
+        // (The blur of the background also needs a mask: Chromium does not clip a backdrop-filter by the clip-path when an
+        // element around the map has rounded corners and clips its content, and the blur then fills the room of the tip;
+        // #5007. A mask that the policy of the page blocks would hide the box, so the mask waits for a test image.)
+        (dataImages ??= new Promise(ok => { const i = new Image(); i.onload = () => ok(true); i.onerror = () => ok(false); i.src = mask.slice(5, mask.indexOf('"', 5)); })).then(ok => { if (ok) b.style.mask = mask; });
         Object.assign(s.style, {left: b.offsetLeft - P + 'px', top: b.offsetTop - P + 'px', width: w + 2 * P + 'px', height: h + 2 * P + 'px', clipPath: `path(evenodd,'M0 0H${w + 2 * P}V${h + 2 * P}H0Z${shape(P)}')`});
         (s.firstChild as HTMLElement).style.clipPath = `path('${shape(P)}')`;
     }
@@ -1182,7 +1228,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     let transformLast = spec.transformRequest;
     const transform: RequestTransform = (url, kind) => transformLast?.(url, kind);
     if (spec.transformRequest) options.transformRequest = transform;
-    const map = new Map(options);
+    // (A first description with a plugin makes the map class of the compat entry, which `plugin()` names, so that this file does not import it.)
+    const make = spec.plugins?.find(p => p?.make)?.make, map = make ? make(options) : new Map(options);
     // (The controls read their texts through `ui()` of controls.ts, which calls this. `latest` is the last description.)
     (map as {_getUIString?(k: string): string | undefined})._getUIString = k => latest.locale?.[k];
     const nameCanvas = (locale: Record<string, string> | null | undefined) => map.getCanvas().setAttribute('aria-label', locale?.['Map.Title'] ?? 'Map');
@@ -1311,6 +1358,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         state.set({sources: is});
     };
     const controls = new globalThis.Map<string, ReturnType<ControlSpec['create']>>(), placed = new globalThis.Map<string, ControlSpec['position']>();
+    // The plugins on the map by their key, with the function that removes each one.
+    const plugins = new globalThis.Map<unknown, () => void>();
     // `colorScheme`: the class `map-jr-dark` on the container. With `'auto'`, a listener of the media query, and with
     // `darkModeSelector` an observer of the attributes of the container and its ancestors (#3232), which `destroy()` removes.
     let dark: MediaQueryList | undefined, watcher: MutationObserver | undefined;
@@ -1418,18 +1467,22 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     };
     // The features under the pointer: one query at a time and at most one in a frame (#694). The moves of a frame make
     // one query for the last of them, and the last position is asked again when it has changed during a query.
+    const heard = new Set<(asked: PointerPosition | null) => void>();
+    hoverQueries.set(state, heard);
     const hover = async () => {
         if (asking || !alive) return;
         asking = true;
         while (alive) {
             await new Promise(r => requestAnimationFrame(r));
             if (!alive) break;
-            const at = pointer, layers = layerIds();
+            const at = pointer, asked = state.get().pointer, layers = layerIds();
             // (A query is rejected when the map is removed or loses its WebGL context: nothing is under the pointer then.)
             const found = at && layers?.length ? await map.queryFeatures(at, {layers}).catch(() => []) : [];
             if (!alive) break;
             const before = state.get().hover;
             if (found.length !== before.length || found.some((f, i) => f.id !== before[i].id || (f.layer as any)?.id !== (before[i].layer as any)?.id || f.source !== before[i].source || f.id == null && !sameNoId(f, before[i]))) state.set({hover: found});
+            // (A function that throws does not stop the others, as in the store.)
+            for (const fn of [...heard]) try { fn(asked); } catch (e) { queueMicrotask(() => { throw e; }); }
             if (!now.cursor) map.setCursor(drag?.started ? 'grabbing' : found.some(f => draggable(f)) ? 'grab' : found.length ? 'pointer' : '');
             const top = now.hoverState ? found[0] : undefined;
             if (top && top.id == null) check(9, top.layer.id, top.source);
@@ -1462,6 +1515,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         const d = drag;
         if (!d) return;
         cancelAnimationFrame(d.frame!);
+        // (A move that waits for its frame goes out before `end`: in WebKit on Linux all moves can arrive before one frame; #4981.)
+        if (d.frame && d.started) send('move');
         if (e?.point) d.to = e.point;
         if (d.started) send('end');
         drag = undefined;
@@ -1724,6 +1779,12 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             for (const [key, c] of controls) if (!wanted.has(key) || wanted.get(key) !== placed.get(key)) { map.removeControl(c as any); controls.delete(key); placed.delete(key); }
             for (const c of items) if (controls.has(c.key)) (controls.get(c.key) as any).update?.(c.options); else { const made = c.create(() => host); controls.set(c.key, made); placed.set(c.key, c.position); map.addControl(made, c.position); }
         }
+        if (next.plugins !== before?.plugins) {
+            const items = (next.plugins ?? []).filter(p => p?.add), keys = new Set(items.map(p => p.key));
+            if (items.length && !make) check(267);
+            for (const [key, off] of plugins) if (!keys.has(key)) { plugins.delete(key); off(); }
+            if (make) for (const p of items) if (!plugins.has(p.key)) plugins.set(p.key, p.add(map));
+        }
         transformLast = next.transformRequest;
         if (before && !next.transformRequest !== !before.transformRequest) map.setTransformRequest(next.transformRequest ? transform : null);
         if (next.cursor !== before?.cursor) map.setCursor(next.cursor ?? '');
@@ -1761,7 +1822,9 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         if ((next.data !== before?.data || retrail) && !restyled) giveData();
         busy();
     };
-    apply(spec);
+    const destroy = () => { if (!alive) return; unearly(); alive = false; cancelAnimationFrame(drag?.frame!); cooperate(false); box.removeEventListener('keydown', input, true); box.removeEventListener('pointerdown', input, true); dark?.removeEventListener('change', paint); watcher?.disconnect(); for (const off of plugins.values()) off(); plugins.clear(); map.remove(); box.classList.remove('map-jr-glass', 'map-jr-dark'); for (const drop of waiting) drop(); waiting.clear(); }
+    // (A plugin that throws in its first description: the map is removed, with its canvas, classes and workers, before the error goes on.)
+    try { apply(spec); } catch (error) { destroy(); throw error; }
 
     /** The camera of a view of `moveTo` or `preload`: a fit of `bounds` gives its center and zoom. */
     function aim({bounds, fitPadding, fitMaxZoom, ...view}: InitialView, name: string): ViewInput {
@@ -1883,7 +1946,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         },
         get description() { return now; },
         getResolvedDescription: () => ({...now, style: map.getStyle() as StyleSpecification ?? now.style, globalState: copy(map.getGlobalState())}),
-        destroy() { if (!alive) return; unearly(); alive = false; cancelAnimationFrame(drag?.frame!); cooperate(false); box.removeEventListener('keydown', input, true); box.removeEventListener('pointerdown', input, true); dark?.removeEventListener('change', paint); watcher?.disconnect(); map.remove(); box.classList.remove('map-jr-glass', 'map-jr-dark'); for (const drop of waiting) drop(); waiting.clear(); },
+        destroy,
         state,
         queryFeatures,
         setFeatureState(target, value) { if (alive) map.setFeatureState(target, value); },

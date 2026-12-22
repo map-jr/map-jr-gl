@@ -14,58 +14,7 @@ export default async function demoMap({page, mode, workerCan}) {
         return r;
     });
     check(`[${mode}] controls inherit the container's font; the canvas shows grab`, css.ctrl === 'monospace' && css.cursor === 'grab', JSON.stringify(css));
-    // #1356: each rule of the library's CSS that names an element (button, a, svg, path) has the specificity of one class, so element rules of the page (`button`, `a`,
-    // `svg`) leave the controls alone, and a page rule with two classes still wins. Both entries, light and dark.
-    if (mode === 'main' && browserName === 'chromium') {
-        for (const entry of ['host', 'compat']) {
-            const r = await page.evaluate(async entry => {
-                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:100px;top:100px;width:600px;height:400px;z-index:1000'}));
-                const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, credit = '<a href="https://example.com/">credit</a>';
-                let m;
-                if (entry === 'host') {
-                    const {createMap} = await import('/dist/map-jr-gl.js'), {navigation} = await import('/dist/controls.js');
-                    m = createMap(el, {renderer: 'main', style, initialView: {center: [0, 0], zoom: 3}, controls: [navigation()], attribution: {compact: true, customAttribution: credit}});
-                    m.overlay(Object.assign(document.createElement('div'), {textContent: 'Popup'}), {lngLat: [0, 0], popup: true, onClose() {}});
-                } else {
-                    const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
-                    m = new mod.Map({container: el, renderer: 'main', attributionControl: false, style, center: [0, 0], zoom: 3});
-                    new mod.Popup().setLngLat([0, 0]).setText('Popup').addTo(m);
-                    m.addControl(new mod.NavigationControl(), 'top-right');
-                    m.addControl(new mod.AttributionControl({compact: true, customAttribution: credit}), 'bottom-right');
-                }
-                await new Promise(res => setTimeout(res, 500));
-                const look = () => {
-                    const b = el.querySelector('.map-jr-ctrl-group button'), a = el.querySelector('.map-jr-ctrl-attrib a'), g = el.querySelector('.map-jr-ctrl-group'), icon = el.querySelector('.map-jr-ctrl-group .map-jr-ctrl-icon, .map-jr-ctrl-group svg');
-                    const pick = (e, props) => props.map(k => getComputedStyle(e)[k]).join('|');
-                    return [pick(b, ['marginTop', 'marginLeft', 'paddingLeft', 'borderTopWidth', 'borderTopLeftRadius', 'backgroundColor', 'width', 'height', 'display']), pick(a, ['color', 'textDecorationLine']), pick(g, ['backgroundColor', 'borderTopLeftRadius']), pick(icon, ['width', 'height', 'display', 'marginLeft']), pick(el.querySelector('.map-jr-ctrl-attrib-button'), ['marginLeft', 'paddingLeft', 'borderTopWidth', 'borderTopLeftRadius', 'width', 'height', 'display']), pick(el.querySelector('.map-jr-popup-close-button'), ['marginLeft', 'paddingLeft', 'borderTopWidth', 'width', 'height', 'display'])].join(' || ');
-                };
-                const out = {};
-                const sheet = document.head.appendChild(document.createElement('style'));
-                for (const scheme of ['light', 'dark']) {
-                    el.classList.toggle('map-jr-dark', scheme === 'dark');
-                    sheet.textContent = '';
-                    out[scheme] = {plain: look()};
-                    sheet.textContent = 'button{margin:0 0 8px 12px;padding:4px 10px;border:1px solid red;border-radius:0;background:red;width:99px;height:99px;display:block} a{color:red;text-decoration:underline;margin-left:5px;padding-left:5px;display:block} svg,div{width:50px;height:50px;display:block;margin-left:4px}';
-                    out[scheme].elements = look();
-                    sheet.textContent = '.page-x .map-jr-ctrl-group button{margin-left:7px;background:rgb(1,2,3)} .page-x .map-jr-ctrl-attrib a{color:rgb(4,5,6)}';
-                    el.classList.add('page-x');
-                    const b = el.querySelector('.map-jr-ctrl-group button'), a = el.querySelector('.map-jr-ctrl-attrib a');
-                    out[scheme].two = [getComputedStyle(b).marginLeft, getComputedStyle(b).backgroundColor, getComputedStyle(a).color].join('|');
-                    el.classList.remove('page-x');
-                    // A page rule with one class on a container (the group, the attribution) wins: those rules have no specificity.
-                    sheet.textContent = '.map-jr-ctrl-group,.maplibregl-ctrl-group{background:rgb(1,1,1)} .map-jr-ctrl-attrib,.maplibregl-ctrl-attrib{background:rgb(1,1,1)}';
-                    out[scheme].one = [getComputedStyle(el.querySelector('.map-jr-ctrl-group')).backgroundColor, getComputedStyle(el.querySelector('.map-jr-ctrl-attrib')).backgroundColor].join('|');
-                }
-                sheet.remove();
-                if (entry === 'host') m.destroy(); else m.remove();
-                el.remove();
-                return out;
-            }, entry);
-            const same = s => r[s].plain === r[s].elements, two = s => r[s].two === '7px|rgb(1, 2, 3)|rgb(4, 5, 6)' && r[s].one === 'rgb(1, 1, 1)|rgb(1, 1, 1)';
-            check(`[main] ${entry === 'host' ? 'createMap' : 'maplibre-compat'}: page rules for button, a, svg and div leave the controls, the compact attribution button and the popup close button unchanged, a page rule with two classes wins, and a page rule with one class on the group and the attribution wins, in light and dark (#1356)`,
-                same('light') && same('dark') && two('light') && two('dark') && /^\d/.test(r.light.plain), JSON.stringify(r));
-        }
-    }
+    await hostileStylesheet({page, mode});
     // Marker hit testing and events.
     const pt = await page.evaluate(() => window.map.project([-74.0060, 40.7127]));
     await page.mouse.move(pt.x, pt.y - 20);
@@ -122,6 +71,63 @@ export default async function demoMap({page, mode, workerCan}) {
     // (In Firefox the measurements show that a blocked page also stops the frames of a worker: 1 frame, as on the main thread.)
     else if (!workerCan || browserName === 'firefox') console.log(`INFO  [worker] not tested in this browser: keeps animating while the main thread is blocked (${frames} frames vs ${shared.mainFrames})`);
     else check('[worker] keeps animating while the main thread is blocked', frames > shared.mainFrames, `${frames} frames vs ${shared.mainFrames} on the main thread`);
+
+    // #4931: while a worker map eases for 6 s, the GPU stays within a few frames of its engine, so that a new map of the
+    // page gets its WebGL context. In Firefox with software GL the engine of the demo map queued about 300 frames for the
+    // GPU in a 6 s ease, and the context of a new worker came 7 to 23 s after it was asked for, when the GPU had drawn
+    // them: a new map waited as long for its first frame (#4350). The engine now waits for the GPU (`gpuBehind` in
+    // engine.ts). A worker with a context of its own, made before the ease, sends one small piece of GPU work at a time
+    // (a clear and a readPixels), and each answer comes when the GPU has done what was queued before it. The check counts
+    // the frames that the map reports while one piece waits. In Firefox without the fence the longest wait of an ease was
+    // 173 to 219 frames, and with the fence it is at most 2. In Chromium it is at most 3, also with CPU_THROTTLE=6 and two
+    // CPU burners, and with the GPU process on one busy core.
+    // (Until #4999 the check compared the time of the context of a new worker with the planned end of the ease. In
+    // Chromium the creation of a context waits several times for the GPU, each time behind the frame that the GPU draws,
+    // so that where software GL is slow the context came after the end of the ease with a GPU 1 to 3 frames behind, and
+    // with the main renderer too. The time of that context is in the detail.)
+    if (mode === 'worker' && workerCan) {
+        const order = await page.evaluate(async () => {
+            const m = window.map, waitFor = (test, ms) => new Promise(r => { const t0 = performance.now(), poll = () => test() || performance.now() - t0 > ms ? r() : setTimeout(poll, 50); poll(); });
+            // (The ease of the check before can still run: its end must not count as the end of this one.)
+            if (m.isMoving()) await new Promise(r => { m.once('moveend', r); m.stop(); setTimeout(r, 5000); });
+            const before = {center: m.getCenter(), zoom: m.getZoom(), bearing: m.getBearing(), pitch: m.getPitch()};
+            const gpuSrc = 'const gl = new OffscreenCanvas(8, 8).getContext("webgl2"); onmessage = () => { gl.clear(gl.COLOR_BUFFER_BIT); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); postMessage(0); }';
+            const gpuUrl = URL.createObjectURL(new Blob([gpuSrc], {type: 'text/javascript'})), gpu = new Worker(gpuUrl);
+            const ready = await Promise.race([new Promise(r => { gpu.onmessage = () => r(true); gpu.postMessage(0); }), new Promise(r => setTimeout(r, 15000, false))]);
+            // (The ease of the start view of the demo over Manhattan at zoom 14.3 is one that queued frames; one at zoom 15
+            // queued fewer.)
+            m.jumpTo({center: [-74.0065, 40.7085], zoom: 14.3, bearing: 0, pitch: 0});
+            await waitFor(() => m.areTilesLoaded() && !m.isMoving(), 15000);
+            const t0 = performance.now(), at = {}, renders = [], trips = [], now = () => Math.round(performance.now() - t0);
+            const onRender = () => renders.push(now());
+            m.on('render', onRender);
+            m.easeTo({center: [-73.99, 40.72], duration: 6000});
+            // (One piece of work at a time, from the start of the ease to its end. The last one is awaited after the end.)
+            let tripDone = Promise.resolve();
+            const trip = () => { if (at.moveend !== undefined || !ready) return; const sent = now(); tripDone = new Promise(r => { gpu.onmessage = () => { trips.push([sent, now()]); r(); setTimeout(trip, 50); }; }); gpu.postMessage(0); };
+            const ended = new Promise(r => m.once('moveend', () => r(at.moveend = now())));
+            trip();
+            // (A new worker asks for a context when the ease has drawn two frames.)
+            await new Promise(r => { const f = () => { if (renders.length >= 2) { m.off('render', f); r(); } }; m.on('render', f); setTimeout(r, 5000); });
+            const src = 'onmessage = () => { const gl = new OffscreenCanvas(8, 8).getContext("webgl2"); gl.clear(gl.COLOR_BUFFER_BIT); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); postMessage(0); }';
+            const url = URL.createObjectURL(new Blob([src], {type: 'text/javascript'})), w = new Worker(url);
+            const context = new Promise(r => { w.onmessage = () => r(at.context = now()); });
+            at.asked = now();
+            w.postMessage(0);
+            const late = new Promise(r => setTimeout(r, 40000, 'late'));
+            at.timedOut = await Promise.race([Promise.all([ended, context]).then(() => tripDone), late]) === 'late' || undefined;
+            m.off('render', onRender);
+            w.terminate(); URL.revokeObjectURL(url); gpu.terminate(); URL.revokeObjectURL(gpuUrl);
+            m.jumpTo(before);
+            // (The frames of a piece of work are the `render` events between the time that it was sent and its answer.)
+            const behind = trips.map(([a, b]) => renders.filter(t => t > a && t <= b).length);
+            return {ready, renders: renders.length, trips: trips.length, behind: Math.max(...behind), ...at, lastTrip: trips.at(-1)};
+        });
+        // (A reading needs the worker of the work, the frames of an ease and its end, and three answers.)
+        const read = order.ready && !order.timedOut && order.renders >= 5 && order.trips >= 3;
+        check('[worker] while a worker map eases for 6 s, the GPU stays within 8 frames of its engine, so a new worker of the page gets its WebGL context (#4931, #4350, #4999)',
+            read && order.context !== undefined && order.behind <= 8, (read ? '' : 'no reading (the GPU worker did not start, a step timed out after 40 s, or the ease drew fewer than 5 frames): ') + JSON.stringify(order));
+    }
 
     // #4063: on a slow page (a `render` listener that is busy for 40 ms, about 24 frames per second) the camera of the page
     // follows the drawn picture during a wheel zoom. In each `render` the red circle of the canvas is where `project()`
@@ -310,4 +316,95 @@ export default async function demoMap({page, mode, workerCan}) {
     check(`[${mode}] addImage accepts an SVG`, img === true, String(img));
     const arr = await page.evaluate(() => window.map.addImage('arr', {width: 1, height: 1, data: [255, 0, 0, 255]}).then(() => true, e => String(e)));
     check(`[${mode}] addImage accepts a plain array of pixels (#442)`, arr === true, String(arr));
+}
+
+    // #1356: each rule of the library's CSS that names an element (button, a, svg, path) has the specificity of one class, so element rules of the page (`button`, `a`,
+    // `svg`) leave the controls alone, and a page rule with two classes still wins. Both entries, light and dark.
+export async function hostileStylesheet({page, mode}) {
+    if (mode === 'main' && browserName === 'chromium') {
+        for (const entry of ['host', 'compat']) {
+            const r = await page.evaluate(async entry => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:100px;top:100px;width:600px;height:400px;z-index:1000'}));
+                const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, credit = '<a href="https://example.com/">credit</a>';
+                let m;
+                if (entry === 'host') {
+                    const {createMap} = await import('/dist/map-jr-gl.js'), {navigation} = await import('/dist/controls.js');
+                    m = createMap(el, {renderer: 'main', style, initialView: {center: [0, 0], zoom: 3}, controls: [navigation()], attribution: {compact: true, customAttribution: credit}});
+                    m.overlay(Object.assign(document.createElement('div'), {textContent: 'Popup'}), {lngLat: [0, 0], popup: true, onClose() {}});
+                } else {
+                    const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                    m = new mod.Map({container: el, renderer: 'main', attributionControl: false, style, center: [0, 0], zoom: 3});
+                    new mod.Popup().setLngLat([0, 0]).setText('Popup').addTo(m);
+                    m.addControl(new mod.NavigationControl(), 'top-right');
+                    m.addControl(new mod.AttributionControl({compact: true, customAttribution: credit}), 'bottom-right');
+                }
+                await new Promise(res => setTimeout(res, 500));
+                // Every element inside the container, found by walking it, so that a new element is covered without a change here.
+                // For each element the check reads the properties that a rule of the library's own stylesheet sets on it (a rule
+                // whose selector names `map-jr-` or `maplibregl-`, found with `matches()`, in the sheets of the page and the adopted sheets), as they were computed on a page with no
+                // CSS of its own. A page rule for an element name or for `*` must leave those values as they are. A property that
+                // no rule of the library sets (the width of a plain wrapper `div`, for example) is the page's to style.
+                const rules = [], unstable = new Set(), percent = new Set();
+                // (A property that any library rule, a nested one too, gives as `inherit`, `currentcolor` or a percentage has a
+                // result that follows the parent or its layout, which a page rule for `div` or `*` changes without a fault of the
+                // library. The check leaves that property out for all elements.)
+                const collect = list => {
+                    for (const r of list) {
+                        if (r.style) for (const k of r.style) { const v = r.style.getPropertyValue(k); if (/^(inherit|initial|currentcolor)$|%/i.test(v)) unstable.add(k); if (v.includes('%')) percent.add(k); }
+                        if (r.selectorText && /map-jr-|maplibregl-/.test(r.selectorText) && (/[.#\[\w*]/.test(r.selectorText.replace(/:where\((?:[^()]|\([^()]*\))*\)/g, '')) || /:where\((?:[^()]*[\s>+~])?[a-z][a-z0-9]*[\s,)]/.test(r.selectorText))) rules.push(r);
+                        if (r.cssRules) collect(r.cssRules);
+                    }
+                };
+                for (const s of [...document.styleSheets, ...document.adoptedStyleSheets]) { try { collect(s.cssRules); } catch { /* a sheet of another origin */ } }
+                const pathOf = e => { const p = []; for (; e !== el; e = e.parentElement) p.unshift(`${e.localName}${[...e.classList].map(c => '.' + c).join('')}[${[...e.parentElement.children].indexOf(e)}]`); return p.join('>'); };
+                const look = all => {
+                    const res = {};
+                    for (const e of el.querySelectorAll('*')) {
+                        const props = new Set();
+                        for (const r of rules) { let hit = false; try { hit = e.matches(r.selectorText); } catch { /* a selector this browser lacks */ } if (hit) for (const k of r.style) if (!(all ? percent : unstable).has(k)) props.add(k); }
+                        const cs = getComputedStyle(e);
+                        res[pathOf(e)] = Object.fromEntries([...props].map(k => [k, cs.getPropertyValue(k)]));
+                    }
+                    return res;
+                };
+                const diff = (a, b) => {
+                    const d = [];
+                    for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+                        if (!(k in a) || !(k in b)) { d.push(`${k}: ${k in a ? 'removed' : 'added'}`); continue; }
+                        for (const n in a[k]) if (a[k][n] !== b[k][n]) d.push(`${k} ${n}: ${a[k][n]} -> ${b[k][n]}`);
+                    }
+                    return d;
+                };
+                const out = {};
+                const sheet = document.head.appendChild(document.createElement('style'));
+                for (const scheme of ['light', 'dark']) {
+                    el.classList.toggle('map-jr-dark', scheme === 'dark');
+                    sheet.textContent = '';
+                    const plain = look(), plainAll = look(true); out[scheme] = {elements: Object.keys(plain).length, properties: Object.values(plain).reduce((n, o) => n + Object.keys(o).length, 0)};
+                    // Pass 1: the rules for element names only, compared on every property that a library rule sets, `inherit`, `currentcolor` and
+                    // values included, but not percentages, which follow the height of a wrapper `div` that a page `div` rule changes (a page `a{color:red}` must not recolor the attribution link).
+                    sheet.textContent = 'button{margin:0 0 8px 12px;padding:4px 10px;border:1px solid red;border-radius:0;background:red;width:99px;height:99px;display:block} a{color:red;text-decoration:underline;margin-left:5px;padding-left:5px;display:block} svg,div{width:50px;height:50px;display:block;margin-left:4px}';
+                    out[scheme].elementDiff = diff(plainAll, look(true));
+                    // Pass 2: also `img` and `*`, without the properties that follow the parent.
+                    sheet.textContent = 'button{margin:0 0 8px 12px;padding:4px 10px;border:1px solid red;border-radius:0;background:red;width:99px;height:99px;display:block} a{color:red;text-decoration:underline;margin-left:5px;padding-left:5px;display:block} svg,div{width:50px;height:50px;display:block;margin-left:4px} img{width:77px;height:77px;display:block;margin:9px;border:3px solid red;padding:5px} *{margin-left:6px;padding:3px;border:2px solid red;background:red;color:red;font:italic 30px serif;display:block;position:static;opacity:.5;box-sizing:content-box;width:88px;height:88px}';
+                    out[scheme].diff = diff(plain, look());
+                    sheet.textContent = '.page-x .map-jr-ctrl-group button{margin-left:7px;background:rgb(1,2,3)} .page-x .map-jr-ctrl-attrib a{color:rgb(4,5,6)}';
+                    el.classList.add('page-x');
+                    const b = el.querySelector('.map-jr-ctrl-group button'), a = el.querySelector('.map-jr-ctrl-attrib a');
+                    out[scheme].two = [getComputedStyle(b).marginLeft, getComputedStyle(b).backgroundColor, getComputedStyle(a).color].join('|');
+                    el.classList.remove('page-x');
+                    // A page rule with one class on a container (the group, the attribution) wins: those rules have no specificity.
+                    sheet.textContent = '.map-jr-ctrl-group,.maplibregl-ctrl-group{background:rgb(1,1,1)} .map-jr-ctrl-attrib,.maplibregl-ctrl-attrib{background:rgb(1,1,1)}';
+                    out[scheme].one = [getComputedStyle(el.querySelector('.map-jr-ctrl-group')).backgroundColor, getComputedStyle(el.querySelector('.map-jr-ctrl-attrib')).backgroundColor].join('|');
+                }
+                sheet.remove();
+                if (entry === 'host') m.destroy(); else m.remove();
+                el.remove();
+                return out;
+            }, entry);
+            const same = s => r[s].diff.length === 0 && r[s].elementDiff.length === 0, two = s => r[s].two === '7px|rgb(1, 2, 3)|rgb(4, 5, 6)' && r[s].one === 'rgb(1, 1, 1)|rgb(1, 1, 1)';
+            check(`[main] ${entry === 'host' ? 'createMap' : 'maplibre-compat'}: page rules for button, a, svg, div, img and * leave every element inside the container, the compact attribution button and the popup close button unchanged, a page rule with two classes wins, and a page rule with one class on the group and the attribution wins, in light and dark (#1356)`,
+                same('light') && same('dark') && two('light') && two('dark') && r.light.elements > 15 && r.light.properties > 100, JSON.stringify(r));
+        }
+    }
 }
