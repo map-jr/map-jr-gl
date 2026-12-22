@@ -1250,7 +1250,7 @@ the first view, writes the error to the console of the server, and emits it as `
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `terrain` | `object \| null` | | 3D terrain of the first view, as `terrain` of `renderFirstView`. |
-| `controlsOnly` | `boolean` | `false` | Whether the first view has only the controls and the attribution, with no picture, as `controlsOnly` of `renderFirstView`. |
+| `controlsOnly` | `boolean` | `false` | Whether the first view has only the controls and the attribution, with their style sheet, and no picture, as `controlsOnly` of `renderFirstView`. |
 | `width` | `number` | `800` | The width in CSS pixels that the map has on most screens. |
 | `height` | `number` | `500` | The height in CSS pixels that the map has on most screens. |
 | `overrides` | `false \| Record<string, `[`FirstViewOverrides`](#overrides)`>` | | Changes for the server render, for each id of a style layer, as `overrides` of `renderToSVG`. |
