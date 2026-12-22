@@ -33,10 +33,11 @@ test('state rebuild: a build of the layers that read feature state has their buf
     b.setFeatureState('s', {[`building|${building}`]: {hover: true}, [`transportation|${road}`]: {hover: true}});
     const part = toGL(await b.loadIR({...req, id: 2, again: true, state: {layers: ['lit', 'wide', 'tall'], changed: [`building|${building}`, `transportation|${road}`]}})).tile;
     const whole = toGL(await b.loadIR({...req, id: 3, again: true})).tile;
-    assert.deepEqual(Object.keys(part.layers).sort(), ['lit', 'tall', 'wide']);
+    // (The second batch of a building layer has its walls.)
+    assert.deepEqual(Object.keys(part.layers).sort(), ['lit', 'tall', 'tall\x001', 'wide']);
     assert.deepEqual(Object.keys(part.labels), []);
     assert.equal(part.same, undefined);
-    for (const id of ['lit', 'wide', 'tall']) same(part.layers[id], whole.layers[id], id);
+    for (const id of ['lit', 'wide', 'tall', 'tall\x001']) same(part.layers[id], whole.layers[id], id);
     // (The state shows in the buffers: the color of a building, the width of a road.)
     assert.ok(!Buffer.from(before.layers.lit.color!.buffer).equals(Buffer.from(whole.layers.lit.color!.buffer)));
     assert.ok(Object.keys(whole.layers).includes('water') && Object.keys(whole.labels).includes('names'));
