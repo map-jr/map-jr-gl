@@ -1,7 +1,8 @@
 # Globe
 
-The map can show the world as a globe, so that each country has its true size and shape. As the map zooms in to a city,
-the globe changes into a flat map.
+The map can show the world as a globe, so that each country has its true size and shape. The globe works as it does in
+MapLibre: as the map zooms in to a city, the globe changes into a flat map. Map Jr. also adds support for stars around
+the globe.
 
 ## Show the map as a globe
 
@@ -203,8 +204,8 @@ map.on('style.load', () => {
 />
 ```
 
-`star-intensity` goes from 0 for no stars to 1 for the brightest stars. The map also draws the Milky Way. Set
-`milky-way-intensity` to 0 to hide it. Map Jr. adds these three values to the `sky` of the MapLibre styles.
+`star-intensity` goes from 0 for no stars to 1 for the brightest stars. The map also draws the Milky Way.
+Its brightness, `milky-way-intensity`, is half of `star-intensity` by default. Set it to 0 to hide the Milky Way. Map Jr. adds these three values to the `sky` of the MapLibre styles.
 
 `sky` replaces the complete sky of the style. See [`sky`](../reference/description.md#sky) to find the other values,
 such as the color of the horizon.
@@ -500,38 +501,27 @@ export default function Globe() {
   attribution-compact
   style="height: 500px"
 ></map-jr>
+<button data-center="-74.0,40.7">New York</button>
+<button data-center="36.8,-1.3">Nairobi</button>
+<button data-center="139.7,35.7">Tokyo</button>
 <script type="module">
   import '@map-jr/map-jr-gl/element';
   import {defaultPin} from '@map-jr/map-jr-gl';
   import {globe, navigation} from '@map-jr/map-jr-gl/controls';
 
-  const cities = [
-    {name: 'New York', center: [-74.0, 40.7]},
-    {name: 'Nairobi', center: [36.8, -1.3]},
-    {name: 'Tokyo', center: [139.7, 35.7]},
-  ];
   const map = document.getElementById('map');
   map.sky = {'space-color': '#010b19', 'star-intensity': 0.6};
   map.controls = [navigation(), globe()];
 
-  map.addEventListener('map-ready', event => {
-    for (const city of cities)
-      event.detail.overlay(defaultPin(), {
-        lngLat: city.center,
-        anchor: 'bottom',
-      });
-  });
-
-  map.after(
-    ...cities.map(city => {
-      const button = document.createElement('button');
-      button.textContent = city.name;
-      button.addEventListener('click', () =>
-        map.map.moveTo({center: city.center, duration: 2000}),
-      );
-      return button;
-    }),
-  );
+  for (const button of document.querySelectorAll('button[data-center]')) {
+    const center = button.dataset.center.split(',').map(Number);
+    map.addEventListener('map-ready', () =>
+      map.map.overlay(defaultPin(), {lngLat: center, anchor: 'bottom'}),
+    );
+    button.addEventListener('click', () =>
+      map.map.moveTo({center, duration: 2000}),
+    );
+  }
 </script>
 ```
 <!-- example:globe:end -->

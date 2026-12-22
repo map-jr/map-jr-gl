@@ -1,12 +1,50 @@
 // Needs <div id="map" style="height: 500px"></div> on the page.
 import {Map, NavigationControl, TerrainControl} from '@map-jr/map-jr-gl/maplibre-compat';
 
-const relief = {source: 'terrarium', exaggeration: 1.5};
-let unit = 'm', meters = null;
+const relief = {source: 'dem', exaggeration: 1.5};
+const sources = {
+  // The height of the ground at each position.
+  dem: {
+    type: 'raster-dem',
+    tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'],
+    encoding: 'terrarium',
+    tileSize: 512,
+    maxzoom: 12,
+    attribution: '© Mapterhorn',
+  },
+  // A line every 100 meters, and a major line every 500 meters.
+  contours: {type: 'contour', source: 'dem', thresholds: {11: [100, 500]}},
+};
+const layers = [
+  {
+    id: 'heights',
+    type: 'color-relief',
+    source: 'dem',
+    paint: {
+      'color-relief-color': [
+        'interpolate', ['linear'], ['elevation'],
+        1500, '#b9d3a0', 2300, '#ece3b8', 3000, '#d3bfa6', 3800, '#ffffff',
+      ],
+    },
+  },
+  {
+    id: 'hills',
+    type: 'hillshade',
+    source: 'dem',
+    paint: {'hillshade-exaggeration': 0.2},
+  },
+  {
+    id: 'contour-lines',
+    type: 'line',
+    source: 'contours',
+    'source-layer': 'contours',
+    paint: {'line-color': '#8a6f55', 'line-width': ['match', ['get', 'level'], 1, 1.2, 0.4]},
+  },
+];
 
 const map = new Map({
   container: 'map',
-  style: 'https://styles.map-jr.org/1/elevation.json',
+  style: 'https://tiles.openfreemap.org/styles/positron',
   center: [7.6586, 45.9763],
   zoom: 12.4,
   pitch: 60,
@@ -16,26 +54,16 @@ const map = new Map({
 map.addControl(new NavigationControl());
 map.addControl(new TerrainControl(relief));
 map.on('style.load', () => {
+  for (const [id, source] of Object.entries(sources)) map.addSource(id, source);
   map.setTerrain(relief);
-  map.setGlobalStateProperty('elevation-unit', unit);
-});
-map.on('click', async event => {
-  meters = await map.queryElevation(event.lngLat);
-  showHeight();
+  // Draw the layers below the layer water of the style.
+  for (const layer of layers) map.addLayer(layer, 'water');
 });
 
-const button = document.createElement('button');
 const readout = document.createElement('p');
-map.getContainer().after(button, readout);
-
-function showHeight() {
-  const height = unit === 'm' ? meters : meters * 3.28084;
-  readout.textContent = meters === null ? 'Click the map to read a height.' : `Height: ${Math.round(height)} ${unit}`;
-  button.textContent = unit === 'm' ? 'Show feet' : 'Show meters';
-}
-button.addEventListener('click', () => {
-  unit = unit === 'm' ? 'ft' : 'm';
-  map.setGlobalStateProperty('elevation-unit', unit);
-  showHeight();
+readout.textContent = 'Click the map to read the height of the ground.';
+map.getContainer().after(readout);
+map.on('click', async event => {
+  const meters = await map.queryElevation(event.lngLat);
+  readout.textContent = `Height: ${Math.round(meters)} m`;
 });
-showHeight();

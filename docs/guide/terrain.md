@@ -1,13 +1,13 @@
 # 3D terrain
 
-A map can show mountains and valleys in 3D. The style Elevation has everything that this needs, and you can add 3D
-terrain to any other MapLibre style. The map can also shade the hills, draw contour lines, and tell you the height of
-the ground at a position.
+Map Jr. supports all the terrain features of MapLibre. A map can show mountains in 3D, shade the hills, color the ground
+by its height, and read the height at a position. Map Jr. also has built-in support for contour lines, which it draws
+from the same elevation data.
 
-## Show the mountains in 3D
+## Show mountains in 3D
 
-The style Elevation contains elevation data, which is the height of the ground at each position. Set a `pitch` to tilt
-the map, because a map that looks straight down shows little of the terrain:
+The Map Jr. style [Elevation](https://map-jr.org/styles) already includes 3D terrain, hill shading and contour lines. Set
+a `pitch` to tilt the map, because a map that looks straight down shows little of the terrain:
 
 **Map Jr**
 
@@ -71,7 +71,7 @@ export default function App() {
 Markers and labels stand on the ground. When a mountain is in front of them, a marker becomes faint and a label is
 hidden.
 
-## Make the mountains higher
+## Make mountains higher
 
 `terrain` replaces the terrain of the style. This code makes the mountains one and a half times as high as they are:
 
@@ -189,49 +189,9 @@ function MountainMap() {
 }
 ```
 
-## Show heights in meters
-
-The style Elevation draws contour lines, and it shows the heights of the lines and the peaks in feet. The style reads
-the unit from the global state `elevation-unit`:
-
-**Map Jr**
-
-```js uses=map [Map Jr]
-map.patch({globalState: {'elevation-unit': 'm'}});
-```
-
-**MapLibre**
-
-```js uses=map [MapLibre]
-map.on('style.load', () => {
-  map.setGlobalStateProperty('elevation-unit', 'm');
-});
-```
-
-**Vue**
-
-```vue uses=MapJr [Vue]
-<MapJr
-  map-style="https://styles.map-jr.org/1/elevation.json"
-  :global-state="{'elevation-unit': 'm'}"
-/>
-```
-
-**React**
-
-```jsx uses=MapJr [React]
-<MapJr
-  mapStyle="https://styles.map-jr.org/1/elevation.json"
-  globalState={{'elevation-unit': 'm'}}
-/>
-```
-
-To hide the contour lines, set the global state `contours` to `false`. See [Styles](https://map-jr.org/styles) to find
-the other settings of the style.
-
 ## Add 3D terrain to another style
 
-Most MapLibre styles have no elevation data. Add the data as a source of the type `raster-dem`, and use the name of this
+Most MapLibre styles have no elevation data, which is the height of the ground at each position. Add the data as a source of the type `raster-dem`, and use the name of this
 source in `terrain`. A `hillshade` layer draws light and shadow on the slopes:
 
 ```js
@@ -422,10 +382,10 @@ The result is the real height, whatever the `exaggeration` is. It is `null` wher
 [Query without a map](clicks-and-queries.md#query-without-a-map) to read a height in a script or on a server. See
 [Draw the elevation profile of a route](../recipes/route-profile.md) to read the heights along a line.
 
-## Example: the Matterhorn in feet or meters
+## Example: the Matterhorn with contour lines
 
-Click the map to read the height of the ground. The button below the map changes the unit for this height, for the peaks
-and for the contour lines. The control with the mountain turns the 3D terrain on and off.
+This map adds 3D terrain, colors, hill shading and contour lines to the style Positron, which has none of them. Click the
+map to read the height of the ground.
 
 <!-- example:terrain:start -->
 **Map Jr**
@@ -435,41 +395,79 @@ and for the contour lines. The control with the mountain turns the 3D terrain on
 import {createMap} from '@map-jr/map-jr-gl';
 import {navigation, terrain} from '@map-jr/map-jr-gl/controls';
 
-const relief = {source: 'terrarium', exaggeration: 1.5};
-let unit = 'm',
-  meters = null;
+const relief = {source: 'dem', exaggeration: 1.5};
+const sources = {
+  // The height of the ground at each position.
+  dem: {
+    type: 'raster-dem',
+    tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'],
+    encoding: 'terrarium',
+    tileSize: 512,
+    maxzoom: 12,
+    attribution: '© Mapterhorn',
+  },
+  // A line every 100 meters, and a major line every 500 meters.
+  contours: {type: 'contour', source: 'dem', thresholds: {11: [100, 500]}},
+};
+const layers = [
+  {
+    id: 'heights',
+    type: 'color-relief',
+    source: 'dem',
+    before: 'water',
+    paint: {
+      'color-relief-color': [
+        'interpolate',
+        ['linear'],
+        ['elevation'],
+        1500,
+        '#b9d3a0',
+        2300,
+        '#ece3b8',
+        3000,
+        '#d3bfa6',
+        3800,
+        '#ffffff',
+      ],
+    },
+  },
+  {
+    id: 'hills',
+    type: 'hillshade',
+    source: 'dem',
+    before: 'water',
+    paint: {'hillshade-exaggeration': 0.2},
+  },
+  {
+    id: 'contour-lines',
+    type: 'line',
+    source: 'contours',
+    'source-layer': 'contours',
+    before: 'water',
+    paint: {
+      'line-color': '#8a6f55',
+      'line-width': ['match', ['get', 'level'], 1, 1.2, 0.4],
+    },
+  },
+];
+
+const readout = document.createElement('p');
+readout.textContent = 'Click the map to read the height of the ground.';
+document.getElementById('map').after(readout);
 
 const map = createMap('map', {
-  style: 'https://styles.map-jr.org/1/elevation.json',
+  style: 'https://tiles.openfreemap.org/styles/positron',
   initialView: {center: [7.6586, 45.9763], zoom: 12.4, pitch: 60, bearing: 25},
+  sources,
   terrain: relief,
-  globalState: {'elevation-unit': unit},
+  layers,
   controls: [navigation(), terrain(relief)],
   attribution: {compact: true},
   onClick: async event => {
-    meters = await map.queryElevation(event.lngLat);
-    showHeight();
+    const meters = await map.queryElevation(event.lngLat);
+    readout.textContent = `Height: ${Math.round(meters)} m`;
   },
 });
-
-const button = document.createElement('button');
-const readout = document.createElement('p');
-document.getElementById('map').after(button, readout);
-
-function showHeight() {
-  const height = unit === 'm' ? meters : meters * 3.28084;
-  readout.textContent =
-    meters === null
-      ? 'Click the map to read a height.'
-      : `Height: ${Math.round(height)} ${unit}`;
-  button.textContent = unit === 'm' ? 'Show feet' : 'Show meters';
-}
-button.addEventListener('click', () => {
-  unit = unit === 'm' ? 'ft' : 'm';
-  map.patch({globalState: {'elevation-unit': unit}});
-  showHeight();
-});
-showHeight();
 ```
 
 **MapLibre**
@@ -482,13 +480,62 @@ import {
   TerrainControl,
 } from '@map-jr/map-jr-gl/maplibre-compat';
 
-const relief = {source: 'terrarium', exaggeration: 1.5};
-let unit = 'm',
-  meters = null;
+const relief = {source: 'dem', exaggeration: 1.5};
+const sources = {
+  // The height of the ground at each position.
+  dem: {
+    type: 'raster-dem',
+    tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'],
+    encoding: 'terrarium',
+    tileSize: 512,
+    maxzoom: 12,
+    attribution: '© Mapterhorn',
+  },
+  // A line every 100 meters, and a major line every 500 meters.
+  contours: {type: 'contour', source: 'dem', thresholds: {11: [100, 500]}},
+};
+const layers = [
+  {
+    id: 'heights',
+    type: 'color-relief',
+    source: 'dem',
+    paint: {
+      'color-relief-color': [
+        'interpolate',
+        ['linear'],
+        ['elevation'],
+        1500,
+        '#b9d3a0',
+        2300,
+        '#ece3b8',
+        3000,
+        '#d3bfa6',
+        3800,
+        '#ffffff',
+      ],
+    },
+  },
+  {
+    id: 'hills',
+    type: 'hillshade',
+    source: 'dem',
+    paint: {'hillshade-exaggeration': 0.2},
+  },
+  {
+    id: 'contour-lines',
+    type: 'line',
+    source: 'contours',
+    'source-layer': 'contours',
+    paint: {
+      'line-color': '#8a6f55',
+      'line-width': ['match', ['get', 'level'], 1, 1.2, 0.4],
+    },
+  },
+];
 
 const map = new Map({
   container: 'map',
-  style: 'https://styles.map-jr.org/1/elevation.json',
+  style: 'https://tiles.openfreemap.org/styles/positron',
   center: [7.6586, 45.9763],
   zoom: 12.4,
   pitch: 60,
@@ -498,58 +545,95 @@ const map = new Map({
 map.addControl(new NavigationControl());
 map.addControl(new TerrainControl(relief));
 map.on('style.load', () => {
+  for (const [id, source] of Object.entries(sources)) map.addSource(id, source);
   map.setTerrain(relief);
-  map.setGlobalStateProperty('elevation-unit', unit);
-});
-map.on('click', async event => {
-  meters = await map.queryElevation(event.lngLat);
-  showHeight();
+  // Draw the layers below the layer water of the style.
+  for (const layer of layers) map.addLayer(layer, 'water');
 });
 
-const button = document.createElement('button');
 const readout = document.createElement('p');
-map.getContainer().after(button, readout);
-
-function showHeight() {
-  const height = unit === 'm' ? meters : meters * 3.28084;
-  readout.textContent =
-    meters === null
-      ? 'Click the map to read a height.'
-      : `Height: ${Math.round(height)} ${unit}`;
-  button.textContent = unit === 'm' ? 'Show feet' : 'Show meters';
-}
-button.addEventListener('click', () => {
-  unit = unit === 'm' ? 'ft' : 'm';
-  map.setGlobalStateProperty('elevation-unit', unit);
-  showHeight();
+readout.textContent = 'Click the map to read the height of the ground.';
+map.getContainer().after(readout);
+map.on('click', async event => {
+  const meters = await map.queryElevation(event.lngLat);
+  readout.textContent = `Height: ${Math.round(meters)} m`;
 });
-showHeight();
 ```
 
 **Vue**
 
 ```vue [Vue]
 <script setup>
-import {computed, ref, useTemplateRef} from 'vue';
+import {ref, useTemplateRef} from 'vue';
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 import {navigation, terrain} from '@map-jr/map-jr-gl/controls';
 
-const relief = ref({source: 'terrarium', exaggeration: 1.5});
-const unit = ref('m');
-const meters = ref(null);
-const map = useTemplateRef('map');
-
+const relief = ref({source: 'dem', exaggeration: 1.5});
+const sources = {
+  // The height of the ground at each position.
+  dem: {
+    type: 'raster-dem',
+    tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'],
+    encoding: 'terrarium',
+    tileSize: 512,
+    maxzoom: 12,
+    attribution: '© Mapterhorn',
+  },
+  // A line every 100 meters, and a major line every 500 meters.
+  contours: {type: 'contour', source: 'dem', thresholds: {11: [100, 500]}},
+};
+const layers = [
+  {
+    id: 'heights',
+    type: 'color-relief',
+    source: 'dem',
+    before: 'water',
+    paint: {
+      'color-relief-color': [
+        'interpolate',
+        ['linear'],
+        ['elevation'],
+        1500,
+        '#b9d3a0',
+        2300,
+        '#ece3b8',
+        3000,
+        '#d3bfa6',
+        3800,
+        '#ffffff',
+      ],
+    },
+  },
+  {
+    id: 'hills',
+    type: 'hillshade',
+    source: 'dem',
+    before: 'water',
+    paint: {'hillshade-exaggeration': 0.2},
+  },
+  {
+    id: 'contour-lines',
+    type: 'line',
+    source: 'contours',
+    'source-layer': 'contours',
+    before: 'water',
+    paint: {
+      'line-color': '#8a6f55',
+      'line-width': ['match', ['get', 'level'], 1, 1.2, 0.4],
+    },
+  },
+];
 const controls = [
   navigation(),
   terrain({
-    source: 'terrarium',
+    source: 'dem',
     exaggeration: 1.5,
     onTerrainChange: value => (relief.value = value),
   }),
 ];
-const height = computed(() =>
-  Math.round(unit.value === 'm' ? meters.value : meters.value * 3.28084),
-);
+
+const map = useTemplateRef('map');
+const meters = ref(null);
 
 async function readHeight(event) {
   meters.value = await map.value.queryElevation(event.lngLat);
@@ -560,25 +644,23 @@ async function readHeight(event) {
   <div style="height: 500px">
     <MapJr
       ref="map"
-      map-style="https://styles.map-jr.org/1/elevation.json"
+      map-style="https://tiles.openfreemap.org/styles/positron"
       :initial-view="{
         center: [7.6586, 45.9763],
         zoom: 12.4,
         pitch: 60,
         bearing: 25,
       }"
+      :sources="sources"
       :terrain="relief"
-      :global-state="{'elevation-unit': unit}"
+      :layers="layers"
       :controls="controls"
       :attribution="{compact: true}"
       @click="readHeight"
     />
   </div>
-  <button @click="unit = unit === 'm' ? 'ft' : 'm'">
-    {{ unit === 'm' ? 'Show feet' : 'Show meters' }}
-  </button>
-  <p v-if="meters === null">Click the map to read a height.</p>
-  <p v-else>Height: {{ height }} {{ unit }}</p>
+  <p v-if="meters === null">Click the map to read the height of the ground.</p>
+  <p v-else>Height: {{ Math.round(meters) }} m</p>
 </template>
 ```
 
@@ -589,22 +671,72 @@ async function readHeight(event) {
 // A page of a Nuxt app whose nuxt.config.ts has modules:
 // ['@map-jr/map-jr-gl/nuxt'].
 
-const relief = ref({source: 'terrarium', exaggeration: 1.5});
-const unit = ref('m');
-const meters = ref(null);
-const map = useTemplateRef('map');
-
+const relief = ref({source: 'dem', exaggeration: 1.5});
+const sources = {
+  // The height of the ground at each position.
+  dem: {
+    type: 'raster-dem',
+    tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'],
+    encoding: 'terrarium',
+    tileSize: 512,
+    maxzoom: 12,
+    attribution: '© Mapterhorn',
+  },
+  // A line every 100 meters, and a major line every 500 meters.
+  contours: {type: 'contour', source: 'dem', thresholds: {11: [100, 500]}},
+};
+const layers = [
+  {
+    id: 'heights',
+    type: 'color-relief',
+    source: 'dem',
+    before: 'water',
+    paint: {
+      'color-relief-color': [
+        'interpolate',
+        ['linear'],
+        ['elevation'],
+        1500,
+        '#b9d3a0',
+        2300,
+        '#ece3b8',
+        3000,
+        '#d3bfa6',
+        3800,
+        '#ffffff',
+      ],
+    },
+  },
+  {
+    id: 'hills',
+    type: 'hillshade',
+    source: 'dem',
+    before: 'water',
+    paint: {'hillshade-exaggeration': 0.2},
+  },
+  {
+    id: 'contour-lines',
+    type: 'line',
+    source: 'contours',
+    'source-layer': 'contours',
+    before: 'water',
+    paint: {
+      'line-color': '#8a6f55',
+      'line-width': ['match', ['get', 'level'], 1, 1.2, 0.4],
+    },
+  },
+];
 const controls = [
   navigationControl(),
   terrainControl({
-    source: 'terrarium',
+    source: 'dem',
     exaggeration: 1.5,
     onTerrainChange: value => (relief.value = value),
   }),
 ];
-const height = computed(() =>
-  Math.round(unit.value === 'm' ? meters.value : meters.value * 3.28084),
-);
+
+const map = useTemplateRef('map');
+const meters = ref(null);
 
 async function readHeight(event) {
   meters.value = await map.value.queryElevation(event.lngLat);
@@ -615,25 +747,23 @@ async function readHeight(event) {
   <div style="height: 500px">
     <MapJr
       ref="map"
-      map-style="https://styles.map-jr.org/1/elevation.json"
+      map-style="https://tiles.openfreemap.org/styles/positron"
       :initial-view="{
         center: [7.6586, 45.9763],
         zoom: 12.4,
         pitch: 60,
         bearing: 25,
       }"
+      :sources="sources"
       :terrain="relief"
-      :global-state="{'elevation-unit': unit}"
+      :layers="layers"
       :controls="controls"
       :attribution="{compact: true}"
       @click="readHeight"
     />
   </div>
-  <button @click="unit = unit === 'm' ? 'ft' : 'm'">
-    {{ unit === 'm' ? 'Show feet' : 'Show meters' }}
-  </button>
-  <p v-if="meters === null">Click the map to read a height.</p>
-  <p v-else>Height: {{ height }} {{ unit }}</p>
+  <p v-if="meters === null">Click the map to read the height of the ground.</p>
+  <p v-else>Height: {{ Math.round(meters) }} m</p>
 </template>
 ```
 
@@ -644,34 +774,85 @@ import {useRef, useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 import {navigation, terrain} from '@map-jr/map-jr-gl/controls';
 
+const sources = {
+  // The height of the ground at each position.
+  dem: {
+    type: 'raster-dem',
+    tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'],
+    encoding: 'terrarium',
+    tileSize: 512,
+    maxzoom: 12,
+    attribution: '© Mapterhorn',
+  },
+  // A line every 100 meters, and a major line every 500 meters.
+  contours: {type: 'contour', source: 'dem', thresholds: {11: [100, 500]}},
+};
+const layers = [
+  {
+    id: 'heights',
+    type: 'color-relief',
+    source: 'dem',
+    before: 'water',
+    paint: {
+      'color-relief-color': [
+        'interpolate',
+        ['linear'],
+        ['elevation'],
+        1500,
+        '#b9d3a0',
+        2300,
+        '#ece3b8',
+        3000,
+        '#d3bfa6',
+        3800,
+        '#ffffff',
+      ],
+    },
+  },
+  {
+    id: 'hills',
+    type: 'hillshade',
+    source: 'dem',
+    before: 'water',
+    paint: {'hillshade-exaggeration': 0.2},
+  },
+  {
+    id: 'contour-lines',
+    type: 'line',
+    source: 'contours',
+    'source-layer': 'contours',
+    before: 'water',
+    paint: {
+      'line-color': '#8a6f55',
+      'line-width': ['match', ['get', 'level'], 1, 1.2, 0.4],
+    },
+  },
+];
+
 export default function Terrain() {
   const map = useRef(null);
-  const [relief, setRelief] = useState({
-    source: 'terrarium',
-    exaggeration: 1.5,
-  });
-  const [unit, setUnit] = useState('m');
+  const [relief, setRelief] = useState({source: 'dem', exaggeration: 1.5});
   const [meters, setMeters] = useState(null);
-  const height = Math.round(unit === 'm' ? meters : meters * 3.28084);
 
   return (
     <>
       <div style={{height: 500}}>
         <MapJr
           ref={map}
-          mapStyle="https://styles.map-jr.org/1/elevation.json"
+          mapStyle="https://tiles.openfreemap.org/styles/positron"
           initialView={{
             center: [7.6586, 45.9763],
             zoom: 12.4,
             pitch: 60,
             bearing: 25,
           }}
+          sources={sources}
           terrain={relief}
-          globalState={{'elevation-unit': unit}}
+          layers={layers}
           controls={[
             navigation(),
             terrain({
-              source: 'terrarium',
+              source: 'dem',
               exaggeration: 1.5,
               onTerrainChange: setRelief,
             }),
@@ -682,13 +863,10 @@ export default function Terrain() {
           }
         />
       </div>
-      <button onClick={() => setUnit(unit === 'm' ? 'ft' : 'm')}>
-        {unit === 'm' ? 'Show feet' : 'Show meters'}
-      </button>
       <p>
         {meters === null
-          ? 'Click the map to read a height.'
-          : `Height: ${height} ${unit}`}
+          ? 'Click the map to read the height of the ground.'
+          : `Height: ${Math.round(meters)} m`}
       </p>
     </>
   );
@@ -702,30 +880,83 @@ export default function Terrain() {
   import {mapJr} from '@map-jr/map-jr-gl/svelte';
   import {navigation, terrain} from '@map-jr/map-jr-gl/controls';
 
-  let map = null;
-  let relief = $state.raw({source: 'terrarium', exaggeration: 1.5});
-  let unit = $state('m');
-  let meters = $state(null);
-  const height = $derived(Math.round(unit === 'm' ? meters : meters * 3.28084));
-
+  let relief = $state.raw({source: 'dem', exaggeration: 1.5});
+  const sources = {
+    // The height of the ground at each position.
+    dem: {
+      type: 'raster-dem',
+      tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'],
+      encoding: 'terrarium',
+      tileSize: 512,
+      maxzoom: 12,
+      attribution: '© Mapterhorn',
+    },
+    // A line every 100 meters, and a major line every 500 meters.
+    contours: {type: 'contour', source: 'dem', thresholds: {11: [100, 500]}},
+  };
+  const layers = [
+    {
+      id: 'heights',
+      type: 'color-relief',
+      source: 'dem',
+      before: 'water',
+      paint: {
+        'color-relief-color': [
+          'interpolate',
+          ['linear'],
+          ['elevation'],
+          1500,
+          '#b9d3a0',
+          2300,
+          '#ece3b8',
+          3000,
+          '#d3bfa6',
+          3800,
+          '#ffffff',
+        ],
+      },
+    },
+    {
+      id: 'hills',
+      type: 'hillshade',
+      source: 'dem',
+      before: 'water',
+      paint: {'hillshade-exaggeration': 0.2},
+    },
+    {
+      id: 'contour-lines',
+      type: 'line',
+      source: 'contours',
+      'source-layer': 'contours',
+      before: 'water',
+      paint: {
+        'line-color': '#8a6f55',
+        'line-width': ['match', ['get', 'level'], 1, 1.2, 0.4],
+      },
+    },
+  ];
   const controls = [
     navigation(),
     terrain({
-      source: 'terrarium',
+      source: 'dem',
       exaggeration: 1.5,
       onTerrainChange: value => (relief = value),
     }),
   ];
+
+  let map = null;
+  let meters = $state(null);
   const description = $derived({
-    style: 'https://styles.map-jr.org/1/elevation.json',
+    style: 'https://tiles.openfreemap.org/styles/positron',
     initialView: {
       center: [7.6586, 45.9763],
       zoom: 12.4,
       pitch: 60,
       bearing: 25,
     },
+    sources,
     terrain: relief,
-    globalState: {'elevation-unit': unit},
+    layers,
     controls,
     attribution: {compact: true},
     onClick: async event => {
@@ -738,13 +969,10 @@ export default function Terrain() {
   use:mapJr={{description, ready: instance => (map = instance)}}
   style="height: 500px"
 ></div>
-<button onclick={() => (unit = unit === 'm' ? 'ft' : 'm')}
-  >{unit === 'm' ? 'Show feet' : 'Show meters'}</button
->
 <p>
   {meters === null
-    ? 'Click the map to read a height.'
-    : `Height: ${height} ${unit}`}
+    ? 'Click the map to read the height of the ground.'
+    : `Height: ${Math.round(meters)} m`}
 </p>
 ```
 
@@ -753,10 +981,10 @@ export default function Terrain() {
 ```html [<map-jr>]
 <!doctype html>
 <meta charset="utf-8" />
-<title>3D terrain with heights in feet or meters</title>
+<title>The Matterhorn with 3D terrain and contour lines</title>
 <map-jr
   id="map"
-  map-style="https://styles.map-jr.org/1/elevation.json"
+  map-style="https://tiles.openfreemap.org/styles/positron"
   center="7.6586,45.9763"
   zoom="12.4"
   pitch="60"
@@ -764,19 +992,75 @@ export default function Terrain() {
   attribution-compact
   style="height: 500px"
 ></map-jr>
-<button id="units">Show feet</button>
-<p id="readout">Click the map to read a height.</p>
+<p id="readout">Click the map to read the height of the ground.</p>
 <script type="module">
   import '@map-jr/map-jr-gl/element';
   import {navigation, terrain} from '@map-jr/map-jr-gl/controls';
 
-  const relief = {source: 'terrarium', exaggeration: 1.5};
-  let unit = 'm',
-    meters = null;
+  const relief = {source: 'dem', exaggeration: 1.5};
+  const sources = {
+    // The height of the ground at
+    // each position.
+    dem: {
+      type: 'raster-dem',
+      tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'],
+      encoding: 'terrarium',
+      tileSize: 512,
+      maxzoom: 12,
+      attribution: '© Mapterhorn',
+    },
+    // A line every 100 meters,
+    // and a major line every 500
+    // meters.
+    contours: {type: 'contour', source: 'dem', thresholds: {11: [100, 500]}},
+  };
+  const layers = [
+    {
+      id: 'heights',
+      type: 'color-relief',
+      source: 'dem',
+      before: 'water',
+      paint: {
+        'color-relief-color': [
+          'interpolate',
+          ['linear'],
+          ['elevation'],
+          1500,
+          '#b9d3a0',
+          2300,
+          '#ece3b8',
+          3000,
+          '#d3bfa6',
+          3800,
+          '#ffffff',
+        ],
+      },
+    },
+    {
+      id: 'hills',
+      type: 'hillshade',
+      source: 'dem',
+      before: 'water',
+      paint: {'hillshade-exaggeration': 0.2},
+    },
+    {
+      id: 'contour-lines',
+      type: 'line',
+      source: 'contours',
+      'source-layer': 'contours',
+      before: 'water',
+      paint: {
+        'line-color': '#8a6f55',
+        'line-width': ['match', ['get', 'level'], 1, 1.2, 0.4],
+      },
+    },
+  ];
 
+  const readout = document.getElementById('readout');
   const map = document.getElementById('map');
+  map.sources = sources;
   map.terrain = relief;
-  map.globalState = {'elevation-unit': unit};
+  map.layers = layers;
   map.controls = [
     navigation(),
     terrain({
@@ -787,24 +1071,8 @@ export default function Terrain() {
     }),
   ];
   map.addEventListener('map-click', async event => {
-    meters = await map.map.queryElevation(event.detail.lngLat);
-    showHeight();
-  });
-
-  const button = document.getElementById('units');
-  const readout = document.getElementById('readout');
-  function showHeight() {
-    const height = unit === 'm' ? meters : meters * 3.28084;
-    readout.textContent =
-      meters === null
-        ? 'Click the map to read a height.'
-        : `Height: ${Math.round(height)} ${unit}`;
-    button.textContent = unit === 'm' ? 'Show feet' : 'Show meters';
-  }
-  button.addEventListener('click', () => {
-    unit = unit === 'm' ? 'ft' : 'm';
-    map.globalState = {'elevation-unit': unit};
-    showHeight();
+    const meters = await map.map.queryElevation(event.detail.lngLat);
+    readout.textContent = `Height: ${Math.round(meters)} m`;
   });
 </script>
 ```

@@ -22,7 +22,8 @@ These never go into the user docs, however true they are:
 - a case that one application in a hundred meets
 - the warning or error for a mistake (the message already explains itself)
 - history, measurements, test evidence, issue numbers
-- what MapLibre GL JS does or lacks, except in `docs/migrate/` and `docs/reference/maplibre-*.md`
+- what MapLibre GL JS does or lacks, except in `docs/migrate/`, in `docs/reference/maplibre-*.md` and in the introduction of
+  a guide (see "Voice")
 - how the types are built ("extends", "is a union of")
 - what every developer assumes: an unknown key does nothing, a required field is required
 - Nuxt auto-imports
@@ -44,6 +45,12 @@ the reason when it helps the reader choose. [Markers and popups](guide/markers-a
 
 **Plan the page before you write it.** Do not edit the old page sentence by sentence. List what a reader comes to do, put
 the most common task first, and start with the least code that does it. Leave out what is not a step to one of those tasks.
+
+**Start from MapLibre.** When a guide is about a feature of MapLibre, its introduction says that the feature works as it
+does in MapLibre, and then names what Map Jr. adds. The rest of the page does not compare the two:
+
+> Map Jr. supports all the terrain features of MapLibre. […] Map Jr. also has built-in support for contour lines, which it
+> draws from the same elevation data.
 
 **Explain the code.** Most of a page is code, and the text exists to make it clear. Say what the reader is about to add.
 After the code, explain only the names that a newcomer cannot guess, and what happens without an option:
