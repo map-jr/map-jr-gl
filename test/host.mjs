@@ -3133,8 +3133,13 @@ for (const renderer of renderers) {
             // (moveTo ends the lock and the follow of the control; the description has no `follow`, so its onFollowEnd is not called. A click locks again.)
             const moved = await geoPage.evaluate(async () => { g.host.moveTo({center: [10.01, 40]}); await new Promise(r => setTimeout(r, 500)); const out = {state: g.state(), lng: g.lng(), ended: g.ended}; g.button().click(); return out; });
             await geoPage.waitForFunction(() => Math.abs(g.lng() - 10.002) < 1e-6 && g.state() === 'map-jr-ctrl-geolocate-active' && g.host.state.get().idle, null, {timeout: 10000}).catch(() => {});
-            // (Inertia carries the drag on a little.)
-            await geoPage.mouse.move(300, 200); await geoPage.mouse.down(); await geoPage.mouse.move(250, 200, {steps: 5}); await geoPage.mouse.move(200, 200, {steps: 5}); await geoPage.mouse.up();
+            // (The pointer rests until the map shows the whole drag, and then 250 ms more. A drag that is released at once goes on by its
+            // inertia, up to 1300 px as in MapLibre GL JS, and the distance depends on the time between the events, #4672.)
+            const lngDragged = 10.002 + 100 * 360 / (512 * 2 ** 15);
+            await geoPage.mouse.move(300, 200); await geoPage.mouse.down(); await geoPage.mouse.move(250, 200, {steps: 5}); await geoPage.mouse.move(200, 200, {steps: 5});
+            await geoPage.waitForFunction(lng => Math.abs(g.lng() - lng) < 1e-6, lngDragged, {timeout: 10000}).catch(() => {});
+            await geoPage.evaluate(() => new Promise(r => setTimeout(r, 250)));
+            await geoPage.mouse.up();
             await geoPage.waitForTimeout(800);
             const dragged = await geoPage.evaluate(async () => ({state: g.state(), lng: g.lng(), dot: (await g.row()).dot}));
             await geoPage.context().setGeolocation({latitude: 40, longitude: 10.004, accuracy: 50});
@@ -3149,7 +3154,7 @@ for (const renderer of renderers) {
                 first.state === 'map-jr-ctrl-geolocate-active' && Math.abs(first.dot - 300) < 1.5 && first.dotWidth > 10 && first.dotWidth < 16 && Math.abs(first.circle - radius) < 2 && first.elements === 0
                 && glide.mid.lng > 10.0002 && glide.mid.lng < 10.0018 && Math.abs(glide.end.lng - 10.002) < 1e-6 && Math.abs(glide.mid.dot - 300) < 2 && Math.abs(glide.end.dot - 300) < 1.5 && glide.state === 'map-jr-ctrl-geolocate-active'
                 && moved.state === 'map-jr-ctrl-geolocate-background' && Math.abs(moved.lng - 10.01) < 1e-6 && moved.ended === 0
-                && dragged.state === 'map-jr-ctrl-geolocate-background' && dragged.dot < 280 && dragged.dot > 150 && Math.abs(after.end.lng - dragged.lng) < 1e-9
+                && dragged.state === 'map-jr-ctrl-geolocate-background' && Math.abs(dragged.lng - lngDragged) < 1e-6 && Math.abs(dragged.dot - 200) < 1.5 && Math.abs(after.end.lng - dragged.lng) < 1e-9
                 && after.mid.dot > dragged.dot + 5 && after.mid.dot < dragged.dot + step - 5 && Math.abs(after.end.dot - dragged.dot - step) < 2 && after.ended === 0
                 && off.state === '' && off.dot === null && off.circle === 0,
                 JSON.stringify({first, glide, moved, dragged, after, off}));
