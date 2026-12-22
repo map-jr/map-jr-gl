@@ -276,7 +276,7 @@ try {
             const {page, problems, close} = await open(docsPage, {width: 390, height: 844});
             check('phone: no horizontal scroll on a docs page', await overflow(page) <= 0, (await overflow(page)) + ' px');
             await page.getByRole('button', {name: 'Open the menu'}).click();
-            const link = page.getByRole('dialog').getByRole('link', {name: 'The Svelte action and store', exact: true});
+            const link = page.getByRole('dialog').locator('a[href="/reference/svelte"]');
             await link.waitFor();
             await link.click();
             await page.waitForURL('**/reference/svelte');
