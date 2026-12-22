@@ -61,7 +61,7 @@ export default defineNuxtConfig({
 
 `LazyMapJr` is `MapJr` with the code of the map in a file of its own. With `hydrate-on-visible`, the browser loads
 that file and starts the map when the map comes into view, so a page with a map far down loads no map code before
-then. With the prop [`ssr`](vue.md#ssr), the page shows the first view from the server at once.
+then. With the prop [`ssr`](vue.md#ssr), the page shows the first view from the server.
 
 The Nitro server then
 fetches the style and the tiles while it renders the page, within the
@@ -70,7 +70,7 @@ fetches the style and the tiles while it renders the page, within the
 has no first view, and the map starts in the browser.
 
 `hydrate-on-visible` waits only for a map that the server rendered. A map that the browser creates (after a navigation, or when
-its place is known only in the browser) has nothing to hydrate, so it starts at once. For such a map, set the prop
+its place is known only in the browser) has nothing to hydrate, so it starts immediately. For such a map, set the prop
 [`start-on-visible`](vue.md#startonvisible): the map starts when its element is in the viewport, with `MapJr` or with `LazyMapJr`.
 
 The other exports of `@map-jr/map-jr-gl/vue` do not load the code of the map. A component that uses `MapOverlay`,
@@ -208,7 +208,7 @@ options of `defineCachedFunction` of Nitro:
   replaced archive at the same URL shows its old ranges until `maxAge` ends (give each version of an archive its own file
   name). A request with any other form of `Range`, such as several ranges, passes through.
 - **Memory.** The 64 MiB bound the stored data. They do not bound the memory of the requests in progress: each of those
-  holds a response of up to 8 MiB, and a server that renders many pages at once can use more.
+  holds a response of up to 8 MiB, and a server that renders many pages in parallel can use more.
 - **Tiles.** With `tiles: false`, the cache leaves out a URL whose
   path ends in three numbers (`/{z}/{x}/{y}`, with an optional `@2x` and extension), and a response of the type
   `application/x-protobuf` or `application/vnd.mapbox-vector-tile`. A tile URL of another form is kept. For the range reads of a PMTiles archive, `tiles: false` keeps the
@@ -470,6 +470,6 @@ Vitest without Nuxt, the `vi.mock` call is the same, and `mount` of `@vue/test-u
 
 - [Vue](vue.md) for the props, events and slots of the components.
 - [The `ssr` prop of `<MapJr>`](server.md#the-ssr-prop-of-mapjr) for the first view from the server.
-- [Create an image](../guide/server-rendering.md#create-an-image-for-an-email-or-a-link-preview) for `renderToImage` outside Nuxt.
+- [Create an image](../guide/server-rendering.md#create-an-image-file-for-an-email-or-a-link-preview) for `renderToImage` outside Nuxt.
 - [Show a static image of a map](../recipes/static-image.md) for `MapJrImage` in a page.
 - [Controls](../guide/controls.md) for the options of each control.

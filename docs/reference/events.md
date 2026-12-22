@@ -164,7 +164,7 @@ that the new canvas keeps:
 
 A map at rest fires no `movestart` and no `moveend` for the restart. An `easeTo` or `flyTo` that runs at the loss goes
 on in the new engine for the time that is left and fires one `moveend` at its end. When that time has run out before
-the restart, the camera goes to the target at once.
+the restart, the camera jumps to the target.
 
 A map that renders in a worker starts again on the main thread when the worker loses the context before its first
 frame or twice within 10 seconds, renders no frame for 5 seconds after a start, or later stops answering the map for

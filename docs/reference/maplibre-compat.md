@@ -332,7 +332,7 @@ With `diff: true`, the default, the map changes as little as it can:
 - Paint values that changed transition to the new values.
 - A custom layer stays in the new style.
 
-With `diff: false`, the new values apply at once, and the custom layers leave the map.
+With `diff: false`, the new values apply with no transition, and the custom layers leave the map.
 
 ```js
 import {Map} from '@map-jr/map-jr-gl/maplibre-compat';

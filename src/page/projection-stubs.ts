@@ -53,7 +53,7 @@ export function removeProjection(name: string): void { call(name); }
  * A file `.mjs`, or a script with a line that starts with `import` or `export`, runs as a module.
  * @param url The URL of the script, which can be a `blob:` URL.
  * @returns A promise that resolves when each tile worker that runs now has run the script, and rejects when one could
- * not. Before the first map, no tile worker runs, and the promise resolves at once: a failure then writes an error.
+ * not. Before the first map, no tile worker runs, and the promise resolves immediately: a failure then writes an error.
  */
 export function importScriptInWorkers(url: string | URL): Promise<void> { return crsLoaded().then(m => m.importScriptInWorkers(url)); }
 

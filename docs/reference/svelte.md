@@ -58,7 +58,7 @@ destroyed.
 
 With `startOnVisible: true` in the options, the map starts when `node` is in the viewport (an `IntersectionObserver` with its
 default margin), not when the action runs. The option is read once. Until the map starts, `ready` is not called, and a new
-`description` is kept for the start. A browser without `IntersectionObserver` starts the map at once.
+`description` is kept for the start. A browser without `IntersectionObserver` starts the map immediately.
 
 `ready` is the only way to reach the map, a [`MapInstance`](map.md#mapinstance) of the main API. Call its methods there:
 `map.listen(type, fn)` for an event of the map ([Events](events.md#mapevents)), and `map.overlay(element, options)`
@@ -126,7 +126,7 @@ mapState(map: MapInstance): {
 }
 ```
 
-Returns the state of `map` as a readable Svelte store. `subscribe` calls `fn` at once with the state, and again
+Returns the state of `map` as a readable Svelte store. `subscribe` calls `fn` with the state, and again
 after each change. In a component, read it with `$`: `$live.view.zoom`.
 
 | Parameter | Type | Description |

@@ -425,7 +425,7 @@ keeps the control.
 
 The pictures are 80 × 80 CSS pixels. Small maps that are hidden from the page draw them one after the other. They
 start when the map is first idle, or at the first click on the button if that comes earlier. The list opens with the
-labels at once and shows each picture when it is ready.
+labels and shows each picture when it is ready.
 
 The picture of an entry shows its `terrain`, and its `globalState` over the `globalState` of the application.
 
@@ -439,7 +439,7 @@ The picture of an entry shows its `terrain`, and its `globalState` over the `glo
 - **Drawing again.** The old pictures stay until the new ones replace them. The drawing stops after the current
   picture when the map moves, or when the list closes if the opening started it. It starts again at the next idle or
   the next opening.
-- **Removal.** Removing the control, or the map, removes the hidden map at once.
+- **Removal.** Removing the control, or the map, removes the hidden map.
 - **Place.** The controls of a corner stack in the order of `controls`. Write `styles()` first to put its button at
   the top of a top corner, as the examples do.
 - **Layout.** The list opens toward the middle of the map. Its entries form one column that scrolls when it is taller
@@ -542,7 +542,7 @@ custom(options: {
 
 Pass `element`, or `onAdd` with `onRemove`. When both are passed, the map uses `element`.
 
-- The element shows at once. It does not wait for the code of the other controls.
+- The element does not wait for the code of the other controls.
 - The map adds the class `map-jr-ctrl` to `element`, and an element without it receives no clicks. An assignment to
   `className` removes the class: add your own classes with `classList.add`.
 - The map keeps the element that it received first for a `key`. To show another element, pass it with a new `key`.

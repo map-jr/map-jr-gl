@@ -111,14 +111,14 @@ GL JS. This holds for `update`, `patch`, and in the compat entry for `setPaintPr
   moves between the values at the zoom of each frame.
 - A change of `text-translate` or `icon-translate` moves the labels in each frame. As in MapLibre GL JS, their boxes
   for collisions keep the translate of the last placement until the next placement, for example after a camera move.
-- These change at once: a value that depends on the feature (`get` or `feature-state`, before or after the change),
+- These change with no transition: a value that depends on the feature (`get` or `feature-state`, before or after the change),
   `*-pattern`, `line-dasharray`, and a value of any other type.
-- An icon halo of a symbol layer that had none (`icon-halo-width` from 0, or a first `icon-halo-color`) shows at
-  once.
+- An icon halo of a symbol layer that had none (`icon-halo-width` from 0, or a first `icon-halo-color`) shows with
+  no transition.
 - `idle` comes after the last transition ends.
 - `{duration: 0}` in `transition` or in a `*-transition` makes changes instant. In the compat entry, `setStyle` with
-  `diff: false` changes every value at once, as in MapLibre GL JS.
-- A new style that differs in more than its layers loads again, and its values change at once.
+  `diff: false` changes every value with no transition, as in MapLibre GL JS.
+- A new style that differs in more than its layers loads again, and its values change with no transition.
 
 ## `patch`
 
@@ -201,7 +201,7 @@ destroy(): void
 **Returns:** `void`.
 <!-- ref:MapInstance.destroy:end -->
 
-`destroy` can be called while the map loads. It removes the elements of [`overlay`](#overlay) at once, without the
+`destroy` can be called while the map loads. It removes the elements of [`overlay`](#overlay) without the
 closing animation of a popup, and it does not call `onClose`. After `destroy`:
 
 - [`queryFeatures`](#queryfeatures), [`querySource`](#querysource) and [`queryElevation`](#queryelevation) reject with
@@ -950,7 +950,7 @@ arrived, and then moves for the full `duration`. A flight also waits for the coa
   `preload` moves as an ease of 1 ms once the wait ends. A later `moveTo`, `fitBounds`, a new `view` or a gesture
   replaces the move, also during the wait.
 - **A move that ends another move.** A call that comes while a move of an earlier call or a gesture still runs,
-  including a move that waits for its tiles, ignores `preload` and starts at once.
+  including a move that waits for its tiles, ignores `preload`.
 - **With `preload()`.** A move resolves a running [`preload`](#preload) with `false`. Call `preload` early, and give the move
   `preload` too, so that it waits only for the tiles that have not arrived yet.
 
@@ -1266,7 +1266,7 @@ once(type: K): Promise<MapEvents[K]>
 **Returns:** `Promise<`[`MapEvents`](events.md#mapevents)`[K]>`. A promise of the event. It rejects when the map is destroyed first.
 <!-- ref:MapInstance.once:end -->
 
-`K` is the name of an event, as for [`listen`](#listen). `once('load')` on a map that has loaded resolves at once, with an event that has only `type` and `target`. So code
+`K` is the name of an event, as for [`listen`](#listen). `once('load')` on a map that has loaded resolves immediately, with an event that has only `type` and `target`. So code
 that waits for `load` need not read [`state.loaded`](state.md#mapstate) first.
 
 ```js

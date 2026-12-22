@@ -28,7 +28,7 @@ A field with the value `null` is the same as a field that you leave out. For [`t
 | [`terrain`](#terrain) | `TerrainSpecification \| null` | | 3D terrain from a raster-dem source, for example `{source: 'dem', exaggeration: 1.5}`, in place of the `terrain` of the style. |
 | [`sky`](#sky) | `SkySpecification \| null` | | The sky in place of the `sky` of the style: the gradient above the horizon, the fog on 3D terrain, the atmosphere of the globe and space with its stars, for example `{'sky-color': '#88c6fc'}`. |
 | [`light`](#light) | `LightSpecification \| null` | | The light in place of the `light` of the style: the light on `fill-extrusion` layers and the direction of the sun of the atmosphere of the globe, for example `{anchor: 'map', intensity: 0.6}`. |
-| [`transition`](#transition) | `TransitionSpecification \| null` | | The transition of changed paint values in place of the `transition` of the style, as `{duration, delay}` in milliseconds, for example `{duration: 0}` for changes at once. |
+| [`transition`](#transition) | `TransitionSpecification \| null` | | The transition of changed paint values in place of the `transition` of the style, as `{duration, delay}` in milliseconds, for example `{duration: 0}` for changes with no animation. |
 | [`fonts`](#fonts) | `FontFaces \| null` | | Web fonts for labels, by `text-font` name: a URL, or a list of `{url, 'unicode-range'}` as in `font-faces` of the style specification. |
 | [`initialView`](#initialview) | [`InitialView`](types.md#initialview)` \| null` | | The view when the map is created: a center, zoom, bearing, pitch and roll, or `bounds` to fit. |
 | [`view`](#view-and-onviewchange) | [`ViewInput`](types.md#viewinput)` \| null` | | A view that the application controls. |
@@ -110,13 +110,13 @@ The map compares styles by content, so a new object with the same content change
 other change, the map loads the new style. It then draws the map from the start, as when the map is created, and
 keeps the view and the other fields of the description.
 
-In the main entry (`@map-jr/map-jr-gl`), a raster layer that does not set `raster-fade-duration` shows a new tile at
-once, because the default is 0. The compat entry (`@map-jr/map-jr-gl/maplibre-compat`) fades the tile in over 300 ms,
+In the main entry (`@map-jr/map-jr-gl`), a raster layer that does not set `raster-fade-duration` shows a new tile with
+no fade, because the default is 0. The compat entry (`@map-jr/map-jr-gl/maplibre-compat`) fades the tile in over 300 ms,
 as MapLibre GL JS does.
 
 As in MapLibre GL JS, the fade belongs to the source: when the style loads, each source takes the
 `raster-fade-duration` of its last raster layer. A raster source that is added later (in `sources`, or by a change of
-`style` that the map applies in place) has no fade, so the tiles of its layers show at once. A change of
+`style` that the map applies in place) has no fade. A change of
 `raster-fade-duration` of a layer gives its source that value, and the source fades its next tiles with it.
 
 ### `StylePair`
@@ -181,7 +181,7 @@ empty. This also avoids the extra requests for the lower zoom levels.
 
 ### `preload`
 
-Loads the tiles of a source while its layers are hidden, so that a layer appears at once when you show it. Set
+Loads the tiles of a source while its layers are hidden, so that a layer appears without a delay when you show it. Set
 `preload: true` for a layer that people turn on with a button, such as traffic or relief shading. The default is `false`.
 
 ```js
@@ -415,7 +415,7 @@ const map = createMap('map', {
 });
 ```
 
-A change of `sky` changes the sky at once, with no transition, and does not load the style again. See [The root
+A change of `sky` changes the sky with no transition and does not load the style again. See [The root
 property `sky`](maplibre-differences.md#the-root-property-sky-setsky-getsky) for what the map draws of it.
 
 ## `light`
@@ -434,7 +434,7 @@ The type is `LightSpecification`, the `light` of the style specification: `ancho
 default `'viewport'`), `position` (`[radial, azimuthal, polar]`, default `[1.15, 210, 30]`), `color` (default
 `'#ffffff'`) and `intensity` (0 to 1, default 0.5).
 
-A change of `light` changes the light at once and does not load the style again.
+A change of `light` changes the light and does not load the style again.
 
 ## `transition`
 
@@ -1196,8 +1196,8 @@ overlay.setProps({
   object or function when `plugin()` has no `key`. An item with the same `key` keeps its first target, so a new
   target needs a new `key`. The map calls `onRemove`, or the function that the plugin
   returned, when the plugin leaves the list and when the map is destroyed.
-- **The map keeps the behavior of `@map-jr/map-jr-gl`.** The defaults of the main entry stay: a raster tile shows at
-  once, a GeoJSON source has a buffer of 16 pixels, `queryFeatures` answers with the current style, a glyph file that
+- **The map keeps the behavior of `@map-jr/map-jr-gl`.** The defaults of the main entry stay: a raster tile shows with
+  no fade, a GeoJSON source has a buffer of 16 pixels, `queryFeatures` answers with the current style, a glyph file that
   fails is an `error`, the attribution is compact only on a narrow map, and a gesture does not snap the map to north.
   The elements of the map also get the `maplibregl-*` class names, which the stylesheets of plugins select by.
 - **A map without plugins does not change.** The code of the compat entry loads only on a page that imports
@@ -1494,7 +1494,7 @@ of its east edge, such as `[[150, -50], [-120, 10]]`, crosses the antimeridian. 
 `renderWorldCopies: false` keeps the view inside -180 to 180 degrees of longitude, as `maxBounds` does with that box,
 and the map zooms in until the world fills the width of the view. No tiles of other copies of the world load, and
 markers and popups stay at the longitude that they were given. When `update` changes the field to `false`, the view
-moves inside at once. In `@map-jr/map-jr-gl/maplibre-compat`, `setRenderWorldCopies(false)` does not move the view, as
+moves inside. In `@map-jr/map-jr-gl/maplibre-compat`, `setRenderWorldCopies(false)` does not move the view, as
 in MapLibre GL JS: the next camera change keeps it inside.
 
 ## `loadingGrid`
@@ -1562,8 +1562,8 @@ createMap('map', {
 });
 ```
 
-In the Vue component, write `:interactive="{scrollZoom: false}"`. A change in `update` turns the gestures on or off at
-once: `false` also turns off a gesture that a plugin had enabled alone, and `true` turns on every gesture. An object
+In the Vue component, write `:interactive="{scrollZoom: false}"`. A change in `update` turns the gestures on or off:
+`false` also turns off a gesture that a plugin had enabled alone, and `true` turns on every gesture. An object
 that has the same keys as before changes nothing. In the development build, a key that is not a gesture, or a value
 that is not `true` or `false`, logs a warning once ([E2412](messages.md#e2412)). The element `<map-jr>` has the attribute `no-interactive` for
 `false`, and the property `interactive` takes an object.
@@ -1646,7 +1646,7 @@ See [Follow the dark mode of your site](../guide/color-scheme.md#follow-the-dark
 
 ## `locale`
 
-`locale` translates the texts of the controls, of the popup and of the hint of `cooperativeGestures`, and the `aria-label` of the canvas (`Map.Title`). A change of `locale` applies to the canvas label at once.
+`locale` translates the texts of the controls, of the popup and of the hint of `cooperativeGestures`, and the `aria-label` of the canvas (`Map.Title`). A change of `locale` applies to the canvas label.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';

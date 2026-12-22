@@ -246,7 +246,7 @@ it has loaded its first view. See [Without the picture](server.md#without-the-pi
 
 With `startOnVisible`, the component does not load the code of the map and does not start the map when it mounts. It waits
 until the element is in the viewport (an `IntersectionObserver` with its default margin), then loads the code and starts
-the map. The prop is read once, when the component mounts. A browser without `IntersectionObserver` starts the map at once.
+the map. The prop is read once, when the component mounts. A browser without `IntersectionObserver` starts the map immediately.
 
 Use it for a map that is far down the page, or for one of several maps on a page. In Nuxt,
 [`hydrate-on-visible`](nuxt.md#lazymapjr) of `LazyMapJr` waits only for a component that the server rendered. A map that the

@@ -636,7 +636,7 @@ export default function Sky() {
 - [`light`](../reference/description.md#light) of the description takes the place of the `light` of the style. It
   shades the sides of the `fill-extrusion` layer `building-3d` of the style. With `anchor: 'map'`, the light keeps its
   direction when the map turns.
-- A change of `sky` or `light` changes the map at once and does not load the style again. `null` removes the value of
+- A change of `sky` or `light` changes the map and does not load the style again. `null` removes the value of
   the style, and a description without the field gives the value of the style back.
 - The night sets `space-color` and `star-intensity`, which fill the sky above the horizon with the color of space and
   the stars. The map draws them behind the gradient of `sky-color` and `horizon-color`, so the night has a transparent

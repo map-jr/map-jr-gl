@@ -475,4 +475,4 @@ export default function Stores() {
 ## See also
 
 - [Every attribute, property and event](../reference/element.md)
-- [Render on the server](server-rendering.md), to put a picture of the map in the HTML
+- [Render on the server](server-rendering.md), to put an image of the map in the HTML

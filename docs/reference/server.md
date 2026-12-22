@@ -992,7 +992,7 @@ Without `controls`, the HTML has the credits in a plain box and no controls. Wit
   takes over. Until then the controls of the map are hidden, and they are in the same places as the markup.
 
 The buttons of the markup do nothing until the map takes over. The
-[guide](../guide/server-rendering.md#show-controls-and-dark-mode-in-the-picture) shows an example.
+[guide](../guide/server-rendering.md#show-controls-and-dark-mode-in-the-image) shows an example.
 
 **Returns** a promise of a [`FirstViewResult`](#firstviewresult). The promise rejects in the cases of
 [`renderToSVG`](#rendertosvg).
@@ -1238,7 +1238,7 @@ export default {
 ### Memory of a server that creates images
 
 A Node.js server that creates many images can use 400 MB of memory. On Linux, set the environment variable
-`MALLOC_ARENA_MAX=2` to use less, and limit how many renders run at once.
+`MALLOC_ARENA_MAX=2` to use less, and limit how many renders run in parallel.
 
 ### `ImageResult`
 

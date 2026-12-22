@@ -165,8 +165,8 @@ export default function BusMap() {
 `glide` is 1000. The bus then reaches each position when the next position arrives, and it moves without a stop. For a bus
 that sends a position every 5 seconds, set `glide` to 5000.
 
-The `id` of the feature tells the map which bus moved, so each bus needs an `id` that stays the same. You can send many
-buses at once, as a `FeatureCollection`.
+The `id` of the feature tells the map which bus moved, so each bus needs an `id` that stays the same. You can also send
+many buses together, as a `FeatureCollection`.
 
 ## Draw the path behind the point
 

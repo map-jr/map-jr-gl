@@ -204,8 +204,8 @@ Only `Zoom` renders again while people move the map. The value is `undefined` un
 
 ## Render the first view on the server with Next.js
 
-`renderFirstView` draws a picture of the map on the server, so people see the map before the script runs. Call
-`renderFirstView` in a server component, and pass the picture to `firstView`:
+`renderFirstView` draws an image of the map on the server, and the page shows it before the script runs. Call
+`renderFirstView` in a server component, and pass the image to `firstView`:
 
 ```jsx
 // app/page.jsx
@@ -228,9 +228,9 @@ export default async function Page() {
 }
 ```
 
-`firstViewOptions` takes the same fields as the props of the map, so that the picture and the map look the same. The `catch`
-keeps the page working when the server cannot load the style. See [Render on the server](server-rendering.md) to set the size of
-the picture, support dark mode and cache the picture.
+`firstViewOptions` takes the same fields as the props of the map, so that the image and the map look the same. The
+`catch` keeps the page working when the server cannot load the style. See [Render on the server](server-rendering.md) to
+set the size of the image, support dark mode and cache the image.
 
 ## Example: a store finder
 

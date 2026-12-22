@@ -34,3 +34,5 @@ This sentence goes on for far more words than any reader wants to hold in their 
 In the MapLibre code, use a marker.
 
 The compat entry has the API of another library.
+
+The map changes at once.

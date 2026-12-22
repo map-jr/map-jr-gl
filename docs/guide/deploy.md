@@ -30,9 +30,9 @@ Content-Security-Policy:
 you use another style. The map does its work in web workers, which start from `blob:` URLs. The map needs no `'unsafe-inline'` and no
 `'unsafe-eval'`.
 
-A picture from the server needs a nonce, because the picture has its own CSS. Set `nonce` in the description to the
-nonce of `style-src`. See [Loading](../reference/loading.md#content-security-policy) for Trusted Types and for every
-other directive.
+An image from the server needs a nonce, because the image has its own CSS. Set `nonce` in the description to the nonce
+of `style-src`. See [Loading](../reference/loading.md#content-security-policy) for Trusted Types and for every other
+directive.
 
 ## Load the library from a CDN
 
@@ -229,6 +229,6 @@ if (supported()) {
 
 ## See also
 
-- [Render on the server](server-rendering.md), to show a picture of the map before the script runs
+- [Render on the server](server-rendering.md), to show an image of the map before the script runs
 - [Size and speed](../reference/size-and-speed.md), for the size of each file
 - [Loading](../reference/loading.md), for every file that a map loads and every loading option

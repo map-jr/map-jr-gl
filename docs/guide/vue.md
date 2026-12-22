@@ -206,7 +206,7 @@ effect, because the map ignores a view that it had a moment ago.
 
 ## Render the first view on the server
 
-With `ssr`, the page from the server has a picture of the map, so people see the map before the script runs:
+With `ssr`, the page from the server shows an image of the map before the script runs:
 
 ```vue uses=MapJr
 <MapJr
@@ -216,12 +216,12 @@ With `ssr`, the page from the server has a picture of the map, so people see the
 />
 ```
 
-See [Render on the server](server-rendering.md) to set the size of the picture, support dark mode and cache the picture.
+See [Render on the server](server-rendering.md) to set the size of the image, support dark mode and cache the image.
 
 ### Load the map when people scroll to it, in Nuxt
 
-`LazyMapJr` with `hydrate-on-visible` loads the code of the map when the map comes into view. With `ssr`, people see the
-picture until then.
+`LazyMapJr` with `hydrate-on-visible` loads the code of the map when the map comes into view. With `ssr`, the page shows
+the image until then.
 
 ```vue nuxt
 <script setup>

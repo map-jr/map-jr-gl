@@ -223,7 +223,7 @@ export function ZoomToCity() {
 
 With `startOnVisible`, the component starts the map when its element is in the viewport (an `IntersectionObserver` with its default
 margin), not when it mounts. The prop is read once, at the mount. The map then starts with the props of the last render.
-A browser without `IntersectionObserver` starts the map at once. Until the map starts, `useMap()` returns `null`.
+A browser without `IntersectionObserver` starts the map immediately. Until the map starts, `useMap()` returns `null`.
 
 ### `firstView`
 
@@ -263,7 +263,7 @@ export default async function Page() {
 }
 ```
 
-See [Show a picture of the map](../guide/server-rendering.md#show-a-picture-of-the-map-while-the-page-loads) for the size of the render and how the page shows it.
+See [Show an image of the map](../guide/server-rendering.md#show-an-image-of-the-map-while-the-page-loads) for the size of the render and how the page shows it.
 
 To render the first view flat while the map keeps its 3D terrain, pass `terrain: null` in the second argument:
 `firstViewOptions({style, initialView, terrain}, {terrain: null})`. Without it, the first view takes the `terrain` of the

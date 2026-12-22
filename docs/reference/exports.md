@@ -741,7 +741,7 @@ importScriptInWorkers(url: string | URL): Promise<void>
 |---|---|---|---|
 | `url` **required** | `string \| URL` | | The URL of the script, which can be a `blob:` URL. |
 
-**Returns:** `Promise<void>`. A promise that resolves when each tile worker that runs now has run the script, and rejects when one could not. Before the first map, no tile worker runs, and the promise resolves at once: a failure then writes an error.
+**Returns:** `Promise<void>`. A promise that resolves when each tile worker that runs now has run the script, and rejects when one could not. Before the first map, no tile worker runs, and the promise resolves immediately: a failure then writes an error.
 <!-- ref:MainExports.importScriptInWorkers:end -->
 
 The workers of this library have one function for such a script, as in MapLibre GL JS 6:

@@ -232,7 +232,7 @@ export interface InitialView extends ViewInput {
 /** The argument of `moveTo`: a view or `bounds` as in `InitialView`, and how the camera moves there. */
 export interface MoveToOptions extends InitialView {
     /**
-     * The duration of the animation in milliseconds. `0` moves the camera at once. With `fly`, a missing `duration` follows from the distance.
+     * The duration of the animation in milliseconds. `0` moves the camera with no animation. With `fly`, a missing `duration` follows from the distance.
      * @default 0
      */
     duration?: number;
@@ -409,7 +409,7 @@ export interface MapDescription extends MapSetup {
     light?: LightSpecification | null;
     /**
      * The transition of changed paint values in place of the `transition` of the style, as `{duration, delay}` in
-     * milliseconds, for example `{duration: 0}` for changes at once. Without this field, the map uses the `transition` of
+     * milliseconds, for example `{duration: 0}` for changes with no animation. Without this field, the map uses the `transition` of
      * the style. As with `terrain`, `null` removes the `transition` of the style, which gives `{duration: 300, delay: 0}`.
      */
     transition?: TransitionSpecification | null;
@@ -541,7 +541,7 @@ export interface MapDescription extends MapSetup {
     /**
      * Whether copies of the world are drawn beside it, as in MapLibre GL JS. With `false`, the view stays inside -180 to
      * 180 degrees of longitude, no tiles of other copies load, and markers and popups stay at the longitude that they were given.
-     * A change to `false` in `update` moves the view inside at once.
+     * A change to `false` in `update` moves the view inside.
      * @default true
      */
     renderWorldCopies?: boolean | null;
@@ -1140,7 +1140,7 @@ export interface MapInstance {
      */
     listen<K extends keyof MapEvents>(type: K, fn: (event: MapEvents[K]) => void): () => void;
     /**
-     * Waits for the next event of a type of `MapEvents`. On a map that has loaded, `once('load')` resolves at once.
+     * Waits for the next event of a type of `MapEvents`. On a map that has loaded, `once('load')` resolves immediately.
      * @param type The name of the event.
      * @returns A promise of the event. It rejects when the map is destroyed first.
      */

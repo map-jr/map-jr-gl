@@ -1,11 +1,11 @@
 # Render on the server
 
-Map Jr. also draws MapLibre styles on the server, without a browser. Your page can then show a picture of the map at
-once, before its script runs. Your server can also create map images for emails and link previews.
+Map Jr. also draws MapLibre styles on the server, without a browser. Your page can then show an image of the map before
+its script runs. Your server can also create image files for emails and link previews.
 
-## Show a picture of the map while the page loads
+## Show an image of the map while the page loads
 
-The server puts the picture into the HTML of the page. When the map has loaded, it replaces the picture in the same
+The server puts the image into the HTML of the page, as SVG. When the map has loaded, it replaces the image in the same
 place:
 
 **Map Jr**
@@ -17,17 +17,14 @@ const description = {
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
   initialView: {center: [-73.995, 40.72], zoom: 11.5},
 };
-const library = 'https://unpkg.com/@map-jr/map-jr-gl@0.16.0/dist/map-jr-gl.js';
 
-// Returns the HTML of the page. Send it from a route of your server.
+// Returns the HTML of the page. Your script /app.js calls
+// createMap('map', description) with the same description.
 export async function renderPage() {
   const {html} = await renderFirstView(firstViewOptions(description));
   return `<!doctype html>
     <div id="map" style="position: relative; height: 400px">${html}</div>
-    <script type="module">
-      import {createMap} from '${library}';
-      createMap('map', ${JSON.stringify(description)});
-    </script>`;
+    <script type="module" src="/app.js"></script>`;
 }
 ```
 
@@ -36,27 +33,19 @@ export async function renderPage() {
 ```js [MapLibre]
 import {renderFirstView} from '@map-jr/map-jr-gl/server';
 
-const style = 'https://styles.map-jr.org/1/elevation-zero.json';
-const center = [-73.995, 40.72];
-const zoom = 11.5;
-const files = 'https://unpkg.com/@map-jr/map-jr-gl@0.16.0/dist/';
-
-// Returns the HTML of the page. Send it from a route of your server.
+// Returns the HTML of the page. Your script /app.js creates the map in #map
+// with the same style, center and zoom.
 export async function renderPage() {
   const {html} = await renderFirstView({
-    style,
-    center,
-    zoom,
+    style: 'https://styles.map-jr.org/1/elevation-zero.json',
+    center: [-73.995, 40.72],
+    zoom: 11.5,
     width: 800,
     height: 400,
   });
-  const options = {container: 'map', style, center, zoom};
   return `<!doctype html>
     <div id="map" style="position: relative; height: 400px">${html}</div>
-    <script type="module">
-      import {Map} from '${files}map-jr-gl-maplibre-compat.js';
-      new Map(${JSON.stringify(options)});
-    </script>`;
+    <script type="module" src="/app.js"></script>`;
 }
 ```
 
@@ -98,16 +87,16 @@ export default async function Page() {
 }
 ```
 
-`firstViewOptions` turns the description of the map into the options of the render, so that the picture and the map look
+`firstViewOptions` turns the description of the map into the options of the render, so that the image and the map look
 the same. Pass it every field that changes the look of the map, such as `data` and `layers`. The container of the map
 needs `position: relative`, which `MapJr` sets itself.
 
 See [Svelte](svelte.md#render-the-first-view-on-the-server-with-sveltekit) to do this with SvelteKit. See
-[`renderElement`](../reference/server.md#renderelement) to write a `<map-jr>` element with a picture.
+[`renderElement`](../reference/server.md#renderelement) to write a `<map-jr>` element with an image.
 
-## Set the size of the picture
+## Set the size of the image
 
-The picture is 800 by 500 pixels by default. Set the size that the map has on most screens:
+The image is 800 by 500 pixels by default. Set the size that the map has on most screens:
 
 **Map Jr**
 
@@ -129,13 +118,15 @@ const {html} = await renderFirstView(
 />
 ```
 
-A container that is smaller than the picture shows the middle of it. A larger container enlarges the picture, so the map
-seems to zoom out when it replaces the picture.
+A smaller container shows the middle of the image, and a larger container enlarges the image. With `bounds` in
+`initialView`, the map starts with the same view as the image at every size. With `center` and `zoom`, a map that is
+larger than the image shows a larger area than the image did. Use `bounds`, or set the size of the largest container, to
+avoid this change.
 
-## Show controls and dark mode in the picture
+## Show controls and dark mode in the image
 
-The picture shows the controls of the description, in the places that they have on the map. With `colorScheme: 'auto'`,
-the picture has light and dark colors, and the browser shows the right ones at once:
+The image shows the controls of the description, in the places that they have on the map. With `colorScheme: 'auto'`,
+the image has light and dark colors, and the browser shows the right ones before the script runs:
 
 ```js
 import {navigation} from '@map-jr/map-jr-gl/controls';
@@ -153,8 +144,8 @@ In Vue and React, pass the same fields as props. When your site sets dark mode w
 
 ## Send the page when the render is slow or fails
 
-The page waits until the picture is ready. Set `timeout` to limit this time, in milliseconds, and send the page without
-the picture when the render fails. The map then appears when its script has loaded it:
+The page waits until the image is ready. Set `timeout` to limit this time, in milliseconds, and send the page without
+the image when the render fails. The map then appears when its script has loaded it:
 
 **Map Jr**
 
@@ -172,7 +163,7 @@ const {html} = await renderFirstView(
 **Vue**
 
 ```vue uses=MapJr [Vue]
-<!-- MapJr leaves the picture out when the render fails. -->
+<!-- MapJr leaves the image out when the render fails. -->
 <MapJr
   :ssr="{timeout: 3000}"
   map-style="https://styles.map-jr.org/1/elevation-zero.json"
@@ -180,9 +171,9 @@ const {html} = await renderFirstView(
 />
 ```
 
-## Cache the picture
+## Cache the image
 
-A render with the same options gives the same picture, so the server can render it once and keep it. The example at the
+A render with the same options gives the same image, so the server can render it once and keep it. The example at the
 end of this page does this. In Nuxt and Next.js, you can cache the files that a render loads:
 
 **Nuxt**
@@ -212,10 +203,10 @@ const {html} = await renderFirstView(
 See [Cache the requests of the server render](../reference/nuxt.md#cache-the-requests-of-the-server-render) to choose
 the storage in Nuxt.
 
-## Make the picture smaller
+## Reduce the size of the HTML
 
-A style with many details makes the HTML larger. `tileZoomOffset` draws the picture from the tiles of a lower zoom level,
-which contain fewer details. The map itself still loads all details:
+The image is part of the HTML, so a style with many details makes the page larger. `tileZoomOffset` draws the image from
+the tiles of a lower zoom level, which contain fewer details. The map itself still loads all details:
 
 ```js uses=description
 import {firstViewOptions, renderFirstView} from '@map-jr/map-jr-gl/server';
@@ -227,10 +218,10 @@ const {html} = await renderFirstView(
 );
 ```
 
-The option `overrides` hides or simplifies one layer in the picture. See [Tune the first view](https://map-jr.org/ssr) to
+The option `overrides` hides or simplifies one layer in the image. See [Tune the first view](https://map-jr.org/ssr) to
 find the largest layers of your style and to create the `overrides` for them.
 
-## Create an image for an email or a link preview
+## Create an image file for an email or a link preview
 
 `renderToImage` creates a JPEG, WebP or PNG image. It uses the library Takumi to turn the map into pixels:
 
@@ -312,16 +303,17 @@ async function download() {
 
 `inlineImages` puts the icons and the raster tiles into the file, so that the file works offline.
 
-## Show markers in the picture
+## Show markers in the image
 
 The server draws the style, `data` and `layers`. Markers and popups that are HTML elements appear when the map replaces
-the picture. To show a marker in the picture too, draw the marker as an icon in a layer. See
+the image. To show a marker in the image too, draw the marker as an icon in a layer. See
 [Icons and labels](images-and-fonts.md) to add an icon.
 
 ## Example: a server for a page with a map
 
-This Node.js server uses the steps above: a picture with controls and dark mode, a time limit, and a cache. Save the
-code as `server.js`, install `@map-jr/map-jr-gl`, and run `node server.js`.
+This Node.js server uses the steps above: an image with controls and dark mode, a time limit, and a cache. Save the code
+as `server.js`, install `@map-jr/map-jr-gl`, and run `node server.js`. The example has no build step, so the browser
+loads Map Jr. from the CDN unpkg. In an app with a build step, import Map Jr. from `@map-jr/map-jr-gl` as usual.
 
 ```js
 import {createServer} from 'node:http';
@@ -334,11 +326,11 @@ const description = {
   initialView: {center: [-73.995, 40.72], zoom: 11.5},
   colorScheme: 'auto',
 };
-let picture = '';
+let image = '';
 
 async function renderPage() {
-  // Render the picture once. After a failure, try again at the next request.
-  picture ||= await renderFirstView(
+  // Render the image once. After a failure, try again at the next request.
+  image ||= await renderFirstView(
     firstViewOptions(
       {...description, controls: [navigation()]},
       {width: 1200, height: 500, timeout: 3000},
@@ -353,7 +345,7 @@ async function renderPage() {
   return `<!doctype html>
     <meta name="viewport" content="width=device-width">
     <title>New York</title>
-    <div id="map" style="position: relative; height: 500px">${picture}</div>
+    <div id="map" style="position: relative; height: 500px">${image}</div>
     <script type="module">
       import {createMap} from '${files}map-jr-gl.js';
       import {navigation} from '${files}controls.js';

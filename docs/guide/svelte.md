@@ -178,7 +178,7 @@ See [the state of the map](../reference/state.md#mapstate) for the other values.
 
 ## Render the first view on the server with SvelteKit
 
-`renderFirstView` draws a picture of the map on the server, so people see the map before the script runs. Put the
+`renderFirstView` draws an image of the map on the server, and the page shows it before the script runs. Put the
 description in a file next to the page, because the server and the page both use it:
 
 ```js
@@ -216,8 +216,9 @@ export async function load() {
 </div>
 ```
 
-The picture needs an element with `position: relative`. The `catch` keeps the page working when the server cannot load the
-style. See [Render on the server](server-rendering.md) to set the size of the picture, support dark mode and cache the picture.
+The image needs an element with `position: relative`. The `catch` keeps the page working when the server cannot load the
+style. See [Render on the server](server-rendering.md) to set the size of the image, support dark mode and cache the
+image.
 
 ## Example: a store finder
 

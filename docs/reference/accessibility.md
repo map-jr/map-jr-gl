@@ -77,7 +77,7 @@ To move the focus into such a popup, give an element of its content `tabindex="0
 
 | Setting of the system | What the map does |
 |---|---|
-| `prefers-reduced-motion: reduce` | A camera animation with a `duration` shows the new view at once. The animation of a popup follows the same setting. In `@map-jr/map-jr-gl/maplibre-compat`, `essential: true` keeps the animation. |
+| `prefers-reduced-motion: reduce` | A camera animation with a `duration` jumps to the new view. The animation of a popup follows the same setting. In `@map-jr/map-jr-gl/maplibre-compat`, `essential: true` keeps the animation. |
 | `forced-colors: active` | The controls, the attribution, the scale and popups have a border in the system text color. A focused button has an outline in the system highlight color. |
 | `prefers-contrast: more` | The attribution has an opaque background, and the groups of controls have a black outline. |
 
