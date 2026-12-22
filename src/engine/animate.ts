@@ -11,7 +11,7 @@ import {EXTENT, GEOJSON_LAYER, latFromMerc, lngFromMerc, mercX, mercY, type Proj
 import {type EngineTransform as Transform} from '../geo/engine-transform.ts';
 import {compileProp, warnOnce, type Feature, type Prop} from '../style/expr.ts';
 import {SPEC, blend, ease, mapTranslate, type CompiledLayer, type LayerAnimation} from '../style/style.ts';
-import {FULL_CLIP, placeLabels, CollisionGrid, type Placed, type RenderItem} from '../labels/placement.ts';
+import {FULL_CLIP, liftOf, placeLabels, CollisionGrid, type Placed, type RenderItem} from '../labels/placement.ts';
 import {symbolSrc} from '../labels/symbol-src.ts';
 import {buildTile, toGL, type LabelSrc} from '../tiles/tile.ts';
 import type {Command} from './engine.ts';
@@ -331,16 +331,26 @@ function turned(q: Prop, zoom: number, a: LiveAt): number {
  * way while the point moves.
  */
 export function liveLabels(this: any, tr: Transform, live: Map<string, LiveAt[]>, labels: Placed[]) {
-    const layers = (this.layers as CompiledLayer[]).filter(L => L.type === 'symbol' && live.has(L.source!));
+    const layers = (this.layers as CompiledLayer[]).filter(L => L.type === 'symbol' && live.has(L.source!) && L.visible && tr.zoom >= L.minzoom && tr.zoom < L.maxzoom);
     this.liveShown = undefined;
     if (!layers.length) return;
     // (Each label has its point in `of`, by the number in `at`, so that the queries of engine-query.ts find the point of a box: #4472.)
     const of: {L: CompiledLayer; a: LiveAt}[] = [];
-    const zoom = tr.zoom, z = Math.max(0, Math.floor(zoom)), n = 2 ** z, ctx = {zoom, f: null as Feature | null};
+    const zoom = tr.zoom, z = Math.max(0, Math.floor(zoom)), n = 2 ** z, ctx = {zoom, f: null as Feature | null}, pt: [number, number, number] = [0, 0, 0];
     const items = new Map<string, RenderItem<{labels: Record<string, LabelSrc[]>; z: number}>>();
     for (const L of layers) for (const a of live.get(L.source!)!) {
         ctx.f = a.f;
         if (L.filter && !L.filter(ctx)) continue;
+        // (The place of the point in the world of the map's projection, as in `drawLive`, in the copy of the world that is nearest to the center.)
+        const lng = lngFromMerc(a.x), lat = latFromMerc(a.y), px = tr.proj.x(lng, lat), x = px * n, y = tr.proj.y(lng, lat) * n, w = Math.round(tr.mx - px), tx = Math.floor(x), ty = Math.floor(y), key = `${z}/${tx}/${ty}`;
+        const id = {z, x: tx, y: ty, w, key}, at: Pick<LabelSrc, 'x' | 'y' | 'lift' | 'liftAbs'> = {x: (x - tx) * EXTENT, y: (y - ty) * EXTENT};
+        // (`symbol-height-offset` and `symbol-height-anchor`, as for a symbol of a tile: see `LabelSrc.lift`.)
+        const liftAbs = L.p.liftFrom.eval(zoom) === 'absolute' || undefined;
+        if (liftAbs || L.p.lift.dd || L.p.lift.eval(zoom)) { at.lift = +L.p.lift.eval(zoom, a.f) || 0; at.liftAbs = liftAbs; }
+        // (`placing` leaves out a label whose anchor is more than 300 px out of the view, its `margin` and its `band`. The values of
+        // such a point are not worked out: they were most of the time of a frame with hundreds of points out of the view.)
+        const [sx, sy] = tr.projectTile(id, at.x, at.y, liftOf(tr, id, at as LabelSrc), pt);
+        if (sx < -300 || sx > tr.width + 300 || sy < -300 || sy > tr.height + 300) continue;
         const l = symbolSrc(L.p, a.f, zoom, z, z + 1, false, `layer "${L.id}"`, this.slots), ic = l?.icon;
         if (!l) continue;
         if (l.text && !(l.overlap && l.ignore)) {
@@ -350,17 +360,11 @@ export function liveLabels(this: any, tr: Transform, live: Map<string, LiveAt[]>
         }
         if (ic) { ic.overlap = ic.ignore = true; if (a.ends) ic.rotate = turned(L.p.iconRotate, zoom, a); }
         if (a.ends) l.rotate = turned(L.p.rotate, zoom, a) * Math.PI / 180;
-        // (`symbol-height-offset` and `symbol-height-anchor`, as for a symbol of a tile: see `LabelSrc.lift`.)
-        const liftAbs = L.p.liftFrom.eval(zoom) === 'absolute' || undefined;
-        if (liftAbs || L.p.lift.dd || L.p.lift.eval(zoom)) { l.lift = +L.p.lift.eval(zoom, a.f) || 0; l.liftAbs = liftAbs; }
-        // (The place of the point in the world of the map's projection, as in `drawLive`, in the copy of the world that is nearest to the center.)
-        const lng = lngFromMerc(a.x), lat = latFromMerc(a.y), px = tr.proj.x(lng, lat), x = px * n, y = tr.proj.y(lng, lat) * n, w = Math.round(tr.mx - px), tx = Math.floor(x), ty = Math.floor(y), key = `${z}/${tx}/${ty}`;
         let it = items.get(key + '/' + w);
         if (!it) {
-            const id = {z, x: tx, y: ty, w, key};
             items.set(key + '/' + w, it = {id, matrix: tr.tileMatrix(id), matrix4: tr.tileMatrix4(id), scale: tr.tileScale(z), clip: FULL_CLIP, tile: {labels: {}, z}});
         }
-        (it.tile.labels[L.id] ??= []).push({...l, x: (x - tx) * EXTENT, y: (y - ty) * EXTENT, at: of.push({L, a}) - 1, angle: null, len: 0});
+        (it.tile.labels[L.id] ??= []).push({...l, ...at, at: of.push({L, a}) - 1, angle: null, len: 0});
     }
     const placed = placeLabels(tr, [...items.values()], layers, this.atlas, new CollisionGrid(), this.icon);
     if (!placed.length) return;
