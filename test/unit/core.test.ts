@@ -1262,6 +1262,8 @@ test('labels: text along a line that is too short for it is rejected before the 
         let calls = 0;
         const project = tr.projectTile.bind(tr);
         tr.projectTile = (...a: Parameters<typeof project>) => { calls++; return project(...a); };
+        const projectPoints = tr.projectPoints.bind(tr);
+        tr.projectPoints = (...a: Parameters<typeof projectPoints>) => { calls += a[2]; projectPoints(...a); };
         const place = (l: typeof real) => { calls = 0; return placeLabels(tr, renderItems(tr, [id], () => ({labels: {names: [l]}})), [layer], new EstimateShaper(), new CollisionGrid()); };
         assert.equal(place(line(1)).length, 0);
         assert.equal(calls, 2, `pitch ${pitch}: only the anchor and the direction of the line are projected`);

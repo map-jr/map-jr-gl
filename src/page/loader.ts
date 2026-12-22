@@ -101,8 +101,9 @@ export function partUrls(o: LoadOptions): Record<string, string> | undefined {
     // A workerUrl that has no folder (a blob: or data: URL) takes the parts next to this module.
     let base: URL | undefined;
     try { base = url ? new URL(url, page) : undefined; } catch { /* the default below */ }
+    // (Next.js replaces `new URL(file, import.meta.url)` by an object with a path of the site and no protocol, so `page` completes it.)
     const at = (name: string, own: () => URL) => {
-        try { const u = base && folder(base) ? new URL(`map-jr-gl-worker-${name}.js`, base) : own(); return folder(u) ? u.href : undefined; } catch { return undefined; }
+        try { const u = base && folder(base) ? new URL(`map-jr-gl-worker-${name}.js`, base) : new URL(own(), page); return folder(u) ? u.href : undefined; } catch { return undefined; }
     };
     // (Each URL is written out, so that a bundler finds it. The marker comment stops this library's own build from rewriting the line.
     // `?no-inline` keeps Vite from putting a file under 4 KB into the page script as a `data:` URL; a server ignores it.)
