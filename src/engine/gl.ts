@@ -4,7 +4,7 @@ import {withFilter, mapTranslate, type CompiledLayer, type Light} from '../style
 import {compileProp, colorT as colorFactors, IMAGE_OR, paintT, sizeT, type Feature, type Prop} from '../style/expr.ts';
 import type {Sky} from '../style/resolve.ts';
 import {LOSE_CONTEXT} from './gl-names.ts';
-import {CELL, CELL_HEAD, LINE_VERTEX, MAX_IMAGES, WALL_OTHER, WALL_TOP, patternKey, type GLBatch, type IconBatch, type LabelSrc, type TileGL} from '../tiles/tile.ts';
+import {CELL, CELL_HEAD, LINE_VERTEX, WALL, WALL_ROW, MAX_IMAGES, WALL_OTHER, WALL_TOP, patternKey, type GLBatch, type IconBatch, type LabelSrc, type TileGL} from '../tiles/tile.ts';
 import type {Placed, RenderItem} from '../labels/placement.ts';
 import {demUnpack, type DemEncoding} from '../tiles/elevation.ts';
 import {lineMiddle, BASELINE, EM, SDF_BUFFER, SDF_RADIUS, type GlyphAtlas} from '../labels/text.ts';
@@ -508,7 +508,12 @@ void main() {
 
     // Buildings: roofs and walls with a height in meters and a baked light level.
     extrusion: [`${VS_COMMON} ${TERRAIN_GLSL}
-layout(location=0) in vec2 a_pos; layout(location=5) in vec2 a_h; layout(location=1) in vec4 a_color; layout(location=3) in vec2 a_centroid; layout(location=4) in vec4 a_roof; layout(location=7) in vec4 a_rs; layout(location=12) in vec4 a_color1; uniform vec2 u_ct; out vec4 v_color; out float v_side;
+#ifdef WALLS
+uniform highp isampler2D u_walls; const vec4 a_roof = vec4(1.0), a_rs = vec4(-1.0, 0.0, 0.0, 0.0);
+#else
+layout(location=0) in vec2 a_pos; layout(location=5) in vec2 a_h; layout(location=1) in vec4 a_color; layout(location=3) in vec2 a_centroid; layout(location=4) in vec4 a_roof; layout(location=7) in vec4 a_rs; layout(location=12) in vec4 a_color1;
+#endif
+uniform vec2 u_ct; out vec4 v_color; out float v_side;
 // (fill-extrusion-pattern has its own program, extrusionPattern, with PATTERN defined: PAT is 1 there and 0 here.)
 #ifdef PATTERN
 layout(location=2) in float a_ed; uniform float u_hf; out vec2 v_p;
@@ -519,18 +524,32 @@ const float PAT = 0.0;
 #endif
 uniform vec4 u_roof; uniform float u_rh; uniform vec3 u_hb; uniform vec4 u_color; uniform vec3 u_lightPos; uniform vec3 u_lightGlobe; uniform vec3 u_lightColor; uniform float u_lightIntensity; uniform float u_gradient;
 void main() {
+#ifdef WALLS
+  // (Four vertices a wall, with no attribute: the wall is two texels of u_walls, see WALL in tile.ts.)
+  int q = gl_VertexID & 3, w = gl_VertexID >> 2; ivec2 at = ivec2((w & 511) * 2, w >> 9);
+  bool up = q > 1, right = q == 1 || q == 2;
+  ivec4 k = texelFetch(u_walls, at, 0), k2 = texelFetch(u_walls, at + ivec2(1, 0), 0);
+  vec4 a_pos = vec4(k.x << 16 >> 16, k.x >> 16, k.y << 16 >> 16, k.y >> 16), a_color = vec4(k2.yyyy >> ivec4(0, 8, 16, 24) & 255) / 255.0, a_color1 = vec4(k2.zzzz >> ivec4(0, 8, 16, 24) & 255) / 255.0;
+  vec2 a_h = intBitsToFloat(k.zw), a_centroid = vec2(k2.x << 16 >> 16, k2.x >> 16);
+  vec4 a_v = vec4((right ? a_pos.zw : a_pos.xy) * 0.5, up ? a_h.y : a_h.x, 0.0);
+#else
   vec4 a_v = vec4(a_pos, a_h);
+#endif
 #ifdef PATTERN
   // (A building whose image is missing is not drawn.)
   if (!image()) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
 #endif
   // The light model of MapLibre. A face is brighter when it looks at the light; a dark color is made brighter by
   // more than a light color. Walls are darker near the ground (the vertical gradient).
+#ifdef WALLS
+  const bool roof = false; float t = up ? 1.0 : 0.0, other = floor(clamp(up ? a_h.x : a_h.y, 0.0, 60000.0)); vec2 d = a_pos.zw - a_pos.xy; vec3 normal = vec3(d.y, -d.x, 0.0) / length(d);
+#else
   bool roof = a_v.w < 0.0; float other = floor(a_v.w / ${WALL_OTHER}.0), rest = a_v.w - other * ${WALL_OTHER}.0, t = rest >= ${WALL_TOP}.0 ? 1.0 : 0.0, angle = rest - t * ${WALL_TOP}.0 - ${Math.PI};
+  vec3 normal = roof ? vec3(0.0, 0.0, 1.0) : vec3(cos(angle), sin(angle), 0.0);
+#endif
   float base = t > 0.5 ? other : max(a_v.z, 0.0), height = t > 0.5 ? max(a_v.z, 0.0) : other, z = a_v.z;
   // (The height and the base of the layer, when the tile has 1 and 0 for them: see Batch.lift.)
   if (u_hb.x > 0.5) { height = u_hb.y; base = min(u_hb.z, height); z = roof || t > 0.5 ? height : base; }
-  vec3 normal = roof ? vec3(0.0, 0.0, 1.0) : vec3(cos(angle), sin(angle), 0.0);
   // fill-extrusion-roof-shape: the roof lies inside fill-extrusion-height. A vertex of a roof, or of the top of a wall
   // under it, is lower than the height by the roof height times (1 - a_rs.x). The roof height is a_rs.y, or
   // fill-extrusion-roof-height of the layer (u_rh) clamped to the height of the building, -1 - a_rs.y (as in the draft
@@ -727,7 +746,7 @@ void main() {
  * the atmosphere of the globe, which the renderer adds from the part of the globe (see `linkGlobe`), `space` and `stars`,
  * the space around it, which it adds from the part `space` (see `drawSky`), or one of the layer types that the part `layers` adds (see layers-more.ts).
  */
-type ProgramName = keyof typeof BUILTIN | 'glyphRow' | 'lineStep' | 'linePattern' | 'patternOne' | 'extrusionPattern' | 'sphere' | 'terrain' | 'halo' | 'space' | 'stars' | 'heat' | 'heatColor' | 'hillshade' | 'color-relief' | 'debug';
+type ProgramName = keyof typeof BUILTIN | 'glyphRow' | 'lineStep' | 'linePattern' | 'patternOne' | 'extrusionPattern' | 'extrusionWalls' | 'sphere' | 'terrain' | 'halo' | 'space' | 'stars' | 'heat' | 'heatColor' | 'hillshade' | 'color-relief' | 'debug';
 /**
  * The second order of a frame on the globe (see `groundFrame` in placement.ts) at the point (u, v) of a symbol: for
  * x on the screen with k = 0, for y with k = 1. Without it (Mercator, a frame of four numbers, no frame) it is 0.
@@ -735,7 +754,7 @@ type ProgramName = keyof typeof BUILTIN | 'glyphRow' | 'lineStep' | 'linePattern
 const second = (q: number[] | undefined, k: number, u: number, v: number) => q && q.length > 4 ? q[4 + k] * u * u + q[6 + k] * u * v + q[8 + k] * v * v : 0;
 /** The shaders of each program. The part for elevation data adds the program `terrain` when it loads (#1849), the globe adds `halo`, and the part `layers` adds the programs of its layer types (#2215). */
 /** The built-in programs that each type of layer draws with first (see `linkNew`). */
-const PROGRAMS_OF: Record<string, ProgramName[]> = {background: ['fill'], fill: ['fill', 'edge'], line: ['line'], symbol: ['text', 'glyphRow', 'glyphSdf', 'sprite'], circle: ['circle'], 'fill-extrusion': ['extrusion'], raster: ['raster']};
+const PROGRAMS_OF: Record<string, ProgramName[]> = {background: ['fill'], fill: ['fill', 'edge'], line: ['line'], symbol: ['text', 'glyphRow', 'glyphSdf', 'sprite'], circle: ['circle'], 'fill-extrusion': ['extrusion', 'extrusionWalls'], raster: ['raster']};
 // (A copy, so that `BUILTIN` keeps only the built-in programs: `linkNew` tells by it which programs a part has added; #4175.)
 export const SHADERS: Partial<Record<ProgramName, string[]>> & typeof BUILTIN = {...BUILTIN};
 // A line with a `step` gradient has a program of its own, which is linked at its first use and not with the others:
@@ -751,6 +770,9 @@ SHADERS.linePattern = ['#define PATTERN\n' + SHADERS.line[0], '#define PATTERN\n
 // later in software GL, where the shader compiles at its first draw.)
 // (A fill or a background whose pattern does not depend on the feature has a table of one image in uniforms: see `PATTERN_GLSL`.)
 SHADERS.patternOne = ['#define ONE\n' + SHADERS.pattern[0], '#define ONE\n' + SHADERS.pattern[1]];
+// (The walls of buildings without a pattern, a roof shape or rounded corners come from a texture, a quarter of the memory of vertices; #5038.
+// Instances were slower: WebGL has no first instance, and on an Apple M4 each range of cells then cost more than its draw.)
+SHADERS.extrusionWalls = ['#define WALLS\n' + SHADERS.extrusion[0], SHADERS.extrusion[1]];
 SHADERS.extrusionPattern = ['#define PATTERN\n' + SHADERS.extrusion[0], '#define PATTERN\n' + SHADERS.extrusion[1]];
 // (The depth of the sphere of the globe for the '3d' custom layers, at the depth of the buildings: see `sphereDepth`.)
 SHADERS.sphere = [`${VS_COMMON}
@@ -821,7 +843,7 @@ const nthBatch = (it: RenderItem<GLTile>, id: string, key1: string, k: number): 
 
 interface Program { prog: WebGLProgram; u: Record<string, WebGLUniformLocation>; shaders?: WebGLShader[]; /** The globe variant: the frame whose globe it has. */ frame?: number }
 /** The programs that have a globe variant (see `GLOBE_GLSL`). */
-const GLOBE_PROGRAMS = new Set(['grid', 'sphere', 'fill', 'pattern', 'patternOne', 'edge', 'line', 'lineStep', 'linePattern', 'circle', 'heat', 'raster', 'hillshade', 'color-relief', 'icon', 'extrusion', 'extrusionPattern', 'terrain']);
+const GLOBE_PROGRAMS = new Set(['grid', 'sphere', 'fill', 'pattern', 'patternOne', 'edge', 'line', 'lineStep', 'linePattern', 'circle', 'heat', 'raster', 'hillshade', 'color-relief', 'icon', 'extrusion', 'extrusionPattern', 'extrusionWalls', 'terrain']);
 /** Floats for one corner of an icon: see `a_v` and `a_d` of the `icon` program. */
 const ICON_VERTEX = 7;
 interface IconBuffers {
@@ -838,6 +860,7 @@ interface IconBuffers {
     seen?: number; fresh?: boolean;
 }
 interface GLBuffers {
+    /** The walls of buildings (see `WALL` in tile.ts), which have no attributes: `count` is six indices for each wall, as in the cells. */ wall?: WebGLTexture;
     type: GLBatch['type']; vao: WebGLVertexArrayObject; count: number; /** UNSIGNED_SHORT or UNSIGNED_INT. */ indexType: number; color: boolean; /** A fill with a buffer of `Batch.opacity`. */ opacity?: boolean; scalar: boolean; /** A circle with a buffer of the stroke color (1) or of the stroke width and blur (2) for each feature, an extrusion with a buffer of `Batch.roof` (1). */ stroke?: number; bufs: WebGLBuffer[];
     edgeVao?: WebGLVertexArrayObject; edgeCount?: number; /** The edges have the outline color of each feature (`Batch.edge`). */ edge?: boolean; /** See `Batch.pats`. */ pats?: string[]; /** See `Batch.dash`. */ dash?: number[]; /** See `Batch.lift`. */ lift?: boolean;
     /** A heatmap on a globe below zoom 6: each point is a grid of corners in sevenths (see `tessellate`). */ grid?: boolean;
@@ -1157,7 +1180,7 @@ export class GLRenderer {
         }
         // (0x91B1 is COMPLETION_STATUS_KHR, which does not wait for the compile.)
         this.linkedAll ||= this.parallel && Object.values(this.programs).every(p => !p.shaders || this.gl.getProgramParameter(p.prog, 0x91B1));
-        for (const n in SHADERS) if ((this.linkedAll || this.parallel && !(n in BUILTIN)) && !['lineStep', 'linePattern', 'patternOne', 'extrusionPattern', 'sphere', 'glyphRow'].includes(n)) this.start(n as ProgramName);
+        for (const n in SHADERS) if ((this.linkedAll || this.parallel && !(n in BUILTIN)) && !['lineStep', 'linePattern', 'patternOne', 'extrusionPattern', 'extrusionWalls', 'sphere', 'glyphRow'].includes(n)) this.start(n as ProgramName);
         // (A map whose style has the globe and that shows Mercator at this zoom: the variants are linked when it zooms out.)
         if (this.linkedAll && s.tr.globe) this.linkGlobe(s.tr.globe);
     }
@@ -1263,7 +1286,7 @@ export class GLRenderer {
                 let j = 0;
                 locs.forEach((loc, i) => { if (mask & 1 << i) attr(loc, data, 1, gl.FLOAT, false, k * 4, j * 4, false, j++ > 0); });
             };
-            let count = 0, scalar = false, edgeVao: WebGLVertexArrayObject | undefined;
+            let wall: WebGLTexture | undefined, count = 0, scalar = false, edgeVao: WebGLVertexArrayObject | undefined;
             if (b.type === 'fill') {
                 vertices = b.pos.length / 2;
                 attr(0, b.pos, 2, b.pos instanceof Float32Array ? gl.FLOAT : gl.SHORT);
@@ -1289,6 +1312,19 @@ export class GLRenderer {
                     index(b.edges);
                     gl.bindVertexArray(vao);
                 }
+            } else if (b.type === 'extrusion' && b.n) {
+                vertices = 0; count = b.n * 6;
+                // (All walls share one buffer of indices, which grows to the batch with the most walls.)
+                gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.quads ??= gl.createBuffer()!);
+                if (b.n > this.quadCount) {
+                    const n = this.quadCount = Math.max(4096, 2 ** Math.ceil(Math.log2(b.n))), idx = new Uint32Array(n * 6);
+                    for (let i = 0, o = 0, q = 0; i < n; i++, q += 4) { idx[o++] = q; idx[o++] = q + 1; idx[o++] = q + 2; idx[o++] = q; idx[o++] = q + 2; idx[o++] = q + 3; }
+                    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
+                }
+                gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, wall = gl.createTexture()!);
+                gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32I, Math.min(b.n, WALL_ROW) * WALL / 8, Math.ceil(b.n / WALL_ROW), 0, gl.RGBA_INTEGER, gl.INT, new Int32Array(b.w!.buffer));
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+                gl.activeTexture(gl.TEXTURE0);
             } else if (b.type === 'extrusion') {
                 vertices = b.v.length / 2;
                 attr(0, b.pos, 2, b.pos instanceof Float32Array ? gl.FLOAT : gl.SHORT);
@@ -1331,7 +1367,7 @@ export class GLRenderer {
                 index(b.idx);
                 count = b.idx.length;
             }
-            batches[id] = {type: b.type, vao, count, indexType, color: !!b.color, opacity: b.type === 'fill' && !!b.opacity, scalar, stroke: b.type === 'circle' ? (b.stroke ? 1 : 0) | (b.sb ? 2 : 0) : b.type === 'extrusion' ? (b.roof ? 1 : 0) | (b.rs ? 2 : 0) : 0, bufs, edgeVao, edgeCount: b.type === 'fill' ? b.edges?.length : undefined, edge: b.type === 'fill' && !!b.edge, pats: b.pats, dash: b.dash, cells: b.cells, grid: b.type === 'circle' && b.grid, lift: b.type === 'extrusion' && b.lift};
+            batches[id] = {wall, type: b.type, vao, count, indexType, color: !!b.color, opacity: b.type === 'fill' && !!b.opacity, scalar, stroke: b.type === 'circle' ? (b.stroke ? 1 : 0) | (b.sb ? 2 : 0) : b.type === 'extrusion' ? (b.roof ? 1 : 0) | (b.rs ? 2 : 0) : 0, bufs, edgeVao, edgeCount: b.type === 'fill' ? b.edges?.length : undefined, edge: b.type === 'fill' && !!b.edge, pats: b.pats, dash: b.dash, cells: b.cells, grid: b.type === 'circle' && b.grid, lift: b.type === 'extrusion' && b.lift};
         }
         let icons: Record<string, IconBuffers> | undefined;
         for (const id in t.icons) {
@@ -1571,6 +1607,7 @@ export class GLRenderer {
 
     /** Frees the buffers of a batch. */
     private freeBatch(b: GLBuffers) {
+        if (b.wall) this.gl.deleteTexture(b.wall);
         this.gl.deleteVertexArray(b.vao);
         if (b.edgeVao) this.gl.deleteVertexArray(b.edgeVao);
         for (const buf of b.bufs) this.gl.deleteBuffer(buf);
@@ -1745,6 +1782,12 @@ export class GLRenderer {
             return cellRanges(b.cells, this.sides, reach, top);
         };
         const drawRanges = (b: GLBuffers, r: readonly number[] | null) => {
+            if (b.wall) {
+                gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, b.wall); gl.activeTexture(gl.TEXTURE0);
+                r ??= [0, b.count];
+                for (let i = 0; i < r.length; i += 2) gl.drawElements(gl.TRIANGLES, r[i + 1] - r[i], gl.UNSIGNED_INT, r[i] * 4);
+                return;
+            }
             if (!r) return gl.drawElements(gl.TRIANGLES, b.count, b.indexType, 0);
             const size = b.indexType === gl.UNSIGNED_SHORT ? 2 : 4;
             for (let i = 0; i < r.length; i += 2) gl.drawElements(gl.TRIANGLES, r[i + 1] - r[i], b.indexType, r[i] * size);
@@ -1777,7 +1820,8 @@ export class GLRenderer {
             gl.uniform4fv(u.u_clip, c);
         };
         /** The color pass of a batch of a fill-extrusion layer, after the depth pass of all of its batches (see `pending` below). */
-        const later = (u: Record<string, WebGLUniformLocation>, it: RenderItem<GLTile>, m: Float32Array, sh: number[] | undefined, names: readonly string[] | undefined, b: GLBuffers, ct: Float32List, ranges: readonly number[] | null, hb: number[]) => () => {
+        const later = (program: ProgramName, u: Record<string, WebGLUniformLocation>, it: RenderItem<GLTile>, m: Float32Array, sh: number[] | undefined, names: readonly string[] | undefined, b: GLBuffers, ct: Float32List, ranges: readonly number[] | null, hb: number[]) => () => {
+            use(program);
             this.placeTile(u, it.id, m, sh);
             // (The walls take the height in meters to tile units as MapLibre GL JS does, whose tiles have 8192 units.)
             if (names) { patTable(u, names, tilePixels(it.id)); gl.uniform1f(u.u_hf, -(2 ** it.id.z) / 2 / EXTENT); }
@@ -1990,7 +2034,8 @@ export class GLRenderer {
                 }
                 if (own) continue;
             }
-            let first = true;
+            // (The walls of a layer have a program of their own, which gets the uniforms of the layer too.)
+            let first = true, second = true;
             // Buildings are the one layer that needs depth sorting; everything else is painted back to front.
             const extrude = L.type === 'fill-extrusion', pending: (() => void)[] = [], hb = extrude ? [L.p.height, L.p.base].map(q => q.dd ? 0 : Math.max(0, q.eval(zoom))) : [];
             // (The images of a line or an extrusion layer whose pattern does not depend on the feature, as a table of one; see `patTable`.)
@@ -2024,10 +2069,10 @@ export class GLRenderer {
                 const m = moveTile(it, tx, ty), sh = shiftBy(it, tx, ty), ranges = inView(b, m, b.type === 'line' ? reachOf(L, b) / it.scale : 0, b.lift ? Math.max(hb[0], hb[1]) : undefined);
                 if (ranges && !ranges.length) { const of = (outside ??= new Map()).get(it); if (of) of.add(b); else outside.set(it, new Set([b])); continue; }
                 const pat = (b.type === 'line' || extrude) && !!(L.p.pattern.dd || L.p.pattern.eval(zoom));
-                const u = use(b.type === 'extrusion' ? pat ? 'extrusionPattern' : 'extrusion' : b.type !== 'line' ? b.type : pat ? 'linePattern' : L.steps ? 'lineStep' : 'line');
+                const program: ProgramName = b.wall ? 'extrusionWalls' : b.type === 'extrusion' ? pat ? 'extrusionPattern' : 'extrusion' : b.type !== 'line' ? b.type : pat ? 'linePattern' : L.steps ? 'lineStep' : 'line', u = use(program);
                 if (extrude || b.type === 'circle' && s.terrain || raised === 'ground') this.bindDem(u, s.terrain ? s.terrain.dem(it.id) : null, s.terrain?.exaggeration ?? 0, s.terrain ? s.tr.elevation : 0);
-                if (first) {
-                    first = false;
+                if (b.wall ? second : first) {
+                    if (b.wall) { second = false; gl.uniform1i(u.u_walls, 5); } else first = false;
                     gl.uniform4fv(u.u_color, color(L));
                     if (extrude) {
                         // The position of the light is a distance, an azimuth and a polar angle. With the `viewport`
@@ -2154,7 +2199,7 @@ export class GLRenderer {
                     gl.colorMask(false, false, false, false);
                     drawRanges(b, ranges);
                     gl.colorMask(true, true, true, true);
-                    pending.push(later(u, it, m, sh, names, b, ct, ranges, hb));
+                    pending.push(later(program, u, it, m, sh, names, b, ct, ranges, hb));
                 } else drawRanges(b, ranges);
             }
             if (L.type === 'fill' && L.p.antialias.eval(zoom) !== false) {
@@ -2206,6 +2251,8 @@ export class GLRenderer {
     /** True once a fill-extrusion layer of this frame has cleared the depth buffer. */
     private extrusionDepth = false;
     private uids = 0;
+    /** The indices of the walls of buildings, four vertices each, for `quadCount` walls. */
+    private quads?: WebGLBuffer; private quadCount = 0;
     /** The sides of the view for the tile in work (see `sidesOf`). */
     private sides = new Float64Array(20);
     /** The clip of the tile in work, for `u_clip`. */

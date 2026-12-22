@@ -101,7 +101,7 @@ function builder(bytes: Uint8Array, mltSource: boolean) {
 
 test('mlt: a tile of an MLT source is built as the same tile of an MVT source', async () => {
     const a = toGL(await builder(mvt, false).loadIR(req)).tile, b = toGL(await builder(mlt, true).loadIR(req)).tile;
-    assert.deepEqual(Object.keys(b.layers).sort(), ['poi', 'roads', 'tall', 'water']);
+    assert.deepEqual(Object.keys(b.layers).sort(), ['poi', 'roads', 'tall', 'tall\x001', 'water']);
     assert.deepEqual(b, a);
 });
 
@@ -166,7 +166,7 @@ test('mlt: a tile that is cut off fails alone, with a message for the source, an
     await assert.rejects(b.loadIR({...req, id: 2, url: 'https://example.com/14/4823/6161'}), message);
     await assert.rejects(b.loadIR({...req, id: 3, url: 'https://example.com/14/4823/6162'}), message);
     const good = toGL(await b.loadIR(req)).tile;
-    assert.deepEqual(Object.keys(good.layers).sort(), ['poi', 'roads', 'tall', 'water']);
+    assert.deepEqual(Object.keys(good.layers).sort(), ['poi', 'roads', 'tall', 'tall\x001', 'water']);
 });
 
 test('mlt: a mutated tile that declares more values or a longer stream than it has fails at once (#4092)', () => {
