@@ -175,9 +175,9 @@
     "findings": 14
   },
   "docs/reference/events.md": {
-    "words": 1625,
+    "words": 1722,
     "comments": 0,
-    "findings": 24
+    "findings": 27
   },
   "docs/reference/exports.md": {
     "words": 2628,
@@ -195,7 +195,7 @@
     "findings": 70
   },
   "docs/reference/maplibre-differences.md": {
-    "words": 26103,
+    "words": 26127,
     "comments": 0,
     "findings": 472
   },
