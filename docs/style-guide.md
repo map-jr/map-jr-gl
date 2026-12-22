@@ -63,6 +63,8 @@ changes.
 - Let the subject be what the sentence is about: the pin, the popup, the reader. When every sentence starts with "The
   map", rewrite some of them. The passive is fine when nobody cares who acts: "a label is hidden".
 - Use the word that developers search for: attribution, popup, pitch, hash, render.
+- Repeat the name of a thing instead of "it", "one" or "there" when the reader has to look back. Write "Without
+  `anchor: 'bottom'`, the center of the pin is at the position", and not "Without it, the center of the pin is there".
 - Name a value by what it is ("an SVG string"), not by how the code recognizes it.
 - When two settings conflict, say which one wins: "`view` overrides `initialView`".
 - When you say that something does not happen, say how to get it.

@@ -17,12 +17,12 @@
   "docs/guide/controls.md": {
     "words": 1488,
     "comments": 646,
-    "findings": 14
+    "findings": 15
   },
   "docs/guide/data.md": {
     "words": 1721,
     "comments": 1211,
-    "findings": 24
+    "findings": 26
   },
   "docs/guide/globe.md": {
     "words": 1696,
@@ -37,7 +37,7 @@
   "docs/guide/loading.md": {
     "words": 3519,
     "comments": 108,
-    "findings": 48
+    "findings": 49
   },
   "docs/guide/server-rendering.md": {
     "words": 3973,
@@ -52,12 +52,12 @@
   "docs/guide/terrain.md": {
     "words": 1825,
     "comments": 51,
-    "findings": 17
+    "findings": 18
   },
   "docs/guide/view-and-camera.md": {
     "words": 1602,
     "comments": 765,
-    "findings": 24
+    "findings": 25
   },
   "docs/recipes/animation.md": {
     "words": 1024,
@@ -147,17 +147,17 @@
   "docs/migrate/wrappers.md": {
     "words": 726,
     "comments": 1,
-    "findings": 7
+    "findings": 8
   },
   "docs/reference/controls.md": {
     "words": 3604,
     "comments": 0,
-    "findings": 44
+    "findings": 46
   },
   "docs/reference/create-map.md": {
     "words": 302,
     "comments": 0,
-    "findings": 2
+    "findings": 3
   },
   "docs/reference/css.md": {
     "words": 680,
@@ -172,7 +172,7 @@
   "docs/reference/element.md": {
     "words": 1605,
     "comments": 0,
-    "findings": 12
+    "findings": 13
   },
   "docs/reference/events.md": {
     "words": 1625,
@@ -182,37 +182,37 @@
   "docs/reference/exports.md": {
     "words": 2628,
     "comments": 60,
-    "findings": 57
+    "findings": 58
   },
   "docs/reference/map.md": {
     "words": 4107,
     "comments": 14,
-    "findings": 74
+    "findings": 75
   },
   "docs/reference/maplibre-compat.md": {
     "words": 2625,
     "comments": 0,
-    "findings": 68
+    "findings": 70
   },
   "docs/reference/maplibre-differences.md": {
     "words": 25955,
     "comments": 0,
-    "findings": 463
+    "findings": 468
   },
   "docs/reference/nuxt.md": {
     "words": 3526,
     "comments": 49,
-    "findings": 72
+    "findings": 75
   },
   "docs/reference/react.md": {
     "words": 1540,
     "comments": 51,
-    "findings": 13
+    "findings": 15
   },
   "docs/reference/server.md": {
     "words": 11137,
     "comments": 35,
-    "findings": 173
+    "findings": 174
   },
   "docs/reference/state.md": {
     "words": 726,
@@ -222,7 +222,7 @@
   "docs/reference/svelte.md": {
     "words": 602,
     "comments": 14,
-    "findings": 3
+    "findings": 4
   },
   "docs/reference/types.md": {
     "words": 763,

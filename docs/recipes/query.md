@@ -1,7 +1,7 @@
 # Query what is at a position
 
 `queryFeatures` returns the features that the map draws at a position, with the top one first. Use it to find out what
-people clicked. To search all the data of a source, use `querySource`. It also finds features that no layer draws.
+people clicked. To search all the data of a source, use `querySource`. `querySource` also finds features that no layer draws.
 
 <!-- example:query:start -->
 **Map Jr**
@@ -234,7 +234,7 @@ const features = await map.querySource('openmaptiles', event.lngLat, {
 });
 ```
 
-The first argument is the id of the source. It is a key of `sources` in the style or in your description.
+The first argument is the id of the source, which is a key of `sources` in the style or in your description.
 
 ### Search some layers, or filter
 

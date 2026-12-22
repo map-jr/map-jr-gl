@@ -21,6 +21,8 @@ Use `null` in place of the default.
 
 One image gives you pins in any color.
 
+Without it, the center of the pin is there.
+
 A powerful way to draw a marker.
 
 This sentence goes on for far more words than any reader wants to hold in their head at once, because nobody stopped to split it into two parts.

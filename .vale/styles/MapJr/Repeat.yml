@@ -1,0 +1,6 @@
+extends: existence
+message: "'%s' sends the reader back to an earlier sentence. Repeat the name: \"Without `anchor`, …\"."
+level: error
+nonword: true
+tokens:
+  - '\b[Ww]ith(?:out)? (?:it|them|one|this|that),'

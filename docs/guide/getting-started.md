@@ -173,10 +173,10 @@ export default function CityMap() {
 ```
 <!-- example:first-map:end -->
 
-The map fills its container, so the container needs a height. Without one, the page stays blank. A parent that has only a
+The map fills its container, so the container needs a height. Without a height, the page stays blank. A parent that has only a
 `min-height` does not give the container a height.
 
-The style sets the data and the look of the map. It can be the URL of any MapLibre style. The
+The style sets the data and the look of the map. The style can be the URL of any MapLibre style. The
 [styles page](https://map-jr.org/styles) shows the ones that this project hosts.
 
 ## Change the map
@@ -359,7 +359,7 @@ If your page has a Content Security Policy, add [the sources that a map needs](l
 ## Browsers without WebGL2
 
 The map needs WebGL2, which [current browsers](browser-support.md) support. To show other content in a browser without
-it, call `supported()` before you create the map.
+WebGL2, call `supported()` before you create the map.
 
 ```js
 import {createMap, supported} from '@map-jr/map-jr-gl';

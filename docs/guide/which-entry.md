@@ -1,8 +1,8 @@
 # Which entry to use
 
 The package has two APIs for the same map. For a new app, use the main API or the component for your framework. For an
-app that already uses MapLibre GL JS, use the compat entry. It has the API of MapLibre GL JS, so your code keeps its
-calls.
+app that already uses MapLibre GL JS, use the compat entry. The compat entry has the API of MapLibre GL JS, so your code
+keeps its calls.
 
 | You have | Import from |
 |---|---|

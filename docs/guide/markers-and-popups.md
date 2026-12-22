@@ -74,8 +74,8 @@ export default function App() {
 }
 ```
 
-Positions are `[longitude, latitude]`, with the longitude first. With `anchor: 'bottom'`, the tip of the pin points at the
-position. Without it, the center of the pin is there.
+Positions are `[longitude, latitude]`, with the longitude first. With `anchor: 'bottom'`, the tip of the pin is at the
+position. Without `anchor: 'bottom'`, the center of the pin is at the position.
 
 For your own design, pass another HTML element instead of `defaultPin()`. In Vue and React, put the content inside
 `MapOverlay`. To let people move the marker, set [`draggable`](../recipes/draggable-marker.md).
@@ -311,8 +311,8 @@ const layout = {
 };
 ```
 
-`icon-allow-overlap` shows the markers that would be hidden. `icon-ignore-placement` does the same for the street and
-place names around them.
+`icon-allow-overlap` shows the markers that would overlap another marker. `icon-ignore-placement` shows the street and
+place names that would overlap a marker.
 
 ### Add names
 
@@ -422,7 +422,7 @@ map.on('click', 'pins', event => {
 
 ## Change the markers
 
-Pass the new list, and the map updates to match. This is how you add, move, filter or remove markers.
+To add, move, filter or remove markers, pass the new list of places. The map updates to match the new list.
 
 **Map Jr**
 
