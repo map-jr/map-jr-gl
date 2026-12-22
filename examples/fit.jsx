@@ -16,14 +16,12 @@ const landings = [
 ];
 const data = {landings: points(landings, {lngLat: l => l.lngLat, properties: l => ({name: l.name})})};
 const layers = [{id: 'landings', type: 'circle', source: 'landings', paint: {'circle-radius': 7, 'circle-color': '#2f7fd1', 'circle-stroke-width': 2, 'circle-stroke-color': '#fff'}}];
-// The box around the data, [west, south, east, north].
 const lngs = landings.map(l => l.lngLat[0]), lats = landings.map(l => l.lngLat[1]);
+// [west, south, east, north]
 const bounds = [Math.min(...lngs), Math.min(...lats), Math.max(...lngs), Math.max(...lats)];
 
 export default function Fit() {
   const map = useRef(null);
-  // The map starts with the box in the view, and 40 pixels of space around it. The space keeps the circles at the
-  // edge inside the view. The button does the same fit later, as an animation of 600 milliseconds.
   return <>
     <MapJr ref={map} mapStyle={style} initialView={{bounds, fitPadding: 40}} data={data} layers={layers} attribution={{compact: true}} />
     <p>Move the map, then press Show all landings.</p>

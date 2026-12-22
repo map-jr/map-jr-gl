@@ -11,9 +11,7 @@
     {id: 6, name: 'Corlears Hook', lngLat: [-73.9785, 40.7116]},
     {id: 7, name: 'Brooklyn Bridge Park Pier 6', lngLat: [-73.9997, 40.6930]},
   ];
-  // The map can set the state `hover` only on a feature that has an id. `points` takes it from `id`.
   const data = {landings: points(landings, {lngLat: l => l.lngLat, id: l => l.id, properties: l => ({name: l.name})})};
-  // The layer reads the state `hover` with `feature-state`: the landing under the pointer is larger and red.
   const hovered = ['boolean', ['feature-state', 'hover'], false];
   const layers = [{
     id: 'landings', type: 'circle', source: 'landings',
@@ -30,13 +28,10 @@
     attribution: {compact: true},
     data,
     layers,
-    // The map gives the top feature of these layers under the pointer the feature state `hover: true`, and removes it
-    // when the pointer leaves the feature.
     interactiveLayers: ['landings'],
     hoverState: true,
   };
   let map = $state(null);
-  // The state of the map as a store: `$live.hover` has the features under the pointer, the top one first.
   const live = $derived(map && mapState(map));
 </script>
 

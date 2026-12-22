@@ -1,5 +1,4 @@
-// The module script of a page that has <div id="map" style="height: 500px"></div>. Below the map, it adds a line of
-// text and a button that fits the map to the data again.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {createMap, points} from '@map-jr/map-jr-gl';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
@@ -15,8 +14,8 @@ const landings = [
 ];
 const data = {landings: points(landings, {lngLat: l => l.lngLat, properties: l => ({name: l.name})})};
 const layers = [{id: 'landings', type: 'circle', source: 'landings', paint: {'circle-radius': 7, 'circle-color': '#2f7fd1', 'circle-stroke-width': 2, 'circle-stroke-color': '#fff'}}];
-// The box around the data, [west, south, east, north].
 const lngs = landings.map(l => l.lngLat[0]), lats = landings.map(l => l.lngLat[1]);
+// [west, south, east, north]
 const bounds = [Math.min(...lngs), Math.min(...lats), Math.max(...lngs), Math.max(...lats)];
 
 const container = document.getElementById('map');
@@ -26,14 +25,11 @@ container.after(readout, showAll);
 
 const map = createMap(container, {
   style,
-  // The map starts with the box in the view, and 40 pixels of space around it. The space keeps the circles at the
-  // edge inside the view.
   initialView: {bounds, fitPadding: 40},
   attribution: {compact: true},
   data,
   layers,
 });
 
-// The same fit later, as an animation of 600 milliseconds.
 showAll.onclick = () => map.fitBounds(bounds, {fitPadding: 40, duration: 600});
 readout.textContent = 'Move the map, then press Show all landings.';

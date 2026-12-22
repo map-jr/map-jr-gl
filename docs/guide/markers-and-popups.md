@@ -279,7 +279,7 @@ export default function Places({places}) {
 ```
 
 `/pin.svg` is an image on your site. The places are GeoJSON, the format that map data uses.
-[`points`](data.md#convert-records-to-points) turns a list of records into GeoJSON. The other fields of a record, such as `name` and `color`, stay available to the layer and
+[`points`](data.md#draw-points) turns a list of records into GeoJSON. The other fields of a record, such as `name` and `color`, stay available to the layer and
 to your click handler.
 
 ### Color each marker

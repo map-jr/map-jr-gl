@@ -20,20 +20,17 @@ const layers = [{id: 'landings', type: 'circle', source: 'landings', paint: {'ci
 export default function Back() {
   const map = useRef(null);
   const [view, setView] = useState({center: [-74.0065, 40.7085], zoom: 13.6, bearing: 0, pitch: 0});
-  // The view before the last click, and the landing of that click.
   const [last, setLast] = useState(null);
 
   function zoomTo(event) {
     const feature = event.features[0];
     if (!feature) return;
-    // Store the view before the move, without `bounds`: a target with `bounds` fits that box instead.
+    // `bounds` is left out, because `moveTo` with `bounds` ignores the center and the zoom.
     const {center, zoom, bearing, pitch} = view;
     setLast({view: {center, zoom, bearing, pitch}, name: feature.properties.name});
     map.current.moveTo({center: feature.geometry.coordinates, zoom: 17, duration: 800});
   }
 
-  // `moveTo` and not `setView(last.view)`: `moveTo` animates, and the map ignores a `view` equal to one of the last 60
-  // views that it reported.
   function goBack() {
     map.current.moveTo({...last.view, duration: 800});
     setLast(null);

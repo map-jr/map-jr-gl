@@ -16,8 +16,9 @@ sections:
       - svelte.md
       - html.md
       - markers-and-popups.md
-      - view-and-camera.md
       - data.md
+      - clicks-and-queries.md
+      - view-and-camera.md
       - controls.md
       - images-and-fonts.md
       - color-scheme.md
@@ -33,6 +34,7 @@ sections:
     pages:
       - reactive.md
       - query.md
+      - back.md
       - many-markers.md
       - draggable-marker.md
       - drag-feature.md

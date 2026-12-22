@@ -107,7 +107,7 @@ created.
 The component sees a new object and a change of one field (`view.zoom = 15`). The map applies a new `view` with no
 animation. A `view` that equals one of the views that the map reported does not move the map: see
 [`view` and `onViewChange`](description.md#view-and-onviewchange). To return to a stored view, or to animate the
-camera, call [`moveTo`](../guide/view-and-camera.md#move-the-camera-from-code) of the map, which the
+camera, call [`moveTo`](../guide/view-and-camera.md#go-to-a-place) of the map, which the
 [template ref](#the-template-ref) holds.
 
 ```vue

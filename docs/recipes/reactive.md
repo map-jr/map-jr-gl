@@ -517,8 +517,8 @@ and queries the features under the pointer itself.
 
 ## See also
 
-- [Keep the view in the application](../guide/view-and-camera.md#keep-the-view-in-the-application) for the view as state
+- [Keep the view in the application](../guide/vue.md#keep-the-view-in-your-own-state) for the view as state
   of a framework.
-- [Set the data of a source](../guide/data.md#set-the-data-of-a-source) for `data` and its updates.
+- [Set the data of a source](../guide/data.md#change-the-data) for `data` and its updates.
 - [Show a list of places](../guide/markers-and-popups.md#show-a-list-of-places) for the image of
   the markers.

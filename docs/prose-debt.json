@@ -19,11 +19,6 @@
     "comments": 646,
     "findings": 15
   },
-  "docs/guide/data.md": {
-    "words": 1721,
-    "comments": 1211,
-    "findings": 26
-  },
   "docs/guide/globe.md": {
     "words": 1696,
     "comments": 327,
@@ -53,11 +48,6 @@
     "words": 1825,
     "comments": 51,
     "findings": 18
-  },
-  "docs/guide/view-and-camera.md": {
-    "words": 1602,
-    "comments": 765,
-    "findings": 25
   },
   "docs/recipes/animation.md": {
     "words": 1024,

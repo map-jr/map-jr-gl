@@ -1,5 +1,4 @@
-// The module script of a page that has <div id="map" style="height: 500px"></div>. Below the map, it adds a line of
-// text and a button that goes back to the view before the last click.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
@@ -34,7 +33,6 @@ map.on('mouseleave', 'landings', () => { map.getCanvas().style.cursor = ''; });
 let last = null;
 map.on('click', 'landings', e => {
   const feature = e.features[0];
-  // The view before the move.
   last = {center: map.getCenter(), zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch()};
   map.easeTo({center: feature.geometry.coordinates, zoom: 17, duration: 800});
   back.disabled = false;

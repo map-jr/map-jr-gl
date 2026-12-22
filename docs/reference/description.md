@@ -157,7 +157,7 @@ example.
 - To read a [PMTiles](../recipes/pmtiles.md) archive, give a `url` that ends in `.pmtiles`.
 - When the features of a GeoJSON source change, put them in [`data`](#data) under the same id. Set only the options of
   the source here.
-- [Data](../guide/data.md#show-a-video-or-a-canvas) shows how to use a video or a canvas.
+- See [Video and canvas](#video-and-canvas) to draw a video or a `<canvas>` of your page.
 
 Map Jr. GL adds these options to the specification:
 
@@ -209,6 +209,30 @@ map.update(description('visible'));
 ```
 
 Every visitor downloads these tiles, including those who never show the layer.
+
+### Video and canvas
+
+A source of the type `video` or `canvas` has the four corners of its picture on the map in `coordinates`. A `raster` layer
+draws it.
+
+```js
+const sources = {
+  drone: {
+    type: 'video',
+    urls: ['https://static-assets.mapbox.com/mapbox-gl-js/drone.mp4'],
+    coordinates: [
+      [-122.51596, 37.56238],
+      [-122.51467, 37.5641],
+      [-122.51309, 37.56339],
+      [-122.51423, 37.56161],
+    ],
+  },
+};
+const layers = [{id: 'drone', type: 'raster', source: 'drone'}];
+```
+
+A video plays in a loop without sound. For a canvas, set `canvas` to the id of the element. The map copies the canvas in
+each frame. Set `animate: false` when the canvas does not change.
 
 ### Size bounds of files
 

@@ -1,5 +1,4 @@
-// The module script of a page that has <div id="map" style="height: 500px"></div>. Below the map, it adds a line of
-// text and a button that goes back to the view before the last click.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {createMap, points} from '@map-jr/map-jr-gl';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
@@ -33,7 +32,7 @@ const map = createMap(container, {
   onClick: e => {
     const feature = e.features[0];
     if (!feature) return;
-    // Store the view before the move, without `bounds`: a target with `bounds` fits that box instead.
+    // `bounds` is left out, because `moveTo` with `bounds` ignores the center and the zoom.
     const {center, zoom, bearing, pitch} = map.state.get().view;
     last = {center, zoom, bearing, pitch};
     map.moveTo({center: feature.geometry.coordinates, zoom: 17, duration: 800});
