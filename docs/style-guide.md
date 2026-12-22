@@ -25,6 +25,7 @@ These never go into the user docs, however true they are:
 - what MapLibre GL JS does or lacks, except in `docs/migrate/`, in `docs/reference/maplibre-*.md` and in the introduction of
   a guide (see "Voice")
 - how the types are built ("extends", "is a union of")
+- how to do something that works the same on a page without a map, such as a service worker
 - what every developer assumes: an unknown key does nothing, a required field is required
 - Nuxt auto-imports
 - anything another page already says: link to it

@@ -1,8 +1,8 @@
 # Deploy your map
 
 Vite, webpack, Next.js and Nuxt build Map Jr. with the rest of your app, and most apps need no other setting. A site needs
-a few more lines when it has a Content Security Policy, loads the library from a CDN or works offline. Before you
-publish, also check what a map shows in an old browser and to a screen reader.
+a few more lines when it has a Content Security Policy or loads the library from a CDN. Before you publish, also check
+what a map shows in an old browser and to a screen reader.
 
 ## Find mistakes before you deploy
 
@@ -139,42 +139,6 @@ map.setScaleFactor(1.5);
 
 See [Accessibility](../reference/accessibility.md) for all keys and all names.
 
-## Make the map work offline
-
-A service worker can keep a copy of each file that the page loads. Without a network, the map then shows the places that
-the visitor has seen before:
-
-```js uses=self,caches
-// sw.js
-self.addEventListener('fetch', event => {
-  if (event.request.method !== 'GET') return;
-  event.respondWith(loadOrCopy(event.request));
-});
-
-async function loadOrCopy(request) {
-  const cache = await caches.open('map');
-  try {
-    const response = await fetch(request);
-    if (response.ok) cache.put(request, response.clone());
-    return response;
-  } catch (error) {
-    const copy = await cache.match(request);
-    if (copy) return copy;
-    throw error;
-  }
-}
-```
-
-Register the service worker on the page with the map:
-
-```js
-navigator.serviceWorker.register('/sw.js');
-```
-
-The copies start at the second visit, because a new service worker does not see the requests of the page that registers
-it. Some tile servers do not allow an app to download a whole region in advance. See
-[Show a PMTiles file](../recipes/pmtiles.md) to put a region on your own server as one file.
-
 ## Example: a page with a strict Content Security Policy
 
 This page loads Map Jr. from a CDN and allows only what the map needs. Save the three files in one folder and serve the
@@ -231,5 +195,6 @@ if (supported()) {
 ## See also
 
 - [Render on the server](server-rendering.md), to show an image of the map before the script runs
+- [Show a PMTiles file](../recipes/pmtiles.md), to serve map data from your own server as one file
 - [Size and speed](../reference/size-and-speed.md), for the size of each file
 - [Loading](../reference/loading.md), for every file that a map loads and every loading option

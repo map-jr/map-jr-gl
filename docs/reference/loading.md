@@ -181,45 +181,14 @@ map from the ref of the component to retry.
 
 ### A service worker
 
-The requests of the map go through the service worker of the page, as the requests of the page do. A service worker
-can therefore answer the style, the tiles, the glyph files and
-the files of the library from its cache, and a page that reloads offline draws the map in both entries, with the
-worker renderer. This service worker tries the network first and keeps a copy of each answer:
-
-```js uses=self,caches
-// sw.js: register it with navigator.serviceWorker.register('/sw.js').
-self.addEventListener('install', () => self.skipWaiting());
-self.addEventListener('activate', event =>
-  event.waitUntil(self.clients.claim()),
-);
-self.addEventListener('fetch', event => {
-  if (event.request.method !== 'GET') return;
-  event.respondWith(
-    (async () => {
-      const cache = await caches.open('map-v1');
-      try {
-        const response = await fetch(event.request);
-        if (response.ok) cache.put(event.request, response.clone());
-        return response;
-      } catch {
-        const copy = await cache.match(event.request);
-        if (copy) return copy;
-        throw new Error('offline and not cached');
-      }
-    })(),
-  );
-});
-```
-
-The cache must hold each file that the map loads, or the map does not start offline:
+The requests of the map go through the service worker of the page. To start a map offline, the cache of the service worker
+must contain the style, the tiles, the glyph files and each library file that the map loads:
 
 - The page script and its parts, and `map-jr-gl-worker.js` with its parts. A worker loads a part when a map needs it,
   so a part that no map has needed yet is not in a cache that fills from use. Copy the files of the
   [table above](#serve-the-worker-files-yourself) into the cache when the service worker installs.
 - When the worker file is missing offline, the map loads the renderer into the page as `map-jr-gl-engine-entry-<hash>.js`.
   When that file is also missing, the map does not start and reports the failed import to `onError` or to the `error` event.
-- A service worker controls a page only after the first reload that follows its registration. The first load of a page
-  does not go through it.
 
 ## Preload the parts of the page script
 
