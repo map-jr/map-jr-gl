@@ -243,6 +243,11 @@ interface LabelState { placed: Placed; opacity: number; target: number; drawn?: 
 const raf: (cb: () => void) => unknown = globalThis.requestAnimationFrame
     ? cb => globalThis.requestAnimationFrame(cb) : cb => setTimeout(cb, 16);
 const MAX_TILES = 160;
+/**
+ * The most bytes on the GPU of the tiles that the view does not need, when the tiles of the view are smaller than that. A tile
+ * of a dense city with buildings has 4 to 6 MB, so a map that visited a few cities kept more than 200 MB (#5038).
+ */
+const SPARE_BYTES = 64e6;
 /** The keys of feature state whose change a source remembers, for the tiles that are built for them later (see `rebuildState`). */
 const STATE_LOG = 256;
 /** How long the zoom must be still before new contour tiles are made, in milliseconds. */
@@ -2896,9 +2901,14 @@ export class Engine {
         // forth without new downloads. A small screen keeps fewer tiles, and so uses less memory on the GPU.
         // (The tiles of `preload` of this view come on top of that number. The other tiles of `preload` go first.)
         const keep = clamp(wanted.size * 3 + 16, 48, MAX_TILES), over = this.tiles.size - [...pre].filter(k => this.tiles.has(k)).length - keep;
-        if (over > 0) {
-            const old = [...this.tiles].filter(([k, t]) => t.used !== frameNo && t.state !== 'loading' && !pre.has(k)).sort((a, b) => +!!b[1].pre - +!!a[1].pre || a[1].used - b[1].used);
-            for (const [key, t] of old.slice(0, over)) this.dropTile(key, t);
+        // (Their size counts too: the tiles that the view does not need take as many bytes as those that it needs, or SPARE_BYTES.)
+        const spare = (k: string, t: TileState) => t.used !== frameNo && t.state !== 'loading' && !pre.has(k) && !wanted.has(k);
+        let free = 0, need = 0;
+        for (const [k, t] of this.tiles) if (spare(k, t)) free += t.gl?.bytes ?? 0; else need += t.gl?.bytes ?? 0;
+        free -= Math.max(SPARE_BYTES, need);
+        if (over > 0 || free > 0) {
+            const old = [...this.tiles].filter(([k, t]) => spare(k, t)).sort((a, b) => +!!b[1].pre - +!!a[1].pre || a[1].used - b[1].used);
+            old.forEach(([key, t], i) => { if (i < over || free > 0) { free -= t.gl?.bytes ?? 0; this.dropTile(key, t); } });
         }
 
         const camera = `${tr.padding},${tr.lng},${tr.lat},${tr.zoom},${tr.bearing},${tr.pitch},${tr.roll},${Math.round(tr.elevation)},${this.exaggeration}`, cameraChanged = camera !== this.lastCamera;

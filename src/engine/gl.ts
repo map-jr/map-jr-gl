@@ -846,10 +846,12 @@ interface GLBuffers {
  * A tile with nothing to draw. The batches, the labels and the icons of a tile are found by the id of their layer, which
  * a style gives: their objects have no prototype, so that "constructor" or "__proto__" is an id like any other (#3577).
  */
-export const emptyTile = (): GLTile => ({labels: Object.create(null), batches: Object.create(null)});
+export const emptyTile = (): GLTile => ({bytes: 0, labels: Object.create(null), batches: Object.create(null)});
 export interface GLTile {
     /** Distinguishes this tile's contents from any other's, including an earlier build of the same tile. */
     uid?: number;
+    /** The bytes of its buffers and textures on the GPU, without the icons (see `SPARE_BYTES` in engine.ts). */
+    bytes: number;
     labels: Record<string, LabelSrc[]>; batches: Record<string, GLBuffers>;
     /** The icons that are drawn from buffers of the tile, by layer (see `IconBatch`). */
     icons?: Record<string, IconBuffers>;
@@ -1225,6 +1227,7 @@ export class GLRenderer {
 
     createTile(t: TileGL): GLTile {
         const gl = this.gl, batches: Record<string, GLBuffers> = Object.create(null);
+        let bytes = 0;
         for (const id in t.layers) {
             const b = t.layers[id], bufs: WebGLBuffer[] = [];
             const vao = gl.createVertexArray()!;
@@ -1235,6 +1238,7 @@ export class GLRenderer {
                     bufs.push(buffer);
                     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
                     gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+                    bytes += data.byteLength;
                 }
                 gl.enableVertexAttribArray(loc);
                 gl.vertexAttribPointer(loc, size, type, norm, stride, offset);
@@ -1254,6 +1258,7 @@ export class GLRenderer {
                 gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffer);
                 indexType = vertices <= 65536 ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT;
                 gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, vertices <= 65536 ? new Uint16Array(data) : data, gl.STATIC_DRAW);
+                bytes += data.length * (vertices <= 65536 ? 2 : 4);
             };
             // `Batch.feat`: one float for each bit of `mask`, each at its location of `locs`.
             const feat = (data: Float32Array | undefined, mask = 0, locs: number[]) => {
@@ -1352,7 +1357,7 @@ export class GLRenderer {
             this.fillIcons(icons[id]);
         }
         gl.bindVertexArray(null);
-        return {uid: ++this.uids, labels: t.labels, batches, icons, z: t.z, cut: t.cut};
+        return {uid: ++this.uids, bytes, labels: t.labels, batches, icons, z: t.z, cut: t.cut};
     }
 
     /** Finds an image by name when the icons of a tile are made. The engine sets it. */
@@ -1523,7 +1528,7 @@ export class GLRenderer {
         gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
         if (into) return into;
         if (mip) { gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_NEAREST); }
-        const tile: GLTile = {...emptyTile(), uid: ++this.uids, tex, mip};
+        const tile: GLTile = {...emptyTile(), uid: ++this.uids, bytes: image.width * image.height * (dem ? 8 : 4), tex, mip};
         if (dem) {
             const n = 2 ** id.z, P = this.proj, slopes = this.newTexture(), u = this.ready('demPrepare');
             gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, image.width, image.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
