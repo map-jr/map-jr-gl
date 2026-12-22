@@ -273,20 +273,20 @@ export function drawLive(this: any, L: CompiledLayer, points: LiveAt[], s: Scene
     }
     gl.bindVertexArray(this.liveQuad);
     // (Attributes without a buffer read these constants: the place 0, 0, a white color, the radius 1 and no part of the next zoom.)
-    gl.vertexAttrib4f(1, 1, 1, 1, 1); gl.vertexAttrib4f(12, 1, 1, 1, 1); gl.vertexAttrib2f(2, 0, 0); gl.vertexAttrib1f(3, 1); gl.vertexAttrib1f(5, 1);
-    gl.vertexAttrib4f(4, 1, 1, 1, 1); gl.vertexAttrib4f(10, 1, 1, 1, 1); gl.vertexAttrib2f(6, 0, 0); gl.vertexAttrib1f(9, 0); gl.vertexAttrib1f(11, 0);
-    gl.uniform4f(u.u_zt, 0, 0, 0, 0);
-    gl.uniform2f(u.u_ct, 0, 0);
-    gl.uniform1f(u.u_scale, tr.worldSize / n / EXTENT);
-    gl.uniform1f(u.u_cam, tr.cameraDistance);
-    gl.uniform4f(u.u_clip, -1, -1, 1, 1);
+    this.fix(1, 1); this.fix(12, 1); this.fix(2, 0); this.fix(3, 1); this.fix(5, 1);
+    this.fix(4, 1); this.fix(10, 1); this.fix(6, 0); this.fix(9, 0); this.fix(11, 0);
+    this.set(u.u_zt, 0, 0, 0, 0);
+    this.set(u.u_ct, 0, 0);
+    this.set(u.u_scale, tr.worldSize / n / EXTENT);
+    this.set(u.u_cam, tr.cameraDistance);
+    this.set(u.u_clip, -1, -1, 1, 1);
     // (The lift and the depth of the ground on the screen as for the circles of a tile: see the circles of drawLayers in gl.ts.)
-    gl.uniform1f(u.u_lift, t && this.depthTex ? 40075016.686 / 2 ** zoom / 32 * Math.max(1, t.exaggeration) : 0);
-    gl.uniform1i(u.u_depth, 2);
+    this.set(u.u_lift, t && this.depthTex ? 40075016.686 / 2 ** zoom / 32 * Math.max(1, t.exaggeration) : 0);
+    this.setInt(u.u_depth, 2);
     if (t && this.depthTex) { gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.depthTex); gl.activeTexture(gl.TEXTURE0); }
     const ctx = {zoom, f: null as Feature | null};
     // A live point of a source with `heightMode` stands at the height of its third coordinate (see `CompiledLayer.raised`).
-    gl.uniform1f(u.u_raise, L.raised === 'ground' ? 2 : L.raised ? 1 : 0);
+    this.set(u.u_raise, L.raised === 'ground' ? 2 : L.raised ? 1 : 0);
     for (const {x: mx, y: my, z: mz, f} of points) {
         // (A live point is kept in Mercator. Its place in the world of the map's projection, which a projection of
         // `addProjection` changes, #4360.)
@@ -294,13 +294,13 @@ export function drawLive(this: any, L: CompiledLayer, points: LiveAt[], s: Scene
         ctx.f = f;
         if (L.filter && !L.filter(ctx)) continue;
         const c = p.color.eval(zoom, f), sc = p.strokeColor.eval(zoom, f), tl = mapTranslate(p.translate.eval(zoom, f), p.translateAnchor.eval(zoom, f), tr.bearing);
-        gl.uniform4f(u.u_color, c[0], c[1], c[2], c[3] * p.opacity.eval(zoom, f));
-        gl.uniform4f(u.u_stroke, sc[0], sc[1], sc[2], sc[3] * p.strokeOpacity.eval(zoom, f));
-        gl.uniform1f(u.u_radius, p.radius.eval(zoom, f));
-        gl.uniform1f(u.u_strokeWidth, p.strokeWidth.eval(zoom, f));
-        gl.uniform1f(u.u_blur, p.blur.eval(zoom, f));
-        gl.uniform2f(u.u_translate, tl[0], tl[1]);
-        gl.uniform2f(u.u_pitch, +(p.pitchAlign.eval(zoom, f) === 'map'), +(p.pitchScale.eval(zoom, f) !== 'viewport'));
+        this.set(u.u_color, c[0], c[1], c[2], c[3] * p.opacity.eval(zoom, f));
+        this.set(u.u_stroke, sc[0], sc[1], sc[2], sc[3] * p.strokeOpacity.eval(zoom, f));
+        this.set(u.u_radius, p.radius.eval(zoom, f));
+        this.set(u.u_strokeWidth, p.strokeWidth.eval(zoom, f));
+        this.set(u.u_blur, p.blur.eval(zoom, f));
+        this.set(u.u_translate, tl[0], tl[1]);
+        this.set(u.u_pitch, +(p.pitchAlign.eval(zoom, f) === 'map'), +(p.pitchScale.eval(zoom, f) !== 'viewport'));
         // (The copy of the world that is nearest to the center of the map.)
         const id = {z, x: x * n, y: y * n, w: Math.round(tr.mx - x), key: ''};
         // With 3D terrain the heights are those of the elevation tile under the point, moved so that the corner of the
@@ -308,11 +308,11 @@ export function drawLive(this: any, L: CompiledLayer, points: LiveAt[], s: Scene
         const cx = Math.floor(id.x), cy = Math.floor(id.y), dem = t?.dem({z, x: ((cx % n) + n) % n, y: cy, w: 0, key: ''}), r = dem?.rect;
         this.bindDem(u, dem && {...dem, rect: [r![0] + (id.x - cx) * r![2], r![1] + (id.y - cy) * r![2], r![2], r![3]]}, t?.exaggeration ?? 0, t ? tr.elevation : 0);
         this.placeTile(u, id, tr.tileMatrix4(id));
-        gl.vertexAttrib1f(13, L.raised ? mz : 0);
+        this.fix(13, L.raised ? mz : 0);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
     // (The batches of the tiles that have no heights read 0.)
-    gl.vertexAttrib1f(13, 0);
+    this.fix(13, 0);
 }
 
 /** An angle in degrees on the way from its value at the start of a live point to its value at the end, the short way around (#4357). */

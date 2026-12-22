@@ -465,13 +465,13 @@ export function drawTerrain(this: any, s: Scene) {
     gl.enable(gl.CULL_FACE); gl.cullFace(gl.FRONT);
     gl.bindVertexArray(grid.vao);
     gl.enableVertexAttribArray(1);
-    gl.uniform1i(u.u_drape, 0);
-    gl.uniform1f(u.u_exag, s.terrain!.exaggeration);
+    this.setInt(u.u_drape, 0);
+    this.set(u.u_exag, s.terrain!.exaggeration);
     // Fog only where the style has a sky, and not on the globe.
     const fog = s.sky && !this.globe ? skyValues(s.sky, s.tr.zoom, s.tr.pitch) : undefined;
-    gl.uniform2f(u.u_fogRange, ...s.tr.fogRange());
-    gl.uniform3f(u.u_fog, Math.min(fog?.ground ?? 0, 0.999), Math.min(fog?.horizonFog ?? 0, 0.999), fog?.opacity ?? 0);
-    if (fog) { gl.uniform4fv(u.u_fogColor, opaque(fog.fog)); gl.uniform4fv(u.u_horizonColor, opaque(fog.horizon)); }
+    this.set(u.u_fogRange, ...s.tr.fogRange());
+    this.set(u.u_fog, Math.min(fog?.ground ?? 0, 0.999), Math.min(fog?.horizonFog ?? 0, 0.999), fog?.opacity ?? 0);
+    if (fog) { this.setAll(u.u_fogColor, opaque(fog.fog)); this.setAll(u.u_horizonColor, opaque(fog.horizon)); }
     // The order of MapLibre GL JS (its coveringTiles): by the distance from the center, with the tile coordinates of
     // each tile's own level against the center at the level of the view, so that the tiles of other levels come after.
     // The order shows where the ground is transparent: a skirt drawn before the nearer tile shows through it (#3073).
@@ -479,7 +479,7 @@ export function drawTerrain(this: any, s: Scene) {
     const order = (t: TerrainTile) => (cx - t.id.x) ** 2 + (cy - t.id.y) ** 2;
     // The skirts hang a fifth of a tile at the zoom of the view, as with "auto" in MapLibre GL JS, and not at all with
     // terrainSkirtLength "none" of the compat entry.
-    gl.uniform1f(u.u_skirt, s.terrain!.noSkirt ? 0 : 40075016.686 / 2 ** Math.max(s.tr.zoom, 0) / 5);
+    this.set(u.u_skirt, s.terrain!.noSkirt ? 0 : 40075016.686 / 2 ** Math.max(s.tr.zoom, 0) / 5);
     for (const t of [...s.terrain!.tiles].sort((a, b) => order(a) - order(b))) {
         let d = this.drapes.get(t.key), part = [0, 0, 1];
         // No picture of its own yet: show its share of the nearest ancestor's rather than a hole.
@@ -489,7 +489,7 @@ export function drawTerrain(this: any, s: Scene) {
             if (d) { part = [(t.id.x % k) / k, (t.id.y % k) / k, 1 / k]; d.used = this.frame; }
         }
         if (!d) continue;
-        gl.uniform3f(u.u_part, part[0], part[1], part[2]);
+        this.set(u.u_part, part[0], part[1], part[2]);
         // The tile's heights, uploaded when they change.
         let mh = this.meshHeights.get(t.key);
         if (!mh) this.meshHeights.set(t.key, mh = {buffer: gl.createBuffer()!, version: -1, used: 0});
