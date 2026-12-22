@@ -658,7 +658,8 @@ void main() {
 
     // The icons of a tile that need no place among the labels (see `IconBatch`). The GPU finds the place of each one
     // from its point in the tile, as for circles. `a_v`: the point, and the corner in the texture. `a_d`: the corner
-    // from the center of the icon in pixels at size 1, and 1 for a distance-field icon.
+    // from the center of the icon in pixels at size 1, and 1 for a distance-field icon, else -1 - the image's pixel ratio. (The buffer
+    // must not depend on the pixel ratio of the map, which can change after the corners are written: #5035.)
     icon: [`${VS_COMMON}${TERRAIN_GLSL}
 layout(location=0) in vec4 a_v; layout(location=1) in vec3 a_d; layout(location=2) in float a_angle; layout(location=3) in vec2 a_size; layout(location=4) in float a_alpha;
 uniform float u_zt; uniform float u_size; uniform float u_north; uniform float u_persp; uniform float u_dpr; uniform float u_opacity; uniform float u_nearest;
@@ -675,20 +676,21 @@ void main() {
   // An upright icon that reads single texels is put on whole device pixels, so that it is as sharp as its image. An icon
   // that the filter reads (it is scaled, turned or tilted, or the image's pixel ratio is not the map's) is drawn where it
   // falls, as in MapLibre GL JS (see \`iconQuads\`; #4078, #3968). A distance field is drawn where it falls too (#4148).
-  if (a == 0.0 && u_nearest > 0.5 && a_d.z > -0.5 && a_d.z < 0.5) { vec2 corner = centre - ext; centre += floor(corner * u_dpr + 0.5) / u_dpr - corner; }
-  // An icon that the filter reads has a border of one transparent texel, as in \`iconQuads\` (#5035). a_d.z is -1 - pixelRatio for an image whose pixel ratio is not the map's.
-  float ratio = a_d.z < -0.5 ? -1.0 - a_d.z : u_dpr;
-  vec2 side = sign(a_d.xy), size = floor(abs(a_d.xy) * 2.0 * ratio + 0.5), edge = a_d.z > 0.5 || u_nearest > 0.5 && a_d.z > -0.5 ? vec2(0.0) : side;
+  // (z: 1 for a distance field, 0 for an image with the pixel ratio of the map, else -1.)
+  float ratio = -1.0 - a_d.z, z = a_d.z > 0.5 ? 1.0 : abs(ratio - u_dpr) < 0.001 ? 0.0 : -1.0;
+  if (a == 0.0 && u_nearest > 0.5 && z == 0.0) { vec2 corner = centre - ext; centre += floor(corner * u_dpr + 0.5) / u_dpr - corner; }
+  // An icon that the filter reads has a border of one transparent texel, as in \`iconQuads\` (#5035).
+  vec2 side = sign(a_d.xy), size = floor(abs(a_d.xy) * 2.0 * ratio + 0.5), edge = z > 0.5 || u_nearest > 0.5 && z > -0.5 ? vec2(0.0) : side;
   v_box = vec3(a_v.zw - max(side, 0.0) * size, size.x * 4096.0 + size.y);
   vec2 p = centre + turn * (a_d.xy + edge / ratio) * s;
-  v_uv = (a_v.zw + edge) / u_tex; v_alpha = clamp(a_alpha * u_opacity, 0.0, 1.0); v_sdf = a_d.z;
+  v_uv = (a_v.zw + edge) / u_tex; v_alpha = clamp(a_alpha * u_opacity, 0.0, 1.0); v_sdf = z;
   bool inside = a_v.x >= u_clip.x && a_v.y >= u_clip.y && a_v.x < u_clip.z && a_v.y < u_clip.w;
   gl_Position = inside && c.w > 0.0 && shown(c) ? vec4((p / u_view * 2.0 - 1.0) * vec2(1.0, -1.0), 0.0, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
 }`, `
 uniform sampler2D u_img; uniform vec4 u_color; uniform vec2 u_tex; uniform float u_nearest; in vec2 v_uv; in float v_alpha; in float v_sdf; flat in vec3 v_box; out vec4 o;
 ${BORDERED}void main() {
   vec4 t = texture(u_img, v_uv); float fade = 1.0;
-  // An unscaled, unturned icon on a still, flat map reads single texels, as MapLibre GL JS does. v_sdf is below -0.5 for an image whose pixel ratio is not the map's.
+  // An unscaled, unturned icon on a still, flat map reads single texels, as MapLibre GL JS does. v_sdf is -1 for an image whose pixel ratio is not the map's.
   if (v_sdf < 0.5) { if (u_nearest > 0.5 && v_sdf > -0.5) t = texelFetch(u_img, ivec2(floor(v_uv * u_tex)), 0); else t = bordered(v_box.xy, v_box.z, fade); o = t * fade * v_alpha; return; }
   float g = max(fwidth(t.a) * 0.7, 0.01), a = smoothstep(0.75 - g, 0.75 + g, t.a) * u_color.a * v_alpha;
   o = vec4(u_color.rgb * a, a);
@@ -1384,7 +1386,7 @@ export class GLRenderer {
             const w = m.width / m.pixelRatio, h = m.height / m.pixelRatio, o = i * 4;
             for (let k = 0; k < 4; k++) {
                 const cx = k & 1, cy = k >> 1;
-                v.set([pos[i * 2], pos[i * 2 + 1], m.x + cx * m.width, m.y + cy * m.height, (cx - 0.5) * w, (cy - 0.5) * h, m.sdf ? 1 : m.pixelRatio === this.dpr ? 0 : -1 - m.pixelRatio], (o + k) * ICON_VERTEX);
+                v.set([pos[i * 2], pos[i * 2 + 1], m.x + cx * m.width, m.y + cy * m.height, (cx - 0.5) * w, (cy - 0.5) * h, m.sdf ? 1 : -1 - m.pixelRatio], (o + k) * ICON_VERTEX);
             }
         }
         gl.bindVertexArray(b.vao);

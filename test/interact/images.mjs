@@ -410,6 +410,7 @@ export default async function images({page, mode}) {
     check(`[${mode}] addImage with ImageData reads no canvas back`, reads === 0, `${reads} canvas reads for 20 images`);
     await iconsAtRest({page, mode});
     await scaledIcons({page, mode});
+    await iconsAfterPixelRatio({page, mode});
 }
 
 // #3968: icons of a layer with `icon-allow-overlap` (and no text) are drawn by the buffered `icon` shader. At rest, an icon whose
@@ -478,4 +479,48 @@ async function scaledIcons({page, mode}) {
         return {buffered: +Math.max(...off.slice(0, 20)).toFixed(3), placed: +Math.max(...off.slice(20)).toFixed(3)};
     }, mode).catch(e => ({error: String(e.message)}));
     for (const way of ['buffered', 'placed']) check(`[${mode}] a scaled icon (${way}) is centered on its point at each fraction of a pixel (#5035)`, res[way] < 0.15, JSON.stringify(res));
+}
+
+// #5035: the corners of the icons in the buffers of a tile are not written again when the pixel ratio of the map changes (browser zoom,
+// another screen, `setPixelRatio`), so they must not depend on it: an icon whose image had the pixel ratio of the map was cut to a
+// quarter after a change from 2 to 1, and read the next image of the texture after a change from 1 to 2. After the change, the map draws
+// the pixels of a new map at that ratio, with both ways to draw an icon. (The second image is the neighbor of the first in the texture.)
+async function iconsAfterPixelRatio({page, mode}) {
+    for (const [from, to] of [[2, 1], [1, 2]]) {
+        const res = await page.evaluate(async ([renderer, from, to]) => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const colors = [[255, 0, 0], [0, 160, 0], [0, 0, 255], [255, 192, 0]];
+            const image = (color) => { const data = new Uint8Array(24 * 24 * 4); for (let i = 0; i < 24 * 24; i++) data.set([...color(i % 24, Math.floor(i / 24)), 255], i * 4); return {width: 24, height: 24, data}; };
+            const draw = async (ratio, next) => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:100px'}));
+                const m = new mod.Map({container: el, renderer, pixelRatio: ratio, attributionControl: false, fadeDuration: 0, center: [0, 0], zoom: 5, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
+                await new Promise(r => m.once('load', r));
+                await m.addImage('quarters', image((x, y) => colors[(y < 12 ? 0 : 2) + (x < 12 ? 0 : 1)]), {pixelRatio: from});
+                await m.addImage('neighbor', image(() => [255, 0, 255]), {pixelRatio: from});
+                for (const [id, x, overlap] of [['buffered', 50, true], ['placed', 150, false]]) {
+                    m.addSource(id, {type: 'geojson', data: {type: 'Point', coordinates: m.unproject([x, 50]).toArray()}});
+                    m.addLayer({id, type: 'symbol', source: id, layout: {'icon-image': 'quarters', 'icon-size': 2, 'icon-allow-overlap': overlap}});
+                }
+                await new Promise(r => m.once('idle', r));
+                if (next) { m.setPixelRatio(next); await new Promise(r => { m.once('idle', r); m.triggerRepaint(); }); }
+                const bmp = await createImageBitmap(await m.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                g.drawImage(bmp, 0, 0);
+                const d = g.getImageData(0, 0, bmp.width, bmp.height).data, k = bmp.width / 200;
+                m.remove(); el.remove();
+                return {d, k, width: bmp.width};
+            };
+            const changed = await draw(from, to), fresh = await draw(to), {d, k, width} = changed;
+            const out = {width};
+            for (const [way, cx] of [['buffered', 50], ['placed', 150]]) {
+                // (The centers of the quarters of the icon of 48 / `from` pixels at size 2.)
+                const q = 12 / from, quarters = [[-q, -q], [q, -q], [-q, q], [q, q]].map(([x, y], i) => { const o = (Math.round((50 + y) * k) * width + Math.round((cx + x) * k)) * 4; return colors[i].every((v, c) => Math.abs(d[o + c] - v) <= 8); });
+                let off = 0;
+                for (let y = 0; y < 100 * k; y++) for (let x = (cx - 50) * k; x < (cx + 50) * k; x++) { const o = (y * width + x) * 4; if ([0, 1, 2].some(c => Math.abs(d[o + c] - fresh.d[o + c]) > 8)) off++; }
+                out[way] = {quarters: quarters.filter(Boolean).length, off};
+            }
+            return out;
+        }, [mode, from, to]).catch(e => ({error: String(e.message)}));
+        check(`[${mode}] after setPixelRatio from ${from} to ${to}, an icon has its four quarters and the pixels of a new map, with both ways to draw (#5035)`,
+            res.width === 200 * to && ['buffered', 'placed'].every(way => res[way].quarters === 4 && res[way].off === 0), JSON.stringify(res));
+    }
 }
