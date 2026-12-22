@@ -186,9 +186,9 @@ export function MapOverlay({children, color, ...options}: OverlayOptions & {chil
 export interface MapImageProps<P extends string = never> {
     /** The name of the image, for `icon-image` of a style layer. */
     name: string;
-    /** The names of the parameters of the image. The function in `children` receives a value for each one. */
+    /** The names of the image parameters. The function in `children` receives a value for each one. */
     params?: readonly P[];
-    /** The URL of an image, in place of an SVG in `children`. */
+    /** The URL of an image, instead of an SVG in `children`. */
     src?: string;
     /** The width in CSS pixels. Without it, an SVG has the width of its `viewBox`, or else of its `width` attribute, and another image has its own width. */
     width?: number;

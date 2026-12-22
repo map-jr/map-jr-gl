@@ -109,7 +109,7 @@ export const MapOverlay = defineComponent({
          * The part of the content that is at the position: `'center'`, `'bottom'`, `'top-left'` and the other sides and corners.
          * Without `anchor`, a marker takes `'center'`, and a popup chooses its anchor each time it moves: `'top'` near the top
          * edge, `'bottom'` near the bottom edge or near no edge, and `'left'` or `'right'` near a side, joined into a corner.
-         * @default `'center'` for a marker; for a popup, chosen by the position
+         * @default `'center'` for a marker, and above the position for a popup that has the space
          */
         anchor: String as PropType<OverlayOptions['anchor']>,
         /**
@@ -200,9 +200,9 @@ const forwarded = Object.fromEntries(FORWARDED.map(name => [name.replace('.', ''
 export interface MapImageProps<P extends string = never> {
     /** The name of the image, for `icon-image` of a style layer. */
     name: string;
-    /** The names of the parameters of the image, as an array of strings. The slot gets a prop for each one. */
+    /** The names of the image parameters, as an array of strings. The slot gets a prop for each one. */
     params?: readonly P[];
-    /** The URL of an image, in place of an SVG in the slot. */
+    /** The URL of an image, instead of an SVG in the slot. */
     src?: string;
     /** The width in CSS pixels. Without it, an SVG has the width of its `viewBox` or else of its `width` attribute, and another image has its own width. */
     width?: number;
@@ -330,9 +330,9 @@ export type MapJrExposed = MapInstance;
 const MapJrComponent = defineComponent({
     name: 'MapJr',
     props: {
-        /** The style: a style object, the URL of a style, or `{light, dark}`, of which the map draws the style that matches `colorScheme`. */
+        /** The style: a style object, the URL of a style, or `{light, dark}` with one style for each `colorScheme`. */
         mapStyle: {type: [String, Object] as PropType<MapDescription['style']>, required: true},
-        /** The view that the application controls, for `v-model:view`. Without it, the map starts at `initialView` and the user moves it. */
+        /** The view that your app controls, for `v-model:view`. Without it, the map starts at `initialView` and the user moves it. */
         view: Object as PropType<ViewInput | null>,
         /** The view when the map is created: a center, zoom, bearing, pitch and roll, or `bounds` to fit. */
         initialView: Object as PropType<InitialView | null>,
@@ -342,17 +342,17 @@ const MapJrComponent = defineComponent({
         layers: Array as PropType<MapDescription['layers']>,
         /** 3D terrain from a raster-dem source. It overrides the `terrain` of the style, and `null` turns 3D terrain off. */
         terrain: {type: Object as PropType<MapDescription['terrain']>, default: undefined},
-        /** The sky in place of the `sky` of the style, for example `{'sky-color': '#88c6fc'}`. `null` removes the `sky` of the style. */
+        /** The sky instead of the `sky` of the style, for example `{'sky-color': '#88c6fc'}`. `null` removes the `sky` of the style. */
         sky: {type: Object as PropType<MapDescription['sky']>, default: undefined},
-        /** The light on `fill-extrusion` layers in place of the `light` of the style. `null` removes the `light` of the style. */
+        /** The light on `fill-extrusion` layers instead of the `light` of the style. `null` removes the `light` of the style. */
         light: {type: Object as PropType<MapDescription['light']>, default: undefined},
-        /** The transition of changed paint values in place of the `transition` of the style, as `{duration, delay}` in milliseconds. `null` removes the `transition` of the style. */
+        /** The transition of changed paint values instead of the `transition` of the style, as `{duration, delay}` in milliseconds. `null` removes the `transition` of the style. */
         transition: {type: Object as PropType<MapDescription['transition']>, default: undefined},
         /** Images for `icon-image` of style layers, by name: an SVG document as a string, the URL of an image, or `{image, width, height}`. */
         images: Object as PropType<MapDescription['images']>,
         /** Sprites to add to the sprite of the style, as `[{id: 'pins', url}]`. A layer names an image of such a sprite as `id:name`. */
         sprite: Array as PropType<MapDescription['sprite']>,
-        /** GeoJSON data or the URL of GeoJSON, by the id of a GeoJSON source of the style or of `sources`. To change the data of a source, pass a new object. */
+        /** GeoJSON data or the URL of GeoJSON, by the id of its source. To change the data of a source, pass a new object. */
         data: Object as PropType<MapDescription['data']>,
         /** Paint values of layers that go between two values, again and again, as `{layer, paint: {'circle-radius': [8, 24]}, duration}`. The code loads on demand at the first item. */
         animations: Array as PropType<MapDescription['animations']>,
@@ -395,14 +395,14 @@ const MapJrComponent = defineComponent({
          * @default 1
          */
         scaleFactor: {type: Number as PropType<number | null>, default: undefined},
-        /** The height of the map center in meters above sea level, which keeps the camera above the ground at a pitch above 90 when it is high enough. Without it, the center is on the ground and follows it. */
+        /** The height of the map center in meters above sea level, for a map that looks up at the sky. Without it, the center is on the ground and follows it. */
         centerElevation: Number as PropType<number | null>,
         /** A box that the view cannot leave, as `[[west, south], [east, north]]` or `[west, south, east, north]`. */
         maxBounds: [Array, Object] as unknown as PropType<MapDescription['maxBounds']>,
         /** The CSS cursor over the map. Without it, the cursor is `pointer` over a feature of `interactive-layers`. */
         cursor: String as PropType<string | null>,
         /**
-         * Whether the wheel zooms only with Ctrl (⌘ on a Mac) and a touch pans only with two fingers, for a map in a page that scrolls.
+         * Whether the wheel zooms only with Ctrl (⌘ on a Mac) and a touch pans only with two fingers. Set it for a map in a page that scrolls.
          * @default false
          */
         cooperativeGestures: {type: Boolean as PropType<boolean | null>, default: undefined},
@@ -413,7 +413,7 @@ const MapJrComponent = defineComponent({
         colorScheme: String as PropType<MapDescription['colorScheme']>,
         /**
          * A CSS selector that matches the map or an ancestor of it while the page is dark, for example `'.dark'`. With
-         * `color-scheme="auto"`, the map, and the first view of `ssr`, follow it in place of the scheme of the browser.
+         * `color-scheme="auto"`, the map, and the first view of `ssr`, follow it instead of the scheme of the browser.
          */
         darkModeSelector: String as PropType<MapDescription['darkModeSelector']>,
         /** The texts of the controls by the keys of MapLibre GL JS, for example `{'NavigationControl.ZoomIn': 'Zoom avant'}`. */
@@ -460,7 +460,7 @@ const MapJrComponent = defineComponent({
         /** The options of the built-in attribution, or `false` to hide it. Read only when the map is created. */
         attribution: {type: [Boolean, Object] as PropType<false | AttributionOptions | null>, default: undefined},
         /**
-         * Whether the view is kept in the hash of the URL; a string is the name of the parameter. Read only when the map is created.
+         * Whether the URL keeps the view in its hash. A string is the name of the parameter. Read only when the map is created.
          * @default false
          */
         hash: {type: [Boolean, String] as PropType<boolean | string | null>, default: undefined},

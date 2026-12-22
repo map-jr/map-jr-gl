@@ -25,15 +25,15 @@ A field with the value `null` is the same as a field that you leave out. For [`t
 | [`style`](#style) **required** | `string \| StyleSpecification \| `[`StylePair`](#stylepair) | | The style: a style object, the URL of a style, or `{light, dark}` with one style for the light and one for the dark color scheme. |
 | [`sources`](#sources) | `Record<string, SourceInput> \| null` | | Sources to add to the style, by id. |
 | [`layers`](#layers) | `LayerInput[] \| null` | | Layers to add to the style, in order. |
-| [`terrain`](#terrain) | `TerrainSpecification \| null` | | 3D terrain from a raster-dem source, for example `{source: 'dem', exaggeration: 1.5}`, in place of the `terrain` of the style. |
-| [`sky`](#sky) | `SkySpecification \| null` | | The sky in place of the `sky` of the style: the gradient above the horizon, the fog on 3D terrain, the atmosphere of the globe and space with its stars, for example `{'sky-color': '#88c6fc'}`. |
-| [`light`](#light) | `LightSpecification \| null` | | The light in place of the `light` of the style: the light on `fill-extrusion` layers and the direction of the sun of the atmosphere of the globe, for example `{anchor: 'map', intensity: 0.6}`. |
-| [`transition`](#transition) | `TransitionSpecification \| null` | | The transition of changed paint values in place of the `transition` of the style, as `{duration, delay}` in milliseconds, for example `{duration: 0}` for changes with no animation. |
+| [`terrain`](#terrain) | `TerrainSpecification \| null` | | 3D terrain from a raster-dem source, for example `{source: 'dem', exaggeration: 1.5}`, instead of the `terrain` of the style. |
+| [`sky`](#sky) | `SkySpecification \| null` | | The sky instead of the `sky` of the style: the gradient above the horizon, the fog on 3D terrain, the atmosphere of the globe and space with its stars, for example `{'sky-color': '#88c6fc'}`. |
+| [`light`](#light) | `LightSpecification \| null` | | The light instead of the `light` of the style: the light on `fill-extrusion` layers and the direction of the sun of the atmosphere of the globe, for example `{anchor: 'map', intensity: 0.6}`. |
+| [`transition`](#transition) | `TransitionSpecification \| null` | | The transition of changed paint values instead of the `transition` of the style, as `{duration, delay}` in milliseconds, for example `{duration: 0}` for changes with no animation. |
 | [`fonts`](#fonts) | `FontFaces \| null` | | Web fonts for labels, by `text-font` name: a URL, or a list of `{url, 'unicode-range'}` as in `font-faces` of the style specification. |
 | [`initialView`](#initialview) | [`InitialView`](types.md#initialview)` \| null` | | The view when the map is created: a center, zoom, bearing, pitch and roll, or `bounds` to fit. |
-| [`view`](#view-and-onviewchange) | [`ViewInput`](types.md#viewinput)` \| null` | | A view that the application controls. |
+| [`view`](#view-and-onviewchange) | [`ViewInput`](types.md#viewinput)` \| null` | | A view that your app controls. |
 | [`onViewChange`](#view-and-onviewchange) | `((view: `[`View`](state.md#view)`) => void) \| null` | | Called with the first view once, right after `createMap` returns, and then with the new view at each change of the view. |
-| [`data`](#data) | `Record<string, GeoJSON \| string> \| null` | | GeoJSON data or the URL of GeoJSON, by the id of a GeoJSON source of the style or of `sources`. |
+| [`data`](#data) | `Record<string, GeoJSON \| string> \| null` | | GeoJSON data or the URL of GeoJSON, by the id of its source. |
 | [`animations`](#animations) | `LayerAnimation[] \| null` | | Paint values that go between two values, again and again, for example the halo of a location dot that grows and fades. |
 | [`follow`](#follow-and-onfollowend) | `FollowInput \| null` | | The live point that the center of the camera follows at each frame, in the same frame as the point is drawn. |
 | [`onFollowEnd`](#follow-and-onfollowend) | `(() => void) \| null` | | Called when the user or `moveTo` ends the follow of `follow`. |
@@ -41,7 +41,7 @@ A field with the value `null` is the same as a field that you leave out. For [`t
 | [`sprite`](#sprite) | [`SpriteInput`](#spriteinput)`[] \| null` | | Sprites to add to the sprite of the style, as `[{id: 'pins', url: 'https://example.com/sprites/pins'}]`. |
 | [`controls`](#controls) | `ControlSpec[] \| null` | | Controls from `@map-jr/map-jr-gl/controls`, for example `[navigation(), scale()]`. |
 | [`plugins`](#plugins) | `PluginSpec[] \| null` | | Plugins for MapLibre GL JS, each made with `plugin()` of `@map-jr/map-jr-gl/maplibre-compat`, for example `[plugin(new MapboxOverlay({layers}))]`. |
-| [`projection`](#projection) | `ProjectionSpecification \| null` | | The projection in place of the `projection` of the style, as `{type: 'globe'}`: `type` is a built-in name, such as `equal-earth` or `albers`, or a name of `addProjection` (`EPSG:3413`). |
+| [`projection`](#projection) | `ProjectionSpecification \| null` | | The projection instead of the `projection` of the style, as `{type: 'globe'}`: `type` is a built-in name, such as `equal-earth` or `albers`, or a name of `addProjection` (`EPSG:3413`). |
 | [`globalState`](#globalstate) | `Record<string, unknown> \| null` | | Values for the `global-state` expressions of the style, by name, for example `{season: 'winter'}`. |
 | [`interactiveLayers`](#interactivelayers) | `InteractiveLayer[] \| null` | | The style layers that respond to the pointer: their features appear in [`state.hover`](state.md#mapstate) and in `onClick`. |
 | [`hoverState`](#hoverstate) | `boolean \| null` | `false` | Whether the top feature of `interactiveLayers` under the pointer has the feature state `hover: true`, for `feature-state` expressions. |
@@ -56,8 +56,8 @@ A field with the value `null` is the same as a field that you leave out. For [`t
 | [`loadingGrid`](#loadinggrid) | `boolean \| string \| null` | `true` | Whether the map draws a faint grid where it has no tile to draw yet, nor a tile of another zoom level that stands in, so that a movement shows while the tiles load. |
 | [`scaleFactor`](#scalefactor) | `number \| null` | `1` | How many times larger the map draws the text and the icons of every symbol layer, for a reader who wants larger labels. |
 | [`maxBounds`](#maxbounds) | `Bounds \| null` | | A box that the view cannot leave, as `[[west, south], [east, north]]` or `[west, south, east, north]`. |
-| `cursor` | `string \| null` | | The CSS cursor over the map in place of the default, which is `pointer` over a feature of `interactiveLayers`. |
-| [`cooperativeGestures`](#cooperativegestures) | `boolean \| null` | `false` | Whether the wheel zooms only with Ctrl (⌘ on a Mac) and a touch pans only with two fingers, for a map in a page that scrolls. |
+| `cursor` | `string \| null` | | The CSS cursor over the map instead of the default, which is `pointer` over a feature of `interactiveLayers`. |
+| [`cooperativeGestures`](#cooperativegestures) | `boolean \| null` | `false` | Whether the wheel zooms only with Ctrl (⌘ on a Mac) and a touch pans only with two fingers. |
 | [`interactive`](#interactive) | `boolean \| Gestures \| null` | `true` | Whether the user can move the map with the mouse, touch and keyboard, while `onClick` and `state.hover` work either way. |
 | [`colorScheme`](#colorscheme-and-oncolorschemechange) | `ColorScheme \| null` | `'light'` | The color scheme of the controls, the popup and the attribution. |
 | [`darkModeSelector`](#darkmodeselector) | `string \| null` | | A CSS selector that matches the container of the map, or an ancestor of it, while the page is dark, for example `'.dark'` for `<html class="dark">`. |

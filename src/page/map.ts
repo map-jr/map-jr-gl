@@ -1047,7 +1047,7 @@ export class Map {
 
     private unavailable?: HTMLElement;
     /**
-     * No engine could start, usually because the browser has no WebGL2. The container gets a message in place of an
+     * No engine could start, usually because the browser has no WebGL2. The container gets a message instead of an
      * empty canvas, and the caller reports the error that this returns. An application changes the message with CSS
      * (`.map-jr-unavailable`), or avoids it with `supported()`. When the container holds a first view from the server, the
      * message is a bar at the top and the first view stays.
@@ -2196,7 +2196,7 @@ export class Map {
         const still = !!this.motion?.matches;
         this.post({type: 'animations', list: this.animations!.map(a => ({...a, still: still && !a.essential})), hidden: this.outOfView || document.hidden});
     }
-    /** The paint loops of `animations` (#1870), in place of the ones before. */
+    /** The paint loops of `animations` (#1870), instead of the ones before. */
     _animations(list: LayerAnimation[]) {
         this.animations = list;
         if (list.length && !this.viewWatch && typeof IntersectionObserver != 'undefined') {

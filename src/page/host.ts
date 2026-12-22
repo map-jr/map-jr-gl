@@ -390,25 +390,25 @@ export interface MapDescription extends MapSetup {
      */
     layers?: LayerInput[] | null;
     /**
-     * 3D terrain from a raster-dem source, for example `{source: 'dem', exaggeration: 1.5}`, in place of the `terrain`
+     * 3D terrain from a raster-dem source, for example `{source: 'dem', exaggeration: 1.5}`, instead of the `terrain`
      * of the style. Without this field, the map uses the `terrain` of the style. Unlike the other fields, `null` is not the
      * same as leaving the field out: `null` turns off the `terrain` of the style.
      */
     terrain?: TerrainSpecification | null;
     /**
-     * The sky in place of the `sky` of the style: the gradient above the horizon, the fog on 3D terrain, the atmosphere of
+     * The sky instead of the `sky` of the style: the gradient above the horizon, the fog on 3D terrain, the atmosphere of
      * the globe and space with its stars, for example `{'sky-color': '#88c6fc'}`. Without this field, the map uses the `sky`
      * of the style. As with `terrain`, `null` is not the same as leaving the field out: `null` removes the `sky` of the style.
      */
     sky?: SkySpecification | null;
     /**
-     * The light in place of the `light` of the style: the light on `fill-extrusion` layers and the direction of the sun of
+     * The light instead of the `light` of the style: the light on `fill-extrusion` layers and the direction of the sun of
      * the atmosphere of the globe, for example `{anchor: 'map', intensity: 0.6}`. Without this field, the map uses the
      * `light` of the style. As with `terrain`, `null` removes the `light` of the style, and the map uses the default light.
      */
     light?: LightSpecification | null;
     /**
-     * The transition of changed paint values in place of the `transition` of the style, as `{duration, delay}` in
+     * The transition of changed paint values instead of the `transition` of the style, as `{duration, delay}` in
      * milliseconds, for example `{duration: 0}` for changes with no animation. Without this field, the map uses the `transition` of
      * the style. As with `terrain`, `null` removes the `transition` of the style, which gives `{duration: 300, delay: 0}`.
      */
@@ -421,7 +421,7 @@ export interface MapDescription extends MapSetup {
     /** The view when the map is created: a center, zoom, bearing, pitch and roll, or `bounds` to fit. `view` overrides it, and with `hash` a view in the URL of the page overrides both. */
     initialView?: InitialView | null;
     /**
-     * A view that the application controls. Set it together with `onViewChange`, and pass each view that `onViewChange`
+     * A view that your app controls. Set it together with `onViewChange`, and pass each view that `onViewChange`
      * receives back to `view`. The map applies a new `view` with no animation; to animate the camera, call `moveTo`.
      */
     view?: ViewInput | null;
@@ -432,7 +432,7 @@ export interface MapDescription extends MapSetup {
      */
     onViewChange?: ((view: View) => void) | null;
     /**
-     * GeoJSON data or the URL of GeoJSON, by the id of a GeoJSON source of the style or of `sources`. To change the data
+     * GeoJSON data or the URL of GeoJSON, by the id of its source. To change the data
      * of a source, pass a new object; the same object again changes nothing. `patch` merges `data` by key: it changes only
      * the keys that it passes, and a key that is `null` removes the data of that source.
      */
@@ -477,7 +477,7 @@ export interface MapDescription extends MapSetup {
      */
     plugins?: PluginSpec[] | null;
     /**
-     * The projection in place of the `projection` of the style, as `{type: 'globe'}`: `type` is a built-in name, such as
+     * The projection instead of the `projection` of the style, as `{type: 'globe'}`: `type` is a built-in name, such as
      * `equal-earth` or `albers`, or a name of `addProjection` (`EPSG:3413`). The built-in names are `mercator`, `globe`,
      * `equal-earth`, `equirectangular`, `albers`, `lambert-conformal-conic` and `identity`. Without this field, the map uses the projection of the style. A globe changes to
      * Mercator between zoom 11 and 12, and `equal-earth`, `equirectangular`, `albers` and `lambert-conformal-conic` between zoom 4 and 8. The two conic
@@ -564,13 +564,12 @@ export interface MapDescription extends MapSetup {
     /** A box that the view cannot leave, as `[[west, south], [east, north]]` or `[west, south, east, north]`. Without this field, the view has no limit. */
     maxBounds?: Bounds | null;
     /**
-     * The CSS cursor over the map in place of the default, which is `pointer` over a feature of `interactiveLayers`.
+     * The CSS cursor over the map instead of the default, which is `pointer` over a feature of `interactiveLayers`.
      * Elsewhere the default is `grab` on an interactive map, and the cursor of the page on a map with `interactive: false`.
      */
     cursor?: string | null;
     /**
-     * Whether the wheel zooms only with Ctrl (⌘ on a Mac) and a touch pans only with two fingers, for a map in a page
-     * that scrolls. A blocked gesture shows a hint over the map.
+     * Whether the wheel zooms only with Ctrl (⌘ on a Mac) and a touch pans only with two fingers. Set it for a map in a page that scrolls. A blocked gesture shows a hint over the map.
      * @default false
      */
     cooperativeGestures?: boolean | null;
@@ -590,7 +589,7 @@ export interface MapDescription extends MapSetup {
     /**
      * A CSS selector that matches the container of the map, or an ancestor of it, while the page is dark, for example
      * `'.dark'` for `<html class="dark">`. With `colorScheme: 'auto'`, the map is dark while the selector matches and light
-     * otherwise, in place of `prefers-color-scheme`, and it follows a change of an attribute (such as `class`) of the
+     * otherwise, instead of `prefers-color-scheme`, and it follows a change of an attribute (such as `class`) of the
      * container and its ancestors. It has no effect with `'light'` or `'dark'`. The first view of the server reads it too.
      * A selector of more than 200 characters matches nothing.
      */
@@ -694,7 +693,7 @@ export interface OverlayOptions {
      * The part of the element that is at the position: `'center'`, `'bottom'`, `'top-left'` and the other sides and corners.
      * Without `anchor`, a marker takes `'center'`, and a popup chooses its anchor each time it moves: `'top'` near the top
      * edge, `'bottom'` near the bottom edge or near no edge, and `'left'` or `'right'` near a side, joined into a corner.
-     * @default `'center'` for a marker; for a popup, chosen by the position
+     * @default `'center'` for a marker, and above the position for a popup that has the space
      */
     anchor?: Anchor;
     /**
@@ -801,7 +800,7 @@ export interface MapDataEvent<T extends string = string> extends MapEventBase<T>
     dataType: 'source' | 'style';
     /** The id of the source, for `dataType: 'source'`. */
     sourceId?: string;
-    /** For `dataType: 'source'`: `true` on `sourcedata` and `data`, which fire once the source has loaded (for every type of source), and `false` on `sourcedataloading` and `dataloading`. */
+    /** Whether the source has loaded, for `dataType: 'source'`. */
     isSourceLoaded?: boolean;
     /** The source as the style specifies it, for `dataType: 'source'`. */
     source?: unknown;
@@ -908,7 +907,7 @@ export interface MapEvents {
     boxzoomcancel: MapEventBase<'boxzoomcancel'> & {originalEvent: Event};
     /** A zoom to a box ends, with the bounds of the box as `boxZoomBounds`. */
     boxzoomend: MapEventBase<'boxzoomend'> & {originalEvent: Event; boxZoomBounds: [[number, number], [number, number]]};
-    /** About once a second while the map renders: the frames per second, the CPU time of a frame in milliseconds on the thread that renders, and the number of labels placed. */
+    /** About once a second while the map draws: the frames per second, the time of a frame in milliseconds and the number of labels. */
     stats: MapEventBase<'stats'> & {fps: number; frameMs: number; labels: number};
     /** The style names an image (`id`) that the map does not have. */
     styleimagemissing: MapEventBase<'styleimagemissing'> & {id: string};

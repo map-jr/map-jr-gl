@@ -1139,7 +1139,7 @@ the focus returns to the element of the map that had it before.
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `lngLat` **required** | `Position` | | The position of the element, `[lng, lat]`. |
-| `anchor` | `Anchor` | `'center'` for a marker; for a popup, chosen by the position | The part of the element that is at the position: `'center'`, `'bottom'`, `'top-left'` and the other sides and corners. |
+| `anchor` | `Anchor` | `'center'` for a marker, and above the position for a popup that has the space | The part of the element that is at the position: `'center'`, `'bottom'`, `'top-left'` and the other sides and corners. |
 | `offset` | `PopupOffset` | | A distance in CSS pixels from the position, to the right and down. |
 | `popup` | `boolean` | `false` | Whether the element is shown in a box with a tip that points to the position (a popup). |
 | `onClose` | `() => void` | | Called when the user closes the popup. |
