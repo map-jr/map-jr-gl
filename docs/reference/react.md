@@ -233,8 +233,8 @@ HTML in `html` of the result of [`renderFirstView`](server.md#renderfirstview) o
 only, and React reports no hydration mismatch for the HTML. The map removes the HTML when it has loaded the tiles of
 its first view.
 
-For the controls and the attribution without the picture, pass `picture: false` to `firstViewOptions`:
-`renderFirstView(firstViewOptions(description, {picture: false}))`. The server then requests no tile, and the map
+For the controls and the attribution without the picture, pass `controlsOnly: true` to `firstViewOptions`:
+`renderFirstView(firstViewOptions(description, {controlsOnly: true}))`. The server then requests no tile, and the map
 shows its own controls in the same places when it has loaded its first view. See [Without the picture](server.md#without-the-picture).
 
 The built files of the entry start with `'use client'`, so a server component of Next.js (App Router) imports

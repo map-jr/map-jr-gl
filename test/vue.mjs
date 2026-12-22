@@ -127,7 +127,7 @@ check('server: without the ssr prop the component renders an empty element', !pl
 // `ssr="controls"` renders the controls and the attribution with their style sheet, with no picture and no tile (#4753).
 const onlyTiles = [], onlyControls = await renderToString(createSSRApp({render: () => h(MapJr, {mapStyle: style, initialView: view, controls: [navigation(), scale()], ssr: 'controls', onTiles: list => onlyTiles.push(...list)})}));
 const onlyAsked = [];
-await renderToString(createSSRApp({render: () => h(MapJr, {mapStyle: style, initialView: view, controls: [navigation()], ssr: {picture: false, fetch: (url, init) => { onlyAsked.push(String(url)); return fetch(url, init); }}})}));
+await renderToString(createSSRApp({render: () => h(MapJr, {mapStyle: style, initialView: view, controls: [navigation()], ssr: {controlsOnly: true, fetch: (url, init) => { onlyAsked.push(String(url)); return fetch(url, init); }}})}));
 check('server: ssr="controls" renders the controls and the credits with their style sheet, and no picture and no tile (#4753)', !/<svg[^>]*data-map-jr-ssr/.test(onlyControls) && /<style data-map-jr-ssr="">/.test(onlyControls) && onlyControls.includes('map-jr-ssr-layer') && onlyControls.includes('map-jr-ctrl-zoom-in') && onlyControls.includes('map-jr-ctrl-scale') && onlyControls.includes('>Example tiles</a>') && !onlyTiles.length && !onlyAsked.length,
     JSON.stringify({kb: +(onlyControls.length / 1024).toFixed(1), tiles: onlyTiles.length, asked: onlyAsked.slice(0, 3)}));
 const oddWarned = [], oddWarn = console.warn;

@@ -314,8 +314,8 @@ picture costs too much time on the server or too many bytes in the page.
 The area of the map is empty until the map has loaded its first view. The map then shows its canvas and its own
 controls in the places of the markup.
 
-In the Vue component, set the prop `ssr` to `'controls'`. It is short for `:ssr="{picture: false}"`, and an object
-with `picture: false` can set the other options of the render, such as `timeout`.
+In the Vue component, set the prop `ssr` to `'controls'`. It is short for `:ssr="{controlsOnly: true}"`, and an object
+with `controlsOnly: true` can set the other options of the render, such as `timeout`.
 
 ```vue
 <script setup>
@@ -337,9 +337,9 @@ const controls = [navigation(), scale()];
 </template>
 ```
 
-With React or Svelte, pass `picture: false` to `firstViewOptions`, and give the `html` of the result to the page as
-before: `renderFirstView(firstViewOptions(description, {picture: false}))`. For `<map-jr>`, pass it to `renderElement`:
-`renderElement(description, {picture: false})`. Without `controls`, the HTML has the credits in a plain box.
+With React or Svelte, pass `controlsOnly: true` to `firstViewOptions`, and give the `html` of the result to the page as
+before: `renderFirstView(firstViewOptions(description, {controlsOnly: true}))`. For `<map-jr>`, pass it to `renderElement`:
+`renderElement(description, {controlsOnly: true})`. Without `controls`, the HTML has the attribution only, in a plain box.
 
 The entry `@map-jr/map-jr-gl/maplibre-compat` has no description, so it has no server render of its own. Its controls
 also have another look than those of the main API, which the markup has, so the markup of `controls` does not match

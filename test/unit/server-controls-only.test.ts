@@ -1,4 +1,4 @@
-// A first view without the picture (`picture: false`, `ssr="controls"` of the Vue component): the controls and the attribution
+// A first view without the picture (`controlsOnly: true`, `ssr="controls"` of the Vue component): the controls and the attribution
 // with their style sheet, from the style and the TileJSON of its sources, with no request of a tile (#4753).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -29,9 +29,9 @@ function server() {
 
 const description = {style: 'https://example.com/style.json', initialView: {center: [7.44, 46.95] as [number, number], zoom: 12}, controls: [navigation(), scale()]};
 
-test('picture: false renders the controls and the credits of the sources, and requests no tile and no GeoJSON file', async () => {
+test('controlsOnly: true renders the controls and the credits of the sources, and requests no tile and no GeoJSON file', async () => {
     const {asked, fetch} = server();
-    const view = await renderFirstView(firstViewOptions(description, {picture: false, fetch}));
+    const view = await renderFirstView(firstViewOptions(description, {controlsOnly: true, fetch}));
     assert.deepEqual(asked.sort(), ['https://example.com/roads.json', 'https://example.com/style.json']);
     assert.deepEqual(view.tiles, []);
     assert.doesNotMatch(view.html, /<svg[^>]*data-map-jr-ssr/, 'no picture');
@@ -46,40 +46,40 @@ test('picture: false renders the controls and the credits of the sources, and re
     assert.ok(withPicture.markup.endsWith(view.markup), 'the same layer of controls');
 });
 
-test('picture: false with a nonce and colorScheme auto has no rule of the picture', async () => {
+test('controlsOnly: true with a nonce and colorScheme auto has no rule of the picture', async () => {
     const {fetch} = server();
-    const view = await renderFirstView(firstViewOptions({...description, nonce: 'n1', colorScheme: 'auto'}, {picture: false, fetch}));
+    const view = await renderFirstView(firstViewOptions({...description, nonce: 'n1', colorScheme: 'auto'}, {controlsOnly: true, fetch}));
     assert.doesNotMatch(view.css, /\.map-jr-ssr-(p\w*|w)\{position|data-map-jr-scheme/);
     assert.doesNotMatch(view.markup, /style="/);
     assert.match(view.html, /^<style data-map-jr-ssr="" nonce="n1">/);
 });
 
-test('renderElement with picture: false puts only the controls and the credits into <map-jr>', async () => {
+test('renderElement with controlsOnly: true puts only the controls and the credits into <map-jr>', async () => {
     const {asked, fetch} = server();
-    const html = await renderElement(description, {picture: false, fetch, width: 600, height: 400});
+    const html = await renderElement(description, {controlsOnly: true, fetch, width: 600, height: 400});
     assert.match(html, /^<map-jr [^>]*><style data-map-jr-ssr="">.*<\/style><div data-map-jr-ssr="" class="map-jr-map[^"]*map-jr-ssr-layer">.*Roads Co.*<\/map-jr>$/s);
     assert.doesNotMatch(html, /<svg[^>]*data-map-jr-ssr/);
     assert.ok(!asked.some(u => u.includes('/tiles/')), 'no tile');
 });
 
-test('without controls, picture: false gives the plain credits', async () => {
+test('without controls, controlsOnly: true gives the plain credits', async () => {
     const {fetch} = server();
-    const view = await renderFirstView({...firstViewOptions(description, {picture: false, fetch}), controls: undefined});
+    const view = await renderFirstView({...firstViewOptions(description, {controlsOnly: true, fetch}), controls: undefined});
     assert.match(view.html, /^<div data-map-jr-ssr="" style="position:absolute;right:0;bottom:0;[^"]*">.*Roads Co.*<\/div>$/);
 });
 
-test('a "picture" that is not true or false gets one message and the picture is drawn', async () => {
+test('a "controlsOnly" that is not true or false gets one message and the picture is drawn', async () => {
     const warned: string[] = [], warn = console.warn;
     console.warn = (m: string) => { warned.push(String(m)); };
     try {
-        for (const picture of ['false', 0, null]) {
+        for (const controlsOnly of ['true', 1, null]) {
             const {fetch} = server();
-            const view = await renderFirstView({...firstViewOptions(description, {fetch}), picture: picture as unknown as boolean});
-            assert.match(view.html, /<svg[^>]*data-map-jr-ssr/, `picture ${JSON.stringify(picture)} draws the picture`);
+            const view = await renderFirstView({...firstViewOptions(description, {fetch}), controlsOnly: controlsOnly as unknown as boolean});
+            assert.match(view.html, /<svg[^>]*data-map-jr-ssr/, `controlsOnly ${JSON.stringify(controlsOnly)} draws the picture`);
         }
         const {fetch} = server();
-        assert.match(await renderElement(description, {picture: 'no' as unknown as boolean, fetch, width: 300, height: 200}), /<svg/);
+        assert.match(await renderElement(description, {controlsOnly: 'yes' as unknown as boolean, fetch, width: 300, height: 200}), /<svg/);
     } finally { console.warn = warn; }
     assert.equal(warned.filter(m => m.includes('E14753')).length, 1, warned.join('\n'));
-    assert.match(warned.find(m => m.includes('"picture"')) ?? '', /"picture" is the string "false", which cannot be used\. .* Pass true or false\./);
+    assert.match(warned.find(m => m.includes('"controlsOnly"')) ?? '', /"controlsOnly" is the string "true", which cannot be used\. .* Pass true or false\./);
 });

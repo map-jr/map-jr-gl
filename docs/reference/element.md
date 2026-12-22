@@ -253,8 +253,8 @@ To render the first view flat while the element keeps its 3D terrain, pass `terr
 `renderElement`: `renderElement(description, {terrain: null})`. Without it, the first view takes the `terrain` of the
 description.
 
-To render only the controls and the attribution, with their style sheet and no picture, pass `picture: false`:
-`renderElement(description, {picture: false})`. The server then requests no tile, and the element shows the map and its
+To render only the controls and the attribution, with their style sheet and no picture, pass `controlsOnly: true`:
+`renderElement(description, {controlsOnly: true})`. The server then requests no tile, and the element shows the map and its
 own controls in the same places when the map has loaded its first view. See [Without the picture](server.md#without-the-picture).
 
 ## See also

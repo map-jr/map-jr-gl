@@ -145,8 +145,8 @@ shows how a page uses it. Pass the description of `mapJr` to `firstViewOptions` 
 To render the first view flat while the map keeps its 3D terrain, pass `terrain: null` in the second argument:
 `firstViewOptions(description, {terrain: null})`. Without it, the first view takes the `terrain` of the description.
 
-To render only the controls and the attribution, with their style sheet and no picture, pass `picture: false` in the
-second argument: `firstViewOptions(description, {picture: false})`. The server then requests no tile. See
+To render only the controls and the attribution, with their style sheet and no picture, pass `controlsOnly: true` in the
+second argument: `firstViewOptions(description, {controlsOnly: true})`. The server then requests no tile. See
 [Without the picture](server.md#without-the-picture).
 
 ## See also

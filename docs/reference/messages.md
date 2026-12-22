@@ -2778,7 +2778,7 @@ The canvas source "<id>": "canvas" is not a <canvas> element. Give the id of a <
 `Warning` `Server renderer`
 
 ```text
-server render: "picture" is <wrongValue>, which cannot be used. The view is drawn with its picture. Pass true or false.
+server render: "controlsOnly" is <wrongValue>, which cannot be used. The view is drawn with its picture. Pass true or false.
 ```
 
 ## E654

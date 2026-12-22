@@ -273,10 +273,10 @@ export interface MapJrSSROptions {
      */
     terrain?: object | null;
     /**
-     * Whether the first view has the picture of the view, as `picture` of `renderFirstView`. `false` renders only the controls and the
-     * attribution, with their style sheet, and requests no tile. `ssr="controls"` is short for `:ssr="{picture: false}"`. @default true
+     * Whether the first view has only the controls and the attribution, with their style sheet, and no picture, as `controlsOnly` of
+     * `renderFirstView`. The server then requests no tile. `ssr="controls"` is short for `:ssr="{controlsOnly: true}"`. @default false
      */
-    picture?: boolean;
+    controlsOnly?: boolean;
     /** The width in CSS pixels that the map has on most screens. @default 800 */
     width?: number;
     /** The height in CSS pixels that the map has on most screens. @default 500 */
@@ -468,7 +468,7 @@ const MapJrComponent = defineComponent({
          * Whether a server renders the first view as SVG into the page: `true`, or options. `width` and `height` are the
          * size in CSS pixels on most screens (default 800 by 500). `attribution` sets the credits. The other options are
          * those of `RenderOptions` of `@map-jr/map-jr-gl/server` with the same names. `'controls'` renders only the controls
-         * and the attribution, with no picture and no request of a tile, as `{picture: false}`.
+         * and the attribution, with no picture and no request of a tile, as `{controlsOnly: true}`.
          * @default false
          */
         ssr: {type: [Boolean, Object, String] as PropType<boolean | 'controls' | MapJrSSROptions>, default: false},
@@ -600,7 +600,7 @@ const MapJrComponent = defineComponent({
                 console.warn(`[map-jr-gl] E4753 <MapJr>: the prop "ssr" is ${ssrValue}, so the server renders no first view. Write ssr for the first view with its picture, ssr="controls" for the controls and the attribution only, or :ssr="{…}" for options.`);
                 return;
             }
-            const given = props.ssr === true ? {} : props.ssr === 'controls' ? {picture: false} : props.ssr, o = cachedFetch && !given.fetch ? {...given, fetch: cachedFetch} : given;
+            const given = props.ssr === true ? {} : props.ssr === 'controls' ? {controlsOnly: true} : props.ssr, o = cachedFetch && !given.fetch ? {...given, fetch: cachedFetch} : given;
             // A render that fails does not fail the page (#706): the page is sent without the first view, and the map
             // draws in the browser as it does without the `ssr` prop.
             try {

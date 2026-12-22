@@ -877,7 +877,7 @@ renderFirstView(
 
 Returns a [`FirstViewResult`](#firstviewresult). Its `html` is the first view of a map: the SVG of `renderToSVG`, and
 the attribution in a box at the bottom right. With `controls`, it also has the controls of the map and their style
-sheet. With `picture: false`, it has no SVG (see [Without the picture](#without-the-picture)). Put `html` into the element
+sheet. With `controlsOnly: true`, it has no SVG (see [Without the picture](#without-the-picture)). Put `html` into the element
 of the map, which needs a `position` that is not `static`.
 
 The SVG of a first view has coarser shapes than that of `renderToSVG`, because its bytes are in the page. A fill or
@@ -926,7 +926,7 @@ The guide [Server rendering](../guide/server-rendering.md#show-the-first-view-be
 | `projection` | `{type?: string}` | | The projection of the description, which takes the place of the projection of the style. With `{type: 'globe'}`, the render draws the globe and the globe control is on. |
 | `attributionOptions` | `{compact?: boolean; customAttribution?: string \| string[]}` | | The options of the attribution, as `attribution` of the description. It has an effect with `controls`. |
 | `darkModeSelector` | `string` | | A CSS selector that matches an ancestor of the element of the map while the page is dark, for example `'.dark'`. With `colorScheme: 'auto'`, the picture, the attribution and the controls follow it. |
-| `picture` | `boolean` | `true` | Whether the HTML has the picture of the view. With `false`, it has only the attribution and the controls of `controls`. See [Without the picture](#without-the-picture). |
+| `controlsOnly` | `boolean` | `false` | Whether the HTML has only the controls of `controls` and the attribution, with no picture of the view. Without `controls`, it has the attribution only. See [Without the picture](#without-the-picture). |
 
 The HTML keeps only the text and the links to `http` and `https` URLs of the attribution.
 
@@ -946,8 +946,8 @@ the map. The first view leaves out `custom()` controls.
 
 ### Without the picture
 
-With `picture: false`, the HTML has the attribution and, with `controls`, the controls and their style sheet, as
-above, and no SVG. The render reads the style, the TileJSON of each source and the header of each PMTiles archive for
+With `controlsOnly: true`, the HTML has the attribution and, with `controls`, the controls and their style sheet, as
+above, and no SVG. Without `controls`, the HTML has the attribution only. The render reads the style, the TileJSON of each source and the header of each PMTiles archive for
 the credits and the view. It requests no tile, no GeoJSON file and no image, and `tiles` of the result is empty.
 `resources` has the files of the sprite. The scale and the compass have the values of the view of the options.
 
@@ -1110,7 +1110,7 @@ render and does not check the style.
 | `width`, `height` | `number` | `800`, `500` | The size in CSS pixels that the element has on most screens. |
 | `attribution` | `string \| string[]` | the attribution of the sources | The credits as HTML. `attribution: false` of the description still shows none. |
 | `terrain` | `object \| null` | `terrain` of the description | The 3D terrain of the first view, as `terrain` of [`renderFirstView`](#renderfirstview). `null` renders the first view flat, while the map keeps the terrain of the description. |
-| `picture` | `boolean` | `true` | Whether the first view has the picture of the view. `false` renders only the attribution and the controls (see [Without the picture](#without-the-picture)). |
+| `controlsOnly` | `boolean` | `false` | Whether the first view has only the controls and the attribution, with no picture of the view. Without `controls`, it has the attribution only. See [Without the picture](#without-the-picture). |
 
 ## `renderElement`
 
@@ -1153,7 +1153,7 @@ the first view, and the console of the server has the error.
 | `width` | `number` | `800` | The width in CSS pixels that the element has on most screens. |
 | `height` | `number` | `500` | The height in CSS pixels that the element has on most screens. |
 | `attribution` | `string \| string[]` | | The credits to show, when the server must not take them from the sources of the style. |
-| `picture` | `boolean` | `true` | Whether the first view has the picture of the view, as `picture` of `renderFirstView`. |
+| `controlsOnly` | `boolean` | `false` | Whether the first view has only the controls and the attribution, with no picture, as `controlsOnly` of `renderFirstView`. |
 | `terrain` | `object \| null` | | 3D terrain of the first view, as `terrain` of `renderFirstView`. |
 | `attributes` | `Record<string, string>` | | More attributes of the element, by name, for example `{id: 'map', class: 'map', style: 'height:400px'}`. |
 <!-- ref:ElementRenderOptions:end -->
@@ -1249,7 +1249,7 @@ the first view, writes the error to the console of the server, and emits it as `
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `terrain` | `object \| null` | | 3D terrain of the first view, as `terrain` of `renderFirstView`. |
-| `picture` | `boolean` | `true` | Whether the first view has the picture of the view, as `picture` of `renderFirstView`. |
+| `controlsOnly` | `boolean` | `false` | Whether the first view has only the controls and the attribution, with no picture, as `controlsOnly` of `renderFirstView`. |
 | `width` | `number` | `800` | The width in CSS pixels that the map has on most screens. |
 | `height` | `number` | `500` | The height in CSS pixels that the map has on most screens. |
 | `overrides` | `false \| Record<string, `[`FirstViewOverrides`](#overrides)`>` | | Changes for the server render, for each id of a style layer, as `overrides` of `renderToSVG`. |
@@ -1276,7 +1276,7 @@ With `ssr: {terrain: null}`, the first view is flat, and the map keeps the 3D te
 first view loads no elevation tiles, so the server answers sooner and sends a smaller page.
 
 The value `'controls'` renders only the controls and the attribution, with their style sheet, and no picture. It is
-short for `{picture: false}` (see [Without the picture](#without-the-picture)). Another string writes a warning on the
+short for `{controlsOnly: true}` (see [Without the picture](#without-the-picture)). Another string writes a warning on the
 server, and the component renders no first view.
 
 The render uses the props `map-style`, `initial-view`, `view`, `sources`, `layers`, `terrain`, `sprite`, `data`,

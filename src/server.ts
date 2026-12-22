@@ -452,11 +452,11 @@ const warnedOptions = new Set<string>();
 const RENDER_OPTIONS = ['style', 'colorScheme', 'globalState', 'center', 'zoom', 'bearing', 'pitch', 'maxPitch', 'scaleFactor', 'roll', 'bounds', 'padding', 'fitMaxZoom', 'viewPadding', 'renderWorldCopies', 'maxBounds', 'centerElevation',
     'width', 'height', 'images', 'fontFamily', 'fonts', 'label', 'layerFilter', 'inlineImages', 'highDensity', 'resolveImage', 'overrides', 'firstView', 'sources', 'layers', 'sprite', 'terrain', 'sky', 'light', 'data', 'fetch', 'timeout', 'requestTimeout',
     'maxBytes', 'maxTiles', 'allowHosts', 'decodeImage', 'tileZoomOffset', 'precision'];
-const FIRST_VIEW_OPTIONS = [...RENDER_OPTIONS, 'attribution', 'controls', 'locale', 'nonce', 'minZoom', 'maxZoom', 'projection', 'attributionOptions', 'darkModeSelector', 'picture'];
+const FIRST_VIEW_OPTIONS = [...RENDER_OPTIONS, 'attribution', 'controls', 'locale', 'nonce', 'minZoom', 'maxZoom', 'projection', 'attributionOptions', 'darkModeSelector', 'controlsOnly'];
 // ("inlineImages" is not an option of `renderToImage`, but it has its own warning, E1582.)
 const IMAGE_OPTIONS = [...RENDER_OPTIONS, 'rasteriser', 'format', 'quality', 'pixelRatio', 'projection'];
 const ELEMENT_OPTIONS = ['maxPitch', 'label', 'layerFilter', 'inlineImages', 'highDensity', 'resolveImage', 'overrides', 'firstView', 'fetch', 'timeout', 'requestTimeout', 'maxBytes', 'maxTiles', 'allowHosts', 'decodeImage', 'tileZoomOffset', 'precision',
-    'width', 'height', 'attribution', 'terrain', 'attributes', 'picture'];
+    'width', 'height', 'attribution', 'terrain', 'attributes', 'controlsOnly'];
 // Objects that a render function made from options that were already checked, so that the inner call does not warn again.
 const checkedOptions = new WeakSet<object>();
 
@@ -619,9 +619,9 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     if (overProjection?.type != null) full = {...full, projection: overProjection};
     // The `sky` and the `light` of the options take the place of those of the style, and `null` removes them, as in the map (#4136).
     for (const k of ['sky', 'light'] as const) if (o[k] !== undefined) { full = {...full}; if (o[k]) full[k] = o[k]; else delete full[k]; }
-    // Without the picture (`picture: false`, #4753), the render needs the credits of the sources and the view: the data of a GeoJSON
+    // Without the picture (`controlsOnly: true`, #4753), the render needs the credits of the sources and the view: the data of a GeoJSON
     // source, which has no credits, is not fetched, and no tile is requested (see below).
-    const noPicture = firstView && (o as FirstViewOptionsBase).picture === false;
+    const noPicture = firstView && (o as FirstViewOptionsBase).controlsOnly === true;
     if (noPicture) full = {...full, sources: Object.fromEntries(Object.entries<any>(full.sources ?? {}).map(([id, s]) => [id, s?.type === 'geojson' && typeof s.data === 'string' ? {...s, data: {type: 'FeatureCollection', features: []}} : s]))};
     // A cache of its own: the data of a GeoJSON source is fetched again for each render, within the limits of that render (#3219).
     const style = await resolveStyle(full, request('source'), base, undefined, undefined, undefined, undefined, new WeakMap());
@@ -1310,12 +1310,12 @@ export interface FirstViewOptionsBase extends RenderOptionsBase {
      */
     controls?: ControlSpec[];
     /**
-     * Whether the first view has the picture of the view. With `false`, it has only the attribution and, with `controls`, the
-     * controls, with their style sheet: the render reads the style and the TileJSON of its sources for the credits, and requests no
-     * tile and no GeoJSON file. `tiles` of the result is then empty.
-     * @default true
+     * Whether the first view has only the controls and the attribution, with their style sheet, and no picture of the view. Without
+     * `controls`, it has the attribution only. With `true`, the render reads the style and the TileJSON of its sources for the
+     * attribution, and requests no tile and no GeoJSON file. `tiles` of the result is then empty.
+     * @default false
      */
-    picture?: boolean;
+    controlsOnly?: boolean;
     /** The texts of the controls, as `locale` of the description. It has an effect with `controls`. */
     locale?: Record<string, string> | null;
     /** The nonce of a Content Security Policy with `style-src 'nonce-…'`, for the style sheet of the first view, as `nonce` of the description. Without it, the first view has `style` attributes. */
@@ -1406,10 +1406,10 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
     // requests, so the second one fetches only what the first did not; each has the whole of `timeout`. A warning that both give is written once.
     const told = new Set<string>(), warn = (message: string) => { if (!told.has(message)) { told.add(message); console.warn(message); } };
     const shared: Shared | undefined = auto ? new Map() : undefined;
-    // Without the picture (`picture: false`, #4753), the first view has the controls and the credits only, and no rule of the picture.
-    // (A value that is not true or false, `null` included, is read as true, with the message E14753 once for the process.)
-    if (o.picture !== undefined && typeof o.picture != 'boolean' && !warnedOptions.has('"picture"')) { warnedOptions.add('"picture"'); const wrongValue = o.picture === null ? 'null' : given(o.picture); warn(`[map-jr-gl] E14753 server render: "picture" is ${wrongValue}, which cannot be used. The view is drawn with its picture. Pass true or false.`); }
-    const picture = o.picture !== false;
+    // Without the picture (`controlsOnly: true`, #4753), the first view has the controls and the credits only, and no rule of the picture.
+    // (A value that is not true or false, `null` included, is read as false, with the message E14753 once for the process.)
+    if (o.controlsOnly !== undefined && typeof o.controlsOnly != 'boolean' && !warnedOptions.has('"controlsOnly"')) { warnedOptions.add('"controlsOnly"'); const wrongValue = o.controlsOnly === null ? 'null' : given(o.controlsOnly); warn(`[map-jr-gl] E14753 server render: "controlsOnly" is ${wrongValue}, which cannot be used. The view is drawn with its picture. Pass true or false.`); }
+    const picture = o.controlsOnly !== true;
     const rootAttrs = !picture ? '' : `data-map-jr-ssr="" preserveAspectRatio="xMidYMid slice" ${st(o.bounds ? 'p' : 'p' + wh, `position:absolute;${o.bounds ? 'inset:0;width:100%;height:100%' : `left:50%;top:50%;width:max(100%,${o.width}px);height:max(100%,${o.height}px);transform:translate(-50%,-50%)`};max-width:none;max-height:none`)}`;
     const made = await renderView(o, rootAttrs, warn, shared, true);
     let scope = '', rule = '';
@@ -1481,8 +1481,8 @@ export interface ElementRenderOptions extends Omit<RenderOptionsBase, 'style' | 
     height?: number;
     /** The credits to show, when the server must not take them from the sources of the style. */
     attribution?: string | string[];
-    /** Whether the first view has the picture of the view, as `picture` of `renderFirstView`. `false` renders only the attribution and the controls. @default true */
-    picture?: boolean;
+    /** Whether the first view has only the controls and the attribution, with no picture, as `controlsOnly` of `renderFirstView`. @default false */
+    controlsOnly?: boolean;
     /**
      * 3D terrain of the first view, as `terrain` of `renderFirstView`. `null` renders the first view flat, while the map keeps the terrain of the
      * description. When it is absent, the first view takes the `terrain` of the description.
