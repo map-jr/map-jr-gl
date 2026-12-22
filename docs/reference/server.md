@@ -95,8 +95,9 @@ and `resources`:
 
 ```js
 function preloadLinks({tiles, resources}) {
+  const start = '<link rel="preload" as="fetch" crossorigin';
   const link = (url, media = '') =>
-    `<link rel="preload" as="fetch" crossorigin href="${url.replaceAll('&', '&amp;')}"${media}>`;
+    `${start} href="${url.replaceAll('&', '&amp;')}"${media}>`;
   // An icon file is for one kind of screen only.
   const media = {
     1: ' media="(max-resolution: 1dppx)"',
