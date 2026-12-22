@@ -86,6 +86,23 @@ test('prs: of two jobs of one workflow with the same name, the newest one that w
     assert.equal(headState('abc', withSite([{id: 2, conclusion: 'startup_failure', at: '00:01', jobs: []}])).text, 'green, but Docs site failed');
 });
 
+test('prs: a cancelled job of a replaced run does not count when the newer run skips it (#5050)', () => {
+    const skips: Run = {id: 4, at: '00:30', jobs: [done('site', 'skipped')]};
+    const replaced: Run = {id: 3, conclusion: 'cancelled', at: '00:20', jobs: [done('changes'), done('site', 'cancelled')]};
+    // The fault: #5037 named the jobs of runs that the runs of the same labels had cancelled.
+    assert.equal(headState('abc', withSite([skips, replaced])).text, 'green');
+    assert.equal(headState('abc', withSite([skips, replaced, failedSite])).text, 'green, but site failed', 'an older failure stays');
+    assert.equal(headState('abc', withSite([skips, {...replaced, jobs: [done('changes', 'failure'), done('site', 'cancelled')]}])).text,
+        'green, but changes failed', 'a job that failed before the run was cancelled');
+    // A job at its limit of time is cancelled, and its run fails when other jobs failed. A newer run can be for
+    // another label, so it does not replace that run.
+    const timedOut: Run = {id: 3, conclusion: 'failure', at: '00:20', jobs: [done('tests', 'failure'), done('site', 'cancelled')]};
+    assert.equal(headState('abc', withSite([skips, timedOut])).text, 'green, but tests, site failed');
+    assert.equal(headState('abc', withSite([{id: 4, status: 'queued', conclusion: null, at: '00:30', jobs: []}, timedOut])).text,
+        'green, but tests, site failed');
+    assert.equal(headState('abc', withSite([{...replaced, at: '00:40'}, skips])).text, 'green, but site failed', 'the newest run');
+});
+
 test('prs: --watch prints a line when a job of another workflow fails after CI finished (#5028)', () => {
     const state = (text: string, finished = true) => ({done: finished, text});
     assert.equal(prs.isNews(state('green'), state('green, but site failed')), true);
