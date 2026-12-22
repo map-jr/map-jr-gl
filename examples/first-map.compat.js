@@ -1,4 +1,4 @@
-// The module script of a page that has <div id="map" style="height: 400px"></div>.
+// Needs <div id="map" style="height: 400px"></div> on the page.
 import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
 
 const map = new Map({

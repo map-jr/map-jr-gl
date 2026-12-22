@@ -9824,7 +9824,7 @@ for (const renderer of renderers) {
     await page.close();
 }
 
-// The `querySource` example (examples/query.js and query.compat.js), on the harness page of the examples
+// The query example (examples/query.js and query.compat.js), on the harness page of the examples
 // (examples/run.html; the site must be built), with the usual number of tile workers.
 for (const code of ['core', 'compat']) {
     const page = await browser.newPage({viewport: {width: 1200, height: 800}});
@@ -9839,40 +9839,46 @@ for (const code of ['core', 'compat']) {
         }, code);
         // (The row is in the middle of the page and can be taller than the page: the clicks are in the part that shows.)
         const live = await page.locator('#query .live').boundingBox(), top = Math.max(live.y, 0);
-        const answerBox = () => page.evaluate(() => { const b = [...document.querySelectorAll('#query .live > div')].find(d => d.style.pointerEvents === 'none'); return b && !b.hidden ? b.textContent : null; });
+        const answer = () => page.evaluate(() => document.querySelector('#query .readout').textContent);
 
-        // 1. Every click gets an answer: clicks one after another, some directly after a jump (the tiles are loading),
-        // and one on the box that shows the answer before. LIMIT is generous: on the development machine (4 cores,
+        // 1. Every click gets an answer: clicks one after another, some directly after a jump (the tiles are loading).
+        // `querySource` answers at the same place too. LIMIT is generous: on the development machine (4 cores,
         // software WebGL, load average 4 to 7) the slowest of 228 clicks, a third of them directly after a jump, took 1.1 seconds.
         const LIMIT = 6000, times = [], late = [];
         for (let i = 0; i < 10; i++) {
-            const jump = i >= 4 && i % 2 === 0, onBox = i === 3 || i === 9;
+            const jump = i >= 4 && i % 2 === 0;
             await page.evaluate(([code, jump, i]) => {
                 document.querySelector('#query .readout').textContent = '';
                 const map = window.maps.query, view = {center: [-73.99 + i * 0.011, 40.7 + i * 0.007], zoom: 15.5};
                 if (jump) { if (code === 'core') map.moveTo(view); else map.jumpTo(view); }
             }, [code, jump, i]);
-            const at = onBox ? [live.x + 30, top + 22] : [live.x + 120 + i * 45, top + 150 + i * 35], start = Date.now();
+            const at = [live.x + 120 + i * 45, top + 150 + i * 35], start = Date.now();
             await page.mouse.click(at[0], at[1]);
             const answered = await page.waitForFunction(() => /features within 8 pixels/.test(document.querySelector('#query .readout').textContent), null, {timeout: LIMIT, polling: 20}).then(() => true, () => false);
-            if (answered) times.push(Date.now() - start); else late.push(`${i}${jump ? ' (after a jump)' : ''}${onBox ? ' (on the box)' : ''}`);
+            if (answered) times.push(Date.now() - start); else late.push(`${i}${jump ? ' (after a jump)' : ''}`);
+            const source = await page.evaluate(([x, y, ms]) => {
+                const map = window.maps.query, box = document.querySelector('#query .live').getBoundingClientRect();
+                const ask = map.querySource('openmaptiles', {x: x - box.left, y: y - box.top}, {radius: 8}).then(Array.isArray, () => false);
+                return Promise.race([ask, new Promise(done => setTimeout(done, ms, false))]);
+            }, [...at, LIMIT]);
+            if (!source) late.push(`${i} (querySource)`);
         }
-        check(`examples, query example (${code}): each of 10 clicks gets an answer within ${LIMIT / 1000} seconds, also after a jump and on the box of the answer`, !late.length && !!(await answerBox()), JSON.stringify({withoutAnswer: late, slowestMs: Math.max(...times)}));
+        check(`examples, query example (${code}): each of 10 clicks gets an answer within ${LIMIT / 1000} seconds, also after a jump`, !late.length && /: \S/.test(await answer()), JSON.stringify({withoutAnswer: late, slowestMs: Math.max(...times)}));
 
         // 2. The answer to an earlier click arrives after the answer to a later click: the example shows the later click.
-        await page.evaluate(() => {
-            const map = window.maps.query, ask = map.querySource, wait = ms => new Promise(r => setTimeout(r, ms));
+        await page.evaluate(code => {
+            const map = window.maps.query, name = code === 'core' ? 'queryFeatures' : 'queryRenderedFeatures', ask = map[name], wait = ms => new Promise(r => setTimeout(r, ms));
             window.asked = 0;
             // The first question gets a marked answer 2 seconds late. The questions after it are not changed.
-            map.querySource = function (...a) { const answer = ask.apply(this, a); return window.asked++ ? answer : answer.then(async () => { await wait(2000); return [{sourceLayer: 'first-click', properties: {}}]; }); };
-        });
+            map[name] = function (...a) { const answer = ask.apply(this, a); return window.asked++ ? answer : answer.then(async () => { await wait(2000); return [{layer: {id: 'first-click'}, properties: {}}]; }); };
+        }, code);
         await page.mouse.click(live.x + 80, top + 300);
         await page.waitForFunction(() => window.asked === 1, null, {timeout: 10000});
         await page.mouse.click(live.x + live.width - 80, top + 300);
         await page.waitForFunction(() => window.asked === 2, null, {timeout: 10000});
         await page.waitForTimeout(3500); // (the late answer of the first click has arrived)
-        const shown = await answerBox();
-        check(`examples, query example (${code}): after two clicks, the answer of the last click is shown`, !!shown && !shown.includes('first-click'), JSON.stringify({shown: shown?.slice(0, 80)}));
+        const shown = await answer();
+        check(`examples, query example (${code}): after two clicks, the answer of the last click is shown`, /features within 8 pixels/.test(shown) && !shown.includes('first-click'), JSON.stringify({shown: shown.slice(0, 80)}));
     } catch (e) { check(`examples, query example (${code}): the test run was completed`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }

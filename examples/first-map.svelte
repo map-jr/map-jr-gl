@@ -6,7 +6,7 @@
     initialView: {center: [-74.0065, 40.7085], zoom: 13.6},
   };
   let zoom = $state(13.6);
-  // The state of the map is a store. The function runs after each change of the zoom, and not at the start.
+  // Runs each time the zoom changes.
   const ready = map => map.state.subscribe(state => state.view.zoom, value => zoom = value);
 </script>
 

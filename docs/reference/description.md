@@ -1,14 +1,8 @@
 # The description
 
-The description (`MapDescription`) is one object that states everything that a map of `@map-jr/map-jr-gl` shows: the
-style, the data, the view and the controls. To change the map, pass a new description to
-[`update`](map.md#update), and the map applies what is different. The map shows what the last description
-states: a field that it leaves out is reset to its default.
-
-Every optional field accepts `null`, and `null` means the same as leaving the field out, so a description that is
-parsed from JSON does not need to delete keys. The exceptions are [`terrain`](#terrain), [`sky`](#sky),
-[`light`](#light) and [`transition`](#transition), where `null` removes the value of the style. The rule is for the fields of the description, not for the keys inside a field: in
-[`patch`](map.md#patch), a key of `data` that is `null` removes that source.
+The description is one object with everything that your map shows: its style, data, layers, view and controls. To change
+the map, pass the fields that change to [`patch`](map.md#patch), or a complete new description to
+[`update`](map.md#update). With `update`, a field that you leave out goes back to its default.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -18,6 +12,9 @@ const map = createMap('map', {
   initialView: {center: [-74.0065, 40.7085], zoom: 13.6},
 });
 ```
+
+`null` is the same as leaving a field out. For [`terrain`](#terrain), [`sky`](#sky), [`light`](#light) and
+[`transition`](#transition), it also removes what the style sets.
 
 ## `MapDescription`
 
@@ -152,61 +149,33 @@ A string that cannot be read is not a color, and the property uses its default v
 
 ## `sources`
 
-`sources` adds sources to the style, for example the source of a layer of your own. A source in `sources` overrides
-the source of the style that has the same id. See [`layers`](#layers) for an example
-of a source with its layer.
+Adds sources to the style, by id, in the form of the
+[MapLibre style specification](https://maplibre.org/maplibre-style-spec/sources/). A source here replaces the one in the
+style with the same id. [`layers`](#layers) has an example.
 
-A source has one of the types of the MapLibre style specification, `video` and `canvas` included. See
-[Show a video or a canvas](../guide/data.md#show-a-video-or-a-canvas).
+- **[PMTiles](../recipes/pmtiles.md):** use a `url` that ends in `.pmtiles`.
+- **GeoJSON that changes:** put the features in [`data`](#data) under the same id, and only the options here.
+- **Video and canvas:** see [Data](../guide/data.md#show-a-video-or-a-canvas).
 
-A `url` of a `vector`, `raster` or `raster-dem` source that ends in `.pmtiles` (the query and the hash are ignored, and the case does not matter) reads a PMTiles archive, for example `url: 'https://example.com/world.pmtiles'`. See [PMTiles](../recipes/pmtiles.md).
+These options are not in the specification:
 
-To change the features of a GeoJSON source, set them in [`data`](#data). When a source of `sources` changes,
-[`update`](map.md#update) replaces it in place: the source loads its tiles again, its layers stay, and `styledata` fires
-without `style.load`. When only the `data` of a GeoJSON source changes, the source gets the new data as with
-[`data`](#data). A source of `sources` whose id is the id of a source of the style
-[loads the style again](#style).
-
-A GeoJSON source in `sources` takes two options that the style specification does not have: [`live`](#live), for
-points that move, and [`heightMode`](#heightmode), for lines and circles in the air.
-
-A GeoJSON source in `sources` whose id is a key of [`data`](#data) needs no `data` of its own: `data` sets its
-features. A GeoJSON source that has neither has no features. The development build warns once for each such source
-and map ([E1189](messages.md#e1189)); the production build does not warn.
-
-A `vector`, `raster`, `raster-dem` or `geojson` source also takes [`preload`](#preload), which loads its tiles while
-none of its layers is visible.
+| Option | Source types | Use it to |
+|---|---|---|
+| [`live`](#live) | `geojson` | Show points that move. |
+| [`heightMode`](#heightmode) | `geojson` | Draw lines and circles in the air. |
+| [`geometrySeed`](#geometryseed) | `vector` | Color the parts of one feature differently. |
+| [`sparse`](#sparse) | `vector` | Choose what shows where the server has no tile. |
+| [`preload`](#preload) | `vector`, `raster`, `raster-dem`, `geojson` | Load a hidden layer early. |
 
 ### `sparse`
 
-A `vector` source is sparse by default in `@map-jr/map-jr-gl`: where the server answers a tile with HTTP 404, the map
-draws the nearest ancestor tile that the server has, cut to the area of the missing tile. A tileset that leaves out
-empty tiles (open ocean, for example) then shows no holes.
-
-The map requests the ancestors one zoom level at a time until one answers with a tile, so a tile that answers 404 costs
-more requests. The tiles of one view share them. The server render (`renderToSVG`, `renderToImage`) builds
-the tile from its ancestor in the same way. A tile that answers 204 is empty on purpose and draws nothing. A
-source whose server answers 404 for many tiles and that needs no stand-in sets `sparse: false`.
-
-| Value | Result |
-|---|---|
-| `true` or not set | A tile that answers 404 draws its nearest ancestor. This is the default. |
-| `false` | A tile that answers 404 draws nothing. |
-
-`sparse` of the source in the style or in `sources` comes first, then `sparse` of its TileJSON. A key of a source that
-has a `url` and whose value is `undefined` counts as not set, so the TileJSON gives the value (`sparse` and each other
-key). The entry `@map-jr/map-jr-gl/maplibre-compat` keeps `false` as the default, as the style specification and
-MapLibre GL JS do. See
-[A vector tile that the server does not have](maplibre-differences.md#a-vector-tile-that-the-server-does-not-have-and-the-source-property-sparse).
+Where a tile is missing (HTTP 404), the map shows the tile of a lower zoom level. Set `sparse: false` on a `vector`
+source to leave the area empty. The default is `true`.
 
 ### `preload`
 
-`preload: true` on a source loads and builds the tiles of the view also while no visible layer draws from the source.
-A layer of the source that the page shows later then draws without a request and without a build. A layer that the
-page adds later with [`layers`](#layers) draws without a request, and the tiles are built again for it. A source
-with `preload` and no layer loads its tiles too.
-
-Use `preload` for a layer that a button shows, such as relief shading or a layer of traffic.
+With `preload: true`, the source loads its tiles while its layers are hidden, so a layer shows at once when you turn it
+on. Use it for a layer behind a button. The default is `false`.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -230,66 +199,29 @@ const description = visibility => ({
 });
 
 const map = createMap('map', description('none'));
-// Later, for example on a click, the layer shows with no request.
+// Later, for example on a click.
 map.update(description('visible'));
 ```
 
-| Value | Result |
-|---|---|
-| `false` or not set | The source loads its tiles only while a visible layer draws from it at the zoom of the view. This is the default. |
-| `true` | The source also loads the tiles of the view and their coarse overview, up to 3 zoom levels above, within its `minzoom` and `maxzoom`. |
-
-- **When the tiles load.** The map requests them in the frame after the tiles of the visible layers of the view have
-  arrived, so that they do not take the connections from those tiles. `idle` and `load` do not wait for them. After a
-  move, the map requests the tiles of the new view in the same way.
-- **How many tiles.** A source loads the tiles that a visible layer of it would draw and their overview, the nearest
-  to the center first, and at most 64. The number grows with the size of the view, with the pitch, and for a raster source with a smaller
-  `tileSize`. A view of 1920 × 1080 pixels at pitch 60 reaches the bound with a raster source of `tileSize` 256.
-- **The build.** Each layer of the source is built in these tiles, hidden or not.
-- **The cost.** Each source with `preload` costs the requests and the build of its tiles at each view, also when the
-  page never shows its layers.
-- **The cache.** The tiles of `preload` of the view are kept in addition to the tiles that the map keeps for the
-  drawn layers, so they do not push out the tiles of the places that the map showed before. A tile of `preload` that
-  leaves the view is the first that the cache drops: after a pan away and back, the map can request it again.
-- **A change.** A change of `preload` alone loads no tile again. When it adds or removes `preload` on a source with
-  a hidden layer, the tiles of the source are built again for that layer, without a request.
-- **What it does not do.** `preload` has no effect on an `image`, `video` or `canvas` source, or on a `contour` source.
-  The server render (`renderToSVG`, `renderToImage`) ignores it. With 3D terrain, a layer that is drawn on the ground
-  can still request tiles when it is shown, because the ground has tiles of its own.
-- **Both entries.** `@map-jr/map-jr-gl/maplibre-compat` reads `preload` of a source of the style and of `addSource`.
-- **Mistakes.** The development build reports a value that is not a boolean, and `preload` on a source of another type
-  as an unknown property.
+The tiles load after the visible ones, and `idle` doesn't wait for them. You download them even if nobody turns on the
+layer.
 
 ### Size bounds of files
 
-The map bounds the size of each file that a style, a source or an image names, in both entries. A file above its bound
-fails alone, as a failed request of that file does: the message E1163 names the file and its URL, and the map goes on without it. A
-tile above its bound is not requested again.
+A file above its limit doesn't load. The rest of the map does.
 
-| File | Bound |
-| --- | --- |
-| A tile (vector, `raster`, `raster-dem`), after the browser has removed the `Content-Encoding` | 32 MiB (33,554,432 bytes) |
-| A style or a TileJSON file | 32 MiB |
-| A GeoJSON file | 500,000,000 bytes |
-| The image of a `raster` or `raster-dem` tile | 16,777,216 pixels (4096 × 4096) |
-| A sprite sheet, the image of an `image` source, or an image of `images` or `addImage` (also the size that its `width` and `height` give) | 67,108,864 pixels (8192 × 8192), and for a sprite sheet and an `image` source no side longer than the `MAX_TEXTURE_SIZE` of the GPU |
-| An attribution of a source | 10,000 characters; a longer one is left out with the warning E14068 |
-
-The map reads the size of a PNG, JPEG, GIF or WebP image from its header, so an image above its bound is not decoded. An
-image of another format is checked once it is decoded. An image of `images` or `addImage` above its bound fails with E4068.
+| File | Limit |
+|---|---|
+| Tile, style or TileJSON | 32 MiB, uncompressed |
+| GeoJSON | 500 MB |
+| Image of a raster tile | 4096 × 4096 pixels |
+| Sprite, or any other image | 8192 × 8192 pixels |
+| Attribution of a source | 10,000 characters |
 
 ### `geometrySeed`
 
-`geometrySeed` is an option of a `vector` source that gives each polygon, line and point of a feature a number of its
-own, the seed. A layer reads the seed to draw the parts of one feature in different colors or sizes. Use it where the
-tiles merge many buildings or fields into one feature, which has one id and one set of properties, or where one
-`MultiPoint` feature holds many points, such as the dots of a dot-density map or the trees of a park.
-
-| Value | Result |
-|---|---|
-| `true` | Each polygon, line and point has the seed as the property `$seed`. |
-| A name, such as `'tone'` | Each polygon, line and point has the seed as the property of that name. Use a name when the features have a property `$seed` of their own. |
-| `false` or not set | The features have no seed. This is the default. |
+Some tiles merge many buildings, fields or points into one feature. `geometrySeed: true` on a `vector` source gives each
+shape a number of its own, `$seed`, so that you can color or size them differently.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -297,7 +229,6 @@ import {createMap} from '@map-jr/map-jr-gl';
 createMap('map', {
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
   sources: {
-    // The source of the style, with one more option.
     openmaptiles: {
       type: 'vector',
       url: 'https://tiles.openfreemap.org/planet',
@@ -330,70 +261,27 @@ createMap('map', {
 });
 ```
 
-- **The value.** The seed is a whole number from 0 to 4294967295. The remainder of a division (`%`) selects one of a
-  few values, and two different divisors give two choices that do not depend on each other, for example one for the
-  color and one for the height.
-- **Where a layer can read it.** The parts of a feature that get a seed are the polygons of a `Polygon` or
-  `MultiPolygon`, the lines of a `LineString` or `MultiLineString`, and the points of a `Point` or `MultiPoint`.
-  These properties read the seed:
+`$seed` is a whole number from 0 to 4294967295. Use `%` to pick one of a few values. For another property name, pass the
+name: `geometrySeed: 'tone'`.
 
-  | Layer type | Properties |
-  |---|---|
-  | `fill`, `fill-extrusion`, `line`, `circle`, `heatmap` | The data-driven paint properties, such as `fill-color`, `fill-extrusion-height`, `line-color`, `line-width`, `circle-color`, `circle-radius` and `heatmap-weight`. |
-  | `symbol` | The data-driven layout and paint properties, such as `icon-image`, `icon-size`, `icon-rotate`, `text-field`, `text-size`, `symbol-sort-key`, `icon-color` and `text-color`. |
-
-  A layer that reads the seed draws each part of a feature on its own, so a `symbol` layer places a label at each
-  polygon of a `MultiPolygon`. A filter, and a layout property of the other layer types (such as `line-cap` or
-  `fill-sort-key`), read the whole feature, which has no seed. The features of a query do not have it.
-- **What stays the same.** A polygon, a line or a point keeps its seed while the map moves, in each tile that shows
-  a part of it, and at each zoom above the `maxzoom` of the source. Below that zoom, each zoom level has tiles of its
-  own, and a part can have another seed at each level. A point has the same seed in each tile that has it.
-- **Two parts can have the same seed.** The seed is not an id. Feature state and queries work on the whole feature,
-  as without the option.
-- **The edge of a tile.** A polygon or a line that crosses the edge of a tile keeps one seed when it has a corner
-  or a point within 1/64 of the width of the tile from that edge. It can have a different seed in each tile when it
-  has no such point, when it is wider than a tile, or when it comes near two edges of a tile. A small polygon, such as
-  a house, is not affected. The tiles need a buffer of at least 1/64 of their width (64 of 4096 units), which the
-  tiles of OpenMapTiles have.
-- **In MapLibre GL JS.** MapLibre GL JS accepts the option on a `vector` source and does not read it. With
-  `['coalesce', ['get', '$seed'], ['id'], 0]`, as in the example, the same style draws there by the id of the
-  feature.
+You can read it in paint properties, and in the layout properties of a `symbol` layer. Filters and queries don't have it.
+A shape can get another seed when the zoom changes, so don't use it as an id.
 
 ### `heightMode`
 
-`heightMode` is an option of a `geojson` source that draws its lines and circles at the height of their third
-coordinate, such as a flight track or a power line. It follows a draft of the MapLibre style specification
-([maplibre/maplibre-style-spec#1993](https://github.com/maplibre/maplibre-style-spec/issues/1993)), which can still
-change.
+Draws the lines and circles of a `geojson` source at the height of their third coordinate, in meters. Use it for a flight
+track or a power line. See [Draw a flight track in the air](../recipes/flight-track.md).
 
-| Value | Where a `line` or `circle` layer of the source draws the point `[lng, lat, z]` |
+| Value | `[lng, lat, z]` is drawn |
 |---|---|
-| `'none'` or not set | On the ground. The third coordinate is ignored. This is the default. |
-| `'ground'` | `z` meters above the terrain under the point, or `z` meters above 0 without terrain. |
-| `'absolute'` | `z` meters above sea level. With terrain, a hill can rise through the line. |
+| `'none'` | On the ground. This is the default. |
+| `'ground'` | `z` meters above the terrain. |
+| `'absolute'` | `z` meters above sea level. |
 
-See [Draw a flight track in the air](../recipes/flight-track.md) for an example in each form.
-
-- **The height.** A point without a third coordinate, or with one that is not a finite number (a string included),
-  has the height 0. A height beyond 1,000,000 m either way counts as 1,000,000 m. A line keeps its width in pixels at
-  any height.
-- **Layers that stay on the ground.** `symbol`, `fill`, `fill-extrusion` and `heatmap` layers of the source ignore the
-  third coordinate. To lift a symbol to the same height, give the feature its height as a property and set
-  `'symbol-height-offset': ['get', 'h']` and `'symbol-height-anchor': 'absolute'`.
-- **Live sources.** In the main entry (`@map-jr/map-jr-gl`), a [`live`](#live) source with `heightMode` draws each point at its third coordinate, which glides
-  between two updates as the position does. Its [trail](#the-trail-of-a-live-point) is drawn at the third coordinate
-  of each position, also of the positions of the feature member `trail` (`[lng, lat, z]`). The camera of
-  [`follow`](#follow-and-onfollowend) puts such a point at the center of the screen at its height.
-- **Terrain.** With 3D terrain, a hill in front of a raised line or circle hides the part behind it. A raised trail is
-  not draped on the terrain. The exaggeration of the terrain does not scale the height: with `'absolute'` a point
-  stays at its height above sea level, and with `'ground'` it stands its height above the exaggerated terrain.
-- **Clusters.** A point of a source with `cluster` keeps its own height, and a cluster has the height 0.
-- **What it does not do.** A query (`queryFeatures`, `interactiveLayers`) finds a raised line or circle where it would
-  be on the ground. On the globe, a raised line is straight between its points. The server render (`renderToSVG`,
-  `renderToImage`) draws it on the ground. `line-layer-opacity` and `line-layer-blend` are not drawn on a raised
-  line, which gives the warning [E4694](messages.md#e4694). Vector tiles have no third coordinate. No layer property
-  sets a height yet.
-- **Mistakes.** The development build reports another value of `heightMode` with the values it takes.
+- To lift a symbol, set `'symbol-height-offset': ['get', 'h']` and `'symbol-height-anchor': 'absolute'` on its layer, with
+  the height in the property `h`. Fills stay on the ground.
+- A click finds a raised line at its place on the ground, not where it is drawn.
+- Server rendering draws the line on the ground.
 
 ## `layers`
 
@@ -644,11 +532,8 @@ application stored a moment ago, call `map.moveTo(stored)`.
 
 ## `data`
 
-`data` sets the features of GeoJSON sources. Use it for data that changes while the map is shown.
-
-Each key of `data` is the id of a GeoJSON source. Its value is the GeoJSON for that source, or the URL of a GeoJSON
-file. When neither the style nor `sources` has a source with that id, the map creates one: `{type: 'geojson'}` with
-no other option.
+The features of your GeoJSON sources, by source id: GeoJSON, or the URL of a GeoJSON file. A source that doesn't exist
+yet is created.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -674,21 +559,12 @@ const map = createMap('map', {
   data: {routes: route([-73.97, 40.75])},
 });
 
-// Other data: a new object for the key.
-map.update({style, layers, data: {routes: route([-73.95, 40.78])}});
+map.patch({data: {routes: route([-73.95, 40.78])}});
 ```
 
-- The map compares each value by identity. To change the data, pass a new object: a change inside the old object has
-  no effect.
-- To set options of the source (`cluster`, `promoteId`, `attribution`), declare the source in `sources` or in the
-  style. A GeoJSON source in `sources` whose id is a key of `data` needs no `data` of its own: `data` sets its
-  features.
-- A GeoJSON source simplifies its lines and polygons at low zoom levels with `tolerance` (default `0.375`, in pixels
-  of a tile 512 pixels wide; `0` turns it off), as in MapLibre GL JS. Below the `maxzoom` of the source, a tile leaves
-  out a line shorter than the tolerance and a ring whose area is under the square of the tolerance. See
-  [Data](../guide/data.md).
-- When a key is removed from `data`, the map removes the source that it created for that key. A layer that still
-  uses the source draws nothing, so remove such a layer in the same description.
+- To change the data, pass a new object.
+- To set options such as `cluster` or `promoteId`, add the source to [`sources`](#sources) under the same id.
+- To remove the data with `patch`, pass `null` for its id, and remove the layers that draw it.
 
 ## `animations`
 
@@ -774,9 +650,8 @@ createMap('map', {
 
 ## `live`
 
-The option `live` of a GeoJSON source in [`sources`](#sources) says that the source holds points that move. The map
-draws these points itself at each frame instead of cutting them into tiles, and a point glides to each new position.
-The positions arrive through [`data`](#data), as for any GeoJSON source.
+For points that move, such as vehicles. Set `live` on a GeoJSON source and send new positions through [`data`](#data).
+Each point glides to its new position.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -817,59 +692,34 @@ setTimeout(
 );
 ```
 
-| Field of `live` | Type | Default | Description |
+| Field | Type | Default | Description |
 |---|---|---|---|
-| `glide` | `number` | `0` | The time in milliseconds that a point takes to move from its last position to a new one of `data`. With `extrapolate`, it is the time of the blend to the new path. |
-| `extrapolate` | `number` | none | The longest time in milliseconds that a point moves on after its last position, from the properties `speed` and `heading` of its feature. Unset, a point stops at each position. See [Extrapolation](#extrapolation). |
-| `trail` | `{positions: number} \| null` | `null` | The line behind each point, which `line` layers of the source draw. See [The trail of a live point](#the-trail-of-a-live-point). |
-| `trail.positions` | `number` | (required) | The number of positions that the line of each point keeps, counted as they arrive in `data`, at most 10,000. |
+| `glide` | `number` | `0` | Milliseconds to reach a new position. Use the time between two updates. |
+| `extrapolate` | `number` | none | Milliseconds to keep moving without a new position. See [Extrapolation](#extrapolation). |
+| `trail` | `{positions: number} \| null` | `null` | Draws [a line](#the-trail-of-a-live-point) through the last positions, at most 10,000. |
 
-- A point is the same point when its feature has the same `id` at the top level of the feature. Its number
-  properties move to their new values over the same time, so `circle-radius: ['get', 'size']` grows smoothly. A new
-  id appears at its position, and an id that is gone disappears.
-- A live source draws `Point` features only. A feature without an `id` gets the message
-  [E31870](messages.md#e31870), and a feature that is not a point gets [E21870](messages.md#e21870); the map leaves
-  both out. A Point whose coordinates are not two finite numbers gets [E14603](messages.md#e14603) and is left out.
-- `circle` and `symbol` layers draw a live source, and `line` layers draw the trails of a source with `trail`. A layer
-  of another type, or a `line` layer of a source without `trail`, gets the message [E51870](messages.md#e51870).
-- A symbol layer draws the icon and the text of each point at its position in each frame, without collision: the
-  symbols of a live source do not hide each other, and the labels of other sources do not avoid them. An icon is drawn
-  as with `icon-allow-overlap` and `icon-ignore-placement` set to `true`, whatever the layer says. Text is drawn only
-  when the layer sets both `text-allow-overlap` and `text-ignore-placement` to `true`; otherwise the map leaves the
-  text out, draws the icon, and gives the message [E4357](messages.md#e4357). `symbol-placement` `line` and
-  `line-center` draw nothing at a point, as for other data.
-- On a symbol layer of a live source, `icon-allow-overlap` or `icon-ignore-placement` set to `false` and
-  `icon-overlap` set to `never` or `cooperative` have no effect. In the development build, each one gives the message
-  [E14357](messages.md#e14357).
-- While a point glides, `icon-rotate` and `text-rotate` turn the short way between their two values, so a
-  heading of 350 that becomes 10 turns by 20 degrees.
-- The data of a live source is a GeoJSON object. A URL gets the message [E41870](messages.md#e41870).
-- Queries find live points where they are drawn now, with their current properties: `onClick`, `state.hover`, `hoverState` and `queryFeatures` report them as they report the features of a tiled layer. A `circle` layer tests a point with its `circle-radius` and `circle-stroke-width` at the zoom of the map. A `symbol` layer tests it with the boxes of its icon and its text as the last frame placed them, so a query finds the point where its icon is drawn.
-- With 3D terrain, a live point stands on the ground at its position, and the terrain in front of it hides it, as it
-  hides a circle of other data.
-- A move of a live point does not keep the map from `idle`.
+- Each feature is a `Point` with an `id`.
+- Number properties glide too, so `'icon-rotate': ['get', 'heading']` turns smoothly.
+- Draw the points with `circle` and `symbol` layers. Icons never hide each other. To show text, set
+  `text-allow-overlap` and `text-ignore-placement` to `true`.
+- `data` can't be a URL here.
 
 ### Extrapolation
 
-Without `extrapolate`, a point reaches a position only at the end of `glide`. A point fed once a second with
-`glide: 1000` is drawn one interval behind: at 50 km/h, that is 13.9 m. With `extrapolate`, the map draws the point
-where it is now. From each position, the point moves on in a straight line at the velocity of two properties of its
-feature:
+Without `extrapolate`, a point arrives at each position one `glide` late. With it, the point keeps moving at its own
+speed and shows where it is now. Give each feature these properties:
 
 | Property | Unit |
 |---|---|
-| `speed` | Meters per second. |
-| `heading` | Degrees clockwise from north. |
+| `speed` | Meters per second |
+| `heading` | Degrees clockwise from north |
 
-These are the units of `GeolocationCoordinates` in the browser, so `coords.speed` and `coords.heading` go into
-`properties` as they are. GTFS Realtime calls the direction `bearing`: write it into `heading`.
+`coords.speed` and `coords.heading` of the browser's geolocation already have these units.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
-// The position of the device. `speed` and `heading` are null when the device
-// does not know them, and the point then stops at each position.
 const me = coords => ({
   type: 'Feature',
   id: 'me',
@@ -879,9 +729,8 @@ const me = coords => ({
 let description = {
   style,
   initialView: {center: [-74.0035, 40.7066], zoom: 17},
-  // The point moves on for at most 3 s after its last position, and a new
-  // position blends in over 1 s.
   sources: {me: {type: 'geojson', live: {glide: 1000, extrapolate: 3000}}},
+  data: {me: {type: 'FeatureCollection', features: []}},
   layers: [
     {
       id: 'me',
@@ -905,47 +754,21 @@ navigator.geolocation.watchPosition(
 );
 ```
 
-- A new position does not make the point jump. Over `glide`, the point turns from the path that it was on to the path
-  of the new position (projective velocity blending). With `glide: 0`, it jumps to each new position and moves on
-  from there.
-- After `extrapolate` milliseconds without a new position, the point stops. When positions stop coming, the point can
-  run past the last one by `speed` times `extrapolate`: 41.7 m at 50 km/h with `extrapolate: 3000`.
-- At a turn or a stop, the point runs on past the corner or the place of the stop until the next position brings it
-  back over `glide`.
-- The map uses the time that the page receives a position: a position that is slow to reach the map thread (a busy tile worker, a loaded device) does not make the point lag. A feed whose positions are several seconds old draws the point
-  behind by that time.
-- A feature without a number in both `speed` and `heading` does not move on, and it glides as it does without
-  `extrapolate`. A feature with a `speed` other than 0 and no `heading`, or a `heading` and no `speed`, gets the
-  message [E14363](messages.md#e14363). A `speed` of 0 needs no `heading`, because `GeolocationCoordinates` gives none
-  then.
-- An `extrapolate` that is not a number above 0 gets the message [E4363](messages.md#e4363), and the points stop at
-  each position.
-- While a point moves on, the map draws a frame each frame, for at most `extrapolate` milliseconds after the last
-  position. It does not keep the map from `idle`, and it still runs when the user asks for reduced motion.
-- With [`follow`](#follow-and-onfollowend), the camera moves with the extrapolated point and stops when the point
-  stops. `follow` does not turn the map with `heading`.
+At a turn or a stop, the point overshoots until the next position arrives. A lower `extrapolate` limits how far.
 
 ### The trail of a live point
 
-With `trail`, a live source keeps the last positions of each point, and each `line` layer of the source draws them as a
-line that ends where the point is drawn in every frame. The line has no gap behind the point and no part ahead of it,
-also while the point glides and turns. The app sends the current positions in `data`, as without `trail`.
-
-A point that the map does not have yet can bring its past positions in the feature member `trail`
-(`trail: [[lng, lat], …]`, oldest first, next to `id`), and its trail starts with them. An example is the track of a
-vehicle that a tracking API returns with its position. The member belongs to the main API (`@map-jr/map-jr-gl`), as
-`live` does. MapLibre GL JS has no trail, so the compat entry has no form of it.
+Set `trail` to draw where each point has been. A `line` layer of the same source draws it.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
 
-// A bus at its position, with the positions of the last minutes before it,
-// oldest first.
 const bus = {
   type: 'Feature',
   id: 'bus-12',
   properties: {},
   geometry: {type: 'Point', coordinates: [-73.9857, 40.7484]},
+  // Where it was before, oldest first. Optional.
   trail: [
     [-73.9934, 40.7505],
     [-73.9901, 40.7497],
@@ -975,8 +798,6 @@ const map = createMap('map', {
   ],
   data: {buses: bus},
 });
-// Later positions come without `trail`: the map keeps the positions that it
-// has.
 const moved = {
   ...bus,
   geometry: {type: 'Point', coordinates: [-73.9846, 40.748]},
@@ -985,105 +806,15 @@ const moved = {
 setTimeout(() => map.patch({data: {buses: moved}}), 1000);
 ```
 
-```js
-import {createMap} from '@map-jr/map-jr-gl';
-
-// A simulated GPS: a new position of the car each second.
-let step = 0;
-const nextPosition = () => [
-  -74.0063 + 0.00012 * step,
-  40.7041 + 0.00008 * step++,
-];
-const located = lngLat => ({
-  type: 'Feature',
-  id: 'car',
-  properties: {},
-  geometry: {type: 'Point', coordinates: lngLat},
-});
-const start = nextPosition();
-
-const map = createMap('map', {
-  style: 'https://styles.map-jr.org/1/elevation-zero.json',
-  initialView: {center: start, zoom: 16},
-  // Each point glides for 1 s and keeps its last 600 positions as a line.
-  sources: {
-    car: {type: 'geojson', live: {glide: 1000, trail: {positions: 600}}},
-  },
-  layers: [
-    {
-      id: 'car-trail',
-      type: 'line',
-      source: 'car',
-      layout: {'line-join': 'round', 'line-cap': 'round'},
-      paint: {'line-color': '#2f7fd1', 'line-width': 4},
-    },
-    {
-      id: 'car-dot',
-      type: 'circle',
-      source: 'car',
-      paint: {
-        'circle-radius': 7,
-        'circle-color': '#2f7fd1',
-        'circle-stroke-width': 2,
-        'circle-stroke-color': '#fff',
-      },
-    },
-  ],
-  data: {car: located(start)},
-});
-setInterval(() => map.patch({data: {car: located(nextPosition())}}), 1000);
-```
-
-- The vertices of the line are the places where the glides of the point started. A new position that is the same as
-  the last vertex adds no vertex. The last piece of the line goes from the last vertex to the point, at the place where
-  the point is drawn in the frame.
-- The map reads the member `trail` only when it does not have the point yet: at its first position, or when the source
-  gets `trail`. Later patches send only the position. A `trail` in them is ignored and does not replace the positions
-  that the map keeps.
-- The map reads the last `positions` entries of `trail` and adds the position of the point after them, so the line
-  joins the point as if the positions had arrived one by one. A `trail` that is not a list of `[lng, lat]`
-  positions of numbers, with a longitude from -360 to 360 and a latitude from -90 to 90, is left out with the message
-  [E24587](messages.md#e24587). A `trail` in a source without `live.trail` gets the message [E14587](messages.md#e14587).
-- A long `trail` is built over several frames from the point back. The newest block of up to 256 positions is drawn in
-  the first frame, and the tiles of 8 older blocks each are built while the builds of the frame take less than 4 ms.
-- The trail of a point is a `LineString` with the `id` and the properties of the point, so a filter and a value such as
-  `['get', 'color']` work for each point. A point that leaves `data` loses its trail.
-- `positions` counts the positions as they arrive, before the simplification below, so the line covers the same time on
-  a straight road and on a winding one. A value above 10,000 keeps 10,000 and gets the message
-  [E14361](messages.md#e14361). The development build warns with [E4361](messages.md#e4361) when the value is not a
-  whole number of 0 or more. A new value of `positions` takes effect at once, with the positions that the map has.
-- The map simplifies the line for each zoom, as a GeoJSON source does. It computes once how far each vertex moves the
-  line, for each block of 256 positions that is finished, and at each zoom it draws the vertices that move the line by
-  more than 0.375 pixels of a tile 512 pixels wide. From zoom 18 it draws every vertex. The newest block and the last
-  piece are not simplified. On a walk of 1,200 positions with noise of about 2 m, zoom 12 draws about 15% of the
-  vertices of zoom 18.
-- A new position builds the newest block of the line again and not the whole line, so a long trail costs as much for
-  each position as a short one. The trails of up to 8 points share their tiles on the GPU, so the newest blocks of the
-  other points of the group are built with it, and a finished block joins a tile of up to 8 finished blocks, which is
-  built again.
-- While a point glides, the map builds the last pieces of the trails again in each frame, for the points in the view and
-  within a tile of its edge only. So the cost of a frame grows with the points in view and not with all the points of the
-  source.
-- A new style builds the trails again before the next frame. New positions, new properties of a point and a new zoom
-  level build the trails over the next frames, with about 4 ms of building in each frame, so that new positions for
-  hundreds of points do not stop the map. Until a trail is built, the map draws its previous build, and the last piece
-  of the line starts where that build ends, so the line has no gap.
-- A segment longer than 4 tiles of the zoom is built only in and around the view, so a jump of the point across a
-  continent at zoom 22 builds a few vertices and not one for each tile of the way. At a steep pitch the far part of such
-  a segment can be missing. The line of a point has at most 131,072 vertices.
-- `line-gradient` is not drawn on a trail, because the place along the whole line changes as the line grows. The line
-  has its `line-color`, and the layer gets the message [E24361](messages.md#e24361).
-- The dashes of `line-dasharray` start again at each block of 256 positions.
-- Queries find the points of a live source and not its trail.
-- With 3D terrain, the map drapes the trail on the ground as it drapes a line layer of tiles, so the trail lies on the
-  terrain up to the point. While a point glides, the map draws the end of its trail into the ground every 100 ms and
-  not in each frame, so the end of the line can be up to 100 ms of the glide behind the point.
+- The map collects the positions as you send them. To start with a history, add `trail` to the feature the first time.
+- The line has the properties of its point, so `'line-color': ['get', 'color']` works.
+- `line-gradient` doesn't work on a trail.
+- A click finds the point, not its trail.
 
 ## `follow` and `onFollowEnd`
 
-`follow` names a point of a [`live`](#live) source. While it is set, the center of the camera is that point in every
-frame, in the same frame as the point is drawn, so the point does not shake on the screen. Zoom, bearing and pitch
-stay free, and a move that changes only them happens around the point.
+Keeps a point of a [`live`](#live) source at the center of the map. With [`padding`](#padding), that is the center of
+the free area.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -1112,51 +843,25 @@ const map = createMap(
       },
     ],
     follow: {source: 'me', id: 'me'},
-    // The user dragged the map: stop following, so that the next position does
-    // not move the camera.
+    // The user dragged the map.
     onFollowEnd: () =>
       map.update((description = {...description, follow: null})),
   }),
 );
 ```
 
-- A move that sets the center ends the follow, and the map then calls `onFollowEnd`. These moves are a drag, an arrow
-  key without Shift (it pans), a call of `moveTo` with `center` or `bounds`, and a new
-  [`view`](#view-and-onviewchange) with another center.
-- A move that sets no center keeps the follow and zooms, turns or tilts the map around the point. These moves are the
-  wheel, a pinch near the point, the zoom buttons and the compass of [`navigation()`](controls.md#navigation) (a click
-  or a drag), the keys `+` and `-`, Shift with an arrow key, a double click or a double tap, a tap with two fingers, and
-  a call of `moveTo` without `center` and `bounds`. A double click zooms around the point and not around the pointer.
-- During the move of `follow` to the point (see below), each move of the camera ends the follow.
-- A pinch is near the point when the distance from the point to the midpoint of the two fingers, where they land,
-  is at most half the distance between the fingers or a quarter of the smaller side of the map, whichever is larger.
-  Such a pinch zooms the map, and turns it when the fingers turn, around the point. It does not pan, and its zoom
-  inertia after the release keeps the point at the center too. A pinch farther from the point zooms around the
-  fingers and pans with their midpoint, so it ends the follow when it starts, as a drag does.
-- Remove `follow` from the description in `onFollowEnd`. The map does not follow the same point again while `follow`
-  stays the same; set `follow` again to follow it again.
-- While the camera follows, the map calls `onViewChange` at each frame, as for any other move.
-- The point of a source with [`heightMode`](#heightmode) is followed at its height: the center of the camera is the
-  point in the air, and a move of `follow` to the point rises to that height.
-  - When the follow ends, the center goes down to the ground under the middle of the screen and the camera stays
-    where it is, so nothing moves on the screen. `state.view.zoom` then becomes lower, because the ground is farther
-    from the camera than the point was.
-  - With 3D terrain, the camera stays above the ground: for a point below the ground, the center rises above the
-    point.
-  - On the globe the center goes down to the ground as the globe appears, where a height of 10 km is a pixel or two.
-- A move that only follows the point does not keep the map from `idle`: `state.idle` stays `true` once the tiles of
-  the view have loaded, and `toBlob()` does not wait for the end of a glide.
-- Before the point has a position in `data`, the camera does not move.
+| Keeps following | Ends it and calls `onFollowEnd` |
+|---|---|
+| Zoom, turn and tilt: the wheel, the buttons, a pinch near the point | A drag, the arrow keys, a pinch away from the point |
+| `moveTo` without `center` or `bounds` | `moveTo` with `center` or `bounds`, a new `view` with another center |
+
+- Set `follow` to `null` in `onFollowEnd`. To follow again, set it again.
+- A new object with the same content changes nothing, so you can create it on each render.
 
 ### Moving the camera to the point
 
-`follow` also takes the options of [`moveTo`](map.md#moveto) other than `center`, `bounds`, `fitPadding` and
-`fitMaxZoom`. With `duration` or `fly`, the camera moves to the point as `moveTo` would, and in each frame it aims at
-the place where the point is drawn in that frame, so a moving point is reached at the end of the move without a jump.
-The camera then holds the point.
-
-With `zoom`, `bearing`, `pitch` or `roll`, the camera gets that view on the way. Without `duration` and `fly`, the
-center jumps to the point and the other options apply at once.
+Without more options, the map jumps to the point. Add `duration` or `fly` to move there, and `zoom`, `bearing` or `pitch`
+for the view at the end:
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -1181,8 +886,7 @@ const map = createMap(
       map.update((description = {...description, follow: null})),
   }),
 );
-// A click on the plane flies to it over 1.5 s, zooms in and tilts the map, and
-// then follows it.
+// For example, when the user picks the plane from a list.
 map.update(
   (description = {
     ...description,
@@ -1191,23 +895,19 @@ map.update(
 );
 ```
 
-- Any move of the camera during the move ends the follow, also one that sets no center.
-- `follow: null` during the move lets the move finish at the last place that it aimed at, and ends nothing else.
-- `padding` is not an option of `follow`: the `padding` of the description applies, as for `moveTo`.
-- A change of `follow` starts the move again, also when only an option of the move changes.
-- With `fly` and no `duration`, the duration follows from the distance to the place of the point at the start.
-- The compat entry (`@map-jr/map-jr-gl/maplibre-compat`) has no `follow`.
+Any move of the camera on the way ends the follow. To change an option of the move, pass a new `follow`, which starts
+the move again.
 
 ### `FollowInput`
 
 | Field | Type | Description |
 |---|---|---|
-| `source` | `string` | The id of a GeoJSON source with the option `live`. |
-| `id` | `string \| number` | The `id` of the feature in the data of the source. |
-| `duration` | `number` | The duration of the move to the point in milliseconds, as in `moveTo`. Default `0`: the center jumps to the point. |
-| `fly` | `boolean \| `[`FlyOptions`](map.md#flyoptions) | Whether the camera zooms out and back in on the way, as in `moveTo`. Default `false`. |
-| `preload` | `number \| boolean` | How long the camera waits at the start, in milliseconds, for the tiles of the end view, as in [`moveTo`](map.md#preload-of-a-move); `true` waits up to 1000 ms. Default `false`. |
-| `zoom`, `bearing`, `pitch`, `roll` | `number` | The view at the end of the move, as in `moveTo`. The current value when it is missing. |
+| `source` | `string` | The id of a GeoJSON source with `live`. |
+| `id` | `string \| number` | The `id` of the feature. |
+| `duration` | `number` | The time to reach the point, in milliseconds. Default `0`. |
+| `fly` | `boolean \| `[`FlyOptions`](map.md#flyoptions) | Zooms out and back in on the way. Default `false`. |
+| `preload` | `number \| boolean` | Waits this many milliseconds for the tiles at the end, [as in `moveTo`](map.md#preload-of-a-move). `true` is 1000. Default `false`. |
+| `zoom`, `bearing`, `pitch`, `roll` | `number` | The view at the end. Default: the current value. |
 
 ## `images`
 

@@ -1,9 +1,8 @@
 # Getting started
 
-This page shows how to install Map Jr. GL and how to show a first map with each entry and adapter. To choose between
-them, see [Which entry to use](which-entry.md).
+Install the package, show a map, and make it react to your code.
 
-## Install the package
+## Install
 
 **npm**
 
@@ -29,20 +28,15 @@ yarn add @map-jr/map-jr-gl
 bun add @map-jr/map-jr-gl
 ```
 
-The map needs a browser with WebGL2. It needs no CSS file: the library adds the styles of its controls and popups to
-the page.
+There's no CSS file to import.
 
 ## Show a map
-
-Each example shows a street map of Lower Manhattan in an element that is 400 pixels high. The style is the URL of a
-MapLibre style.
 
 <!-- example:first-map:start -->
 **Map Jr**
 
 ```js [Map Jr]
-// The module script of a page that has <div id="map" style="height:
-// 400px"></div>.
+// Needs <div id="map" style="height: 400px"></div> on the page.
 import {createMap} from '@map-jr/map-jr-gl';
 
 const map = createMap('map', {
@@ -50,8 +44,7 @@ const map = createMap('map', {
   initialView: {center: [-74.0065, 40.7085], zoom: 13.6},
 });
 
-// The state of the map is a store. The function runs after each change of the
-// zoom, and not at the start.
+// Runs each time the zoom changes.
 map.state.subscribe(
   state => state.view.zoom,
   zoom => console.log(zoom),
@@ -61,8 +54,7 @@ map.state.subscribe(
 **MapLibre**
 
 ```js [MapLibre]
-// The module script of a page that has <div id="map" style="height:
-// 400px"></div>.
+// Needs <div id="map" style="height: 400px"></div> on the page.
 import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
 
 const map = new Map({
@@ -150,8 +142,7 @@ export default function CityMap() {
     initialView: {center: [-74.0065, 40.7085], zoom: 13.6},
   };
   let zoom = $state(13.6);
-  // The state of the map is a store. The function runs after each change of the
-  // zoom, and not at the start.
+  // Runs each time the zoom changes.
   const ready = map =>
     map.state.subscribe(
       state => state.view.zoom,
@@ -181,34 +172,128 @@ export default function CityMap() {
 ```
 <!-- example:first-map:end -->
 
-The map shows the streets around City Hall, and the console or the paragraph shows the zoom when the user zooms.
+The map fills its container, so the container needs a height. If the page stays blank, check that first: a parent with
+only `min-height` doesn't count.
 
-- The main API and Svelte pass one object, the description ([`MapDescription`](../reference/description.md)). The
-  components of Vue and React and the element set the fields of the same description as props and attributes.
-- The style is `style` in the description. The components and the element name it `map-style`, and React names it
-  `mapStyle`, because `style` is already an attribute of every element.
-- [`map.state`](../reference/state.md#mapstate) is the state of the map. `subscribe` returns a function that stops the calls.
-- In Vue, [`v-model:view`](../reference/vue.md#view) sets the view of the map and receives each new view.
-  React does the same with `view` and `onViewChange`.
-- In Svelte, the action `mapJr` creates the map, and `ready` receives the map when it is created. A new description
-  for the action updates the map. See [Svelte](../reference/svelte.md).
-- `<map-jr>` follows changes of its attributes. See [Attributes](../reference/element.md#attributes) for each attribute and
-  its format.
+`map-style` (`mapStyle` in React) is the URL of any MapLibre style. The other styles that we host are on the
+[styles page](https://map-jr.org/styles).
 
-## Give the container a height
+## Change the map
 
-The map fills its container. In the main API and the compat entry, the container is the element that you pass. The
-components fill their parent element, and `<map-jr>` is the container itself.
+The main API has no `addLayer` or `setStyle`. You describe the map you want, and pass the fields that change to
+[`patch`](../reference/map.md#patch). In a framework, change the props.
 
-A container with no height shows nothing. A parent that has only `min-height` gives a component a height of 0,
-because a percentage height needs a parent with a set height. Set `height` on the parent, or make the parent a flex
-or grid container.
+**Map Jr**
 
-## Load the library without a bundler
+```js [Map Jr]
+import {createMap} from '@map-jr/map-jr-gl';
 
-A page without a bundler loads the built file from a CDN in a module script. Name the version in the URL, because
-the page file and the worker file must come from the same version. Replace the version in the URLs with the version that you use:
-[npm](https://www.npmjs.com/package/@map-jr/map-jr-gl) shows the latest.
+const map = createMap('map', {
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  initialView: {center: [-74.0065, 40.7085], zoom: 13.6},
+});
+
+function showOffice() {
+  map.patch({
+    data: {office: {type: 'Point', coordinates: [-74.0131, 40.7053]}},
+    layers: [
+      {
+        id: 'office',
+        type: 'circle',
+        source: 'office',
+        paint: {'circle-radius': 8, 'circle-color': '#d6453d'},
+      },
+    ],
+  });
+  map.moveTo({center: [-74.0131, 40.7053], zoom: 15, duration: 800});
+}
+```
+
+**Vue**
+
+```vue [Vue]
+<script setup>
+import {ref, shallowRef} from 'vue';
+import {MapJr} from '@map-jr/map-jr-gl/vue';
+
+const view = ref({center: [-74.0065, 40.7085], zoom: 13.6});
+const data = shallowRef({});
+const layers = shallowRef([]);
+
+function showOffice() {
+  data.value = {office: {type: 'Point', coordinates: [-74.0131, 40.7053]}};
+  layers.value = [
+    {
+      id: 'office',
+      type: 'circle',
+      source: 'office',
+      paint: {'circle-radius': 8, 'circle-color': '#d6453d'},
+    },
+  ];
+  view.value = {center: [-74.0131, 40.7053], zoom: 15};
+}
+</script>
+
+<template>
+  <div style="height: 400px">
+    <MapJr
+      map-style="https://styles.map-jr.org/1/elevation-zero.json"
+      v-model:view="view"
+      :data="data"
+      :layers="layers"
+    />
+  </div>
+  <button @click="showOffice">Show the office</button>
+</template>
+```
+
+**React**
+
+```jsx [React]
+import {useState} from 'react';
+import {MapJr} from '@map-jr/map-jr-gl/react';
+
+const office = {type: 'Point', coordinates: [-74.0131, 40.7053]};
+const officeData = {office};
+const officeLayers = [
+  {
+    id: 'office',
+    type: 'circle',
+    source: 'office',
+    paint: {'circle-radius': 8, 'circle-color': '#d6453d'},
+  },
+];
+
+export default function OfficeMap() {
+  const [view, setView] = useState({center: [-74.0065, 40.7085], zoom: 13.6});
+  const [shown, setShown] = useState(false);
+
+  function showOffice() {
+    setShown(true);
+    setView({center: office.coordinates, zoom: 15});
+  }
+
+  return (
+    <>
+      <div style={{height: 400}}>
+        <MapJr
+          mapStyle="https://styles.map-jr.org/1/elevation-zero.json"
+          view={view}
+          onViewChange={setView}
+          data={shown ? officeData : null}
+          layers={shown ? officeLayers : null}
+        />
+      </div>
+      <button onClick={showOffice}>Show the office</button>
+    </>
+  );
+}
+```
+
+## Use it without a bundler
+
+Load the built file from a CDN. Keep the version in the URL, and change it to the
+[latest one](https://www.npmjs.com/package/@map-jr/map-jr-gl).
 
 **Map Jr**
 
@@ -265,14 +350,12 @@ the page file and the worker file must come from the same version. Replace the v
 ></map-jr>
 ```
 
-A page with a Content Security Policy needs the CDN in `script-src` and `blob:` in `worker-src`. See
-[Content Security Policy](loading.md#content-security-policy) for the complete policy, and [Loading](loading.md)
-for one file that contains the worker and for files on your own server.
+With a Content Security Policy, see [the policy that a map needs](loading.md#content-security-policy).
 
-## Show other content in a browser without WebGL2
+## Browsers without WebGL2
 
-`supported()` returns `false` in a browser that has no WebGL2. Call it before you create the map, and show other
-content when it returns `false`.
+The map needs WebGL2, which [every current browser](browser-support.md) has. To show something else in the rest, ask
+`supported()` first.
 
 ```js
 import {createMap, supported} from '@map-jr/map-jr-gl';
@@ -289,17 +372,9 @@ if (supported()) {
 }
 ```
 
-Without the check, the map reports an error to `onError` of the [description](../reference/description.md#mapdescription),
-or to the console when the description has no `onError`. It also shows the text "This browser cannot show the map." in
-the container (a bar over the first view when the page has one from the server). See
-[A browser without WebGL2](../reference/create-map.md#a-browser-without-webgl2) for how to change that text.
+## Next
 
-## See also
-
-- [Which entry to use](which-entry.md) to choose between the main API, the compat entry and the adapters.
-- [The description](../reference/description.md) for every field of `MapDescription`.
-- [The main API](../reference/create-map.md) for `update`, `patch`, the state and the queries.
-- [Vue and Nuxt](../reference/vue.md), [React](../reference/react.md), [Svelte](../reference/svelte.md) and [The element](../reference/element.md) for each
-  adapter.
-- [From MapLibre GL JS](../migrate/from-maplibre.md) to move an application to the compat entry.
-- [Markers and popups](markers-and-popups.md) for the next step.
+- [Markers and popups](markers-and-popups.md)
+- [Data that changes](data.md)
+- [Every field of the description](../reference/description.md#mapdescription)
+- [Move an app from MapLibre GL JS](../migrate/from-maplibre.md)
