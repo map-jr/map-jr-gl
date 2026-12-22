@@ -1110,10 +1110,11 @@ const popup = map.overlay(content, {
 ```
 
 [`defaultPin`](exports.md#defaultpin) returns the default pin as an element. For many points, a symbol layer in
-[`layers`](description.md#layers) renders much faster than overlays.
+[`layers`](description.md#layers) is much faster.
 
-The map places the element at the fractional pixel position of `lngLat` and does not round it to whole
-pixels.
+The map does not round the position of the element to whole pixels.
+
+See [`renderer`](description.md#renderer) for the thread that draws such a map.
 
 The pointer events of an overlay reach the page as usual, and a press on an overlay does not pan the map. A drag of an
 element with `draggable` starts once the pointer has moved 3 pixels. A click without that move calls no drag

@@ -36,6 +36,9 @@ export async function checkCustomLayers(page, check, label = '[main]', {workerCa
     const f = r.flatProjection;
     check(`${label} maplibre-compat: in Equal Earth a custom layer that projects with the prelude of shaderData lands within 2 px of project(), and calculateCameraOptionsFromTo gives a camera that looks at its target, from any zoom of the map (#2777)`,
         f.points.every(p => p.found && p.d <= 2) && f.variant === 'globe' && f.plane && f.camera.every(c => c.d <= 2 && c.pitch > 0 && c.pitch < 90 && c.zoom > 0) && f.sameCamera, JSON.stringify(f));
+    // (The walls of buildings come from a texture on unit 5. A sampler that filters makes a texture of integers read as 0.)
+    check(`${label} maplibre-compat: a building without a roof draws its walls, also over a custom layer that leaves samplers on the texture units (#5038)`,
+        r.walls.plain !== 'white' && r.walls.plain !== 'no idle' && r.walls.samplers === r.walls.plain && r.walls.rendered > 0, JSON.stringify(r.walls));
     const m = r.mercator;
     check(`${label} maplibre-compat: MercatorCoordinate gives the values of MapLibre GL JS`,
         near(m.origin[0], 0.5) && near(m.origin[1], 0.5) && m.origin[2] === 0 && near(m.ny[0], 0.29444444444444445) && near(m.ny[1], 0.3760277015186852) && near(m.ny[2], 3.295078460614361e-6)
@@ -319,6 +322,25 @@ async function run(workerCan) {
         z.remove(); deep.remove();
         out.flatProjection = {sameCamera, points, variant: shown.variant, plane: shown.log === '' && used > 0, camera, log: shown.log + shown.shader};
         e.remove(); el.remove();
+    }
+    {
+        // A fence that is drawn as a line and back: it has walls and no roof.
+        const e = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:300px;height:200px'})), d = 0.002;
+        const w = new mod.Map({container: e, renderer: 'main', center: [0, 0], zoom: 16, pitch: 60, attributionControl: false, fadeDuration: 0, style: {version: 8,
+            sources: {f: {type: 'geojson', tolerance: 0, data: {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-d, 0], [0, 0], [d, 0], [0, 0], [-d, 0]]]}}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'fence', type: 'fill-extrusion', source: 'f', paint: {'fill-extrusion-color': '#00f', 'fill-extrusion-height': 60}}]}});
+        await new Promise(r => w.once('load', r));
+        const at = {x: 170, y: 85}, plain = (await colours(w, [at]))[0];
+        let rendered = 0;
+        w.addLayer({id: 'samplers', type: 'custom', renderingMode: '3d', render(gl) {
+            const q = gl.createSampler();
+            rendered++;
+            gl.samplerParameteri(q, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.samplerParameteri(q, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+            for (let i = 0; i < 8; i++) gl.bindSampler(i, q);
+        }}, 'fence');
+        await wait(300);
+        out.walls = {plain, samplers: (await colours(w, [at]))[0], rendered};
+        w.remove(); e.remove();
     }
     const c = mod.MercatorCoordinate.fromLngLat([-74, 40.7], 100);
     out.mercator = {origin: Object.values(mod.MercatorCoordinate.fromLngLat({lng: 0, lat: 0})), ny: [c.x, c.y, c.z], altitude: c.toAltitude(), back: c.toLngLat().toArray(), meter: c.meterInMercatorCoordinateUnits()};

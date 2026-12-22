@@ -17,6 +17,11 @@ import {part} from '../engine/parts.ts';
 
 /** How many times a glyph file whose request failed is requested again (#2951). */
 const GLYPH_RETRIES = 12;
+/** The glyph files that the atlas keeps whole, in bytes: past it, those that were not read for GLYPH_AGE ms keep only the glyphs that were used (#5076). */
+const GLYPH_BYTES = 8e6, GLYPH_AGE = 30000;
+type FileGlyph = {bitmap?: Uint8Array; [field: number]: number};
+/** A glyph file: its glyphs by character, the characters that were asked for, its size (0 when only those are left), and when it was last read. */
+interface GlyphFile { glyphs: Map<number, FileGlyph | undefined>; asked: Set<number>; bytes: number; read: number; part?: boolean }
 
 export const EM = 24;
 export {DEFAULT_FONT} from '../style/resolve.ts';
@@ -959,19 +964,33 @@ export class GlyphAtlas extends BaseShaper {
     fetchGlyphs?: (url: string) => Promise<Response>;
     /** Called when the request of a glyph file fails: once for each file, at its first failure. */
     onGlyphsError?: (err: Error) => void;
-    /** By font stack and range: the glyphs of a file by character, 0 while it is on its way, null when there is none. */
-    private ranges = new Map<string, Map<number, {bitmap?: Uint8Array; [field: number]: number}> | 0 | null>();
+    /** By font stack and range: a glyph file, 0 while it is on its way, null when there is none. */
+    private ranges = new Map<string, GlyphFile | 0 | null>();
     /** The glyph file of a font stack and range: requested when it is not known yet (0 while it is on its way). */
-    private file(stack: string, range: number) {
-        const key = stack + '|' + range;
-        let glyphs = this.ranges.get(key);
-        if (glyphs === undefined) {
-            this.ranges.set(key, glyphs = 0);
-            this.loading++;
-            this.load(key, this.glyphsURL!.replace('{fontstack}', encodeURIComponent(stack)).replace('{range}', `${range * 256}-${range * 256 + 255}`), 0);
-        }
-        return glyphs;
+    private file(stack: string, code: number) {
+        const range = code >> 8, key = stack + '|' + range, had = this.ranges.get(key);
+        // (A file that keeps only the glyphs that were used is requested again for another one. The browser often has it in its cache.)
+        if (had !== undefined && !(had && had.part && !had.asked.has(code))) return had;
+        this.ranges.set(key, 0);
+        this.loading++;
+        this.load(key, this.glyphsURL!.replace('{fontstack}', encodeURIComponent(stack)).replace('{range}', `${range * 256}-${range * 256 + 255}`), 0, had || undefined);
+        return 0;
     }
+    /** Lets the glyphs of old files go that no text has used, while the files together have more than GLYPH_BYTES. It runs again later for the files that are too new. */
+    private trim() {
+        const now = performance.now(), files = [...this.ranges.values()].filter(f => !!f) as GlyphFile[];
+        let bytes = files.reduce((sum, f) => sum + f.bytes, 0);
+        for (const f of files.sort((a, b) => a.read - b.read)) {
+            if (bytes <= GLYPH_BYTES || now - f.read < GLYPH_AGE) break;
+            if (!f.bytes) continue;
+            bytes -= f.bytes;
+            // (A bitmap is a view of the whole file, so it is copied.)
+            f.glyphs = new Map([...f.asked].map(code => { const g = f.glyphs.get(code); return [code, g && {...g, bitmap: g.bitmap?.slice()}]; }));
+            f.bytes = 0; f.part = true;
+        }
+        if (bytes > GLYPH_BYTES) this.trimming ??= setTimeout(() => { this.trimming = undefined; this.trim(); }, GLYPH_AGE);
+    }
+    private trimming?: ReturnType<typeof setTimeout>;
     /**
      * Requests a glyph file. A file that is not a glyph file, or that does not arrive, is the same as no file: the text
      * then uses the canvas, and the count of files on their way goes down in each case, or the map is never idle. A
@@ -979,20 +998,22 @@ export class GlyphAtlas extends BaseShaper {
      * again after 0.5 s, 1 s and 2 s, and then every 15 s, up to GLYPH_RETRIES times, in the background: the map stays
      * idle, and the text keeps the canvas until a request brings the file (#2951).
      */
-    private load(key: string, url: string, tries: number) {
+    private load(key: string, url: string, tries: number, had?: GlyphFile) {
         const ranges = this.ranges;
         this.fetchGlyphs!(url).then(res => { if (!res.ok) throw httpError('glyphs', url, res.status); return res.arrayBuffer(); })
-            .then(bytes => readGlyphs(new Uint8Array(bytes)), err => {
+            .then((bytes): GlyphFile => ({glyphs: readGlyphs(new Uint8Array(bytes)), asked: had?.asked ?? new Set(), bytes: bytes.byteLength, read: performance.now()}), err => {
                 if (ranges !== this.ranges) return null;
                 if (!tries) this.onGlyphsError?.(err);
-                if (tries < GLYPH_RETRIES && !finalFailure(err)) setTimeout(() => ranges === this.ranges && this.load(key, url, tries + 1), tries < 3 ? 500 * 2 ** tries : 15000);
+                if (tries < GLYPH_RETRIES && !finalFailure(err)) setTimeout(() => ranges === this.ranges && this.load(key, url, tries + 1, had), tries < 3 ? 500 * 2 ** tries : 15000);
                 return null;
             }).catch(() => null)
             .then(found => {
-                if (!tries) { ranges.set(key, found); this.loading--; }
+                // (When the second request of a file fails, the glyphs that were used stay, and the canvas draws the others.)
+                if (!tries) { if (!found && had) had.part = false; ranges.set(key, found ?? had ?? null); this.loading--; }
                 else if (!found || ranges !== this.ranges) return;
                 // (A file that arrives at a later request replaces the glyphs that the canvas drew for its characters.)
                 else { ranges.set(key, found); this.clear(); this.onReset?.(); }
+                if (found) this.trim();
                 this.generation++; this.measures++; this.onGlyphs?.();
             });
     }
@@ -1001,9 +1022,10 @@ export class GlyphAtlas extends BaseShaper {
     private fromFile(text: string, stack: string): Glyph | null | undefined | false {
         const code = text.codePointAt(0)!;
         if (text.length > (code > 0xFFFF ? 2 : 1)) return null;
-        const glyphs = this.file(stack, code >> 8);
-        if (!glyphs) return glyphs === 0 ? undefined : null;
-        const f = glyphs.get(code);
+        const file = this.file(stack, code);
+        if (!file) return file === 0 ? undefined : null;
+        file.asked.add(code); file.read = performance.now();
+        const f = file.glyphs.get(code);
         // (A glyph with a size that cannot be right is not used: it must not write outside its place in the atlas.)
         if (!f || (f[3] ?? 0) > 250 || (f[4] ?? 0) > 250 || f.bitmap && f.bitmap.length !== ((f[3] ?? 0) + 6) * ((f[4] ?? 0) + 6)) return null;
         // (The files have a border of 3 pixels about each glyph, the atlas one of SDF_BUFFER.)
@@ -1163,7 +1185,7 @@ export class GlyphAtlas extends BaseShaper {
  * With `whole`, a file that is empty, does not start with a font stack or ends inside a message throws (the server render, #3689).
  */
 export function readGlyphs(bytes: Uint8Array, whole?: boolean) {
-    const out = new Map<number, {bitmap?: Uint8Array; [field: number]: number}>(), file = new Pbf(bytes);
+    const out = new Map<number, FileGlyph>(), file = new Pbf(bytes);
     while (file.pos < file.end) {
         const tag = file.varint();
         if (tag !== 10) { file.skip(tag & 7); continue; }
@@ -1171,7 +1193,7 @@ export function readGlyphs(bytes: Uint8Array, whole?: boolean) {
         while (stack.pos < stack.end) {
             const t = stack.varint();
             if (t !== 26) { stack.skip(t & 7); continue; }
-            const g = stack.sub(), glyph: {bitmap?: Uint8Array; [field: number]: number} = {};
+            const g = stack.sub(), glyph: FileGlyph = {};
             while (g.pos < g.end) {
                 const k = g.varint(), field = k >> 3;
                 if (field === 2) { const len = g.varint(); glyph.bitmap = bytes.subarray(g.pos, g.pos += len); }

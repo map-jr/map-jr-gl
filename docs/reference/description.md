@@ -1726,31 +1726,21 @@ new function as a change, so a framework can pass a new function in each render.
 
 | Value | The map draws |
 |---|---|
-| `'auto'` | In a worker when the browser can draw there, and on the main thread otherwise. |
-| `'worker'` | As `'auto'`, and the map warns once when it draws on the main thread instead. |
+| `'auto'` | In a worker when the browser can draw there. A map with an element of [`overlay()`](map.md#overlay) draws on the main thread. |
+| `'worker'` | In a worker when the browser can draw there, also with elements of `overlay()`. The map warns once when it draws on the main thread instead. |
 | `'main'` | On the main thread. |
 
-A map that draws in a worker moves to the main thread when the worker does not draw or answer within 5 seconds while
-the page is visible. A worker that holds back its first frame gets 10 seconds instead: a map with 3D terrain waits up to
-3 seconds for the elevation tile at its center, and a new style waits up to 2 seconds for its tiles.
+On the main thread, an element of `overlay()` (a marker or a popup) moves in the same frame as the map. From a worker, the
+element can trail the map by about one frame. Set `renderer: 'worker'` to draw in the worker anyway.
 
-The seconds in which the worker waits for the browser to give it its WebGL context do not count, up to 30 seconds. The
-browser gives the context when the GPU has done the work that was queued before it, which took up to 15 seconds after a
-map with 3D terrain in a browser that draws WebGL in software.
+- A map with `'auto'` that gets its first element later moves to the main thread when the current movement ends.
+- The map stays on the main thread when its last element is removed.
+- A map also moves to the main thread when its worker does not start or stops answering. New maps on the page then draw on
+  the main thread too, until the page reloads or the worker answers.
+- In Safari 27.2 on a macOS CI runner, every map with a worker moved in this way.
 
-A map also moves later, when the worker leaves a question of the map unanswered for more than 10
-seconds in which the page is visible.
-
-In Safari 27.2 on a macOS CI runner, every map that draws in a worker moves in this way. After a move, each new map of the page that makes
-its workers in the same way (the same `workerUrl` or `createWorker`) draws on the main thread from its start, with
-`'auto'` and with `'worker'`.
-
-The map keeps the worker that it left for up to 10 seconds more. When that worker answers or draws in that time, it was
-busy and not hung, and new maps of the page draw in a worker again. Otherwise the page keeps the main thread for new maps
-until it is reloaded.
-
-In the compat entry (`@map-jr/map-jr-gl/maplibre-compat`), a map with `'auto'` or `'worker'` moves to the main thread
-at its first custom layer (see [Custom layers](maplibre-differences.md#custom-layers)).
+In the compat entry (`@map-jr/map-jr-gl/maplibre-compat`), a `Marker` or a `Popup` counts as an element. A map also moves
+to the main thread at its first custom layer (see [Custom layers](maplibre-differences.md#custom-layers)).
 
 ### A map on a hidden page
 

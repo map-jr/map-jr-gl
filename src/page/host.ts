@@ -349,7 +349,7 @@ export type ImageInput = ImageSource | ({image: ImageSource} & ImageOptions);
 /** The color scheme of the field `colorScheme` of `MapDescription`. `'auto'` follows `prefers-color-scheme` of the browser. */
 export type ColorScheme = 'auto' | 'light' | 'dark';
 
-/** The thread that renders the map, the field `renderer` of `MapSetup`. `'auto'` uses the worker where the browser supports it. */
+/** The thread that renders the map, the field `renderer` of `MapSetup`. `'auto'` uses the worker where the browser supports it, and the main thread for a map with an element of `overlay()`. */
 export type Renderer = 'auto' | 'worker' | 'main';
 
 /** One style for the light color scheme and one for the dark, the pair form of `style` in `MapDescription`. Each is a style object or the URL of a style. */
@@ -632,6 +632,7 @@ export interface AttributionOptions {
 export interface MapSetup {
     /**
      * The thread that renders the map. `'worker'` keeps the map smooth while the page is busy, and `'auto'` uses it where the browser supports it.
+     * With `'auto'`, a map with an element of `overlay()` draws on the main thread, where the element moves in the same frame as the map.
      * @default 'auto'
      */
     renderer?: Renderer | null;

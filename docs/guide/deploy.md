@@ -27,7 +27,7 @@ Content-Security-Policy:
 ```
 
 `connect-src` lists each server that the map loads the style, tiles, icons or fonts from. Replace the two servers when
-you use another style. The map draws in a worker, which starts from a `blob:` URL. The map needs no `'unsafe-inline'` and no
+you use another style. The map does its work in web workers, which start from `blob:` URLs. The map needs no `'unsafe-inline'` and no
 `'unsafe-eval'`.
 
 A picture from the server needs a nonce, because the picture has its own CSS. Set `nonce` in the description to the

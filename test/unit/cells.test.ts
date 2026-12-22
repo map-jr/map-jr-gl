@@ -9,7 +9,7 @@ import {compileLayer} from '../../src/style/style.ts';
 import {CELL, CELL_HEAD, LINE_NORMAL, LINE_VERTEX, buildTile, cellsOf, tessellate, toGL, type GLBatch} from '../../src/tiles/tile.ts';
 import {EXTENT} from '../../src/geo/geo.ts';
 import {cutFill, cutLine, cutRings, globeFill} from '../../src/tiles/subdivide.ts';
-import {fourNumbers, fourNumbersOf} from './building-vertices.ts';
+import {fourNumbers, fourNumbersOf, wallVertices, withWallVertices, withoutDistances} from './building-vertices.ts';
 
 const bytes = new Uint8Array(readFileSync(new URL('../fixtures/14-4823-6160.pbf', import.meta.url)));
 const compile = (layers: unknown[]) => layers.map(l => compileLayer(l as any)!);
@@ -25,8 +25,9 @@ const layers = compile([
     {id: 'flat', type: 'fill-extrusion', source: 's', 'source-layer': 'building', paint: {'fill-extrusion-height': 30}},
     {id: 'dots', type: 'circle', source: 's', 'source-layer': 'poi'},
 ]);
-const ir = () => buildTile(bytes, 14, layers, false);
-const built = fourNumbersOf(toGL(ir()).tile.layers), plain = fourNumbersOf(Object.fromEntries(Object.entries(ir().layers).map(([id, b]) => [id, tessellate(b)!])));
+// (Each line keeps the distance along the line, so that its vertices are those of `tessellate`: test/unit/line-distance.test.ts has the lines without it.)
+const ir = () => { const t = withWallVertices(buildTile(bytes, 14, layers, false)); for (const b of Object.values(t.layers)) if (b.type === 'line') b.dist = true; return t; };
+const built = withoutDistances(fourNumbersOf(toGL(ir()).tile.layers)) as Record<string, GLBatch>, plain = withoutDistances(fourNumbersOf(Object.fromEntries(Object.entries(ir().layers).map(([id, b]) => [id, tessellate(b)!])))) as Record<string, GLBatch>;
 /** x, y and height of vertex `i` of a batch, in tile units. */
 const vertex = (g: GLBatch, i: number): number[] => {
     if (g.type === 'line') { const v = new DataView(g.v.buffer, g.v.byteOffset); return [v.getInt16(i * LINE_VERTEX, true) / 2, v.getInt16(i * LINE_VERTEX + 2, true) / 2, 0]; }
@@ -127,7 +128,7 @@ test('cells: the box of a polygon has its holes, also a hole that lies outside t
     // (Such a polygon is not valid, but a tile can have one: its triangles reach the hole, and its walls stand there.)
     const geom = () => ({coords: Int16Array.from([0, 0, 100, 0, 100, 100, 0, 100, 4000, 4000, 4000, 4100, 4100, 4100, 4100, 4000]), ringEnds: Uint32Array.from([4, 8]), featEnds: Uint32Array.from([2])});
     for (const batch of [{type: 'fill', antialias: false, geom: geom()}, {type: 'fill', geom: geom(), height: Float32Array.from([25]), base: Float32Array.from([0])}] as any[]) {
-        const groups = {a: new Float64Array(0), n: 0}, g = tessellate(batch, undefined, groups)!;
+        const groups = {a: new Float64Array(0), n: 0}, g = tessellate(wallVertices({batch}).batch, undefined, groups)!;
         cellsOf(g, groups);
         const [, , x0, y0, x1, y1, top] = cellsOfBatch(g)[0], read = fourNumbers(g);
         assert.equal(cellsOfBatch(g).length, 1);

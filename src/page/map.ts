@@ -58,7 +58,8 @@ export interface MapOptions extends CameraOptions, LoadOptions {
     pixelRatio?: number;
     /**
      * Where the engine (camera, placement, drawing) runs. 'worker' keeps the map smooth while the page is busy;
-     * 'main' renders on the page's own thread. 'auto' picks 'worker' when the browser supports it.
+     * 'main' renders on the page's own thread. 'auto' picks 'worker' when the browser supports it, and 'main' for a map
+     * with a `Marker` or `Popup`, which then moves in the same frame as the map.
      */
     renderer?: Renderer;
     /** Fallback CSS font-family for labels, used when the family a style names is not available. */
@@ -750,6 +751,9 @@ export class Map {
     }
 
     private restarted = false;
+    /** The old canvas of a move to this thread, which shows the last picture of the worker until the new engine has its tiles (see `restart`). */
+    private cover?: HTMLCanvasElement;
+    private uncover = () => { this.cover?.remove(); this.cover = undefined; this.off('movestart', this.uncover); };
     /** A restart for a lost context ran: the next loss before a first frame is an error. A move for a custom layer does not count (#1993). */
     private retried = false;
     private restarting = false;
@@ -802,8 +806,13 @@ export class Map {
             this.tilePool = undefined; // (a `remove` during the start below must not give the same workers back again)
             this.ready = false; this.queue = []; this.tilesLoaded = this.onlyJumps = false; this.seq = this.nonJumpSeq = 0; this.buffer = undefined; this.jumped = 0; this.beganAt = 0; this.turned = this.reported = 0;
             this.loadedSources.clear(); this._sourcesChanged?.(); this.engineImages.clear(); // (the new engine has no tiles and no images)
-            const fresh = this.canvas.cloneNode() as HTMLCanvasElement, tr = this.tr;
-            this.canvas.replaceWith(fresh);
+            const old = this.canvas, fresh = old.cloneNode() as HTMLCanvasElement, tr = this.tr;
+            this.uncover();
+            // (A move keeps the last picture of the worker over the new canvas until the new engine has the tiles of its
+            // view, else the map is blank for about 200 ms; #4960. The picture goes when the camera moves, and after 1 s
+            // at most, so that a slow tile does not hold a picture that no longer matches the camera.)
+            if (quiet) { old.before(fresh); old.style.pointerEvents = 'none'; old.removeAttribute('tabindex'); old.ariaHidden = 'true'; this.cover = old; this.on('movestart', this.uncover); setTimeout(this.uncover, 1000); }
+            else old.replaceWith(fresh);
             this.canvas = fresh;
             // (The input listens again at once: a click while the new engine starts is not lost. The constructor binds it for the first start; #4721.)
             this.moveInput();
@@ -828,14 +837,20 @@ export class Map {
     /**
      * @internal Moves the engine of a map that draws in a worker to this thread, as `restart` does after a lost context
      * but without the events of a lost context. The compat entry calls it for its first custom layer (#1730). It
-     * waits for the start or a restart that runs, and does nothing when the engine is on this thread already.
+     * waits for the start or a restart that runs, and does nothing when the engine is on this thread already. It also
+     * waits while a pointer is down: the new canvas did not see the press, so a drag or a pinch would stop (#4960).
+     * For an HTML marker (`html`) it waits while the map moves too (for up to 10 s), so that a wheel zoom, a fling or an
+     * `easeTo` ends as it began, and it moves only while the map still has a marker.
      */
-    protected async toMainThread() {
+    protected async toMainThread(html?: boolean) {
         // (The restart copies the style: it waits for a task, so that the custom layer and the other changes of the
         // task of the caller are in the copy.)
-        do await new Promise(r => setTimeout(r, 50)); while (!this.removed && (!this.ready || this.restarting));
-        if (this.renderer === 'worker') await this.restart(true, true);
+        const until = performance.now() + 10000;
+        do await new Promise(r => setTimeout(r, 50)); while (!this.removed && (!this.ready || this.restarting || this.pressed?.size || html && this.moving && performance.now() < until));
+        if (this.renderer === 'worker' && (!html || this.overlays.size)) await this.restart(true, true);
     }
+    /** The pointers that are down on the canvas (see `bindInput`). */
+    private pressed?: globalThis.Map<number, unknown>;
 
     /**
      * A new engine (after a fall back or a restart) runs the last `easeTo` for the time that is left; #777, #807. An
@@ -1106,6 +1121,18 @@ export class Map {
     private held: {from: number; at?: [number, number]; start?: [number, number]; x?: number; y?: number; t: number; pend?: [number, number]; next?: [number, number]; loop?: boolean} | null = null;
     /** @internal What places the HTML markers and popups of this map (see `held`). */
     readonly overlays = new Set<() => void>();
+    private htmlMove?: Promise<void>;
+    /**
+     * @internal An HTML marker or popup was added to the map. With `renderer: 'auto'`, a map that draws in a worker moves
+     * to this thread, as for a custom layer: there the elements move in the same frame as the map, and from the worker
+     * they trailed it by a frame (#4960). A map that has one before its engine starts draws here from the start (see `mainOnly`).
+     */
+    overlaid() {
+        if (this.askedWorker || this.renderer === 'main' || this.htmlMove) return;
+        // (Before the engine starts, its chunk loads now, in parallel with the style, as for `renderer: 'main'`; #325.)
+        if (!this.ready) void import('../engine/engine-entry.ts').catch(() => {});
+        this.htmlMove = this.toMainThread(true).finally(() => { this.htmlMove = undefined; });
+    }
     /** The `idle` report of the worker that waited for the page to show its frame (see `onEngineEvent`). */
     private shown?: EngineEvent;
     /** The map has reported its first `idle`: a hidden page draws until then. */
@@ -1144,6 +1171,7 @@ export class Map {
         // (Each message after `context` comes from an engine that has its context.)
         this.contextWait = e.type === 'context';
         if (e.type === 'camera') {
+            if (e.tiles) this.uncover();
             // Compared with the last camera that the engine reported, not with `this.tr`: jumpTo writes `this.tr` in advance.
             const was = this.seen ?? this.tr, late = (e.seq ?? Infinity) <= this.axesEnded, zoomed = e.zoom !== was.zoom && !late;
             const turned = e.bearing !== was.bearing && !late, tilted = e.pitch !== was.pitch && !late, rolled = e.roll !== was.roll && !late;
@@ -1236,6 +1264,7 @@ export class Map {
             const f = this.followed;
             if (f && f.source === e.source && f.id === e.id) { this.followed = undefined; this.fire('_followend', {follow: f}); }
         } else if (e.type === 'idle') {
+            this.uncover();
             // (The engine has run every command up to e.seq: a turn that left the camera as it was gets no camera report.)
             if (e.seq > this.reported) this.reported = e.seq;
             // (A report from before the last command: the engine sends another after that command.)
@@ -2076,11 +2105,12 @@ export class Map {
     private projectionWarned = new Set<string>();
     /**
      * Why the map must render on this thread for its projection: a CRS of `addProjection`, or a projection of it that
-     * reprojects Mercator tiles and has no `definition` (see `flats` of geo.ts).
+     * reprojects Mercator tiles and has no `definition` (see `flats` of geo.ts). True also for a map with HTML markers or popups (#4960).
      */
     private mainOnly() {
         const t = this.projectionType, name = flatName(t);
-        return !!projectionOf(t).c || (name && flats.has(name) && !flats.get(name)!.d ? `the projection "${name}" has no "definition", from which a worker can make it` : false);
+        // (A map with HTML markers or popups draws here unless the page asked for the worker, see `overlaid`.)
+        return !!projectionOf(t).c || (name && flats.has(name) && !flats.get(name)!.d ? `the projection "${name}" has no "definition", from which a worker can make it` : !this.askedWorker && this.overlays.size > 0);
     }
 
     /** Warns once per map for a projection that the library does not draw (it draws Mercator). */
@@ -3011,7 +3041,7 @@ export class Map {
         /** Each moves a listener from `replaced` to `el`. */
         const moves: (() => void)[] = [];
         // (`fingers`: the ids of the pointers of `pointers` that are touches.)
-        const pointers = new globalThis.Map<number, {x: number; y: number}>(), fingers = new Set<number>();
+        const pointers = this.pressed = new globalThis.Map<number, {x: number; y: number}>(), fingers = new Set<number>();
         const handlers: Record<string, (e: any) => void> = {}; // (what a marker passes on, see "A marker" below)
         const listen = <K extends keyof HTMLElementEventMap>(type: K, fn: (e: HTMLElementEventMap[K]) => void, opts?: AddEventListenerOptions) => {
             handlers[type] = fn;
@@ -3601,6 +3631,7 @@ export class Map {
 
     remove() {
         this.removed = true;
+        this.uncover();
         for (const ac of this.protocolAborts) ac.abort();
         this.fire('remove');
         this.drop('was removed');

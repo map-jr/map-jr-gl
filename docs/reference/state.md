@@ -80,7 +80,7 @@ before. React reads such a store with `useSyncExternalStore`, Vue with a `shallo
   of the mouse, also without `interactiveLayers`, and a touch does not set it. A subscriber without a selector is
   therefore called at each move: subscribe to `state => state.pointer` where only the pointer matters.
 - `renderer` is set at `load`. It changes from `'worker'` to `'main'` at the next `idle` when the map moves to the main
-  thread later (see [A lost WebGL context](events.md#a-lost-webgl-context)).
+  thread later (see [`renderer`](description.md#renderer)).
 - `colorScheme` resolves `'auto'` with the media query `prefers-color-scheme`.
 - `sources` has one entry for each source of the style and of `sources` of the description, by id. A source that the
   style removes leaves it. Each entry is a new object only when its `loaded` changes (see [`SourceState`](#sourcestate)).
