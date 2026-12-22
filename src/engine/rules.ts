@@ -12,8 +12,8 @@ export function layerRules(l: any, keep: boolean = l.keep): unknown[] {
     const paint = Object.entries(l.paint ?? {}).flatMap(([k, v]) =>
         k === 'line-gradient' ? [[k, !!v]] : k === 'fill-antialias' || k === 'fill-rounded-corner-distance' || k.endsWith('-pattern') || DATA_OPS.test(JSON.stringify(v)) || both && /^fill-extrusion-(height|base)$/.test(k) ? [[k, v]]
             : /^icon-halo-(width|color)$/.test(k) ? [[k, !!v]]
-            // (Only the vertices of a line with dashes have the distance along the line. Which dashes they are is for the shader.)
-            : k === 'line-dasharray' ? v ? [[k, 1]] : []
+            // (Only the vertices of a line with dashes have the distance along the line. Which dashes they are is for the shader. `buildTile` has the same test.)
+            : k === 'line-dasharray' ? v != null ? [[k, 1]] : []
             // (The shader scales a roof height above 0, as `_handleOverridablePaintPropertyUpdate` of the draft of MapLibre GL JS
             // does: a change from or to 0, or between set and unset, builds the tiles again.)
             : k === 'fill-extrusion-roof-height' ? [[k, typeof v !== 'number' || v > 0]] : []);

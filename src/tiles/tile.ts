@@ -88,7 +88,7 @@ export interface Batch {
     roundLimit?: number;
     /** Lines: how far from a sharp corner (tile units) each segment gets one more pair of vertices (see `tessellateLine`). */
     sharp?: number;
-    /** Lines with dashes or an image: the vertices keep their distance along the line (see `LINE_THIN`). */
+    /** Lines with dashes, a gradient or an image: the vertices keep their distance along the line (see `LINE_THIN`). */
     dist?: boolean;
     /** Lines of a tile that is shown deeper than its zoom: into how many tiles a side MapLibre GL JS cuts it (see `slices`). */
     slices?: number;
@@ -674,7 +674,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             if (stroke1?.some((c, i) => c !== stroke[i])) batch.stroke1 = Uint8Array.from(stroke1);
             interleaveFeat(batch, feats);
             if (extrude) { batch.height = Float32Array.from(heights); batch.base = Float32Array.from(bases); batch.lift = lift || undefined; if (ddRoof) batch.roof = Uint8Array.from(roofColors); if (shaped) { batch.shape = Uint8Array.from(shapes); batch.dir = Float32Array.from(dirs); batch.rh = Float32Array.from(rhs); batch.upm = roofs.code!.units(1, geo.tile!); batch.hulls = outlines; } if (round > 0) batch.smooth = true; if (names || p.pattern.zoom || p.pattern.eval(zs)) batch.ed = true; }
-            if (line) { batch.cap = p.cap.eval(zs); batch.join = p.join.eval(zs); batch.miterLimit = p.miterLimit.eval(zs); batch.roundLimit = p.roundLimit.eval(zs); batch.sharp = ov > 16 ? 0 : 15 * EXTENT / 512 / ov; if (slices > 1) batch.slices = slices; if (p.dash.dd || p.dash.zoom || p.dash.eval(zs) || names || p.pattern.zoom || p.pattern.eval(zs)) batch.dist = true; }
+            if (line) { batch.cap = p.cap.eval(zs); batch.join = p.join.eval(zs); batch.miterLimit = p.miterLimit.eval(zs); batch.roundLimit = p.roundLimit.eval(zs); batch.sharp = ov > 16 ? 0 : 15 * EXTENT / 512 / ov; if (slices > 1) batch.slices = slices; if ((L.paint['line-dasharray'] ?? 'null') !== 'null' || ramp || names || p.pattern.zoom || p.pattern.eval(zs)) batch.dist = true; }
             if (ddEdge) batch.edge = Uint8Array.from(edge);
             if (edge1?.some((c, i) => c !== edge[i])) batch.edge1 = Uint8Array.from(edge1);
             if (L.type === 'fill') { batch.outline = p.outline.dd || !!L.outlined && p.outline.eval(zs)[3] > 0; batch.antialias = p.antialias.eval(zs) !== false; }

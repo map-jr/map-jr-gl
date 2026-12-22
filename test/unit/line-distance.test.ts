@@ -11,10 +11,10 @@ const road = (id: string, paint: object) => ({id, type: 'line', source: 's', 'so
 
 test('line distance: a plain line has vertices of 12 bytes, and a line with dashes or an image has the distance too', () => {
     const list = [road('plain', {}), road('dashed', {'line-dasharray': [2, 1]}), road('by-zoom', {'line-dasharray': ['step', ['zoom'], ['literal', [1, 0]], 16, ['literal', [2, 1]]]}),
-        road('by-feature', {'line-dasharray': ['match', ['get', 'class'], 'path', ['literal', [2, 1]], ['literal', [1, 0]]]}), road('image', {'line-pattern': 'arrow'})];
+        road('by-feature', {'line-dasharray': ['match', ['get', 'class'], 'path', ['literal', [2, 1]], ['literal', [1, 0]]]}), road('image', {'line-pattern': 'arrow'}), {...road('gradient', {'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, '#f00', 1, '#00f']})}];
     const ir = buildTile(bytes, 14, list.map(l => compileLayer(l)!), false), full = tessellate(ir.layers.plain)! as any, {layers} = toGL(ir).tile as any;
     assert.equal(layers.plain.thin, true);
-    for (const id of ['dashed', 'by-zoom', 'by-feature', 'image']) assert.ok(!layers[id].thin && layers[id].v.length % LINE_VERTEX === 0, id);
+    for (const id of ['dashed', 'by-zoom', 'by-feature', 'image', 'gradient']) assert.ok(!layers[id].thin && layers[id].v.length % LINE_VERTEX === 0, id);
     // (The other numbers of a vertex are as before.)
     const n = full.v.length / LINE_VERTEX;
     assert.equal(layers.plain.v.length, n * LINE_THIN);
@@ -27,4 +27,10 @@ test('line distance: a line that gets dashes needs new tiles, and a change of it
     assert.notEqual(rules({}), rules({'line-dasharray': [2, 1]}));
     assert.equal(rules({'line-dasharray': [2, 1]}), rules({'line-dasharray': [0, 1, 3]}));
     assert.equal(rules({}), rules({'line-dasharray': undefined}));
+    // (A value that gives no dashes, as an expression that is not supported does, counts as dashes in the rules, so its line has the distance: dashes that come later need no new tiles.)
+    for (const none of [['literal', null], ['measure-light', 'brightness']]) {
+        const line = toGL(buildTile(bytes, 14, [compileLayer(road('a', {'line-dasharray': none}))!], false)).tile.layers.a as {thin?: boolean};
+        assert.equal(line.thin, undefined);
+        assert.equal(rules({'line-dasharray': none}), rules({'line-dasharray': [2, 1]}));
+    }
 });
