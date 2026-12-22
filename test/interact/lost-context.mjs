@@ -35,7 +35,8 @@ export default async function lostContext({page, mode, workerCan}) {
         });
         check(`[${mode}] a lost WebGL context, compat entry: movestart, move, resize and moveend fire before webglcontextrestored (#3159)`, compat.join() === 'webglcontextlost,movestart,move,resize,moveend,webglcontextrestored', compat.join());
         // A click while the map starts again reaches it: the input listens again on the new canvas at once (#4721). The page
-        // clicks each few milliseconds from before the loss until the restart has ended, and counts the answers.
+        // clicks each few milliseconds from before the loss until the restart has ended, and counts the answers. A slow machine
+        // sends only a few clicks (#5029), so the check wants one during the restart and not a number of clicks.
         await page.evaluate(async () => {
             const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
             const el = Object.assign(document.createElement('div'), {id: 'map4721'});
@@ -53,13 +54,16 @@ export default async function lostContext({page, mode, workerCan}) {
             let sent = 0;
             const timer = setInterval(() => { for (const type of ['pointerdown', 'pointerup']) m.getCanvas().dispatchEvent(new PointerEvent(type, {bubbles: true, pointerId: 7, pointerType: 'mouse', button: 0, buttons: type === 'pointerdown' ? 1 : 0, clientX: 200, clientY: 150})); sent++; }, 1);
             await new Promise(r => setTimeout(r, 20));
+            let lost;
+            m.once('webglcontextlost', () => { lost = sent; });
+            m.once('webglcontextrestored', () => { s4721.during = sent - lost; });
             m.getCanvas().getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
             for (let i = 0; i < 100 && !s4721.restored; i++) await new Promise(r => setTimeout(r, 20));
             clearInterval(timer);
             s4721.sent = sent;
         });
         const got4721 = await page.evaluate(() => ({...s4721}));
-        check(`[${mode}] a click while the map starts again after a lost WebGL context reaches the map (#4721)`, got4721.restored && got4721.clicks === got4721.sent && got4721.sent > 5, JSON.stringify(got4721));
+        check(`[${mode}] a click while the map starts again after a lost WebGL context reaches the map (#4721)`, got4721.restored && got4721.clicks === got4721.sent && got4721.during >= 1, JSON.stringify(got4721));
         await page.evaluate(() => { m4721.remove(); document.getElementById('map4721').remove(); });
         // A drag goes on over the restart (#4979): the release after it finds the map under the pointer, with one dragstart and one dragend.
         for (const button of [0, 2]) {

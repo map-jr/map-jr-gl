@@ -2742,7 +2742,7 @@ for (const renderer of renderers) {
             // The middle of the red pixels of an image of the map, in CSS pixels.
             const red = async blob => {
                 if (!(blob instanceof Blob)) return blob;
-                const b = await createImageBitmap(blob), c = new OffscreenCanvas(b.width, b.height).getContext('2d');
+                const b = await createImageBitmap(blob), size = {width: b.width, height: b.height}, c = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(b.width, b.height) : Object.assign(document.createElement('canvas'), size)).getContext('2d');
                 c.drawImage(b, 0, 0);
                 const d = c.getImageData(0, 0, b.width, b.height).data;
                 let sum = 0, n = 0;
@@ -2755,6 +2755,8 @@ for (const renderer of renderers) {
             host.listen('render', () => { frames++; }); host.listen('idle', () => { idles++; });
             host.listen('load', () => { host.update(at(1)); });
             const load = (await answer(host.once('load'))).type, first = (await answer(host.once('idle'))).type;
+            // (Where a worker has no WebGL, a map that asks for the worker renders on the main thread from the start.)
+            const started = host.state.get().renderer;
             // (The frames after `idle` that were already on their way.)
             await wait(500);
             const updates = async () => { const from = frames; for (let i = 1; i <= 8; i++) { host.update(at(i)); await wait(150); } return frames - from; };
@@ -2774,12 +2776,12 @@ for (const renderer of renderers) {
             set(true);
             host.destroy();
             set(false); el.remove(); delete document.hidden;
-            return {load, first, hidden, lng, blob, idle, end, view, again, shown, last, thread};
+            return {load, first, hidden, lng, blob, idle, end, view, again, shown, last, started, thread};
         }, renderer);
         // (At zoom 2 a degree is 2048 / 360 = 5.7 px: the point at 8° is 46 px right of the middle, 100, and 17 px with the center at 5°.)
         check(`[${renderer}] a map on a hidden page draws no frame for new data, answers what the page waits for, and shows the latest data when the page shows (#4915)`,
             asleep.load === 'load' && asleep.first === 'idle' && asleep.hidden === 0 && asleep.lng === 8 && Math.abs(asleep.blob - 146) <= 2 && asleep.idle === 'idle' && asleep.end === 'moveend' && Math.abs(asleep.view - 5) < 0.01
-            && asleep.again === 0 && asleep.shown >= 1 && Math.abs(asleep.last - 117) <= 2 && asleep.thread === renderer, JSON.stringify(asleep));
+            && asleep.again === 0 && asleep.shown >= 1 && Math.abs(asleep.last - 117) <= 2 && asleep.thread === asleep.started, JSON.stringify(asleep));
         // More of the pause of #4915. A call that waits for `idle` does not start the loops of `animations` on a hidden page.
         // The tiles are built from new data while the page is hidden, so that the first frame after it shows has that data. A
         // map in the document of another window is not paused, because that window can be in view (here a frame stands for it).
