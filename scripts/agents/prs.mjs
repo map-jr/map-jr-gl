@@ -43,7 +43,8 @@ const gates = ['checks', 'nuxt'];
 /**
  * The names of the failed jobs of the workflows other than CI for a head. For each name in a workflow, the newest job
  * that was not skipped counts: a run that a label starts skips `site` and must not hide its failure. A cancelled job
- * does not count while a newer run of its workflow has not finished.
+ * does not count when a newer run of its workflow replaced its run: that run is not the newest one, and it was
+ * cancelled or has not finished. A newer run does not hide a job that reached its limit of time in a run that failed.
  */
 function failedElsewhere(sha, api) {
     const workflows = new Map(), failed = new Set();
@@ -58,17 +59,17 @@ function failedElsewhere(sha, api) {
         // The oldest run that can have a failed job; the runs before it need no request.
         const last = runs.findLastIndex(r => r.status !== 'completed' || !ok.has(r.conclusion));
         const seen = new Set();
-        let replacing = false;
         for (const [i, run] of runs.slice(0, last + 1).entries()) {
             const jobs = api(`actions/runs/${run.id}/jobs?per_page=100`).jobs;
             // A workflow file with a fault gives a failed run with no job.
             if (!i && !jobs.length && ['failure', 'startup_failure'].includes(run.conclusion)) failed.add(run.name);
+            const replaced = i > 0 && (run.status !== 'completed' || run.conclusion === 'cancelled');
             for (const j of jobs) {
-                if (j.conclusion === 'skipped' || seen.has(j.name)) continue;
+                // A cancelled job of a replaced run did not run to its end, so it hides no older job of the same name.
+                if (j.conclusion === 'skipped' || seen.has(j.name) || (replaced && j.conclusion === 'cancelled')) continue;
                 seen.add(j.name);
-                if (j.status === 'completed' && !ok.has(j.conclusion) && !(j.conclusion === 'cancelled' && replacing)) failed.add(j.name);
+                if (j.status === 'completed' && !ok.has(j.conclusion)) failed.add(j.name);
             }
-            replacing ||= run.status !== 'completed';
         }
     }
     return [...failed];

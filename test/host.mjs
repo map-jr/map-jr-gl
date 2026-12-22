@@ -2727,6 +2727,105 @@ for (const renderer of renderers) {
             return {running, hidden, resumed};
         }, renderer);
         check(`[${renderer}] a paint loop of animations draws no frame while the page is hidden and draws again when it shows (#688)`, hiding.running >= 5 && hiding.hidden <= 1 && hiding.resumed >= 5, JSON.stringify(hiding));
+        // A map on a hidden page draws no frame for new data, and the first frame after the page shows has the latest data
+        // (#4915). What a page can wait for still comes: `load` and `idle` of a map that is made on the hidden page (also when
+        // its `load` listener gives it data), `toBlob()`, `queryFeatures()`, `once('idle')` and the end of a move.
+        const asleep = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px;z-index:99'}));
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            // (A wait without an answer is "no answer", and the calls after it still run.)
+            const answer = p => Promise.race([p, wait(10000).then(() => 'no answer')]);
+            const set = h => { Object.defineProperty(document, 'hidden', {configurable: true, get: () => h}); document.dispatchEvent(new Event('visibilitychange')); };
+            const spec = {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false,
+                layers: [{id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': 12, 'circle-color': '#f00'}}]};
+            const at = lng => ({...spec, data: {dot: {type: 'Feature', properties: {lng}, geometry: {type: 'Point', coordinates: [lng, 0]}}}});
+            // The middle of the red pixels of an image of the map, in CSS pixels.
+            const red = async blob => {
+                if (!(blob instanceof Blob)) return blob;
+                const b = await createImageBitmap(blob), c = new OffscreenCanvas(b.width, b.height).getContext('2d');
+                c.drawImage(b, 0, 0);
+                const d = c.getImageData(0, 0, b.width, b.height).data;
+                let sum = 0, n = 0;
+                for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] < 60) { sum += i / 4 % b.width; n++; }
+                return n ? Math.round(sum / n * 200 / b.width) : null;
+            };
+            set(true);
+            const host = t.lib.createMap(el, at(0));
+            let frames = 0, idles = 0;
+            host.listen('render', () => { frames++; }); host.listen('idle', () => { idles++; });
+            host.listen('load', () => { host.update(at(1)); });
+            const load = (await answer(host.once('load'))).type, first = (await answer(host.once('idle'))).type;
+            // (The frames after `idle` that were already on their way.)
+            await wait(500);
+            const updates = async () => { const from = frames; for (let i = 1; i <= 8; i++) { host.update(at(i)); await wait(150); } return frames - from; };
+            const hidden = await updates(), found = (await answer(host.queryFeatures({layers: ['dot']})));
+            const lng = found[0]?.properties?.lng, blob = await red(await answer(host.toBlob()));
+            host.update(at(4));
+            const idle = (await answer(host.once('idle'))).type;
+            const moved = answer(host.once('moveend')); host.moveTo({center: [5, 0], duration: 200});
+            const end = (await moved).type, view = host.state.get().view.center[0];
+            await answer(host.once('idle').then(() => 1)).catch(() => {});
+            await wait(500);
+            const again = await updates(), before = idles, thread = host.state.get().renderer;
+            set(false);
+            // (The page shows: the map goes idle with the data of the last update, with no call.)
+            for (const until = performance.now() + 10000; idles === before && performance.now() < until;) await wait(20);
+            const shown = idles - before, last = await red(await answer(host.toBlob()));
+            set(true);
+            host.destroy();
+            set(false); el.remove(); delete document.hidden;
+            return {load, first, hidden, lng, blob, idle, end, view, again, shown, last, thread};
+        }, renderer);
+        // (At zoom 2 a degree is 2048 / 360 = 5.7 px: the point at 8° is 46 px right of the middle, 100, and 17 px with the center at 5°.)
+        check(`[${renderer}] a map on a hidden page draws no frame for new data, answers what the page waits for, and shows the latest data when the page shows (#4915)`,
+            asleep.load === 'load' && asleep.first === 'idle' && asleep.hidden === 0 && asleep.lng === 8 && Math.abs(asleep.blob - 146) <= 2 && asleep.idle === 'idle' && asleep.end === 'moveend' && Math.abs(asleep.view - 5) < 0.01
+            && asleep.again === 0 && asleep.shown >= 1 && Math.abs(asleep.last - 117) <= 2 && asleep.thread === renderer, JSON.stringify(asleep));
+        // More of the pause of #4915. A call that waits for `idle` does not start the loops of `animations` on a hidden page.
+        // The tiles are built from new data while the page is hidden, so that the first frame after it shows has that data. A
+        // map in the document of another window is not paused, because that window can be in view (here a frame stands for it).
+        const pauses = await page.evaluate(async renderer => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms));
+            const box = 'position:fixed;left:0;top:0;width:200px;height:150px;z-index:99;border:0';
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: box}));
+            const set = h => { Object.defineProperty(document, 'hidden', {configurable: true, get: () => h}); document.dispatchEvent(new Event('visibilitychange')); };
+            const at = lng => ({style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false,
+                data: {dot: {type: 'Point', coordinates: [lng, 0]}}, layers: [{id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': 12, 'circle-color': '#f00'}}]});
+            const loop = {animations: [{layer: 'dot', paint: {'circle-radius': [4, 14]}, duration: 400, repeat: 'alternate'}]};
+            // Waits until `read` gives more than `from`, or for 10 s.
+            const more = async (read, from) => { for (const end = performance.now() + 10000; read() <= from && performance.now() < end;) await wait(20); return read() - from; };
+            let frames = 0, idles = 0, rebuilds = 0;
+            const start = async (node, spec) => { const host = t.lib.createMap(node, spec); host.listen('render', () => { frames++; }); host.listen('idle', () => { idles++; }); await host.once('idle'); return host; };
+            let host = await start(el, {...at(0), ...loop});
+            const answer = host.once('idle').then(() => 'idle');
+            set(true);
+            const waited = await Promise.race([answer, wait(10000).then(() => 'no answer')]);
+            host.once('idle').catch(() => {}); // (one more call that can wait for as long as the page is hidden)
+            await wait(500);
+            const f0 = frames; await wait(1500);
+            const looped = frames - f0;
+            set(false); host.destroy();
+            host = await start(el, at(0));
+            host._map.on('tile', e => { if (e.kind === 'rebuild') rebuilds++; }); host._map._tileReport(true);
+            await wait(500); // (the frames after `idle` that were already on their way)
+            set(true);
+            const f1 = frames; host.update(at(5));
+            const built = await more(() => rebuilds, 0); await wait(1000);
+            const drawn = frames - f1, all = rebuilds, i1 = idles;
+            set(false);
+            const shown = await more(() => idles, i1), late = rebuilds - all;
+            host.destroy(); el.remove();
+            const frame = document.body.appendChild(Object.assign(document.createElement('iframe'), {style: box}));
+            const node = frame.contentDocument.body.appendChild(Object.assign(frame.contentDocument.createElement('div'), {style: 'width:180px;height:130px'}));
+            host = await start(node, at(0));
+            await wait(500);
+            set(true);
+            const f2 = frames; host.update(at(5));
+            const other = await more(() => frames, f2);
+            host.destroy(); set(false); frame.remove(); delete document.hidden;
+            return {waited, looped, built, drawn, shown, late, other};
+        }, renderer);
+        check(`[${renderer}] on a hidden page, once('idle') starts no loop, new data is built before the page shows, and a map in another document draws (#4915)`,
+            pauses.waited === 'idle' && pauses.looped === 0 && pauses.built >= 1 && pauses.drawn === 0 && pauses.shown >= 1 && pauses.late === 0 && pauses.other >= 1, JSON.stringify(pauses));
         // The paint property line-dash-offset of this library (#4362), in line widths: a dashed line (width 8, dasharray
         // [2, 2], a period of 32 px) moves its dashes toward the end of the line with no tile work, a transition moves them
         // through the values between, and a loop of `animations` moves them. The compat entry draws it too (#4362, the owner's
@@ -3133,8 +3232,13 @@ for (const renderer of renderers) {
             // (moveTo ends the lock and the follow of the control; the description has no `follow`, so its onFollowEnd is not called. A click locks again.)
             const moved = await geoPage.evaluate(async () => { g.host.moveTo({center: [10.01, 40]}); await new Promise(r => setTimeout(r, 500)); const out = {state: g.state(), lng: g.lng(), ended: g.ended}; g.button().click(); return out; });
             await geoPage.waitForFunction(() => Math.abs(g.lng() - 10.002) < 1e-6 && g.state() === 'map-jr-ctrl-geolocate-active' && g.host.state.get().idle, null, {timeout: 10000}).catch(() => {});
-            // (Inertia carries the drag on a little.)
-            await geoPage.mouse.move(300, 200); await geoPage.mouse.down(); await geoPage.mouse.move(250, 200, {steps: 5}); await geoPage.mouse.move(200, 200, {steps: 5}); await geoPage.mouse.up();
+            // (The pointer rests until the map shows the whole drag, and then 250 ms more. A drag that is released at once goes on by its
+            // inertia, up to 1300 px as in MapLibre GL JS, and the distance depends on the time between the events, #4672.)
+            const lngDragged = 10.002 + 100 * 360 / (512 * 2 ** 15);
+            await geoPage.mouse.move(300, 200); await geoPage.mouse.down(); await geoPage.mouse.move(250, 200, {steps: 5}); await geoPage.mouse.move(200, 200, {steps: 5});
+            await geoPage.waitForFunction(lng => Math.abs(g.lng() - lng) < 1e-6, lngDragged, {timeout: 10000}).catch(() => {});
+            await geoPage.evaluate(() => new Promise(r => setTimeout(r, 250)));
+            await geoPage.mouse.up();
             await geoPage.waitForTimeout(800);
             const dragged = await geoPage.evaluate(async () => ({state: g.state(), lng: g.lng(), dot: (await g.row()).dot}));
             await geoPage.context().setGeolocation({latitude: 40, longitude: 10.004, accuracy: 50});
@@ -3149,7 +3253,7 @@ for (const renderer of renderers) {
                 first.state === 'map-jr-ctrl-geolocate-active' && Math.abs(first.dot - 300) < 1.5 && first.dotWidth > 10 && first.dotWidth < 16 && Math.abs(first.circle - radius) < 2 && first.elements === 0
                 && glide.mid.lng > 10.0002 && glide.mid.lng < 10.0018 && Math.abs(glide.end.lng - 10.002) < 1e-6 && Math.abs(glide.mid.dot - 300) < 2 && Math.abs(glide.end.dot - 300) < 1.5 && glide.state === 'map-jr-ctrl-geolocate-active'
                 && moved.state === 'map-jr-ctrl-geolocate-background' && Math.abs(moved.lng - 10.01) < 1e-6 && moved.ended === 0
-                && dragged.state === 'map-jr-ctrl-geolocate-background' && dragged.dot < 280 && dragged.dot > 150 && Math.abs(after.end.lng - dragged.lng) < 1e-9
+                && dragged.state === 'map-jr-ctrl-geolocate-background' && Math.abs(dragged.lng - lngDragged) < 1e-6 && Math.abs(dragged.dot - 200) < 1.5 && Math.abs(after.end.lng - dragged.lng) < 1e-9
                 && after.mid.dot > dragged.dot + 5 && after.mid.dot < dragged.dot + step - 5 && Math.abs(after.end.dot - dragged.dot - step) < 2 && after.ended === 0
                 && off.state === '' && off.dot === null && off.circle === 0,
                 JSON.stringify({first, glide, moved, dragged, after, off}));
@@ -3328,6 +3432,78 @@ for (const renderer of renderers) {
             }, renderer);
             check(`[${renderer}] a drag whose moves all arrive before a frame gives onFeatureDrag start, move and end (#4981)`,
                 out.length === 3 && out[0].startsWith('start:') && out[1].startsWith('move:') && out[2].startsWith('end:') && Math.abs(parseFloat(out[2].slice(4)) - 8.79) < 0.3, JSON.stringify(out));
+        }
+        // The query of the features under a press answers after the last move of the drag, and the release comes 500 ms later (#5025): the
+        // drag starts when the answer comes. The press and the moves go out in one task, so that the answer always comes after them.
+        {
+            const out = await page.evaluate(async renderer => {
+                const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms));
+                const run = async (kind, extra = {}) => {
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:1000'}));
+                    const log = [], features = [], h = t.lib.createMap(el, {renderer, attribution: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 3},
+                        sources: {d: {type: 'geojson'}}, data: {d: {type: 'FeatureCollection', features: [{type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}]}},
+                        layers: [{id: 'dot', type: 'circle', source: 'd', paint: {'circle-radius': 20}}], interactiveLayers: ['dot'], ...extra, ...extra.onFeatureDrag && {onFeatureDrag: e => log.push(e.phase)}});
+                    if (kind !== 'feature') h.listen('mousedown', e => { features.push(e.features.length); if (kind === 'prevented') e.preventDefault(); });
+                    for (const type of ['dragstart', 'dragend']) h.listen(type, () => log.push(type));
+                    await t.idle(h);
+                    const c = el.querySelector('canvas'), b = c.getBoundingClientRect();
+                    const ev = (type, x, buttons) => c.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, composed: true, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: type === 'pointermove' ? -1 : 0, buttons, clientX: b.left + x, clientY: b.top + 200}));
+                    ev('pointerdown', 300, 1);
+                    for (let i = 1; i <= 10; i++) ev('pointermove', 300 + i * 10, 1);
+                    const inTask = log.length;
+                    // (The mouse goes on after a release that waits for the answer too.)
+                    if (kind === 'released') { ev('pointerup', 400, 0); ev('pointermove', 450, 0); }
+                    await wait(500);
+                    const before = [...log];
+                    if (kind !== 'released') ev('pointerup', 400, 0);
+                    await wait(300);
+                    const r = {features, inTask, before, log, x: +h.project([0, 0]).x.toFixed(1)};
+                    h.destroy(); el.remove();
+                    return r;
+                };
+                const out = {pan: await run('pan'), released: await run('released')};
+                // (A loaded runner can answer after 300 ms: the press then has no feature, and the gesture is repeated on a new map.)
+                for (let i = 0; i < 3 && !out.prevented?.features[0]; i++) out.prevented = await run('prevented');
+                for (let i = 0; i < 3 && out.feature?.before[0] !== 'start'; i++) out.feature = await run('feature', {interactiveLayers: [{layer: 'dot', draggable: true}], onFeatureDrag: true});
+                return out;
+            }, renderer);
+            const {pan, released, prevented, feature} = out, near = (r, x) => Math.abs(r.x - x) < 2;
+            check(`[${renderer}] a drag whose moves all come before the answer of the press pans the map when the answer comes, before a late release (#5025)`,
+                pan.inTask === 0 && pan.before.join() === 'dragstart' && pan.log.join() === 'dragstart,dragend' && near(pan, 400), JSON.stringify(pan));
+            check(`[${renderer}] a drag and its release before the answer of the press pan the map, also when the mouse moves on after the release (#5025)`,
+                released.log.join() === 'dragstart,dragend' && near(released, 400), JSON.stringify(released));
+            check(`[${renderer}] a listener that prevents the press after the last move of the drag keeps the map from panning (#5025)`,
+                prevented.features[0] === 1 && prevented.log.length === 0 && near(prevented, 300), JSON.stringify(prevented));
+            check(`[${renderer}] a drag of a feature whose moves all come before the answer of the press starts when the answer comes (#5025)`,
+                feature.inTask === 0 && feature.before[0] === 'start' && feature.log.at(-1) === 'end' && !feature.log.includes('dragstart') && near(feature, 300), JSON.stringify(feature));
+        }
+        // After the last listener of `mousedown` is removed, a press does not wait for the query of the features under it (#5034): the drag
+        // starts in the task of the moves. With the listener it waits.
+        {
+            const out = await page.evaluate(async renderer => {
+                const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:1000'}));
+                const h = t.lib.createMap(el, {renderer, attribution: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 3},
+                    sources: {d: {type: 'geojson'}}, data: {d: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}, layers: [{id: 'dot', type: 'circle', source: 'd', paint: {'circle-radius': 20}}], interactiveLayers: ['dot']});
+                let starts = 0;
+                h.listen('dragstart', () => { starts++; });
+                await t.idle(h);
+                const c = el.querySelector('canvas'), b = c.getBoundingClientRect();
+                const ev = (type, x, buttons) => c.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, composed: true, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: type === 'pointermove' ? -1 : 0, buttons, clientX: b.left + x, clientY: b.top + 200}));
+                const drag = async () => {
+                    starts = 0;
+                    ev('pointerdown', 300, 1); ev('pointermove', 320, 1); ev('pointermove', 340, 1);
+                    const inTask = starts;
+                    ev('pointerup', 340, 0);
+                    await new Promise(r => setTimeout(r, 500));
+                    return inTask;
+                };
+                const off = h.listen('mousedown', () => {}), listening = await drag();
+                off();
+                const removed = await drag();
+                h.destroy(); el.remove();
+                return {listening, removed};
+            }, renderer);
+            check(`[${renderer}] a press does not wait for the features under it after the last mousedown listener is removed (#5034)`, out.listening === 0 && out.removed === 1, JSON.stringify(out));
         }
         // A double tap on a feature of a draggable entry zooms in, as a double tap on a feature of a plain entry does, and each tap is a click (#4875).
         if (cdpTouch) {
@@ -6293,7 +6469,7 @@ for (const renderer of renderers) {
             const letter = () => document.querySelector('#host .map-jr-ctrl-compass text')?.textContent;
             const map = t.host._map, faces = [letter()];
             // (The compass follows the event move, which can come a few frames later with the worker renderer.)
-            for (const [bearing, face] of [[90, 'E'], [-135, 'W'], [0, 'N']]) { map.jumpTo({bearing}); for (let i = 0; i < 40 && letter() !== face; i++) await new Promise(r => setTimeout(r, 25)); faces.push(letter() + (map.getBearing() === bearing ? '' : '@' + map.getBearing()) + document.querySelectorAll('#host .map-jr-ctrl-compass').length); }
+            for (const [bearing, face] of [[90, 'E'], [-135, 'W'], [0, 'N']]) { map.jumpTo({bearing}); for (let i = 0; i < 400 && letter() !== face; i++) await new Promise(r => setTimeout(r, 25)); faces.push(letter() + (map.getBearing() === bearing ? '' : '@' + map.getBearing()) + document.querySelectorAll('#host .map-jr-ctrl-compass').length); }
             t.host.update(t.spec);
             return {main: host.classList.contains('map-jr-glass'), blur: group.backdropFilter, radius: group.borderTopLeftRadius, pageRadius: group.pageRadius, compat, compatClass: el.classList.contains('map-jr-glass'), popupDefault, popupSet, popupOwn, popupDark, faces: faces.join(' ')};
         });

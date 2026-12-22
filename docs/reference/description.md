@@ -1716,6 +1716,31 @@ until it is reloaded.
 In the compat entry (`@map-jr/map-jr-gl/maplibre-compat`), a map with `'auto'` or `'worker'` moves to the main thread
 at its first custom layer (see [Custom layers](maplibre-differences.md#custom-layers)).
 
+### A map on a hidden page
+
+A page is hidden while `document.hidden` is `true`, for example in a background tab. A map that has reported its first
+`idle` then draws no frame for new data, for feature state, for new pixels of an image or for a loop of `animations`.
+When the page shows again, the map draws its latest state once.
+
+A map that draws in a worker prepares new data while the page is hidden, so its first frame after the page shows has the
+latest data. A browser that stops the animation frames of the worker too, and a map that draws on the main thread, prepare
+the data when the page shows, and a frame with the data from before can come first.
+
+[`queryFeatures`](map.md#queryfeatures) finds the latest data while the page is hidden. The events that come from a frame
+wait until the page shows: after new data on a hidden page, `render`, `sourcedata` and `idle` come then, also for
+`once('render')` and `once('sourcedata')`.
+
+A browser stops the animation frames of a hidden page, and Chromium does not stop those of a worker. The two renderers
+therefore differ in the other work:
+
+- A map that draws in a worker loads its first view, moves the camera and draws a new style while the page is hidden. It
+  also answers [`toBlob()`](map.md#toblob) and [`once('idle')`](map.md#once): it draws new data while such a call waits,
+  and the loops of `animations` stay stopped.
+- A map that draws on the main thread does none of this work until the page shows again.
+
+A map whose container is in another window (`window.open` or Document Picture-in-Picture) draws new data also while the
+page that made it is hidden, when it draws in a worker. Its loops of `animations` stop.
+
 `renderer` of [the state of the map](state.md#mapstate) is the thread that draws. See [Loading](../guide/loading.md) for the worker file and how the map loads it.
 
 ## `attribution`

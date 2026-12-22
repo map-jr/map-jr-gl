@@ -9,6 +9,7 @@ import {compileLayer} from '../../src/style/style.ts';
 import {CELL, CELL_HEAD, LINE_NORMAL, LINE_VERTEX, buildTile, cellsOf, tessellate, toGL, type GLBatch} from '../../src/tiles/tile.ts';
 import {EXTENT} from '../../src/geo/geo.ts';
 import {cutFill, cutLine, cutRings, globeFill} from '../../src/tiles/subdivide.ts';
+import {fourNumbers, fourNumbersOf} from './building-vertices.ts';
 
 const bytes = new Uint8Array(readFileSync(new URL('../fixtures/14-4823-6160.pbf', import.meta.url)));
 const compile = (layers: unknown[]) => layers.map(l => compileLayer(l as any)!);
@@ -25,7 +26,7 @@ const layers = compile([
     {id: 'dots', type: 'circle', source: 's', 'source-layer': 'poi'},
 ]);
 const ir = () => buildTile(bytes, 14, layers, false);
-const built = toGL(ir()).tile.layers, plain = Object.fromEntries(Object.entries(ir().layers).map(([id, b]) => [id, tessellate(b)!]));
+const built = fourNumbersOf(toGL(ir()).tile.layers), plain = fourNumbersOf(Object.fromEntries(Object.entries(ir().layers).map(([id, b]) => [id, tessellate(b)!])));
 /** x, y and height of vertex `i` of a batch, in tile units. */
 const vertex = (g: GLBatch, i: number): number[] => {
     if (g.type === 'line') { const v = new DataView(g.v.buffer, g.v.byteOffset); return [v.getInt16(i * LINE_VERTEX, true) / 2, v.getInt16(i * LINE_VERTEX + 2, true) / 2, 0]; }
@@ -128,11 +129,11 @@ test('cells: the box of a polygon has its holes, also a hole that lies outside t
     for (const batch of [{type: 'fill', antialias: false, geom: geom()}, {type: 'fill', geom: geom(), height: Float32Array.from([25]), base: Float32Array.from([0])}] as any[]) {
         const groups = {a: new Float64Array(0), n: 0}, g = tessellate(batch, undefined, groups)!;
         cellsOf(g, groups);
-        const [, , x0, y0, x1, y1, top] = cellsOfBatch(g)[0];
+        const [, , x0, y0, x1, y1, top] = cellsOfBatch(g)[0], read = fourNumbers(g);
         assert.equal(cellsOfBatch(g).length, 1);
         let far = 0;
         for (const i of g.idx) {
-            const [x, y, z] = vertex(g, i);
+            const [x, y, z] = vertex(read, i);
             assert.ok(x >= x0 && x <= x1 && y >= y0 && y <= y1 && z <= top, `${g.type}: vertex ${x}, ${y}, ${z} in the box ${[x0, y0, x1, y1, top]}`);
             if (x >= 4000) far++;
         }

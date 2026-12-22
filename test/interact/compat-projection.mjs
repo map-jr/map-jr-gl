@@ -524,16 +524,110 @@ export default async function compatProjection({page, mode, workerCan}) {
                 const m = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
                 await new Promise(r => m.once('load', r));
                 m.setTransformCameraUpdate(tr => ({center: {lng: tr.center.lng + 1, lat: tr.center.lat}}));
-                window.__wheel4096 = {m, el};
+                const at = [];
+                el.addEventListener('wheel', () => at.push(performance.now()), {capture: true, passive: true});
+                window.__wheel4096 = {m, el, at};
             }, lib);
             await page.mouse.move(250, 100);
-            for (let i = 0; i < 5; i++) { await page.mouse.wheel(0, -100); await page.waitForTimeout(40); }
-            await page.waitForTimeout(1500);
-            return page.evaluate(() => { const {m, el} = window.__wheel4096, r = {lng: m.getCenter().lng, zoom: m.getZoom()}; m.remove(); el.remove(); delete window.__wheel4096; return r; });
+            // Two wheel events that one frame takes together zoom less than two that it takes apart, in both libraries. So
+            // each event waits until a frame has taken the one before (#5031): the library holds the first event for 40 ms.
+            for (let i = 1; i <= 5; i++) {
+                await page.mouse.wheel(0, -100);
+                await page.evaluate(async n => {
+                    while (window.__wheel4096.at.length < n) await new Promise(r => setTimeout(r, 5));
+                    await new Promise(r => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(r)), 50));
+                }, i);
+            }
+            await page.waitForFunction(() => { const {m} = window.__wheel4096; return !m.isMoving() && !m.scrollZoom.isActive(); });
+            return page.evaluate(() => { const {m, el, at} = window.__wheel4096, r = {lng: m.getCenter().lng, zoom: m.getZoom(), pause: Math.max(...at.slice(1).map((t, i) => t - at[i]))}; m.remove(); el.remove(); delete window.__wheel4096; return r; });
         };
-        const wheelMain = await wheelCenter('main'), wheelMl = await wheelCenter('ml');
+        // A pause of 400 ms between two events ends the gesture, and the next one adds its own degree. A run of a busy
+        // machine with such a pause is not one gesture, so it is made again.
+        const oneGesture = async lib => { let r; for (let i = 0; i < 10; i++) if ((r = await wheelCenter(lib)).pause < 350) break; return r; };
+        const wheelMain = await oneGesture('main'), wheelMl = await oneGesture('ml');
         check('[main] maplibre-compat: a wheel zoom with a function of setTransformCameraUpdate that adds to the center moves the center as MapLibre GL JS does (#4096)',
-            Math.abs(wheelMain.lng - wheelMl.lng) < 0.01 && Math.abs(wheelMain.zoom - wheelMl.zoom) < 0.01, JSON.stringify({wheelMain, wheelMl}));
+            wheelMain.pause < 350 && wheelMl.pause < 350 && Math.abs(wheelMain.lng - wheelMl.lng) < 0.01 && Math.abs(wheelMain.zoom - wheelMl.zoom) < 0.01,
+            (Math.max(wheelMain.pause, wheelMl.pause) < 350 ? '' : 'the wheel events had a pause of 350 ms or more in each of 10 runs, so they were not one gesture: ') + JSON.stringify({wheelMain, wheelMl}));
+        // The function applies once for each gesture, however long the gesture rests or the page is blocked in it: the engine
+        // took 300 ms without a frame for the end (#5042). A function that adds 1 degree to the bearing counts the gestures. And it
+        // does not apply when it is set, which moved a map at rest and fired a `movestart` and a `moveend` of its own (#5047).
+        // The events are dispatched in the page, so that the pauses are those of the page and not of the test.
+        const gestures = lib => page.evaluate(async lib => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.dev.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            // (`still`: a pointer that rested for 300 ms before its release gives no inertia, which in MapLibre GL JS applies the function again.)
+            const wait = ms => new Promise(r => setTimeout(r, ms)), still = () => wait(300), frames = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+            const run = async (play, fn = tr => ({bearing: tr.bearing + 1})) => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:1000'}));
+                const m = new mod.Map({container: el, ...(lib === 'main' && {renderer: 'main'}), center: [0, 0], zoom: 3, bearing: 20, bearingSnap: 0, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                const events = [], zooms = [], c = m.getCanvas();
+                const point = (type, x, buttons, id = 1, pointerType = 'mouse') => {
+                    const o = {bubbles: true, cancelable: true, clientX: x, clientY: 100, buttons, button: 0, pointerId: id, pointerType, isPrimary: id === 1, view: window};
+                    c.dispatchEvent(new PointerEvent('pointer' + type, o));
+                    if (pointerType === 'mouse') c.dispatchEvent(new MouseEvent('mouse' + type, o));
+                };
+                // (A multiple of 4.000244140625 is a turn of a mouse wheel at once, with no wait of 40 ms.)
+                const wheel = () => { c.dispatchEvent(new WheelEvent('wheel', {bubbles: true, cancelable: true, clientX: 200, clientY: 100, deltaY: -100.006103515625})); return performance.now(); };
+                const drag = async (from, to, step = 5) => { for (let x = from; from < to ? x <= to : x >= to; x += from < to ? step : -step) { point('move', x, 1); await frames(); } };
+                const rest = async () => { for (let since = performance.now(); performance.now() - since < 150;) { await wait(10); if (m.isMoving() || m.scrollZoom.isActive()) since = performance.now(); } await frames(); };
+                try {
+                    await new Promise(r => m.once('load', r));
+                    await rest();
+                    for (const type of ['movestart', 'moveend']) m.on(type, () => events.push(type));
+                    m.on('move', () => zooms.push(m.getZoom()));
+                    if (fn) m.setTransformCameraUpdate(fn);
+                    const met = await play({m, point, wheel, drag, rest});
+                    await rest();
+                    return {turns: Math.round(m.getBearing() * 1e6) / 1e6 - 20, events: events.join(), back: Math.max(0, ...zooms.slice(1).map((z, i) => zooms[i] - z)), met: met !== false};
+                } finally { m.remove(); el.remove(); }
+            };
+            // (A gesture whose own condition a busy machine did not meet, such as the length of a pause, is made again.)
+            const met = async (...a) => { let r; for (let i = 0; i < 10; i++) if ((r = await run(...a)).met) break; return r; };
+            const five = async ({wheel}) => { let last = wheel(), most = 0; for (let i = 0; i < 4; i++) { await wait(90); const now = wheel(); most = Math.max(most, now - last); last = now; } return most < 180; };
+            const out = {
+                set: await run(() => wait(400)),
+                dragRests: await run(async ({point, drag}) => { point('down', 100, 1); await drag(105, 125); await wait(500); await drag(130, 150); await still(); point('up', 150, 0); }),
+                twoDrags: await run(async ({m, point, drag}) => { for (let i = 0; i < 2; i++) { const end = new Promise(r => m.once('moveend', r)); point('down', 100, 1); await drag(105, 125); await still(); point('up', 125, 0); await end; } }),
+                jumpInDrag: await run(async ({m, point, drag}) => { point('down', 100, 1); await drag(105, 125); m.jumpTo({center: [20, 0]}); await frames(); await drag(130, 150); await still(); point('up', 150, 0); }),
+                wheelPause: await met(async ({wheel}) => { const at = wheel(); await wait(350); const pause = wheel() - at; return pause < 385; }),
+                wheelBlocked: await run(async ({m, wheel}) => { const moved = new Promise(r => m.once('move', r)); wheel(); await moved; for (const at = performance.now(); performance.now() - at < 400;); wheel(); }),
+                wheelFive: await met(five),
+                wheelFivePlain: await met(five, null),
+                wheelZoomed: await met(five, tr => ({zoom: tr.zoom + 0.5}))
+            };
+            // (MapLibre GL JS reads touch events, which a page cannot make in each browser, and the inertia of its drag has another length.)
+            if (lib === 'main') {
+                out.pinchRests = await run(async ({point}) => {
+                    const both = async d => { point('move', 120 - d, 1, 1, 'touch'); point('move', 180 + d, 1, 2, 'touch'); await frames(); };
+                    point('down', 120, 1, 1, 'touch'); point('down', 180, 1, 2, 'touch');
+                    for (let d = 5; d <= 25; d += 5) await both(d);
+                    await wait(500);
+                    for (let d = 30; d <= 40; d += 5) await both(d);
+                    await still();
+                    point('up', 80, 0, 1, 'touch'); point('up', 220, 0, 2, 'touch');
+                });
+                // A press during the inertia whose drag begins before the next frame.
+                out.dragInInertia = await met(async ({m, point, drag}) => {
+                    point('down', 20, 1); await drag(45, 245, 25); point('up', 245, 0);
+                    await frames(); await frames();
+                    const gliding = m.isMoving();
+                    point('down', 100, 1); point('move', 105, 1); point('move', 110, 1);
+                    await frames(); await still(); point('up', 110, 0);
+                    return gliding;
+                });
+            }
+            return out;
+        }, lib).catch(e => ({error: String(e)}));
+        const ownGestures = await gestures('main'), mlGestures = await gestures('ml');
+        const turnsAre = (r, want) => Object.entries(want).every(([k, n]) => r[k]?.met && r[k].turns === n);
+        const each = {set: 0, dragRests: 1, twoDrags: 2, jumpInDrag: 2, wheelPause: 1, wheelBlocked: 1, wheelFive: 1, wheelFivePlain: 0};
+        check('[main] maplibre-compat: a function of setTransformCameraUpdate applies once for each gesture, also after a rest or a blocked page, as in MapLibre GL JS (#5042)',
+            turnsAre(ownGestures, {...each, pinchRests: 1, dragInInertia: 2}) && turnsAre(mlGestures, each), JSON.stringify({ownGestures, mlGestures}));
+        check('[main] maplibre-compat: a wheel zoom fires one movestart and one moveend, with and without a function of setTransformCameraUpdate, and setting the function fires none, as in MapLibre GL JS (#5047)',
+            [ownGestures, mlGestures].every(r => r.set?.events === '' && r.wheelFive?.events === 'movestart,moveend' && r.wheelFivePlain?.events === 'movestart,moveend'), JSON.stringify([ownGestures, mlGestures].map(r => [r.set, r.wheelFive, r.wheelFivePlain])));
+        // (Each event started its ease at the zoom that the function had changed: the map jumped by 0.5 and went back.)
+        check('[main] maplibre-compat: a wheel zoom in with a function of setTransformCameraUpdate that adds to the zoom never zooms out, as in MapLibre GL JS (#5042)',
+            [ownGestures, mlGestures].every(r => r.wheelZoomed?.met && r.wheelZoomed.back < 1e-6), JSON.stringify([ownGestures.wheelZoomed, mlGestures.wheelZoomed]));
     }
     // With the worker renderer, a function that turns the map on each call turns it once at the end of a jump and once at
     // the end of a drag: the jump to its camera fired a `moveend` that called it again, without end, and the page hung

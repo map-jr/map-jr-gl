@@ -2049,9 +2049,11 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
                 const removed = () => new Error(`[map-jr-gl] E484 once("${type}"): the map was removed.`);
                 if (!alive) return reject(removed());
                 if (type === 'load' && state.get().loaded) return resolve({type, target: host});
-                const fn = (event: any) => { map.off(type, fn); waiting.delete(drop); resolve(hostEvent(event)); };
+                // (A hidden page draws for a call that waits for `idle`, #4915.)
+                const idle = type === 'idle' ? 1 : 0;
+                const fn = (event: any) => { map.off(type, fn); map._wait(-idle); waiting.delete(drop); resolve(hostEvent(event)); };
                 const drop = () => { map.off(type, fn); reject(removed()); };
-                waiting.add(drop); map.on(type, fn);
+                waiting.add(drop); map.on(type, fn); map._wait(idle);
             });
         },
         container: map.getContainer(),
