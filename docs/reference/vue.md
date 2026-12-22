@@ -272,7 +272,7 @@ when your own condition is true.
 The component also emits each other event of [`listen`](map.md#listen) of the main API, with the same value:
 `@moveend`, `@zoomend`, `@styleimagemissing`, `@sourcedata` and the others. The event `style.load` is `@styleload`.
 
-The event `tiles` has the values of `tiles` and `resources` of [`renderFirstView`](server.md#renderfirstview). In Vue
+The event `tiles` passes the values of `tiles` and `resources` of [`renderFirstView`](server.md#renderfirstview). In Vue
 without Nuxt, write them as preload links with the head tool of the application, as
 [`FirstViewResource`](server.md#firstviewresource) shows. The browser never emits it.
 

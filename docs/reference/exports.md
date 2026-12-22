@@ -410,7 +410,7 @@ addProtocol(name: string, fn: ProtocolFunction): void
 **Returns:** `void`.
 <!-- ref:MainExports.addProtocol:end -->
 
-`fn` has the arguments of `addProtocol` of MapLibre GL JS:
+`fn` takes the arguments of `addProtocol` of MapLibre GL JS:
 
 ```ts
 type ProtocolFunction = (

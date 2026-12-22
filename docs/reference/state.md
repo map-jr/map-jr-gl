@@ -106,7 +106,7 @@ returns it.
 
 ## `SourceState`
 
-`sources[id]` has the state of one source.
+`sources[id]` is the state of one source.
 
 <!-- ref:SourceState:start -->
 | Name | Type | Description |

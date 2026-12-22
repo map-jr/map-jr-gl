@@ -80,8 +80,7 @@ export default {
 `},
         {label: 'Globe', icon: 'i-lucide-globe', code: `import {navigation, globe} from '@map-jr/map-jr-gl/controls';
 
-// The world as a globe. Past zoom 12 the globe turns into the flat map. The map warns about a style with 3D buildings
-// (fill-extrusion), because the globe does not draw them, so this example takes a style that has none.
+// The world as a globe. Between zoom 11 and 12, the globe changes into a flat map.
 export default {
   style: 'https://styles.map-jr.org/1/openfreemap-positron.json',
   projection: {type: 'globe'},

@@ -46,7 +46,7 @@ map: the SVG, and the attribution over it. Its `tiles` are the URLs of the tiles
 [Load the tiles while the script loads](#load-the-tiles-while-the-script-loads)).
 
 The page shows the HTML at once. The map then starts in the same element, and it removes the HTML when it has loaded
-the tiles of its first view. With the option `controls`, the HTML also has the controls of the map, so that they are
+the tiles of its first view. With the option `controls`, the HTML also contains the map's controls, so that they are
 on the page from the first paint (see [Controls in the first view](#controls-in-the-first-view)).
 
 **Map Jr**

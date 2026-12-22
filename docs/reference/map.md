@@ -139,7 +139,7 @@ patch(
 **Returns:** `void`.
 <!-- ref:MapInstance.patch:end -->
 
-`map.patch(part)` has the effect of `map.update({...map.description, ...part})`. A field of `part` that is `undefined`
+`map.patch(part)` does the same as `map.update({...map.description, ...part})`. A field of `part` that is `undefined`
 is removed, as in `map.patch({cursor: undefined})`.
 
 `data` and `images` are merged by key. `map.patch({data: {pins}})` changes only the source `pins` and keeps the other
@@ -612,7 +612,7 @@ removeFeatureState(
 **Returns:** `void`.
 <!-- ref:MapInstance.removeFeatureState:end -->
 
-`target` has the form of [`setFeatureState`](#setfeaturestate).
+`target` is as in [`setFeatureState`](#setfeaturestate).
 
 ## `queryElevation`
 
@@ -744,7 +744,7 @@ toBlob(type?: string, quality?: number): Promise<Blob>
 
 `type` defaults to `'image/png'`. Without `quality`, the browser uses its default quality.
 
-The image has the size of the canvas in device pixels: the CSS size times `devicePixelRatio`, up to 3. Markers,
+The image is as large as the canvas in device pixels: the CSS size times `devicePixelRatio`, up to 3. Markers,
 popups, controls and the attribution are elements of the page, so the image does not have them. To print the map, put the
 image in an `<img>`, because the canvas itself can print blank.
 
@@ -1234,8 +1234,8 @@ listen(type: K, fn: (event: MapEvents[K]) => void): () => void
 <!-- ref:MapInstance.listen:end -->
 
 `K` is the name of an event, one of the keys of [`MapEvents`](events.md#mapevents). [Events](events.md) lists the
-types and what each event has. In TypeScript, the parameter of `fn` has the type of the
-event, and a type that is not in `MapEvents` does not compile.
+types and what each event has. In TypeScript, the event sets the type of the parameter
+of `fn`, and a type that is not in `MapEvents` does not compile.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';

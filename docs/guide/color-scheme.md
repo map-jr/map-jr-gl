@@ -215,9 +215,9 @@ map.patch({colorScheme: 'auto', darkModeSelector: '.dark'});
 <MapJr colorScheme="auto" darkModeSelector=".dark" />
 ```
 
-`darkModeSelector` is a CSS selector. The scheme is dark while the selector matches the map or an element around it. When your
-switch adds or removes the class, the scheme changes at once. For a site that uses an attribute, pass a selector such as
-`[data-theme="dark"]`.
+`darkModeSelector` is a CSS selector. The scheme is dark while the selector matches the map's container or one of its
+ancestors. When your switch adds or removes the class, the scheme changes at once. For a site that uses an attribute,
+pass a selector such as `[data-theme="dark"]`.
 
 ## Use a separate style for dark mode
 

@@ -285,5 +285,5 @@ export default function EqualEarth() {
 
 ## See also
 
-- [The globe](../guide/globe.md) for the other projections.
+- [Globe](../guide/globe.md) for the other projections.
 - [`projection`](../reference/description.md#projection) in the description.

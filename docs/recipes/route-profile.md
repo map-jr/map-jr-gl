@@ -14,7 +14,7 @@ the climb and the descent grow as `spacing` shrinks. The call reads the tiles of
 sample whose tile the server does not have is read from the nearest ancestor tile that exists, and `zooms` of the
 profile gives the zoom that each sample was read from, so that a page can show where the finer zoom has no data.
 
-The result of each function has the attribution of its source, which a page that shows the result shows. The source of
+The result of each function contains the source's attribution, which a page that shows the result shows. The source of
 the peaks has the option `attribution`, which wins over the attribution of its TileJSON, as on a map.
 
 For the height of one place, pass a position in place of the route: `await queryElevation(dem, [7.66, 45.98])`

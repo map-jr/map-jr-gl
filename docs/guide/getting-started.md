@@ -33,8 +33,8 @@ The library adds its own CSS, so there is no style sheet to import.
 
 ## Show a map
 
-The code under "Map Jr" uses the main API. The code under "MapLibre" uses the MapLibre compat entry, which has the API of
-MapLibre GL JS. Use this entry to move an app from MapLibre GL JS.
+The code under "Map Jr" uses the main API. The code under "MapLibre" uses the MapLibre compat entry, which uses the same
+API as MapLibre GL JS. Use this entry to move an app from MapLibre GL JS.
 
 <!-- example:first-map:start -->
 **Map Jr**
@@ -130,8 +130,8 @@ export default function CityMap() {
 ```
 <!-- example:first-map:end -->
 
-If the page stays blank, check the height of the element around the map. The map fills that element, and an element with
-no height shows nothing.
+If the page stays blank, check the height of the map's container. The container is the element with the id `map`, or the
+parent element of `MapJr` in Vue and React. An element with no height shows nothing.
 
 The `style` is the URL of any MapLibre style. See the [styles page](https://map-jr.org/styles) for styles that are ready
 to use. The `center` is `[longitude, latitude]`, with the longitude first.
@@ -194,7 +194,9 @@ The `duration` is in milliseconds. `moveTo` without a `duration` jumps to the ne
 
 ## Use a framework
 
-In a framework, the fields of the description are props or one object, and a new value updates the map.
+Map Jr. has a component for Vue and for React, a module for Nuxt, an action for Svelte, and an HTML element for other
+pages. The main API is designed for frameworks: one description holds everything that the map shows. When your state
+changes, you pass the new description, and the map updates to match.
 
 - [Vue and Nuxt](vue.md)
 - [React and Next.js](react.md)
@@ -203,8 +205,8 @@ In a framework, the fields of the description are props or one object, and a new
 
 ## Move an app from MapLibre GL JS
 
-The MapLibre compat entry has the API of MapLibre GL JS, such as `new Map()`, `addLayer` and `Marker`. To move an app,
-change the import and remove the CSS file:
+The MapLibre compat entry uses the same API as MapLibre GL JS, such as `new Map()`, `addLayer` and `Marker`. To move an
+app, change the import and remove the CSS file:
 
 ```diff
 -import {Map, Marker} from 'maplibre-gl';

@@ -96,7 +96,7 @@ it. The map adds markers, popups and controls in the browser.
 `RenderOptions` has the members in the table and a view, the type `RenderView`: either `center` and `zoom`, or
 `bounds`. `bounds` overrides `center` and `zoom`, so options with `bounds` can leave them out.
 
-The types `RenderOptionsBase`, `FirstViewOptionsBase` and `ImageOptionsBase` have
+The types `RenderOptionsBase`, `FirstViewOptionsBase` and `ImageOptionsBase` contain
 the members of `RenderOptions`, `FirstViewOptions` and `ImageOptions` without the required view. Use them for options
 that get their view later, and for an `interface` that adds members: an `interface` cannot extend `RenderOptions`.
 
@@ -448,7 +448,7 @@ function:
 
 | Function | Default | The step on the screen |
 |---|---|---|
-| `renderFirstView`, `renderElement`, the `ssr` prop | `1` | one CSS pixel, when the element has the size of the render |
+| `renderFirstView`, `renderElement`, the `ssr` prop | `1` | one CSS pixel, when the element is as large as the render |
 | `renderToSVG`, `renderToImage` | `0.25` | a quarter of a CSS pixel, when the SVG is shown at its `width` and `height` |
 | `renderToSVG`, `renderToImage` with `pitch`, `terrain` or the globe | `0.5` | half a CSS pixel |
 
@@ -712,7 +712,7 @@ These parts of a line with `line-gradient` differ from the map:
 | Dashes in a view with `pitch` | A dash can break where one band meets the next. |
 | `line-offset` | The line has notches near the inner corners of a zigzag. |
 | Colors of the gradient that are partly transparent | The faint parts show stripes where two bands overlap. |
-| Two lines of one layer that cross, with `line-opacity` below 1 | The crossing has the opacity of one line. The map draws the crossing darker. |
+| Two lines of one layer that cross, with `line-opacity` below 1 | The crossing is as opaque as one line. The map draws the crossing darker. |
 
 ## Hillshade and color relief
 
@@ -725,7 +725,7 @@ The images of a hillshade are large, because a hillshade has fine detail that PN
 [Size and speed](../guide/size-and-speed.md#download-size) gives the size of one tile and of a view.
 
 - An elevation tile follows the rule of a raster tile in the [table of errors](#rendertosvg). When the source is also
-  that of 3D terrain, a tile that fails has the warning E3212 of 3D terrain and is drawn as the part of an ancestor.
+  that of 3D terrain, a tile that fails gives the warning E3212 of 3D terrain and is drawn as the part of an ancestor.
 - [`simplify`](#overrides) of the layer (in `overrides` or `metadata["map-jr:first-view"]`) sets the size of one shaded or
   colored pixel in pixels of the view, in every render function. The default is 1 in `renderToSVG` and `renderToImage`, which gives
   full detail. The default is 3 in `renderFirstView`, `renderElement` and a render with [`firstView`](#firstview): the image is about a seventh of the size,
@@ -876,7 +876,7 @@ renderFirstView(
 ```
 
 Returns a [`FirstViewResult`](#firstviewresult). Its `html` is the first view of a map: the SVG of `renderToSVG`, and
-the attribution in a box at the bottom right. With `controls`, it also has the controls of the map and their style
+the attribution in a box at the bottom right. With `controls`, it also contains the map's controls and their style
 sheet. With `controlsOnly: true`, it has no SVG (see [Without the picture](#without-the-picture)). Put `html` into the element
 of the map, which needs a `position` that is not `static`.
 
@@ -893,7 +893,7 @@ farther from the camera (see [A view with pitch](#a-view-with-pitch)).
 The SVG is in a box with `position: absolute; inset: 0; overflow: hidden`, and both have the attribute
 `data-map-jr-ssr`. The SVG is centered in the element and placed as follows:
 
-- With `center` and `zoom`, the SVG has the size of `width` and `height` (1:1), and the element crops it. When the
+- With `center` and `zoom`, the SVG is as large as `width` and `height` (1:1), and the element crops it. When the
   element is wider or higher than the render, the SVG is scaled up as much as it needs to cover the element, and the
   live map then shows a larger area at the render's zoom.
 - With `bounds`, the SVG is scaled to cover the element. The live map starts at the center and the zoom that the SVG
@@ -913,7 +913,7 @@ The guide [Server rendering](../guide/server-rendering.md#show-the-first-view-be
 
 ### `FirstViewOptions`
 
-`FirstViewOptions` has the options of [`RenderOptions`](#renderoptions), and these:
+`FirstViewOptions` contains the options of [`RenderOptions`](#renderoptions), and these:
 
 | Name | Type | Default | Description |
 |---|---|---|---|
@@ -952,7 +952,7 @@ the attribution control and its style sheet.
 
 The render reads the style, the TileJSON of each source and the header and the metadata of each PMTiles archive for
 the credits and the view. It requests no tile, no GeoJSON file and no image, and `tiles` of the result is empty.
-`resources` has the files of the sprite. The scale and the compass have the values of the view of the options.
+`resources` lists the files of the sprite. The scale and the compass show the values for the view of the options.
 
 The map removes the markup when it has loaded its first view, as with the picture. Until then the element shows no
 map, and the canvas stays hidden. With `controls` (also an empty list), the controls of the map stay hidden too.
@@ -966,7 +966,7 @@ with a dark color scheme shows the dark scheme from its first paint, and no scri
 
 - What both schemes share is in the SVG once. The dark scheme adds about 1% to the SVG (gzip) for a style that
   changes only its colors, and more than half for two styles with different layers.
-- One CSS rule has the values of the dark scheme. It is inside `@media (prefers-color-scheme: dark)`, which is what
+- One CSS rule sets the values of the dark scheme. It is inside `@media (prefers-color-scheme: dark)`, which is what
   the map follows for `'auto'`. Two maps on one page do not share a rule unless their rules are equal.
 - The rule is in a `<style>` element of `html`, which has the `nonce` when the options have one. A Content Security
   Policy that blocks the element leaves the light scheme.
@@ -1104,7 +1104,7 @@ render and does not check the style.
 | `description` **required** | `MapDescription` | | The description of the map, as for `createMap`. |
 | `options` | `DescriptionRenderOptions` | | The options that the description does not give. See the next table. |
 
-`DescriptionRenderOptions` has the options of [`RenderOptions`](#renderoptions) that the description does not give
+`DescriptionRenderOptions` contains the options of [`RenderOptions`](#renderoptions) that the description does not give
 (`timeout`, `overrides`, `label` and the others), and these:
 
 | Name | Type | Default | Description |

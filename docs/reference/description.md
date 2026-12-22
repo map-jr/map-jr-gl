@@ -169,6 +169,8 @@ Map Jr. GL adds these options to the specification:
 | [`sparse`](#sparse) | `vector` | Choose what shows where the server has no tile. |
 | [`preload`](#preload) | `vector`, `raster`, `raster-dem`, `geojson` | Load a hidden layer early. |
 
+Map Jr. GL also adds a type of source, [`contour`](#the-contour-source), which draws contour lines.
+
 ### `sparse`
 
 Sets what the map shows where the server has no vector tile. Many tilesets leave out empty tiles, such as open ocean, and
@@ -209,6 +211,22 @@ map.update(description('visible'));
 ```
 
 Every visitor downloads these tiles, including those who never show the layer.
+
+### The contour source
+
+Makes vector tiles with contour lines from a `raster-dem` source. See [Draw contour lines](../guide/terrain.md#draw-contour-lines)
+to add the source and its layers.
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `source` **required** | `string` | | The id of the `raster-dem` source. |
+| `thresholds` | `{[zoom]: [number, number]}` | | The distance between two lines and between two major lines, from this zoom level to the next one in the object. The map draws no lines below the first zoom level. |
+| `multiplier` | `number` | `1` | The number by which the map multiplies each height. Use `3.28084` for feet. |
+| `overzoom` | `number` | `1` | How many zoom levels the elevation tiles are below the contour tiles. `2` makes smoother, less exact lines from fewer requests. |
+| `contourLayer` | `string` | `'contours'` | The name to write in `source-layer`. |
+| `elevationKey` | `string` | `'ele'` | The name of the property with the height of a line. |
+| `levelKey` | `string` | `'level'` | The name of the property that is 1 for a major line and 0 for another line. |
+| `maxzoom` | `number` | `15` | The most detailed zoom level of the contour tiles. |
 
 ### Video and canvas
 
@@ -353,8 +371,13 @@ The map applies a change of `layers` in place. A new paint value transitions fro
 | `null` | No 3D terrain. `null` overrides the `terrain` of the style. |
 | `undefined`, or no field | The terrain of the style. |
 
-A change of `terrain` changes the terrain of the map and does not load the style again. See [Terrain and
-elevation](../guide/terrain.md).
+A change of `terrain` changes the terrain of the map and does not load the style again. See [3D
+terrain](../guide/terrain.md).
+
+- With 3D terrain, `lngLat` of a pointer event is the position of the ground under the pointer.
+- When a movement stops, the map puts the center of the view on the ground, so `center` and `zoom` change by a small
+  amount.
+- A [server render](server.md) has no 3D terrain.
 
 ## `sky`
 
@@ -368,9 +391,14 @@ fog on 3D terrain, the atmosphere around the globe, and the space, the stars and
 | `undefined`, or no field | The `sky` of the style. |
 
 The type is `SkySpecification`: the properties of `sky` of the style specification (`sky-color`, `horizon-color`,
-`fog-color`, `fog-ground-blend`, `horizon-fog-blend`, `sky-horizon-blend` and `atmosphere-blend`), and `space-color`,
-`star-intensity` and `milky-way-intensity`, which MapLibre GL JS does not have (see [Stars and the color of
-space](../guide/globe.md#stars-and-the-color-of-space)). A value can be a zoom function or an expression, as in the style.
+`fog-color`, `fog-ground-blend`, `horizon-fog-blend`, `sky-horizon-blend` and `atmosphere-blend`), and three properties
+that Map Jr. GL adds. A value can be a zoom function or an expression, as in the style.
+
+| Property | Type | Default | Description |
+|---|---|---|---|
+| `space-color` | color | transparent | The color of the space around the globe, and above the horizon of a flat map. An opaque `sky-color` hides it above the horizon. |
+| `star-intensity` | `number`, 0 to 1 | `0` | The brightness of the stars. A lower value also shows fewer stars. |
+| `milky-way-intensity` | `number`, 0 to 1 | half of `star-intensity` | The brightness of the Milky Way. |
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -1213,13 +1241,9 @@ In `equal-earth`, `equirectangular` and a projection of `addProjection` without 
   changes with the latitude, as on the globe. A `zoom` that is passed is applied unchanged.
 - `fitBounds` and `initialView.bounds` fit the box as the map draws it, in the middle of the area inside the padding.
 - Text and icons on the ground, and text along a line, keep their shape and their size on the sphere, as on the globe.
-  The plane itself is not conformal: equirectangular at latitude 60 is twice as wide as on the sphere.
 - Custom layers and `calculateCameraOptionsFromTo` of the compat entry use the math of the sphere.
 - The style's `sky` has no effect. The world is a finite shape, and the page background shows past its edge. The sky
-  draws again once the map has turned into Mercator. The library does not warn about it.
-- The edge of the world is not smoothed: the outline has no antialiasing.
-- The names `equal-earth` and `equirectangular` are names of this library. MapLibre GL JS 6.21 ships neither, and a
-  later MapLibre GL JS may use other names.
+  draws again once the map has turned into Mercator.
 
 `albers` and `lambert-conformal-conic` are conic projections for a map of one country or one region. They follow the
 list above, with these differences:
@@ -1230,32 +1254,20 @@ list above, with these differences:
 | `parallels` | `[number, number]` | `[29.5, 45.5]` in `albers`, `[30, 30]` in `lambert-conformal-conic` | The two standard parallels, in degrees, where the scale is true. Two equal values give a cone with one standard parallel. |
 
 - The central meridian stays at the longitude of `center`, so north is up only there. Away from it, north leans toward
-  the apex of the cone: at 21 degrees east of the central meridian of the default `albers`, by 12.7 degrees. The view
-  does not turn as it pans.
+  the apex of the cone.
 - The view keeps the world in view, as Equal Earth does, but on the plane of the cone: along each axis, the center
   stays at the middle of the world while the world is smaller than the view, and the edge of the world does not come
   inside the view while it is larger. The world goes up to the latitudes of Mercator (85.05 degrees) here. In `albers`
   the lowest zoom is `minZoom` (-2 by default), where the world is small in the middle of the view.
 - `lambert-conformal-conic` draws only the hemisphere of its parallels, from the equator: the northern hemisphere for
-  parallels north of the equator, and the southern one for parallels south of it. The other hemisphere would be a ring
-  many times larger than this one, so the whole map would not fit a phone. The view does not zoom out past the zoom at
-  which this hemisphere fits the view in width and in height (or past `minZoom`, when that is higher): on a view of
-  390 by 600 pixels with the `center` [-96, 38] and the `parallels` [33, 45], that zoom is -0.05.
-- Between zoom 4 and 8 the cut of `lambert-conformal-conic` moves from the equator past the far pole, and from zoom 8
-  Mercator draws the whole world. Below zoom 4, `view.bounds` stops at the equator, and reaches the pole and all
-  longitudes when the pole is in view. A label anchored in the other hemisphere is not placed, and `isLocationOccluded`
-  (in `@map-jr/map-jr-gl/maplibre-compat`) is `true` there.
-- Below zoom 4, the zoom gives the scale of Mercator at the latitude of `center`, wherever the center of the view is: a
-  pan does not change the size of the world, and each step of a zoom changes it by the same amount. Between zoom 4 and
-  8 the scale goes over to that of Mercator at the center of the view.
+  parallels north of the equator, and the southern one for parallels south of it. The view does not zoom out past the zoom at
+  which this hemisphere fits the view in width and in height (or past `minZoom`, when that is higher).
 - Below zoom 8, the longitude of the center in the state (`view.center`) stays within 180 degrees of the central
   meridian, and can be past -180 or 180: `-186` for 174 degrees east with the central meridian -96.
 - `albers` keeps areas. `lambert-conformal-conic` keeps shapes.
 - A `center` or `parallels` that is not two numbers, a latitude past 90, or parallels whose sum is 0 (a cylinder and not
   a cone) writes a warning once, and the map uses the defaults.
 - The fields take plain values. An `interpolate` on `zoom` between these names and `mercator` is not supported.
-- The names follow `albers` and `lambertConformalConic` of the Mapbox style specification, in the kebab case of the other
-  names of this library. MapLibre GL JS 6.21 has neither.
 
 In `identity`:
 

@@ -1,6 +1,6 @@
 # From MapLibre GL JS
 
-The entry `@map-jr/map-jr-gl/maplibre-compat` has the API of MapLibre GL JS 6: `new Map({...})`, `map.on(...)`,
+The entry `@map-jr/map-jr-gl/maplibre-compat` uses the same API as MapLibre GL JS 6: `new Map({...})`, `map.on(...)`,
 `map.addLayer(...)`, the controls, `Marker` and `Popup`. To migrate an application, change its imports and the calls
 that this page lists. The page is written for an application that uses MapLibre GL JS 6.
 
@@ -127,7 +127,7 @@ that this page lists. The page is written for an application that uses MapLibre 
 ### Queries return a promise
 
 `queryRenderedFeatures` and `querySourceFeatures` return a promise of the complete result. Without `await`, the
-value is an array that has the features of GeoJSON sources and can lack the features of tile sources. `await` also
+value is an array with the features of GeoJSON sources and can lack the features of tile sources. `await` also
 works in MapLibre GL JS, so the same code runs with both.
 
 ```js

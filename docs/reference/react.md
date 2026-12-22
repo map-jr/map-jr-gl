@@ -338,7 +338,7 @@ each point.
 
 In the table, `P` is `string`: the names that `params` lists.
 
-Without `width` and `height`, an SVG has the size of its `viewBox`, or else of its `width` and `height` attributes.
+Without `width` and `height`, an SVG is as large as its `viewBox`, or else its `width` and `height` attributes.
 An image from `src` has its own size.
 
 The children can be a function that receives the parameters of `params` and returns an `<svg>` element. Each

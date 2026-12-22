@@ -213,7 +213,7 @@ map.listen('dblclick', event => event.preventDefault());
 
 ## `MapTouchEvent`
 
-The events of a touch have the members of `MapPointerEvent`, with a `PointerEvent` as `originalEvent`, and these:
+The events of a touch share all members of `MapPointerEvent`, with a `PointerEvent` as `originalEvent`, and these:
 
 <!-- ref:MapTouchEvent:start -->
 | Name | Type | Description |

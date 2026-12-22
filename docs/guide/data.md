@@ -330,7 +330,7 @@ const sources = {
 Points within `clusterRadius` pixels of each other join into one cluster. Above zoom level `clusterMaxZoom`, the map
 draws every point on its own. With the MapLibre compat entry, pass the same options to `addSource`.
 
-A cluster has the number of its points in the property `point_count`. A single point does not have this property, so the
+The property `point_count` of a cluster is the number of its points. A single point does not have this property, so the
 `filter` of a layer can choose either the clusters or the single points.
 
 ## Example: earthquakes in clusters

@@ -1,8 +1,8 @@
 # The compat entry
 
-The entry `@map-jr/map-jr-gl/maplibre-compat` has the API of MapLibre GL JS 6.21, so that code and plugins for MapLibre
-GL JS run with a change of the import. This page lists what the entry exports and every member of its `Map`. See
-[From MapLibre GL JS](../migrate/from-maplibre.md) for the steps to move an application to it.
+The entry `@map-jr/map-jr-gl/maplibre-compat` uses the same API as MapLibre GL JS 6.21, so that code and plugins for
+MapLibre GL JS run with a change of the import. This page lists what the entry exports and every member of its `Map`.
+See [From MapLibre GL JS](../migrate/from-maplibre.md) to move an application to it.
 
 ```js
 import {
@@ -352,7 +352,7 @@ async function showDark() {
 
 `addImage(name, image, options)` accepts the image and the options of MapLibre GL JS (`pixelRatio`, `sdf`,
 `stretchX`, `stretchY`, `content`, `textFitWidth` and `textFitHeight`), and also an SVG document as a string or the
-URL of an image. It returns a promise of the map that resolves when the image is ready. An SVG image has the size of
+URL of an image. It returns a promise of the map that resolves when the image is ready. An SVG image is as large as
 its `viewBox` in CSS pixels and is sharp at every pixel ratio.
 
 ```js
@@ -497,7 +497,7 @@ A `target` that is neither an object with `onAdd` nor a function throws `E10267`
 - `new GeolocateEvent(type)` makes an event to pass to `fire`. `e instanceof GeolocateEvent` is true for an event of
   the type `trackuserlocationstart`, `trackuserlocationend`, `userlocationfocus` or `userlocationlostfocus`.
 
-`map.style.projection.subdivisionGranularity` has the granularities of MapLibre GL JS 6.17 for the projection of the
+`map.style.projection.subdivisionGranularity` uses the granularities of MapLibre GL JS 6.17 for the projection of the
 style (`fill`, `line`, `tile`, `stencil` with `getGranularityForZoomLevel(zoom)`, and `circle`), for custom layers that
 build their meshes with `createTileMesh`.
 

@@ -640,8 +640,7 @@ export default function Sky() {
   the style, and a description without the field gives the value of the style back.
 - The night sets `space-color` and `star-intensity`, which fill the sky above the horizon with the color of space and
   the stars. The map draws them behind the gradient of `sky-color` and `horizon-color`, so the night has a transparent
-  `sky-color`: an opaque `sky-color` hides them. MapLibre GL JS does not have these properties (see [Stars and the
-  color of space](../guide/globe.md#stars-and-the-color-of-space)).
+  `sky-color`: an opaque `sky-color` hides them. MapLibre GL JS does not have these properties (see [Show the stars around the globe](../guide/globe.md#show-the-stars-around-the-globe)).
 - In the compat entry, `setSky` replaces the sky, and `setLight` changes only the keys of the light that it names, as
   in MapLibre GL JS.
 
@@ -662,5 +661,5 @@ map.patch({transition: {duration: 0}});
 
 - [The root property `sky`](../reference/maplibre-differences.md#the-root-property-sky-setsky-getsky) for what the
   map draws of the sky.
-- [Stars and the color of space](../guide/globe.md#stars-and-the-color-of-space) for the properties of `sky` that draw
+- [Show the stars around the globe](../guide/globe.md#show-the-stars-around-the-globe) for the properties of `sky` that draw
   space and the stars around the globe and above the horizon.

@@ -308,7 +308,7 @@ Pass `locale` to `createMap`, to a MapLibre `Map` or as a prop. A label that you
 
 ## Match the design of your site
 
-CSS custom properties on the element of the map, or on an element around it, set the look of all controls:
+CSS custom properties on the map's container, or on one of its ancestors, set the look of all controls:
 
 ```css
 #map {

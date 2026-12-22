@@ -3,6 +3,6 @@ message: "'%s' compares with MapLibre GL JS. Only docs/migrate/ and docs/referen
 level: error
 nonword: true
 tokens:
-  - '\b[Aa]s (?:in |with )?MapLibre GL JS\b'
+  - '(?<!the same API )\b[Aa]s (?:in |with )?MapLibre GL JS\b'
   - '\bMapLibre GL JS (?:does|has|draws|ignores|rejects|calls|needs|accepts|shows)\b'
   - '\blike MapLibre GL JS\b'

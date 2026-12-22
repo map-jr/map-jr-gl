@@ -168,7 +168,7 @@ export default defineNuxtConfig({
 });
 ```
 
-`cache` is `false`, `true` or an object. `true` is the object with the defaults. The keys have the names of the
+`cache` is `false`, `true` or an object. `true` is the object with the defaults. The keys are the names of the
 options of `defineCachedFunction` of Nitro:
 
 | Key | Type | Default | What it does |
@@ -330,7 +330,7 @@ How the image is made:
   characters of JSON or more than 4 pixel ratios. It prints [E4071](messages.md#e4071) once and registers no more, the
   route answers 404 for such an image, and the browser draws the map instead.
 - A request cannot choose the hash under which its options are registered, so a page whose props depend on the request
-  cannot replace the image of another page. Under a hash that has the entry of other options, which only a collision of
+  cannot replace the image of another page. Under a hash that belongs to other options, which only a collision of
   SHA-256 can give, a server render replaces that entry and removes its images.
 - One image renders at a time in a server process, to bound the memory (see
   [Memory](../guide/server-rendering.md#memory)). The server render that finds the attribution of an image waits in the

@@ -13,3 +13,5 @@ Your map needs a container with a height.
 See [Server rendering](server.md) to set the size of the picture.
 
 The pin in [the example](places.md) has a popup.
+
+The compat entry uses the same API as MapLibre GL JS.
