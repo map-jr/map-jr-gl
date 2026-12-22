@@ -98,6 +98,11 @@ export type Command =
     | {type: 'elevation'; id: number; lng: number; lat: number; source?: string; zoom?: number}
     | {type: 'repaint'}
     /**
+     * The page is hidden and waits for nothing (`on`): an engine that has reported `idle` since the last change of its camera or
+     * its style draws no frame for new data (see `rest`). Without `on`, it draws its latest state (#4915).
+     */
+    | {type: 'pause'; on: boolean}
+    /**
      * The paint values that repeat (`animations` of the description, #1870), in place of the ones before. `still`: the user
      * asks for reduced motion, and the item keeps its first value. `hidden`: the map is scrolled out of view, and a loop asks
      * for no frame.
@@ -134,8 +139,8 @@ export type Command =
     /** The compat entry, with the engine on the main thread: the answer gives the context, the texture and the place of a runtime image (#2784). */
     | {type: 'glImages'; id: number}
     | {type: 'bound'; id: number; fn: ((tr: Transform) => void) | null}
-    /** A function that changes the camera before each frame (`setTransformCameraUpdate` of the compat entry; main thread only). */
-    | {type: 'cameraUpdate'; fn: ((tr: Transform) => void) | null};
+    /** A function that changes the camera before each frame (`setTransformCameraUpdate` of the compat entry; main thread only). With `step`, a step of a gesture comes: the function puts the camera that the gesture asked for back. */
+    | {type: 'cameraUpdate'; fn: ((tr: Transform, step?: boolean) => void) | null};
 export type EngineEvent =
     | {type: 'camera'; lng: number; lat: number; zoom: number; bearing: number; pitch: number; roll: number; /** Ground height at the center with 3D terrain, else 0. */ elevation: number; exaggeration: number; /** The level of the elevation tiles that the camera heights read (see `demZoom`). */ dem: number; groundRange?: [number, number]; padding: [number, number, number, number]; moving: boolean; /** The camera moves only because it follows a live point (#1870): the page keeps `idle`. */ follow?: boolean; /** Every tile of the view has loaded and the sprite and the glyphs are ready: a page that has only jumped since `idle` keeps `loaded()` true (#4431). */ tiles?: boolean;
         /** During a drag: the ground that it grabbed, and the number of the command that grabbed it (#38). */
@@ -242,6 +247,8 @@ interface LabelState { placed: Placed; opacity: number; target: number; drawn?: 
 
 const raf: (cb: () => void) => unknown = globalThis.requestAnimationFrame
     ? cb => globalThis.requestAnimationFrame(cb) : cb => setTimeout(cb, 16);
+/** The commands that give the map new data or pixels, and `many`, whose commands come one by one: they wake no engine that rests on a hidden page (see `rest`). */
+const DATA = /^(geojson|live|animations|featureState|image|frame|repaint|resourceResult|many)$/;
 const MAX_TILES = 160;
 /** The keys of feature state whose change a source remembers, for the tiles that are built for them later (see `rebuildState`). */
 const STATE_LOG = 256;
@@ -1392,7 +1399,7 @@ export class Engine {
         // container both send the size after one change. It gets no new canvas and no frame at once.)
         const cv = this.canvas, sameSize = c.type === 'resize' && c.width === tr.width && c.height === tr.height && c.dpr === this.dpr && !!c.width && !!c.height
             && cv.width === Math.max(1, Math.round(c.width * c.dpr)) && cv.height === Math.max(1, Math.round(c.height * c.dpr)) && !this.lost;
-        if (c.type !== 'query' && c.type !== 'elevation' && c.type !== 'queryRendered' && c.type !== 'ping' && c.type !== 'tileReport' && c.type !== 'tileLoads') this.wasIdle = false;
+        if (c.type !== 'query' && c.type !== 'elevation' && c.type !== 'queryRendered' && c.type !== 'ping' && c.type !== 'tileReport' && c.type !== 'tileLoads' && c.type !== 'pause') { this.wasIdle = false; if (!DATA.test(c.type)) this.rest = false; }
         // (The page numbers its commands. `idle` and `source` carry the last number, so that the page can tell a report
         // about a state from before its last command.)
         const seq = (c as {seq?: number}).seq;
@@ -1418,6 +1425,8 @@ export class Engine {
                 return;
             case 'jump': // (A change of the field of view alone keeps a running animation, as in MapLibre GL JS; #1858.)
                 if (!c.gesture && (c.center || c.zoom !== undefined || c.bearing !== undefined || c.pitch !== undefined)) this.unpreload();
+                // (During a drag the jump keeps the parts that it does not give as the drag asked for them, as in MapLibre GL JS.)
+                if (c.gesture) this.unadjust();
                 if (Object.keys(c).some(k => k !== 'type' && k !== 'seq' && k !== 'fov')) this.stop();
                 if (c.center) this.unfollow();
                 if (c.padding) tr.padding = c.padding; if (c.fov) tr.fov = c.fov; tr.set(c.center, c.zoom, c.bearing, c.pitch, c.roll); if (c.center || c.zoom !== undefined) this.centreGiven = true;
@@ -1646,6 +1655,8 @@ export class Engine {
                 part('query').then(m => m.queryElevation.call(this, c)).then(value => this.emit({type: 'result', id: c.id, value}), err => this.emit({type: 'result', id: c.id, error: String(err.message)}));
                 return;
             case 'repaint': break;
+            // (A frame that a paused engine did not draw is drawn now, once for all the changes.)
+            case 'pause': this.paused = c.on; if (this.wants !== this.served) this.repaint(); return;
             case 'animations': case 'live': case 'follow':
                 // (#1870: the code is a part that loads on demand, animate.ts. The commands that come while it loads
                 // wait for it in their order; once it has loaded, a command runs at once, in its order with the camera commands.)
@@ -1682,7 +1693,7 @@ export class Engine {
             case 'tileLoads': this.tellLoads = c.on; return;
             case 'custom': this.renderer.custom = c.draw; this.emit({type: 'result', id: c.id, value: this.renderer.gl}); break;
             case 'glImages': this.emit({type: 'result', id: c.id, value: (name: string) => { const i = this.images.get(name); return i && [this.renderer.gl, this.renderer.spriteTexture(), i.x, i.y, i.width, i.height, i]; }}); break;
-            case 'cameraUpdate': this.cameraUpdate = c.fn as typeof this.cameraUpdate; this.cameraUpdated = this.requested = undefined; break;
+            case 'cameraUpdate': this.cameraUpdate = c.fn as typeof this.cameraUpdate; this.cameraUpdated = this.cameraNow(); break;
             case 'bound': tr.customConstrain = c.fn as typeof tr.customConstrain; tr.set(undefined); this.emit({type: 'result', id: c.id, value: 0}); break;
         }
         this.repaint();
@@ -1846,6 +1857,16 @@ export class Engine {
     /** The count of the calls of `repaint`, and its value when the last frame started: a frame that a resize draws at once also serves the calls before it. */
     private wants = 0;
     private served = 0;
+    /**
+     * The browser stops the animation frames of a hidden page, and not those of a worker. So the page says when it is hidden
+     * (`paused`), and an engine that rests then draws no frame: `wants` keeps the request, and the end of the pause draws
+     * it (#4915). In place of the frame, `catchUp` builds the tiles of the last frame from the new data, so that the first
+     * frame after the pause has that data. `rest`: the engine has sent `idle` since the last command that is not one of `DATA`. A move of the camera or
+     * a new style is thus drawn to its `idle` on a hidden page too. (Only a command that also resets `wasIdle` ends the rest:
+     * the next `idle` then begins it again. A `ping` does not, or a loop of `animations` would draw on after it.)
+     */
+    private paused = false;
+    private rest = false;
     repaint() {
         this.skipPreFrame = false;
         this.wants++;
@@ -1856,8 +1877,14 @@ export class Engine {
         raf(() => {
             const t = performance.now();
             this.gap = Math.min(t - this.rafAt, this.gap + 1); this.rafAt = t;
-            this.scheduled = false; this.idleSend?.(); if (this.wants !== this.served) { if (this.gpuBehind()) { const skip = this.skipPreFrame; this.wants--; this.repaint(); this.skipPreFrame = skip; } else if (this.held && !this.ahead?.(this.took)) this.owed = t; else this.frame(); }
+            this.scheduled = false; this.idleSend?.(); if (this.paused && this.rest) this.catchUp(); else if (this.wants !== this.served) { if (this.gpuBehind()) { const skip = this.skipPreFrame; this.wants--; this.repaint(); this.skipPreFrame = skip; } else if (this.held && !this.ahead?.(this.took)) this.owed = t; else this.frame(); }
         });
+    }
+    /** What a paused engine at rest does in place of a frame (see `rest`). */
+    private catchUp() {
+        this.flushUploads();
+        for (const [key, t] of this.tiles) if (t.state === 'ok' && t.used >= this.frameNo - 1) { const i = key.lastIndexOf('|'); this.renew(key.slice(0, i), key.slice(i + 1), t); }
+        this.pong();
     }
     /**
      * True while the page has not answered the last `frame` (see `emit` in worker.ts): a frame drawn then would reach the
@@ -1951,6 +1978,8 @@ export class Engine {
         }
         const w = this.wheel;
         if (w && w.doneAt === undefined) {
+            // (Before the zoom at which the ease starts is read, as in MapLibre GL JS.)
+            this.unadjust();
             if (w.delta) {
                 // Each batch of scrolling multiplies the scale by up to 2, saturating smoothly for big deltas.
                 const rate = w.kind === 'wheel' && Math.abs(w.delta) > WHEEL_STEP ? WHEEL_RATE : TRACKPAD_RATE;
@@ -1987,7 +2016,6 @@ export class Engine {
                     done = t >= 1;
                 }
                 // Trackpads report fine-grained deltas, so they are applied directly: any smoothing would feel like lag.
-                this.unadjust();
                 this.zoomAround(zoom, w.x, w.y);
                 if (done) w.doneAt = now;
             }
@@ -2310,6 +2338,14 @@ export class Engine {
         });
     }
 
+    /** Builds a stale tile again, in full, or the layers that read feature state when only that changed. */
+    private renew(source: string, k: string, t: TileState) {
+        if (!t.stale && !t.stateStale || t.rebuilding) return;
+        const [z, x, y] = k.split('/').map(Number), id = {z, x, y, w: 0, key: k};
+        if (t.stale) { t.stale = t.stateStale = false; t.part = undefined; t.stateSeen = this.stateLog.get(source)?.count ?? 0; this.rebuild(source, id, source + '|' + k, t); }
+        else this.rebuildState(source, id, source + '|' + k, t);
+    }
+
     /** With `fresh`, the tile is fetched again (it has expired); an image tile is only ever fetched again. */
     private rebuild(source: string, id: TileID, key: string, t: TileState, fresh?: boolean, /** A rebuild for another zoom only: the old build is kept for that zoom. */ keep?: Omit<NonNullable<TileState['kept']>, 'gl'>, /** A rebuild for another level during a zoom: the result is held until the zoom is still (see `refresh`). */ hold?: boolean) {
         if (t.held) { this.renderer.destroyTile(t.held.gl); t.held = undefined; }
@@ -2463,24 +2499,15 @@ export class Engine {
 
     private stats = {since: 0, frames: 0, cpu: 0};
 
-    private cameraUpdate: ((tr: Transform) => void) | null = null;
-    /** The camera after the last call of `cameraUpdate`: as in MapLibre GL JS, the function runs only when the camera changed, so that a map whose function always changes the camera still goes idle (#1970). */
-    private cameraUpdated?: number[];
+    private cameraUpdate: ((tr: Transform, step?: boolean) => void) | null = null;
     /**
-     * The camera that the gesture asked for, as it was before `cameraUpdate` changed it (center, zoom, bearing, pitch, roll), and the
-     * time of that call. As in MapLibre GL JS, the next step of a gesture (a pan, a zoom, a turn, a frame of the inertia) starts from
-     * it, and the function is applied to the result: a function that adds to the bearing turns the map once and not once for each step.
+     * The camera after the last call of `cameraUpdate`, or when the function was set: as in MapLibre GL JS, the function runs only when the
+     * camera changed, so that a map whose function always changes the camera still goes idle (#1970), and a map at rest stays where it is (#5047).
      */
-    private requested?: number[];
-    private requestedAt = 0;
-    /** Puts the camera that the gesture asked for back before a step of a gesture, when nothing else has set the camera since the function did. A pause of 300 ms ends the movement: the next gesture starts from the camera that was drawn. */
-    private unadjust() {
-        const r = this.requested, d = this.cameraUpdated, tr = this.tr;
-        this.requested = undefined;
-        if (!r || !d || performance.now() - this.requestedAt > 300) return;
-        if ([tr.lng, tr.lat, tr.zoom, tr.bearing, tr.pitch, tr.roll].some((v, i) => v !== d[i])) return;
-        tr.set([r[0], r[1]], r[2], r[3], r[4], r[5]);
-    }
+    private cameraUpdated?: number[];
+    private cameraNow() { const tr = this.tr; return [tr.lng, tr.lat, tr.zoom, tr.bearing, tr.pitch, tr.roll, tr.elevation, ...tr.padding]; }
+    /** Before a step of a gesture (a pan, a zoom, a turn, a frame of the inertia): it starts from the camera that the gesture asked for (see `cameraFrame` of the compat entry). */
+    private unadjust() { this.cameraUpdate?.(this.tr, true); }
     // A frame has one time, the time at its start, as in MapLibre GL JS: the camera of a follow and the live point that it
     // follows are placed at it (#4512). The time of `requestAnimationFrame` is earlier by the callbacks that ran before this one.
     private frame() {
@@ -2519,16 +2546,13 @@ export class Engine {
         if (this.fling) this.unadjust();
         const cameraAnimating = this.animate(frozen ?? now), animating = cameraAnimating;
         // (As in MapLibre GL JS, the camera that the function returns is the one that the frame draws, #1711.)
-        const cameraNow = () => [tr.lng, tr.lat, tr.zoom, tr.bearing, tr.pitch, tr.roll, tr.elevation, ...tr.padding];
         let proposed = false;
-        if (this.cameraUpdate && !this.cameraUpdated?.every((v, i) => v === cameraNow()[i])) {
-            const before = cameraNow().join(), asked = cameraNow().slice(0, 6);
+        if (this.cameraUpdate && !this.cameraUpdated?.every((v, i) => v === this.cameraNow()[i])) {
+            const before = this.cameraNow().join();
             try { this.cameraUpdate(tr); } catch (e) { this.emit({type: 'error', message: String((e as Error)?.message ?? e)}); }
-            this.cameraUpdated = cameraNow();
+            this.cameraUpdated = this.cameraNow();
             // (A function that sets the camera back leaves the camera as it was, but the page still gets the move that proposed the change: a controlled map follows it with its state, #3605.)
             proposed = before !== this.cameraUpdated.join();
-            this.requested = proposed ? asked : undefined;
-            this.requestedAt = performance.now();
         }
         this.flushUploads(this.wentIdle && (cameraAnimating || began - this.cameraMovedAt < 200));
 
@@ -2841,13 +2865,8 @@ export class Engine {
                 const t = this.tiles.get(source + '|' + k);
                 if (t?.state !== 'ok' || t.missing || heldBack(source, k)) return undefined;
                 t.used = frameNo;
-                if ((t.stale || t.stateStale) && !t.rebuilding) {
-                    // A tile of another zoom level standing in for a missing one: bring its data up to date as well, in
-                    // full, or the layers that read feature state when only that changed.
-                    const [z, x, y] = k.split('/').map(Number), id = {z, x, y, w: 0, key: k};
-                    if (t.stale) { t.stale = t.stateStale = false; t.part = undefined; t.stateSeen = this.stateLog.get(source)?.count ?? 0; this.rebuild(source, id, source + '|' + k, t); }
-                    else this.rebuildState(source, id, source + '|' + k, t);
-                }
+                // (A tile of another zoom level standing in for a missing one: bring its data up to date as well.)
+                this.renew(source, k, t);
                 return t.gl;
             };
             let list = renderItems(tr, ideal, get);
@@ -3173,10 +3192,10 @@ export class Engine {
                 })];
                 this.atlas.warmScripts(this.scriptFonts[1], () => this.wasIdle && !this.lost);
             });
-            if (typeof document !== 'undefined' && !this.inResize) { this.idleSent = true; this.emit({type: 'idle', seq: this.seq}); }
+            if (typeof document !== 'undefined' && !this.inResize) { this.idleSent = this.rest = true; this.emit({type: 'idle', seq: this.seq}); }
             else {
                 const seq = this.seq;
-                const send = this.idleSend = () => { if (this.idleSend === send) { this.idleSend = undefined; if (this.wasIdle && seq === this.seq) { this.idleSent = true; this.emit({type: 'idle', seq}); } } };
+                const send = this.idleSend = () => { if (this.idleSend === send) { this.idleSend = undefined; if (this.wasIdle && seq === this.seq) { this.idleSent = this.rest = true; this.emit({type: 'idle', seq}); } } };
                 setTimeout(send);
             }
         }
