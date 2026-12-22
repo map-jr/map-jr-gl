@@ -1435,7 +1435,7 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
     // refer to each other's definitions (#3188). A longer name adds a few kilobytes to a large SVG (the decision in #3188).
     if (picture) {
         made.svg = scopeIds(made.svg, idPrefix(made.svg));
-        made.svg = `<div data-map-jr-ssr=""${scope} ${st('w', 'position:absolute;inset:0;overflow:hidden')}>${made.svg}</div>`;
+        made.svg = `<div data-map-jr-ssr=""${scope} ${st('box', 'position:absolute;inset:0;overflow:hidden')}>${made.svg}</div>`;
     }
     // `html` is one `<style>` element with every rule, and then the markup. (Without a `nonce` the sheet is empty, and the positions are `style` attributes.)
     const result = (markup: string, more = ''): FirstViewResult => {
