@@ -15,6 +15,7 @@ import {removedReads} from './scripts/server-reads.mjs';
 import {aliasGlobals, globalsModule, GLOBALS_MODULE} from './scripts/global-names.mjs';
 import {messageCodes, workerMessageCodes, errorCodes} from './scripts/message-codes.mjs';
 import {srcBase, srcPath} from './scripts/src-files.mjs';
+import {compactAll, propertyNames} from './scripts/compact.mjs';
 import {partImportEdits, shortenWorkerExports, workerExportNames} from './scripts/worker-exports.mjs';
 
 // The public members of the classes of MapLibre GL JS, read from its type declarations. The development build of the
@@ -270,6 +271,15 @@ const run = (options, define = {__WORKER_SRC__: '""'}, plugins = []) => build({
     build: {target: 'es2022', minify: true, sourcemap: true, emptyOutDir: false, outDir: 'dist', copyPublicDir: false, reportCompressedSize: false, modulePreload: false, ...options},
 });
 
+/** A file and every chunk it imports statically (dynamic imports are fetched later, if ever). */
+const withStaticImports = (name, read, seen = new Set()) => {
+    if (seen.has(name)) return seen;
+    seen.add(name);
+    for (const m of read(name).matchAll(/(?:from|import)\s*["']\.\/([^"']+)["']/g)) if (!new RegExp(`import\\(\\s*["']\\./${m[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).test(read(name))) withStaticImports(m[1], read, seen);
+    return seen;
+};
+const fromDist = name => readFileSync('dist/' + name, 'utf8');
+
 // The worker: tile parsing, and the whole rendering engine when a map renders off the main thread. A classic script,
 // so it can be started from a blob or another origin.
 // The copy of the worker inside a standalone file contains its parts. It starts from a blob, which has no file beside
@@ -319,6 +329,21 @@ for (const {name, entry} of workerParts) {
         rollupOptions: {external: (id, importer) => !!importer && !partOwn.test(id) && !/[\\/]node_modules[\\/]/.test(importer), output: {globals: () => 'MapJrWorker', ...global('MapJrPart', `MapJrPart.v=${JSON.stringify(pkg.version)};`)}}}, undefined, [messageCodes, shortImports, partImports(name)]);
 }
 
+// The last step for the files that a map downloads: names and an order that gzip compresses better (scripts/compact.mjs,
+// #2861). It runs on other threads while the builds below run, and its results replace the files after the
+// development build, which compares its files with those of the production build. (COMPACT=0 leaves the step out, for
+// a build that is looked at and not measured.)
+// The private members of the worker file get new names too, without the `_` that they have on the page: no code of an
+// application can reach an object of the worker. A name that a part of the worker reads keeps its name.
+const readBuilt = name => ({name, code: fromDist(name), map: JSON.parse(fromDist(name + '.map'))});
+const compacting = [], compactLater = (names, options) => { if (process.env.COMPACT !== '0') compacting.push({names, done: compactAll(names.map(n => ({...readBuilt(n), options: options?.(n)})), `.cache/compact-${compacting.length}`)}); };
+{
+    const file = 'map-jr-gl-worker.js', parts = workerParts.map(p => `map-jr-gl-worker-${p.name}.js`), own = propertyNames(readBuilt(file).code);
+    const others = new Set(parts.flatMap(p => [...propertyNames(readBuilt(p).code)])), members = new Set([...privateNames().values()].filter(n => own.has(n) && !others.has(n)));
+    const taken = new Set([...others, ...[...own].filter(n => !members.has(n))]);
+    compactLater([file], () => ({members, taken}));
+}
+
 // The default build. The page loads map-jr-gl.js, which is small; it finds map-jr-gl-worker.js beside itself, and the
 // engine for main-thread rendering is a separate chunk that is only fetched if that path is taken.
 const esm = (input, extra = {}) => ({
@@ -346,8 +371,10 @@ await run(esm(entries), undefined, [messageCodes, controlCss, noColorsOnPage]);
 // the same in both builds is one file, and dist/ grows only by the files that differ. The build stops if it would
 // change a file of the production build.
 const production = Object.fromEntries(readdirSync('dist').map(f => [f, readFileSync('dist/' + f, 'utf8')]));
+compactLater([...new Set(['map-jr-gl.js', 'map-jr-gl-maplibre-compat.js'].flatMap(f => [...withStaticImports(f, fromDist)]))]);
 await run(esm(entries, {entryFileNames: '[name].dev.js'}), {__WORKER_SRC__: '""', __DEV__: 'true'}, [controlCss, noColorsOnPage]);
 for (const f in production) if (readFileSync('dist/' + f, 'utf8') !== production[f]) throw new Error(`The development build changed dist/${f}, a file of the production build.`);
+for (const {names, done} of compacting) (await done).forEach((r, i) => { writeFileSync('dist/' + names[i], r.code); writeFileSync(`dist/${names[i]}.map`, JSON.stringify(r.map)); });
 
 // Standalone: one self-contained file with the worker embedded, for places where shipping several files is awkward.
 // (One for each of the two APIs. The checks for common mistakes are inside the file of the main API, as the worker is:
@@ -471,14 +498,6 @@ execFileSync(process.execPath, ['scripts/messages.mjs', '--json'], {stdio: ['ign
 
 const kb = n => (n / 1024).toFixed(1).padStart(6);
 const report = (label, bytes) => console.log(label.padEnd(46), `${kb(bytes.length)} KB min ${kb(gzipSync(bytes, {level: 9}).length)} KB gzip ${kb(brotliCompressSync(bytes).length)} KB brotli`);
-/** A file and every chunk it imports statically (dynamic imports are fetched later, if ever). */
-const withStaticImports = (name, read, seen = new Set()) => {
-    if (seen.has(name)) return seen;
-    seen.add(name);
-    for (const m of read(name).matchAll(/(?:from|import)\s*["']\.\/([^"']+)["']/g)) if (!new RegExp(`import\\(\\s*["']\\./${m[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).test(read(name))) withStaticImports(m[1], read, seen);
-    return seen;
-};
-const fromDist = name => readFileSync('dist/' + name, 'utf8');
 // COMPILE_HINTS=page writes the explicit compile hint of V8 (https://v8.dev/blog/explicit-compile-hints) as the first
 // line of each file that the page loads up front, for both entries, so that Chromium compiles their functions on a
 // background thread instead of lazily on the main thread. It is off by default, so the published files do not have
