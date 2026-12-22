@@ -375,8 +375,7 @@ change.
 See [Draw a flight track in the air](../recipes/flight-track.md) for an example in each form.
 
 - **The height.** A point without a third coordinate, or with one that is not a finite number (a string included),
-  has the height 0. A height beyond 1,000,000 m either way counts as 1,000,000 m. A line keeps its width in pixels at
-  any height.
+  has the height 0. A height beyond 1,000,000 m either way counts as 1,000,000 m. A line keeps its width in pixels at any height above the center of the map. A line below the center, such as the trail of a low plane while the camera follows a high one, gets thinner with the distance, as a line on the ground does.
 - **Layers that stay on the ground.** `symbol`, `fill`, `fill-extrusion` and `heatmap` layers of the source ignore the
   third coordinate. To lift a symbol to the same height, give the feature its height as a property and set
   `'symbol-height-offset': ['get', 'h']` and `'symbol-height-anchor': 'absolute'`.
