@@ -22,7 +22,7 @@ export class EngineTransform extends Transform {
      * of the whole cover. With a steep tilt that level can be below the zoom of the map at the center too, as in MapLibre GL JS.
      */
     coverLevel(mx: number, my: number, tileSize = TILE_SIZE): number {
-        const zoom = this.zoom + Math.log2(TILE_SIZE / (Math.max(MIN_TILE_SIZE, tileSize) || TILE_SIZE)), z = Math.max(0, Math.floor(zoom));
+        const zoom = this.zoom - this.sunk() + Math.log2(TILE_SIZE / (Math.max(MIN_TILE_SIZE, tileSize) || TILE_SIZE)), z = Math.max(0, Math.floor(zoom));
         if (this.globeness || this.pitch <= 0.5) return Math.min(z, 22);
         const ml = this.mlRule(), maxZ = ml ? 22 : Math.min(z, 22), d = this.cameraDistance, ws = this.worldSize, cam = this.cameraPosition();
         const zoomAt = ml ? lodZoom([9.314, 3], zoom, Math.abs(Math.cos(this.pitch * Math.PI / 180) * d) / ws, d / ws, this.fov) : null;

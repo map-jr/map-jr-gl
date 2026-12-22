@@ -764,7 +764,7 @@ export class Transform {
     private cover(minzoom: number, maxzoom: number, tileSize: number, round: boolean, lod?: number[]): TileID[] {
         // Image tiles switch level at the half-way point (as MapLibre does) so they are never stretched more than about 1.4x.
         // (Below zoom 0 the tiles of zoom 0 are drawn smaller.)
-        const want = Math.max(0, (round ? Math.round : Math.floor)(this.zoom + Math.log2(TILE_SIZE / tileSize)));
+        const want = Math.max(0, (round ? Math.round : Math.floor)(this.zoom - this.sunk() + Math.log2(TILE_SIZE / tileSize)));
         // Below a source's minimum zoom nothing is drawn (as in MapLibre); shrinking its coarsest tiles would mean
         // loading ever more of them the further out the map goes.
         if (this.globeness) return this.globe!.covering(this, minzoom, maxzoom, tileSize, round);
@@ -791,6 +791,14 @@ export class Transform {
         const d = (t: TileID) => (t.x + t.w * n + 0.5 - cx) ** 2 + (t.y + 0.5 - cy) ** 2;
         return out.sort((a, b) => d(a) - d(b));
     }
+
+    /**
+     * The levels of zoom that flat ground is farther away than the center, when the center is above it (`elevation`, or
+     * `follow` of a point of a source with `heightMode`). The tiles have the levels of the camera at the same place whose
+     * center is on the ground. With the zoom of the center, a camera at a plane 8.7 km high asked for 29,146 tiles of zoom 18. The
+     * rule of MapLibre GL JS (`mlRule`) takes the distance of each tile, so it has no such term.
+     */
+    protected sunk() { return this.mlRule() ? 0 : Math.log2(1 + Math.max(0, -this.flatZ) / this.cameraDistance / Math.cos(this.pitch * Math.PI / 180)); }
 
     /** Whether the tile cover of a tilted camera takes the rule of MapLibre GL JS (see `coveringPitched`). */
     mlRule() { return !!this.heightAt || this.pitch > clamp(78.5 - this.fov * 90 / Math.PI, 0, 60); }
