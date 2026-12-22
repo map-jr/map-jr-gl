@@ -246,8 +246,10 @@ map.addFonts({
 
 **Vue**
 
-```vue uses=MapJr [Vue]
+```vue [Vue]
 <script setup>
+import {MapJr} from '@map-jr/map-jr-gl/vue';
+
 const fonts = {
   'Inter Semibold':
     'https://cdn.jsdelivr.net/npm/@fontsource/inter@5.0.18/files/inter-latin-600-normal.woff2',
@@ -261,7 +263,9 @@ const fonts = {
 
 **React**
 
-```jsx uses=MapJr [React]
+```jsx [React]
+import {MapJr} from '@map-jr/map-jr-gl/react';
+
 const fonts = {
   'Inter Semibold':
     'https://cdn.jsdelivr.net/npm/@fontsource/inter@5.0.18/files/inter-latin-600-normal.woff2',
@@ -315,8 +319,10 @@ map.addSprite(
 
 **Vue**
 
-```vue uses=MapJr [Vue]
+```vue [Vue]
 <script setup>
+import {MapJr} from '@map-jr/map-jr-gl/vue';
+
 const sprite = [
   {
     id: 'maki',
@@ -332,7 +338,9 @@ const sprite = [
 
 **React**
 
-```jsx uses=MapJr [React]
+```jsx [React]
+import {MapJr} from '@map-jr/map-jr-gl/react';
+
 const sprite = [
   {
     id: 'maki',

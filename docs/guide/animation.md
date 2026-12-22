@@ -198,9 +198,10 @@ map.patch({
 
 **Vue**
 
-```vue uses=MapJr,sources,data,layers [Vue]
+```vue uses=sources,data,layers [Vue]
 <script setup>
 import {ref} from 'vue';
+import {MapJr} from '@map-jr/map-jr-gl/vue';
 
 const follow = ref({source: 'buses', id: 'bus-12'});
 </script>
@@ -218,8 +219,9 @@ const follow = ref({source: 'buses', id: 'bus-12'});
 
 **React**
 
-```jsx uses=MapJr,sources,data,layers [React]
+```jsx uses=sources,data,layers [React]
 import {useState} from 'react';
+import {MapJr} from '@map-jr/map-jr-gl/react';
 
 function BusMap() {
   // Keep the state, the data and the timer of the first BusMap here.

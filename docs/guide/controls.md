@@ -130,8 +130,9 @@ map.addControl(new GeolocateControl({trackUserLocation: true}));
 
 **Vue**
 
-```vue uses=MapJr [Vue]
+```vue [Vue]
 <script setup>
+import {MapJr} from '@map-jr/map-jr-gl/vue';
 import {geolocate} from '@map-jr/map-jr-gl/controls';
 
 const controls = [geolocate({trackUserLocation: true})];
@@ -144,7 +145,8 @@ const controls = [geolocate({trackUserLocation: true})];
 
 **React**
 
-```jsx uses=MapJr [React]
+```jsx [React]
+import {MapJr} from '@map-jr/map-jr-gl/react';
 import {geolocate} from '@map-jr/map-jr-gl/controls';
 
 const controls = [geolocate({trackUserLocation: true})];
@@ -186,9 +188,10 @@ scaleBar.setUnit('imperial');
 
 **Vue**
 
-```vue uses=MapJr,navigation,scale [Vue]
+```vue uses=navigation,scale [Vue]
 <script setup>
 import {computed, ref} from 'vue';
+import {MapJr} from '@map-jr/map-jr-gl/vue';
 
 const unit = ref('metric');
 const controls = computed(() => [
@@ -205,8 +208,9 @@ const controls = computed(() => [
 
 **React**
 
-```jsx uses=MapJr,navigation,scale [React]
+```jsx uses=navigation,scale [React]
 import {useState} from 'react';
+import {MapJr} from '@map-jr/map-jr-gl/react';
 
 function StoreMap() {
   const [unit, setUnit] = useState('metric');
