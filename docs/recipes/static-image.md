@@ -31,7 +31,7 @@ const NYC = [-74.0065, 40.7085];
 ```
 <!-- example:static-image:end -->
 
-## How it works
+## Set up and use `MapJrImage`
 
 - [`MapJrImage`](../reference/nuxt.md#static-images-mapjrimage) takes the fields of the description as props, as
   `MapJr` does, and `width`, `height` and `alt`. `alt` is required.
