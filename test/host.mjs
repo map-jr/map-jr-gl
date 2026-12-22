@@ -4450,12 +4450,13 @@ for (const renderer of renderers) {
                     host.destroy();
                 }
             }
-            // A walk of 1,200 positions, 1.4 m a second east with noise of about 2 m, built again at zoom 12 and at zoom 18.
+            // A walk of 1,200 positions, 1.4 m a second east and then back, with noise of about 2 m, built again at zoom 12 and at
+            // zoom 18. (It turns around so that all of it is in the part of the world that is built at zoom 18, #5117.)
             {
                 let seed = 7;
-                const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647 - 0.5, host = make(2000, 18, [0.0075, 0]);
+                const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647 - 0.5, host = make(2000, 18, [0.00378, 0]);
                 await t.idle(host);
-                for (let i = 1; i <= 1200; i++) { host.patch({data: {car: pt(i * 0.0000126 + rnd() * 0.00002, rnd() * 0.00002)}}); if (i % 8 === 0) await frame(); }
+                for (let i = 1; i <= 1200; i++) { host.patch({data: {car: pt((i > 600 ? 1200 - i : i) * 0.0000126 + rnd() * 0.00002, rnd() * 0.00002)}}); if (i % 8 === 0) await frame(); }
                 await wait(500);
                 const at = async zoom => (await builds(host, async () => { host.moveTo({zoom}); await wait(800); })).reduce((a, b) => a + b, 0);
                 out.simplify = {z12: await at(12), z18: await at(18)};
