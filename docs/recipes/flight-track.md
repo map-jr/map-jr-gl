@@ -498,7 +498,7 @@ export default function FlightTrack() {
 
 - The third coordinate of each point is its height in meters. The source `flight` has
   [`heightMode: 'absolute'`](../reference/description.md#heightmode), so its `line` and `circle` layers draw each point
-  at that height above sea level. A line keeps its width in pixels at any height.
+  at that height above sea level. A line keeps its width in pixels at any height above the center of the map. A line below the center, such as the trail of a low plane while the camera follows a high one, gets thinner with the distance, as a line on the ground does.
 - The source `shadow` has the same line and no `heightMode`, so it lies on the ground under the track.
 - In the main API (`@map-jr/map-jr-gl`), `heightMode` goes on the source in
   [`sources`](../reference/description.md#sources), and the key of [`data`](../reference/description.md#data) with the
