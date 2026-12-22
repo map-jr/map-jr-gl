@@ -1,7 +1,7 @@
 import {type Mat, type TileID, EXTENT, tileOrder} from '../geo/geo.ts';
 import {type EngineTransform as Transform} from '../geo/engine-transform.ts';
 import {mapTranslate, type CompiledLayer, type SpriteIcon} from '../style/style.ts';
-import {anchors as lineAnchors, justification, withRings, type LabelSrc} from '../tiles/tile.ts';
+import {anchors as lineAnchors, justification, hypot, withRings, type LabelSrc} from '../tiles/tile.ts';
 import {BASELINE, EM, UPRIGHT, type Shaped, type ShapedLine, type Shaper} from './text.ts';
 import {CollisionGrid} from './collision.ts';
 import {labelShape} from './label-shape.ts';
@@ -1598,6 +1598,8 @@ export class LineLists {
     /** Text in a column (see `columnSteps`): the step of each glyph down the column, and 1 for a glyph that stands upright. */
     va: number[] = []; vu: number[] = [];
     pt: [number, number, number] = [0, 0, 0];
+    /** The points that `projectPoints` reads and writes, with room for the points of the longest line so far. */
+    xy = new Float64Array(64); to = new Float64Array(96);
     /** The tile of `moveLabel`, written for each label. */
     it = {id: undefined as unknown as TileID, scale: 1};
 }
@@ -1765,7 +1767,7 @@ function followLine(
     // MapLibre GL JS (`placeGlyphAlongLine`), the line has to reach the center of the first and of the last glyph, not
     // their outer edges (#2662).
     let before = 0, total = 0;
-    for (let i = 1; i < n; i++) { const d = Math.hypot(path[i * 2] - path[i * 2 - 2], path[i * 2 + 1] - path[i * 2 - 1]); total += d; if (i <= pathIndex) before += d; }
+    for (let i = 1; i < n; i++) { const d = hypot(path[i * 2] - path[i * 2 - 2], path[i * 2 + 1] - path[i * 2 - 1]); total += d; if (i <= pathIndex) before += d; }
     let ad = line.advances;
     const edge = Math.min(ad[0], ad[ad.length - 1]) * s;
     // (Text that `text-offset` moves across the line follows the moved line, which is longer than the line outside a
@@ -1774,7 +1776,14 @@ function followLine(
     // The points of the line: on the screen, and in the tile (for lengths on the ground). (The lists of `F` have the first
     // `n` points; they are written by index and never shortened, so that they keep their room from one label to the next.)
     const xs = F.xs, ys = F.ys, us = F.us, vs = F.vs, cum = F.cum, Q = F.q, SG = F.sg;
-    for (let i = 0; i < n; i++) { const u = path[i * 2], v = path[i * 2 + 1], p = tr.projectTile(it.id, u, v, undefined, F.pt); xs[i] = p[0]; ys[i] = p[1]; us[i] = u; vs[i] = v; }
+    if (F.xy.length < n * 2) { F.xy = new Float64Array(n * 3); F.to = new Float64Array(n * 9 / 2); }
+    const I = F.xy, O = F.to, project = (U: number[], V: number[], X: number[], Y: number[]) => {
+        for (let i = 0; i < n; i++) { I[i * 2] = U[i]; I[i * 2 + 1] = V[i]; }
+        tr.projectPoints(it.id, I, n, O);
+        for (let i = 0; i < n; i++) { X[i] = O[i * 3]; Y[i] = O[i * 3 + 1]; }
+    };
+    for (let i = 0; i < n; i++) { us[i] = path[i * 2]; vs[i] = path[i * 2 + 1]; }
+    project(us, vs, xs, ys);
     let anchorIndex = pathIndex;
     // Distances along the line. Flat text is measured on the ground, in pixels of the map without tilt: each glyph then
     // takes the length on the screen that its piece of ground has.
@@ -1782,7 +1791,7 @@ function followLine(
     const bend = sphere && !!k;
     const measure = (X: number[], Y: number[], U: number[], V: number[]) => {
         cum[0] = 0;
-        for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + (k ? onGround(tr, it, sm, U[i - 1], V[i - 1], U[i] - U[i - 1], V[i] - V[i - 1]) * k : Math.hypot(X[i] - X[i - 1], Y[i] - Y[i - 1]));
+        for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + (sm ? onGround(tr, it, sm, U[i - 1], V[i - 1], U[i] - U[i - 1], V[i] - V[i - 1]) * k : k ? hypot(U[i] - U[i - 1], V[i] - V[i - 1]) * k : hypot(X[i] - X[i - 1], Y[i] - Y[i - 1]));
     };
     // As in MapLibre GL JS (`placeGlyphAlongLine`, `findOffsetIntersectionPoint`), text that `text-offset` moves across
     // the line is spaced along the moved line, which is shorter than the line inside a bend and longer outside it. Each
@@ -1797,7 +1806,7 @@ function followLine(
         if (k) {
             mu = F.ou; mv = F.ov;
             offsetLine(us, vs, mu, mv, n, shift / k, sm && ((u, v) => stretchIn(tr, it, u, v)));
-            for (let i = 0; i < n; i++) { const p = tr.projectTile(it.id, mu[i], mv[i], undefined, F.pt); px[i] = p[0]; py[i] = p[1]; }
+            project(mu, mv, px, py);
         } else offsetLine(xs, ys, px, py, n, shift);
         measure(px, py, mu, mv);
     };
@@ -1881,7 +1890,7 @@ function followLine(
         while (seg < n - 1 && (cum[seg] < mid - 1e-6 || cum[seg] === cum[seg - 1])) seg++;
         const len = cum[seg] - cum[seg - 1] || 1, t = mid - cum[seg - 1];
         let upright: number[] | undefined;
-        const sl = Math.hypot(xs[seg] - xs[seg - 1], ys[seg] - ys[seg - 1]) || 1;
+        const sl = hypot(xs[seg] - xs[seg - 1], ys[seg] - ys[seg - 1]) || 1;
         let dx = (xs[seg] - xs[seg - 1]) / sl, dy = (ys[seg] - ys[seg - 1]) / sl, cx = px[seg - 1] + (px[seg] - px[seg - 1]) * t / len, cy = py[seg - 1] + (py[seg] - py[seg - 1]) * t / len;
         const pu = mu[seg - 1] + (mu[seg] - mu[seg - 1]) * t / len, pv = mv[seg - 1] + (mv[seg] - mv[seg - 1]) * t / len;
         const hidden = !!tr.globeness && hiddenAt(tr, it.id, pu, pv);
@@ -1896,17 +1905,22 @@ function followLine(
             // the steps are short, because the shape of the plane changes with the latitude faster than the sphere does.)
             // (The step along has the direction of the piece of the line and the length in the tile of one unit along the
             // moved piece.)
-            const r = Math.hypot(mu[seg] - mu[seg - 1], mv[seg] - mv[seg - 1]) / (Math.hypot(us[seg] - us[seg - 1], vs[seg] - vs[seg - 1]) || 1) / len;
-            const tu = (us[seg] - us[seg - 1]) * r, tv = (vs[seg] - vs[seg - 1]) * r, e = sm ? 1 : 16, tl = Math.hypot(tu, tv);
-            const [ux, uy, vx, vy] = groundSteps(sm && stretchIn(tr, it, pu, pv), tu / (tl || 1), tv / (tl || 1)), j = tl && tl / Math.hypot(ux, uy) * e;
+            const r = hypot(mu[seg] - mu[seg - 1], mv[seg] - mv[seg - 1]) / (hypot(us[seg] - us[seg - 1], vs[seg] - vs[seg - 1]) || 1) / len;
+            const tu = (us[seg] - us[seg - 1]) * r, tv = (vs[seg] - vs[seg - 1]) * r, e = sm ? 1 : 16, tl = hypot(tu, tv), c = tu / (tl || 1), t1 = tv / (tl || 1);
+            // (Without the shape of a plane, `groundSteps` is (c, t1) and (-t1, c).)
+            const G = sm && groundSteps(stretchIn(tr, it, pu, pv), c, t1), vx = G ? G[2] : -t1, vy = G ? G[3] : c, j = tl && tl / hypot(G ? G[0] : c, G ? G[1] : t1) * e;
             // (On the sphere the steps go to both sides of the glyph, and their mean is the step at the glyph, as in
             // `groundFrame`. A step of `e` pixels to one side is far from the glyph on the globe at a low zoom: a step across a
             // line at 40 degrees south toward the pole made the glyphs 20% shorter than MapLibre GL JS draws them, #4790.
             // Elsewhere the steps go to one side, toward the camera across the line: at a high pitch MapLibre GL JS draws the
             // glyphs lower and taller than the mean step gives, and at pitch 85 the mean step had 24% less ink than MapLibre
             // GL JS and the one-sided step 0.4% less, #4798.)
-            const m = heightAt(tr, it, pu, pv), [px, py] = tr.projectTile(it.id, pu, pv, m), [fx, fy] = tr.projectTile(it.id, pu + tu * e, pv + tv * e, m), [qx, qy] = tr.projectTile(it.id, pu + vx * j, pv + vy * j, m);
-            const [lx, ly] = sphere ? tr.projectTile(it.id, pu - tu * e, pv - tv * e, m) : [2 * px - fx, 2 * py - fy], [ox, oy] = sphere ? tr.projectTile(it.id, pu - vx * j, pv - vy * j, m) : [2 * px - qx, 2 * py - qy];
+            const m = heightAt(tr, it, pu, pv);
+            I[0] = pu; I[1] = pv; I[2] = pu + tu * e; I[3] = pv + tv * e; I[4] = pu + vx * j; I[5] = pv + vy * j;
+            if (sphere) { I[6] = pu - tu * e; I[7] = pv - tv * e; I[8] = pu - vx * j; I[9] = pv - vy * j; }
+            tr.projectPoints(it.id, I, sphere ? 5 : 3, O, m);
+            const px = O[0], py = O[1], fx = O[3], fy = O[4], qx = O[6], qy = O[7];
+            const lx = sphere ? O[9] : 2 * px - fx, ly = sphere ? O[10] : 2 * py - fy, ox = sphere ? O[12] : 2 * px - qx, oy = sphere ? O[13] : 2 * py - qy;
             // (On the globe a step in the tile is shorter on the sphere where the latitude is higher. Each glyph keeps the
             // size at the anchor, as in MapLibre GL JS, also when the text spans many degrees of latitude.)
             const L = round ? 1 + round * (anchorCos / cosLat(it.id, pv) - 1) : 1, f = L / e / 2;
@@ -1947,14 +1961,14 @@ function followLine(
             curve[nc++] = cx + (gx * dn + hx * half) * fit - ax; curve[nc++] = cy + (gy * dn + hy * half) * fit - ay;
             if (bend) { glyphSecond(Q, dn * fit, half * fit, gx, gy, hx, hy, true, SG); curve[nc - 2] += SG[0]; curve[nc - 1] += SG[1]; gx = SG[2]; gy = SG[3]; hx = SG[4]; hy = SG[5]; }
             curve[nc++] = Math.atan2(-hy, -hx);
-            if (k) { ground[ng++] = hidden ? 0 : Math.hypot(hx, hy); ground[ng++] = gx; ground[ng++] = gy; }
+            if (k) { ground[ng++] = hidden ? 0 : hypot(hx, hy); ground[ng++] = gx; ground[ng++] = gy; }
             if (bend) for (let q = 6; q < 12; q++) second[ns++] = hidden ? 0 : SG[q];
         } else {
             curve[nc++] = cx + (hx * drop - gx * a / 2) * fit - ax; curve[nc++] = cy + (hy * drop - gy * a / 2) * fit - ay;
             if (bend && !upright) { glyphSecond(Q, -a / 2 * fit, drop * fit, gx, gy, hx, hy, false, SG); curve[nc - 2] += SG[0]; curve[nc - 1] += SG[1]; gx = SG[2]; gy = SG[3]; hx = SG[4]; hy = SG[5]; }
             curve[nc++] = upright || k ? Math.atan2(gy, gx) : angle;
         }
-        if (k && !(col && F.vu[i])) { ground[ng++] = hidden ? 0 : Math.hypot(gx, gy); ground[ng++] = hx; ground[ng++] = hy; }
+        if (k && !(col && F.vu[i])) { ground[ng++] = hidden ? 0 : hypot(gx, gy); ground[ng++] = hx; ground[ng++] = hy; }
         if (bend && !(col && F.vu[i])) for (let q = 6; q < 12; q++) second[ns++] = upright || hidden ? 0 : SG[q];
         mids[nm++] = cx; mids[nm++] = cy; at[i] = mid;
         pen += a + spacing;
