@@ -10,6 +10,7 @@ import {createHash} from 'node:crypto';
 import {Session} from 'node:inspector/promises';
 import {compileLayer} from '../../src/style/style.ts';
 import {buildTile, toGL} from '../../src/tiles/tile.ts';
+import {fourNumbersOf} from './building-vertices.ts';
 
 const GOLDEN = '0250922877cc486c8fd5a87dae97fc628b4c536b89fe3bd772dbf435ccd51e40';
 const bytes = new Uint8Array(readFileSync(new URL('../fixtures/14-4823-6160.pbf', import.meta.url)));
@@ -29,7 +30,8 @@ test('toGL: the buffers of the fills and extrusions of a tile are the ones of ma
     };
     // (Twice: the second build reuses what the first one left in the pools of earcut.)
     toGL(ir());
-    walk(toGL(ir()).tile as never);
+    const {tile} = toGL(ir());
+    walk({...tile, layers: fourNumbersOf(tile.layers)} as never);
     assert.equal(buffers, 24);
     assert.equal(hash.digest('hex'), GOLDEN);
 });

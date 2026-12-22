@@ -6,13 +6,14 @@ import assert from 'node:assert/strict';
 import {compileLayer, transition} from '../../src/style/style.ts';
 import {buildTile, tessellate} from '../../src/tiles/tile.ts';
 import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
+import {fourNumbers} from './building-vertices.ts';
 
 const z = 10, tx = 300, ty = 380, n = 2 ** z;
 const lng = (tx + 0.5) / n * 360 - 180, lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (ty + 0.5) / n))) * 180 / Math.PI;
 const square = (x: number, roof: string) => ({type: 'Feature', properties: {roof}, geometry: {type: 'Polygon',
     coordinates: [[[lng + x, lat], [lng + x + 0.005, lat], [lng + x + 0.005, lat + 0.005], [lng + x, lat + 0.005], [lng + x, lat]]]}});
 const data = sliceGeoJSON(prepareGeoJSON({type: 'FeatureCollection', features: [square(0, '#ff0000'), square(0.01, '#0000ff')]} as any), z, tx, ty);
-const build = (paint: Record<string, unknown>) => tessellate(buildTile(data, z, [compileLayer({id: 'b', type: 'fill-extrusion', source: 'g', paint})!], false).layers.b) as any;
+const build = (paint: Record<string, unknown>) => fourNumbers(tessellate(buildTile(data, z, [compileLayer({id: 'b', type: 'fill-extrusion', source: 'g', paint})!], false).layers.b));
 
 test('fill-extrusion-roof-color: an expression of the feature gives each vertex the roof color of its feature', () => {
     assert.equal(build({'fill-extrusion-height': 10, 'fill-extrusion-roof-color': 'red'}).roof, undefined, 'a color for the whole layer is drawn by the page');
