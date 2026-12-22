@@ -460,7 +460,7 @@ export default function SchemeMap() {
 
 ## See also
 
-- [Switch between map styles](../recipes/styles.md), to let people choose a style from pictures
+- [Switch between map styles](../examples/styles.md), to let people choose a style from pictures
 - [Controls](controls.md), to change the look of the buttons
 - [`style`](../reference/description.md#style) and
   [`colorScheme`](../reference/description.md#colorscheme-and-oncolorschemechange), for every option

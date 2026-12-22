@@ -116,7 +116,7 @@ click.
 `@mapbox/mapbox-gl-draw`, with items of `plugin()` of `@map-jr/map-jr-gl/maplibre-compat` (see
 [`plugins`](description.md#plugins)). Put them into the first description: a map that started without a plugin reports
 `E267` as an error in the development build when a later description has one. See
-[Use deck.gl and other plugins](../recipes/plugins.md) for a complete component.
+[Use deck.gl and other plugins](../examples/plugins.md) for a complete component.
 
 ## `mapState`
 

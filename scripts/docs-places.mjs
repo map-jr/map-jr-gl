@@ -15,7 +15,7 @@ const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 /** The markdown files at the root of docs/. A new one needs the owner, as a change of this list does. */
 export const rootFiles = ['development.md', 'ecosystem.md', 'style-guide.md'];
 /** The folders of the user docs: every markdown file below them is in its place. */
-export const userFolders = ['guide', 'reference', 'recipes', 'migrate'];
+export const userFolders = ['guide', 'reference', 'examples', 'migrate'];
 /** The files of docs/agents/. A lesson goes into a section of one of them, not into a new file. */
 export const agentFiles = ['coordinating.md', 'subagent-models.md', 'worker-brief.md'];
 

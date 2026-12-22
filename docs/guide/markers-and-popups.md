@@ -82,7 +82,7 @@ Positions are `[longitude, latitude]`, with the longitude first. The `anchor` is
 position. With the `anchor` set to `bottom`, the tip of the pin is there.
 
 For your own design, pass another HTML element instead of `defaultPin()`. To let people move the marker, set
-[`draggable`](../recipes/draggable-marker.md).
+[`draggable`](../examples/draggable-marker.md).
 
 ## Add a popup
 
@@ -1058,6 +1058,6 @@ export default function Places() {
 
 ## See also
 
-- [Draw 50,000 markers](../recipes/many-markers.md)
+- [Draw 50,000 markers](../examples/many-markers.md)
 - [Group points into clusters](data.md#group-points-into-clusters)
 - [Every option of an overlay](../reference/map.md#overlayoptions)

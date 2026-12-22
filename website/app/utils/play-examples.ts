@@ -5,7 +5,7 @@ export type PlayExample = {label: string; icon: string; code: string};
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
 const controls = `import {navigation, scale} from '@map-jr/map-jr-gl/controls';`;
 
-// The landings of the ferries of the recipes "Highlight a feature under the pointer" and "Fit the map to data".
+// The landings of the ferries of the example pages "Highlight a feature under the pointer" and "Fit the map to data".
 const landings = `const landings = [
   {id: 1, name: 'Whitehall Terminal', lngLat: [-74.0131, 40.7013]},
   {id: 2, name: 'Pier 11 / Wall St', lngLat: [-74.0067, 40.7034]},

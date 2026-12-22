@@ -976,4 +976,4 @@ export default function Animation() {
 
 - [`live`](../reference/description.md#live), to show where a point is now and not where it was a moment ago
 - [Move the map](view-and-camera.md), to fly to a place
-- [Draw a flight track in the air](../recipes/flight-track.md), to draw a path above the ground
+- [Draw a flight track in the air](../examples/flight-track.md), to draw a path above the ground

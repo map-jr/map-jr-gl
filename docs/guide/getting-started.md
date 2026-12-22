@@ -1,10 +1,12 @@
 # Quick start
 
-Map Jr. GL brings fast, beautiful maps to your website or app. A map appears in
-[about half the time](../reference/size-and-speed.md) of MapLibre GL JS, and its download is less than half the size.
+An interactive map can be the slowest part of a page. Map Jr. GL shows a map in
+[about half the time](../reference/size-and-speed.md) of MapLibre GL JS. It draws in the background, so the rest of your page
+stays responsive.
 
-Start with a street map. Then add 3D mountains, a globe, moving vehicles or 50,000 markers when you need them. Map Jr. GL
-works with JavaScript, Vue, React and Svelte, and it draws MapLibre styles.
+A few lines of code show a city. A few more add [3D mountains](terrain.md), a [globe](globe.md) or
+[50,000 markers](../examples/many-markers.md). You describe the map in JavaScript, Vue, React or Svelte, and you change the
+map by changing the description.
 
 ## Install
 
@@ -36,7 +38,7 @@ The library adds its own CSS, so there is no style sheet to import.
 
 ## Show a map
 
-A map needs three things: an element with a height, a style, and the place to show first.
+A map needs three things: an element with a height, a MapLibre style, and the place to show first.
 
 The code under "Map Jr" uses the main API. The code under "MapLibre" uses the MapLibre compat entry, which uses the same
 API as MapLibre GL JS. Use this entry to move an app from MapLibre GL JS.

@@ -6,7 +6,7 @@
 //
 // The forms of the code:
 // - "main" and "compat": the module script of a page that has <div id="map" style="height: 500px"></div>, as the
-//   examples of docs/recipes/ are written.
+//   examples of docs/examples/ are written.
 // - "element": a complete HTML page, as the <map-jr> form of an example.
 // - "description": a module whose default export is a description (`MapDescription`). The frame makes the map from it,
 //   and the page sends each change of the code with `postMessage` (utils/map-frame-runtime.js).

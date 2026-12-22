@@ -13,7 +13,7 @@
 // - A table with the columns Name, Type, Default and Description is a reference table: each row has an id and a link
 //   to itself, and "**required**" is a mark.
 // - The code of an example of examples/ between the marks <!-- example:<id>:start --> and <!-- example:<id>:end -->
-//   (scripts/recipes.mjs writes them) becomes a `live-example` block, which shows the map of the code above it and
+//   (scripts/docs-examples.mjs writes them) becomes a `live-example` block, which shows the map of the code above it and
 //   lets the reader edit the code (app/components/content/LiveExample.vue). `liveExamples` does this before the parse.
 //
 // Nuxt Content keeps the parsed pages in website/.data/content. A change of this file does not parse them again:

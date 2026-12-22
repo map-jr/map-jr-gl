@@ -1,6 +1,6 @@
 ---
 name: docs-editor
-description: Cuts the user docs. Use it on every change of docs/guide, docs/recipes, docs/reference, docs/migrate, README.md or the comments of examples/, before the pull request opens. It cuts what the reader does not need and completes what is clipped, and it adds no facts.
+description: Cuts the user docs. Use it on every change of docs/guide, docs/examples, docs/reference, docs/migrate, README.md or the comments of examples/, before the pull request opens. It cuts what the reader does not need and completes what is clipped, and it adds no facts.
 tools: Bash, Read, Edit, Grep, Glob
 ---
 
@@ -26,7 +26,7 @@ Rules:
 - Do not change what a sentence claims. Keep each default, unit and type.
 - Keep headings that other pages link to (`grep -rn '<page>.md#' docs README.md src website`).
 - Code between `<!-- example:… -->` markers comes from `examples/`, and tables between `<!-- ref:… -->` markers come
-  from the TSDoc in `src/`. Edit the comments there, and run `node scripts/recipes.mjs` or
+  from the TSDoc in `src/`. Edit the comments there, and run `node scripts/docs-examples.mjs` or
   `node scripts/reference.mjs --write`.
 
 Report at most 12 lines: the words before and after of each page, the three cuts that you are least sure about, and

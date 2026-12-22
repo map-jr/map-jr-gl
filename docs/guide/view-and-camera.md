@@ -691,6 +691,6 @@ export default function Fit() {
 
 ## See also
 
-- [Go back to the previous view](../recipes/back.md), for a button that undoes a movement
+- [Go back to the previous view](../examples/back.md), for a button that undoes a movement
 - [`initialView`](../reference/description.md#initialview) and [`moveTo`](../reference/map.md#moveto), for every option
 - [Follow the point](animation.md#follow-the-point), to keep the map on a point that moves

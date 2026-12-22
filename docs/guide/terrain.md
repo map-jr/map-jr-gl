@@ -380,7 +380,7 @@ function MountainMap() {
 
 The result is the real height, whatever the `exaggeration` is. It is `null` where the elevation data has no value. See
 [Query without a map](clicks-and-queries.md#query-without-a-map) to read a height in a script or on a server. See
-[Draw the elevation profile of a route](../recipes/route-profile.md) to read the heights along a line.
+[Draw the elevation profile of a route](../examples/route-profile.md) to read the heights along a line.
 
 ## Example: the Matterhorn with contour lines
 
@@ -1080,6 +1080,6 @@ export default function Terrain() {
 
 ## See also
 
-- [Change the sky and the light](../recipes/sky.md), to draw a sky above the mountains
-- [Draw a flight track in the air](../recipes/flight-track.md), to draw a line above the ground
+- [Change the sky and the light](../examples/sky.md), to draw a sky above the mountains
+- [Draw a flight track in the air](../examples/flight-track.md), to draw a line above the ground
 - [Globe](globe.md), which also shows the 3D terrain

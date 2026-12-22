@@ -1,5 +1,5 @@
 // Checks the user docs against the rules of docs/style-guide.md that a script can check.
-// It reads docs/guide, docs/reference, docs/recipes and docs/migrate and prints one line for each finding. With `--strict`
+// It reads docs/guide, docs/reference, docs/examples and docs/migrate and prints one line for each finding. With `--strict`
 // (as `pnpm test:consistency` runs it) it exits with 1 when there is a finding. Give paths to check only those files.
 // It also checks that each relative link of a page leads to a file, and each anchor to a heading of that file.
 // It also checks that docs/, src/ and examples/ use US spelling (see `british` and `codeNames` below).
@@ -19,7 +19,7 @@ const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const args = process.argv.slice(2);
 const strict = args.includes('--strict');
 const named = args.filter(a => !a.startsWith('--'));
-const folders = ['guide', 'reference', 'recipes', 'migrate'];
+const folders = ['guide', 'reference', 'examples', 'migrate'];
 const walk = dir => !existsSync(dir) ? [] : readdirSync(dir, {withFileTypes: true}).flatMap(e =>
     e.isDirectory() ? walk(path.join(dir, e.name)) : e.name.endsWith('.md') ? [path.join(dir, e.name)] : []);
 const files = named.length ? named.map(f => path.resolve(f)) : folders.flatMap(f => walk(path.join(root, 'docs', f)));
@@ -81,7 +81,7 @@ for (const file of files) {
             if (!fence) {
                 const info = open[2].trim();
                 code = []; lang = info.split(/\s/)[0]; fenceLine = i;
-                takes = /^docs[\\/](guide|recipes)/.test(rel) ? info.match(/\buses=(\S+)/)?.[1].split(',') ?? [] : [];
+                takes = /^docs[\\/](guide|examples)/.test(rel) ? info.match(/\buses=(\S+)/)?.[1].split(',') ?? [] : [];
                 if (!info) find(i, 'this code fence has no language.');
                 const label = info.match(/\[(.+)\]\s*$/)?.[1];
                 if (label !== undefined && !labels.includes(label)) find(i, `the label [${label}] is not a variant. The labels are ${labels.map(l => `[${l}]`).join(', ')}.`);
@@ -100,7 +100,7 @@ for (const file of files) {
             } else {
                 groupEnd = i;
                 // A block runs when it is pasted: it imports what it creates the map with, and it declares `map`.
-                // The fragments under "Variations" of a recipe, the copied files of an example block and the signatures of a
+                // The fragments under "Variations" of an example page, the copied files of an example block and the signatures of a
                 // reference block are not checked.
                 const text = code.join('\n');
                 // (A snippet of a guide continues an earlier block and names what it takes from it, as test/doc-snippets.mjs reads it.)

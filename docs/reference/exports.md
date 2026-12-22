@@ -601,7 +601,7 @@ const map = createMap('map', {
 
 A projection that has `glsl` and no `tileMatrixSet` (a [`FlatProjection`](#flatprojection)) is a projection of the
 whole world in which the map draws the Mercator tiles of the sources, as it draws
-[`equal-earth` and `equirectangular`](../recipes/equal-earth.md). MapLibre GL JS does not have this form: its
+[`equal-earth` and `equirectangular`](../examples/equal-earth.md). MapLibre GL JS does not have this form: its
 `addProjection` needs `tileMatrixSet`. Every call that MapLibre GL JS accepts means the same here.
 
 - `projection` is the converter, as for a CRS. `forward([lng, lat])` takes degrees and returns `[x, y]` in meters,

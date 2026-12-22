@@ -1,6 +1,6 @@
 # Style guide for the docs
 
-For everyone who writes `docs/guide/`, `docs/recipes/`, `docs/reference/`, `docs/migrate/`, the README, the comments
+For everyone who writes `docs/guide/`, `docs/examples/`, `docs/reference/`, `docs/migrate/`, the README, the comments
 of `examples/` or a TSDoc comment. `node scripts/docs-prose.mjs` and `node scripts/docs-lint.mjs` check most
 of it on the pages of those four folders.
 
@@ -105,7 +105,7 @@ cut one. Raising a limit or a cap needs the owner.
 
 - **Guide:** how to do the usual tasks of one topic, from the simplest to the most complete. Each task is a short snippet
   with a few sentences. The page ends with a complete example that has every step.
-- **Example page** (`docs/recipes/`): one goal, in one or two sentences that say what the feature is for. Then the complete
+- **Example page** (`docs/examples/`): one goal, in one or two sentences that say what the feature is for. Then the complete
   code, a short text on the lines that are not obvious, and a section for each change that a reader often wants.
 - **Reference:** what each member is, its type and its default. Start with what it is for. Show the shape of a value
   as code. No advice.
@@ -130,7 +130,7 @@ with a filter"). Do not use a heading that fits every page, such as "Complete ex
   by default, `elevation.json` for terrain.
 - The text above a complete example says how its parts work together and what to try. Leave the text out when it would only
   repeat what the example shows ("Each button moves the map to its store.").
-- The code of an example page comes from `examples/`. `node scripts/recipes.mjs` writes it into the page.
+- The code of an example page comes from `examples/`. `node scripts/docs-examples.mjs` writes it into the page.
 
 Write one fence for each variant whose code differs, in this order, with the label in bold before it:
 `Map Jr`, `MapLibre`, `Vue`, `Nuxt`, `React`, `Svelte`, `<map-jr>`. On the page of a framework, `first=Vue` in the mark of an

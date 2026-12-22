@@ -61,13 +61,13 @@ This entry covers the changes after 0.15.0 (the tag `v0.15.0`).
 - `@map-jr/map-jr-gl`: the field `plugins` of the description runs plugins for MapLibre GL JS, such as deck.gl,
   mapbox-gl-draw and terra-draw, on a map of the main API. Each item comes from `plugin()` of
   `@map-jr/map-jr-gl/maplibre-compat`. Vue, React, Svelte and `<map-jr>` pass it on ([#4951]). See
-  [`plugins`](docs/reference/description.md#plugins) and [Use a plugin](docs/recipes/plugins.md).
+  [`plugins`](docs/reference/description.md#plugins) and [Use a plugin](docs/examples/plugins.md).
 - `@map-jr/map-jr-gl`: an entry of `interactiveLayers` can be `{layer, draggable: true}`, and `onFeatureDrag` receives
   the drag of a feature of that layer (`start`, `move` at most once a frame, and `end`) without a pan of the map. A
   drag that moved sends at least one `move` before `end` ([#4890], [#4989]). The `mousedown` and `touchstart`
   events have `features`, the features of `interactiveLayers` under the press, and `preventDefault()` there keeps the
   map from panning ([#4886]). See [`onFeatureDrag`](docs/reference/description.md#onfeaturedrag) and
-  [Drag a feature](docs/recipes/drag-feature.md).
+  [Drag a feature](docs/examples/drag-feature.md).
 - `@map-jr/map-jr-gl`: `state.sources[id].loaded` says whether the tiles of a source for the view have loaded, and
   `watchSource` calls its listener again when it changes, so an empty result can be told from tiles that are still
   loading ([#4760]). See [`SourceState`](docs/reference/state.md#sourcestate).
@@ -299,7 +299,7 @@ This entry covers the changes after 0.14.0 (the tag `v0.14.0`).
   ([#4712]).
 - Both entries: the option `heightMode` of a GeoJSON source (`"ground"` or `"absolute"`) draws `line` and `circle`
   layers at the height of the third coordinate, in meters. A live trail of such a source stands at its height too
-  ([#4695]). See [Draw a flight track in the air](docs/recipes/flight-track.md).
+  ([#4695]). See [Draw a flight track in the air](docs/examples/flight-track.md).
 - `@map-jr/map-jr-gl`: a new point of a `live` source can bring its past positions in the feature member `trail`, so its
   trail does not start empty ([#4614]). A live trail is draped on 3D terrain, also with `line-translate` ([#4493],
   [#4641]).
@@ -498,15 +498,15 @@ This entry covers the changes after 0.13.0 (the tag `v0.13.0`).
   layers draw live points, on 3D terrain and in every projection, and queries, `onClick` and `state.hover` find them
   ([#4172], [#4443], [#4449], [#4450], [#4452], [#4460], [#4442], [#4483], [#4481]). The page stamps each patch of a
   live source, and the engine extrapolates from that time, so a patch that is slow to reach the worker no longer
-  makes the point lag ([#4490]). See [Animate a map](docs/recipes/animation.md), which also shows moving dashes and an
+  makes the point lag ([#4490]). See [Animate a map](docs/guide/animation.md), which also shows moving dashes and an
   arrow on a live symbol layer ([#4471]).
 - `@map-jr/map-jr-gl`: `querySource` and `queryElevation` are exports that read the tiles of a vector or `raster-dem`
   source with no map, in a page, a worker or Node. `queryElevation` gives the profile of a line ([#4440]). See
-  [Show the elevation profile of a route](docs/recipes/route-profile.md).
+  [Show the elevation profile of a route](docs/examples/route-profile.md).
 - Both entries: the projections `albers` and `lambert-conformal-conic`, with `center` and `parallels` ([#4250]).
 - Both entries: the `sky` of a style takes `space-color`, `star-intensity` and `milky-way-intensity`, which draw space,
   the stars and the Milky Way on the globe and above the horizon of a Mercator map, from a part that loads on demand
-  ([#4127], [#4308], [#4470]). See [Show a sky](docs/recipes/sky.md).
+  ([#4127], [#4308], [#4470]). See [Show a sky](docs/examples/sky.md).
 - Both entries: the paint property `line-dash-offset` moves the dashes of a line, and an animation can move it ([#4444]).
 - `@map-jr/map-jr-gl`: the description fields `sky`, `light` and `transition` replace those of the style, and `null`
   removes them ([#4156]). The field `scaleFactor` scales all text and icons; the compat entry has the option
@@ -1157,7 +1157,7 @@ This entry covers the changes after 0.11.0 (the tag `v0.11.0`).
 - `@map-jr/map-jr-gl/maplibre-compat`: images that draw themselves (`StyleImageInterface`) get `onAdd`, `render()`
   before each frame and `onRemove` ([#2126], [#2278], [#2294], [#2490]), and `render` can draw with WebGL
   (`StyleImageWebGLData`, [#2801]).
-- Docs: the recipe [A polar map](docs/recipes/polar-map.md) shows `addProjection` with EPSG:3413 ([#2856]), and the
+- Docs: the recipe [A polar map](docs/examples/polar-map.md) shows `addProjection` with EPSG:3413 ([#2856]), and the
   recipe "Switch between map styles" shows the light and dark forms and the terrain of Elevation ([#2868]).
 - `@map-jr/map-jr-gl/maplibre-compat`: a source has `on`, `once`, `off` and `fire` with its own events ([#2004]).
   `setData` fires `sourcedata` with `sourceDataType` `metadata` and then `content`, and with `tile` for each tile that

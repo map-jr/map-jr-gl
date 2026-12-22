@@ -19,7 +19,7 @@ useSeoMeta({title: site.name, ogTitle: site.name});
 
 const ways = [
     {title: 'Guide', description: 'How to make a map and change it, with Vue, Nuxt, React, Svelte or plain JavaScript.', to: start.value, icon: 'i-lucide-book-open'},
-    {title: 'Examples', description: 'Complete maps with their code, each for one task.', to: '/recipes', icon: 'i-lucide-list-checks'},
+    {title: 'Examples', description: 'Complete maps with their code, each for one task.', to: '/examples', icon: 'i-lucide-list-checks'},
     {title: 'Reference', description: 'Each field of the description, each event and each method.', to: '/reference', icon: 'i-lucide-braces'},
     {title: 'Play', description: 'An editor with a map that runs your code.', to: '/play', icon: 'i-lucide-play'},
 ];

@@ -154,7 +154,7 @@ Adds sources to the style, by id. The [MapLibre style specification](https://map
 describes the form of a source. A source with the id of a source in the style replaces it. [`layers`](#layers) has an
 example.
 
-- To read a [PMTiles](../recipes/pmtiles.md) archive, give a `url` that ends in `.pmtiles`.
+- To read a [PMTiles](../examples/pmtiles.md) archive, give a `url` that ends in `.pmtiles`.
 - When the features of a GeoJSON source change, put them in [`data`](#data) under the same id. Set only the options of
   the source here.
 - See [Video and canvas](#video-and-canvas) to draw a video or a `<canvas>` of your page.
@@ -316,7 +316,7 @@ shape can have a different seed at another zoom level, so do not use it as an id
 ### `heightMode`
 
 Draws the lines and circles of a `geojson` source at the height of their third coordinate, in meters. Use it for a flight
-track or a power line. [Draw a flight track in the air](../recipes/flight-track.md) has a complete example.
+track or a power line. [Draw a flight track in the air](../examples/flight-track.md) has a complete example.
 
 | Value | Position of `[lng, lat, z]` |
 |---|---|
@@ -1205,7 +1205,7 @@ overlay.setProps({
 
 ## `projection`
 
-`projection` selects whether the map is flat or a globe, and which flat grid it uses. See [Equal Earth and equirectangular](../recipes/equal-earth.md) for the two flat projections.
+`projection` selects whether the map is flat or a globe, and which flat grid it uses. See [Equal Earth and equirectangular](../examples/equal-earth.md) for the two flat projections.
 
 | Value | The map draws |
 |---|---|

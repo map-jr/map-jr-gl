@@ -307,7 +307,7 @@ const data = {
 ```
 
 With a URL, the browser downloads the whole file. For a file of many megabytes, convert the data to tiles, so that the
-browser downloads only the area in view. See [PMTiles](../recipes/pmtiles.md) to put the tiles in one file on your own
+browser downloads only the area in view. See [PMTiles](../examples/pmtiles.md) to put the tiles in one file on your own
 server.
 
 ## Group points into clusters

@@ -314,7 +314,7 @@ map.on('click', async event => {
 
 The query searches 8 pixels around the click, because a thin line is hard to click exactly.
 
-See [Query what is at a position](../recipes/query.md) to run the same query in Vue, React and Svelte, and to search
+See [Query what is at a position](../examples/query.md) to run the same query in Vue, React and Svelte, and to search
 data that no layer draws.
 
 ## Query without a map
@@ -349,7 +349,7 @@ The second argument of both functions can be a position `[longitude, latitude]`.
 can also be a rectangle `[west, south, east, north]`, as in this script.
 
 See [`querySource`](../reference/exports.md#querysource) and [`queryElevation`](../reference/exports.md#queryelevation)
-to find every option. See [Draw the elevation profile of a route](../recipes/route-profile.md) to use both functions
+to find every option. See [Draw the elevation profile of a route](../examples/route-profile.md) to use both functions
 together.
 
 ## Example: ferry landings that respond to the pointer
@@ -758,5 +758,5 @@ export default function Hover() {
 ## See also
 
 - [Markers and popups](markers-and-popups.md), to open a popup on a click
-- [Drag a feature of the map](../recipes/drag-feature.md), to let people move a point of your data
+- [Drag a feature of the map](../examples/drag-feature.md), to let people move a point of your data
 - [`watchFeatures`](../reference/map.md#watchfeatures), to keep a list of what is in view while the map moves

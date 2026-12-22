@@ -29,7 +29,7 @@ sections:
       - server-rendering.md
       - deploy.md
   - title: Examples
-    folder: recipes
+    folder: examples
     groups:
       - title: Markers
         pages: [many-markers.md, clusters.md, draggable-marker.md, drag-feature.md]

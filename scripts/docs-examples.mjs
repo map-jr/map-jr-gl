@@ -1,12 +1,12 @@
-// Writes the code of each recipe from the files of its example, so that a recipe and its example cannot drift apart
-// (#1119). A page of docs/recipes/ or docs/guide/ has a block `<!-- example:<id>:start -->` … `<!-- example:<id>:end -->`; this
+// Writes the code of each example page from the files of its example, so that an example page and its example cannot drift apart
+// (#1119). A page of docs/examples/ or docs/guide/ has a block `<!-- example:<id>:start -->` … `<!-- example:<id>:end -->`; this
 // script fills it with the forms of examples/<id>.*, formatted as docs-lint formats a fence (website/build/format.mjs).
 // The Nuxt form is left out when it differs from the Vue form only in its imports and its first comment, as the style
 // guide asks.
-// A recipe can also have a block `<!-- file:<path>:start -->` … `<!-- file:<path>:end -->`, which this script fills
+// An example page can also have a block `<!-- file:<path>:start -->` … `<!-- file:<path>:end -->`, which this script fills
 // with one fence of the file examples/<path>, such as a component test of examples/tests/.
 //
-// Usage: node scripts/recipes.mjs [--write | --check]   (writing is the default)
+// Usage: node scripts/docs-examples.mjs [--write | --check]   (writing is the default)
 //   --check  writes nothing, and fails when a block differs from its files or names an example that does not exist.
 import {readdirSync, readFileSync, writeFileSync, existsSync} from 'node:fs';
 import path from 'node:path';
@@ -17,7 +17,7 @@ const check = process.argv.includes('--check');
 
 const format = await import('../website/build/format.mjs').catch(() => undefined);
 if (!format) {
-    console.log('recipes: the recipes are not checked, because website/ has no packages. Run pnpm install in website/.');
+    console.log('docs-examples: the example pages are not checked, because website/ has no packages. Run pnpm install in website/.');
     process.exit(0);
 }
 
@@ -76,7 +76,7 @@ async function fileBlock(name) {
 }
 
 let failures = 0;
-const pages = ['recipes', 'guide'].flatMap(folder =>
+const pages = ['examples', 'guide'].flatMap(folder =>
     readdirSync(path.join(root, 'docs', folder)).filter(f => f.endsWith('.md')).map(f => folder + '/' + f));
 for (const file of pages) {
     const text = readFileSync(path.join(root, 'docs', file), 'utf8');
@@ -99,14 +99,14 @@ for (const file of pages) {
         const wanted = kind === 'file' ? await fileBlock(id) : await block(id, first);
         if (current.replace(/\n$/, '') === wanted) continue;
         if (check) {
-            console.log(`docs/${file}: the code of "${id}" differs from examples/${kind === 'file' ? id : id + '.*'}. Change the example, then run node scripts/recipes.mjs.`);
+            console.log(`docs/${file}: the code of "${id}" differs from examples/${kind === 'file' ? id : id + '.*'}. Change the example, then run node scripts/docs-examples.mjs.`);
             failures++;
         }
         out = out.replace(whole, `<!-- ${kind}:${id}:start${first ? ` first=${first}` : ''} -->\n${wanted}\n<!-- ${kind}:${id}:end -->`);
     }
     if (!check && out !== text) {
         writeFileSync(path.join(root, 'docs', file), out);
-        console.log(`recipes: wrote docs/${file}`);
+        console.log(`docs-examples: wrote docs/${file}`);
     }
 }
 if (failures) process.exitCode = 1;

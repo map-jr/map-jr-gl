@@ -1,6 +1,6 @@
 <!--
   A map that runs code in a sandboxed iframe (utils/map-frame.ts), and the errors and console messages of that code as
-  text below it. The recipes (content/LiveExample.vue) and /play use it.
+  text below it. The example pages (content/LiveExample.vue) and /play use it.
 
   The iframe loads the frame page of the frame host (utils/sandbox.ts). The frame page sends "ready", the component sends
   it the document of the frame, and the document sends "loaded" when it has loaded. The component reads only the messages

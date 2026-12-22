@@ -89,7 +89,7 @@ writing); this brief has the steps.
 - The user docs show how to use the library, in the fewest words. A fix usually changes no page, and a new option
   usually gets one row. Do not document the edge case that you fixed. `docs/style-guide.md` has the rules, and
   `node scripts/docs-prose.mjs` checks them.
-- The user docs, the recipes and the comments of the examples say what this library does. They do not say that a
+- The user docs, the example pages and the comments of the examples say what this library does. They do not say that a
   property or an option has no effect or fails in MapLibre GL JS; only `docs/reference/maplibre-differences.md`
   compares the two.
 - Put a new check of `test/host.mjs` or of `test/interact.mjs` next to the checks of the same feature, not at the end
@@ -112,7 +112,7 @@ writing); this brief has the steps.
   in the report, and do not change the test for it. A test that fails in CI too is a fault.
 - Bring your branch up to date with `node scripts/agents/merge-main.mjs`, not with a bare `git merge origin/main` or a
   rebase that squashes it into one commit. The script merges `origin/main`, writes again each generated block or
-  file that is in conflict (the reference tables, the recipes, the lines of `render-tests.json`), commits the merge, and stops
+  file that is in conflict (the reference tables, the example pages, the lines of `render-tests.json`), commits the merge, and stops
   with a list of the files when a conflict is outside generated text (#1863). It runs the copy of itself that `main`
   has (#1928). A branch from before that change runs the copy of `main` by hand with
   `git fetch origin main && git show origin/main:scripts/agents/merge-main.mjs | MERGE_MAIN_RUN=1 node --input-type=module -`.

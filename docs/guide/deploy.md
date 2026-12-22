@@ -195,6 +195,6 @@ if (supported()) {
 ## See also
 
 - [Render on the server](server-rendering.md), to show an image of the map before the script runs
-- [Show a PMTiles file](../recipes/pmtiles.md), to serve map data from your own server as one file
+- [Show a PMTiles file](../examples/pmtiles.md), to serve map data from your own server as one file
 - [Size and speed](../reference/size-and-speed.md), for the size of each file
 - [Loading](../reference/loading.md), for every file that a map loads and every loading option

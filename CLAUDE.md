@@ -126,11 +126,11 @@ A change is done when all of these that apply are true. The pull request templat
 3. **Every adapter.** A new field of the description (`MapDescription`) is a prop of the Vue component and reaches React
    and Svelte. `pnpm test:consistency` fails if the Vue prop or the documentation is missing.
 4. **Documentation.** The smallest text that lets someone use the change: usually one row or one line of
-   `docs/reference/`. A fix usually changes no page. A guide or a recipe changes only when its task does, and
+   `docs/reference/`. A fix usually changes no page. A guide or an example page changes only when its task does, and
    `docs/reference/maplibre-differences.md` when a MapLibre app would notice. See "Changing the docs" in
    `docs/style-guide.md`.
 5. **Examples.** An example has seven forms in `examples/` (`.js`, `.compat.js`, `.vue`, `.nuxt.vue`, `.jsx`,
-   `.svelte`, and `.html` for `<map-jr>`), each complete on its own, and its recipe in `docs/recipes/` shows them.
+   `.svelte`, and `.html` for `<map-jr>`), each complete on its own, and its page in `docs/examples/` shows them.
    Comments in examples must stay true: reread them when behavior changes.
 6. **Mistakes get a message.** A mistake by the user gets a message that says what is wrong and what to write
    instead. An option or method that is accepted but has no effect warns once. The library does not ignore input
@@ -161,7 +161,7 @@ the owner when a case is unclear.
 ## Writing
 
 **The user docs show how to use the library. They do not describe it.** Read `docs/style-guide.md` before you change a
-page of `docs/guide/`, `docs/recipes/`, `docs/reference/` or `docs/migrate/`, the README, an example or a TSDoc
+page of `docs/guide/`, `docs/examples/`, `docs/reference/` or `docs/migrate/`, the README, an example or a TSDoc
 comment on a public type. The three rules that agents break most:
 
 - **Leave it out unless the reader would write different code.** How the library works inside, rare cases, messages for

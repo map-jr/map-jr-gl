@@ -395,9 +395,9 @@ The home page is `website/app/pages/index.vue` with the components of `website/a
 Which files are pages:
 
 - `docs/nav.yml` names the sections of the navigation and their order. A section with a `folder` (`guide`,
-  `recipes`, `reference`, `migrate`) shows each markdown file of that folder, and `docs/guide/markers.md` has the
+  `examples`, `reference`, `migrate`) shows each markdown file of that folder, and `docs/guide/markers.md` has the
   address `/guide/markers`. A section without a folder shows only the files that it lists. The section "Examples"
-  (`recipes`) has `groups`, and each page of that folder is in one group.
+  (`examples`) has `groups`, and each page of that folder is in one group.
 - A file of `docs/` that no section reaches is not on the site. This file, `style-guide.md` and `agents/` are for
   people who work on the library: do not add them to `docs/nav.yml`.
 - The title of a page is its first heading. The site draws it in the header of the page.

@@ -1,5 +1,5 @@
 // The host of the map frames of the docs site (website/app/utils/sandbox.ts): a Worker that has only static assets, the
-// one frame page of ./public. The map frames of the recipes and of /play load it, so that the code of the reader runs
+// one frame page of ./public. The map frames of the example pages and of /play load it, so that the code of the reader runs
 // at the origin https://sandbox.map-jr.org and not at the origin of the site.
 // The jobs "deploy" of .github/workflows/site.yml run `wrangler deploy --config sandbox/wrangler.jsonc` on main. The
 // previews of pull requests use this host too, so the frame page must work with every version of the site: it gets

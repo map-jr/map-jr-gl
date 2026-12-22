@@ -134,7 +134,7 @@ export default defineNuxtConfig({
         ],
     },
     icon: {clientBundle: {scan: true}},
-    // The library for the map frames of the recipes and of /play (app/utils/map-frame.ts). The frames run at the origin
+    // The library for the map frames of the example pages and of /play (app/utils/map-frame.ts). The frames run at the origin
     // of the frame host (app/utils/sandbox.ts), so the files need CORS: public/_headers sets the header on the published
     // site, and the rule below in `nuxt dev`.
     routeRules: {'/lib/**': {headers: {'access-control-allow-origin': '*'}}},

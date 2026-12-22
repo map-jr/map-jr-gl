@@ -47,11 +47,11 @@ The library adds its own styles, so there is no CSS file to import. To change th
 - **It is small.** A page downloads about 40% of what MapLibre GL JS needs. See [Status](#status) for the size of each entry.
 - **It keeps your page responsive.** The map draws in a worker, so your page can do other work while the map moves.
 - **It handles many markers.** A symbol layer can draw
-  [100,000 markers](docs/recipes/many-markers.md) from one SVG image.
+  [100,000 markers](docs/examples/many-markers.md) from one SVG image.
 - **It includes terrain.** You do not need a plugin for 3D terrain, hillshade, contour lines or elevation queries.
 - **It renders on a server.** Node.js and Cloudflare Workers can render the first view as
   [SVG or an image](docs/guide/server-rendering.md), without a browser.
-- **It searches the source data.** [`querySource`](docs/recipes/query.md) finds features that no style layer draws.
+- **It searches the source data.** [`querySource`](docs/examples/query.md) finds features that no style layer draws.
 - **It works with MapLibre plugins.** mapbox-gl-draw, terra-draw and others run without changes.
   [Plugins and frameworks](docs/ecosystem.md) lists the ones that were run.
 

@@ -21,7 +21,7 @@ const debtFile = path.join(root, 'docs/prose-debt.json');
 /** The most words of prose, by folder: on the page, before the first code, table or heading, in one section, and in the comments of one fence. */
 export const limits = {
     guide: {page: 1000, opening: 80, section: 220, comments: 40},
-    recipes: {page: 400, opening: 80, section: 150, comments: 40},
+    examples: {page: 400, opening: 80, section: 150, comments: 40},
     migrate: {page: 1000, opening: 80, section: 150, comments: 40},
     reference: {page: Infinity, opening: 80, section: 150, comments: 40},
 };
@@ -130,7 +130,7 @@ async function main(args) {
         try { file = JSON.parse(input)?.tool_input?.file_path; } catch { /* no input: nothing to check */ }
         if (typeof file !== 'string') return 0;
         // A page of another worktree is checked by the script and the caps of that worktree.
-        const [, other] = path.resolve(file).match(/^(.*)[\\/]docs[\\/](?:guide|recipes|migrate|reference)[\\/]/) ?? [], script = other && path.join(other, 'scripts/docs-prose.mjs');
+        const [, other] = path.resolve(file).match(/^(.*)[\\/]docs[\\/](?:guide|examples|migrate|reference)[\\/]/) ?? [], script = other && path.join(other, 'scripts/docs-prose.mjs');
         if (other && other !== root && existsSync(script)) {
             const run = spawnSync(process.execPath, [script, '--hook'], {input, stdio: ['pipe', 'inherit', 'inherit']});
             return run.status ?? 0;
@@ -139,7 +139,7 @@ async function main(args) {
     }
     if (hook || asked.length) {
         const wanted = asked.map(f => path.relative(root, path.resolve(f))), unknown = wanted.filter(p => !pages.includes(p));
-        if (!hook && unknown.length) { console.error(`docs-prose: ${unknown.join(', ')} is not a page of docs/guide, recipes, migrate or reference.`); return 1; }
+        if (!hook && unknown.length) { console.error(`docs-prose: ${unknown.join(', ')} is not a page of docs/guide, examples, migrate or reference.`); return 1; }
         pages = pages.filter(p => wanted.includes(p));
         if (!pages.length) return 0;
     }

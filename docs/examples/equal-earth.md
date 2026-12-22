@@ -1,7 +1,7 @@
 # Show the world in Equal Earth
 
 The Mercator projection makes countries near the poles look much larger than they are. The Equal Earth projection shows
-every country at its true relative size, so use it for a world map that compares countries.
+every country at its true relative size. It suits world maps that compare countries, such as a map of population density.
 
 <!-- example:equal-earth:start -->
 **Map Jr**

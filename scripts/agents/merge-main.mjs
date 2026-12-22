@@ -8,7 +8,7 @@
 // It fetches origin/main and merges it. For each file in conflict:
 //   - a conflict inside a generated block of a Markdown file (`<!-- name:start -->` … `<!-- name:end -->`) takes the
 //     block of main, and then the generator of that block writes it again from the merged files: `ref:` blocks by
-//     `node scripts/reference.mjs --write`, `example:` and `file:` blocks by `node scripts/recipes.mjs --write`. The
+//     `node scripts/reference.mjs --write`, `example:` and `file:` blocks by `node scripts/docs-examples.mjs --write`. The
 //     other blocks (the status table of `pnpm status`, the sections of docs/ecosystem.md) keep the text of main, and
 //     the script prints the command that writes them, which the coordinator runs once for a batch;
 //   - docs/status.json takes the file of main, for the same reason;
@@ -33,7 +33,7 @@ import {readFileSync, writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
 /** The blocks whose generator this script runs, by the name before the first ":" of the marker. */
-export const generators = {ref: ['node', 'scripts/reference.mjs', '--write'], example: ['node', 'scripts/recipes.mjs', '--write'], file: ['node', 'scripts/recipes.mjs', '--write']};
+export const generators = {ref: ['node', 'scripts/reference.mjs', '--write'], example: ['node', 'scripts/docs-examples.mjs', '--write'], file: ['node', 'scripts/docs-examples.mjs', '--write']};
 /** The command that writes the other blocks, which the script leaves as they are on main. */
 export const writtenBy = {status: 'pnpm status', sizes: 'pnpm status', speed: 'pnpm status', plugins: 'node test/conformance/plugins.mjs --write', maputnik: 'node test/conformance/maputnik.mjs --write', styles: 'node test/conformance/styles.mjs --write', examples: 'node test/conformance/examples.mjs --write'};
 

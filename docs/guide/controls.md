@@ -679,5 +679,5 @@ export default function Control() {
 ## See also
 
 - [Styles and dark mode](color-scheme.md), to add a button for dark mode
-- [Switch between map styles](../recipes/styles.md), to let people choose a style from pictures
-- [Use a MapLibre plugin](../recipes/plugins.md), to add a control that was written for MapLibre GL JS
+- [Switch between map styles](../examples/styles.md), to let people choose a style from pictures
+- [Use a MapLibre plugin](../examples/plugins.md), to add a control that was written for MapLibre GL JS

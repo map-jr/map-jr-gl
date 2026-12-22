@@ -248,7 +248,7 @@ console.log(attribution);
 ```
 
 The image does not contain the attribution. Show the text of `attribution` next to the image. See
-[Show a static image of a map](../recipes/static-image.md) to do this with a component in Nuxt. See
+[Show a static image of a map](../examples/static-image.md) to do this with a component in Nuxt. See
 [`renderToImage`](../reference/server.md#rendertoimage) to create images on Cloudflare Workers.
 
 ## Save the map as an SVG file

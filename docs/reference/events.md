@@ -136,7 +136,7 @@ A position in an event is `[lng, lat]`, and a box is `[[west, south], [east, nor
   changes the type. `newProjection` is `'mercator'`, `'globe'`, `'vertical-perspective'` or `'identity'`. An expression results in
   `'globe'`, and a type that the library does not know results in `'mercator'`.
 - `stats` fires at most once a second while the map renders. `labels` counts the labels and icons that the last frame
-  placed. Icons that the map draws from buffers are not counted: see [Markers and popups](../recipes/many-markers.md).
+  placed. Icons that the map draws from buffers are not counted: see [Markers and popups](../examples/many-markers.md).
 - `error` has the value that failed, which can be other than an `Error`. `onError` of the description receives the
   same errors as `Error` objects. Without `onError`, the map writes each error to the console.
 - The `error` of a request that failed (a style, a TileJSON, a sprite, an image, a font file, a glyph file or a tile) has the number
@@ -236,8 +236,8 @@ The map asks for the features before its listeners of a press run, and it waits 
 press holds the drag for that time, so that a listener that calls `preventDefault()` for a press on a feature keeps the
 map from panning, with a mouse and with a finger. Without `interactiveLayers`, `features` is empty. To drag a feature
 of a GeoJSON source, a draggable entry of `interactiveLayers` with
-[`onFeatureDrag`](description.md#onfeaturedrag) does this work, as the recipe
-[Drag a feature](../recipes/drag-feature.md) shows.
+[`onFeatureDrag`](description.md#onfeaturedrag) does this work, as the example
+[Drag a feature](../examples/drag-feature.md) shows.
 
 ## `MapDragEvent`
 

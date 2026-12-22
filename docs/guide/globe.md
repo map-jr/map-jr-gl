@@ -213,8 +213,8 @@ such as the color of the horizon.
 ## Use another projection for a world map
 
 A globe shows only one half of the world. To show the whole world with the true size of each country, see [Show
-the world in Equal Earth](../recipes/equal-earth.md). To show the Arctic or the Antarctic from above, see [Show a polar
-map](../recipes/polar-map.md). See [`projection`](../reference/description.md#projection) to find every projection.
+the world in Equal Earth](../examples/equal-earth.md). To show the Arctic or the Antarctic from above, see [Show a polar
+map](../examples/polar-map.md). See [`projection`](../reference/description.md#projection) to find every projection.
 
 ## Example: cities on a globe
 

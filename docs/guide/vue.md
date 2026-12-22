@@ -656,4 +656,4 @@ describe('Stores', () => {
 
 - [Every prop and event of `MapJr`](../reference/vue.md)
 - [The options of the module for Nuxt](../reference/nuxt.md)
-- [An image of a map](../recipes/static-image.md), for a page or a link preview
+- [An image of a map](../examples/static-image.md), for a page or a link preview

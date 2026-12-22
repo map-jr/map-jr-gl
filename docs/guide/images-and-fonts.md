@@ -786,5 +786,5 @@ export default function Images() {
 ## See also
 
 - [Markers and popups](markers-and-popups.md), to open a popup when people click an icon
-- [Draw road shields](../recipes/shields.md), to create an icon at the moment when the map needs it
+- [Draw road shields](../examples/shields.md), to create an icon at the moment when the map needs it
 - [`images`](../reference/description.md#images), for the other kinds of images
