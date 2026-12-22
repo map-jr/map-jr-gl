@@ -2780,6 +2780,52 @@ for (const renderer of renderers) {
         check(`[${renderer}] a map on a hidden page draws no frame for new data, answers what the page waits for, and shows the latest data when the page shows (#4915)`,
             asleep.load === 'load' && asleep.first === 'idle' && asleep.hidden === 0 && asleep.lng === 8 && Math.abs(asleep.blob - 146) <= 2 && asleep.idle === 'idle' && asleep.end === 'moveend' && Math.abs(asleep.view - 5) < 0.01
             && asleep.again === 0 && asleep.shown >= 1 && Math.abs(asleep.last - 117) <= 2 && asleep.thread === renderer, JSON.stringify(asleep));
+        // More of the pause of #4915. A call that waits for `idle` does not start the loops of `animations` on a hidden page.
+        // The tiles are built from new data while the page is hidden, so that the first frame after it shows has that data. A
+        // map in the document of another window is not paused, because that window can be in view (here a frame stands for it).
+        const pauses = await page.evaluate(async renderer => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms));
+            const box = 'position:fixed;left:0;top:0;width:200px;height:150px;z-index:99;border:0';
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: box}));
+            const set = h => { Object.defineProperty(document, 'hidden', {configurable: true, get: () => h}); document.dispatchEvent(new Event('visibilitychange')); };
+            const at = lng => ({style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false,
+                data: {dot: {type: 'Point', coordinates: [lng, 0]}}, layers: [{id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': 12, 'circle-color': '#f00'}}]});
+            const loop = {animations: [{layer: 'dot', paint: {'circle-radius': [4, 14]}, duration: 400, repeat: 'alternate'}]};
+            // Waits until `read` gives more than `from`, or for 10 s.
+            const more = async (read, from) => { for (const end = performance.now() + 10000; read() <= from && performance.now() < end;) await wait(20); return read() - from; };
+            let frames = 0, idles = 0, rebuilds = 0;
+            const start = async (node, spec) => { const host = t.lib.createMap(node, spec); host.listen('render', () => { frames++; }); host.listen('idle', () => { idles++; }); await host.once('idle'); return host; };
+            let host = await start(el, {...at(0), ...loop});
+            const answer = host.once('idle').then(() => 'idle');
+            set(true);
+            const waited = await Promise.race([answer, wait(10000).then(() => 'no answer')]);
+            host.once('idle').catch(() => {}); // (one more call that can wait for as long as the page is hidden)
+            await wait(500);
+            const f0 = frames; await wait(1500);
+            const looped = frames - f0;
+            set(false); host.destroy();
+            host = await start(el, at(0));
+            host._map.on('tile', e => { if (e.kind === 'rebuild') rebuilds++; }); host._map._tileReport(true);
+            await wait(500); // (the frames after `idle` that were already on their way)
+            set(true);
+            const f1 = frames; host.update(at(5));
+            const built = await more(() => rebuilds, 0); await wait(1000);
+            const drawn = frames - f1, all = rebuilds, i1 = idles;
+            set(false);
+            const shown = await more(() => idles, i1), late = rebuilds - all;
+            host.destroy(); el.remove();
+            const frame = document.body.appendChild(Object.assign(document.createElement('iframe'), {style: box}));
+            const node = frame.contentDocument.body.appendChild(Object.assign(frame.contentDocument.createElement('div'), {style: 'width:180px;height:130px'}));
+            host = await start(node, at(0));
+            await wait(500);
+            set(true);
+            const f2 = frames; host.update(at(5));
+            const other = await more(() => frames, f2);
+            host.destroy(); set(false); frame.remove(); delete document.hidden;
+            return {waited, looped, built, drawn, shown, late, other};
+        }, renderer);
+        check(`[${renderer}] on a hidden page, once('idle') starts no loop, new data is built before the page shows, and a map in another document draws (#4915)`,
+            pauses.waited === 'idle' && pauses.looped === 0 && pauses.built >= 1 && pauses.drawn === 0 && pauses.shown >= 1 && pauses.late === 0 && pauses.other >= 1, JSON.stringify(pauses));
         // The paint property line-dash-offset of this library (#4362), in line widths: a dashed line (width 8, dasharray
         // [2, 2], a period of 32 px) moves its dashes toward the end of the line with no tile work, a transition moves them
         // through the values between, and a loop of `animations` moves them. The compat entry draws it too (#4362, the owner's

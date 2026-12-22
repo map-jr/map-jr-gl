@@ -1857,8 +1857,9 @@ export class Engine {
     private served = 0;
     /**
      * The browser stops the animation frames of a hidden page, and not those of a worker. So the page says when it is hidden
-     * (`paused`), and an engine that rests then asks for no frame: `wants` keeps the request, and the end of the pause draws
-     * it (#4915). `rest`: the engine has sent `idle` since the last command that is not one of `DATA`. A move of the camera or
+     * (`paused`), and an engine that rests then draws no frame: `wants` keeps the request, and the end of the pause draws
+     * it (#4915). In place of the frame, `catchUp` builds the tiles of the last frame from the new data, so that the first
+     * frame after the pause has that data. `rest`: the engine has sent `idle` since the last command that is not one of `DATA`. A move of the camera or
      * a new style is thus drawn to its `idle` on a hidden page too. (Only a command that also resets `wasIdle` ends the rest:
      * the next `idle` then begins it again. A `ping` does not, or a loop of `animations` would draw on after it.)
      */
@@ -1867,15 +1868,21 @@ export class Engine {
     repaint() {
         this.skipPreFrame = false;
         this.wants++;
-        if (this.scheduled || this.paused && this.rest) return;
+        if (this.scheduled) return;
         this.scheduled = true;
         // (A resize draws its frame at once. When nothing has asked for a frame since that frame started, the frame
         // that was asked for before it would draw the same picture a second time.)
         raf(() => {
             const t = performance.now();
             this.gap = Math.min(t - this.rafAt, this.gap + 1); this.rafAt = t;
-            this.scheduled = false; this.idleSend?.(); if (this.wants !== this.served) { if (this.gpuBehind()) { const skip = this.skipPreFrame; this.wants--; this.repaint(); this.skipPreFrame = skip; } else if (this.held && !this.ahead?.(this.took)) this.owed = t; else this.frame(); }
+            this.scheduled = false; this.idleSend?.(); if (this.paused && this.rest) this.catchUp(); else if (this.wants !== this.served) { if (this.gpuBehind()) { const skip = this.skipPreFrame; this.wants--; this.repaint(); this.skipPreFrame = skip; } else if (this.held && !this.ahead?.(this.took)) this.owed = t; else this.frame(); }
         });
+    }
+    /** What a paused engine at rest does in place of a frame (see `rest`). */
+    private catchUp() {
+        this.flushUploads();
+        for (const [key, t] of this.tiles) if (t.state === 'ok' && t.used >= this.frameNo - 1) { const i = key.lastIndexOf('|'); this.renew(key.slice(0, i), key.slice(i + 1), t); }
+        this.pong();
     }
     /**
      * True while the page has not answered the last `frame` (see `emit` in worker.ts): a frame drawn then would reach the
@@ -2326,6 +2333,14 @@ export class Engine {
             t.stale = true;
             this.repaint();
         });
+    }
+
+    /** Builds a stale tile again, in full, or the layers that read feature state when only that changed. */
+    private renew(source: string, k: string, t: TileState) {
+        if (!t.stale && !t.stateStale || t.rebuilding) return;
+        const [z, x, y] = k.split('/').map(Number), id = {z, x, y, w: 0, key: k};
+        if (t.stale) { t.stale = t.stateStale = false; t.part = undefined; t.stateSeen = this.stateLog.get(source)?.count ?? 0; this.rebuild(source, id, source + '|' + k, t); }
+        else this.rebuildState(source, id, source + '|' + k, t);
     }
 
     /** With `fresh`, the tile is fetched again (it has expired); an image tile is only ever fetched again. */
@@ -2859,13 +2874,8 @@ export class Engine {
                 const t = this.tiles.get(source + '|' + k);
                 if (t?.state !== 'ok' || t.missing || heldBack(source, k)) return undefined;
                 t.used = frameNo;
-                if ((t.stale || t.stateStale) && !t.rebuilding) {
-                    // A tile of another zoom level standing in for a missing one: bring its data up to date as well, in
-                    // full, or the layers that read feature state when only that changed.
-                    const [z, x, y] = k.split('/').map(Number), id = {z, x, y, w: 0, key: k};
-                    if (t.stale) { t.stale = t.stateStale = false; t.part = undefined; t.stateSeen = this.stateLog.get(source)?.count ?? 0; this.rebuild(source, id, source + '|' + k, t); }
-                    else this.rebuildState(source, id, source + '|' + k, t);
-                }
+                // (A tile of another zoom level standing in for a missing one: bring its data up to date as well.)
+                this.renew(source, k, t);
                 return t.gl;
             };
             let list = renderItems(tr, ideal, get);

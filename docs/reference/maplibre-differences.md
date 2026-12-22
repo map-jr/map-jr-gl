@@ -490,8 +490,13 @@ One difference stays: `extend()` replaces the corners of the bounds with new `Ln
 
 ### A hidden page
 
-- **MapLibre GL JS:** A map draws no frame while the page is hidden, so `load`, `idle` and `moveend` of an animation come when the page shows again.
-- **This library:** With the main renderer, the same. With the worker renderer, a map on a hidden page draws its first view, a move of the camera and a new style, and fires their events. It draws no frame for new data until the page shows again, unless a call waits for `idle` (`toBlob()`, or `once('idle')` without a listener). See [A map on a hidden page](description.md#a-map-on-a-hidden-page).
+- **MapLibre GL JS:** A map draws no frame while the page is hidden, so `load`, `idle` and `moveend` of an animation
+  come when the page shows again.
+- **This library:** With the main renderer, the same. With the worker renderer, a map on a hidden page draws its first
+  view, a move of the camera and a new style, and fires their events. It draws no frame for new data until the page shows
+  again, so `render`, `sourcedata` and `idle` after `setData` come then. A call of `toBlob()`, or of `once('idle')`
+  without a listener, makes it draw the new data on the hidden page. See
+  [A map on a hidden page](description.md#a-map-on-a-hidden-page).
 
 ### Data events of tiles
 

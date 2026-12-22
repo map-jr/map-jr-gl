@@ -9,7 +9,7 @@ import {Engine} from '../../src/engine/engine.ts';
 const engine = () => {
     const count = {frames: 0};
     const e = Object.assign(Object.create(Engine.prototype), {
-        canvas: {width: 1, height: 1}, tr: {}, scheduled: false, wants: 0, served: 0, drew: true, shots: [], paused: false, rest: true, wasIdle: true,
+        canvas: {width: 1, height: 1}, tr: {}, uploads: [], tiles: new Map(), renderer: {gl: {isContextLost: () => false}}, emit() {}, frameNo: 1, scheduled: false, wants: 0, served: 0, drew: true, shots: [], paused: false, rest: true, wasIdle: true,
         frame(this: {served: number; wants: number}) { this.served = this.wants; count.frames++; },
     });
     return {e, count};
@@ -50,8 +50,16 @@ test('hidden page: a ping while a frame is planned does not end the rest', async
     e.command({type: 'ping', n: 1});
     e.command({type: 'pause', on: true});
     await nextFrame();
-    assert.equal(count.frames, 1); // (the frame that was planned)
-    e.repaint(); // (the next frame of the loop)
+    assert.equal(count.frames, 0);
+});
+
+test('hidden page: a paused engine at rest builds the stale tiles of its last frame, and no other', async () => {
+    const {e, count} = engine(), built: string[] = [];
+    e.renew = (source: string, k: string) => { built.push(source + ' ' + k); };
+    for (const [key, used] of [['a|b|2/1/1', 1], ['a|b|2/0/0', -1]] as const) e.tiles.set(key, {state: 'ok', used, stale: true});
+    e.command({type: 'pause', on: true});
+    e.command({type: 'repaint'});
     await nextFrame();
-    assert.equal(count.frames, 1);
+    assert.deepEqual(built, ['a|b 2/1/1']); // (the id of a source can hold "|")
+    assert.equal(count.frames, 0);
 });

@@ -494,8 +494,8 @@ export class Map {
         this.sendRequestRules(); // before the style, so that the first requests follow the rules
         this.cleanup.push(() => protocolListeners.delete(this.sendRequestRules));
         this.cleanup.push(() => c.classList.remove(...mapClass));
-        document.addEventListener('visibilitychange', this.pause);
-        this.cleanup.push(() => document.removeEventListener('visibilitychange', this.pause));
+        document.addEventListener('visibilitychange', this.visibility);
+        this.cleanup.push(() => document.removeEventListener('visibilitychange', this.visibility));
         // As in MapLibre GL JS, the four corners of the controls exist from the start: apps query them before they add a control.
         this.styles();
         for (const pos of ['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const) {
@@ -1016,6 +1016,7 @@ export class Map {
     /** @internal Sends a command to the engine. */
 
     protected post(c: Command, transfer?: Transferable[]) {
+        if (this.asleep) this.pause();
         // (A command that changes or reads the images goes after the updates of this task. A repaint does not wait.)
         if (c.type === 'style' || c.type === 'templates' || c.type === 'removeImage' || c.type === 'snapshot' || c.type === 'image' && !c.update) this.sendUpdates();
         if (c.type !== 'query' && c.type !== 'elevation' && c.type !== 'queryRendered' && c.type !== 'frames' && c.type !== 'beforeFrames' && c.type !== 'snapshot' && c.type !== 'tileReport' && c.type !== 'tileLoads' && c.type !== 'live' && c.type !== 'animations' && c.type !== 'pause') { this.flushRelease(); if (c.type !== 'stop') this.awaitingRest = false; if (c.type === 'jump' && !this.jumpDirty) { this.jumpDirty = true; this.jumpFrame = false; this.jumpSeq = this.seq + 1; requestAnimationFrame(() => { this.jumpFrame = true; this.jumpEnd(); }); setTimeout(() => this.jumpEnd(true), 250); }
@@ -1066,11 +1067,17 @@ export class Map {
     private asleep = false;
     /** How many calls wait for `idle` or for an image: the map draws for them on a hidden page too. */
     private waits = 0;
-    /** Tells the engine whether it draws new data: not while the page is hidden and no call waits for the frame (#4915). */
-    private pause = () => {
-        const on = document.hidden && this.settled && !this.waits;
+    /**
+     * Tells the engine whether it draws new data: not while the page is hidden and no call waits for the frame (#4915). A map
+     * whose container is in another window (`window.open`, Document Picture-in-Picture) is never paused: that window can be
+     * in view while this page is hidden. `post` asks again while the engine is paused, because the container can move there later.
+     */
+    private pause() {
+        const on = document.hidden && this.settled && !this.waits && this.container.ownerDocument === document;
         if (on !== this.asleep && !this.removed) this.post({type: 'pause', on: this.asleep = on});
-    };
+    }
+    /** The page was hidden or shown. The loops stop on a hidden page also while a call waits for `idle`, which does not wait for them. */
+    private visibility = () => { this.pause(); if (this.animations && !this.removed) this.sendAnimations(); };
     /** @internal A call that waits for `idle` starts (1) or ends (-1); see `waits`. */
     _wait(n: number) { this.waits += n; this.pause(); }
     /** The size of the drawing buffer after the last resize, as the engine reports it, and the time until which an `idle` waits for the canvas to have it (see `onEngineEvent`). */
@@ -2092,7 +2099,7 @@ export class Map {
     /** The last data of each live source, with the time that the page made it (`at`, `Date.now()`): a new engine gets that time too, so a point that moves on is not placed one interval behind (#4492). */
     private livePoints: Record<string, {data: unknown; glide: number; extrapolate?: number; trail?: number; at: number}> = {};
     private followed?: {source: string; id: string | number};
-    /** Whether the element of the map is out of view (an `IntersectionObserver`, made at the first animation). A hidden page stops the loops too (see `pause`, #688). */
+    /** Whether the element of the map is out of view (an `IntersectionObserver`, made at the first animation). A hidden page stops the loops too (see `visibility`, #688). */
     private outOfView = false;
     private viewWatch?: IntersectionObserver;
     private motion?: MediaQueryList;
@@ -2105,7 +2112,7 @@ export class Map {
     // (The commands `live` and `animations` load nothing: they keep the map loaded and idle, see `post`.)
     private sendAnimations() {
         const still = !!this.motion?.matches;
-        this.post({type: 'animations', list: this.animations!.map(a => ({...a, still: still && !a.essential})), hidden: this.outOfView});
+        this.post({type: 'animations', list: this.animations!.map(a => ({...a, still: still && !a.essential})), hidden: this.outOfView || document.hidden});
     }
     /** The paint loops of `animations` (#1870), in place of the ones before. */
     _animations(list: LayerAnimation[]) {
