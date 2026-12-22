@@ -12,6 +12,9 @@ sections:
     pages:
       - getting-started.md
       - vue.md
+      - react.md
+      - svelte.md
+      - html.md
       - markers-and-popups.md
       - view-and-camera.md
       - data.md
@@ -37,7 +40,6 @@ sections:
       - terrain.md
       - sky.md
       - animation.md
-      - stores.md
       - styles.md
       - polar-map.md
       - static-image.md

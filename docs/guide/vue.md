@@ -198,11 +198,11 @@ const view = ref({center: [-73.995, 40.72], zoom: 11.5});
     />
   </div>
   <p>Zoom {{ view.zoom.toFixed(1) }}</p>
-  <button @click="view.zoom = 11.5">Reset the zoom</button>
 </template>
 ```
 
-A new value of `view` moves the map at once. For an animation, use `moveTo`.
+To move the map from a button, call `moveTo`, also on a map with `v-model:view`. A button that sets `view` can have no
+effect, because the map ignores a view that it had a moment ago.
 
 ## Render the first view on the server
 
@@ -593,7 +593,17 @@ export default function Stores() {
 ## Test a component that has a map
 
 A test environment such as happy-dom cannot draw a map. Replace `MapJr` with a stub, and test what your component passes
-to the map. This test is for the store finder above, and it runs with Vitest and `@vue/test-utils`.
+to the map. The test below is for the store finder above. To run it, install `vitest`, `happy-dom`, `@vue/test-utils` and
+`@vitejs/plugin-vue`, and add the plugin to the configuration of Vitest:
+
+```js
+// vitest.config.js
+import {defineConfig} from 'vitest/config';
+import vue from '@vitejs/plugin-vue';
+
+export default defineConfig({plugins: [vue()]});
+```
+
 
 <!-- file:tests/stores.vue.test.js:start -->
 ```js

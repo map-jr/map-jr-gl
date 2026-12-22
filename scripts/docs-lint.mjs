@@ -113,7 +113,7 @@ for (const file of files) {
             return;
         }
         if (fence) { code.push(line); return; }
-        if (/^<!--\s*(?:example:[\w-]+|ref:[\w.]+):(start|end)(?:\s+first=\w+)?\s*-->/.test(line)) { copied = line.includes(':start'); ownOrder = line.includes(' first='); }
+        if (/^<!--\s*(?:example:[\w-]+|ref:[\w.]+):(start|end)(?:\s+first=[\w-]+)?\s*-->/.test(line)) { copied = line.includes(':start'); ownOrder = line.includes(' first='); }
         const prose = line.replace(/`[^`]*`/g, '').replace(/\]\([^)]*\)/g, ']');
         for (const [pattern, what] of banned) {
             if (sizes && String(pattern).includes('KB')) continue;

@@ -50,12 +50,15 @@ async function formatted(raw, language) {
 
 const read = name => readFileSync(path.join(root, 'examples', name), 'utf8').replace(/\n+$/, '');
 
+/** The label as a mark names it: `<map-jr>` is `map-jr`, because a `>` could end the comment. */
+const plain = label => label.replace(/[<>]/g, '');
+
 async function block(id, first) {
     const parts = [];
     // (An example of <MapJrImage> has only its Nuxt form, because only the module for Nuxt has that component; #3395.)
     const nuxtOnly = !existsSync(path.join(root, 'examples', id + '.js'));
     // (The sort is stable: the other forms keep their order. Nuxt stays behind Vue.)
-    const leads = ([label]) => label === first || (first === 'Vue' && label === 'Nuxt');
+    const leads = ([label]) => plain(label) === first || (first === 'Vue' && label === 'Nuxt');
     for (const [label, suffix, language] of [...forms].sort((a, b) => leads(b) - leads(a))) {
         if (nuxtOnly && label !== 'Nuxt') continue;
         const raw = read(id + suffix);
@@ -79,11 +82,11 @@ for (const file of pages) {
     const text = readFileSync(path.join(root, 'docs', file), 'utf8');
     let out = text;
     const blocks = [
-        ...[...text.matchAll(/^<!-- (example):([\w-]+):start(?: first=(\w+))? -->\n([\s\S]*?)^<!-- example:\2:end -->$/gm)].map(([whole, kind, id, first, current]) => [whole, kind, id, current, first]),
+        ...[...text.matchAll(/^<!-- (example):([\w-]+):start(?: first=([\w-]+))? -->\n([\s\S]*?)^<!-- example:\2:end -->$/gm)].map(([whole, kind, id, first, current]) => [whole, kind, id, current, first]),
         ...[...text.matchAll(/^<!-- (file):([\w./-]+):start -->\n([\s\S]*?)^<!-- file:\2:end -->$/gm)],
     ];
     for (const [whole, kind, id, current, first] of blocks) {
-        if (first && !forms.some(([label]) => label === first)) {
+        if (first && !forms.some(([label]) => plain(label) === first)) {
             console.log(`docs/${file}: first=${first} of the example "${id}" is not a variant. Write the label of a variant, for example first=Vue.`);
             failures++;
             continue;

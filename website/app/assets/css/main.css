@@ -649,6 +649,10 @@ main li > code {
   .variant-menu > .iconify {
     display: none;
   }
+
+  .variant-menu {
+    padding-inline: 0.5rem;
+  }
 }
 
 /*

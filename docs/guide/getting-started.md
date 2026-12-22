@@ -195,9 +195,9 @@ The `duration` is in milliseconds. In the Map Jr code, `moveTo` without a `durat
 In a framework, the fields of the description are props or one object, and a new value updates the map.
 
 - [Vue and Nuxt](vue.md)
-- [React](../reference/react.md)
-- [Svelte](../reference/svelte.md)
-- [The element `<map-jr>`](../reference/element.md), for plain HTML, a CMS, Angular, Lit or Solid
+- [React and Next.js](react.md)
+- [Svelte](svelte.md)
+- [Plain HTML](html.md), with an element that also works in a CMS, Angular, Lit and Solid
 
 ## Move an app from MapLibre GL JS
 
