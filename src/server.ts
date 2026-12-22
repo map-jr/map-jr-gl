@@ -619,7 +619,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     if (overProjection?.type != null) full = {...full, projection: overProjection};
     // The `sky` and the `light` of the options take the place of those of the style, and `null` removes them, as in the map (#4136).
     for (const k of ['sky', 'light'] as const) if (o[k] !== undefined) { full = {...full}; if (o[k]) full[k] = o[k]; else delete full[k]; }
-    // Without the picture (`controlsOnly: true`, #4753), the render needs the credits of the sources and the view: the data of a GeoJSON
+    // Without the image (`controlsOnly: true`, #4753), the render needs the credits of the sources and the view: the data of a GeoJSON
     // source, which has no credits, is not fetched, and no tile is requested (see below).
     const noPicture = firstView && (o as FirstViewOptionsBase).controlsOnly === true;
     if (noPicture) full = {...full, sources: Object.fromEntries(Object.entries<any>(full.sources ?? {}).map(([id, s]) => [id, s?.type === 'geojson' && typeof s.data === 'string' ? {...s, data: {type: 'FeatureCollection', features: []}} : s]))};
@@ -1310,7 +1310,7 @@ export interface FirstViewOptionsBase extends RenderOptionsBase {
      */
     controls?: ControlSpec[];
     /**
-     * Whether the first view has only the controls and the attribution, with their style sheet, and no picture of the view. Without
+     * Whether the first view has only the controls and the attribution, with their style sheet, and no image of the view. Without
      * `controls`, it has the attribution only. With `true`, the render reads the style and the TileJSON of its sources for the
      * attribution, and requests no tile and no GeoJSON file. `tiles` of the result is then empty.
      * @default false
@@ -1330,7 +1330,7 @@ export interface FirstViewOptionsBase extends RenderOptionsBase {
     /**
      * A CSS selector that matches an ancestor of the element of the map while the page is dark, for example `'.dark'` for
      * `<html class="dark">`. With `colorScheme: 'auto'`, the first view then shows its dark scheme inside such an element,
-     * and no longer follows the media query `prefers-color-scheme`. The picture, the attribution and the controls follow it,
+     * and no longer follows the media query `prefers-color-scheme`. The image, the attribution and the controls follow it,
      * as the map does with `darkModeSelector` of the description.
      */
     darkModeSelector?: string | null;
@@ -1373,15 +1373,15 @@ export interface FirstViewResource {
  * With `controls`, the HTML also has the attribution and the controls of the map as static markup, with their style
  * sheet, in the positions and the look that the map gives them, so that the map takes over with no visible change.
  * @param o The options of `renderToSVG`. `attribution` sets the credits instead of those of the sources, and `false` shows none.
- * `colorScheme` sets the colors of the credits and the controls; `'auto'` follows the browser. With `'auto'`, the picture
+ * `colorScheme` sets the colors of the credits and the controls; `'auto'` follows the browser. With `'auto'`, the image
  * has the light and the dark scheme of the style in one SVG, and a CSS rule shows the dark one in a dark browser.
  * @returns A promise of the HTML and the URLs of the tiles. It rejects as `renderToSVG` does.
  */
 export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewResult> {
     checkOptions('renderFirstView', o, FIRST_VIEW_OPTIONS);
-    // The map keeps the center and the zoom at any size of the element, so the picture is drawn at 1:1, centered and cropped
-    // by a box of the element's size. An element that is wider or higher than the render is covered: the picture is scaled
-    // up as little as covers it, and is not letterboxed (#1427). With `bounds` the picture is scaled to cover the element, and
+    // The map keeps the center and the zoom at any size of the element, so the image is drawn at 1:1, centered and cropped
+    // by a box of the element's size. An element that is wider or higher than the render is covered: the image is scaled
+    // up as little as covers it, and is not letterboxed (#1427). With `bounds` the image is scaled to cover the element, and
     // the map starts at the view that it shows (#4744).
     // With a `nonce` the sizes and positions are rules of a style sheet that carries it, and the markup has no `style` attribute, which
     // a Content Security Policy with `style-src 'nonce-…'` blocks (#466). Without a `nonce` they stay `style` attributes. A rule is named
@@ -1406,7 +1406,7 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
     // requests, so the second one fetches only what the first did not; each has the whole of `timeout`. A warning that both give is written once.
     const told = new Set<string>(), warn = (message: string) => { if (!told.has(message)) { told.add(message); console.warn(message); } };
     const shared: Shared | undefined = auto ? new Map() : undefined;
-    // Without the picture (`controlsOnly: true`, #4753), the first view has the controls and the credits only, and no rule of the picture.
+    // Without the image (`controlsOnly: true`, #4753), the first view has the controls and the credits only, and no rule of the image.
     // (A value that is not true or false, `null` included, is read as false, with the message E14753 once for the process.)
     if (o.controlsOnly !== undefined && typeof o.controlsOnly != 'boolean' && !warnedOptions.has('"controlsOnly"')) { warnedOptions.add('"controlsOnly"'); const wrongValue = o.controlsOnly === null ? 'null' : given(o.controlsOnly); warn(`[map-jr-gl] E14753 server render: "controlsOnly" is ${wrongValue}, which cannot be used. The view is drawn with its picture. Pass true or false.`); }
     const picture = o.controlsOnly !== true;
@@ -1414,7 +1414,7 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
     const made = await renderView(o, rootAttrs, warn, shared, true);
     let scope = '', rule = '';
     // (A global state `color-scheme` of the options sets both schemes of one style, so the second render would be the first.)
-    // (Without the picture, the second render gives its credits and its files only.)
+    // (Without the image, the second render gives its credits and its files only.)
     if (auto && (o.globalState?.['color-scheme'] == null || isStylePair(o.style))) {
         const dark = await renderView({...o, colorScheme: 'dark'}, rootAttrs, warn, shared, true), merged = picture ? mergeSchemes(made.parts, dark.parts) : {svg: '', dark: ''};
         made.svg = merged.svg;
@@ -1481,7 +1481,7 @@ export interface ElementRenderOptions extends Omit<RenderOptionsBase, 'style' | 
     height?: number;
     /** The credits to show, when the server must not take them from the sources of the style. */
     attribution?: string | string[];
-    /** Whether the first view has only the controls and the attribution, with no picture, as `controlsOnly` of `renderFirstView`. @default false */
+    /** Whether the first view has only the controls and the attribution, with no image, as `controlsOnly` of `renderFirstView`. @default false */
     controlsOnly?: boolean;
     /**
      * 3D terrain of the first view, as `terrain` of `renderFirstView`. `null` renders the first view flat, while the map keeps the terrain of the

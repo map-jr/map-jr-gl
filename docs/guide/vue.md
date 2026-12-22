@@ -99,8 +99,8 @@ const layers = [
 The map updates when `data` is a new object, and `computed` creates a new object each time. A change inside the old
 object, such as `features.push(store)`, does not update the map.
 
-For data that you load, use `shallowRef` and not `ref`. With `ref`, Vue makes every coordinate reactive, which is slow for
-a large file.
+For data that you load, use `shallowRef` and not `ref`. With `ref`, Vue makes every coordinate reactive, which is slow
+for a large file.
 
 ```js
 import {shallowRef} from 'vue';
@@ -180,7 +180,7 @@ on. In a component inside `MapJr`, call `useMapInstance()` to get the same map.
 
 ## Keep the view in your own state
 
-`initial-view` sets only the first view. With `v-model:view`, your ref follows the map while people move it:
+`initial-view` sets only the first view. With `v-model:view`, your ref follows the map while the user moves it:
 
 ```vue
 <script setup>
@@ -201,8 +201,8 @@ const view = ref({center: [-73.995, 40.72], zoom: 11.5});
 </template>
 ```
 
-To move the map from a button, call `moveTo`, also on a map with `v-model:view`. A button that sets `view` can have no
-effect, because the map ignores a view that it had a moment ago.
+Use `v-model:view` to read the view, and call `moveTo` on the ref of the component to move the map. A move with `moveTo`
+can be animated, and it also works when the map returns to a view that it had before.
 
 ## Render the first view on the server
 
@@ -593,8 +593,8 @@ export default function Stores() {
 ## Test a component that has a map
 
 A test environment such as happy-dom cannot draw a map. Replace `MapJr` with a stub, and test what your component passes
-to the map. The test below is for the store finder above. To run it, install `vitest`, `happy-dom`, `@vue/test-utils` and
-`@vitejs/plugin-vue`, and add the plugin to the configuration of Vitest:
+to the map. The test below is for the store finder above. To run it, install `vitest`, `happy-dom`, `@vue/test-utils`
+and `@vitejs/plugin-vue`, and add the plugin to the configuration of Vitest:
 
 ```js
 // vitest.config.js

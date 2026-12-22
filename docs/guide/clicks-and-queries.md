@@ -187,9 +187,9 @@ with an empty `event.features`, so the code checks that there is a `station`.
 
 ## Highlight the feature under the pointer
 
-A layer can draw a feature in a different way while the pointer is over it. This uses a state, which is a value that your
-code sets on one feature without a change of the data. First, make the `paint` of the layer depend
-on a state with the name `hover`:
+A layer can draw a feature in a different way while the pointer is over it. This uses a state, which is a value that
+your code sets on one feature without a change of the data. First, make the `paint` of the layer depend on a state with
+the name `hover`:
 
 ```js
 const paint = {
@@ -266,8 +266,8 @@ as `promoteId: 'name'`.
 
 ## Keep a feature selected
 
-`setFeatureState` sets a state from your own code. This function selects one station and deselects the previous
-station, for example after a click:
+`setFeatureState` sets a state from your own code. This function selects one station and deselects the previous station,
+for example after a click:
 
 ```js uses=map
 let selected = null;
@@ -282,7 +282,8 @@ function select(id) {
 ```
 
 You choose the name of the state. The layer reads `selected` with `['feature-state', 'selected']`, as it reads `hover`
-with `['feature-state', 'hover']`. In Vue and React, call `setFeatureState` on the ref of the component.
+with `['feature-state', 'hover']`. Feature state works in `paint` properties such as colors and opacities, and not in
+`layout`. In Vue and React, call `setFeatureState` on the ref of the component.
 
 ## Ask what is at a position
 

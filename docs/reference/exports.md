@@ -489,13 +489,9 @@ configure(options: LoadOptions): void
 **Returns:** `void`.
 <!-- ref:MainExports.configure:end -->
 
-`renderer` of a description overrides `renderer` of `configure`.
-
-> [!NOTE]
-> A change of `tileWorkers` has no effect while a map of the page uses workers of the same `workerUrl` or
-> `createWorker`. To change it, destroy every map of the page, call `configure`, and create the maps again. The development build of `configure` warns once ([E1630](messages.md#e1630)).
-
-See [Loading](loading.md) for the worker file.
+Call `configure` before you create the first map. To change `tileWorkers` later, destroy every map of the page first. See
+[Loading](loading.md) to serve the worker files yourself, and [Browser support](browser-support.md#choose-the-renderer) to
+choose the renderer.
 
 ```js
 import {configure, createMap} from '@map-jr/map-jr-gl';
@@ -511,10 +507,10 @@ const map = createMap('map', {
 <!-- ref:LoadOptions:start -->
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `workerUrl` | `string \| URL` | the file next to the module of the library | The URL of the worker file, `map-jr-gl-worker.js`. |
-| `createWorker` | `() => Worker` | | A function that creates the worker, for a bundler that imports workers its own way (`new Worker(new URL(...))`, `?worker` of Vite). |
-| `tileWorkers` | `number` | 1 on a phone; on other devices the number of CPU cores less 2, from 1 to 4 | The number of workers that parse tiles, shared by all maps of the page. |
-| `renderer` | `Renderer` | `'auto'` | The thread that renders a map whose description has no `renderer`. |
+| `workerUrl` | `string \| URL` | the file next to the page script | The address of `map-jr-gl-worker.js`. |
+| `createWorker` | `() => Worker` | | A function that starts the worker, for a bundler with its own syntax for workers. |
+| `tileWorkers` | `number` | 1 on a phone, and up to 4 on other devices | The number of workers that prepare tiles, for all maps of the page. |
+| `renderer` | `Renderer` | `'auto'` | Where a map draws: in a worker or on the main thread. |
 <!-- ref:LoadOptions:end -->
 
 ## `addProjection`

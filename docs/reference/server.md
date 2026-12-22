@@ -456,7 +456,7 @@ The first view also drops vertices by its `simplify` of 2 pixels for lines and 3
 by more than the step of 1 pixel.
 
 A first view that the page shows larger than the render shows the step larger by the same factor. This happens in an
-element that is larger than `width` by `height`, and with `bounds`, where the picture fills the element. Pass the size
+element that is larger than `width` by `height`, and with `bounds`, where the image fills the element. Pass the size
 that the element has on most screens, or a smaller `precision`, for example `0.5` for an element twice as large.
 
 As the option of the render, a value outside 0.01 to 10 makes the render reject (E3668). In a layer, in `overrides`
@@ -686,9 +686,9 @@ out of the server render without the warning, set `overrides: {"<layer id>": {hi
 its id from `layerFilter`.
 
 The first render in a projection of the table writes one warning (`E13208`) for the process. To render the Mercator
-picture with no warning:
+image with no warning:
 
-| Function | What to write for the Mercator picture |
+| Function | What to write for the Mercator image |
 |---|---|
 | `renderToSVG`, `renderToImage` | A style with `projection: {type: 'mercator'}`. |
 | `renderFirstView` | The same, or the option `projection: {type: 'mercator'}`, which takes the place of the projection of the style. |
@@ -721,8 +721,7 @@ each elevation tile, with every paint property of the layer. A `color-relief` la
 draws: each pixel mixes the colors of the two stops of `color-relief-color` around its elevation, and the alpha of the
 image has `color-relief-opacity`.
 
-The images of a hillshade are large, because a hillshade has fine detail that PNG does not compress well:
-[Size and speed](size-and-speed.md#download-size) gives the size of one tile and of a view.
+The images of a hillshade are large, because a hillshade has fine detail that PNG does not compress well.
 
 - An elevation tile follows the rule of a raster tile in the [table of errors](#rendertosvg). When the source is also
   that of 3D terrain, a tile that fails gives the warning E3212 of 3D terrain and is drawn as the part of an ancestor.
@@ -876,7 +875,7 @@ renderFirstView(
 
 Returns a [`FirstViewResult`](#firstviewresult). Its `html` is the first view of a map: the SVG of `renderToSVG`, and
 the attribution in a box at the bottom right. With `controls`, it also contains the map's controls and their style
-sheet. With `controlsOnly: true`, it has no SVG (see [Without the picture](#without-the-picture)). Put `html` into the element
+sheet. With `controlsOnly: true`, it has no SVG (see [Without the image](#without-the-image)). Put `html` into the element
 of the map, which needs a `position` that is not `static`.
 
 The SVG of a first view has coarser shapes than that of `renderToSVG`, because its bytes are in the page. A fill or
@@ -915,15 +914,15 @@ See [Render on the server](../guide/server-rendering.md) for examples.
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `attribution` | `string \| string[] \| false` | the attribution of the sources that a visible layer uses | The attribution as HTML. `false` shows none, also with `controls`. |
-| `colorScheme` | `'auto' \| 'light' \| 'dark'` | `'light'` | The colors of the attribution and the controls, and the scheme of the picture. With `'auto'`, the picture has both schemes (see [`colorScheme: 'auto'`](#colorscheme-auto)). |
+| `colorScheme` | `'auto' \| 'light' \| 'dark'` | `'light'` | The colors of the attribution and the controls, and the scheme of the image. With `'auto'`, the image has both schemes (see [`colorScheme: 'auto'`](#colorscheme-auto)). |
 | `controls` | `ControlSpec[]` | | The controls of the description, for example `[navigation(), scale()]`. With the option (also `[]`), the HTML has these controls and the attribution as markup. See [Controls in the first view](#controls-in-the-first-view). |
 | `locale` | `Record<string, string>` | | The texts of the controls, as `locale` of the description. It has an effect with `controls`. |
 | `nonce` | `string` | | The nonce of a Content Security Policy with `style-src 'nonce-…'`. The position and size of the first view are rules of a style sheet that has it, not `style` attributes. |
 | `minZoom`, `maxZoom` | `number` | `-2`, `22` | The limits of the zoom of the description. At a limit, the zoom button is disabled with `controls`. Without `fitMaxZoom`, `maxZoom` is the highest zoom of the fit to `bounds`. |
 | `projection` | `{type?: string}` | | The projection of the description, which takes the place of the projection of the style. With `{type: 'globe'}`, the render draws the globe and the globe control is on. |
 | `attributionOptions` | `{compact?: boolean; customAttribution?: string \| string[]}` | | The options of the attribution, as `attribution` of the description. It has an effect with `controls`. |
-| `darkModeSelector` | `string` | | A CSS selector that matches an ancestor of the element of the map while the page is dark, for example `'.dark'`. With `colorScheme: 'auto'`, the picture, the attribution and the controls follow it. |
-| `controlsOnly` | `boolean` | `false` | Whether the HTML has only the controls of `controls` and the attribution, with no picture of the view. Without `controls`, it has the attribution only. See [Without the picture](#without-the-picture). |
+| `darkModeSelector` | `string` | | A CSS selector that matches an ancestor of the element of the map while the page is dark, for example `'.dark'`. With `colorScheme: 'auto'`, the image, the attribution and the controls follow it. |
+| `controlsOnly` | `boolean` | `false` | Whether the HTML has only the controls of `controls` and the attribution, with no image of the view. Without `controls`, it has the attribution only. See [Without the image](#without-the-image). |
 
 The HTML keeps only the text and the links to `http` and `https` URLs of the attribution.
 
@@ -941,7 +940,7 @@ The first view writes each built-in control of `controls` as markup in the corne
 it writes the closed button, so the controls keep their places when the map takes over. The list of styles opens only in
 the map. The first view leaves out `custom()` controls.
 
-### Without the picture
+### Without the image
 
 With `controlsOnly: true`, the HTML has the attribution and, with `controls`, the controls and their style sheet, as
 above, and no SVG. Without the option `controls`, the HTML has the attribution in a plain box. With `controls: []`, it has
@@ -951,7 +950,7 @@ The render reads the style, the TileJSON of each source and the header and the m
 the credits and the view. It requests no tile, no GeoJSON file and no image, and `tiles` of the result is empty.
 `resources` lists the files of the sprite. The scale and the compass show the values for the view of the options.
 
-The map removes the markup when it has loaded its first view, as with the picture. Until then the element shows no
+The map removes the markup when it has loaded its first view, as with the image. Until then the element shows no
 map, and the canvas stays hidden. With `controls` (also an empty list), the controls of the map stay hidden too.
 
 ### `colorScheme: 'auto'`
@@ -973,7 +972,7 @@ with a dark color scheme shows the dark scheme from its first paint, and no scri
   controls follow the same selector.
 - The rule is also in `css` of the result, for a page that writes its styles into the head or into a style sheet
   and uses `markup` in place of `html`.
-- When the two schemes do not differ, the picture is the one of `colorScheme: 'light'`, and there is no rule. This is
+- When the two schemes do not differ, the image is the one of `colorScheme: 'light'`, and there is no rule. This is
   also the case when `globalState` sets `color-scheme` for a style that is not a pair.
 
 The second render uses the responses of the first, so the server makes a request once when both schemes need it.
@@ -1064,9 +1063,9 @@ writes its styles into the head or into a style sheet: put `css` there, and `mar
 
 | Rule | When |
 |---|---|
-| The dark scheme of the picture | With `colorScheme: 'auto'`, when the two schemes differ. |
+| The dark scheme of the image | With `colorScheme: 'auto'`, when the two schemes differ. |
 | The style sheet of the controls | With `controls`. |
-| The position and size of the picture and of the credits | With a `nonce`. Without one, they are `style` attributes of `markup`. |
+| The position and size of the image and of the credits | With a `nonce`. Without one, they are `style` attributes of `markup`. |
 
 - The rules belong to one render. They change when the style, the view, the size or the controls change.
 - The map removes `markup` when it takes over. It does not remove rules that the page wrote somewhere else, and they
@@ -1109,7 +1108,7 @@ render and does not check the style.
 | `width`, `height` | `number` | `800`, `500` | The size in CSS pixels that the element has on most screens. |
 | `attribution` | `string \| string[]` | the attribution of the sources | The credits as HTML. `attribution: false` of the description still shows none. |
 | `terrain` | `object \| null` | `terrain` of the description | The 3D terrain of the first view, as `terrain` of [`renderFirstView`](#renderfirstview). `null` renders the first view flat, while the map keeps the terrain of the description. |
-| `controlsOnly` | `boolean` | `false` | Whether the first view has only the controls and the attribution, with no picture of the view. Without `controls`, it has the attribution only. See [Without the picture](#without-the-picture). |
+| `controlsOnly` | `boolean` | `false` | Whether the first view has only the controls and the attribution, with no image of the view. Without `controls`, it has the attribution only. See [Without the image](#without-the-image). |
 
 ## `renderElement`
 
@@ -1152,7 +1151,7 @@ the first view, and the console of the server has the error.
 | `width` | `number` | `800` | The width in CSS pixels that the element has on most screens. |
 | `height` | `number` | `500` | The height in CSS pixels that the element has on most screens. |
 | `attribution` | `string \| string[]` | | The credits to show, when the server must not take them from the sources of the style. |
-| `controlsOnly` | `boolean` | `false` | Whether the first view has only the controls and the attribution, with no picture, as `controlsOnly` of `renderFirstView`. |
+| `controlsOnly` | `boolean` | `false` | Whether the first view has only the controls and the attribution, with no image, as `controlsOnly` of `renderFirstView`. |
 | `terrain` | `object \| null` | | 3D terrain of the first view, as `terrain` of `renderFirstView`. |
 | `attributes` | `Record<string, string>` | | More attributes of the element, by name, for example `{id: 'map', class: 'map', style: 'height:400px'}`. |
 <!-- ref:ElementRenderOptions:end -->
@@ -1285,7 +1284,7 @@ the first view, writes the error to the console of the server, and emits it as `
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `terrain` | `object \| null` | | 3D terrain of the first view, as `terrain` of `renderFirstView`. |
-| `controlsOnly` | `boolean` | `false` | Whether the first view has only the controls and the attribution, with their style sheet, and no picture, as `controlsOnly` of `renderFirstView`. |
+| `controlsOnly` | `boolean` | `false` | Whether the first view has only the controls and the attribution, with their style sheet, and no image, as `controlsOnly` of `renderFirstView`. |
 | `width` | `number` | `800` | The width in CSS pixels that the map has on most screens. |
 | `height` | `number` | `500` | The height in CSS pixels that the map has on most screens. |
 | `overrides` | `false \| Record<string, `[`FirstViewOverrides`](#overrides)`>` | | Changes for the server render, for each id of a style layer, as `overrides` of `renderToSVG`. |
@@ -1311,8 +1310,8 @@ The prop `:attribution="false"` overrides `attribution` and shows none.
 With `ssr: {terrain: null}`, the first view is flat, and the map keeps the 3D terrain of the prop `terrain`. A flat
 first view loads no elevation tiles, so the server answers sooner and sends a smaller page.
 
-The value `'controls'` renders only the controls and the attribution, with their style sheet, and no picture. It is
-short for `{controlsOnly: true}` (see [Without the picture](#without-the-picture)). Another string writes a warning on the
+The value `'controls'` renders only the controls and the attribution, with their style sheet, and no image. It is
+short for `{controlsOnly: true}` (see [Without the image](#without-the-image)). Another string writes a warning on the
 server, and the component renders no first view.
 
 The render uses the props `map-style`, `initial-view`, `view`, `sources`, `layers`, `terrain`, `sprite`, `data`,

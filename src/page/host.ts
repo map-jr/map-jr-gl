@@ -180,7 +180,7 @@ export interface ClusterFeature {
     id?: string | number;
     /** The properties of a point. A cluster has `cluster: true`, `cluster_id`, `point_count` and `point_count_abbreviated`. */
     properties: Record<string, unknown>;
-    /** The position of the point or of the cluster. */
+    /** The position of the point or cluster. */
     geometry: {type: 'Point'; coordinates: [number, number]};
 }
 /**
@@ -196,7 +196,7 @@ export interface View {
     bearing: number;
     /** The pitch in degrees from straight down. */
     pitch: number;
-    /** The roll in degrees, the turn of the camera about its line of sight; a positive roll turns the picture counterclockwise on the screen. */
+    /** The roll in degrees, the turn of the camera about its line of sight. A positive roll turns the map counterclockwise on the screen. */
     roll: number;
     /** The smallest box that contains the visible map, `[[west, south], [east, north]]`. */
     bounds: [[number, number], [number, number]];
@@ -212,7 +212,7 @@ export interface ViewInput {
     /** The pitch in degrees from straight down. */
     pitch?: number;
     /**
-     * The roll in degrees, the turn of the camera about its line of sight; a positive roll turns the picture counterclockwise on the screen, as in MapLibre GL JS.
+     * The roll in degrees, the turn of the camera about its line of sight. A positive roll turns the map counterclockwise on the screen, as in MapLibre GL JS.
      * @default 0
      */
     roll?: number;

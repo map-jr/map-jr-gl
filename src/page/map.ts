@@ -217,7 +217,7 @@ export interface StyleLayer {
     id: string;
     /** The type of the layer, such as `'fill'` or `'symbol'`. */
     type: string;
-    /** The id of the source of the layer. */
+    /** The id of the layer's source. */
     source?: string;
     /** The layer of the vector tile that the layer draws. */
     'source-layer'?: string;

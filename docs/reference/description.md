@@ -230,7 +230,7 @@ to add the source and its layers.
 
 ### Video and canvas
 
-A source of the type `video` or `canvas` has the four corners of its picture on the map in `coordinates`. A `raster` layer
+A source of the type `video` or `canvas` has the four corners of its image on the map in `coordinates`. A `raster` layer
 draws it.
 
 ```js

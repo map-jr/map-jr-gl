@@ -96,7 +96,7 @@ These controls are available:
 | `terrain()` | `TerrainControl` | Turns 3D terrain on and off |
 | `globe()` | `GlobeControl` | Switches between a globe and a flat map |
 | `colorScheme()` | | Switches between a light and a dark map |
-| `styles()` | | Offers a list of styles with pictures |
+| `styles()` | | Offers a list of styles with images |
 
 See [the reference of the controls](../reference/controls.md) to find the options of each control.
 
@@ -319,7 +319,7 @@ CSS custom properties on the map's container, or on one of its ancestors, set th
 }
 ```
 
-`--map-control-size` is the width and height of a button. See [CSS](../reference/css.md#custom-properties) to find the
+`--map-control-size` is the width and height of a button. See [CSS](../reference/css.md#custom-properties-for-controls) to find the
 other properties, which also cover popups and the attribution.
 
 ## Example: your own button on the map
@@ -679,5 +679,5 @@ export default function Control() {
 ## See also
 
 - [Styles and dark mode](color-scheme.md), to add a button for dark mode
-- [Switch between map styles](../examples/styles.md), to let people choose a style from pictures
+- [Switch between map styles](../examples/styles.md), to let people choose a style from images
 - [Use a MapLibre plugin](../examples/plugins.md), to add a control that was written for MapLibre GL JS
