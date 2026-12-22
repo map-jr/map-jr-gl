@@ -1,6 +1,5 @@
 <script setup>
 // A page of a Nuxt app whose nuxt.config.ts has modules: ['@map-jr/map-jr-gl/nuxt'].
-// The map fills its parent element, so give the parent a height.
 import {points} from '@map-jr/map-jr-gl';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
@@ -25,7 +24,9 @@ const showAll = () => map.value.fitBounds(bounds, {fitPadding: 40, duration: 600
 </script>
 
 <template>
-  <MapJr ref="map" :map-style="style" :initial-view="{bounds, fitPadding: 40}" :data="data" :layers="layers" :attribution="{compact: true}" />
+  <div style="height: 400px">
+    <MapJr ref="map" :map-style="style" :initial-view="{bounds, fitPadding: 40}" :data="data" :layers="layers" :attribution="{compact: true}" />
+  </div>
   <p>Move the map, then press Show all landings.</p>
   <button @click="showAll">Show all landings</button>
 </template>

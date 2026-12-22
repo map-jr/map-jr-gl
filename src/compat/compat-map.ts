@@ -225,7 +225,7 @@ export class Map extends CoreMap {
     setLight(light: {anchor?: 'map' | 'viewport'; position?: [number, number, number]; color?: string; intensity?: number}) {
         return this.editStyle(s => { s.light = {...s.light, ...light}; });
     }
-    /** Sets the sky above the horizon and the fog on 3D terrain (the `sky` of the style); `null` removes them. */
+    /** Sets the sky above the horizon and the fog on 3D terrain, or removes them with `null`. */
     setSky(sky?: Record<string, unknown> | null) {
         // As in MapLibre GL JS, removing a sky leaves `sky: null` in the style, and removing none changes nothing.
         return this.editStyle(s => { if (sky) s.sky = {...sky}; else if (s.sky !== undefined) s.sky = null; });
@@ -323,8 +323,7 @@ export class Map extends CoreMap {
         console.warn(`[map-jr-gl] E32148 ${name}: the result was used without \`await\` and was not complete (${had} of ${has} features). Tile data is in a worker. Change\n    const features = map.${name}(...);\nto\n    const features = await map.${name}(...);\n(this also works in MapLibre GL JS). See "Feature queries" in docs/reference/maplibre-differences.md.`);
     }
     /**
-     * Returns the tiles that cover the view as plain objects `{canonical: {z, x, y, key}, wrap, overscaledZ, key}`; MapLibre GL JS
-     * returns `OverscaledTileID` objects. `minzoom` is 0 and `maxzoom` 30 when they are left out.
+     * Returns the tiles that cover the view, as plain objects `{canonical: {z, x, y, key}, wrap, overscaledZ, key}`. `minzoom` is 0 and `maxzoom` 30 when they are left out.
      */
     coveringTiles(o: {tileSize: number, minzoom?: number, maxzoom?: number, roundZoom?: boolean}) {
         return this.tr.tileCover(o.minzoom ?? 0, o.maxzoom ?? 30, o.tileSize, o.roundZoom).map(({z, x, y, w, key}) =>
@@ -410,8 +409,7 @@ export class Map extends CoreMap {
     /** Returns whether the map center follows the ground, `true` unless `setCenterClampedToGround(false)` was called. */
     getCenterClampedToGround() { return !this.unclamped; }
     /**
-     * Sets the vertical field of view of the camera in degrees, as in MapLibre GL JS: the value is clamped to 0.1 to 150,
-     * the zoom stays, and the map fires `movestart`, `move` and `moveend`. The default is 36.87.
+     * Sets the camera's vertical field of view in degrees, from 0.1 to 150. The default is 36.87.
      */
     setVerticalFieldOfView(fov: number, eventData?: EventData) {
         if (!Number.isFinite(fov)) { console.warn(`[map-jr-gl] E1709 setVerticalFieldOfView(${fov}): the field of view is not a number. Pass degrees from 0.1 to 150.`); return this; }
@@ -432,31 +430,27 @@ export class Map extends CoreMap {
     }
     // The debug drawing of MapLibre GL JS (#3075). Its code loads on demand when one of these is first set to true.
     /**
-     * Draws a red line around each tile of one source, as MapLibre GL JS does: of the sources of the visible layers, a source
-     * of vector tiles before others, and of those the one with the deepest tiles. The text with the ID and size of each tile
+     * Draws a red line around each tile, to debug a source. The text with the ID and size of each tile
      * is not drawn.
      * @default false
      */
     get showTileBoundaries() { return !!this.debugDraw.showTileBoundaries; }
     set showTileBoundaries(v: boolean) { this.setDebug('showTileBoundaries', v); }
     /**
-     * Draws the padding of the camera as a line on each side (top red, bottom green, left blue, right magenta) and a cyan
-     * cross at the center of the map, as MapLibre GL JS does.
+     * Draws the padding of the camera and the center of the map, to debug a layout.
      * @default false
      */
     get showPadding() { return !!this.debugDraw.showPadding; }
     set showPadding(v: boolean) { this.setDebug('showPadding', v); }
     /**
-     * Draws the collision boxes of labels and icons, and the collision circles of text along a line: blue where the
-     * label is placed and red where a collision hid it, as MapLibre GL JS does. The boxes are where the last placement put
+     * Draws the collision box of each label and icon: blue where it is shown, and red where another one hides it. The boxes are where the last placement put
      * them, and they move with the next placement.
      * @default false
      */
     get showCollisionBoxes() { return !!this.debugDraw.showCollisionBoxes; }
     set showCollisionBoxes(v: boolean) { this.setDebug('showCollisionBoxes', v); }
     /**
-     * Draws the overdraw view, as MapLibre GL JS does: each fragment that the map draws adds one eighth of white to a black
-     * picture, so a pixel that is drawn eight times or more is white.
+     * Shows how often each pixel is drawn, from black to white.
      * @default false
      */
     get showOverdrawInspector() { return !!this.debugDraw.showOverdrawInspector; }
@@ -469,8 +463,7 @@ export class Map extends CoreMap {
     }
 
     /**
-     * As in MapLibre GL JS, the map calls the function before a frame in which the camera changed and draws the camera
-     * that it returns, when the map draws on the main thread (`renderer: 'main'`). With the worker renderer a jump applies
+     * A function that can change the camera before each frame. It needs `renderer: 'main'`. With the worker renderer a jump applies
      * the function to its camera, as in MapLibre GL JS; during an animation or a gesture the map does not apply what the
      * function returns, goes to that camera when the movement ends, and warns once when the function changes the camera.
      */
@@ -627,8 +620,7 @@ export class Map extends CoreMap {
         console.warn('[map-jr-gl] E210 setTransformCameraUpdate: the function changed the camera of a movement. This library draws that camera only when the movement ends (react-map-gl: onMove did not set viewState to e.viewState). To keep the map in a region, use the option maxBounds.');
     }
     /**
-     * Sets the pitch in degrees above which raster tiles are filtered anisotropically, as in MapLibre GL JS: the far part
-     * of a pitched raster map is then sharper. `null` or `undefined` sets the default, 20. A value outside 0 to 180 throws.
+     * Sets the pitch in degrees above which the far part of a raster map is sharper. `null` or `undefined` sets the default, 20. A value outside 0 to 180 throws.
      */
     setAnisotropicFilterPitch(pitch?: number | null) {
         pitch ??= 20;
@@ -640,7 +632,7 @@ export class Map extends CoreMap {
     /** Returns the pitch in degrees above which raster tiles are filtered anisotropically (20 by default). */
     getAnisotropicFilterPitch() { return this.tr.aniso; }
     /**
-     * Changes the level of detail of the tile cover of a pitched view for one source, or for all sources, as in MapLibre GL JS.
+     * Changes how detailed the tiles far from the camera are in a tilted view, for one source or all.
      * A value below 1 counts as 1.
      */
     setSourceTileLodParams(maxZoomLevelsOnScreen: number, tileCountMaxMinRatio: number, sourceId?: string) {
@@ -663,7 +655,7 @@ export class Map extends CoreMap {
         if (Object.values(this.debugDraw).some(v => v)) this.post({type: 'debug', on: {...this.debugDraw}});
         if (isTimeFrozen()) this.tellNow(now());
     }
-    /** As in MapLibre GL JS, `fn(lngLat, zoom)` returns `{center, zoom}` and replaces the constraint of the camera; null restores it. */
+    /** Sets a function `fn(lngLat, zoom)` that returns the `{center, zoom}` to allow. `null` removes it. */
     setTransformConstrain(fn?: ((lngLat: LngLat, zoom: number) => {center: LngLatLike; zoom: number}) | null) {
         // The engine calls the function on each change of the camera, so it must run on this thread, as a custom layer does.
         if (fn && !this.onMain) {
@@ -711,8 +703,7 @@ export class Map extends CoreMap {
         super.post(c, transfer);
     }
     /**
-     * As in MapLibre GL JS: each event of the map also goes to `parent.fire`, as one object with the fields of `data`
-     * (or of what the function `data` returns), while `parent.listens(type)` is true.
+     * Passes each event of the map to `parent.fire` too, with the fields of `data`.
      */
     setEventedParent(parent?: {fire(e: object): unknown; listens?(type: string): boolean} | null, data?: object | (() => object)) {
         this.parent = parent ? [parent, data] : undefined;
@@ -856,7 +847,7 @@ export class Map extends CoreMap {
     private styleImageNames = new Set<string>();
     private resolver: ((id: string) => void | Promise<void>) | null = null;
     setMissingStyleImageResolver(resolver: ((id: string) => void | Promise<void>) | null) { this.resolver = resolver; return this; }
-    /** Makes an image available to `icon-image` under `name`, and returns a promise of the map; MapLibre GL JS returns the map. The image can be a `StyleImageInterface` whose `data` is a `StyleImageWebGLData`, as in MapLibre GL JS. */
+    /** Adds an image for `icon-image` under `name`, and returns a promise of the map. The image can be a `StyleImageInterface` whose `data` is a `StyleImageWebGLData`, as in MapLibre GL JS. */
     addImage(name: string, image: Parameters<CoreMap['addImage']>[1] | StyleImageInterface, options?: Parameters<CoreMap['addImage']>[2]) {
         const args = [name, image as Parameters<CoreMap['addImage']>[1], options] as const;
         // (Before `onAdd` and the state: as MapLibre GL JS, a mismatch throws at once and changes nothing; #2233.)
@@ -1015,7 +1006,7 @@ export class Map extends CoreMap {
     /** Removes a style layer, as in MapLibre GL JS. */
     removeLayer(id: string) { this.customs?.delete(id); return super.removeLayer(id); }
     private styleUrl: string | null = null;
-    /** The URL given as the option `style` or to the latest call of `setStyle`, as it was written; `null` when that was an object or nothing. */
+    /** The URL of the style, or `null` when the style is an object. */
     getStyleUrl() { return this.styleUrl; }
     /** Whether the map has a listener for the event `type`, a listener for a layer included. */
     listens(type: string): boolean { return !!this.listeners[type]?.length || this.layerListeners.some(l => l.type === type) || !!this.parent?.[0].listens?.(type); }
@@ -1108,8 +1099,7 @@ export class Map extends CoreMap {
     /** True while the events of a jump to which the function of `setTransformCameraUpdate` was applied fire. */
     declare private ownJump?: boolean;
     /**
-     * As in MapLibre GL JS, a movement that runs ends during the call, with its end events and no `move`, and a gesture
-     * ends too: an ease during it fires its end events, then `dragend` fires. The reports of the engine up to
+     * Stops a running movement and the current gesture. The reports of the engine up to
      * this command fire no events.
      */
     override stop() {
@@ -1159,8 +1149,7 @@ export class Map extends CoreMap {
         this.preloadMs = this.isMoving() || this.gesturing?.() ? undefined : preload === true ? 1000 : typeof preload === 'number' && preload > 0 ? preload : undefined;
     }
     /**
-     * Requests the tiles of a view before the camera goes there, so that a later move to that view draws its tiles in its first
-     * frame. MapLibre GL JS has no such method (#4114). The view has the fields of `jumpTo`, or `bounds` with the `padding`
+     * Loads the tiles of a view before the camera goes there. MapLibre GL JS has no such method (#4114). The view has the fields of `jumpTo`, or `bounds` with the `padding`
      * and `maxZoom` of the fit as in `fitBounds`; a missing field keeps the value of the current camera. The map requests at
      * most 64 tiles over all sources and keeps them until the next move by a call, or until the next call of `preload`.
      * @param options `timeout` is the longest wait in milliseconds (default 5000).
@@ -1328,7 +1317,7 @@ export class Map extends CoreMap {
         return {center: new LngLat(tr.lng, tr.lat), zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, padding,
             isPaddingEqual: (p: PaddingInput) => { const [t, r, b, l] = sides(p); return t === padding.top && r === padding.right && b === padding.bottom && l === padding.left; }};
     }
-    /** The camera that wrappers compare their state with (`transform`); MapLibre GL JS 6 has this name, and 5 has `_getTransformForUpdate`. */
+    /** The camera that wrappers such as react-map-gl read. */
     getTransformForUpdate() { return this.transform; }
     _getTransformForUpdate() { return this.transform; }
     /** `_stop(true)` is how wrappers stop the camera while they keep gestures; here it is `stop()`. */
@@ -1360,9 +1349,9 @@ export class Map extends CoreMap {
     addSprite(id: string, url: string) { return this.setSprite([...this.getSprite().filter((s: {id: string}) => s.id !== id), {id, url}]); }
     /** Removes the sprite sheet with this id from the style. */
     removeSprite(id: string) { const rest = this.getSprite().filter((s: {id: string}) => s.id !== id); return this.setSprite(rest.length ? rest : null); }
-    /** Returns the URL of the glyph files of the style, or `null` when the style has none. */
+    /** Returns the `glyphs` URL of the style, or `null`. */
     getGlyphs(): string | null { return this.rawStyle?.glyphs ?? null; }
-    /** Sets the URL of the glyph files of the style. The map loads them from this URL. */
+    /** Sets the `glyphs` URL of the style. The map loads them from this URL. */
     setGlyphs(url: string | null) { return this.editStyle(s => { if (url) s.glyphs = url; else delete s.glyphs; }); }
     /**
      * As in MapLibre GL JS, a vector, raster or raster-dem source has `setTiles(tiles)` and `setUrl(url)` (a TileJSON
@@ -1437,7 +1426,7 @@ export class Map extends CoreMap {
         }
         return {pixelRatio: i[1].pixelRatio ?? 1, sdf: false, ...i[1], data};
     }
-    /** Returns the names of the images that the map has: the icons of the sprites of the style (`<id>:name` for a sprite that is not `default`) and the images that `addImage` added. */
+    /** Returns the names of all images: the icons of each sprite, and the images from `addImage`. */
     listImages() { return [...new Set([...this.spriteNames, ...this.imageNames])]; }
     /** Fetches and decodes the image at a URL, and returns a promise of `{data}` with an `ImageBitmap`, as in MapLibre GL JS. */
     async loadImage(url: string) {
@@ -1465,8 +1454,7 @@ export class Map extends CoreMap {
     }
     private geoKept = new globalThis.Map<string, {from: string; data?: object}>();
     /**
-     * Returns the features of a source in the tiles of the present view, as an array that is also a promise; MapLibre GL JS
-     * returns only the array. The features are all the features of those tiles, as in MapLibre GL JS, and
+     * Returns a promise of the source's features in the current view. The features are all the features of those tiles, as in MapLibre GL JS, and
      * also
      * those that no layer draws and those outside the view. As with `queryRenderedFeatures`, the result is an array
      * that can also be awaited: at once it has the features of a GeoJSON source whose data the page has (clusters too),
@@ -1516,8 +1504,7 @@ export class Map extends CoreMap {
     }
 
     /**
-     * Returns the features that the style layers draw at a point or in a box of the screen, the top layer first, as an
-     * array that is also a promise; MapLibre GL JS returns only the array. With no geometry, the box is the whole map.
+     * Returns a promise of the features at a point or in a box of the screen, with the top layer first. With no geometry, the box is the whole map.
      * The arguments and the features are those of MapLibre GL JS.
      *
      * The tile data is in a worker, so the complete result is a promise: `await map.queryRenderedFeatures(...)`.

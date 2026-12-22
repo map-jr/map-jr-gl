@@ -1,4 +1,3 @@
-// The map fills its parent element, so give the parent a height.
 import {useEffect, useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 
@@ -40,8 +39,10 @@ export default function Animation() {
     return () => clearInterval(timer);
   }, []);
   return <>
-    <MapJr mapStyle={style} initialView={{center: start, zoom: 16}} sources={sources} layers={layers} animations={animations}
-      data={{me: here, route}} follow={following ? FOLLOW : null} attribution={{compact: true}} onFollowEnd={() => setFollowing(false)} />
+    <div style={{height: 400}}>
+      <MapJr mapStyle={style} initialView={{center: start, zoom: 16}} sources={sources} layers={layers} animations={animations}
+        data={{me: here, route}} follow={following ? FOLLOW : null} attribution={{compact: true}} onFollowEnd={() => setFollowing(false)} />
+    </div>
     {!following && <button onClick={() => setFollowing(true)}>Follow</button>}
   </>;
 }

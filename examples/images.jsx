@@ -1,4 +1,3 @@
-// The map fills its parent element, so give the parent a height.
 import {MapJr} from '@map-jr/map-jr-gl/react';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
@@ -28,5 +27,9 @@ const additions = {
 };
 
 export default function Images() {
-  return <MapJr mapStyle={style} initialView={{center: [-74.006, 40.7175], zoom: 12.7}} attribution={{compact: true}} images={images} {...additions} />;
+  return (
+    <div style={{height: 400}}>
+      <MapJr mapStyle={style} initialView={{center: [-74.006, 40.7175], zoom: 12.7}} attribution={{compact: true}} images={images} {...additions} />
+    </div>
+  );
 }

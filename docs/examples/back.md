@@ -170,7 +170,6 @@ readout.textContent = 'Click a ferry landing to zoom in.';
 
 ```vue [Vue]
 <script setup>
-// The map fills its parent element, so give the parent a height.
 import {ref, shallowRef, useTemplateRef} from 'vue';
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 import {points} from '@map-jr/map-jr-gl';
@@ -239,16 +238,18 @@ function goBack() {
 </script>
 
 <template>
-  <MapJr
-    ref="map"
-    :map-style="style"
-    v-model:view="view"
-    :data="data"
-    :layers="layers"
-    :interactive-layers="['landings']"
-    :attribution="{compact: true}"
-    @click="zoomTo"
-  />
+  <div style="height: 400px">
+    <MapJr
+      ref="map"
+      :map-style="style"
+      v-model:view="view"
+      :data="data"
+      :layers="layers"
+      :interactive-layers="['landings']"
+      :attribution="{compact: true}"
+      @click="zoomTo"
+    />
+  </div>
   <p>
     {{
       last
@@ -263,7 +264,6 @@ function goBack() {
 **React**
 
 ```jsx [React]
-// The map fills its parent element, so give the parent a height.
 import {useRef, useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 import {points} from '@map-jr/map-jr-gl';
@@ -333,17 +333,19 @@ export default function Back() {
 
   return (
     <>
-      <MapJr
-        ref={map}
-        mapStyle={style}
-        view={view}
-        onViewChange={setView}
-        data={data}
-        layers={layers}
-        interactiveLayers={['landings']}
-        attribution={{compact: true}}
-        onClick={zoomTo}
-      />
+      <div style={{height: 400}}>
+        <MapJr
+          ref={map}
+          mapStyle={style}
+          view={view}
+          onViewChange={setView}
+          data={data}
+          layers={layers}
+          interactiveLayers={['landings']}
+          attribution={{compact: true}}
+          onClick={zoomTo}
+        />
+      </div>
       <p>
         {last
           ? `${last.name}. Press Back to return.`

@@ -4,30 +4,10 @@
     "comments": 74,
     "findings": 118
   },
-  "docs/reference/exports.md": {
-    "words": 2602,
-    "comments": 60,
-    "findings": 55
-  },
-  "docs/reference/map.md": {
-    "words": 4104,
-    "comments": 14,
-    "findings": 73
-  },
-  "docs/reference/maplibre-compat.md": {
-    "words": 2623,
-    "comments": 0,
-    "findings": 70
-  },
   "docs/reference/maplibre-differences.md": {
     "words": 26095,
     "comments": 0,
     "findings": 469
-  },
-  "docs/reference/nuxt.md": {
-    "words": 3524,
-    "comments": 49,
-    "findings": 75
   },
   "docs/reference/server.md": {
     "words": 11390,

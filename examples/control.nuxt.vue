@@ -1,6 +1,5 @@
 <script setup>
 // A page of a Nuxt app whose nuxt.config.ts has modules: ['@map-jr/map-jr-gl/nuxt'].
-// The map fills its parent element, so give the parent a height.
 
 const styles = ['elevation-zero', 'openfreemap-positron', 'openfreemap-dark'];
 const current = ref(0);
@@ -14,8 +13,10 @@ onMounted(() => {
 </script>
 
 <template>
-  <MapJr :map-style="`https://styles.map-jr.org/1/${styles[current]}.json`" :initial-view="{center: [-74.0065, 40.7085], zoom: 13}"
-    :controls="controls" :attribution="{compact: true}" />
+  <div style="height: 400px">
+    <MapJr :map-style="`https://styles.map-jr.org/1/${styles[current]}.json`" :initial-view="{center: [-74.0065, 40.7085], zoom: 13}"
+      :controls="controls" :attribution="{compact: true}" />
+  </div>
   <p>Style: {{ styles[current] }}</p>
   <Teleport v-if="corner" :to="corner">
     <button style="padding:6px 12px;border:0;border-radius:16px;background:#fff;color:#222;font:13px system-ui,sans-serif;box-shadow:0 1px 4px #0004;cursor:pointer" @click="current = (current + 1) % styles.length">Next style</button>

@@ -1,4 +1,3 @@
-// The map fills its parent element, so give the parent a height.
 import proj4 from 'proj4';
 import {addProjection} from '@map-jr/map-jr-gl';
 import {MapJr} from '@map-jr/map-jr-gl/react';
@@ -32,11 +31,13 @@ const controls = [navigation()];
 
 export default function PolarMap() {
   return (
-    <MapJr
-      mapStyle={style}
-      initialView={initialView}
-      controls={controls}
-      attribution={{compact: true}}
-    />
+    <div style={{height: 400}}>
+      <MapJr
+        mapStyle={style}
+        initialView={initialView}
+        controls={controls}
+        attribution={{compact: true}}
+      />
+    </div>
   );
 }

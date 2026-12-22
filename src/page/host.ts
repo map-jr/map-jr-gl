@@ -243,8 +243,7 @@ export interface MoveToOptions extends InitialView {
      */
     fly?: boolean | FlyOptions;
     /**
-     * How long the camera waits at the start, in milliseconds, for the tiles of the end view (and, for a flight, the coarse
-     * tiles of its path); `true` waits up to 1000 ms, and `false` does not wait. The camera starts when those tiles have
+     * The longest time that the camera waits at the start for the tiles of the end view, in milliseconds. `true` is 1000. The camera starts when those tiles have
      * arrived, or after this time. A move that ends a running move or gesture does not wait.
      * @default false
      */
@@ -720,7 +719,7 @@ export interface OverlayOptions {
      */
     closeOnClick?: boolean;
     /**
-     * Whether the user can drag the element, with the mouse, a finger, a pen or the arrow keys (1 pixel, 10 with Shift) while it has the focus. A popup cannot be dragged. To keep a dropped element in place across updates, pass its
+     * Whether the user can drag the element. The arrow keys move it while it has the focus. A popup cannot be dragged. To keep a dropped element in place across updates, pass its
      * new position to `lngLat` in `onDragEnd`.
      * @default false
      */
@@ -963,7 +962,7 @@ export interface MapInstance {
     getResolvedDescription(): MapDescription;
     /** Removes the map, its controls and its overlays from the page. A pending `toBlob` or `once` rejects. */
     destroy(): void;
-    /** A store of the state of the map (`MapState`): `state.get()` returns it, and `state.subscribe(fn)` calls `fn` at each change. */
+    /** The map's state: `state.get()` returns it, and `state.subscribe(fn)` calls `fn` at each change. */
     readonly state: Readable<MapState>;
     /**
      * Returns the features that the style layers render at a place, the top one first.
@@ -973,8 +972,8 @@ export interface MapInstance {
      */
     queryFeatures(at?: FeaturePlace | FeatureOptions, options?: FeatureOptions): Promise<RenderedFeature[]>;
     /**
-     * Returns the features of the tile data of a source, with no need of a style layer. A position need not be in the view.
-     * @param sourceId The id of a source of the style or of `sources`.
+     * Returns the features in the data of a source, also features that no layer draws. A position need not be in the view.
+     * @param sourceId The id of a source in the style or in `sources`.
      * @param at A point of the screen or a position, or nothing for the tiles of the view. The options can be passed here instead, and `options` is then ignored.
      * @param options `sourceLayers`, `filter`, `radius` (CSS pixels), `geometry` and `zoom`.
      * @returns A promise of the features.
@@ -1001,19 +1000,19 @@ export interface MapInstance {
     /**
      * Calls `listener` with the result of `querySource` now and again each time that the result changes. The forms are
      * `watchSource(sourceId, listener)`, `watchSource(sourceId, options, listener)` and `watchSource(sourceId, at, options, listener)`.
-     * @param sourceId The id of a source of the style or of `sources`.
+     * @param sourceId The id of a source in the style or in `sources`.
      * @param listener Called with the features at the start and after each change of the result.
      * @returns A function that stops the calls.
      */
     watchSource(sourceId: string, listener: (features: QueriedFeature[]) => void): () => void;
     /**
-     * @param sourceId The id of a source of the style or of `sources`.
+     * @param sourceId The id of a source in the style or in `sources`.
      * @param options The options of `querySource`.
      * @param listener Called with the features at the start and after each change of the result.
      */
     watchSource(sourceId: string, options: SourceOptions, listener: (features: QueriedFeature[]) => void): () => void;
     /**
-     * @param sourceId The id of a source of the style or of `sources`.
+     * @param sourceId The id of a source in the style or in `sources`.
      * @param at A place as for `querySource`, or `undefined` for the tiles of the view.
      * @param options The options of `querySource`.
      * @param listener Called with the features at the start and after each change of the result.
@@ -1022,33 +1021,32 @@ export interface MapInstance {
     /**
      * Merges `state` into the feature state of one feature, which `feature-state` expressions read. The map keeps the state,
      * also after a new `style`, until it is removed.
-     * @param target `id` is the `id` of the feature; `sourceLayer` is required for a vector source.
+     * @param target `id` is the `id` of the feature. A vector source also needs `sourceLayer`.
      * @param state The keys and values to set.
      */
     setFeatureState(target: {source: string; sourceLayer?: string; id: number | string}, state: Record<string, unknown>): void;
     /**
-     * Removes one key of the feature state of a feature, or its whole state when `key` is left out.
+     * Removes one key of a feature's state, or its whole state when `key` is left out.
      * @param target Without `id`, the state of all features of the source is removed.
      * @param key The key to remove. Without it, the whole state is removed.
      */
     removeFeatureState(target: {source: string; sourceLayer?: string; id?: number | string}, key?: string): void;
     /**
-     * Returns the height of the ground at a position (`[lng, lat]`) or a point of the screen, read from the elevation tiles
-     * of a `raster-dem` source of the style. The `exaggeration` of the terrain does not change it.
+     * Returns the height of the ground at a position (`[lng, lat]`) or a point of the screen, from the style's `raster-dem` source. The `exaggeration` of the terrain does not change it.
      * @param at A position, `[lng, lat]`, or a point of the screen, `{x, y}` in CSS pixels.
      * @param options `source` is the ID of the `raster-dem` source (default the first one of the style), and `zoom` is the zoom level of its tile (default its `maxzoom`).
      * @returns A promise of the height in meters, or of `null` when the tile has no data. It rejects when the style has no `raster-dem` source, or none with the ID of `options.source`.
      */
     queryElevation(at: Position | {x: number; y: number}, options?: {source?: string; zoom?: number}): Promise<number | null>;
     /**
-     * Returns the elevation profile of a route, read from the tiles of a `raster-dem` source of the style, also the tiles outside the view.
+     * Returns the elevation profile of a route, also outside the view.
      * @param at A GeoJSON `LineString`.
      * @param options `source` is the ID of the `raster-dem` source (default the first one of the style), and the other fields are those of `MapElevationOptions`.
-     * @returns A promise of an `ElevationProfile`. It rejects when the style has no `raster-dem` source, none with the ID of `options.source`, or did not load, when `options.signal` aborts, when every tile failed, and when the map is destroyed first.
+     * @returns A promise of the profile. It rejects when the style has no `raster-dem` source, when every tile failed, and when the map is destroyed first.
      */
     queryElevation(at: {type: 'LineString'; coordinates: readonly Position[]}, options?: MapElevationOptions): Promise<ElevationProfile>;
     /**
-     * Returns the height of the ground at each position of a list, read from the tiles of a `raster-dem` source of the style, also the tiles outside the view.
+     * Returns the height of the ground at each position of a list, also outside the view.
      * @param at A list of positions, `[lng, lat]`.
      * @param options `source` is the ID of the `raster-dem` source (default the first one of the style), and the other fields are those of `MapElevationOptions`.
      * @returns A promise of a list of heights in meters (`null` where a tile has no data), with `attribution` and `errors`. It rejects in the cases of the form for a `LineString`.
@@ -1103,8 +1101,7 @@ export interface MapInstance {
      * movement of the camera by `moveTo`, `fitBounds` or `view`, or until the next call of `preload`. A gesture does not end the hold.
      * @param view Where the camera will go, as in `moveTo`.
      * @param options `timeout` is the longest wait in milliseconds (default 5000). The tiles that have not arrived then stay on their way.
-     * @returns A promise of `true` when the tiles have arrived (or failed), and `false` after `timeout`, or when a newer
-     *   `preload`, a movement by a call or the removal of the map came first. It does not reject.
+     * @returns A promise of `true` when the tiles have arrived, and of `false` after `timeout` or when another move or `preload` came first. It does not reject.
      */
     preload(view: InitialView, options?: {timeout?: number}): Promise<boolean>;
     /**
@@ -1124,8 +1121,7 @@ export interface MapInstance {
      */
     unproject(point: {x: number; y: number}): [number, number];
     /**
-     * Places an element of the page at a position of the map, as a marker, a label or a popup; the element moves with
-     * the map. For many points, a symbol layer in `layers` renders much faster.
+     * Places an HTML element at a position on the map, as a marker, a label or a popup. For many points, a symbol layer in `layers` renders much faster.
      * @param element The element to place.
      * @param options The position of the element, and whether it is a popup or can be dragged.
      * @returns An overlay with `update`, `patch` and `remove`.

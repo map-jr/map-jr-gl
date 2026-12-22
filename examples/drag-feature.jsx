@@ -1,4 +1,3 @@
-// The map fills its parent element, so give the parent a height.
 import {useMemo, useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 
@@ -18,11 +17,13 @@ export default function DragFeature() {
   }
 
   return (
-    <MapJr
-      mapStyle={style} initialView={{center: position, zoom: 14}} attribution={{compact: true}}
-      data={data} layers={layers} interactiveLayers={interactiveLayers} onFeatureDrag={drag}
-    >
-      <p className="note">{dragging ? 'Moving' : 'Drag the dot.'} It is at {position[0].toFixed(5)}, {position[1].toFixed(5)}</p>
-    </MapJr>
+    <div style={{height: 400}}>
+      <MapJr
+        mapStyle={style} initialView={{center: position, zoom: 14}} attribution={{compact: true}}
+        data={data} layers={layers} interactiveLayers={interactiveLayers} onFeatureDrag={drag}
+      >
+        <p className="note">{dragging ? 'Moving' : 'Drag the dot.'} It is at {position[0].toFixed(5)}, {position[1].toFixed(5)}</p>
+      </MapJr>
+    </div>
   );
 }

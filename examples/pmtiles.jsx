@@ -1,4 +1,3 @@
-// The map fills its parent element, so give the parent a height.
 import {useRef, useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 
@@ -23,15 +22,17 @@ export default function Boundaries() {
 
   return (
     <>
-      <MapJr
-        ref={map}
-        mapStyle={style}
-        initialView={initialView}
-        sources={sources}
-        layers={layers}
-        attribution={{compact: true}}
-        onClick={showNames}
-      />
+      <div style={{height: 400}}>
+        <MapJr
+          ref={map}
+          mapStyle={style}
+          initialView={initialView}
+          sources={sources}
+          layers={layers}
+          attribution={{compact: true}}
+          onClick={showNames}
+        />
+      </div>
       <p>{names || 'Click the map to see the country and the state.'}</p>
     </>
   );

@@ -166,7 +166,6 @@ select.addEventListener('change', () => show(times[select.value]));
 
 ```vue [Vue]
 <script setup>
-// The map fills its parent element, so give the parent a height.
 import {ref} from 'vue';
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 import {navigation} from '@map-jr/map-jr-gl/controls';
@@ -221,24 +220,26 @@ const time = ref('day');
 </script>
 
 <template>
-  <MapJr
-    :map-style="style"
-    :sky="times[time].sky"
-    :light="times[time].light"
-    :initial-view="{
-      center: [-74.013, 40.706],
-      zoom: 15.5,
-      pitch: 75,
-      bearing: 30,
-    }"
-    :max-pitch="85"
-    :controls="[navigation()]"
-    :attribution="{compact: true}"
-  >
-    <select v-model="time" aria-label="Time of day">
-      <option v-for="(_, name) in times" :key="name">{{ name }}</option>
-    </select>
-  </MapJr>
+  <div style="height: 400px">
+    <MapJr
+      :map-style="style"
+      :sky="times[time].sky"
+      :light="times[time].light"
+      :initial-view="{
+        center: [-74.013, 40.706],
+        zoom: 15.5,
+        pitch: 75,
+        bearing: 30,
+      }"
+      :max-pitch="85"
+      :controls="[navigation()]"
+      :attribution="{compact: true}"
+    >
+      <select v-model="time" aria-label="Time of day">
+        <option v-for="(_, name) in times" :key="name">{{ name }}</option>
+      </select>
+    </MapJr>
+  </div>
 </template>
 ```
 
@@ -247,8 +248,7 @@ const time = ref('day');
 ```vue [Nuxt]
 <script setup>
 // A page of a Nuxt app whose nuxt.config.ts has modules:
-// ['@map-jr/map-jr-gl/nuxt']. The map fills its parent element, so give the
-// parent a height.
+// ['@map-jr/map-jr-gl/nuxt'].
 
 const style = 'https://styles.map-jr.org/1/openfreemap-liberty.json';
 // The light position is [distance, direction, angle from above], in degrees.
@@ -300,31 +300,32 @@ const time = ref('day');
 </script>
 
 <template>
-  <MapJr
-    :map-style="style"
-    :sky="times[time].sky"
-    :light="times[time].light"
-    :initial-view="{
-      center: [-74.013, 40.706],
-      zoom: 15.5,
-      pitch: 75,
-      bearing: 30,
-    }"
-    :max-pitch="85"
-    :controls="[navigationControl()]"
-    :attribution="{compact: true}"
-  >
-    <select v-model="time" aria-label="Time of day">
-      <option v-for="(_, name) in times" :key="name">{{ name }}</option>
-    </select>
-  </MapJr>
+  <div style="height: 400px">
+    <MapJr
+      :map-style="style"
+      :sky="times[time].sky"
+      :light="times[time].light"
+      :initial-view="{
+        center: [-74.013, 40.706],
+        zoom: 15.5,
+        pitch: 75,
+        bearing: 30,
+      }"
+      :max-pitch="85"
+      :controls="[navigationControl()]"
+      :attribution="{compact: true}"
+    >
+      <select v-model="time" aria-label="Time of day">
+        <option v-for="(_, name) in times" :key="name">{{ name }}</option>
+      </select>
+    </MapJr>
+  </div>
 </template>
 ```
 
 **React**
 
 ```jsx [React]
-// The map fills its parent element, so give the parent a height.
 import {useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 import {navigation} from '@map-jr/map-jr-gl/controls';
@@ -386,25 +387,27 @@ const controls = [navigation()];
 export default function Sky() {
   const [time, setTime] = useState('day');
   return (
-    <MapJr
-      mapStyle={style}
-      sky={times[time].sky}
-      light={times[time].light}
-      initialView={initialView}
-      maxPitch={85}
-      controls={controls}
-      attribution={{compact: true}}
-    >
-      <select
-        aria-label="Time of day"
-        value={time}
-        onChange={e => setTime(e.target.value)}
+    <div style={{height: 400}}>
+      <MapJr
+        mapStyle={style}
+        sky={times[time].sky}
+        light={times[time].light}
+        initialView={initialView}
+        maxPitch={85}
+        controls={controls}
+        attribution={{compact: true}}
       >
-        {Object.keys(times).map(name => (
-          <option key={name}>{name}</option>
-        ))}
-      </select>
-    </MapJr>
+        <select
+          aria-label="Time of day"
+          value={time}
+          onChange={e => setTime(e.target.value)}
+        >
+          {Object.keys(times).map(name => (
+            <option key={name}>{name}</option>
+          ))}
+        </select>
+      </MapJr>
+    </div>
   );
 }
 ```

@@ -1,4 +1,3 @@
-// The map fills its parent element, so give the parent a height.
 import {useEffect, useMemo, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {MapJr} from '@map-jr/map-jr-gl/react';
@@ -15,8 +14,10 @@ export default function Control() {
   const controls = useMemo(() => corner ? [navigation(), custom({key: 'next-style', position: 'top-left', element: corner})] : [navigation()], [corner]);
 
   return <>
-    <MapJr mapStyle={`https://styles.map-jr.org/1/${styles[current]}.json`} initialView={{center: [-74.0065, 40.7085], zoom: 13}}
-      controls={controls} attribution={{compact: true}} />
+    <div style={{height: 400}}>
+      <MapJr mapStyle={`https://styles.map-jr.org/1/${styles[current]}.json`} initialView={{center: [-74.0065, 40.7085], zoom: 13}}
+        controls={controls} attribution={{compact: true}} />
+    </div>
     <p>Style: {styles[current]}</p>
     {corner && createPortal(<button style={button} onClick={() => setCurrent((current + 1) % styles.length)}>Next style</button>, corner)}
   </>;

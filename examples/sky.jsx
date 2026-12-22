@@ -1,4 +1,3 @@
-// The map fills its parent element, so give the parent a height.
 import {useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 import {navigation} from '@map-jr/map-jr-gl/controls';
@@ -26,20 +25,22 @@ const controls = [navigation()];
 export default function Sky() {
   const [time, setTime] = useState('day');
   return (
-    <MapJr
-      mapStyle={style}
-      sky={times[time].sky}
-      light={times[time].light}
-      initialView={initialView}
-      maxPitch={85}
-      controls={controls}
-      attribution={{compact: true}}
-    >
-      <select aria-label="Time of day" value={time} onChange={e => setTime(e.target.value)}>
-        {Object.keys(times).map(name => (
-          <option key={name}>{name}</option>
-        ))}
-      </select>
-    </MapJr>
+    <div style={{height: 400}}>
+      <MapJr
+        mapStyle={style}
+        sky={times[time].sky}
+        light={times[time].light}
+        initialView={initialView}
+        maxPitch={85}
+        controls={controls}
+        attribution={{compact: true}}
+      >
+        <select aria-label="Time of day" value={time} onChange={e => setTime(e.target.value)}>
+          {Object.keys(times).map(name => (
+            <option key={name}>{name}</option>
+          ))}
+        </select>
+      </MapJr>
+    </div>
   );
 }

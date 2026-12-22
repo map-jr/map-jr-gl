@@ -1,4 +1,3 @@
-// The map fills its parent element, so give the parent a height.
 import {useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 
@@ -36,7 +35,9 @@ export default function Shields() {
   }
 
   return <>
-    <MapJr mapStyle={style} initialView={{center: [-74.0, 40.75], zoom: 10.5}} images={images} attribution={{compact: true}} onStyleimagemissing={addShield} />
+    <div style={{height: 400}}>
+      <MapJr mapStyle={style} initialView={{center: [-74.0, 40.75], zoom: 10.5}} images={images} attribution={{compact: true}} onStyleimagemissing={addShield} />
+    </div>
     <p>{Object.keys(images).length} shields made so far</p>
   </>;
 }

@@ -422,7 +422,6 @@ readout.textContent = 'Move the map, then press Show all landings.';
 
 ```vue [Vue]
 <script setup>
-// The map fills its parent element, so give the parent a height.
 import {useTemplateRef} from 'vue';
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 import {points} from '@map-jr/map-jr-gl';
@@ -473,14 +472,16 @@ const showAll = () =>
 </script>
 
 <template>
-  <MapJr
-    ref="map"
-    :map-style="style"
-    :initial-view="{bounds, fitPadding: 40}"
-    :data="data"
-    :layers="layers"
-    :attribution="{compact: true}"
-  />
+  <div style="height: 400px">
+    <MapJr
+      ref="map"
+      :map-style="style"
+      :initial-view="{bounds, fitPadding: 40}"
+      :data="data"
+      :layers="layers"
+      :attribution="{compact: true}"
+    />
+  </div>
   <p>Move the map, then press Show all landings.</p>
   <button @click="showAll">Show all landings</button>
 </template>
@@ -489,7 +490,6 @@ const showAll = () =>
 **React**
 
 ```jsx [React]
-// The map fills its parent element, so give the parent a height.
 import {useRef} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 import {points} from '@map-jr/map-jr-gl';
@@ -538,14 +538,16 @@ export default function Fit() {
   const map = useRef(null);
   return (
     <>
-      <MapJr
-        ref={map}
-        mapStyle={style}
-        initialView={{bounds, fitPadding: 40}}
-        data={data}
-        layers={layers}
-        attribution={{compact: true}}
-      />
+      <div style={{height: 400}}>
+        <MapJr
+          ref={map}
+          mapStyle={style}
+          initialView={{bounds, fitPadding: 40}}
+          data={data}
+          layers={layers}
+          attribution={{compact: true}}
+        />
+      </div>
       <p>Move the map, then press Show all landings.</p>
       <button
         onClick={() =>

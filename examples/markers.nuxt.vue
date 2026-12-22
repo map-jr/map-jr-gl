@@ -1,6 +1,5 @@
 <script setup>
 // A page of a Nuxt app whose nuxt.config.ts has modules: ['@map-jr/map-jr-gl/nuxt'].
-// The map fills its parent element, so give the parent a height.
 import {points} from '@map-jr/map-jr-gl';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
@@ -29,17 +28,19 @@ const selected = shallowRef(null);
 </script>
 
 <template>
-  <MapJr
-    :map-style="style"
-    :initial-view="{center: NYC, zoom: 11.4}"
-    :images="{dot, pin}"
-    :data="data"
-    :layers="layers"
-    :interactive-layers="['pins', 'dots-below-pins', 'dots']"
-    @click="e => selected = e.features[0] ?? null"
-  >
-    <MapOverlay v-if="selected" :lng-lat="selected.geometry.coordinates" :offset="[0, selected.layer.id === 'pins' ? -30 : -6]" popup @close="selected = null">
-      Marker at {{ selected.geometry.coordinates.map(v => v.toFixed(3)).join(', ') }}
-    </MapOverlay>
-  </MapJr>
+  <div style="height: 400px">
+    <MapJr
+      :map-style="style"
+      :initial-view="{center: NYC, zoom: 11.4}"
+      :images="{dot, pin}"
+      :data="data"
+      :layers="layers"
+      :interactive-layers="['pins', 'dots-below-pins', 'dots']"
+      @click="e => selected = e.features[0] ?? null"
+    >
+      <MapOverlay v-if="selected" :lng-lat="selected.geometry.coordinates" :offset="[0, selected.layer.id === 'pins' ? -30 : -6]" popup @close="selected = null">
+        Marker at {{ selected.geometry.coordinates.map(v => v.toFixed(3)).join(', ') }}
+      </MapOverlay>
+    </MapJr>
+  </div>
 </template>

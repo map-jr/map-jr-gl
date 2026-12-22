@@ -1,4 +1,3 @@
-// The map fills its parent element, so give the parent a height.
 import {useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 import {plugin} from '@map-jr/map-jr-gl/maplibre-compat';
@@ -36,11 +35,13 @@ export default function Trips() {
   // The state keeps the same plugin for every render.
   const [plugins] = useState(createPlugins);
   return (
-    <MapJr
-      mapStyle={style}
-      initialView={initialView}
-      attribution={{compact: true}}
-      plugins={plugins}
-    />
+    <div style={{height: 400}}>
+      <MapJr
+        mapStyle={style}
+        initialView={initialView}
+        attribution={{compact: true}}
+        plugins={plugins}
+      />
+    </div>
   );
 }

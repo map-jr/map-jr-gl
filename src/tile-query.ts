@@ -79,7 +79,7 @@ export interface SourceFeature {
     type: 'Feature';
     /** The id of the feature in the tile, or the property that `promoteId` of the source names. */
     id?: number | string;
-    /** In longitude and latitude, the piece of the feature in its tile; `null` without `geometry: true`. */
+    /** The part of the feature in its tile, in longitude and latitude, or `null` without `geometry: true`. */
     geometry: Exclude<GeoJSONGeometry, {type: 'GeometryCollection'}> | null;
     /** The properties of the feature. */
     properties: Record<string, unknown>;
@@ -127,7 +127,7 @@ export type Elevations = (number | null)[] & TileQueryInfo;
 
 /** The result of `queryElevation` for a `LineString`. */
 export interface ElevationProfile extends TileQueryInfo {
-    /** `[lng, lat, elevation]` for each sample; the height is `null` where the tile has no data. */
+    /** `[lng, lat, elevation]` for each sample. The elevation is `null` where the source has no data. */
     positions: [number, number, number | null][];
     /** The distance in meters of each sample from the start, along the line, on a sphere of radius 6371008.8 m. */
     distances: number[];
@@ -137,7 +137,7 @@ export interface ElevationProfile extends TileQueryInfo {
     descent: number;
     /** The zoom of the tiles that the call started with. */
     zoom: number;
-    /** The zoom of the tile that each sample was read from: `zoom`, or a lower zoom where the server has no tile at `zoom` (down to the `minzoom` of the source, at most 10 levels). `null` where no level has the tile or the read failed. */
+    /** The zoom at which each sample was read. It is lower than `zoom` where the server has no tile at `zoom`. `null` where no level has the tile or the read failed. */
     zooms: (number | null)[];
 }
 

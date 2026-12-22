@@ -1,6 +1,5 @@
 <script setup>
 // A page of a Nuxt app whose nuxt.config.ts has modules: ['@map-jr/map-jr-gl/nuxt'].
-// The map fills its parent element, so give the parent a height.
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
 const sources = {admin: {type: 'vector', url: 'https://styles.map-jr.org/data/natural-earth-5.1.2.pmtiles'}};
@@ -21,14 +20,16 @@ async function showNames(event) {
 </script>
 
 <template>
-  <MapJr
-    ref="map"
-    :map-style="style"
-    :initial-view="{center: [-98, 39], zoom: 3.2}"
-    :sources="sources"
-    :layers="layers"
-    :attribution="{compact: true}"
-    @click="showNames"
-  />
+  <div style="height: 400px">
+    <MapJr
+      ref="map"
+      :map-style="style"
+      :initial-view="{center: [-98, 39], zoom: 3.2}"
+      :sources="sources"
+      :layers="layers"
+      :attribution="{compact: true}"
+      @click="showNames"
+    />
+  </div>
   <p>{{ names || 'Click the map to see the country and the state.' }}</p>
 </template>

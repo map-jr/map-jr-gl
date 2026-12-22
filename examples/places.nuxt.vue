@@ -1,6 +1,5 @@
 <script setup>
 // A page of a Nuxt app whose nuxt.config.ts has modules: ['@map-jr/map-jr-gl/nuxt'].
-// The map fills its parent element, so give the parent a height.
 import {points} from '@map-jr/map-jr-gl';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
@@ -45,11 +44,13 @@ function toggle() {
 </script>
 
 <template>
-  <MapJr :map-style="style" :initial-view="{center: [-73.985, 40.742], zoom: 11.4}" :attribution="{compact: true}"
-    :images="{pin}" :data="data" :layers="layers" :interactive-layers="['pins']" @click="selected = $event.features[0] ?? null">
-    <MapOverlay v-if="selected" :lng-lat="selected.geometry.coordinates" popup anchor="bottom" :offset="[0, -31]" @close="selected = null">
-      {{ selected.properties.name }} ({{ selected.properties.kind }})
-    </MapOverlay>
-  </MapJr>
+  <div style="height: 400px">
+    <MapJr :map-style="style" :initial-view="{center: [-73.985, 40.742], zoom: 11.4}" :attribution="{compact: true}"
+      :images="{pin}" :data="data" :layers="layers" :interactive-layers="['pins']" @click="selected = $event.features[0] ?? null">
+      <MapOverlay v-if="selected" :lng-lat="selected.geometry.coordinates" popup anchor="bottom" :offset="[0, -31]" @close="selected = null">
+        {{ selected.properties.name }} ({{ selected.properties.kind }})
+      </MapOverlay>
+    </MapJr>
+  </div>
   <button @click="toggle">{{ museumsOnly ? 'Show all places' : 'Show only museums' }}</button>
 </template>

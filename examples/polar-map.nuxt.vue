@@ -12,7 +12,6 @@ addProjection({
 
 <script setup>
 // A page of a Nuxt app whose nuxt.config.ts has modules: ['@map-jr/map-jr-gl/nuxt'].
-// The map fills its parent element, so give the parent a height.
 
 const style = {
   version: 8,
@@ -33,10 +32,12 @@ const style = {
 </script>
 
 <template>
-  <MapJr
-    :map-style="style"
-    :initial-view="{center: [-40, 78], zoom: 1.2}"
-    :controls="[navigationControl()]"
-    :attribution="{compact: true}"
-  />
+  <div style="height: 400px">
+    <MapJr
+      :map-style="style"
+      :initial-view="{center: [-40, 78], zoom: 1.2}"
+      :controls="[navigationControl()]"
+      :attribution="{compact: true}"
+    />
+  </div>
 </template>

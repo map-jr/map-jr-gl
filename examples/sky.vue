@@ -1,5 +1,4 @@
 <script setup>
-// The map fills its parent element, so give the parent a height.
 import {ref} from 'vue';
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 import {navigation} from '@map-jr/map-jr-gl/controls';
@@ -25,17 +24,19 @@ const time = ref('day');
 </script>
 
 <template>
-  <MapJr
-    :map-style="style"
-    :sky="times[time].sky"
-    :light="times[time].light"
-    :initial-view="{center: [-74.013, 40.706], zoom: 15.5, pitch: 75, bearing: 30}"
-    :max-pitch="85"
-    :controls="[navigation()]"
-    :attribution="{compact: true}"
-  >
-    <select v-model="time" aria-label="Time of day">
-      <option v-for="(_, name) in times" :key="name">{{ name }}</option>
-    </select>
-  </MapJr>
+  <div style="height: 400px">
+    <MapJr
+      :map-style="style"
+      :sky="times[time].sky"
+      :light="times[time].light"
+      :initial-view="{center: [-74.013, 40.706], zoom: 15.5, pitch: 75, bearing: 30}"
+      :max-pitch="85"
+      :controls="[navigation()]"
+      :attribution="{compact: true}"
+    >
+      <select v-model="time" aria-label="Time of day">
+        <option v-for="(_, name) in times" :key="name">{{ name }}</option>
+      </select>
+    </MapJr>
+  </div>
 </template>

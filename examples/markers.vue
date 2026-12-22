@@ -1,5 +1,4 @@
 <script setup>
-// The map fills its parent element, so give the parent a height.
 import {shallowRef} from 'vue';
 import {MapJr, MapOverlay} from '@map-jr/map-jr-gl/vue';
 import {points} from '@map-jr/map-jr-gl';
@@ -30,17 +29,19 @@ const selected = shallowRef(null);
 </script>
 
 <template>
-  <MapJr
-    :map-style="style"
-    :initial-view="{center: NYC, zoom: 11.4}"
-    :images="{dot, pin}"
-    :data="data"
-    :layers="layers"
-    :interactive-layers="['pins', 'dots-below-pins', 'dots']"
-    @click="e => selected = e.features[0] ?? null"
-  >
-    <MapOverlay v-if="selected" :lng-lat="selected.geometry.coordinates" :offset="[0, selected.layer.id === 'pins' ? -30 : -6]" popup @close="selected = null">
-      Marker at {{ selected.geometry.coordinates.map(v => v.toFixed(3)).join(', ') }}
-    </MapOverlay>
-  </MapJr>
+  <div style="height: 400px">
+    <MapJr
+      :map-style="style"
+      :initial-view="{center: NYC, zoom: 11.4}"
+      :images="{dot, pin}"
+      :data="data"
+      :layers="layers"
+      :interactive-layers="['pins', 'dots-below-pins', 'dots']"
+      @click="e => selected = e.features[0] ?? null"
+    >
+      <MapOverlay v-if="selected" :lng-lat="selected.geometry.coordinates" :offset="[0, selected.layer.id === 'pins' ? -30 : -6]" popup @close="selected = null">
+        Marker at {{ selected.geometry.coordinates.map(v => v.toFixed(3)).join(', ') }}
+      </MapOverlay>
+    </MapJr>
+  </div>
 </template>

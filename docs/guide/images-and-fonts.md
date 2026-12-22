@@ -1,7 +1,8 @@
 # Icons and labels
 
-A `symbol` layer draws an icon, a label or both at each point of your data. When icons and labels would
-cover each other or the names of the style, the map hides some of them.
+A `symbol` layer draws an icon, a label or both at each point of your data. When icons and labels would cover each other
+or the names of the style, the map hides some of them. See
+[Show every marker in a crowded area](markers-and-popups.md#show-every-marker-in-a-crowded-area) to show all of them.
 
 ## Draw an icon with a name
 
@@ -193,12 +194,12 @@ export default function Places() {
 }
 ```
 
-`star` is an image that you give to the map, here an SVG string. The `viewBox` of the SVG sets the size of the icon, 24 by 24
-pixels. `icon-image` is the name of the image. Your image replaces an image of the style that has the same name, so choose a
-name that the style does not use.
+`star` is an image that you give to the map, here an SVG string. The `viewBox` of the SVG sets the size of the icon, 24
+by 24 pixels. `icon-image` is the name of the image. Your image replaces an image of the style that has the same name,
+so choose a name that the style does not use.
 
-`text-field` is the label, here the `name` of each place. `text-anchor` and `text-offset` put the label to the right of the
-icon.
+`text-field` is the label, here the `name` of each place. `text-anchor` and `text-offset` put the label to the right of
+the icon.
 
 ## Choose the icon from the data
 
@@ -216,8 +217,8 @@ To draw one icon in many colors, use a single SVG with a placeholder for the col
 
 ## Choose the font of a label
 
-`text-font` names the font of a label. The map can draw labels in the fonts of the browser, such as `system-ui`, `serif` or
-`monospace`, which need no font file:
+`text-font` names the font of a label. The map can draw labels in the fonts of the browser, such as `system-ui`, `serif`
+or `monospace`, which need no font file:
 
 ```js
 const layout = {
@@ -226,9 +227,9 @@ const layout = {
 };
 ```
 
-The name can end with a weight and a style, such as `Semibold`, `Bold` or `Bold Italic`. The Elevation styles also use the
-fonts of the browser. Many other MapLibre styles load font files from a server, and the map looks for the name on that server
-first.
+The name can end with a weight and a style, such as `Semibold`, `Bold` or `Bold Italic`. The Elevation styles also use
+the fonts of the browser. Many other MapLibre styles load font files from a server, and the map looks for the name on
+that server first.
 
 To use a web font, connect a name to a font file with `fonts`, and use the name in `text-font`:
 
@@ -284,7 +285,8 @@ function Places() {
 }
 ```
 
-To change the font of the streets and cities too, set a font file for the names that the map style has in `text-font`. See
+To change the font of the streets and cities too, set a font file for each name that the map style has in `text-font`,
+such as `Noto Sans Regular`. The Elevation styles always use the font of the system for these labels. See
 [`fonts`](../reference/description.md#fonts) to use a font that has several files.
 
 ## Use the icons of a sprite
@@ -313,9 +315,9 @@ source `zone` contains the area as a polygon. To draw a pattern along a line, us
 
 ## Example: places in the color of their kind
 
-Each place has a pin with its name. The pin is green for a park and red for every other place. The pin is one SVG image with
-`{{color}}` in the place of its color, and the `params` of `icon-image` set this color from the `kind`. To give another kind its
-own color, add the kind and the color to `match`.
+Each place has a pin with its name. The pin is green for a park and red for every other place. The pin is one SVG image
+with `{{color}}` in the place of its color, and the `params` of `icon-image` set this color from the `kind`. To give
+another kind its own color, add the kind and the color to `match`.
 
 <!-- example:images:start -->
 **Map Jr**
@@ -470,7 +472,6 @@ map.on('load', () => {
 
 ```vue [Vue]
 <script setup>
-// The map fills its parent element, so give the parent a height.
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
@@ -536,20 +537,21 @@ const additions = {
 </script>
 
 <template>
-  <MapJr
-    :map-style="style"
-    :initial-view="{center: [-74.006, 40.7175], zoom: 12.7}"
-    :attribution="{compact: true}"
-    :images="{pin}"
-    v-bind="additions"
-  />
+  <div style="height: 400px">
+    <MapJr
+      :map-style="style"
+      :initial-view="{center: [-74.006, 40.7175], zoom: 12.7}"
+      :attribution="{compact: true}"
+      :images="{pin}"
+      v-bind="additions"
+    />
+  </div>
 </template>
 ```
 
 **React**
 
 ```jsx [React]
-// The map fills its parent element, so give the parent a height.
 import {MapJr} from '@map-jr/map-jr-gl/react';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
@@ -616,13 +618,15 @@ const additions = {
 
 export default function Images() {
   return (
-    <MapJr
-      mapStyle={style}
-      initialView={{center: [-74.006, 40.7175], zoom: 12.7}}
-      attribution={{compact: true}}
-      images={images}
-      {...additions}
-    />
+    <div style={{height: 400}}>
+      <MapJr
+        mapStyle={style}
+        initialView={{center: [-74.006, 40.7175], zoom: 12.7}}
+        attribution={{compact: true}}
+        images={images}
+        {...additions}
+      />
+    </div>
   );
 }
 ```

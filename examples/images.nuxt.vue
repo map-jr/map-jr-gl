@@ -1,6 +1,5 @@
 <script setup>
 // A page of a Nuxt app whose nuxt.config.ts has modules: ['@map-jr/map-jr-gl/nuxt'].
-// The map fills its parent element, so give the parent a height.
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
 const pin = '<svg viewBox="0 0 24 31"><path d="M12 30C12 30 2 19 2 11.5a10 10 0 1 1 20 0C22 19 12 30 12 30z" fill="{{color}}" stroke="#fff" stroke-width="1.5"/><circle cx="12" cy="11.5" r="4" fill="#fff"/></svg>';
@@ -29,11 +28,13 @@ const additions = {
 </script>
 
 <template>
-  <MapJr
-    :map-style="style"
-    :initial-view="{center: [-74.006, 40.7175], zoom: 12.7}"
-    :attribution="{compact: true}"
-    :images="{pin}"
-    v-bind="additions"
-  />
+  <div style="height: 400px">
+    <MapJr
+      :map-style="style"
+      :initial-view="{center: [-74.006, 40.7175], zoom: 12.7}"
+      :attribution="{compact: true}"
+      :images="{pin}"
+      v-bind="additions"
+    />
+  </div>
 </template>

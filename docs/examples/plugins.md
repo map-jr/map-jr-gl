@@ -93,7 +93,6 @@ map.addControl(overlay);
 
 ```vue [Vue]
 <script setup>
-// The map fills its parent element, so give the parent a height.
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 import {plugin} from '@map-jr/map-jr-gl/maplibre-compat';
 import {MapboxOverlay} from '@deck.gl/mapbox';
@@ -125,19 +124,20 @@ const plugins = [plugin(overlay)];
 </script>
 
 <template>
-  <MapJr
-    :map-style="style"
-    :initial-view="{center: [-74, 40.715], zoom: 11.8, pitch: 50}"
-    :attribution="{compact: true}"
-    :plugins="plugins"
-  />
+  <div style="height: 400px">
+    <MapJr
+      :map-style="style"
+      :initial-view="{center: [-74, 40.715], zoom: 11.8, pitch: 50}"
+      :attribution="{compact: true}"
+      :plugins="plugins"
+    />
+  </div>
 </template>
 ```
 
 **React**
 
 ```jsx [React]
-// The map fills its parent element, so give the parent a height.
 import {useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 import {plugin} from '@map-jr/map-jr-gl/maplibre-compat';
@@ -175,12 +175,14 @@ export default function Trips() {
   // The state keeps the same plugin for every render.
   const [plugins] = useState(createPlugins);
   return (
-    <MapJr
-      mapStyle={style}
-      initialView={initialView}
-      attribution={{compact: true}}
-      plugins={plugins}
-    />
+    <div style={{height: 400}}>
+      <MapJr
+        mapStyle={style}
+        initialView={initialView}
+        attribution={{compact: true}}
+        plugins={plugins}
+      />
+    </div>
   );
 }
 ```

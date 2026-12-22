@@ -1,12 +1,12 @@
 # Quick start
 
 An interactive map can be the slowest part of a page. Map Jr. GL shows a map in
-[about half the time](../reference/size-and-speed.md) of MapLibre GL JS. It draws in the background, so the rest of your page
-stays responsive.
+[about half the time](../reference/size-and-speed.md) of MapLibre GL JS. It draws in the background, so the rest of your
+page stays responsive.
 
 A few lines of code show a city. A few more add [3D mountains](terrain.md), a [globe](globe.md) or
-[50,000 markers](../examples/many-markers.md). You describe the map in JavaScript, Vue, React or Svelte, and you change the
-map by changing the description.
+[50,000 markers](../examples/many-markers.md). You describe the map in JavaScript, Vue, React or Svelte, and you change
+the map by changing the description.
 
 ## Install
 
@@ -38,7 +38,8 @@ The library adds its own CSS, so there is no style sheet to import.
 
 ## Show a map
 
-A map needs three things: an element with a height, a MapLibre style, and the place to show first.
+A map needs three things: an element with a height, a style, and the place to show first. A style is a JSON file that
+says which data the map shows and how to draw it. Map Jr. supports MapLibre styles.
 
 The code under "Map Jr" uses the main API. The code under "MapLibre" uses the MapLibre compat entry, which uses the same
 API as MapLibre GL JS. Use this entry to move an app from MapLibre GL JS.
@@ -180,8 +181,9 @@ map.on('load', () => {
 });
 ```
 
-With the main API, `patch` changes the fields that you pass and keeps everything else. The same fields work in `createMap`, so data
-that you have at the start can go there. See [the description](../reference/description.md) for every field.
+With the main API, `patch` changes the fields that you pass and keeps everything else. The same fields work in
+`createMap`, so data that you have at the start can go there. See [the description](../reference/description.md) for
+every field.
 
 ## Move the map
 
@@ -208,7 +210,7 @@ changes, you pass the new description, and the map updates to match.
 - [Vue and Nuxt](vue.md)
 - [React and Next.js](react.md)
 - [Svelte](svelte.md)
-- [HTML element](html.md), for a page without a framework, a CMS, Angular, Lit and Solid
+- [HTML element](html.md), for a page without a framework or the content of a CMS
 
 ## Move an app from MapLibre GL JS
 
@@ -221,8 +223,9 @@ app, change the import and remove the CSS file:
 +import {Map, Marker} from '@map-jr/map-jr-gl/maplibre-compat';
 ```
 
-A few calls work in another way: see [Move from MapLibre GL JS](../migrate/from-maplibre.md). For a new app, use the main API or the
-component of your framework. Both APIs can run in the same app, so you can move an app one map at a time.
+A few calls work in another way: see [Move from MapLibre GL JS](../migrate/from-maplibre.md). For a new app, use the
+main API or the component of your framework. Both APIs can run in the same app, so you can move an app one map at a
+time.
 
 ## Load the library from a CDN
 

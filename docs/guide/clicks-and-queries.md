@@ -266,8 +266,8 @@ as `promoteId: 'name'`.
 
 ## Keep a feature selected
 
-`setFeatureState` sets a state from your own code. This function selects one station and deselects the previous station,
-for example after a click:
+`setFeatureState` sets a state from your own code. This code selects the station that the user clicks, and deselects the
+previous station:
 
 ```js uses=map
 let selected = null;
@@ -279,6 +279,13 @@ function select(id) {
   selected = id;
   map.setFeatureState({source: 'stations', id}, {selected: true});
 }
+
+map.patch({
+  interactiveLayers: ['stations'],
+  onClick: event => {
+    if (event.features[0]) select(event.features[0].id);
+  },
+});
 ```
 
 You choose the name of the state. The layer reads `selected` with `['feature-state', 'selected']`, as it reads `hover`
@@ -508,7 +515,6 @@ readout.textContent = 'Move the pointer over a ferry landing.';
 
 ```vue [Vue]
 <script setup>
-// The map fills its parent element, so give the parent a height.
 import {ref} from 'vue';
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 import {points} from '@map-jr/map-jr-gl';
@@ -550,16 +556,18 @@ const hover = ref([]);
 </script>
 
 <template>
-  <MapJr
-    :map-style="style"
-    :initial-view="{center: NYC, zoom: 13.6}"
-    :data="data"
-    :layers="layers"
-    :interactive-layers="['landings']"
-    hover-state
-    :attribution="{compact: true}"
-    @hover="hover = $event.features"
-  />
+  <div style="height: 400px">
+    <MapJr
+      :map-style="style"
+      :initial-view="{center: NYC, zoom: 13.6}"
+      :data="data"
+      :layers="layers"
+      :interactive-layers="['landings']"
+      hover-state
+      :attribution="{compact: true}"
+      @hover="hover = $event.features"
+    />
+  </div>
   <p>
     {{ hover[0]?.properties.name ?? 'Move the pointer over a ferry landing.' }}
   </p>
@@ -569,7 +577,6 @@ const hover = ref([]);
 **React**
 
 ```jsx [React]
-// The map fills its parent element, so give the parent a height.
 import {useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 import {points} from '@map-jr/map-jr-gl';
@@ -612,16 +619,18 @@ export default function Hover() {
   const [hover, setHover] = useState([]);
   return (
     <>
-      <MapJr
-        mapStyle={style}
-        initialView={{center: NYC, zoom: 13.6}}
-        data={data}
-        layers={layers}
-        interactiveLayers={['landings']}
-        hoverState
-        attribution={{compact: true}}
-        onHover={e => setHover(e.features)}
-      />
+      <div style={{height: 400}}>
+        <MapJr
+          mapStyle={style}
+          initialView={{center: NYC, zoom: 13.6}}
+          data={data}
+          layers={layers}
+          interactiveLayers={['landings']}
+          hoverState
+          attribution={{compact: true}}
+          onHover={e => setHover(e.features)}
+        />
+      </div>
       <p>
         {hover[0]?.properties.name ?? 'Move the pointer over a ferry landing.'}
       </p>

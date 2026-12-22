@@ -116,7 +116,7 @@ async function load() {
 ## Respond to clicks
 
 List the layers that people can click in `interactive-layers`. The `click` event has the features at the click, with the
-top one first.
+top one first. This code keeps the clicked store in a ref, `const selected = ref(null)`:
 
 ```vue uses=MapJr,selected
 <MapJr
@@ -130,7 +130,7 @@ top one first.
 ## Place your components on the map
 
 The content of a `MapOverlay` stays at its position on the map. The content can be any template, with components and
-events of your own.
+events of your own. Import `MapOverlay` from `@map-jr/map-jr-gl/vue`:
 
 ```vue uses=MapJr,MapOverlay,stores,selected
 <MapJr>
@@ -256,7 +256,6 @@ moves to the store in half a second. Click a button below the map to try it.
 
 ```vue [Vue]
 <script setup>
-// The map fills its parent element, so give the parent a height.
 import {useTemplateRef} from 'vue';
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 import {points} from '@map-jr/map-jr-gl';
@@ -293,14 +292,16 @@ const show = store =>
 </script>
 
 <template>
-  <MapJr
-    ref="map"
-    :map-style="style"
-    :initial-view="{center: [-73.995, 40.72], zoom: 11.5}"
-    :data="data"
-    :layers="layers"
-    :attribution="{compact: true}"
-  />
+  <div style="height: 400px">
+    <MapJr
+      ref="map"
+      :map-style="style"
+      :initial-view="{center: [-73.995, 40.72], zoom: 11.5}"
+      :data="data"
+      :layers="layers"
+      :attribution="{compact: true}"
+    />
+  </div>
   <button v-for="store in stores" :key="store.name" @click="show(store)">
     {{ store.name }}
   </button>
@@ -418,7 +419,6 @@ map.getContainer().after(
 **React**
 
 ```jsx [React]
-// The map fills its parent element, so give the parent a height.
 import {useRef} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 import {points} from '@map-jr/map-jr-gl';
@@ -453,14 +453,16 @@ export default function Stores() {
   const map = useRef(null);
   return (
     <>
-      <MapJr
-        ref={map}
-        mapStyle={style}
-        initialView={{center: [-73.995, 40.72], zoom: 11.5}}
-        data={data}
-        layers={layers}
-        attribution={{compact: true}}
-      />
+      <div style={{height: 400}}>
+        <MapJr
+          ref={map}
+          mapStyle={style}
+          initialView={{center: [-73.995, 40.72], zoom: 11.5}}
+          data={data}
+          layers={layers}
+          attribution={{compact: true}}
+        />
+      </div>
       {stores.map(store => (
         <button
           key={store.name}

@@ -23,7 +23,7 @@ export function querySource(source: TileSourceInput, at: SourcePlace, options?: 
  * @param source A `raster-dem` source as in a style: `url` (TileJSON or PMTiles) or `tiles`, `encoding`, and its other fields.
  * @param at A position `[lng, lat]`, a list of positions, or a GeoJSON `LineString`.
  * @param options `zoom`, `spacing` (meters, for a `LineString`), `decodeImage`, `maxSamples`, and the request options.
- * @returns For a position, a promise of `{height, attribution, errors}` (the height is `null` where the tile has no data); for a list, a list of heights with `attribution` and `errors`; for a `LineString`, an `ElevationProfile`.
+ * @returns A promise of `{height, attribution, errors}` for a position, of a list of heights for a list, and of an `ElevationProfile` for a `LineString`.
  */
 export function queryElevation(source: TileSourceInput, at: Position, options?: ElevationOptions): Promise<Elevation>;
 export function queryElevation(source: TileSourceInput, at: readonly Position[], options?: ElevationOptions): Promise<Elevations>;

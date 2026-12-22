@@ -1,6 +1,5 @@
 <script setup>
 // A page of a Nuxt app whose nuxt.config.ts has modules: ['@map-jr/map-jr-gl/nuxt'].
-// The map fills its parent element, so give the parent a height.
 import {points} from '@map-jr/map-jr-gl';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
@@ -17,6 +16,8 @@ const show = store => map.value?.moveTo({center: store.at, zoom: 15, duration: 5
 </script>
 
 <template>
-  <MapJr ref="map" :map-style="style" :initial-view="{center: [-73.995, 40.72], zoom: 11.5}" :data="data" :layers="layers" :attribution="{compact: true}" />
+  <div style="height: 400px">
+    <MapJr ref="map" :map-style="style" :initial-view="{center: [-73.995, 40.72], zoom: 11.5}" :data="data" :layers="layers" :attribution="{compact: true}" />
+  </div>
   <button v-for="store in stores" :key="store.name" @click="show(store)">{{ store.name }}</button>
 </template>

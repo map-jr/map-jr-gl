@@ -1,6 +1,5 @@
 <script setup>
 // A page of a Nuxt app whose nuxt.config.ts has modules: ['@map-jr/map-jr-gl/nuxt'].
-// The map fills its parent element, so give the parent a height.
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
 const route = {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-74.0134, 40.7033], [-74.0105, 40.7048], [-74.0079, 40.7061], [-74.0062, 40.7092], [-74.0041, 40.7119], [-74.0012, 40.7131], [-73.9985, 40.7108], [-73.9969, 40.7061]]}};
@@ -17,12 +16,14 @@ const layers = computed(() => [{
 </script>
 
 <template>
-  <MapJr
-    :map-style="style"
-    :initial-view="{center: [-74.0052, 40.7082], zoom: 13.6}"
-    :data="data"
-    :layers="layers"
-    :attribution="{compact: true}"
-  />
+  <div style="height: 400px">
+    <MapJr
+      :map-style="style"
+      :initial-view="{center: [-74.0052, 40.7082], zoom: 13.6}"
+      :data="data"
+      :layers="layers"
+      :attribution="{compact: true}"
+    />
+  </div>
   <input v-model.number="progress" type="range" min="0" max="1" step="0.01" aria-label="Progress" />
 </template>

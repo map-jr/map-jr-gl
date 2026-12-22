@@ -146,7 +146,6 @@ slider.addEventListener('input', () =>
 
 ```vue [Vue]
 <script setup>
-// The map fills its parent element, so give the parent a height.
 import {computed, ref} from 'vue';
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 
@@ -193,13 +192,15 @@ const layers = computed(() => [
 </script>
 
 <template>
-  <MapJr
-    :map-style="style"
-    :initial-view="{center: [-74.0052, 40.7082], zoom: 13.6}"
-    :data="data"
-    :layers="layers"
-    :attribution="{compact: true}"
-  />
+  <div style="height: 400px">
+    <MapJr
+      :map-style="style"
+      :initial-view="{center: [-74.0052, 40.7082], zoom: 13.6}"
+      :data="data"
+      :layers="layers"
+      :attribution="{compact: true}"
+    />
+  </div>
   <input
     v-model.number="progress"
     type="range"
@@ -214,7 +215,6 @@ const layers = computed(() => [
 **React**
 
 ```jsx [React]
-// The map fills its parent element, so give the parent a height.
 import {useMemo, useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 
@@ -266,13 +266,15 @@ export default function TrimRoute() {
   );
   return (
     <>
-      <MapJr
-        mapStyle={style}
-        initialView={initialView}
-        data={data}
-        layers={layers}
-        attribution={{compact: true}}
-      />
+      <div style={{height: 400}}>
+        <MapJr
+          mapStyle={style}
+          initialView={initialView}
+          data={data}
+          layers={layers}
+          attribution={{compact: true}}
+        />
+      </div>
       <input
         type="range"
         min="0"

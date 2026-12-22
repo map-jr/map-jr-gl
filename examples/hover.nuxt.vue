@@ -1,6 +1,5 @@
 <script setup>
 // A page of a Nuxt app whose nuxt.config.ts has modules: ['@map-jr/map-jr-gl/nuxt'].
-// The map fills its parent element, so give the parent a height.
 import {points} from '@map-jr/map-jr-gl';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
@@ -29,7 +28,9 @@ const hover = ref([]);
 </script>
 
 <template>
-  <MapJr :map-style="style" :initial-view="{center: NYC, zoom: 13.6}" :data="data" :layers="layers" :interactive-layers="['landings']" hover-state
-    :attribution="{compact: true}" @hover="hover = $event.features" />
+  <div style="height: 400px">
+    <MapJr :map-style="style" :initial-view="{center: NYC, zoom: 13.6}" :data="data" :layers="layers" :interactive-layers="['landings']" hover-state
+      :attribution="{compact: true}" @hover="hover = $event.features" />
+  </div>
   <p>{{ hover[0]?.properties.name ?? 'Move the pointer over a ferry landing.' }}</p>
 </template>

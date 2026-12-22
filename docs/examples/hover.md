@@ -151,7 +151,6 @@ readout.textContent = 'Move the pointer over a ferry landing.';
 
 ```vue [Vue]
 <script setup>
-// The map fills its parent element, so give the parent a height.
 import {ref} from 'vue';
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 import {points} from '@map-jr/map-jr-gl';
@@ -193,16 +192,18 @@ const hover = ref([]);
 </script>
 
 <template>
-  <MapJr
-    :map-style="style"
-    :initial-view="{center: NYC, zoom: 13.6}"
-    :data="data"
-    :layers="layers"
-    :interactive-layers="['landings']"
-    hover-state
-    :attribution="{compact: true}"
-    @hover="hover = $event.features"
-  />
+  <div style="height: 400px">
+    <MapJr
+      :map-style="style"
+      :initial-view="{center: NYC, zoom: 13.6}"
+      :data="data"
+      :layers="layers"
+      :interactive-layers="['landings']"
+      hover-state
+      :attribution="{compact: true}"
+      @hover="hover = $event.features"
+    />
+  </div>
   <p>
     {{ hover[0]?.properties.name ?? 'Move the pointer over a ferry landing.' }}
   </p>
@@ -212,7 +213,6 @@ const hover = ref([]);
 **React**
 
 ```jsx [React]
-// The map fills its parent element, so give the parent a height.
 import {useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 import {points} from '@map-jr/map-jr-gl';
@@ -255,16 +255,18 @@ export default function Hover() {
   const [hover, setHover] = useState([]);
   return (
     <>
-      <MapJr
-        mapStyle={style}
-        initialView={{center: NYC, zoom: 13.6}}
-        data={data}
-        layers={layers}
-        interactiveLayers={['landings']}
-        hoverState
-        attribution={{compact: true}}
-        onHover={e => setHover(e.features)}
-      />
+      <div style={{height: 400}}>
+        <MapJr
+          mapStyle={style}
+          initialView={{center: NYC, zoom: 13.6}}
+          data={data}
+          layers={layers}
+          interactiveLayers={['landings']}
+          hoverState
+          attribution={{compact: true}}
+          onHover={e => setHover(e.features)}
+        />
+      </div>
       <p>
         {hover[0]?.properties.name ?? 'Move the pointer over a ferry landing.'}
       </p>

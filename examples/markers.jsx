@@ -1,4 +1,3 @@
-// The map fills its parent element, so give the parent a height.
 import {useMemo, useState} from 'react';
 import {MapJr, MapOverlay} from '@map-jr/map-jr-gl/react';
 import {points} from '@map-jr/map-jr-gl';
@@ -31,13 +30,15 @@ export default function Markers() {
   const data = useMemo(() => ({rest: pointsOf(places.slice(500)), some: pointsOf(some)}), []);
 
   return (
-    <MapJr mapStyle={style} initialView={{center: NYC, zoom: 11.4}} images={images} data={data} layers={layers}
-      interactiveLayers={['pins', 'dots-below-pins', 'dots']} onClick={e => setSelected(e.features[0] ?? null)}>
-      {selected && (
-        <MapOverlay lngLat={selected.geometry.coordinates} offset={[0, selected.layer.id === 'pins' ? -30 : -6]} popup onClose={() => setSelected(null)}>
-          Marker at {selected.geometry.coordinates.map(v => v.toFixed(3)).join(', ')}
-        </MapOverlay>
-      )}
-    </MapJr>
+    <div style={{height: 400}}>
+      <MapJr mapStyle={style} initialView={{center: NYC, zoom: 11.4}} images={images} data={data} layers={layers}
+        interactiveLayers={['pins', 'dots-below-pins', 'dots']} onClick={e => setSelected(e.features[0] ?? null)}>
+        {selected && (
+          <MapOverlay lngLat={selected.geometry.coordinates} offset={[0, selected.layer.id === 'pins' ? -30 : -6]} popup onClose={() => setSelected(null)}>
+            Marker at {selected.geometry.coordinates.map(v => v.toFixed(3)).join(', ')}
+          </MapOverlay>
+        )}
+      </MapJr>
+    </div>
   );
 }

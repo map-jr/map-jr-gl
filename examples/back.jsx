@@ -1,4 +1,3 @@
-// The map fills its parent element, so give the parent a height.
 import {useRef, useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 import {points} from '@map-jr/map-jr-gl';
@@ -37,8 +36,10 @@ export default function Back() {
   }
 
   return <>
-    <MapJr ref={map} mapStyle={style} view={view} onViewChange={setView} data={data} layers={layers} interactiveLayers={['landings']}
-      attribution={{compact: true}} onClick={zoomTo} />
+    <div style={{height: 400}}>
+      <MapJr ref={map} mapStyle={style} view={view} onViewChange={setView} data={data} layers={layers} interactiveLayers={['landings']}
+        attribution={{compact: true}} onClick={zoomTo} />
+    </div>
     <p>{last ? `${last.name}. Press Back to return.` : 'Click a ferry landing to zoom in.'}</p>
     <button disabled={!last} onClick={goBack}>Back</button>
   </>;

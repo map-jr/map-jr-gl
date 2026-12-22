@@ -1,5 +1,4 @@
 <script setup>
-// The map fills its parent element, so give the parent a height.
 import {ref, shallowRef} from 'vue';
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 import {navigation, styles} from '@map-jr/map-jr-gl/controls';
@@ -16,8 +15,10 @@ const controls = [styles({entries, onStyleChange: chosen => { entry.value = chos
 </script>
 
 <template>
-  <MapJr :map-style="entry.style" :terrain="entry.terrain" :global-state="entry.globalState" v-model:color-scheme="scheme"
-    :initial-view="{center: [7.6586, 45.9763], zoom: 11.8, pitch: 72, bearing: 30}" :controls="controls"
-    :attribution="{compact: true}" />
+  <div style="height: 400px">
+    <MapJr :map-style="entry.style" :terrain="entry.terrain" :global-state="entry.globalState" v-model:color-scheme="scheme"
+      :initial-view="{center: [7.6586, 45.9763], zoom: 11.8, pitch: 72, bearing: 30}" :controls="controls"
+      :attribution="{compact: true}" />
+  </div>
   <p>{{ entry.label }}, {{ scheme }}</p>
 </template>

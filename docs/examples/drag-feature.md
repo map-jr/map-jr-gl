@@ -133,7 +133,6 @@ show('Drag the dot. It is at -74.00650, 40.70850');
 
 ```vue [Vue]
 <script setup>
-// The map fills its parent element, so give the parent a height.
 import {computed, ref} from 'vue';
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 
@@ -172,27 +171,28 @@ function drag(event) {
 </script>
 
 <template>
-  <MapJr
-    :map-style="style"
-    :initial-view="{center: position, zoom: 14}"
-    :attribution="{compact: true}"
-    :data="data"
-    :layers="layers"
-    :interactive-layers="interactiveLayers"
-    @featuredrag="drag"
-  >
-    <p class="note">
-      {{ dragging ? 'Moving' : 'Drag the dot.' }} It is at
-      {{ position[0].toFixed(5) }}, {{ position[1].toFixed(5) }}
-    </p>
-  </MapJr>
+  <div style="height: 400px">
+    <MapJr
+      :map-style="style"
+      :initial-view="{center: position, zoom: 14}"
+      :attribution="{compact: true}"
+      :data="data"
+      :layers="layers"
+      :interactive-layers="interactiveLayers"
+      @featuredrag="drag"
+    >
+      <p class="note">
+        {{ dragging ? 'Moving' : 'Drag the dot.' }} It is at
+        {{ position[0].toFixed(5) }}, {{ position[1].toFixed(5) }}
+      </p>
+    </MapJr>
+  </div>
 </template>
 ```
 
 **React**
 
 ```jsx [React]
-// The map fills its parent element, so give the parent a height.
 import {useMemo, useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 
@@ -234,20 +234,22 @@ export default function DragFeature() {
   }
 
   return (
-    <MapJr
-      mapStyle={style}
-      initialView={{center: position, zoom: 14}}
-      attribution={{compact: true}}
-      data={data}
-      layers={layers}
-      interactiveLayers={interactiveLayers}
-      onFeatureDrag={drag}
-    >
-      <p className="note">
-        {dragging ? 'Moving' : 'Drag the dot.'} It is at{' '}
-        {position[0].toFixed(5)}, {position[1].toFixed(5)}
-      </p>
-    </MapJr>
+    <div style={{height: 400}}>
+      <MapJr
+        mapStyle={style}
+        initialView={{center: position, zoom: 14}}
+        attribution={{compact: true}}
+        data={data}
+        layers={layers}
+        interactiveLayers={interactiveLayers}
+        onFeatureDrag={drag}
+      >
+        <p className="note">
+          {dragging ? 'Moving' : 'Drag the dot.'} It is at{' '}
+          {position[0].toFixed(5)}, {position[1].toFixed(5)}
+        </p>
+      </MapJr>
+    </div>
   );
 }
 ```

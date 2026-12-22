@@ -1,6 +1,5 @@
 <script setup>
 // A page of a Nuxt app whose nuxt.config.ts has modules: ['@map-jr/map-jr-gl/nuxt'].
-// The map fills its parent element, so give the parent a height.
 import {points} from '@map-jr/map-jr-gl';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
@@ -37,8 +36,10 @@ function goBack() {
 </script>
 
 <template>
-  <MapJr ref="map" :map-style="style" v-model:view="view" :data="data" :layers="layers" :interactive-layers="['landings']"
-    :attribution="{compact: true}" @click="zoomTo" />
+  <div style="height: 400px">
+    <MapJr ref="map" :map-style="style" v-model:view="view" :data="data" :layers="layers" :interactive-layers="['landings']"
+      :attribution="{compact: true}" @click="zoomTo" />
+  </div>
   <p>{{ last ? `${last.name}. Press Back to return.` : 'Click a ferry landing to zoom in.' }}</p>
   <button :disabled="!last" @click="goBack">Back</button>
 </template>

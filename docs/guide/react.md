@@ -1,7 +1,7 @@
 # React and Next.js
 
-`MapJr` is a map as a React component. Its props are what the map shows, and its callbacks tell you what people do with the
-map. `MapJr` works with React 18 and 19.
+`MapJr` is a map as a React component. Its props are what the map shows, and its callbacks tell you what people do with
+the map. `MapJr` works with React 18 and 19.
 
 ## Add a map
 
@@ -26,11 +26,11 @@ export default function StoreMap() {
 }
 ```
 
-`MapJr` fills its parent, so the parent needs a height. The prop for the style of the map is `mapStyle`, because React uses
-`style` for CSS.
+`MapJr` fills its parent, so the parent needs a height. The prop for the style of the map is `mapStyle`, because React
+uses `style` for CSS.
 
-In Next.js, this component works in a server component as it is. When your component uses state or passes a callback such
-as `onClick`, write `'use client'` on the first line of its file.
+In Next.js, this component works in a server component as it is. When your component uses state or passes a callback
+such as `onClick`, write `'use client'` on the first line of its file.
 
 ## Show your data
 
@@ -97,8 +97,8 @@ other renders of the component do not load the data again. The other props need 
 
 ## Respond to clicks
 
-List the layers that people can click in `interactiveLayers`. `onClick` receives the features at the click, with the top one
-first.
+List the layers that people can click in `interactiveLayers`. `onClick` receives the features at the click, with the top
+one first. This code keeps the clicked store in state, `const [selected, setSelected] = useState(null)`:
 
 ```jsx uses=MapJr,setSelected
 <MapJr
@@ -111,8 +111,8 @@ first.
 
 ## Place your components on the map
 
-The children of a `MapOverlay` stay at its position on the map. The children can be any JSX, with components and events of
-your own.
+The children of a `MapOverlay` stay at its position on the map. The children can be any JSX, with components and events
+of your own. Import `MapOverlay` from `@map-jr/map-jr-gl/react`:
 
 ```jsx uses=MapJr,MapOverlay,stores,setSelected
 <MapJr>
@@ -163,8 +163,8 @@ export default function StoreMap() {
 }
 ```
 
-The ref has [every method of the map](../reference/map.md#mapinstance). The methods work from `onLoad` on. In a component
-inside `MapJr`, call `useMap()` to get the same map.
+The ref has [every method of the map](../reference/map.md#mapinstance). The methods work from `onLoad` on. In a
+component inside `MapJr`, call `useMap()` to get the same map.
 
 ## Show the zoom or the position
 
@@ -242,7 +242,6 @@ the store in half a second. Click a button below the map to try it.
 **React**
 
 ```jsx [React]
-// The map fills its parent element, so give the parent a height.
 import {useRef} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 import {points} from '@map-jr/map-jr-gl';
@@ -277,14 +276,16 @@ export default function Stores() {
   const map = useRef(null);
   return (
     <>
-      <MapJr
-        ref={map}
-        mapStyle={style}
-        initialView={{center: [-73.995, 40.72], zoom: 11.5}}
-        data={data}
-        layers={layers}
-        attribution={{compact: true}}
-      />
+      <div style={{height: 400}}>
+        <MapJr
+          ref={map}
+          mapStyle={style}
+          initialView={{center: [-73.995, 40.72], zoom: 11.5}}
+          data={data}
+          layers={layers}
+          attribution={{compact: true}}
+        />
+      </div>
       {stores.map(store => (
         <button
           key={store.name}
@@ -412,7 +413,6 @@ map.getContainer().after(
 
 ```vue [Vue]
 <script setup>
-// The map fills its parent element, so give the parent a height.
 import {useTemplateRef} from 'vue';
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 import {points} from '@map-jr/map-jr-gl';
@@ -449,14 +449,16 @@ const show = store =>
 </script>
 
 <template>
-  <MapJr
-    ref="map"
-    :map-style="style"
-    :initial-view="{center: [-73.995, 40.72], zoom: 11.5}"
-    :data="data"
-    :layers="layers"
-    :attribution="{compact: true}"
-  />
+  <div style="height: 400px">
+    <MapJr
+      ref="map"
+      :map-style="style"
+      :initial-view="{center: [-73.995, 40.72], zoom: 11.5}"
+      :data="data"
+      :layers="layers"
+      :attribution="{compact: true}"
+    />
+  </div>
   <button v-for="store in stores" :key="store.name" @click="show(store)">
     {{ store.name }}
   </button>

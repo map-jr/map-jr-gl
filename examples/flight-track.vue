@@ -1,5 +1,4 @@
 <script setup>
-// The map fills its parent element, so give the parent a height.
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
@@ -17,12 +16,14 @@ const layers = [
 </script>
 
 <template>
-  <MapJr
-    :map-style="style"
-    :initial-view="{center: [-73.85, 40.82], zoom: 11.5, pitch: 60, bearing: -20}"
-    :sources="sources"
-    :data="data"
-    :layers="layers"
-    :attribution="{compact: true}"
-  />
+  <div style="height: 400px">
+    <MapJr
+      :map-style="style"
+      :initial-view="{center: [-73.85, 40.82], zoom: 11.5, pitch: 60, bearing: -20}"
+      :sources="sources"
+      :data="data"
+      :layers="layers"
+      :attribution="{compact: true}"
+    />
+  </div>
 </template>

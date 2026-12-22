@@ -1,6 +1,5 @@
 <script setup>
 // A page of a Nuxt app whose nuxt.config.ts has modules: ['@map-jr/map-jr-gl/nuxt'].
-// The map fills its parent element, so give the parent a height.
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
 
@@ -41,7 +40,9 @@ onUnmounted(() => clearInterval(timer));
 </script>
 
 <template>
-  <MapJr :map-style="style" :initial-view="{center: start, zoom: 16}" :sources="sources" :layers="layers" :animations="animations"
-    :data="{me: here, route}" :follow="following ? FOLLOW : null" :attribution="{compact: true}" @followend="following = false" />
+  <div style="height: 400px">
+    <MapJr :map-style="style" :initial-view="{center: start, zoom: 16}" :sources="sources" :layers="layers" :animations="animations"
+      :data="{me: here, route}" :follow="following ? FOLLOW : null" :attribution="{compact: true}" @followend="following = false" />
+  </div>
   <button :hidden="following" @click="following = true">Follow</button>
 </template>

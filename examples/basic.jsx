@@ -1,4 +1,3 @@
-// The map fills its parent element, so give the parent a height.
 import {MapJr, useMapState} from '@map-jr/map-jr-gl/react';
 import {navigation, scale, fullscreen} from '@map-jr/map-jr-gl/controls';
 
@@ -12,13 +11,15 @@ function Renderer() {
 
 export default function Basic() {
   return (
-    <MapJr
-      mapStyle={style}
-      initialView={{center: NYC, zoom: 13.6}}
-      controls={[navigation(), scale({position: 'bottom-left'}), fullscreen({position: 'top-left'})]}
-      attribution={{compact: true}}
-    >
-      <Renderer />
-    </MapJr>
+    <div style={{height: 400}}>
+      <MapJr
+        mapStyle={style}
+        initialView={{center: NYC, zoom: 13.6}}
+        controls={[navigation(), scale({position: 'bottom-left'}), fullscreen({position: 'top-left'})]}
+        attribution={{compact: true}}
+      >
+        <Renderer />
+      </MapJr>
+    </div>
   );
 }

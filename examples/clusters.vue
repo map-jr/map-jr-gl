@@ -1,5 +1,4 @@
 <script setup>
-// The map fills its parent element, so give the parent a height.
 import {ref, useTemplateRef} from 'vue';
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 
@@ -29,7 +28,9 @@ async function zoomIn(event) {
 </script>
 
 <template>
-  <MapJr ref="map" :map-style="style" :initial-view="{center: [-103.6, 40.7], zoom: 3}" :sources="sources" :layers="layers"
-    :interactive-layers="['clusters']" :attribution="{compact: true}" @click="zoomIn" />
+  <div style="height: 400px">
+    <MapJr ref="map" :map-style="style" :initial-view="{center: [-103.6, 40.7], zoom: 3}" :sources="sources" :layers="layers"
+      :interactive-layers="['clusters']" :attribution="{compact: true}" @click="zoomIn" />
+  </div>
   <p>{{ message }}</p>
 </template>

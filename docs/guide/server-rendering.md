@@ -118,10 +118,10 @@ const {html} = await renderFirstView(
 />
 ```
 
-A smaller container shows the middle of the image, and a larger container enlarges the image. With `bounds` in
-`initialView`, the map starts with the same view as the image at every size. With `center` and `zoom`, a map that is
-larger than the image shows a larger area than the image did. Use `bounds`, or set the size of the largest container, to
-avoid this change.
+With `bounds` in `initialView`, the image fits the container, and the map starts with the same view at every size. With
+`center` and `zoom`, a smaller container shows the middle of the image. A larger container enlarges the image, and the
+map then shows a larger area than the image did. To avoid this change, use `bounds`, or set the size of the largest
+container.
 
 ## Show controls and dark mode in the image
 
@@ -139,8 +139,25 @@ const description = {
 };
 ```
 
-In Vue and React, pass the same fields as props. When your site sets dark mode with a class, add
-`darkModeSelector: '.dark'`. See [Styles and dark mode](color-scheme.md) to choose a style with dark colors.
+In Vue, pass the same fields as props. When your site sets dark mode with a class, add `darkModeSelector: '.dark'`. See
+[Styles and dark mode](color-scheme.md) to choose a style with dark colors.
+
+In Next.js, a server component cannot pass a control to `MapJr`. Create the controls in a client component of your own:
+
+```jsx
+// app/store-map.jsx
+'use client';
+import {navigation} from '@map-jr/map-jr-gl/controls';
+import {MapJr} from '@map-jr/map-jr-gl/react';
+
+const controls = [navigation()];
+
+export default function StoreMap(props) {
+  return <MapJr {...props} controls={controls} />;
+}
+```
+
+In the page, render `StoreMap` instead of `MapJr`, and pass `controls: [navigation()]` to `firstViewOptions`.
 
 ## Send the page when the render is slow or fails
 
@@ -312,7 +329,7 @@ the image. To show a marker in the image too, draw the marker as an icon in a la
 ## Example: a server for a page with a map
 
 This Node.js server uses the steps above: an image with controls and dark mode, a time limit, and a cache. Save the code
-as `server.js`, install `@map-jr/map-jr-gl`, and run `node server.js`. The example has no build step, so the browser
+as `server.mjs`, install `@map-jr/map-jr-gl`, and run `node server.mjs`. The example has no build step, so the browser
 loads Map Jr. from the CDN unpkg. In an app with a build step, import Map Jr. from `@map-jr/map-jr-gl` as usual.
 
 ```js

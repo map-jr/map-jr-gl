@@ -1,6 +1,5 @@
 <script setup>
 // A page of a Nuxt app whose nuxt.config.ts has modules: ['@map-jr/map-jr-gl/nuxt'].
-// The map fills its parent element, so give the parent a height.
 
 const style = 'https://styles.map-jr.org/1/openfreemap-liberty.json';
 // The light position is [distance, direction, angle from above], in degrees.
@@ -23,17 +22,19 @@ const time = ref('day');
 </script>
 
 <template>
-  <MapJr
-    :map-style="style"
-    :sky="times[time].sky"
-    :light="times[time].light"
-    :initial-view="{center: [-74.013, 40.706], zoom: 15.5, pitch: 75, bearing: 30}"
-    :max-pitch="85"
-    :controls="[navigationControl()]"
-    :attribution="{compact: true}"
-  >
-    <select v-model="time" aria-label="Time of day">
-      <option v-for="(_, name) in times" :key="name">{{ name }}</option>
-    </select>
-  </MapJr>
+  <div style="height: 400px">
+    <MapJr
+      :map-style="style"
+      :sky="times[time].sky"
+      :light="times[time].light"
+      :initial-view="{center: [-74.013, 40.706], zoom: 15.5, pitch: 75, bearing: 30}"
+      :max-pitch="85"
+      :controls="[navigationControl()]"
+      :attribution="{compact: true}"
+    >
+      <select v-model="time" aria-label="Time of day">
+        <option v-for="(_, name) in times" :key="name">{{ name }}</option>
+      </select>
+    </MapJr>
+  </div>
 </template>

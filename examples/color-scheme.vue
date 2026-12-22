@@ -1,5 +1,4 @@
 <script setup>
-// The map fills its parent element, so give the parent a height.
 import {ref} from 'vue';
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 import {navigation, colorScheme} from '@map-jr/map-jr-gl/controls';
@@ -10,12 +9,14 @@ const scheme = ref('auto');
 </script>
 
 <template>
-  <MapJr
-    :map-style="style"
-    :initial-view="{center: [-74.0065, 40.7085], zoom: 13}"
-    :controls="controls"
-    :attribution="{compact: true}"
-    v-model:color-scheme="scheme"
-  />
+  <div style="height: 400px">
+    <MapJr
+      :map-style="style"
+      :initial-view="{center: [-74.0065, 40.7085], zoom: 13}"
+      :controls="controls"
+      :attribution="{compact: true}"
+      v-model:color-scheme="scheme"
+    />
+  </div>
   <p>Scheme: {{ scheme }}</p>
 </template>

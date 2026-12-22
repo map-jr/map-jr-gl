@@ -117,7 +117,6 @@ readout.textContent = choices[0].label;
 
 ```vue [Vue]
 <script setup>
-// The map fills its parent element, so give the parent a height.
 import {ref, shallowRef} from 'vue';
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 import {navigation, styles} from '@map-jr/map-jr-gl/controls';
@@ -148,20 +147,22 @@ const controls = [
 </script>
 
 <template>
-  <MapJr
-    :map-style="entry.style"
-    :terrain="entry.terrain"
-    :global-state="entry.globalState"
-    v-model:color-scheme="scheme"
-    :initial-view="{
-      center: [7.6586, 45.9763],
-      zoom: 11.8,
-      pitch: 72,
-      bearing: 30,
-    }"
-    :controls="controls"
-    :attribution="{compact: true}"
-  />
+  <div style="height: 400px">
+    <MapJr
+      :map-style="entry.style"
+      :terrain="entry.terrain"
+      :global-state="entry.globalState"
+      v-model:color-scheme="scheme"
+      :initial-view="{
+        center: [7.6586, 45.9763],
+        zoom: 11.8,
+        pitch: 72,
+        bearing: 30,
+      }"
+      :controls="controls"
+      :attribution="{compact: true}"
+    />
+  </div>
   <p>{{ entry.label }}, {{ scheme }}</p>
 </template>
 ```
@@ -171,8 +172,7 @@ const controls = [
 ```vue [Nuxt]
 <script setup>
 // A page of a Nuxt app whose nuxt.config.ts has modules:
-// ['@map-jr/map-jr-gl/nuxt']. The map fills its parent element, so give the
-// parent a height.
+// ['@map-jr/map-jr-gl/nuxt'].
 
 const elevation = 'https://styles.map-jr.org/1/elevation.json';
 const entries = [
@@ -200,20 +200,22 @@ const controls = [
 </script>
 
 <template>
-  <MapJr
-    :map-style="entry.style"
-    :terrain="entry.terrain"
-    :global-state="entry.globalState"
-    v-model:color-scheme="scheme"
-    :initial-view="{
-      center: [7.6586, 45.9763],
-      zoom: 11.8,
-      pitch: 72,
-      bearing: 30,
-    }"
-    :controls="controls"
-    :attribution="{compact: true}"
-  />
+  <div style="height: 400px">
+    <MapJr
+      :map-style="entry.style"
+      :terrain="entry.terrain"
+      :global-state="entry.globalState"
+      v-model:color-scheme="scheme"
+      :initial-view="{
+        center: [7.6586, 45.9763],
+        zoom: 11.8,
+        pitch: 72,
+        bearing: 30,
+      }"
+      :controls="controls"
+      :attribution="{compact: true}"
+    />
+  </div>
   <p>{{ entry.label }}, {{ scheme }}</p>
 </template>
 ```
@@ -221,7 +223,6 @@ const controls = [
 **React**
 
 ```jsx [React]
-// The map fills its parent element, so give the parent a height.
 import {useMemo, useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 import {navigation, styles} from '@map-jr/map-jr-gl/controls';
@@ -254,16 +255,18 @@ export default function StyleSwitcher() {
 
   return (
     <>
-      <MapJr
-        mapStyle={entry.style}
-        terrain={entry.terrain}
-        globalState={entry.globalState}
-        colorScheme={scheme}
-        onColorSchemeChange={setScheme}
-        initialView={initialView}
-        controls={controls}
-        attribution={{compact: true}}
-      />
+      <div style={{height: 400}}>
+        <MapJr
+          mapStyle={entry.style}
+          terrain={entry.terrain}
+          globalState={entry.globalState}
+          colorScheme={scheme}
+          onColorSchemeChange={setScheme}
+          initialView={initialView}
+          controls={controls}
+          attribution={{compact: true}}
+        />
+      </div>
       <p>
         {entry.label}, {scheme}
       </p>

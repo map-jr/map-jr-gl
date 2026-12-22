@@ -79,14 +79,14 @@ export default function App() {
 ```
 
 Positions are `[longitude, latitude]`, with the longitude first. The `anchor` is the part of the marker that is at the
-position. With the `anchor` set to `bottom`, the tip of the pin is there.
+position. With `anchor: 'bottom'`, the tip of the pin is at the position.
 
 For your own design, pass another HTML element instead of `defaultPin()`. To let people move the marker, set
 [`draggable`](../examples/draggable-marker.md).
 
 ## Add a popup
 
-A popup is an overlay too, with `popup: true`.
+`overlay` can also show an element in a popup, a box with a tip that points to the position. Set `popup: true`:
 
 **Map Jr**
 
@@ -143,12 +143,13 @@ new Marker()
 </MapOverlay>
 ```
 
-The default pin is 41 pixels tall, so an `offset` of `[0, -41]` places the popup above it.
+The default pin is 41 pixels tall, so an `offset` of `[0, -41]` places the popup above it. This popup is open from the
+start. To open it on a click, call `map.overlay` in a `click` listener of the pin.
 
 ## Show a list of places
 
-HTML elements slow the browser down when there are thousands of them. For a list of places, let the map draw the markers.
-This takes three parts: the image of the marker, the places, and a layer that draws the image at each place.
+HTML elements slow the browser down when there are thousands of them. For a list of places, let the map draw the
+markers. This takes three parts: the image of the marker, the places, and a layer that draws the image at each place.
 
 **Map Jr**
 
@@ -282,8 +283,8 @@ export default function Places({places}) {
 ```
 
 `/pin.svg` is an image on your site. The places are GeoJSON, the format that map data uses.
-[`points`](data.md#draw-points) turns a list of records into GeoJSON. The other fields of a record, such as `name` and `color`, stay available to the layer and
-to your click handler.
+[`points`](data.md#draw-points) turns a list of records into GeoJSON. The other fields of a record, such as `name` and
+`color`, stay available to the layer and to your click handler.
 
 ### Color each marker
 
@@ -336,7 +337,8 @@ const names = {
 };
 ```
 
-With the text in the same layer as the pin, a pin disappears wherever its name does not fit.
+Keep `icon-allow-overlap` and `icon-ignore-placement` in the layer of the pins, as in the section above. Without these
+options, a name hides its own pin.
 
 ## Open a popup on click
 
@@ -661,7 +663,6 @@ map.getContainer().after(button);
 
 ```vue [Vue]
 <script setup>
-// The map fills its parent element, so give the parent a height.
 import {computed, ref, shallowRef} from 'vue';
 import {MapJr, MapOverlay} from '@map-jr/map-jr-gl/vue';
 import {points} from '@map-jr/map-jr-gl';
@@ -729,27 +730,29 @@ function toggle() {
 </script>
 
 <template>
-  <MapJr
-    :map-style="style"
-    :initial-view="{center: [-73.985, 40.742], zoom: 11.4}"
-    :attribution="{compact: true}"
-    :images="{pin}"
-    :data="data"
-    :layers="layers"
-    :interactive-layers="['pins']"
-    @click="selected = $event.features[0] ?? null"
-  >
-    <MapOverlay
-      v-if="selected"
-      :lng-lat="selected.geometry.coordinates"
-      popup
-      anchor="bottom"
-      :offset="[0, -31]"
-      @close="selected = null"
+  <div style="height: 400px">
+    <MapJr
+      :map-style="style"
+      :initial-view="{center: [-73.985, 40.742], zoom: 11.4}"
+      :attribution="{compact: true}"
+      :images="{pin}"
+      :data="data"
+      :layers="layers"
+      :interactive-layers="['pins']"
+      @click="selected = $event.features[0] ?? null"
     >
-      {{ selected.properties.name }} ({{ selected.properties.kind }})
-    </MapOverlay>
-  </MapJr>
+      <MapOverlay
+        v-if="selected"
+        :lng-lat="selected.geometry.coordinates"
+        popup
+        anchor="bottom"
+        :offset="[0, -31]"
+        @close="selected = null"
+      >
+        {{ selected.properties.name }} ({{ selected.properties.kind }})
+      </MapOverlay>
+    </MapJr>
+  </div>
   <button @click="toggle">
     {{ museumsOnly ? 'Show all places' : 'Show only museums' }}
   </button>
@@ -759,7 +762,6 @@ function toggle() {
 **React**
 
 ```jsx [React]
-// The map fills its parent element, so give the parent a height.
 import {useMemo, useState} from 'react';
 import {MapJr, MapOverlay} from '@map-jr/map-jr-gl/react';
 import {points} from '@map-jr/map-jr-gl';
@@ -829,28 +831,30 @@ export default function Places() {
 
   return (
     <>
-      <MapJr
-        mapStyle={style}
-        initialView={{center: [-73.985, 40.742], zoom: 11.4}}
-        attribution={{compact: true}}
-        images={{pin}}
-        data={data}
-        layers={layers}
-        interactiveLayers={['pins']}
-        onClick={event => setSelected(event.features[0] ?? null)}
-      >
-        {selected && (
-          <MapOverlay
-            lngLat={selected.geometry.coordinates}
-            popup
-            anchor="bottom"
-            offset={[0, -31]}
-            onClose={() => setSelected(null)}
-          >
-            {selected.properties.name} ({selected.properties.kind})
-          </MapOverlay>
-        )}
-      </MapJr>
+      <div style={{height: 400}}>
+        <MapJr
+          mapStyle={style}
+          initialView={{center: [-73.985, 40.742], zoom: 11.4}}
+          attribution={{compact: true}}
+          images={{pin}}
+          data={data}
+          layers={layers}
+          interactiveLayers={['pins']}
+          onClick={event => setSelected(event.features[0] ?? null)}
+        >
+          {selected && (
+            <MapOverlay
+              lngLat={selected.geometry.coordinates}
+              popup
+              anchor="bottom"
+              offset={[0, -31]}
+              onClose={() => setSelected(null)}
+            >
+              {selected.properties.name} ({selected.properties.kind})
+            </MapOverlay>
+          )}
+        </MapJr>
+      </div>
       <button onClick={toggle}>
         {museumsOnly ? 'Show all places' : 'Show only museums'}
       </button>

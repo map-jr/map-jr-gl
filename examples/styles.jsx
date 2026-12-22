@@ -1,4 +1,3 @@
-// The map fills its parent element, so give the parent a height.
 import {useMemo, useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 import {navigation, styles} from '@map-jr/map-jr-gl/controls';
@@ -16,8 +15,10 @@ export default function StyleSwitcher() {
   const controls = useMemo(() => [styles({entries, onStyleChange: setEntry}), navigation()], []);
 
   return <>
-    <MapJr mapStyle={entry.style} terrain={entry.terrain} globalState={entry.globalState} colorScheme={scheme} onColorSchemeChange={setScheme}
-      initialView={initialView} controls={controls} attribution={{compact: true}} />
+    <div style={{height: 400}}>
+      <MapJr mapStyle={entry.style} terrain={entry.terrain} globalState={entry.globalState} colorScheme={scheme} onColorSchemeChange={setScheme}
+        initialView={initialView} controls={controls} attribution={{compact: true}} />
+    </div>
     <p>{entry.label}, {scheme}</p>
   </>;
 }

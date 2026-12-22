@@ -1,6 +1,5 @@
 <script setup>
 // A page of a Nuxt app whose nuxt.config.ts has modules: ['@map-jr/map-jr-gl/nuxt'].
-// The map fills its parent element, so give the parent a height.
 
 const style = {
   version: 8,
@@ -36,7 +35,9 @@ function addShield(e) {
 </script>
 
 <template>
-  <MapJr :map-style="style" :initial-view="{center: [-74.0, 40.75], zoom: 10.5}" :images="images" :attribution="{compact: true}"
-    @styleimagemissing="addShield" />
+  <div style="height: 400px">
+    <MapJr :map-style="style" :initial-view="{center: [-74.0, 40.75], zoom: 10.5}" :images="images" :attribution="{compact: true}"
+      @styleimagemissing="addShield" />
+  </div>
   <p>{{ Object.keys(images).length }} shields made so far</p>
 </template>

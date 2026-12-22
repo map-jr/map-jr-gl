@@ -552,7 +552,6 @@ followButton.onclick = () => {
 
 ```vue [Vue]
 <script setup>
-// The map fills its parent element, so give the parent a height.
 import {onMounted, onUnmounted, ref, shallowRef} from 'vue';
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 
@@ -638,17 +637,19 @@ onUnmounted(() => clearInterval(timer));
 </script>
 
 <template>
-  <MapJr
-    :map-style="style"
-    :initial-view="{center: start, zoom: 16}"
-    :sources="sources"
-    :layers="layers"
-    :animations="animations"
-    :data="{me: here, route}"
-    :follow="following ? FOLLOW : null"
-    :attribution="{compact: true}"
-    @followend="following = false"
-  />
+  <div style="height: 400px">
+    <MapJr
+      :map-style="style"
+      :initial-view="{center: start, zoom: 16}"
+      :sources="sources"
+      :layers="layers"
+      :animations="animations"
+      :data="{me: here, route}"
+      :follow="following ? FOLLOW : null"
+      :attribution="{compact: true}"
+      @followend="following = false"
+    />
+  </div>
   <button :hidden="following" @click="following = true">Follow</button>
 </template>
 ```
@@ -656,7 +657,6 @@ onUnmounted(() => clearInterval(timer));
 **React**
 
 ```jsx [React]
-// The map fills its parent element, so give the parent a height.
 import {useEffect, useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 
@@ -740,17 +740,19 @@ export default function Animation() {
   }, []);
   return (
     <>
-      <MapJr
-        mapStyle={style}
-        initialView={{center: start, zoom: 16}}
-        sources={sources}
-        layers={layers}
-        animations={animations}
-        data={{me: here, route}}
-        follow={following ? FOLLOW : null}
-        attribution={{compact: true}}
-        onFollowEnd={() => setFollowing(false)}
-      />
+      <div style={{height: 400}}>
+        <MapJr
+          mapStyle={style}
+          initialView={{center: start, zoom: 16}}
+          sources={sources}
+          layers={layers}
+          animations={animations}
+          data={{me: here, route}}
+          follow={following ? FOLLOW : null}
+          attribution={{compact: true}}
+          onFollowEnd={() => setFollowing(false)}
+        />
+      </div>
       {!following && <button onClick={() => setFollowing(true)}>Follow</button>}
     </>
   );

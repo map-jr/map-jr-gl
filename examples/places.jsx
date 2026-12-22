@@ -1,4 +1,3 @@
-// The map fills its parent element, so give the parent a height.
 import {useMemo, useState} from 'react';
 import {MapJr, MapOverlay} from '@map-jr/map-jr-gl/react';
 import {points} from '@map-jr/map-jr-gl';
@@ -45,14 +44,16 @@ export default function Places() {
   }
 
   return <>
-    <MapJr mapStyle={style} initialView={{center: [-73.985, 40.742], zoom: 11.4}} attribution={{compact: true}}
-      images={{pin}} data={data} layers={layers} interactiveLayers={['pins']} onClick={event => setSelected(event.features[0] ?? null)}>
-      {selected && (
-        <MapOverlay lngLat={selected.geometry.coordinates} popup anchor="bottom" offset={[0, -31]} onClose={() => setSelected(null)}>
-          {selected.properties.name} ({selected.properties.kind})
-        </MapOverlay>
-      )}
-    </MapJr>
+    <div style={{height: 400}}>
+      <MapJr mapStyle={style} initialView={{center: [-73.985, 40.742], zoom: 11.4}} attribution={{compact: true}}
+        images={{pin}} data={data} layers={layers} interactiveLayers={['pins']} onClick={event => setSelected(event.features[0] ?? null)}>
+        {selected && (
+          <MapOverlay lngLat={selected.geometry.coordinates} popup anchor="bottom" offset={[0, -31]} onClose={() => setSelected(null)}>
+            {selected.properties.name} ({selected.properties.kind})
+          </MapOverlay>
+        )}
+      </MapJr>
+    </div>
     <button onClick={toggle}>{museumsOnly ? 'Show all places' : 'Show only museums'}</button>
   </>;
 }

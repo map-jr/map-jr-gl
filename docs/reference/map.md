@@ -1,11 +1,7 @@
 # The map
 
-The map (`MapInstance`) is the object that [`createMap`](create-map.md) of `@map-jr/map-jr-gl` returns. Its methods
-apply a new [description](description.md), move the camera, query the features that the map shows, and place elements
-of the page on the map. Its [state](state.md) is a store that code can read and watch.
-
-The examples on this page are ES modules, as `<script type="module">` and a bundler run them, so they use `await` at
-the top level.
+[`createMap`](create-map.md) returns the map. Use its methods to change the map, move the camera, and ask what is at a
+position.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -27,9 +23,9 @@ map.moveTo({zoom: 15, duration: 500});
 | [`description`](#description) (read only) | `Readonly<`[`MapDescription`](description.md#mapdescription)`>` | The description of the last `createMap`, `update` or `patch`. |
 | [`getResolvedDescription`](#getresolveddescription) | `() => `[`MapDescription`](description.md#mapdescription) | Returns the description with `style` as a copy of the style that the map loaded and `globalState` as the global state in effect. |
 | [`destroy`](#destroy) | `() => void` | Removes the map, its controls and its overlays from the page. |
-| [`state`](#state) (read only) | [`Readable`](state.md#readable)`<`[`MapState`](state.md#mapstate)`>` | A store of the state of the map (`MapState`): `state.get()` returns it, and `state.subscribe(fn)` calls `fn` at each change. |
+| [`state`](#state) (read only) | [`Readable`](state.md#readable)`<`[`MapState`](state.md#mapstate)`>` | The map's state: `state.get()` returns it, and `state.subscribe(fn)` calls `fn` at each change. |
 | [`queryFeatures`](#queryfeatures) | `(at?: FeaturePlace \| `[`FeatureOptions`](#featureoptions)`, options?: `[`FeatureOptions`](#featureoptions)`) => Promise<`[`RenderedFeature`](types.md#renderedfeature)`[]>` | Returns the features that the style layers render at a place, the top one first. |
-| [`querySource`](#querysource) | `(sourceId: string, at?: FeaturePlace \| `[`SourceOptions`](#sourceoptions)`, options?: `[`SourceOptions`](#sourceoptions)`) => Promise<`[`QueriedFeature`](types.md#queriedfeature)`[]>` | Returns the features of the tile data of a source, with no need of a style layer. |
+| [`querySource`](#querysource) | `(sourceId: string, at?: FeaturePlace \| `[`SourceOptions`](#sourceoptions)`, options?: `[`SourceOptions`](#sourceoptions)`) => Promise<`[`QueriedFeature`](types.md#queriedfeature)`[]>` | Returns the features in the data of a source, also features that no layer draws. |
 | [`watchFeatures`](#watchfeatures) | `(listener: (features: `[`RenderedFeature`](types.md#renderedfeature)`[]) => void) => () => void` | Calls `listener` with the result of `queryFeatures` now and again each time that the result changes. |
 | [`watchFeatures`](#watchfeatures) | `(options: `[`FeatureOptions`](#featureoptions)`, listener: (features: `[`RenderedFeature`](types.md#renderedfeature)`[]) => void) => () => void` | Calls `listener` with the result of `queryFeatures` now and again each time that the result changes. |
 | [`watchFeatures`](#watchfeatures) | `(at: FeaturePlace \| undefined, options: `[`FeatureOptions`](#featureoptions)`, listener: (features: `[`RenderedFeature`](types.md#renderedfeature)`[]) => void) => () => void` | Calls `listener` with the result of `queryFeatures` now and again each time that the result changes. |
@@ -37,10 +33,10 @@ map.moveTo({zoom: 15, duration: 500});
 | [`watchSource`](#watchsource) | `(sourceId: string, options: `[`SourceOptions`](#sourceoptions)`, listener: (features: `[`QueriedFeature`](types.md#queriedfeature)`[]) => void) => () => void` | Calls `listener` with the result of `querySource` now and again each time that the result changes. |
 | [`watchSource`](#watchsource) | `(sourceId: string, at: FeaturePlace \| undefined, options: `[`SourceOptions`](#sourceoptions)`, listener: (features: `[`QueriedFeature`](types.md#queriedfeature)`[]) => void) => () => void` | Calls `listener` with the result of `querySource` now and again each time that the result changes. |
 | [`setFeatureState`](#setfeaturestate) | `(target: {source: string; sourceLayer?: string; id: number \| string}, state: Record<string, unknown>) => void` | Merges `state` into the feature state of one feature, which `feature-state` expressions read. |
-| [`removeFeatureState`](#removefeaturestate) | `(target: {source: string; sourceLayer?: string; id?: number \| string}, key?: string) => void` | Removes one key of the feature state of a feature, or its whole state when `key` is left out. |
-| [`queryElevation`](#queryelevation) | `(at: Position \| {x: number; y: number}, options?: {source?: string; zoom?: number}) => Promise<number \| null>` | Returns the height of the ground at a position (`[lng, lat]`) or a point of the screen, read from the elevation tiles of a `raster-dem` source of the style. |
-| [`queryElevation`](#queryelevation) | `(at: {type: 'LineString'; coordinates: readonly Position[]}, options?: `[`MapElevationOptions`](#mapelevationoptions)`) => Promise<`[`ElevationProfile`](exports.md#limits-and-failures-of-the-standalone-queries)`>` | Returns the elevation profile of a route, read from the tiles of a `raster-dem` source of the style, also the tiles outside the view. |
-| [`queryElevation`](#queryelevation) | `(at: readonly Position[], options?: `[`MapElevationOptions`](#mapelevationoptions)`) => Promise<Elevations>` | Returns the height of the ground at each position of a list, read from the tiles of a `raster-dem` source of the style, also the tiles outside the view. |
+| [`removeFeatureState`](#removefeaturestate) | `(target: {source: string; sourceLayer?: string; id?: number \| string}, key?: string) => void` | Removes one key of a feature's state, or its whole state when `key` is left out. |
+| [`queryElevation`](#queryelevation) | `(at: Position \| {x: number; y: number}, options?: {source?: string; zoom?: number}) => Promise<number \| null>` | Returns the height of the ground at a position (`[lng, lat]`) or a point of the screen, from the style's `raster-dem` source. |
+| [`queryElevation`](#queryelevation) | `(at: {type: 'LineString'; coordinates: readonly Position[]}, options?: `[`MapElevationOptions`](#mapelevationoptions)`) => Promise<`[`ElevationProfile`](exports.md#elevationprofile)`>` | Returns the elevation profile of a route, also outside the view. |
+| [`queryElevation`](#queryelevation) | `(at: readonly Position[], options?: `[`MapElevationOptions`](#mapelevationoptions)`) => Promise<Elevations>` | Returns the height of the ground at each position of a list, also outside the view. |
 | [`toBlob`](#toblob) | `(type?: string, quality?: number) => Promise<Blob>` | Returns the map as an image once the map is idle, in the size of the canvas in device pixels. |
 | [`clusterExpansionZoom`](#clusterexpansionzoom) | `(sourceId: string, clusterId: number) => Promise<number>` | Returns the zoom level at which a cluster of a GeoJSON source with `cluster: true` divides. |
 | [`clusterChildren`](#clusterchildren) | `(sourceId: string, clusterId: number) => Promise<`[`ClusterFeature`](types.md#clusterfeature)`[]>` | Returns the clusters and points that a cluster divides into at the next zoom level. |
@@ -50,16 +46,16 @@ map.moveTo({zoom: 15, duration: 500});
 | [`preload`](#preload) | `(view: `[`InitialView`](types.md#initialview)`, options?: {timeout?: number}) => Promise<boolean>` | Requests the tiles of a view before the camera goes there, so that a later `moveTo` to that view draws its tiles in its first frame. |
 | [`project`](#project) | `(lngLat: Position) => {x: number; y: number}` | Converts a position to a point of the screen. |
 | [`unproject`](#unproject) | `(point: {x: number; y: number}) => [number, number]` | Converts a point of the screen, in CSS pixels from the top left corner of the map, to a position. |
-| [`overlay`](#overlay) | `(element: HTMLElement, options: `[`OverlayOptions`](#overlayoptions)`) => `[`MapOverlay`](#mapoverlay) | Places an element of the page at a position of the map, as a marker, a label or a popup; the element moves with the map. |
+| [`overlay`](#overlay) | `(element: HTMLElement, options: `[`OverlayOptions`](#overlayoptions)`) => `[`MapOverlay`](#mapoverlay) | Places an HTML element at a position on the map, as a marker, a label or a popup. |
 | [`listen`](#listen) | `<K extends keyof `[`MapEvents`](events.md#mapevents)`>(type: K, fn: (event: `[`MapEvents`](events.md#mapevents)`[K]) => void) => () => void` | Calls `fn` for each event of a type of `MapEvents`. |
 | [`once`](#once) | `<K extends keyof `[`MapEvents`](events.md#mapevents)`>(type: K) => Promise<`[`MapEvents`](events.md#mapevents)`[K]>` | Waits for the next event of a type of `MapEvents`. |
 | [`container`](#container) (read only) | `HTMLElement` | The element that holds the map. |
 <!-- ref:MapInstance:end -->
 
-Members whose names start with `_` are private. They are not in the type `MapInstance`, and they can change in each
-release.
-
 ## `update`
+
+`update` applies a new description. A field that the new description leaves out returns to its default. To change only
+some fields, call [`patch`](#patch).
 
 <!-- ref:MapInstance.update:start -->
 ```ts
@@ -72,9 +68,6 @@ update(spec: MapDescription): void
 
 **Returns:** `void`.
 <!-- ref:MapInstance.update:end -->
-
-The map applies what differs from the last description, and resets a field that `spec` leaves out to its default.
-To change some fields and keep the others, call [`patch`](#patch).
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -91,36 +84,14 @@ function selectCrosshair() {
 }
 ```
 
-The map compares each field with the field of the last description:
+To change the data of a source, pass a new object in `data`. A change inside the old object does not update the map.
 
-- A field that is the same object as before costs nothing. Keep the object when nothing in it changed.
-- A field that is a new object is compared by its content, so a description that the application creates again at each
-  render causes no work in the map.
-- Each value of `data` is compared by identity only. To change the data of a source, pass a new object. A change of
-  the old object in place has no effect.
-- A `style` URL that is the same as before sends no request while the map has that style or is loading it. When the
-  request for the style failed (the map fires `error`), `update` with the same URL sends the request again.
-
-A changed paint value of a layer that stays in the style transitions from the old value to the new one, as in MapLibre
-GL JS. This holds for `update`, `patch`, and in the compat entry for `setPaintProperty` and `setStyle` with `diff`.
-
-- The time comes from the `*-transition` property of the layer (`'fill-color-transition': {duration: 500}`), then from
-  the `transition` of the style, then from the default `{duration: 300, delay: 0}`, in milliseconds. The value waits
-  for `delay` and then moves over `duration` with a cubic ease in and out.
-- Colors, numbers and lists of numbers of the same length (`fill-translate`) move. A value that depends on the zoom
-  moves between the values at the zoom of each frame.
-- A change of `text-translate` or `icon-translate` moves the labels in each frame. As in MapLibre GL JS, their boxes
-  for collisions keep the translate of the last placement until the next placement, for example after a camera move.
-- These change with no transition: a value that depends on the feature (`get` or `feature-state`, before or after the change),
-  `*-pattern`, `line-dasharray`, and a value of any other type.
-- An icon halo of a symbol layer that had none (`icon-halo-width` from 0, or a first `icon-halo-color`) shows with
-  no transition.
-- `idle` comes after the last transition ends.
-- `{duration: 0}` in `transition` or in a `*-transition` makes changes instant. In the compat entry, `setStyle` with
-  `diff: false` changes every value with no transition, as in MapLibre GL JS.
-- A new style that differs in more than its layers loads again, and its values change with no transition.
+A changed color or size of a layer moves to its new value in 300 ms. Set `transition: {duration: 0}` in the style to
+change it without an animation, or set a property such as `'fill-color-transition'` in `paint` for one value.
 
 ## `patch`
+
+`patch` changes the fields that you pass and keeps the others.
 
 <!-- ref:MapInstance.patch:start -->
 ```ts
@@ -139,17 +110,6 @@ patch(
 **Returns:** `void`.
 <!-- ref:MapInstance.patch:end -->
 
-`map.patch(part)` does the same as `map.update({...map.description, ...part})`. A field of `part` that is `undefined`
-is removed, as in `map.patch({cursor: undefined})`.
-
-`data` and `images` are merged by key. `map.patch({data: {pins}})` changes only the source `pins` and keeps the other
-keys of `data`, and a key that is `null` removes the data of its source, as in `map.patch({data: {pins: null}})`.
-`map.patch({images: {pin}})` adds or replaces the image `pin` and keeps the other images, and
-`map.patch({images: {pin: null}})` removes it.
-
-Every other field, `layers` included, is replaced whole. `map.description` holds
-the merged `data` and `images` afterwards, so `map.update(map.description)` gives the same map.
-
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
 
@@ -159,15 +119,20 @@ const map = createMap('map', {
 map.patch({cursor: 'crosshair'});
 ```
 
-The adapters for Vue, React and Svelte pass the complete description from their props. With an adapter, change the
-props instead.
+`data` and `images` are merged by name, so `map.patch({data: {pins}})` keeps your other sources. Pass `null` to remove
+one, as in `map.patch({data: {pins: null}})`. Every other field is replaced as a whole, including `layers`.
+
+In Vue, React and Svelte, change the props of the component instead.
 
 ## `description`
 
-`map.description` is the description of the last `createMap`, `update` or `patch`. After `createMap` and `update` it is
-the object that the application passed, so do not change that object in place.
+`map.description` is the description that the map shows now. Do not change this object. Pass a new one to `update` or
+`patch`.
 
 ## `getResolvedDescription`
+
+`getResolvedDescription` returns the description with the complete style, after the map has loaded it from its URL. Use
+the result to read the layers and sources of the style. Do not pass the result to `update`.
 
 <!-- ref:MapInstance.getResolvedDescription:start -->
 ```ts
@@ -177,21 +142,10 @@ getResolvedDescription(): MapDescription
 **Returns:** [`MapDescription`](description.md#mapdescription). A new object for reading.
 <!-- ref:MapInstance.getResolvedDescription:end -->
 
-The result differs from [`description`](#description) in two fields:
-
-- `style` is a copy of the style that the map loaded, with the `sources`, `layers` and other parts of the description
-  added. For a `{light, dark}` pair it is the style of the resolved `colorScheme`. Before the first `style.load` event
-  it is the `style` of the description.
-- `globalState` is the global state in effect: the defaults of `state` of the style, `color-scheme`, and the values of
-  `globalState` of the description.
-
-The map fires no event when only `globalState` changes. Call the method again after `update`.
-
-> [!WARNING]
-> Do not pass the result to `update` or `patch`: its `style` replaces a URL or a `{light, dark}` pair with one fixed
-> style.
-
 ## `destroy`
+
+`destroy` removes the map from the page and stops its requests. The components for Vue, React and Svelte call it for
+you.
 
 <!-- ref:MapInstance.destroy:start -->
 ```ts
@@ -201,26 +155,14 @@ destroy(): void
 **Returns:** `void`.
 <!-- ref:MapInstance.destroy:end -->
 
-`destroy` can be called while the map loads. It removes the elements of [`overlay`](#overlay) without the
-closing animation of a popup, and it does not call `onClose`. After `destroy`:
-
-- [`queryFeatures`](#queryfeatures), [`querySource`](#querysource) and [`queryElevation`](#queryelevation) reject with
-  `[map-jr-gl] E10022 The query has no answer: the map was removed.` A query that was pending when `destroy` was called does
-  not become an unhandled rejection.
-- [`toBlob`](#toblob) rejects with `[map-jr-gl] E10044 toBlob(): the map was removed before its image was taken.`
-- [`once`](#once) rejects with `[map-jr-gl] E484 once("idle"): the map was removed.`, with the type that it waits for.
-- [`watchFeatures`](#watchfeatures) and [`watchSource`](#watchsource) no longer call their listeners.
-- [`setFeatureState`](#setfeaturestate) and [`removeFeatureState`](#removefeaturestate) have no effect.
-
-A map that is created within 3 s after the last map of the page was destroyed starts sooner, because it reuses the
-workers of that map. The same holds after `remove()` in the compat entry (`@map-jr/map-jr-gl/maplibre-compat`).
-
 ## `state`
 
-`map.state` holds the state of the map: the view, whether the map has loaded, the features under the pointer. See
-[The state](state.md) for its fields and for `get` and `subscribe`.
+`map.state` holds the current view, whether the map has loaded, and the features under the pointer. See
+[The state](state.md) to read and watch it.
 
 ## `queryFeatures`
+
+`queryFeatures` finds what the map draws at a place. It finds features of the style and features of your own data.
 
 <!-- ref:MapInstance.queryFeatures:start -->
 ```ts
@@ -238,42 +180,6 @@ queryFeatures(
 **Returns:** `Promise<`[`RenderedFeature`](types.md#renderedfeature)`[]>`. A promise of the features.
 <!-- ref:MapInstance.queryFeatures:end -->
 
-### `FeaturePlace`
-
-`FeaturePlace` is the type of a place of a query:
-
-```ts
-type FeaturePlace =
-  | {x: number; y: number}
-  | readonly number[]
-  | readonly {x: number; y: number}[];
-```
-
-For `queryFeatures`, `at` accepts these forms:
-
-| `at` | Where the query looks |
-|---|---|
-| `{x, y}` | At a point of the screen, in CSS pixels from the top left corner of the map. |
-| `[lng, lat]` | At a position. |
-| `[{x, y}, {x, y}]` | In a box of the screen between two corners. |
-| left out, or the options | On the whole map. `map.queryFeatures({layers: ['park']})` is the same as `map.queryFeatures(undefined, {layers: ['park']})`. |
-
-The result has only features that a style layer draws, and it is empty where no style layer draws one. A feature
-that several tiles hold appears once when it has an id or comes from a GeoJSON source, with the part of its geometry
-in one of the tiles. A feature of a vector source without an id appears once for each tile that holds it.
-
-At a point or a position, the query finds what is drawn at that place. A `fill` layer finds a feature when the place
-is inside it, a `line` layer within half of its width, and a `circle` layer within its radius and its stroke. A `heatmap` layer finds a feature within its `heatmap-radius` (30 pixels by default), and a `raster` or `hillshade` layer finds none.
-
-A `symbol` layer finds a feature when the place is on its icon, and a `fill-extrusion` layer when the place is inside its
-footprint. The option `radius` (default `0`) widens this by a number of CSS pixels, so `radius: 8` also finds a feature
-that is drawn up to 8 pixels from the place.
-
-The query follows MapLibre GL JS for these layers. A `circle` layer finds a feature only where a vertex of its geometry
-is under the circle, so a line or a polygon is not found between its vertices. A `fill` layer never finds a `Point`
-feature. A polygon of a vector tile that has several outer rings is returned as a `MultiPolygon`, and a polygon with one
-outer ring as a `Polygon`.
-
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
 
@@ -289,8 +195,21 @@ const nearby = await map.queryFeatures(
 const all = await map.queryFeatures({layers: ['building-3d']});
 ```
 
-See [`destroy`](#destroy) and [A lost WebGL context](#a-lost-webgl-context) for the cases in which the promise
-rejects.
+Lines and points are small, so set `radius` to find them near the pointer too. To ask for data that no layer draws, call
+[`querySource`](#querysource).
+
+A feature without an id can be in the result more than once, because a large feature is cut into several tiles.
+
+### `FeaturePlace`
+
+The place of a query can have these forms:
+
+| Place | Where the query looks |
+|---|---|
+| `{x, y}` | At a point of the map, in CSS pixels from its top left corner |
+| `[lng, lat]` | At a position |
+| `[{x, y}, {x, y}]` | In a box between two corners |
+| left out | In the whole view |
 
 ### `FeatureOptions`
 
@@ -304,6 +223,9 @@ rejects.
 
 ## `querySource`
 
+`querySource` finds features in the data of a source, including features that no layer draws. At a position, the map
+loads the data if it is outside the view.
+
 <!-- ref:MapInstance.querySource:start -->
 ```ts
 querySource(
@@ -315,24 +237,12 @@ querySource(
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `sourceId` **required** | `string` | | The id of a source of the style or of `sources`. |
+| `sourceId` **required** | `string` | | The id of a source in the style or in `sources`. |
 | `at` | `FeaturePlace \| `[`SourceOptions`](#sourceoptions) | | A point of the screen or a position, or nothing for the tiles of the view. |
 | `options` | [`SourceOptions`](#sourceoptions) | | `sourceLayers`, `filter`, `radius` (CSS pixels), `geometry` and `zoom`. |
 
 **Returns:** `Promise<`[`QueriedFeature`](types.md#queriedfeature)`[]>`. A promise of the features.
 <!-- ref:MapInstance.querySource:end -->
-
-`querySource` reads the tile data of one source, so it finds features that no style layer draws. At a position, the
-map loads the tile when it does not have it, so the position need not be in the view. `at` is a
-[`FeaturePlace`](#featureplace) or the options, in these forms:
-
-| `at` | Where the query looks |
-|---|---|
-| `{x, y}` or `[lng, lat]` | At a point of the screen or at a position. |
-| `[{x, y}, {x, y}]` | In the tiles of the view, within a box of the screen. |
-| left out, or the options | In the tiles of the view. The result has only the features in the view. |
-
-To query two sources, call `querySource` once for each.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -354,7 +264,7 @@ const inView = await map.querySource('openmaptiles', {sourceLayers: ['park']});
 <!-- ref:SourceOptions:start -->
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `sourceLayers` | `string[]` | | The names of the layers of a vector tile source to look in (default: all). |
+| `sourceLayers` | `string[]` | | The layers of a vector source to look in (default: all). |
 | `filter` | `FilterSpecification` | | A filter expression of the MapLibre style specification: the query returns only the features that pass it. |
 | `radius` | `number` | `3` | At a point or a position, the distance in CSS pixels around the place within which a feature is found. |
 | `geometry` | `boolean` | `false` | Whether each feature has `geometry`, at a point, at a position and in a query of the view. |
@@ -362,6 +272,9 @@ const inView = await map.querySource('openmaptiles', {sourceLayers: ['park']});
 <!-- ref:SourceOptions:end -->
 
 ## `watchFeatures`
+
+`watchFeatures` calls your function with the result of [`queryFeatures`](#queryfeatures), and again when the result
+changes. It returns a function that stops the watch.
 
 <!-- ref:MapInstance.watchFeatures:start -->
 ```ts
@@ -407,10 +320,6 @@ watchFeatures(
 **Returns:** `() => void`.
 <!-- ref:MapInstance.watchFeatures:end -->
 
-The result changes when tiles load, when the style changes, and for a place of the screen when the map moves.
-
-The call has three forms. `watchFeatures(listener)` watches the whole map, `watchFeatures(options, listener)` passes options, and `watchFeatures(at, options, listener)` watches a place. A call whose last argument is not a function, or that has more than three arguments, fires an `error` event of the map and returns a function that does nothing.
-
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
 
@@ -427,10 +336,9 @@ const stop = map.watchFeatures(
 );
 ```
 
-A watch asks again by itself after a lost WebGL context, and it stops after [`destroy`](#destroy). When the listener
-throws, the browser reports the error as an unhandled rejection, and the watch goes on.
-
 ## `watchSource`
+
+`watchSource` calls your function with the result of [`querySource`](#querysource), and again when the result changes.
 
 <!-- ref:MapInstance.watchSource:start -->
 ```ts
@@ -442,7 +350,7 @@ watchSource(
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `sourceId` **required** | `string` | | The id of a source of the style or of `sources`. |
+| `sourceId` **required** | `string` | | The id of a source in the style or in `sources`. |
 | `listener` **required** | `(features: `[`QueriedFeature`](types.md#queriedfeature)`[]) => void` | | Called with the features at the start and after each change of the result. |
 
 **Returns:** `() => void`. A function that stops the calls.
@@ -457,7 +365,7 @@ watchSource(
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `sourceId` **required** | `string` | | The id of a source of the style or of `sources`. |
+| `sourceId` **required** | `string` | | The id of a source in the style or in `sources`. |
 | `options` **required** | [`SourceOptions`](#sourceoptions) | | The options of `querySource`. |
 | `listener` **required** | `(features: `[`QueriedFeature`](types.md#queriedfeature)`[]) => void` | | Called with the features at the start and after each change of the result. |
 
@@ -474,23 +382,13 @@ watchSource(
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `sourceId` **required** | `string` | | The id of a source of the style or of `sources`. |
+| `sourceId` **required** | `string` | | The id of a source in the style or in `sources`. |
 | `at` **required** | `FeaturePlace \| undefined` | | A place as for `querySource`, or `undefined` for the tiles of the view. |
 | `options` **required** | [`SourceOptions`](#sourceoptions) | | The options of `querySource`. |
 | `listener` **required** | `(features: `[`QueriedFeature`](types.md#queriedfeature)`[]) => void` | | Called with the features at the start and after each change of the result. |
 
 **Returns:** `() => void`.
 <!-- ref:MapInstance.watchSource:end -->
-
-`watchSource` follows the rules of [`watchFeatures`](#watchfeatures). Its forms are `watchSource(sourceId, listener)`, `watchSource(sourceId, options, listener)` and `watchSource(sourceId, at, options, listener)`.
-
-The first call of the listener can have an empty result because the tiles of the view have not loaded yet. The listener
-is called again each time that [`state.sources[sourceId].loaded`](state.md#sourcestate) changes, also when the features
-are the same.
-
-An empty result is final for the current view when `map.state.get().sources[sourceId]?.loaded` is `true` in the call.
-An application that shows "nothing here" waits for such a call. The result changes again when the view changes. After
-the style removes the source, the listener can be called once more with `loaded` `undefined`.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -509,7 +407,13 @@ const stop = map.watchSource(
 );
 ```
 
+The first result can be empty because the data is still loading. Before you show "nothing here", check that
+`map.state.get().sources[sourceId]?.loaded` is `true`.
+
 ## `setFeatureState`
+
+`setFeatureState` sets values on one feature, such as `selected`. A layer reads them with
+`['feature-state', 'selected']` in its `paint` properties.
 
 <!-- ref:MapInstance.setFeatureState:start -->
 ```ts
@@ -521,22 +425,11 @@ setFeatureState(
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `target` **required** | `{source: string; sourceLayer?: string; id: number \| string}` | | `id` is the `id` of the feature; `sourceLayer` is required for a vector source. |
+| `target` **required** | `{source: string; sourceLayer?: string; id: number \| string}` | | `id` is the `id` of the feature. |
 | `state` **required** | `Record<string, unknown>` | | The keys and values to set. |
 
 **Returns:** `void`.
 <!-- ref:MapInstance.setFeatureState:end -->
-
-The `id` of `target` is the `id` of a feature, as [`queryFeatures`](#queryfeatures) returns it:
-
-- A vector source needs the numeric id of the feature in the tile, and `sourceLayer`.
-- A GeoJSON source accepts the `id` of the feature or the property that `promoteId` names, a number or a string.
-- An `id` of a GeoJSON feature that is a string of decimal digits and a safe integer, such as `'12'`, becomes the
-  number `12`, so pass `12`. A property of `promoteId` keeps its type.
-
-The map keeps the state until the feature state is removed or the map is destroyed, also when `update` passes a new
-`style`. The state is not part of the description, so `update` does not change it. `queryFeatures` returns the
-state of each feature in `state`.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -594,6 +487,9 @@ const map = createMap('map', {
 });
 ```
 
+The feature needs an `id`. If your GeoJSON has none, set `promoteId` on the source to the name of a property to use. For
+a vector source, also pass `sourceLayer`.
+
 ## `removeFeatureState`
 
 <!-- ref:MapInstance.removeFeatureState:start -->
@@ -612,9 +508,10 @@ removeFeatureState(
 **Returns:** `void`.
 <!-- ref:MapInstance.removeFeatureState:end -->
 
-`target` is as in [`setFeatureState`](#setfeaturestate).
-
 ## `queryElevation`
+
+`queryElevation` returns the height of the ground in meters. The style needs a `raster-dem` source. The height is `null`
+where the source has no data.
 
 <!-- ref:MapInstance.queryElevation:start -->
 ```ts
@@ -643,7 +540,7 @@ queryElevation(
 | `at` **required** | `{type: 'LineString'; coordinates: readonly Position[]}` | | A GeoJSON `LineString`. |
 | `options` | [`MapElevationOptions`](#mapelevationoptions) | | `source` is the ID of the `raster-dem` source (default the first one of the style), and the other fields are those of `MapElevationOptions`. |
 
-**Returns:** `Promise<`[`ElevationProfile`](exports.md#limits-and-failures-of-the-standalone-queries)`>`. A promise of an `ElevationProfile`. It rejects when the style has no `raster-dem` source, none with the ID of `options.source`, or did not load, when `options.signal` aborts, when every tile failed, and when the map is destroyed first.
+**Returns:** `Promise<`[`ElevationProfile`](exports.md#elevationprofile)`>`. A promise of the profile. It rejects when the style has no `raster-dem` source, when every tile failed, and when the map is destroyed first.
 
 ```ts
 queryElevation(
@@ -660,26 +557,10 @@ queryElevation(
 **Returns:** `Promise<Elevations>`. A promise of a list of heights in meters (`null` where a tile has no data), with `attribution` and `errors`. It rejects in the cases of the form for a `LineString`.
 <!-- ref:MapInstance.queryElevation:end -->
 
-The height is in meters, and the `exaggeration` of the terrain does not change it. The promise resolves to `null`
-when the elevation tile has no data, and it rejects when the style has no `raster-dem` source, or none with the ID of
-`source`. A `zoom` outside the `minzoom` and `maxzoom` of the source is clamped to them, and a lower `zoom` reads a
-tile that covers more ground with less detail.
-
 ### Elevation profile of a route
 
-A GeoJSON `LineString` gives the elevation profile of the route, and a list of positions gives the height at each of
-them. These two forms run the standalone [`queryElevation`](exports.md#queryelevation) with the `raster-dem` source of
-the style, with its `url` and `tiles` joined to the address of the style when they are relative, as the map does. The
-result and the limits are the same:
-
-- A `LineString` gives an [`ElevationProfile`](exports.md#limits-and-failures-of-the-standalone-queries).
-- A call loads at most 256 tiles and has at most 100,000 samples by default.
-- A tile that fails gives `null` heights and an entry in `errors`, and the call rejects when every tile failed.
-
-The call loads each tile that the route needs, in the view or not, through the `transformRequest` of the description
-and the protocols of `addProtocol`. It rejects when the style has no `raster-dem` source, or none with the ID of
-`source`. It also rejects when the style failed to load (a style given by URL that has not loaded yet is waited for),
-when `signal` aborts, and when the map is destroyed, which aborts the requests that the call has open.
+Pass a `LineString` to get the heights along a route, with its total ascent and descent. See
+[`ElevationProfile`](exports.md#elevationprofile) for the fields of the result.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -709,10 +590,9 @@ const profile = await map.queryElevation(route, {spacing: 100});
 console.log(profile.distances.at(-1), profile.ascent, profile.descent);
 ```
 
-### `MapElevationOptions`
+To read heights without a map, call [`queryElevation`](exports.md#queryelevation) of the package.
 
-The options of a route or a list of positions are those of the standalone `queryElevation`, without
-`transformRequest`, `fetch`, `allowHosts` and `decodeImage`, which the map sets:
+### `MapElevationOptions`
 
 <!-- ref:MapElevationOptions:start -->
 | Name | Type | Default | Description |
@@ -729,6 +609,9 @@ The options of a route or a list of positions are those of the standalone `query
 
 ## `toBlob`
 
+`toBlob` returns the map as an image file, for a download or a print. The image does not contain markers, popups,
+controls or the attribution, because they are HTML elements. Show the attribution next to the image.
+
 <!-- ref:MapInstance.toBlob:start -->
 ```ts
 toBlob(type?: string, quality?: number): Promise<Blob>
@@ -741,12 +624,6 @@ toBlob(type?: string, quality?: number): Promise<Blob>
 
 **Returns:** `Promise<Blob>`. A promise of the image. It rejects when the map is destroyed first.
 <!-- ref:MapInstance.toBlob:end -->
-
-`type` defaults to `'image/png'`. Without `quality`, the browser uses its default quality.
-
-The image is as large as the canvas in device pixels: the CSS size times `devicePixelRatio`, up to 3. Markers,
-popups, controls and the attribution are elements of the page, so the image does not have them. To print the map, put the
-image in an `<img>`, because the canvas itself can print blank.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -761,6 +638,9 @@ document.body.append(
 ```
 
 ## `clusterExpansionZoom`
+
+`clusterExpansionZoom` returns the zoom level at which a cluster divides. Use it to zoom in when the user clicks a
+cluster.
 
 <!-- ref:MapInstance.clusterExpansionZoom:start -->
 ```ts
@@ -851,9 +731,11 @@ clusterLeaves(
 **Returns:** `Promise<`[`ClusterFeature`](types.md#clusterfeature)`[]>`. A promise that rejects when the source has no cluster with this id.
 <!-- ref:MapInstance.clusterLeaves:end -->
 
-A `limit` of `Infinity` returns all points of the cluster.
+To get all points of a cluster, set `limit` to `Infinity`.
 
 ## `moveTo`
+
+`moveTo` moves the camera to a center and zoom, or to a box. The map keeps each value that you leave out.
 
 <!-- ref:MapInstance.moveTo:start -->
 ```ts
@@ -866,13 +748,6 @@ moveTo(view: MoveToOptions): void
 
 **Returns:** `void`.
 <!-- ref:MapInstance.moveTo:end -->
-
-`view` accepts a center, zoom, bearing, pitch and roll ([`ViewInput`](types.md#viewinput)), or a box to fit with its
-padding ([`InitialView`](types.md#initialview)). A field that `view` leaves out keeps its value. With `bounds`, the map
-turns to bearing 0 unless `view` sets `bearing`. `moveTo` always moves the camera, also to a view that
-[`view`](description.md#view-and-onviewchange) of the description would ignore.
-
-The main entry has no gesture that rolls the map. Only `moveTo`, `view` and `initialView` set the roll.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -898,24 +773,22 @@ function showManhattan() {
 }
 ```
 
-When the system asks for reduced motion, the camera jumps to the target.
+If the user has asked their device for less motion, the camera jumps to the new view without an animation.
 
 ### `MoveToOptions`
 
-`MoveToOptions` accepts `center`, `zoom`, `bearing` and `pitch` of [`ViewInput`](types.md#viewinput), `bounds`,
-`fitPadding` and `fitMaxZoom` of [`InitialView`](types.md#initialview), and these members, which set how the camera moves. With `bounds`, the fit uses `bearing` (default 0), so every corner of the box is in view at that bearing:
+The view is `center`, `zoom`, `bearing`, `pitch` and `roll`, or `bounds` with `fitPadding` and `fitMaxZoom`. See
+[`InitialView`](types.md#initialview) for these fields. The other options set how the camera moves:
 
 <!-- ref:MoveToOptions:start -->
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `duration` | `number` | `0` | The duration of the animation in milliseconds. |
 | `fly` | `boolean \| `[`FlyOptions`](#flyoptions) | `false` | Whether the camera zooms out and back in on the way. |
-| [`preload`](#preload-of-a-move) | `number \| boolean` | `false` | How long the camera waits at the start, in milliseconds, for the tiles of the end view (and, for a flight, the coarse tiles of its path); `true` waits up to 1000 ms, and `false` does not wait. |
+| [`preload`](#preload-of-a-move) | `number \| boolean` | `false` | The longest time that the camera waits at the start for the tiles of the end view, in milliseconds. |
 <!-- ref:MoveToOptions:end -->
 
 ### `FlyOptions`
-
-The options of a flight, for `fly`, as in `flyTo` of MapLibre GL JS:
 
 <!-- ref:FlyOptions:start -->
 | Name | Type | Default | Description |
@@ -927,35 +800,10 @@ The options of a flight, for `fly`, as in `flyTo` of MapLibre GL JS:
 | `maxDuration` | `number` | | The longest duration of the flight in milliseconds, without `duration`: a longer flight jumps to the target instead. |
 <!-- ref:FlyOptions:end -->
 
-### Coarse tiles of a flight
-
-At the start of a flight that zooms out by 5 zoom levels or more, the map requests the tiles that the frames of the
-flight need most. These tiles are 3 zoom levels coarser than the view, and there are at most 20 of them for all the
-sources together. Without them, most frames of a long flight have no tiles to draw, because the tiles of each view
-arrive after the camera has passed.
-
-A flight from New York to Tokyo with the style of the example below downloaded 1.0 to 1.4 MB more in a test. A flight that zooms out
-by less, such as a flight within one region, requests none of these tiles.
-
 ### `preload` of a move
 
-With `preload`, the camera waits at the start of a jump, an ease or a flight until the tiles of its end view have
-arrived, and then moves for the full `duration`. A flight also waits for the coarse tiles of its path (see above).
-
-- **The value.** A number is the longest wait in milliseconds. `true` waits up to 1000 ms, and `false` or `0` does not wait.
-- **The tiles.** The map requests at most 64 tiles of the end view over all sources, raster and vector alike: the
-  tiles that the layers draw at the zoom of the view and the tiles 3 levels coarser. Tiles that the map has are not
-  requested again. A jump to a view whose tiles have arrived draws them in its first frame.
-- **During the wait.** The camera stays where it is, and `state.moving` is `true` and `movestart` fires from the call, not when the camera starts to move. A jump with
-  `preload` moves as an ease of 1 ms once the wait ends. A later `moveTo`, `fitBounds`, a new `view` or a gesture
-  replaces the move, also during the wait.
-- **A move that ends another move.** A call that comes while a move of an earlier call or a gesture still runs,
-  including a move that waits for its tiles, ignores `preload`.
-- **With `preload()`.** A move resolves a running [`preload`](#preload) with `false`. Call `preload` early, and give the move
-  `preload` too, so that it waits only for the tiles that have not arrived yet.
-
-In a test, the coarse tiles of the path of a flight from New York to Tokyo arrived in 0.34 to 0.82 s at 50 Mbps, and
-at 9 Mbps they had not all arrived after 2 s. A longer wait than 1000 ms suits a slow network or a flight across the world.
+Set `preload` to load the end of a move before the camera starts, so that the map arrives with its content. `true` waits
+up to one second. A number sets the longest wait in milliseconds:
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -981,7 +829,7 @@ function showBrooklyn() {
 
 ## `fitBounds`
 
-`options` accepts `bearing`, `pitch`, `fitPadding`, `fitMaxZoom`, `duration`, `fly` and `preload` of [`MoveToOptions`](#movetooptions).
+`fitBounds(bounds, options)` is a shorter form of `moveTo({bounds, ...options})`.
 
 <!-- ref:MapInstance.fitBounds:start -->
 ```ts
@@ -1001,25 +849,8 @@ fitBounds(
 
 ## `preload`
 
-`preload` requests the tiles of a view before the camera goes there, for example the next stop of a story map while the reader is still on the current one. A later `moveTo` to that view then draws its tiles in its first frame instead of the loading grid. The call does not move the camera.
-
-```js
-import {createMap} from '@map-jr/map-jr-gl';
-
-const map = createMap(document.getElementById('map'), {
-  style: 'https://tiles.openfreemap.org/styles/liberty',
-});
-const next = {center: [2.3522, 48.8566], zoom: 12};
-await map.preload(next, {timeout: 3000});
-map.moveTo(next);
-```
-
-- **The bound.** One call requests at most 64 tiles over all sources, the nearest to the center of the view first. These are the tiles that the layers draw at the zoom of the view and the tiles 3 levels coarser that the map keeps as an overview. Tiles that the map has are not requested again. Image and video sources are not preloaded.
-- **How long the tiles stay.** The map keeps the tiles until the next movement of the camera by `moveTo`, `fitBounds` or a new `view`, or until the next call of `preload`. After that, they age in the cache like other tiles. A gesture does not end the hold. To make a move wait for the tiles that have not arrived, give it the option [`preload`](#preload-of-a-move).
-- **A newer call.** A newer call of `preload`, or a movement by a call, resolves the promise of the older call with `false`. The tiles of the older call that are still loading are canceled unless the view needs them.
-- **The time limit.** After `timeout` the promise resolves with `false`, and the tiles stay on their way and stay kept.
-
-The compat entry (`@map-jr/map-jr-gl/maplibre-compat`) has the same method, and the option `preload` of its camera methods; see [`preload`](maplibre-differences.md#preload) in the differences from MapLibre GL JS.
+`preload` loads the tiles of a view that you will show next, such as the next step of a story. It does not move the
+camera.
 
 <!-- ref:MapInstance.preload:start -->
 ```ts
@@ -1034,8 +865,21 @@ preload(
 | `view` **required** | [`InitialView`](types.md#initialview) | | Where the camera will go, as in `moveTo`. |
 | `options` | `{timeout?: number}` | | `timeout` is the longest wait in milliseconds (default 5000). |
 
-**Returns:** `Promise<boolean>`. A promise of `true` when the tiles have arrived (or failed), and `false` after `timeout`, or when a newer `preload`, a movement by a call or the removal of the map came first. It does not reject.
+**Returns:** `Promise<boolean>`. A promise of `true` when the tiles have arrived, and of `false` after `timeout` or when another move or `preload` came first. It does not reject.
 <!-- ref:MapInstance.preload:end -->
+
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+
+const map = createMap(document.getElementById('map'), {
+  style: 'https://tiles.openfreemap.org/styles/liberty',
+});
+const next = {center: [2.3522, 48.8566], zoom: 12};
+await map.preload(next, {timeout: 3000});
+map.moveTo(next);
+```
+
+The map keeps the tiles of one preloaded view, until the next move by `moveTo` or the next call of `preload`.
 
 ## `project`
 
@@ -1066,6 +910,9 @@ unproject(point: {x: number; y: number}): [number, number]
 <!-- ref:MapInstance.unproject:end -->
 
 ## `overlay`
+
+`overlay` places an HTML element at a position on the map, as a marker, a label or a popup. For hundreds of places, use
+a [symbol layer](../guide/markers-and-popups.md#show-a-list-of-places) instead.
 
 <!-- ref:MapInstance.overlay:start -->
 ```ts
@@ -1109,29 +956,7 @@ const popup = map.overlay(content, {
 });
 ```
 
-[`defaultPin`](exports.md#defaultpin) returns the default pin as an element. For many points, a symbol layer in
-[`layers`](description.md#layers) is much faster.
-
-The map does not round the position of the element to whole pixels.
-
-See [`renderer`](description.md#renderer) for the thread that draws such a map.
-
-The pointer events of an overlay reach the page as usual, and a press on an overlay does not pan the map. A drag of an
-element with `draggable` starts once the pointer has moved 3 pixels. A click without that move calls no drag
-callback, and the click at the end of a drag does not reach the element.
-
-A draggable element also takes the keyboard focus: it gets `tabindex="0"` unless it has a `tabindex` of its own, and
-the map removes the one that it set when `draggable` becomes false. With the focus on the element, an arrow key moves
-it by 1 pixel (10 with Shift). `onDragStart` runs at the first key, `onDrag` at each key, and `onDragEnd` when the key
-is released or the focus leaves the element. See [Accessibility](accessibility.md).
-
-A popup with a close button (see `closeButton`) closes on the Escape key while the keyboard focus is inside it. A popup
-stays open when the map moves.
-
-A popup that the user opens from the keyboard takes the focus. The map counts a popup as opened from the keyboard
-when it opens within one second of a key press on the map, with no press of a pointer in between. The focus goes to
-the first element of the popup that accepts it, or to the close button. When the popup closes with the focus inside,
-the focus returns to the element of the map that had it before.
+A popup with a close button closes on the Escape key while the keyboard focus is inside it.
 
 ### `OverlayOptions`
 
@@ -1145,52 +970,27 @@ the focus returns to the element of the map that had it before.
 | `onClose` | `() => void` | | Called when the user closes the popup. |
 | `closeButton` | `boolean` | true when `onClose` is set, else false | Whether the popup has a button to close it. |
 | `closeOnClick` | `boolean` | `false` | Whether a click on the map closes the popup. |
-| `draggable` | `boolean` | `false` | Whether the user can drag the element, with the mouse, a finger, a pen or the arrow keys (1 pixel, 10 with Shift) while it has the focus. |
+| `draggable` | `boolean` | `false` | Whether the user can drag the element. |
 | `onDragStart` | `(lngLat: Position) => void` | | Called with the position of the element, `[lng, lat]`, when a drag starts. |
 | `onDrag` | `(lngLat: Position) => void` | | Called with the position of the element, `[lng, lat]`, at each move of a drag. |
 | `onDragEnd` | `(lngLat: Position) => void` | | Called with the position where the element was dropped, `[lng, lat]`. |
 | `occludedOpacity` | `number` | `0.2` | The opacity of a marker, from 0 to 1, while 3D terrain or the far side of the globe occludes its position. |
 <!-- ref:OverlayOptions:end -->
 
-Without `anchor`, an element that is not a popup has `'center'` at the position. A popup chooses its anchor each time
-it moves, as MapLibre GL JS does: `'top'` near the top edge of the map, `'bottom'` near the bottom edge or when it is
-near no edge, and `'left'` or `'right'` near a side. The two parts join into a corner, such as `'top-left'`. An
-`anchor` that you set keeps the popup on that side.
+Without `anchor`, a popup chooses the side that has space for it. To keep the same distance on every side, set `offset`
+to one number, such as `offset: 16`. For a marker, `offset` is `[x, y]`.
 
-`offset` of a marker is a pair, `[x, y]`. `offset` of a popup is a pair, a point `{x, y}`, one number, or an object with a pair
-for each anchor. The type `PopupOffset` is the same as `Offset` of `@map-jr/map-jr-gl/maplibre-compat`, which `Popup` takes.
-
-One number moves the popup away from the position on the side that it has, so that `offset: 16` keeps 16 pixels from
-the position on every side, also when the popup chooses its own anchor. An object such as
-`{bottom: [0, -16], top: [0, 16]}` gives the pair for the anchor that the popup has, and a side that it leaves out has
-`[0, 0]`. A marker with an offset that is not a pair has no offset, and the development build warns ([E214](messages.md#e214)).
-
-`closeButton` and `closeOnClick` are options of a popup. A popup has a close button when `closeButton` is `true`, and
-by default when `onClose` is set. With `closeOnClick: true`, a click on the map closes the popup and calls `onClose`.
-The click that opens the popup does not close it. By default a click on the map leaves the popup open, where
-`Popup` of the compat entry closes on a click.
-
-A marker whose position is occluded takes the opacity `occludedOpacity` (default 0.2) and the class
-`map-jr-marker-occluded`. A position is occluded when it is on the far side of the globe, or when 3D terrain is between
-it and the camera on a map with a pitch of 1 degree or more. A marker whose position is more than 100 pixels outside the
-view is not tested, and it keeps its opacity until it comes back.
-`occludedOpacity: 1` keeps the marker fully shown.
-
-A position whose elevation tile has not arrived is not occluded, so a marker keeps its full opacity while the map loads
-the elevation tiles under it.
-
-The map tests the position on the ground, not the top of the element, so a tall marker whose foot is just behind a
-ridge is faint as a whole. A popup keeps its full opacity, and the development build warns for `occludedOpacity` with
-`popup: true` ([E4104](messages.md#e4104)).
+A click on the map does not close a popup unless you set `closeOnClick`.
 
 ### `MapOverlay`
 
-An option that is not in the table of options has no effect, and the development build warns once for each such option ([E1647](messages.md#e1647)).
-
-`overlay` returns a `MapOverlay`. Its `update` replaces all options of the overlay with its argument, so pass the
-complete options each time. Its `patch` changes only the options that its argument has, and keeps the others.
-An option set to `undefined` in `patch` returns to its default, or is removed when it has none, but `lngLat: undefined`
-keeps the position. After `remove`, `update` and `patch` have no effect.
+<!-- ref:MapOverlay:start -->
+| Name | Type | Description |
+|---|---|---|
+| `update` | `(options: `[`OverlayOptions`](#overlayoptions)`) => void` | Replaces all options of the overlay with `options`. |
+| `patch` | `(options: Partial<Omit<`[`OverlayOptions`](#overlayoptions)`, 'lngLat'>> & {lngLat?: Position}) => void` | Changes only the options that `options` has, for example `patch({lngLat: [2.35, 48.86]})` to move a popup and keep its other options. |
+| `remove` | `() => void` | Removes the element from the map. |
+<!-- ref:MapOverlay:end -->
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -1211,15 +1011,10 @@ const popup = map.overlay(content, {
 popup.patch({lngLat: [-74.0134, 40.7128]});
 ```
 
-<!-- ref:MapOverlay:start -->
-| Name | Type | Description |
-|---|---|---|
-| `update` | `(options: `[`OverlayOptions`](#overlayoptions)`) => void` | Replaces all options of the overlay with `options`. |
-| `patch` | `(options: Partial<Omit<`[`OverlayOptions`](#overlayoptions)`, 'lngLat'>> & {lngLat?: Position}) => void` | Changes only the options that `options` has, for example `patch({lngLat: [2.35, 48.86]})` to move a popup and keep its other options. |
-| `remove` | `() => void` | Removes the element from the map. |
-<!-- ref:MapOverlay:end -->
-
 ## `listen`
+
+`listen` calls your function for each event of a type. It returns a function that stops the calls. See
+[Events](events.md) for the types.
 
 <!-- ref:MapInstance.listen:start -->
 ```ts
@@ -1234,10 +1029,6 @@ listen(type: K, fn: (event: MapEvents[K]) => void): () => void
 **Returns:** `() => void`. A function that stops the calls.
 <!-- ref:MapInstance.listen:end -->
 
-`K` is the name of an event, one of the keys of [`MapEvents`](events.md#mapevents). [Events](events.md) lists the
-types and what each event has. In TypeScript, the event sets the type of the parameter
-of `fn`, and a type that is not in `MapEvents` does not compile.
-
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
 
@@ -1249,10 +1040,9 @@ const stop = map.listen('moveend', () =>
 );
 ```
 
-A listener that throws does not stop the other listeners. The map reports what it threw as an `error` event, and a
-throw in a listener of `error` goes to the console.
-
 ## `once`
+
+`once` waits for the next event of a type. Use `await map.once('idle')` to wait until the map is complete.
 
 <!-- ref:MapInstance.once:start -->
 ```ts
@@ -1266,9 +1056,6 @@ once(type: K): Promise<MapEvents[K]>
 **Returns:** `Promise<`[`MapEvents`](events.md#mapevents)`[K]>`. A promise of the event. It rejects when the map is destroyed first.
 <!-- ref:MapInstance.once:end -->
 
-`K` is the name of an event, as for [`listen`](#listen). `once('load')` on a map that has loaded resolves immediately, with an event that has only `type` and `target`. So code
-that waits for `load` need not read [`state.loaded`](state.md#mapstate) first.
-
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
 
@@ -1278,23 +1065,14 @@ const map = createMap('map', {
 await map.once('idle');
 ```
 
-The promise rejects with the error [E484](messages.md#e484) when the map is destroyed before the event, or when `once`
-is called after `destroy`.
+`once('load')` also works on a map that has loaded already.
 
 ## `container`
 
-`map.container` is the element that holds the map, as `createMap` received it or found it by its id.
-
-## A lost WebGL context
-
-When the browser takes the WebGL context away, the map starts again on a new canvas and fires
-[`webglcontextlost`](events.md#a-lost-webgl-context). A query that is pending then rejects with
-`[map-jr-gl] E10022 The query has no answer: the map lost its WebGL context. Ask again.` The rejection is not handled for the
-application: catch it where a query can be pending. A query that is called again waits for the new context.
+`map.container` is the HTML element that holds the map.
 
 ## See also
 
-- [The description](description.md) for what `update` and `patch` accept.
-- [The state](state.md) for `map.state`.
-- [Events](events.md) for the types of `listen` and `once`.
-- [Types](types.md) for `Position`, `Bounds` and the features that the queries return.
+- [The description](description.md), for the fields of `update` and `patch`
+- [Events](events.md), for the types of `listen` and `once`
+- [Types](types.md), for positions, bounds and features

@@ -1,5 +1,4 @@
 <script setup>
-// The map fills its parent element, so give the parent a height.
 import {ref, useTemplateRef} from 'vue';
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 
@@ -22,14 +21,16 @@ async function showNames(event) {
 </script>
 
 <template>
-  <MapJr
-    ref="map"
-    :map-style="style"
-    :initial-view="{center: [-98, 39], zoom: 3.2}"
-    :sources="sources"
-    :layers="layers"
-    :attribution="{compact: true}"
-    @click="showNames"
-  />
+  <div style="height: 400px">
+    <MapJr
+      ref="map"
+      :map-style="style"
+      :initial-view="{center: [-98, 39], zoom: 3.2}"
+      :sources="sources"
+      :layers="layers"
+      :attribution="{compact: true}"
+      @click="showNames"
+    />
+  </div>
   <p>{{ names || 'Click the map to see the country and the state.' }}</p>
 </template>

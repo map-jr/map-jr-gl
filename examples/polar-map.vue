@@ -11,7 +11,6 @@ addProjection({
 </script>
 
 <script setup>
-// The map fills its parent element, so give the parent a height.
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 import {navigation} from '@map-jr/map-jr-gl/controls';
 
@@ -34,10 +33,12 @@ const style = {
 </script>
 
 <template>
-  <MapJr
-    :map-style="style"
-    :initial-view="{center: [-40, 78], zoom: 1.2}"
-    :controls="[navigation()]"
-    :attribution="{compact: true}"
-  />
+  <div style="height: 400px">
+    <MapJr
+      :map-style="style"
+      :initial-view="{center: [-40, 78], zoom: 1.2}"
+      :controls="[navigation()]"
+      :attribution="{compact: true}"
+    />
+  </div>
 </template>

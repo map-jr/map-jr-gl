@@ -1,6 +1,5 @@
 <script setup>
 // A page of a Nuxt app whose nuxt.config.ts has modules: ['@map-jr/map-jr-gl/nuxt'].
-// The map fills its parent element, so give the parent a height.
 import {queryElevation} from '@map-jr/map-jr-gl';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
@@ -28,13 +27,15 @@ const {data: profile} = await useAsyncData('profile', () => queryElevation(eleva
 </script>
 
 <template>
-  <MapJr
-    :map-style="style"
-    :initial-view="{center: [7.675, 45.99], zoom: 11.5}"
-    :data="data"
-    :layers="layers"
-    :attribution="{compact: true}"
-  />
+  <div style="height: 400px">
+    <MapJr
+      :map-style="style"
+      :initial-view="{center: [7.675, 45.99], zoom: 11.5}"
+      :data="data"
+      :layers="layers"
+      :attribution="{compact: true}"
+    />
+  </div>
   <svg viewBox="0 0 100 30" width="100%" height="90" preserveAspectRatio="none">
     <polygon v-if="profile" :points="chart(profile)" fill="#c04020" />
   </svg>

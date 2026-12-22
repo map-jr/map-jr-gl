@@ -1,6 +1,5 @@
 <script setup>
 // A page of a Nuxt app whose nuxt.config.ts has modules: ['@map-jr/map-jr-gl/nuxt'].
-// The map fills its parent element, so give the parent a height.
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
 const earthquakes = 'https://maplibre.org/maplibre-gl-js/docs/assets/earthquakes.geojson';
@@ -28,7 +27,9 @@ async function zoomIn(event) {
 </script>
 
 <template>
-  <MapJr ref="map" :map-style="style" :initial-view="{center: [-103.6, 40.7], zoom: 3}" :sources="sources" :layers="layers"
-    :interactive-layers="['clusters']" :attribution="{compact: true}" @click="zoomIn" />
+  <div style="height: 400px">
+    <MapJr ref="map" :map-style="style" :initial-view="{center: [-103.6, 40.7], zoom: 3}" :sources="sources" :layers="layers"
+      :interactive-layers="['clusters']" :attribution="{compact: true}" @click="zoomIn" />
+  </div>
   <p>{{ message }}</p>
 </template>

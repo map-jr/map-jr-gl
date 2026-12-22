@@ -1,6 +1,5 @@
 <script setup>
 // A page of a Nuxt app whose nuxt.config.ts has modules: ['@map-jr/map-jr-gl/nuxt'].
-// The map fills its parent element, so give the parent a height.
 
 const elevation = 'https://styles.map-jr.org/1/elevation.json';
 const entries = [
@@ -14,8 +13,10 @@ const controls = [stylesControl({entries, onStyleChange: chosen => { entry.value
 </script>
 
 <template>
-  <MapJr :map-style="entry.style" :terrain="entry.terrain" :global-state="entry.globalState" v-model:color-scheme="scheme"
-    :initial-view="{center: [7.6586, 45.9763], zoom: 11.8, pitch: 72, bearing: 30}" :controls="controls"
-    :attribution="{compact: true}" />
+  <div style="height: 400px">
+    <MapJr :map-style="entry.style" :terrain="entry.terrain" :global-state="entry.globalState" v-model:color-scheme="scheme"
+      :initial-view="{center: [7.6586, 45.9763], zoom: 11.8, pitch: 72, bearing: 30}" :controls="controls"
+      :attribution="{compact: true}" />
+  </div>
   <p>{{ entry.label }}, {{ scheme }}</p>
 </template>

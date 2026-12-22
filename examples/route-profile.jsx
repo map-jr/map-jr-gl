@@ -1,4 +1,3 @@
-// The map fills its parent element, so give the parent a height.
 import {useEffect, useState} from 'react';
 import {queryElevation} from '@map-jr/map-jr-gl';
 import {MapJr} from '@map-jr/map-jr-gl/react';
@@ -33,13 +32,15 @@ export default function RouteProfile() {
 
   return (
     <>
-      <MapJr
-        mapStyle={style}
-        initialView={initialView}
-        data={data}
-        layers={layers}
-        attribution={{compact: true}}
-      />
+      <div style={{height: 400}}>
+        <MapJr
+          mapStyle={style}
+          initialView={initialView}
+          data={data}
+          layers={layers}
+          attribution={{compact: true}}
+        />
+      </div>
       <svg viewBox="0 0 100 30" width="100%" height="90" preserveAspectRatio="none">
         {profile && <polygon points={chart(profile)} fill="#c04020" />}
       </svg>

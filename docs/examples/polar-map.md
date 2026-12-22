@@ -119,7 +119,6 @@ addProjection({
 </script>
 
 <script setup>
-// The map fills its parent element, so give the parent a height.
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 import {navigation} from '@map-jr/map-jr-gl/controls';
 
@@ -142,12 +141,14 @@ const style = {
 </script>
 
 <template>
-  <MapJr
-    :map-style="style"
-    :initial-view="{center: [-40, 78], zoom: 1.2}"
-    :controls="[navigation()]"
-    :attribution="{compact: true}"
-  />
+  <div style="height: 400px">
+    <MapJr
+      :map-style="style"
+      :initial-view="{center: [-40, 78], zoom: 1.2}"
+      :controls="[navigation()]"
+      :attribution="{compact: true}"
+    />
+  </div>
 </template>
 ```
 
@@ -171,8 +172,7 @@ addProjection({
 
 <script setup>
 // A page of a Nuxt app whose nuxt.config.ts has modules:
-// ['@map-jr/map-jr-gl/nuxt']. The map fills its parent element, so give the
-// parent a height.
+// ['@map-jr/map-jr-gl/nuxt'].
 
 const style = {
   version: 8,
@@ -193,19 +193,20 @@ const style = {
 </script>
 
 <template>
-  <MapJr
-    :map-style="style"
-    :initial-view="{center: [-40, 78], zoom: 1.2}"
-    :controls="[navigationControl()]"
-    :attribution="{compact: true}"
-  />
+  <div style="height: 400px">
+    <MapJr
+      :map-style="style"
+      :initial-view="{center: [-40, 78], zoom: 1.2}"
+      :controls="[navigationControl()]"
+      :attribution="{compact: true}"
+    />
+  </div>
 </template>
 ```
 
 **React**
 
 ```jsx [React]
-// The map fills its parent element, so give the parent a height.
 import proj4 from 'proj4';
 import {addProjection} from '@map-jr/map-jr-gl';
 import {MapJr} from '@map-jr/map-jr-gl/react';
@@ -242,12 +243,14 @@ const controls = [navigation()];
 
 export default function PolarMap() {
   return (
-    <MapJr
-      mapStyle={style}
-      initialView={initialView}
-      controls={controls}
-      attribution={{compact: true}}
-    />
+    <div style={{height: 400}}>
+      <MapJr
+        mapStyle={style}
+        initialView={initialView}
+        controls={controls}
+        attribution={{compact: true}}
+      />
+    </div>
   );
 }
 ```

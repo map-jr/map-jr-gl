@@ -1,6 +1,5 @@
 <script setup>
 // A page of a Nuxt app whose nuxt.config.ts has modules: ['@map-jr/map-jr-gl/nuxt'].
-// The map fills its parent element, so give the parent a height.
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
 const layers = [{id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': 10, 'circle-color': '#d6453d', 'circle-stroke-width': 3, 'circle-stroke-color': '#fff'}}];
@@ -18,10 +17,12 @@ function drag(event) {
 </script>
 
 <template>
-  <MapJr
-    :map-style="style" :initial-view="{center: position, zoom: 14}" :attribution="{compact: true}"
-    :data="data" :layers="layers" :interactive-layers="interactiveLayers" @featuredrag="drag"
-  >
-    <p class="note">{{ dragging ? 'Moving' : 'Drag the dot.' }} It is at {{ position[0].toFixed(5) }}, {{ position[1].toFixed(5) }}</p>
-  </MapJr>
+  <div style="height: 400px">
+    <MapJr
+      :map-style="style" :initial-view="{center: position, zoom: 14}" :attribution="{compact: true}"
+      :data="data" :layers="layers" :interactive-layers="interactiveLayers" @featuredrag="drag"
+    >
+      <p class="note">{{ dragging ? 'Moving' : 'Drag the dot.' }} It is at {{ position[0].toFixed(5) }}, {{ position[1].toFixed(5) }}</p>
+    </MapJr>
+  </div>
 </template>

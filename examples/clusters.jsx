@@ -1,4 +1,3 @@
-// The map fills its parent element, so give the parent a height.
 import {useRef, useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 
@@ -29,8 +28,10 @@ export default function Clusters() {
   }
 
   return <>
-    <MapJr ref={map} mapStyle={style} initialView={{center: [-103.6, 40.7], zoom: 3}} sources={sources} layers={layers}
-      interactiveLayers={interactiveLayers} attribution={{compact: true}} onClick={zoomIn} />
+    <div style={{height: 400}}>
+      <MapJr ref={map} mapStyle={style} initialView={{center: [-103.6, 40.7], zoom: 3}} sources={sources} layers={layers}
+        interactiveLayers={interactiveLayers} attribution={{compact: true}} onClick={zoomIn} />
+    </div>
     <p>{message}</p>
   </>;
 }

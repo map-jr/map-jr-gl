@@ -73,7 +73,6 @@ show(`Drag the pin. It is at ${at(marker.getLngLat())}`);
 
 ```vue [Vue]
 <script setup>
-// The map fills its parent element, so give the parent a height.
 import {ref} from 'vue';
 import {MapJr, MapOverlay} from '@map-jr/map-jr-gl/vue';
 
@@ -83,37 +82,40 @@ const moving = ref(false);
 </script>
 
 <template>
-  <MapJr
-    :map-style="style"
-    :initial-view="{center: pin, zoom: 14}"
-    :attribution="{compact: true}"
-  >
-    <MapOverlay
-      :lng-lat="pin"
-      anchor="bottom"
-      color="#d6453d"
-      draggable
-      @dragstart="moving = true"
-      @dragend="
-        p => {
-          pin = p;
-          moving = false;
-        }
-      "
-    />
-    <p class="note">
-      {{
-        moving ? 'Moving' : `Pin at ${pin[0].toFixed(5)}, ${pin[1].toFixed(5)}`
-      }}
-    </p>
-  </MapJr>
+  <div style="height: 400px">
+    <MapJr
+      :map-style="style"
+      :initial-view="{center: pin, zoom: 14}"
+      :attribution="{compact: true}"
+    >
+      <MapOverlay
+        :lng-lat="pin"
+        anchor="bottom"
+        color="#d6453d"
+        draggable
+        @dragstart="moving = true"
+        @dragend="
+          p => {
+            pin = p;
+            moving = false;
+          }
+        "
+      />
+      <p class="note">
+        {{
+          moving
+            ? 'Moving'
+            : `Pin at ${pin[0].toFixed(5)}, ${pin[1].toFixed(5)}`
+        }}
+      </p>
+    </MapJr>
+  </div>
 </template>
 ```
 
 **React**
 
 ```jsx [React]
-// The map fills its parent element, so give the parent a height.
 import {useState} from 'react';
 import {MapJr, MapOverlay} from '@map-jr/map-jr-gl/react';
 
@@ -124,28 +126,30 @@ export default function Draggable() {
   const [pin, setPin] = useState(NYC);
   const [moving, setMoving] = useState(false);
   return (
-    <MapJr
-      mapStyle={style}
-      initialView={{center: NYC, zoom: 14}}
-      attribution={{compact: true}}
-    >
-      <MapOverlay
-        lngLat={pin}
-        anchor="bottom"
-        color="#d6453d"
-        draggable
-        onDragStart={() => setMoving(true)}
-        onDragEnd={p => {
-          setPin(p);
-          setMoving(false);
-        }}
-      />
-      <p className="note">
-        {moving
-          ? 'Moving'
-          : `Pin at ${pin[0].toFixed(5)}, ${pin[1].toFixed(5)}`}
-      </p>
-    </MapJr>
+    <div style={{height: 400}}>
+      <MapJr
+        mapStyle={style}
+        initialView={{center: NYC, zoom: 14}}
+        attribution={{compact: true}}
+      >
+        <MapOverlay
+          lngLat={pin}
+          anchor="bottom"
+          color="#d6453d"
+          draggable
+          onDragStart={() => setMoving(true)}
+          onDragEnd={p => {
+            setPin(p);
+            setMoving(false);
+          }}
+        />
+        <p className="note">
+          {moving
+            ? 'Moving'
+            : `Pin at ${pin[0].toFixed(5)}, ${pin[1].toFixed(5)}`}
+        </p>
+      </MapJr>
+    </div>
   );
 }
 ```

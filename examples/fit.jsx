@@ -1,4 +1,3 @@
-// The map fills its parent element, so give the parent a height.
 import {useRef} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 import {points} from '@map-jr/map-jr-gl';
@@ -23,7 +22,9 @@ const bounds = [Math.min(...lngs), Math.min(...lats), Math.max(...lngs), Math.ma
 export default function Fit() {
   const map = useRef(null);
   return <>
-    <MapJr ref={map} mapStyle={style} initialView={{bounds, fitPadding: 40}} data={data} layers={layers} attribution={{compact: true}} />
+    <div style={{height: 400}}>
+      <MapJr ref={map} mapStyle={style} initialView={{bounds, fitPadding: 40}} data={data} layers={layers} attribution={{compact: true}} />
+    </div>
     <p>Move the map, then press Show all landings.</p>
     <button onClick={() => map.current?.fitBounds(bounds, {fitPadding: 40, duration: 600})}>Show all landings</button>
   </>;

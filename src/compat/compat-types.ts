@@ -186,8 +186,7 @@ export type JumpToOptions = Parameters<Map['jumpTo']>[0];
 /** `preload` of a move, which MapLibre GL JS does not have (#4114). */
 export type PreloadOption = {
     /**
-     * How long the camera waits at the start, in milliseconds, for the tiles of the end view (and, for a flight, the coarse
-     * tiles of its path); `true` waits up to 1000 ms, and `false` does not wait. A move that ends a running move or gesture does not wait.
+     * The longest time that the camera waits at the start for the tiles of the end view, in milliseconds. `true` is 1000. A move that ends a running move or gesture does not wait.
      * @default false
      */
     preload?: number | boolean;

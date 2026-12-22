@@ -198,7 +198,6 @@ map.on('styleimagemissing', e => {
 
 ```vue [Vue]
 <script setup>
-// The map fills its parent element, so give the parent a height.
 import {shallowRef} from 'vue';
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 
@@ -281,13 +280,15 @@ function addShield(e) {
 </script>
 
 <template>
-  <MapJr
-    :map-style="style"
-    :initial-view="{center: [-74.0, 40.75], zoom: 10.5}"
-    :images="images"
-    :attribution="{compact: true}"
-    @styleimagemissing="addShield"
-  />
+  <div style="height: 400px">
+    <MapJr
+      :map-style="style"
+      :initial-view="{center: [-74.0, 40.75], zoom: 10.5}"
+      :images="images"
+      :attribution="{compact: true}"
+      @styleimagemissing="addShield"
+    />
+  </div>
   <p>{{ Object.keys(images).length }} shields made so far</p>
 </template>
 ```
@@ -295,7 +296,6 @@ function addShield(e) {
 **React**
 
 ```jsx [React]
-// The map fills its parent element, so give the parent a height.
 import {useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 
@@ -379,13 +379,15 @@ export default function Shields() {
 
   return (
     <>
-      <MapJr
-        mapStyle={style}
-        initialView={{center: [-74.0, 40.75], zoom: 10.5}}
-        images={images}
-        attribution={{compact: true}}
-        onStyleimagemissing={addShield}
-      />
+      <div style={{height: 400}}>
+        <MapJr
+          mapStyle={style}
+          initialView={{center: [-74.0, 40.75], zoom: 10.5}}
+          images={images}
+          attribution={{compact: true}}
+          onStyleimagemissing={addShield}
+        />
+      </div>
       <p>{Object.keys(images).length} shields made so far</p>
     </>
   );

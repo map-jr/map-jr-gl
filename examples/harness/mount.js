@@ -85,7 +85,7 @@ function runSvelte(Component, stage) {
 
 /**
  * Runs a Vue form (a React form is `runReact`): `start(host)` mounts the component into `stage`, so that the map has its size when it
- * starts, as the map of a plain form has. The first element, which is the one of `MapJr`, stays in `stage` and fills
+ * starts, as the map of a plain form has. The first element, which holds `MapJr`, stays in `stage` and fills
  * it. The nodes after it (the <p> and the buttons of the example) move to directly after `stage`, where the other forms
  * have them. `nextMap()` (examples/harness/vue.js and react.js) resolves with the map.
  */
@@ -105,7 +105,7 @@ function runApplication(stage, start, nextMap) {
 /**
  * Runs a React form. React listens for events on its root element only, so the controls of the form (its buttons,
  * dropdowns and sliders) must stay inside that element to work (#4413). The root is therefore `actions`, where the
- * controls belong, and the element of `MapJr` moves into `stage` and fills it, as the element of a Svelte form does.
+ * controls belong, and the element that holds `MapJr` moves into `stage` and fills it, as the element of a Svelte form does.
  * The <p> of the form and the controls stay in `actions` until `mount` places them.
  */
 function runReact(Component, stage, actions) {

@@ -77,7 +77,6 @@ select.addEventListener('change', () =>
 
 ```vue [Vue]
 <script setup>
-// The map fills its parent element, so give the parent a height.
 import {ref} from 'vue';
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 import {navigation} from '@map-jr/map-jr-gl/controls';
@@ -88,17 +87,19 @@ const projection = ref('equal-earth');
 </script>
 
 <template>
-  <MapJr
-    :map-style="style"
-    :projection="{type: projection}"
-    :initial-view="{center: [10, 30], zoom: 1}"
-    :controls="[navigation()]"
-    :attribution="{compact: true}"
-  >
-    <select v-model="projection" aria-label="Projection">
-      <option v-for="name in projections" :key="name">{{ name }}</option>
-    </select>
-  </MapJr>
+  <div style="height: 400px">
+    <MapJr
+      :map-style="style"
+      :projection="{type: projection}"
+      :initial-view="{center: [10, 30], zoom: 1}"
+      :controls="[navigation()]"
+      :attribution="{compact: true}"
+    >
+      <select v-model="projection" aria-label="Projection">
+        <option v-for="name in projections" :key="name">{{ name }}</option>
+      </select>
+    </MapJr>
+  </div>
 </template>
 ```
 
@@ -107,8 +108,7 @@ const projection = ref('equal-earth');
 ```vue [Nuxt]
 <script setup>
 // A page of a Nuxt app whose nuxt.config.ts has modules:
-// ['@map-jr/map-jr-gl/nuxt']. The map fills its parent element, so give the
-// parent a height.
+// ['@map-jr/map-jr-gl/nuxt'].
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
 const projections = ['mercator', 'globe', 'equal-earth', 'equirectangular'];
@@ -116,24 +116,25 @@ const projection = ref('equal-earth');
 </script>
 
 <template>
-  <MapJr
-    :map-style="style"
-    :projection="{type: projection}"
-    :initial-view="{center: [10, 30], zoom: 1}"
-    :controls="[navigationControl()]"
-    :attribution="{compact: true}"
-  >
-    <select v-model="projection" aria-label="Projection">
-      <option v-for="name in projections" :key="name">{{ name }}</option>
-    </select>
-  </MapJr>
+  <div style="height: 400px">
+    <MapJr
+      :map-style="style"
+      :projection="{type: projection}"
+      :initial-view="{center: [10, 30], zoom: 1}"
+      :controls="[navigationControl()]"
+      :attribution="{compact: true}"
+    >
+      <select v-model="projection" aria-label="Projection">
+        <option v-for="name in projections" :key="name">{{ name }}</option>
+      </select>
+    </MapJr>
+  </div>
 </template>
 ```
 
 **React**
 
 ```jsx [React]
-// The map fills its parent element, so give the parent a height.
 import {useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 import {navigation} from '@map-jr/map-jr-gl/controls';
@@ -146,23 +147,25 @@ const controls = [navigation()];
 export default function EqualEarth() {
   const [projection, setProjection] = useState('equal-earth');
   return (
-    <MapJr
-      mapStyle={style}
-      projection={{type: projection}}
-      initialView={initialView}
-      controls={controls}
-      attribution={{compact: true}}
-    >
-      <select
-        aria-label="Projection"
-        value={projection}
-        onChange={e => setProjection(e.target.value)}
+    <div style={{height: 400}}>
+      <MapJr
+        mapStyle={style}
+        projection={{type: projection}}
+        initialView={initialView}
+        controls={controls}
+        attribution={{compact: true}}
       >
-        {projections.map(name => (
-          <option key={name}>{name}</option>
-        ))}
-      </select>
-    </MapJr>
+        <select
+          aria-label="Projection"
+          value={projection}
+          onChange={e => setProjection(e.target.value)}
+        >
+          {projections.map(name => (
+            <option key={name}>{name}</option>
+          ))}
+        </select>
+      </MapJr>
+    </div>
   );
 }
 ```

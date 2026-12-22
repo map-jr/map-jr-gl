@@ -1,4 +1,3 @@
-// The map fills its parent element, so give the parent a height.
 import {MapJr} from '@map-jr/map-jr-gl/react';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
@@ -16,5 +15,9 @@ const layers = [
 const initialView = {center: [-73.85, 40.82], zoom: 11.5, pitch: 60, bearing: -20};
 
 export default function FlightTrack() {
-  return <MapJr mapStyle={style} initialView={initialView} sources={sources} data={data} layers={layers} attribution={{compact: true}} />;
+  return (
+    <div style={{height: 400}}>
+      <MapJr mapStyle={style} initialView={initialView} sources={sources} data={data} layers={layers} attribution={{compact: true}} />
+    </div>
+  );
 }

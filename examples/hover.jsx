@@ -1,4 +1,3 @@
-// The map fills its parent element, so give the parent a height.
 import {useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 import {points} from '@map-jr/map-jr-gl';
@@ -29,8 +28,10 @@ const layers = [{
 export default function Hover() {
   const [hover, setHover] = useState([]);
   return <>
-    <MapJr mapStyle={style} initialView={{center: NYC, zoom: 13.6}} data={data} layers={layers} interactiveLayers={['landings']} hoverState
-      attribution={{compact: true}} onHover={e => setHover(e.features)} />
+    <div style={{height: 400}}>
+      <MapJr mapStyle={style} initialView={{center: NYC, zoom: 13.6}} data={data} layers={layers} interactiveLayers={['landings']} hoverState
+        attribution={{compact: true}} onHover={e => setHover(e.features)} />
+    </div>
     <p>{hover[0]?.properties.name ?? 'Move the pointer over a ferry landing.'}</p>
   </>;
 }

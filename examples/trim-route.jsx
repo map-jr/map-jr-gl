@@ -1,4 +1,3 @@
-// The map fills its parent element, so give the parent a height.
 import {useMemo, useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 
@@ -19,7 +18,9 @@ export default function TrimRoute() {
   }], [progress]);
   return (
     <>
-      <MapJr mapStyle={style} initialView={initialView} data={data} layers={layers} attribution={{compact: true}} />
+      <div style={{height: 400}}>
+        <MapJr mapStyle={style} initialView={initialView} data={data} layers={layers} attribution={{compact: true}} />
+      </div>
       <input type="range" min="0" max="1" step="0.01" aria-label="Progress" value={progress} onChange={e => setProgress(Number(e.target.value))} />
     </>
   );

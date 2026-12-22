@@ -1,6 +1,5 @@
 <script setup>
 // A page of a Nuxt app whose nuxt.config.ts has modules: ['@map-jr/map-jr-gl/nuxt'].
-// The map fills its parent element, so give the parent a height.
 import {plugin} from '@map-jr/map-jr-gl/maplibre-compat';
 import {MapboxOverlay} from '@deck.gl/mapbox';
 import {ArcLayer} from '@deck.gl/layers';
@@ -31,10 +30,12 @@ const plugins = [plugin(overlay)];
 </script>
 
 <template>
-  <MapJr
-    :map-style="style"
-    :initial-view="{center: [-74, 40.715], zoom: 11.8, pitch: 50}"
-    :attribution="{compact: true}"
-    :plugins="plugins"
-  />
+  <div style="height: 400px">
+    <MapJr
+      :map-style="style"
+      :initial-view="{center: [-74, 40.715], zoom: 11.8, pitch: 50}"
+      :attribution="{compact: true}"
+      :plugins="plugins"
+    />
+  </div>
 </template>
