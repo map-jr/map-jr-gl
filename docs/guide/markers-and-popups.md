@@ -10,7 +10,7 @@ move a marker.
 | Use it for | Many markers that look alike | A few markers with HTML content, or a marker that the user moves |
 | Number of markers | 100,000 and more | Hundreds at most. The browser becomes slow with thousands. |
 | A click | Finds the feature of the marker | Is an event of the element |
-| During a movement of the map | Is drawn with the map | Can trail the map by about one frame |
+| During a movement of the map | Is drawn with the map | Moves with the map, because the map then draws on the main thread (see [`renderer`](../reference/description.md#renderer)) |
 
 Start with a symbol layer when you are not sure.
 

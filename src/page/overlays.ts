@@ -70,6 +70,7 @@ abstract class Overlay extends Evented {
         map.on('resize', this.update);
         map.on('remove', this.left);
         map.overlays.add(this.update);
+        map.overlaid();
         this.update();
     }
     /** The host fires `_locale` when `locale` of the description changes (#748). */

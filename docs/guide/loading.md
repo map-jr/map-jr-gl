@@ -14,7 +14,7 @@ into the build with no setting.
 | The page script: the file of the entry and the files that it imports, called its parts | When the page imports the entry |
 | `map-jr-gl-worker.js` | When the map is created, together with the style. The same file starts the worker of the renderer and the tile workers. |
 | `map-jr-gl-worker-<name>.js`, one file for each part in the table of [Serve the worker files yourself](#serve-the-worker-files-yourself) | The parts of the worker. A worker loads each one once, when a map needs it. |
-| `map-jr-gl-engine-entry-<hash>.js` | Only when the map draws on the main thread: with `renderer: 'main'`, or when a worker cannot draw |
+| `map-jr-gl-engine-entry-<hash>.js` | Only when the map draws on the main thread: with `renderer: 'main'`, with `'auto'` when the map has an element of `overlay()` or a `Marker` or `Popup` of the compat entry, or when a worker cannot draw |
 | `map-jr-gl-custom-layers-<hash>.js` | Only in `@map-jr/map-jr-gl/maplibre-compat`, when `addLayer` adds the first custom layer |
 | `map-jr-gl-standalone.js` | Only when the page imports the one-file build instead of the entry |
 

@@ -21,6 +21,87 @@ export default async function workerFallback({page, mode, workerCan}) {
         });
         check('[worker] compat: CSS on .maplibregl-map gives the container its height before the first measurement', sized.first > 0 && Math.abs(sized.zoom - 8) < 0.01, JSON.stringify(sized));
     }
+    // With `renderer: 'auto'` (the default), a map with an HTML marker or popup draws on the main thread, where they move in
+    // the same frame as the map (#4960). A marker added before the engine starts makes the map start there; one added after
+    // `load` moves it there, and the last picture of the worker covers the new canvas until the new engine has its tiles.
+    // A click during that move reaches the map (#4720, #4721). A map without them, and `renderer: 'worker'`, keep the worker.
+    const htmlNames = ['a map without HTML markers keeps the worker (#4960)', 'a marker added before load makes the map start on the main thread (#4960)',
+        'a marker added after load moves the map to the main thread, with no blank canvas, and a click during the move reaches the map (#4960)',
+        'a popup added after load moves the map to the main thread (#4960)', "renderer: 'worker' keeps the worker with a marker (#4960)"];
+    if (mode === 'worker' && !workerCan) for (const name of htmlNames) skip(`[worker] compat: ${name}`, noWorkerRender);
+    else if (mode === 'worker') {
+        const make = (kind) => page.evaluate(async kind => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:10'}));
+            const m = window.htmlMap = new mod.Map({container: el, ...kind === 'worker' && {renderer: 'worker'}, center: [0, 0], zoom: 3, attributionControl: false,
+                style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#3366cc'}}]}});
+            const marker = () => new mod.Marker().setLngLat([0, 0]).addTo(m);
+            if (kind === 'before') marker();
+            window.htmlLost = 0; window.htmlClicks = 0;
+            m.on('webglcontextlost', () => window.htmlLost++);
+            m.on('click', () => window.htmlClicks++);
+            await new Promise(r => { m.once('load', r); setTimeout(r, 12000); });
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 3000); });
+            const atLoad = m.renderer;
+            if (kind === 'after' || kind === 'worker') marker();
+            if (kind === 'popup') new mod.Popup().setLngLat([0, 0]).setHTML('<b>Hi</b>').addTo(m);
+            return atLoad;
+        }, kind);
+        // Reads the map until it is on the main thread (or 8 s): the canvases of the container and whether a picture shows.
+        const settleOn = () => page.evaluate(async () => {
+            const m = window.htmlMap, el = m.getContainer(), until = performance.now() + 8000;
+            while (m.renderer !== 'main' && performance.now() < until) await new Promise(r => setTimeout(r, 50));
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 3000); });
+            await new Promise(r => setTimeout(r, 200));
+            return {renderer: m.renderer, canvases: el.querySelectorAll('canvas').length, lost: window.htmlLost};
+        });
+        const done = () => page.evaluate(() => { const el = window.htmlMap.getContainer(); window.htmlMap.remove(); el.remove(); });
+
+        const none = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const m = new mod.Map({container: el, center: [0, 0], zoom: 3, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(r => { m.once('load', r); setTimeout(r, 12000); });
+            await new Promise(r => setTimeout(r, 500));
+            const out = m.renderer; m.remove(); el.remove(); return out;
+        });
+        check(`[worker] compat: ${htmlNames[0]}`, none === 'worker', JSON.stringify({renderer: none}));
+
+        const before = {atLoad: await make('before'), ...await settleOn()};
+        await done();
+        check(`[worker] compat: ${htmlNames[1]}`, before.atLoad === 'main' && before.renderer === 'main' && before.canvases === 1 && before.lost === 0, JSON.stringify(before));
+
+        // (Each frame of the page, the script reads the canvases and the color at the center of the map: during the move the
+        // old canvas covers the new one, and the point under the center never shows the page through the map.)
+        const atLoad = await make('after');
+        const watch = page.evaluate(async () => {
+            const m = window.htmlMap, el = m.getContainer(), seen = {two: 0, blank: 0, frames: 0}, until = performance.now() + 8000;
+            while (performance.now() < until && !(m.renderer === 'main' && el.querySelectorAll('canvas').length === 1 && seen.frames > 5)) {
+                await new Promise(r => requestAnimationFrame(r));
+                seen.frames++;
+                if (el.querySelectorAll('canvas').length === 2) seen.two++;
+                const top = document.elementsFromPoint(150, 100).find(e => e.tagName === 'CANVAS');
+                if (!top || !el.contains(top)) seen.blank++;
+            }
+            return seen;
+        });
+        // A real click beside the marker while two canvases are in the container (or as soon as possible after it).
+        const during = await page.waitForFunction(() => window.htmlMap.getContainer().querySelectorAll('canvas').length === 2, null, {polling: 'raf', timeout: 5000}).then(() => true, () => false);
+        await page.mouse.click(60, 60);
+        const seen = await watch, after = {atLoad, during, ...seen, ...await settleOn(), clicks: await page.evaluate(() => window.htmlClicks)};
+        await done();
+        check(`[worker] compat: ${htmlNames[2]}`, after.atLoad === 'worker' && after.renderer === 'main' && after.canvases === 1 && after.lost === 0 && after.blank === 0 && after.clicks === 1, JSON.stringify(after));
+
+        const popup = {atLoad: await make('popup'), ...await settleOn()};
+        await done();
+        check(`[worker] compat: ${htmlNames[3]}`, popup.atLoad === 'worker' && popup.renderer === 'main' && popup.canvases === 1, JSON.stringify(popup));
+
+        const kept = {atLoad: await make('worker')};
+        await page.waitForTimeout(1500);
+        kept.now = await page.evaluate(() => window.htmlMap.renderer);
+        await done();
+        check(`[worker] compat: ${htmlNames[4]}`, kept.atLoad === 'worker' && kept.now === 'worker', JSON.stringify(kept));
+    }
     // An HTML marker follows a drag in the frame after each pointer move, as the worker draws it, and does not wait for
     // the camera that the engine reports, which came one frame after the picture (#38). The worker here sends its
     // camera 150 ms late, so that the marker can only be in place in time when the page places it. (The page learns the

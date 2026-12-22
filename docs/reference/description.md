@@ -1984,9 +1984,20 @@ new function as a change, so a framework can pass a new function in each render.
 
 | Value | The map draws |
 |---|---|
-| `'auto'` | In a worker when the browser can draw there, and on the main thread otherwise. |
-| `'worker'` | As `'auto'`, and the map warns once when it draws on the main thread instead. |
+| `'auto'` | In a worker when the browser can draw there, and on the main thread otherwise. A map with an element of [`overlay()`](map.md#overlay) draws on the main thread. |
+| `'worker'` | In a worker when the browser can draw there, also with elements of `overlay()`. The map warns once when it draws on the main thread instead. |
 | `'main'` | On the main thread. |
+
+With `'auto'`, a map with an element of `overlay()` (a marker or a popup) draws on the main thread, because there the
+element moves in the same frame as the map. From a worker it can trail an `easeTo`, a fling, a pinch or a zoom by about one
+frame. Set `renderer: 'worker'` to keep the worker with elements of `overlay()`.
+
+- A map that gets its first element before it starts to draw, for example from `overlay()` right after `createMap()`,
+  draws on the main thread from its start.
+- A map that gets it later moves to the main thread. The last picture of the worker stays on the screen until the new
+  renderer has the tiles of the view, which took about 100 to 200 ms on an Apple M4 with the tiles in the HTTP cache. A
+  movement of the camera in progress goes on, and the picture holds still for that time.
+- A map stays on the main thread when its last element is removed.
 
 A map that draws in a worker moves to the main thread when the worker does not draw or answer within 5 seconds while
 the page is visible. A worker that holds back its first frame gets 10 seconds instead: a map with 3D terrain waits up to
@@ -2008,7 +2019,8 @@ busy and not hung, and new maps of the page draw in a worker again. Otherwise th
 until it is reloaded.
 
 In the compat entry (`@map-jr/map-jr-gl/maplibre-compat`), a map with `'auto'` or `'worker'` moves to the main thread
-at its first custom layer (see [Custom layers](maplibre-differences.md#custom-layers)).
+at its first custom layer (see [Custom layers](maplibre-differences.md#custom-layers)), and a map with `'auto'` at its
+first `Marker` or `Popup`, as above.
 
 `renderer` of [the state of the map](state.md#mapstate) is the thread that draws. See [Loading](../guide/loading.md) for the worker file and how the map loads it.
 
