@@ -69,6 +69,16 @@ test('walls: a ring in either direction and corners in halves of a tile unit giv
     }
 });
 
+test('walls: a ring without an area has its walls, also when no building of the tile has a roof', () => {
+    // (A fence that is drawn as a line and back.)
+    const fence = () => square(0, false, {geom: {coords: Int16Array.from([100, 100, 500, 100, 900, 100, 500, 100]), ringEnds: Uint32Array.from([4]), featEnds: Uint32Array.from([1])}});
+    const {layers} = toGL({layers: {b: fence()}, labels: {}} as any).tile as any, old = ofVertices(tessellate(wallVertices({b: fence()}).b));
+    assert.deepEqual(Object.keys(layers), ['b']);
+    assert.equal(old.length, 4);
+    assert.deepEqual(ofTexture(layers.b), old);
+    assert.ok(layers.b.cells.length >= CELL_HEAD + CELL);
+});
+
 test('walls: a pattern, a building without height and a corner past 16 bits do not go into the texture', () => {
     assert.deepEqual(Object.keys(toGL(build({'fill-extrusion-pattern': 'bricks'})).tile.layers), ['b']);
     assert.equal((tessellate(square(0, false, {height: Float32Array.from([5])})) as any).walls, undefined);

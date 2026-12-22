@@ -1123,11 +1123,6 @@ const outside = (c: ArrayLike<number>, s: number, e: number) => {
 };
 
 /**
- * Buildings: a roof at the feature's height and a wall under every edge. Each vertex says which way its face looks, for
- * the light. With `globe`, the roof is cut as a fill is (without the caps at the poles) and each wall is cut where its
- * edge crosses a line of the grid, as MapLibre GL JS does, so that both follow the sphere.
- */
-/**
  * The numbers (int16) of a wall in `GLBatch.w`, which is a texture of WALL_ROW walls a row, with eight numbers in a texel (four int32): its
  * two corners on the ground in halves of a tile unit (x0, y0, x1, y1, seen from the outside), the heights of its base and
  * its top (two float32), the centroid of its polygon in tile units, its color and its color at the next zoom (four bytes
@@ -1136,6 +1131,12 @@ const outside = (c: ArrayLike<number>, s: number, e: number) => {
 export const WALL = 16, WALL_ROW = 512;
 /** The numbers of `n` walls, with the last row of the texture filled up when there are several. */
 const wallTexture = (a: Int16Array, n: number) => { const out = new Int16Array((n > WALL_ROW ? Math.ceil(n / WALL_ROW) * WALL_ROW : n) * WALL); out.set(a.subarray(0, n * WALL)); return out; };
+
+/**
+ * Buildings: a roof at the feature's height and a wall under every edge. Each vertex says which way its face looks, for
+ * the light. With `globe`, the roof is cut as a fill is (without the caps at the poles) and each wall is cut where its
+ * edge crosses a line of the grid, as MapLibre GL JS does, so that both follow the sphere.
+ */
 function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBatch | null {
     // (The geometry is in halves of a tile unit, as exact as in MapLibre GL JS, whose GeoJSON tiles are 8192 units wide:
     // a rounding to whole units moves an edge by up to 1/16 of a pixel and can leave a row of pixels out (#1803). The
@@ -1146,8 +1147,9 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
     // roof and four for its wall, and 9 indices a point; `room` adds more for a polygon with many holes), so they are filled without a copy: a tile of a city
     // has hundreds of thousands of these numbers, and lists that grow were a third of the time of this function.
     const {featEnds} = geom, points = geom.coords.length / 2;
-    // (A plain wall is one record of a texture, and not four vertices and six indices. The other walls keep their vertices.)
-    const plain = !globe && !b.shape && !b.ed && !b.smooth, wi = new Int16Array(plain ? points * WALL : 0), wf = new Float32Array(wi.buffer), wallFeats = new Uint32Array(plain ? points : 0), wallGroups: Groups | undefined = plain && groups ? {a: new Float64Array(0), n: 0} : undefined;
+    // (A plain wall is one record of a texture, and not four vertices and six indices. The other walls keep their vertices.
+    // Each device has textures of 2048 rows, so a tile with more points than fit there keeps its vertices too.)
+    const plain = !globe && !b.shape && !b.ed && !b.smooth && points <= WALL_ROW * 2048, wi = new Int16Array(plain ? points * WALL : 0), wf = new Float32Array(wi.buffer), wallFeats = new Uint32Array(plain ? points : 0), wallGroups: Groups | undefined = plain && groups ? {a: new Float64Array(0), n: 0} : undefined;
     let walls = 0;
     const each = plain ? 1 : 5;
     let pos = new Float32Array(points * 2 * each), v = new Float32Array(points * 2 * each), idx = new Uint32Array(points * (plain ? 3 : 9)), feats = new Uint32Array(points * each), ed = new Float32Array(b.ed ? points * 5 : 0), c = new Int16Array(points * 2 * each);
@@ -1276,7 +1278,8 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
         top = b.height![f]; bottom = Math.min(b.base ? b.base[f] : 0, top); otherTop = other(top); otherBottom = other(bottom);
         eachPolygon(geom, f, polygon);
     }
-    if (!used) return null;
+    // (A ring without an area, such as a fence that is drawn as a line and back, has walls and no roof.)
+    if (!used && !walls) return null;
     // (Nearly all geometry is in whole tile units, and 16-bit positions take half the memory. Float positions stay where one has a
     // fraction or lies outside the range of 16 bits.)
     let whole: Int16Array | Float32Array = new Int16Array(pos = pos.subarray(0, count * 2));
@@ -1730,7 +1733,7 @@ export function toGL(ir: TileIR, globe?: GlobeCut): {tile: TileGL; transfer: Arr
         if (b.pats) g.pats = b.pats;
         if (b.dash) g.dash = b.dash;
         // (The batches of a layer are numbered again without gaps: one that has no triangles is left out.)
-        for (const of of walls ? [g, walls.batch] : [g]) {
+        for (const of of !walls ? [g] : g.idx.length ? [g, walls.batch] : [walls.batch]) {
             const base = id.split('\0')[0], k = next[base] ?? 0;
             next[base] = k + 1;
             tile.layers[patternKey(base, k)] = of;
