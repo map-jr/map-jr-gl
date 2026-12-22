@@ -5240,7 +5240,8 @@ for (const renderer of renderers) {
         // 150 ms here, as a frame of WebGL in software can, so the map had the time to report `idle` between two of them.
         // `idles` has the number of variants that were drawn at each `idle` after the first drawing. The second case takes
         // the template away while its variants wait: nothing more is drawn, and `idle` still comes. In the third case the
-        // variants finish to load 250 ms after each other, as in WebKit, which ends one `decode()` in each frame.
+        // variants finish to load 250 ms after each other, as in WebKit, which ends one `decode()` in each frame. In the last
+        // case one variant never finishes to load, and `idle` comes after 10 s without it.
         const waiting = await page.evaluate(async () => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), c = t.host.unproject({x: 450, y: 300}), before = t.spec;
             const proto = CanvasRenderingContext2D.prototype, draw = proto.drawImage, decode = HTMLImageElement.prototype.decode, out = {};
@@ -5276,6 +5277,10 @@ for (const renderer of renderers) {
                 await until(() => drawn === 8 && idles.length);
                 await wait(300);
                 out.loading = {drawn, idles};
+                HTMLImageElement.prototype.decode = function () { return String(this.src).includes('data-n%3D%223%22') && String(this.src).includes('waiting-4980') ? new Promise(() => {}) : decode.call(this); };
+                show('never');
+                await until(() => drawn === 7 && idles.length);
+                out.never = {drawn, idles};
             } finally {
                 proto.drawImage = draw; HTMLImageElement.prototype.decode = decode; off();
                 const {images: _, ...rest} = before;
@@ -5285,7 +5290,8 @@ for (const renderer of renderers) {
         });
         check(`[${renderer}] idle waits for the variants of a template that load or wait to be drawn, and comes when they are not needed any more (#4980)`,
             waiting.all.drawn === 8 && waiting.all.idles.length > 0 && waiting.all.idles.every(n => n === 8) && waiting.dropped.less && waiting.dropped.idle
-                && waiting.loading.drawn === 8 && waiting.loading.idles.length > 0 && waiting.loading.idles.every(n => n === 8), JSON.stringify(waiting));
+                && waiting.loading.drawn === 8 && waiting.loading.idles.length > 0 && waiting.loading.idles.every(n => n === 8)
+                && waiting.never.drawn === 7 && waiting.never.idles.length > 0, JSON.stringify(waiting));
 
         // Icons that need no place among the labels are drawn from buffers of the tiles. The picture is the same as for
         // icons that are placed with the labels (a sort key makes the layer use that way). The style has no labels here:

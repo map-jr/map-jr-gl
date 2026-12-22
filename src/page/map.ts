@@ -2547,8 +2547,10 @@ export class Map {
     protected putImage(name: string, source: Parameters<Map['addImage']>[1], options: ImageOptions, variant?: () => boolean, update?: boolean): Promise<this> {
         const put = this.loadImageOf(name, source, options, variant, update);
         if (typeof source === 'string' && source.trimStart().startsWith('<')) {
+            // (For at most 10 s: a browser that never ends the loading of one image must not keep the map from `load` and `idle`.)
             this.svgWaits++;
-            const done = () => { this.svgWaits--; this.idleAgain(); };
+            let timer: ReturnType<typeof setTimeout> | undefined = setTimeout(() => done(), 10000);
+            const done = () => { if (timer === undefined) return; clearTimeout(timer); timer = undefined; this.svgWaits--; this.idleAgain(); };
             put.then(done, done);
         }
         return put;
