@@ -151,13 +151,14 @@ export default async function lostContext({page, mode, workerCan}) {
     }
 
     // The images of the page after a lost context, and after a fall back from a worker without WebGL to the main thread
-    // (#5058). Once the old engine is gone, each image takes 100 ms longer to load than the one before it, so
-    // they come one by one. In the first map, `i3` does not load again: the seven
-    // others are back, all loaded at the same time. In the second, `moving` changes every 50 ms and
+    // (#5058, #4980). Once the old engine is gone, each image takes 100 ms longer to load than the one before it, so with
+    // slow frames nothing but the hold of `idle` puts it after the last. In the first map, `i3` does not load again: the seven
+    // others are back, all loaded at the same time, and `idle` waits for them. In the second, `moving` changes every 50 ms and
     // each version takes 100 ms to load; `still` takes 2 s, and `late` got a new version just before the loss. `idles` has the
     // number of images drawn at each `idle`, and the time since the last one was (the limit of 10 s would give about 8 s).
     for (const kind of mode === 'main' ? ['a lost WebGL context'] : ['a lost WebGL context', 'a fall back to the main thread']) {
-        const falls = kind.startsWith('a fall'), names = [`the images load at the same time, and one that fails does not stop the others (#5058)`, `an image that got a new version before it keeps that version (#5058)`].map(name => `[${mode}] after ${kind}, ${name}`);
+        const falls = kind.startsWith('a fall'), names = [`the images load at the same time, and one that fails does not stop the others (#5058)`, `an image that got a new version before it keeps that version (#5058)`,
+            `idle waits until all images are drawn, and load fires once (#4980)`, `an image that changes all the time does not hold idle (#4980)`].map(name => `[${mode}] after ${kind}, ${name}`);
         if (!falls && !workerCan) { for (const name of names) skip(name, noWorkerRender); continue; }
         const again = await page.evaluate(async ([mode, falls]) => {
             const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(r => setTimeout(r, ms));
@@ -223,5 +224,7 @@ export default async function lostContext({page, mode, workerCan}) {
         const {eight, changing} = again;
         check(names[0], eight.most === 8 && new Set(eight.drawn).size === 7 && !eight.drawn.includes('i30') && eight.errors > 0, JSON.stringify(eight));
         check(names[1], changing.drawn.filter(d => d.startsWith('late')).at(-1) === 'late1', JSON.stringify(changing));
+        check(names[2], eight.idles.length > 0 && eight.idles.every(([drawn]) => drawn === 7) && eight.loads === 1 && changing.loads === 1, JSON.stringify(eight));
+        check(names[3], changing.idles.length > 0 && changing.idles[0][1] >= 0 && changing.idles[0][1] < 5000, JSON.stringify(changing.idles));
     }
 }

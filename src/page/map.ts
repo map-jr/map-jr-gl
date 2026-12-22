@@ -338,19 +338,22 @@ export class Map {
     /** The time in ms that the drawings of images have taken since the last frame, and whether the next frame is awaited (`drawPlanned`). */
     private drawnMs = 0;
     private drawPlanned = false;
-    /** The images given as SVG text (also the variants of templates) whose first drawing has not ended. */
-    private firstDrawings = new Set<string>();
+    /** The images given as SVG text (also the variants of templates) whose first drawing for this engine has not ended, with their `imageTurns` then. */
+    private firstDrawings = new globalThis.Map<string, {turn: number}>();
+    /** The names of the images that the engine that runs now was given. */
+    private engineImages = new Set<string>();
     /** The `idle` of the engine that waits for them, and the end of that wait, 10 s after the first `idle` that it held. */
     private idleLater?: EngineEvent;
     private imageDeadline?: ReturnType<typeof setTimeout>;
     /**
-     * Whether the report `e` waits for the first drawing of an image; it is then run again by `idleAgain` (#4980). A later
-     * change of the image does not count (a second turn: also a removal, or a restart, which gives each image again), so
-     * that an image that changes all the time does not keep the map from `load` and `idle`. The deadline is for all images
-     * together: a browser can fail to finish one, and new variants of a template can keep coming.
+     * Whether the report `e` waits for the first drawing of an image; it is then run again by `idleAgain` (#4980). A new
+     * engine (a restart, a fall back) draws each image for the first time again. A later change of the image does not count
+     * (another turn: also a removal), so that an image that changes all the time does not keep the map from `load` and
+     * `idle`. The deadline is for all images together: a browser can fail to finish one, and new variants of a template can
+     * keep coming.
      */
     private holdsForImages(e: EngineEvent) {
-        for (const name of this.firstDrawings) if (this.imageTurns.get(name) === 1) {
+        for (const [name, {turn}] of this.firstDrawings) if (this.imageTurns.get(name) === turn) {
             this.idleLater = e;
             this.imageDeadline ??= setTimeout(() => { this.imageDeadline = undefined; this.firstDrawings.clear(); this.idleAgain(); }, 10000);
             return true;
@@ -678,6 +681,7 @@ export class Map {
                 this.canvas = fresh;
                 // (The input listens again at once: a click while the engine chunk loads is not lost. The commands that it sends wait in the queue.)
                 this.ready = false;
+                this.engineImages.clear();
                 this.moveInput();
                 // The commands that the page sent so far went to the worker, which does not answer them. Until the new
                 // engine runs, commands wait. It then gets the style as it is now, and what `resend` sends.
@@ -796,7 +800,7 @@ export class Map {
             this.tilePool?.release();
             this.tilePool = undefined; // (a `remove` during the start below must not give the same workers back again)
             this.ready = false; this.queue = []; this.tilesLoaded = this.onlyJumps = false; this.seq = this.nonJumpSeq = 0; this.buffer = undefined; this.jumped = 0; this.beganAt = 0; this.turned = this.reported = 0;
-            this.loadedSources.clear(); this._sourcesChanged?.(); // (the new engine has no tiles)
+            this.loadedSources.clear(); this._sourcesChanged?.(); this.engineImages.clear(); // (the new engine has no tiles and no images)
             const fresh = this.canvas.cloneNode() as HTMLCanvasElement, tr = this.tr;
             this.canvas.replaceWith(fresh);
             this.canvas = fresh;
@@ -2598,11 +2602,13 @@ export class Map {
      * stop a newer one that loads, and it is too late when that one is stored.
      */
     protected putImage(name: string, source: Parameters<Map['addImage']>[1], options: ImageOptions, variant?: () => boolean, update?: boolean, again?: [unknown, unknown]): Promise<this> {
-        const first = !this.imageTurns.has(name) && isSVG(source);
+        const first = again || !this.engineImages.has(name);
         const put = this.loadImageOf(name, source, options, variant, update, again);
-        if (first) {
-            this.firstDrawings.add(name);
-            const done = () => { this.firstDrawings.delete(name); this.idleAgain(); };
+        this.engineImages.add(name);
+        if (first && isSVG(source)) {
+            const drawing = {turn: this.imageTurns.get(name)!};
+            this.firstDrawings.set(name, drawing);
+            const done = () => { if (this.firstDrawings.get(name) === drawing) this.firstDrawings.delete(name); this.idleAgain(); };
             put.then(done, done);
         }
         return put;
