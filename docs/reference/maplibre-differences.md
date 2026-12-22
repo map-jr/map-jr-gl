@@ -488,6 +488,16 @@ One difference stays: `extend()` replaces the corners of the bounds with new `Ln
 - **MapLibre GL JS:** `render` fires once for each frame. A `render` listener that takes longer than a frame slows the drawing of the map to the pace of the listener.
 - **This library:** With both renderers, `render` fires once for each frame, and in each `render` the camera of the page (`project()`, `getZoom()`, the markers) is that of the last frame that the map drew. With the worker renderer, the worker draws no frame while the `render` listeners of the last frame run, so a listener that takes longer than a frame slows the drawing of the map to its pace, as in MapLibre GL JS. A resize of the map is the exception: its frame is drawn at once, so it can reach the canvas while the listeners of the frame before run, and its own `render` comes after them. A map without a `render` listener draws at the pace of the worker, also while the page is busy. This holds again as soon as the last `render` listener is gone, whether `off`, `unsubscribe()` or a `once` that has fired removed it.
 
+### A hidden page
+
+- **MapLibre GL JS:** A map draws no frame while the page is hidden, so `load`, `idle` and `moveend` of an animation
+  come when the page shows again.
+- **This library:** With the main renderer, the same. With the worker renderer, a map on a hidden page draws its first
+  view, a move of the camera and a new style, and fires their events. It draws no frame for new data until the page shows
+  again, so `render`, `sourcedata` and `idle` after `setData` come then. A call of `toBlob()`, or of `once('idle')`
+  without a listener, makes it draw the new data on the hidden page. See
+  [A map on a hidden page](description.md#a-map-on-a-hidden-page).
+
 ### Data events of tiles
 
 - **MapLibre GL JS:** `data` and `sourcedata` fire with `dataType: 'source'` and `e.tile` for each tile that loads. `e.tile` is a `Tile` object.

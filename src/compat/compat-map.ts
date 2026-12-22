@@ -244,7 +244,9 @@ export class Map extends CoreMap {
     /** As in MapLibre GL JS: with no listener, `once` returns a promise for the event; a layer id makes it a layer event. */
     once(type: string, a?: any, b?: any): any {
         const layer = typeof a === 'string' || Array.isArray(a) ? a : undefined, fn = typeof a === 'function' ? a : b;
-        if (!fn) return new Promise(resolve => layer ? this.once(type, layer, resolve) : this.once(type, resolve));
+        // (A hidden page draws for a call that waits for `idle`, #4915.)
+        const idle = type === 'idle' ? 1 : 0;
+        if (!fn) return new Promise(resolve => { if (layer) this.once(type, layer, resolve); else { this._wait(idle); this.once(type, (e: any) => { this._wait(-idle); resolve(e); }); } });
         if (!layer) return super.once(type, fn);
         const wrap = (e: any) => { this.off(type, layer, wrap); fn(e); };
         this.on(type, layer, wrap);
