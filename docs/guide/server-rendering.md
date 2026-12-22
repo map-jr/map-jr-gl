@@ -337,9 +337,10 @@ const controls = [navigation(), scale()];
 </template>
 ```
 
-With React or Svelte, pass `controlsOnly: true` to `firstViewOptions`, and give the `html` of the result to the page as
-before: `renderFirstView(firstViewOptions(description, {controlsOnly: true}))`. For `<map-jr>`, pass it to `renderElement`:
-`renderElement(description, {controlsOnly: true})`. Without `controls`, the HTML has the attribution only, in a plain box.
+With React or Svelte, pass `controlsOnly: true` to `firstViewOptions`, and pass the `html` of the result to the
+component: `renderFirstView(firstViewOptions(description, {controlsOnly: true}))`. For `<map-jr>`, pass it to
+`renderElement`: `renderElement(description, {controlsOnly: true})`. Without `controls` in the description, the HTML has
+the attribution control only.
 
 The entry `@map-jr/map-jr-gl/maplibre-compat` has no description, so it has no server render of its own. Its controls
 also have another look than those of the main API, which the markup has, so the markup of `controls` does not match

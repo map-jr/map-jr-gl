@@ -465,10 +465,11 @@ const MapJrComponent = defineComponent({
          */
         hash: {type: [Boolean, String] as PropType<boolean | string | null>, default: undefined},
         /**
-         * Whether a server renders the first view as SVG into the page: `true`, or options. `width` and `height` are the
-         * size in CSS pixels on most screens (default 800 by 500). `attribution` sets the credits. The other options are
-         * those of `RenderOptions` of `@map-jr/map-jr-gl/server` with the same names. `'controls'` renders only the controls
-         * and the attribution, with no picture and no request of a tile, as `{controlsOnly: true}`.
+         * Whether a server renders the first view into the page: `true` (with its picture as SVG), `'controls'` (without
+         * the picture), or options. `width` and `height` are the size in CSS pixels on most screens (default 800 by 500).
+         * `attribution` sets the credits. The other options are those of `RenderOptions` of `@map-jr/map-jr-gl/server` with
+         * the same names. `'controls'` renders only the controls and the attribution, with no picture and no request of a
+         * tile, as `{controlsOnly: true}`.
          * @default false
          */
         ssr: {type: [Boolean, Object, String] as PropType<boolean | 'controls' | MapJrSSROptions>, default: false},

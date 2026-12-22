@@ -947,15 +947,15 @@ the map. The first view leaves out `custom()` controls.
 ### Without the picture
 
 With `controlsOnly: true`, the HTML has the attribution and, with `controls`, the controls and their style sheet, as
-above, and no SVG. Without `controls`, the HTML has the attribution only.
+above, and no SVG. Without the option `controls`, the HTML has the attribution in a plain box. With `controls: []`, it has
+the attribution control and its style sheet.
 
-The render reads the style, the TileJSON of each source and the header of each PMTiles archive for the credits and the
-view. It requests no tile, no GeoJSON file and no image, and `tiles` of the result is empty.
+The render reads the style, the TileJSON of each source and the header and the metadata of each PMTiles archive for
+the credits and the view. It requests no tile, no GeoJSON file and no image, and `tiles` of the result is empty.
 `resources` has the files of the sprite. The scale and the compass have the values of the view of the options.
 
 The map removes the markup when it has loaded its first view, as with the picture. Until then the element shows no
-map, and the canvas and the controls of the map stay hidden. The [guide](../guide/server-rendering.md#controls-without-the-picture)
-shows the Vue component with `ssr="controls"`.
+map, and the canvas stays hidden. With `controls` (also an empty list), the controls of the map stay hidden too.
 
 ### `colorScheme: 'auto'`
 
