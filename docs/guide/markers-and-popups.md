@@ -1,14 +1,15 @@
 # Markers and popups
 
-Use a symbol layer for most markers. The map draws them itself, so it can handle 100,000 or more, and a click tells you
-which marker was hit.
+There are two ways to put markers on a map. A symbol layer draws them as part of the map, and can draw 100,000 or more. An
+HTML element sits on top of the map, so it can hold a button or a form, and people can drag it.
 
-Use an HTML element for a marker that contains a button or a form, or that people can drag. Each one is an element of
-your page, so keep them to a few hundred. The browser slows down with thousands.
+Start with a symbol layer unless you need one of those. HTML elements work well for up to a few hundred markers, but
+thousands of them slow the browser down.
 
 ## Draw markers with a symbol layer
 
-A symbol layer needs an image and a GeoJSON source with a point for each marker. It draws the image at each point.
+You need three things: an image, a list of places, and a layer that draws the image at each place. The pin in this example
+is an SVG string. Its `{{color}}` is replaced with the `color` of each place, so one image gives you pins in any color.
 
 **Map Jr**
 
@@ -203,25 +204,27 @@ export function Places({places}) {
 }
 ```
 
-[`points`](data.md#convert-records-to-points) converts your records to GeoJSON. The map draws an SVG at the size of its
-`viewBox`. To set another size, pass an object such as `{image: pin, width: 36, height: 46}`.
+[`points`](data.md#convert-records-to-points) turns a list of records into GeoJSON. If your data is already GeoJSON, pass
+it directly.
 
-These settings control how the markers behave:
+The three options after `icon-image` suit most pins:
 
-| To | Set |
-|---|---|
-| Put the tip of the pin on the position | `'icon-anchor': 'bottom'` in `layout` |
-| Show markers that overlap each other | `'icon-allow-overlap': true` in `layout` |
-| Let markers cover the labels of the map | `'icon-ignore-placement': true` in `layout` |
-| Show markers only when zoomed in | `minzoom` on the layer |
+- `icon-anchor: 'bottom'` puts the tip of the pin on the place. By default, the center of the image is there.
+- `icon-allow-overlap` keeps every pin visible in a crowded area. By default, a pin is hidden when it would overlap
+  another pin or a label.
+- `icon-ignore-placement` keeps the labels of the map visible around the pins. By default, a label is hidden when a pin
+  is in its place.
 
-To add labels, draw them in a second symbol layer. When the text is in the same layer, a marker disappears if its label
-has no room.
+The pin has the size of its `viewBox`, 24 by 31 pixels. For a larger one, use `{image: pin, width: 36, height: 46}` as the
+image.
+
+To show a name next to each pin, add a second symbol layer for the text. If the pin and its name share a layer, the pin
+disappears wherever the name does not fit.
 
 ## Change the markers
 
-To add, move or remove markers, pass new data for the source. Pass a new object each time, because the map does not see a
-change inside the old one.
+The markers follow the data. To add, move or remove one, change your list and pass it to the map again. This example has
+one function that moves a place and one that removes them all.
 
 **Map Jr**
 
@@ -315,14 +318,15 @@ function removePlaces() {
 }
 ```
 
-[`patch`](../reference/map.md#patch) changes only the sources that you name, and `null` removes a source.
+In the main API, always pass a new object, as the example does. A change inside the old object has no effect.
+[`patch`](../reference/map.md#patch) leaves your other sources as they are.
 
-To highlight a selected marker, give its record another `color` and pass the data again.
+The same approach works for a selected marker. Change its `color` in the list, and pass the list again.
 
 ## Open a popup when the user clicks a marker
 
-List the id of the layer in `interactiveLayers`. `onClick` then receives the markers at the click in `event.features`, with
-the top one first.
+To make a layer clickable, add its id to `interactiveLayers`. `onClick` then receives the clicked markers in
+`event.features`, with the top one first. In the compat entry, pass the id of the layer to `map.on` instead.
 
 **Map Jr**
 
@@ -561,15 +565,17 @@ export function Places({places}) {
 }
 ```
 
-`offset` moves the popup away from the position, so that it does not cover the marker. It is `[right, down]` in pixels, or
-one number for the distance.
+`onClick` also runs when someone clicks an empty part of the map. `event.features` is empty then, and the example only
+closes the open popup.
 
-If `event.features` is always empty, check that the layer is in `interactiveLayers`.
+The tip of the pin is on the place, so a popup there would cover the pin. The `offset` moves it up by 30 pixels, about the
+height of the pin.
 
-## Put an element of the page on the map, and let the user move it
+## Use an HTML element as a marker
 
-[`overlay`](../reference/map.md#overlay) places an HTML element at a position on the map. In Vue and React, use the
-component `MapOverlay`. With `draggable`, people can move the element with the mouse, a finger or the arrow keys.
+[`overlay`](../reference/map.md#overlay) puts any HTML element on the map and keeps it at its place while the map moves. In
+Vue and React, use the `MapOverlay` component. This example adds a pin that people can drag with the mouse, a finger or
+the arrow keys, and shows where they drop it.
 
 <!-- example:draggable:start -->
 **Map Jr**
@@ -791,23 +797,26 @@ export default function Draggable() {
 ```
 <!-- example:draggable:end -->
 
-`defaultPin()` returns a standard pin. To use your own design, pass another element.
+`defaultPin` creates a standard map pin. For your own design, pass any other element in its place.
 
-People can also drag the points of a layer. See [Drag a feature](../recipes/drag-feature.md).
+If your markers are in a symbol layer, you do not need HTML elements to make them draggable. See
+[Drag a feature](../recipes/drag-feature.md).
 
 ## Keep many markers fast
 
-Set both `icon-allow-overlap` and `icon-ignore-placement` to `true`. The map then does not check the markers for overlap,
-and 100,000 of them move as smoothly as 100. These settings make a large layer slow again:
+With `icon-allow-overlap` and `icon-ignore-placement` both set to `true`, a map with 100,000 markers moves as smoothly as
+a map with 100. No marker has to be checked against the others, or against the labels.
 
-- Text in the same layer. Put the labels in a second layer with a `minzoom`.
-- An `icon-color` that differs between markers. Use `{{color}}` in the SVG instead.
-- An `icon-anchor` or `icon-offset` that differs between markers. Use one layer for each value.
-- A `symbol-sort-key`.
+A few settings bring that check back. Avoid them in a large layer:
 
-A source with 100,000 points needs several seconds to load.
+- **Text in the same layer.** Put the names in a second layer, with a `minzoom` so that they appear only up close.
+- **A different `icon-color` for each marker.** Use `{{color}}` in the SVG instead.
+- **A different `icon-anchor` or `icon-offset` for each marker.** Use one layer for each value.
+- **`symbol-sort-key`.** Put the markers that belong on top in a layer of their own.
 
-This example has 50,000 markers. All of them are dots at first, and 500 become pins from zoom 12.
+A large source also takes time to load. With 100,000 points, expect several seconds before the map is ready.
+
+This example has 50,000 markers. They are all dots when zoomed out, and 500 of them become pins at zoom 12.
 
 <!-- example:markers:start -->
 **Map Jr**
@@ -1350,8 +1359,8 @@ export default function Markers() {
 ```
 <!-- example:markers:end -->
 
-When markers are too close together to read, [group them into clusters](data.md#group-points-into-clusters). A cluster is
-one circle with a count.
+If the markers are too crowded to tell apart, [group them into clusters](data.md#group-points-into-clusters). Each cluster
+is one circle that shows how many markers it contains.
 
 ## See also
 

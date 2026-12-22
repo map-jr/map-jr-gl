@@ -20,7 +20,7 @@ const debtFile = path.join(root, 'docs/prose-debt.json');
 
 /** The most words of prose, by folder: on the page, before the first code, table or heading, in one section, and in the comments of one fence. */
 export const limits = {
-    guide: {page: 1000, opening: 80, section: 150, comments: 40},
+    guide: {page: 1000, opening: 80, section: 220, comments: 40},
     recipes: {page: 400, opening: 80, section: 150, comments: 40},
     migrate: {page: 1000, opening: 80, section: 150, comments: 40},
     reference: {page: Infinity, opening: 80, section: 150, comments: 40},

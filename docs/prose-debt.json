@@ -2,7 +2,7 @@
   "docs/guide/accessibility.md": {
     "words": 965,
     "comments": 17,
-    "findings": 14
+    "findings": 10
   },
   "docs/guide/browser-support.md": {
     "words": 710,
@@ -17,52 +17,52 @@
   "docs/guide/controls.md": {
     "words": 1488,
     "comments": 646,
-    "findings": 20
+    "findings": 14
   },
   "docs/guide/data.md": {
     "words": 1721,
     "comments": 1211,
-    "findings": 34
+    "findings": 24
   },
   "docs/guide/globe.md": {
     "words": 1696,
     "comments": 327,
-    "findings": 27
+    "findings": 22
   },
   "docs/guide/images-and-fonts.md": {
     "words": 1911,
     "comments": 1232,
-    "findings": 37
+    "findings": 28
   },
   "docs/guide/loading.md": {
     "words": 3519,
     "comments": 108,
-    "findings": 56
+    "findings": 48
   },
   "docs/guide/server-rendering.md": {
     "words": 3973,
     "comments": 118,
-    "findings": 64
+    "findings": 52
   },
   "docs/guide/size-and-speed.md": {
     "words": 871,
     "comments": 0,
-    "findings": 6
+    "findings": 5
   },
   "docs/guide/terrain.md": {
     "words": 1825,
     "comments": 51,
-    "findings": 20
+    "findings": 17
   },
   "docs/guide/view-and-camera.md": {
     "words": 1602,
     "comments": 765,
-    "findings": 29
+    "findings": 24
   },
   "docs/recipes/animation.md": {
     "words": 1024,
     "comments": 1395,
-    "findings": 23
+    "findings": 18
   },
   "docs/recipes/drag-feature.md": {
     "words": 286,
@@ -72,7 +72,7 @@
   "docs/recipes/equal-earth.md": {
     "words": 287,
     "comments": 319,
-    "findings": 4
+    "findings": 3
   },
   "docs/recipes/flight-track.md": {
     "words": 264,
@@ -82,17 +82,17 @@
   "docs/recipes/plugins.md": {
     "words": 329,
     "comments": 582,
-    "findings": 5
+    "findings": 3
   },
   "docs/recipes/pmtiles.md": {
     "words": 371,
     "comments": 366,
-    "findings": 3
+    "findings": 2
   },
   "docs/recipes/polar-map.md": {
     "words": 442,
     "comments": 1055,
-    "findings": 4
+    "findings": 3
   },
   "docs/recipes/reactive.md": {
     "words": 259,
@@ -102,7 +102,7 @@
   "docs/recipes/route-profile.md": {
     "words": 370,
     "comments": 1104,
-    "findings": 10
+    "findings": 8
   },
   "docs/recipes/sky.md": {
     "words": 330,
@@ -122,7 +122,7 @@
   "docs/recipes/terrain.md": {
     "words": 429,
     "comments": 608,
-    "findings": 5
+    "findings": 2
   },
   "docs/recipes/trim-route.md": {
     "words": 276,
@@ -132,12 +132,12 @@
   "docs/migrate/compat-to-main-api.md": {
     "words": 956,
     "comments": 0,
-    "findings": 10
+    "findings": 6
   },
   "docs/migrate/from-maplibre.md": {
     "words": 1044,
     "comments": 29,
-    "findings": 17
+    "findings": 13
   },
   "docs/migrate/prompt.md": {
     "words": 122,
@@ -147,17 +147,17 @@
   "docs/migrate/wrappers.md": {
     "words": 726,
     "comments": 1,
-    "findings": 11
+    "findings": 7
   },
   "docs/reference/controls.md": {
     "words": 3604,
     "comments": 0,
-    "findings": 62
+    "findings": 44
   },
   "docs/reference/create-map.md": {
     "words": 302,
     "comments": 0,
-    "findings": 3
+    "findings": 2
   },
   "docs/reference/css.md": {
     "words": 680,
@@ -167,71 +167,71 @@
   "docs/reference/description.md": {
     "words": 9690,
     "comments": 74,
-    "findings": 168
+    "findings": 128
   },
   "docs/reference/element.md": {
     "words": 1605,
     "comments": 0,
-    "findings": 28
+    "findings": 12
   },
   "docs/reference/events.md": {
     "words": 1625,
     "comments": 0,
-    "findings": 36
+    "findings": 24
   },
   "docs/reference/exports.md": {
     "words": 2628,
     "comments": 60,
-    "findings": 79
+    "findings": 57
   },
   "docs/reference/map.md": {
     "words": 4107,
     "comments": 14,
-    "findings": 110
+    "findings": 74
   },
   "docs/reference/maplibre-compat.md": {
     "words": 2625,
     "comments": 0,
-    "findings": 87
+    "findings": 68
   },
   "docs/reference/maplibre-differences.md": {
     "words": 25955,
     "comments": 0,
-    "findings": 581
+    "findings": 463
   },
   "docs/reference/nuxt.md": {
     "words": 3526,
     "comments": 49,
-    "findings": 87
+    "findings": 72
   },
   "docs/reference/react.md": {
     "words": 1540,
     "comments": 51,
-    "findings": 20
+    "findings": 13
   },
   "docs/reference/server.md": {
     "words": 11137,
     "comments": 35,
-    "findings": 233
+    "findings": 173
   },
   "docs/reference/state.md": {
     "words": 726,
     "comments": 0,
-    "findings": 9
+    "findings": 7
   },
   "docs/reference/svelte.md": {
     "words": 602,
     "comments": 14,
-    "findings": 8
+    "findings": 3
   },
   "docs/reference/types.md": {
     "words": 763,
     "comments": 0,
-    "findings": 16
+    "findings": 12
   },
   "docs/reference/vue.md": {
     "words": 2450,
     "comments": 8,
-    "findings": 51
+    "findings": 29
   }
 }

@@ -13,7 +13,7 @@ Read `docs/style-guide.md`. Then, for each page in your prompt:
 2. For each sentence, table row and code comment, ask whether the reader would write different code without it. If
    not, delete it. Keep the reason for a choice, the situation in which someone needs a thing, and a limit that people
    meet in normal use.
-3. Compare what is left with the three models under "Voice" in the style guide. Complete each clipped sentence, and
+3. Compare what is left with the model page that the style guide names under "Voice". Complete each clipped sentence, and
    connect sentences that depend on each other.
 4. Read the page aloud in your head. Rewrite what sounds like a slogan, a label or a coach.
 5. Run `node scripts/docs-prose.mjs <page>` and `node scripts/docs-lint.mjs --strict <page>`. They read the pages of the

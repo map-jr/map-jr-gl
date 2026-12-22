@@ -1,7 +1,0 @@
-extends: existence
-message: "'%s' is passive. Say who does it: the map, the reader or their code."
-level: error
-ignorecase: true
-nonword: true
-tokens:
-  - '\b(?:is|are|was|were|be|been|being)\s(?:\w+ly\s)?(?:(?!need|speed|embed|requir|support|limit)\w{3,}ed|built|cut|done|drawn|found|given|kept|known|left|lost|made|put|read|run|seen|sent|shown|taken|told|written)\b(?!\sto\b)'

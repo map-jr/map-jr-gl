@@ -39,24 +39,23 @@ A limit or a cost stays only when a correct program can hit it. Write it as what
 
 ## Voice
 
-The docs sound like someone who knows the library well and has time for one good answer. State facts plainly, and give
-the reason when it helps the reader choose. These three are the model:
+The docs sound like someone who knows the library well and is explaining it to a colleague. State facts plainly, and give
+the reason when it helps the reader choose. [Markers and popups](guide/markers-and-popups.md) is the model for a guide.
 
-> Use a symbol layer for most markers. The map draws them itself, so it can handle 100,000 or more, and a click tells you
-> which marker was hit.
->
-> Use an HTML element for a marker that contains a button or a form, or that people can drag. Each one is an element of
-> your page, so keep them to a few hundred. The browser slows down with thousands.
+**Explain the code.** Most of a page is examples, and the text exists to make them clear:
 
-> Sets what the map shows where the server has no vector tile. Many tilesets leave out empty tiles, such as open ocean,
-> and answer HTTP 404 for them.
->
-> By default, the map fills the gap with the nearest tile from a lower zoom level. Set `sparse: false` to leave the area
-> empty. This also avoids the extra requests for the lower zoom levels.
+1. Before an example, say what the reader is about to build and which pieces it needs.
+2. After it, explain the names that a newcomer cannot guess, in the order of the code. For an option, say what it does
+   here and what happens without it.
+3. Then give the changes that people make next, such as another size or color.
 
-> One object, the description, defines everything that the map shows. To change the map, pass the fields that change to
-> `patch`. The map keeps the other fields and updates to match, so the main API has no methods such as `addLayer` or
-> `setStyle`.
+| Not | But |
+|---|---|
+| Let markers cover the labels of the map: `'icon-ignore-placement': true` in `layout` | `icon-ignore-placement` keeps the labels of the map visible around the pins. By default, a label is hidden when a pin is in its place. |
+| `offset` moves the popup away from the position, so that it does not cover the marker. | The tip of the pin is on the place, so a popup there would cover the pin. The `offset` moves it up by 30 pixels, about the height of the pin. |
+
+A reference entry has less room. It says what the option sets, when to use it, the default, and what the other value
+changes.
 
 - Write complete sentences, without contractions. Only a reference entry can start with its verb: "Sets…", "Returns…".
 - One idea in each sentence, at most 25 words. Connect sentences with "so", "because" and "when", and do not leave the
@@ -65,7 +64,9 @@ the reason when it helps the reader choose. These three are the model:
 - Do not coach ("Think of the map as…"), ask questions ("Starting something new?") or give an opinion.
 - Do not cut a sentence to a label ("Supports 100,000 markers."). If a sentence is worth its place, finish it.
 - Use "you" for the reader. People who look at the map are "people" or "the user".
-- Use the active voice, and the word that developers search for: attribution, popup, pitch, hash, render.
+- Let the subject be what the sentence is about: the pin, the popup, the reader. When every sentence starts with "The
+  map", rewrite some of them. The passive is fine when nobody cares who acts: "a label is hidden".
+- Use the word that developers search for: attribution, popup, pitch, hash, render.
 - Name a value by what it is ("an SVG string"), not by how the code recognizes it.
 - When two settings conflict, say which one wins: "`view` overrides `initialView`".
 - When you say that something does not happen, say how to get it.
@@ -76,7 +77,7 @@ the reason when it helps the reader choose. These three are the model:
 
 | | Whole page | Opening | One section |
 |---|---:|---:|---:|
-| Guide | 1000 words | 80 | 150 |
+| Guide | 1000 words | 80 | 220 |
 | Recipe | 400 | 80 | 150 |
 | Migration | 1000 | 80 | 150 |
 | Reference | – | 80 | 150 |
