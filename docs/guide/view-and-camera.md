@@ -115,7 +115,7 @@ function showBrooklyn() {
 }
 ```
 
-The movement takes `duration` milliseconds. In the Map Jr, Vue and React code, the map jumps to the place when you leave
+The movement takes `duration` milliseconds. With `createMap`, Vue or React, the map jumps to the place when you leave
 out `duration`.
 
 Leave out each value that should stay the same. For example, with only `zoom: 15`, the map goes to zoom level 15 and
@@ -153,7 +153,7 @@ function showParis() {
 }
 ```
 
-When people have turned on reduced motion in their system, the map jumps to the place without an animation.
+When reduced motion is turned on in the system, the map jumps to the place without an animation.
 
 ## Show all of your data
 
@@ -205,8 +205,8 @@ function showAll() {
 The box is `[west, south, east, north]`. The code leaves a space of 40 pixels around the box, so that a marker at the
 edge of the box is not cut off.
 
-To show the box when the map starts, set `bounds` and `fitPadding` in `initialView`. In the MapLibre code, set the
-options `bounds` and `fitBoundsOptions` of `Map` instead.
+To show the box when the map starts, set `bounds` and `fitPadding` in `initialView`. With the MapLibre compat entry, set
+the options `bounds` and `fitBoundsOptions` of `Map` instead.
 
 ## Limit where people can go
 

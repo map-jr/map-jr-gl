@@ -181,9 +181,9 @@ export default function Stations() {
 `event.features` lists the stations under the pointer, with the top station first. The fields of a station are in its
 `properties`, and `event.lngLat` is the position of the click.
 
-In the Map Jr, Vue and React code, `interactiveLayers` lists the layers that people can click. A click that misses every
-station also calls the function, with an empty `event.features`, so the code checks that there is a `station`. In the
-MapLibre code, the second argument of `map.on` names the layer that people can click.
+With `createMap`, Vue or React, `interactiveLayers` lists the layers that people can click. A click that misses every
+station also calls the function, with an empty `event.features`, so the code checks that there is a `station`. With the
+MapLibre compat entry, the second argument of `map.on` names the layer that people can click.
 
 ## Highlight the feature under the pointer
 
@@ -256,7 +256,7 @@ function setHovered(id) {
 />
 ```
 
-In the Map Jr, Vue and React code, `hoverState` turns `hover` on for the feature under the pointer, in every layer that
+With `createMap`, Vue or React, `hoverState` turns `hover` on for the feature under the pointer, in every layer that
 `interactiveLayers` lists. When the pointer leaves the feature, `hoverState` turns `hover` off again.
 
 A state belongs to the `id` of a feature, so each station needs an `id`. The first code on this page sets the `id` from

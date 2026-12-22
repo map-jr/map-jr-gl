@@ -33,6 +33,9 @@ The library adds its own CSS, so there is no style sheet to import.
 
 ## Show a map
 
+The code under "Map Jr" uses the main API. The code under "MapLibre" uses the MapLibre compat entry, which has the API of
+MapLibre GL JS. Use this entry to move an app from MapLibre GL JS.
+
 <!-- example:first-map:start -->
 **Map Jr**
 
@@ -170,9 +173,8 @@ map.on('load', () => {
 });
 ```
 
-In the Map Jr code, `patch` changes the fields that you pass and keeps everything else. The same fields work in
-`createMap`, so data that you have at the start can go there. See [the description](../reference/description.md) for every
-field.
+With the main API, `patch` changes the fields that you pass and keeps everything else. The same fields work in `createMap`, so data
+that you have at the start can go there. See [the description](../reference/description.md) for every field.
 
 ## Move the map
 
@@ -188,7 +190,7 @@ map.moveTo({center: [-74.0131, 40.7053], zoom: 16, duration: 800});
 map.easeTo({center: [-74.0131, 40.7053], zoom: 16, duration: 800});
 ```
 
-The `duration` is in milliseconds. In the Map Jr code, `moveTo` without a `duration` jumps to the new view.
+The `duration` is in milliseconds. `moveTo` without a `duration` jumps to the new view.
 
 ## Use a framework
 
@@ -201,8 +203,8 @@ In a framework, the fields of the description are props or one object, and a new
 
 ## Move an app from MapLibre GL JS
 
-The package also has the API of MapLibre GL JS, with `new Map()`, `addLayer` and `Marker`. The examples in these docs show
-this API under "MapLibre". To move an app, change the import and remove the CSS file:
+The MapLibre compat entry has the API of MapLibre GL JS, such as `new Map()`, `addLayer` and `Marker`. To move an app,
+change the import and remove the CSS file:
 
 ```diff
 -import {Map, Marker} from 'maplibre-gl';

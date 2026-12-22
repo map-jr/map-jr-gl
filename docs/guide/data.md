@@ -210,7 +210,7 @@ the zone.
 
 A new layer covers the names on the map, unless you place the layer below them. In this code, `before` places the zone
 below the layer `water_name_line` of the style. The names of streets and places are above `water_name_line`, so they
-stay readable. With the MapLibre API, pass the id `water_name_line` as the second argument of `addLayer`.
+stay readable. With the MapLibre compat entry, pass the id `water_name_line` as the second argument of `addLayer`.
 
 ## Set the color and size from the data
 
@@ -289,7 +289,7 @@ function showStations(stations) {
 }
 ```
 
-In the Map Jr, Vue and React code, create a new object for each change, as `points` does. The map does not show a change
+With `createMap`, Vue or React, create a new object for each change, as `points` does. The map does not show a change
 that you make inside the old object, such as `features.push(station)`.
 
 See [Animation](animation.md) to move a point, such as a bus, smoothly between two
@@ -328,7 +328,7 @@ const sources = {
 ```
 
 Points within `clusterRadius` pixels of each other join into one cluster. Above zoom level `clusterMaxZoom`, the map
-draws every point on its own. With the MapLibre API, pass the same options to `addSource`.
+draws every point on its own. With the MapLibre compat entry, pass the same options to `addSource`.
 
 A cluster has the number of its points in the property `point_count`. A single point does not have this property, so the
 `filter` of a layer can choose either the clusters or the single points.

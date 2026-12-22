@@ -213,7 +213,7 @@ export default function Query() {
 ```
 <!-- example:query:end -->
 
-- `radius` is the distance to search around the click, in pixels. The MapLibre code passes a box instead.
+- `radius` is the distance to search around the click, in pixels. With the MapLibre compat entry, pass a box instead.
 - Each feature has its `properties`, its `source` and `sourceLayer`, and the style `layer` that draws it.
 - A second click can come before the first answer, so the example shows only the answer to the latest click.
 - To call `queryFeatures` in Vue, use the [template ref](../reference/vue.md#the-template-ref) of the component. In React,

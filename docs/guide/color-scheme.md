@@ -109,8 +109,9 @@ function showElevation() {
 }
 ```
 
-The map keeps its position. In the Map Jr, Vue and React code, the map also keeps your `data`, `layers` and `images`. In the
-MapLibre code, the new style replaces the layers that you added, so add them again in the event `style.load`.
+The map keeps its position. With `createMap`, Vue or React, the map also keeps your `data`, `layers` and `images`. With
+the MapLibre compat entry, the new style replaces the layers that you added, so add them again in the event
+`style.load`.
 
 ## Use one style for light and dark
 
@@ -142,7 +143,7 @@ When the scheme changes, the map keeps the style and draws it with the other col
 
 ## Follow the dark mode of the device
 
-With `colorScheme: 'auto'`, the scheme is dark when people use dark mode on their device:
+With `colorScheme: 'auto'`, the scheme is dark when the device uses dark mode:
 
 **Map Jr**
 
@@ -176,7 +177,7 @@ const map = createMap('map', {
 />
 ```
 
-The MapLibre API has no `colorScheme`. Set the global state from your own code instead:
+The MapLibre compat entry has no `colorScheme`. Set the global state from your own code instead:
 
 ```js uses=map
 const dark = window.matchMedia('(prefers-color-scheme: dark)');
@@ -264,8 +265,8 @@ The map has to load the other style when the scheme changes, so the change takes
 The map starts with the mode of the device. Click the button in the corner to switch the map to the other mode. The text below
 the map shows the current value of `colorScheme`, which you can store for the next visit.
 
-In the MapLibre code, the button is below the map. It sets the global state `color-scheme`, and there is no text with the
-value.
+With the MapLibre compat entry, the button is below the map. It sets the global state `color-scheme`, and there is no
+text with the value.
 
 <!-- example:color-scheme:start -->
 **Map Jr**

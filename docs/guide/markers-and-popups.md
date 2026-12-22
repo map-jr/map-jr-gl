@@ -75,11 +75,12 @@ export default function App() {
 ```
 
 Positions are `[longitude, latitude]`, with the longitude first. The `anchor` is the part of the marker that is at the
-position. With the `anchor` set to `bottom`, the tip of the pin is there. A `Marker` in the MapLibre code does this for the
-default pin.
+position. With the `anchor` set to `bottom`, the tip of the pin is there. The `Marker` of the MapLibre compat entry does
+this for the default pin.
 
 For your own design, pass another HTML element instead of `defaultPin()`. In Vue and React, put the content inside
-`MapOverlay`. In the MapLibre code, use `new Marker({element})`. To let people move the marker, set [`draggable`](../recipes/draggable-marker.md).
+`MapOverlay`. With the MapLibre compat entry, use `new Marker({element})`. To let people move the marker, set
+[`draggable`](../recipes/draggable-marker.md).
 
 ## Add a popup
 
@@ -139,8 +140,8 @@ new Marker()
 </MapOverlay>
 ```
 
-The default pin is 41 pixels tall, so an `offset` of `[0, -41]` places the popup above it. In the MapLibre code, `setPopup`
-sets the offset for you, and the popup opens when someone clicks the marker.
+The default pin is 41 pixels tall, so an `offset` of `[0, -41]` places the popup above it. With the MapLibre compat
+entry, `setPopup` sets the offset for you, and the popup opens when someone clicks the marker.
 
 ## Show a list of places
 
@@ -337,8 +338,8 @@ With the text in the same layer as the pin, a pin disappears wherever its name d
 
 ## Open a popup on click
 
-The click handler receives the markers that were clicked, with the top one first. List the layers that people can click in
-`interactiveLayers`. In the MapLibre code, name the layer in `map.on` instead.
+The click handler receives the markers that were clicked, with the top one first. List the layers that people can click
+in `interactiveLayers`. With the MapLibre compat entry, name the layer in `map.on` instead.
 
 **Map Jr**
 
@@ -419,8 +420,8 @@ map.on('click', 'pins', event => {
 </MapJr>
 ```
 
-In the Map Jr, Vue and React code, `event.features` is empty when the click misses every marker, which is when the popup
-closes. A popup in the MapLibre code closes at the next click on the map.
+With `createMap`, Vue or React, `event.features` is empty when the click misses every marker, which is when the popup
+closes. With the MapLibre compat entry, a popup closes at the next click on the map.
 
 ## Change the markers
 
@@ -460,8 +461,8 @@ data.value = {places: points(parks, {lngLat: place => place.lngLat})};
 <Places places={places.filter(place => place.name.includes('Park'))} />
 ```
 
-Create a new object for each change, as `points` does. The Map Jr, Vue and React code does not see a change inside the old
-object.
+Create a new object for each change, as `points` does. With `createMap`, Vue or React, the map does not show a change
+inside the old object.
 
 ## Example: museums and parks with a filter
 

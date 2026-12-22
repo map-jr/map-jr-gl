@@ -378,8 +378,8 @@ const closedZone = {
 };
 ```
 
-Add `stripes` to `images`, next to `star`. In the MapLibre code, call `map.addImage('stripes', stripes)`. The source `zone`
-contains the area as a polygon. To draw a pattern along a line, use `line-pattern`.
+Add `stripes` to `images`, next to `star`. With the MapLibre compat entry, call `map.addImage('stripes', stripes)`. The
+source `zone` contains the area as a polygon. To draw a pattern along a line, use `line-pattern`.
 
 ## Example: places in the color of their kind
 
@@ -387,8 +387,8 @@ Each place has a pin with its name. The pin is green for a park and red for ever
 `{{color}}` in the place of its color, and the `params` of `icon-image` set this color from the `kind`. To give another kind its
 own color, add the kind and the color to `match`.
 
-In the MapLibre code, each color is an image of its own, because `params` is not part of the MapLibre API. To add a color there,
-add another image, and add the kind and the name of the image to `match`.
+With the MapLibre compat entry, each color is an image of its own, because `params` is not part of the MapLibre API. To
+add a color there, add another image, and add the kind and the name of the image to `match`.
 
 <!-- example:images:start -->
 **Map Jr**

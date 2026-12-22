@@ -1,7 +1,7 @@
 # Controls
 
-Controls are the buttons and the scale bar on the map. A new map has no controls, so add the
-controls that people need.
+Controls are the buttons, the scale bar and the attribution on the map. A new map has only the attribution, which names
+the providers of the map data. Add the other controls that your map needs.
 
 ## Add controls to the map
 
@@ -87,20 +87,81 @@ not set a position, the scale bar goes to `bottom-left`, and the other controls 
 
 These controls are available:
 
-| Control | MapLibre class | What people can do with it |
+| Control | MapLibre class | What it does |
 |---|---|---|
-| `navigation()` | `NavigationControl` | Zoom in and out, and turn the map back to north |
-| `scale()` | `ScaleControl` | Read distances on the map |
-| `fullscreen()` | `FullscreenControl` | Show the map on the full screen |
-| `geolocate()` | `GeolocateControl` | Go to their own position |
-| `terrain()` | `TerrainControl` | Turn 3D terrain on and off |
-| `globe()` | `GlobeControl` | Switch between a globe and a flat map |
-| `colorScheme()` | | Switch between a light and a dark map |
-| `styles()` | | Choose a style from a list with pictures |
+| `navigation()` | `NavigationControl` | Zooms in and out, and turns the map back to north |
+| `scale()` | `ScaleControl` | Shows a scale bar for reading distances |
+| `fullscreen()` | `FullscreenControl` | Shows the map on the full screen |
+| `geolocate()` | `GeolocateControl` | Moves the map to the position of the device |
+| `terrain()` | `TerrainControl` | Turns 3D terrain on and off |
+| `globe()` | `GlobeControl` | Switches between a globe and a flat map |
+| `colorScheme()` | | Switches between a light and a dark map |
+| `styles()` | | Offers a list of styles with pictures |
 
 See [the reference of the controls](../reference/controls.md) to find the options of each control.
 
-## Show people where they are
+## Keep the attribution small
+
+Most providers of map data require the attribution, so keep the attribution on the map. With `compact: true`, the text closes
+to a small button when the map is dragged, and the button opens the text again. Use `customAttribution` to add a credit for
+your own data:
+
+**Map Jr**
+
+```js [Map Jr]
+import {createMap} from '@map-jr/map-jr-gl';
+
+const map = createMap('map', {
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  initialView: {center: [-74.0065, 40.7085], zoom: 13},
+  attribution: {compact: true, customAttribution: 'Store data: Example Inc.'},
+});
+```
+
+**MapLibre**
+
+```js [MapLibre]
+import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
+
+const map = new Map({
+  container: 'map',
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  center: [-74.0065, 40.7085],
+  zoom: 13,
+  attributionControl: {
+    compact: true,
+    customAttribution: 'Store data: Example Inc.',
+  },
+});
+```
+
+**Vue**
+
+```vue uses=MapJr [Vue]
+<MapJr
+  map-style="https://styles.map-jr.org/1/elevation-zero.json"
+  :initial-view="{center: [-74.0065, 40.7085], zoom: 13}"
+  :attribution="{
+    compact: true,
+    customAttribution: 'Store data: Example Inc.',
+  }"
+/>
+```
+
+**React**
+
+```jsx uses=MapJr [React]
+<MapJr
+  mapStyle="https://styles.map-jr.org/1/elevation-zero.json"
+  initialView={{center: [-74.0065, 40.7085], zoom: 13}}
+  attribution={{
+    compact: true,
+    customAttribution: 'Store data: Example Inc.',
+  }}
+/>
+```
+
+## Show the position of the device
 
 `geolocate` adds a button that moves the map to the position of the device. With `trackUserLocation`, a blue dot shows the
 position, and the map follows the dot while the person moves:
@@ -156,7 +217,7 @@ function StoreMap() {
 }
 ```
 
-The browser asks people for permission when they click the button. Browsers allow this only on pages with HTTPS, and on
+The browser asks for permission when the button is clicked. Browsers allow this only on pages with HTTPS, and on
 `localhost`.
 
 ## Change the controls later
@@ -225,16 +286,16 @@ function StoreMap() {
 }
 ```
 
-In the Map Jr, Vue and React code, `controls` is always the complete list. The map removes a control that is not in the new
+With `createMap`, Vue or React, `controls` is always the complete list. The map removes a control that is not in the new
 list.
 
-In the MapLibre code, keep the control in a variable when you add it. You need this variable to change the control, or to remove
-it with `map.removeControl`.
+With the MapLibre compat entry, keep the control in a variable when you add it. You need this variable to change the
+control, or to remove it with `map.removeControl`.
 
 ## Translate the texts
 
-Each button has a text that people see when they point at the button, and that a screen reader reads. The texts are in
-English. Set your own texts with `locale`:
+Each button has a text, which appears under the pointer and which a screen reader reads. The texts are in English. Set
+your own texts with `locale`:
 
 ```js
 const locale = {
@@ -268,9 +329,9 @@ other properties, which also cover popups and the attribution.
 This map has a button that changes the style, and the text below the map shows the name of the current style. Click the button to
 go through the three styles.
 
-`custom` places any element of your page in a corner of the map. Its `key` is a name of your choice. When you pass a new list with
-the same `key`, the map keeps the button. The MapLibre code uses an object with the methods `onAdd` and `onRemove` instead of
-`custom`.
+`custom` places any element of your page in a corner of the map. Its `key` is a name of your choice. When you pass a new
+list with the same `key`, the map keeps the button. With the MapLibre compat entry, use an object with the methods
+`onAdd` and `onRemove` instead of `custom`.
 
 <!-- example:control:start -->
 **Map Jr**

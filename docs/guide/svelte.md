@@ -222,7 +222,7 @@ style. See [Server rendering](server-rendering.md) to set the size of the pictur
 ## Example: a store finder
 
 The red circles and the buttons both come from one list of stores, so a store that you add to the list appears in both.
-`points` turns the list into data for the map. In the Svelte code, each button calls `moveTo` on the map from `ready`, and
+`points` turns the list into data for the map. Each button calls `moveTo` on the map from `ready`, and
 the map moves to the store in half a second. Click a button below the map to try it.
 
 <!-- example:stores:start first=Svelte -->

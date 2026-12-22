@@ -3,7 +3,8 @@
 The map can move a point smoothly between two positions, draw the path behind the point, and follow the point. It can also
 repeat an effect, such as a pulse. You set each animation as an option, and the map draws the frames.
 
-The options on this page work with `createMap`, Vue, React, Svelte and `<map-jr>`. The MapLibre API does not have these options.
+The options on this page work with `createMap`, Vue, React, Svelte and `<map-jr>`. The MapLibre compat entry does not
+have these options.
 
 ## Move a point smoothly
 
@@ -264,8 +265,8 @@ const busLayer = {
 ```
 
 See [Icons and labels](images-and-fonts.md#draw-an-icon-with-a-name) to add `busArrow` to `images`. The icon turns as
-smoothly as the point moves. With `icon-rotation-alignment` set to `map`, the arrow still points along the
-street when people turn the map.
+smoothly as the point moves. With `icon-rotation-alignment` set to `map`, the arrow still points along the street when
+the map turns.
 
 ## Make a point pulse
 
@@ -292,7 +293,7 @@ Put `haloLayer` before the bus in `layers`, so that the halo is drawn below the 
 goes from the first number to the second number, and then starts again at the first number. To make a value go back and forth,
 set `repeat: 'alternate'`.
 
-When people have turned on reduced motion in their system, the layer keeps the first value. Set `essential: true` when the
+When reduced motion is turned on in the system, the layer keeps the first value. Set `essential: true` when the
 animation carries information that people need.
 
 ## Move the dashes of a line
@@ -320,8 +321,8 @@ A simulated car sends its position once a second. The map moves the car smoothly
 trail. The dashes of the route move toward the end of the road. Drag the map to stop following the car, and click Follow to
 start again.
 
-The MapLibre code has no route. It calculates each frame itself, because the MapLibre API does not have these options. It moves
-a marker and the map with `requestAnimationFrame`, and it draws the halo with CSS.
+The example for the MapLibre compat entry has no route. It calculates each frame itself, because the entry does not have
+these options. It moves a marker and the map with `requestAnimationFrame`, and it draws the halo with CSS.
 
 <!-- example:animation:start -->
 **Map Jr**

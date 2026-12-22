@@ -3,7 +3,7 @@
 The button in the corner opens a list with a picture of each style. The list offers the style Elevation with 3D mountains and
 without 3D mountains, each in light and in dark colors. Click a picture to change the map.
 
-The MapLibre code has a `<select>` with the same four choices, because `styles()` is not part of the MapLibre API.
+The MapLibre compat entry does not have `styles()`. Its example has a `<select>` with the same four choices.
 
 <!-- example:styles:start -->
 **Map Jr**
