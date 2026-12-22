@@ -1794,23 +1794,12 @@ its sources in the bottom right corner.
 
 ## `hash`
 
-`hash` keeps the view in the URL of the page, so that a link or a reload shows the same view.
+Keeps the view in the URL of the page, so that a link or a reload shows the same view. With `hash: true`, the URL ends in
+`#zoom/lat/lng`. A rotated map adds `/bearing`, and a tilted map adds `/bearing/pitch`.
 
-With `hash: true`, the map writes the view into the fragment of the URL of the page:
+A view in the URL overrides [`initialView`](#initialview), including its `bounds`, and [`view`](#view-and-onviewchange).
 
-| The map | The fragment |
-|---|---|
-| Has no rotation and no pitch | `#zoom/lat/lng` |
-| Is rotated | `#zoom/lat/lng/bearing` |
-| Is pitched | `#zoom/lat/lng/bearing/pitch` |
-
-The map updates the fragment when a movement ends, and moves when the fragment changes. When the page loads with a
-view in the fragment, that view overrides `center`, `zoom`, `bearing`, `pitch` and `bounds` of [`initialView`](#initialview)
-and of [`view`](#view-and-onviewchange). A fragment without a view leaves them as they are. This is the same rule as in
-MapLibre GL JS, in both entries.
-
-With a name such as `'map'`, the map writes the view under that name, so that the fragment can hold other values: `hash: 'map'`
-writes `#map=zoom/lat/lng`.
+To keep other values in the URL too, set a name. `hash: 'map'` writes `#map=zoom/lat/lng`.
 
 ## See also
 
