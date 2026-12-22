@@ -64,9 +64,11 @@ test('cells: a box beside the view, or behind the camera, is left out, and a box
 // ---- The ranges that the renderer draws, for a real tile ----
 import {readFileSync} from 'node:fs';
 import {compileLayer} from '../../src/style/style.ts';
-import {CELL, CELL_HEAD, LINE_NORMAL, LINE_VERTEX, buildTile, toGL, type GLBatch} from '../../src/tiles/tile.ts';
+import {CELL, CELL_HEAD, LINE_NORMAL, LINE_THIN, LINE_VERTEX, buildTile, toGL, type GLBatch} from '../../src/tiles/tile.ts';
 import {cellRanges, lineReach} from '../../src/engine/gl.ts';
 import {fourNumbersOf} from './building-vertices.ts';
+/** The bytes of a vertex of a line: one of a line with no dashes and no image has no distance along the line. */
+const stepOf = (g: {thin?: boolean}) => g.thin ? LINE_THIN : LINE_VERTEX;
 
 const WIDTH = 24, HEIGHT = 30;
 const tile = fourNumbersOf(toGL(buildTile(new Uint8Array(readFileSync(new URL('../fixtures/14-4823-6160.pbf', import.meta.url))), 14, [
@@ -80,8 +82,8 @@ function drawn(g: GLBatch, scale: number): Float64Array {
     if (g.type === 'line') {
         // (As the vertex shader of the line program without an offset: the vertex moves half the width, with the soft
         // edge, along its direction, and an outer vertex of a fan along the angle in its side.)
-        const v = new DataView(g.v.buffer, g.v.byteOffset), n = g.v.byteLength / LINE_VERTEX, out = new Float64Array(n * 3), hw = WIDTH / 2 + 0.5;
-        for (let i = 0, o = 0; i < n; i++, o += LINE_VERTEX) {
+        const v = new DataView(g.v.buffer, g.v.byteOffset), n = g.v.byteLength / stepOf(g), out = new Float64Array(n * 3), hw = WIDTH / 2 + 0.5;
+        for (let i = 0, o = 0; i < n; i++, o += stepOf(g)) {
             const side = v.getInt16(o + 8, true), sa = Math.abs(side), t = (sa - 24575) / 8191 * Math.PI;
             const ex = sa > 16383.5 ? Math.cos(t) : side ? v.getInt16(o + 4, true) / LINE_NORMAL : 0, ey = sa > 16383.5 ? Math.sin(t) : side ? v.getInt16(o + 6, true) / LINE_NORMAL : 0;
             out[i * 3] = v.getInt16(o, true) / 2 + ex * hw / scale; out[i * 3 + 1] = v.getInt16(o + 2, true) / 2 + ey * hw / scale;

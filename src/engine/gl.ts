@@ -4,7 +4,7 @@ import {withFilter, mapTranslate, type CompiledLayer, type Light} from '../style
 import {compileProp, colorT as colorFactors, IMAGE_OR, paintT, sizeT, type Feature, type Prop} from '../style/expr.ts';
 import type {Sky} from '../style/resolve.ts';
 import {LOSE_CONTEXT} from './gl-names.ts';
-import {CELL, CELL_HEAD, LINE_VERTEX, WALL, WALL_ROW, MAX_IMAGES, WALL_OTHER, WALL_TOP, patternKey, type GLBatch, type IconBatch, type LabelSrc, type TileGL} from '../tiles/tile.ts';
+import {CELL, CELL_HEAD, LINE_THIN, LINE_VERTEX, WALL, WALL_ROW, MAX_IMAGES, WALL_OTHER, WALL_TOP, patternKey, type GLBatch, type IconBatch, type LabelSrc, type TileGL} from '../tiles/tile.ts';
 import type {Placed, RenderItem} from '../labels/placement.ts';
 import {demUnpack, type DemEncoding} from '../tiles/elevation.ts';
 import {lineMiddle, BASELINE, EM, SDF_BUFFER, SDF_RADIUS, type GlyphAtlas} from '../labels/text.ts';
@@ -870,7 +870,7 @@ interface IconBuffers {
 interface GLBuffers {
     /** The walls of buildings (see `WALL` in tile.ts), which have no attributes: `count` is six indices for each wall, as in the cells. */ wall?: WebGLTexture;
     type: GLBatch['type']; vao: WebGLVertexArrayObject; count: number; /** UNSIGNED_SHORT or UNSIGNED_INT. */ indexType: number; color: boolean; /** A fill with a buffer of `Batch.opacity`. */ opacity?: boolean; scalar: boolean; /** A circle with a buffer of the stroke color (1) or of the stroke width and blur (2) for each feature, an extrusion with a buffer of `Batch.roof` (1). */ stroke?: number; bufs: WebGLBuffer[];
-    edgeVao?: WebGLVertexArrayObject; edgeCount?: number; /** The edges have the outline color of each feature (`Batch.edge`). */ edge?: boolean; /** See `Batch.pats`. */ pats?: string[]; /** See `Batch.dash`. */ dash?: number[]; /** See `Batch.lift`. */ lift?: boolean;
+    edgeVao?: WebGLVertexArrayObject; edgeCount?: number; /** The edges have the outline color of each feature (`Batch.edge`). */ edge?: boolean; /** See `Batch.pats`. */ pats?: string[]; /** See `Batch.dash`. */ dash?: number[]; /** A line whose vertices have no distance along the line (see `LINE_THIN`). */ thin?: boolean; /** See `Batch.lift`. */ lift?: boolean;
     /** A heatmap on a globe below zoom 6: each point is a grid of corners in sevenths (see `tessellate`). */ grid?: boolean;
     /** See `cellsOf` in tile.ts. */ cells?: Float32Array;
 }
@@ -1348,13 +1348,14 @@ export class GLRenderer {
                 index(b.idx);
                 count = b.idx.length;
             } else if (b.type === 'line') {
-                attr(0, b.v, 4, gl.SHORT, false, LINE_VERTEX, 0);
-                attr(2, b.v, 1, gl.SHORT, false, LINE_VERTEX, 8, false, true);
-                attr(4, b.v, 1, gl.FLOAT, false, LINE_VERTEX, 12, false, true);
-                attr(6, b.v, 1, gl.SHORT, false, LINE_VERTEX, 10, false, true);
+                const size = b.thin ? LINE_THIN : LINE_VERTEX;
+                attr(0, b.v, 4, gl.SHORT, false, size, 0);
+                attr(2, b.v, 1, gl.SHORT, false, size, 8, false, true);
+                if (!b.thin) attr(4, b.v, 1, gl.FLOAT, false, size, 12, false, true);
+                attr(6, b.v, 1, gl.SHORT, false, size, 10, false, true);
                 if (b.h) attr(13, b.h, 1, gl.FLOAT);
                 if (b.pi) attr(14, b.pi, 1, gl.UNSIGNED_BYTE);
-                vertices = b.v.length / LINE_VERTEX;
+                vertices = b.v.length / size;
                 colors(b);
                 if (b.width) { attr(3, b.width, 1, gl.FLOAT); scalar = true; if (b.width1) attr(5, b.width1, 1, gl.FLOAT); else attr(5, b.width, 1, gl.FLOAT, false, 0, 0, false, true); }
                 // line-blur and line-gap-width for each feature (without them the attribute is off and reads 0, and the
@@ -1377,7 +1378,7 @@ export class GLRenderer {
                 index(b.idx);
                 count = b.idx.length;
             }
-            sent.set(b, batches[id] = {wall, type: b.type, vao, count, indexType, color: !!b.color, opacity: b.type === 'fill' && !!b.opacity, scalar, stroke: b.type === 'circle' ? (b.stroke ? 1 : 0) | (b.sb ? 2 : 0) : b.type === 'extrusion' ? (b.roof ? 1 : 0) | (b.rs ? 2 : 0) : 0, bufs, edgeVao, edgeCount: b.type === 'fill' ? b.edges?.length : undefined, edge: b.type === 'fill' && !!b.edge, pats: b.pats, dash: b.dash, cells: b.cells, grid: b.type === 'circle' && b.grid, lift: b.type === 'extrusion' && b.lift});
+            sent.set(b, batches[id] = {wall, type: b.type, vao, count, indexType, color: !!b.color, opacity: b.type === 'fill' && !!b.opacity, scalar, stroke: b.type === 'circle' ? (b.stroke ? 1 : 0) | (b.sb ? 2 : 0) : b.type === 'extrusion' ? (b.roof ? 1 : 0) | (b.rs ? 2 : 0) : 0, bufs, edgeVao, edgeCount: b.type === 'fill' ? b.edges?.length : undefined, edge: b.type === 'fill' && !!b.edge, pats: b.pats, dash: b.dash, thin: b.type === 'line' && b.thin, cells: b.cells, grid: b.type === 'circle' && b.grid, lift: b.type === 'extrusion' && b.lift});
         }
         let icons: Record<string, IconBuffers> | undefined;
         for (const id in t.icons) {
@@ -2058,6 +2059,7 @@ export class GLRenderer {
             const extrude = L.type === 'fill-extrusion', pending: (() => void)[] = [], hb = extrude ? [L.p.height, L.p.base].map(q => q.dd ? 0 : Math.max(0, q.eval(zoom))) : [];
             // (The images of a line or an extrusion layer whose pattern does not depend on the feature, as a table of one; see `patTable`.)
             let patOne: string[] | undefined;
+            let dashes: number[] | null | undefined;
             if (extrude) {
                 // The fill-extrusion layers of a frame share one depth buffer, as in MapLibre GL JS, so the roof of one
                 // layer hides the lower part of a building in a later layer. On 3D terrain the ground's depth is kept
@@ -2078,7 +2080,7 @@ export class GLRenderer {
             // What the batches of the layer have set for the program in use, so that a value that is the same for each
             // tile (the zoom part, the scale, the constants of the attributes without a buffer) goes to the GPU one time
             // for the layer and not for each tile: these calls were most of the time of a frame on the page's thread.
-            let lastU: unknown, zt = NaN, scale = NaN, dash = NaN, cam = false, ones1 = false, ones3 = false, ones4 = false, zero6 = false, zero7 = false, ones10 = false;
+            let ready: unknown, lastU: unknown, zt = NaN, scale = NaN, dash = NaN, cam = false, ones1 = false, ones3 = false, ones4 = false, zero6 = false, zero7 = false, ones10 = false, zero4 = false;
             // (The batches of each tile as `parts` finds them, without a list for each tile: the key of the second batch
             // is made once for the layer. This runs for each layer of each tile in each frame, #3380.)
             const key1 = patternKey(L.id, 1);
@@ -2086,11 +2088,12 @@ export class GLRenderer {
                 // (The height of the cells of a batch whose heights the layer gives.)
                 const m = moveTile(it, tx, ty), sh = shiftBy(it, tx, ty), ranges = inView(b, m, b.type === 'line' ? reachOf(L, b) / it.scale : 0, b.lift ? Math.max(hb[0], hb[1]) : undefined);
                 if (ranges && !ranges.length) { const of = (outside ??= new Map()).get(it); if (of) of.add(b); else outside.set(it, new Set([b])); continue; }
-                const pat = (b.type === 'line' || extrude) && !!(L.p.pattern.dd || L.p.pattern.eval(zoom));
+                // (A tile that was built before its line got a pattern or dashes is built again. Until then its line is plain.)
+                const pat = (b.type === 'line' || extrude) && !b.thin && !!(L.p.pattern.dd || L.p.pattern.eval(zoom));
                 const program: ProgramName = b.wall ? 'extrusionWalls' : b.type === 'extrusion' ? pat ? 'extrusionPattern' : 'extrusion' : b.type !== 'line' ? b.type : pat ? 'linePattern' : L.steps ? 'lineStep' : 'line', u = use(program);
                 if (extrude || b.type === 'circle' && s.terrain || raised === 'ground') this.bindDem(u, s.terrain ? s.terrain.dem(it.id) : null, s.terrain?.exaggeration ?? 0, s.terrain ? s.tr.elevation : 0);
-                if (b.wall ? second : first) {
-                    if (b.wall) { second = false; gl.uniform1i(u.u_walls, 5); } else first = false;
+                if (b.wall ? second : first || u !== ready) {
+                    if (b.wall) { second = false; gl.uniform1i(u.u_walls, 5); } else { first = false; ready = u; }
                     gl.uniform4fv(u.u_color, color(L));
                     if (extrude) {
                         // The position of the light is a distance, an azimuth and a polar angle. With the `viewport`
@@ -2126,7 +2129,7 @@ export class GLRenderer {
                         gl.vertexAttrib1f(14, 0);
                     }
                     if (b.type === 'line') {
-                        const dash = L.p.dash.eval(zoom) as number[] | null;
+                        dashes = L.p.dash.dd ? null : L.p.dash.eval(zoom) as number[] | null;
                         gl.uniform1f(u.u_width, L.p.width.dd ? 1 : L.p.width.eval(zoom));
                         gl.uniform1f(u.u_dpr, this.dpr);
                         gl.uniform1f(u.u_floorWidth, L.p.width.dd ? 1 : L.p.width.eval(Math.floor(zoom)));
@@ -2134,14 +2137,14 @@ export class GLRenderer {
                         gl.uniform1f(u.u_offset, L.p.offset.dd ? 0 : L.p.offset.eval(zoom));
                         gl.uniform1f(u.u_raise, raised === 'ground' ? 2 : raised ? 1 : 0);
                         gl.uniform1f(u.u_blur, L.p.blur.dd ? 0 : L.p.blur.eval(zoom));
-                        setDash(u, dash);
+                        setDash(u, dashes);
                         gl.uniform1f(u.u_dashOffset, L.p.dashOffset.dd ? 0 : L.p.dashOffset.eval(zoom));
                         const cap = L.p.cap.dd ? 'butt' : L.p.cap.eval(zoom);
                         gl.uniform1i(u.u_cap, cap === 'round' ? 1 : 0);
                         // (u_patSize.x is 1 for a pattern, whose images are in the table of each batch, and -1 for a gradient.
                         // As in MapLibre GL JS, line-pattern wins over line-gradient, #4918.)
-                        const name = L.p.pattern.dd ? '' : L.p.pattern.eval(zoom), img = name ? s.icon?.(name) : undefined;
-                        gl.uniform2f(u.u_patSize, img || L.p.pattern.dd ? 1 : L.ramp ? -1 : 0, 1);
+                        const name = L.p.pattern.dd || !pat ? '' : L.p.pattern.eval(zoom), img = name ? s.icon?.(name) : undefined;
+                        gl.uniform2f(u.u_patSize, pat ? 1 : L.ramp ? -1 : 0, 1);
                         if (L.ramp && !pat) {
                             if (L.steps) { gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.rampTexture(L.steps)); gl.uniform1i(u.u_stops, 3); }
                             gl.activeTexture(gl.TEXTURE0);
@@ -2154,7 +2157,7 @@ export class GLRenderer {
                         if (name && !img) { first = true; break draw; }
                         if (img) patOne = [name];
                         gl.vertexAttrib1f(14, 0);
-                        if (img || L.p.pattern.dd) gl.uniform4f(u.u_color, 1, 1, 1, L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom));
+                        if (pat) gl.uniform4f(u.u_color, 1, 1, 1, L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom));
                     }
                     if (b.type === 'circle') {
                         // (A property with a value for each feature is in the vertices: its uniform is 1 for a color and 0 for the rest.)
@@ -2174,10 +2177,10 @@ export class GLRenderer {
                     }
                 }
                 // The images of the batch, in one draw call (#2044). A batch none of whose images is available is not drawn.
-                const names = b.pats ?? patOne;
+                const names = b.thin ? undefined : b.pats ?? patOne;
                 if (names && !patTable(u, names, tilePixels(it.id))) continue;
                 // The dasharray of a batch of a line-dasharray with a value for each feature (#1807).
-                if (b.dash) setDash(u, b.dash);
+                if (b.dash) setDash(u, b.dash); else if (dashes) setDash(u, b.thin ? null : dashes);
                 this.placeTile(u, it.id, m, sh);
                 if (b.type === 'fill' || b.type === 'line') clipTo(u, it, items[0], clipX, clipY, false, !!raised); else gl.uniform4fv(u.u_clip, it.clip);
                 gl.bindVertexArray(b.vao);
@@ -2186,6 +2189,7 @@ export class GLRenderer {
                 // is set until the layer is drawn: nothing else sets one between two batches of a layer.)
                 if (!b.color && !ones1) { gl.vertexAttrib4f(1, 1, 1, 1, 1); gl.vertexAttrib4f(12, 1, 1, 1, 1); ones1 = true; }
                 if (!b.scalar && !ones3) { gl.vertexAttrib1f(3, 1); gl.vertexAttrib1f(5, 1); ones3 = true; }
+                if (b.thin && !zero4) { gl.vertexAttrib1f(4, 0); zero4 = true; }
                 if ((b.type === 'circle' || extrude) && !(b.stroke! & 1) && !ones4) { gl.vertexAttrib4f(4, 1, 1, 1, 1); ones4 = true; }
                 // (A batch without roof shapes reads -1 for the part of the roof height: its vertices keep their heights.)
                 if (extrude && !(b.stroke! & 2)) { gl.vertexAttrib4f(7, -1, 0, 0, 0); zero7 = false; }

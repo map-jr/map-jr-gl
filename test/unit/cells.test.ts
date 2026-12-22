@@ -25,7 +25,8 @@ const layers = compile([
     {id: 'flat', type: 'fill-extrusion', source: 's', 'source-layer': 'building', paint: {'fill-extrusion-height': 30}},
     {id: 'dots', type: 'circle', source: 's', 'source-layer': 'poi'},
 ]);
-const ir = () => withWallVertices(buildTile(bytes, 14, layers, false));
+// (Each line keeps the distance along the line, so that its vertices are those of `tessellate`: test/unit/line-distance.test.ts has the lines without it.)
+const ir = () => { const t = withWallVertices(buildTile(bytes, 14, layers, false)); for (const b of Object.values(t.layers)) if (b.type === 'line') b.dist = true; return t; };
 const built = withoutDistances(fourNumbersOf(toGL(ir()).tile.layers)) as Record<string, GLBatch>, plain = withoutDistances(fourNumbersOf(Object.fromEntries(Object.entries(ir().layers).map(([id, b]) => [id, tessellate(b)!])))) as Record<string, GLBatch>;
 /** x, y and height of vertex `i` of a batch, in tile units. */
 const vertex = (g: GLBatch, i: number): number[] => {
