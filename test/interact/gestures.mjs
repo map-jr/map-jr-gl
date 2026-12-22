@@ -1,7 +1,7 @@
 // The checks of pitch, the zoom control, a released drag, once, addLayer and fitBounds, Point, touch gestures.
 // test/interact.mjs runs them in each renderer, on the page of the demo (see docs/development.md).
-import {out, check, skip, settle, idle, browser, origin} from './setup.mjs';
-import {browserName} from '../launch.mjs';
+import {out, check, skip, noCDP, settle, idle, browser, origin} from './setup.mjs';
+import {browserName, noWorkerWebGLOn} from '../launch.mjs';
 
 export default async function gestures({page, mode}) {
     // A colour that is the same for the whole layer is applied at draw time: no tiles are fetched or rebuilt.
@@ -341,5 +341,74 @@ export default async function gestures({page, mode}) {
             const lng = await early.evaluate(() => window.lng());
             check(`[${mode}] ${entry}: a press before the first frame starts a drag`, lng > 1, `the longitude is ${lng}, from 0`);
         } finally { await early.close(); }
+    }
+    // #4979: the map falls back to the main thread (a browser with no WebGL in a worker, such as WebKit on Linux) while a pointer is
+    // down. The canvas is another element then, and the gesture goes on there: the whole movement counts, and the release ends it. The
+    // scripts of the workers wait here until the first half of the gesture is done, so that the fall back always comes in the middle.
+    if (mode === 'worker') for (const entry of ['compat', 'main API']) for (const kind of ['drag', 'release at once', 'right button', 'Shift box', 'finger', 'pinch']) {
+        const name = `[worker] ${entry}: a fall back to the main thread during a gesture keeps it and its release ends it, ${kind} (#4979)`;
+        const touch = kind === 'finger' || kind === 'pinch';
+        if (touch && browserName !== 'chromium') { skip(name, noCDP); continue; }
+        const swap = await browser.newPage({viewport: {width: 1000, height: 700}});
+        let open;
+        const gate = new Promise(r => { open = r; });
+        try {
+            if (process.env.CPU_THROTTLE) await (await swap.context().newCDPSession(swap)).send('Emulation.setCPUThrottlingRate', {rate: Number(process.env.CPU_THROTTLE)});
+            if (!process.env.NO_WORKER_WEBGL) await noWorkerWebGLOn(swap); // (the variable already does it)
+            await swap.route('**/swap.html', r => r.fulfill({contentType: 'text/html', body: '<!doctype html><style>body{margin:0}</style><div id="m" style="position:absolute;inset:0;touch-action:none"></div>'}));
+            await swap.route('**/map-jr-gl-worker.js', async r => { await gate; await r.continue().catch(() => {}); });
+            await swap.goto(`${origin}/swap.html`);
+            if (await swap.evaluate(() => typeof OffscreenCanvas === 'undefined')) { skip(name, 'no OffscreenCanvas in the page: the map does not start a worker engine'); continue; }
+            await swap.evaluate(async entry => {
+                const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#9cf'}}]};
+                const s = window.swap = {log: []};
+                if (entry === 'compat') {
+                    const lib = await import('/dist/map-jr-gl-maplibre-compat.js');
+                    const m = s.map = new lib.Map({container: 'm', style, center: [0, 0], zoom: 3, renderer: 'worker', attributionControl: false});
+                    for (const type of ['dragstart', 'dragend', 'boxzoomend']) m.on(type, () => s.log.push(type));
+                    s.view = () => ({x: m.project([0, 0]).x, zoom: m.getZoom(), bearing: m.getBearing(), moving: m.isMoving()});
+                } else {
+                    const lib = await import('/dist/map-jr-gl.js');
+                    const m = s.map = lib.createMap('m', {style, initialView: {center: [0, 0], zoom: 3}, renderer: 'worker', attribution: false});
+                    for (const type of ['dragstart', 'dragend', 'boxzoomend']) m.listen(type, () => s.log.push(type));
+                    s.view = () => { const {view, moving} = m.state.get(); return {x: m.project([0, 0]).x, zoom: view.zoom, bearing: view.bearing, moving}; };
+                }
+                s.canvas = document.querySelector('#m canvas');
+            }, entry);
+            const cdp = touch && await swap.context().newCDPSession(swap), finger = (type, ...xs) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints: xs.map((x, id) => ({x, y: 350, id}))});
+            const to = async (a, b) => { for (let i = 1; i <= 5; i++) { const x = a + (b - a) * i / 5; if (touch) await finger('touchMove', x); else await swap.mouse.move(x, kind === 'Shift box' ? 350 + (x - 500) / 2 : 350); await swap.waitForTimeout(16); } };
+            if (touch) await finger('touchStart', 500);
+            else {
+                await swap.mouse.move(500, 350);
+                if (kind === 'Shift box') await swap.keyboard.down('Shift');
+                await swap.mouse.down({button: kind === 'right button' ? 'right' : 'left'});
+            }
+            // (A pinch has its second finger after the fall back.)
+            if (kind !== 'pinch') await to(500, 550);
+            const early = await swap.evaluate(() => document.querySelector('#m canvas') === window.swap.canvas);
+            open();
+            await swap.waitForFunction(() => document.querySelector('#m canvas') !== window.swap.canvas, null, {polling: 5, timeout: 30000});
+            if (kind === 'pinch') {
+                await finger('touchStart', 500, 600);
+                for (let d = 10; d <= 100; d += 10) { await finger('touchMove', 500 - d / 2, 600 + d / 2); await swap.waitForTimeout(16); }
+            } else if (kind !== 'release at once') await to(550, 600);
+            // (A pause before the release, so that the drag ends without inertia.)
+            if (kind !== 'release at once') await swap.waitForTimeout(300);
+            if (touch) await finger('touchEnd'); else await swap.mouse.up({button: kind === 'right button' ? 'right' : 'left'});
+            if (kind === 'Shift box') await swap.keyboard.up('Shift');
+            const rest = () => swap.waitForFunction(() => { const w = window.swap, v = w.view(), pose = JSON.stringify(v); if (pose !== w.pose) { w.pose = pose; w.at = performance.now(); } return !v.moving && performance.now() - w.at > 500; }, null, {polling: 50, timeout: 20000}).catch(() => {});
+            await rest();
+            const end = await swap.evaluate(() => window.swap.view());
+            // Nothing stays stuck: the pointer moves on with no button down, and the map stays.
+            if (!touch) { await swap.mouse.move(300, 200, {steps: 5}); await rest(); }
+            const after = await swap.evaluate(() => ({...window.swap.view(), log: window.swap.log.join(), box: document.querySelectorAll('[class*=boxzoom]').length}));
+            const still = !after.moving && Math.abs(after.x - end.x) < 0.1 && Math.abs(after.bearing - end.bearing) < 0.1 && Math.abs(after.zoom - end.zoom) < 0.01 && after.box === 0;
+            const x = kind === 'release at once' ? 550 : 600;
+            const right = kind === 'right button' ? Math.abs(Math.abs(end.bearing) - 80) < 1 && after.log === ''
+                : kind === 'Shift box' ? end.zoom > 4 && after.log === 'boxzoomend'
+                : kind === 'pinch' ? Math.abs(end.zoom - 4) < 0.15
+                : (kind === 'release at once' ? end.x > x - 2 : Math.abs(end.x - x) < 2) && after.log === 'dragstart,dragend';
+            check(name, early && still && right, JSON.stringify({early, end, after}));
+        } finally { open(); await swap.close(); }
     }
 }

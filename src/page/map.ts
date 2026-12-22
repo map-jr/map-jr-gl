@@ -646,13 +646,12 @@ export class Map {
                 this.fellBack(e.data.message);
                 const fresh = this.canvas.cloneNode() as HTMLCanvasElement;
                 this.canvas.replaceWith(fresh);
-                for (const fn of this.inputCleanup.splice(0)) fn();
                 this.canvas = fresh;
                 // (The input listens again at once: a click while the engine chunk loads is not lost. The commands that it sends wait in the queue.)
-                this.bindInput();
+                this.ready = false;
+                this.moveInput();
                 // The commands that the page sent so far went to the worker, which does not answer them. Until the new
                 // engine runs, commands wait. It then gets the style as it is now, and what `resend` sends.
-                this.ready = false;
                 // (The queries that the worker did not answer go to the new engine; as a move for a custom layer does, #1998, #3805.)
                 const asked = [...this.pending.values()];
                 this.watchTurn++; // (the watch of the worker must not count while the engine chunk loads; #146)
@@ -745,7 +744,6 @@ export class Map {
             // (An engine on the main thread does not end with a worker. It must stop: it can still have a context when
             // the restart is for an engine that reported no frame.)
             if (this.ready) this.send({type: 'destroy'});
-            for (const fn of this.inputCleanup.splice(0)) fn();
             this.observer?.disconnect();
             for (const w of this.workers.splice(0)) w.terminate();
             this.tilePool?.release();
@@ -756,7 +754,7 @@ export class Map {
             this.canvas.replaceWith(fresh);
             this.canvas = fresh;
             // (The input listens again at once: a click while the new engine starts is not lost. The constructor binds it for the first start; #4721.)
-            this.bindInput();
+            this.moveInput();
             this.options = {...this.options, style: this.rawStyle, center: [tr.lng, tr.lat], zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, ...(main && {renderer: 'main' as const})};
             await this.start();
             this.resend();
@@ -2916,14 +2914,23 @@ export class Map {
     /** Called when the movement of the map ends: ends the activity of `scrollZoom` 200 ms later. */
     private wheelDone?: () => void;
     set gate(fn) { this.gated = fn; this.holdTouch?.(); }
+    /** Moves the input from the canvas that it listens on to `this.canvas` (see `bindInput`). */
+    private moveInput!: () => void;
     private bindInput() {
+        /** The canvas that the input listens on, and the one before it. */
+        let el = this.canvas, replaced: HTMLCanvasElement | undefined;
+        /** Each moves a listener from `replaced` to `el`. */
+        const moves: (() => void)[] = [];
         // (`fingers`: the ids of the pointers of `pointers` that are touches.)
-        const el = this.canvas, pointers = new globalThis.Map<number, {x: number; y: number}>(), fingers = new Set<number>();
+        const pointers = new globalThis.Map<number, {x: number; y: number}>(), fingers = new Set<number>();
         const handlers: Record<string, (e: any) => void> = {}; // (what a marker passes on, see "A marker" below)
         const listen = <K extends keyof HTMLElementEventMap>(type: K, fn: (e: HTMLElementEventMap[K]) => void, opts?: AddEventListenerOptions) => {
             handlers[type] = fn;
             el.addEventListener(type, fn, opts);
-            this.inputCleanup.push(() => el.removeEventListener(type, fn, opts));
+            const off = (c = el) => c.removeEventListener(type, fn, opts);
+            // (A touch keeps the target of its start: its events still go to the canvas that was replaced.)
+            moves.push(() => { if (!type.startsWith('touch')) off(replaced); el.addEventListener(type, fn, opts); });
+            this.inputCleanup.push(() => { off(); off(replaced); });
         };
         // Screen pixels are divided by the CSS scale of the container, as in MapLibre's DOM.mousePos.
         const pos = (e: MouseEvent) => { const c = this.container, r = c.getBoundingClientRect(), sx = r.width / c.offsetWidth || 1, sy = r.height / c.offsetHeight || 1; return {x: (e.clientX - r.left) / sx - c.clientLeft, y: (e.clientY - r.top) / sy - c.clientTop}; };
@@ -2944,7 +2951,7 @@ export class Map {
             // are done: the pointer can rest from then until the release (#5025).
             if (sent && (type === 'mousedown' || type === 'touchstart') && !prevented) {
                 heldMoves.delete((e as PointerEvent).pointerId);
-                const h: Promise<void> = holding = Promise.resolve(sent).then(() => { if (prevented && pointers.size && !this.removed) { inert = true; rest(); } }).finally(() => { if (holding === h) { holding = null; if (el === this.canvas) applyHeld(); } });
+                const h: Promise<void> = holding = Promise.resolve(sent).then(() => { if (prevented && pointers.size && !this.removed) { inert = true; rest(); } }).finally(() => { if (holding === h) { holding = null; applyHeld(); } });
             }
             if (sent) sent.then(() => { if (!prevented && !this.removed) act?.(); });
             else if (!prevented) act?.();
@@ -3253,6 +3260,29 @@ export class Map {
             }
         };
         listen('pointermove', move);
+        /** Puts the camera of the page where the last move of the drag, to the point `at`, put the map. */
+        const catchUp = (at?: {x: number; y: number}) => {
+            // (Before the first report of the engine, the point under the pointer is the one where the drag began.)
+            const h = this.held, grab = h?.at ?? h?.start;
+            if (grab && at && !this.tr.heightAt && !this.tr.globeness && !this.adjusted()) {
+                this.tr.setLocationAt(grab[0], grab[1], at.x, at.y);
+                this.jumped = this.seq;
+                for (const place of this.overlays) place();
+            }
+            this.held = null;
+        };
+        // A new canvas (a fall back to this thread, a restart) can come while a pointer is down, and the gesture goes on there
+        // (#4979): it keeps its state, the pointer is captured again, and the new engine starts at the camera with the moves that
+        // the old one has not reported.
+        this.moveInput = () => {
+            replaced = el;
+            el = this.canvas;
+            for (const go of moves) go();
+            for (const id of pointers.keys()) if (!viaMarker.has(id)) try { el.setPointerCapture(id); } catch { /* synthetic events have no capturable pointer */ }
+            catchUp(pointers.values().next().value);
+            // (The turn goes as a command, so that its events fire.)
+            if (pointers.size && rotating && this.turnPending()) { const c = {type: 'rotate' as const, delta: aim.b - this.tr.bearing, pitch: aim.p - this.tr.pitch}; this.post(c); this.turned = (c as {seq?: number}).seq!; }
+        };
         const up = (e: PointerEvent): void => {
             if (holding) { holding.then(() => { applyHeld(); if (!this.removed) up(e); }); return; }
             if (!pointers.has(e.pointerId)) return;
@@ -3262,14 +3292,7 @@ export class Map {
             // it lacks the moves of this frame, which the engine reports in its next frame (WebKit gives a move and the
             // release in one frame, #3010). At `dragend` it is where the last move put the map, as in MapLibre GL JS, and
             // older reports of the engine do not move it back: the inertia then starts from there (#2151).
-            // (Before the first report of the engine, the point under the pointer is the one where the drag began.)
-            const h = this.held, at = pointers.get(e.pointerId), grab = h?.at ?? h?.start;
-            if (grab && at && !this.tr.heightAt && !this.tr.globeness && !this.adjusted()) {
-                this.tr.setLocationAt(grab[0], grab[1], at.x, at.y);
-                this.jumped = this.seq;
-                for (const place of this.overlays) place();
-            }
-            this.held = null;
+            catchUp(pointers.get(e.pointerId));
             rest();
             if (e.type !== 'blur') pointerEvent(e.type === 'pointerup' ? 'end' : 'cancel', e);
             pointers.delete(e.pointerId); fingers.delete(e.pointerId);
@@ -3383,7 +3406,7 @@ export class Map {
         // more than they count ends with `pointercancel`. When each touch that they list has a pointer of that id (WebKit uses
         // the touch identifier as pointer id), the pointers that they do not list end; otherwise the oldest ones do.
         let onCanvas: number[] = [], recount: ReturnType<typeof setTimeout> | undefined;
-        const count = (e: TouchEvent) => { onCanvas = [...e.targetTouches].map(t => t.identifier); recount ??= setTimeout(drop); };
+        const count = (e: TouchEvent) => { onCanvas = [...e.touches].filter(t => t.target === el || t.target === replaced).map(t => t.identifier); recount ??= setTimeout(drop); };
         const drop = () => {
             recount = undefined;
             const ids = [...fingers], listed = onCanvas.length > 0 && onCanvas.every(id => fingers.has(id));
