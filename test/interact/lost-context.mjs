@@ -160,6 +160,8 @@ export default async function lostContext({page, mode, workerCan}) {
         const falls = kind.startsWith('a fall'), names = [`the images load at the same time, and one that fails does not stop the others (#5058)`, `an image that got a new version before it keeps that version (#5058)`,
             `idle waits until all images are drawn, and load fires once (#4980)`, `an image that changes all the time does not hold idle (#4980)`].map(name => `[${mode}] after ${kind}, ${name}`);
         if (!falls && !workerCan) { for (const name of names) skip(name, noWorkerRender); continue; }
+        // (WebKit on Windows has no OffscreenCanvas in the page: the map starts on the main thread, and nothing falls back.)
+        if (falls && await page.evaluate(() => typeof OffscreenCanvas === 'undefined')) { for (const name of names) skip(name, 'no OffscreenCanvas in the page: the map does not start a worker engine'); continue; }
         const again = await page.evaluate(async ([mode, falls]) => {
             const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(r => setTimeout(r, ms));
             const proto = CanvasRenderingContext2D.prototype, draw = proto.drawImage, decode = HTMLImageElement.prototype.decode;
