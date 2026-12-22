@@ -1,6 +1,7 @@
 # Draw 50,000 markers
 
-Every place is a dot when the map is zoomed out, and 500 of them become pins at zoom 12. Click a marker to open a popup.
+A layer can draw tens of thousands of markers from one image and stay fast. This example draws each marker as a dot when
+the map is zoomed out, and it changes 500 of them to pins at zoom 12. Click a marker to open a popup.
 
 <!-- example:markers:start -->
 **Map Jr**
@@ -545,19 +546,16 @@ export default function Markers() {
 
 ## Keep a large layer fast
 
-With `icon-allow-overlap` and `icon-ignore-placement` both set to `true`, a map with 100,000 markers moves as smoothly as
-a map with 100. No marker has to be checked against the others, or against the names on the map.
+`icon-allow-overlap` and `icon-ignore-placement` tell the map to draw every icon without checking whether it overlaps
+another icon or a label. This check takes most of the time in a large layer, and these settings turn it on again:
 
-A few settings bring that check back. Avoid them in a large layer:
-
-- **Text in the same layer.** Put the names in a second layer, with a `minzoom` so that they appear only up close.
-- **A different `icon-color` for each marker.** Use `{{color}}` in the SVG instead.
+- **Text in the same layer.** Put the names in a second layer, and set its `minzoom` so that the names appear only when the
+  map is zoomed in.
+- **A different `icon-color` for each marker.** Use `{{color}}` in the SVG image instead.
 - **A different `icon-anchor` or `icon-offset` for each marker.** Use one layer for each value.
-- **`symbol-sort-key`.** Put the markers that belong on top in a layer of their own.
-
-With 100,000 points, expect several seconds before the map is ready.
+- **`symbol-sort-key`.** Put the markers that belong on top in a separate layer.
 
 ## See also
 
-- [Markers and popups](../guide/markers-and-popups.md)
-- [Group points into clusters](../guide/data.md#group-points-into-clusters)
+- [Markers and popups](../guide/markers-and-popups.md), to add a few markers with HTML
+- [Group points into clusters](clusters.md), to show fewer markers when the map is zoomed out

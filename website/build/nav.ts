@@ -1,6 +1,6 @@
 // Reads docs/nav.yml, the manifest of the navigation. The configuration of Nuxt and of Nuxt Content both use it, so
 // that the pages of the site and the navigation come from one list.
-import {existsSync, readFileSync} from 'node:fs';
+import {existsSync, readFileSync, readdirSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {parse} from 'yaml';
 import {generatedDir, stylesFolder, writeStylePages} from './styles';
@@ -14,6 +14,8 @@ export interface NavSection {
     folder?: string;
     // Paths of markdown files, relative to the folder (or to docs/ for a section without a folder).
     pages: string[];
+    // The groups of the pages, for a section whose pages have a title for each group. `pages` has the pages of all groups.
+    groups?: {title: string; pages: string[]}[];
     // The folder is not in docs/: the build writes it from other repositories (build/styles.ts).
     generated?: boolean;
 }
@@ -32,7 +34,12 @@ export function readNav(): NavSection[] {
         const generated = section.generated === true;
         if (generated && folder !== stylesFolder) fail(`"generated" of "${section.title}" needs "folder: ${stylesFolder}", the only folder that the build writes.`);
         if (generated) writeStylePages();
-        const pages = section.pages ?? [];
+        const groups = section.groups;
+        if (groups !== undefined) {
+            if (section.pages) fail(`"${section.title}" has "pages" and "groups". Give it one of them.`);
+            if (!folder || generated || !Array.isArray(groups) || !groups.every((group: any) => typeof group?.title === 'string' && Array.isArray(group.pages) && group.pages.length)) fail(`"groups" of "${section.title}" needs a "folder", and each group needs a "title" and "pages".`);
+        }
+        const pages = groups?.flatMap((group: any) => group.pages) ?? section.pages ?? [];
         if (!Array.isArray(pages)) fail(`"pages" of "${section.title}" must be a list of file names.`);
         if (!folder && !pages.length) fail(`the section "${section.title}" has no "folder" and no "pages". Give it one of them.`);
         for (const page of pages) {
@@ -40,7 +47,9 @@ export function readNav(): NavSection[] {
             if (!folder && page.includes('/')) fail(`the page "${page}" of "${section.title}" is in a folder. Give the section a "folder", or name a file of docs/.`);
             if (!existsSync(resolve(generated ? generatedDir : docsDir, folder ?? '.', page))) fail(`the page "${page}" of "${section.title}" does not exist.`);
         }
-        return {title: section.title, folder, pages, generated};
+        // A page that no group names would be on the site and not in the navigation.
+        if (groups) for (const file of readdirSync(resolve(docsDir, folder))) if (file.endsWith('.md') && !pages.includes(file)) fail(`no group of "${section.title}" names the page "${file}". Add it to a group.`);
+        return {title: section.title, folder, pages, groups, generated};
     });
 }
 

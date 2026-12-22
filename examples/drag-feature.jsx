@@ -4,7 +4,6 @@ import {MapJr} from '@map-jr/map-jr-gl/react';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
 const layers = [{id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': 10, 'circle-color': '#d6453d', 'circle-stroke-width': 3, 'circle-stroke-color': '#fff'}}];
-// The user can drag the features of this layer. A press on the dot does not pan the map.
 const interactiveLayers = [{layer: 'dot', draggable: true}];
 
 export default function DragFeature() {
@@ -12,7 +11,7 @@ export default function DragFeature() {
   const [dragging, setDragging] = useState(false);
   const data = useMemo(() => ({dot: {type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: position}}}), [position]);
 
-  // The map does not move the dot: the new position goes into `data`.
+  // The map reports the drag, and this code moves the dot.
   function drag(event) {
     setPosition(event.lngLat);
     setDragging(event.phase !== 'end');

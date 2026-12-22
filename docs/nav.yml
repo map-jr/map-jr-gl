@@ -2,7 +2,8 @@
 #
 # Each section has a title and its pages. A section with a "folder" shows every page of that folder of docs/: the
 # pages that "pages" names come first, in that order, and the other pages follow by file name. A section without a
-# folder shows only the files of docs/ that "pages" names. The title of a page is its first heading.
+# folder shows only the files of docs/ that "pages" names. The title of a page is its first heading. A section can have
+# "groups" in place of "pages": each group has a title and its pages, and it must name every page of the folder.
 #
 # A file of docs/ that no section reaches is not on the site (development.md, style-guide.md and the other files
 # for people who work on the library).
@@ -27,22 +28,25 @@ sections:
       - globe.md
       - server-rendering.md
       - deploy.md
-  - title: Recipes
+  - title: Examples
     folder: recipes
-    pages:
-      - reactive.md
-      - query.md
-      - back.md
-      - many-markers.md
-      - draggable-marker.md
-      - drag-feature.md
-      - pmtiles.md
-      - sky.md
-      - styles.md
-      - shields.md
-      - polar-map.md
-      - static-image.md
-      - flight-track.md
+    groups:
+      - title: Markers
+        pages: [many-markers.md, clusters.md, draggable-marker.md, drag-feature.md]
+      - title: Interaction
+        pages: [query.md, hover.md, back.md]
+      - title: Animation
+        pages: [moving-point.md]
+      - title: Lines and routes
+        pages: [trim-route.md, route-profile.md, flight-track.md]
+      - title: Styles
+        pages: [styles.md, sky.md, shields.md]
+      - title: Data and plugins
+        pages: [pmtiles.md, plugins.md]
+      - title: Projections
+        pages: [equal-earth.md, polar-map.md]
+      - title: Server
+        pages: [static-image.md]
   - title: Reference
     folder: reference
     pages:

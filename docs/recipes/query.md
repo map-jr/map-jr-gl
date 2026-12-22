@@ -1,7 +1,7 @@
 # Query what is at a position
 
-`queryFeatures` returns the features that the map draws at a position, with the top one first. Use it to find out what
-people clicked. To search all the data of a source, use `querySource`. `querySource` also finds features that no layer draws.
+`queryFeatures` returns the features that the map draws at a position, with the top feature first. Use it to show details
+about the place that the user clicked, such as a road or a building of the style.
 
 <!-- example:query:start -->
 **Map Jr**
@@ -216,52 +216,42 @@ export default function Query() {
 ```
 <!-- example:query:end -->
 
-- `radius` is the distance to search around the click, in pixels.
-- Each feature has its `properties`, its `source` and `sourceLayer`, and the style `layer` that draws it.
-- A second click can come before the first answer, so the example shows only the answer to the latest click.
+`radius` is the distance in pixels to search around the click. Each feature has its data in `properties`, the name of its
+`source` and `sourceLayer`, and the `layer` that draws it.
 
-To react to clicks on your own layers, you do not need a query. List the layers in
-[`interactiveLayers`](../reference/description.md#interactivelayers), and `onClick` receives their features.
+To respond to clicks on your own layers, use [`interactiveLayers`](../guide/clicks-and-queries.md) instead of a query.
 
-To search map data without a map, see [Query without a map](../guide/clicks-and-queries.md#query-without-a-map).
+## Find features that the map does not draw
 
-## Variations
+A style draws only a part of its data. `querySource` searches all the data of a source, and it can filter the result. This
+query finds only paths:
 
-Each variation replaces the query in the click handler.
-
-### Search all the data of a source
-
-```js
-const features = await map.querySource('openmaptiles', event.lngLat, {
-  radius: 8,
-});
-```
-
-The first argument is the id of the source, which is a key of `sources` in the style or in your description.
-
-### Search some layers, or filter
-
-```js
-const features = await map.querySource('openmaptiles', event.lngLat, {
+```js uses=map,event
+const paths = await map.querySource('openmaptiles', event.lngLat, {
   radius: 8,
   sourceLayers: ['transportation'],
   filter: ['==', ['get', 'class'], 'path'],
 });
 ```
 
-### Search the whole view, and get the geometry
+The first argument is the name of the source in the style or in `sources`.
 
-```js
-const features = await map.querySource('openmaptiles', {
+## Find all features in the view
+
+Without a position, `querySource` searches the area that the map shows. `geometry: true` adds the shape of each feature:
+
+```js uses=map
+const buildings = await map.querySource('openmaptiles', {
   sourceLayers: ['building'],
   geometry: true,
 });
 ```
 
-A large feature can come back in several pieces, because each tile holds a part of it.
+A large feature can appear more than once, because each tile contains a part of it.
 
 ## See also
 
-- [`queryFeatures`](../reference/map.md#queryfeatures) and [`querySource`](../reference/map.md#querysource)
-- [`watchFeatures`](../reference/map.md#watchfeatures), to keep an answer up to date while the map moves
-- [Markers and popups](../guide/markers-and-popups.md), to show the answer in a popup
+- [Query without a map](../guide/clicks-and-queries.md#query-without-a-map), to search map data on a server
+- [`watchFeatures`](../reference/map.md#watchfeatures), to update the result while the map moves
+- [`queryFeatures`](../reference/map.md#queryfeatures) and [`querySource`](../reference/map.md#querysource), to find every
+  option

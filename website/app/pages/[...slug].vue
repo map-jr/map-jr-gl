@@ -98,7 +98,15 @@ useSeoMeta({title, ogTitle: title, description: () => page.value?.description ??
   <UPage v-else-if="section">
     <SheetHeader :title="section.title" headline="Section" />
     <UPageBody>
-      <UPageGrid v-if="section.pages.length">
+      <template v-if="section.groups">
+        <section v-for="group in section.groups" :key="group.title">
+          <h2 class="mt-0 mb-4 text-xl font-semibold text-highlighted">{{ group.title }}</h2>
+          <UPageGrid>
+            <UPageCard v-for="item in group.pages" :key="item.path" :to="item.path" :title="item.title" :description="item.description" variant="outline" />
+          </UPageGrid>
+        </section>
+      </template>
+      <UPageGrid v-else-if="section.pages.length">
         <UPageCard v-for="item in section.pages" :key="item.path" :to="item.path" :title="item.title" :description="item.description" variant="outline" />
       </UPageGrid>
       <template v-else>

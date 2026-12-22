@@ -12,7 +12,7 @@ const items = computed<NavigationMenuItem[]>(() => {
     const other = ['/recipes', '/reference', '/styles', '/play', '/ssr'].some(inSection);
     return [
         {label: 'Guide', to: start.value, active: route.path !== '/' && !other},
-        {label: 'Recipes', to: '/recipes', active: inSection('/recipes')},
+        {label: 'Examples', to: '/recipes', active: inSection('/recipes')},
         {label: 'Reference', to: '/reference', active: inSection('/reference')},
         {label: 'Styles', to: '/styles', active: inSection('/styles')},
         {label: 'Play', to: '/play', active: inSection('/play')},

@@ -471,5 +471,5 @@ Vitest without Nuxt, the `vi.mock` call is the same, and `mount` of `@vue/test-u
 - [Vue](vue.md) for the props, events and slots of the components.
 - [The `ssr` prop of `<MapJr>`](server.md#the-ssr-prop-of-mapjr) for the first view from the server.
 - [Create an image](../guide/server-rendering.md#create-an-image-file-for-an-email-or-a-link-preview) for `renderToImage` outside Nuxt.
-- [Show a static image of a map](../recipes/static-image.md) for `MapJrImage` in a page.
+- [Show a static image of a map in Nuxt](../recipes/static-image.md) for `MapJrImage` in a page.
 - [Controls](../guide/controls.md) for the options of each control.

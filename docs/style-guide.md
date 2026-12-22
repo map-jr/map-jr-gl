@@ -90,7 +90,7 @@ changes.
 | | Whole page | Opening | One section |
 |---|---:|---:|---:|
 | Guide | 1000 words | 80 | 220 |
-| Recipe | 400 | 80 | 150 |
+| Example page | 400 | 80 | 150 |
 | Migration | 1000 | 80 | 150 |
 | Reference | – | 80 | 150 |
 
@@ -105,7 +105,8 @@ cut one. Raising a limit or a cap needs the owner.
 
 - **Guide:** how to do the usual tasks of one topic, from the simplest to the most complete. Each task is a short snippet
   with a few sentences. The page ends with a complete example that has every step.
-- **Recipe:** one goal and complete code. Then up to five points on the lines that are not obvious, and variations.
+- **Example page** (`docs/recipes/`): one goal, in one or two sentences that say what the feature is for. Then the complete
+  code, a short text on the lines that are not obvious, and a section for each change that a reader often wants.
 - **Reference:** what each member is, its type and its default. Start with what it is for. Show the shape of a value
   as code. No advice.
 - **Migration:** numbered steps with code before and after, and tables from the old name to the new one.
@@ -119,10 +120,9 @@ with a filter"). Do not use a heading that fits every page, such as "Complete ex
 ## Code
 
 - An example runs as pasted: imports, a real URL, setup. The first block of a guide and its complete example are examples,
-  and so is the code of a recipe.
-- Between those two, a guide uses snippets: only the lines that the step adds. A snippet names what it takes from an
+  and so is the code of an example page.
+- Between those two, and after the code of an example page, use snippets: only the lines that the step adds. A snippet names what it takes from an
   earlier block (` ```js uses=map [Map Jr] `), and it must run after that block.
-- A block under "Variations" of a recipe is a snippet that changes the example above it.
 - Show the smallest program that does the job. Leave out the panel, the styling and the error handling that the
   topic does not need.
 - Comment only what would surprise the reader. A comment never repeats the line below it or explains the library.
@@ -130,7 +130,7 @@ with a filter"). Do not use a heading that fits every page, such as "Complete ex
   by default, `elevation.json` for terrain.
 - The text above a complete example says how its parts work together and what to try. Leave the text out when it would only
   repeat what the example shows ("Each button moves the map to its store.").
-- The code of a recipe comes from `examples/`. `node scripts/recipes.mjs` writes it into the page.
+- The code of an example page comes from `examples/`. `node scripts/recipes.mjs` writes it into the page.
 
 Write one fence for each variant whose code differs, in this order, with the label in bold before it:
 `Map Jr`, `MapLibre`, `Vue`, `Nuxt`, `React`, `Svelte`, `<map-jr>`. On the page of a framework, `first=Vue` in the mark of an
@@ -156,7 +156,7 @@ does for the user, in one sentence. Add `@default`, and `@param` where the name 
 ## Changing the docs
 
 1. **A new feature gets the smallest text that lets someone use it:** its reference row, and an example when it needs
-   one. It gets a section, a guide or a recipe only when it is a task of its own.
+   one. It gets a section, a guide or an example page only when it is a task of its own.
 2. **A fix of the library usually changes no page.** Do not document the edge case that you just fixed.
 3. Run `node scripts/docs-prose.mjs` and `pnpm test:consistency`.
 4. Get a review from the agent `docs-editor`. It cuts what the reader does not need, and it completes a sentence that is

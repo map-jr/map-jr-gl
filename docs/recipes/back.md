@@ -1,7 +1,7 @@
 # Go back to the previous view
 
-Click a ferry landing to zoom in to it, and press Back to return to the view that the map had before the click. The code
-stores this view before it moves the map.
+A Back button lets the user return to the overview after the map zooms in to a place. Click a ferry landing to zoom in to
+it, and then press Back.
 
 <!-- example:back:start -->
 **Map Jr**
@@ -521,8 +521,6 @@ export default function Back() {
 ```
 <!-- example:back:end -->
 
-To go back more than one step, add each view to a list, and take the last view from the list when people press Back.
+The example stores the view in `last` before it moves the map. To go back more than one step, keep a list of views instead.
 
-## See also
-
-- [Move the map](../guide/view-and-camera.md), for the other ways to move the map
+See [Move the map](../guide/view-and-camera.md) to find the other ways to move the map.

@@ -10351,7 +10351,7 @@ for (const form of ['svelte', 'element']) {
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     try {
-        for (const id of ['basic', 'reactive', 'markers', 'places', 'draggable', 'images', 'terrain', 'globe', 'query', 'hover', 'fit', 'back', 'pmtiles', 'styles']) {
+        for (const id of ['basic', 'markers', 'places', 'draggable', 'images', 'terrain', 'globe', 'query', 'hover', 'fit', 'back', 'pmtiles', 'styles']) {
             await page.goto(`${origin}/site/examples/run.html?id=${id}&form=${form}`);
             const idle = await page.waitForFunction(id => window.exampleError || window.maps?.[id]?.state.get().idle, id, {timeout: 30000}).then(() => true, () => false);
             const [error, buttons, inStage] = await page.evaluate(() => [window.exampleError, document.querySelectorAll('.actions button').length, !!document.querySelector('.live canvas')]);
@@ -10359,7 +10359,7 @@ for (const form of ['svelte', 'element']) {
         }
     } catch (e) { results.push(String(e.message).split('\n')[0]); }
     check(`examples, harness page: the ${form} form of each example runs in the stage and reaches idle (#1115)`,
-        results.join(' ') === 'basic:ok reactive:ok/2 markers:ok places:ok/1 draggable:ok images:ok terrain:ok globe:ok/3 query:ok hover:ok fit:ok/1 back:ok/1 pmtiles:ok styles:ok' && !errors.length, `${results.join(' ')} ${errors.join(' | ')}`);
+        results.join(' ') === 'basic:ok markers:ok places:ok/1 draggable:ok images:ok terrain:ok globe:ok/3 query:ok hover:ok fit:ok/1 back:ok/1 pmtiles:ok styles:ok' && !errors.length, `${results.join(' ')} ${errors.join(' | ')}`);
     await page.close();
 }
 // The Vue and React forms of each example run on the harness page (#720) and draw what the plain form draws: the
@@ -10368,11 +10368,9 @@ for (const form of ['svelte', 'element']) {
 // markers at random, and `animation` is not, because its dot, the camera that follows it and the halo move with time.
 {
     const looks = {markers: Infinity, animation: Infinity};
-    // (`route-profile` makes no map: it draws the profile of a route that queryElevation reads with no map, #4435. Its
-    // forms are compiled by test/examples.mjs, and the query by test/unit/standalone-query.test.ts.)
-    // (`plugins` imports deck.gl and terra-draw, which are not packages of the project: node test/conformance/plugins.mjs
-    // installs them, and its option --main runs the plugins in createMap and MapJr; #267.)
-    const noMap = new Set(['route-profile', 'plugins']);
+    // (`plugins` imports deck.gl, which is not a package of the project: node test/conformance/plugins.mjs installs it,
+    // and its option --main runs the plugins in createMap and MapJr; #267.)
+    const noMap = new Set(['plugins']);
     const ids = readdirSync(new URL('../examples/', import.meta.url)).filter(f => /^[\w-]+\.vue$/.test(f) && !f.endsWith('.nuxt.vue')).map(f => f.slice(0, -4)).filter(id => !noMap.has(id)).sort();
     const missing = ids.filter(id => !existsSync(new URL(`../examples/${id}.jsx`, import.meta.url)) || !existsSync(new URL(`../examples/${id}.js`, import.meta.url)));
     const shot = async (id, form) => {

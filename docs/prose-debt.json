@@ -5,7 +5,7 @@
     "findings": 6
   },
   "docs/migrate/from-maplibre.md": {
-    "words": 1044,
+    "words": 1041,
     "comments": 29,
     "findings": 13
   },
@@ -19,65 +19,10 @@
     "comments": 1,
     "findings": 8
   },
-  "docs/recipes/drag-feature.md": {
-    "words": 286,
-    "comments": 273,
-    "findings": 3
-  },
-  "docs/recipes/equal-earth.md": {
-    "words": 287,
-    "comments": 319,
-    "findings": 4
-  },
-  "docs/recipes/flight-track.md": {
-    "words": 264,
-    "comments": 387,
-    "findings": 2
-  },
-  "docs/recipes/plugins.md": {
-    "words": 329,
-    "comments": 582,
-    "findings": 4
-  },
-  "docs/recipes/pmtiles.md": {
-    "words": 371,
-    "comments": 366,
-    "findings": 3
-  },
-  "docs/recipes/polar-map.md": {
-    "words": 442,
-    "comments": 1055,
-    "findings": 4
-  },
-  "docs/recipes/reactive.md": {
-    "words": 258,
-    "comments": 475,
-    "findings": 8
-  },
-  "docs/recipes/route-profile.md": {
-    "words": 370,
-    "comments": 1104,
-    "findings": 8
-  },
-  "docs/recipes/sky.md": {
-    "words": 330,
-    "comments": 652,
-    "findings": 6
-  },
-  "docs/recipes/stores.md": {
-    "words": 412,
-    "comments": 184,
-    "findings": 5
-  },
-  "docs/recipes/trim-route.md": {
-    "words": 276,
-    "comments": 456,
-    "findings": 3
-  },
   "docs/reference/accessibility.md": {
     "words": 965,
     "comments": 17,
-    "findings": 10
+    "findings": 9
   },
   "docs/reference/browser-support.md": {
     "words": 710,
@@ -85,7 +30,7 @@
     "findings": 8
   },
   "docs/reference/controls.md": {
-    "words": 3604,
+    "words": 3594,
     "comments": 0,
     "findings": 46
   },
@@ -95,14 +40,14 @@
     "findings": 3
   },
   "docs/reference/css.md": {
-    "words": 680,
+    "words": 679,
     "comments": 0,
     "findings": 10
   },
   "docs/reference/description.md": {
-    "words": 9975,
+    "words": 9836,
     "comments": 74,
-    "findings": 135
+    "findings": 127
   },
   "docs/reference/element.md": {
     "words": 1658,
@@ -110,7 +55,7 @@
     "findings": 14
   },
   "docs/reference/events.md": {
-    "words": 1722,
+    "words": 1720,
     "comments": 0,
     "findings": 27
   },
@@ -120,39 +65,39 @@
     "findings": 58
   },
   "docs/reference/loading.md": {
-    "words": 3519,
-    "comments": 108,
-    "findings": 51
+    "words": 3437,
+    "comments": 103,
+    "findings": 50
   },
   "docs/reference/map.md": {
-    "words": 4107,
+    "words": 4104,
     "comments": 14,
-    "findings": 76
+    "findings": 74
   },
   "docs/reference/maplibre-compat.md": {
-    "words": 2625,
+    "words": 2624,
     "comments": 0,
     "findings": 70
   },
   "docs/reference/maplibre-differences.md": {
-    "words": 26127,
+    "words": 26095,
     "comments": 0,
-    "findings": 472
+    "findings": 469
   },
   "docs/reference/nuxt.md": {
-    "words": 3526,
+    "words": 3524,
     "comments": 49,
     "findings": 75
   },
   "docs/reference/react.md": {
-    "words": 1585,
+    "words": 1581,
     "comments": 51,
     "findings": 15
   },
   "docs/reference/server.md": {
-    "words": 11408,
+    "words": 11403,
     "comments": 35,
-    "findings": 176
+    "findings": 173
   },
   "docs/reference/size-and-speed.md": {
     "words": 871,
@@ -160,12 +105,12 @@
     "findings": 5
   },
   "docs/reference/state.md": {
-    "words": 726,
+    "words": 723,
     "comments": 0,
     "findings": 7
   },
   "docs/reference/svelte.md": {
-    "words": 637,
+    "words": 634,
     "comments": 14,
     "findings": 4
   },
@@ -175,7 +120,7 @@
     "findings": 12
   },
   "docs/reference/vue.md": {
-    "words": 2500,
+    "words": 2496,
     "comments": 8,
     "findings": 29
   }

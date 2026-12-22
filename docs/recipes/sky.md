@@ -1,21 +1,17 @@
 # Change the sky and the light
 
-This example shows lower Manhattan with 3D buildings at a pitch of 75 degrees, and a dropdown below the map switches
-between a sky and a light of the day, of the dusk and of the night. The night has stars above the horizon.
+The sky appears above the horizon when the user tilts the map, and the light shades the sides of 3D buildings. Both work as
+they do in MapLibre. Map Jr. GL also adds the properties `space-color` and `star-intensity`, which draw a night sky with stars.
 
 <!-- example:sky:start -->
 **Map Jr**
 
 ```js [Map Jr]
-// The module script of a page that has <div id="map" style="height:
-// 500px"></div>. A dropdown below the map switches between a sky and a light of
-// the day, of the dusk and of the night.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {createMap} from '@map-jr/map-jr-gl';
 import {navigation} from '@map-jr/map-jr-gl/controls';
 
-// The light shades the sides of the 3D buildings. Its position is [distance,
-// azimuth, polar angle], and a polar angle near 90 puts the sun near the
-// horizon.
+// The light position is [distance, direction, angle from above], in degrees.
 const times = {
   day: {
     sky: {
@@ -43,8 +39,7 @@ const times = {
       intensity: 0.35,
     },
   },
-  // At night the sky-color is transparent, so the space-color and the stars of
-  // star-intensity show through the sky above the horizon.
+  // An opaque sky-color hides the stars.
   night: {
     sky: {
       'sky-color': 'rgba(0, 0, 0, 0)',
@@ -73,7 +68,6 @@ for (const name of Object.keys(times)) {
 }
 container.after(select);
 
-// `sky` and `light` take the place of the sky and the light of the style.
 const map = createMap(container, {
   style: 'https://styles.map-jr.org/1/openfreemap-liberty.json',
   ...times.day,
@@ -83,22 +77,16 @@ const map = createMap(container, {
   attribution: {compact: true},
 });
 
-// patch() changes the fields that it names, and the map does not load the style
-// again.
 select.addEventListener('change', () => map.patch(times[select.value]));
 ```
 
 **MapLibre**
 
 ```js [MapLibre]
-// The module script of a page that has <div id="map" style="height:
-// 500px"></div>. A dropdown below the map switches between a sky and a light of
-// the day, of the dusk and of the night.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {Map, NavigationControl} from '@map-jr/map-jr-gl/maplibre-compat';
 
-// The light shades the sides of the 3D buildings. Its position is [distance,
-// azimuth, polar angle], and a polar angle near 90 puts the sun near the
-// horizon.
+// The light position is [distance, direction, angle from above], in degrees.
 const times = {
   day: {
     sky: {
@@ -126,8 +114,7 @@ const times = {
       intensity: 0.35,
     },
   },
-  // At night the sky-color is transparent, so the space-color and the stars of
-  // star-intensity show through the sky above the horizon.
+  // An opaque sky-color hides the stars.
   night: {
     sky: {
       'sky-color': 'rgba(0, 0, 0, 0)',
@@ -167,8 +154,6 @@ for (const name of Object.keys(times)) {
 }
 map.getContainer().after(select);
 
-// As in MapLibre GL JS, setSky replaces the sky, and setLight changes the keys
-// of the light that it names.
 const show = ({sky, light}) => {
   map.setSky(sky);
   map.setLight(light);
@@ -187,9 +172,7 @@ import {MapJr} from '@map-jr/map-jr-gl/vue';
 import {navigation} from '@map-jr/map-jr-gl/controls';
 
 const style = 'https://styles.map-jr.org/1/openfreemap-liberty.json';
-// The light shades the sides of the 3D buildings. Its position is [distance,
-// azimuth, polar angle], and a polar angle near 90 puts the sun near the
-// horizon.
+// The light position is [distance, direction, angle from above], in degrees.
 const times = {
   day: {
     sky: {
@@ -217,8 +200,7 @@ const times = {
       intensity: 0.35,
     },
   },
-  // At night the sky-color is transparent, so the space-color and the stars of
-  // star-intensity show through the sky above the horizon.
+  // An opaque sky-color hides the stars.
   night: {
     sky: {
       'sky-color': 'rgba(0, 0, 0, 0)',
@@ -239,10 +221,6 @@ const time = ref('day');
 </script>
 
 <template>
-  <!--
-    The props sky and light take the place of the sky and the light of the
-    style. A change does not load the style again.
-  -->
   <MapJr
     :map-style="style"
     :sky="times[time].sky"
@@ -273,9 +251,7 @@ const time = ref('day');
 // parent a height.
 
 const style = 'https://styles.map-jr.org/1/openfreemap-liberty.json';
-// The light shades the sides of the 3D buildings. Its position is [distance,
-// azimuth, polar angle], and a polar angle near 90 puts the sun near the
-// horizon.
+// The light position is [distance, direction, angle from above], in degrees.
 const times = {
   day: {
     sky: {
@@ -303,8 +279,7 @@ const times = {
       intensity: 0.35,
     },
   },
-  // At night the sky-color is transparent, so the space-color and the stars of
-  // star-intensity show through the sky above the horizon.
+  // An opaque sky-color hides the stars.
   night: {
     sky: {
       'sky-color': 'rgba(0, 0, 0, 0)',
@@ -325,10 +300,6 @@ const time = ref('day');
 </script>
 
 <template>
-  <!--
-    The props sky and light take the place of the sky and the light of the
-    style. A change does not load the style again.
-  -->
   <MapJr
     :map-style="style"
     :sky="times[time].sky"
@@ -359,9 +330,7 @@ import {MapJr} from '@map-jr/map-jr-gl/react';
 import {navigation} from '@map-jr/map-jr-gl/controls';
 
 const style = 'https://styles.map-jr.org/1/openfreemap-liberty.json';
-// The light shades the sides of the 3D buildings. Its position is [distance,
-// azimuth, polar angle], and a polar angle near 90 puts the sun near the
-// horizon.
+// The light position is [distance, direction, angle from above], in degrees.
 const times = {
   day: {
     sky: {
@@ -389,8 +358,7 @@ const times = {
       intensity: 0.35,
     },
   },
-  // At night the sky-color is transparent, so the space-color and the stars of
-  // star-intensity show through the sky above the horizon.
+  // An opaque sky-color hides the stars.
   night: {
     sky: {
       'sky-color': 'rgba(0, 0, 0, 0)',
@@ -417,8 +385,6 @@ const controls = [navigation()];
 
 export default function Sky() {
   const [time, setTime] = useState('day');
-  // The props sky and light take the place of the sky and the light of the
-  // style. A change does not load the style again.
   return (
     <MapJr
       mapStyle={style}
@@ -450,9 +416,7 @@ export default function Sky() {
   import {mapJr} from '@map-jr/map-jr-gl/svelte';
   import {navigation} from '@map-jr/map-jr-gl/controls';
 
-  // The light shades the sides of the 3D buildings. Its position is [distance,
-  // azimuth, polar angle], and a polar angle near 90 puts the sun near the
-  // horizon.
+  // The light position is [distance, direction, angle from above], in degrees.
   const times = {
     day: {
       sky: {
@@ -480,8 +444,7 @@ export default function Sky() {
         intensity: 0.35,
       },
     },
-    // At night the sky-color is transparent, so the space-color and the stars
-    // of star-intensity show through the sky above the horizon.
+    // An opaque sky-color hides the stars.
     night: {
       sky: {
         'sky-color': 'rgba(0, 0, 0, 0)',
@@ -500,8 +463,6 @@ export default function Sky() {
   };
   let time = $state('day');
 
-  // A new object when `time` changes, so the action passes it to the map. `sky`
-  // and `light` take the place of the sky and the light of the style.
   const description = $derived({
     style: 'https://styles.map-jr.org/1/openfreemap-liberty.json',
     ...times[time],
@@ -531,15 +492,6 @@ export default function Sky() {
 <!doctype html>
 <meta charset="utf-8" />
 <title>The sky and the light of the day, the dusk and the night</title>
-<!--
-  The dropdown below the map
-  switches between a sky and a
-  light of the day, of the dusk
-  and of the night. The properties
-  sky and light take the place of
-  the sky and the light of the
-  style.
--->
 <map-jr
   id="map"
   map-style="https://styles.map-jr.org/1/openfreemap-liberty.json"
@@ -559,12 +511,9 @@ export default function Sky() {
   import '@map-jr/map-jr-gl/element';
   import {navigation} from '@map-jr/map-jr-gl/controls';
 
-  // The light shades the sides of
-  // the 3D buildings. Its
-  // position is [distance,
-  // azimuth, polar angle], and a
-  // polar angle near 90 puts the
-  // sun near the horizon.
+  // The light position is
+  // [distance, direction, angle
+  // from above], in degrees.
   const times = {
     day: {
       sky: {
@@ -592,12 +541,8 @@ export default function Sky() {
         intensity: 0.35,
       },
     },
-    // At night the sky-color is
-    // transparent, so the
-    // space-color and the stars
-    // of star-intensity show
-    // through the sky above the
-    // horizon.
+    // An opaque sky-color hides
+    // the stars.
     night: {
       sky: {
         'sky-color': 'rgba(0, 0, 0, 0)',
@@ -629,38 +574,8 @@ export default function Sky() {
 ```
 <!-- example:sky:end -->
 
-## How it works
+`sky` and `light` replace the sky and the light of the style. `anchor: 'map'` keeps the light in the same compass direction
+when the user rotates the map. The example sets `maxPitch` to 85, because the default limit of 60 degrees hides most of the
+sky.
 
-- [`sky`](../reference/description.md#sky) of the description takes the place of the `sky` of the style. The map
-  draws it above the horizon, which shows at a high pitch, so the example sets `maxPitch: 85`.
-- [`light`](../reference/description.md#light) of the description takes the place of the `light` of the style. It
-  shades the sides of the `fill-extrusion` layer `building-3d` of the style. With `anchor: 'map'`, the light keeps its
-  direction when the map turns.
-- A change of `sky` or `light` changes the map and does not load the style again. `null` removes the value of
-  the style, and a description without the field gives the value of the style back.
-- The night sets `space-color` and `star-intensity`, which fill the sky above the horizon with the color of space and
-  the stars. The map draws them behind the gradient of `sky-color` and `horizon-color`, so the night has a transparent
-  `sky-color`: an opaque `sky-color` hides them. MapLibre GL JS does not have these properties (see
-  [Show the stars around the globe](../guide/globe.md#show-the-stars-around-the-globe)).
-- In the compat entry, `setSky` replaces the sky, and `setLight` changes only the keys of the light that it names, as
-  in MapLibre GL JS.
-
-## Variations
-
-`map` is the result of `createMap` in the first form above.
-
-### Changes of paint values without a transition
-
-[`transition`](../reference/description.md#transition) sets the time over which a changed paint value moves to its
-new value. `{duration: 0}` makes every change instant:
-
-```js
-map.patch({transition: {duration: 0}});
-```
-
-## See also
-
-- [The root property `sky`](../reference/maplibre-differences.md#the-root-property-sky-setsky-getsky) for what the
-  map draws of the sky.
-- [Show the stars around the globe](../guide/globe.md#show-the-stars-around-the-globe) for the properties of `sky`
-  that draw space and the stars around the globe and above the horizon.
+See [Globe](../guide/globe.md) to show the stars around a globe.

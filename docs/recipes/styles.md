@@ -1,7 +1,7 @@
 # Switch between map styles
 
-The button in the corner opens a list with a picture of each style. The list offers the style Elevation with 3D mountains and
-without 3D mountains, each in light and in dark colors. Click a picture to change the map.
+A list of styles lets the user choose how the map looks. The button in the corner opens the list, which shows an image of
+each style for the place that the map shows.
 
 <!-- example:styles:start -->
 **Map Jr**
@@ -379,20 +379,15 @@ export default function StyleSwitcher() {
 ```
 <!-- example:styles:end -->
 
-These points are about the code with `styles()`:
+Each entry of `entries` is one choice in the list. `colorSchemes: true` shows the style in light and in dark colors. The
+second entry uses the same style, and its `terrain` and `globalState` turn off the 3D mountains and the shading.
 
-- `entries` are the choices in the list. `colorSchemes: true` adds a light and a dark picture for a style that has both forms.
-- An entry can also change `terrain` and `globalState`. `Elevation flat` uses them to turn off the 3D mountains and the
-  shading of the hills.
-- `onStyleChange` receives the entry that people chose. Store its values and pass them to the map with every later change, so
-  that the map keeps the chosen style.
-- `onColorSchemeChange` receives the choice of light or dark, which you store too. In Vue, `v-model:color-scheme` does this. The
-  element `<map-jr>` sends the event `map-colorschemechange`.
+When you pass a complete description to the map later, use the style that the user chose. `onStyleChange` and
+`onColorSchemeChange` receive the choice, so the example stores both values.
 
+## Offer a separate style for dark mode
 
-## Variations
-
-### Offer a separate style for dark mode
+When the light and the dark version are two styles, give both URLs:
 
 ```js
 const entries = [
@@ -406,9 +401,8 @@ const entries = [
 ];
 ```
 
-The list shows a light and a dark picture for this entry, with one style in each picture.
-
 ## See also
 
-- [`styles()`](../reference/controls.md#styles), to choose the place that the pictures show
 - [Styles and dark mode](../guide/color-scheme.md), to change the style from your own code
+- [Map Jr. Styles](https://map-jr.org/styles), to find more styles
+- [`styles()`](../reference/controls.md#styles), to find every option of the list

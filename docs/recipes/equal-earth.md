@@ -1,15 +1,13 @@
 # Show the world in Equal Earth
 
-This example shows the world in the Equal Earth projection with a vector style. A dropdown below the map switches
-between `mercator`, `globe`, `equal-earth` and `equirectangular`. The globe turns into Mercator between zoom 11 and
-12, and the two flat projections between zoom 4 and 8.
+The Mercator projection makes countries near the poles look much larger than they are. The Equal Earth projection shows
+every country at its true relative size, so use it for a world map that compares countries.
 
 <!-- example:equal-earth:start -->
 **Map Jr**
 
 ```js [Map Jr]
-// The module script of a page that has <div id="map" style="height:
-// 500px"></div>. A dropdown below the map switches the projection.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {createMap} from '@map-jr/map-jr-gl';
 import {navigation} from '@map-jr/map-jr-gl/controls';
 
@@ -27,29 +25,23 @@ for (const name of projections) {
 select.value = 'equal-earth';
 container.after(select);
 
-// Equal Earth and equirectangular turn into Mercator between zoom 4 and 8, and
-// the globe between zoom 11 and 12. A style moves the range of the flat
-// projections with an interpolate expression of the zoom between the two names.
-const describe = type => ({
+const map = createMap(container, {
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
-  projection: {type},
+  projection: {type: select.value},
   initialView: {center: [10, 30], zoom: 1},
   controls: [navigation()],
   attribution: {compact: true},
 });
 
-const map = createMap(container, describe(select.value));
-
-// update() takes the complete description and applies what is different.
-// initialView only sets the first view.
-select.addEventListener('change', () => map.update(describe(select.value)));
+select.addEventListener('change', () =>
+  map.patch({projection: {type: select.value}}),
+);
 ```
 
 **MapLibre**
 
 ```js [MapLibre]
-// The module script of a page that has <div id="map" style="height:
-// 500px"></div>. A dropdown below the map switches the projection.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {Map, NavigationControl} from '@map-jr/map-jr-gl/maplibre-compat';
 
 const projections = ['mercator', 'globe', 'equal-earth', 'equirectangular'];
@@ -75,10 +67,6 @@ map.getContainer().after(select);
 
 map.addControl(new NavigationControl());
 
-// As in MapLibre GL JS, the projection is set when the style has loaded.
-// MapLibre GL JS does not know the names 'equal-earth' and 'equirectangular'.
-// Equal Earth and equirectangular turn into Mercator between zoom 4 and 8, and
-// the globe between zoom 11 and 12.
 map.on('style.load', () => map.setProjection({type: select.value}));
 select.addEventListener('change', () =>
   map.setProjection({type: select.value}),
@@ -100,8 +88,6 @@ const projection = ref('equal-earth');
 </script>
 
 <template>
-  <!-- Equal Earth and equirectangular turn into Mercator between zoom 4 and 8,
-       and the globe between zoom 11 and 12. -->
   <MapJr
     :map-style="style"
     :projection="{type: projection}"
@@ -130,8 +116,6 @@ const projection = ref('equal-earth');
 </script>
 
 <template>
-  <!-- Equal Earth and equirectangular turn into Mercator between zoom 4 and 8,
-       and the globe between zoom 11 and 12. -->
   <MapJr
     :map-style="style"
     :projection="{type: projection}"
@@ -161,8 +145,6 @@ const controls = [navigation()];
 
 export default function EqualEarth() {
   const [projection, setProjection] = useState('equal-earth');
-  // Equal Earth and equirectangular turn into Mercator between zoom 4 and 8,
-  // and the globe between zoom 11 and 12.
   return (
     <MapJr
       mapStyle={style}
@@ -195,9 +177,6 @@ export default function EqualEarth() {
   const projections = ['mercator', 'globe', 'equal-earth', 'equirectangular'];
   let projection = $state('equal-earth');
 
-  // A new object when `projection` changes, so the action passes it to the map.
-  // Equal Earth and equirectangular turn into Mercator between zoom 4 and 8,
-  // and the globe between zoom 11 and 12.
   const description = $derived({
     style: 'https://styles.map-jr.org/1/elevation-zero.json',
     projection: {type: projection},
@@ -221,14 +200,6 @@ export default function EqualEarth() {
 <!doctype html>
 <meta charset="utf-8" />
 <title>The world in four projections</title>
-<!--
-  The dropdown below the map
-  switches the projection. Equal
-  Earth and equirectangular turn
-  into Mercator between zoom 4 and
-  8, and the globe between zoom 11
-  and 12.
--->
 <map-jr
   id="map"
   map-style="https://styles.map-jr.org/1/elevation-zero.json"
@@ -252,9 +223,6 @@ export default function EqualEarth() {
   map.controls = [navigation()];
   map.attribution = {compact: true};
 
-  // The attribute projection
-  // takes the name of the
-  // projection.
   select.addEventListener('change', () => {
     map.setAttribute('projection', select.value);
   });
@@ -262,28 +230,31 @@ export default function EqualEarth() {
 ```
 <!-- example:equal-earth:end -->
 
-## How it works
+Every projection works with your existing style and data. When the user zooms in, the map changes to Mercator between zoom
+4 and 8, so streets look as on other maps.
 
-- [`projection`](../reference/description.md#projection) of the description selects `{type: 'equal-earth'}`. Use
-  `{type: 'equirectangular'}` for a map with longitude as x and latitude as y. MapLibre GL JS 6 does not have these
-  two names: see [MapLibre differences](../reference/maplibre-differences.md#equal-earth-and-equirectangular-projections).
-- The map draws the Mercator tiles of the style, so the sources need no change. The code for the projection loads on
-  demand, as the file `map-jr-gl-worker-reproject.js`, only for a map that uses one of the names.
-- The map turns into Mercator between zoom 4 and 8. A style or a description changes the range with
-  `{type: ['interpolate', ['linear'], ['zoom'], 2, 'equal-earth', 6, 'mercator']}`. The event `projectiontransition`
-  fires when the projection is applied.
-- The central meridian is the longitude of the center of the view. `fitBounds` and `initialView.bounds` fit the box as
-  the map draws it, in the middle of the area inside the padding.
-- Text and icons on the ground, and text along a line, keep their shape and their size on the sphere, as on the globe.
-- For a map of one country, `{type: 'albers', center: [-96, 37.5], parallels: [29.5, 45.5]}` draws the Albers
-  equal-area conic projection and `{type: 'lambert-conformal-conic', ...}` the Lambert conformal conic projection, in
-  the same way. See [`projection`](../reference/description.md#projection).
+## Show one country
 
-## Limits
+`albers` is a projection with true areas for a map of one country. `center` is the center of the country. `parallels` are two
+latitudes inside the country, one near its southern edge and one near its northern edge:
 
-- Custom layers and `calculateCameraOptionsFromTo` of the compat entry use the math of the sphere.
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+
+const map = createMap('map', {
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  projection: {
+    type: 'albers',
+    center: [-96, 37.5],
+    parallels: [29.5, 45.5],
+  },
+  initialView: {center: [-96, 38], zoom: 3},
+});
+```
 
 ## See also
 
-- [Globe](../guide/globe.md) for the other projections.
-- [`projection`](../reference/description.md#projection) in the description.
+- [`projection`](../reference/description.md#projection), to find every projection and to change the zoom at which the map
+  becomes Mercator
+- [Globe](../guide/globe.md), to show the world as a globe
+- [Show a polar map](polar-map.md), to show the Arctic or the Antarctic

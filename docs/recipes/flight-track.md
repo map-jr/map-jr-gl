@@ -1,18 +1,16 @@
 # Draw a flight track in the air
 
-This example draws a flight that climbs out of LaGuardia to 1600 m as a line in the air, with a circle where the plane
-is and the shadow of the track on the ground.
+A line can rise above the ground to show the track of a flight or a power line. The third coordinate of each point is its
+height in meters, and `heightMode` tells the map to draw the line at that height.
 
 <!-- example:flight-track:start -->
 **Map Jr**
 
 ```js [Map Jr]
-// The module script of a page that has <div id="map" style="height:
-// 500px"></div>. A flight track climbs out of LaGuardia to 1600 m, and its
-// shadow lies on the ground under it.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {createMap} from '@map-jr/map-jr-gl';
 
-// The third coordinate of each point is its height in meters.
+// Each point is [longitude, latitude, height in meters].
 const track = {
   type: 'Feature',
   properties: {},
@@ -38,9 +36,6 @@ const plane = {
 const map = createMap(document.getElementById('map'), {
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
   initialView: {center: [-73.85, 40.82], zoom: 11.5, pitch: 60, bearing: -20},
-  // With heightMode 'absolute', the line and circle layers of the source draw
-  // each point at its third coordinate above sea level. The source "shadow" has
-  // no heightMode, so the same line lies on the ground.
   sources: {flight: {type: 'geojson', heightMode: 'absolute'}},
   data: {
     flight: {type: 'FeatureCollection', features: [track, plane]},
@@ -60,6 +55,8 @@ const map = createMap(document.getElementById('map'), {
       layout: {'line-cap': 'round', 'line-join': 'round'},
       paint: {'line-color': '#e55e5e', 'line-width': 4},
     },
+    // A circle layer also draws the points of a line, so the filter keeps only
+    // the plane.
     {
       id: 'plane',
       type: 'circle',
@@ -80,12 +77,10 @@ const map = createMap(document.getElementById('map'), {
 **MapLibre**
 
 ```js [MapLibre]
-// The module script of a page that has <div id="map" style="height:
-// 500px"></div>. A flight track climbs out of LaGuardia to 1600 m, and its
-// shadow lies on the ground under it.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
 
-// The third coordinate of each point is its height in meters.
+// Each point is [longitude, latitude, height in meters].
 const track = {
   type: 'Feature',
   properties: {},
@@ -119,9 +114,6 @@ const map = new Map({
 });
 
 map.on('load', () => {
-  // With heightMode 'absolute', the line and circle layers of the source draw
-  // each point at its third coordinate above sea level. The source "shadow" has
-  // no heightMode, so the same line lies on the ground.
   map.addSource('flight', {
     type: 'geojson',
     heightMode: 'absolute',
@@ -141,6 +133,8 @@ map.on('load', () => {
     layout: {'line-cap': 'round', 'line-join': 'round'},
     paint: {'line-color': '#e55e5e', 'line-width': 4},
   });
+  // A circle layer also draws the points of a line, so the filter keeps only
+  // the plane.
   map.addLayer({
     id: 'plane',
     type: 'circle',
@@ -164,7 +158,7 @@ map.on('load', () => {
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
-// The third coordinate of each point is its height in meters.
+// Each point is [longitude, latitude, height in meters].
 const track = {
   type: 'Feature',
   properties: {},
@@ -186,9 +180,6 @@ const plane = {
   properties: {},
   geometry: {type: 'Point', coordinates: [-73.83, 40.87, 1600]},
 };
-// With heightMode 'absolute', the line and circle layers of the source draw
-// each point at its third coordinate above sea level. The source "shadow" has
-// no heightMode, so the same line lies on the ground.
 const sources = {flight: {type: 'geojson', heightMode: 'absolute'}};
 const data = {
   flight: {type: 'FeatureCollection', features: [track, plane]},
@@ -208,6 +199,8 @@ const layers = [
     layout: {'line-cap': 'round', 'line-join': 'round'},
     paint: {'line-color': '#e55e5e', 'line-width': 4},
   },
+  // A circle layer also draws the points of a line, so the filter keeps only
+  // the plane.
   {
     id: 'plane',
     type: 'circle',
@@ -247,7 +240,7 @@ const layers = [
 import {MapJr} from '@map-jr/map-jr-gl/react';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
-// The third coordinate of each point is its height in meters.
+// Each point is [longitude, latitude, height in meters].
 const track = {
   type: 'Feature',
   properties: {},
@@ -269,9 +262,6 @@ const plane = {
   properties: {},
   geometry: {type: 'Point', coordinates: [-73.83, 40.87, 1600]},
 };
-// With heightMode 'absolute', the line and circle layers of the source draw
-// each point at its third coordinate above sea level. The source "shadow" has
-// no heightMode, so the same line lies on the ground.
 const sources = {flight: {type: 'geojson', heightMode: 'absolute'}};
 const data = {
   flight: {type: 'FeatureCollection', features: [track, plane]},
@@ -291,6 +281,8 @@ const layers = [
     layout: {'line-cap': 'round', 'line-join': 'round'},
     paint: {'line-color': '#e55e5e', 'line-width': 4},
   },
+  // A circle layer also draws the points of a line, so the filter keeps only
+  // the plane.
   {
     id: 'plane',
     type: 'circle',
@@ -331,7 +323,7 @@ export default function FlightTrack() {
 <script>
   import {mapJr} from '@map-jr/map-jr-gl/svelte';
 
-  // The third coordinate of each point is its height in meters.
+  // Each point is [longitude, latitude, height in meters].
   const track = {
     type: 'Feature',
     properties: {},
@@ -357,9 +349,6 @@ export default function FlightTrack() {
   const description = {
     style: 'https://styles.map-jr.org/1/elevation-zero.json',
     initialView: {center: [-73.85, 40.82], zoom: 11.5, pitch: 60, bearing: -20},
-    // With heightMode 'absolute', the line and circle layers of the source draw
-    // each point at its third coordinate above sea level. The source "shadow"
-    // has no heightMode, so the same line lies on the ground.
     sources: {flight: {type: 'geojson', heightMode: 'absolute'}},
     data: {
       flight: {type: 'FeatureCollection', features: [track, plane]},
@@ -379,6 +368,8 @@ export default function FlightTrack() {
         layout: {'line-cap': 'round', 'line-join': 'round'},
         paint: {'line-color': '#e55e5e', 'line-width': 4},
       },
+      // A circle layer also draws the points of a line, so the filter keeps
+      // only the plane.
       {
         id: 'plane',
         type: 'circle',
@@ -405,12 +396,6 @@ export default function FlightTrack() {
 <!doctype html>
 <meta charset="utf-8" />
 <title>Draw a flight track in the air</title>
-<!--
-  A flight track climbs out of
-  LaGuardia to 1600 m, and its
-  shadow lies on the ground under
-  it.
--->
 <map-jr
   id="map"
   map-style="https://styles.map-jr.org/1/elevation-zero.json"
@@ -423,9 +408,8 @@ export default function FlightTrack() {
 <script type="module">
   import '@map-jr/map-jr-gl/element';
 
-  // The third coordinate of each
-  // point is its height in
-  // meters.
+  // Each point is [longitude,
+  // latitude, height in meters].
   const track = {
     type: 'Feature',
     properties: {},
@@ -450,14 +434,6 @@ export default function FlightTrack() {
 
   const map = document.getElementById('map');
   map.attribution = {compact: true};
-  // With heightMode 'absolute',
-  // the line and circle layers of
-  // the source draw each point at
-  // its third coordinate above
-  // sea level. The source
-  // "shadow" has no heightMode,
-  // so the same line lies on the
-  // ground.
   map.sources = {flight: {type: 'geojson', heightMode: 'absolute'}};
   map.data = {
     flight: {type: 'FeatureCollection', features: [track, plane]},
@@ -477,6 +453,10 @@ export default function FlightTrack() {
       layout: {'line-cap': 'round', 'line-join': 'round'},
       paint: {'line-color': '#e55e5e', 'line-width': 4},
     },
+    // A circle layer also draws
+    // the points of a line, so
+    // the filter keeps only the
+    // plane.
     {
       id: 'plane',
       type: 'circle',
@@ -494,69 +474,42 @@ export default function FlightTrack() {
 ```
 <!-- example:flight-track:end -->
 
-## How it works
+The example draws the track a second time from a source that has no `heightMode`. This line lies on the ground and looks
+like the shadow of the track.
 
-- The third coordinate of each point is its height in meters. The source `flight` has
-  [`heightMode: 'absolute'`](../reference/description.md#heightmode), so its `line` and `circle` layers draw each point
-  at that height above sea level. A line keeps its width in pixels at any height.
-- The source `shadow` has the same line and no `heightMode`, so it lies on the ground under the track.
-- In the main API (`@map-jr/map-jr-gl`), `heightMode` goes on the source in
-  [`sources`](../reference/description.md#sources), and the key of [`data`](../reference/description.md#data) with the
-  same id gives its features. In the compat entry (`@map-jr/map-jr-gl/maplibre-compat`), `addSource` takes it.
-- The circle layer has a filter for points: a `circle` layer also draws a circle at each point of a line.
+## Measure the height from the terrain
 
-## Variations
-
-The fragments change the description of the `Map Jr` form.
-
-### Measure the height from the terrain
-
-With 3D terrain, `'ground'` puts each point its height above the terrain under it, so a track that follows a valley
-stays above the ground:
+`heightMode: 'absolute'` measures the height from sea level. A drone usually flies at a fixed height above the ground. Use `'ground'` to
+measure the height from the terrain below each point:
 
 ```js
-sources: {
-  flight: {
-    type: 'geojson',
-    heightMode: 'ground',
-  },
-},
-terrain: {
-  source: 'terrarium',
-  exaggeration: 1,
-},
+const sources = {flight: {type: 'geojson', heightMode: 'ground'}};
 ```
 
-### A label at the height of the plane
+## Add a label to the plane
 
-A `symbol` layer stays on the ground. Give the feature its height as a property and lift the symbol by it:
+A label stays on the ground by default. To draw it next to the plane, store the height in the properties of the feature, and
+raise the label by that height:
 
 ```js
 const plane = {
   type: 'Feature',
-  properties: {h: 1600, name: 'AAL123'},
-  geometry: {
-    type: 'Point',
-    coordinates: [-73.83, 40.87, 1600],
-  },
+  properties: {height: 1600, name: 'AAL123'},
+  geometry: {type: 'Point', coordinates: [-73.83, 40.87, 1600]},
 };
-// The layer, after "plane" in layers:
-const callsign = {
-  id: 'callsign',
+const label = {
+  id: 'plane-label',
   type: 'symbol',
   source: 'flight',
   filter: ['==', ['geometry-type'], 'Point'],
   layout: {
     'text-field': ['get', 'name'],
     'text-offset': [0, 1.5],
-    'symbol-height-offset': ['get', 'h'],
+    'symbol-height-offset': ['get', 'height'],
     'symbol-height-anchor': 'absolute',
   },
 };
 ```
 
-## See also
-
-- [`heightMode`](../reference/description.md#heightmode) for the values and what stays on the ground.
-- [The trail of a live point](../reference/description.md#the-trail-of-a-live-point) for a track that grows as the
-  plane moves.
+See [Draw the path behind the point](../guide/animation.md#draw-the-path-behind-the-point) to draw a track that grows while
+the plane moves.

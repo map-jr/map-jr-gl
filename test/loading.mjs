@@ -298,12 +298,15 @@ for (const how of ['default URLs', 'plain workerUrl', 'blob: workerUrl', '<map-j
 // The .js and .compat.js forms of the examples run as they are written: each is the module script of a bare page with
 // <div id="map"> and an import map, and reaches idle with no page error (#1156). The route appends only
 // `window.map = map` so that the test can read the map.
-// (The example `plugins` imports deck.gl and terra-draw, which are not packages of the project: its forms run on the
-// harness page when `node test/conformance/plugins.mjs` has installed them, and plugins.mjs --main runs the plugins; #267.)
+// (The example `plugins` imports deck.gl, which is not a package of the project: its forms run on the harness page when
+// `node test/conformance/plugins.mjs` has installed it, and plugins.mjs --main runs the plugins; #267.)
 const otherPackages = /^plugins\./;
+// The example `polar-map` imports proj4, a development dependency. The import maps name it as a data: URL of its bundle.
+const proj4 = await (await import('esbuild')).build({entryPoints: ['proj4'], absWorkingDir: path.resolve(import.meta.dirname, '..'), bundle: true, format: 'esm', write: false, logLevel: 'silent'})
+    .then(result => 'data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].contents).toString('base64'));
 {
     const {readdirSync, readFileSync} = await import('node:fs');
-    const imports = {'@map-jr/map-jr-gl': '/dist/map-jr-gl.js', '@map-jr/map-jr-gl/maplibre-compat': '/dist/map-jr-gl-maplibre-compat.js', '@map-jr/map-jr-gl/controls': '/dist/controls.js'};
+    const imports = {'@map-jr/map-jr-gl': '/dist/map-jr-gl.js', '@map-jr/map-jr-gl/maplibre-compat': '/dist/map-jr-gl-maplibre-compat.js', '@map-jr/map-jr-gl/controls': '/dist/controls.js', proj4};
     for (const file of readdirSync(new URL('../examples/', import.meta.url)).filter(f => f.endsWith('.js') && !otherPackages.test(f)).sort()) {
         const page = await browser.newPage({viewport: {width: 800, height: 600}}), errors = [], requests = watchRequests(page);
         page.on('pageerror', e => errors.push(e.message));
@@ -325,7 +328,7 @@ const otherPackages = /^plugins\./;
     const {readdirSync, readFileSync} = await import('node:fs');
     const {build} = await import('esbuild'), {compile} = await import('svelte/compiler');
     const root = path.resolve(import.meta.dirname, '..'), dir = path.join(root, 'examples');
-    const imports = {'@map-jr/map-jr-gl': '/dist/map-jr-gl.js', '@map-jr/map-jr-gl/controls': '/dist/controls.js', '@map-jr/map-jr-gl/element': '/dist/element.js', '@map-jr/map-jr-gl/svelte': '/dist/svelte.js'};
+    const imports = {'@map-jr/map-jr-gl': '/dist/map-jr-gl.js', '@map-jr/map-jr-gl/controls': '/dist/controls.js', '@map-jr/map-jr-gl/element': '/dist/element.js', '@map-jr/map-jr-gl/svelte': '/dist/svelte.js', proj4};
     const importMap = `<script type="importmap">${JSON.stringify({imports})}</script>`, shim = path.join(dir, 'harness/svelte.js');
     const svelte = {
         name: 'svelte-examples',

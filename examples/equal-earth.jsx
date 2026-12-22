@@ -10,8 +10,6 @@ const controls = [navigation()];
 
 export default function EqualEarth() {
   const [projection, setProjection] = useState('equal-earth');
-  // Equal Earth and equirectangular turn into Mercator between zoom 4 and 8,
-  // and the globe between zoom 11 and 12.
   return (
     <MapJr
       mapStyle={style}

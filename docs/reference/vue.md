@@ -662,7 +662,7 @@ const plugins = [plugin(draw, {position: 'top-left'})];
 </template>
 ```
 
-The recipe [deck.gl and a draw tool](../recipes/plugins.md) shows deck.gl and terra-draw in each form.
+See [Use deck.gl and other plugins](../recipes/plugins.md) to add deck.gl and terra-draw.
 
 ## Load `MapJr` lazily without Nuxt
 

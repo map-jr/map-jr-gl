@@ -29,6 +29,14 @@ const entries = {
     '@map-jr/map-jr-gl/element': 'element.dev.js',
 };
 
+// The packages that an example imports beside the library (polar-map, plugins). The CDN gives each as one module. The
+// packages of deck.gl come from esm.sh, because they must share one copy of @deck.gl/core.
+const packages = {
+    'proj4': 'https://cdn.jsdelivr.net/npm/proj4@2.23.0/+esm',
+    '@deck.gl/mapbox': 'https://esm.sh/@deck.gl/mapbox@9.4.3',
+    '@deck.gl/layers': 'https://esm.sh/@deck.gl/layers@9.4.3',
+};
+
 // Text in a <script> element: "</script" and "<!--" would end it or change how it is read.
 const inScript = (text: string) => text.replace(/<(\/script|!--)/gi, '<\\$1');
 
@@ -50,9 +58,9 @@ button[aria-pressed="true"]:not(.map-jr-map *) { background: #8b949e44; }
  * `scheme` the color scheme of the page when the frame starts, and `view` the first view of the form "description".
  */
 export function frameDocument({form, code, library, base, scheme, view}: {form: FrameForm; code: string; library: string; base: string; scheme: 'light' | 'dark'; view?: FrameView}): string {
-    const imports = Object.fromEntries(Object.entries(entries).map(([name, file]) => [name, library + file]));
+    const imports = {...packages, ...Object.fromEntries(Object.entries(entries).map(([name, file]) => [name, library + file]))};
     const config = {form, offset: 0, view};
-    const head = (offset: number) => `<base href="${base.replace(/[&"<]/g, escape)}"><script type="importmap">${inScript(JSON.stringify({imports}))}</script>${style}<script>${inScript(runtime)}\nmapFrame(${inScript(JSON.stringify({...config, offset}))})</script>`;
+    const head = (offset: number) => `<meta charset="utf-8"><base href="${base.replace(/[&"<]/g, escape)}"><script type="importmap">${inScript(JSON.stringify({imports}))}</script>${style}<script>${inScript(runtime)}\nmapFrame(${inScript(JSON.stringify({...config, offset}))})</script>`;
     // The lines of the frame before the first line of the code, so that an error names the line of the code.
     const offset = (head(0).match(/\n/g) ?? []).length;
     const root = `<html data-scheme="${scheme}">`;

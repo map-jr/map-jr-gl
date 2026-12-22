@@ -1,14 +1,12 @@
-# Drag a feature of the map
+# Drag a feature
 
-This example moves a point of a GeoJSON source with the mouse or a finger. The layer of the dot is a draggable entry of
-`interactiveLayers`, and `onFeatureDrag` writes the new position into `data`.
+A draggable feature lets the user correct the position of a point in your data, such as the entrance of a building.
 
 <!-- example:drag-feature:start -->
 **Map Jr**
 
 ```js [Map Jr]
-// The module script of a page that has <div id="map" style="height:
-// 500px"></div>. A line of text below the map gives the position of the dot.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {createMap} from '@map-jr/map-jr-gl';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
@@ -46,11 +44,8 @@ const map = createMap(container, {
       },
     },
   ],
-  // The user can drag the features of this layer. A press on the dot does not
-  // pan the map.
   interactiveLayers: [{layer: 'dot', draggable: true}],
-  // The map does not move the dot: the application writes the new position into
-  // `data`.
+  // The map reports the drag, and this code moves the dot.
   onFeatureDrag: event => {
     map.patch({data: {dot: dot(event.lngLat)}});
     show(
@@ -66,8 +61,7 @@ show(`Drag the dot. It is at ${at(NYC)}`);
 **MapLibre**
 
 ```js [MapLibre]
-// The module script of a page that has <div id="map" style="height:
-// 500px"></div>. A line of text below the map gives the position of the dot.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
@@ -110,10 +104,9 @@ map.on('load', () => {
     },
   });
 
-  // A press on the dot takes the gesture: with preventDefault(), the map does
-  // not pan.
   for (const type of ['mousedown', 'touchstart']) {
     map.on(type, 'dot', event => {
+      // The map does not pan while the dot moves.
       event.preventDefault();
       dragging = true;
     });
@@ -158,8 +151,6 @@ const layers = [
     },
   },
 ];
-// The user can drag the features of this layer. A press on the dot does not pan
-// the map.
 const interactiveLayers = [{layer: 'dot', draggable: true}];
 
 const position = ref([-74.0065, 40.7085]);
@@ -173,7 +164,7 @@ const data = computed(() => ({
   },
 }));
 
-// The map does not move the dot: the new position goes into `data`.
+// The map reports the drag, and this code moves the dot.
 function drag(event) {
   position.value = event.lngLat;
   dragging.value = event.phase !== 'end';
@@ -219,8 +210,6 @@ const layers = [
     },
   },
 ];
-// The user can drag the features of this layer. A press on the dot does not pan
-// the map.
 const interactiveLayers = [{layer: 'dot', draggable: true}];
 
 export default function DragFeature() {
@@ -238,7 +227,7 @@ export default function DragFeature() {
     [position],
   );
 
-  // The map does not move the dot: the new position goes into `data`.
+  // The map reports the drag, and this code moves the dot.
   function drag(event) {
     setPosition(event.lngLat);
     setDragging(event.phase !== 'end');
@@ -297,11 +286,8 @@ export default function DragFeature() {
         },
       },
     ],
-    // The user can drag the features of this layer. A press on the dot does not
-    // pan the map.
     interactiveLayers: [{layer: 'dot', draggable: true}],
-    // The map does not move the dot: the application writes the new position
-    // into `data`.
+    // The map reports the drag, and this code moves the dot.
     onFeatureDrag: event => {
       position = event.lngLat;
       map?.patch({data: {dot: dot(event.lngLat)}});
@@ -327,14 +313,6 @@ export default function DragFeature() {
 <!doctype html>
 <meta charset="utf-8" />
 <title>A dot that the user moves</title>
-<!--
-  A line of text below the map
-  gives the position of the dot.
-  The suffix ":draggable" lets the
-  user drag the features of the
-  layer "dot", and a press on the
-  dot does not pan the map.
--->
 <map-jr
   id="map"
   map-style="https://styles.map-jr.org/1/elevation-zero.json"
@@ -371,9 +349,8 @@ export default function DragFeature() {
     },
   ];
 
-  // The map does not move the
-  // dot: the application writes
-  // the new position into `data`.
+  // The map reports the drag, and
+  // this code moves the dot.
   map.addEventListener('map-featuredrag', ({detail: event}) => {
     map.data = {dot: dot(event.lngLat)};
     const [lng, lat] = event.lngLat;
@@ -383,25 +360,14 @@ export default function DragFeature() {
 ```
 <!-- example:drag-feature:end -->
 
-## How it works
+`draggable: true` in `interactiveLayers` makes the features of a layer draggable. During the drag, the map calls
+`onFeatureDrag` with the new position in `lngLat`. The map does not change your data, so the example writes each position
+into `data`.
 
-- An entry `{layer: 'dot', draggable: true}` of `interactiveLayers` lets the user drag the features of that layer with
-  the mouse or a finger. A press on such a feature does not pan the map, and a press beside it pans the map as usual.
-  The element `<map-jr>` writes the entry as `dot:draggable` in its attribute `interactive-layers`.
-- The drag starts when the pointer has moved 3 pixels, and a release before that is a click.
-- `onFeatureDrag` (the event `featuredrag` in Vue, `map-featuredrag` of `<map-jr>`) gets `phase` `start`, `move` and
-  `end`, with the `id`, the `source` and the `layer` of the feature and its new position `lngLat`. The map does not
-  move the feature: the example writes the new position into `data`.
-- The `@map-jr/map-jr-gl/maplibre-compat` form takes the press itself, as code for MapLibre GL JS does: a listener of
-  the layer, `map.on('mousedown', 'dot', listener)`, calls `event.preventDefault()`, and the listeners of the moves
-  call `setData`. The main API has the same lower-level way: a `mousedown` or `touchstart` listener of `listen` has
-  the features under the press (see [`MapPressFeatures`](../reference/events.md#mappressfeatures)).
-- The keyboard does not drag a feature. An element of `map.overlay` with `draggable` moves with the arrow keys.
+`phase` is `'start'`, `'move'` or `'end'`. Save the position to your server when `phase` is `'end'`, which is when the user
+drops the feature.
 
-## See also
+The keyboard cannot move a feature. To let the user move a point with the arrow keys too, use a
+[draggable marker](draggable-marker.md).
 
-- [`onFeatureDrag`](../reference/description.md#onfeaturedrag) for each step of a drag.
-- [The events of `listen`](../reference/events.md#mappressfeatures) for the members of a press.
-- [`interactiveLayers`](../reference/description.md#interactivelayers) and
-  [`onClick`](../reference/description.md#onclick): a click reports the same features.
-- [Markers and popups](../guide/markers-and-popups.md) for a pin or an element that the user moves, with `draggable`.
+See [`onFeatureDrag`](../reference/description.md#onfeaturedrag) to find every field of the event.

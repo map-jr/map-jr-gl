@@ -115,8 +115,8 @@ click.
 `plugins` of the description runs plugins for MapLibre GL JS, such as deck.gl `MapboxOverlay` and
 `@mapbox/mapbox-gl-draw`, with items of `plugin()` of `@map-jr/map-jr-gl/maplibre-compat` (see
 [`plugins`](description.md#plugins)). Put them into the first description: a map that started without a plugin reports
-`E267` as an error in the development build when a later description has one. The recipe
-[deck.gl and a draw tool](../recipes/plugins.md) shows a complete component.
+`E267` as an error in the development build when a later description has one. See
+[Use deck.gl and other plugins](../recipes/plugins.md) for a complete component.
 
 ## `mapState`
 

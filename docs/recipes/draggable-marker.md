@@ -1,6 +1,7 @@
 # Drag a marker
 
-People can move this pin with the mouse, a finger or the arrow keys. The text shows where they drop it.
+A draggable marker lets the user choose a position on the map, such as a meeting point. The user moves the marker with the
+mouse, a finger or the arrow keys.
 
 <!-- example:draggable:start -->
 **Map Jr**
@@ -222,7 +223,9 @@ export default function Draggable() {
 ```
 <!-- example:draggable:end -->
 
+`onDrag` receives the position during the drag, and `onDragEnd` receives the position where the user drops the marker.
+
 ## See also
 
-- [Drag a feature](drag-feature.md), for the markers of a layer
-- [Every option of an overlay](../reference/map.md#overlayoptions)
+- [Drag a feature](drag-feature.md), to move a point that a layer draws
+- [`overlay`](../reference/map.md#overlayoptions), to find every option of a marker

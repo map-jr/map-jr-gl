@@ -336,11 +336,11 @@ of a phone (390 px), and waits until the map of the home page is idle. `--no-map
 workflow does, because the map needs the style and the tiles of other hosts. `--only=/play,/ssr` runs only the groups
 of checks that open one of these pages (a full run takes longer than the limit of one command of an agent worker); a path
 that no group opens stops the run with the list of the paths there are. `--screenshots=<path>` also saves
-pictures of the home page and of one docs page. It also edits and runs the code of a recipe and of `/play`, in the
+pictures of the home page and of one docs page. It also edits and runs the code of an example page and of `/play`, in the
 browsers that `--browsers=chromium,firefox,webkit` names (Chromium by default; the workflow uses Chromium). Run it
 with all three after a change of the map frames or of the editor.
 
-The maps of the recipes and of `/play` run code that the reader can change:
+The maps of the example pages and of `/play` run code that the reader can change:
 
 - `website/app/components/MapFrame.vue` runs the code in an iframe that loads the frame page of `website/sandbox/`
   from another host, `https://sandbox.map-jr.org` (`website/app/utils/sandbox.ts`). The page of the site sends the
@@ -352,7 +352,7 @@ The maps of the recipes and of `/play` run code that the reader can change:
   import map gives the code the development build of the library of this commit, which `website/build/library.ts`
   copies to `/lib/`. `website/public/_headers` gives those files the CORS header that the frame origin needs.
 - `website/app/components/content/LiveExample.vue` shows the map of the code of an example above the code.
-  `website/build/markdown.ts` makes it from the marks `example:<id>:start` and `example:<id>:end` of a recipe.
+  `website/build/markdown.ts` makes it from the marks `example:<id>:start` and `example:<id>:end` of an example page.
   An example whose only form is a Nuxt page with `<MapJrImage>` (`static-image`) has `website/app/components/ImageExample.vue` (it renders `examples/static-image.nuxt.vue` itself) in the
   box in place of a frame: `nuxt generate` renders the image through the module for Nuxt (`@takumi-rs/core` is a dependency of the
   site for this) and writes it under `/_map-jr/`. The box has no button "Edit" then. A new example of this kind is listed in
@@ -396,7 +396,8 @@ Which files are pages:
 
 - `docs/nav.yml` names the sections of the navigation and their order. A section with a `folder` (`guide`,
   `recipes`, `reference`, `migrate`) shows each markdown file of that folder, and `docs/guide/markers.md` has the
-  address `/guide/markers`. A section without a folder shows only the files that it lists.
+  address `/guide/markers`. A section without a folder shows only the files that it lists. The section "Examples"
+  (`recipes`) has `groups`, and each page of that folder is in one group.
 - A file of `docs/` that no section reaches is not on the site. This file, `style-guide.md` and `agents/` are for
   people who work on the library: do not add them to `docs/nav.yml`.
 - The title of a page is its first heading. The site draws it in the header of the page.
@@ -1096,10 +1097,10 @@ the tag `v<version>`, and makes the release on GitHub. Nobody pushes a tag or ma
    `docs/reference/` and `docs/migrate/` that describe its subject, and change each page that still describes the
    behavior before the release. Each breaking entry of the changelog says what to write instead. `docs/migrate/`
    changes only when a page there describes the changed API.
-4. **Consider the recipes.** For each new feature, decide whether a user would copy it from a recipe, and add a
-   recipe with its example in `examples/` when one would. For each change of behavior, read the recipes and the
+4. **Consider the example pages.** For each new feature, decide whether a user would copy it from an example page, and add
+   a page with its example in `examples/` when one would. For each change of behavior, read the pages and the
    examples that use the changed option or method, and update them. A pull request for these pages names the
-   recipes that it adds or updates, and the new features that it leaves without a recipe, with the reason. Steps 3
+   pages that it adds or updates, and the new features that it leaves without a page, with the reason. Steps 3
    and 4 go into pull requests of their own, which merge before the release. The pages follow
    [the style guide](style-guide.md), and each of these pull requests gets a review by a reviewer that did not write
    it, against the style guide and the changelog, before it merges.

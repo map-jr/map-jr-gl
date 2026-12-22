@@ -157,8 +157,8 @@ the first render: a map that started without a plugin reports `E267` as an error
 `plugins` gets one.
 
 Make the plugin object once, with `useState` or `useMemo`: a new object in each render is a new plugin. A function
-plugin that a render makes again needs a `key`. An item with the same `key` keeps its first target, so a new target needs a new `key`. The recipe [deck.gl and a draw tool](../recipes/plugins.md) shows a
-complete component.
+plugin that a render makes again needs a `key`. An item with the same `key` keeps its first target, so a new target needs a new `key`. See
+[Use deck.gl and other plugins](../recipes/plugins.md) for a complete component.
 
 ### Events of the map
 

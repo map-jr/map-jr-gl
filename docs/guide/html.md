@@ -1,4 +1,4 @@
-# Plain HTML
+# HTML element
 
 `<map-jr>` is a map as an HTML element. Use the element on a page without a framework, or in the content of a CMS.
 

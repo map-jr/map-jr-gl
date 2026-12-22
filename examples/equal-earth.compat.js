@@ -1,5 +1,4 @@
-// The module script of a page that has <div id="map" style="height: 500px"></div>. A dropdown below the map switches
-// the projection.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {Map, NavigationControl} from '@map-jr/map-jr-gl/maplibre-compat';
 
 const projections = ['mercator', 'globe', 'equal-earth', 'equirectangular'];
@@ -25,9 +24,5 @@ map.getContainer().after(select);
 
 map.addControl(new NavigationControl());
 
-// As in MapLibre GL JS, the projection is set when the style has loaded.
-// MapLibre GL JS does not know the names 'equal-earth' and 'equirectangular'.
-// Equal Earth and equirectangular turn into Mercator between zoom 4 and 8, and
-// the globe between zoom 11 and 12.
 map.on('style.load', () => map.setProjection({type: select.value}));
 select.addEventListener('change', () => map.setProjection({type: select.value}));

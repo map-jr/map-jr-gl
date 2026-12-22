@@ -1,53 +1,20 @@
 # Draw the elevation profile of a route
 
-This example draws a route on a map and shows a line of text with the length of the route, the climb and the descent,
-a row of bars with the elevation profile, and the highest peaks near the route.
-
-It uses two functions of `@map-jr/map-jr-gl` that need no map and run in a page, in a worker and on a server:
-[`queryElevation`](../reference/exports.md#queryelevation) reads the heights along the route from the elevation tiles
-of a `raster-dem` source, and [`querySource`](../reference/exports.md#querysource) reads the `mountain_peak` features
-of the vector tiles of the style in a rectangle around the route. The map only shows where the route is. The Nuxt form
-runs both queries on the server when it renders the page.
-
-`spacing: 50` samples the route every 50 m between its vertices. A smaller `spacing` finds more of the small rises, so
-the climb and the descent grow as `spacing` shrinks. The call reads the tiles of the source's `maxzoom` (12 here). A
-sample whose tile the server does not have is read from the nearest ancestor tile that exists, and `zooms` of the
-profile gives the zoom that each sample was read from, so that a page can show where the finer zoom has no data.
-
-The result of each function contains the source's attribution, which a page that shows the result shows. The source of
-the peaks has the option `attribution`, which wins over the attribution of its TileJSON, as on a map.
-
-For the height of one place, pass a position in place of the route: `await queryElevation(dem, [7.66, 45.98])`
-resolves to `{height, attribution, errors}`, and `height` is `null` where the tile has no data.
-
-A map of `@map-jr/map-jr-gl` gives the same profile from a `raster-dem` source of its style:
-`await map.queryElevation(route, {spacing: 50})` resolves to the same `ElevationProfile`, and the option `source`
-names the source (default the first `raster-dem` source of the style). See
-[Elevation profile of a route](../reference/map.md#elevation-profile-of-a-route).
+An elevation profile shows how steep a route is before a hiker or a cyclist starts. `queryElevation` reads the heights along
+a route from elevation tiles, and it calculates the length, the climb and the descent.
 
 <!-- example:route-profile:start -->
 **Map Jr**
 
 ```js [Map Jr]
-// The module script of a page that has <div id="map" style="height:
-// 500px"></div>. The map shows a route, and a line of text below it has the
-// elevation profile of the route and the highest peaks near it. Both queries
-// need no map: they read the elevation tiles and the vector tiles themselves,
-// so the map only shows where the route is.
-import {createMap, queryElevation, querySource} from '@map-jr/map-jr-gl';
+// Needs <div id="map" style="height: 500px"></div> on the page.
+import {createMap, queryElevation} from '@map-jr/map-jr-gl';
 
-const dem = {
+const elevation = {
   tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'],
   encoding: 'terrarium',
-  maxzoom: 12,
   tileSize: 512,
-  attribution: '© Mapterhorn',
-};
-// The vector tiles of the style, with the attribution as plain text. The option
-// of the source wins over the TileJSON's.
-const places = {
-  url: 'https://tiles.openfreemap.org/planet',
-  attribution: '© OpenStreetMap contributors',
+  maxzoom: 12,
 };
 const route = {
   type: 'LineString',
@@ -57,48 +24,22 @@ const route = {
     [7.75, 45.98],
   ],
 };
-// The rectangle of the route and 0.02 degrees around it: [west, south, east,
-// north].
-const around = [7.58, 45.96, 7.77, 46.02];
 
-// The profile as a row of 40 bars, from the lowest height of the route to the
-// highest.
-const bars = '▁▂▃▄▅▆▇█';
-const spark = profile => {
-  const heights = profile.positions.map(p => p[2] ?? 0),
-    low = Math.min(...heights),
-    span = Math.max(...heights) - low || 1;
-  return Array.from(
-    {length: 40},
-    (_, i) =>
-      bars[
-        Math.round(
-          ((heights[Math.round((i * (heights.length - 1)) / 39)] - low) /
-            span) *
-            7,
-        )
-      ],
-  ).join('');
-};
-// The line of text: the length, the climb, the profile, the highest peaks near
-// the route and the attributions.
-const summary = (profile, peaks) => {
-  const names = peaks
-    .filter(f => f.properties.name)
-    .sort((a, b) => b.properties.ele - a.properties.ele)
-    .slice(0, 5)
-    .map(f => `${f.properties.name} (${f.properties.ele} m)`);
-  return (
-    `${(profile.distances.at(-1) / 1000).toFixed(1)} km, ${Math.round(profile.ascent)} m up, ${Math.round(profile.descent)} m down. ` +
-    `${spark(profile)} Peaks near the route: ${names.join(', ') || 'none'}. ${[...profile.attribution, ...peaks.attribution].join(', ')}`
+// The points of the chart, in a box of 100 by 30.
+const chart = ({positions, distances}) => {
+  const heights = positions.map(position => position[2]);
+  const low = Math.min(...heights),
+    high = Math.max(...heights);
+  const line = heights.map(
+    (height, i) =>
+      `${(100 * distances[i]) / distances.at(-1)},${28 - (26 * (height - low)) / (high - low)}`,
   );
+  return `0,30 ${line.join(' ')} 100,30`;
 };
+const summary = ({distances, ascent, descent}) =>
+  `${(distances.at(-1) / 1000).toFixed(1)} km, ${Math.round(ascent)} m up, ${Math.round(descent)} m down. Elevation: © Mapterhorn`;
 
 const container = document.getElementById('map');
-const readout = document.createElement('p');
-container.after(readout);
-
-// A key of `data` makes a GeoJSON source with that id.
 const map = createMap(container, {
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
   initialView: {center: [7.675, 45.99], zoom: 11.5},
@@ -114,45 +55,33 @@ const map = createMap(container, {
   attribution: {compact: true},
 });
 
-Promise.all([
-  // One sample at each vertex and every 50 m between them, and the peaks in the
-  // rectangle around the route at zoom 11.
-  queryElevation(dem, route, {spacing: 50}),
-  querySource(places, around, {zoom: 11, sourceLayers: ['mountain_peak']}),
-]).then(
-  ([profile, peaks]) => {
-    readout.textContent = summary(profile, peaks);
-  },
-  error => {
-    readout.textContent = error.message;
-  },
+container.insertAdjacentHTML(
+  'afterend',
+  `
+  <svg viewBox="0 0 100 30" width="100%" height="90" preserveAspectRatio="none">
+    <polygon id="profile" fill="#c04020" />
+  </svg>
+  <p id="summary"></p>
+`,
 );
+queryElevation(elevation, route, {spacing: 50}).then(profile => {
+  document.getElementById('profile').setAttribute('points', chart(profile));
+  document.getElementById('summary').textContent = summary(profile);
+});
 ```
 
 **MapLibre**
 
 ```js [MapLibre]
-// The module script of a page that has <div id="map" style="height:
-// 500px"></div>. The map shows a route, and a line of text below it has the
-// elevation profile of the route and the highest peaks near it. The compat
-// entry has no such functions (MapLibre GL JS has none): a page that uses the
-// compat entry imports them from the main entry, which shares its files with
-// the compat entry. They need no map.
+// Needs <div id="map" style="height: 500px"></div> on the page.
+import {queryElevation} from '@map-jr/map-jr-gl';
 import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
-import {queryElevation, querySource} from '@map-jr/map-jr-gl';
 
-const dem = {
+const elevation = {
   tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'],
   encoding: 'terrarium',
-  maxzoom: 12,
   tileSize: 512,
-  attribution: '© Mapterhorn',
-};
-// The vector tiles of the style, with the attribution as plain text. The option
-// of the source wins over the TileJSON's.
-const places = {
-  url: 'https://tiles.openfreemap.org/planet',
-  attribution: '© OpenStreetMap contributors',
+  maxzoom: 12,
 };
 const route = {
   type: 'LineString',
@@ -162,53 +91,29 @@ const route = {
     [7.75, 45.98],
   ],
 };
-// The rectangle of the route and 0.02 degrees around it: [west, south, east,
-// north].
-const around = [7.58, 45.96, 7.77, 46.02];
 
-// The profile as a row of 40 bars, from the lowest height of the route to the
-// highest.
-const bars = '▁▂▃▄▅▆▇█';
-const spark = profile => {
-  const heights = profile.positions.map(p => p[2] ?? 0),
-    low = Math.min(...heights),
-    span = Math.max(...heights) - low || 1;
-  return Array.from(
-    {length: 40},
-    (_, i) =>
-      bars[
-        Math.round(
-          ((heights[Math.round((i * (heights.length - 1)) / 39)] - low) /
-            span) *
-            7,
-        )
-      ],
-  ).join('');
-};
-// The line of text: the length, the climb, the profile, the highest peaks near
-// the route and the attributions.
-const summary = (profile, peaks) => {
-  const names = peaks
-    .filter(f => f.properties.name)
-    .sort((a, b) => b.properties.ele - a.properties.ele)
-    .slice(0, 5)
-    .map(f => `${f.properties.name} (${f.properties.ele} m)`);
-  return (
-    `${(profile.distances.at(-1) / 1000).toFixed(1)} km, ${Math.round(profile.ascent)} m up, ${Math.round(profile.descent)} m down. ` +
-    `${spark(profile)} Peaks near the route: ${names.join(', ') || 'none'}. ${[...profile.attribution, ...peaks.attribution].join(', ')}`
+// The points of the chart, in a box of 100 by 30.
+const chart = ({positions, distances}) => {
+  const heights = positions.map(position => position[2]);
+  const low = Math.min(...heights),
+    high = Math.max(...heights);
+  const line = heights.map(
+    (height, i) =>
+      `${(100 * distances[i]) / distances.at(-1)},${28 - (26 * (height - low)) / (high - low)}`,
   );
+  return `0,30 ${line.join(' ')} 100,30`;
 };
+const summary = ({distances, ascent, descent}) =>
+  `${(distances.at(-1) / 1000).toFixed(1)} km, ${Math.round(ascent)} m up, ${Math.round(descent)} m down. Elevation: © Mapterhorn`;
 
+const container = document.getElementById('map');
 const map = new Map({
-  container: 'map',
+  container,
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
   center: [7.675, 45.99],
   zoom: 11.5,
   attributionControl: {compact: true},
 });
-const readout = document.createElement('p');
-map.getContainer().after(readout);
-
 map.on('load', () => {
   map.addSource('route', {
     type: 'geojson',
@@ -222,45 +127,36 @@ map.on('load', () => {
   });
 });
 
-Promise.all([
-  // One sample at each vertex and every 50 m between them, and the peaks in the
-  // rectangle around the route at zoom 11.
-  queryElevation(dem, route, {spacing: 50}),
-  querySource(places, around, {zoom: 11, sourceLayers: ['mountain_peak']}),
-]).then(
-  ([profile, peaks]) => {
-    readout.textContent = summary(profile, peaks);
-  },
-  error => {
-    readout.textContent = error.message;
-  },
+container.insertAdjacentHTML(
+  'afterend',
+  `
+  <svg viewBox="0 0 100 30" width="100%" height="90" preserveAspectRatio="none">
+    <polygon id="profile" fill="#c04020" />
+  </svg>
+  <p id="summary"></p>
+`,
 );
+queryElevation(elevation, route, {spacing: 50}).then(profile => {
+  document.getElementById('profile').setAttribute('points', chart(profile));
+  document.getElementById('summary').textContent = summary(profile);
+});
 ```
 
 **Vue**
 
 ```vue [Vue]
 <script setup>
-// The map fills its parent element, so give the parent a height. The map shows
-// a route, and a line of text below it has the elevation profile of the route
-// and the highest peaks near it. Both queries need no map.
-import {ref, onMounted} from 'vue';
+// The map fills its parent element, so give the parent a height.
+import {onMounted, shallowRef} from 'vue';
+import {queryElevation} from '@map-jr/map-jr-gl';
 import {MapJr} from '@map-jr/map-jr-gl/vue';
-import {queryElevation, querySource} from '@map-jr/map-jr-gl';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
-const dem = {
+const elevation = {
   tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'],
   encoding: 'terrarium',
-  maxzoom: 12,
   tileSize: 512,
-  attribution: '© Mapterhorn',
-};
-// The vector tiles of the style, with the attribution as plain text. The option
-// of the source wins over the TileJSON's.
-const places = {
-  url: 'https://tiles.openfreemap.org/planet',
-  attribution: '© OpenStreetMap contributors',
+  maxzoom: 12,
 };
 const route = {
   type: 'LineString',
@@ -270,11 +166,6 @@ const route = {
     [7.75, 45.98],
   ],
 };
-// The rectangle of the route and 0.02 degrees around it: [west, south, east,
-// north].
-const around = [7.58, 45.96, 7.77, 46.02];
-
-// A key of `data` makes a GeoJSON source with that id.
 const data = {route: {type: 'Feature', properties: {}, geometry: route}};
 const layers = [
   {
@@ -284,53 +175,24 @@ const layers = [
     paint: {'line-color': '#c04020', 'line-width': 4},
   },
 ];
-const text = ref('');
 
-// The profile as a row of 40 bars, from the lowest height of the route to the
-// highest.
-const bars = '▁▂▃▄▅▆▇█';
-const spark = profile => {
-  const heights = profile.positions.map(p => p[2] ?? 0),
-    low = Math.min(...heights),
-    span = Math.max(...heights) - low || 1;
-  return Array.from(
-    {length: 40},
-    (_, i) =>
-      bars[
-        Math.round(
-          ((heights[Math.round((i * (heights.length - 1)) / 39)] - low) /
-            span) *
-            7,
-        )
-      ],
-  ).join('');
-};
-// The line of text: the length, the climb, the profile, the highest peaks near
-// the route and the attributions.
-const summary = (profile, peaks) => {
-  const names = peaks
-    .filter(f => f.properties.name)
-    .sort((a, b) => b.properties.ele - a.properties.ele)
-    .slice(0, 5)
-    .map(f => `${f.properties.name} (${f.properties.ele} m)`);
-  return (
-    `${(profile.distances.at(-1) / 1000).toFixed(1)} km, ${Math.round(profile.ascent)} m up, ${Math.round(profile.descent)} m down. ` +
-    `${spark(profile)} Peaks near the route: ${names.join(', ') || 'none'}. ${[...profile.attribution, ...peaks.attribution].join(', ')}`
+// The points of the chart, in a box of 100 by 30.
+const chart = ({positions, distances}) => {
+  const heights = positions.map(position => position[2]);
+  const low = Math.min(...heights),
+    high = Math.max(...heights);
+  const line = heights.map(
+    (height, i) =>
+      `${(100 * distances[i]) / distances.at(-1)},${28 - (26 * (height - low)) / (high - low)}`,
   );
+  return `0,30 ${line.join(' ')} 100,30`;
 };
+const summary = ({distances, ascent, descent}) =>
+  `${(distances.at(-1) / 1000).toFixed(1)} km, ${Math.round(ascent)} m up, ${Math.round(descent)} m down. Elevation: © Mapterhorn`;
 
+const profile = shallowRef();
 onMounted(async () => {
-  try {
-    const [profile, peaks] = await Promise.all([
-      // One sample at each vertex and every 50 m between them, and the peaks in
-      // the rectangle around the route at zoom 11.
-      queryElevation(dem, route, {spacing: 50}),
-      querySource(places, around, {zoom: 11, sourceLayers: ['mountain_peak']}),
-    ]);
-    text.value = summary(profile, peaks);
-  } catch (error) {
-    text.value = error.message;
-  }
+  profile.value = await queryElevation(elevation, route, {spacing: 50});
 });
 </script>
 
@@ -342,7 +204,10 @@ onMounted(async () => {
     :layers="layers"
     :attribution="{compact: true}"
   />
-  <p>{{ text }}</p>
+  <svg viewBox="0 0 100 30" width="100%" height="90" preserveAspectRatio="none">
+    <polygon v-if="profile" :points="chart(profile)" fill="#c04020" />
+  </svg>
+  <p>{{ profile && summary(profile) }}</p>
 </template>
 ```
 
@@ -352,24 +217,15 @@ onMounted(async () => {
 <script setup>
 // A page of a Nuxt app whose nuxt.config.ts has modules:
 // ['@map-jr/map-jr-gl/nuxt']. The map fills its parent element, so give the
-// parent a height. The server reads the heights along the route and the peaks
-// near it when it renders the page, and the page arrives with the line of text:
-// in Node, the built-in decoder reads the WebP tiles of the source.
-import {queryElevation, querySource} from '@map-jr/map-jr-gl';
+// parent a height.
+import {queryElevation} from '@map-jr/map-jr-gl';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
-const dem = {
+const elevation = {
   tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'],
   encoding: 'terrarium',
-  maxzoom: 12,
   tileSize: 512,
-  attribution: '© Mapterhorn',
-};
-// The vector tiles of the style, with the attribution as plain text. The option
-// of the source wins over the TileJSON's.
-const places = {
-  url: 'https://tiles.openfreemap.org/planet',
-  attribution: '© OpenStreetMap contributors',
+  maxzoom: 12,
 };
 const route = {
   type: 'LineString',
@@ -379,11 +235,6 @@ const route = {
     [7.75, 45.98],
   ],
 };
-// The rectangle of the route and 0.02 degrees around it: [west, south, east,
-// north].
-const around = [7.58, 45.96, 7.77, 46.02];
-
-// A key of `data` makes a GeoJSON source with that id.
 const data = {route: {type: 'Feature', properties: {}, geometry: route}};
 const layers = [
   {
@@ -394,48 +245,23 @@ const layers = [
   },
 ];
 
-// The profile as a row of 40 bars, from the lowest height of the route to the
-// highest.
-const bars = '▁▂▃▄▅▆▇█';
-const spark = profile => {
-  const heights = profile.positions.map(p => p[2] ?? 0),
-    low = Math.min(...heights),
-    span = Math.max(...heights) - low || 1;
-  return Array.from(
-    {length: 40},
-    (_, i) =>
-      bars[
-        Math.round(
-          ((heights[Math.round((i * (heights.length - 1)) / 39)] - low) /
-            span) *
-            7,
-        )
-      ],
-  ).join('');
-};
-// The line of text: the length, the climb, the profile, the highest peaks near
-// the route and the attributions.
-const summary = (profile, peaks) => {
-  const names = peaks
-    .filter(f => f.properties.name)
-    .sort((a, b) => b.properties.ele - a.properties.ele)
-    .slice(0, 5)
-    .map(f => `${f.properties.name} (${f.properties.ele} m)`);
-  return (
-    `${(profile.distances.at(-1) / 1000).toFixed(1)} km, ${Math.round(profile.ascent)} m up, ${Math.round(profile.descent)} m down. ` +
-    `${spark(profile)} Peaks near the route: ${names.join(', ') || 'none'}. ${[...profile.attribution, ...peaks.attribution].join(', ')}`
+// The points of the chart, in a box of 100 by 30.
+const chart = ({positions, distances}) => {
+  const heights = positions.map(position => position[2]);
+  const low = Math.min(...heights),
+    high = Math.max(...heights);
+  const line = heights.map(
+    (height, i) =>
+      `${(100 * distances[i]) / distances.at(-1)},${28 - (26 * (height - low)) / (high - low)}`,
   );
+  return `0,30 ${line.join(' ')} 100,30`;
 };
+const summary = ({distances, ascent, descent}) =>
+  `${(distances.at(-1) / 1000).toFixed(1)} km, ${Math.round(ascent)} m up, ${Math.round(descent)} m down. Elevation: © Mapterhorn`;
 
-const {data: text} = await useAsyncData('route-profile', async () => {
-  const [profile, peaks] = await Promise.all([
-    // One sample at each vertex and every 50 m between them, and the peaks in
-    // the rectangle around the route at zoom 11.
-    queryElevation(dem, route, {spacing: 50}),
-    querySource(places, around, {zoom: 11, sourceLayers: ['mountain_peak']}),
-  ]);
-  return summary(profile, peaks);
-});
+const {data: profile} = await useAsyncData('profile', () =>
+  queryElevation(elevation, route, {spacing: 50}),
+);
 </script>
 
 <template>
@@ -446,33 +272,28 @@ const {data: text} = await useAsyncData('route-profile', async () => {
     :layers="layers"
     :attribution="{compact: true}"
   />
-  <p>{{ text }}</p>
+  <svg viewBox="0 0 100 30" width="100%" height="90" preserveAspectRatio="none">
+    <polygon v-if="profile" :points="chart(profile)" fill="#c04020" />
+  </svg>
+  <p>{{ profile && summary(profile) }}</p>
 </template>
 ```
 
 **React**
 
 ```jsx [React]
-// The map fills its parent element, so give the parent a height. The map shows
-// a route, and a line of text below it has the elevation profile of the route
-// and the highest peaks near it. Both queries need no map.
+// The map fills its parent element, so give the parent a height.
 import {useEffect, useState} from 'react';
+import {queryElevation} from '@map-jr/map-jr-gl';
 import {MapJr} from '@map-jr/map-jr-gl/react';
-import {queryElevation, querySource} from '@map-jr/map-jr-gl';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
-const dem = {
+const initialView = {center: [7.675, 45.99], zoom: 11.5};
+const elevation = {
   tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'],
   encoding: 'terrarium',
-  maxzoom: 12,
   tileSize: 512,
-  attribution: '© Mapterhorn',
-};
-// The vector tiles of the style, with the attribution as plain text. The option
-// of the source wins over the TileJSON's.
-const places = {
-  url: 'https://tiles.openfreemap.org/planet',
-  attribution: '© OpenStreetMap contributors',
+  maxzoom: 12,
 };
 const route = {
   type: 'LineString',
@@ -482,11 +303,6 @@ const route = {
     [7.75, 45.98],
   ],
 };
-// The rectangle of the route and 0.02 degrees around it: [west, south, east,
-// north].
-const around = [7.58, 45.96, 7.77, 46.02];
-
-// A key of `data` makes a GeoJSON source with that id.
 const data = {route: {type: 'Feature', properties: {}, geometry: route}};
 const layers = [
   {
@@ -496,61 +312,27 @@ const layers = [
     paint: {'line-color': '#c04020', 'line-width': 4},
   },
 ];
-const initialView = {center: [7.675, 45.99], zoom: 11.5};
 
-// The profile as a row of 40 bars, from the lowest height of the route to the
-// highest.
-const bars = '▁▂▃▄▅▆▇█';
-const spark = profile => {
-  const heights = profile.positions.map(p => p[2] ?? 0),
-    low = Math.min(...heights),
-    span = Math.max(...heights) - low || 1;
-  return Array.from(
-    {length: 40},
-    (_, i) =>
-      bars[
-        Math.round(
-          ((heights[Math.round((i * (heights.length - 1)) / 39)] - low) /
-            span) *
-            7,
-        )
-      ],
-  ).join('');
-};
-// The line of text: the length, the climb, the profile, the highest peaks near
-// the route and the attributions.
-const summary = (profile, peaks) => {
-  const names = peaks
-    .filter(f => f.properties.name)
-    .sort((a, b) => b.properties.ele - a.properties.ele)
-    .slice(0, 5)
-    .map(f => `${f.properties.name} (${f.properties.ele} m)`);
-  return (
-    `${(profile.distances.at(-1) / 1000).toFixed(1)} km, ${Math.round(profile.ascent)} m up, ${Math.round(profile.descent)} m down. ` +
-    `${spark(profile)} Peaks near the route: ${names.join(', ') || 'none'}. ${[...profile.attribution, ...peaks.attribution].join(', ')}`
+// The points of the chart, in a box of 100 by 30.
+const chart = ({positions, distances}) => {
+  const heights = positions.map(position => position[2]);
+  const low = Math.min(...heights),
+    high = Math.max(...heights);
+  const line = heights.map(
+    (height, i) =>
+      `${(100 * distances[i]) / distances.at(-1)},${28 - (26 * (height - low)) / (high - low)}`,
   );
+  return `0,30 ${line.join(' ')} 100,30`;
 };
+const summary = ({distances, ascent, descent}) =>
+  `${(distances.at(-1) / 1000).toFixed(1)} km, ${Math.round(ascent)} m up, ${Math.round(descent)} m down. Elevation: © Mapterhorn`;
 
 export default function RouteProfile() {
-  const [text, setText] = useState('');
-  // The signal stops the requests when the component goes away first.
+  const [profile, setProfile] = useState(null);
   useEffect(() => {
-    const ac = new AbortController();
-    Promise.all([
-      // One sample at each vertex and every 50 m between them, and the peaks in
-      // the rectangle around the route at zoom 11.
-      queryElevation(dem, route, {spacing: 50, signal: ac.signal}),
-      querySource(places, around, {
-        zoom: 11,
-        sourceLayers: ['mountain_peak'],
-        signal: ac.signal,
-      }),
-    ]).then(
-      ([profile, peaks]) => setText(summary(profile, peaks)),
-      () => {},
-    );
-    return () => ac.abort();
+    queryElevation(elevation, route, {spacing: 50}).then(setProfile);
   }, []);
+
   return (
     <>
       <MapJr
@@ -560,7 +342,15 @@ export default function RouteProfile() {
         layers={layers}
         attribution={{compact: true}}
       />
-      <p>{text}</p>
+      <svg
+        viewBox="0 0 100 30"
+        width="100%"
+        height="90"
+        preserveAspectRatio="none"
+      >
+        {profile && <polygon points={chart(profile)} fill="#c04020" />}
+      </svg>
+      <p>{profile && summary(profile)}</p>
     </>
   );
 }
@@ -570,24 +360,15 @@ export default function RouteProfile() {
 
 ```svelte [Svelte]
 <script>
-  // The map shows a route, and a line of text below it has the elevation
-  // profile of the route and the highest peaks near it. Both queries need no
-  // map.
+  import {onMount} from 'svelte';
+  import {queryElevation} from '@map-jr/map-jr-gl';
   import {mapJr} from '@map-jr/map-jr-gl/svelte';
-  import {queryElevation, querySource} from '@map-jr/map-jr-gl';
 
-  const dem = {
+  const elevation = {
     tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'],
     encoding: 'terrarium',
-    maxzoom: 12,
     tileSize: 512,
-    attribution: '© Mapterhorn',
-  };
-  // The vector tiles of the style, with the attribution as plain text. The
-  // option of the source wins over the TileJSON's.
-  const places = {
-    url: 'https://tiles.openfreemap.org/planet',
-    attribution: '© OpenStreetMap contributors',
+    maxzoom: 12,
   };
   const route = {
     type: 'LineString',
@@ -597,69 +378,24 @@ export default function RouteProfile() {
       [7.75, 45.98],
     ],
   };
-  // The rectangle of the route and 0.02 degrees around it: [west, south, east,
-  // north].
-  const around = [7.58, 45.96, 7.77, 46.02];
 
-  // The profile as a row of 40 bars, from the lowest height of the route to the
-  // highest.
-  const bars = '▁▂▃▄▅▆▇█';
-  const spark = profile => {
-    const heights = profile.positions.map(p => p[2] ?? 0),
-      low = Math.min(...heights),
-      span = Math.max(...heights) - low || 1;
-    return Array.from(
-      {length: 40},
-      (_, i) =>
-        bars[
-          Math.round(
-            ((heights[Math.round((i * (heights.length - 1)) / 39)] - low) /
-              span) *
-              7,
-          )
-        ],
-    ).join('');
-  };
-  // The line of text: the length, the climb, the profile, the highest peaks
-  // near the route and the attributions.
-  const summary = (profile, peaks) => {
-    const names = peaks
-      .filter(f => f.properties.name)
-      .sort((a, b) => b.properties.ele - a.properties.ele)
-      .slice(0, 5)
-      .map(f => `${f.properties.name} (${f.properties.ele} m)`);
-    return (
-      `${(profile.distances.at(-1) / 1000).toFixed(1)} km, ${Math.round(profile.ascent)} m up, ${Math.round(profile.descent)} m down. ` +
-      `${spark(profile)} Peaks near the route: ${names.join(', ') || 'none'}. ${[...profile.attribution, ...peaks.attribution].join(', ')}`
+  // The points of the chart, in a box of 100 by 30.
+  const chart = ({positions, distances}) => {
+    const heights = positions.map(position => position[2]);
+    const low = Math.min(...heights),
+      high = Math.max(...heights);
+    const line = heights.map(
+      (height, i) =>
+        `${(100 * distances[i]) / distances.at(-1)},${28 - (26 * (height - low)) / (high - low)}`,
     );
+    return `0,30 ${line.join(' ')} 100,30`;
   };
-
-  let text = $state('');
-  // The signal stops the requests when the component goes away first.
-  $effect(() => {
-    const ac = new AbortController();
-    Promise.all([
-      // One sample at each vertex and every 50 m between them, and the peaks in
-      // the rectangle around the route at zoom 11.
-      queryElevation(dem, route, {spacing: 50, signal: ac.signal}),
-      querySource(places, around, {
-        zoom: 11,
-        sourceLayers: ['mountain_peak'],
-        signal: ac.signal,
-      }),
-    ]).then(
-      ([profile, peaks]) => {
-        text = summary(profile, peaks);
-      },
-      () => {},
-    );
-    return () => ac.abort();
-  });
+  const summary = ({distances, ascent, descent}) =>
+    `${(distances.at(-1) / 1000).toFixed(1)} km, ${Math.round(ascent)} m up, ${Math.round(descent)} m down. Elevation: © Mapterhorn`;
 
   const description = {
     style: 'https://styles.map-jr.org/1/elevation-zero.json',
     initialView: {center: [7.675, 45.99], zoom: 11.5},
-    // A key of `data` makes a GeoJSON source with that id.
     data: {route: {type: 'Feature', properties: {}, geometry: route}},
     layers: [
       {
@@ -671,10 +407,18 @@ export default function RouteProfile() {
     ],
     attribution: {compact: true},
   };
+
+  let profile = $state.raw();
+  onMount(async () => {
+    profile = await queryElevation(elevation, route, {spacing: 50});
+  });
 </script>
 
 <div use:mapJr={{description}} style="height: 500px"></div>
-<p>{text}</p>
+<svg viewBox="0 0 100 30" width="100%" height="90" preserveAspectRatio="none">
+  {#if profile}<polygon points={chart(profile)} fill="#c04020" />{/if}
+</svg>
+<p>{profile ? summary(profile) : ''}</p>
 ```
 
 **`<map-jr>`**
@@ -683,15 +427,6 @@ export default function RouteProfile() {
 <!doctype html>
 <meta charset="utf-8" />
 <title>Draw the elevation profile of a route</title>
-<!--
-  The map shows a route, and the
-  line of text below it has the
-  elevation profile of the route
-  and the highest peaks near it.
-  Both queries need no map: they
-  read the elevation tiles and the
-  vector tiles themselves.
--->
 <map-jr
   id="map"
   map-style="https://styles.map-jr.org/1/elevation-zero.json"
@@ -699,26 +434,19 @@ export default function RouteProfile() {
   zoom="11.5"
   style="height: 500px"
 ></map-jr>
-<p id="profile"></p>
+<svg viewBox="0 0 100 30" width="100%" height="90" preserveAspectRatio="none">
+  <polygon id="profile" fill="#c04020" />
+</svg>
+<p id="summary"></p>
 <script type="module">
+  import {queryElevation} from '@map-jr/map-jr-gl';
   import '@map-jr/map-jr-gl/element';
-  import {queryElevation, querySource} from '@map-jr/map-jr-gl';
 
-  const dem = {
+  const elevation = {
     tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'],
     encoding: 'terrarium',
-    maxzoom: 12,
     tileSize: 512,
-    attribution: '© Mapterhorn',
-  };
-  // The vector tiles of the
-  // style, with the attribution
-  // as plain text. The option of
-  // the source wins over the
-  // TileJSON's.
-  const places = {
-    url: 'https://tiles.openfreemap.org/planet',
-    attribution: '© OpenStreetMap contributors',
+    maxzoom: 12,
   };
   const route = {
     type: 'LineString',
@@ -728,51 +456,26 @@ export default function RouteProfile() {
       [7.75, 45.98],
     ],
   };
-  // The rectangle of the route
-  // and 0.02 degrees around it:
-  // [west, south, east, north].
-  const around = [7.58, 45.96, 7.77, 46.02];
 
-  // The profile as a row of 40
-  // bars, from the lowest height
-  // of the route to the highest.
-  const bars = '▁▂▃▄▅▆▇█';
-  const spark = profile => {
-    const heights = profile.positions.map(p => p[2] ?? 0),
-      low = Math.min(...heights),
-      span = Math.max(...heights) - low || 1;
-    return Array.from(
-      {length: 40},
-      (_, i) =>
-        bars[
-          Math.round(
-            ((heights[Math.round((i * (heights.length - 1)) / 39)] - low) /
-              span) *
-              7,
-          )
-        ],
-    ).join('');
-  };
-  // The line of text: the length,
-  // the climb, the profile, the
-  // highest peaks near the route
-  // and the attributions.
-  const summary = (profile, peaks) => {
-    const names = peaks
-      .filter(f => f.properties.name)
-      .sort((a, b) => b.properties.ele - a.properties.ele)
-      .slice(0, 5)
-      .map(f => `${f.properties.name} (${f.properties.ele} m)`);
-    return (
-      `${(profile.distances.at(-1) / 1000).toFixed(1)} km, ${Math.round(profile.ascent)} m up, ${Math.round(profile.descent)} m down. ` +
-      `${spark(profile)} Peaks near the route: ${names.join(', ') || 'none'}. ${[...profile.attribution, ...peaks.attribution].join(', ')}`
+  // The points of the chart, in a
+  // box of 100 by 30.
+  const chart = ({positions, distances}) => {
+    const heights = positions.map(position => position[2]);
+    const low = Math.min(...heights),
+      high = Math.max(...heights);
+    const line = heights.map(
+      (height, i) =>
+        `${(100 * distances[i]) / distances.at(-1)},${28 - (26 * (height - low)) / (high - low)}`,
     );
+    return `0,30 ${line.join(' ')} 100,30`;
   };
+  const summary = ({distances, ascent, descent}) =>
+    `${(distances.at(-1) / 1000).toFixed(1)} km, ${Math.round(ascent)} m up, ${Math.round(descent)} m down. Elevation: © Mapterhorn`;
 
   const map = document.getElementById('map');
+  const polygon = document.getElementById('profile');
+  const text = document.getElementById('summary');
   map.attribution = {compact: true};
-  // A key of `data` makes a
-  // GeoJSON source with that id.
   map.data = {route: {type: 'Feature', properties: {}, geometry: route}};
   map.layers = [
     {
@@ -783,26 +486,35 @@ export default function RouteProfile() {
     },
   ];
 
-  const readout = document.getElementById('profile');
-  Promise.all([
-    // One sample at each vertex
-    // and every 50 m between
-    // them, and the peaks in the
-    // rectangle around the route
-    // at zoom 11.
-    queryElevation(dem, route, {spacing: 50}),
-    querySource(places, around, {zoom: 11, sourceLayers: ['mountain_peak']}),
-  ]).then(
-    ([profile, peaks]) => {
-      readout.textContent = summary(profile, peaks);
-    },
-    error => {
-      readout.textContent = error.message;
-    },
-  );
+  queryElevation(elevation, route, {spacing: 50}).then(profile => {
+    polygon.setAttribute('points', chart(profile));
+    text.textContent = summary(profile);
+  });
 </script>
 ```
 <!-- example:route-profile:end -->
 
-The compat entry `@map-jr/map-jr-gl/maplibre-compat` has no such function, because MapLibre GL JS has none. A page that
-uses the compat entry imports `queryElevation` from `@map-jr/map-jr-gl`, which shares its files with the compat entry.
+`spacing` is the distance in meters between two heights. A smaller value finds smaller hills, so the climb and the descent
+get larger.
+
+## Read the elevation without a map
+
+`queryElevation` does not need a map, so you can also call it on a server. The map in this example only shows where the
+route is. To read the height of one place, pass a position:
+
+```js
+import {queryElevation} from '@map-jr/map-jr-gl';
+
+const elevation = {
+  tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'],
+  encoding: 'terrarium',
+  tileSize: 512,
+  maxzoom: 12,
+};
+const {height} = await queryElevation(elevation, [7.6586, 45.9763]);
+```
+
+## See also
+
+- [Query without a map](../guide/clicks-and-queries.md#query-without-a-map), to read other map data on a server
+- [`queryElevation`](../reference/exports.md#queryelevation), to find every option and field

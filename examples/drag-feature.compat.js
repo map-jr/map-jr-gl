@@ -1,5 +1,4 @@
-// The module script of a page that has <div id="map" style="height: 500px"></div>. A line of text below the map gives
-// the position of the dot.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
@@ -17,9 +16,9 @@ map.on('load', () => {
   map.addSource('dot', {type: 'geojson', data: dot({lng: NYC[0], lat: NYC[1]})});
   map.addLayer({id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': 10, 'circle-color': '#d6453d', 'circle-stroke-width': 3, 'circle-stroke-color': '#fff'}});
 
-  // A press on the dot takes the gesture: with preventDefault(), the map does not pan.
   for (const type of ['mousedown', 'touchstart']) {
     map.on(type, 'dot', event => {
+      // The map does not pan while the dot moves.
       event.preventDefault();
       dragging = true;
     });

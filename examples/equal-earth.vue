@@ -10,8 +10,6 @@ const projection = ref('equal-earth');
 </script>
 
 <template>
-  <!-- Equal Earth and equirectangular turn into Mercator between zoom 4 and 8,
-       and the globe between zoom 11 and 12. -->
   <MapJr
     :map-style="style"
     :projection="{type: projection}"

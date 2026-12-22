@@ -1,49 +1,24 @@
-// The module script of a page that has <div id="map" style="height: 500px"></div>. A legend is on the map, and a line
-// of text below the map lists what a click finds.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {createMap} from '@map-jr/map-jr-gl';
-
-const style = 'https://styles.map-jr.org/1/elevation-zero.json';
-const boundaryFile = 'https://styles.map-jr.org/data/natural-earth-5.1.2.pmtiles';
-
-// Additions to the style: a PMTiles file on a usual file host. The map reads the tiles that it needs with HTTP
-// range requests.
-const boundaries = {
-  sources: {
-    admin: {type: 'vector', url: boundaryFile},
-  },
-  layers: [
-    {id: 'states', type: 'line', source: 'admin', 'source-layer': 'states', minzoom: 3,
-      paint: {'line-color': '#7c66dc', 'line-width': 0.6, 'line-opacity': 0.6}},
-    {id: 'countries', type: 'line', source: 'admin', 'source-layer': 'countries',
-      paint: {'line-color': '#5746af', 'line-width': 2}},
-  ],
-};
 
 const container = document.getElementById('map');
 const readout = document.createElement('p');
+readout.textContent = 'Click the map to see the country and the state.';
 container.after(readout);
-const show = text => { readout.textContent = text; };
 
 const map = createMap(container, {
-  style,
-  ...boundaries,
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
   initialView: {center: [-98, 39], zoom: 3.2},
   attribution: {compact: true},
-  onClick: async e => {
-    const features = await map.querySource('admin', e.lngLat);
-    show(features.map(f => f.properties.name).filter(Boolean).join(' · ') || 'Nothing here');
+  sources: {admin: {type: 'vector', url: 'https://styles.map-jr.org/data/natural-earth-5.1.2.pmtiles'}},
+  layers: [
+    {id: 'states', type: 'line', source: 'admin', 'source-layer': 'states', minzoom: 3,
+      paint: {'line-color': '#7c66dc', 'line-width': 0.6}},
+    {id: 'countries', type: 'line', source: 'admin', 'source-layer': 'countries',
+      paint: {'line-color': '#5746af', 'line-width': 2}},
+  ],
+  onClick: async event => {
+    const features = await map.querySource('admin', event.lngLat);
+    readout.textContent = features.map(f => f.properties.name).join(', ') || 'Click the map to see the country and the state.';
   },
 });
-
-// The legend is in a corner of the map. It takes no pointer events, so a click on it reaches the map.
-const legend = document.createElement('div');
-legend.style.cssText = 'position:absolute;top:8px;left:8px;z-index:1;pointer-events:none;display:flex;flex-direction:column;padding:7px 10px;border-radius:8px;background:#fffe;color:#222;font:12px/1.5 system-ui,sans-serif;box-shadow:0 1px 4px #0003';
-legend.appendChild(document.createElement('b')).textContent = 'From one PMTiles file';
-for (const [line, text] of [['2px solid #5746af', 'Country borders'], ['1px solid #7c66dc', 'States and provinces (from zoom 3)']]) {
-  const item = legend.appendChild(document.createElement('div'));
-  item.appendChild(document.createElement('span')).style.cssText = `display:inline-block;width:22px;margin-right:7px;vertical-align:middle;border-top:${line}`;
-  item.append(text);
-}
-legend.appendChild(document.createElement('small')).textContent = 'The base map below them is a usual tile source.';
-container.append(legend);
-show('Click to list the country and the state or province');
