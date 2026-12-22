@@ -403,7 +403,7 @@ interface Block { a: number; b: number; t: Trail; done?: boolean; /** A block of
  * a block changed, and the sheet is built again before the frame is drawn. `z`, `layers` and `box` name what the pieces were
  * built for (`box`: the `viewBox` that cut a segment of the sheet).
  */
-interface Sheet { blocks: Set<Block>; pieces: Piece[]; changed?: boolean; z?: number; layers?: CompiledLayer[]; box?: Box; /** The projection of its last build. */ P?: Proj }
+interface Sheet { blocks: Set<Block>; pieces: Piece[]; changed?: boolean; z?: number; layers?: CompiledLayer[]; box?: Box; /** The part of the world that its last build has, when the sheet reaches out of it (see `build`). */ part?: Box; /** The projection of its last build. */ P?: Proj }
 /**
  * Up to `GROUP` points of a source: the sheet of their blocks that change with each position (`hot`: the growing blocks, and
  * the first ones while the trails drop positions) and the sheets of their other blocks, up to `SHEET` blocks each (`cold`).
@@ -665,16 +665,21 @@ function blockLine(t: Trail, B: Block, z: number, P: Proj, raised?: boolean): [n
     return [w.filter((_, i) => imp[i >> 1] > tol), hs.filter((_, i) => imp[i] > tol)];
 }
 
+/** The box `b` with `k` times its size more on each side, and whether the box `a` is in the box `b` (of any two zooms). */
+const grow = (b: Box, k: number): Box => { const w = (b.x1 - b.x0) * k, h = (b.y1 - b.y0) * k; return {...b, x0: b.x0 - w, y0: b.y0 - h, x1: b.x1 + w, y1: b.y1 + h}; };
+const inside = (a: Box, b: Box) => a.x0 / a.n >= b.x0 / b.n && a.x1 / a.n <= b.x1 / b.n && a.y0 / a.n >= b.y0 / b.n && a.y1 / a.n <= b.y1 / b.n;
+
 /** Whether the line layers of a source draw the heights of its trails (a source with `heightMode`, #4694). */
 const raisedTrails = (layers: CompiledLayer[], source: string) => layers.some(l => l.source === source && l.type === 'line' && l.raised);
 
 /**
- * Builds the blocks of a sheet at the zoom `z`. With `_tileReport`, each build sends the number of its vertices (`trail`),
- * for the tests.
+ * Builds the blocks of a sheet at the zoom `z`, in the part of the world `part` (tiles of that zoom): a new position builds
+ * the newest block of each trail again, and most of these are out of the view of a map that is zoomed in (#5117). With
+ * `_tileReport`, each build sends the number of its vertices (`trail`), for the tests.
  */
-function build(this: any, source: string, sh: Sheet, z: number, box: Box, P: Proj) {
+function build(this: any, source: string, sh: Sheet, z: number, box: Box, P: Proj, part: Box) {
     free.call(this, sh.pieces);
-    const cuts: Cut[] = [], raised = raisedTrails(this.layers, source);
+    const all: Cut[] = [], raised = raisedTrails(this.layers, source);
     let clipped = false;
     for (const B of sh.blocks) {
         B.n = 0;
@@ -683,11 +688,14 @@ function build(this: any, source: string, sh: Sheet, z: number, box: Box, P: Pro
         let used = 0;
         for (const o of t.blocks) used += o.n ?? 0;
         if (!B.done) { B.len = 0; for (let i = 2; i < line.length; i += 2) B.len += Math.hypot(line[i] - line[i - 2], line[i + 1] - line[i - 1]); }
-        const [count, cutByBox] = cut(t.f, line, z, B.a === t.s, false, 0, cuts, box, MAX_TRAIL - used, raised ? hs : undefined);
+        const [count, cutByBox] = cut(t.f, line, z, B.a === t.s, false, 0, all, box, MAX_TRAIL - used, raised ? hs : undefined);
         B.n = count;
         clipped ||= cutByBox;
         if (B.b >= (t.end ?? -1)) { t.end = B.b; t.len = B.done ? 0 : B.len; }
     }
+    // (A part reaches two tiles from its corner. The copy of the world is the one that is nearest to the view, as in `place`.)
+    const mid = (part.x0 + part.x1) / 2, cuts = all.filter(c => { const x = c.x - part.n * Math.round((c.x + 0.5 - mid) / part.n); return x > part.x0 - 2 && x < part.x1 + 2 && c.y > part.y0 - 2 && c.y < part.y1 + 2; });
+    sh.part = cuts.length < all.length ? part : undefined;
     sh.pieces = [];
     const built = upload.call(this, source, z, cuts, sh.pieces);
     sh.changed = false; sh.z = z; sh.P = P; sh.layers = this.layers; sh.box = clipped ? box : undefined;
@@ -764,7 +772,9 @@ function trailFrame(this: any, source: string, S: Trails, points: Map<string | n
     // size of the view beyond the center. A camera that follows a plane at zoom 18 leaves its box every few seconds, and the
     // trails of 220 planes then took 90 to 150 ms in one frame.)
     const half = (box.x1 - box.x0) / 6 / box.n, holds = (b: Box) => tr.mx - half >= b.x0 / b.n && tr.mx + half <= b.x1 / b.n && tr.my - half >= b.y0 / b.n && tr.my + half <= b.y1 / b.n;
-    const urgent = (sh: Sheet) => sh.layers !== this.layers || sh.P !== P || !!sh.box && !holds(sh.box), due = (sh: Sheet) => sh.changed || sh.z !== z || !!sh.box && sh.box.key !== box.key || urgent(sh);
+    // (A sheet has the trails in the view and half its size around it, and is built again when a quarter of its size is left.)
+    const part = grow(view, 0.5), soon = grow(view, 0.25);
+    const urgent = (sh: Sheet) => sh.layers !== this.layers || sh.P !== P || !!sh.box && !holds(sh.box) || !!sh.part && !inside(view, sh.part), due = (sh: Sheet) => sh.changed || sh.z !== z || !!sh.box && sh.box.key !== box.key || !!sh.part && !inside(soon, sh.part) || urgent(sh);
     let later = false;
     // (The sheets of a group are built in the same frame, so that the line of each point ends at one place, `Trail.end`.
     // A group whose style changed is built at once. The others wait for the budget, and the groups take turns: a frame
@@ -778,13 +788,13 @@ function trailFrame(this: any, source: string, S: Trails, points: Map<string | n
         const G = groups[(start + i) % ng], sheets = [G.hot, ...G.cold].filter(due), rest = sheets.filter(sh => !old(G, sh));
         if (rest.length) {
             if (!rest.some(urgent) && performance.now() >= until) { wait(i); continue; }
-            for (const sh of rest) build.call(this, source, sh, z, box, P);
+            for (const sh of rest) build.call(this, source, sh, z, box, P, part);
             // (The tails start where the new lines end.)
             S.v++;
         }
         for (const sh of sheets.filter(sh => old(G, sh)).reverse()) {
             if (performance.now() >= until) { wait(i); break; }
-            build.call(this, source, sh, z, box, P);
+            build.call(this, source, sh, z, box, P, part);
         }
     }
     for (const G of groups) for (const sh of [G.hot, ...G.cold]) place(sh.pieces, tr, view, out, boxes);

@@ -3815,6 +3815,49 @@ for (const renderer of renderers) {
         }, renderer);
         check(`[${renderer}] trails with long segments are built over several frames when the camera enters another part of the grid (#5108)`,
             trailCells.total > 10000 && trailCells.frames > 1 && trailCells.share < 0.6, JSON.stringify(trailCells));
+        // A new position builds the parts of the trails near the view only, and the others when the camera comes near them (#5117):
+        // 200 trails of 60 positions, 8 of them through the view and 192 about 5 km east of it. After a jump to the others,
+        // the first picture has the rows of their lines, and after the jump back it has the lines of the first ones.
+        const trailParts = await page.evaluate(async renderer => {
+            const t = window.t, N = 200, wait = ms => new Promise(r => setTimeout(r, ms));
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+            const x = (i, k) => (k < 8 ? 0 : 0.05) - 0.003 + i * 0.0001, y = k => ((k < 8 ? k : (k - 8) % 8) - 3.5) * 0.0004;
+            const all = i => ({type: 'FeatureCollection', features: Array.from({length: N}, (_, k) => ({type: 'Feature', id: k + 1, properties: {}, geometry: {type: 'Point', coordinates: [x(i, k), y(k)]}, trail: Array.from({length: i}, (_, j) => [x(j, k), y(k)])}))});
+            const host = t.lib.createMap(el, {renderer, attribution: false, initialView: {center: [0, 0], zoom: 16},
+                style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                sources: {car: {type: 'geojson', live: {glide: 0, trail: {positions: 100}}}}, data: {car: all(59)},
+                layers: [{id: 'car', type: 'line', source: 'car', paint: {'line-width': 4, 'line-color': '#f00'}}]});
+            await t.idle(host).catch(() => {});
+            await wait(1000);
+            // (The rows of the picture that are red at the center of the map.)
+            const rows = async () => {
+                const i = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                c.drawImage(i, 0, 0);
+                const d = c.getImageData(i.width >> 1, 0, 1, i.height).data;
+                let n = 0;
+                for (let p = 4; p < d.length; p += 4) if (d[p + 1] < 128 && d[p - 3] >= 128) n++;
+                return n;
+            };
+            let vertices = 0;
+            const on = e => { if (e.kind === 'trail') vertices += e.n; };
+            host._map._tileReport(true); host._map.on('tile', on);
+            // (A trail gets the position where a movement starts, so the second patch adds a position.)
+            host.patch({data: {car: all(60)}});
+            await wait(200);
+            host.patch({data: {car: all(61)}});
+            await wait(1000);
+            const near = vertices;
+            host._map._tileReport(false); host._map.off('tile', on);
+            const out = {near, first: await rows()};
+            host.moveTo({center: [0.05, 0]}); out.others = await rows();
+            host.moveTo({center: [0, 0]}); out.back = await rows();
+            host.moveTo({center: [0.05, 0], zoom: 14}); await wait(500); host.moveTo({center: [0, 0], zoom: 14}); out.zoomed = await rows();
+            host.destroy(); el.remove();
+            return out;
+        }, renderer);
+        // (Each trail has about 60 vertices: 8 of them are about 480, and 200 are about 12,000.)
+        check(`[${renderer}] a new position builds the trails near the view only, and the others are drawn as soon as the camera is there (#5117)`,
+            trailParts.near > 0 && trailParts.near < 1500 && trailParts.first === 8 && trailParts.others === 8 && trailParts.back === 8 && trailParts.zoomed === 8, JSON.stringify(trailParts));
         // The same over 3D terrain (#4710): a plateau at 1000 m. A point at 1400 m (`absolute`) and at 400 m above the ground
         // (`ground`) is within 3 px of the center, and the end of the follow moves nothing, also once the map is idle again.
         // A point at 200 m, below the ground, does not put the camera into it: the center rises above the point.
