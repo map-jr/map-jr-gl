@@ -37,12 +37,12 @@
   "docs/guide/loading.md": {
     "words": 3519,
     "comments": 108,
-    "findings": 49
+    "findings": 51
   },
   "docs/guide/server-rendering.md": {
     "words": 4163,
     "comments": 118,
-    "findings": 54
+    "findings": 56
   },
   "docs/guide/size-and-speed.md": {
     "words": 871,
@@ -167,7 +167,7 @@
   "docs/reference/description.md": {
     "words": 9984,
     "comments": 74,
-    "findings": 133
+    "findings": 136
   },
   "docs/reference/element.md": {
     "words": 1658,
@@ -187,7 +187,7 @@
   "docs/reference/map.md": {
     "words": 4107,
     "comments": 14,
-    "findings": 75
+    "findings": 76
   },
   "docs/reference/maplibre-compat.md": {
     "words": 2625,
@@ -197,7 +197,7 @@
   "docs/reference/maplibre-differences.md": {
     "words": 26103,
     "comments": 0,
-    "findings": 471
+    "findings": 472
   },
   "docs/reference/nuxt.md": {
     "words": 3526,

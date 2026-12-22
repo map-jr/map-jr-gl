@@ -213,7 +213,7 @@ export default function Query() {
 ```
 <!-- example:query:end -->
 
-- `radius` is the distance to search around the click, in pixels. In the compat entry, pass a box instead.
+- `radius` is the distance to search around the click, in pixels. The MapLibre code passes a box instead.
 - Each feature has its `properties`, its `source` and `sourceLayer`, and the style `layer` that draws it.
 - A second click can come before the first answer, so the example shows only the answer to the latest click.
 - To call `queryFeatures` in Vue, use the [template ref](../reference/vue.md#the-template-ref) of the component. In React,
@@ -250,8 +250,8 @@ console.log(`${Math.round(height)} m`);
 ```
 
 The place is a position `[longitude, latitude]`, or for `querySource` also a rectangle `[west, south, east, north]`.
-[`querySource`](../reference/exports.md#querysource) and [`queryElevation`](../reference/exports.md#queryelevation) have
-every option. [Draw the elevation profile of a route](route-profile.md) uses both.
+See [`querySource`](../reference/exports.md#querysource) and [`queryElevation`](../reference/exports.md#queryelevation) for
+every option, and [Draw the elevation profile of a route](route-profile.md) for an example with both.
 
 ## Variations
 

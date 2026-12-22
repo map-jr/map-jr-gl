@@ -44,7 +44,7 @@ The library adds its own styles, so there is no CSS file to import. To change th
 
 ## Why use it
 
-- **It is small.** A page downloads about 40% of what MapLibre GL JS needs. [Status](#status) has the size of each entry.
+- **It is small.** A page downloads about 40% of what MapLibre GL JS needs. See [Status](#status) for the size of each entry.
 - **It keeps your page responsive.** The map draws in a worker, so your page can do other work while the map moves.
 - **It handles many markers.** A symbol layer can draw
   [100,000 markers](docs/recipes/many-markers.md) from one SVG image.
@@ -157,5 +157,5 @@ To build it yourself, see [Development](docs/development.md). To help, see [Cont
 ## License
 
 [MIT](LICENSE). The library follows [MapLibre GL JS](https://github.com/maplibre/maplibre-gl-js) (BSD-3-Clause) and
-contains none of its files. [Acknowledgements](ACKNOWLEDGEMENTS.md) lists every project that it uses or follows, and
-[THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md) has their licenses.
+contains none of its files. See [Acknowledgements](ACKNOWLEDGEMENTS.md) for every project that it uses or follows, and
+[THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md) for their licenses.

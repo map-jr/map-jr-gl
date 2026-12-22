@@ -130,13 +130,12 @@ export default function CityMap() {
 If the page stays blank, check the height of the element around the map. The map fills that element, and an element with
 no height shows nothing.
 
-The `style` is the URL of any MapLibre style. The [styles page](https://map-jr.org/styles) has styles that are ready to
-use. The `center` is `[longitude, latitude]`, with the longitude first.
+The `style` is the URL of any MapLibre style. See the [styles page](https://map-jr.org/styles) for styles that are ready
+to use. The `center` is `[longitude, latitude]`, with the longitude first.
 
 ## Add your data
 
-Describe what the map should show, and pass the description to `patch`. This adds a point and a layer that draws the point
-as a red circle:
+This adds a point, and a layer that draws the point as a red circle:
 
 **Map Jr**
 
@@ -171,8 +170,9 @@ map.on('load', () => {
 });
 ```
 
-`patch` changes the fields that you pass and keeps everything else. The same fields work in `createMap`, so data that you
-have at the start can go there. The [description](../reference/description.md) lists every field.
+In the Map Jr code, `patch` changes the fields that you pass and keeps everything else. The same fields work in
+`createMap`, so data that you have at the start can go there. See [the description](../reference/description.md) for every
+field.
 
 ## Move the map
 
@@ -188,7 +188,7 @@ map.moveTo({center: [-74.0131, 40.7053], zoom: 16, duration: 800});
 map.easeTo({center: [-74.0131, 40.7053], zoom: 16, duration: 800});
 ```
 
-The `duration` is in milliseconds. Without a `duration`, `moveTo` jumps to the new view.
+The `duration` is in milliseconds. In the Map Jr code, `moveTo` without a `duration` jumps to the new view.
 
 ## Use a framework
 
@@ -253,8 +253,8 @@ A page without a build step can load the library from a URL.
 ></map-jr>
 ```
 
-Keep the version in the URL, so that a new release cannot change your page.
-[npm](https://www.npmjs.com/package/@map-jr/map-jr-gl) shows the latest version.
+Keep the version in the URL, so that a new release cannot change your page. See
+[npm](https://www.npmjs.com/package/@map-jr/map-jr-gl) for the latest version.
 
 ## Where to go next
 

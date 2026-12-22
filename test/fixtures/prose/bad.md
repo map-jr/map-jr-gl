@@ -23,6 +23,8 @@ One image gives you pins in any color.
 
 Without it, the center of the pin is there.
 
+[Server rendering](server.md) has the size of the picture.
+
 ## Complete example
 
 A powerful way to draw a marker.

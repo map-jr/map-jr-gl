@@ -144,8 +144,8 @@ events of your own.
 </MapJr>
 ```
 
-An overlay without content shows a pin. [Markers and popups](markers-and-popups.md) has popups, and layers for maps with
-many markers.
+An overlay without content shows a pin. See [Markers and popups](markers-and-popups.md) to add popups, or to show many
+markers.
 
 ## Move the map
 
@@ -206,30 +206,24 @@ A new value of `view` moves the map at once. For an animation, use `moveTo`.
 
 ## Render the first view on the server
 
-With `ssr`, the page from the server has a picture of the map, so people see the map before the script runs. In Nuxt,
-`LazyMapJr` with `hydrate-on-visible` also waits to load the code of the map until the map is in view.
+With `ssr`, the page from the server has a picture of the map, so people see the map before the script runs:
 
-**Vue**
-
-```vue [Vue]
-<script setup>
-import {MapJr} from '@map-jr/map-jr-gl/vue';
-</script>
-
-<template>
-  <div style="height: 400px">
-    <MapJr
-      ssr
-      map-style="https://styles.map-jr.org/1/elevation-zero.json"
-      :initial-view="{center: [-73.995, 40.72], zoom: 11.5}"
-    />
-  </div>
-</template>
+```vue uses=MapJr
+<MapJr
+  ssr
+  map-style="https://styles.map-jr.org/1/elevation-zero.json"
+  :initial-view="{center: [-73.995, 40.72], zoom: 11.5}"
+/>
 ```
 
-**Nuxt**
+See [Server rendering](server-rendering.md) to set the size of the picture, support dark mode and cache the picture.
 
-```vue [Nuxt]
+### Load the map when people scroll to it, in Nuxt
+
+`LazyMapJr` with `hydrate-on-visible` loads the code of the map when the map comes into view. With `ssr`, people see the
+picture until then.
+
+```vue nuxt
 <script setup>
 const map = shallowRef(null);
 </script>
@@ -248,8 +242,8 @@ const map = shallowRef(null);
 </template>
 ```
 
-A template ref does not reach the map through `LazyMapJr` with `hydrate-on-visible`. Keep the value of the `load` event, as
-this example does. [Server rendering](server-rendering.md) has the size of the picture, dark mode and caching.
+The `load` event passes the map, and this page keeps it in `map` for the button. Use the `load` event here and not a
+template ref, because a template ref on this `LazyMapJr` does not hold the map.
 
 ## Example: a store finder
 

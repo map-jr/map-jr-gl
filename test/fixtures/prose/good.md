@@ -9,3 +9,7 @@ The map draws your markers above the labels.
 To animate the camera, call `map.moveTo({...view, duration: 500})`.
 
 Your map needs a container with a height.
+
+See [Server rendering](server.md) to set the size of the picture.
+
+The pin in [the example](places.md) has a popup.

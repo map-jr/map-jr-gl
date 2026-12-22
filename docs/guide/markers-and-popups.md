@@ -74,11 +74,12 @@ export default function App() {
 }
 ```
 
-Positions are `[longitude, latitude]`, with the longitude first. With `anchor: 'bottom'`, the tip of the pin is at the
-position. Without `anchor: 'bottom'`, the center of the pin is at the position.
+Positions are `[longitude, latitude]`, with the longitude first. The `anchor` is the part of the marker that is at the
+position. With the `anchor` set to `bottom`, the tip of the pin is there. A `Marker` in the MapLibre code does this for the
+default pin.
 
 For your own design, pass another HTML element instead of `defaultPin()`. In Vue and React, put the content inside
-`MapOverlay`. To let people move the marker, set [`draggable`](../recipes/draggable-marker.md).
+`MapOverlay`. In the MapLibre code, use `new Marker({element})`. To let people move the marker, set [`draggable`](../recipes/draggable-marker.md).
 
 ## Add a popup
 
@@ -138,13 +139,13 @@ new Marker()
 </MapOverlay>
 ```
 
-The default pin is 41 pixels tall, so an `offset` of `[0, -41]` places the popup above it. In the compat entry, `setPopup`
+The default pin is 41 pixels tall, so an `offset` of `[0, -41]` places the popup above it. In the MapLibre code, `setPopup`
 sets the offset for you, and the popup opens when someone clicks the marker.
 
 ## Show a list of places
 
 HTML elements slow the browser down when there are thousands of them. For a list of places, let the map draw the markers.
-Add three fields to the description: the image of the marker, the places, and a layer that draws the image at each place.
+This takes three parts: the image of the marker, the places, and a layer that draws the image at each place.
 
 **Map Jr**
 
@@ -277,8 +278,8 @@ export default function Places({places}) {
 }
 ```
 
-`/pin.svg` is an image on your site. [`points`](data.md#convert-records-to-points) turns a list of records into GeoJSON,
-the format that map data uses. The other fields of a record, such as `name` and `color`, stay available to the layer and
+`/pin.svg` is an image on your site. The places are GeoJSON, the format that map data uses.
+[`points`](data.md#convert-records-to-points) turns a list of records into GeoJSON. The other fields of a record, such as `name` and `color`, stay available to the layer and
 to your click handler.
 
 ### Color each marker
@@ -336,8 +337,8 @@ With the text in the same layer as the pin, a pin disappears wherever its name d
 
 ## Open a popup on click
 
-List the layer in `interactiveLayers`. The click handler then receives the markers that were clicked, with the top one
-first.
+The click handler receives the markers that were clicked, with the top one first. List the layers that people can click in
+`interactiveLayers`. In the MapLibre code, name the layer in `map.on` instead.
 
 **Map Jr**
 
@@ -418,7 +419,8 @@ map.on('click', 'pins', event => {
 </MapJr>
 ```
 
-`event.features` is empty when the click misses every marker, which is when the popup closes.
+In the Map Jr, Vue and React code, `event.features` is empty when the click misses every marker, which is when the popup
+closes. A popup in the MapLibre code closes at the next click on the map.
 
 ## Change the markers
 
@@ -458,7 +460,7 @@ data.value = {places: points(parks, {lngLat: place => place.lngLat})};
 <Places places={places.filter(place => place.name.includes('Park'))} />
 ```
 
-Create a new object for each change, as `points` does. The main API and the components do not see a change inside the old
+Create a new object for each change, as `points` does. The Map Jr, Vue and React code does not see a change inside the old
 object.
 
 ## Example: museums and parks with a filter
