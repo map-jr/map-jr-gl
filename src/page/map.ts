@@ -338,6 +338,36 @@ export class Map {
     /** The time in ms that the drawings of images have taken since the last frame, and whether the next frame is awaited (`drawPlanned`). */
     private drawnMs = 0;
     private drawPlanned = false;
+    /** The images given as SVG text (also the variants of templates) whose first drawing for this engine has not ended, with their `imageTurns` then. */
+    private firstDrawings = new globalThis.Map<string, {turn: number}>();
+    /** The names of the images that the engine that runs now was given. */
+    private engineImages = new Set<string>();
+    /** The `idle` of the engine that waits for them, and the end of that wait, 10 s after the first `idle` that it held (`null`: that time is over, and no `idle` has fired since). */
+    private idleLater?: EngineEvent;
+    private imageDeadline?: ReturnType<typeof setTimeout> | null;
+    /**
+     * Whether the report `e` waits for the first drawing of an image; it is then run again by `idleAgain` (#4980). A new
+     * engine (a restart, a fall back) draws each image for the first time again. A later change of the image does not count
+     * (another turn: also a removal), so that an image that changes all the time does not keep the map from `load` and
+     * `idle`. The deadline is for all images together: a browser can fail to finish one, and new variants of a template can
+     * keep coming. After it, no image holds a report until an `idle` has fired (`endImageWait`): the engine can need more
+     * reports, when commands follow each other.
+     */
+    private holdsForImages(e: EngineEvent) {
+        if (this.imageDeadline !== null) for (const [name, {turn}] of this.firstDrawings) if (this.imageTurns.get(name) === turn) {
+            this.idleLater = e;
+            this.imageDeadline ??= setTimeout(() => { this.imageDeadline = null; this.firstDrawings.clear(); this.idleAgain(); }, 10000);
+            return true;
+        }
+        this.idleLater = undefined;
+        return false;
+    }
+    private endImageWait() {
+        clearTimeout(this.imageDeadline!);
+        this.imageDeadline = this.idleLater = undefined;
+    }
+    /** (An image that was drawn is a new command: the engine reports `idle` after it, and the report that waited is then old.) */
+    private idleAgain() { if (this.idleLater) this.onEngineEvent(this.idleLater); }
     /**
      * Runs `draw` now if the drawings of images since the last frame have taken less than DRAW_BUDGET ms, or else in
      * a later frame. The drawings keep their order. (A zoom loads many images at once: one task drew up to 22 of them,
@@ -530,6 +560,7 @@ export class Map {
     private firstChange?: StyleChange;
     private async start() {
         const o = this.options;
+        this.endImageWait(); // (of the engine before, when this is a restart)
         if (!o.style) return; // the style comes later, with setStyle
         // (`setStyle` during this request gives another style: that one is fetched, and this answer is not used.)
         // The workers start now, at the same time as the request for the style: each is a download of its own.
@@ -651,6 +682,7 @@ export class Map {
                 this.canvas = fresh;
                 // (The input listens again at once: a click while the engine chunk loads is not lost. The commands that it sends wait in the queue.)
                 this.ready = false;
+                this.engineImages.clear();
                 this.moveInput();
                 // The commands that the page sent so far went to the worker, which does not answer them. Until the new
                 // engine runs, commands wait. It then gets the style as it is now, and what `resend` sends.
@@ -672,8 +704,7 @@ export class Map {
                     // (`putImage` and not `addImage`: an image of the style stays one in the compat entry; #853.)
                     // (The new engine can build tiles before it has the slots of the templates: they are given as new,
                     // so that those tiles are built again; #882.)
-                    this.templates.clear();
-                    for (const [name, [source, options]] of this.imageInputs) this.putImage(name, source, options);
+                    this.imagesAgain();
                     // (The worker drew nothing, so an animation that the page started went nowhere; #777.)
                     this.resumeEase();
                 }, error => this.fire('error', {error}));
@@ -726,6 +757,25 @@ export class Map {
     private movingToMain = false;
     /** What addImage was given, by name: a restart sends the images again. */
     protected imageInputs = new globalThis.Map<string, [Parameters<Map['addImage']>[1], ImageOptions]>();
+    /** The images that `imagesAgain` gave, without those that failed. */
+    private givenAgain = new globalThis.Map<string, Promise<unknown>>();
+    /**
+     * Gives the images to a new engine, all at the same time (#5058). One that fails fires `error` and the others go on. A newer
+     * image of the same name that the page has given and that still loads replaces the one given here when it is loaded.
+     */
+    private imagesAgain() {
+        const slots = new Set(this.templates.keys());
+        this.templates.clear(); // (given as new; #882)
+        // (A template that the page has replaced by an image that still loads is not given.)
+        return Promise.all([...this.imageInputs].filter(([name, [source]]) => slots.has(name) || !(isSVG(source) && templateSlots(source).length)).map(([name, input]) => {
+            const put = this.putImage(name, input[0], input[1], undefined, undefined, input);
+            this.givenAgain.set(name, put);
+            return put.catch(error => {
+                if (this.givenAgain.get(name) === put) this.givenAgain.delete(name);
+                if (!this.removed) this.fire('error', {error});
+            });
+        }));
+    }
     /**
      * Starts the engine again on a new canvas, with the camera, style, images, markers and state that the map has now.
      * This is how the map recovers when the browser takes the WebGL context away, which phones do to save memory.
@@ -751,7 +801,7 @@ export class Map {
             this.tilePool?.release();
             this.tilePool = undefined; // (a `remove` during the start below must not give the same workers back again)
             this.ready = false; this.queue = []; this.tilesLoaded = this.onlyJumps = false; this.seq = this.nonJumpSeq = 0; this.buffer = undefined; this.jumped = 0; this.beganAt = 0; this.turned = this.reported = 0;
-            this.loadedSources.clear(); this._sourcesChanged?.(); // (the new engine has no tiles)
+            this.loadedSources.clear(); this._sourcesChanged?.(); this.engineImages.clear(); // (the new engine has no tiles and no images)
             const fresh = this.canvas.cloneNode() as HTMLCanvasElement, tr = this.tr;
             this.canvas.replaceWith(fresh);
             this.canvas = fresh;
@@ -765,8 +815,7 @@ export class Map {
             this.restyle(true);
             this.atRest = this.eased ? undefined : this.seq;
             this.resumeEase();
-            this.templates.clear(); // (as after a fall back; #882)
-            for (const [name, [source, options]] of this.imageInputs) await this.putImage(name, source, options);
+            await this.imagesAgain();
             for (const p of asked) if (p.sent && [...this.pending.values()].includes(p)) this.post(p.sent);
             if (!quiet) this.contextRestored();
             if (__DEV__) this.note('restart() ended', {renderer: this.renderer, drew: this.drew});
@@ -1192,6 +1241,9 @@ export class Map {
             // (A report from before the last command: the engine sends another after that command.)
             // (While a style of `setStyle` loads, the map is not idle: its `idle` comes after that style; #1167.)
             if (e.seq !== this.seq && (this.isLoaded || e.seq < this.nonJumpSeq) || this.restyled !== this.restyles || this.resolved?.waiting || this.styleLoading || this.holdIdle()) return;
+            // (Images are part of the picture. With slow frames, `idle` fired after each of them. This line holds `load` and
+            // `idle`; the map does not wait for the file of an image that has a URL.)
+            if (this.holdsForImages(e)) return;
             // An engine in a worker sends `idle` in a task after the one that sent its frame to the page (see `frame` in
             // engine.ts; #555). The page does not wait for its own next frame: those frames can come 100 to 1,500 ms late
             // (WebGL in software on a loaded machine), and a timer of 100 ms then fired `idle` (#3901). The canvas of the page
@@ -1235,7 +1287,7 @@ export class Map {
             }
             // (As in MapLibre GL JS, a video that plays, or a canvas source that plays, keeps the map from `idle`. A pause sends a frame, and then `idle` fires.)
             if (this.queryStale.size) { this.queryStale.clear(); this.staleCleared(); }
-            if (!this.videos || !this.videos.playing()) this.fire('idle');
+            if (!this.videos || !this.videos.playing()) { this.endImageWait(); this.fire('idle'); }
             this.settled = true; this.pause();
         } else if (e.type === 'heights') {
             if (e.grid) this.heights.set(e.key, e.grid); else this.heights.delete(e.key);
@@ -1261,7 +1313,9 @@ export class Map {
             if (e.turn !== this.engineTurn || this.reloadPending) return;
             // A variant of an SVG template: the name has the values of the slots (see `buildTile`).
             // (Such a name is not a name of the style: the page hears nothing of it, also when the template is gone.)
-            const [image, ...values] = e.name.split(VARIANT), template = this.templates.get(image);
+            const [image, ...values] = e.name.split(VARIANT), template = this.templates.get(image), given = this.givenAgain.get(e.name);
+            // (After a restart the engine has this image, or it is on its way. The resolver is asked only when it fails.)
+            if (given) { given.catch(() => { if (!this.removed) this.onEngineEvent(e); }); return; }
             if (template || values.length) { if (template && values.length) this.addVariant(e.name, image, template, values); return; }
             // Give the resolver the first chance to supply the image; the event is for anything it leaves unresolved.
             // (A later name of a `coalesce` (`later`) fires no event: the resolvers of the entries give only an image of the style for it.)
@@ -2545,14 +2599,28 @@ export class Map {
     /**
      * `variant`: the image is one variant of a template, and the function says whether its template is still the one
      * that the map has. A variant is not an image that the page added, and it is not looked at for slots.
+     * `again`: the entry of `imageInputs` that a new engine gets (`imagesAgain`). It is no change of the image, so it does not
+     * stop a newer one that loads, and it is too late when that one is stored.
      */
-    protected async putImage(name: string, source: Parameters<Map['addImage']>[1], options: ImageOptions, variant?: () => boolean, update?: boolean): Promise<this> {
+    protected putImage(name: string, source: Parameters<Map['addImage']>[1], options: ImageOptions, variant?: () => boolean, update?: boolean, again?: [unknown, unknown]): Promise<this> {
+        const first = again || !this.engineImages.has(name);
+        const put = this.loadImageOf(name, source, options, variant, update, again);
+        this.engineImages.add(name);
+        if (first && isSVG(source)) {
+            const drawing = {turn: this.imageTurns.get(name)!};
+            this.firstDrawings.set(name, drawing);
+            const done = () => { if (this.firstDrawings.get(name) === drawing) this.firstDrawings.delete(name); this.idleAgain(); };
+            put.then(done, done);
+        }
+        return put;
+    }
+    private async loadImageOf(name: string, source: Parameters<Map['addImage']>[1], options: ImageOptions, variant?: () => boolean, update?: boolean, again?: [unknown, unknown]): Promise<this> {
         if (!update) this.sendUpdates();
         this.checkPixels(name, source);
         let drawable: CanvasImageSource | undefined, width = options.width, height = options.height, sourceWidth = 0, w = 0, h = 0;
-        const turn = this.imageTurn(name);
+        const turn = again ? 0 : this.imageTurn(name), late = () => this.removed || (again ? this.imageInputs.get(name) !== again : this.imageTurns.get(name) !== turn);
         if (!variant) {
-            const slots = typeof source === 'string' && source.trimStart().startsWith('<') ? templateSlots(source) : [], before = this.templates.get(name);
+            const slots = isSVG(source) ? templateSlots(source) : [], before = this.templates.get(name);
             if (slots.length) {
                 this.templates.set(name, {svg: source as string, options, slots, count: 0});
                 this.imageNames.add(name);
@@ -2565,7 +2633,7 @@ export class Map {
         if (typeof source === 'string') {
             const img = new Image();
             let pic: HTMLImageElement | ImageBitmap = img, vector = true;
-            if (source.trimStart().startsWith('<')) {
+            if (isSVG(source)) {
                 const [w, h] = svgSize(source);
                 width ??= w; height ??= h;
                 img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(sizedSVG(source, width, height));
@@ -2592,7 +2660,7 @@ export class Map {
             }
             if (pic === img) try { await img.decode(); } finally { if (img.src.startsWith('blob:')) URL.revokeObjectURL(img.src); }
             // (While the image loaded, the map was removed, or the name got another image or was removed.)
-            if (this.removed || this.imageTurns.get(name) !== turn) return this;
+            if (late()) return this;
             sourceWidth = pic === img ? img.naturalWidth : pic.width;
             const sourceHeight = pic === img ? img.naturalHeight : pic.height;
             width ??= sourceWidth / (options.pixelRatio ?? 1); height ??= sourceHeight / (options.pixelRatio ?? 1);
@@ -2620,12 +2688,12 @@ export class Map {
         // (`pixels`). The read is in exact-pixels.ts, which loads only in such a browser (#431).
         if (drawable && canvasDistorted() && !exact) {
             exact = await import('../tiles/exact-pixels.ts');
-            if (this.removed || this.imageTurns.get(name) !== turn) return this;
+            if (late()) return this;
         }
         const store = () => this.storeImage(name, source, options, !variant, update, drawable, width!, height!, sourceWidth, w, h);
         // An image that was loaded waits for its turn to be drawn: during a zoom, the variants of templates and the
         // images of a resolver load many at once (#4541). Pixels, a canvas or a bitmap are stored in this call.
-        return typeof source === 'string' ? this.budgeted(() => this.removed || this.imageTurns.get(name) !== turn || variant?.() === false ? this : store()) : store();
+        return typeof source === 'string' ? this.budgeted(() => late() || variant?.() === false ? this : store()) : store();
     }
     /** Reads the pixels of an image that `putImage` has loaded and sends them to the engine. `added`: the page added the image (it is not a variant). */
     private storeImage(name: string, source: Parameters<Map['addImage']>[1], options: ImageOptions, added: boolean, update: boolean | undefined, drawable: CanvasImageSource | undefined, width: number, height: number, sourceWidth: number, w: number, h: number) {
@@ -2648,7 +2716,7 @@ export class Map {
     /** Removes an image that `addImage` added. */
     removeImage(name: string) {
         this.sendUpdates();
-        this.imageTurn(name); this.imageNames.delete(name); this.imageInputs.delete(name);
+        this.imageTurn(name); this.givenAgain.delete(name); this.imageNames.delete(name); this.imageInputs.delete(name);
         if (this.templates.delete(name)) this.sendTemplates(name, true);
         this.post({type: 'removeImage', name});
         return this;
@@ -3540,6 +3608,7 @@ export class Map {
         for (const fn of this.inputCleanup) fn();
         this.tilePool?.release();
         this.drawQueue = [];
+        this.endImageWait();
         this.observer?.disconnect();
         this.viewWatch?.disconnect();
         for (const fn of this.cleanup) fn();
@@ -3583,6 +3652,8 @@ function paddingOf(p: PaddingInput): [number, number, number, number] {
 
 /** The largest number of variants of one SVG template that a map draws. The values come from data, and the texture of the images has a fixed size. */
 const MAX_VARIANTS = 1000;
+/** Whether an image is given as the text of an SVG document (and not as a URL). */
+const isSVG = (source: unknown): source is string => typeof source === 'string' && source.trimStart().startsWith('<');
 /** The time in ms that the loaded images (variants of templates, images of a resolver) may take to draw between two frames (#4541). */
 const DRAW_BUDGET = 2;
 /** The largest picture, in bytes, that an SVG image (a template or a marker) takes into itself (#4073). */
