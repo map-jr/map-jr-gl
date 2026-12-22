@@ -5236,16 +5236,17 @@ for (const renderer of renderers) {
         check(`[${renderer}] variants of a template that load at once are drawn within a budget of time per frame (#4541)`,
             burst.reduce((sum, n) => sum + n, 0) === 24 && Math.max(...burst) <= 2, JSON.stringify(burst));
 
-        // #4980: `idle` waits for the variants that have loaded and wait for a later frame to be drawn. Each drawing takes
+        // #4980: `idle` waits for the variants that load or wait for a later frame to be drawn. Each drawing takes
         // 150 ms here, as a frame of WebGL in software can, so the map had the time to report `idle` between two of them.
-        // `idles` has the number of variants that were drawn at each `idle` after the first drawing. The last case takes
-        // the template away while its variants wait: nothing more is drawn, and `idle` still comes.
+        // `idles` has the number of variants that were drawn at each `idle` after the first drawing. The second case takes
+        // the template away while its variants wait: nothing more is drawn, and `idle` still comes. In the third case the
+        // variants finish to load 250 ms after each other, as in WebKit, which ends one `decode()` in each frame.
         const waiting = await page.evaluate(async () => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), c = t.host.unproject({x: 450, y: 300}), before = t.spec;
-            const proto = CanvasRenderingContext2D.prototype, draw = proto.drawImage, out = {};
-            let drawn = 0, idles = [];
+            const proto = CanvasRenderingContext2D.prototype, draw = proto.drawImage, decode = HTMLImageElement.prototype.decode, out = {};
+            let drawn = 0, idles = [], slow = 150;
             proto.drawImage = function (image, ...rest) {
-                if (String(image?.src).includes('waiting-4980')) { drawn++; for (const end = performance.now() + 150; performance.now() < end;); }
+                if (String(image?.src).includes('waiting-4980')) { drawn++; for (const end = performance.now() + slow; performance.now() < end;); }
                 return draw.call(this, image, ...rest);
             };
             const off = t.host.listen('idle', () => { if (drawn) idles.push(drawn); });
@@ -5268,15 +5269,23 @@ for (const renderer of renderers) {
                 t.host.update(t.spec = {...rest, style: t.style});
                 await until(() => idles.length);
                 out.dropped = {less: drawn < 8, idle: idles.length > 0};
+                let loads = 0;
+                slow = 0;
+                HTMLImageElement.prototype.decode = function () { return decode.call(this).then(() => String(this.src).includes('waiting-4980') ? wait(250 * ++loads) : undefined); };
+                show('loading');
+                await until(() => drawn === 8 && idles.length);
+                await wait(300);
+                out.loading = {drawn, idles};
             } finally {
-                proto.drawImage = draw; off();
+                proto.drawImage = draw; HTMLImageElement.prototype.decode = decode; off();
                 const {images: _, ...rest} = before;
                 t.host.update(t.spec = {...rest, style: t.style});
             }
             return out;
         });
-        check(`[${renderer}] idle waits for the variants of a template that wait to be drawn, and comes when they are not needed any more (#4980)`,
-            waiting.all.drawn === 8 && waiting.all.idles.length > 0 && waiting.all.idles.every(n => n === 8) && waiting.dropped.less && waiting.dropped.idle, JSON.stringify(waiting));
+        check(`[${renderer}] idle waits for the variants of a template that load or wait to be drawn, and comes when they are not needed any more (#4980)`,
+            waiting.all.drawn === 8 && waiting.all.idles.length > 0 && waiting.all.idles.every(n => n === 8) && waiting.dropped.less && waiting.dropped.idle
+                && waiting.loading.drawn === 8 && waiting.loading.idles.length > 0 && waiting.loading.idles.every(n => n === 8), JSON.stringify(waiting));
 
         // Icons that need no place among the labels are drawn from buffers of the tiles. The picture is the same as for
         // icons that are placed with the labels (a sort key makes the layer use that way). The style has no labels here:

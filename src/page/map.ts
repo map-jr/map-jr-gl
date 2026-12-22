@@ -338,8 +338,18 @@ export class Map {
     /** The time in ms that the drawings of images have taken since the last frame, and whether the next frame is awaited (`drawPlanned`). */
     private drawnMs = 0;
     private drawPlanned = false;
-    /** The `idle` of the engine that came while images waited in `drawQueue`. */
+    /** The images given as SVG text (also the variants of templates) that have not been drawn yet: they load, or wait in `drawQueue`. */
+    private svgWaits = 0;
+    /** The `idle` of the engine that came while images waited to be drawn. */
     private idleLater?: EngineEvent;
+    /**
+     * Runs the `idle` that waited, once no image waits. (An image that was drawn is a new command, and the engine reports
+     * `idle` after it: the report that waited is then old and does nothing. It counts when the images were not needed any more.)
+     */
+    private idleAgain() {
+        const e = this.idleLater;
+        if (e && !this.svgWaits && !this.drawQueue.length) { this.idleLater = undefined; this.onEngineEvent(e); }
+    }
     /**
      * Runs `draw` now if the drawings of images since the last frame have taken less than DRAW_BUDGET ms, or else in
      * a later frame. The drawings keep their order. (A zoom loads many images at once: one task drew up to 22 of them,
@@ -366,10 +376,7 @@ export class Map {
             if (this.removed) return;
             while (this.drawQueue.length && (document.hidden || this.drawnMs < DRAW_BUDGET)) this.drawQueue.shift()!();
             if (this.drawQueue.length || this.drawnMs) this.planDrawing();
-            // (An image that was drawn is a new command, and the engine reports `idle` after it: this report is then old and
-            // does nothing. It counts when the images that waited were not needed any more.)
-            const e = this.idleLater;
-            if (e && !this.drawQueue.length) { this.idleLater = undefined; this.onEngineEvent(e); }
+            this.idleAgain();
         };
         requestAnimationFrame(next); setTimeout(next, 200);
     }
@@ -534,6 +541,7 @@ export class Map {
     private firstChange?: StyleChange;
     private async start() {
         const o = this.options;
+        this.idleLater = undefined; // (of the engine before, when this is a restart)
         if (!o.style) return; // the style comes later, with setStyle
         // (`setStyle` during this request gives another style: that one is fetched, and this answer is not used.)
         // The workers start now, at the same time as the request for the style: each is a download of its own.
@@ -756,7 +764,7 @@ export class Map {
             for (const w of this.workers.splice(0)) w.terminate();
             this.tilePool?.release();
             this.tilePool = undefined; // (a `remove` during the start below must not give the same workers back again)
-            this.ready = false; this.queue = []; this.idleLater = undefined; this.tilesLoaded = this.onlyJumps = false; this.seq = this.nonJumpSeq = 0; this.buffer = undefined; this.jumped = 0; this.beganAt = 0; this.turned = this.reported = 0;
+            this.ready = false; this.queue = []; this.tilesLoaded = this.onlyJumps = false; this.seq = this.nonJumpSeq = 0; this.buffer = undefined; this.jumped = 0; this.beganAt = 0; this.turned = this.reported = 0;
             this.loadedSources.clear(); this._sourcesChanged?.(); // (the new engine has no tiles)
             const fresh = this.canvas.cloneNode() as HTMLCanvasElement, tr = this.tr;
             this.canvas.replaceWith(fresh);
@@ -1177,8 +1185,9 @@ export class Map {
             // (A report from before the last command: the engine sends another after that command.)
             // (While a style of `setStyle` loads, the map is not idle: its `idle` comes after that style; #1167.)
             if (e.seq !== this.seq && (this.isLoaded || e.seq < this.nonJumpSeq) || this.restyled !== this.restyles || this.resolved?.waiting || this.styleLoading || this.holdIdle()) return;
-            // (Images that wait to be drawn are part of the picture. With frames of 100 ms and more, `idle` fired after each of them.)
-            if (this.drawQueue.length) { this.idleLater = e; return; }
+            // (Images that wait to be drawn are part of the picture. With slow frames, `idle` fired after each of them. The map
+            // does not wait for the file of an image that has a URL.)
+            if (this.svgWaits || this.drawQueue.length) { this.idleLater = e; return; }
             // An engine in a worker sends `idle` in a task after the one that sent its frame to the page (see `frame` in
             // engine.ts; #555). The page does not wait for its own next frame: those frames can come 100 to 1,500 ms late
             // (WebGL in software on a loaded machine), and a timer of 100 ms then fired `idle` (#3901). The canvas of the page
@@ -2535,7 +2544,16 @@ export class Map {
      * `variant`: the image is one variant of a template, and the function says whether its template is still the one
      * that the map has. A variant is not an image that the page added, and it is not looked at for slots.
      */
-    protected async putImage(name: string, source: Parameters<Map['addImage']>[1], options: ImageOptions, variant?: () => boolean, update?: boolean): Promise<this> {
+    protected putImage(name: string, source: Parameters<Map['addImage']>[1], options: ImageOptions, variant?: () => boolean, update?: boolean): Promise<this> {
+        const put = this.loadImageOf(name, source, options, variant, update);
+        if (typeof source === 'string' && source.trimStart().startsWith('<')) {
+            this.svgWaits++;
+            const done = () => { this.svgWaits--; this.idleAgain(); };
+            put.then(done, done);
+        }
+        return put;
+    }
+    private async loadImageOf(name: string, source: Parameters<Map['addImage']>[1], options: ImageOptions, variant?: () => boolean, update?: boolean): Promise<this> {
         if (!update) this.sendUpdates();
         this.checkPixels(name, source);
         let drawable: CanvasImageSource | undefined, width = options.width, height = options.height, sourceWidth = 0, w = 0, h = 0;
