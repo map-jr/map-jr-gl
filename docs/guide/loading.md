@@ -256,20 +256,20 @@ The file of `@map-jr/map-jr-gl` is `map-jr-gl.js`, and the file of `@map-jr/map-
 into the files of the application and preloads them itself. The worker file is not a module of the page, so
 `modulepreload` does not apply to it.
 
-The map requests the worker file and the style when the page script runs. In Chrome and other Chromium browsers, these
-links start both requests with the page, and connect to the server of the tiles:
+The map requests the style when the page script runs, and it connects to the server of the tiles after that. These
+links start both with the page:
 
 ```html
-<link rel="preload" as="fetch" crossorigin href="/assets/map-jr-gl-worker.js">
 <link rel="preload" as="fetch" crossorigin href="https://styles.map-jr.org/1/elevation-zero.json">
 <link rel="preconnect" crossorigin href="https://tiles.openfreemap.org">
 ```
 
-Write each URL as the map requests it: the URL of the worker file that the map uses, and the `style` of the description.
-On a Galaxy S21 with an empty cache, a map of Paris was idle after 1.65 s with these links, and after 1.77 s with the
-`modulepreload` links alone.
-On an iPhone 12 mini they saved no time: Safari downloads the worker file a second time when the map asks for it before
-the preload has finished.
+Write the URL of the style as the description has it. In Chrome on a Galaxy S21 with an empty cache and a slow connection
+(150 ms of latency, 1.5 MB/s), a map of Paris was idle after 2.23 s with these links, and after 2.42 s with the
+`modulepreload` links alone. In Safari on an iPhone 12 mini they saved no time.
+
+Do not preload the worker file. The map requests it as soon as the page script runs, a link for it saved no time that
+could be measured on either phone, and Safari downloads the file twice.
 
 ## Load one file
 
