@@ -10,7 +10,9 @@ import {demUnpack, type DemEncoding} from '../tiles/elevation.ts';
 import {lineMiddle, BASELINE, EM, SDF_BUFFER, SDF_RADIUS, type GlyphAtlas} from '../labels/text.ts';
 
 // (The build writes `L(0)` for `layout(location=0) in`: scripts/minify-shaders.mjs.)
-const HEAD = '#version 300 es\n#define L(n) layout(location=n) in\nprecision highp float;\n';
+// (`precision highp int`: a fragment shader has integers of 16 bits by default. The distance field of the glyphs and the hash of the
+// stars need 32, and phones and WebKit on Linux do cut them: #4181, #4607, #5125.)
+export const HEAD = '#version 300 es\n#define L(n) layout(location=n) in\nprecision highp float;precision highp int;\n';
 /** Shared by the map-space programs: u_matrix takes tile units (and meters of height) to clip space. */
 export const VS_COMMON = `uniform mat4 u_matrix; uniform vec2 u_view;
 #ifdef GLOBE
@@ -469,8 +471,7 @@ void main() {
 void main() { v_src = a_v.zw; v_box = a_box; v_res = int(a_res); gl_Position = vec4(a_v.xy / u_size * 2.0 - 1.0, 0.0, 1.0); }`, `
 uniform sampler2D u_cov; uniform vec2 u_cover; in vec2 v_src; flat in vec4 v_box; flat in int v_res;
 #ifdef ROW
-// The bits of a float need 32 bits. With the default mediump, the Adreno 660 lost the high bits and every label had a gray box (#4607).
-out highp uvec2 h; vec4 o;
+out uvec2 h; vec4 o;
 #else
 uniform highp usampler2D u_row; out vec4 o;
 #endif

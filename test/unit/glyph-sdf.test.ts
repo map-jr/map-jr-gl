@@ -3,7 +3,7 @@
 // with a few new words of Arabic held the GPU of an iPhone 12 mini so long that the next frame came 40 to 50 ms after it.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {SHADERS} from '../../src/engine/gl.ts';
+import {HEAD, SHADERS} from '../../src/engine/gl.ts';
 
 test('the distance field of canvas glyphs searches a row in one pass and a column in the next (#4563)', () => {
     assert.ok(SHADERS.glyphRow, 'the first pass has a program: glyphRow');
@@ -18,11 +18,14 @@ test('the distance field of canvas glyphs searches a row in one pass and a colum
     assert.doesNotMatch(sdfFs, /8 \* r/);
 });
 
-test('the row pass keeps all 32 bits of the distance on GPUs with 16-bit mediump integers (#4607)', () => {
-    const row = SHADERS.glyphRow[1];
-    const output = /\bout highp uvec2 (\w+);/.exec(row);
-    assert.ok(output, 'the row texture needs a high precision integer output');
-    assert.ok(row.includes(`${output[1]} = uvec2(floatBitsToUint(best), floatBitsToUint(inner))`));
+// The first pass writes the bits of a float, and the second reads them into a variable. A GPU can keep a medium precision
+// integer, the default of a fragment shader, in 16 bits: then each label had a gray box (#4607), or was a row of blocks (#5125).
+test('both passes keep all 32 bits of the distance on GPUs with 16-bit mediump integers (#4607, #5125)', () => {
+    assert.match(HEAD, /^precision highp float;\s*precision highp int;$/m);
+    const row = SHADERS.glyphRow[1], output = /\bout uvec2 (\w+);/.exec(row);
+    assert.ok(output && row.includes(`${output[1]} = uvec2(floatBitsToUint(best), floatBitsToUint(inner))`));
+    // No shader sets another precision for its integers, or for one of them.
+    for (const [name, pair] of Object.entries(SHADERS)) for (const text of pair) assert.doesNotMatch(text.replace(/\/\/.*/g, ''), /\b(mediump|lowp)\b/, name);
 });
 
 // In SwiftShader the search of the square around each covered pixel cost about 2 ms per glyph drawn at 48 px, and the
