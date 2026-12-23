@@ -1914,8 +1914,10 @@ export class Engine {
      * the page (`watch` in map.ts). The main thread is paced by the browser (56 frames in the same ease) and needs no
      * fence. Chromium paces the frames of a worker too, and there the fence passed late: a worker map that got new data
      * in each frame drew 6 to 10 frames in a second instead of 38 to 53.
-     * The fence of `fenceUp` goes in at the start of a frame, so a frame waits for the frame two before it. A fence that
-     * has not passed after 1 s is dropped, so that a fence that never passes does not stop the map.
+     * The fence of `fenceUp` goes in before the drawing of a frame, so a frame waits for the frame two before it. A frame
+     * that draws nothing (`hold`) gets no fence: on Windows such a fence did not pass, because nothing after it sent the
+     * queue to the GPU, and a map with 3D terrain drew its first frame a second or more later (#4991). A fence that has
+     * not passed after 1 s is dropped, so that a fence that never passes does not stop the map.
      */
     private fence?: WebGLSync | null = typeof document === 'undefined' && /Firefox\//.test(navigator.userAgent) ? null : undefined;
     private fenceAt = 0;
@@ -2512,7 +2514,6 @@ export class Engine {
     // A frame has one time, the time at its start, as in MapLibre GL JS: the camera of a follow and the live point that it
     // follows are placed at it (#4512). The time of `requestAnimationFrame` is earlier by the callbacks that ran before this one.
     private frame() {
-        this.fenceUp();
         const tr = this.tr, frameNo = ++this.frameNo, began = performance.now(), now = began, skipPre = this.skipPreFrame, frozen = this.frozen, clockAt = frozen ?? began;
         if (this.terrainPart && !this.terrainCode && this.renderer.linked('terrain')) this.terrainCode = this.terrainPart;
         this.skipPreFrame = false;
@@ -3142,6 +3143,7 @@ export class Engine {
         const [live, playing] = this.anim?.liveFrame.call(this, clockAt, tr, items, ground) ?? [];
         // (The icons and the text of the symbol layers of live sources join the labels: see `liveLabels`, #4357.)
         if (live) this.anim!.liveLabels.call(this, tr, live, labels);
+        if (!hold) this.fenceUp();
         const behind = hold || this.renderer.render({live, anim: this.anim, tr, layers: this.layers, items, labels, gridTiles, atlas: this.atlas, clock: clockAt, icon: this.pattern, light: this.style.light, sky: globeScene && this.globeName !== 'globe' ? undefined : this.style.sky, moving: settling, glide: settling || followed, globe: globeScene, layerCode: this.layerCode, spaceCode: this.spaceCode,
             // (Past the time limit and still unplaced: draw the ground flat, with its draped layers, rather than raise
             // terrain around a camera in the wrong place; #2589.)

@@ -121,6 +121,8 @@ const workerPatchScript = ([patch, inPage]) => {
 };
 // Makes each worker that the page starts unable to get WebGL, as NO_WORKER_WEBGL=1 does, for one page (#3805).
 export const noWorkerWebGLOn = page => page.addInitScript(workerPatchScript, [noWorkerWebGL, false]);
+// Runs the script `patch` at the start of each classic worker that the page starts, for one page (#4991).
+export const patchWorkersOn = (page, patch) => page.addInitScript(workerPatchScript, [patch, false]);
 function withWorkerPatch(browser, patch, inPage) {
     const script = workerPatchScript;
     const newContext = browser.newContext.bind(browser);
