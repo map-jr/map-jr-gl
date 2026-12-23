@@ -86,7 +86,7 @@ type Player = ReturnType<typeof playVideo> | ReturnType<typeof playCanvas>;
 /** The players of the video and canvas sources of one map, by source id. */
 export class Videos {
     private players = new Map<string, {key: unknown; player: Player}>();
-    constructor(private sources: () => Record<string, any>, private base: () => string, private send: (source: string, frame: ImageBitmap) => void,
+    constructor(private sources: () => Record<string, any>, private base: (spec: object) => string, private send: (source: string, frame: ImageBitmap) => void,
         private fail: (error: Error) => void, private edit: (fn: () => void) => unknown) {}
     /**
      * Starts a player for each new video or canvas source, and stops the players of the sources that are gone, or that
@@ -101,7 +101,7 @@ export class Videos {
             if (!key || this.players.has(id)) continue;
             const send = (image: ImageBitmap) => this.players.get(id) === v ? this.send(id, image) : image.close();
             let player: Player;
-            if (spec.type === 'video') player = playVideo(id, spec.urls.map((u: string) => new URL(u, this.base()).href), send, this.fail);
+            if (spec.type === 'video') player = playVideo(id, spec.urls.map((u: string) => new URL(u, this.base(spec)).href), send, this.fail);
             else {
                 const canvas = typeof key === 'string' ? document.getElementById(key) : key;
                 if (!(canvas instanceof HTMLCanvasElement)) { this.fail(new Error(typeof key === 'string' ? `[map-jr-gl] E11452 The canvas source "${id}": the page has no <canvas> with the id "${key}". Give the id of a <canvas> of the page, or the element.` : `[map-jr-gl] E21452 The canvas source "${id}": "canvas" is not a <canvas> element. Give the id of a <canvas> of the page, or the element.`)); continue; }

@@ -45,6 +45,52 @@ export default async function pagesRestart() {
         await page.close();
     }
 
+    // A style from another origin (#5094). A relative URL that the application gives to the compat entry belongs to the page,
+    // and one of the style to the style, also after `setStyle` with `transformStyle` and after a lost context.
+    {
+        const page = await browser.newPage({viewport: {width: 600, height: 400}});
+        const asked = [], other = origin.replace('localhost', '127.0.0.1');
+        await page.route(u => u.pathname.startsWith('/p5094/'), r => {
+            const u = new URL(r.request().url()), style = u.pathname.endsWith('style.json');
+            if (!style) asked.push(`${u.origin === origin ? 'page' : 'style'}:${u.pathname.slice(7)}`);
+            return r.fulfill({headers: {'access-control-allow-origin': '*'}, json: style ? {version: 8, sources: {own: {type: 'geojson', data: 'own'}}, layers: [{id: 'own', type: 'circle', source: 'own'}]} : {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}).catch(() => {});
+        });
+        await page.goto(`${origin}/bench`);
+        const result = await page.evaluate(async other => {
+            const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const circle = id => ({id, type: 'circle', source: id}), url = n => `/p5094/${n}`, style = `${other}/p5094/style.json`;
+            const map = new Map({renderer: 'main', attributionControl: false, style,
+                container: document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:99'}))});
+            const idle = () => new Promise(r => { map.once('idle', r); setTimeout(r, 15000); });
+            const found = async () => [...new Set((await map.queryRenderedFeatures([150, 100])).map(f => f.source))].sort().join();
+            await idle();
+            map.addSource('add', {type: 'geojson', data: url('add')});
+            map.addSource('set', {type: 'geojson', data: {type: 'FeatureCollection', features: []}});
+            map.addLayer(circle('add'));
+            map.addLayer(circle('set'));
+            map.addLayer({id: 'inline', type: 'circle', source: {type: 'geojson', data: url('inline')}});
+            map.getSource('set').setData(url('set'));
+            await idle();
+            const added = await found(), given = map.getStyle().sources.add.data;
+            const loaded = new Promise(r => map.once('style.load', r));
+            map.setStyle(`${style}?next`, {transformStyle: (before, next) => ({...next, sources: {...next.sources, add: before.sources.add, transform: {type: 'geojson', data: url('transform')}}, layers: [...next.layers, circle('add'), circle('transform')]})});
+            await loaded;
+            await idle();
+            const switched = await found();
+            const restored = new Promise(r => map.once('webglcontextrestored', r));
+            map.getCanvas().getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
+            await restored;
+            await idle();
+            const out = {added, given, switched, restarted: await found()};
+            map.remove();
+            return out;
+        }, other);
+        const got = [...new Set(asked)].sort().join(), want = 'page:add,page:inline,page:set,page:transform,style:own';
+        check('[main] a relative URL of the application belongs to the page when the style comes from another origin, also after a new style and a lost context (#5094)',
+            result.added === 'add,inline,own,set' && result.switched === 'add,own,transform' && result.restarted === result.switched && result.given === '/p5094/add' && got === want, JSON.stringify({result, asked}));
+        await page.close();
+    }
+
     // `refreshExpiredTiles: false` of the compat entry keeps a tile when it expires, as in MapLibre GL JS 6.17, and warns
     // nothing (#687). The other map on the same page has the default and requests its tile with `max-age=1` again.
     if (renderers.includes('main')) {

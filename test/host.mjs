@@ -1250,6 +1250,35 @@ for (const renderer of renderers) {
             && String(relative.destroyed.err).startsWith('[map-jr-gl] E24438')
             && [relative.failed, relative.failedAgain].every(r => String(r.err).startsWith('[map-jr-gl] E34438')), JSON.stringify({relative, asked: demAsked.slice(0, 4)}));
 
+        // #5094: with a style from another origin, a relative URL in `sources` and in `data` of the description belongs to the
+        // page. A relative URL of the style belongs to the style, also for a key of `data` that names a source of the style.
+        const asked5094 = [], other = origin.replace('localhost', '127.0.0.1');
+        await page.route(u => u.pathname.startsWith('/p5094/'), r => {
+            const u = new URL(r.request().url()), style = u.pathname.endsWith('style.json');
+            if (!style) asked5094.push(`${u.origin === origin ? 'page' : 'style'}:${u.pathname.slice(7)}`);
+            return r.fulfill({headers: {'access-control-allow-origin': '*'}, json: style ? {version: 8, sources: {own: {type: 'geojson', data: 'own'}}, layers: [{id: 'own', type: 'circle', source: 'own'}]} : {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}});
+        });
+        const found5094 = await page.evaluate(async ({renderer, other}) => {
+            const circle = id => ({id, type: 'circle', source: id}), out = [];
+            const spec = {style: `${other}/p5094/style.json`, renderer, attribution: false, sources: {s: {type: 'geojson', data: '/p5094/sources'}}, layers: [circle('s'), circle('d')], data: {d: '/p5094/data'}};
+            const map = window.t.lib.createMap(document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:100'})), spec);
+            const found = async () => {
+                await window.t.idle(map);
+                out.push((await map.queryFeatures({x: 150, y: 100})).map(f => f.source).sort().join());
+            };
+            try {
+                await found();
+                map.update({...spec, sources: {s: {type: 'geojson', data: '/p5094/sources2'}}, data: {d: '/p5094/data2', own: '/p5094/own-data'}});
+                await new Promise(r => setTimeout(r, 300));
+                await found();
+            } finally { map.destroy(); map.getContainer?.().remove(); }
+            return out;
+        }, {renderer, other});
+        await page.unroute(u => u.pathname.startsWith('/p5094/'));
+        const want5094 = ['page:data', 'page:data2', 'page:own-data', 'page:sources', 'page:sources2', 'style:own'];
+        check(`[${renderer}] a relative URL in "sources" and "data" belongs to the page when the style comes from another origin (#5094)`,
+            found5094.join(' ') === 'd,own,s d,own,s' && [...new Set(asked5094)].sort().join() === want5094.join(), JSON.stringify({found5094, asked5094}));
+
         // 3b. `projection` of the description (#463): it takes the place of the projection of the style, `null` gives the
         // projection of the style back, the same content does nothing, and the control `globe()` switches it.
         const projection = await page.evaluate(async renderer => {

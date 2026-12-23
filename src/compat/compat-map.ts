@@ -10,7 +10,7 @@ import {Evented} from '../page/evented.ts';
 import {zoomCurveErrors, unknownMapOption, fontsMistake, mistake} from '../page/mistakes.ts';
 import {httpError, withCode} from '../tiles/requests.ts';
 import {defaults as loadDefaults} from '../page/loader.ts';
-import {absolute, LAYER_TYPES} from '../style/resolve.ts';
+import {absolute, baseOf, fromPage, LAYER_TYPES} from '../style/resolve.ts';
 import type {SpriteInput} from '../page/host.ts';
 import {Transform, demLevel, clamp, MIN_TILE_SIZE, lodZoom, sides, toLngLat, globenessAt, TILE_SIZE, FOV, EARTH_CIRCUMFERENCE, type LngLatLike} from '../geo/geo.ts';
 import {LngLat, LngLatBounds, lngLat, boundsOf, type LngLatBoundsInput} from '../geo/lnglat.ts';
@@ -1388,7 +1388,7 @@ export class Map extends CoreMap {
         if (!/^(vector|raster)/.test(type)) return spec === this.rawStyle?.sources[id] ? {...spec, ...more} : Object.assign(spec, more);
         const set = (k: string, v: unknown, ok: boolean) => {
             if (!ok) throw new Error(k === 'url' ? `[map-jr-gl] E255 getSource("${id}").setUrl(url): "url" must be a string.` : `[map-jr-gl] E10255 getSource("${id}").setTiles(tiles): "tiles" must be an array of URL strings.`);
-            this.editStyle(s => { const src = s.sources[id]; if (src) delete src.url, delete src.tiles, src[k] = Array.isArray(v) ? [...v] : v; });
+            this.editStyle(s => { const src = s.sources[id]; if (src) delete src.url, delete src.tiles, src[k] = Array.isArray(v) ? [...v] : v, fromPage(src); });
             return source;
         };
         const {minzoom, maxzoom, tiles} = this.resolved?.sources[id] ?? {};
@@ -1447,7 +1447,7 @@ export class Map extends CoreMap {
         if (kept?.from === spec.data) return kept!.data;
         const entry: {from: string; data?: object} = {from: spec.data};
         this.geoKept.set(id, entry);
-        Promise.all([this.fetchAs('Source')(absolute(spec.data, this.styleBase)).then(r => r.json()), import('./sync-query.ts')]).then(([data, m]) => {
+        Promise.all([this.fetchAs('Source')(absolute(spec.data, baseOf(spec, this.styleBase))).then(r => r.json()), import('./sync-query.ts')]).then(([data, m]) => {
             entry.data = data; this.syncQuery = m;
             for (const type of ['sourcedata', 'data']) this.fire(type, {dataType: 'source', sourceId: id, isSourceLoaded: true, sourceDataType: 'content'});
         }, () => {});

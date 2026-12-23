@@ -6,7 +6,7 @@ import type {FilterSpecification} from '../compat/compat-types.ts';
 import {projectionWait} from './projection-stubs.ts';
 import {MAX_PITCH, aboveSeaLevel, MERCATOR, Transform, bezier, fitBox, addTurnSample, turnInertia, flatName, flats, globeStops, typeOf, groundHeight, inertiaSpan, pinchInertia, heightsChanged, mercX, mercY, projectionOf, sides, toLngLat, type HeightGrid, type LngLatLike} from '../geo/geo.ts';
 import type {PreparedSource} from '../tiles/geojson.ts';
-import {DEFAULT_FONT, absolute, derefLayers, fontFaces, keep, kept, resolveStyle, type FontFaces, type ResolvedStyle} from '../style/resolve.ts';
+import {DEFAULT_FONT, absolute, baseOf, fromApp, fromPage, derefLayers, fontFaces, keep, kept, resolveStyle, type FontFaces, type ResolvedStyle} from '../style/resolve.ts';
 import {layerRules} from '../engine/rules.ts';
 import {canvasDistorted} from '../tiles/distorted.ts';
 import type {CameraOptions, Command, EngineEvent, FontSource} from '../engine/engine.ts';
@@ -599,7 +599,7 @@ export class Map {
         this.starting = false;
         // (The map can be removed during each `await` of this method. What this start acquired is then given back.)
         if (this.removed) { giveBack(); return; }
-        this.rawStyle = deref(this.firstChange?.(undefined, raw) ?? raw);
+        this.rawStyle = deref(this.transformed(this.firstChange, undefined, raw));
         // (A restart of the engine starts from the style as it is then, and keeps the fades of its sources.)
         this.sourceFade ??= this.loadedFades(this.rawStyle);
         // The parts of the worker that the style needs load now, while the worker file loads (#79).
@@ -1916,7 +1916,7 @@ export class Map {
         this.videos = 0;
         import('./video.ts').then(m => {
             if (this.removed) return;
-            (this.videos = new m.Videos(() => this.removed ? {} : this.rawStyle?.sources ?? {}, () => this.styleBase,
+            (this.videos = new m.Videos(() => this.removed ? {} : this.rawStyle?.sources ?? {}, spec => baseOf(spec, this.styleBase)!,
                 (source, image) => this.ready ? this.post({type: 'frame', source, image}, [image]) : image.close(),
                 error => this.fire('error', {error}), fn => this.editStyle(fn))).sync();
         }, error => this.fire('error', {error}));
@@ -2297,7 +2297,11 @@ export class Map {
      */
     private async loadStyle(style: unknown) {
         let made: any;
-        if (typeof style !== 'string') made = plain(style);
+        if (typeof style !== 'string') {
+            made = plain(style);
+            // (A restart gives the style as an object: the copies of its sources keep their mark.)
+            for (const id in made?.sources) if (fromApp.has((style as any).sources[id])) fromPage(made.sources[id]);
+        }
         else {
             const res = await this.fetchAs('Style')(style);
             // E63: The map reads the style from the URL that the option `style` (or `setStyle()`) gives, and the server answered with a
@@ -2307,6 +2311,16 @@ export class Map {
             made = await readJSON(res, MAX_JSON_BYTES, 'style', style);
         }
         if (!Array.isArray(made?.layers)) throw new Error('[map-jr-gl] E539 The style has no list "layers". Give a style object with "version", "sources" and "layers", or its URL.');
+        return made;
+    }
+    /** @internal The base of the relative URLs of a source. */
+    sourceBase(id: string) { return baseOf(this.rawStyle?.sources[id], this.styleBase); }
+    /** The style that `transformStyle` gives, with the sources that it added marked as the application's (`fromApp`). */
+    private transformed(change: StyleChange | undefined, before: any, next: any) {
+        if (!change) return next;
+        const own = new Set(Object.keys(next.sources ?? {}));
+        const made: any = change(before, next) ?? next;
+        for (const id in made.sources) if (!own.has(id) && made.sources[id] !== before?.sources[id]) fromPage(made.sources[id]);
         return made;
     }
     /** `transformStyle` gets the style before and the new style, and returns the style to use (as in MapLibre). */
@@ -2326,13 +2340,13 @@ export class Map {
         this.styleBase = typeof style === 'string' ? new URL(style, location.href).href : location.href;
         // (The style before is a copy whose `sources` is an ordinary object, as MapLibre GL JS gives a copy: the map keeps
         // its sources in an object without a prototype, see `deref`.)
-        next = deref(options?.transformStyle?.({...this.rawStyle, sources: {...this.rawStyle.sources}}, next) ?? next);
+        next = deref(this.transformed(options?.transformStyle, {...this.rawStyle, sources: {...this.rawStyle.sources}}, next));
         // (With `diff`, as in MapLibre GL JS 6.17: a style that differs from this one only in the camera changes nothing
         // and fires no event. Any other style fires `style.load`.)
         if (options?.diff && sameStyle(this.rawStyle, next)) return;
         // (With `diff`, a source that is equal to the one before keeps its object, so that its data, or the failure of its
         // request, is not fetched again, as in MapLibre (#809).)
-        if (options?.diff) for (const [id, src] of Object.entries<any>(next.sources ?? {})) { const old = this.rawStyle.sources?.[id]; if (old && equal(old, src)) next.sources[id] = old; }
+        if (options?.diff) for (const [id, src] of Object.entries<any>(next.sources ?? {})) { const old = this.rawStyle.sources?.[id]; if (old && equal(old, src) && fromApp.has(old) === fromApp.has(src as object)) next.sources[id] = old; }
         this.sourceFade = this.loadedFades(next, options?.diff ? this.rawStyle : undefined);
         this.rawStyle = next;
         // (The parts that the new style needs reach the tile workers before they get its sources, so that each does not fetch them itself: #1856.)
@@ -2349,7 +2363,7 @@ export class Map {
         // An image source can get another image or other corners, as in MapLibre.
         // (A video or canvas source has its methods once the code of these sources has loaded.)
         if ((spec?.type === 'video' || spec?.type === 'canvas') && this.videos) return this.videos.source(id, spec);
-        if (spec?.type === 'image') return {...spec, id, updateImage: (o: {url?: string; coordinates?: unknown}) => this.editStyle(() => { Object.assign(spec, o); }), setCoordinates: (coordinates: unknown) => this.editStyle(() => { spec.coordinates = coordinates; })};
+        if (spec?.type === 'image') return {...spec, id, updateImage: (o: {url?: string; coordinates?: unknown}) => this.editStyle(() => { Object.assign(spec, o); if (o.url != null) fromPage(spec); }), setCoordinates: (coordinates: unknown) => this.editStyle(() => { spec.coordinates = coordinates; })};
         if (!spec || spec.type !== 'geojson') return spec;
         const clusters = async () => {
             const index = (await this.clusterIndex(id)).clusters;
@@ -2363,7 +2377,7 @@ export class Map {
             getData: async () => {
                 const now = this.rawStyle?.sources[id] ?? spec;
                 if (typeof now.data !== 'string') return now.data;
-                const url = absolute(now.data, this.styleBase);
+                const url = absolute(now.data, baseOf(now, this.styleBase));
                 return kept(now, url) ?? readJSON(await this.fetchAs('Source')(url), MAX_GEOJSON_BYTES, 'GeoJSON', url);
             },
             updateData: (diff: GeoJSONDiff) => this.updateGeoJSON(id, diff),
@@ -2380,7 +2394,7 @@ export class Map {
         const key = '' + [spec.cluster, spec.clusterRadius, spec.clusterMaxZoom, this.tr.proj.name];
         if (known && known.data === spec.data && known.key === key) return known.index;
         const index = (async () => {
-            const data = typeof spec.data === 'string' ? await readJSON(await this.fetchAs('Source')(absolute(spec.data, this.styleBase)), MAX_GEOJSON_BYTES, 'GeoJSON', spec.data) : spec.data;
+            const data = typeof spec.data === 'string' ? await readJSON(await this.fetchAs('Source')(absolute(spec.data, baseOf(spec, this.styleBase))), MAX_GEOJSON_BYTES, 'GeoJSON', spec.data) : spec.data;
             // Loaded only when a page asks about clusters, so that the page script stays small.
             const {prepareSource} = await import('../tiles/geojson.ts');
             return prepareSource(data, {...spec, projection: key.split(',')[3]}, spec.maxzoom ?? 18);
@@ -2403,7 +2417,7 @@ export class Map {
         const queued = this.diffQueues.get(id);
         if (queued?.call === call && queued.raw === raw) { queued.diffs.push(diff); return queued.p; }
         const q = {call, raw, diffs: [diff], p: undefined as unknown as Promise<void>, ac: new AbortController()};
-        const url = absolute(data, this.styleBase);
+        const url = absolute(data, baseOf(raw, this.styleBase));
         q.p = this.fetchAs('Source')(url, {signal: q.ac.signal}).then(r => readJSON(r, MAX_GEOJSON_BYTES, 'GeoJSON', url)).then(d => {
             if (this.diffQueues.get(id) === q) this.diffQueues.delete(id);
             if (this.rawStyle?.sources[id] !== raw || this.dataCalls.get(id) !== call) return;
@@ -2430,8 +2444,9 @@ export class Map {
         // (A copy: the source object can be the application's own, from the description, and the map does not change it (#857).)
         // (Copied once: later calls write into the map's copy, so that requests keyed by the source object stay valid.)
         let src = this.rawStyle.sources[id];
-        if (!this.ownSources.has(src)) this.ownSources.add(src = this.rawStyle.sources[id] = {...src});
+        if (!this.ownSources.has(src)) { const copy = {...src}; if (fromApp.has(src)) fromPage(copy); this.ownSources.add(src = this.rawStyle.sources[id] = copy); }
         src.data = data;
+        if (typeof data === 'string') fromPage(src);
         this.unloaded(id, true);
         for (const type of ['sourcedataloading', 'dataloading']) this.fire(type, {dataType: 'source', sourceId: id, isSourceLoaded: false, source: src});
         // A request of an older call is no longer wanted: it is aborted.
@@ -2441,7 +2456,7 @@ export class Map {
         const queued = this.diffQueues.get(id);
         if (queued && queued.call < call) { queued.ac.abort(); this.diffQueues.delete(id); }
         if (typeof data === 'string') {
-            const raw = this.rawStyle.sources[id], url = absolute(data, this.styleBase), ac = new AbortController();
+            const raw = this.rawStyle.sources[id], url = absolute(data, baseOf(raw, this.styleBase)), ac = new AbortController();
             this.dataAborts.set(id, ac);
             try { data = await readJSON(await this.fetchAs('Source')(url, {signal: ac.signal}), MAX_GEOJSON_BYTES, 'GeoJSON', url); } catch (e) { if (ac.signal.aborted || this.removed) return; throw e; }
             if (this.dataAborts.get(id) === ac) this.dataAborts.delete(id);
@@ -2496,7 +2511,7 @@ export class Map {
     // (A copy of the description: the map keeps the network result of a source by this object, and another map that is
     // given the same object must have its own. The data of a GeoJSON source is not copied.)
     // (A source that replaces one of the same id keeps the fade of its raster layers, which stay: #4741.)
-    addSource(id: string, source: object) { return this.editStyle(s => { if (!s.sources[id]) delete this.sourceFade?.[id]; s.sources[id] = {...source}; }); }
+    addSource(id: string, source: object) { return this.editStyle(s => { if (!s.sources[id]) delete this.sourceFade?.[id]; s.sources[id] = fromPage({...source}); }); }
     removeSource(id: string) { return this.editStyle(s => { delete s.sources[id]; delete this.sourceFade?.[id]; }); }
     addLayer(layer: {id: string}, beforeId?: string) {
         return this.editStyle(s => { s.layers.splice(beforeId ? this.layerIndex(s, beforeId) : s.layers.length, 0, layer); });
