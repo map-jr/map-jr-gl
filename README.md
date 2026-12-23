@@ -1,7 +1,7 @@
 # Map Jr. GL
 
-Map Jr. GL is a JavaScript library for interactive maps. It supports MapLibre styles, and it shows a map in about half
-the time of MapLibre GL JS. The map draws in the background, so the rest of your page stays responsive.
+Map Jr. GL is a JavaScript library for interactive maps. It supports MapLibre styles, and it shows a map in less than
+half the time of MapLibre GL JS. The map draws in the background, so the rest of your page stays responsive.
 
 You describe the map in JavaScript, Vue, React or Svelte, and you change the map by changing the description. To move an
 app from MapLibre GL JS, you change the import, and most of your code stays as it is.
@@ -116,13 +116,12 @@ terra-draw also work. See [Wrappers and plugins](docs/migrate/wrappers.md) to fi
 |---|---:|---:|
 | Download with `createMap` | 176.3 KB | 456.0 KB |
 | Download with the MapLibre compat entry | 186.3 KB | 456.0 KB |
-| Time to show a complete map | 582 ms | 1,104 ms |
-| Frames per second while the map moves | 16 | 20 |
-| Frames per second with 10,000 markers | 27 | 4 |
+| Time to show a complete map | 705 ms | 2,645 ms |
+| Frames per second while the map moves | 36 | 35 |
+| Frames per second with 10,000 markers | 39 | 3 |
 
-Downloads are compressed with gzip. The components for Vue, React and Svelte add less than 5 KB. The speed is the median
-of 8 test runs in Chromium, Firefox and WebKit on macOS, Linux and Windows. The Linux and Windows machines have no GPU,
-so use these figures only to compare the two libraries.
+Downloads are compressed with gzip. The components for Vue, React and Svelte add less than 5 KB. The speed is the
+average of Chromium and WebKit on a Mac with an Apple M1.
 
 Map Jr. GL draws 1,755 of 1,758 render tests of MapLibre GL JS the same or nearly the same. Of the browser tests with
 plugins for MapLibre GL JS, 27 of 29 pass. See [Plugins that were run](docs/ecosystem.md#plugins-that-were-run) for the

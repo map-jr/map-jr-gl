@@ -30,18 +30,18 @@ const figures = {
     compatibility: [{area: 'MapLibre expression tests', passing: 357, maplibre: 582, both: 357, plus: 0, total: 583, details: {text: 'Tests', href: 'docs/development.md#tests'}}, {area: 'Properties', passing: 234, maplibre: 233, both: 230, plus: 5, plusNames: ['a-blend', 'sparse'], total: 244, details: {text: 'Tests', href: 'docs/development.md#tests'}}, {area: 'Plugins', passing: 25, total: 27, details: {text: 'Each', href: 'docs/ecosystem.md'}, note: 'A note'}],
 };
 
-test('the status block of the README has the downloads, the median of each speed, and the render tests and plugins', () => {
+test('the status block of the README has the downloads, the average of each speed, and the render tests and plugins', () => {
     const rows = [
         {system: 'macOS', browser: 'Chromium', load: {maplibre: 900, mapJr: 400}, moving: {maplibre: 20, mapJr: 30}, markers: null},
-        {system: 'Linux', browser: 'WebKit', load: {maplibre: 1300, mapJr: 500}, moving: {maplibre: null, mapJr: 60}, markers: null},
-        {system: 'Linux', browser: 'Firefox', load: {maplibre: 1000, mapJr: 600}, moving: {maplibre: 10, mapJr: 10}, markers: null},
+        {system: 'macOS', browser: 'WebKit', load: {maplibre: 1300, mapJr: 500}, moving: {maplibre: null, mapJr: 60}, markers: null},
     ];
     const f = {maplibre: '6.17.0', speed: {maplibre: '6.16.0', rows},
         sizes: [{file: 'Page script and worker file of `@map-jr/map-jr-gl`', bytes: 102400, maplibreBytes: 204800}, {file: 'Page script and worker file of `@map-jr/map-jr-gl/maplibre-compat`', bytes: 112640, maplibreBytes: 204800}],
         compatibility: [{area: 'MapLibre render tests, the same', passing: 1671, total: 1758}, {area: 'MapLibre render tests, the same or near', passing: 1755, total: 1758}, {area: 'MapLibre plugins, run in a browser', passing: 27, total: 29}]};
     const block = statusBlock(f);
-    // The run without a figure of MapLibre GL JS for the moving map is in neither median, and a measure without a run has no row.
-    assert.deepEqual(cellsOf(block).map(row => row.slice(1)), [['100.0 KB', '200.0 KB'], ['110.0 KB', '200.0 KB'], ['500 ms', '1,000 ms'], ['20', '15']]);
+    // The run without a figure of MapLibre GL JS for the moving map is in neither average, and a measure without a run has no row.
+    assert.deepEqual(cellsOf(block).map(row => row.slice(1)), [['100.0 KB', '200.0 KB'], ['110.0 KB', '200.0 KB'], ['450 ms', '1,100 ms'], ['30', '20']]);
+    assert.match(block, /average of Chromium and WebKit on a Mac/);
     assert.match(block, /^<!-- status:start -->\n\|  \| Map Jr\. GL \| MapLibre GL JS 6\.16\.0 \|\n/);
     assert.match(block, /draws 1,755 of 1,758 render tests[\s\S]* 27 of 29 pass[\s\S]*\n<!-- status:end -->$/);
     assert.deepEqual(cellsOf(statusBlock({...f, speed: undefined})).length, 2);
@@ -70,7 +70,7 @@ test('the speed block has one table for each measure, with one number in each ce
     assert.match(block, /the run of 2026-11-19, for commit dea6a7f\./);
 });
 
-test('the speed figures have a row for each system and browser that bench-results has, Linux Chromium included (#3775)', () => {
+test('the speed figures have a row for each browser on a system with a GPU, also when one figure is missing (#3775)', () => {
     const run = (name: string, date: string, bench: object[]) => JSON.stringify({name, date, commit: 'a254711aaaa', env: 'MapLibre GL JS 6.20.0', bench});
     const full = [
         {scenario: 'load', lib: 'maplibre', load: 678}, {scenario: 'load', lib: 'main', load: 500}, {scenario: 'load', lib: 'worker', load: 384},
@@ -81,22 +81,25 @@ test('the speed figures have a row for each system and browser that bench-result
     const partial = [{scenario: 'load', lib: 'worker', load: 458}, {scenario: 'camera', lib: 'maplibre', panFps: 8}, {scenario: 'camera', lib: 'main', panFps: 7}];
     const files: Record<string, string> = {
         'darwin-chromium.json': run('darwin-chromium', '2026-12-08T10:43:08Z', full),
-        'linux-chromium.json': run('linux-chromium', '2026-12-08T10:43:55Z', partial),
-        'linux-firefox.json': 'not json',
+        'darwin-webkit.json': run('darwin-webkit', '2026-12-08T10:43:55Z', partial),
+        'darwin-firefox.json': 'not json',
+        // The runners of Linux and Windows draw in software.
+        'linux-chromium.json': run('linux-chromium', '2026-12-08T10:43:55Z', full),
+        'win32-chromium.json': run('win32-chromium', '2026-12-08T10:43:55Z', full),
     };
     const warn = console.warn;
     console.warn = () => {};
     const speed = speedFigures((file: string) => files[file] ?? null);
     console.warn = warn;
-    assert.deepEqual(speed.rows.map((r: {system: string, browser: string}) => `${r.system}, ${r.browser}`), ['macOS, Chromium', 'Linux, Chromium']);
+    assert.deepEqual(speed.rows.map((r: {system: string, browser: string}) => `${r.system}, ${r.browser}`), ['macOS, Chromium', 'macOS, WebKit']);
     assert.deepEqual(speed.rows[1].load, {maplibre: null, mapJr: 458});
     assert.deepEqual(speed.rows[1].moving, {maplibre: 8, mapJr: 7});
     assert.equal(speed.rows[1].markers, null);
     assert.equal(speed.commit, 'a254711aaaa');
     assert.equal(speed.maplibre, '6.20.0');
     const block = speedBlock(speed, '6.20.0');
-    assert.ok(block.includes('| Linux, Chromium |  | 458 |  |'), block);
-    assert.ok(block.includes('| Linux, Chromium | 8 | 7 | 0.88 |'), block);
+    assert.ok(block.includes('| macOS, WebKit |  | 458 |  |'), block);
+    assert.ok(block.includes('| macOS, WebKit | 8 | 7 | 0.88 |'), block);
     assert.equal(speedFigures(() => null), null);
 });
 

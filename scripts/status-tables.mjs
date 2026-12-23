@@ -27,7 +27,7 @@ function compatibilityRow(c) {
 const median = values => { const v = [...values].sort((a, b) => a - b), h = v.length >> 1; return v.length ? (v.length % 2 ? v[h] : (v[h - 1] + v[h]) / 2) : 0; };
 
 /**
- * The status block of the README: the downloads, the median of each measure of the speed, and the render tests and the
+ * The status block of the README: the downloads, the average of each measure of the speed, and the render tests and the
  * plugins that work. The page docs/reference/size-and-speed.md has the figures of each browser, and docs/development.md
  * has the complete compatibility table (`compatibilityBlock`).
  * @param f the figures of docs/status.json: `maplibre` (the version), `sizes` (rows of `{file, bytes, maplibreBytes}`,
@@ -40,17 +40,17 @@ export function statusBlock(f) {
         return s ? [[name, `${kb(s.bytes)} KB`, `${kb(s.maplibreBytes)} KB`]] : [];
     });
     const names = {load: ['Time to show a complete map', ' ms'], moving: ['Frames per second while the map moves', ''], markers: ['Frames per second with 10,000 markers', '']};
-    // A row without a figure of one library is not a comparison, so it is left out of the median.
+    // A row without a figure of one library is not a comparison, so it is left out of the average.
     const compared = key => (f.speed?.rows ?? []).map(row => row[key]).filter(pair => typeof pair?.maplibre === 'number' && typeof pair.mapJr === 'number');
     for (const {key} of speedMeasures) {
         const pairs = compared(key);
-        if (pairs.length) rows.push([names[key][0], ...['mapJr', 'maplibre'].map(lib => Math.round(median(pairs.map(pair => pair[lib]))).toLocaleString('en') + names[key][1])]);
+        if (pairs.length) rows.push([names[key][0], ...['mapJr', 'maplibre'].map(lib => Math.round(pairs.reduce((sum, pair) => sum + pair[lib], 0) / pairs.length).toLocaleString('en') + names[key][1])]);
     }
     const of = start => { const c = f.compatibility.find(row => row.area.startsWith(start)); return c && `${c.passing.toLocaleString('en')} of ${c.total.toLocaleString('en')}`; };
     const near = of('MapLibre render tests, the same or near'), plugins = of('MapLibre plugins');
     return ['<!-- status:start -->',
         ...table(['', 'Map Jr. GL', `MapLibre GL JS ${f.speed?.maplibre ?? f.maplibre}`], rows, [1, 2]), '',
-        `Downloads are compressed with gzip. The components for Vue, React and Svelte add less than 5 KB.${f.speed ? ` The speed is the median of ${f.speed.rows.length} test runs in Chromium, Firefox and WebKit on macOS, Linux and Windows. The Linux and Windows machines have no GPU, so use these figures only to compare the two libraries.` : ''}`, '',
+        `Downloads are compressed with gzip. The components for Vue, React and Svelte add less than 5 KB.${f.speed ? ` The speed is the average of ${[...new Set(f.speed.rows.map(row => row.browser))].join(' and ')} on a Mac with an Apple M1.` : ''}`, '',
         ...near ? [`Map Jr. GL draws ${near} render tests of MapLibre GL JS the same or nearly the same.${plugins ? ` Of the browser tests with plugins for MapLibre GL JS, ${plugins} pass. See [Plugins that were run](docs/ecosystem.md#plugins-that-were-run) for the list.` : ''}`] : [],
         '<!-- status:end -->'].join('\n');
 }
@@ -89,6 +89,13 @@ export function sizesBlock(f) {
 }
 
 /**
+ * The systems of the workflow Browsers that draw with a GPU. The documentation compares the speed on these only (the
+ * owner, 2026-12-23): the Linux and Windows runners draw in software, which no user of a map does. WebKit names its GPU
+ * "Apple GPU" on each system, so the text `env` of a run cannot decide this.
+ */
+export const gpuSystems = {darwin: 'macOS'};
+
+/**
  * The figures of the speed tables, from the files of the branch bench-results (`<system>-<browser>.json`).
  * A system and browser that has a file gets a row when the run has a figure of Map Jr. GL for any measure. A figure
  * that MapLibre GL JS did not produce in that run is `null` in the pair, and its cells stay empty, so one failed
@@ -97,10 +104,10 @@ export function sizesBlock(f) {
  * @returns `{date, commit, maplibre?, rows}`, or null when no file has a figure.
  */
 export function speedFigures(show) {
-    const systems = {darwin: 'macOS', linux: 'Linux', win32: 'Windows'}, browsers = {chromium: 'Chromium', firefox: 'Firefox', webkit: 'WebKit'}, rows = [];
+    const browsers = {chromium: 'Chromium', firefox: 'Firefox', webkit: 'WebKit'}, rows = [];
     let commit = '', date = '', maplibre = '';
     const figure = v => typeof v === 'number' && isFinite(v) ? v : null;
-    for (const os in systems) for (const b in browsers) {
+    for (const os in gpuSystems) for (const b in browsers) {
         const text = show(`${os}-${b}.json`);
         let r = null;
         try { r = text && JSON.parse(text); } catch { console.warn(`status: ${os}-${b}.json on bench-results is not valid JSON; the row is left out.`); }
@@ -116,7 +123,7 @@ export function speedFigures(show) {
         if (!load && !moving && !markers) continue;
         // (The run names the MapLibre GL JS it measured in `env`, which can differ from the one installed here: #2765.)
         if (r.date > date) { date = r.date; commit = r.commit; maplibre = /MapLibre GL JS (\S+)/.exec(r.env ?? '')?.[1] ?? ''; }
-        rows.push({system: systems[os], browser: browsers[b], renderer: at('load', 'worker', 'load') === null ? 'main' : 'worker', load, moving, markers});
+        rows.push({system: gpuSystems[os], browser: browsers[b], renderer: at('load', 'worker', 'load') === null ? 'main' : 'worker', load, moving, markers});
     }
     return rows.length ? {date, commit, ...maplibre ? {maplibre} : {}, rows} : null;
 }
@@ -132,7 +139,7 @@ export function speedBlock(speed, installed) {
     const maplibre = speed.maplibre ?? installed;
     const number = (n, digits = 0) => typeof n === 'number' && isFinite(n) ? n.toFixed(digits) : '';
     return ['<!-- speed:start -->',
-        `The workflow [Browsers](https://github.com/map-jr/map-jr-gl/tree/bench-results) runs the same page with both libraries after each change, next to MapLibre GL JS ${maplibre}. These figures are from the run of ${speed.date.slice(0, 10)}, for commit ${speed.commit.slice(0, 7)}. Map Jr. GL uses the worker renderer where the browser has it. The ratio is the number of Map Jr. GL divided by the number of MapLibre GL JS.`,
+        `The workflow [Browsers](https://github.com/map-jr/map-jr-gl/tree/bench-results) runs the same page with both libraries on virtual Macs that use the GPU of an Apple M1, next to MapLibre GL JS ${maplibre}. These figures are from the run of ${speed.date.slice(0, 10)}, for commit ${speed.commit.slice(0, 7)}. Map Jr. GL uses the worker renderer where the browser has it. The ratio is the number of Map Jr. GL divided by the number of MapLibre GL JS.`,
         ...speedMeasures.flatMap(m => ['', m.title, '',
             ...table(['System, browser', 'MapLibre GL JS', 'Map Jr. GL', 'Ratio'], speed.rows.filter(r => r[m.key]).map(r => [`${r.system}, ${r.browser}`, number(r[m.key].maplibre), number(r[m.key].mapJr), number(r[m.key].mapJr / r[m.key].maplibre, 2)]), [1, 2, 3])]),
         '<!-- speed:end -->'].join('\n');

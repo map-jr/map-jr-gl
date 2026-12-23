@@ -1,8 +1,8 @@
 # Quick start
 
 An interactive map can be the slowest part of a page. Map Jr. GL shows a map in
-[about half the time](../reference/size-and-speed.md) of MapLibre GL JS. It draws in the background, so the rest of your
-page stays responsive.
+[less than half the time](../reference/size-and-speed.md) of MapLibre GL JS. It draws in the background, so the rest of
+your page stays responsive.
 
 A few lines of code show a city. A few more add [3D mountains](terrain.md), a [globe](globe.md) or
 [50,000 markers](../examples/many-markers.md). You describe the map in JavaScript, Vue, React or Svelte, and you change

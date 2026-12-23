@@ -65,7 +65,7 @@ const gap = 'py-16 space-y-16 lg:py-24 lg:space-y-24';
     <div class="grid grid-cols-1 border-b border-accented bg-default lg:min-h-[calc(100svh-var(--ui-header-height))] lg:grid-cols-[minmax(25rem,31rem)_minmax(0,1fr)] lg:grid-rows-[auto_1fr]">
       <div class="px-4 pt-6 pb-5 lg:col-start-1 lg:row-start-1 lg:pt-9 lg:pr-8 lg:pb-2 lg:pl-9">
         <h1 class="font-display text-4xl tracking-tight text-highlighted sm:text-[2.75rem] sm:leading-[1.08]">A small, fast map library for the web</h1>
-        <p class="mt-3 max-w-md text-lg text-pretty text-toned">Map Jr. GL shows an interactive map in about half the time of MapLibre GL JS, and the rest of your page stays responsive. It supports MapLibre styles and works with Vue, React and Svelte.</p>
+        <p class="mt-3 max-w-md text-lg text-pretty text-toned">Map Jr. GL shows an interactive map in less than half the time of MapLibre GL JS, and the rest of your page stays responsive. It supports MapLibre styles and works with Vue, React and Svelte.</p>
         <div class="mt-5 flex flex-wrap items-center gap-3">
           <UButton :to="start" size="lg" trailing-icon="i-lucide-arrow-right">Get started</UButton>
           <UButton :to="site.repository" target="_blank" size="lg" color="neutral" variant="outline" icon="i-simple-icons-github">GitHub</UButton>

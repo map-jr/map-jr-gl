@@ -21,7 +21,7 @@ const sizeRow = (start: string) => {
 };
 const entrySizes = (name: string) => ({total: sizeRow(`Page script and worker file of \`${name}\``).bytes});
 const range = (values: number[]) => [Math.min(...values), Math.max(...values)];
-const speedRows = status.speed.rows as {system: string; load: Record<string, number>}[];
+const speedRows = status.speed.rows as {system: string; browser: string; load: Record<string, number>}[];
 const home = {
     sizes: {
         main: entrySizes('@map-jr/map-jr-gl'),
@@ -31,9 +31,8 @@ const home = {
     checks: (status.compatibility as {area: string; passing: number; total: number}[]).map(({area, passing, total}) => ({area, passing, total})),
     speed: {
         date: (status.speed.date as string).slice(0, 10),
-        // The pairs of system and browser of the run, and the systems.
-        rows: speedRows.length,
-        systems: new Set(speedRows.map(row => row.system)).size,
+        // The browsers of the run, which has only systems with a GPU (scripts/status-tables.mjs).
+        browsers: [...new Set(speedRows.map(row => row.browser))].join(' and '),
         // The ratio of the time to idle of Map Jr. GL to that of MapLibre GL JS, the smallest and the largest of the rows.
         loadRatio: range(speedRows.map(row => row.load.mapJr! / row.load.maplibre!)),
     },

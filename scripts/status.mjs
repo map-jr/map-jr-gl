@@ -27,6 +27,31 @@ const writeStatus = figures => {
         writeFileSync(root + file, text.replace(part, () => block));
     }
 };
+// The speed: from the results of the workflow "Browsers" (the branch bench-results), which
+// measures each push next to MapLibre GL JS. The tables have the systems with a GPU only (`gpuSystems`).
+const readSpeed = () => {
+    const show = file => { try { return execSync(`git show origin/bench-results:${file}`, {cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1e8}); } catch { return null; } };
+    try { execSync('git fetch -q origin +bench-results:refs/remotes/origin/bench-results', {cwd: root, stdio: 'ignore', timeout: 60000}); } catch { /* without a network, the results that are there are used */ }
+    return speedFigures(show);
+};
+/** Writes the page of the user docs that is the home of the sizes and the speeds. */
+const writeSizeAndSpeed = figures => {
+    const guide = root + 'docs/reference/size-and-speed.md';
+    if (!existsSync(guide)) return;
+    let text = readFileSync(guide, 'utf8').replace(/<!-- sizes:start -->[\s\S]*<!-- sizes:end -->/, () => sizesBlock(figures));
+    if (figures.speed) text = text.replace(/<!-- speed:start -->[\s\S]*<!-- speed:end -->/, () => speedBlock(figures.speed, figures.maplibre));
+    writeFileSync(guide, text);
+};
+// `node scripts/status.mjs --speed` reads only the speed again, and keeps the other figures of docs/status.json.
+if (process.argv.includes('--speed')) {
+    const old = JSON.parse(readFileSync(root + 'docs/status.json', 'utf8')), speed = readSpeed();
+    if (!speed) { console.error('The branch bench-results has no figure of a system with a GPU.'); process.exit(1); }
+    const figures = {...old, speed};
+    writeFileSync(root + 'docs/status.json', JSON.stringify(figures, null, 2) + '\n');
+    writeStatus(figures);
+    writeSizeAndSpeed(figures);
+    process.exit(0);
+}
 // `node scripts/status.mjs --server` rewrites only the parts of the server figures (the row of docs/development.md, the table of server.md and docs/status.json), from the other figures of docs/status.json.
 if (process.argv.includes('--server')) {
     const old = JSON.parse(readFileSync(root + 'docs/status.json', 'utf8')), figures = withServer(old);
@@ -64,13 +89,7 @@ const exprPass = num(expr, /(\d+) pass/) + num(expr, /Development build: (\d+) o
 const eco = existsSync(root + 'docs/ecosystem.md') ? readFileSync(root + 'docs/ecosystem.md', 'utf8') : '';
 const ran = /\*\*(\d+) of (\d+) scenarios pass/.exec(eco), audited = /\*\*(\d+) of (\d+) packages\*\*/.exec(eco), pages = /\*\*(\d+) of (\d+) pages work/.exec(eco);
 const tests = {text: 'Tests against MapLibre GL JS', href: 'docs/development.md#tests-against-maplibre-gl-js'}, renderTests = {text: 'Render tests', href: 'docs/development.md#render-tests'};
-// The speed: from the results of the workflow "Browsers" (the branch bench-results), which
-// measures each push in three browsers on three systems, next to MapLibre GL JS.
-const speed = (() => {
-    const show = file => { try { return execSync(`git show origin/bench-results:${file}`, {cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1e8}); } catch { return null; } };
-    try { execSync('git fetch -q origin +bench-results:refs/remotes/origin/bench-results', {cwd: root, stdio: 'ignore', timeout: 60000}); } catch { /* without a network, the results that are there are used */ }
-    return speedFigures(show);
-})();
+const speed = readSpeed();
 const jsonFile = root + 'docs/status.json', before = existsSync(jsonFile) ? JSON.parse(readFileSync(jsonFile, 'utf8')) : {};
 const figures = withServer({
     maplibre: ml,
@@ -106,12 +125,6 @@ const figures = withServer({
 });
 writeFileSync(jsonFile, JSON.stringify(figures, null, 2) + '\n');
 writeStatus(figures);
-// The page of the user docs that is the home of the sizes and the speeds has the same figures.
-const guide = root + 'docs/reference/size-and-speed.md';
-if (existsSync(guide)) {
-    let text = readFileSync(guide, 'utf8').replace(/<!-- sizes:start -->[\s\S]*<!-- sizes:end -->/, () => sizesBlock(figures));
-    if (figures.speed) text = text.replace(/<!-- speed:start -->[\s\S]*<!-- speed:end -->/, () => speedBlock(figures.speed, ml));
-    writeFileSync(guide, text);
-}
+writeSizeAndSpeed(figures);
 writeServerDoc();
 console.log(compatibilityBlock(figures).split('\n').slice(3, -1).join('\n'));

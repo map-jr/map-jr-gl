@@ -32,7 +32,7 @@ const number = 'home-figure-number font-sans text-3xl/tight font-semibold text-p
     <UPageCard variant="ghost" :as="{title: 'h3'}" :ui="card" data-figure="speed">
       <template #leading><p :class="number">{{ faster(home.speed.loadRatio[1]!) }} to {{ faster(home.speed.loadRatio[0]!) }} faster</p></template>
       <template #title>Time to show the complete map</template>
-      <template #description>The rest of your page stays responsive while the map loads and moves. The figures are from Chromium, Firefox and WebKit on macOS, Linux and Windows.</template>
+      <template #description>The rest of your page stays responsive while the map loads and moves. The figures are from {{ home.speed.browsers }} on a Mac with an Apple M1.</template>
       <template #footer><UButton to="/reference/size-and-speed#speed-in-browsers" variant="link" trailing-icon="i-lucide-arrow-right" class="px-0">Speed in browsers</UButton></template>
     </UPageCard>
 
