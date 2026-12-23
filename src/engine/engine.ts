@@ -1664,7 +1664,7 @@ export class Engine {
                 part('animate').then(m => { if (this.removed) return; this.anim = m; m.animate.call(this, c); this.repaint(); }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); });
                 break;
             case 'destroy':
-                this.lost = this.removed = true; clearTimeout(this.wakeTimer);
+                this.lost = this.removed = true; clearTimeout(this.wakeTimer); clearTimeout(this.restTimer);
                 this.atlas.setGlyphs(); // (and a glyph file that failed is not requested again)
                 // The uploads that wait end with nothing, and their decoded images are closed (no tile is wanted any more).
                 this.tiles.clear();
@@ -2428,7 +2428,7 @@ export class Engine {
         t.expires = t.late ? now + 1000 * 2 ** Math.min(t.late - 1, 20) : at;
     }
     /** One timer for the next tile to expire: a frame then requests it again (see `refresh`). */
-    private wakeAt = 0; private wakeTimer?: ReturnType<typeof setTimeout>; private noExpiry?: boolean; private bySource?: boolean; private noSkirt?: boolean;
+    private wakeAt = 0; private wakeTimer?: ReturnType<typeof setTimeout>; private restTimer?: ReturnType<typeof setTimeout>; private noExpiry?: boolean; private bySource?: boolean; private noSkirt?: boolean;
     private wake(at: number) {
         if (this.wakeAt && this.wakeAt <= at) return;
         this.wakeAt = at;
@@ -3192,6 +3192,9 @@ export class Engine {
                 })];
                 this.atlas.warmScripts(this.scriptFonts[1], () => this.wasIdle && !this.lost);
             });
+            // (The pictures of the ground out of view are for a movement that comes back: a map at rest for 10 s gives their memory back, #5140.)
+            clearTimeout(this.restTimer);
+            if (this.terrainCode) this.restTimer = setTimeout(() => { if (this.wasIdle && !this.lost) this.terrainCode!.freeUnseen.call(this.renderer); }, 10000);
             if (typeof document !== 'undefined' && !this.inResize) { this.idleSent = this.rest = true; this.emit({type: 'idle', seq: this.seq}); }
             else {
                 const seq = this.seq;

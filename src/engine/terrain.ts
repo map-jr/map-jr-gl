@@ -348,6 +348,13 @@ export function freeDrape(this: any, d: {tex: WebGLTexture; size: number}) {
     if (px <= SPARE_PIXELS) list.push(d.tex); else this.gl.deleteTexture(d.tex);
 }
 
+/** Deletes the pictures that the last frame did not show and all spare textures, on a map at rest: up to 134 MB on a phone. */
+export function freeUnseen(this: any) {
+    for (const [key, d] of this.drapes) if (d.used !== this.frame) { this.gl.deleteTexture(d.tex); this.drapes.delete(key); }
+    for (const list of this.sparePictures.values()) for (const tex of list) this.gl.deleteTexture(tex);
+    this.sparePictures.clear();
+}
+
 /** How many levels up the nearest coarser tile with a picture is (0: there is none). */
 export function coarserDrape(this: any, id: TileID) {
     for (let up = 1; up <= 5 && up <= id.z; up++) if (this.drapes.has(`${id.z - up}/${id.x >> up}/${id.y >> up}|${id.w}`)) return up;
