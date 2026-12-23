@@ -680,6 +680,7 @@ export class Engine {
      */
     private meshHeights = new Map<string, {data: Float32Array; version: number; checked: number; used: number; tz?: number}>();
     private meshFills = 0;
+    /** 3D terrain: a mesh waits for its new heights. Only a frame with terrain sets these three, so without terrain they are old (#5124). */
     private meshBehind = false;
     /** 3D terrain: a ground picture still waits for tiles of its sources, and `idle` waits for them too (#1493). */
     private groundWaits = false;
@@ -3153,7 +3154,7 @@ export class Engine {
                 grab: this.grab ? [this.grab.lng, this.grab.lat, this.grab.seq] : undefined});
         }
         const labelWork = fading || this.placeDirty || !!this.placeJob;
-        const busy = animating && !this.followOnly || labelWork && !this.followOnly || clockAt < this.transitionEnd || this.iconsRev !== this.iconsDone || behind || this.renderer.iconsBehind || this.meshBehind || !!terrain && (this.demLoading || !this.terrainCode && !!this.terrainPart) || centreWaits;
+        const busy = animating && !this.followOnly || labelWork && !this.followOnly || clockAt < this.transitionEnd || this.iconsRev !== this.iconsDone || behind || this.renderer.iconsBehind || !!terrain && (this.meshBehind || this.demLoading || !this.terrainCode && !!this.terrainPart) || centreWaits;
         // (The first `idle` that reaches the page does not wait for the camera to settle: MapLibre GL JS fires `load` and `idle` while the page moves the camera in each frame, #4477. In a worker a jump of the page can come before the task of `send` and cancel it: the next frame sends it, #4543.)
         const idle = complete && !busy && (!settling || !this.idleSent) && !this.spritePending && !this.contourWait && !this.atlas.loading;
         // (The frame for the map at rest comes when the 200 ms are over, not 200 ms after this frame.)
