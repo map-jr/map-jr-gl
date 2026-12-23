@@ -829,12 +829,12 @@ export class Engine {
      * (#4849), and with a `tileSize` of 512 its terrain tile is of a coarser level still (#4856).
      */
     private demZoom(src: {minzoom: number; maxzoom: number; tileSize: number}) {
-        const tr = this.tr, c = this.centerLevel, pose = [tr.mx, tr.my, tr.zoom, tr.pitch, tr.bearing, tr.fov, +!!tr.heightAt, src.tileSize];
-        if (pose.some((v, i) => v !== c.pose[i])) { c.pose = pose; c.z = tr.coverLevel(tr.mx, tr.my, src.tileSize * 2); }
+        const tr = this.tr, c = this.centerLevel, t = tr.terms, on = !!tr.heightAt;
+        if (t !== c.terms || on !== c.on || src.tileSize !== c.size) { c.terms = t; c.on = on; c.size = src.tileSize; c.z = tr.coverLevel(t.mx, t.my, src.tileSize * 2); }
         return demLevel({z: c.z}, src);
     }
-    /** The level of the ground tile at the center for `demZoom`, kept for its `pose` (heights are read many times a frame). */
-    private centerLevel = {pose: [] as number[], z: 0};
+    /** The level of the ground tile at the center for `demZoom`, kept for the camera `terms` (heights are read thousands of times a frame). */
+    private centerLevel = {terms: undefined as Transform['terms'] | undefined, on: false, size: 0, z: 0};
     /** (`from`: the deepest level to read, which the mesh of a ground tile limits, see demLevel in terrain.ts; `unknown`: the result where no tile has heights.) */
     private rawHeightAt(mx: number, my: number, from?: number, unknown = this.rawElevation): number {
         const src = this.style.terrain && this.style.sources[this.style.terrain.source];
