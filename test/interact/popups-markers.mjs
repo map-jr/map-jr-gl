@@ -236,6 +236,30 @@ export default async function popupsMarkers({page, mode}) {
             return {before, during, connected};
         });
         check('[main] Popup: while it fades out after remove(), a click goes to the map below it', fading.before && !fading.during, JSON.stringify(fading));
+        // #5123: a rule of the page for the class of the box wins, without !important, whether it comes before the map or after it,
+        // also in a shadow root. It needs no more specificity than in MapLibre GL JS.
+        const rules = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = t => new Promise(r => setTimeout(r, t));
+            const out = [];
+            for (const shadow of [false, true]) for (const first of [true, false]) {
+                const holder = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;z-index:1000'}));
+                const root = shadow ? holder.attachShadow({mode: 'open'}) : holder;
+                const el = root.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
+                const rule = Object.assign(document.createElement('style'), {textContent: '.maplibregl-popup-content{background:rgb(255, 0, 0);color:rgb(0, 0, 255);padding:33px;border-radius:9px;box-shadow:none}'});
+                const add = () => (shadow ? root : document.head).prepend(rule);
+                if (first) add();
+                const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, center: [0, 0], zoom: 2, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                const p = new mod.Popup().setLngLat([0, 0]).setText('Styled').addTo(m);
+                await wait(100);
+                if (!first) add();
+                const c = getComputedStyle(p.getElement().querySelector('.maplibregl-popup-content'));
+                out.push([c.backgroundColor, c.color, c.padding, c.borderTopLeftRadius, c.boxShadow].join('|'));
+                m.remove(); rule.remove(); holder.remove();
+            }
+            return out;
+        });
+        check('[main] Popup: a rule of the page for .maplibregl-popup-content sets the background, color, padding, radius and shadow, before or after the map, also in a shadow root (#5123)',
+            rules.length === 4 && rules.every(r => r === 'rgb(255, 0, 0)|rgb(0, 0, 255)|33px|9px|none'), JSON.stringify(rules));
         // #42: the options focusAfterOpen, closeOnMove, trackPointer and subpixelPositioning work as in MapLibre GL JS.
         const options = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), m = window.a11yMap, wait = t => new Promise(r => setTimeout(r, t));

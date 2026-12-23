@@ -84,6 +84,12 @@ export const CONTROL_CSS = `
 .map-jr-ctrl-group :where(.map-jr-ctrl-geolocate-active,.map-jr-ctrl-geolocate-background,.map-jr-ctrl-globe-enabled){color:#33b5e5}.map-jr-ctrl-group :where(.map-jr-ctrl-geolocate-active-error,.map-jr-ctrl-geolocate-background-error){color:#e54e33}
 :where(.map-jr-ctrl-scale){background:rgba(255,255,255,.75);border:1.5px solid var(--map-control-color,#333);border-top:0;padding:0 5px;font-size:10px;box-sizing:border-box;white-space:nowrap}
 ` +
+// The box of a popup, and then the look of MapLibre GL JS for a popup of the compat entry: the same corners, padding, shadow
+// and font. All without specificity, so that a rule of the page for the class wins, whenever its style sheet loads (#5123).
+`:where(.map-jr-popup-content){margin:8px;padding:10px 12px;background:var(--map-popup-background,var(--map-jr-popup-bg,#fff));color:var(--map-popup-color,var(--map-jr-popup-fg,#222));border-radius:var(--map-jr-popup-radius,8px);font:13px/1.4 system-ui,sans-serif;box-shadow:var(--map-jr-popup-ring,0 0 #0000),0 2px 12px rgba(0,0,0,.22)}
+:where(.map-jr-popup-content[data-close]){padding-right:30px}
+:where(.maplibregl-popup-content){border-radius:3px;padding:15px 10px;font:inherit;box-shadow:0 1px 2px rgba(0,0,0,.1);color:inherit}
+` +
 // colorScheme 'dark' (the class map-jr-dark on the container). The variables of the application still win.
 // (The comments of the CSS are comments of the script, so that the built files do not have them.)
 `:where(.map-jr-dark){--map-jr-popup-bg:#2b2b2b;--map-jr-popup-fg:#e6e6e6;--map-jr-popup-ring:0 0 0 1px rgba(255,255,255,.2)}

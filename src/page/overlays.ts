@@ -149,7 +149,8 @@ export class Popup extends Overlay {
         this.el.style.cssText = 'z-index:1;pointer-events:none';
         const box = this.box;
         box.className = cls(this, 'popup-content');
-        box.style.cssText = `pointer-events:auto;position:relative;background:var(--map-popup-background,var(--map-jr-popup-bg,#fff));color:var(--map-popup-color,var(--map-jr-popup-fg,#222));border-radius:var(--map-jr-popup-radius,8px);padding:10px 12px;font:13px/1.4 system-ui,sans-serif;box-shadow:var(--map-jr-popup-ring,0 0 #0000),0 2px 12px rgba(0,0,0,.22);max-width:${options.maxWidth ?? '240px'};margin:8px`;
+        // (The look is in the style sheet of the map, with no specificity, so that a rule of the page for the class wins, #5123.)
+        box.style.cssText = `pointer-events:auto;position:relative;max-width:${options.maxWidth ?? '240px'}`;
         box.appendChild(this.content);
         this.tip.className = cls(this, 'popup-tip');
         box.appendChild(this.tip);
@@ -157,8 +158,8 @@ export class Popup extends Overlay {
             const b = Object.assign(document.createElement('button'), {type: 'button', textContent: '\u00d7', className: cls(this, 'popup-close-button')});
             b.setAttribute('aria-label', 'Close popup');
             b.style.cssText = 'position:absolute;top:3px;right:3px;width:22px;height:22px;border:0;border-radius:4px;background:none;font:18px/22px system-ui,sans-serif;text-align:center;cursor:pointer;color:inherit;opacity:.7;padding:0;margin:0';
-            // The text keeps clear of the button.
-            box.style.paddingRight = '30px';
+            // The text keeps clear of the button (the style sheet).
+            box.dataset.close = '';
             b.addEventListener('click', () => this.remove());
             // Escape closes the popup while the focus is inside it, as the button does (#709). A popup without the button
             // does not listen. A key that the content used (`preventDefault()`) or that ends a composition is left alone.
