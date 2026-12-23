@@ -54,8 +54,9 @@ function failedElsewhere(sha, api) {
         workflows.get(run.workflow_id).push(run);
     }
     for (const runs of workflows.values()) {
-        // A run that was started again keeps its id and its creation time, and gets a new start time.
-        runs.sort((a, b) => b.run_started_at.localeCompare(a.run_started_at));
+        // A run that was started again keeps its id and its creation time, and gets a new start time. Two runs of the same
+        // second (two labels added at once) are told apart by the id: the higher one is the newer (#5081).
+        runs.sort((a, b) => b.run_started_at.localeCompare(a.run_started_at) || b.id - a.id);
         // The oldest run that can have a failed job; the runs before it need no request.
         const last = runs.findLastIndex(r => r.status !== 'completed' || !ok.has(r.conclusion));
         const seen = new Set();
