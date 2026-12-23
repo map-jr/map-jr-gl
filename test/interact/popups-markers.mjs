@@ -260,6 +260,39 @@ export default async function popupsMarkers({page, mode}) {
         });
         check('[main] Popup: a rule of the page for .maplibregl-popup-content sets the background, color, padding, radius and shadow, before or after the map, also in a shadow root (#5123)',
             rules.length === 4 && rules.every(r => r === 'rgb(255, 0, 0)|rgb(0, 0, 255)|33px|9px|none'), JSON.stringify(rules));
+        // #5123: a reset of the page for `div` (Eric Meyer's lists it) does not change the look of the box, in either entry, and a
+        // rule for the class still wins over it.
+        const reset = await page.evaluate(async () => {
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.js'), core = await import('/dist/map-jr-gl.js'), wait = t => new Promise(r => setTimeout(r, t));
+            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]};
+            const sheet = textContent => document.head.appendChild(Object.assign(document.createElement('style'), {textContent}));
+            const look = async (css, main) => {
+                const rules = sheet(css);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:1000'}));
+                let box, destroy;
+                if (main) {
+                    const content = Object.assign(document.createElement('div'), {textContent: 'Reset'}), host = core.createMap(el, {style, initialView: {center: [0, 0], zoom: 2}, renderer: 'main'});
+                    host.overlay(content, {lngLat: [0, 0], popup: true, closeButton: true});
+                    await wait(500);
+                    box = content.closest('.map-jr-popup-content'); destroy = () => host.destroy();
+                } else {
+                    const m = new compat.Map({container: el, renderer: 'main', attributionControl: false, center: [0, 0], zoom: 2, style});
+                    box = new compat.Popup().setLngLat([0, 0]).setText('Reset').addTo(m).getElement().querySelector('.maplibregl-popup-content');
+                    await wait(100);
+                    destroy = () => m.remove();
+                }
+                const c = getComputedStyle(box), out = [c.margin, c.padding, c.borderTopWidth, c.borderTopStyle, c.borderBottomWidth, c.borderBottomStyle, c.font].join('|');
+                destroy(); rules.remove(); el.remove();
+                // (A popup of the compat entry inherits the font of the container, which the reset takes, as in MapLibre GL JS.)
+                return main ? out : out.slice(0, out.lastIndexOf('|'));
+            };
+            const meyer = 'html,body,div,span{margin:0;padding:0;border:0;font-size:100%;font:inherit;vertical-align:baseline}';
+            const out = {};
+            for (const [name, main] of [['compat', false], ['main', true]]) out[name] = [await look('', main), await look(meyer, main), await look(meyer + '.map-jr-popup-content{padding:33px}', main)];
+            return out;
+        });
+        check('[main] Popup: a reset of the page for div does not change the margin, padding, border and (main API) font of the box, and a rule for the class wins over it (#5123)',
+            Object.values(reset).every(([plain, after, ruled]) => plain === after && ruled.split('|')[1].startsWith('33px')), JSON.stringify(reset));
         // #42: the options focusAfterOpen, closeOnMove, trackPointer and subpixelPositioning work as in MapLibre GL JS.
         const options = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), m = window.a11yMap, wait = t => new Promise(r => setTimeout(r, t));
