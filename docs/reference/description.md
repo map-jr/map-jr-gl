@@ -1060,6 +1060,9 @@ setInterval(() => map.patch({data: {car: located(nextPosition())}}), 1000);
   each position as a short one. The trails of up to 8 points share their tiles on the GPU, so the newest blocks of the
   other points of the group are built with it, and a finished block joins a tile of up to 8 finished blocks, which is
   built again.
+- The map builds the parts of the trails in the view and around it, up to half the size of the view on each side, and
+  builds the others when the camera comes near them. So a new position of points far out of a view that is zoomed in
+  builds nothing for them.
 - While a point glides, the map builds the last pieces of the trails again in each frame, for the points in the view and
   within a tile of its edge only. So the cost of a frame grows with the points in view and not with all the points of the
   source.
