@@ -486,7 +486,8 @@ try {
     });
     if (inside) {
         await page.mouse.move(inside.x, inside.y);
-        await page.waitForFunction(() => window.t.hovers.at(-1)?.features?.length, null, {timeout: 5000}).catch(() => {});
+        // (The event of this move, and not one of an earlier point with features: it can come after the wait has started.)
+        await page.waitForFunction(p => { const e = window.t.hovers.at(-1); return e?.features?.length && Math.round(e.point.x) === p.x && Math.round(e.point.y) === p.y; }, inside, {timeout: 5000}).catch(() => {});
         await page.evaluate(() => { window.t.hovers.length = 0; });
         for (const dx of [8, 16]) { await page.mouse.move(inside.x + dx, inside.y); await page.waitForTimeout(400); }
         await page.mouse.move(850, 550);
