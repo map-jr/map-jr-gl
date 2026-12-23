@@ -4072,6 +4072,42 @@ for (const renderer of renderers) {
             liftAndCompat.lift.red[0] > 0 && liftAndCompat.lift.green[0] > 0 && liftAndCompat.lift.green[1] - liftAndCompat.lift.red[1] > 30, JSON.stringify(liftAndCompat.lift));
         check(`[${renderer}] addSource of the compat entry with heightMode draws the line at its third coordinate (#4694)`,
             liftAndCompat.compat.red[0] > 0 && liftAndCompat.compat.green[0] > 0 && liftAndCompat.compat.green[2] - liftAndCompat.compat.red[2] > 30, JSON.stringify(liftAndCompat.compat));
+        // A line of a source with heightMode is drawn on 3D terrain when the source has no circle layer (#5111): on a plateau at
+        // 1000 m, a red line 300 m above the ground is far above a green line on the ground with the same latitude, in both modes.
+        const raisedTerrainName = `[${renderer}] a line of a source with heightMode and no circle layer is drawn at its height on 3D terrain (#5111)`;
+        if (!decodes) skip(raisedTerrainName, 'no OffscreenCanvas in workers');
+        else {
+            const raisedTerrain = await page.evaluate(async renderer => {
+                const t = window.t, c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d'), out = {};
+                g.fillStyle = 'rgb(131,232,0)'; g.fillRect(0, 0, 256, 256); // 1000 m in the terrarium encoding
+                const line = (from, z) => ({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: Array.from({length: 11}, (_, i) => [from + i * 0.0005, 0, z])}});
+                for (const [mode, z] of [['ground', 300], ['absolute', 1300]]) {
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+                    const host = t.lib.createMap(el, {renderer, attribution: false, initialView: {center: [0, 0], zoom: 14, pitch: 60},
+                        style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [c.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 10}}, terrain: {source: 'dem', exaggeration: 1}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                        sources: {high: {type: 'geojson', heightMode: mode}, flat: {type: 'geojson'}}, data: {high: line(-0.006, z), flat: line(0.001, z)},
+                        layers: [{id: 'high', type: 'line', source: 'high', paint: {'line-width': 5, 'line-color': '#f00'}}, {id: 'flat', type: 'line', source: 'flat', paint: {'line-width': 5, 'line-color': '#0f0'}}]});
+                    await t.idle(host).catch(() => {});
+                    // (The number of the pixels of each line, and the middle row of them.)
+                    let found;
+                    for (const end = performance.now() + 10000; performance.now() < end; await new Promise(r => setTimeout(r, 200))) {
+                        const i = await createImageBitmap(await host.toBlob()), cx = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                        cx.drawImage(i, 0, 0);
+                        const d = cx.getImageData(0, 0, i.width, i.height).data, sum = {red: [0, 0], green: [0, 0]};
+                        for (let p = 0; p < d.length; p += 4) {
+                            const k = d[p] > 200 && d[p + 1] < 80 && d[p + 2] < 80 ? 'red' : d[p + 1] > 200 && d[p] < 80 && d[p + 2] < 80 ? 'green' : '';
+                            if (k) { sum[k][0]++; sum[k][1] += Math.floor(p / 4 / i.width) * 400 / i.height; }
+                        }
+                        found = Object.fromEntries(Object.entries(sum).map(([k, [n, y]]) => [k, {n, y: n ? Math.round(y / n) : null}]));
+                        if (found.red.n && found.green.n && found.green.y - found.red.y > 30) break;
+                    }
+                    out[mode] = found;
+                    host.destroy(); el.remove();
+                }
+                return out;
+            }, renderer);
+            check(raisedTerrainName, Object.values(raisedTerrain).every(({red, green}) => red.n > 50 && green.n > 50 && green.y - red.y > 30), JSON.stringify(raisedTerrain));
+        }
         // With line-translate larger than a quarter of a tile, the trail is drawn where the translated line reaches (#4496): a green trail
         // and a red tiled line, both moved 250 px west across the border of the ground tiles (at longitude 0), have about the same pixels. The trail starts
         // about 140 px east of the border, beyond the quarter of a tile (128 px) that a trail is draped past its points.

@@ -1745,11 +1745,12 @@ export class Engine {
     }
     /**
      * Whether a visible layer of `source` draws at `zoom`. With `view`, on 3D terrain only the layers that draw from the
-     * tiles of the view count: the flat layers are drawn into the ground textures (see `groundSources`).
+     * tiles of the view count: the flat layers are drawn into the ground textures (see `groundSources`). A line of a source
+     * with `heightMode` is in the air and draws from the tiles of the view (#5111).
      */
     private used(source: string, zoom: number, view?: boolean) {
         const flat = view && this.exaggeration > 0 && this.style.terrain && this.terrainCode;
-        return this.layers.some(l => l.source === source && l.visible && zoom >= l.minzoom && zoom < l.maxzoom && (!flat || /^(symbol|fill-extrusion|circle|heatmap)$/.test(l.type)));
+        return this.layers.some(l => l.source === source && l.visible && zoom >= l.minzoom && zoom < l.maxzoom && (!flat || l.raised || /^(symbol|fill-extrusion|circle|heatmap)$/.test(l.type)));
     }
     /** Ends the hold of the tiles of the last `preload`: its answer is `false` when they had not all arrived. */
     private unpreload() { const p = this.preloaded; if (p && !p.done) this.emit({type: 'result', id: p.id, value: false}); this.preloaded = null; }
@@ -2767,7 +2768,7 @@ export class Engine {
         for (const source in this.style.sources) {
             // Skip sources nothing visible draws from at this zoom (e.g. low-zoom relief imagery when zoomed in). With 3D
             // terrain, the flat layers are drawn into the ground textures, which ask for their own tiles (see groundSources):
-            // only labels, buildings, circles and heatmaps are drawn from the tiles of the view. (Without this, the elevation tiles for relief
+            // only labels, buildings, circles, heatmaps and raised lines are drawn from the tiles of the view. (Without this, the elevation tiles for relief
             // shading were loaded two times, at two sets of zoom levels.) While the code of 3D terrain loads, the flat layers ask for
             // the tiles of the view, so that they do not wait behind the elevation tiles of `demFirst` (#1849).
             if (!drawn(source)) {
