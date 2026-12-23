@@ -111,7 +111,7 @@ when a map needs it, from the folder of the worker file.
 | `map-jr-gl-worker-crs.js` | A map whose `projection` is a name of `addProjection`, such as `'EPSG:3413'`, and a script that `importScriptInWorkers` runs in the workers |
 | `map-jr-gl-worker-subdivide.js` | A style whose `projection` draws a globe: the tile workers cut the tiles along the grid of the globe with it |
 | `map-jr-gl-worker-layers.js` | A style with a layer of the type `heatmap`, `hillshade` or `color-relief`. With `renderer: 'main'`, the page loads it as a chunk of the library instead. |
-| `map-jr-gl-worker-query.js` | The queries of features. A map loads it after its first `idle`, or at a query before that. With `renderer: 'main'`, the page loads it as a chunk of the library instead. |
+| `map-jr-gl-worker-query.js` | The queries of features. A map loads it after its second frame, or at a query before that. With `renderer: 'main'`, the page loads it as a chunk of the library instead. |
 | `map-jr-gl-worker-debug.js` | The debug drawing of the compat entry, such as `showCollisionBoxes = true`. With `renderer: 'main'`, the page loads it as a chunk of the library instead. |
 | `map-jr-gl-worker-animate.js` | A description with `animations`, `follow` or a source with the option `live`. With `renderer: 'main'`, the page loads it as a chunk of the library instead. |
 | `map-jr-gl-worker-colors.js` | The table of the CSS color names, in a browser without `OffscreenCanvas` in workers (Safari before 16.4, WebKit on Windows). Other browsers do not load it. |
@@ -255,6 +255,21 @@ The file of `@map-jr/map-jr-gl` is `map-jr-gl.js`, and the file of `@map-jr/map-
 `map-jr-gl-maplibre-compat.js`. Run the script again after each update of the library. A bundler puts the parts
 into the files of the application and preloads them itself. The worker file is not a module of the page, so
 `modulepreload` does not apply to it.
+
+The map requests the worker file and the style when the page script runs. In Chrome and other Chromium browsers, these
+links start both requests with the page, and connect to the server of the tiles:
+
+```html
+<link rel="preload" as="fetch" crossorigin href="/assets/map-jr-gl-worker.js">
+<link rel="preload" as="fetch" crossorigin href="https://styles.map-jr.org/1/elevation-zero.json">
+<link rel="preconnect" crossorigin href="https://tiles.openfreemap.org">
+```
+
+Write each URL as the map requests it: the URL of the worker file that the map uses, and the `style` of the description.
+On a Galaxy S21 with an empty cache, a map of Paris was idle after 1.65 s with these links, and after 1.77 s with the
+`modulepreload` links alone.
+On an iPhone 12 mini they saved no time: Safari downloads the worker file a second time when the map asks for it before
+the preload has finished.
 
 ## Load one file
 

@@ -1,8 +1,9 @@
 // Checks every supported way of loading the library in a real browser: node test/loading.mjs (demo server running)
 import {existsSync, readFileSync as readFile} from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import {buildElementPages} from './consumer/build-element.mjs';
-import {launch} from './launch.mjs';
+import {browserName, launch} from './launch.mjs';
 const browser = await launch();
 let failed = 0;
 const check = (name, ok, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name} ${detail}`); if (!ok) failed++; };
@@ -130,6 +131,36 @@ for (const [what, query] of [['same origin', ''], ['another origin', `&from=http
     const renderer = ok ? await page.evaluate(() => window.map.renderer) : 'did not load';
     check(`start-up (${what}): the worker file is requested once`, ok && renderer === 'worker' && asked === 1, `renderer=${renderer} requests=${asked}`);
     await page.close();
+}
+// A worker file that the page preloads, and that is still arriving when the map starts, is not requested again by each
+// worker (#5131). A server of its own sends the file in pieces over about a second: a route of Playwright gives a body at
+// once. (WebKit does not take a response without `Cache-Control` from the preload, so the page itself asks once more there.)
+{
+    let asked = 0;
+    const server = http.createServer(async (q, r) => {
+        const file = q.url.slice(1).replace(/[?#].*/, '');
+        if (!file) return r.writeHead(200, {'content-type': 'text/html'}).end(`<!doctype html><link rel="preload" as="fetch" crossorigin href="/map-jr-gl-worker.js"><div id="map" style="height:300px"></div><script type="module">
+            import {createMap} from '/map-jr-gl.js';
+            const map = window.map = createMap('map', {style: {version: 8, sources: {}, layers: [{id: 'b', type: 'background', paint: {'background-color': '#abc'}}]}, renderer: 'worker', initialView: {center: [0, 0], zoom: 1}});
+        </script>`);
+        const url = new URL(`../dist/${path.basename(file)}`, import.meta.url);
+        if (!existsSync(url)) return r.writeHead(404).end();
+        const body = readFile(url);
+        r.writeHead(200, {'content-type': 'text/javascript', 'content-length': body.length});
+        if (file === 'map-jr-gl-worker.js') {
+            asked++;
+            for (let i = 0; i < 10; i++) { r.write(body.subarray(i * body.length / 10, (i + 1) * body.length / 10)); await new Promise(res => setTimeout(res, 100)); }
+        }
+        r.end(file === 'map-jr-gl-worker.js' ? undefined : body);
+    });
+    await new Promise(res => server.listen(0, res));
+    const page = await browser.newPage({viewport: {width: 800, height: 500}});
+    await page.goto(`http://localhost:${server.address().port}/`);
+    const ok = await page.waitForFunction(() => window.map?.state.get().loaded, null, {timeout: 30000}).then(() => true, () => false);
+    const renderer = ok ? await page.evaluate(() => window.map.state.get().renderer) : 'did not load';
+    check('start-up (a preload link for the worker file that is still arriving): no worker requests the file again', ok && renderer === 'worker' && asked <= (browserName === 'webkit' ? 2 : 1), `renderer=${renderer} requests=${asked}`);
+    await page.close();
+    server.close();
 }
 // A worker file that takes 9 s on the URL path (the blob worker fails under the policy): the map still starts the
 // worker, because the timer of a worker from its URL is longer than the 8 s of a blob worker (#689).
