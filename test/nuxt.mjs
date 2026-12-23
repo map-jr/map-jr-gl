@@ -249,6 +249,13 @@ try {
         check('LazyMapJr next to MapOverlay: the map draws a canvas and the overlay', seen.canvas && seen.pin, JSON.stringify(seen));
         check('LazyMapJr next to MapOverlay: no error and no hydration warning', errors.length === 0, errors.join(' | '));
     }
+    {
+        // A page that imports `createMap` itself (#5133).
+        const links = [...(await fetch(origin + '/create-map').then(r => r.text())).matchAll(/<link[^>]*>/g)].map(m => m[0]);
+        check('a page that imports createMap: links for its own chunks, and none for the worker file and its parts', links.some(l => /modulepreload/.test(l)) && !links.some(l => /map-jr-gl-worker/.test(l)), links.join(' ').slice(0, 600));
+        const {seen, errors} = await visit('/create-map');
+        check('a page that imports createMap: the map draws a canvas, with no error', seen.canvas && errors.length === 0, JSON.stringify(seen) + errors.join(' | '));
+    }
     // The pages with the prop `ssr`: the server writes the SVG of the first view, and the map replaces it.
     for (const [url, name] of [['/ssr', 'MapJr ssr'], ['/ssr-lazy', 'LazyMapJr ssr hydrate-on-visible']]) {
         const text = await fetch(origin + url).then(r => r.text());
