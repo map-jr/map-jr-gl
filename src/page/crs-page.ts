@@ -3,7 +3,7 @@
 import {crsProj} from '../geo/crs.ts';
 import {flatOf} from '../geo/flat-of.ts';
 import {flats, projections, type FlatProjection, type ProjectionCRS} from '../geo/geo.ts';
-import {poolStarts, poolWorkers} from './loader.ts';
+import {poolStarts, tilePool} from './loader.ts';
 import {crsCalls} from './projection-stubs.ts';
 
 /**
@@ -51,10 +51,11 @@ export function sync() {
 /** The URLs of `importScriptInWorkers`, for the tile workers that start later. */
 const workerScripts = new Set<string>();
 let asked = 0;
-/** The URLs of the parts of the worker (`partUrls` of loader.ts): a worker that runs a script before its first map loads its part `crs` from them. */
-let parts: Record<string, string> | undefined;
-/** Runs the script at `url` in the worker `w`, and resolves when it has run there. */
-function importIn(w: Worker, url: string) {
+/**
+ * Runs the script at `url` in the worker `w`, and resolves when it has run there. The worker can have no map yet, so the
+ * message has the URLs of the parts (`partUrls` of loader.ts), from which the worker loads its part `crs`.
+ */
+function importIn(w: Worker, url: string, parts?: Record<string, string>) {
     return new Promise<void>((resolve, reject) => {
         const id = ++asked, answer = (e: MessageEvent) => {
             if (e.data?.imported !== id) return;
@@ -66,12 +67,13 @@ function importIn(w: Worker, url: string) {
     });
 }
 // (The scripts run in each new tile worker before its first tile.)
-poolStarts.f = (ws, urls) => { parts = urls; for (const url of workerScripts) for (const w of ws) importIn(w, url).catch((err: Error) => console.error(err.message)); };
+poolStarts.f = (ws, parts) => { for (const url of workerScripts) for (const w of ws) importIn(w, url, parts).catch((err: Error) => console.error(err.message)); };
 
 /** See `importScriptInWorkers` of projection-stubs.ts. */
 export async function importScriptInWorkers(url: string | URL): Promise<void> {
     const href = new URL(url, location.href).href;
     workerScripts.add(href);
-    const ws = await poolWorkers()?.catch(() => []) ?? [];
-    await Promise.all(ws.map(w => importIn(w, href)));
+    // (The pool can have started before this file loaded, so the URLs of the parts come from the pool and not from `poolStarts.f`, #5156.)
+    const pool = tilePool(), ws = await pool?.workers.catch(() => []) ?? [];
+    await Promise.all(ws.map(w => importIn(w, href, pool!.parts)));
 }

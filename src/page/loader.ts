@@ -289,8 +289,8 @@ export function workerReady(w: Worker, timeout = 8000): Promise<Worker> {
 
 /** What crs-page.ts does with the tile workers of a new pool: it runs the scripts of `importScriptInWorkers` there. */
 export const poolStarts: {f?: (workers: Worker[], parts?: Record<string, string>) => void} = {};
-/** The tile workers of the page, while a pool exists. */
-export const poolWorkers = () => pool?.workers;
+/** The pool of tile workers of the page, while one exists. */
+export const tilePool = () => pool;
 
 /** Tile workers are shared by every map on the page: a dozen maps should not mean four dozen workers. */
 /** Numbers the channels to the tile workers, so a tile worker can close the end of one; unique on the page. */
@@ -311,7 +311,7 @@ export const workerStalled = (o: LoadOptions, mark?: 1 | -1) => {
     if (mark) stalled.set(key, n);
     return n > 0;
 };
-type Pool = {key: unknown; count: number; workers: Promise<Worker[]>; ws?: Worker[]; users: number; end?: ReturnType<typeof setTimeout>};
+type Pool = {key: unknown; count: number; /** See `partUrls`. */ parts?: Record<string, string>; workers: Promise<Worker[]>; ws?: Worker[]; users: number; end?: ReturnType<typeof setTimeout>};
 let pool: Pool | null = null;
 /**
  * How long the tile workers live after the last map of the page released them (ms). A page of a single-page app that
@@ -348,7 +348,7 @@ export async function acquireTileWorkers(o: LoadOptions): Promise<{connect(): Me
     if (pool?.end && (pool.key !== key || pool.count !== count)) endPool(pool);
     if (!pool || pool.key !== key) {
         // (The scripts of `importScriptInWorkers` run in each new worker before its first tile.)
-        const mine: Pool = pool = {key, count, users: 0, workers: Promise.all(Array.from({length: count}, () => startWorker(o))).then(ws => (mine.ws = ws, poolStarts.f?.(ws, partUrls(o)), ws))};
+        const parts = partUrls(o), mine: Pool = pool = {key, count, users: 0, parts, workers: Promise.all(Array.from({length: count}, () => startWorker(o))).then(ws => (mine.ws = ws, poolStarts.f?.(ws, parts), ws))};
         mine.workers.catch(() => { if (pool === mine) pool = null; });
     }
     const mine = pool;
