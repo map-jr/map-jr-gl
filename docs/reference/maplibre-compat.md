@@ -21,17 +21,8 @@ new Marker().setLngLat([-74.0065, 40.7085]).addTo(map);
 ```
 
 The [MapLibre GL JS documentation](https://maplibre.org/maplibre-gl-js/docs/) also applies to this entry. The sections
-below describe only the additions and the differences.
-
-## What to change in your code
-
-- Write `await` before [`queryRenderedFeatures`](#queryrenderedfeatures) and `querySourceFeatures`.
-- Write `await` before [`setStyle`](#setstyle), [`addImage`](#addimage) and `updateImage` instead of chaining a call to
-  them. They return a promise, not the map.
-- Call `supported()` before you create a map, if your app has its own message for a browser without WebGL2. The
-  constructor does not throw an error.
-
-See [Differences from MapLibre GL JS](maplibre-differences.md) for the complete list.
+below describe only the additions and the differences. See
+[Differences from MapLibre GL JS](../migrate/maplibre-differences.md) for the code that you change in your app.
 
 ## Options of `new Map`
 
@@ -47,9 +38,8 @@ See [Differences from MapLibre GL JS](maplibre-differences.md) for the complete 
 | `renderer` | `'auto' \| 'worker' \| 'main'` | `'auto'` | [Where the map draws](description.md#renderer). Set `'main'` if your app adds a custom layer. |
 | [`strict`](#strict) | `boolean` | `false` | Throws an error for an option or a method that has no effect. |
 
-These options have no effect: `canvasContextAttributes` except `antialias`, `logoPosition`, `fadeDuration`,
-`pitchWithRotate: false`, `terrainSkirtLength` as a number, and `localIdeographFontFamily`. Set the projection in the
-style, not as an option.
+Some options of MapLibre GL JS have no effect. See
+[Options with no effect](../migrate/maplibre-differences.md#options-with-no-effect) for the list.
 
 ### `strict`
 
@@ -432,15 +422,11 @@ if (window.trustedTypes) {
 An import of one of these names fails in your build:
 
 <!-- exports:start -->
-**A type here, not a value** (12): `ErrorEvent`, `MapBoxZoomEvent`, `MapContextEvent`, `MapLibreEvent`, `MapMouseEvent`,
-`MapMovementEvent`, `MapProjectionEvent`, `MapSourceDataEvent`, `MapStyleDataEvent`, `MapStyleImageMissingEvent`,
-`MapTouchEvent`, `MapWheelEvent`.
+**A type here, not a value** (9): `ErrorEvent`, `MapBoxZoomEvent`, `MapContextEvent`, `MapLibreEvent`,
+`MapMovementEvent`, `MapProjectionEvent`, `MapSourceDataEvent`, `MapStyleDataEvent`, `MapStyleImageMissingEvent`.
 
-**Not exported** (22): `BoxZoomHandler`, `CooperativeGesturesHandler`, `DoubleClickZoomHandler`, `DragPanHandler`,
-`DragRotateHandler`, `FullscreenEvent`, `GeolocateErrorEvent`, `GeolocatePositionEvent`, `KeyboardHandler`,
-`MapStyleLoadEvent`, `MapTerrainEvent`, `MarkerClickEvent`, `MarkerDragEvent`, `PopupEvent`, `ScrollZoomHandler`,
-`Style`, `TwoFingersTouchPitchHandler`, `TwoFingersTouchRotateHandler`, `TwoFingersTouchZoomHandler`,
-`TwoFingersTouchZoomRotateHandler`, `addSourceType`, `getGlobalDispatcher`.
+**Not exported** (9): `FullscreenEvent`, `GeolocateErrorEvent`, `GeolocatePositionEvent`, `MapStyleLoadEvent`,
+`MapTerrainEvent`, `MarkerClickEvent`, `MarkerDragEvent`, `PopupEvent`, `getGlobalDispatcher`.
 
 <!-- exports:end -->
 

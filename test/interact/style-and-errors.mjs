@@ -414,7 +414,7 @@ export default async function styleAndErrors({page, mode, errors}) {
             return out;
         }, [lib, mode]);
         // (MapLibre GL JS 6.17 keeps the source in the attribution after the state hides its layers again, until a
-        // source changes: this library drops it, so only the first two steps are compared, see docs/reference/maplibre-differences.md.)
+        // source changes: this library drops it, so only the first two steps are compared, see docs/development/maplibre-behavior.md.)
         // (The two runs have a map of their own each, and they run at the same time.)
         const [ours, ml] = await Promise.all([run('ours', mode), mode === 'main' ? run('ml', mode) : [false, true, true]]);
         check(`[${mode}] compat: the attribution follows a visibility expression of the global state, as in MapLibre GL JS, and drops the source when the state hides it again (#1032)`,

@@ -42,7 +42,7 @@ const number = 'home-figure-number font-sans text-3xl/tight font-semibold text-p
       <template #leading><p :class="number" data-home-render-tests>{{ shareOf(renderTests) }}</p></template>
       <template #title>of the render tests of MapLibre GL JS drawn the same or nearly the same</template>
       <template #description>The map draws {{ share(renderTests) }} render tests the same or nearly the same, and it passes {{ shareOf(expressions) }} of the expression tests of MapLibre GL JS ({{ share(expressions) }}).</template>
-      <template #footer><UButton to="/reference/maplibre-differences" variant="link" trailing-icon="i-lucide-arrow-right" class="px-0">Every difference from MapLibre GL JS</UButton></template>
+      <template #footer><UButton to="/migrate/maplibre-differences" variant="link" trailing-icon="i-lucide-arrow-right" class="px-0">Differences from MapLibre GL JS</UButton></template>
     </UPageCard>
   </div>
 </template>

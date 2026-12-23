@@ -80,18 +80,11 @@ const map = new Map({
 
 Open each page of your app that has a map, and use the map. Remove `strict: true` when you find no more errors.
 
-## Replace these calls
+## Change the code that works in another way
 
-| MapLibre GL JS | Map Jr. GL |
-|---|---|
-| `map.getCanvas().toDataURL()` | `await map.toBlob('image/png')`. Pass the result to `URL.createObjectURL` for the address of a link or an image. |
-| `addProtocol('pmtiles', …)` | Remove the call. A source URL that starts with `pmtiles://` works without a plugin. |
-| `setRTLTextPlugin(…)` | Remove the call. Arabic and Hebrew labels work without a plugin. |
-| A layer with `type: 'custom'` | Keep the layer, and add `renderer: 'main'` to the options of the map. A custom layer needs the WebGL context of the page. |
-| Private members, such as `map.style._layers[id]` | Use a public method, such as `map.getLayer(id)`. |
-| `addSourceType` | Map Jr. GL has no custom source types. Use a `geojson` source, or load the data with `addProtocol`. |
-
-See [What is not available](../reference/maplibre-differences.md#what-is-not-available) for the complete list.
+Some methods return a promise instead of the map, and a few options have no effect. See
+[Differences from MapLibre GL JS](maplibre-differences.md) for the code of each change, and for what looks different on
+the map.
 
 ## Check your style
 
@@ -112,7 +105,7 @@ Migrate this project from MapLibre GL JS to Map Jr. GL.
 3. Read these files in `node_modules/@map-jr/map-jr-gl/docs/` before you change code:
    - `migrate/from-maplibre.md` has the changes to make.
    - `migrate/wrappers.md` is for a project with a wrapper or a plugin.
-   - `reference/maplibre-differences.md` is long. Search it for each map feature that the project uses.
+   - `migrate/maplibre-differences.md` has the code that changes, the options that have no effect, and what looks different.
 4. Use the entry `@map-jr/map-jr-gl/maplibre-compat`. Use the main API only if I ask for it, and read `migrate/compat-to-main-api.md` first.
 5. Make the changes, and keep the structure of the code. Look up each name in the docs. Do not guess a name.
 6. Create each map with `strict: true` for now. Run the type check and the build, and fix each error.

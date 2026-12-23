@@ -127,7 +127,7 @@ A change is done when all of these that apply are true. The pull request templat
    and Svelte. `pnpm test:consistency` fails if the Vue prop or the documentation is missing.
 4. **Documentation.** The smallest text that lets someone use the change: usually one row or one line of
    `docs/reference/`. A fix usually changes no page. A guide or an example page changes only when its task does, and
-   `docs/reference/maplibre-differences.md` when a MapLibre app would notice. See "Changing the docs" in
+   `docs/migrate/maplibre-differences.md` when a MapLibre app would notice. See "Changing the docs" in
    `docs/style-guide.md`.
 5. **Examples.** An example has seven forms in `examples/` (`.js`, `.compat.js`, `.vue`, `.nuxt.vue`, `.jsx`,
    `.svelte`, and `.html` for `<map-jr>`), each complete on its own, and its page in `docs/examples/` shows them.

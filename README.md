@@ -55,8 +55,8 @@ The library adds its own styles, so there is no CSS file to import. To change th
 - **It works with MapLibre plugins.** mapbox-gl-draw, terra-draw and others run without changes.
   [Plugins and frameworks](docs/ecosystem.md) lists the ones that were run.
 
-The library is new. Read [what is not available](docs/reference/maplibre-differences.md#what-is-not-available) before
-you use it in production.
+The library is new. Read the
+[differences from MapLibre GL JS](docs/migrate/maplibre-differences.md) before you use it in production.
 
 ## Status
 
@@ -78,7 +78,7 @@ Compatibility with MapLibre GL JS, tested with the entry `@map-jr/map-jr-gl/mapl
 | Area | Map Jr. GL | MapLibre GL JS | Map Jr. GL / MapLibre GL JS | Details |
 |---|---:|---:|---:|---|
 | MapLibre expression tests | 582 of 583 | 582 of 583 | 100.0% | [Tests against MapLibre GL JS](docs/development.md#tests-against-maplibre-gl-js) |
-| Methods of the MapLibre `Map` class | 139 of 139 | — | 100.0% | [Map methods](docs/reference/maplibre-differences.md#map-methods) |
+| Methods of the MapLibre `Map` class | 139 of 139 | — | 100.0% | [Map methods](docs/reference/maplibre-compat.md#map) |
 | Properties of the MapLibre style specification | 242 of 247 | 233 of 247 | 100.0%, 10 more than MapLibre GL JS | [Tests against MapLibre GL JS](docs/development.md#tests-against-maplibre-gl-js) |
 | MapLibre plugins, run in a browser | 27 of 29 | — | 93.1% | [Plugins that were run](docs/ecosystem.md#plugins-that-were-run) |
 | Plugins and frameworks, read from npm | 65 of 69 | — | 94.2% | [Each package](docs/ecosystem.md#each-package) |

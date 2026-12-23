@@ -3863,7 +3863,7 @@ for (const renderer of renderers) {
         // above a green one on the ground at the same latitude. In the compat entry, addSource with heightMode draws a red
         // line at 400 m far above a green one with the same coordinates in a source without it. The image comes from map.toBlob():
         // with the main renderer (WebKit on Linux always falls back to it), getCanvas().toBlob() outside a frame reads a cleared
-        // drawing buffer, as maplibre-differences.md says (#4777).
+        // drawing buffer, as maplibre-behavior.md says (#4777).
         const liftAndCompat = await page.evaluate(async renderer => {
             const t = window.t, mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));

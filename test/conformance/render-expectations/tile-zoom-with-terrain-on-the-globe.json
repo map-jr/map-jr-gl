@@ -2,6 +2,6 @@
   "label": "tile zoom with terrain on the globe",
   "decision": "wontfix",
   "issue": 1828,
-  "reason": "With terrain on the globe, a vector source uses tiles one level lower than in MapLibre GL JS north and south of the center above zoom 5, so that the map is idle sooner. The owner decided on 2026-11-29 that it will not change (documented in maplibre-differences.md).",
+  "reason": "With terrain on the globe, a vector source uses tiles one level lower than in MapLibre GL JS north and south of the center above zoom 5, so that the map is idle sooner. The owner decided on 2026-11-29 that it will not change (documented in maplibre-behavior.md).",
   "pattern": "^projection/globe/terrain/fill-seams/checkerboard$"
 }

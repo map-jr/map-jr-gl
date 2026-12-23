@@ -133,7 +133,7 @@ for (const file of [...docs, ...readdirSync(path.join(root, 'examples'), {recurs
 // name of the file that names it. (This file is not read: its own examples are not paths.)
 const OTHER_PROJECTS = new Set([
     'similarity-scan.md src/types.ts', // of maplibre-contour
-    'maplibre-differences.md src/ui/default_locale.ts', // of MapLibre GL JS
+    'maplibre-behavior.md src/ui/default_locale.ts', // of MapLibre GL JS
     'map.ts src/ui/handler/mouse.ts', // of MapLibre GL JS
 ]);
 const filesOf = dir => readdirSync(path.join(root, dir), {recursive: true}).map(f => dir + '/' + f.split(path.sep).join('/'));

@@ -22,7 +22,7 @@ const noEffect: Record<string, 1> = {};
 const accepted = (type: string, options: Record<string, unknown>, names: string[]) => {
     if (__DEV__) for (const n of names) if (options[n] !== undefined && !noEffect[n]) {
         noEffect[n] = 1;
-        console.warn(`[map-jr-gl] E11510 ${type}: the option ${n} has no effect. Remove it; see "Options and layers with no effect" in docs/reference/maplibre-differences.md.`);
+        console.warn(`[map-jr-gl] E11510 ${type}: the option ${n} has no effect. Remove it; see "Options with no effect" in docs/migrate/maplibre-differences.md.`);
     }
 };
 import {toLngLat, type LngLatLike as Where} from './geo/geo.ts';

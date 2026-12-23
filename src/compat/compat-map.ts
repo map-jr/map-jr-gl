@@ -84,7 +84,7 @@ export interface Map {
     off(type: string, layerId: string | string[], listener: (e: any) => void): this;
     /**
      * Returns the specification of the source with this id and the methods of its type, or `undefined` when the style has
-     * no such source. MapLibre GL JS returns an object of a source class; see "Source methods" in docs/reference/maplibre-differences.md for the methods.
+     * no such source. MapLibre GL JS returns an object of a source class.
      */
     getSource<T extends Source = Source>(id: string): T | undefined;
     /** Moves the camera to a view with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. */
@@ -320,7 +320,7 @@ export class Map extends CoreMap {
     private incomplete(name: string, had: number, has: number) {
         if (!__DEV__ || this.warned.has(name)) return;
         this.warned.add(name);
-        console.warn(`[map-jr-gl] E32148 ${name}: the result was used without \`await\` and was not complete (${had} of ${has} features). Tile data is in a worker. Change\n    const features = map.${name}(...);\nto\n    const features = await map.${name}(...);\n(this also works in MapLibre GL JS). See "Feature queries" in docs/reference/maplibre-differences.md.`);
+        console.warn(`[map-jr-gl] E32148 ${name}: the result was used without \`await\` and was not complete (${had} of ${has} features). Tile data is in a worker. Change\n    const features = map.${name}(...);\nto\n    const features = await map.${name}(...);\n(this also works in MapLibre GL JS). See "Query features" in docs/migrate/maplibre-differences.md.`);
     }
     /**
      * Returns the tiles that cover the view, as plain objects `{canonical: {z, x, y, key}, wrap, overscaledZ, key}`. `minzoom` is 0 and `maxzoom` 30 when they are left out.

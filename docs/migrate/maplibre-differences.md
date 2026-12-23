@@ -1,0 +1,244 @@
+# Differences from MapLibre GL JS
+
+The MapLibre compat entry uses the same API as MapLibre GL JS 6.21 and reads the same styles. Most of your code stays as
+it is. A few methods return a promise or need another option, and some details of the map look different. See
+[Move from MapLibre GL JS](from-maplibre.md) for the steps.
+
+## Query features
+
+`queryRenderedFeatures` and `querySourceFeatures` return a promise, so write `await` before each call. See
+[Wait for the results of queries](from-maplibre.md#wait-for-the-results-of-queries) for an example.
+
+A feature of a GeoJSON source is in the result once. MapLibre GL JS returns the feature once for each tile that it
+touches.
+
+## Respond to a click on a layer
+
+The listener of a layer runs after the listener of the map, because the map first asks its worker for the features. If
+the two listeners share a variable, replace them with one listener that queries the features.
+
+MapLibre GL JS:
+
+```js uses=map
+const panel = document.querySelector('#panel');
+let onStation = false;
+
+map.on('click', 'stations', () => {
+  onStation = true;
+});
+map.on('click', () => {
+  panel.hidden = !onStation;
+  onStation = false;
+});
+```
+
+Map Jr. GL:
+
+```js uses=map
+const panel = document.querySelector('#panel');
+
+map.on('click', async event => {
+  const stations = await map.queryRenderedFeatures(event.point, {
+    layers: ['stations'],
+  });
+  panel.hidden = stations.length === 0;
+});
+```
+
+## Wait for an image or a style
+
+`addImage`, `updateImage` and `setStyle` return a promise instead of the map. Wait for the promise, and call the next
+method on the map.
+
+MapLibre GL JS:
+
+```js uses=map
+const image = await map.loadImage('/pin.png');
+
+map.addImage('pin', image.data).addLayer({
+  id: 'stations',
+  type: 'symbol',
+  source: 'stations',
+  layout: {'icon-image': 'pin'},
+});
+```
+
+Map Jr. GL:
+
+```js uses=map
+const image = await map.loadImage('/pin.png');
+
+await map.addImage('pin', image.data);
+map.addLayer({
+  id: 'stations',
+  type: 'symbol',
+  source: 'stations',
+  layout: {'icon-image': 'pin'},
+});
+```
+
+If the map already has an image with that name, `addImage` replaces it. MapLibre GL JS keeps the old image and fires an
+`error` event.
+
+## Reset global state
+
+A value that you set with `setGlobalStateProperty` stays when you change to a style that has another `state`. MapLibre
+GL JS replaces the value with the default of the new style. To use the default of the new style, set the value to
+`null`:
+
+```js uses=map
+map.setGlobalStateProperty('language', null);
+```
+
+## Save the map as an image
+
+The option `preserveDrawingBuffer` has no effect. Call `toBlob`, which waits until the map is drawn and returns the
+image.
+
+MapLibre GL JS:
+
+```js
+import {Map} from 'maplibre-gl';
+
+const map = new Map({
+  container: 'map',
+  style: 'https://tiles.openfreemap.org/styles/liberty',
+  canvasContextAttributes: {preserveDrawingBuffer: true},
+});
+const link = document.querySelector('#download');
+
+map.once('idle', () => {
+  link.href = map.getCanvas().toDataURL('image/png');
+});
+```
+
+Map Jr. GL:
+
+```js
+import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
+
+const map = new Map({
+  container: 'map',
+  style: 'https://tiles.openfreemap.org/styles/liberty',
+});
+const link = document.querySelector('#download');
+
+const image = await map.toBlob('image/png');
+link.href = URL.createObjectURL(image);
+```
+
+## Draw on the main thread
+
+Map Jr. GL draws the map in a worker. Three features of MapLibre GL JS need a map that draws on the main thread:
+
+- **Custom layers** draw with the WebGL context of the page. When you add one, a map that draws in a worker starts again
+  on the main thread and loads its tiles again.
+- **`setTransformConstrain`** does not limit the camera of a map that draws in a worker.
+- **`setTransformCameraUpdate`** changes the camera only at the end of a movement on a map that draws in a worker.
+
+If your app uses one of these features, set `renderer` to `'main'` when you create the map:
+
+```js
+import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
+
+const map = new Map({
+  container: 'map',
+  style: 'https://tiles.openfreemap.org/styles/liberty',
+  renderer: 'main',
+});
+```
+
+`onAdd` of a custom layer runs after `addLayer` returns. Put the code that needs the WebGL context into `onAdd`.
+
+## Show a message in a browser without WebGL2
+
+In a browser without WebGL2, the constructor of `Map` does not throw an error, and the map shows a short message to the
+user. To show your own message, call `supported` before you create the map.
+
+MapLibre GL JS:
+
+```js
+import {Map} from 'maplibre-gl';
+
+try {
+  new Map({
+    container: 'map',
+    style: 'https://tiles.openfreemap.org/styles/liberty',
+  });
+} catch {
+  document.querySelector('#no-map').hidden = false;
+}
+```
+
+Map Jr. GL:
+
+```js
+import {Map, supported} from '@map-jr/map-jr-gl/maplibre-compat';
+
+if (supported()) {
+  new Map({
+    container: 'map',
+    style: 'https://tiles.openfreemap.org/styles/liberty',
+  });
+} else {
+  document.querySelector('#no-map').hidden = false;
+}
+```
+
+## Replace calls and selectors
+
+| MapLibre GL JS | Map Jr. GL |
+|---|---|
+| `setWorkerUrl(…)` | Remove the call. The map finds its worker file. |
+| `addProtocol('pmtiles', …)` | Remove the call. A source URL that starts with `pmtiles://` works without a plugin. |
+| `setRTLTextPlugin(…)` | Remove the call. Arabic and Hebrew labels need no plugin. |
+| `addSourceType(…)` | Use a `geojson` source, or load the tiles with `addProtocol`. |
+| `map.painter`, `map.style._layers` and other private members | Use a public method, such as `map.getLayer(id)`. |
+| `event instanceof Event` | Read `event.type`. The events of the map are plain objects. |
+| `.maplibregl-canvas-container`, `.maplibregl-control-container` | Use `.maplibregl-map`. The map does not have these elements. |
+| `.maplibregl-popup-anchor-top` and the other anchors | Set `className` in the options of the popup, and style that class. |
+
+## Options with no effect
+
+Remove these options of `Map`: `fadeDuration`, `logoPosition`, `pitchWithRotate: false`, and `canvasContextAttributes`
+except `antialias`. Also remove `locationOccludedOpacity` of `Popup`.
+
+These options have a replacement:
+
+| MapLibre GL JS | Map Jr. GL |
+|---|---|
+| `localIdeographFontFamily` | [`fonts`](../reference/description.md#fonts) or `fontFamily` |
+| An object as `dragPan` or `dragRotate` | `true` or `false` |
+| A number as `terrainSkirtLength` | `'auto'` or `'none'` |
+
+With [`strict: true`](from-maplibre.md#find-the-calls-that-need-a-change), the map throws an error for each option of
+`Map` in this section that your app uses.
+
+## What looks different on the map
+
+- **Labels:** Arabic, Hebrew and Indic text uses a font of the browser or
+  [your web font](../guide/images-and-fonts.md#choose-the-font-of-a-label) and not the glyph files.
+- **3D terrain:** Labels and icons are above all layers on the ground.
+- **A new style:** The map keeps the last image until the tiles of the new style are ready, instead of showing only the
+  background.
+- **A failed tile:** A tile that failed because of a short network error appears when the connection is back.
+- **A mistake in a style:** The map draws the other layers. MapLibre GL JS does not load the style.
+- **Attribution:** The map shows the text and the links of an attribution, without images or bold text.
+- **Popups:** The Escape key closes a popup that has a close button.
+- **Dashes and hillshade:** A line uses the first 16 values of `line-dasharray`, and a hillshade uses at most 8 lights.
+
+## What Map Jr. GL adds
+
+These features work with the MapLibre compat entry and with the main API:
+
+- [Contour lines](../guide/terrain.md#draw-contour-lines) and
+  [stars around the globe](../guide/globe.md#show-the-stars-around-the-globe)
+- [Icons from SVG](../guide/images-and-fonts.md) that take their colors from your data, and web fonts for labels
+- [World maps in the Equal Earth projection](../examples/equal-earth.md)
+- [PMTiles](../examples/pmtiles.md) without a plugin
+
+The server renderer works with every app. See [Render on the server](../guide/server-rendering.md) to show an image of
+the map while the page loads.
+
+Points that move smoothly, dark mode and the components for Vue, React and Svelte need the main API. See
+[Move to the main API](compat-to-main-api.md) to change to it.

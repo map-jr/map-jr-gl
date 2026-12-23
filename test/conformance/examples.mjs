@@ -45,7 +45,7 @@ const server = http.createServer((req, res) => {
         // (The map of the page is kept in `window.shownMap`, so that the runner can wait until it has loaded.)
         const keep = (lib, options = 'options') => `import * as lib from '${lib}';\nexport * from '${lib}';\nexport class Map extends lib.Map { constructor(options) { super(${options}); window.shownMap = this; } }\n`;
         // MapLibre GL JS gets its default attribution without its own credit, a link to maplibre.org, and no logo, because
-        // this library adds neither (decisions of #4572 and "no logo" in docs/reference/maplibre-differences.md). The default
+        // this library adds neither (decisions of #4572 and "no logo" in docs/development/maplibre-behavior.md). The default
         // stays compact, and the credits of the sources and of a page's own `attributionControl` stay as they are.
         if (p === '/maplibre/dist/maplibre-gl-dev.mjs') return send(keep('/ml/maplibre-gl.mjs', '{attributionControl: {compact: true}, ...options, maplibreLogo: false}') + `lib.setWorkerUrl('/ml/maplibre-gl-worker.mjs');`, 'text/javascript');
         if (p === '/mapjr/dist/maplibre-gl-dev.mjs') return send(keep('/dist/map-jr-gl-maplibre-compat.js', renderer ? `{renderer: '${renderer}', ...options}` : undefined) + `export {default} from '/dist/map-jr-gl-maplibre-compat.js';`, 'text/javascript');

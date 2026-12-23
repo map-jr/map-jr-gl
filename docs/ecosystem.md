@@ -32,7 +32,7 @@ have a problem, and a method in the list is possibly used only in a part of the 
 
 A missing method throws a `TypeError` when the package calls it. A method that is "accepted, with no effect" exists and
 does nothing, so the package goes on, and it does not count as missing. Most of these methods warn once when they get a
-value that the library cannot do (see "Accepted, with no effect" in `docs/reference/maplibre-differences.md`).
+value that the library cannot do (see "Accepted, with no effect" in `docs/development/maplibre-behavior.md`).
 
 The tables below read react-map-gl version 8 only. Version 8 works (the field test of #187). Version 7 is not tested:
 it reads the private `map.transform` of MapLibre GL JS, which the compat map has as a copy of the camera.

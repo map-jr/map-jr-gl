@@ -4,8 +4,8 @@ With the main API, you describe the whole map in one object: its style, view, da
 map, you pass the part that changed. Your code does not wait for the `load` event, and it does not track which sources
 and layers exist.
 
-Map Jr. uses the same description in Vue, React, Svelte and HTML. In each step, the code under "Before" works with
-MapLibre GL JS and with the MapLibre compat entry.
+Map Jr. uses the same description in Vue, React, Svelte and HTML. In each step, the code under "Before" uses the API of
+MapLibre GL JS.
 
 ## Create the map
 

@@ -75,7 +75,7 @@ texts[14357] = (layer, property) => `${layer}: "${property}" has no effect, beca
 texts[4498] = (layer, property) => `${layer}: "${property}" has no effect: the map does not draw ambient occlusion yet (#4498). Remove the property.`;
 texts[4499] = () => 'light: "shadow-intensity" has no effect: the map does not draw shadows yet (#4499). Remove the property.';
 texts[1692] = layer => `${layer}: "symbol-avoid-edges" has no effect, as in MapLibre GL JS, which does not read it. Remove the property.`;
-texts[1009] = (layer, why) => `${layer}: "text-writing-mode" has "vertical", and this library draws the text horizontal ${why}. See docs/reference/maplibre-differences.md.`;
+texts[1009] = (layer, why) => `${layer}: "text-writing-mode" has "vertical", and this library draws the text horizontal ${why}. Remove "vertical" from the property.`;
 texts[645] = (layer, set) => `${layer}: "color-relief-color" ${set ? 'is not an "interpolate" expression' : 'is missing'}, so the layer draws nothing, as in MapLibre GL JS. Write ["interpolate", ["linear"], ["elevation"], elevation, color, ...].`;
 texts[10645] = (layer, stops) => `${layer}: "color-relief-color" has ${stops} stops. The map uses the first 2048 and drops the others. Write at most 2048 stops.`;
 texts[1712] = () => 'style: the root property "centerAltitude" has no effect, as in MapLibre GL JS, which does not read it. Remove the property.';
@@ -791,7 +791,7 @@ export function watchMembers(classes: Record<string, {prototype: object}>, membe
                 reported.add(name);
                 console.warn(cls === 'Map' && privateState[key]
                     ? `[map-jr-gl] E206 ${name} is private state of MapLibre GL JS and does not exist in @map-jr/map-jr-gl/maplibre-compat. ${privateState[key]}`
-                    : `[map-jr-gl] E10206 ${name} is not available in @map-jr/map-jr-gl/maplibre-compat. Remove the use, or see docs/reference/maplibre-differences.md for what replaces it.`);
+                    : `[map-jr-gl] E10206 ${name} is not available in @map-jr/map-jr-gl/maplibre-compat. Remove the use, or see docs/migrate/maplibre-differences.md for what replaces it.`);
             }
             break;
         }

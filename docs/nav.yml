@@ -70,11 +70,11 @@ sections:
       - size-and-speed.md
       - accessibility.md
       - maplibre-compat.md
-      - maplibre-differences.md
   - title: Migrate
     folder: migrate
     pages:
       - from-maplibre.md
+      - maplibre-differences.md
       - wrappers.md
       - compat-to-main-api.md
   # The official styles and the tools around them (#1129). The pages come from map-jr/map-jr-styles, map-jr/maputnik

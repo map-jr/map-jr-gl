@@ -66,7 +66,7 @@ export type MapLayerEventType = Each<'click' | 'dblclick' | 'contextmenu' | 'mou
 
 /**
  * The options of `new Map(options)`. The options of MapLibre GL JS that are listed here and not in the main API are
- * accepted with no effect (see docs/reference/maplibre-differences.md).
+ * accepted with no effect (see docs/migrate/maplibre-differences.md).
  */
 export type MapOptions = Omit<CoreMapOptions, 'dragPan' | 'dragRotate' | 'padding'> & {
     /** Not an option of MapLibre GL JS, and the constructor does not read it: call `setPadding` or `jumpTo({padding})` after the map exists. */
@@ -133,7 +133,7 @@ export type ProjectionData = {
 export type CustomLayerProjectionDataParams = {tileID: {canonical: {x: number; y: number; z: number}; wrap?: number}; aligned?: boolean; applyTerrainMatrix?: boolean; applyGlobeMatrix?: boolean};
 /**
  * What `render` and `prerender` of a custom layer get: the fields of MapLibre GL JS 6, with values that put a point on
- * the same pixel. The near and the far plane, and so the depth, differ (see docs/reference/maplibre-differences.md). The
+ * the same pixel. The near and the far plane, and so the depth, differ (see docs/development/maplibre-behavior.md). The
  * matrices are `Float64Array`s.
  */
 export type CustomRenderMethodInput = {
@@ -161,7 +161,7 @@ export type CustomRenderMethod = (gl: WebGL2RenderingContext, options: CustomRen
 export type CustomTerrainRenderInput = {tileID: {canonical: {x: number; y: number; z: number}; wrap: number}; width: number; height: number};
 /**
  * A layer that draws with WebGL into the context of the map, as in MapLibre GL JS. It needs a map made with
- * `renderer: 'main'`. See "Custom layers" in docs/reference/maplibre-differences.md.
+ * `renderer: 'main'`. See "Draw on the main thread" in docs/migrate/maplibre-differences.md.
  */
 export interface CustomLayerInterface {
     id: string; type: 'custom';
@@ -389,8 +389,7 @@ export type Coordinates = [[number, number], [number, number], [number, number],
  */
 export type UpdateImageOptions = Parameters<ImageSource['updateImage']>[0];
 /**
- * The description of a canvas source of MapLibre GL JS. This library does not draw canvas sources (see "What is not
- * available" in docs/reference/maplibre-differences.md).
+ * The description of a canvas source, as in MapLibre GL JS.
  */
 export type CanvasSourceSpecification = {type: 'canvas'; coordinates: Coordinates; animate?: boolean; canvas?: string | HTMLCanvasElement};
 

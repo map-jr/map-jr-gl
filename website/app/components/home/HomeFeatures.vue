@@ -11,7 +11,7 @@ const items = [
     {icon: 'i-lucide-globe', title: 'The globe', to: '/guide/globe', text: 'The projection <code>globe</code> draws the world as a sphere, with terrain and <code>fill-extrusion</code> layers on it.'},
     {icon: 'i-lucide-activity', title: 'A dot that moves and pulses', to: '/guide/animation', text: 'The fields <code>animations</code>, <code>live</code> and <code>follow</code> animate paint values, glide a point to its next position and keep the map on it. The compat entry has none of them.'},
     {icon: 'i-lucide-package', title: 'PMTiles', to: '/examples/pmtiles', text: 'A source URL that ends in <code>.pmtiles</code> reads a PMTiles file, and the page needs no plugin.'},
-    {icon: 'i-lucide-languages', title: 'Text in every script', to: '/reference/maplibre-differences', text: 'The fonts of the browser draw the characters that the glyph files of a style do not have, and text that a browser must shape, such as Arabic.'},
+    {icon: 'i-lucide-languages', title: 'Text in every script', to: '/guide/images-and-fonts#choose-the-font-of-a-label', text: 'The fonts of the browser draw the characters that the glyph files of a style do not have, and text that a browser must shape, such as Arabic.'},
 ];
 </script>
 
