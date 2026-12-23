@@ -570,7 +570,8 @@ void main() {
   float value = PAT > 0.5 ? 0.5 : dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
   vec3 rgb = c.rgb + 0.03 * (1.0 - PAT);
   float lit = clamp(dot(normal, u_lightPos), 0.0, 1.0);
-#ifdef GLOBE
+#ifdef SPHERE
+  // (Only the globe defines SPHERE: the flat projections of reproject.ts are variants for GLOBE too, and keep the light of Mercator, #5129.)
   // On the globe a face is lit along the sphere, as in MapLibre GL JS: its normal turns with the sphere at the vertex
   // (east, south, up), and u_lightGlobe is the light turned with the sphere at the center of the map. The light mixes
   // with that of Mercator by u_globeness, as the positions do. (MapLibre GL JS keeps the light of Mercator for

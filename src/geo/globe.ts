@@ -379,7 +379,8 @@ export const tileMerc = (id: TileID): [number, number, number, number] => {
  * loads on demand, and the renderer puts it in the place of `GLOBE_GLSL` in `VS_COMMON` (gl.ts) when it links a program
  * for the globe.
  */
-export const GLOBE_GLSL: string = `uniform mat4 u_globe; uniform vec4 u_horizon; uniform float u_globeness; uniform vec4 u_tileMerc; uniform float u_cosLat; uniform vec3 u_globeLng;
+export const GLOBE_GLSL: string = `#define SPHERE
+uniform mat4 u_globe; uniform vec4 u_horizon; uniform float u_globeness; uniform vec4 u_tileMerc; uniform float u_cosLat; uniform vec3 u_globeLng;
 const float GLOBE_PI = 3.141592653589793;
 bool isPole(vec2 t) { return t.y < -32767.5 || t.y > 32766.5; }
 // A pole vertex on the border of its tile (for the clip test, and for the Mercator position in the change to the globe).
