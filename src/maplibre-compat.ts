@@ -50,8 +50,6 @@ export class Popup extends CorePopup {
     constructor(options: PopupOptions = {}) {
         super(options);
         accepted('Popup', options as any, ['locationOccludedOpacity']);
-        const close = this.box.querySelector<HTMLElement>('button');
-        if (close) close.style.cssText = 'position:absolute;top:0;right:0;border:0;border-radius:0 3px 0 0;background:transparent;cursor:pointer;color:inherit;font:13.3333px Arial,sans-serif;padding:1px 6px;margin:0;width:auto;height:auto';
         const position = this.update;
         this.update = () => {
             if (this.pointer === null) { this.shown(); return; }

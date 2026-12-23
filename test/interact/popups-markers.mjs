@@ -293,6 +293,37 @@ export default async function popupsMarkers({page, mode}) {
         });
         check('[main] Popup: a reset of the page for div does not change the margin, padding, border and (main API) font of the box, and a rule for the class wins over it (#5123)',
             Object.values(reset).every(([plain, after, ruled]) => plain === after && ruled.split('|')[1].startsWith('33px')), JSON.stringify(reset));
+        // #5163: the same for the close button: a rule of the page for the class wins, and a reset for `button` does not change it.
+        const button = await page.evaluate(async () => {
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.js'), core = await import('/dist/map-jr-gl.js'), wait = t => new Promise(r => setTimeout(r, t));
+            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]};
+            const look = async (css, main) => {
+                const rules = document.head.appendChild(Object.assign(document.createElement('style'), {textContent: css}));
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:1000'}));
+                let found, destroy;
+                if (main) {
+                    const content = Object.assign(document.createElement('div'), {textContent: 'Close'}), host = core.createMap(el, {style, initialView: {center: [0, 0], zoom: 2}, renderer: 'main'});
+                    host.overlay(content, {lngLat: [0, 0], popup: true, closeButton: true});
+                    await wait(500);
+                    found = content.closest('.map-jr-popup-content').querySelector('button'); destroy = () => host.destroy();
+                } else {
+                    const m = new compat.Map({container: el, renderer: 'main', attributionControl: false, center: [0, 0], zoom: 2, style});
+                    found = new compat.Popup().setLngLat([0, 0]).setText('Close').addTo(m).getElement().querySelector('.maplibregl-popup-close-button');
+                    await wait(100);
+                    destroy = () => m.remove();
+                }
+                const c = getComputedStyle(found), out = [c.width, c.height, c.color, c.padding, c.borderTopWidth, c.opacity, c.fontFamily].join('|');
+                destroy(); rules.remove(); el.remove();
+                return out;
+            };
+            const reset = 'button{width:auto;height:auto;padding:9px;border:3px solid;opacity:.5;font:inherit;color:red}';
+            const rule = '.maplibregl-popup-close-button,.map-jr-popup-close-button{width:40px;height:41px;color:rgb(0, 0, 255)}';
+            const out = {};
+            for (const [name, main] of [['compat', false], ['main', true]]) out[name] = [await look('', main), await look(reset, main), await look(reset + rule, main)];
+            return out;
+        });
+        check('[main] Popup: a rule of the page for .maplibregl-popup-close-button sets its size and color, and a reset for button does not change it, in both entries (#5163)',
+            Object.values(button).every(([plain, after, ruled]) => plain === after && ruled.startsWith('40px|41px|rgb(0, 0, 255)|')), JSON.stringify(button));
         // #42: the options focusAfterOpen, closeOnMove, trackPointer and subpixelPositioning work as in MapLibre GL JS.
         const options = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), m = window.a11yMap, wait = t => new Promise(r => setTimeout(r, t));
