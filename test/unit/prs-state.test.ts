@@ -86,6 +86,14 @@ test('prs: of two jobs of one workflow with the same name, the newest one that w
     assert.equal(headState('abc', withSite([{id: 2, conclusion: 'startup_failure', at: '00:01', jobs: []}])).text, 'green, but Docs site failed');
 });
 
+test('prs: of two runs of the same second, the one with the higher id is the newer (#5081)', () => {
+    // The fault: two labels added at once, and the cancelled run was read as the newest, so its jobs were named as failed.
+    const replaced: Run = {id: 3, conclusion: 'cancelled', at: '00:20', jobs: [done('site', 'cancelled')]};
+    const replacing: Run = {id: 4, status: 'queued', conclusion: null, at: '00:20', jobs: [queued('site')]};
+    assert.equal(headState('abc', withSite([replaced, replacing])).text, 'green');
+    assert.equal(headState('abc', withSite([replacing, replaced])).text, 'green');
+});
+
 test('prs: a cancelled job of a replaced run does not count when the newer run skips it (#5050)', () => {
     const skips: Run = {id: 4, at: '00:30', jobs: [done('site', 'skipped')]};
     const replaced: Run = {id: 3, conclusion: 'cancelled', at: '00:20', jobs: [done('changes'), done('site', 'cancelled')]};
