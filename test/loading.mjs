@@ -328,7 +328,10 @@ for (const how of ['default URLs', 'plain workerUrl', 'blob: workerUrl', '<map-j
 }
 // The .js and .compat.js forms of the examples run as they are written: each is the module script of a bare page with
 // <div id="map"> and an import map, and reaches idle with no page error (#1156). The route appends only
-// `window.map = map` so that the test can read the map.
+// `window.map = map` so that the test can read the map, and for a .compat.js form a listener that records the first
+// `idle` event. A sample of `loaded()` can miss it: it is false from a `jumpTo` until the map has drawn it, and
+// animation.compat.js calls `jumpTo` in each frame (#5104). No compat example awaits at its top level, so the listener
+// is added before the map can send the event.
 // (The example `plugins` imports deck.gl, which is not a package of the project: its forms run on the harness page when
 // `node test/conformance/plugins.mjs` has installed it, and plugins.mjs --main runs the plugins; #267.)
 const otherPackages = /^plugins\./;
@@ -341,11 +344,12 @@ const proj4 = await (await import('esbuild')).build({entryPoints: ['proj4'], abs
     for (const file of readdirSync(new URL('../examples/', import.meta.url)).filter(f => f.endsWith('.js') && !otherPackages.test(f)).sort()) {
         const page = await browser.newPage({viewport: {width: 800, height: 600}}), errors = [], requests = watchRequests(page);
         page.on('pageerror', e => errors.push(e.message));
-        await page.route(`**/example-page/${file}`, r => r.fulfill({contentType: 'text/javascript', body: readFileSync(new URL(`../examples/${file}`, import.meta.url), 'utf8') + '\nwindow.map = map;\n'}));
+        const compat = file.endsWith('.compat.js');
+        const appended = `\nwindow.map = map;\n${compat ? "map.once('idle', () => { window.mapIdle = true; });\n" : ''}`;
+        await page.route(`**/example-page/${file}`, r => r.fulfill({contentType: 'text/javascript', body: readFileSync(new URL(`../examples/${file}`, import.meta.url), 'utf8') + appended}));
         await page.route('**/example-page/', r => r.fulfill({contentType: 'text/html', body: `<!doctype html><meta charset="utf-8"><script type="importmap">${JSON.stringify({imports})}</script><div id="map" style="height: 500px"></div><script type="module" src="./${file}"></script>`}));
         await page.goto(`http://localhost:${port}/example-page/`);
-        const compat = file.endsWith('.compat.js');
-        const {ok, detail} = await waitIdle(page, requests, compat => window.map && (compat ? window.map.loaded() : window.map.state.get().idle), compat);
+        const {ok, detail} = await waitIdle(page, requests, compat => compat ? window.mapIdle : window.map?.state.get().idle, compat);
         check(`example ${file} runs as written on a bare page and reaches idle`, ok && !errors.length, `idle=${ok} errors=${errors.join(' | ')} ${detail}`);
         await page.close();
     }
