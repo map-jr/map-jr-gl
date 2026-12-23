@@ -1,5 +1,5 @@
 // Tests of the main API (`createMap`, see src/page/host.ts) in a real browser: node test/host.mjs (demo server running)
-import {launch, browserName, noWorkerWebGLOn, workerRenders, inWorker, noWorkerRender} from './launch.mjs';
+import {launch, browserName, noWorkerWebGLOn, patchWorkersOn, workerRenders, inWorker, noWorkerRender} from './launch.mjs';
 import {watchdog} from './watchdog.mjs';
 import {guard} from './suite-guard.mjs';
 import {trackMoves} from './worker-moves.mjs';
@@ -11504,6 +11504,46 @@ for (const mode of renderers) {
         check(`[${mode}] 3D terrain: a slow elevation tile of the center draws the draped layers after the hold, not only the background (#2589)`, slow === '255,0,0', JSON.stringify({slow}));
     } catch (e) { check(`[${mode}] the check of a failed or slow elevation tile of the center ran (#2589)`, false, String(e.message).split('\n')[0]); }
     await page.close();
+}
+// The same failed tile, with the fence of a worker engine in Firefox (#4931), where the driver passes a fence only when
+// something after it sends the queue to the GPU, as Direct3D does under Firefox on Windows. A frame of the hold of 3D
+// terrain draws nothing, so its fence did not pass, and the next frame came when the fence was dropped after 1 s (#4991).
+// The page names itself Firefox, and its workers get a fence that passes with the first draw or flush after it.
+if (renderers.includes('worker')) {
+    const name = '[worker] 3D terrain: with the fence of Firefox, a frame of the hold does not make the next frame wait for the GPU (#4991)';
+    if (browserName !== 'chromium') skip(name, 'the check makes the fence of Firefox in Chromium');
+    else {
+        const context = await browser.newContext({viewport: {width: 600, height: 400}, userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:159.0) Gecko/20100101 Firefox/159.0'}), page = await context.newPage();
+        try {
+            await patchWorkersOn(page, `{
+                const P = WebGL2RenderingContext.prototype, open = new Set(), n = {fences: 0, waits: 0}, say = new BroadcastChannel('fence4991');
+                const tell = () => say.postMessage(n);
+                P.fenceSync = () => { const f = {}; open.add(f); n.fences++; tell(); return f; };
+                P.deleteSync = f => { open.delete(f); };
+                P.getSyncParameter = function (f, name) { if (!open.has(f)) return this.SIGNALED; n.waits++; tell(); return this.UNSIGNALED; };
+                for (const k of ['clear', 'drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'flush', 'finish']) { const f = P[k]; P[k] = function (...a) { open.clear(); return f.apply(this, a); }; }
+            }`);
+            await page.goto(`${origin}/bench`);
+            await page.route(/\/dem4991\//, route => route.fulfill({status: 500, body: '', headers: {'access-control-allow-origin': '*'}}).catch(() => {}));
+            const r = await page.evaluate(async () => {
+                const lib = await import('/dist/map-jr-gl.js'), r = {fences: 0, waits: 0};
+                new BroadcastChannel('fence4991').onmessage = e => Object.assign(r, e.data);
+                const world = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-179, -80], [179, -80], [179, 80], [-179, 80], [-179, -80]]]}};
+                const style = {version: 8, sources: {dem: {type: 'raster-dem', tiles: [location.origin + '/dem4991/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 4}, g: {type: 'geojson', data: world}},
+                    terrain: {source: 'dem'}, layers: [{id: 'f', type: 'fill', source: 'g', paint: {'fill-color': '#f00'}}]};
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99'})), start = performance.now();
+                const host = lib.createMap(el, {style, initialView: {center: [10, 45], zoom: 6, pitch: 60}, renderer: 'worker', attribution: false});
+                host.listen('error', () => {});
+                r.idle = await new Promise(resolve => { const t = setTimeout(() => resolve('no idle in 20 s'), 20000); host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(t); resolve(Math.round(performance.now() - start) + ' ms'); } }); });
+                await new Promise(resolve => setTimeout(resolve, 100)); // (the last message of the worker)
+                r.renderer = host.state.get().renderer;
+                host.destroy();
+                return r;
+            });
+            check(name, r.idle.endsWith(' ms') && r.fences > 0 && r.waits === 0, JSON.stringify(r));
+        } catch (e) { check(name, false, String(e.message).split('\n')[0]); }
+        await context.close();
+    }
 }
 // An update() that switches on 3D terrain and a flight at once, while the elevation tiles are slow (7 s): the flight
 // draws from its start. Before, the map kept the old view on screen until the elevation tile under the center came,
