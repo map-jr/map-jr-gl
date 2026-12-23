@@ -1887,6 +1887,10 @@ export class GLRenderer {
                     continue;
                 }
             }
+            // A layer with the opacity 0 is not drawn, as in MapLibre GL JS: many styles hold a layer there until a zoom at which it fades in.
+            // Buildings with the opacity 0 would also write their depth and hide those of a later layer (#5149).
+            // (A circle can have a stroke with an opacity of its own.)
+            if (L.type !== 'circle' && L.p.opacity && !L.p.opacity.dd && L.p.opacity.eval(zoom) === 0) continue;
             // (A line of a source with `heightMode` is drawn in the air, with the buildings, and not into the ground pictures.)
             const raised = (L.type === 'line' || L.type === 'circle') && L.raised ? L.raised : undefined;
             if ((L.type === 'fill-extrusion' || L.type === 'circle' && !!s.terrain || !!raised && !!s.terrain) !== (pass === 'buildings') && pass !== 'all') continue;
