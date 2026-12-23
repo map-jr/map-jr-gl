@@ -1350,7 +1350,7 @@ try {
             }, null, {timeout: 20000}).then(() => true, () => false);
             check('home page: the switch of the section Flights sets a live source with the credit of adsb.lol and the planes of the replay', flights);
             const flightCode = await page.locator('[data-home-code]').textContent();
-            check('home page: the code of the section Flights shows the sources and leaves out the data', flightCode.includes('data: {planes, focus, path, tracks}') && flightCode.includes('live: {glide: 1000, extrapolate: 3000, trail: {positions: 90}}') && !flightCode.includes('coordinates'));
+            check('home page: the code of the section Flights shows the sources and leaves out the data', flightCode.includes('data: {planes, focus}') && flightCode.includes('live: {glide: 1000, extrapolate: 3000, trail: {positions: 90}}') && !flightCode.includes('coordinates'));
             // A plane in the view, once the camera has reached New York: the first one that the map draws at its point.
             await page.waitForFunction(() => Math.abs(document.querySelector('[data-home-map]').__homeMap.state.get().view.zoom - 7.6) < 0.05, null, {timeout: 15000}).catch(() => {});
             const plane = await page.evaluate(async () => {
