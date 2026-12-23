@@ -1261,7 +1261,7 @@ for (const renderer of renderers) {
         const found5094 = await page.evaluate(async ({renderer, other}) => {
             const circle = id => ({id, type: 'circle', source: id}), out = [];
             const spec = {style: `${other}/p5094/style.json`, renderer, attribution: false, sources: {s: {type: 'geojson', data: '/p5094/sources'}}, layers: [circle('s'), circle('d')], data: {d: '/p5094/data'}};
-            const map = window.t.lib.createMap(document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:100'})), spec);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:100'})), map = window.t.lib.createMap(el, spec);
             const found = async () => {
                 await window.t.idle(map);
                 out.push((await map.queryFeatures({x: 150, y: 100})).map(f => f.source).sort().join());
@@ -1271,7 +1271,7 @@ for (const renderer of renderers) {
                 map.update({...spec, sources: {s: {type: 'geojson', data: '/p5094/sources2'}}, data: {d: '/p5094/data2', own: '/p5094/own-data'}});
                 await new Promise(r => setTimeout(r, 300));
                 await found();
-            } finally { map.destroy(); map.getContainer?.().remove(); }
+            } finally { map.destroy(); el.remove(); }
             return out;
         }, {renderer, other: other5094});
         await page.unroute(u => u.pathname.startsWith('/p5094/'));
