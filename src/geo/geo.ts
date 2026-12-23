@@ -60,27 +60,32 @@ export function groundHeight(grids: Map<string, Float32Array>, mx: number, my: n
     // Which grid has the heights of a place is found once for each tile of the deepest level and kept (the search
     // makes a text key for each level, which is slow when it is done for thousands of points in a frame).
     let found = foundGrids.get(grids);
-    if (!found) foundGrids.set(grids, found = new Map());
+    if (!found) foundGrids.set(grids, found = {of: new Map(), key: NaN, g: null});
     const nf = 2 ** from, key = (from * 65536 + Math.floor(mx * nf)) * 65536 + Math.floor(my * nf);
-    let g = found.get(key);
+    // (Most points are in the tile of the point before: the walk of `blocked` goes along a line.)
+    let g = key === found.key ? found.g : found.of.get(key);
     if (g === undefined) {
         g = null;
         for (let z = from; z >= to && !g; z--) {
             const n = 2 ** z, h = grids.get(`${z}/${Math.floor(mx * n)}/${Math.floor(my * n)}`);
             if (h) g = {h, n, G: Math.sqrt(h.length)};
         }
-        if (found.size > 20000) found.clear();
-        found.set(key, g);
+        if (found.of.size > 20000) found.of.clear();
+        found.of.set(key, g);
     }
+    found.key = key; found.g = g;
     if (!g) return unknown;
     // (Bilinear between the centers of the samples, as MapLibre GL JS reads its DEM: `sampleBilinear`.)
-    const {h, n, G} = g, fx = clamp((mx * n % 1) * G - 0.5, 0, G - 1), fy = clamp((my * n % 1) * G - 0.5, 0, G - 1);
+    // (`x - Math.floor(x)` is `x % 1` for these numbers, and much faster: the engines call a function of C for `%`.)
+    const {h, n, G} = g, px = mx * n, py = my * n, fx = clamp((px - Math.floor(px)) * G - 0.5, 0, G - 1), fy = clamp((py - Math.floor(py)) * G - 0.5, 0, G - 1);
     const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(G - 1, x0 + 1), y1 = Math.min(G - 1, y0 + 1), tx = fx - x0, ty = fy - y0;
     return (h[y0 * G + x0] * (1 - tx) + h[y0 * G + x1] * tx) * (1 - ty) + (h[y1 * G + x0] * (1 - tx) + h[y1 * G + x1] * tx) * ty;
 }
-const foundGrids = new WeakMap<object, Map<number, {h: Float32Array; n: number; G: number} | null>>();
+type FoundGrid = {h: Float32Array; n: number; G: number} | null;
+/** For each set of grids: the grid of each tile that was asked for, and the last one with its key. */
+const foundGrids = new WeakMap<object, {of: Map<number, FoundGrid>; key: number; g: FoundGrid}>();
 /** Call this after a grid is added to or removed from `grids`: what groundHeight remembers about them is then out of date. */
-export function heightsChanged(grids: Map<string, Float32Array>) { foundGrids.get(grids)?.clear(); }
+export function heightsChanged(grids: Map<string, Float32Array>) { foundGrids.delete(grids); }
 
 export const mercX = (lng: number) => (lng + 180) / 360;
 const MAX_SIN = 1 - 1e-16;
@@ -326,7 +331,7 @@ export class Transform {
      * `Object.assign` shares the object, so it is never written to.)
      */
     private kept?: ReturnType<Transform['termsNow']>;
-    protected get terms() {
+    get terms() {
         const k = this.kept;
         return k && k.zoom === this.zoom && k.lng === this.lng && k.lat === this.lat && k.bearing === this.bearing && k.pitch === this.pitch && k.height === this.height && k.fov === this.fov && k.proj === this.proj ? k : this.kept = this.termsNow();
     }
