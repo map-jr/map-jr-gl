@@ -9350,6 +9350,38 @@ for (const renderer of ['main']) { // (A page cannot lose the context of a worke
     } catch (e) { check('fill-extrusion-roof-color: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// A fill-extrusion layer with the opacity 0 draws nothing and writes no depth, so the buildings of a later layer inside its
+// own show, as in MapLibre GL JS (#5149).
+{
+    const page = await browser.newPage({viewport: {width: 300, height: 300}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        const colors = await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js'), colors = {};
+            const square = w => ({type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-w, -w], [w, -w], [w, w], [-w, w], [-w, -w]]]}});
+            const building = (id, color, height, opacity) => ({id, type: 'fill-extrusion', source: id, paint: {'fill-extrusion-color': color, 'fill-extrusion-height': height, 'fill-extrusion-opacity': opacity}});
+            for (const opacity of [1, 0]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+                const host = lib.createMap(el, {style: {version: 8, sources: {high: {type: 'geojson', data: square(0.002)}, low: {type: 'geojson', data: square(0.001)}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, building('high', '#ff0000', 300, opacity), building('low', '#0000ff', 100, 1)]},
+                initialView: {center: [0, 0], zoom: 15}, attribution: false});
+                await new Promise((resolve, reject) => {
+                    const timer = setTimeout(() => reject(new Error('the map was not idle after 15000 ms')), 15000);
+                    const off = host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(timer); off(); resolve(); } });
+                });
+                const img = await createImageBitmap(await host.toBlob()), c = new OffscreenCanvas(img.width, img.height).getContext('2d');
+                c.drawImage(img, 0, 0);
+                colors[opacity] = [...c.getImageData(img.width / 2, img.height / 2, 1, 1).data].slice(0, 3);
+                host.destroy(); el.remove();
+            }
+            return colors;
+        });
+        check('fill-extrusion-opacity 0: the layer does not hide the buildings of a later layer (#5149)',
+            colors[1][0] > 150 && colors[1][2] < 100 && colors[0][2] > 150 && colors[0][0] < 100, JSON.stringify(colors));
+    } catch (e) { check('fill-extrusion-opacity 0: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
 // fill-extrusion-roof-shape, -direction and -height (the style specification 27.1, #3814): each shape draws sloped faces,
 // which the light shades differently, and a roof that lies inside the height (the height is the top of the roof); a direction
 // turns the slope, and a roof height is at most the height minus the base.
