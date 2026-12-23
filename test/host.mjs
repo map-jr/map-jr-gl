@@ -3859,6 +3859,38 @@ for (const renderer of renderers) {
         // (Each trail has about 60 vertices: 8 of them are about 480, and 200 are about 12,000.)
         check(`[${renderer}] a new position builds the trails near the view only, and the others are drawn as soon as the camera is there (#5117)`,
             trailParts.near > 0 && trailParts.near < 1500 && trailParts.first === 8 && trailParts.others === 8 && trailParts.back === 8 && trailParts.zoomed === 8, JSON.stringify(trailParts));
+        // The last pieces of trails whose points glide by less than a quarter of a pixel since their build are not built again (#5119):
+        // 59 points glide 0.4 px in 1.5 s, and one glides 110 px. At rest each line ends at its point.
+        const ends = await page.evaluate(async renderer => {
+            const t = window.t, N = 60, wait = ms => new Promise(r => setTimeout(r, ms));
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+            const px = 360 / 512 / 2 ** 10, x = (i, k) => (k ? -100 + i * 0.4 : i < 6 ? -100 + i * 2 : 20) * px, y = k => (k - 30) * 4 * px;
+            const all = i => ({type: 'FeatureCollection', features: Array.from({length: N}, (_, k) => ({type: 'Feature', id: k + 1, properties: {}, geometry: {type: 'Point', coordinates: [x(i, k), y(k)]}, trail: Array.from({length: i}, (_, j) => [x(j, k), y(k)])}))});
+            const host = t.lib.createMap(el, {renderer, attribution: false, initialView: {center: [0, 0], zoom: 10},
+                style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                sources: {car: {type: 'geojson', live: {glide: 1500, trail: {positions: 100}}}}, data: {car: all(5)},
+                layers: [{id: 'car', type: 'line', source: 'car', paint: {'line-width': 2, 'line-color': '#f00'}}]});
+            await t.idle(host).catch(() => {});
+            await wait(500);
+            let frames = 0, vertices = 0, on = e => { if (e.kind === 'tail') { frames++; vertices += e.n; } };
+            host._map._tileReport(true); host._map.on('tile', on);
+            host.patch({data: {car: all(6)}});
+            await wait(1000);
+            // (All 60 tails have 180 vertices. The tile with the point that moves far is built in each frame.)
+            const out = {frames, each: Math.round(vertices / frames)};
+            host._map._tileReport(false); host._map.off('tile', on);
+            await wait(1200);
+            // (The last red pixel of the row of the point 1, which moved far, and of the point 30.)
+            const i = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d'), k = i.width / 400;
+            c.drawImage(i, 0, 0);
+            const last = row => { const d = c.getImageData(0, Math.round((150 - row) * k), i.width, 1).data; let e = -1; for (let p = 0; p < i.width; p++) if (d[p * 4 + 1] < 128) e = p; return Math.round(e / k) - 200; };
+            out.far = last(-120); out.near = last(-4);
+            host.destroy(); el.remove();
+            t.gpuDone();
+            return out;
+        }, renderer);
+        check(`[${renderer}] the last piece of a trail is built again only when its point has moved on the screen, and it ends at the point at rest (#5119)`,
+            ends.frames > 3 && ends.each > 0 && ends.each < 150 && Math.abs(ends.far - 20) <= 2 && Math.abs(ends.near + 97.6) <= 2, JSON.stringify(ends));
         // The same over 3D terrain (#4710): a plateau at 1000 m. A point at 1400 m (`absolute`) and at 400 m above the ground
         // (`ground`) is within 3 px of the center, and the end of the follow moves nothing, also once the map is idle again.
         // A point at 200 m, below the ground, does not put the camera into it: the center rises above the point.
