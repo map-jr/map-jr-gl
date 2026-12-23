@@ -1765,8 +1765,8 @@ try {
         }
     });
 
-    // The section /styles, written from the other repositories at build (build/styles.ts, #1129). /styles is one map
-    // with a switch of the style and of the color scheme, and the address keeps the choice (#1523).
+    // The section /styles, written from the other repositories at build (build/styles.ts, #1129). /styles has a demo:
+    // one map with the settings of the chosen style, and the address keeps the choices (#1523, #5039).
     await runGroup('27 The section /styles', async () => {
         {
             const {page, close} = await open('/styles');
@@ -1797,38 +1797,48 @@ try {
                 const styles = await open('/styles', {width, height});
                 const {page} = styles;
                 await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], {origin: base});
-                const maps = await page.locator('[data-style-switch] [data-map-state]').count();
+                const map = page.locator('[data-style-demo] [data-map-state]');
+                const maps = await map.count();
                 check(`${at}: one map`, maps === 1, String(maps));
-                const map = page.locator('[data-style-switch] [data-map-state]');
-                // A style that reads `color-scheme`: the scheme buttons switch it and the address keeps it.
-                // Elevation is the first style, which /styles shows without a query.
-                await page.locator('[data-scheme-button="dark"]').click();
-                await page.waitForURL(/style=elevation&scheme=dark/, {waitUntil: 'commit'});
-                check(`${at}: the buttons choose elevation in dark`, await map.getAttribute('data-style') === 'elevation' && await map.getAttribute('data-color-scheme') === 'dark',
-                    `${await map.getAttribute('data-style')} ${await map.getAttribute('data-color-scheme')}`);
-                check(`${at}: the field shows the URL of the chosen style`, await page.locator('[data-style-url] input, input[data-style-url]').first().inputValue() === 'https://styles.map-jr.org/1/elevation.json');
-                await page.locator('[data-copy-url]').click();
+                check(`${at}: the address stays as it is until a choice`, new URL(page.url()).search === '', page.url());
+                const cards = await page.locator('[data-style-button] img').evaluateAll(images => images.map(image => image.getAttribute('src')));
+                const missing = [];
+                for (const src of cards) if (!(await fetch(base + src)).ok) missing.push(src);
+                check(`${at}: a card with an image for each of the six styles`, cards.length === 6 && !missing.length, `${cards.length} cards, missing: ${missing.join(' ')}`);
+                // (A map whose style changes twice before its first `load` can stay without `idle`: #5124.)
+                if (withMap) await page.locator('[data-style-demo] [data-map-state="idle"]').waitFor({timeout: 60000}).catch(() => {});
+                // Elevation is the first style, which /styles shows without a query. Each setting reaches the map, the
+                // code and the address.
+                const setting = name => page.locator(`[data-style-settings] [data-setting="${name}"]`);
+                await setting('color-scheme').locator('[data-choice="dark"]').click();
+                await setting('contours').locator('button').click();
+                await setting('elevation-unit').locator('[data-choice="m"]').click();
+                await page.waitForURL(/elevation-unit=m/, {waitUntil: 'commit'});
+                const query = Object.fromEntries(new URL(page.url()).searchParams);
+                check(`${at}: the address keeps the settings`, query.style === 'elevation' && query.scheme === 'dark' && query.contours === 'false' && query['elevation-unit'] === 'm', JSON.stringify(query));
+                check(`${at}: the map has the settings`, await map.getAttribute('data-color-scheme') === 'dark' && await map.getAttribute('data-global-state') === '{"elevation-unit":"m","contours":false}',
+                    `${await map.getAttribute('data-color-scheme')} ${await map.getAttribute('data-global-state')}`);
+                await page.locator('[data-style-code] [data-code-variant="main"]').click();
+                const code = page.locator('[data-style-code] pre');
+                const main = await code.innerText();
+                check(`${at}: the code has the settings`, main.includes("style: 'https://styles.map-jr.org/1/elevation.json'") && main.includes("colorScheme: 'dark'") && main.includes("globalState: {'elevation-unit': 'm', contours: false}"), main);
+                await page.locator('[data-style-code] [data-code-variant="vue"]').click();
+                const vue = await code.innerText();
+                check(`${at}: the variant Vue of the code has the settings`, vue.includes('color-scheme="dark"') && vue.includes(`:global-state="{'elevation-unit': 'm', contours: false}"`), vue);
+                await page.locator('[data-copy-code]').click();
                 const copied = await page.evaluate(() => navigator.clipboard.readText());
-                check(`${at}: the copy button copies the URL of the chosen style`, copied === 'https://styles.map-jr.org/1/elevation.json', copied);
-                const said = await page.locator('[data-copy-status]').textContent();
-                check(`${at}: a live status says that the URL was copied`, said === 'The URL was copied.', said);
-                await page.locator('[data-library-button="maplibre"]').click();
-                const maplibre = await page.locator('[data-style-url] input, input[data-style-url]').first().inputValue();
-                await page.locator('[data-copy-url]').click();
-                const copiedMaplibre = await page.evaluate(() => navigator.clipboard.readText());
-                check(`${at}: the switch shows and copies the URL for MapLibre GL JS`, maplibre === 'https://styles.map-jr.org/1/maplibre/elevation.json' && copiedMaplibre === maplibre, `${maplibre} ${copiedMaplibre}`);
-                await page.locator('[data-library-button="map-jr"]').click();
-                const details = await page.locator('[data-style-details]').innerText();
-                check(`${at}: the details name the global state and the sources of the style`, /color-scheme/.test(details) && /Attribution/.test(details), details.slice(0, 200));
-                // A style that does not read `color-scheme` has its scheme buttons off.
+                check(`${at}: the copy button copies the code`, copied.includes("import {MapJr} from '@map-jr/map-jr-gl/vue';") && copied.includes('color-scheme="dark"'), copied);
+                // The controls are those of the properties that the style reads.
+                await page.locator('[data-style-button="elevation-satellite"]').click();
+                check(`${at}: Elevation Satellite has the settings of its images and no contour lines`, await setting('imagery').count() === 1 && await setting('overlay').count() === 1 && await setting('contours').count() === 0);
                 await page.locator('[data-style-button="openfreemap-liberty"]').click();
                 await page.waitForURL(/style=openfreemap-liberty/, {waitUntil: 'commit'});
-                check(`${at}: the address has no scheme for a style without color-scheme`, !new URL(page.url()).searchParams.has('scheme'), page.url());
-                check(`${at}: the scheme buttons are off for openfreemap-liberty`, await page.locator('[data-scheme-button="dark"]').isDisabled());
+                check(`${at}: the address has only the style for a style without settings`, new URL(page.url()).search === '?style=openfreemap-liberty', page.url());
+                check(`${at}: openfreemap-liberty has no control of the global state`, await page.locator('[data-style-settings] [data-setting]').count() === 0);
                 const wide = await overflow(page);
                 check(`${at}: no horizontal scroll`, wide <= 0, String(wide));
                 if (withMap) {
-                    const idle = await page.locator('[data-style-switch] [data-map-state="idle"][data-style="openfreemap-liberty"]').waitFor({timeout: 90000}).then(() => true, () => false);
+                    const idle = await page.locator('[data-style-demo] [data-map-state="idle"][data-style="openfreemap-liberty"]').waitFor({timeout: 90000}).then(() => true, () => false);
                     check(`${at}: the map of the chosen style reaches idle`, idle);
                     check(`${at}: no failed request and no error`, styles.problems.length === 0, styles.problems.join(' | '));
                 }
@@ -1836,12 +1846,19 @@ try {
             }
 
             // A link opens the view that it names.
-            for (const [path, style, scheme] of [['/styles?style=elevation&scheme=dark', 'elevation', 'dark']]) {
+            {
+                const path = '/styles?style=elevation-satellite&scheme=dark&imagery=night';
                 const {page, close} = await open(path);
-                const map = page.locator('[data-style-switch] [data-map-state]');
-                await page.waitForFunction(name => document.querySelector('[data-style-switch] [data-map-state]')?.getAttribute('data-style') === name, style, {timeout: 10000}).catch(() => {});
-                const shown = `${new URL(page.url()).pathname}${new URL(page.url()).search} ${await map.getAttribute('data-style')} ${await map.getAttribute('data-color-scheme')}`;
-                check(`${path} opens /styles with ${style}${scheme ? ' in ' + scheme : ''}`, new URL(page.url()).pathname === '/styles' && await map.getAttribute('data-style') === style && (!scheme || await map.getAttribute('data-color-scheme') === scheme), shown);
+                const map = page.locator('[data-style-demo] [data-map-state]');
+                await page.locator('[data-style-demo] [data-style="elevation-satellite"]').waitFor({timeout: 10000}).catch(() => {});
+                const shown = [new URL(page.url()).pathname + new URL(page.url()).search, await map.getAttribute('data-style'), await map.getAttribute('data-color-scheme'), await map.getAttribute('data-global-state')].join(' ');
+                check(`${path} opens the demo with these settings`, shown === `${path} elevation-satellite dark {"imagery":"night"}`, shown);
+                // A link of the table shows the style on the map, and the page scrolls to the map.
+                await page.locator('main table a[href="/styles?style=elevation-atlas"]').click();
+                await page.locator('[data-style-demo] [data-style="elevation-atlas"]').waitFor({timeout: 10000}).catch(() => {});
+                await page.waitForFunction(() => { const top = document.querySelector('[data-style-demo]').getBoundingClientRect().top; return top >= 0 && top < 200; }, undefined, {timeout: 5000}).catch(() => {});
+                const top = await page.locator('[data-style-demo]').evaluate(demo => demo.getBoundingClientRect().top);
+                check('/styles: a link of the table shows the style on the map', await map.getAttribute('data-style') === 'elevation-atlas' && top >= 0 && top < 200, `${await map.getAttribute('data-style')}, the demo is at ${top} px`);
                 await close();
             }
         }

@@ -63,7 +63,7 @@ export default defineNuxtConfig({
             maplibre: {version: status.maplibre as string},
             home,
             sections: nav,
-            // The styles of the switch of /styles (build/styles.ts).
+            // The styles of the demo of /styles (build/styles.ts).
             styles: nav.some(section => section.generated) ? writeStylePages() : [],
         },
     },

@@ -17,7 +17,7 @@
 <script setup lang="ts">
 import type {AccordionItem} from '@nuxt/ui';
 import {
-    firstCamera, firstState, flightPlaces, languageChoices, markerCount, markerLimit, homePlaces, projectionCamera, projectionChoices, roofChoices,
+    firstCamera, firstState, flightPlaces, markerCount, markerLimit, homePlaces, projectionCamera, projectionChoices, roofChoices,
     sceneCode, sceneProps, shapeChoices, styleChoices, styleOf, styleUrl, type Camera, type HomeClick, type HomeView, type SceneFlights, type StageView, type StyleId,
 } from '~/utils/home-scenes';
 import type {FlightCard, FlightController, FlightLive} from '~/utils/home-flights';
@@ -377,34 +377,7 @@ const note = 'text-xs text-pretty text-muted';
             v-model="state.style" :items="styleChoices.map(item => ({value: item.id, label: item.label, description: item.text}))" size="sm" class="w-full rounded-full"
             :ui="{content: 'min-w-fit', itemLabel: 'font-medium text-highlighted', itemDescription: 'text-xs', value: 'font-medium text-highlighted'}" aria-label="Style" data-home-style
           />
-          <div :class="row">
-            <span :class="rowLabel">Colors</span>
-            <SegmentedControl v-model="scheme" :items="[{value: 'light', label: 'Light'}, {value: 'dark', label: 'Dark'}]" label="Color scheme of the map" />
-          </div>
-          <div :class="row">
-            <span :class="rowLabel">Language</span>
-            <USelect :items="languageChoices.map(item => ({...item, value: item.value || 'local'}))" size="xs" class="w-36 rounded-full" aria-label="Language of the names" :model-value="state.language || 'local'" @update:model-value="state.language = $event === 'local' ? '' : String($event)" />
-          </div>
-          <div v-if="reads('imagery')" :class="row">
-            <span :class="rowLabel">Imagery</span>
-            <SegmentedControl v-model="state.imagery" :items="[{value: 'day', label: 'Day'}, {value: 'night', label: 'Night'}, {value: 'auto', label: 'Auto', title: 'Day in the light scheme, night in the dark one'}]" label="Imagery" />
-          </div>
-          <div v-if="reads('overlay')" :class="row">
-            <span :class="rowLabel">Overlay</span>
-            <SegmentedControl v-model="state.overlay" :items="[{value: 'radar', label: 'Radar'}, {value: 'atlas', label: 'Atlas'}, {value: 'none', label: 'None'}]" label="Overlay" />
-          </div>
-          <div v-if="reads('relief')" :class="row">
-            <span :class="rowLabel">Relief</span>
-            <USwitch v-model="state.relief" size="sm" aria-label="Relief" />
-          </div>
-          <div v-if="reads('contours')" :class="row">
-            <span :class="rowLabel">Contours</span>
-            <USwitch v-model="state.contours" size="sm" :disabled="!state.relief" aria-label="Contour lines" />
-          </div>
-          <div v-if="reads('elevation-unit')" :class="row">
-            <span :class="rowLabel">Unit</span>
-            <SegmentedControl v-model="state.unit" :items="[{value: 'ft', label: 'Feet'}, {value: 'm', label: 'Meters'}]" label="Unit of the elevation" />
-          </div>
+          <StyleSettings :state="state" v-model:scheme="scheme" :reads="key => key === 'color-scheme' || reads(key)" />
           <ULink to="/styles" class="inline-block text-xs font-medium text-primary hover:underline">Compare the styles →</ULink>
         </template>
 

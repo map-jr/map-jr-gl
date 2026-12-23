@@ -70,16 +70,28 @@ const tocLinks = computed(() => {
 });
 const firstWithPages = computed(() => sections.value.find(candidate => candidate.pages.length));
 
+// The block `::style-demo` of /styles needs more width than the text. The page shows the text before the block, then the
+// block over the full width, and then the rest of the text beside the table of contents.
+type Body = {value: unknown[]};
+const demoAt = computed(() => (page.value?.body as unknown as Body | undefined)?.value.findIndex(node => Array.isArray(node) && node[0] === 'style-demo') ?? -1);
+const part = (from: number, to?: number) => ({...page.value!, body: {...page.value!.body, value: (page.value!.body as unknown as Body).value.slice(from, to)}}) as unknown as NonNullable<typeof page.value>;
+
 const title = computed(() => page.value?.title ?? section.value!.title);
 useSeoMeta({title, ogTitle: title, description: () => page.value?.description ?? site.description});
 </script>
 
 <template>
-  <UPage v-if="page" :ui="{center: 'lg:col-span-7', right: 'lg:col-span-3 order-first lg:order-last'}">
+  <div v-if="page">
+  <template v-if="demoAt >= 0">
     <SheetHeader :title="page.title" :headline="section?.title" />
+    <div class="mt-8 max-w-3xl"><ContentRenderer :value="part(0, demoAt)" /></div>
+    <StyleDemo />
+  </template>
+  <UPage :ui="{center: 'lg:col-span-7', right: 'lg:col-span-3 order-first lg:order-last'}">
+    <SheetHeader v-if="demoAt < 0" :title="page.title" :headline="section?.title" />
 
     <UPageBody>
-      <ContentRenderer :value="page" />
+      <ContentRenderer :value="demoAt < 0 ? page : part(demoAt + 1)" />
 
       <USeparator v-if="surround" />
       <UContentSurround v-if="surround" :surround="surround as any" />
@@ -94,6 +106,7 @@ useSeoMeta({title, ogTitle: title, description: () => page.value?.description ??
       </UContentToc>
     </template>
   </UPage>
+  </div>
 
   <UPage v-else-if="section">
     <SheetHeader :title="section.title" headline="Section" />

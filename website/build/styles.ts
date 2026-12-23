@@ -1,7 +1,7 @@
 // The section "Styles" of the site (/styles, #1129). Its text stays in the repositories that own it, and the site
 // reads it when it builds:
 //
-//   map-jr/map-jr-styles (main)                 README.md and dist/styles/*.json: /styles, one map with a switch of the style
+//   map-jr/map-jr-styles (main)                 README.md and dist/styles/*.json: /styles, with a demo of each style
 //   map-jr/maputnik (map-jr-main)               README.md, the note on the fork: /styles/editing
 //   map-jr/maplibre-style-spec (map-jr-main)    docs/map-jr.md, the additions of the fork:     /styles/spec
 //
@@ -170,88 +170,68 @@ const frontmatter = (fields: Record<string, string>) => `---\n${Object.entries(f
 
 // A style of map-jr-styles itself has its own version for MapLibre GL JS; a copy of a style of OpenFreeMap has not.
 const isOwn = (row: StyleRow) => row.maplibre.includes(`${stylesBase}maplibre/`);
-// A style as the switch of /styles shows it (website/app/components/content/StyleSwitch.vue). Every field is plain text,
-// which the component shows as text, and a link is an https URL.
+// A style as the demo of /styles shows it (website/app/components/StyleDemo.vue). Every field is plain text, which the
+// component shows as text.
 export interface StyleChoice {
     name: string;
     title: string;
     // The text of the style in the table of the README.
     text: string;
     url: string;
-    // The style for MapLibre GL JS: the version of map-jr-styles (5.16.0 or later), or the style of OpenFreeMap that a
-    // copy follows.
-    maplibre?: {url: string; own: boolean};
-    // The style reads the global state property `color-scheme`.
-    schemes: boolean;
-    // The properties of the global state that the style reads, with the values and the effect from the README.
-    state: {property: string; values: string; effect: string}[];
-    sources: {id: string; type: string; url: string; attribution: TextPart[] | 'tilejson' | null}[];
-}
-
-export interface TextPart {
-    text: string;
-    href?: string;
+    // A style of map-jr-styles itself, and not a copy of a style of OpenFreeMap.
+    own: boolean;
+    // The properties of the global state that the style reads.
+    reads: string[];
+    // Whether the style turns 3D terrain on. Absent for a style with no source `terrarium`, which has no elevation data.
+    terrain?: boolean;
+    // The style shows the globe.
+    globe: boolean;
 }
 
 // A cell of the README after `safeMarkdown`, as plain text: a markdown link keeps its text.
 export const plainText = (cell: string) => cell.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[`*_]/g, '').replace(/\\(.)/g, '$1')
     .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').trim();
 
-// The attribution of a source (HTML from the style) as parts of text: each link with an https href keeps its href, the
-// other tags are removed, and the entities that attributions use become their characters.
-export function attributionParts(html: string): TextPart[] {
-    const plain = (text: string) => text.replace(/<[^>]*>/g, '').replace(/&(amp|lt|gt|quot|#39|copy);/g, (_, name: string) => ({amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", copy: '©'})[name]!)
-        .replace(/[<>]/g, '').replace(/\s+/g, ' ').trim();
-    const out: TextPart[] = [];
-    let last = 0;
-    for (const match of html.matchAll(/<a\s[^>]*?href\s*=\s*["'](https:\/\/[^"'\s<>]+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
-        out.push({text: plain(html.slice(last, match.index))}, {text: plain(match[2]!), href: match[1]!});
-        last = match.index! + match[0].length;
-    }
-    out.push({text: plain(html.slice(last))});
-    return out.filter(part => part.text);
-}
-
-export function styleChoice(row: StyleRow, style: any, stateRows: string[][] = []): StyleChoice {
-    const maplibreUrl = /\]\((https:\/\/[^)\s]+)\)/.exec(row.maplibre)?.[1];
-    const read = Object.keys(style?.state ?? {});
+export function styleChoice(row: StyleRow, style: any): StyleChoice {
     return {
-        name: row.name, title: plainText(row.title), text: plainText(row.text), url: stylesBase + row.name + '.json',
-        ...(maplibreUrl ? {maplibre: {url: maplibreUrl, own: isOwn(row)}} : {}),
-        schemes: read.includes('color-scheme'),
-        state: stateRows.filter(([property]) => read.includes(plainText(property!))).map(([property, values = '', effect = '']) => ({property: plainText(property!), values: plainText(values), effect: plainText(effect)})),
-        sources: Object.entries<any>(style?.sources ?? {}).map(([id, source]) => ({
-            id, type: String(source?.type ?? ''),
-            url: String(source?.url ?? source?.tiles?.[0] ?? (typeof source?.data === 'string' ? source.data : '')).slice(0, 300),
-            attribution: typeof source?.attribution === 'string' ? attributionParts(source.attribution.slice(0, 2000)) : source?.url ? 'tilejson' : null,
-        })),
+        name: row.name, title: plainText(row.title), text: plainText(row.text), url: stylesBase + row.name + '.json', own: isOwn(row),
+        reads: Object.keys(style?.state ?? {}),
+        ...(style?.sources?.terrarium ? {terrain: !!style.terrain} : {}),
+        globe: style?.projection?.type === 'globe',
     };
 }
 
 // The address of a style on /styles.
 export const styleAddress = (name: string) => `/styles?style=${encodeURIComponent(name)}`;
 
-// The page /styles: the introduction, one map with a switch of the style and of the color scheme, and the use of the
-// styles, without the parts for those who release and build them.
+// The section `heading` of the README, or an empty text when the README does not have it.
+const optionalSection = (readme: string, heading: string) => readme.includes(`\n${heading}\n`) ? sectionOf(readme, heading) : '';
+
+// The page /styles: the introduction, the demo of the styles, and the use of the styles, without the parts for those
+// who release and build them. The README is after `safeMarkdown`.
 export function indexPage(readme: string, rows: StyleRow[]): string {
-    const intro = readme.slice(readme.indexOf('\n') + 1, readme.indexOf('\n## ')).trim();
+    // The demo takes the place of the image of the README and of its link to this page. A comment of the README is for
+    // those who edit it.
+    readme = readme.replace(/&lt;!--[\s\S]*?--&gt;\n*/g, '');
+    const intro = readme.slice(readme.indexOf('\n') + 1, readme.indexOf('\n## ')).trim().split(/\n{2,}/)
+        .filter(paragraph => !paragraph.startsWith('![')).map(paragraph => paragraph.replace(/ To compare the styles on a live map, see\s+\[Styles\]\([^)]*\)[^.]*\.[^.]*\./, '')).join('\n\n');
     // The styles of map-jr-styles come first, in a table. The copies of the styles of OpenFreeMap follow as a short list
     // (the owner's decision in #1129): they are the styles of OpenFreeMap with the sprite inside.
-    const lines = sectionOf(readme, '## The styles').split('\n');
-    const first = lines.findIndex(line => line.startsWith('|'));
-    const last = lines.findLastIndex(line => line.startsWith('|'));
     const own = rows.filter(row => isOwn(row));
     const copies = rows.filter(row => !isOwn(row));
-    const styles = [...lines.slice(0, first),
-        table([['Style', 'What it is'], ['---', '---'], ...own.map(row => [`[${row.title}](${styleAddress(row.name)})`, row.text])]),
-        ...(copies.length ? ['', '### From OpenFreeMap', '', `${copies[0]!.text} The map above shows them: ${copies.map(row => `[${row.title.replace(/^OpenFreeMap /, '')}](${styleAddress(row.name)})`).join(', ')}.`] : []),
-        ...lines.slice(last + 1)].join('\n');
+    const styles = [
+        table([['Style', 'Description'], ['---', '---'], ...own.map(row => [`[${row.title}](${styleAddress(row.name)})`, `${row.text} [${row.name}.json](${stylesBase}${row.name}.json)`])]),
+        ...(copies.length ? ['', `Map Jr. also serves copies of the styles of [OpenFreeMap](https://openfreemap.org), with the icons inside the style: ${copies.map(row => `[${row.title.replace(/^OpenFreeMap /, '')}](${styleAddress(row.name)})`).join(', ')}.`] : [])].join('\n');
+    const settings = optionalSection(readme, '## Change what a style shows');
+    const additions = optionalSection(readme, '## Features beyond MapLibre styles');
     const body = ['# Styles', '', intro, '',
-        '::style-switch', '::', '',
-        'The buttons above the map choose the style and the color scheme. The scheme sets the global state property `color-scheme`. A style that does not read `color-scheme` has one look, so its scheme buttons are off. The address of the page keeps the choice, for example `/styles?style=elevation&scheme=dark`.', '',
-        '## The styles', '', styles, '', '## Use a style', '', sectionOf(readme, '## Use'), '',
-        '## Sources and licences', '', sectionOf(readme, '## Sources and licences'), '',
-        '## Editing a style', '', 'To change a style, open it in the Maputnik of Map Jr. GL. [Editing a style](/styles/editing) says how, and [the style specification of Map Jr. GL](/styles/spec) lists what Map Jr. GL reads beyond the MapLibre style specification.', ''].join('\n');
+        '::style-demo', '::', '',
+        '## Styles and their URLs', '', styles, '', '## Use a style', '', sectionOf(readme, '## Use'), '',
+        ...settings ? ['## Change what a style shows', '', settings, ''] : [],
+        ...additions ? ['## Features beyond MapLibre styles', '', additions, ''] : [],
+        '## Make your own version of a style', '', 'You can open a style in Maputnik, a visual editor, and change its colors and layers. See [Editing a style](/styles/editing) to open a style in the Maputnik of Map Jr. GL, and [Style spec additions](/styles/spec) for everything that Map Jr. GL reads beyond the MapLibre style specification.', '',
+        '## Attribution and licenses', '', sectionOf(readme, '## Sources and licences'), ''].join('\n')
+        .replaceAll('[Map Jr. GL](https://map-jr.org)', 'Map Jr. GL').replace(/\]\(https:\/\/map-jr\.org(\/[^)\s]*)\)/g, ']($1)');
     return frontmatter({editUrl: githubUrl(sources.styles, 'README.md')}) + absoluteLinks(body, sources.styles);
 }
 
@@ -282,7 +262,7 @@ export function specPage(markdown: string): string {
 }
 
 // Fetches the three repositories and writes the pages. It runs once for each start of Nuxt,
-// and returns the styles for the switch of /styles.
+// and returns the styles for the demo of /styles.
 let written: StyleChoice[] | undefined;
 export function writeStylePages(): StyleChoice[] {
     if (written) return written;
@@ -293,13 +273,11 @@ export function writeStylePages(): StyleChoice[] {
     if (!existsSync(specPath)) fail(`map-jr/maplibre-style-spec (branch ${sources.spec.branch}) has no ${specFile}, which the site reads for /styles/spec. Restore the file there, or change website/build/styles.ts.`);
     const spec = readFileSync(specPath, 'utf8');
     const rows = styleRows(readme);
-    const stateRows = (/\*\*Global state\.\*\*[\s\S]*?\n((?:\|.*\n)+)/.exec(readme)?.[1] ?? fail('README.md of map-jr/map-jr-styles has no table under "**Global state.**".'))
-        .trim().split('\n').slice(2).map(cells);
     const built = new Set(readdirSync(resolve(stylesDir, 'dist/styles')));
     const choices = rows.map(row => {
         if (!built.has(row.name + '.json')) fail(`the table of the styles names "${row.name}", and dist/styles/ has no ${row.name}.json.`);
         const style = JSON.parse(readFileSync(resolve(stylesDir, 'dist/styles', row.name + '.json'), 'utf8'));
-        return styleChoice(row, style, stateRows);
+        return styleChoice(row, style);
     });
 
     const out = resolve(generatedDir, stylesFolder);

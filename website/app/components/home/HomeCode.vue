@@ -1,17 +1,30 @@
 <!--
   A block of code of the home page with the colors of the code blocks of the docs (utils/highlight.ts). `code` is the text
   or its lines. With `mark`, a line that is new since the last render is marked for a moment: a new key makes a new
-  element, and the animation of the class runs once.
+  element, and the animation of the class runs once. When most lines are new, the code is another code, and no line is marked.
 -->
 <script setup lang="ts">
 import {highlight} from '~/utils/highlight';
 
 const props = defineProps<{code: string | string[]; mark?: boolean}>();
-const lines = computed(() => (typeof props.code === 'string' ? props.code.split('\n') : props.code).map(line => ({line, pieces: highlight(line)})));
+const text = computed(() => typeof props.code === 'string' ? props.code.split('\n') : props.code);
+const lines = computed(() => {
+    const seen = new Map<string, number>();
+    return text.value.map(line => {
+        const count = (seen.get(line) ?? 0) + 1;
+        seen.set(line, count);
+        return {line, key: `${count} ${line}`, pieces: highlight(line)};
+    });
+});
+const fresh = shallowRef(new Set<string>());
+watch(text, (now, before) => {
+    const added = now.filter(line => !before.includes(line));
+    fresh.value = new Set(added.length * 2 < now.length ? added : []);
+});
 </script>
 
 <template>
-  <pre class="home-code"><code><span v-for="(item, index) in lines" :key="mark ? item.line : index" class="block" :class="mark ? 'home-code-new' : ''"><span v-for="(piece, at) in item.pieces" :key="at" :class="piece.kind ? `home-code-${piece.kind}` : ''">{{ piece.text }}</span>{{ item.line ? '' : ' ' }}</span></code></pre>
+  <pre class="home-code"><code><span v-for="(item, index) in lines" :key="mark ? item.key : index" class="block" :class="mark && fresh.has(item.line) ? 'home-code-new' : ''"><span v-for="(piece, at) in item.pieces" :key="at" :class="piece.kind ? `home-code-${piece.kind}` : ''">{{ piece.text }}</span>{{ item.line ? '' : ' ' }}</span></code></pre>
 </template>
 
 <style>

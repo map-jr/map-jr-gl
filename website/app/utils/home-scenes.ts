@@ -55,7 +55,7 @@ export const styleOf = (id: StyleId) => styleChoices.find(item => item.id === id
 
 // The language codes are those of the names in the tiles (the global state `language` of the elevation styles).
 export const languageChoices = [
-    {value: '', label: 'Local'},
+    {value: '', label: 'Default'},
     {value: 'en', label: 'English'},
     {value: 'de', label: 'Deutsch'},
     {value: 'fr', label: 'Français'},
@@ -169,7 +169,7 @@ export const homePlaces = {
     'Rio de Janeiro': {center: [-43.1729, -22.9519], zoom: 13.2, pitch: 60, bearing: 150},
     // The air traffic of New York, for the section Flights.
     Flights: {center: [-73.95, 40.72], zoom: 7.6, pitch: 55, bearing: -14},
-    // The Nile through Cairo: names in Arabic script with the language "Local".
+    // The Nile through Cairo: names in Arabic script with the default language.
     Cairo: {center: [31.2243, 30.0459], zoom: 12.2, pitch: 40, bearing: -15},
 } satisfies Record<string, Camera>;
 // The places of "Fly to" (PlaceChips.vue, as on /ssr): each pill names what the map shows there, and its title names the

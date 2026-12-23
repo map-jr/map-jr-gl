@@ -422,6 +422,9 @@ The home page is `website/app/pages/index.vue` with the components of `website/a
   view of `home-scenes.ts` changes.
 - `HomeStyles.vue` shows pictures of a style in the light and the dark scheme. They are SVG files of the server renderer
   in `website/public/home/`, which `pnpm style-previews` writes. Run it again when the styles change.
+- `StyleDemo.vue` is the demo of `/styles`. Its cards show images in `website/public/style-images/`, which
+  `pnpm style-cards` writes. Run it again when a style changes its look. The demo and the panel of the home page share
+  `StyleSettings.vue`.
 - The sections below the map share one scale of text: the Tailwind utilities `home-title`, `home-lead`, `home-heading`,
   `home-text`, `home-note` and `home-card` of `website/app/assets/css/main.css`. The constant `gap` of `index.vue` is
   the space between the sections. A new section uses them and sets no size of its own, and `website/scripts/check.mjs`
