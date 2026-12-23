@@ -207,7 +207,6 @@ if (supported()) {
 | `.maplibregl-canvas-container` | Use `.maplibregl-canvas`. |
 | `map.getCanvasContainer().style.cursor` | Use `map.getCanvas().style.cursor`. |
 | `.maplibregl-control-container` | Remove it from the selector. The corners, such as `.maplibregl-ctrl-top-left`, are directly in `.maplibregl-map`. |
-| CSS for the box of a popup, `.maplibregl-popup-content` | Add `!important` to `background`, `color`, `padding`, `border-radius` and `box-shadow`. |
 | `.maplibregl-popup-anchor-top` and the other anchors | Remove the rules that color the tip. The tip uses the background color of the popup. |
 
 ## Options with no effect

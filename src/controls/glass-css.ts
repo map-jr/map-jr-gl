@@ -20,7 +20,7 @@ export const GLASS_CSS = `@supports (backdrop-filter:blur(1px)){:where(.map-jr-g
 & :where(.map-jr-ctrl-attrib.map-jr-compact){max-width:none!important}
 & :where(.map-jr-ctrl-scale){display:flex;align-items:center;gap:6px;width:auto!important;border:0;border-radius:calc(var(--map-jr-rr)/2) calc(var(--map-jr-rr)/2) 0 0;margin-bottom:-10px;padding:2px 6px;font-size:11px;line-height:1.4;&::after{content:"";width:var(--map-jr-scale);height:5px;margin-top:3px;border:1.5px solid;border-top:0;box-sizing:border-box}}
 &:has(.map-jr-compact) :where(.map-jr-ctrl-scale){margin-bottom:0;border-radius:calc(var(--map-jr-rr)/2)}
-& :where(.map-jr-popup-content){box-shadow:none!important;border:0 solid #0000;&[data-side=top]{border-top-width:8px;margin-top:0!important}&[data-side=bottom]{border-bottom-width:8px;margin-bottom:0!important}&[data-side=left]{border-left-width:8px;margin-left:0!important}&[data-side=right]{border-right-width:8px;margin-right:0!important}}
+& div:where(.map-jr-popup-content){box-shadow:none!important;border:0 solid #0000;&[data-side=top]{border-top-width:8px;margin-top:0!important}&[data-side=bottom]{border-bottom-width:8px;margin-bottom:0!important}&[data-side=left]{border-left-width:8px;margin-left:0!important}&[data-side=right]{border-right-width:8px;margin-right:0!important}}
 & :where(.map-jr-popup-tip){display:none}
 & :where(.map-jr-popup-shadow){position:absolute;pointer-events:none;filter:var(--map-jr-drop) drop-shadow(0 1px 2px rgb(0 0 0/.12)) drop-shadow(0 4px 10px rgb(0 0 0/.16));>*{position:absolute;inset:0;background:#000}}
 & :where(.map-jr-popup-content:has(>.map-jr-popup-close-button)){padding-right:38px!important}
