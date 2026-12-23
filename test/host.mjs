@@ -3811,6 +3811,7 @@ for (const renderer of renderers) {
             host._map._tileReport(false); host._map.off('tile', on); off();
             const n = [...perFrame.values()], total = n.reduce((a, b) => a + b, 0);
             host.destroy(); el.remove();
+            t.gpuDone();
             return {frames: n.length, total, share: +(Math.max(0, ...n) / total).toFixed(2)};
         }, renderer);
         check(`[${renderer}] trails with long segments are built over several frames when the camera enters another part of the grid (#5108)`,
