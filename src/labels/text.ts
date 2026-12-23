@@ -1172,6 +1172,7 @@ export class GlyphAtlas extends BaseShaper {
         c.fillStyle = '#000';
         c.fillText(text, x + B + left, y + B + top);
         this.drawn.push([x, y, g.x, g.y, g.w, g.h, r]);
+        this.version++; // (`pack` raised it before the glyph was painted, and the renderer may have taken a full canvas since: #5127.)
     }
     /** See `Shaper.commit`. When a glyph empties the full atlas, the glyphs of the text before it are stale, as in `shape`. */
     commit(shaped: Shaped): boolean {

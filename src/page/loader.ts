@@ -211,7 +211,8 @@ export function startWorker(o: LoadOptions = {}): Promise<Worker> {
     let e = fetched.get(href);
     if (!e) {
         // (The source map comment of the file is relative, and a blob: URL cannot resolve it: the blob gets an absolute one.)
-        const url = fetch(href).then(r => r.ok ? r.blob() : Promise.reject())
+        // (Not `r.blob()`: Chromium fails it when the file has a preload link and is still arriving, #5131.)
+        const url = fetch(href).then(r => r.ok ? r.arrayBuffer() : Promise.reject())
             .then(b => URL.createObjectURL(new Blob([b, `\n//# sourceMappingURL=${href}.map`], {type: 'text/javascript'})));
         fetched.set(href, e = {url, pending: 0});
         url.catch(() => fetched.delete(href));

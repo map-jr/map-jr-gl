@@ -38,7 +38,7 @@ test('an image inside a text has the text-opacity of its feature', () => {
 test('the map draws an image inside a text at the text-opacity of its feature', async () => {
     const {GLRenderer} = await import('../../src/engine/gl.ts');
     const shaped = {width: 24, height: 24, lineHeight: 24, lines: [{width: 24, glyphs: [{image: 'a', advance: 24, imageHeight: 24}]}]};
-    const label = (op: number, alpha?: number) => ({x: 100, y: 100, angle: 0, size: 24, shaped, src: {op}, layer: 'l', opacity: 1, alpha, justify: 0});
+    const label = (op: number, alpha?: number) => ({x: 100, y: 100, angle: 0, size: 24, shaped, src: {op, text: '\uE000a\uE001'}, layer: 'l', opacity: 1, alpha, justify: 0});
     // The alpha of the first vertex (x, y, u, v, alpha, tint) of the one quad of the image.
     const fade = (l: object, paint = new Map()) => (GLRenderer.prototype as any).iconQuads.call({iconData: new Float32Array(0), dpr: 1, paint}, [l], false, () => ({x: 0, y: 0, width: 20, height: 20}))[4];
     assert.ok(Math.abs(fade(label(0.3)) - 0.3) < 0.001, `the image of a feature with the opacity 0.3 has ${fade(label(0.3))}`);

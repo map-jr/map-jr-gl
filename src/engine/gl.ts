@@ -10,7 +10,9 @@ import {demUnpack, type DemEncoding} from '../tiles/elevation.ts';
 import {lineMiddle, BASELINE, EM, SDF_BUFFER, SDF_RADIUS, type GlyphAtlas} from '../labels/text.ts';
 
 // (The build writes `L(0)` for `layout(location=0) in`: scripts/minify-shaders.mjs.)
-const HEAD = '#version 300 es\n#define L(n) layout(location=n) in\nprecision highp float;\n';
+// (`precision highp int`: a fragment shader has integers of 16 bits by default. The distance field of the glyphs and the hash of the
+// stars need 32, and phones and WebKit on Linux do cut them: #4181, #4607, #5125.)
+export const HEAD = '#version 300 es\n#define L(n) layout(location=n) in\nprecision highp float;precision highp int;\n';
 /** Shared by the map-space programs: u_matrix takes tile units (and meters of height) to clip space. */
 export const VS_COMMON = `uniform mat4 u_matrix; uniform vec2 u_view;
 #ifdef GLOBE
@@ -469,8 +471,7 @@ void main() {
 void main() { v_src = a_v.zw; v_box = a_box; v_res = int(a_res); gl_Position = vec4(a_v.xy / u_size * 2.0 - 1.0, 0.0, 1.0); }`, `
 uniform sampler2D u_cov; uniform vec2 u_cover; in vec2 v_src; flat in vec4 v_box; flat in int v_res;
 #ifdef ROW
-// The bits of a float need 32 bits. With the default mediump, the Adreno 660 lost the high bits and every label had a gray box (#4607).
-out highp uvec2 h; vec4 o;
+out uvec2 h; vec4 o;
 #else
 uniform highp usampler2D u_row; out vec4 o;
 #endif
@@ -569,7 +570,8 @@ void main() {
   float value = PAT > 0.5 ? 0.5 : dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
   vec3 rgb = c.rgb + 0.03 * (1.0 - PAT);
   float lit = clamp(dot(normal, u_lightPos), 0.0, 1.0);
-#ifdef GLOBE
+#ifdef SPHERE
+  // (Only the globe defines SPHERE: the flat projections of reproject.ts are variants for GLOBE too, and keep the light of Mercator, #5129.)
   // On the globe a face is lit along the sphere, as in MapLibre GL JS: its normal turns with the sphere at the vertex
   // (east, south, up), and u_lightGlobe is the light turned with the sphere at the center of the map. The light mixes
   // with that of Mercator by u_globeness, as the positions do. (MapLibre GL JS keeps the light of Mercator for
@@ -593,8 +595,12 @@ in vec2 v_p; ${PATTERN_GLSL}
 // (Buildings are not cut at the edge of the tile, as in MapLibre GL JS. The piece of a building in the buffer of a tile
 // overlaps the piece of the next tile, so where the two pieces stand at different heights on 3D terrain (see the centroid
 // in tessellateExtrusion), the higher one hides the step. The depth pass and the stencil draw each pixel once.)
+// (A flat map has no discard, although it would never apply there: with one in the shader, the GPU of a phone runs the
+// shader for hidden pixels too, #5147.)
 void main() {
+#ifdef GLOBE
   if (v_side < 0.0) discard;
+#endif
 #ifdef PATTERN
   o = tile(v_p) * vec4(v_color.rgb, 1.0) * v_color.a;
 #else
@@ -1885,6 +1891,10 @@ export class GLRenderer {
                     continue;
                 }
             }
+            // A layer with the opacity 0 is not drawn, as in MapLibre GL JS: many styles hold a layer there until a zoom at which it fades in.
+            // Buildings with the opacity 0 would also write their depth and hide those of a later layer (#5149).
+            // (A circle can have a stroke with an opacity of its own.)
+            if (L.type !== 'circle' && L.p.opacity && !L.p.opacity.dd && L.p.opacity.eval(zoom) === 0) continue;
             // (A line of a source with `heightMode` is drawn in the air, with the buildings, and not into the ground pictures.)
             const raised = (L.type === 'line' || L.type === 'circle') && L.raised ? L.raised : undefined;
             if ((L.type === 'fill-extrusion' || L.type === 'circle' && !!s.terrain || !!raised && !!s.terrain) !== (pass === 'buildings') && pass !== 'all') continue;
@@ -2900,7 +2910,7 @@ export class GLRenderer {
                 // looks up to 0.24 px off its point: #5035. `bare`: an icon on the globe that would read single texels on a still,
                 // flat map has none, still or moving, see `iconNearest`.)
                 // (`z` is the icon-size, against which MapLibre GL JS measures the halo of a distance field (`fontScale`), not the pixelRatio of the image: #4382.)
-                const pr = lookup?.(i.name)?.pixelRatio, z = i.k * (pr ?? 1), read = !i.color && pr === dpr ? nearest(layer, false) : 0, sharp = read === 1, glide = !!s?.glide && (!!labels[j].shaped || !sharp), up = i.angle === 0 && sharp && !glide;
+                const pr = i.img.pixelRatio, z = i.k * pr, read = !i.color && pr === dpr ? nearest(layer, false) : 0, sharp = read === 1, glide = !!s?.glide && (!!labels[j].shaped || !sharp), up = i.angle === 0 && sharp && !glide;
                 const gc = i.corners, fit = !!(i.gx || i.gy) && (glide || !sharp), bare = read === 2, ex = (gc || !bare && (glide || !sharp)) && !i.gx && !i.gy && !i.color ? 1 / sw : 0, ey = ex && 1 / sh;
                 let gx = i.gx ?? [-sw * ex, -i.w * ex, sw * (1 + ex), i.w * (1 + ex)], gy = i.gy ?? [-sh * ey, -i.h * ey, sh * (1 + ey), i.h * (1 + ey)];
                 // An icon that `icon-text-fit` stretches has a cell of one transparent texel on each side, as the padding of
@@ -2959,7 +2969,8 @@ export class GLRenderer {
             // Images inside label text (`format` with `image`): each sits on its line where a glyph would, at its own size.
             if (lookup) for (let j = cuts[c]; j < cuts[c + 1]; j++) {
                 const l = labels[j], shaped = l.shaped;
-                if (!shaped || l.opacity <= 0) continue;
+                // (\uE000 starts an image in the text, see `shape`. Few labels have one, and this runs for each label in each frame.)
+                if (!shaped || l.opacity <= 0 || !l.src.text.includes('\uE000')) continue;
                 // (On the ground of a tilted map the images use the frame of their label, as its glyphs do. While the map
                 // moves, the images of a label with an icon move with its text and its icon, as the icon does above, and so do
                 // the images that do not read single texels then, as their glyphs do (#4078). An image takes `text-opacity`,

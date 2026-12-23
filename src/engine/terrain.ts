@@ -23,7 +23,9 @@ uniform sampler2D u_drape; in vec2 v_uv; in float v_side; out vec4 o;
 // fog-ground-blend, horizon-fog-blend and the opacity of the fog (from the pitch); u_fogColor and u_horizonColor are opaque.
 uniform vec3 u_fog; uniform vec4 u_fogColor; uniform vec4 u_horizonColor; in float v_fog;
 void main() {
+#ifdef GLOBE
   if (v_side < 0.0) discard;
+#endif
   o = texture(u_drape, v_uv);
   float f = max(v_fog - u_fog.x, 0.0) / (1.0 - u_fog.x), k = f * f * u_fog.z;
   if (k <= 0.0) return;
@@ -346,6 +348,13 @@ export function freeDrape(this: any, d: {tex: WebGLTexture; size: number}) {
     let px = d.size ** 2;
     for (const [size, spare] of this.sparePictures) px += size ** 2 * spare.length;
     if (px <= SPARE_PIXELS) list.push(d.tex); else this.gl.deleteTexture(d.tex);
+}
+
+/** Deletes the pictures that the last frame did not show and all spare textures, on a map at rest: up to 134 MB on a phone. */
+export function freeUnseen(this: any) {
+    for (const [key, d] of this.drapes) if (d.used !== this.frame) { this.gl.deleteTexture(d.tex); this.drapes.delete(key); }
+    for (const list of this.sparePictures.values()) for (const tex of list) this.gl.deleteTexture(tex);
+    this.sparePictures.clear();
 }
 
 /** How many levels up the nearest coarser tile with a picture is (0: there is none). */

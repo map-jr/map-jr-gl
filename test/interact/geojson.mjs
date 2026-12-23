@@ -449,7 +449,7 @@ export default async function geojson({page, mode, canWorker}) {
     // A tile past the `maxzoom` of its source keeps its build for the zoom before: a zoom that crosses one level back and
     // forth four times builds each tile once (for the new level), and the second crossing takes the old build again, as
     // MapLibre GL JS keeps a tile for each overscaled zoom (#4025). Before, each tile was built again at each settle.
-    const crossed = await page.evaluate(async renderer => {
+    const {crossed, near, far} = await page.evaluate(async renderer => {
         const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
         const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
         const m = new mod.Map({container: el, renderer, center: [0.0005, 0.0005], zoom: 11.5, attributionControl: false, style: {version: 8,
@@ -464,10 +464,19 @@ export default async function geojson({page, mode, canWorker}) {
             m.on('tile', e => { if (e.kind === 'rebuild') for (const k of [e.key].flat()) builds[k] = (builds[k] ?? 0) + 1; });
             for (let i = 0; i < 4; i++) { m.jumpTo({zoom: i % 2 ? 11.5 : 12.5}); await wait(400); await idle(); }
             await wait(400);
-            return builds;
+            // (Then to a place two tiles away and back at the zoom before, and the same with a place 57 tiles away.)
+            const total = () => Object.values(builds).reduce((a, b) => a + b, 0), crossed = {...builds}, trip = async (lng, zoom) => {
+                const n = total();
+                m.jumpTo({center: [lng, 0.0005]}); await wait(400); await idle();
+                m.jumpTo({center: [0.0005, 0.0005], zoom}); await wait(400); await idle(); await wait(400);
+                return total() - n;
+            };
+            return {crossed, near: await trip(0.7, 12.5), far: await trip(20, 11.5)};
         } finally { m._tileReport(false); m.remove(); el.remove(); }
     }, mode);
     check(`[${mode}] a zoom that crosses a level past the maxzoom of a source back and forth builds each tile once (#4025)`,
         Object.keys(crossed).length > 0 && Object.values(crossed).every(n => n === 1), JSON.stringify(crossed));
+    // The build for the zoom before goes when the map is far away, so that its buffers do not stay on the GPU (#5085).
+    check(`[${mode}] a tile keeps its build for the zoom before while the map is near, and builds again after the map was far away (#5085)`, near === 0 && far === Object.keys(crossed).length, JSON.stringify({near, far, crossed}));
     await page.evaluate(() => { window.map.removeLayer('zones-fill'); window.map.removeSource('zones'); });
 }

@@ -1299,7 +1299,7 @@ for (const renderer of renderers) {
         // the image in the `render` event of its own frame, with the main renderer and with the worker. The fill, the line and the
         // circle share a map; the hillshade has a map of its own, because it covers the world. The world is 512 px at zoom 0 in a
         // view of 600 by 400 px, so that the corners of the view are outside the world, where the background is not drawn (alpha 0), as in `identity` (#2796).
-        const flatName = `[${renderer}] flat projections: a fill, a line, a circle, an icon, a text label and a hillshade are drawn where project() puts them, in equal-earth and in equirectangular (#2978)`;
+        const flatName = `[${renderer}] flat projections: a fill, a line, a circle, an icon, a text label, a building and a hillshade are drawn where project() puts them, in equal-earth and in equirectangular (#2978, #5129)`;
         if (!decodes || !drawsInWorker) skip(flatName, !drawsInWorker ? noWorkerRender : 'no OffscreenCanvas in workers');
         else {
         const flat = await page.evaluate(async renderer => {
@@ -1310,7 +1310,8 @@ for (const renderer of renderers) {
                 feature({type: 'LineString', coordinates: [[-80, 55], [-40, 55], [0, 55], [40, 55], [80, 55]]}, {k: 'line'}),
                 feature({type: 'Point', coordinates: [120, -45]}, {k: 'circle'}),
                 feature({type: 'Point', coordinates: [-120, 30]}, {k: 'icon'}),
-                feature({type: 'Point', coordinates: [100, 30]}, {k: 'text'})]};
+                feature({type: 'Point', coordinates: [100, 30]}, {k: 'text'}),
+                feature({type: 'Polygon', coordinates: [[[-130, -52], [-110, -52], [-110, -38], [-130, -38], [-130, -52]]]}, {k: 'building'})]};
             const square = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect width="24" height="24" fill="#ff8000"/></svg>';
             const bgColor = '#ffffff';
             const dem = document.createElement('canvas'); dem.width = dem.height = 256;
@@ -1321,7 +1322,8 @@ for (const renderer of renderers) {
                     {id: 'l', type: 'line', source: 'g', filter: ['==', ['get', 'k'], 'line'], paint: {'line-color': '#0000ff', 'line-width': 10}},
                     {id: 'c', type: 'circle', source: 'g', filter: ['==', ['get', 'k'], 'circle'], paint: {'circle-color': '#00c000', 'circle-radius': 12}},
                     {id: 'si', type: 'symbol', source: 'g', filter: ['==', ['get', 'k'], 'icon'], layout: {'icon-image': 'sq', 'icon-allow-overlap': true}},
-                    {id: 'st', type: 'symbol', source: 'g', filter: ['==', ['get', 'k'], 'text'], layout: {'text-field': 'MMMM', 'text-size': 24, 'text-allow-overlap': true}, paint: {'text-color': '#000000'}}],
+                    {id: 'st', type: 'symbol', source: 'g', filter: ['==', ['get', 'k'], 'text'], layout: {'text-field': 'MMMM', 'text-size': 24, 'text-allow-overlap': true}, paint: {'text-color': '#000000'}},
+                    {id: 'e', type: 'fill-extrusion', source: 'g', filter: ['==', ['get', 'k'], 'building'], paint: {'fill-extrusion-color': '#8000ff', 'fill-extrusion-height': 10}}],
                 relief: [{id: 'h', type: 'hillshade', source: 'dem', paint: {'hillshade-shadow-color': '#000000', 'hillshade-highlight-color': '#000000', 'hillshade-accent-color': '#000000', 'hillshade-exaggeration': 1}}]};
             for (const type of ['equal-earth', 'equirectangular']) for (const what of ['shapes', 'relief']) {
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
@@ -1336,7 +1338,7 @@ for (const renderer of renderers) {
                     const ink = lngLat => { const p = host.project(lngLat), w = Math.round(80 * bmp.width / 600), h = Math.round(40 * bmp.width / 600), d = c.getImageData(Math.round(p.x * bmp.width / 600) - w / 2, Math.round(p.y * bmp.width / 600) - h / 2, w, h).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] < 80 && d[i + 1] < 80 && d[i + 2] < 80 && d[i + 3] > 200) n++; return n; };
                     const k = bmp.width / 600, px = lngLat => { const p = host.project(lngLat); return [...c.getImageData(Math.round(p.x * k), Math.round(p.y * k), 1, 1).data]; };
                     const corner = [...c.getImageData(2, 2, 1, 1).data];
-                    if (what === 'shapes') out[type + ' shapes'] = {fill: px([0, 0]), line: px([0, 55]), circle: px([120, -45]), icon: px([-120, 30]), ink: ink([100, 30]), between: px([0, 38]), corner};
+                    if (what === 'shapes') out[type + ' shapes'] = {fill: px([0, 0]), line: px([0, 55]), circle: px([120, -45]), icon: px([-120, 30]), building: px([-120, -45]), ink: ink([100, 30]), between: px([0, 38]), corner};
                     else {
                         const d = c.getImageData(0, 0, bmp.width, bmp.height).data; let dark = 0;
                         for (let i = 0; i < d.length; i += 4) if (d[i] < 200) dark++;
@@ -1348,9 +1350,10 @@ for (const renderer of renderers) {
             return out;
         }, renderer).catch(e => ({error: String(e)}));
         const near = (px, want) => Array.isArray(px) && px.every((v, i) => Math.abs(v - want[i]) <= 40);
+        // (The color of the building is that of its lit roof in Mercator.)
         const flatOk = ['equal-earth', 'equirectangular'].every(type => {
             const s = flat[type + ' shapes'], r = flat[type + ' relief'];
-            return s && near(s.fill, [255, 0, 0, 255]) && near(s.line, [0, 0, 255, 255]) && near(s.circle, [0, 192, 0, 255]) && near(s.icon, [255, 128, 0, 255]) && s.ink > 40 && near(s.between, [255, 255, 255, 255])
+            return s && near(s.fill, [255, 0, 0, 255]) && near(s.line, [0, 0, 255, 255]) && near(s.circle, [0, 192, 0, 255]) && near(s.icon, [255, 128, 0, 255]) && near(s.building, [179, 10, 255, 255]) && s.ink > 40 && near(s.between, [255, 255, 255, 255])
                 && r && r.darkShare > 0.02 && s.corner[3] === 0 && r.corner[3] === 0;
         });
         check(flatName, flatOk, JSON.stringify(flat));
@@ -3883,6 +3886,38 @@ for (const renderer of renderers) {
         // (Each trail has about 60 vertices: 8 of them are about 480, and 200 are about 12,000.)
         check(`[${renderer}] a new position builds the trails near the view only, and the others are drawn as soon as the camera is there (#5117)`,
             trailParts.near > 0 && trailParts.near < 1500 && trailParts.first === 8 && trailParts.others === 8 && trailParts.back === 8 && trailParts.zoomed === 8, JSON.stringify(trailParts));
+        // The last pieces of trails whose points glide by less than a quarter of a pixel since their build are not built again (#5119):
+        // 59 points glide 0.4 px in 1.5 s, and one glides 110 px. At rest each line ends at its point.
+        const ends = await page.evaluate(async renderer => {
+            const t = window.t, N = 60, wait = ms => new Promise(r => setTimeout(r, ms));
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+            const px = 360 / 512 / 2 ** 10, x = (i, k) => (k ? -100 + i * 0.4 : i < 6 ? -100 + i * 2 : 20) * px, y = k => (k - 30) * 4 * px;
+            const all = i => ({type: 'FeatureCollection', features: Array.from({length: N}, (_, k) => ({type: 'Feature', id: k + 1, properties: {}, geometry: {type: 'Point', coordinates: [x(i, k), y(k)]}, trail: Array.from({length: i}, (_, j) => [x(j, k), y(k)])}))});
+            const host = t.lib.createMap(el, {renderer, attribution: false, initialView: {center: [0, 0], zoom: 10},
+                style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                sources: {car: {type: 'geojson', live: {glide: 1500, trail: {positions: 100}}}}, data: {car: all(5)},
+                layers: [{id: 'car', type: 'line', source: 'car', paint: {'line-width': 2, 'line-color': '#f00'}}]});
+            await t.idle(host).catch(() => {});
+            await wait(500);
+            let frames = 0, vertices = 0, on = e => { if (e.kind === 'tail') { frames++; vertices += e.n; } };
+            host._map._tileReport(true); host._map.on('tile', on);
+            host.patch({data: {car: all(6)}});
+            await wait(1000);
+            // (All 60 tails have 180 vertices. The tile with the point that moves far is built in each frame.)
+            const out = {frames, each: Math.round(vertices / frames)};
+            host._map._tileReport(false); host._map.off('tile', on);
+            await wait(1200);
+            // (The last red pixel of the row of the point 1, which moved far, and of the point 30.)
+            const i = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d'), k = i.width / 400;
+            c.drawImage(i, 0, 0);
+            const last = row => { const d = c.getImageData(0, Math.round((150 - row) * k), i.width, 1).data; let e = -1; for (let p = 0; p < i.width; p++) if (d[p * 4 + 1] < 128) e = p; return Math.round(e / k) - 200; };
+            out.far = last(-120); out.near = last(-4);
+            host.destroy(); el.remove();
+            t.gpuDone();
+            return out;
+        }, renderer);
+        check(`[${renderer}] the last piece of a trail is built again only when its point has moved on the screen, and it ends at the point at rest (#5119)`,
+            ends.frames > 3 && ends.each > 0 && ends.each < 150 && Math.abs(ends.far - 20) <= 2 && Math.abs(ends.near + 97.6) <= 2, JSON.stringify(ends));
         // The same over 3D terrain (#4710): a plateau at 1000 m. A point at 1400 m (`absolute`) and at 400 m above the ground
         // (`ground`) is within 3 px of the center, and the end of the follow moves nothing, also once the map is idle again.
         // A point at 200 m, below the ground, does not put the camera into it: the center rises above the point.
@@ -6235,7 +6270,9 @@ for (const renderer of renderers) {
         // (Only a `resize` after the new width counts: the first size of the container also fires one, before or after the
         // plugin starts. Playwright's WebKit on Linux delivers the ResizeObserver of a page with a canvas only in a frame that
         // `requestAnimationFrame` asks for, so the check asks for one after the change; without it the map heard no new
-        // size within 6 s (#4970). The check waits for the `resize` of the map, up to 5 s, and then 300 ms for `moving`.)
+        // size within 6 s (#4970). The check waits for the `resize` of the map, up to 5 s, and then 300 ms for `moving`.
+        // Whether `moving` changes before that is not compared: with the worker renderer, the first movement can come before
+        // the check subscribes, #5121. Both maps have to be at rest then.)
         const pluginResized = await page.evaluate(async renderer => {
             const t = window.t, {plugin} = await import('/dist/map-jr-gl-maplibre-compat.dev.js');
             const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -6245,18 +6282,18 @@ for (const renderer of renderers) {
                 const h = t.lib.createMap(el, {style: t.style, renderer, ...(withPlugin && {plugins: [plugin(m => { m.on('resize', () => heard.push('resize')); return () => {}; })]})});
                 h.state.subscribe(s => s.moving, v => log.push('moving:' + v));
                 await t.idle(h); await wait(300);
-                const start = log.join(); log.length = 0; heard.length = 0;
+                const moving = h.state.get().moving; log.length = 0; heard.length = 0;
                 const resized = new Promise(r => { h._map.once('resize', () => r(true)); setTimeout(() => r(false), 5000); });
                 el.style.width = '600px'; requestAnimationFrame(() => {});
                 const seen = await resized; await wait(300);
                 const after = log.join();
                 h.destroy(); el.remove();
-                return {start, after, seen, heard: heard.length > 0};
+                return {moving, after, seen, heard: heard.length > 0};
             };
             return {plain: await run(false), plug: await run(true)};
         }, renderer);
         check(`[${renderer}] a map with plugins keeps state.moving and state.idle on a resize of the container as a map without plugins does, and the plugin hears resize (#267)`,
-            pluginResized.plug.start === pluginResized.plain.start && pluginResized.plug.after === pluginResized.plain.after && pluginResized.plug.after === '' && pluginResized.plain.seen && pluginResized.plug.seen && pluginResized.plug.heard,
+            !pluginResized.plug.moving && !pluginResized.plain.moving && pluginResized.plug.after === pluginResized.plain.after && pluginResized.plug.after === '' && pluginResized.plain.seen && pluginResized.plug.seen && pluginResized.plug.heard,
             `${pluginResized.plain.seen && pluginResized.plug.seen ? '' : 'the map heard no resize within 5 s of the new width: '}${JSON.stringify(pluginResized)}`);
 
         // A plugin that throws in the first description: createMap removes the map (canvas, classes, controls) before the error goes on (#267).
@@ -9337,6 +9374,38 @@ for (const renderer of ['main']) { // (A page cannot lose the context of a worke
     } catch (e) { check('fill-extrusion-roof-color: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// A fill-extrusion layer with the opacity 0 draws nothing and writes no depth, so the buildings of a later layer inside its
+// own show, as in MapLibre GL JS (#5149).
+{
+    const page = await browser.newPage({viewport: {width: 300, height: 300}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        const colors = await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js'), colors = {};
+            const square = w => ({type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-w, -w], [w, -w], [w, w], [-w, w], [-w, -w]]]}});
+            const building = (id, color, height, opacity) => ({id, type: 'fill-extrusion', source: id, paint: {'fill-extrusion-color': color, 'fill-extrusion-height': height, 'fill-extrusion-opacity': opacity}});
+            for (const opacity of [1, 0]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+                const host = lib.createMap(el, {style: {version: 8, sources: {high: {type: 'geojson', data: square(0.002)}, low: {type: 'geojson', data: square(0.001)}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, building('high', '#ff0000', 300, opacity), building('low', '#0000ff', 100, 1)]},
+                initialView: {center: [0, 0], zoom: 15}, attribution: false});
+                await new Promise((resolve, reject) => {
+                    const timer = setTimeout(() => reject(new Error('the map was not idle after 15000 ms')), 15000);
+                    const off = host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(timer); off(); resolve(); } });
+                });
+                const img = await createImageBitmap(await host.toBlob()), c = new OffscreenCanvas(img.width, img.height).getContext('2d');
+                c.drawImage(img, 0, 0);
+                colors[opacity] = [...c.getImageData(img.width / 2, img.height / 2, 1, 1).data].slice(0, 3);
+                host.destroy(); el.remove();
+            }
+            return colors;
+        });
+        check('fill-extrusion-opacity 0: the layer does not hide the buildings of a later layer (#5149)',
+            colors[1][0] > 150 && colors[1][2] < 100 && colors[0][2] > 150 && colors[0][0] < 100, JSON.stringify(colors));
+    } catch (e) { check('fill-extrusion-opacity 0: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
 // fill-extrusion-roof-shape, -direction and -height (the style specification 27.1, #3814): each shape draws sloped faces,
 // which the light shades differently, and a roof that lies inside the height (the height is the top of the roof); a direction
 // turns the slope, and a roof height is at most the height minus the base.
