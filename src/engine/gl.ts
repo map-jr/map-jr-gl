@@ -2902,7 +2902,7 @@ export class GLRenderer {
                 // looks up to 0.24 px off its point: #5035. `bare`: an icon on the globe that would read single texels on a still,
                 // flat map has none, still or moving, see `iconNearest`.)
                 // (`z` is the icon-size, against which MapLibre GL JS measures the halo of a distance field (`fontScale`), not the pixelRatio of the image: #4382.)
-                const pr = lookup?.(i.name)?.pixelRatio, z = i.k * (pr ?? 1), read = !i.color && pr === dpr ? nearest(layer, false) : 0, sharp = read === 1, glide = !!s?.glide && (!!labels[j].shaped || !sharp), up = i.angle === 0 && sharp && !glide;
+                const pr = i.img.pixelRatio, z = i.k * pr, read = !i.color && pr === dpr ? nearest(layer, false) : 0, sharp = read === 1, glide = !!s?.glide && (!!labels[j].shaped || !sharp), up = i.angle === 0 && sharp && !glide;
                 const gc = i.corners, fit = !!(i.gx || i.gy) && (glide || !sharp), bare = read === 2, ex = (gc || !bare && (glide || !sharp)) && !i.gx && !i.gy && !i.color ? 1 / sw : 0, ey = ex && 1 / sh;
                 let gx = i.gx ?? [-sw * ex, -i.w * ex, sw * (1 + ex), i.w * (1 + ex)], gy = i.gy ?? [-sh * ey, -i.h * ey, sh * (1 + ey), i.h * (1 + ey)];
                 // An icon that `icon-text-fit` stretches has a cell of one transparent texel on each side, as the padding of
@@ -2961,7 +2961,8 @@ export class GLRenderer {
             // Images inside label text (`format` with `image`): each sits on its line where a glyph would, at its own size.
             if (lookup) for (let j = cuts[c]; j < cuts[c + 1]; j++) {
                 const l = labels[j], shaped = l.shaped;
-                if (!shaped || l.opacity <= 0) continue;
+                // (\uE000 starts an image in the text, see `shape`. Few labels have one, and this runs for each label in each frame.)
+                if (!shaped || l.opacity <= 0 || !l.src.text.includes('\uE000')) continue;
                 // (On the ground of a tilted map the images use the frame of their label, as its glyphs do. While the map
                 // moves, the images of a label with an icon move with its text and its icon, as the icon does above, and so do
                 // the images that do not read single texels then, as their glyphs do (#4078). An image takes `text-opacity`,

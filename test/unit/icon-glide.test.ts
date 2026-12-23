@@ -34,7 +34,9 @@ function place(text = true): {layer: any; label: any} {
 async function corners(layer: any, label: any, dpr: number, moving = true, ratio = dpr, view: any = tr, turning = false) {
     const {GLRenderer} = await import('../../src/engine/gl.ts');
     const self = Object.assign(Object.create(GLRenderer.prototype), {iconData: new Float32Array(0), textData: new ArrayBuffer(0), textF: new Float32Array(0), textB: new Uint8Array(0), glyphArgs: new Float64Array(13), paint: new Map(), dpr, turning});
-    const icon: Float32Array = self.iconQuads([label], false, () => ({x: 0, y: 0, width: 20 * ratio, height: 20 * ratio, pixelRatio: ratio}), {layers: [layer], tr: view, moving, glide: moving});
+    // (The icon holds the image that the placement found, here one of the pixel ratio `ratio`.)
+    const image = {x: 0, y: 0, width: 20 * ratio, height: 20 * ratio, pixelRatio: ratio};
+    const icon: Float32Array = self.iconQuads([{...label, icon: {...label.icon, img: image}}], false, () => image, {layers: [layer], tr: view, moving, glide: moving});
     const text: Uint8Array = label.shaped ? self.textQuads([label], tr, [0, 1], []) : new Uint8Array(4);
     return {icon: icon[0], tint: icon[8], text: new Float32Array(text.buffer, text.byteOffset, 1)[0]};
 }
