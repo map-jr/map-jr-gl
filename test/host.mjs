@@ -9369,7 +9369,8 @@ for (const renderer of ['main']) { // (A page cannot lose the context of a worke
                     const timer = setTimeout(() => reject(new Error('the map was not idle after 15000 ms')), 15000);
                     const off = host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(timer); off(); resolve(); } });
                 });
-                const img = await createImageBitmap(await host.toBlob()), c = new OffscreenCanvas(img.width, img.height).getContext('2d');
+                // (Playwright's WebKit on Windows has no OffscreenCanvas.)
+                const img = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: img.width, height: img.height}).getContext('2d');
                 c.drawImage(img, 0, 0);
                 colors[opacity] = [...c.getImageData(img.width / 2, img.height / 2, 1, 1).data].slice(0, 3);
                 host.destroy(); el.remove();
