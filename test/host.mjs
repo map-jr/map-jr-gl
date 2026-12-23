@@ -928,6 +928,37 @@ for (const renderer of renderers) {
         check(terrainName, !terrainIdle.error && Math.min(...terrainIdle.frames) <= 3, JSON.stringify(terrainIdle));
         }
 
+        // #5124: 3D terrain that goes while meshes of the ground still wait for their heights left the map busy: no `idle`, and
+        // a frame in each animation frame for ever. After a jump, a few meshes are filled in each frame, so the terrain goes
+        // after 2 to 7 frames of it. (Without the fix, one to three of the six maps draw on.)
+        const goneName = `[${renderer}] 3D terrain that goes a few frames after a jump: the map is idle and draws no more frames (#5124)`;
+        if (!decodes || !drawsInWorker) skip(goneName, !drawsInWorker ? noWorkerRender : 'no OffscreenCanvas in workers');
+        else {
+        const gone = await page.evaluate(async renderer => {
+            const out = [], c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
+            g.fillStyle = 'rgb(131,232,0)'; g.fillRect(0, 0, 256, 256); // 1000 m in the terrarium encoding
+            const layers = [{id: 'bg', type: 'background', paint: {'background-color': '#abc'}}];
+            for (let after = 2; after <= 7; after++) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;top:0;left:0;width:900px;height:700px'}));
+                const spec = {style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [c.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 12}}, layers}, terrain: {source: 'dem'},
+                    initialView: {center: [7.7, 46], zoom: 10, pitch: 60}, renderer, attribution: false};
+                const host = window.t.lib.createMap(el, spec);
+                const idle = () => new Promise(r => { const end = v => { clearTimeout(timer); off(); r(v); }, off = host.listen('idle', () => end(true)), timer = setTimeout(() => end(false), 15000); });
+                const first = await idle();
+                let n = 0, frames = 0;
+                const flat = new Promise(r => { const off = host.listen('render', () => { if (++n === after) { off(); host.update({...spec, style: {version: 8, sources: {}, layers}, terrain: undefined}); r(); } }); });
+                host.moveTo({zoom: 11});
+                await flat;
+                const again = await idle(), off = host.listen('render', () => frames++);
+                await new Promise(r => setTimeout(r, 500));
+                off(); host.destroy(); el.remove();
+                out.push({after, first, again, frames});
+            }
+            return out;
+        }, renderer);
+        check(goneName, gone.every(r => r.first && r.again && r.frames < 5), JSON.stringify(gone));
+        }
+
         // #1430: 3D terrain is drawn on the globe too. The ground is 8000 m everywhere with an exaggeration of 20. The camera
         // looks at the ground under the centre, and the globe is 2.5 % larger, so it covers a little more of the view
         // (before #1430 it covered the same). queryElevation gives the height there.
