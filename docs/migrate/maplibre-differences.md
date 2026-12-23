@@ -14,8 +14,9 @@ touches.
 
 ## Respond to a click on a layer
 
-The listener of a layer runs after the listener of the map, because the map first asks its worker for the features. If
-the two listeners share a variable, replace them with one listener that queries the features.
+The listener of a layer runs after the listener of the map. Your listener of the map may depend on the other one,
+through `event.defaultPrevented` or a shared variable. In that case, replace both with one listener that queries the
+features.
 
 MapLibre GL JS:
 
@@ -47,8 +48,8 @@ map.on('click', async event => {
 
 ## Wait for an image or a style
 
-`addImage`, `updateImage` and `setStyle` return a promise instead of the map. Wait for the promise, and call the next
-method on the map.
+`addImage`, `updateImage` and `setStyle` return a promise instead of the map, so you cannot chain another method after
+them.
 
 MapLibre GL JS:
 
@@ -77,14 +78,22 @@ map.addLayer({
 });
 ```
 
-If the map already has an image with that name, `addImage` replaces it. MapLibre GL JS keeps the old image and fires an
-`error` event.
+Write `await` before `setStyle` when the next lines add sources or layers. Otherwise, the new style removes them. Code
+that adds them in a listener of `style.load` stays as it is.
+
+```js uses=map
+await map.setStyle('https://tiles.openfreemap.org/styles/dark');
+map.addSource('stops', {type: 'geojson', data: '/stops.geojson'});
+```
+
+If the map already has an image with the same name, `addImage` replaces it. MapLibre GL JS keeps the old image and fires
+an `error` event.
 
 ## Reset global state
 
 A value that you set with `setGlobalStateProperty` stays when you change to a style that has another `state`. MapLibre
-GL JS replaces the value with the default of the new style. To use the default of the new style, set the value to
-`null`:
+GL JS replaces the value with the default of the new style. To use the default of the new style, set the value to `null`
+before you call `setStyle`:
 
 ```js uses=map
 map.setGlobalStateProperty('language', null);
@@ -131,8 +140,8 @@ link.href = URL.createObjectURL(image);
 
 Map Jr. GL draws the map in a worker. Three features of MapLibre GL JS need a map that draws on the main thread:
 
-- **Custom layers** draw with the WebGL context of the page. When you add one, a map that draws in a worker starts again
-  on the main thread and loads its tiles again.
+- **Custom layers** draw with the WebGL context of the page. When you add the first one, a map that draws in a worker
+  loads its tiles a second time.
 - **`setTransformConstrain`** does not limit the camera of a map that draws in a worker.
 - **`setTransformCameraUpdate`** changes the camera only at the end of a movement on a map that draws in a worker.
 
@@ -195,13 +204,17 @@ if (supported()) {
 | `addSourceType(…)` | Use a `geojson` source, or load the tiles with `addProtocol`. |
 | `map.painter`, `map.style._layers` and other private members | Use a public method, such as `map.getLayer(id)`. |
 | `event instanceof Event` | Read `event.type`. The events of the map are plain objects. |
-| `.maplibregl-canvas-container`, `.maplibregl-control-container` | Use `.maplibregl-map`. The map does not have these elements. |
-| `.maplibregl-popup-anchor-top` and the other anchors | Set `className` in the options of the popup, and style that class. |
+| `.maplibregl-canvas-container` | Use `.maplibregl-canvas`. |
+| `map.getCanvasContainer().style.cursor` | Use `map.getCanvas().style.cursor`. |
+| `.maplibregl-control-container` | Remove it from the selector. The corners, such as `.maplibregl-ctrl-top-left`, are directly in `.maplibregl-map`. |
+| CSS for the box of a popup, `.maplibregl-popup-content` | Add `!important` to `background`, `color`, `padding`, `border-radius` and `box-shadow`. |
+| `.maplibregl-popup-anchor-top` and the other anchors | Remove the rules that color the tip. The tip uses the background color of the popup. |
 
 ## Options with no effect
 
-Remove these options of `Map`: `fadeDuration`, `logoPosition`, `pitchWithRotate: false`, and `canvasContextAttributes`
-except `antialias`. Also remove `locationOccludedOpacity` of `Popup`.
+Remove these options of `Map`: `clickTolerance`, `fadeDuration`, `logoPosition`, `maplibreLogo`,
+`pitchWithRotate: false`, `reduceMotion`, `trackResize`, and `canvasContextAttributes` except `antialias`. Also remove
+`locationOccludedOpacity` of `Popup`.
 
 These options have a replacement:
 
@@ -210,9 +223,10 @@ These options have a replacement:
 | `localIdeographFontFamily` | [`fonts`](../reference/description.md#fonts) or `fontFamily` |
 | An object as `dragPan` or `dragRotate` | `true` or `false` |
 | A number as `terrainSkirtLength` | `'auto'` or `'none'` |
+| `transformCameraUpdate` | `map.setTransformCameraUpdate(…)`, with `renderer: 'main'` |
 
-With [`strict: true`](from-maplibre.md#find-the-calls-that-need-a-change), the map throws an error for each option of
-`Map` in this section that your app uses.
+With [`strict: true`](from-maplibre.md#find-the-calls-that-need-a-change), the map throws an error for most of these
+options.
 
 ## What looks different on the map
 
@@ -224,7 +238,7 @@ With [`strict: true`](from-maplibre.md#find-the-calls-that-need-a-change), the m
 - **A failed tile:** A tile that failed because of a short network error appears when the connection is back.
 - **A mistake in a style:** The map draws the other layers. MapLibre GL JS does not load the style.
 - **Attribution:** The map shows the text and the links of an attribution, without images or bold text.
-- **Popups:** The Escape key closes a popup that has a close button.
+- **Popups:** The Escape key closes a popup that has a close button and the keyboard focus.
 - **Dashes and hillshade:** A line uses the first 16 values of `line-dasharray`, and a hillshade uses at most 8 lights.
 
 ## What Map Jr. GL adds
@@ -237,8 +251,8 @@ These features work with the MapLibre compat entry and with the main API:
 - [World maps in the Equal Earth projection](../examples/equal-earth.md)
 - [PMTiles](../examples/pmtiles.md) without a plugin
 
-The server renderer works with every app. See [Render on the server](../guide/server-rendering.md) to show an image of
-the map while the page loads.
+You can also show an image of the map while the page loads. See [Render on the server](../guide/server-rendering.md) to
+add it.
 
 Points that move smoothly, dark mode and the components for Vue, React and Svelte need the main API. See
 [Move to the main API](compat-to-main-api.md) to change to it.

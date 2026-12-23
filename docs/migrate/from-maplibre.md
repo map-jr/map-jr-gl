@@ -33,7 +33,9 @@ import {Map, Marker} from '@map-jr/map-jr-gl/maplibre-compat';
 ```
 
 A default import, such as `import maplibregl from 'maplibre-gl'`, also needs only the new name. Your own CSS for classes
-such as `maplibregl-popup` still works, because the map uses the same class names.
+such as `maplibregl-ctrl-group` still works, because the map uses the same class names. A few rules for popups and the
+cursor need a change. See [Replace calls and selectors](maplibre-differences.md#replace-calls-and-selectors) to find
+them.
 
 If you use a wrapper such as react-map-gl, or a plugin, see [Wrappers and plugins](wrappers.md) to make it use Map Jr.
 GL.
@@ -65,8 +67,8 @@ If you forget `await`, the result has no error, but it can lack features.
 
 ## Find the calls that need a change
 
-Set `strict: true` while you migrate. The map then throws an error when your code uses an option or a method that has no
-effect in Map Jr. GL.
+Set `strict: true` while you migrate. The map then throws an error for most options and methods that have no effect in
+Map Jr. GL. It does not find a missing `await`, a private member or a CSS selector.
 
 ```js
 import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
@@ -100,14 +102,14 @@ agent reads the pages for the version that you install.
 ```text
 Migrate this project from MapLibre GL JS to Map Jr. GL.
 
-1. Search the source for `maplibre-gl` and for wrappers of it, such as react-map-gl, vue-maplibre-gl and svelte-maplibre. List the files, and the plugins and map features that they use.
+1. Search the source for `maplibre-gl` and for wrappers of it, such as react-map-gl, vue-maplibre-gl and svelte-maplibre. Also search the code and the CSS for `maplibregl-`. List the files, and the plugins and map features that they use.
 2. Install `@map-jr/map-jr-gl` with the package manager of the project. Keep `maplibre-gl` installed for now.
 3. Read these files in `node_modules/@map-jr/map-jr-gl/docs/` before you change code:
    - `migrate/from-maplibre.md` has the changes to make.
    - `migrate/wrappers.md` is for a project with a wrapper or a plugin.
    - `migrate/maplibre-differences.md` has the code that changes, the options that have no effect, and what looks different.
 4. Use the entry `@map-jr/map-jr-gl/maplibre-compat`. Use the main API only if I ask for it, and read `migrate/compat-to-main-api.md` first.
-5. Make the changes, and keep the structure of the code. Look up each name in the docs. Do not guess a name.
+5. Make the changes, and keep the structure of the code. Search the project for each call, option and selector that `migrate/maplibre-differences.md` names. Look up each name in the docs. Do not guess a name.
 6. Create each map with `strict: true` for now. Run the type check and the build, and fix each error.
 7. Start the development server and open each page that has a map in a browser. Fix each console message that starts with `[map-jr-gl]` and each failed request of the map. Check that the map draws every layer that the project adds, and try each interaction once, such as a click that opens a popup. If you cannot use a browser, say so in the report.
 8. Remove `strict: true`. Uninstall `maplibre-gl` only if no source file, wrapper, plugin or type still imports it. Then run the build again and open the pages again.
