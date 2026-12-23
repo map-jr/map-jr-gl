@@ -18,7 +18,7 @@ test('an elevation tile with heights counts as built while its upload is on its 
     });
     const key = 'dem|10/189/402';
     e.request('dem', {z: 10, x: 189, y: 402, w: 0, key}, key);
-    answer({grid: new Float32Array(4), lo: 0, hi: 1, width: 1, height: 1, pixels: new Uint8Array(4)});
+    answer({grid: {h: new Uint16Array(4), lo: 0, step: 1}, lo: 0, hi: 1, width: 1, height: 1, pixels: new Uint8Array(4)});
     await new Promise(r => setTimeout(r, 0));
     e.flushUploads(); // the heights arrive in this frame; the tile stays on its way until a later task
     const t = e.tiles.get(key);

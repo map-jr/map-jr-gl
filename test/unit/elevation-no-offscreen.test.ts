@@ -42,7 +42,7 @@ test('elevation tile without OffscreenCanvas: a PNG tile gives its heights (#498
     assert.ok(t, 'no tile');
     assert.equal(t.width, 4);
     assert.deepEqual([t.lo, t.hi], [144.5, 144.5]);
-    assert.equal(t.grid[5], 144.5);
+    assert.equal(t.grid.lo + t.grid.h[5] * t.grid.step, 144.5);
 }));
 
 test('elevation tile without OffscreenCanvas: an image that cannot be decoded gives a final error (#3014)', () => withoutOffscreenCanvas(async () => {

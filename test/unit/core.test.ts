@@ -1147,11 +1147,11 @@ test('style: each layer type that the page accepts has its properties in the com
 });
 
 test('terrain: the height lookup uses a deeper grid after it is told that the grids changed', async () => {
-    const {groundHeight, heightsChanged} = await import('../../src/geo/geo.ts');
-    const grids = new Map<string, Float32Array>([['0/0/0', new Float32Array(256 * 256).fill(100)]]);
+    const {groundHeight, heightsChanged} = await import('../../src/geo/geo.ts'), {packHeights} = await import('../../src/tiles/tiles.ts');
+    const flat = (h: number) => packHeights(new Float32Array(256 * 256).fill(h), h, h), grids = new Map([['0/0/0', flat(100)]]);
     assert.equal(groundHeight(grids, 0.3, 0.3, 4), 100);
     assert.equal(groundHeight(grids, 0.3, 0.3, 4), 100, 'the second lookup takes the remembered grid');
-    grids.set('1/0/0', new Float32Array(256 * 256).fill(250));
+    grids.set('1/0/0', flat(250));
     heightsChanged(grids);
     assert.equal(groundHeight(grids, 0.3, 0.3, 4), 250);
     assert.equal(groundHeight(grids, 0.8, 0.8, 4), 100, 'a place outside the deeper tile keeps the first grid');
