@@ -595,8 +595,12 @@ in vec2 v_p; ${PATTERN_GLSL}
 // (Buildings are not cut at the edge of the tile, as in MapLibre GL JS. The piece of a building in the buffer of a tile
 // overlaps the piece of the next tile, so where the two pieces stand at different heights on 3D terrain (see the centroid
 // in tessellateExtrusion), the higher one hides the step. The depth pass and the stencil draw each pixel once.)
+// (A flat map has no discard, although it would never apply there: with one in the shader, the GPU of a phone runs the
+// shader for hidden pixels too, #5147.)
 void main() {
+#ifdef GLOBE
   if (v_side < 0.0) discard;
+#endif
 #ifdef PATTERN
   o = tile(v_p) * vec4(v_color.rgb, 1.0) * v_color.a;
 #else

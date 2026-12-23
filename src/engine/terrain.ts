@@ -23,7 +23,9 @@ uniform sampler2D u_drape; in vec2 v_uv; in float v_side; out vec4 o;
 // fog-ground-blend, horizon-fog-blend and the opacity of the fog (from the pitch); u_fogColor and u_horizonColor are opaque.
 uniform vec3 u_fog; uniform vec4 u_fogColor; uniform vec4 u_horizonColor; in float v_fog;
 void main() {
+#ifdef GLOBE
   if (v_side < 0.0) discard;
+#endif
   o = texture(u_drape, v_uv);
   float f = max(v_fog - u_fog.x, 0.0) / (1.0 - u_fog.x), k = f * f * u_fog.z;
   if (k <= 0.0) return;
