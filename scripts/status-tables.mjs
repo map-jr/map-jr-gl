@@ -139,7 +139,7 @@ export function speedBlock(speed, installed) {
     const maplibre = speed.maplibre ?? installed;
     const number = (n, digits = 0) => typeof n === 'number' && isFinite(n) ? n.toFixed(digits) : '';
     return ['<!-- speed:start -->',
-        `The workflow [Browsers](https://github.com/map-jr/map-jr-gl/tree/bench-results) runs the same page with both libraries on virtual Macs that use the GPU of an Apple M1, next to MapLibre GL JS ${maplibre}. These figures are from the run of ${speed.date.slice(0, 10)}, for commit ${speed.commit.slice(0, 7)}. Map Jr. GL uses the worker renderer where the browser has it. The ratio is the number of Map Jr. GL divided by the number of MapLibre GL JS.`,
+        `The workflow [Browsers](https://github.com/map-jr/map-jr-gl/tree/bench-results) runs the same page with Map Jr. GL and MapLibre GL JS ${maplibre}. The machines are virtual Macs that use the GPU of an Apple M1. These figures are from the run of ${speed.date.slice(0, 10)}, for commit ${speed.commit.slice(0, 7)}. Map Jr. GL uses the worker renderer where the browser has it. The ratio is the number of Map Jr. GL divided by the number of MapLibre GL JS.`,
         ...speedMeasures.flatMap(m => ['', m.title, '',
             ...table(['System, browser', 'MapLibre GL JS', 'Map Jr. GL', 'Ratio'], speed.rows.filter(r => r[m.key]).map(r => [`${r.system}, ${r.browser}`, number(r[m.key].maplibre), number(r[m.key].mapJr), number(r[m.key].mapJr / r[m.key].maplibre, 2)]), [1, 2, 3])]),
         '<!-- speed:end -->'].join('\n');

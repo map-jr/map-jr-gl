@@ -105,8 +105,8 @@ test('the speed figures have a row for each browser on a system with a GPU, also
 
 test('the speed block names the MapLibre GL JS that the run measured, and the installed one only for a run that recorded none (#2765)', () => {
     const rows = [{system: 'Linux', browser: 'WebKit', load: {maplibre: 1277, mapJr: 511}, moving: null, markers: null}];
-    assert.match(speedBlock({date: '2026-11-19T10:00:00Z', commit: 'dea6a7f0123', maplibre: '6.17.0', rows}, '6.20.0'), /next to MapLibre GL JS 6\.17\.0\./);
-    assert.match(speedBlock({date: '2026-11-19T10:00:00Z', commit: 'dea6a7f0123', rows}, '6.20.0'), /next to MapLibre GL JS 6\.20\.0\./);
+    assert.match(speedBlock({date: '2026-11-19T10:00:00Z', commit: 'dea6a7f0123', maplibre: '6.17.0', rows}, '6.20.0'), /and MapLibre GL JS 6\.17\.0\./);
+    assert.match(speedBlock({date: '2026-11-19T10:00:00Z', commit: 'dea6a7f0123', rows}, '6.20.0'), /and MapLibre GL JS 6\.20\.0\./);
 });
 
 test('the blocks of the page of sizes have the same numbers, and no link of the README', () => {

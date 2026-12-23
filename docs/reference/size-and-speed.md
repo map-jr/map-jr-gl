@@ -23,8 +23,8 @@ A few features load one more small file when a map uses them, such as 3D terrain
 ## Speed in browsers
 
 <!-- speed:start -->
-The workflow [Browsers](https://github.com/map-jr/map-jr-gl/tree/bench-results) runs the same page with both libraries
-on virtual Macs that use the GPU of an Apple M1, next to MapLibre GL JS 6.21.0. These figures are from the run of
+The workflow [Browsers](https://github.com/map-jr/map-jr-gl/tree/bench-results) runs the same page with Map Jr. GL and
+MapLibre GL JS 6.21.0. The machines are virtual Macs that use the GPU of an Apple M1. These figures are from the run of
 2026-12-23, for commit ab66600. Map Jr. GL uses the worker renderer where the browser has it. The ratio is the number of
 Map Jr. GL divided by the number of MapLibre GL JS.
 
@@ -53,7 +53,7 @@ Frames per second while a map with 10,000 markers moves. A ratio above 1 means t
 ## What the numbers mean
 
 Load to idle is the time until the map has drawn its first view completely. Each figure comes from one run on a virtual
-machine, so use these numbers to compare the two libraries, and not to predict the speed on a real device.
+machine. Use these numbers to compare the two libraries, and not to predict the speed on a real device.
 
 ## Measure on your device
 
