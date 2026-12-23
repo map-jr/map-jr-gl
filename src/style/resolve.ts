@@ -16,6 +16,12 @@ const CUSTOM = /^(?!https?:\/\/)[a-z][a-z0-9+.-]*:\/\//i;
  * because the URL parser removes the colon of the URL inside it (`cog://https//example.com/a.tif`).
  */
 export const absolute = (url: string, base?: string) => !base || CUSTOM.test(url) ? url : new URL(url, base).href;
+// The sources that the application passed, not the style: their relative URLs belong to the page (#5094). The objects
+// themselves are marked, so that a source keeps what is cached by its object, and `getStyle()` does not show the mark.
+export const fromApp = new WeakSet<object>();
+export const fromPage = <T>(source: T): T => { if (source && typeof source === 'object') fromApp.add(source); return source; };
+/** The base of the relative URLs of a source. */
+export const baseOf = (source: any, styleBase?: string): string | undefined => fromApp.has(source) && globalThis.document?.baseURI || styleBase;
 import type {ContourConfig} from '../tiles/contour.ts';
 
 /** The fonts for labels when the style and the page name none that is available. */
@@ -229,10 +235,11 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
     // The sources are asked for at the same time: each TileJSON, GeoJSON file or archive header is a request of its own.
     const sources: Record<string, SourceInfo> = Object.create(null), raws = Object.entries<any>(style.sources ?? {});
     const made = await Promise.all(raws.map(async ([name, raw]): Promise<SourceInfo | undefined> => {
+        const from = baseOf(raw, base);
         if (raw.type === 'geojson') {
             let data = raw.data;
             if (typeof data === 'string') {
-                const url = absolute(data, base);
+                const url = absolute(data, from);
                 data = await get(raw, url, async () => {
                     const res = await fetchFn(url);
                     if (!res.ok) throw httpError('GeoJSON', url, res.status);
@@ -249,7 +256,7 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
             return {type: 'geojson', data, options: raw.cluster || raw.promoteId || raw.filter || raw.generateId || buffer !== undefined || tolerance !== undefined || projection || heightMode ? {projection, crs, filter: raw.filter, buffer, tolerance, cluster: raw.cluster, clusterRadius: raw.clusterRadius, clusterMaxZoom: raw.clusterMaxZoom, clusterMinPoints: raw.clusterMinPoints, clusterProperties: raw.clusterProperties, promoteId: raw.promoteId, generateId: raw.generateId, heightMode} : undefined, tiles: [`geojson://${name}/{z}/{x}/{y}`], minzoom: 0, maxzoom: raw.maxzoom ?? 18, tileSize: 512, attribution: raw.attribution};
         }
         if ((raw.type === 'image' && raw.url || raw.type === 'video' && raw.urls?.length || raw.type === 'canvas' && raw.canvas) && raw.coordinates?.length === 4) {
-            return {type: raw.type, url: raw.url && absolute(raw.url, base), coordinates: raw.coordinates, tiles: [], minzoom: 0, maxzoom: 22, tileSize: 512};
+            return {type: raw.type, url: raw.url && absolute(raw.url, from), coordinates: raw.coordinates, tiles: [], minzoom: 0, maxzoom: 22, tileSize: 512};
         }
         if (raw.type !== 'vector' && raw.type !== 'raster' && raw.type !== 'raster-dem') return;
         if (!raw.tiles && !raw.url) {
@@ -263,12 +270,12 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
         let src = raw;
         if (typeof src.url === 'string' && isPmtiles(src.url)) {
             // A PMTiles archive: its header supplies the zoom range, and tiles are addressed inside the archive.
-            const at = src.url.startsWith(PM_PREFIX) ? src.url.slice(PM_PREFIX.length) : src.url, file = base ? new URL(at, base).href : at;
+            const at = src.url.startsWith(PM_PREFIX) ? src.url.slice(PM_PREFIX.length) : src.url, file = from ? new URL(at, from).href : at;
             const info = await get(raw, file, async () => (await import('../tiles/pmtiles-info.ts')).archive(file, fetchFn).info(), name);
             if (info === SKIP) return;
             src = {minzoom: info.minzoom, maxzoom: info.maxzoom, ...info.bounds && {bounds: info.bounds}, attribution: info.attribution, ...raw, tiles: [`${PM_PREFIX}${file}/{z}/{x}/{y}`], head: info.head && {url: file, bytes: info.head}};
         } else if (!src.tiles && src.url) {
-            const url = absolute(src.url, base);
+            const url = absolute(src.url, from);
             const json = await get(raw, url, async () => {
                 const res = await fetchFn(url);
                 if (!res.ok) throw httpError('source', url, res.status);
@@ -282,7 +289,7 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
             src = {...json, ...Object.fromEntries(Object.entries(raw).filter(([k, v]) => k !== 'url' && v !== undefined))};
             src.tiles = tileList(src.tiles, url, name);
         } else {
-            try { src = {...src, tiles: tileList(src.tiles, base, name)}; } catch (err) { badOnce(raw, () => err as Error); return; }
+            try { src = {...src, tiles: tileList(src.tiles, from, name)}; } catch (err) { badOnce(raw, () => err as Error); return; }
         }
         return {
             type: raw.type, tiles: src.tiles, minzoom: src.minzoom ?? 0, maxzoom: src.maxzoom ?? (raw.type === 'vector' ? 14 : 22),

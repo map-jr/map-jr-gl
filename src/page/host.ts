@@ -17,7 +17,7 @@ import type {QueriedFeature} from '../tiles/query.ts';
 import {cls, LAST_CSS, type Control, type ControlPosition} from '../controls/controls.ts';
 import {GLASS_CSS} from '../controls/glass-css.ts';
 import type {Checked} from './mistakes.ts';
-import {absolute as joinURL, derefLayers, fontFaces, type FontFaces} from '../style/resolve.ts';
+import {absolute as joinURL, fromPage, derefLayers, fontFaces, type FontFaces} from '../style/resolve.ts';
 import type {LngLatBoundsInput} from '../geo/lnglat.ts';
 import type {PaddingInput} from '../geo/geo.ts';
 import type {BackgroundLayerSpecification, CircleLayerSpecification, ColorReliefLayerSpecification, FillExtrusionLayerSpecification, FillLayerSpecification, HeatmapLayerSpecification, HillshadeLayerSpecification, LineLayerSpecification, LightSpecification, ProjectionSpecification, RasterLayerSpecification, SkySpecification, SourceSpecification, StyleSpecification, SymbolLayerSpecification, TerrainSpecification, TransitionSpecification} from '../compat/compat-types.ts';
@@ -330,7 +330,7 @@ export const watchHover = (state: Readable<MapState>, fn: (event: MapPointer) =>
 type StyleParts = Pick<Given, 'sources' | 'layers' | 'terrain'>;
 /** The option `live` of a source of the description (#1870), which the style does not get. */
 const liveOf = (s: Given, id: string) => (s.sources?.[id] as {live?: LiveOptions | null} | undefined)?.live;
-const parts = (s: Given): StyleParts => ({sources: s.sources && Object.fromEntries(Object.entries(s.sources).map(([id, v]) => [id, liveOf(s, id) === undefined ? v : (({live: _, ...rest}) => rest)(v as {live?: unknown})])) as StyleParts['sources'], layers: s.layers, terrain: s.terrain});
+const parts = (s: Given): StyleParts => ({sources: s.sources && Object.fromEntries(Object.entries(s.sources).map(([id, v]) => [id, fromPage(liveOf(s, id) === undefined ? v : (({live: _, ...rest}) => rest)(v as {live?: unknown}))])) as StyleParts['sources'], layers: s.layers, terrain: s.terrain});
 /** The `data` of the sources that the map cuts into tiles: a source with the option `live` gets its points in the engine (#1870). */
 const tiled = (s: Given, data: Given['data']) => data && Object.fromEntries(Object.entries(data).filter(([id]) => !liveOf(s, id)));
 /** The fields of `MapDescription` that take the place of a root property of the style of the same name (#4136). */
@@ -1974,12 +1974,13 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
                         });
                         if (!alive) throw ac.signal.reason;
                     }
-                    const {source, signal, ...rest} = options, base = map.styleBase;
+                    const {source, signal, ...rest} = options;
                     const dem = Object.entries<any>(map.getStyle()?.sources ?? {}).find(([id, s]) => s.type === 'raster-dem' && (source === undefined || source === id));
                     if (!dem) throw new Error(source === undefined
                         ? '[map-jr-gl] E14438 queryElevation(): the style has no "raster-dem" source. Add a source of type "raster-dem" to the style.'
                         : `[map-jr-gl] E4438 queryElevation(): the style has no "raster-dem" source "${source}". Name a source of type "raster-dem".`);
-                    // (A relative `url` or `tiles` belongs to the place that the style came from, as for the map: `resolveStyle` joins them to `styleBase`.)
+                    // (A relative `url` or `tiles` is joined to the same base as for the map, see `baseOf`.)
+                    const base = map.sourceBase(dem[0]);
                     const tile = (u: string) => { const a = joinURL(u, base); return a === u ? u : decodeURI(a); };
                     const given = {...dem[1], ...dem[1].url && {url: joinURL(dem[1].url, base)}, ...Array.isArray(dem[1].tiles) && {tiles: dem[1].tiles.map((u: unknown) => typeof u === 'string' ? tile(u) : u)}};
                     const found = await elevationOf(given, at, {...rest, signal: ac.signal, transformRequest: transform});
