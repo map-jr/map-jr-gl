@@ -726,6 +726,19 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // and its size is known or it decodes.
     const owned = new Set([...defined.map(([name]) => name), ...(typeof (given as any)?.metadata?.[STYLE_IMAGES] === 'object' ? Object.keys((given as any).metadata[STYLE_IMAGES] ?? {}) : [])]);
     const linked = defined.filter(([name, v]) => typeof v.image === 'string' && !documents.has(name));
+    const reads = (v: (typeof linked)[number][1]) => !Number(v.width) || !Number(v.height) || o.inlineImages || /\.svgz?([?#]|$)|^data:image\/svg/i.test(v.image);
+    // An image that the server reads can be a template, and then the tiles are built again (below). That sends no request: each
+    // answer to the builder is kept for this render, since the builder itself keeps only the bytes of the tiles that it built last.
+    // (Without the signal of the caller: an answer that one build gave up on is still the answer for the next one.)
+    if (linked.some(([, v]) => reads(v))) {
+        const tile = request('tile', true), answers = new Map<string, Promise<Response>>();
+        builder.setFetch(async (url, init) => {
+            const key = String(url) + ((init?.headers as Record<string, string> | undefined)?.Range ?? '');
+            let one = answers.get(key);
+            if (!one) answers.set(key, one = tile(url, {...init, signal: undefined}));
+            return (await one).clone();
+        });
+    }
     const templates = () => Object.fromEntries([...documents].map(([name, v]) => [name, templateSlots(v.image)] as const).filter(([, slots]) => slots.length));
     builder.setTemplates(templates());
     // The decoded images of one render (tiles, elevation tiles, image sources) hold at most `PIXEL_BUDGET` pixels together, which a
@@ -833,7 +846,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         let got = false;
         try {
             let href = v.image, width = Number(v.width) || undefined, height = Number(v.height) || undefined;
-            if (!width || !height || o.inlineImages || /\.svgz?([?#]|$)|^data:image\/svg/i.test(v.image)) {
+            if (reads(v)) {
                 const res = await request('image')(v.image);
                 const bytes = new Uint8Array(await res.arrayBuffer());
                 const type = res.headers.get('content-type') ?? '';
@@ -875,7 +888,8 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             loads.set(name, one);
         }
     };
-    const drawn = layers.filter(l => l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom), ids = new Set(drawn.map(l => l.id));
+    // (Without the line layers, whose patterns the server does not draw.)
+    const drawn = layers.filter(l => l.type !== 'line' && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom), ids = new Set(drawn.map(l => l.id));
     const useTile = (ir: TileIR) => {
         for (const [id, labels] of Object.entries(ir.labels)) if (ids.has(id)) for (const l of labels) {
             if (l.icon) use(l.icon.name);
@@ -886,7 +900,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // Builds each vector tile again, from the same bytes, when an image that is a URL turns out to be a template: the names of its
     // variants need the slots.
     const rebuilds: (() => Promise<void>)[] = [];
-    const patterned = drawn.filter(l => l.type !== 'symbol' && l.type !== 'line' && l.p.pattern && (l.p.pattern.dd || l.p.pattern.eval(tr.zoom) != null));
+    const patterned = drawn.filter(l => l.type !== 'symbol' && l.p.pattern && (l.p.pattern.dd || l.p.pattern.eval(tr.zoom) != null));
     for (const L of patterned) { const v = L.p.pattern!.dd ? '' : L.p.pattern!.eval(tr.zoom); if (v) use(String(v)); }
     const jobs = Object.entries(style.sources).map(async ([source, src]) => {
         if (!layers.some(l => l.source === source && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom)) return;
