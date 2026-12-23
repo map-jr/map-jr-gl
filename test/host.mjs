@@ -6246,7 +6246,9 @@ for (const renderer of renderers) {
         // (Only a `resize` after the new width counts: the first size of the container also fires one, before or after the
         // plugin starts. Playwright's WebKit on Linux delivers the ResizeObserver of a page with a canvas only in a frame that
         // `requestAnimationFrame` asks for, so the check asks for one after the change; without it the map heard no new
-        // size within 6 s (#4970). The check waits for the `resize` of the map, up to 5 s, and then 300 ms for `moving`.)
+        // size within 6 s (#4970). The check waits for the `resize` of the map, up to 5 s, and then 300 ms for `moving`.
+        // Whether `moving` changes before that is not compared: with the worker renderer, the first movement can come before
+        // the check subscribes, #5121. Both maps have to be at rest then.)
         const pluginResized = await page.evaluate(async renderer => {
             const t = window.t, {plugin} = await import('/dist/map-jr-gl-maplibre-compat.dev.js');
             const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -6256,18 +6258,18 @@ for (const renderer of renderers) {
                 const h = t.lib.createMap(el, {style: t.style, renderer, ...(withPlugin && {plugins: [plugin(m => { m.on('resize', () => heard.push('resize')); return () => {}; })]})});
                 h.state.subscribe(s => s.moving, v => log.push('moving:' + v));
                 await t.idle(h); await wait(300);
-                const start = log.join(); log.length = 0; heard.length = 0;
+                const moving = h.state.get().moving; log.length = 0; heard.length = 0;
                 const resized = new Promise(r => { h._map.once('resize', () => r(true)); setTimeout(() => r(false), 5000); });
                 el.style.width = '600px'; requestAnimationFrame(() => {});
                 const seen = await resized; await wait(300);
                 const after = log.join();
                 h.destroy(); el.remove();
-                return {start, after, seen, heard: heard.length > 0};
+                return {moving, after, seen, heard: heard.length > 0};
             };
             return {plain: await run(false), plug: await run(true)};
         }, renderer);
         check(`[${renderer}] a map with plugins keeps state.moving and state.idle on a resize of the container as a map without plugins does, and the plugin hears resize (#267)`,
-            pluginResized.plug.start === pluginResized.plain.start && pluginResized.plug.after === pluginResized.plain.after && pluginResized.plug.after === '' && pluginResized.plain.seen && pluginResized.plug.seen && pluginResized.plug.heard,
+            !pluginResized.plug.moving && !pluginResized.plain.moving && pluginResized.plug.after === pluginResized.plain.after && pluginResized.plug.after === '' && pluginResized.plain.seen && pluginResized.plug.seen && pluginResized.plug.heard,
             `${pluginResized.plain.seen && pluginResized.plug.seen ? '' : 'the map heard no resize within 5 s of the new width: '}${JSON.stringify(pluginResized)}`);
 
         // A plugin that throws in the first description: createMap removes the map (canvas, classes, controls) before the error goes on (#267).
