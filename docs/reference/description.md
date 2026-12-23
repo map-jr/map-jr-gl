@@ -1064,7 +1064,8 @@ setInterval(() => map.patch({data: {car: located(nextPosition())}}), 1000);
   builds the others when the camera comes near them. So a new position of points far out of a view that is zoomed in
   builds nothing for them.
 - While a point glides, the map builds the last pieces of the trails again in each frame, for the points in the view and
-  within a tile of its edge only. So the cost of a frame grows with the points in view and not with all the points of the
+  within a tile of its edge only. A last piece that has moved by less than a quarter of a pixel on the screen since it was built
+  is drawn again as it is, and when the point stops, the line ends at the point. So the cost of a frame grows with the points in view and not with all the points of the
   source.
 - A new style builds the trails again before the next frame. New positions, new properties of a point and a new zoom
   level build the trails over the next frames, with about 4 ms of building in each frame, so that new positions for

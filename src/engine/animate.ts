@@ -388,7 +388,7 @@ const LONG = 4;
 /** The vertices of the line of one point, and of its tail, at most (see `cut`). */
 const MAX_TRAIL = 1 << 17;
 /** A tile of the GPU of a part of a trail, in the frame of the tile (x, y) of the zoom `z` of its build (see `cut`). */
-type Piece = {z: number; x: number; y: number; tile: GLTile; /** The box of its points, in tiles of `z`: x0, y0, x1, y1. */ b: number[]};
+type Piece = {z: number; x: number; y: number; tile: GLTile; /** The box of its points, in tiles of `z`: x0, y0, x1, y1. */ b: number[]; /** For the tails: what it was built from (see `stays`). */ of?: Cut[]};
 /**
  * A part of the line of a point before it is built: its points `c` in units of the tile (x, y) of the zoom of the build,
  * the distance of its dashes at its start (`d`, tile units), and whether its start (`a`) and its end (`b`) have the cap of
@@ -618,14 +618,38 @@ function cut(f: Feature, line: number[], z: number, capA: boolean, capB: boolean
 }
 
 /**
- * Builds the parts of `cut` for the line layers of the source, one tile for the parts in the frame of each tile, and adds
- * the tiles to `out`. Returns the number of vertices built.
+ * Whether a tile of tails that was built from `was` still shows the parts `now`: no point has moved more than a quarter of a
+ * pixel on the screen since. On a map that is zoomed out most gliding points move less than that in a frame (#5119).
  */
-function upload(this: any, source: string, z: number, cuts: Cut[], out: Piece[]): number {
+function stays(was: Cut[], now: Cut[], z: number, tr: Transform): boolean {
+    return was.length === now.length && now.every((c, i) => {
+        const o = was[i];
+        if (o.f !== c.f || o.a !== c.a || o.b !== c.b || o.c.length !== c.c.length) return false;
+        // (The pixels of a tile at the point of the part that is nearest to the camera.)
+        const id = {z, x: c.x, y: c.y, w: Math.round(tr.mx - (c.x + 0.5) / 2 ** z), key: ''};
+        let depth = Infinity;
+        for (let k = 0; k < c.c.length; k += 2) depth = Math.min(depth, tr.projectTile(id, c.c[k] * EXTENT, c.c[k + 1] * EXTENT, c.h?.[k >> 1])[2]);
+        if (!(depth > 0)) return false;
+        // (A point where the line goes on in another part is at the same place, so that the two parts meet with no gap.)
+        const px = tr.worldSize / 2 ** z * tr.cameraDistance / depth, near = 0.25 / px;
+        return Math.abs(o.d - c.d) <= near * EXTENT && c.c.every((v, k) => Math.abs(v - o.c[k]) <= (k < 2 && !c.a || k >= c.c.length - 2 && !c.b ? 0 : near)) && (!c.h || c.h.every((h, k) => Math.abs(h - o.h![k]) * tr.pixelsPerMetre * tr.cameraDistance / depth <= 0.25));
+    });
+}
+
+/**
+ * Builds the parts of `cut` for the line layers of the source, one tile for the parts in the frame of each tile, and adds
+ * the tiles to `out`. Returns the number of vertices built. `old`: the tiles of the last frame, of which those that still show
+ * their parts go to `out` and are not built (see `stays`; with no `tr`, none).
+ */
+function upload(this: any, source: string, z: number, cuts: Cut[], out: Piece[], old?: Piece[], tr?: Transform): number {
     const layers = (this.layers as CompiledLayer[]).filter(l => l.source === source && l.type === 'line'), frames = new Map<string, Cut[]>();
     let count = 0;
-    for (const c of cuts) { const k = c.x + ' ' + c.y, list = frames.get(k); if (list) list.push(c); else frames.set(k, [c]); count += c.c.length / 2; }
-    for (const list of frames.values()) {
+    for (const c of cuts) { const k = c.x + ' ' + c.y, list = frames.get(k); if (list) list.push(c); else frames.set(k, [c]); }
+    const kept = new Map(tr && old?.map(p => [p.x + ' ' + p.y, p]));
+    for (const [k, list] of frames) {
+        const was = kept.get(k);
+        if (was && stays(was.of!, list, z, tr!)) { out.push(was); old!.splice(old!.indexOf(was), 1); continue; }
+        for (const c of list) count += c.c.length / 2;
         const ir = buildTile({[GEOJSON_LAYER]: {features: list.map(c => ({...c.f as any, heights: c.h, geometry(extent: number, xy: number[], ends: number[]) { for (const v of c.c) xy.push(v * extent); ends.push(xy.length / 2); return 1; }}))}}, z, layers, false);
         // (The ends of each feature that the batch of a layer has, in the order of the features that its filter keeps. A batch
         // of another image of `line-pattern` has some of them, so its parts meet with butt ends and start their dashes at 0.)
@@ -633,7 +657,7 @@ function upload(this: any, source: string, z: number, cuts: Cut[], out: Piece[])
         for (const L of layers) { const b = ir.layers[L.id]; if (b) b.trail = list.filter(c => !L.filter || L.filter({zoom: z, f: c.f})).flatMap(c => [c.d, +!c.a, +!c.b]); }
         const b = [Infinity, Infinity, -Infinity, -Infinity];
         for (const c of list) for (let i = 0; i < c.c.length; i += 2) { const x = c.x + c.c[i], y = c.y + c.c[i + 1]; b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y); }
-        out.push({z, x: list[0].x, y: list[0].y, tile: this.renderer.createTile(toGL(ir).tile), b});
+        out.push({z, x: list[0].x, y: list[0].y, tile: this.renderer.createTile(toGL(ir).tile), b, of: old && list});
     }
     return count;
 }
@@ -804,8 +828,7 @@ function trailFrame(this: any, source: string, S: Trails, points: Map<string | n
     for (const G of groups) for (const sh of [G.hot, ...G.cold]) place(sh.pieces, tr, view, out, boxes);
     const T = S.tail, trails: Map<string | number, Trail> = this.trails.get(source), key = box.key + '|' + view.key;
     if (moving || T.moved || T.v !== S.v || T.z !== z || T.P !== P || T.layers !== this.layers || T.cutTo && T.cutTo !== key) {
-        free.call(this, T.pieces);
-        const cuts: Cut[] = [];
+        const cuts: Cut[] = [], old = T.pieces;
         let k = 0, clipped = false;
         const n = 2 ** z, bx = (view.x0 + view.x1) / 2, raised = raisedTrails(this.layers, source);
         for (const p of points.values()) {
@@ -827,7 +850,9 @@ function trailFrame(this: any, source: string, S: Trails, points: Map<string | n
             clipped = cut(t!.f, line, z, e < t!.s, true, e >= t!.s ? (t!.len ?? 0) * 2 ** z * EXTENT : 0, cuts, box, MAX_TRAIL, raised ? hs : undefined)[1] || clipped;
         }
         T.pieces = [];
-        const built = upload.call(this, source, z, cuts, T.pieces);
+        // (At rest, and for a new zoom level, projection or style, each tail is built at its place.)
+        const built = upload.call(this, source, z, cuts, T.pieces, old, moving && T.z === z && T.P === P && T.layers === this.layers ? tr : undefined);
+        free.call(this, old);
         T.v = S.v; T.z = z; T.P = P; T.layers = this.layers; T.cutTo = clipped ? key : undefined; T.moved = moving;
         // (With 3D terrain, each new key of the tails makes the pictures of the ground under them again, see `drape`. While a point
         // glides, a new key comes at most each `TAIL_DRAPE` ms: a picture in each frame was more than WebGL in software could draw.)
