@@ -1826,6 +1826,9 @@ try {
                 const vue = await code.innerText();
                 check(`${at}: the variant Vue of the code has the settings`, vue.includes('color-scheme="dark"') && vue.includes(`:global-state="{'elevation-unit': 'm', contours: false}"`), vue);
                 await page.locator('[data-copy-code]').click();
+                // The copy ends after the click: the page says when.
+                const said = await page.locator('[data-style-demo] [role="status"]', {hasText: 'The code was copied.'}).waitFor({state: 'attached', timeout: 5000}).then(() => true, () => false);
+                check(`${at}: a live status says that the code was copied`, said);
                 const copied = await page.evaluate(() => navigator.clipboard.readText());
                 check(`${at}: the copy button copies the code`, copied.includes("import {MapJr} from '@map-jr/map-jr-gl/vue';") && copied.includes('color-scheme="dark"'), copied);
                 // The controls are those of the properties that the style reads.
