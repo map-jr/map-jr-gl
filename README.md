@@ -6,6 +6,8 @@ half the time of MapLibre GL JS. The map draws in the background, so the rest of
 You describe the map in JavaScript, Vue, React or Svelte, and you change the map by changing the description. To move an
 app from MapLibre GL JS, you change the import, and most of your code stays as it is.
 
+This library and most of its documentation were written by AI.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/map-jr/map-jr-gl/main/docs/images/lead-dark.jpg">
   <img src="https://raw.githubusercontent.com/map-jr/map-jr-gl/main/docs/images/lead-light.jpg" alt="A street map of downtown Los Angeles with road shields, zoom and compass buttons, a scale and an attribution">
@@ -131,14 +133,9 @@ list.
 See [Size and speed](docs/reference/size-and-speed.md) to compare the figures of each browser. To measure the speed on
 your own device, open the [benchmark page](https://map-jr.org/bench/).
 
-## How this project is made
+## Contribute
 
-Map Jr. GL is a project of Sam Margulies and whatismyelevation.com. An AI coding assistant wrote almost all the code of
-this project ("vibe coding"). A person gave the directions and reviewed the results. Nobody reviewed every line of the
-code. Run your own tests before you use the library for important work. The version is 0.x, so a new release can still
-change the API.
-
-To build it yourself, see [Development](docs/development.md). To help, see [Contributing](CONTRIBUTING.md) and the
+To build the library, see [Development](docs/development.md). To help, see [Contributing](CONTRIBUTING.md) and the
 [open issues](https://github.com/map-jr/map-jr-gl/issues). To report a vulnerability, see [Security](SECURITY.md).
 
 ## License
