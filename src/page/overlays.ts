@@ -149,7 +149,7 @@ export class Popup extends Overlay {
         this.el.style.cssText = 'z-index:1;pointer-events:none';
         const box = this.box;
         box.className = cls(this, 'popup-content');
-        // (The look is in the style sheet of the map, with no specificity, so that a rule of the page for the class wins, #5123.)
+        // (The look is in the style sheet of the map, with the specificity of one element, so that a rule of the page for the class wins, #5123.)
         box.style.cssText = `pointer-events:auto;position:relative;max-width:${options.maxWidth ?? '240px'}`;
         box.appendChild(this.content);
         this.tip.className = cls(this, 'popup-tip');

@@ -85,12 +85,13 @@ export const CONTROL_CSS = `
 :where(.map-jr-ctrl-scale){background:rgba(255,255,255,.75);border:1.5px solid var(--map-control-color,#333);border-top:0;padding:0 5px;font-size:10px;box-sizing:border-box;white-space:nowrap}
 ` +
 // The box of a popup and its close button, each then with the look of MapLibre GL JS for a popup of the compat entry: the same corners, padding, shadow
-// and font. Each has the specificity of one element: a rule of the page for the class wins, whenever its style sheet loads, and
+// and font (it inherits the font of the container). Each has the specificity of one element: a rule of the page for the class wins, whenever its style sheet loads, and
 // a reset for `div` does not strip the box, because the sheet of the map comes later (#5123).
-`div:where(.map-jr-popup-content){margin:8px;padding:10px 12px;background:var(--map-popup-background,var(--map-jr-popup-bg,#fff));color:var(--map-popup-color,var(--map-jr-popup-fg,#222));border-radius:var(--map-jr-popup-radius,8px);font:13px/1.4 system-ui,sans-serif;box-shadow:var(--map-jr-popup-ring,0 0 #0000),0 2px 12px rgba(0,0,0,.22)}
+`div:where(.map-jr-popup-content){border:0;margin:8px;padding:10px 12px;background:var(--map-popup-background,var(--map-jr-popup-bg,#fff));color:var(--map-popup-color,var(--map-jr-popup-fg,#222));border-radius:var(--map-jr-popup-radius,8px);box-shadow:var(--map-jr-popup-ring,0 0 #0000),0 2px 12px rgba(0,0,0,.22)}
+div:where(.map-jr-popup-content:not(.maplibregl-popup-content)){font:13px/1.4 system-ui,sans-serif}
 div:where(.map-jr-popup-content[data-close]){padding-right:30px}
 button:where(.map-jr-popup-close-button){position:absolute;top:3px;right:3px;width:22px;height:22px;border:0;border-radius:4px;background:none;font:18px/22px system-ui,sans-serif;text-align:center;cursor:pointer;color:inherit;opacity:.7;padding:0;margin:0}
-div:where(.maplibregl-popup-content){border-radius:3px;padding:15px 10px;font:inherit;box-shadow:0 1px 2px rgba(0,0,0,.1);color:inherit}
+div:where(.maplibregl-popup-content){border-radius:3px;padding:15px 10px;box-shadow:0 1px 2px rgba(0,0,0,.1);color:inherit}
 button:where(.maplibregl-popup-close-button){top:0;right:0;width:auto;height:auto;border-radius:0 3px 0 0;font:13.3333px Arial,sans-serif;padding:1px 6px;opacity:1}
 ` +
 // colorScheme 'dark' (the class map-jr-dark on the container). The variables of the application still win.
@@ -111,7 +112,7 @@ button:where(.maplibregl-popup-close-button){top:0;right:0;width:auto;height:aut
 export const LAST_CSS =
 // Touch screens get finger-sized buttons. Kept last so it overrides the sizes above.
 `@media (pointer:coarse){.map-jr-ctrl-group :where(button){width:var(--map-control-size,44px);height:var(--map-control-size,44px)}}
-@media (forced-colors:active){:where(.map-jr-ctrl-group,.map-jr-ctrl-attrib,.map-jr-ctrl-scale),div:where(.map-jr-popup-content){border:1px solid CanvasText}.map-jr-ctrl :where(button:focus-visible){outline:2px solid Highlight}}
+@media (forced-colors:active){:where(.map-jr-ctrl-group,.map-jr-ctrl-attrib,.map-jr-ctrl-scale){border:1px solid CanvasText}div:where(.map-jr-popup-content){border:1px solid CanvasText}.map-jr-ctrl :where(button:focus-visible){outline:2px solid Highlight}}
 @media (prefers-contrast:more){:where(.map-jr-ctrl-attrib){background:var(--map-attribution-background,#fff);color:var(--map-control-color,#000)}:where(.map-jr-ctrl-group,.map-jr-ctrl-attrib.map-jr-compact){box-shadow:0 0 0 2px #000}}
 `;
 
