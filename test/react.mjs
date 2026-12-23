@@ -93,11 +93,15 @@ await require('esbuild').build({entryPoints, bundle: true, splitting: true, form
 const client = `import {createElement as h, useState, useRef, memo} from 'react';
 import {createRoot, hydrateRoot} from 'react-dom/client';
 import {MapJr, MapOverlay, MapImage, useMapState} from '/dist/react.js';
-import {navigation, scale} from '/dist/controls.js';
+import {navigation, scale, colorScheme} from '/dist/controls.js';
 const style = await (await fetch('/style.json')).json();
 const pins = ${JSON.stringify(pins)}, images = {disc: ${JSON.stringify(disc)}}, t = window.t = {drags: [], dragged: [], loads: 0, views: 0, clicks: [], hovers: [], closed: 0, renders: 0, moves: [], asked: [], objectRenders: 0, objectZooms: new Set()};
 // (A map of its own in the element, for the checks of startOnVisible.)
 t.mountLazy = (el, props) => { const root = createRoot(el); root.render(h(MapJr, {mapStyle: style, attribution: false, ...props})); return root; };
+// (A map whose color scheme is in the state of React, for the check of the control colorScheme(), #5097.)
+t.schemes = [];
+function Schemed() { const [scheme, setScheme] = useState('light'), [n, setN] = useState(0); t.schemes.push(scheme); t.again = () => setN(n + 1); return h(MapJr, {mapStyle: style, attribution: false, controls: [colorScheme()], colorScheme: scheme, onColorSchemeChange: setScheme}); }
+t.mountSchemed = el => { const root = createRoot(el); root.render(h(Schemed)); return root; };
 function Zoom() { const zoom = useMapState(s => s.view.zoom); return h('p', {id: 'zoom'}, zoom === undefined ? '' : zoom.toFixed(1)); }
 // (A selector that returns a new object at each call: one render for each change of the zoom, #1263.)
 const ZoomObject = memo(function ZoomObject() { const part = useMapState(s => ({z: s.view.zoom})); t.objectRenders++; if (part) t.objectZooms.add(part.z); return h('i', {id: 'zoom-object'}, part ? part.z.toFixed(1) : ''); });
@@ -235,6 +239,21 @@ try {
     const dragged = await page.evaluate(() => ({drags: window.t.drags, center: window.t.map.current.state.get().view.center.join()}));
     check('browser: a draggable entry of interactiveLayers calls onFeatureDrag with start, move and end, and the map does not pan', dragged.drags[0]?.startsWith('start:1') && dragged.drags.at(-1)?.startsWith('end:1') && dragged.drags.every(d => d.endsWith(':pins')) && dragged.center === dragFrom.center, JSON.stringify({dragged, dragFrom}));
     await page.evaluate(() => { window.t.drag = false; });
+    // A click on the control colorScheme() reaches the state of the application, and its next render keeps the new scheme (#5097).
+    const schemed = await page.evaluate(async () => {
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;top:0;left:0;width:300px;height:200px;z-index:9'})), root = window.t.mountSchemed(el), wait = ms => new Promise(r => setTimeout(r, ms));
+        const button = () => el.querySelector('.map-jr-ctrl button, .map-jr-ctrl-group button');
+        for (let i = 0; i < 100 && !button(); i++) await wait(50);
+        const dark = () => !!el.querySelector('.map-jr-dark');
+        const out = {before: dark()};
+        button()?.click(); await wait(200);
+        out.state = window.t.schemes.at(-1); out.clicked = dark();
+        window.t.again(); await wait(200);
+        out.after = dark();
+        root.unmount(); el.remove();
+        return out;
+    });
+    check('browser: a click on the control colorScheme() calls onColorSchemeChange, and the next render keeps the new scheme (#5097)', !schemed.before && schemed.state === 'dark' && schemed.clicked && schemed.after, JSON.stringify(schemed));
     // The event of hover has the features and the position of the pointer, as the click has (#215).
     for (const [x, y] of [[450, 300], [300, 200], [600, 400], [200, 450], [700, 150]]) { await page.mouse.move(x, y); await page.waitForTimeout(400); }
     const hovered = await page.evaluate(() => { const h = window.t.hovers.find(e => e.features?.length); return {count: window.t.hovers.length, features: !!h, point: typeof h?.point?.x === 'number' && typeof h.point.y === 'number', lngLat: h?.lngLat?.length === 2, array: Array.isArray(window.t.hovers[0])}; });
