@@ -58,7 +58,7 @@ export default defineNuxtConfig({
         site: {
             name: 'Map Jr. GL',
             url: 'https://map-jr.org',
-            description: 'A small, fast map library for the web. It reads MapLibre styles.',
+            description: 'A small, fast map library for the web. It supports MapLibre styles.',
             repository: repositoryUrl,
             version: library.version as string,
             maplibre: {version: status.maplibre as string},
@@ -110,7 +110,7 @@ export default defineNuxtConfig({
     llms: {
         domain: 'https://map-jr.org',
         title: 'Map Jr. GL',
-        description: 'A small, fast map library for the web. It reads MapLibre styles.',
+        description: 'A small, fast map library for the web. It supports MapLibre styles.',
         // /llms-full.txt has the text of every page. Each page is also at /raw/<page>.md.
         full: {title: 'Complete documentation', description: 'The text of every page of this site in one file.'},
         notes: [

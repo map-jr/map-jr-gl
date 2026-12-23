@@ -5,13 +5,15 @@
 -->
 <script setup lang="ts">
 const items = [
-    {icon: 'i-lucide-map-pin', title: '100,000 SVG markers in one layer', to: '/guide/markers-and-popups', text: 'A symbol layer draws a marker for each point from one SVG template, and each point fills the template from its data.'},
-    {icon: 'i-lucide-server', title: 'The first view from the server', to: '/ssr', text: 'The server renderer draws a view as SVG in Node.js and in Cloudflare Workers, and the map replaces it when it has loaded.'},
-    {icon: 'i-lucide-mountain-snow', title: 'Terrain and contour lines', to: '/guide/terrain', text: '3D terrain, hillshade, contour lines and <code>queryElevation</code> read the same elevation source.'},
-    {icon: 'i-lucide-globe', title: 'The globe', to: '/guide/globe', text: 'The projection <code>globe</code> draws the world as a sphere, with terrain and <code>fill-extrusion</code> layers on it.'},
-    {icon: 'i-lucide-activity', title: 'A dot that moves and pulses', to: '/guide/animation', text: 'The fields <code>animations</code>, <code>live</code> and <code>follow</code> animate paint values, glide a point to its next position and keep the map on it. The compat entry has none of them.'},
-    {icon: 'i-lucide-package', title: 'PMTiles', to: '/examples/pmtiles', text: 'A source URL that ends in <code>.pmtiles</code> reads a PMTiles file, and the page needs no plugin.'},
-    {icon: 'i-lucide-languages', title: 'Text in every script', to: '/guide/images-and-fonts#choose-the-font-of-a-label', text: 'The fonts of the browser draw the characters that the glyph files of a style do not have, and text that a browser must shape, such as Arabic.'},
+    {icon: 'i-lucide-map-pin', title: 'Tens of thousands of markers', to: '/examples/many-markers', text: 'One layer draws 50,000 markers from one SVG image. Each marker takes its color and its text from your data.'},
+    {icon: 'i-lucide-activity', title: 'Points that move', to: '/guide/animation', text: 'Show a bus or a delivery that glides from one position to the next, with a trail behind it. The camera can follow the point. The MapLibre compat entry does not have this feature.'},
+    {icon: 'i-lucide-search', title: 'Queries', to: '/guide/clicks-and-queries', text: 'Find the features and the height of the ground at a position. Your code can also read map data in Node.js, without a map.'},
+    {icon: 'i-lucide-mountain-snow', title: '3D terrain and contour lines', to: '/guide/terrain', text: 'Show mountains in 3D, shade the hills and draw contour lines, all from the same elevation data.'},
+    {icon: 'i-lucide-globe', title: 'A globe with stars', to: '/guide/globe', text: 'Show the world as a globe with stars around it. As the user zooms in to a city, the globe changes into a flat map.'},
+    {icon: 'i-lucide-server', title: 'The first view from your server', to: '/guide/server-rendering', text: 'Your server can put an image of the map into the page, so the user sees the map while the page loads. The server can also create images for emails and link previews.'},
+    {icon: 'i-lucide-earth', title: 'World maps with true sizes', to: '/examples/equal-earth', text: 'The Equal Earth projection shows every country at its true relative size, so it suits maps that compare countries.'},
+    {icon: 'i-lucide-package', title: 'All the tiles in one file', to: '/examples/pmtiles', text: 'Upload one PMTiles file to a file host and use its URL as the source. You do not need a tile server.'},
+    {icon: 'i-lucide-languages', title: 'Labels in many scripts', to: '/guide/images-and-fonts#choose-the-font-of-a-label', text: 'Labels in Arabic, Hebrew and Indic scripts use the fonts of the browser and need no plugin. You can also choose a web font.'},
 ];
 </script>
 

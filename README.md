@@ -1,155 +1,143 @@
 # Map Jr. GL
 
-Map Jr. GL is a small, fast WebGL map library that reads MapLibre styles. It has components for Vue and React, an action
-for Svelte, and a compat entry that can replace MapLibre GL JS in an existing app.
+Map Jr. GL is a JavaScript library for interactive maps. It supports MapLibre styles, and it shows a map in about half
+the time of MapLibre GL JS. The map draws in the background, so the rest of your page stays responsive.
+
+You describe the map in JavaScript, Vue, React or Svelte, and you change the map by changing the description. To move an
+app from MapLibre GL JS, you change the import, and most of your code stays as it is.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/map-jr/map-jr-gl/main/docs/images/lead-dark.jpg">
   <img src="https://raw.githubusercontent.com/map-jr/map-jr-gl/main/docs/images/lead-light.jpg" alt="A street map of downtown Los Angeles with road shields, zoom and compass buttons, a scale and an attribution">
 </picture>
 
-[Docs](https://map-jr.org/) · [Playground](https://map-jr.org/play) · [Changelog](CHANGELOG.md)
+[Docs](https://map-jr.org/guide/getting-started) · [Examples](https://map-jr.org/examples) ·
+[Playground](https://map-jr.org/play) · [Styles](https://map-jr.org/styles) · [Changelog](CHANGELOG.md)
 
-## Get started
+## Show a map with your data
 
 ```bash
 npm install @map-jr/map-jr-gl
 ```
 
-```html
-<div id="map" style="height: 400px"></div>
-<script type="module">
-  import {createMap} from '@map-jr/map-jr-gl';
-  import {navigation, scale} from '@map-jr/map-jr-gl/controls';
+This code shows a map of a city, with a red circle at the position of an office:
 
-  const map = createMap('map', {
-    style: 'https://styles.map-jr.org/1/elevation-zero.json',
-    initialView: {center: [-74.0065, 40.7085], zoom: 13.6},
-    controls: [navigation(), scale()],
-  });
-</script>
+```js
+// Needs <div id="map" style="height: 400px"></div> on the page.
+import {createMap} from '@map-jr/map-jr-gl';
+
+const map = createMap('map', {
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  initialView: {center: [-74.0065, 40.7085], zoom: 13.6},
+  data: {office: {type: 'Point', coordinates: [-74.0131, 40.7053]}},
+  layers: [
+    {
+      id: 'office',
+      type: 'circle',
+      source: 'office',
+      paint: {'circle-radius': 8, 'circle-color': '#d6453d'},
+    },
+  ],
+});
 ```
 
-The library adds its own styles, so there is no CSS file to import. To change the map later, pass the fields that change to
-`map.patch`.
+The library adds its own CSS, so there is no style sheet to import. To change the map later, pass the fields that change
+to `patch`. This code moves the circle to another office:
 
-| You use | Start here |
-|---|---|
-| JavaScript or TypeScript | [Quick start](docs/guide/getting-started.md) |
-| Vue or Nuxt | [Vue](docs/reference/vue.md), [Nuxt](docs/reference/nuxt.md) |
-| React | [React](docs/reference/react.md) |
-| Svelte | [Svelte](docs/reference/svelte.md) |
-| Plain HTML, a CMS, or another framework | [`<map-jr>`](docs/reference/element.md) |
-| MapLibre GL JS already | [Change the import](docs/migrate/from-maplibre.md) |
+```js
+map.patch({
+  data: {office: {type: 'Point', coordinates: [-74.006, 40.7128]}},
+});
+```
 
-## Why use it
+See the [quick start](docs/guide/getting-started.md) to move the map, and to load the library from a CDN.
 
-- **It is small.** A page downloads about 40% of what MapLibre GL JS needs. See [Status](#status) for the size of each entry.
-- **It keeps your page responsive.** The map draws in a worker, so your page can do other work while the map moves.
-- **It handles many markers.** A symbol layer can draw
-  [100,000 markers](docs/examples/many-markers.md) from one SVG image.
-- **It includes terrain.** You do not need a plugin for 3D terrain, hillshade, contour lines or elevation queries.
-- **It renders on a server.** Node.js and Cloudflare Workers can render the first view as
-  [SVG or an image](docs/guide/server-rendering.md), without a browser.
-- **It searches the source data.** [`querySource`](docs/examples/query.md) finds features that no style layer draws.
-- **It works with MapLibre plugins.** mapbox-gl-draw, terra-draw and others run without changes.
-  [Plugins and frameworks](docs/ecosystem.md) lists the ones that were run.
+## Use a framework
 
-The library is new. Read the
-[differences from MapLibre GL JS](docs/migrate/maplibre-differences.md) before you use it in production.
+In Vue and React, the map is a component, and the same fields are its props. When a prop such as `data` or `layers`
+changes, the map updates to match. This is a map in Vue:
 
-## Status
+```vue
+<script setup>
+import {MapJr} from '@map-jr/map-jr-gl/vue';
+</script>
+
+<template>
+  <div style="height: 400px">
+    <MapJr
+      map-style="https://styles.map-jr.org/1/elevation-zero.json"
+      :initial-view="{center: [-74.0065, 40.7085], zoom: 13.6}"
+    />
+  </div>
+</template>
+```
+
+There is a guide for each framework, and for the HTML element:
+
+- [Vue and Nuxt](docs/guide/vue.md)
+- [React and Next.js](docs/guide/react.md)
+- [Svelte](docs/guide/svelte.md)
+- [HTML element](docs/guide/html.md), for a page without a framework or the content of a CMS
+
+## Move an app from MapLibre GL JS
+
+The MapLibre compat entry uses the same API as MapLibre GL JS. Change the import and remove the CSS file:
+
+```diff
+-import {Map, Marker} from 'maplibre-gl';
+-import 'maplibre-gl/dist/maplibre-gl.css';
++import {Map, Marker} from '@map-jr/map-jr-gl/maplibre-compat';
+```
+
+A few methods work in another way, so some calls also need a change. See
+[Move from MapLibre GL JS](docs/migrate/from-maplibre.md) to find these calls. Plugins such as mapbox-gl-draw and
+terra-draw also work. See [Wrappers and plugins](docs/migrate/wrappers.md) to find the plugins that were tested.
+
+## What you can build
+
+- One layer can draw [50,000 markers](docs/examples/many-markers.md) from one SVG image, and each marker takes its color
+  from your data.
+- A bus or a delivery can [move smoothly](docs/guide/animation.md) from one position to the next, and the camera can
+  follow it. The MapLibre compat entry does not have this feature.
+- Your code can [find the features at a position](docs/guide/clicks-and-queries.md) on the map. It can also read map
+  data in Node.js, without a map.
+- The map can show [mountains in 3D, shaded hills and contour lines](docs/guide/terrain.md), all from the same elevation
+  data.
+- The map can show the world as a [globe with stars around it](docs/guide/globe.md).
+- Your server can [draw the first view](docs/guide/server-rendering.md) as an image, so the user sees the map while the
+  page loads. The server can also create images for emails.
+- One style can have colors for [light mode and dark mode](docs/guide/color-scheme.md), and the map can follow the
+  setting of the user.
+
+## Size and speed
 
 <!-- status:start -->
-These figures are written by `pnpm status`. They compare this library with MapLibre GL JS 6.21.0. The file [docs/status.json](docs/status.json) has the same figures.
+|  | Map Jr. GL | MapLibre GL JS 6.21.0 |
+|---|---:|---:|
+| Download with `createMap` | 176.3 KB | 456.0 KB |
+| Download with the MapLibre compat entry | 186.3 KB | 456.0 KB |
+| Time to show a complete map | 582 ms | 1,104 ms |
+| Frames per second while the map moves | 16 | 20 |
+| Frames per second with 10,000 markers | 27 | 4 |
 
-Unit tests: 1648 pass and 0 fail.
+Downloads are compressed with gzip. The components for Vue, React and Svelte add less than 5 KB. The speed is the median
+of 8 test runs in Chromium, Firefox and WebKit on macOS, Linux and Windows. The Linux and Windows machines have no GPU,
+so use these figures only to compare the two libraries.
 
-Sizes, in KB (gzip). The page script of MapLibre GL JS includes its CSS. The page script of this library is the file of the entry and the files that it imports when it loads.
-
-| File | Map Jr. GL | MapLibre GL JS | Share |
-|---|---:|---:|---:|
-| Page script and worker file of `@map-jr/map-jr-gl` | 176.3 | 456.0 | 38.7% |
-| Page script and worker file of `@map-jr/map-jr-gl/maplibre-compat` | 186.3 | 456.0 | 40.8% |
-| Server renderer | 145.4 |  |  |
-
-Compatibility with MapLibre GL JS, tested with the entry `@map-jr/map-jr-gl/maplibre-compat`:
-
-| Area | Map Jr. GL | MapLibre GL JS | Map Jr. GL / MapLibre GL JS | Details |
-|---|---:|---:|---:|---|
-| MapLibre expression tests | 582 of 583 | 582 of 583 | 100.0% | [Tests against MapLibre GL JS](docs/development.md#tests-against-maplibre-gl-js) |
-| Methods of the MapLibre `Map` class | 139 of 139 | — | 100.0% | [Map methods](docs/reference/maplibre-compat.md#map) |
-| Properties of the MapLibre style specification | 242 of 247 | 233 of 247 | 100.0%, 10 more than MapLibre GL JS | [Tests against MapLibre GL JS](docs/development.md#tests-against-maplibre-gl-js) |
-| MapLibre plugins, run in a browser | 27 of 29 | — | 93.1% | [Plugins that were run](docs/ecosystem.md#plugins-that-were-run) |
-| Plugins and frameworks, read from npm | 65 of 69 | — | 94.2% | [Each package](docs/ecosystem.md#each-package) |
-| Example pages of the MapLibre documentation | 138 of 142 | — | 97.2% | [Example pages](docs/ecosystem.md#the-example-pages-of-maplibre-gl-js) |
-| MapLibre render tests, the same | 1671 of 1758 | 1758 of 1758 | 95.1% | [Render tests](docs/development.md#render-tests) |
-| MapLibre render tests, the same or near | 1755 of 1758 | 1758 of 1758 | 99.8% | [Render tests](docs/development.md#render-tests) |
-| Server render compared with the map | 982 of 1189 | — | 82.6% | [Server render compared with the map](docs/reference/server.md#server-render-compared-with-the-map) |
-
-The column "Map Jr. GL / MapLibre GL JS" is the part of the items that MapLibre GL JS passes that this library also passes, and the text "N more" counts the items that this library passes and MapLibre GL JS does not. Where MapLibre GL JS has no figure, the list is measured against MapLibre GL JS already, and the column shows the share of all items. The scripts compute each figure; the style specification count follows `sdk-support` of the specification, with the exceptions that `test/conformance/spec.mjs` lists.
-
-Map Jr. GL also reads 10 properties that MapLibre GL JS does not support: fill-layer-blend, fill-rounded-corner-distance, line-layer-blend, fill-extrusion-roof-shape, fill-extrusion-roof-direction, fill-extrusion-roof-color, fill-extrusion-roof-height, raster-layer-blend, font-faces, sparse.
-
-MapLibre render tests, the same or near: 3 differ on purpose; MapLibre GL JS itself differs from the expected image in 3 tests where this library draws what the test means.
-
-An expression test that expects a compile error passes when the development build gives the error of MapLibre GL JS. The production build does not check expressions.
+Map Jr. GL draws 1,755 of 1,758 render tests of MapLibre GL JS the same or nearly the same. Of the browser tests with
+plugins for MapLibre GL JS, 27 of 29 pass. See [Plugins that were run](docs/ecosystem.md#plugins-that-were-run) for the
+list.
 <!-- status:end -->
 
-## Speed
-
-<!-- speed:start -->
-Measured by the workflow [Browsers](https://github.com/map-jr/map-jr-gl/tree/bench-results) on 2026-12-13 (commit 55c5d4b), next to MapLibre GL JS 6.21.0. Map Jr. GL uses the worker renderer where the browser has it. The ratio is the number of Map Jr. GL divided by the number of MapLibre GL JS.
-
-Load to idle, in milliseconds. A ratio below 1 means that Map Jr. GL is faster.
-
-| System, browser | MapLibre GL JS | Map Jr. GL | Ratio |
-|---|---:|---:|---:|
-| macOS, Chromium | 1009 | 231 | 0.23 |
-| macOS, WebKit | 1620 | 615 | 0.38 |
-| Linux, Chromium | 576 | 310 | 0.54 |
-| Linux, Firefox | 846 | 361 | 0.43 |
-| Linux, WebKit | 2272 | 634 | 0.28 |
-| Windows, Chromium | 969 | 557 | 0.57 |
-| Windows, Firefox | 1369 | 862 | 0.63 |
-| Windows, WebKit | 1200 | 608 | 0.51 |
-
-Frames per second while the map moves. A ratio above 1 means that Map Jr. GL is faster.
-
-| System, browser | MapLibre GL JS | Map Jr. GL | Ratio |
-|---|---:|---:|---:|
-| macOS, Chromium | 29 | 32 | 1.10 |
-| macOS, WebKit | 55 | 55 | 1.01 |
-| Linux, Chromium | 10 | 10 | 0.98 |
-| Linux, Firefox | 25 | 55 | 2.24 |
-| Linux, WebKit | 12 | 12 | 0.98 |
-| Windows, Chromium | 23 | 15 | 0.68 |
-| Windows, Firefox | 18 | 11 | 0.60 |
-| Windows, WebKit | 16 | 16 | 1.02 |
-
-Frames per second while a map with 10,000 markers moves. A ratio above 1 means that Map Jr. GL is faster.
-
-| System, browser | MapLibre GL JS | Map Jr. GL | Ratio |
-|---|---:|---:|---:|
-| macOS, Chromium | 6 | 23 | 3.88 |
-| macOS, WebKit | 3 | 53 | 18.50 |
-| Linux, Chromium | 3 | 13 | 4.06 |
-| Linux, Firefox | 7 | 28 | 3.80 |
-| Linux, WebKit | 2 | 20 | 8.59 |
-| Windows, Chromium | 3 | 36 | 13.70 |
-| Windows, Firefox | 5 | 27 | 5.17 |
-| Windows, WebKit | 4 | 27 | 7.03 |
-<!-- speed:end -->
-
-The tests run on virtual machines, and those for Linux and Windows have no GPU. Use the ratios to compare the two
-libraries, and not the numbers as the speed of a real device. To measure your own device, open the
-[benchmark page](https://map-jr.org/bench/).
+See [Size and speed](docs/reference/size-and-speed.md) to compare the figures of each browser. To measure the speed on
+your own device, open the [benchmark page](https://map-jr.org/bench/).
 
 ## How this project is made
 
 Map Jr. GL is a project of Sam Margulies and whatismyelevation.com. An AI coding assistant wrote almost all the code of
 this project ("vibe coding"). A person gave the directions and reviewed the results. Nobody reviewed every line of the
-code. Run your own tests before you use the library for important work.
+code. Run your own tests before you use the library for important work. The version is 0.x, so a new release can still
+change the API.
 
 To build it yourself, see [Development](docs/development.md). To help, see [Contributing](CONTRIBUTING.md) and the
 [open issues](https://github.com/map-jr/map-jr-gl/issues). To report a vulnerability, see [Security](SECURITY.md).

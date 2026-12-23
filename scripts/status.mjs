@@ -1,11 +1,12 @@
-// Writes the current test and MapLibre coverage figures into the README, between the status markers, and the same
-// figures to docs/status.json, which the docs site can read. The package does not publish that file ("files" of
+// Writes the current test and MapLibre coverage figures into docs/development.md, a short table of them into the README,
+// the sizes and the speed into docs/reference/size-and-speed.md, and the same figures to docs/status.json, which the docs
+// site can read. The package does not publish that file ("files" of
 // package.json lists docs/*.md only).
 // Run with: pnpm status   (run `pnpm build` first; `pnpm test:render` writes the status of each render test)
 import {execSync} from 'node:child_process';
 import {existsSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
 import {gzipSync} from 'node:zlib';
-import {serverBlock, serverFigures, serverRow, sizesBlock, speedBlock, speedFigures, statusBlock} from './status-tables.mjs';
+import {compatibilityBlock, serverBlock, serverFigures, serverRow, sizesBlock, speedBlock, speedFigures, statusBlock} from './status-tables.mjs';
 import {trackedSummary} from '../test/conformance/render-summary.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
@@ -18,12 +19,19 @@ const writeServerDoc = () => {
     if (!/<!-- server-areas:start -->[\s\S]*<!-- server-areas:end -->/.test(text)) { console.error('docs/reference/server.md has no server-areas markers'); process.exit(1); }
     writeFileSync(doc, text.replace(/<!-- server-areas:start -->[\s\S]*<!-- server-areas:end -->/, () => serverBlock(server)));
 };
-// `node scripts/status.mjs --server` rewrites only the parts of the server figures (the README row, the table of server.md and docs/status.json), from the other figures of docs/status.json.
+/** Writes the short table of the README and the complete one of docs/development.md. */
+const writeStatus = figures => {
+    for (const [file, name, block] of [['README.md', 'status', statusBlock(figures)], ['docs/development.md', 'compatibility', compatibilityBlock(figures)]]) {
+        const text = readFileSync(root + file, 'utf8'), part = new RegExp(`<!-- ${name}:start -->[\\s\\S]*<!-- ${name}:end -->`);
+        if (!part.test(text)) { console.error(`${file} has no ${name} markers`); process.exit(1); }
+        writeFileSync(root + file, text.replace(part, () => block));
+    }
+};
+// `node scripts/status.mjs --server` rewrites only the parts of the server figures (the row of docs/development.md, the table of server.md and docs/status.json), from the other figures of docs/status.json.
 if (process.argv.includes('--server')) {
     const old = JSON.parse(readFileSync(root + 'docs/status.json', 'utf8')), figures = withServer(old);
     writeFileSync(root + 'docs/status.json', JSON.stringify(figures, null, 2) + '\n');
-    const readme = root + 'README.md';
-    writeFileSync(readme, readFileSync(readme, 'utf8').replace(/<!-- status:start -->[\s\S]*<!-- status:end -->/, () => statusBlock(figures)));
+    writeStatus(figures);
     writeServerDoc();
     process.exit(0);
 }
@@ -56,7 +64,7 @@ const exprPass = num(expr, /(\d+) pass/) + num(expr, /Development build: (\d+) o
 const eco = existsSync(root + 'docs/ecosystem.md') ? readFileSync(root + 'docs/ecosystem.md', 'utf8') : '';
 const ran = /\*\*(\d+) of (\d+) scenarios pass/.exec(eco), audited = /\*\*(\d+) of (\d+) packages\*\*/.exec(eco), pages = /\*\*(\d+) of (\d+) pages work/.exec(eco);
 const tests = {text: 'Tests against MapLibre GL JS', href: 'docs/development.md#tests-against-maplibre-gl-js'}, renderTests = {text: 'Render tests', href: 'docs/development.md#render-tests'};
-// The speed section of the README: from the results of the workflow "Browsers" (the branch bench-results), which
+// The speed: from the results of the workflow "Browsers" (the branch bench-results), which
 // measures each push in three browsers on three systems, next to MapLibre GL JS.
 const speed = (() => {
     const show = file => { try { return execSync(`git show origin/bench-results:${file}`, {cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1e8}); } catch { return null; } };
@@ -88,7 +96,7 @@ const figures = withServer({
             {area: 'MapLibre render tests, the same or near', passing: render.near, total: render.run, maplibre: render.run, both: render.near, plus: 0, details: renderTests,
                 note: `${render.differWontfix} differ on purpose; MapLibre GL JS itself differs from the expected image in ${render.maplibreDiffers} tests where this library draws what the test means`}] : []),
     ],
-    // The parts of the totals above that the tables of the README do not show.
+    // The parts of the totals above that the tables do not show.
     expressions: {wontfix: num(expr, /wontfix (\d+)/), later: num(expr, /later (\d+)/), fail: num(expr, /no label: (\d+)/)},
     mapMethods: {noEffect: num(api, /no effect: (\d+)/), internal: num(api, /not counted: (\d+)/)},
     styleProperties: {notRead: num(spec, /not read: (\d+)/), fewerExpressionInputs: num(spec, /fewer expression inputs: (\d+)/)},
@@ -97,17 +105,13 @@ const figures = withServer({
     ...(speed ?? before.speed ? {speed: speed ?? before.speed} : {}),
 });
 writeFileSync(jsonFile, JSON.stringify(figures, null, 2) + '\n');
-const file = root + 'README.md', block = statusBlock(figures);
-let doc = readFileSync(file, 'utf8');
-if (speed && /<!-- speed:start -->[\s\S]*<!-- speed:end -->/.test(doc)) doc = doc.replace(/<!-- speed:start -->[\s\S]*<!-- speed:end -->/, () => speedBlock(speed, ml));
-if (!/<!-- status:start -->[\s\S]*<!-- status:end -->/.test(doc)) { console.error('README.md has no status markers'); process.exit(1); }
-writeFileSync(file, doc.replace(/<!-- status:start -->[\s\S]*<!-- status:end -->/, () => block));
+writeStatus(figures);
 // The page of the user docs that is the home of the sizes and the speeds has the same figures.
 const guide = root + 'docs/reference/size-and-speed.md';
 if (existsSync(guide)) {
     let text = readFileSync(guide, 'utf8').replace(/<!-- sizes:start -->[\s\S]*<!-- sizes:end -->/, () => sizesBlock(figures));
-    if (figures.speed) text = text.replace(/<!-- speed:start -->[\s\S]*<!-- speed:end -->/, () => speedBlock(figures.speed, ml, {page: true}));
+    if (figures.speed) text = text.replace(/<!-- speed:start -->[\s\S]*<!-- speed:end -->/, () => speedBlock(figures.speed, ml));
     writeFileSync(guide, text);
 }
 writeServerDoc();
-console.log(block.split('\n').slice(3, -1).join('\n'));
+console.log(compatibilityBlock(figures).split('\n').slice(3, -1).join('\n'));

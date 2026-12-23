@@ -6,23 +6,23 @@
   (about 24 KB with gzip each).
   Below the width sm (640 px) the section shows one picture and a segmented control over it that switches the picture
   between light and dark (#3866). The picture of the other scheme has display: none there, so the browser does not
-  fetch it until it is chosen. The control takes the classes home-choices and home-choice of HomeDemo.vue.
+  fetch it until it is chosen.
 -->
 <script setup lang="ts">
 const styles = [
     {name: 'elevation-zero', label: 'Elevation Zero'},
 ];
-const schemes = ['light', 'dark'] as const;
+const schemes = [{value: 'light', label: 'Light'}, {value: 'dark', label: 'Dark'}] as const;
 // The scheme of the one picture below the width sm. At sm and wider both pictures show and the control is hidden.
-const shown = ref<typeof schemes[number]>('light');
+const shown = ref<typeof schemes[number]['value']>('light');
 // The shields: shields/networks.json of map-jr/map-jr-styles lists 780 networks of 76 countries and territories (2026-12-08).
 const points: {icon: string; title: string; to?: string; link?: string; text: string; more?: {to: string; link: string}}[] = [
-    {icon: 'i-lucide-sun-moon', title: 'Light and dark in one style', to: '/guide/color-scheme', link: 'Color scheme',
-        text: 'Each style has a light and a dark branch. With the automatic color scheme, the map, its controls and its popups follow the setting of the system, and the map loads no second style.'},
+    {icon: 'i-lucide-sun-moon', title: 'Light and dark in one style', to: '/guide/color-scheme', link: 'Styles and dark mode',
+        text: 'Each style has colors for light mode and for dark mode. The map, its controls and its popups can follow the setting of the user.'},
     {icon: 'i-lucide-shield', title: 'Road shields of more than 70 countries',
-        text: 'The styles draw the road shields of 780 networks in more than 70 countries and territories on six continents, with no setup. Each shield has the shape and the colors of the real sign, from the shield definitions of OSM Americana.'},
+        text: 'Each road number is on a shield with the shape and the colors of the real sign. The styles use the shield definitions of OSM Americana.'},
     {icon: 'i-lucide-server', title: 'A small first view', to: '/guide/server-rendering', link: 'Render on the server',
-        text: 'Each layer says in its metadata what the server renderer keeps of it for the first view. The server renderer draws that view as SVG into the page.', more: {to: '/ssr', link: 'Tune the first view'}},
+        text: 'When your server draws the first view, the style leaves out small details, so the image adds little to the size of your page.', more: {to: '/ssr', link: 'Tune the first view'}},
 ];
 </script>
 
@@ -31,21 +31,18 @@ const points: {icon: string; title: string; to?: string; link?: string; text: st
     <div>
       <div class="home-card p-3">
         <div class="relative grid grid-cols-1 gap-2 sm:grid-cols-2" data-home-style-previews>
-          <!-- The class home-choices sets display outside the layers of Tailwind, so sm:hidden goes on a wrapper. -->
           <div class="absolute top-2 right-2 z-10 sm:hidden" data-home-style-toggle>
-            <div class="home-choices shadow-sm" role="group" aria-label="Color scheme of the picture">
-              <button v-for="scheme in schemes" :key="scheme" type="button" class="home-choice capitalize" :aria-pressed="shown === scheme" :data-choice="scheme" @click="shown = scheme">{{ scheme }}</button>
-            </div>
+            <SegmentedControl v-model="shown" :items="schemes" label="Color scheme of the image" />
           </div>
           <template v-for="style in styles" :key="style.name">
-            <figure v-for="scheme in schemes" :key="`${style.name}-${scheme}`" class="min-w-0" :class="{'max-sm:hidden': shown !== scheme}" :data-scheme="scheme">
+            <figure v-for="{value: scheme} in schemes" :key="`${style.name}-${scheme}`" class="min-w-0" :class="{'max-sm:hidden': shown !== scheme}" :data-scheme="scheme">
               <img :src="`/home/style-${style.name}-${scheme}.svg`" :alt="`The style ${style.label}, ${scheme}`" width="360" height="240" loading="lazy" decoding="async" class="block aspect-[3/2] w-full border border-accented bg-(--site-sheet) object-cover">
               <figcaption class="mt-1 truncate figure-text text-muted">{{ style.label }}, {{ scheme }}</figcaption>
             </figure>
           </template>
         </div>
       </div>
-      <p class="mt-3 home-note">Pictures of the server renderer, Los Angeles at zoom 11.6. Try each style on <a href="#top" class="underline">the map at the top of this page</a>.</p>
+      <p class="mt-3 home-note">You can try each style on <a href="#top" class="underline">the map at the top of this page</a>.</p>
     </div>
 
     <div class="grid content-start gap-6">

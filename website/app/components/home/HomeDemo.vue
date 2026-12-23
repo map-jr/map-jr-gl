@@ -347,7 +347,7 @@ function block() {
     }, 500);
 }
 const waiting = computed(() => props.mapState !== 'idle');
-const waitingText = computed(() => props.mapState === 'error' ? 'The map could not load, so these do nothing.' : 'The map is loading, so these wait for it.');
+const waitingText = computed(() => props.mapState === 'error' ? 'The map could not load, so the controls do not work.' : 'The map is loading. You can use the controls when it has loaded.');
 const degrees = (value: number) => value.toLocaleString('en', {maximumFractionDigits: 4});
 
 // The layout of a row: a label in the mono face and its control.
@@ -405,7 +405,7 @@ const note = 'text-xs text-pretty text-muted';
             <span :class="rowLabel">Unit</span>
             <SegmentedControl v-model="state.unit" :items="[{value: 'ft', label: 'Feet'}, {value: 'm', label: 'Meters'}]" label="Unit of the elevation" />
           </div>
-          <ULink to="/styles" class="inline-block text-xs font-medium text-primary hover:underline">The styles and their global state →</ULink>
+          <ULink to="/styles" class="inline-block text-xs font-medium text-primary hover:underline">Compare the styles →</ULink>
         </template>
 
         <template #view-body>
@@ -446,7 +446,7 @@ const note = 'text-xs text-pretty text-muted';
             <span :class="rowLabel">Milky Way</span>
             <USlider v-model="state.milkyWay" :min="0" :max="1" :step="0.05" size="xs" :disabled="!state.stars" aria-label="Brightness of the Milky Way" />
           </div>
-          <p :class="note">The stars fill the space around the globe and fade out from zoom 3 to 5, so turning them on shows the globe.</p>
+          <p :class="note">The stars show only around the globe, so this switch also turns on the globe. The stars fade out as you zoom in.</p>
         </template>
 
         <template #terrain-body>
@@ -461,7 +461,7 @@ const note = 'text-xs text-pretty text-muted';
               <span class="figure-text w-11 text-end text-muted">{{ state.exaggeration.toFixed(1) }}×</span>
             </span>
           </div>
-          <p v-if="!style.terrain" :class="note">{{ style.label }} has no elevation tiles, so turning 3D terrain on switches to Elevation.</p>
+          <p v-if="!style.terrain" :class="note">{{ style.label }} does not include 3D terrain, so this switch changes the style to Elevation.</p>
           <UButton class="rounded-full" size="xs" color="neutral" variant="outline" icon="i-lucide-navigation" @click="setTerrain(true); goTo('Matterhorn')">Go to the Matterhorn</UButton>
         </template>
 
@@ -483,7 +483,7 @@ const note = 'text-xs text-pretty text-muted';
               <span :class="rowLabel">Roofs</span>
               <SegmentedControl v-model="state.roof" :items="roofChoices.map(item => ({value: item.id, label: item.label, disabled: server && item.id !== 'flat'}))" label="Shape of the roofs" />
             </div>
-            <p :class="note">Each building takes its color from its seed (<code>geometrySeed</code>). The layer keeps the map below zoom 15.5, where the style draws its own buildings.</p>
+            <p :class="note">Each building has a random number, its <code>geometrySeed</code>. With “By seed”, this number sets the color of the building. While this layer is on, the map stops at zoom 15.5, because the style draws its own buildings from there.</p>
             <UButton class="rounded-full" size="xs" color="neutral" variant="outline" icon="i-lucide-navigation" @click="state.buildings = true; goTo('Midtown')">Go to Midtown Manhattan</UButton>
           </template>
           <p v-else :class="note">This style has no buildings. Elevation Zero, Elevation and Elevation Radar have them.</p>
@@ -495,7 +495,7 @@ const note = 'text-xs text-pretty text-muted';
             <USwitch :model-value="state.flights" size="sm" :disabled="server" aria-label="A replay of flights over New York" data-home-flights @update:model-value="setFlights" />
           </div>
           <p v-if="state.flights && flightsLoad" class="text-xs text-toned" role="status" data-home-flights-load>{{ flightsLoad === 'loading' ? 'Loading the positions…' : 'The positions did not load. Turn the switch off and on to try again.' }}</p>
-          <p :class="note">A replay of 15 minutes of air traffic over New York at four times the speed, with a new position for each aircraft once a second. Each aircraft is a point of a live source, which glides it to each new position (<code>glide</code>) and moves it on at its speed and heading until the next one arrives (<code>extrapolate</code>), so the planes move smoothly between the updates. A click on a plane keeps the camera on it (<code>follow</code>) until you drag the map.</p>
+          <p :class="note">This is a recording of 15 minutes of air traffic over New York, at four times the real speed. Each plane has a new position once a second, and the options <code>glide</code> and <code>extrapolate</code> move the plane smoothly between two positions. Click a plane to follow it with the camera.</p>
         </template>
 
         <template #markers-body>
@@ -523,7 +523,7 @@ const note = 'text-xs text-pretty text-muted';
               <span class="figure-text w-11 text-end text-muted">{{ state.markerSize.toFixed(1) }}×</span>
             </span>
           </div>
-          <p :class="note">The markers spread evenly over the view (at most the area of zoom 14) and arrive over about 2.5 seconds (at once when your system asks for reduced motion), in one symbol layer. Each template fills its slots ({{ shapeChoices.find(item => item.id === state.shape)!.slots }}) from the data of each point.</p>
+          <p :class="note">One layer draws all the markers. The template is an SVG image, and each marker takes {{ shapeChoices.find(item => item.id === state.shape)!.slots }} from its data.</p>
         </template>
 
         <template #click-body>
@@ -531,7 +531,7 @@ const note = 'text-xs text-pretty text-muted';
             <span :class="rowLabel">A click</span>
             <SegmentedControl v-model="state.click" :items="[{value: 'popup', label: 'Shows a popup'}, {value: 'marker', label: 'Adds a marker'}]" label="What a click on the map does" />
           </div>
-          <p :class="note">{{ state.click === 'popup' ? 'The popup shows the features that the map draws at the point (queryFeatures) and the height of the ground there (queryElevation), where the style has elevation tiles.' : 'Each click adds a point to the data of the markers, in the template of the section Markers.' }}</p>
+          <p :class="note">{{ state.click === 'popup' ? 'The popup lists the features at the position (queryFeatures). Where the style has elevation data, the popup also shows the height of the ground (queryElevation).' : 'Each click adds a marker with the template from the section Markers.' }}</p>
         </template>
 
         <template #server-body>
@@ -547,18 +547,18 @@ const note = 'text-xs text-pretty text-muted';
             <UButton class="rounded-full" size="xs" color="neutral" variant="ghost" icon="i-lucide-info" aria-label="What the option First view does" data-home-tuned-info />
             <template #content>
             <div class="max-w-72 space-y-2 p-3 text-sm">
-              <p>A page can show a server render as the first view of a map, until the map replaces it. This option applies the settings that the style has for that render, which keep the SVG small.</p>
+              <p>The first view of a page does not need every detail. With this option, the server renderer uses the settings of the style for a first view, which keep the SVG small.</p>
               <ULink to="/ssr" class="text-primary hover:underline">Tune the first view</ULink>
             </div>
             </template>
           </UPopover>
             </span>
           </div>
-          <p :class="note">The server renderer draws the same scene as SVG in Node.js or in Cloudflare Workers, with no browser. A page can show it until the map has loaded.</p>
+          <p :class="note">The server renderer draws the same map as SVG, in Node.js or in Cloudflare Workers. A page can show this SVG until the map has loaded.</p>
         </template>
         <template #thread-body>
           <p class="text-xs text-toned" data-home-renderer :data-renderer="renderer">
-            {{ renderer === 'worker' ? 'This map draws in a worker, so it keeps moving while the page is busy.' : renderer === 'main' ? 'In this browser the map draws on the thread of the page, so the map stops with the page.' : 'The map has not loaded yet.' }}
+            {{ renderer === 'worker' ? 'This map draws in a worker, so it keeps moving while the page is busy.' : renderer === 'main' ? 'In this browser, the map stops while the page is busy.' : 'The map has not loaded yet.' }}
           </p>
           <div class="flex items-center gap-3">
             <UButton class="rounded-full" icon="i-lucide-hourglass" size="xs" :disabled="blocked === 'turning'" data-home-block @click="block">Block the page for 2 s</UButton>
@@ -567,7 +567,7 @@ const note = 'text-xs text-pretty text-muted';
           <p class="min-h-8 text-xs text-muted" role="status">
             <template v-if="blocked === 'done'">The page was busy for 2 seconds, and the bar stood still. {{ renderer === 'main' ? 'The map stopped with it.' : 'The map in its worker kept turning.' }}</template>
             <template v-else-if="blocked === 'still'">The page was busy for 2 seconds. The map did not turn, because it has not loaded or your system asks for reduced motion.</template>
-            <template v-else>Watch the map while the bar stands still.</template>
+            <template v-else>The bar stands still while the page is blocked, so you can compare it with the map.</template>
           </p>
         </template>
       </UAccordion>
@@ -608,7 +608,7 @@ const note = 'text-xs text-pretty text-muted';
       </div>
     </Teleport>
     <p class="mt-3 flex flex-wrap gap-x-5 gap-y-1">
-      <UButton to="/guide/getting-started" variant="link" trailing-icon="i-lucide-arrow-right" class="px-0">Make this map</UButton>
+      <UButton to="/guide/getting-started" variant="link" trailing-icon="i-lucide-arrow-right" class="px-0">Quick start</UButton>
       <UButton to="/play" variant="link" color="neutral" trailing-icon="i-lucide-arrow-right" class="px-0">Edit a map in the playground</UButton>
     </p>
   </section>

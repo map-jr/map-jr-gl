@@ -43,7 +43,7 @@ export const styleChoices = [
         state: ['language', 'elevation-unit', 'relief', 'contours'], terrain: true, buildings: true, globe: false},
     {id: 'elevation-radar', label: 'Elevation Radar', text: 'A gray base for an overlay, with relief.',
         state: ['language', 'elevation-unit', 'relief'], terrain: true, buildings: true, globe: false},
-    {id: 'elevation-satellite', label: 'Elevation Satellite', text: "NASA's pictures of day and night on a globe.",
+    {id: 'elevation-satellite', label: 'Elevation Satellite', text: "NASA images of day and night on a globe.",
         state: ['language', 'elevation-unit', 'relief', 'imagery', 'overlay'], terrain: false, buildings: false, globe: true},
     {id: 'elevation-atlas', label: 'Elevation Atlas', text: 'An atlas that needs no credit, without streets.',
         state: ['language'], terrain: false, buildings: false, globe: false},

@@ -1,7 +1,7 @@
 {
   "name": "@map-jr/map-jr-gl",
   "version": "0.16.0",
-  "description": "A small vector map renderer for the web with worker rendering, server rendering and canvas markers; reads MapLibre styles.",
+  "description": "A small, fast map library for the web. It supports MapLibre styles and works with Vue, React and Svelte.",
   "scripts": {
     "test": "pnpm test:unit && pnpm test:expressions && pnpm test:api && pnpm test:spec && pnpm test:size && pnpm test:examples && pnpm test:consistency",
     "test:consistency": "node scripts/check-consistency.mjs && node scripts/timing-lint.mjs && node scripts/ci-paths.mjs --check && node scripts/docs-examples.mjs --check && node scripts/reference.mjs --check && node scripts/messages.mjs --check && node scripts/docs-places.mjs && node scripts/docs-lint.mjs --strict && node scripts/docs-prose.mjs --self-test && node scripts/docs-prose.mjs",

@@ -35,7 +35,7 @@ pnpm install
 | `node test/conformance/examples.mjs --write` | Runs each example page of the MapLibre documentation with MapLibre GL JS and with the library, and writes the pages that give an error or a different image into `docs/ecosystem.md`. It takes about 30 minutes. `--filter=<regex>` runs a part of the pages. |
 | `node test/conformance/maputnik.mjs --write` | Runs Maputnik, the style editor (the fork `map-jr/maputnik`), with MapLibre GL JS and with the library: Maputnik's own end-to-end tests and a few scenarios of its use. It writes the comparison into `docs/ecosystem.md`. It takes about 10 minutes, needs `pnpm build` and a free port 8888; `--no-suite` runs only the scenarios. |
 | `node test/conformance/styles.mjs --write` | Draws the free styles of the catalog of Make with MapLibre and those of `EXTRA` in the script with MapLibre GL JS and with the library, side by side, and writes how much each pair of images differs into `docs/ecosystem.md`. Start `pnpm demo` first. |
-| `pnpm status` | Writes the test results, the sizes and the speed into the README, and the same figures to `docs/status.json`, which the docs site can read. The package on npm does not have that file. Run it two times after a change of `scripts/status-tables.mjs`, because a unit test compares the README with the file. |
+| `pnpm status` | Writes the test results into the section "Results against MapLibre GL JS" below, a short table of them into the README, the sizes and the speed into `docs/reference/size-and-speed.md`, and the same figures to `docs/status.json`, which the docs site can read. The package on npm does not have that file. Run it two times after a change of `scripts/status-tables.mjs`, because a unit test compares the README with the file. |
 | `pnpm screenshots` | Takes the screenshots in `docs/images` from the harness page of the examples. Start `pnpm demo` first. |
 | `pnpm bench` | Measures the library in the common uses of a web map (load, first visit, pan, zoom, turn and tilt, a flight, a pan over 3D terrain, mouse drag, a drag that starts before idle, wheel, data layers, `setData` in each frame, hover with feature state, restyle, filter, queries, resize, two maps, make and remove), against MapLibre GL JS, with both renderers. It starts its own demo servers and needs `pnpm build`. `--base=<folder>` adds another build of the library (a copy of `dist/` of the commit to compare with) and the change from it; `--gl=software` is WebGL without a GPU, `--gl=gpu` the GPU of the machine with the frame rate not held to the screen's; `--only=<regex>` chooses scenarios, `--runs=<n>` the runs (3), `--dpr=<n>` the device pixel ratio of the page (1; `--dpr=2` measures text and symbols at the size of a Retina screen), `--net=fast4g` throttles every request of the page, the cached answers and the workers included, to 9 Mbit/s and 60 ms of latency (without it the network has no delay, so a change that adds a request does not show), `--profile=<folder>` records CPU profiles. The scenario `earlydrag` presses the mouse at the first frame of the map, which is before idle, moves it until the center moves, and reports the time from the press to the first frame that moved the center (run `--only=earlydrag`, with and without `--net=fast4g`). Each camera move has a line "worst time between frames" next to the 95th percentile, because one long frame in a move does not change the percentile. The scenario `setdata` counts the frames that show a tile of the new data, and sends the next one without waiting for a frame of the page, because Chromium holds a frame that draws nothing when the frame rate is unlimited. The libraries take turns within each run, because the speed of a machine drifts: compare the columns of one table. The head of `test/bench/compare.mjs` has every option. |
 | `node test/bench/marker-lag.mjs` | Measures how many frames an HTML marker trails the map in each motion (drag, throw, pinch, wheel, trackpad, `easeTo`, `flyTo`) on a flat map, the globe and 3D terrain, for both entries and both renderers, from a screencast of Chromium (#4960). It opens a window of Chromium on the GPU and needs `pnpm build` (or `--dist=<folder>`) and the network for the terrain. `--entry`, `--renderer`, `--scene` and `--motion` take lists, `--runs=<n>` repeats each motion, and `--json=<file>` writes the results. The head of the file explains the method. |
@@ -122,11 +122,11 @@ Three tests compare the library with MapLibre GL JS:
 
 - **Expression tests.** `pnpm test:expressions` runs the expression tests of the MapLibre style specification. The list
   `deliberate` in `test/conformance/expressions.mjs` labels the fixtures that do not pass by a decision (`later` or
-  `wontfix`), and the output counts each label. Only the owner adds a `wontfix` entry. The table in the README counts
-  every fixture, also the ones with a label. A fixture that expects a compile error counts as passing when the
-  development build gives the error of MapLibre GL JS. The production build does not check expressions: it compiles such
-  an expression and evaluates it. The output also gives the share without the `wontfix` fixtures, and `docs/status.json`
-  has the count of each decision (`expressions`).
+  `wontfix`), and the output counts each label. Only the owner adds a `wontfix` entry. The table in "Results against
+  MapLibre GL JS" counts every fixture, also the ones with a label. A fixture that expects a compile error counts as
+  passing when the development build gives the error of MapLibre GL JS. The production build does not check expressions:
+  it compiles such an expression and evaluates it. The output also gives the share without the `wontfix` fixtures, and
+  `docs/status.json` has the count of each decision (`expressions`).
 - **API check.** `pnpm test:api` compares the methods of `Map` with the type declarations of MapLibre GL JS. It does not
   count a method that the declarations tag `@internal`, or one that only the class `Camera` has. A method that is
   accepted and has no effect does not count as available. [Map methods](development/maplibre-behavior.md#map-methods)
@@ -155,6 +155,43 @@ After you change a feature, do these steps:
 5. If a difference changed, update [MapLibre behavior](development/maplibre-behavior.md), which has the exact record of
    each difference. Update [Differences from MapLibre GL JS](migrate/maplibre-differences.md) only when an app needs
    other code or a user of the map sees the difference.
+
+### Results against MapLibre GL JS
+
+<!-- compatibility:start -->
+These figures are written by `pnpm status`. They compare the entry `@map-jr/map-jr-gl/maplibre-compat` with MapLibre GL
+JS 6.21.0. The file [status.json](status.json) has the same figures.
+
+Unit tests: 1648 pass and 0 fail.
+
+| Area | Map Jr. GL | MapLibre GL JS | Map Jr. GL / MapLibre GL JS | Details |
+|---|---:|---:|---:|---|
+| MapLibre expression tests | 582 of 583 | 582 of 583 | 100.0% | [Tests against MapLibre GL JS](#tests-against-maplibre-gl-js) |
+| Methods of the MapLibre `Map` class | 139 of 139 | — | 100.0% | [Map methods](reference/maplibre-compat.md#map) |
+| Properties of the MapLibre style specification | 242 of 247 | 233 of 247 | 100.0%, 10 more than MapLibre GL JS | [Tests against MapLibre GL JS](#tests-against-maplibre-gl-js) |
+| MapLibre plugins, run in a browser | 27 of 29 | — | 93.1% | [Plugins that were run](ecosystem.md#plugins-that-were-run) |
+| Plugins and frameworks, read from npm | 65 of 69 | — | 94.2% | [Each package](ecosystem.md#each-package) |
+| Example pages of the MapLibre documentation | 138 of 142 | — | 97.2% | [Example pages](ecosystem.md#the-example-pages-of-maplibre-gl-js) |
+| MapLibre render tests, the same | 1671 of 1758 | 1758 of 1758 | 95.1% | [Render tests](#render-tests) |
+| MapLibre render tests, the same or near | 1755 of 1758 | 1758 of 1758 | 99.8% | [Render tests](#render-tests) |
+| Server render compared with the map | 983 of 1189 | — | 82.7% | [Server render compared with the map](reference/server.md#server-render-compared-with-the-map) |
+
+The column "Map Jr. GL / MapLibre GL JS" is the part of the items that MapLibre GL JS passes that this library also
+passes, and the text "N more" counts the items that this library passes and MapLibre GL JS does not. Where MapLibre GL
+JS has no figure, the list is measured against MapLibre GL JS already, and the column shows the share of all items. The
+scripts compute each figure; the style specification count follows `sdk-support` of the specification, with the
+exceptions that `test/conformance/spec.mjs` lists.
+
+Map Jr. GL also reads 10 properties that MapLibre GL JS does not support: fill-layer-blend,
+fill-rounded-corner-distance, line-layer-blend, fill-extrusion-roof-shape, fill-extrusion-roof-direction,
+fill-extrusion-roof-color, fill-extrusion-roof-height, raster-layer-blend, font-faces, sparse.
+
+MapLibre render tests, the same or near: 3 differ on purpose; MapLibre GL JS itself differs from the expected image in 3
+tests where this library draws what the test means.
+
+An expression test that expects a compile error passes when the development build gives the error of MapLibre GL JS. The
+production build does not check expressions.
+<!-- compatibility:end -->
 
 ### Render tests
 

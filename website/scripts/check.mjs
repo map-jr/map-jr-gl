@@ -1259,7 +1259,7 @@ try {
             check('"Copied" changes back to "Copy page as markdown"', reverted);
             const second = await copy('Copy migration prompt', block);
             check('"Copy migration prompt" copies the block of the prompt', second.ok, second.detail);
-            // The section on the compat entry of the home page has the button "Copy prompt" of the install block (#3867).
+            // The section on the compat entry of the home page has the button "Copy prompt" (#3867).
             await page.goto(base + '/', {waitUntil: 'load'});
             const home = await copy('Copy prompt', block);
             check('home page: "Copy prompt" of the compat section copies the block of the prompt', home.ok && await page.locator('[data-home-section="compat"] [data-home-copy-prompt]').count() === 1, home.detail);
@@ -1350,7 +1350,7 @@ try {
             }, null, {timeout: 20000}).then(() => true, () => false);
             check('home page: the switch of the section Flights sets a live source with the credit of adsb.lol and the planes of the replay', flights);
             const flightCode = await page.locator('[data-home-code]').textContent();
-            check('home page: the code of the section Flights shows the sources and leaves out the data', flightCode.includes('data: {planes, focus, path, tracks}') && flightCode.includes('live: {glide: 1000, extrapolate: 3000}') && !flightCode.includes('coordinates'));
+            check('home page: the code of the section Flights shows the sources and leaves out the data', flightCode.includes('data: {planes, focus, path, tracks}') && flightCode.includes('live: {glide: 1000, extrapolate: 3000, trail: {positions: 90}}') && !flightCode.includes('coordinates'));
             // A plane in the view, once the camera has reached New York: the first one that the map draws at its point.
             await page.waitForFunction(() => Math.abs(document.querySelector('[data-home-map]').__homeMap.state.get().view.zoom - 7.6) < 0.05, null, {timeout: 15000}).catch(() => {});
             const plane = await page.evaluate(async () => {
@@ -1547,7 +1547,7 @@ try {
             const toggleBox = await toggle.boundingBox();
             const imageBox = await previews.locator('figure[data-scheme="light"] img').boundingBox();
             check('home page at 375 px: the toggle of the scheme is over the picture', !!toggleBox && !!imageBox && toggleBox.x >= imageBox.x && toggleBox.y >= imageBox.y && toggleBox.x + toggleBox.width <= imageBox.x + imageBox.width && toggleBox.y + toggleBox.height <= imageBox.y + imageBox.height, JSON.stringify({toggleBox, imageBox}));
-            check('home page at 375 px: the toggle has a name and "light" is pressed', await toggle.getByRole('group', {name: 'Color scheme of the picture'}).count() === 1 && await pressed('light') && !await pressed('dark'));
+            check('home page at 375 px: the toggle has a name and "light" is pressed', await toggle.getByRole('group', {name: 'Color scheme of the image'}).count() === 1 && await pressed('light') && !await pressed('dark'));
             const fetched = await page.evaluate(() => performance.getEntriesByType('resource').map(entry => new URL(entry.name).pathname).filter(path => path.startsWith('/home/style-')));
             check('home page at 375 px: the dark picture is not fetched before it is chosen', !fetched.some(path => path.endsWith('-dark.svg')), fetched.join(', '));
             await toggle.getByRole('button', {name: 'dark'}).click();
@@ -1728,9 +1728,9 @@ try {
             const {page, close} = await open('/', {init});
             await page.waitForFunction(() => document.querySelector('[data-home-map]')?.dataset.mapState === 'error' || document.querySelector('.map-jr-unavailable'), null, {timeout: 30000}).catch(() => {});
             check('home page without WebGL 2: the SVG of the first paint stays', await page.locator('svg[data-map-jr-ssr]').count() > 0);
-            check('home page without WebGL 2: the page still shows its text', await page.locator('h1').first().isVisible() && await page.getByRole('link', {name: 'Read the guide'}).first().isVisible());
+            check('home page without WebGL 2: the page still shows its text', await page.locator('h1').first().isVisible() && await page.getByRole('link', {name: 'Get started'}).first().isVisible());
             await page.evaluate(() => document.querySelector('[data-home-section="features"]').scrollIntoView({block: 'start'}));
-            check('home page without WebGL 2: a section still scrolls into view', await page.getByRole('heading', {name: 'What the library has built in'}).isVisible());
+            check('home page without WebGL 2: a section still scrolls into view', await page.getByRole('heading', {name: 'What you can build'}).isVisible());
             await close();
         }
     });

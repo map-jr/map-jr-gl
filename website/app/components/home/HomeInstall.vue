@@ -1,25 +1,25 @@
 <!--
-  Stop 7: the install command, the migration prompt with a copy button (HomeCopyPrompt.vue), and the migration guides.
+  The install command and the links to the quick start and to the guides of the frameworks. The migration prompt is in the
+  section on the compat entry (HomeCompat.vue).
 -->
 <script setup lang="ts">
-const command = 'pnpm add @map-jr/map-jr-gl';
+const command = 'npm install @map-jr/map-jr-gl';
 const {copied, copy} = useCopy();
 </script>
 
 <template>
   <div>
-    <h2 class="home-title">Install it</h2>
+    <h2 class="home-title">Install Map Jr. GL</h2>
     <p class="mt-4 flex items-center justify-between gap-3 border border-accented bg-(--site-pre-bg) px-3 py-2 figure-text">
       <span><span class="select-none text-dimmed" aria-hidden="true">$ </span>{{ command }}</span>
       <UButton size="xs" color="neutral" variant="ghost" :icon="copied === 'install' ? 'i-lucide-check' : 'i-lucide-copy'" aria-label="Copy the install command" @click="copy('install', async () => command)" />
     </p>
-    <p class="mt-5 home-text">To move a project from MapLibre GL JS, give a coding agent the migration prompt.</p>
+    <p class="mt-5 home-text">The quick start shows how to add a map to your page. There is also a guide for each framework and for the HTML element.</p>
     <div class="mt-4 flex flex-wrap gap-3">
-      <HomeCopyPrompt />
-      <UButton to="/migrate/from-maplibre" color="neutral" variant="outline">Migration guide</UButton>
+      <UButton to="/guide/getting-started" trailing-icon="i-lucide-arrow-right">Quick start</UButton>
     </div>
     <p class="mt-4 home-note">
-      More guides: <NuxtLink class="underline" to="/migrate/wrappers">wrappers such as react-map-gl</NuxtLink> and <NuxtLink class="underline" to="/migrate/compat-to-main-api">moving to the main API</NuxtLink>.
+      <NuxtLink class="underline" to="/guide/vue">Vue and Nuxt</NuxtLink>, <NuxtLink class="underline" to="/guide/react">React and Next.js</NuxtLink>, <NuxtLink class="underline" to="/guide/svelte">Svelte</NuxtLink>, <NuxtLink class="underline" to="/guide/html">HTML element</NuxtLink>
     </p>
   </div>
 </template>

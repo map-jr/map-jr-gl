@@ -749,7 +749,7 @@ percentage of pixels that differ.
 | `fill` | 78 | 40 | 74 | 0.9% |
 | `geojson` | 24 | 18 | 24 | 0.0% |
 | `hillshade` | 20 | 20 | 20 | 0.2% |
-| `icon` | 133 | 85 | 111 | 0.0% |
+| `icon` | 133 | 86 | 112 | 0.0% |
 | `line` | 139 | 56 | 113 | 1.5% |
 | `projection` | 95 | 53 | 86 | 1.0% |
 | `raster` | 36 | 30 | 31 | 0.0% |
@@ -758,8 +758,8 @@ percentage of pixels that differ.
 | `sprites` | 10 | 10 | 10 | 0.0% |
 | `symbol` | 30 | 26 | 29 | 0.3% |
 | `terrain` | 22 | 3 | 13 | 4.1% |
-| `text` | 257 | 41 | 151 | 4.1% |
+| `text` | 257 | 42 | 151 | 4.1% |
 | `visibility` | 21 | 16 | 20 | 0.0% |
 | Other | 65 | 23 | 60 | 1.6% |
-| All | 1189 | 547 | 982 | 1.3% |
+| All | 1189 | 549 | 983 | 1.3% |
 <!-- server-areas:end -->
