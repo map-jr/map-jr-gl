@@ -15,7 +15,7 @@ import {removedReads} from './scripts/server-reads.mjs';
 import {aliasGlobals, globalsModule, GLOBALS_MODULE} from './scripts/global-names.mjs';
 import {messageCodes, workerMessageCodes, errorCodes} from './scripts/message-codes.mjs';
 import {srcBase, srcPath} from './scripts/src-files.mjs';
-import {compactAll, propertyNames} from './scripts/compact.mjs';
+import {compactAll, propertyNames, shaderWords} from './scripts/compact.mjs';
 import {partImportEdits, shortenWorkerExports, workerExportNames} from './scripts/worker-exports.mjs';
 
 // The public members of the classes of MapLibre GL JS, read from its type declarations. The development build of the
@@ -341,7 +341,9 @@ const compacting = [], compactLater = (names, options) => { if (process.env.COMP
     const file = 'map-jr-gl-worker.js', parts = workerParts.map(p => `map-jr-gl-worker-${p.name}.js`), own = propertyNames(readBuilt(file).code);
     const others = new Set(parts.flatMap(p => [...propertyNames(readBuilt(p).code)])), members = new Set([...privateNames().values()].filter(n => own.has(n) && !others.has(n)));
     const taken = new Set([...others, ...[...own].filter(n => !members.has(n))]);
-    compactLater([file], () => ({members, taken, script: true}));
+    // (A part puts its shaders together with those of the worker file, so the names that it has in them stay.)
+    const words = parts.map(p => shaderWords(readBuilt(p).code)), foreign = Object.fromEntries(['all', 'props'].map(k => [k, new Set(words.flatMap(w => [...w[k]]))]));
+    compactLater([file], () => ({members, taken, script: true, foreign}));
 }
 
 // The default build. The page loads map-jr-gl.js, which is small; it finds map-jr-gl-worker.js beside itself, and the

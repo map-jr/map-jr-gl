@@ -223,37 +223,247 @@ function membersOf(ast, members, bindings) {
     return {vars, kept};
 }
 
-const LETTERS = [...'etnriaoscludfpmhgvy_bxCwTOSEAkjIPDzFMLRNBUHWG$VqKJQXYZ'];
+/** Calls `fn` for each node of a syntax tree, with its parent. */
+function walkAll(n, fn, parent = null) {
+    fn(n, parent);
+    for (const k in n) for (const c of Array.isArray(n[k]) ? n[k] : [n[k]]) if (isNode(c) && c.type) walkAll(c, fn, n);
+}
+
+const GLSL = /void main|uniform |\bfloat |\bdiscard;/, GLSL_TYPE = /^(?:void|float|u?int|bool|[iu]?vec[234]|mat[234]|[iu]?sampler2D)$/;
+/** The words of GLSL: directives, numbers, a part of a value (`.xy`), names, line ends (a directive ends there) and signs. */
+const GLSL_WORD = /#[a-z]+|\.?\d[\w.]*|\.[a-z]+|[A-Za-z_]\w*|\n|[^\s]/g;
+const isName = w => /^[A-Za-z_]/.test(w ?? '');
 
 /**
- * Chooses the names of the bindings, and of `members`, so that the text repeats. The value of a name at a place is the
- * number of copies that the pieces of text around the place (2 to 6 words) have elsewhere, in the whole file and
- * in the 32 KB around it, with a limit: the second copy of a piece is worth more than the tenth. All names change at
- * once, so the search is simulated annealing: early passes also take a name that is a little worse.
- * @returns the edits `[start, end, text, member]`, in the order of `code` (`member`: the name of a member, not of a binding).
+ * The texts of the shaders of a file (template strings that hold GLSL), each with its words. A word is `{w, start, end}`, and
+ * a `${...}` part is the word `0`, with `include` when it is another of these texts. `pair` is the array of two that
+ * holds the vertex shader and the fragment shader of a program.
  */
-export function chooseNames(code, {members = new Set(), taken = new Set(), passes = 100, script = false} = {}) {
-    // (WEIGHT: the value of a piece of 2, 3, 4 and 6 words. These numbers, the heat and the passes gave the smallest worker file of those that #2861 measured.)
-    const WEIGHT = [0, 0, 0.5, 2, 3, 0, 3], MAX = WEIGHT.length - 1, HEAT = 8, BLOCK = 14000, BITS = 22, MASK = (1 << BITS) - 1;
+function shaderTexts(ast, code) {
+    const texts = [], inits = new Map(), textAt = new Map();
+    // What a name holds, by its binding: a parameter can have the name of a number or of a text elsewhere in the file.
+    const bindings = new Map();
+    const bindingAt = id => { if (!bindings.size) for (const b of bindingsOf(code, ast).bindings) for (const o of b.occ) bindings.set(o.start, b); return bindings.get(id.start); };
+    const held = (id, map) => { const b = bindingAt(id); return b?.declared.length === 1 ? map.get(b.declared[0]) : undefined; };
+    const isNumber = n => typeof n?.value === 'number' || n?.object?.name === 'Math' || n?.type === 'BinaryExpression' && isNumber(n.left) && isNumber(n.right) || n?.type === 'Identifier' && isNumber(held(n, inits));
+    walkAll(ast, (n, parent) => {
+        if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && n.init) inits.set(n.id.start, n.init);
+        if (n.type !== 'TemplateLiteral' || !n.quasis.some(q => GLSL.test(q.value.raw))) return;
+        const t = {node: n, words: [], pair: parent?.type === 'ArrayExpression' ? parent : null};
+        texts.push(t);
+        // (A shader is linked with the other one of its program, whose inputs are its outputs: the two are found as an array of two texts.)
+        if (n.quasis.some(q => /\bvoid main\b/.test(q.value.raw)) && !(t.pair?.elements.length === 2 && t.pair.elements.every(e => e?.type === 'TemplateLiteral'))) throw new Error(`compact.mjs: write the two shaders of a program as an array of two template strings: ${code.slice(n.start, n.start + 60)}`);
+        if (parent?.type === 'VariableDeclarator') textAt.set(parent.id.start, t);
+    });
+    for (const t of texts) t.node.quasis.forEach((q, i) => {
+        const from = code.indexOf(q.value.raw, i ? t.node.expressions[i - 1].end : t.node.start), e = t.node.expressions[i];
+        if (q.value.raw.includes('\\')) throw new Error(`compact.mjs: a shader has an escape: ${q.value.raw.slice(0, 60)}`);
+        if (/\bstruct\b/.test(q.value.raw)) throw new Error('compact.mjs: a shader has a struct, whose fields it cannot follow.');
+        for (const m of q.value.raw.matchAll(GLSL_WORD)) t.words.push({w: m[0], start: from + m.index, end: from + m.index + m[0].length});
+        const include = e?.type === 'Identifier' ? held(e, textAt) : undefined;
+        if (e && !include && !isNumber(e)) throw new Error(`compact.mjs: a shader includes "${code.slice(e.start, e.end)}", which is no shader text and no number.`);
+        if (e) t.words.push({w: '0', include});
+    });
+    return texts;
+}
+
+/**
+ * The names in the shaders of another file, which can be put together with those of this file, and in `props` the
+ * properties that its JavaScript reads. (There is no guess about which names are variables of a function: a shader of
+ * another file can call a function of this file that has a name of one letter.)
+ */
+export function shaderWords(code) {
+    const all = new Set();
+    walkAll(parseAst(code), n => {
+        if (n.type !== 'TemplateLiteral' || !n.quasis.some(q => GLSL.test(q.value.raw))) return;
+        for (const q of n.quasis) for (const [w] of q.value.raw.matchAll(GLSL_WORD)) if (isName(w)) all.add(w);
+    });
+    return {all, props: propertyNames(code)};
+}
+
+/**
+ * The names in the shaders of a file that can change, as variables for `nameState`. `sets` are the places in which a name
+ * must be the only one:
+ *   - each function, with every name that it reads (also through a macro or an included text);
+ *   - the top level of each shader (functions, macros, inputs, outputs, uniforms), with the variables of its functions, and for a uniform the other shader of the program too;
+ *   - all uniforms of the file: the JavaScript reads them from one object for each program and asks which of them it has.
+ * A name of the top level that `foreign` (the other files with shaders) has anywhere stays, as does a name in a string of the JavaScript.
+ */
+function shaderNames(ast, code, foreign) {
+    const texts = shaderTexts(ast, code), inside = i => texts.some(t => i > t.node.start && i < t.node.end), fixed = new Set(['main']), props = new Map();
+    walkAll(ast, n => {
+        const text = n.type === 'TemplateElement' ? n.value.raw : n.type === 'Literal' ? n.regex?.pattern ?? (typeof n.value === 'string' ? n.value : '') : '';
+        if (text && !inside(n.start)) for (const w of text.match(/[A-Za-z_]\w*/g) ?? []) fixed.add(w);
+        if (n.type === 'MemberExpression' && !n.computed && n.property.type === 'Identifier') { if (!props.has(n.property.name)) props.set(n.property.name, []); props.get(n.property.name).push(n.property); }
+    });
+    // Read each text: the names that its top level and each of its functions declare, and the names that they use.
+    for (const t of texts) {
+        const {words} = t, branches = [], next = i => { while (words[i]?.w === '\n') i++; return i; };
+        Object.assign(t, {uses: [], fns: [], macros: [], includes: [], globals: new Set(), uniforms: new Set()});
+        let depth = 0, round = 0, fn = null, params = null, macro = null;
+        for (let i = 0; i < words.length; i++) {
+            const word = words[i], {w} = word;
+            if (w === '\n') { macro = null; continue; }
+            if (w === '#define') {
+                const name = words[++i];
+                t.macros.push(macro = {macro: name.w, locals: new Set(), uses: []}); t.globals.add(name.w); t.uses.push(name); name.macro = true;
+                if (words[i + 1]?.w === '(' && words[i + 1].start === name.end) for (i += 2; words[i].w !== ')'; i++) if (isName(words[i].w)) { macro.locals.add(words[i].w); macro.uses.push(words[i]); }
+                continue;
+            }
+            if (w[0] === '#') {
+                // (Each branch of an #ifdef starts in the state that the #ifdef has, also inside a function.)
+                if (w === '#ifdef') branches.push([depth, round, fn, params]); else if (w === '#else') [depth, round, fn, params] = branches.at(-1); else if (w === '#endif') branches.pop(); else throw new Error(`compact.mjs: the directive ${w} of a shader is not known.`);
+                while (words[i + 1] && words[i + 1].w !== '\n') if (isName(words[++i].w)) fixed.add(words[i].w);
+                continue;
+            }
+            if (macro) { if (isName(w)) macro.uses.push(word); continue; }
+            if (word.include) t.includes.push({text: word.include, fn});
+            if (w === '{') { if (!depth++) { fn = params ?? {locals: new Set(), uses: []}; if (!params) t.fns.push(fn); } }
+            else if (w === '}') { if (!--depth) fn = params = null; }
+            else if (w === '(') round++; else if (w === ')') round--; else if (w === ';' && !depth) params = null;
+            if (!isName(w)) continue;
+            const at = next(i + 1);
+            if (GLSL_TYPE.test(w) && isName(words[at]?.w)) {
+                const uniform = !depth && !round && (words[i - 1]?.w === 'uniform' || words[i - 2]?.w === 'uniform'), names = depth ? fn.locals : round ? params.locals : t.globals;
+                const declare = name => { names.add(name); if (uniform) t.uniforms.add(name); };
+                declare(words[at].w);
+                if (!depth && !round && words[at + 1]?.w === '(') t.fns.push(params = {locals: new Set(), uses: []});
+                // (The other names of a declaration such as `float a=f(b,c),d;`. Behind the comma of a parameter comes a type.)
+                else for (let k = at + 1, d = 0; words[k] && !/^[;{]$/.test(words[k].w); k++) {
+                    if (/^[([]$/.test(words[k].w)) d++; else if (/^[)\]]$/.test(words[k].w)) { if (--d < 0) break; }
+                    else if (words[k].w === ',' && !d) { const name = words[next(k + 1)].w; if (GLSL_TYPE.test(name) || /^(in|out|inout|const|highp)$/.test(name)) break; declare(name); }
+                }
+            }
+            (depth ? fn : round && params ? params : t).uses.push(word);
+        }
+        if (depth || round || branches.length) throw new Error(`compact.mjs: a shader has a bracket or an #ifdef without its end: ${code.slice(t.node.start, t.node.start + 60)}`);
+    }
+    // The shaders, each with the texts in it. (A text that others include, and that is in no pair, is part of those.)
+    const stages = [], pairs = new Map(), included = new Set(texts.flatMap(t => t.includes.map(i => i.text)));
+    for (const t of texts) {
+        const all = new Set([t]);
+        for (const x of all) for (const i of x.includes) all.add(i.text);
+        if (!t.pair && included.has(t)) continue;
+        const s = {texts: all, names: new Map()}, key = t.pair ?? t;
+        stages.push(s); pairs.set(key, [...pairs.get(key) ?? [], s]);
+    }
+    // A name of the top level is one variable in all texts that a program puts together. (A name that is at the top level
+    // of any text is read as such in each function: the function may use it before it declares its own.)
+    const isGlobal = new Set(texts.flatMap(t => [...t.globals])), uniforms = new Set(texts.flatMap(t => [...t.uniforms])), local = (f, w) => f.locals.has(w) && (f.macro || !isGlobal.has(w));
+    const outer = t => [...t.uses, ...[...t.fns, ...t.macros].flatMap(f => f.uses.filter(u => !local(f, u.w)))];
+    for (const t of texts) { t.outer = outer(t); t.names = new Map(t.outer.map(u => [u.w, {}])); }
+    const parents = new Map(), root = o => { while (parents.has(o)) o = parents.get(o); return o; }, link = (name, a, b) => { const x = root(a.names.get(name)), y = root(b.names.get(name)); if (x !== y) parents.set(x, y); };
+    const linkAll = (list, only) => { const first = new Map(); for (const t of list) for (const n of t.names.keys()) if (!only || only.has(n)) if (first.has(n)) link(n, first.get(n), t); else first.set(n, t); };
+    for (const pair of pairs.values()) linkAll(new Set(pair.flatMap(s => [...s.texts])));
+    linkAll(texts, uniforms);
+    const vars = new Map(), setOfUniforms = new Map(), sets = new Map(), setOf = f => { if (!sets.has(f)) sets.set(f, new Map()); return sets.get(f); };
+    const make = (key, name) => { if (!vars.has(key)) vars.set(key, {name, glsl: true, occ: [], sets: new Set(), banned: foreign.all}); return vars.get(key); }, global = (t, name) => make(root(t.names.get(name)), name);
+    for (const t of texts) {
+        const own = stages.filter(s => s.texts.has(t)), programs = [...pairs.values()].filter(p => p.some(s => own.includes(s))).flat();
+        for (const u of t.outer) {
+            const v = global(t, u.w);
+            v.occ.push(u);
+            v.declared ||= t.globals.has(u.w);
+            for (const s of uniforms.has(u.w) ? programs : own) v.sets.add(s.names);
+            if (uniforms.has(u.w)) v.sets.add(setOfUniforms);
+        }
+        // (A macro is written out in the functions that use it, so its names count as names of each function of the shader.)
+        for (const w of [...t.uses.filter(u => u.macro), ...t.macros.flatMap(m => m.uses.filter(u => !local(m, u.w)))].map(u => u.w)) for (const s of own) for (const x of s.texts) for (const f of x.fns) global(t, w).sets.add(setOf(f));
+        for (const f of [...t.fns, ...t.macros]) {
+            const mine = new Map();
+            if (f.macro) global(t, f.macro).sets.add(setOf(f));
+            for (const u of f.uses) if (local(f, u.w)) {
+                if (!mine.has(u.w)) mine.set(u.w, {});
+                const v = make(mine.get(u.w), u.w);
+                v.occ.push(u); v.sets.add(setOf(f)); v.declared = true;
+                if (!f.macro) for (const s of own) v.sets.add(s.names); // (GLSL allows the name of a function for a variable, but drivers of phones have had faults with it)
+            } else global(t, u.w).sets.add(setOf(f));
+        }
+    }
+    // (A text that is included inside a function: the names of the function are names of its functions too, and the other way round.)
+    for (const t of texts) for (const {text, fn} of t.includes) if (fn) for (const f of text.fns) for (const v of vars.values()) if (v.sets.has(setOf(fn)) || v.sets.has(setOf(f))) v.sets.add(setOf(fn)).add(setOf(f));
+    const words = new Map();
+    for (const m of code.matchAll(/[A-Za-z_$][\w$]*/g)) if (uniforms.has(m[0]) && !inside(m.index)) words.set(m[0], (words.get(m[0]) ?? 0) + 1);
+    const free = [];
+    for (const v of vars.values()) {
+        const js = uniforms.has(v.name) ? props.get(v.name) ?? [] : [];
+        v.sets = [...v.sets];
+        // (A uniform that the JavaScript names in another way than as a property, `u.u_matrix`, stays.)
+        if (!v.declared || fixed.has(v.name) || foreign.all.has(v.name) && isGlobal.has(v.name) || uniforms.has(v.name) && (foreign.props.has(v.name) || (words.get(v.name) ?? 0) !== js.length)) { for (const s of v.sets) s.set(v.name, Infinity); continue; }
+        v.occ = [...v.occ, ...js].map(o => ({name: v.name, start: o.start, end: o.end}));
+        free.push(v);
+    }
+    return {vars: free, fixed};
+}
+
+/**
+ * Stops the build when new names change what a shader does. It reads the texts before and after word by word and does not
+ * use the scopes that `shaderNames` finds: in one program, a name at the top level has one new name; in one function,
+ * two names never become one, and a name of the top level or of a macro has its new name unless the function declares it.
+ * No name of the top level that the shaders of the other files have (`foreign.all`) gets a new name, and no new name is one of theirs.
+ */
+export function checkShaders(before, after, foreign = null) {
+    const [a, b] = [before, after].map(code => shaderTexts(parseAst(code), code)), fail = why => { throw new Error(`compact.mjs: the new names in a shader change what it does: ${why}`); };
+    if (a.length !== b.length || a.some((t, i) => t.words.length !== b[i].words.length)) fail('it has other words.');
+    a.forEach((t, i) => t.words.forEach((w, k) => { w.to = b[i].words[k].w; if (w.w !== w.to && !(isName(w.w) && isName(w.to))) fail(`"${w.w}" is "${w.to}".`); }));
+    const programs = new Map();
+    for (const t of a) programs.set(t.pair ?? t, [...programs.get(t.pair ?? t) ?? [], t]);
+    for (const list of programs.values()) {
+        const top = new Map(), back = [new Map(), new Map()], put = (map, k, v) => { if (map.has(k) && map.get(k) !== v) fail(`"${k}" is "${v}" and "${map.get(k)}".`); map.set(k, v); };
+        const chunks = [];
+        list.forEach((t, stage) => {
+            const all = [], add = (x, inner) => { for (const w of x.words) if (w.include) add(w.include, true); else all.push({...w, inner}); };
+            add(t, false);
+            // A chunk is what is between two ends of the top level: a declaration, a function or a directive with its line.
+            let depth = 0, round = 0, chunk = [], kept = null, line = null;
+            const branches = [], end = () => { if (chunk.length) chunks.push({words: chunk, stage}); chunk = []; };
+            for (const w of all) {
+                if (line) { if (w.w === '\n') { if (line.length > 1) chunks.push({words: line, stage, macro: line[0].w === '#define'}); line = null; } else line.push(w); continue; }
+                if (w.w[0] === '#') { line = [w]; if (w.w === '#ifdef') branches.push([depth, round, [...chunk]]); else if (w.w === '#else') { kept = [depth, round, chunk]; [depth, round, chunk] = branches.at(-1); if (kept[2].length) chunks.push({words: kept[2], stage}); chunk = [...chunk]; } else if (w.w === '#endif') branches.pop(); continue; }
+                chunk.push(w);
+                if (/^[{]$/.test(w.w)) depth++; else if (w.w === '}') { if (!--depth) end(); } else if (w.w === '(') round++; else if (w.w === ')') round--; else if (w.w === ';' && !depth) end();
+                else if (isName(w.w) && !depth && !round) { put(top, w.w, w.to); put(back[stage], w.to, w.w); }
+            }
+            end();
+        });
+        // (A text that is included inside a function is a block with variables of its own: the function sees its names of the top level only.)
+        for (const c of [...chunks]) if (!c.words[0].inner && c.words.some(w => w.inner)) { chunks.push({...c, words: c.words.filter(w => w.inner)}); c.words = c.words.filter(w => !w.inner || top.has(w.w)); }
+        for (const c of chunks) if (c.macro) { put(top, c.words[1].w, c.words[1].to); put(back[c.stage], c.words[1].to, c.words[1].w); }
+        for (const [w, x] of top) if (w !== x && (foreign?.all.has(w) || foreign?.all.has(x))) fail(`"${w}" is "${x}", and the shaders of another file have one of these names.`);
+        const macros = [0, 1].map(stage => chunks.filter(c => c.macro && c.stage === stage).flatMap(c => { const params = new Set(c.words[2]?.w === '(' ? c.words.slice(3, c.words.findIndex(w => w.w === ')')).map(w => w.w) : []); return c.words.slice(1).filter(w => isName(w.w) && !params.has(w.w)); }));
+        for (const {words, stage, macro} of chunks) {
+            const to = new Map(), from = new Map(), names = words.filter(w => isName(w.w));
+            for (const w of names) { put(to, w.w, w.to); put(from, w.to, w.w); }
+            if (!macro) for (const w of macros[stage]) if (!to.has(w.w)) put(from, w.to, w.w);
+            // (A name that the chunk declares itself follows a type, or a comma of the same declaration outside its brackets.)
+            const own = new Set();
+            let list = -1, at = 0;
+            words.forEach((w, i) => {
+                if (/^[([{]$/.test(w.w)) at++; else if (/^[)\]}]$/.test(w.w)) { if (--at < list) list = -1; } else if (w.w === ';') list = -1;
+                if (isName(w.w) && (macro || GLSL_TYPE.test(words[i - 1]?.w) || words[i - 1]?.w === ',' && at === list)) { own.add(w.w); if (!macro) list = at; }
+            });
+            for (const [w, x] of to) if (top.has(w) && top.get(w) !== x && !own.has(w)) fail(`"${w}" is "${x}" in a function and "${top.get(w)}" outside.`);
+        }
+    }
+}
+
+const LETTERS = [...'etnriaoscludfpmhgvy_bxCwTOSEAkjIPDzFMLRNBUHWG$VqKJQXYZ'];
+
+/** The names that a name in a shader can have: one letter, then two. */
+const SHADER_NAMES = [...LETTERS, ...LETTERS.flatMap(a => LETTERS.slice(0, 12).map(b => a + b))].filter(n => /^[a-zA-Z]+$/.test(n) && !/^(L|in|do|if)$/.test(n));
+
+/**
+ * The names of a file that can change: `vars`, and `uses`, their places in the order of the text. `hold(v, 1)` says that a variable has
+ * its name, `hold(v, -1)` that it gives it up, and `namesFor(v)` gives the names that are free for it then.
+ */
+function nameState(code, {members = new Set(), taken = new Set(), script = false, foreign = null} = {}) {
     const ast = parseAst(code), {bindings: found, globals} = bindingsOf(code, ast);
     // (`script`: the names at the top level of a classic script are globals, which other scripts of the page or the worker see: they stay.)
     const stays = b => script && !b.scope.parent, bindings = found.filter(b => !stays(b));
     globals.push(...found.filter(stays));
-    const ownMembers = membersOf(ast, members, found), vars = [...bindings, ...ownMembers.vars].filter(v => v.occ.length);
+    const shaders = foreign ? shaderNames(ast, code, foreign) : {vars: [], fixed: new Set()};
+    const ownMembers = membersOf(ast, members, found), vars = [...bindings, ...ownMembers.vars, ...shaders.vars].filter(v => v.occ.length);
     const uses = vars.flatMap(v => v.occ.map(id => ({id, v}))).sort((a, b) => a.id.start - b.id.start);
-    // The words of the text, each as a number.
-    const numbers = new Map(), number = s => { let i = numbers.get(s); if (i === undefined) numbers.set(s, i = numbers.size); return i; };
-    const words = [], block = [];
-    let next = 0;
-    for (const v of vars) v.at = [];
-    for (const m of code.matchAll(WORD)) {
-        if (uses[next]?.id.start === m.index) {
-            if (m[0] !== uses[next].id.name) throw new Error(`compact.mjs: the text at ${m.index} is "${m[0]}" and not "${uses[next].id.name}".`);
-            uses[next++].v.at.push(words.length);
-        }
-        words.push(number(m[0])); block.push(m.index / BLOCK | 0);
-    }
-    if (next !== uses.length) throw new Error('compact.mjs: a name of the syntax tree is not a word of the text.');
     // Which one-letter names a scope has: `inside` for the names that mean something in it, `own` for the names that it declares.
     const groups = new Map(), n1 = LETTERS.length, group = g => { let i = groups.get(g); if (i === undefined) groups.set(g, i = groups.size); return i; };
     for (const v of bindings) { v.g = group(v.group); v.lives = Int32Array.from(v.live, group); }
@@ -268,13 +478,55 @@ export function chooseNames(code, {members = new Set(), taken = new Set(), passe
         const has = own[v.g * n1 + c] += d, bits = c < 27 ? low : high, bit = 1 << c % 27;
         if (has) bits[v.g] |= bit; else bits[v.g] &= ~bit;
     };
-    for (const g of globals) count(g, 1);
     // The names that a member can have: one letter, then a letter and one of the most used letters.
     const memberNames = [...LETTERS, ...LETTERS.slice(0, 26).flatMap(a => LETTERS.slice(0, 8).map(b => a + b))].filter(n => /^[a-zA-Z_$]/.test(n) && (n.length > 1 || /[a-zA-Z]/.test(n)) && !taken.has(n) && !ownMembers.kept.includes(n));
     const inClass = new Map(), used = g => { let s = inClass.get(g); if (!s) inClass.set(g, s = new Map()); return s; };
-    const countMember = (v, d) => { for (const g of [v.group, ...v.live]) { const s = used(g); s.set(v.name, (s.get(v.name) ?? 0) + d); } };
-    for (const v of vars) { v.old = v.name; if (v.member) countMember(v, 1); else count(v, 1); }
+    for (const v of ownMembers.vars) v.sets = [v.group, ...v.live].map(used);
+    const shaderLetters = SHADER_NAMES.filter(n => !shaders.fixed.has(n));
+    const hold = (v, d) => { if (v.sets) for (const s of v.sets) s.set(v.name, (s.get(v.name) ?? 0) + d); else count(v, d); };
+    const namesFor = v => {
+        const names = [];
+        if (v.sets) { for (const c of v.glsl ? shaderLetters : memberNames) if (!v.banned?.has(c) && !v.sets.some(s => s.get(c))) names.push(c); if (!names.includes(v.name)) names.push(v.name); return names; }
+        let lo = 0, hi = 0;
+        for (let k = 0; k < v.lives.length; k++) { lo |= low[v.lives[k]]; hi |= high[v.lives[k]]; }
+        for (let c = 0; c < n1; c++) if (!inside[v.g * n1 + c] && !((c < 27 ? lo : hi) >> c % 27 & 1)) names.push(LETTERS[c]);
+        if (v.name.length > 1) names.push(v.name);
+        return names;
+    };
+    for (const g of globals) count(g, 1);
+    for (const v of vars) { v.old = v.name; hold(v, 1); }
+    return {ast, vars, uses, hold, namesFor};
+}
 
+/** The edits `[start, end, text, other]` of the names that changed, in the order of the text (`other`: a name of a member or in a shader, not of a binding). */
+const editsOf = uses => uses.filter(p => p.v.name !== p.v.old).map(({id, v}) => [id.start, id.end,
+    id.short ? `${v.old}:${v.name}` : id.importShort ? `${v.old} as ${v.name}` : id.exportShort ? `${v.name} as ${v.old}` : v.name, !!v.sets]);
+
+/**
+ * Chooses the names of the bindings, of `members` and in the shaders (`foreign`: `shaderWords` of the files whose shaders
+ * can be put together with them), so that the text repeats. The value of a name at a place is the
+ * number of copies that the pieces of text around the place (2 to 6 words) have elsewhere, in the whole file and
+ * in the 32 KB around it, with a limit: the second copy of a piece is worth more than the tenth. All names change at
+ * once, so the search is simulated annealing: early passes also take a name that is a little worse.
+ * @returns the edits of `editsOf`.
+ */
+export function chooseNames(code, {passes = 100, ...options} = {}) {
+    // (WEIGHT: the value of a piece of 2, 3, 4 and 6 words. These numbers, the heat and the passes gave the smallest worker file of those that #2861 measured.)
+    const WEIGHT = [0, 0, 0.5, 2, 3, 0, 3], MAX = WEIGHT.length - 1, HEAT = 8, BLOCK = 14000, BITS = 22, MASK = (1 << BITS) - 1;
+    const {vars, uses, hold, namesFor} = nameState(code, options);
+    // The words of the text, each as a number.
+    const numbers = new Map(), number = s => { let i = numbers.get(s); if (i === undefined) numbers.set(s, i = numbers.size); return i; };
+    const words = [], block = [];
+    let next = 0;
+    for (const v of vars) v.at = [];
+    for (const m of code.matchAll(WORD)) {
+        if (uses[next]?.id.start === m.index) {
+            if (m[0] !== uses[next].id.name) throw new Error(`compact.mjs: the text at ${m.index} is "${m[0]}" and not "${uses[next].id.name}".`);
+            uses[next++].v.at.push(words.length);
+        }
+        words.push(number(m[0])); block.push(m.index / BLOCK | 0);
+    }
+    if (next !== uses.length) throw new Error('compact.mjs: a name of the syntax tree is not a word of the text.');
     // Two tables count the pieces: by their hash, and by their hash and block (each piece counts for its block and the two beside it).
     const all = new Uint16Array(1 << BITS), near = new Uint16Array(1 << BITS);
     const mixed = [], mix = i => mixed[i] ??= (h => { h = Math.imul(h ^ h >>> 15, 0x85EBCA6B); h = Math.imul(h ^ h >>> 13, 0xC2B2AE35); return h ^ h >>> 16; })(Math.imul(i + 1, 0x9E3779B1));
@@ -308,20 +560,8 @@ export function chooseNames(code, {members = new Set(), taken = new Set(), passe
         for (const v of vars) {
             const {starts, lengths, factors, salts, places, worth} = v, W = starts.length, old = mix(number(v.name)), noise = t * Math.sqrt(v.at.length);
             for (let j = 0; j < W; j++) { const h = hash(starts[j], lengths[j]); add(finish(h, lengths[j]), block[starts[j]], -1); rest[j] = h - Math.imul(old, factors[j]) | 0; }
-            let names;
-            if (v.member) {
-                countMember(v, -1);
-                const sets = [v.group, ...v.live].map(used);
-                names = memberNames.filter(c => !sets.some(s => s.get(c)));
-                if (!names.includes(v.name)) names.push(v.name);
-            } else {
-                count(v, -1);
-                names = [];
-                let lo = 0, hi = 0;
-                for (let k = 0; k < v.lives.length; k++) { lo |= low[v.lives[k]]; hi |= high[v.lives[k]]; }
-                for (let c = 0; c < n1; c++) if (!inside[v.g * n1 + c] && !((c < 27 ? lo : hi) >> c % 27 & 1)) names.push(LETTERS[c]);
-                if (v.name.length > 1) names.push(v.name);
-            }
+            hold(v, -1);
+            const names = namesFor(v);
             let best = v.name, top = -Infinity;
             for (const c of names) {
                 const x = mix(number(c));
@@ -335,14 +575,13 @@ export function chooseNames(code, {members = new Set(), taken = new Set(), passe
                 if (s > top) { top = s; best = c; }
             }
             v.name = best;
-            if (v.member) countMember(v, 1); else count(v, 1);
+            hold(v, 1);
             const x = mix(number(best));
             for (const i of v.at) text[i] = x;
             for (let j = 0; j < W; j++) add(finish(rest[j] + Math.imul(x, factors[j]) | 0, lengths[j]), block[starts[j]], 1);
         }
     }
-    return uses.filter(p => p.v.name !== p.v.old).map(({id, v}) => [id.start, id.end,
-        id.short ? `${v.old}:${v.name}` : id.importShort ? `${v.old} as ${v.name}` : id.exportShort ? `${v.name} as ${v.old}` : v.name, !!v.member]);
+    return editsOf(uses);
 }
 
 const WINDOW = 32768, STEP = 16384;
@@ -544,6 +783,117 @@ export function orderPieces(code) {
     return out;
 }
 
+/** The kind of a character, for the cost of the character behind it: brotli has a code for each kind. */
+const KIND = Uint8Array.from({length: 256}, (_, c) => (i => i < 0 ? 0 : i + 1)([/[a-z]/, /[A-Z$_]/, /\d/, /\./, /[([{,;]/, /[)\]}]/, / /].findIndex(r => r.test(String.fromCharCode(c)))));
+
+/**
+ * Estimates the bits of a part of a text, as deflate (gzip) needs them, or as brotli does (`wide`): repeats from the whole
+ * text, a cheap code for one of the last two distances, and literals by the kind of the character before.
+ * `links` has, for each place, the last place before it that starts with the same three bytes.
+ */
+function partMeter(bytes, end, links, wide) {
+    const window = wide ? end : WINDOW, literals = new Float64Array(2048).fill(8), lengths = new Float64Array(64).fill(6), distances = new Float64Array(64).fill(5);
+    const seen = [literals, lengths, distances].map(t => new Float64Array(t.length));
+    let length = 0, from = 0;
+    const longest = at => {
+        length = 2;
+        const max = Math.min(258, end - at), first = bytes[at];
+        for (let c = links[at], left = 12; c >= 0 && at - c <= window && left > 0; c = links[c], left--) {
+            if (bytes[c + length] !== bytes[at + length] || bytes[c] !== first) continue;
+            let n = 0;
+            while (n < max && bytes[c + n] === bytes[at + n]) n++;
+            if (n > length) { length = n; from = at - c; if (n >= 64 || n === max) break; }
+        }
+    };
+    /** Reads from `i` to the first symbol at or behind `until`: the place of that symbol, and the bits before it. `keep` gets the bits up to each symbol. */
+    const read = (i, until, keep = null, count = false) => {
+        let sum = 0, ready = false, last = 0, last2 = 0;
+        const literal = () => { const c = (wide && i ? KIND[bytes[i - 1]] << 8 : 0) | bytes[i++]; if (count) seen[0][c]++; sum += literals[c]; };
+        while (i < until) {
+            if (keep) keep[i] = sum;
+            if (i > end - 4) { literal(); continue; }
+            if (!ready) longest(i);
+            ready = false;
+            const n = length, d = from;
+            if (n > 2 && n < 16) { longest(i + 1); if (length > n) { literal(); ready = true; continue; } }
+            if (n < 3 || n === 3 && d > (wide ? 1024 : 4096)) { literal(); continue; }
+            const l = 31 - Math.clz32(n - 3), e = 31 - Math.clz32(d - 1), again = wide && (d === last || d === last2);
+            const lengthCode = n < 11 ? n - 3 : 8 + (l - 3) * 4 + (n - 3 >> l - 2 & 3), distanceCode = again ? 63 : d < 5 ? d - 1 : e * 2 + (d - 1 >> e - 1 & 1);
+            if (d !== last) { last2 = last; last = d; }
+            if (count) { seen[1][lengthCode]++; seen[2][distanceCode]++; }
+            sum += lengths[lengthCode] + distances[distanceCode] + (n < 11 ? 0 : l - 2) + (again || d < 5 ? 0 : e - 1);
+            i += n;
+        }
+        return [i, sum];
+    };
+    // The bits of each code, from how often the text has it. (Deflate has one table for literals and lengths.)
+    const sum = t => t.reduce((a, b) => a + b, 0), bits = (all, n) => rounded(Math.log2((all + 1) / (n + .5)));
+    for (let pass = 0; pass < 3; pass++) {
+        for (const t of seen) t.fill(0);
+        read(0, end, null, true);
+        const [a, b, c] = seen.map(sum);
+        for (let k = 0; k < 2048; k += 256) { const all = wide ? sum(seen[0].subarray(k, k + 256)) + 20 : a + b; for (let i = k; i < k + 256; i++) literals[i] = bits(all, seen[0][i]); }
+        lengths.forEach((_, i) => { lengths[i] = bits(wide ? b : a + b, seen[1][i]); distances[i] = bits(c, seen[2][i]); });
+    }
+    return read;
+}
+
+/**
+ * Chooses the names of one letter again, one after the other: a name changes when that makes the file smaller, as `partMeter`
+ * estimates it for gzip and for brotli together. It looks only at the names whose places are near each other, and
+ * between `from` and `to` (`shares` gives these), so that several threads can work on one file: two threads never choose names for one
+ * scope. So the names of the top level stay, and the names in shaders, which can be in several places, belong to the thread that has the first of them.
+ * @returns the edits of `editsOf`.
+ */
+export function refineNames(code, {from: first = 0, to: last = code.length, ...options} = {}) {
+    // (NEAR and FAR: how far behind the last place of a name the look goes, for all letters and for the BEST of them. A look starts BACK before the first place.)
+    const NEAR = 200, FAR = 16000, BEST = 3, BACK = 64, SPAN = 20000, SLACK = 300;
+    const {ast, vars, uses, hold, namesFor} = nameState(code, options), n = code.length, bytes = new Uint8Array(n + 512), links = new Int32Array(n + 512), heads = new Int32Array(65536).fill(-1);
+    for (let i = 0; i < n; i++) bytes[i] = code.charCodeAt(i);
+    const hash = i => (bytes[i] << 10 ^ bytes[i + 1] << 5 ^ bytes[i + 2]) & 0xffff, add = i => { const h = hash(i); links[i] = heads[h]; heads[h] = i; };
+    for (let i = 0; i < n; i++) add(i);
+    const meters = [false, true].map(wide => ({read: partMeter(bytes, n, links, wide), before: new Float64Array(n + 512).fill(-1)})), undo = new Int32Array(SPAN + FAR + 1024);
+    heads.fill(-1);
+    const declared = new Set(unitsOf(ast).top.map(u => u.name)), top = vars.find(v => !v.sets && v.occ.some(o => declared.has(o.start)))?.group;
+    const shader = uses.find(u => u.v.glsl)?.id.start, mine = (v, from, to) => v.glsl ? shader >= first && shader < last : !v.sets && v.group !== top && v.scope.parent && from >= first && to <= last;
+    const list = vars.filter(v => v.name.length === 1 && !v.occ.some(o => o.short || o.importShort || o.exportShort))
+        .map(v => ({v, from: v.occ.reduce((a, o) => Math.min(a, o.start), n), to: v.occ.reduce((a, o) => Math.max(a, o.end), 0)})).filter(x => mine(x.v, x.from, x.to) && x.to - x.from < SPAN).sort((a, b) => a.from - b.from || a.to - b.to);
+    let at = 0;
+    for (const {v, from, to} of list) {
+        hold(v, -1);
+        const start = Math.max(0, from - 2), back = Math.max(0, from - BACK), far = Math.min(n, to + FAR), near = Math.min(far, to + NEAR + 2 * SLACK), old = v.name;
+        let names = namesFor(v).filter(c => c.length === 1 && c !== old);
+        for (; at < start; at++) add(at);
+        const put = c => { const x = c.charCodeAt(0); for (const o of v.occ) bytes[o.start] = x; };
+        /** The links of the text from `start` to `end` as it is now. `heads` stays as it is before `start`. */
+        const link = end => { let k = 0; for (let i = start; i < end; i++) { undo[k++] = heads[hash(i)]; add(i); } while (k--) heads[hash(start + k)] = undo[k]; };
+        const change = (name, end) => {
+            put(name); link(end);
+            let sum = 0;
+            for (const {read, before} of meters) { let [i, bits] = read(back, end - 2 * SLACK); while (i < end - SLACK && before[i] < 0) i++; sum += bits - before[i]; } // (`before` has no value inside a symbol)
+            return sum;
+        };
+        if (names.length && far - to > 2 * SLACK) {
+            link(far);
+            for (const {read, before} of meters) read(back, far - SLACK, before);
+            if (names.length > BEST) names = names.map(c => [change(c, near), c]).sort((a, b) => a[0] - b[0]).slice(0, BEST).map(e => e[1]);
+            let best = -0.5;
+            for (const c of names) { const d = change(c, far); if (d < best) { best = d; v.name = c; } }
+            for (const {before} of meters) before.fill(-1, back, far);
+            put(v.name); link(far);
+        }
+        hold(v, 1);
+    }
+    return editsOf(uses);
+}
+
+/** The parts of a file for `refineNames`, of about 90,000 characters, each with whole functions and methods. */
+export function shares(code) {
+    const starts = unitsOf(parseAst(code)).top.flatMap(u => [u.start, ...u.members?.map(m => m.start) ?? []]), count = Math.ceil(code.length / 90000), cuts = [0];
+    for (let i = 1; i < count; i++) cuts.push(starts.findLast(s => s <= i * code.length / count) ?? 0);
+    return cuts.map((from, i) => ({from, to: cuts[i + 1] ?? code.length}));
+}
+
 const DIGITS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 const VALUE = new Map([...DIGITS].map((c, i) => [c, i]));
 
@@ -611,17 +961,48 @@ export function plainNames(code) {
     return r.code;
 }
 
-/** Makes a built file and its source map (an object, or null) smaller after gzip: see the top of this file. */
-export function compact(code, map = null, options = {}) {
-    const apply = pieces => { const r = moveMappings(map?.mappings ?? '', code, pieces); code = r.code; if (map) map = {...map, mappings: r.mappings}; };
-    const edits = chooseNames(code, options), renamed = moveMappings('', code, edited(code, edits.filter(e => !e[3]))).code;
-    if (plainNames(renamed) !== plainNames(code)) throw new Error('compact.mjs: the new names of the local variables change what the file does.');
-    apply(edited(code, edits));
-    const before = contentOf(code);
-    apply(orderPieces(code));
-    if (contentOf(code) !== before) throw new Error('compact.mjs: the new order of the functions and methods changes what the file does.');
-    return {code, map};
+/** A file `{code, map}` made of other pieces of its text. */
+const made = ({code, map}, pieces) => { const r = moveMappings(map?.mappings ?? '', code, pieces); return {code: r.code, map: map && {...map, mappings: r.mappings}}; };
+
+/** A file with new names. It stops the build when they change what the file does. */
+function renamed(file, edits, foreign) {
+    const locals = moveMappings('', file.code, edited(file.code, edits.filter(e => !e[3]))).code;
+    if (plainNames(locals) !== plainNames(file.code)) throw new Error('compact.mjs: the new names of the local variables change what the file does.');
+    const out = made(file, edited(file.code, edits));
+    checkShaders(file.code, out.code, foreign);
+    return out;
 }
+
+/** A file with its functions and methods in a new order. */
+function ordered(file) {
+    const out = made(file, orderPieces(file.code));
+    if (contentOf(out.code) !== contentOf(file.code)) throw new Error('compact.mjs: the new order of the functions and methods changes what the file does.');
+    return out;
+}
+
+/** The steps that a thread can run. The names of the members are chosen in the first step only. */
+const STEPS = {
+    start: (file, options) => ordered(renamed(file, chooseNames(file.code, options), options.foreign)),
+    refine: (file, options, share) => refineNames(file.code, {script: options.script, foreign: options.foreign, ...share}),
+    rename: (file, options, edits) => renamed(file, edits, options.foreign),
+    end: file => ordered(file),
+};
+
+/**
+ * Makes a built file and its source map (an object, or null) smaller after compression: see the top of this file. `run`
+ * runs a step (its name and arguments) and gives its result, or a promise of it.
+ */
+async function compactWith(run, code, map = null, options = {}) {
+    let file = await run('start', {code, map}, options);
+    // (A second round of `refine` finds about a third of what the first round finds, a third round little.)
+    for (let round = 0; round < 2; round++) {
+        const edits = await Promise.all(shares(file.code).map(share => run('refine', {code: file.code}, options, share)));
+        file = await run('rename', file, options, edits.flat().sort((a, b) => a[0] - b[0]));
+    }
+    return run('end', file);
+}
+
+export const compact = (code, map, options) => compactWith((step, ...args) => STEPS[step](...args), code, map, options);
 
 /**
  * Compacts files on several threads. Each file is `{name, code, map, options}`, and the result has the same order. The
@@ -633,23 +1014,32 @@ export async function compactAll(files, cache = '.cache/compact') {
     mkdirSync(cache, {recursive: true});
     const self = readFileSync(import.meta.filename);
     const jobs = files.map((f, i) => {
-        const {members = [], taken = [], script = false} = f.options ?? {};
-        const key = createHash('sha256').update(self).update(f.code).update(f.map?.mappings ?? '').update([script, ...members, 0, ...taken].join()).digest('hex').slice(0, 24) + '.json';
+        const {members = [], taken = [], script = false, foreign} = f.options ?? {};
+        const key = createHash('sha256').update(self).update(f.code).update(f.map?.mappings ?? '').update(JSON.stringify([script, ...[members, taken, foreign?.all ?? [], foreign?.props ?? []].map(s => [...s])])).digest('hex').slice(0, 24) + '.json';
         return {...f, i, key};
     });
     const out = [], todo = [];
     for (const j of jobs) try { const r = JSON.parse(readFileSync(`${cache}/${j.key}`, 'utf8')); out[j.i] = {code: r.code, map: j.map && {...j.map, mappings: r.mappings}}; utimesSync(`${cache}/${j.key}`, new Date(), new Date()); } catch { todo.push(j); }
-    todo.sort((a, b) => b.code.length - a.code.length);
-    await Promise.all(Array.from({length: Math.min(todo.length, availableParallelism())}, () => new Promise((resolve, reject) => {
+    // (Each thread takes the next step in line. The largest file is first, because it has the most steps after each other.)
+    const waiting = [], idle = [], threads = [];
+    const give = () => { while (waiting.length && idle.length) { const t = idle.pop(); t.task = waiting.shift(); t.postMessage(t.task.args); } };
+    const run = (...args) => new Promise((resolve, reject) => { waiting.push({args, resolve, reject}); give(); });
+    if (todo.length) for (let i = 0; i < Math.min(8, availableParallelism()); i++) {
         const thread = new Worker(new URL(import.meta.url), {workerData: 'compact'});
-        let job;
-        const next = () => { job = todo.shift(); if (job) thread.postMessage(job); else { resolve(); thread.terminate(); } };
-        thread.on('message', r => { out[job.i] = r; writeFileSync(`${cache}/${job.key}`, JSON.stringify({code: r.code, mappings: r.map?.mappings})); next(); });
-        thread.on('error', e => reject(new Error(`compact.mjs: dist/${job.name}: ${e.message}`, {cause: e})));
-        next();
-    })));
+        thread.on('message', r => { const {task} = thread; idle.push(thread); give(); task.resolve(r); });
+        thread.on('error', e => { for (const t of [thread.task, ...waiting.splice(0)]) t?.reject(e); });
+        threads.push(thread); idle.push(thread);
+    }
+    todo.sort((a, b) => b.code.length - a.code.length);
+    try {
+        await Promise.all(todo.map(async j => {
+            const r = await compactWith(run, j.code, j.map, j.options).catch(e => { throw new Error(`compact.mjs: dist/${j.name}: ${e.message}`, {cause: e}); });
+            out[j.i] = r;
+            writeFileSync(`${cache}/${j.key}`, JSON.stringify({code: r.code, mappings: r.map?.mappings}));
+        }));
+    } finally { for (const t of threads) t.terminate(); }
     const used = f => statSync(`${cache}/${f}`, {throwIfNoEntry: false})?.mtimeMs ?? 0;
     for (const [f] of readdirSync(cache).map(f => [f, used(f)]).sort((a, b) => b[1] - a[1]).slice(KEEP)) rmSync(`${cache}/${f}`, {force: true});
     return out;
 }
-if (!isMainThread && workerData === 'compact') parentPort.on('message', ({code, map, options}) => parentPort.postMessage(compact(code, map, options)));
+if (!isMainThread && workerData === 'compact') parentPort.on('message', ([step, ...args]) => parentPort.postMessage(STEPS[step](...args)));

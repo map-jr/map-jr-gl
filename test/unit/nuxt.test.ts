@@ -26,6 +26,15 @@ test('components and composables are registered by package specifier, and MapJr 
     assert.ok(calls.imports.some((i: any) => i.as === 'navigationControl' && i.from === '@map-jr/map-jr-gl/controls'));
 });
 
+test('the worker file and its parts get no preload link and no prefetch link, and other files keep theirs (#5133)', () => {
+    const dist = '../node_modules/@map-jr/map-jr-gl/dist/', entry = (file: string, src?: string) => ({file, ...src && {src: dist + src}, preload: true, prefetch: true});
+    // (As Nuxt writes it: an entry by the source and an entry by the file, which has no `src`. The application can name the files as it likes.)
+    const manifest: any = {worker: entry('w.1.js', 'map-jr-gl-worker.js'), 'w.1.js': entry('w.1.js'), dem: entry('d.2.js', 'map-jr-gl-worker-dem.js'), 'd.2.js': entry('d.2.js'), page: entry('p.3.js', 'map-jr-gl.js'), chunk: entry('y.js')};
+    mod.setup({}, {options: {}, hook: (name: string, fn: Function) => { if (name === 'build:manifest') fn(manifest); }});
+    assert.deepEqual(Object.keys(manifest).filter(k => manifest[k].preload || manifest[k].prefetch), ['page', 'chunk']);
+    for (const k of ['worker', 'w.1.js', 'dem', 'd.2.js']) assert.deepEqual([manifest[k].preload, manifest[k].prefetch], [false, false]);
+});
+
 test('the composable is auto-imported as useMapJr, not useMap (#389)', () => {
     const names = calls.imports.filter((i: any) => i.from === '@map-jr/map-jr-gl/vue').map((i: any) => i.as ?? i.name);
     assert.ok(names.includes('useMapJr'));

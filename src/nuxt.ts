@@ -44,6 +44,14 @@ const nuxtModule: any = defineNuxtModule({
         addImports(['useMapJr', 'useMapInstance', 'useMapFeatures', 'useMapSource'].map(name => ({name, from: vue})));
         addImports(['navigation', 'scale', 'fullscreen', 'geolocate', 'terrain', 'globe', 'colorScheme', 'styles', 'custom'].map(name => ({name, as: name + 'Control', from: controls})));
 
+        // A page that imports `createMap` has no preload link for the worker file and its parts: the renderer of Nuxt writes one for
+        // each script that a chunk names, and the map loads the files that it needs itself (#5133).
+        // (The manifest has each file twice, by its source and by its name in the build, and the renderer reads the second entry, which has no `src`.)
+        nuxt.hook('build:manifest', (manifest: Record<string, {file?: string; src?: string; preload?: boolean; prefetch?: boolean}>) => {
+            const entries = Object.values(manifest), files = new Set(entries.filter(e => /map-jr-gl-worker(-\w+)?\.js$/.test(e.src ?? '')).map(e => e.file));
+            for (const e of entries) if (files.has(e.file)) e.preload = e.prefetch = false;
+        });
+
         // The rasterizer of renderToImage for server code (#3392).
         addRasteriser(nuxt);
 
