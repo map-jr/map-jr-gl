@@ -265,7 +265,7 @@ uniform vec4 u_color; uniform vec4 u_clip; uniform mat3 u_screen; in vec4 v_colo
 void main() { ${FS_CLIP_SCREEN} vec4 c = v_color * u_color; float a = c.a * (1.0 - smoothstep(0.0, 1.0, length(v_px - gl_FragCoord.xy))); o = vec4(c.rgb * a, a); }`],
 
     line: [`${VS_COMMON}${TERRAIN_GLSL}
-layout(location=13) in float a_height; uniform float u_raise;
+layout(location=13) in float a_height; uniform float u_raise; uniform float u_center;
 // A line of a GeoJSON source with heightMode (u_raise 1: "absolute", 2: "ground") is drawn at the height of each vertex in meters.
 float hm = 0.0;
 vec4 at(vec2 t) { return u_raise > 0.0 ? toClip3D(t, hm) : toClip(t); }
@@ -303,9 +303,10 @@ void main() {
   if (sa > 15360.5 && sa < 16383.5) { float u = sa - 15872.0; k = (abs(u) - 1.0) / 510.0; c = sign(u) * (1.0 - k) * 2.0 / length(a_v.zw); }
   vec2 e = sa > 16383.5 ? vec2(cos(t), sin(t)) : a_v.zw * abs(side); float ls = lineScale(a_v.xy, sa > 16383.5 ? e : a_v.zw) / u_scale;
   vec2 o = a_v.xy + (a_v.zw * (side == 0.0 ? k : side * k) + c * vec2(a_v.w, -a_v.z)) * off * ls;
-  // A raised vertex is nearer to the camera or farther from it than the ground under it: its width in tile units
-  // scales by the ratio of the depths, so that the line keeps its width in pixels.
-  if (u_raise > 0.0) { hm = a_height + (u_raise > 1.5 ? ground(a_v.xy / ${EXTENT}.0) : 0.0); float w0 = toClip(o).w, w1 = toClip3D(o, hm).w; ls *= w0 > 0.0 && w1 > 0.0 ? w1 / w0 : 1.0; }
+  // A vertex above the height of the center of the map (u_center) is nearer to the camera than that height under it: its
+  // width in tile units scales by the ratio of the depths, so that the line is not wider in pixels. (The height of the
+  // center and not the ground: the trail of a plane that the camera follows is kilometers above the ground.)
+  if (u_raise > 0.0) { hm = a_height + (u_raise > 1.5 ? ground(a_v.xy / ${EXTENT}.0) : 0.0); float w0 = toClip3D(o, u_center).w, w1 = toClip3D(o, hm).w; ls *= w0 > 0.0 && w1 > 0.0 ? min(w1 / w0, 1.0) : 1.0; }
   v_tile = o + e * v_hw * ls;
   gl_Position = at(v_tile);
   // As v_gamma_scale of MapLibre GL JS: the pixels of the width that one pixel of the screen spans across the line here,
@@ -2091,8 +2092,9 @@ export class GLRenderer {
             // is made once for the layer. This runs for each layer of each tile in each frame, #3380.)
             const key1 = patternKey(L.id, 1);
             draw: for (let n = 0; n < (patterned ? 0 : items.length); n++) for (let k = 0, it = items[n], b; (b = nthBatch(it, L.id, key1, k)); k++) {
-                // (The height of the cells of a batch whose heights the layer gives.)
-                const m = moveTile(it, tx, ty), sh = shiftBy(it, tx, ty), ranges = inView(b, m, b.type === 'line' ? reachOf(L, b) / it.scale : 0, b.lift ? Math.max(hb[0], hb[1]) : undefined);
+                // (The height of the cells of a batch whose heights the layer gives. A raised line or circle is not above its cells,
+                // so its batch is drawn whole.)
+                const m = moveTile(it, tx, ty), sh = shiftBy(it, tx, ty), ranges = raised ? null : inView(b, m, b.type === 'line' ? reachOf(L, b) / it.scale : 0, b.lift ? Math.max(hb[0], hb[1]) : undefined);
                 if (ranges && !ranges.length) { const of = (outside ??= new Map()).get(it); if (of) of.add(b); else outside.set(it, new Set([b])); continue; }
                 // (A tile that was built before its line got a pattern or dashes is built again. Until then its line is plain.)
                 const pat = (b.type === 'line' || extrude) && !b.thin && !!(L.p.pattern.dd || L.p.pattern.eval(zoom));
@@ -2137,6 +2139,7 @@ export class GLRenderer {
                     if (b.type === 'line') {
                         dashes = L.p.dash.dd ? null : L.p.dash.eval(zoom) as number[] | null;
                         this.set(u.u_width, L.p.width.dd ? 1 : L.p.width.eval(zoom));
+                        this.set(u.u_center, tr.elevation);
                         this.set(u.u_dpr, this.dpr);
                         this.set(u.u_floorWidth, L.p.width.dd ? 1 : L.p.width.eval(Math.floor(zoom)));
                         this.set(u.u_gap, L.p.gap.dd ? 0 : L.p.gap.eval(zoom));

@@ -11,7 +11,7 @@ import {EXTENT, GEOJSON_LAYER, latFromMerc, lngFromMerc, mercX, mercY, type Proj
 import {type EngineTransform as Transform} from '../geo/engine-transform.ts';
 import {compileProp, warnOnce, type Feature, type Prop} from '../style/expr.ts';
 import {SPEC, blend, ease, mapTranslate, type CompiledLayer, type LayerAnimation} from '../style/style.ts';
-import {FULL_CLIP, placeLabels, CollisionGrid, type Placed, type RenderItem} from '../labels/placement.ts';
+import {FULL_CLIP, liftOf, placeLabels, CollisionGrid, type Placed, type RenderItem} from '../labels/placement.ts';
 import {symbolSrc} from '../labels/symbol-src.ts';
 import {buildTile, toGL, type LabelSrc} from '../tiles/tile.ts';
 import type {Command} from './engine.ts';
@@ -331,16 +331,26 @@ function turned(q: Prop, zoom: number, a: LiveAt): number {
  * way while the point moves.
  */
 export function liveLabels(this: any, tr: Transform, live: Map<string, LiveAt[]>, labels: Placed[]) {
-    const layers = (this.layers as CompiledLayer[]).filter(L => L.type === 'symbol' && live.has(L.source!));
+    const layers = (this.layers as CompiledLayer[]).filter(L => L.type === 'symbol' && live.has(L.source!) && L.visible && tr.zoom >= L.minzoom && tr.zoom < L.maxzoom);
     this.liveShown = undefined;
     if (!layers.length) return;
     // (Each label has its point in `of`, by the number in `at`, so that the queries of engine-query.ts find the point of a box: #4472.)
     const of: {L: CompiledLayer; a: LiveAt}[] = [];
-    const zoom = tr.zoom, z = Math.max(0, Math.floor(zoom)), n = 2 ** z, ctx = {zoom, f: null as Feature | null};
+    const zoom = tr.zoom, z = Math.max(0, Math.floor(zoom)), n = 2 ** z, ctx = {zoom, f: null as Feature | null}, pt: [number, number, number] = [0, 0, 0];
     const items = new Map<string, RenderItem<{labels: Record<string, LabelSrc[]>; z: number}>>();
     for (const L of layers) for (const a of live.get(L.source!)!) {
         ctx.f = a.f;
         if (L.filter && !L.filter(ctx)) continue;
+        // (The place of the point in the world of the map's projection, as in `drawLive`, in the copy of the world that is nearest to the center.)
+        const lng = lngFromMerc(a.x), lat = latFromMerc(a.y), px = tr.proj.x(lng, lat), x = px * n, y = tr.proj.y(lng, lat) * n, w = Math.round(tr.mx - px), tx = Math.floor(x), ty = Math.floor(y), key = `${z}/${tx}/${ty}`;
+        const id = {z, x: tx, y: ty, w, key}, at: Pick<LabelSrc, 'x' | 'y' | 'lift' | 'liftAbs'> = {x: (x - tx) * EXTENT, y: (y - ty) * EXTENT};
+        // (`symbol-height-offset` and `symbol-height-anchor`, as for a symbol of a tile: see `LabelSrc.lift`.)
+        const liftAbs = L.p.liftFrom.eval(zoom) === 'absolute' || undefined;
+        if (liftAbs || L.p.lift.dd || L.p.lift.eval(zoom)) { at.lift = +L.p.lift.eval(zoom, a.f) || 0; at.liftAbs = liftAbs; }
+        // (`placing` leaves out a label whose anchor is more than 300 px out of the view, its `margin` and its `band`. The values of
+        // such a point are not worked out: they were most of the time of a frame with hundreds of points out of the view.)
+        const [sx, sy] = tr.projectTile(id, at.x, at.y, liftOf(tr, id, at as LabelSrc), pt);
+        if (sx < -300 || sx > tr.width + 300 || sy < -300 || sy > tr.height + 300) continue;
         const l = symbolSrc(L.p, a.f, zoom, z, z + 1, false, `layer "${L.id}"`, this.slots), ic = l?.icon;
         if (!l) continue;
         if (l.text && !(l.overlap && l.ignore)) {
@@ -350,17 +360,11 @@ export function liveLabels(this: any, tr: Transform, live: Map<string, LiveAt[]>
         }
         if (ic) { ic.overlap = ic.ignore = true; if (a.ends) ic.rotate = turned(L.p.iconRotate, zoom, a); }
         if (a.ends) l.rotate = turned(L.p.rotate, zoom, a) * Math.PI / 180;
-        // (`symbol-height-offset` and `symbol-height-anchor`, as for a symbol of a tile: see `LabelSrc.lift`.)
-        const liftAbs = L.p.liftFrom.eval(zoom) === 'absolute' || undefined;
-        if (liftAbs || L.p.lift.dd || L.p.lift.eval(zoom)) { l.lift = +L.p.lift.eval(zoom, a.f) || 0; l.liftAbs = liftAbs; }
-        // (The place of the point in the world of the map's projection, as in `drawLive`, in the copy of the world that is nearest to the center.)
-        const lng = lngFromMerc(a.x), lat = latFromMerc(a.y), px = tr.proj.x(lng, lat), x = px * n, y = tr.proj.y(lng, lat) * n, w = Math.round(tr.mx - px), tx = Math.floor(x), ty = Math.floor(y), key = `${z}/${tx}/${ty}`;
         let it = items.get(key + '/' + w);
         if (!it) {
-            const id = {z, x: tx, y: ty, w, key};
             items.set(key + '/' + w, it = {id, matrix: tr.tileMatrix(id), matrix4: tr.tileMatrix4(id), scale: tr.tileScale(z), clip: FULL_CLIP, tile: {labels: {}, z}});
         }
-        (it.tile.labels[L.id] ??= []).push({...l, x: (x - tx) * EXTENT, y: (y - ty) * EXTENT, at: of.push({L, a}) - 1, angle: null, len: 0});
+        (it.tile.labels[L.id] ??= []).push({...l, ...at, at: of.push({L, a}) - 1, angle: null, len: 0});
     }
     const placed = placeLabels(tr, [...items.values()], layers, this.atlas, new CollisionGrid(), this.icon);
     if (!placed.length) return;
@@ -403,14 +407,14 @@ interface Block { a: number; b: number; t: Trail; done?: boolean; /** A block of
  * a block changed, and the sheet is built again before the frame is drawn. `z`, `layers` and `box` name what the pieces were
  * built for (`box`: the `viewBox` that cut a segment of the sheet).
  */
-interface Sheet { blocks: Set<Block>; pieces: Piece[]; changed?: boolean; z?: number; layers?: CompiledLayer[]; box?: string; /** The projection of its last build. */ P?: Proj }
+interface Sheet { blocks: Set<Block>; pieces: Piece[]; changed?: boolean; z?: number; layers?: CompiledLayer[]; box?: Box; /** The projection of its last build. */ P?: Proj }
 /**
  * Up to `GROUP` points of a source: the sheet of their blocks that change with each position (`hot`: the growing blocks, and
  * the first ones while the trails drop positions) and the sheets of their other blocks, up to `SHEET` blocks each (`cold`).
  */
 interface Group { hot: Sheet; cold: Sheet[]; size: number }
 /** The trails of a live source: their groups, and the sheet of the tails, which is built again when `v` (a change of the trails) or the frame changes them. */
-interface Trails { groups: Group[]; v: number; /** The group that the next frame builds first (see `trailFrame`). */ next?: number; tail: Sheet & {v?: number; moved?: boolean; /** The key of the tails in the pictures of 3D terrain, and when it changed (see `drape`). */ dv?: number; at?: number} }
+interface Trails { groups: Group[]; v: number; /** The lowest and the highest third coordinate of the trails and their points. */ zs?: [number, number]; /** The group that the next frame builds first (see `trailFrame`). */ next?: number; tail: Sheet & {/** The part of the view that its last build was cut to, as `box` of the other sheets. */ cutTo?: string; v?: number; moved?: boolean; /** The key of the tails in the pictures of 3D terrain, and when it changed (see `drape`). */ dv?: number; at?: number} }
 /**
  * The line of one live point (`live.trail`, #4361). `xy` has its last positions in Mercator units of the world, unwrapped
  * as the point moves (see `setLive`), and `s` is the sequence number of the first. The last position is where the glide
@@ -487,6 +491,10 @@ function track(this: any, source: string, n: number) {
     for (const t of before?.values() ?? []) { for (const B of t.blocks) put(B); t.g.size--; }
     if (!S) return;
     S.v++;
+    let lo = Infinity, hi = -Infinity;
+    for (const t of now.values()) for (const z of t.z) { lo = Math.min(lo, z); hi = Math.max(hi, z); }
+    for (const p of (this.live as Map<string, Map<string | number, LiveState>>).get(source)?.values() ?? []) { lo = Math.min(lo, p.z1); hi = Math.max(hi, p.z1); }
+    S.zs = [lo, hi];
     // (A sheet and a group that have no blocks and no points are freed.)
     S.groups = S.groups.filter(G => {
         G.cold = G.cold.filter(c => c.blocks.size || free.call(this, c.pieces));
@@ -520,27 +528,37 @@ function importance(r: number[]): Float64Array {
  * The part of the world where a long segment of a trail is drawn: the tiles of the zoom `z` from (x0, y0) to (x1, y1), and
  * its name. It covers the view and a margin of the size of the view, and it is on a grid of that size, so that it changes
  * only after the view has moved by that much. (Up to 64 tiles each way: at a steep pitch the far part of a long segment can
- * be left out.)
+ * be left out.) A trail `low` meters high is farther from the camera than the center when it is below the center, so more
+ * of it is in the view.
  */
-type Box = {x0: number; y0: number; x1: number; y1: number; key: string};
-function viewBox(tr: Transform, z: number): Box {
-    const n = 2 ** z, reach = Math.hypot(tr.width, tr.height) / 2 / (tr.worldSize / n) / Math.max(0.1, Math.cos(tr.pitch * Math.PI / 180)) + 1;
+type Box = {x0: number; y0: number; x1: number; y1: number; key: string; /** The number of tiles of its zoom, each way. */ n: number};
+function viewBox(tr: Transform, z: number, low = tr.elevation): Box {
+    const n = 2 ** z, cos = Math.max(0.1, Math.cos(tr.pitch * Math.PI / 180)), far = 1 + Math.max(0, tr.elevation - low) * tr.pixelsPerMetre / cos / tr.cameraDistance;
+    const reach = Math.hypot(tr.width, tr.height) / 2 / (tr.worldSize / n) / cos * far + 1;
     const r = Math.min(64, 2 ** Math.ceil(Math.log2(reach))), i = Math.floor(tr.mx * n / r), j = Math.floor(tr.my * n / r);
-    return {x0: (i - 1) * r, y0: (j - 1) * r, x1: (i + 2) * r, y1: (j + 2) * r, key: `${z} ${r} ${i} ${j}`};
+    return {x0: (i - 1) * r, y0: (j - 1) * r, x1: (i + 2) * r, y1: (j + 2) * r, key: `${z} ${r} ${i} ${j}`, n};
 }
 
 /**
  * The part of the world where the trails are drawn and their tails built (see `trailFrame`): the box of the screen's corners
  * on the ground (on the globe, the bounds of the view), in tiles of the zoom of the frame, with a margin of a tile and its
- * edges on whole tiles, so that a pan builds the tails of points at rest again once for each tile.
+ * edges on whole tiles, so that a pan builds the tails of points at rest again once for each tile. Trails with heights
+ * (`zs`, the lowest and the highest) are in the view where the corners of the screen are at these heights, and not on the
+ * ground: the trail of a plane that the camera follows is kilometers from the ground in the view.
  */
-function inView(tr: Transform): Box {
+function inView(tr: Transform, zs?: [number, number]): Box {
     const n = 2 ** Math.max(0, Math.floor(tr.zoom));
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     if (tr.globeness) { const [w, s, e, north] = tr.globe!.bounds(tr); x0 = mercX(w); x1 = mercX(e); y0 = mercY(north); y1 = mercY(s); }
-    else for (const [x, y] of tr.footprints().flat()) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    else {
+        const ground = tr.groundRange;
+        // (With 3D terrain the heights can be above the ground, so the box goes from the lowest ground to `zs` above the highest.)
+        if (zs) tr.groundRange = ground ? [Math.min(ground[0], zs[0]), ground[1] + Math.max(0, zs[1])] : zs;
+        for (const [x, y] of tr.footprints().flat()) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+        tr.groundRange = ground;
+    }
     x0 = Math.floor(x0 * n) - 1; y0 = Math.floor(y0 * n) - 1; x1 = Math.ceil(x1 * n) + 1; y1 = Math.ceil(y1 * n) + 1;
-    return {x0, y0, x1, y1, key: `${x0} ${y0} ${x1} ${y1}`};
+    return {x0, y0, x1, y1, key: `${x0} ${y0} ${x1} ${y1}`, n};
 }
 
 /**
@@ -676,7 +694,7 @@ function build(this: any, source: string, sh: Sheet, z: number, box: Box, P: Pro
     }
     sh.pieces = [];
     const built = upload.call(this, source, z, cuts, sh.pieces);
-    sh.changed = false; sh.z = z; sh.P = P; sh.layers = this.layers; sh.box = clipped ? box.key : undefined;
+    sh.changed = false; sh.z = z; sh.P = P; sh.layers = this.layers; sh.box = clipped ? box : undefined;
     if (this.tap) this.emit({type: 'tile', key: source + '|trail', kind: 'trail', t: performance.now(), n: built});
 }
 
@@ -743,9 +761,14 @@ function drape(source: string, lines: RenderItem<GLTile>[], boxes: number[][], g
  * that changes one of them, for the points in the view (see `inView`), and only the pieces in the view are drawn.
  */
 function trailFrame(this: any, source: string, S: Trails, points: Map<string | number, LiveState>, at: LiveAt[], moving: boolean, tr: Transform, out: RenderItem<GLTile>[], boxes: number[][]): boolean {
-    const z = Math.max(0, Math.floor(tr.zoom)), box = viewBox(tr, z), until = performance.now() + 4, P = tr.proj;
-    const view = inView(tr), groups = S.groups, ng = groups.length, start = (S.next ?? 0) % (ng || 1);
-    const urgent = (sh: Sheet) => sh.layers !== this.layers || sh.P !== P || !!sh.box && sh.box !== box.key, due = (sh: Sheet) => sh.changed || sh.z !== z || urgent(sh);
+    const zs = raisedTrails(this.layers, source) ? S.zs : undefined;
+    const z = Math.max(0, Math.floor(tr.zoom)), box = viewBox(tr, z, zs?.[0]), until = performance.now() + 4, P = tr.proj;
+    const view = inView(tr, zs), groups = S.groups, ng = groups.length, start = (S.next ?? 0) % (ng || 1);
+    // (A long segment that ends at the edge of the box of its build waits for the budget too, while that box reaches half the
+    // size of the view beyond the center. A camera that follows a plane at zoom 18 leaves its box every few seconds, and the
+    // trails of 220 planes then took 90 to 150 ms in one frame.)
+    const half = (box.x1 - box.x0) / 6 / box.n, holds = (b: Box) => tr.mx - half >= b.x0 / b.n && tr.mx + half <= b.x1 / b.n && tr.my - half >= b.y0 / b.n && tr.my + half <= b.y1 / b.n;
+    const urgent = (sh: Sheet) => sh.layers !== this.layers || sh.P !== P || !!sh.box && !holds(sh.box), due = (sh: Sheet) => sh.changed || sh.z !== z || !!sh.box && sh.box.key !== box.key || urgent(sh);
     let later = false;
     // (The sheets of a group are built in the same frame, so that the line of each point ends at one place, `Trail.end`.
     // A group whose style changed is built at once. The others wait for the budget, and the groups take turns: a frame
@@ -770,7 +793,7 @@ function trailFrame(this: any, source: string, S: Trails, points: Map<string | n
     }
     for (const G of groups) for (const sh of [G.hot, ...G.cold]) place(sh.pieces, tr, view, out, boxes);
     const T = S.tail, trails: Map<string | number, Trail> = this.trails.get(source), key = box.key + '|' + view.key;
-    if (moving || T.moved || T.v !== S.v || T.z !== z || T.P !== P || T.layers !== this.layers || T.box && T.box !== key) {
+    if (moving || T.moved || T.v !== S.v || T.z !== z || T.P !== P || T.layers !== this.layers || T.cutTo && T.cutTo !== key) {
         free.call(this, T.pieces);
         const cuts: Cut[] = [];
         let k = 0, clipped = false;
@@ -795,7 +818,7 @@ function trailFrame(this: any, source: string, S: Trails, points: Map<string | n
         }
         T.pieces = [];
         const built = upload.call(this, source, z, cuts, T.pieces);
-        T.v = S.v; T.z = z; T.P = P; T.layers = this.layers; T.box = clipped ? key : undefined; T.moved = moving;
+        T.v = S.v; T.z = z; T.P = P; T.layers = this.layers; T.cutTo = clipped ? key : undefined; T.moved = moving;
         // (With 3D terrain, each new key of the tails makes the pictures of the ground under them again, see `drape`. While a point
         // glides, a new key comes at most each `TAIL_DRAPE` ms: a picture in each frame was more than WebGL in software could draw.)
         const now = performance.now();

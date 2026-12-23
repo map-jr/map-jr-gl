@@ -320,6 +320,13 @@ The main API (`@map-jr/map-jr-gl`) has no option for the field of view and keeps
 - This library measures the lines of each GeoJSON source that a `line-gradient` layer uses, so the gradient is drawn whether `lineMetrics` is `true`, `false` or missing. It accepts `lineMetrics`, does not need it and does not warn when it is missing, in either entry. A `line-gradient` on a source that is not GeoJSON is not supported, and the development build and `validateStyle` of the compat entry report the text of MapLibre GL JS for it.
 - `line-trim-offset` of Mapbox GL JS (not part of MapLibre GL JS) is not supported. To trim a line by its progress, use a `step` on `line-progress` in `line-gradient`, and move its stop with `setPaintProperty` or `update()`: see [Trim a route by its progress](../examples/trim-route.md).
 
+### The tiles of the ground far below the center
+
+This applies without 3D terrain, when the center of the map is above the ground (`elevation` with `centerClampedToGround: false`, or `follow` of a point of a source with `heightMode` in `@map-jr/map-jr-gl`), at a pitch up to about 60°.
+
+- **MapLibre GL JS:** Every tile has the zoom level of the center, so a view from high above the ground takes very many tiles. At zoom 18 and a pitch of 55, with the center at 8,700 m, a source with `maxzoom` 18 takes 32,284 tiles (6.21.0, a map of 1060 by 850 pixels).
+- **This library (both entries):** The tiles have the zoom level of the same camera with its center on the ground, which is 14 tiles for that view. The layers and their values still take the zoom of the center. `coveringTiles` of the compat entry returns these tiles.
+
 ### A small `tileSize` and very large polygons
 
 - **MapLibre GL JS:** A source with a `tileSize` below 16 fails with the error "tileSize must be a number of at least 16". A polygon is triangulated however long that takes.

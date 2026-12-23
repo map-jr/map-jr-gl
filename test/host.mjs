@@ -3781,6 +3781,64 @@ for (const renderer of renderers) {
         check(`[${renderer}] follow puts a point of a source with heightMode at the center of the screen, and its end moves nothing (#4694)`,
             !!followHigh.followed && !!followHigh.after && Math.hypot(followHigh.followed[0] - 300, followHigh.followed[1] - 200) < 3
             && Math.hypot(followHigh.after[0] - followHigh.followed[0], followHigh.after[1] - followHigh.followed[1]) < 2, JSON.stringify(followHigh));
+        // The trail of a point 8 km high shows while the camera follows it at zoom 17 (#5107): the ground in the view is
+        // kilometers from the point, and the trail was dropped, or drawn 1/50 as wide, because it was taken to be there. The red
+        // trail goes west from the point at the center, so each column left of the center has red near the middle row.
+        const trailHigh = await page.evaluate(async renderer => {
+            const t = window.t;
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+            const host = t.lib.createMap(el, {renderer, attribution: false, initialView: {center: [0, 0], zoom: 17, pitch: 55},
+                style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                sources: {high: {type: 'geojson', heightMode: 'absolute', live: {glide: 0, trail: {positions: 20}}}},
+                data: {high: {type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [0, 0, 8000]}, trail: [[-0.01, 0, 8000], [-0.005, 0, 8000]]}},
+                layers: [{id: 'high', type: 'line', source: 'high', paint: {'line-width': 6, 'line-color': '#f00'}}], follow: {source: 'high', id: 1}});
+            let out;
+            for (const end = performance.now() + 5000; performance.now() < end; await new Promise(r => setTimeout(r, 100))) {
+                await t.idle(host).catch(() => {});
+                const i = await createImageBitmap(await host.toBlob()), cx = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d'), k = i.width / 600;
+                cx.drawImage(i, 0, 0);
+                let columns = 0, red = 0;
+                for (let x = 10; x < 290; x++) {
+                    const d = cx.getImageData(Math.round(x * k), Math.round(185 * k), 1, Math.round(30 * k)).data;
+                    let n = 0;
+                    for (let p = 0; p < d.length; p += 4) if (d[p] > 200 && d[p + 1] < 128) n++;
+                    if (n) columns++;
+                    red += n / k;
+                }
+                out = {columns, thick: +(red / 280).toFixed(1)};
+                if (columns === 280) break;
+            }
+            host.destroy(); el.remove();
+            return out;
+        }, renderer);
+        // (6 px wide, seen at a pitch of 55: about 3.4 px.)
+        check(`[${renderer}] the trail of a followed point 8 km high has its width in pixels at zoom 17 (#5107)`,
+            trailHigh.columns === 280 && trailHigh.thick > 2 && trailHigh.thick < 5, JSON.stringify(trailHigh));
+        // A camera that enters the next cell of the grid of `viewBox` builds the trails with long segments over several frames,
+        // and not all in one (#5108): 200 trails go back and forth through the view at zoom 18 in segments of 6 tiles.
+        const trailCells = await page.evaluate(async renderer => {
+            const t = window.t, N = 200;
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+            const past = k => Array.from({length: 100}, (_, i) => [i % 2 ? 0.004 : -0.004, 0.00137 + (k - N / 2) * 0.000004 + i * 0.000001]);
+            const host = t.lib.createMap(el, {renderer, attribution: false, initialView: {center: [-0.000275, 0.00137], zoom: 18},
+                style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                sources: {car: {type: 'geojson', live: {glide: 0, trail: {positions: 150}}}},
+                data: {car: {type: 'FeatureCollection', features: Array.from({length: N}, (_, k) => ({type: 'Feature', id: k + 1, properties: {}, geometry: {type: 'Point', coordinates: [-0.004, 0.0016]}, trail: past(k)}))}},
+                layers: [{id: 'car', type: 'line', source: 'car', paint: {'line-width': 2, 'line-color': '#f00'}}]});
+            await t.idle(host).catch(() => {});
+            await new Promise(r => setTimeout(r, 2000));
+            let frame = 0;
+            const perFrame = new Map(), on = e => { if (e.kind === 'trail') perFrame.set(frame, (perFrame.get(frame) ?? 0) + e.n); }, off = host.listen('render', () => { frame++; });
+            host._map._tileReport(true); host._map.on('tile', on);
+            host.moveTo({center: [0.000275, 0.00137]});
+            await new Promise(r => setTimeout(r, 2500));
+            host._map._tileReport(false); host._map.off('tile', on); off();
+            const n = [...perFrame.values()], total = n.reduce((a, b) => a + b, 0);
+            host.destroy(); el.remove();
+            return {frames: n.length, total, share: +(Math.max(0, ...n) / total).toFixed(2)};
+        }, renderer);
+        check(`[${renderer}] trails with long segments are built over several frames when the camera enters another part of the grid (#5108)`,
+            trailCells.total > 10000 && trailCells.frames > 1 && trailCells.share < 0.6, JSON.stringify(trailCells));
         // The same over 3D terrain (#4710): a plateau at 1000 m. A point at 1400 m (`absolute`) and at 400 m above the ground
         // (`ground`) is within 3 px of the center, and the end of the follow moves nothing, also once the map is idle again.
         // A point at 200 m, below the ground, does not put the camera into it: the center rises above the point.
