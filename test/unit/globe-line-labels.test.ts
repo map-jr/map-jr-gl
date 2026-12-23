@@ -215,7 +215,7 @@ test('an image inside text along a line on the ground of the globe has the shape
     // The text has three images of one em in the place of its glyphs.
     const n = p.curve.length / 3, k = p.size / EM, h = 24 * k, up = EM * BASELINE * k;
     p.shaped = {width: 90, height: 30, lineHeight: 30, lines: [{width: 90, glyphs: Array.from({length: n}, () => ({image: 'a', advance: 24, imageHeight: 24}))}]};
-    const draw = () => (GLRenderer.prototype as any).iconQuads.call({iconData: new Float32Array(0), dpr: 1, paint: new Map()}, [{...p, opacity: 1, layer: 'l', justify: 0}], false, () => ({x: 0, y: 0, width: 20, height: 20}));
+    const draw = () => (GLRenderer.prototype as any).iconQuads.call({iconData: new Float32Array(0), dpr: 1, paint: new Map()}, [{...p, opacity: 1, layer: 'l', justify: 0, src: {...p.src, text: '\uE000a\uE001'}}], false, () => ({x: 0, y: 0, width: 20, height: 20}));
     // Each corner of each image goes where MapLibre GL JS projects it from the tile, found from the origin of its glyph.
     const worst = () => {
         const f = draw(), at = (u: number, v: number) => tr.projectTile(id, u, v);
