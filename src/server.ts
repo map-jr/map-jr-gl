@@ -20,7 +20,7 @@ import {controlsParts, darkScope, textKey} from './server/server-controls.ts';
 import {ATTRIBUTES, VIEW_FIELDS, attributeOf, readAttribute} from './page/element-attributes.ts';
 import type {AttributionOptions, ColorScheme, ControlSpec, MapDescription, SpriteInput} from './page/host.ts';
 import {unset, type Given} from './page/unset.ts';
-import {compileFor, pickImage, useColorNames} from './style/expr.ts';
+import {compileFor, pickImage, useColorNames, IMAGE_IN_TEXT, IMAGE_OR} from './style/expr.ts';
 import {NAMED} from './style/color-names.ts';
 import {styleImages, STYLE_IMAGES} from './style/style-images.ts';
 import type {ImageDecoder} from './tiles/exact-pixels.ts';
@@ -721,32 +721,26 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // (The images of the style come first, and an image of `images` with the same name takes the place of one (#495).)
     const defined = Object.entries({...styleImages(given, warn, undefined, base), ...o.images}).map(([name, v]) => [name, typeof v === 'string' ? {image: v} : v] as const);
     const documents = new Map(defined.filter(([, v]) => typeof v.image === 'string' && v.image.trimStart().startsWith('<')));
-    const named = JSON.stringify(style.layers.map(l => l.type === 'symbol' ? l.layout : Object.entries(l.paint ?? {}).filter(([k]) => k.endsWith('-pattern'))));
     // Every name that the style or `images` defines hides the sprite image of that name, also an image that is a URL or that is left
-    // out, as in the map (#1300). An image that is a URL is drawn when a symbol layer names it and its size is known or it decodes.
+    // out, as in the map (#1300). An image that is a URL is drawn when a feature of the view names it
+    // and its size is known or it decodes.
     const owned = new Set([...defined.map(([name]) => name), ...(typeof (given as any)?.metadata?.[STYLE_IMAGES] === 'object' ? Object.keys((given as any).metadata[STYLE_IMAGES] ?? {}) : [])]);
     const linked = defined.filter(([name, v]) => typeof v.image === 'string' && !documents.has(name));
-    // An image that is a URL and that the server must read (its size is missing, `inlineImages` embeds it, or the URL names an SVG file) is
-    // fetched here, before the tiles, because an SVG answer is a document and a template has slots that the tiles need (#3566).
-    // The answer is an SVG by its `content-type` or by its first characters, as the map reads it, and it is drawn as an SVG given as text.
-    const fetched = new Map<string, {bytes: Uint8Array; type: string} | Error>();
-    await Promise.all(linked.filter(([name, v]) => named.includes(JSON.stringify(name)) && (!Number(v.width) || !Number(v.height) || o.inlineImages || /\.svgz?([?#]|$)|^data:image\/svg/i.test(v.image))).map(async ([name, v]) => {
-        try {
-            const res = await request('image')(v.image);
-            const bytes = new Uint8Array(await res.arrayBuffer());
-            const type = res.headers.get('content-type') ?? '';
-            const text = bytes.length <= MAX_SVG_BYTES && !/^image\/(?!svg)/i.test(type) ? new TextDecoder().decode(bytes) : '';
-            const svg = text.replace(/^\uFEFF/, '').trimStart();
-            if (/^image\/svg/i.test(type) || /^<(svg\b|\?xml)/i.test(svg)) {
-                if (bytes.length > MAX_SVG_BYTES) throw Object.assign(new Error(`the SVG is larger than ${MAX_SVG_BYTES} bytes`), {status: 413});
-                const at = svg.search(/<svg\b/i);
-                if (at < 0) throw Object.assign(new Error('the answer has no <svg> element'), {status: 415});
-                const image = svg.slice(at);
-                documents.set(name, {image, width: Number(v.width) || undefined, height: Number(v.height) || undefined});
-            } else fetched.set(name, {bytes, type: type || 'image/png'});
-        } catch (cause) { fetched.set(name, cause as Error); }
-    }));
-    builder.setTemplates(Object.fromEntries([...documents].map(([name, v]) => [name, templateSlots(v.image)] as const).filter(([, slots]) => slots.length)));
+    const reads = (v: (typeof linked)[number][1]) => !Number(v.width) || !Number(v.height) || o.inlineImages || /\.svgz?([?#]|$)|^data:image\/svg/i.test(v.image);
+    // An image that the server reads can be a template, and then the tiles are built again (below). That sends no request: each
+    // answer to the builder is kept for this render, since the builder itself keeps only the bytes of the tiles that it built last.
+    // (Without the signal of the caller: an answer that one build gave up on is still the answer for the next one.)
+    if (linked.some(([, v]) => reads(v))) {
+        const tile = request('tile', true), answers = new Map<string, Promise<Response>>();
+        builder.setFetch(async (url, init) => {
+            const key = String(url) + ((init?.headers as Record<string, string> | undefined)?.Range ?? '');
+            let one = answers.get(key);
+            if (!one) answers.set(key, one = tile(url, {...init, signal: undefined}));
+            return (await one).clone();
+        });
+    }
+    const templates = () => Object.fromEntries([...documents].map(([name, v]) => [name, templateSlots(v.image)] as const).filter(([, slots]) => slots.length));
+    builder.setTemplates(templates());
     // The decoded images of one render (tiles, elevation tiles, image sources) hold at most `PIXEL_BUDGET` pixels together, which a
     // view of real tiles does not reach: `maxBytes` counts the compressed bytes, and a small PNG can declare many pixels (#4079).
     // A size that the header declares is counted before the image is decoded; the size of another image (from `decodeImage` of the
@@ -843,6 +837,71 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             tr.groundRange = [Math.min(lo * k, tr.elevation), Math.max(hi * k, tr.elevation)];
         }
     }
+    // Only the images that a feature of the tiles of the view or a pattern names are requested (#5112), each when the first tile
+    // that names it is built. An image that is a URL and that the server must read (its size is missing, `inlineImages` embeds it,
+    // or the URL names an SVG file) is fetched, and an answer that is an SVG by its `content-type` or by its first characters, as
+    // the map reads it, is drawn as an SVG given as text (#3566).
+    const images = new Map<string, {svg: string; width: number; height: number}>();
+    const load = async (imageName: string, v: (typeof linked)[number][1]) => {
+        let got = false;
+        try {
+            let href = v.image, width = Number(v.width) || undefined, height = Number(v.height) || undefined;
+            if (reads(v)) {
+                const res = await request('image')(v.image);
+                const bytes = new Uint8Array(await res.arrayBuffer());
+                const type = res.headers.get('content-type') ?? '';
+                const text = bytes.length <= MAX_SVG_BYTES && !/^image\/(?!svg)/i.test(type) ? new TextDecoder().decode(bytes) : '';
+                const svg = text.replace(/^\uFEFF/, '').trimStart();
+                if (/^image\/svg/i.test(type) || /^<(svg\b|\?xml)/i.test(svg)) {
+                    if (bytes.length > MAX_SVG_BYTES) throw Object.assign(new Error(`the SVG is larger than ${MAX_SVG_BYTES} bytes`), {status: 413});
+                    const at = svg.search(/<svg\b/i);
+                    if (at < 0) throw Object.assign(new Error('the answer has no <svg> element'), {status: 415});
+                    documents.set(imageName, {image: svg.slice(at), width, height});
+                    return;
+                }
+                if (!width || !height || o.inlineImages) {
+                    href = base64(bytes, type || 'image/png');
+                    got = true;
+                    if (!width || !height) {
+                        const px = await builder.decodeImage!(bytes);
+                        width ??= px.width; height ??= px.height;
+                    }
+                    if (!o.inlineImages) href = v.image;
+                }
+            }
+            images.set(imageName, {svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><image href="${escapeXML(href)}" width="${width}" height="${height}" preserveAspectRatio="none"/></svg>`, width: width!, height: height!});
+        } catch (cause) {
+            // An HTTP status that is not successful, or an image that does not decode, leaves the image out. A network failure
+            // (E1163 with the status 0) and a limit of the options (no status) reject, as for the other requests (#3217).
+            if (!got && !(cause as {status?: number})?.status) throw cause;
+            warn(`[map-jr-gl] E1300 the server render draws no image "${imageName}", because ${(cause as Error)?.message ?? cause}. The map loads it in the browser.`);
+        }
+    };
+    const byName = new Map(linked), loads = new Map<string, Promise<void>>();
+    // (`names` is one name, or the names of a `coalesce`, each with the slots of a template.)
+    const use = (names: string) => {
+        for (const part of names.split(IMAGE_OR)) {
+            const name = part.split(VARIANT)[0], v = byName.get(name);
+            if (!v || loads.has(name)) continue;
+            const one = load(name, v);
+            one.catch(() => {}); // (Awaited after the tiles.)
+            loads.set(name, one);
+        }
+    };
+    // (Without the line layers, whose patterns the server does not draw.)
+    const drawn = layers.filter(l => l.type !== 'line' && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom), ids = new Set(drawn.map(l => l.id));
+    const useTile = (ir: TileIR) => {
+        for (const [id, labels] of Object.entries(ir.labels)) if (ids.has(id)) for (const l of labels) {
+            if (l.icon) use(l.icon.name);
+            for (const m of l.text.matchAll(IMAGE_IN_TEXT)) use(m[1]);
+        }
+        for (const [id, b] of Object.entries(ir.layers)) if (ids.has(id.split('\0')[0])) b.pats?.forEach(use);
+    };
+    // Builds each vector tile again, from the same bytes, when an image that is a URL turns out to be a template: the names of its
+    // variants need the slots.
+    const rebuilds: (() => Promise<void>)[] = [];
+    const patterned = drawn.filter(l => l.type !== 'symbol' && l.p.pattern && (l.p.pattern.dd || l.p.pattern.eval(tr.zoom) != null));
+    for (const L of patterned) { const v = L.p.pattern!.dd ? '' : L.p.pattern!.eval(tr.zoom); if (v) use(String(v)); }
     const jobs = Object.entries(style.sources).map(async ([source, src]) => {
         if (!layers.some(l => l.source === source && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom)) return;
         // A `raster-dem` source is loaded for its `hillshade` layers (#3210) and its `color-relief` layers (#647).
@@ -918,7 +977,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
                 return;
             }
             const ask = (url: string, cut?: [number, number, number], again?: boolean) => builder.loadIR({id: req++, source, url, at: [id.z, id.x, id.y], cut, again, z: id.z, overscaled: (id.z >= maxzoom || dz < 0) && Math.floor(tr.zoom), maxZoom: v ? tr.maxZoom : undefined});
-            let ir = await ask(url);
+            let ir = await ask(url), redo = () => ask(url, undefined, true);
             // A vector tile of a `sparse` source that the server does not have (404, or none in a PMTiles archive) is built from
             // its nearest ancestor that the server has, cut to the tile and laid out at the zoom of the tile, as the map does
             // (`standIn` in engine.ts). Each ancestor is requested once for all of its children, within `maxTiles`. An ancestor
@@ -935,10 +994,14 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
                 if (got === null) break;
                 if (got.empty) continue;
                 // (The first child got its cut from the request of the ancestor. Another one is cut from the bytes that the builder keeps.)
-                ir = first ? got : await ask(tileURL(src, ...cut, o.highDensity ? 2 : 1), cut, true).catch(() => ir);
+                const from = () => ask(tileURL(src, ...cut, o.highDensity ? 2 : 1), cut, true);
+                const next = first ? got : await from().catch(() => ir);
+                if (next !== ir) { ir = next; redo = from; }
                 break;
             }
             loaded.set(id.key, ir);
+            useTile(ir);
+            rebuilds.push(async () => { Object.assign(ir, await redo()); });
         }));
         const list = renderItems(tr, ideal, k => loaded.get(k));
         // A raster tile reaches a pixel under its neighbors, and in a turned or tilted view, on 3D terrain and on the globe its
@@ -1055,7 +1118,6 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         if (!shades.length) items.set(source, list);
         if (!pixels) all.push(...list as RenderItem<TileIR>[]);
     });
-    const patterned = layers.filter(l => l.type !== 'symbol' && l.type !== 'line' && l.p.pattern && (l.p.pattern.dd || l.p.pattern.eval(tr.zoom) != null));
     if (style.sprite && (patterned.length || layers.some(l => l.type === 'symbol'))) {
         jobs.push((async () => {
             // (A sprite of several sheets keeps each image: the icons of a sheet with an id other than `default` have the names `id:name`.)
@@ -1077,31 +1139,13 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             sprite = {...loaded[0].one, icons, sheets: loaded.map(({one}) => one)};
         })());
     }
-    const images = new Map<string, {svg: string; width: number; height: number}>();
-    for (const [imageName, v] of linked) if (named.includes(JSON.stringify(imageName)) && !documents.has(imageName)) jobs.push((async () => {
-        let got = false;
-        try {
-            let href = v.image, width = Number(v.width) || undefined, height = Number(v.height) || undefined;
-            const got1 = fetched.get(imageName);
-            if (got1 instanceof Error) throw got1;
-            if (!width || !height || o.inlineImages) {
-                href = got1 ? base64(got1.bytes, got1.type) : await dataURI('image', v.image);
-                got = true;
-                if (!width || !height) {
-                    const px = await builder.decodeImage!(Uint8Array.from(atob(href.slice(href.indexOf(',') + 1)), c => c.charCodeAt(0)));
-                    width ??= px.width; height ??= px.height;
-                }
-                if (!o.inlineImages) href = v.image;
-            }
-            images.set(imageName, {svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><image href="${escapeXML(href)}" width="${width}" height="${height}" preserveAspectRatio="none"/></svg>`, width: width!, height: height!});
-        } catch (cause) {
-            // An HTTP status that is not successful, or an image that does not decode, leaves the image out. A network failure
-            // (E1163 with the status 0) and a limit of the options (no status) reject, as for the other requests (#3217).
-            if (!got && !(cause as {status?: number})?.status) throw cause;
-            warn(`[map-jr-gl] E1300 the server render draws no image "${imageName}", because ${(cause as Error)?.message ?? cause}. The map loads it in the browser.`);
-        }
-    })());
     await Promise.all(jobs);
+    await Promise.all(loads.values());
+    const slotted = templates();
+    if ([...loads.keys()].some(name => Object.hasOwn(slotted, name))) {
+        builder.setTemplates(slotted);
+        await Promise.all(rebuilds.map(f => f()));
+    }
 
     const find = (name: string) => {
         // (An image of `images` or of the style takes the place of an image of the sprite with the same name.)
