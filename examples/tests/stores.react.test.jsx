@@ -1,12 +1,10 @@
 // @vitest-environment happy-dom
 
-// A test of the component stores.jsx, with Vitest, @testing-library/react and happy-dom.
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {cleanup, fireEvent, render, screen} from '@testing-library/react';
 import Stores from '../stores.jsx';
 
-// happy-dom has no WebGL, so the test replaces MapJr with a stub. The stub reads the props that the test checks, and
-// its ref has `moveTo`, as the ref of MapJr has. The other exports of the adapter stay as they are.
+// The stub has the props and the method that the test checks.
 const {moveTo} = vi.hoisted(() => ({moveTo: vi.fn()}));
 vi.mock('@map-jr/map-jr-gl/react', async importOriginal => {
   const {forwardRef, useImperativeHandle} = await import('react');

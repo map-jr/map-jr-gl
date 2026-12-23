@@ -21,7 +21,7 @@ const sizeRow = (start: string) => {
 };
 const entrySizes = (name: string) => ({total: sizeRow(`Page script and worker file of \`${name}\``).bytes});
 const range = (values: number[]) => [Math.min(...values), Math.max(...values)];
-const speedRows = status.speed.rows as {system: string; load: Record<string, number>}[];
+const speedRows = status.speed.rows as {system: string; browser: string; load: Record<string, number>}[];
 const home = {
     sizes: {
         main: entrySizes('@map-jr/map-jr-gl'),
@@ -31,9 +31,8 @@ const home = {
     checks: (status.compatibility as {area: string; passing: number; total: number}[]).map(({area, passing, total}) => ({area, passing, total})),
     speed: {
         date: (status.speed.date as string).slice(0, 10),
-        // The pairs of system and browser of the run, and the systems.
-        rows: speedRows.length,
-        systems: new Set(speedRows.map(row => row.system)).size,
+        // The browsers of the run, which has only systems with a GPU (scripts/status-tables.mjs).
+        browsers: [...new Set(speedRows.map(row => row.browser))].join(' and '),
         // The ratio of the time to idle of Map Jr. GL to that of MapLibre GL JS, the smallest and the largest of the rows.
         loadRatio: range(speedRows.map(row => row.load.mapJr! / row.load.maplibre!)),
     },
@@ -58,13 +57,13 @@ export default defineNuxtConfig({
         site: {
             name: 'Map Jr. GL',
             url: 'https://map-jr.org',
-            description: 'A small, fast map library for the web. It reads MapLibre styles.',
+            description: 'A small, fast map library for the web. It supports MapLibre styles.',
             repository: repositoryUrl,
             version: library.version as string,
             maplibre: {version: status.maplibre as string},
             home,
             sections: nav,
-            // The styles of the switch of /styles (build/styles.ts).
+            // The styles of the demo of /styles (build/styles.ts).
             styles: nav.some(section => section.generated) ? writeStylePages() : [],
         },
     },
@@ -105,16 +104,16 @@ export default defineNuxtConfig({
         experimental: {sqliteConnector: 'native'},
         build: {markdown: {highlight: {theme: {light: 'github-light-default', default: 'github-light-default', dark: 'github-dark-default'},
             // The languages of the fences of docs/. The default list of Nuxt Content has no shell and no Svelte.
-            langs: ['bash', 'css', 'html', 'js', 'json', 'jsx', 'markdown', 'sh', 'shellscript', 'svelte', 'ts', 'vue']}}},
+            langs: ['bash', 'css', 'diff', 'html', 'js', 'json', 'jsx', 'markdown', 'sh', 'shellscript', 'svelte', 'ts', 'vue']}}},
     },
     llms: {
         domain: 'https://map-jr.org',
         title: 'Map Jr. GL',
-        description: 'A small, fast map library for the web. It reads MapLibre styles.',
+        description: 'A small, fast map library for the web. It supports MapLibre styles.',
         // /llms-full.txt has the text of every page. Each page is also at /raw/<page>.md.
         full: {title: 'Complete documentation', description: 'The text of every page of this site in one file.'},
         notes: [
-            'To move a project from MapLibre GL JS, give an agent the prompt at https://map-jr.org/raw/migrate/prompt.md.',
+            'To move a project from MapLibre GL JS, give an agent the prompt of the section "Migrate with a coding agent" at https://map-jr.org/raw/migrate/from-maplibre.md.',
             'The package has the same pages as markdown in node_modules/@map-jr/map-jr-gl/docs/, and AGENTS.md for agents.',
         ],
     },
@@ -134,7 +133,7 @@ export default defineNuxtConfig({
         ],
     },
     icon: {clientBundle: {scan: true}},
-    // The library for the map frames of the recipes and of /play (app/utils/map-frame.ts). The frames run at the origin
+    // The library for the map frames of the example pages and of /play (app/utils/map-frame.ts). The frames run at the origin
     // of the frame host (app/utils/sandbox.ts), so the files need CORS: public/_headers sets the header on the published
     // site, and the rule below in `nuxt dev`.
     routeRules: {'/lib/**': {headers: {'access-control-allow-origin': '*'}}},

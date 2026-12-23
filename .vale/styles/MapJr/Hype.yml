@@ -1,0 +1,20 @@
+extends: existence
+message: "'%s' is sales or chatbot vocabulary. State the fact."
+level: error
+ignorecase: true
+tokens:
+  - blazing(?:ly)?
+  - comprehensive
+  - delve
+  - effortless(?:ly)?
+  - elegant(?:ly)?
+  - first-class
+  - leverag(?:e|es|ing)
+  - obviously
+  - out of the box
+  - powerful
+  - robust
+  - seamless(?:ly)?
+  - simply
+  - under the hood
+  - 'not (?:just|only|merely) [^.,;]{3,40}, but'

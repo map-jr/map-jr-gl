@@ -27,11 +27,11 @@ const installPage = '/guide/getting-started';
 
 // The pages that each group of checks opens, by the number at the start of the name of the group (--only).
 const groupPages = {
-    1: [docsPage], 2: ['/guide/getting-started'], 3: ['/recipes', '/reference', '/guide', '/migrate', '/styles', '/play'], 4: ['/no-such-page'],
+    1: [docsPage], 2: ['/guide/getting-started'], 3: ['/examples', '/reference', '/guide', '/migrate', '/styles', '/play'], 4: ['/no-such-page'],
     5: [docsPage, '/', '/guide/getting-started'], 6: [variantsPage], 7: [installPage], 8: ['/play'], 9: ['/reference/description'],
     10: ['/reference/map'], 11: ['/reference/server'], 12: [installPage, '/reference/server'], 13: ['/reference/map', '/reference/description'],
     14: ['/guide/view-and-camera'], 15: ['/guide/globe', '/guide/view-and-camera', '/play'], 16: ['/reference/map'], 17: ['/play'],
-    18: ['/recipes/query'], 19: ['/', '/llms.txt'], 20: ['/'], 21: ['/'], 22: ['/'], 23: ['/'], 24: ['/'], 25: ['/'], 26: ['/'],
+    18: ['/examples/query'], 19: ['/', '/llms.txt'], 20: ['/'], 21: ['/'], 22: ['/'], 23: ['/'], 24: ['/'], 25: ['/'], 26: ['/'],
     27: ['/styles'], 28: ['/ssr'], 29: [], 30: ['/'],
 };
 const knownPages = [...new Set(Object.values(groupPages).flat())].sort();
@@ -151,7 +151,7 @@ try {
             const cutLinks = await page.locator('aside a').evaluateAll(links => links
                 .filter(link => [link, ...link.querySelectorAll('*')].some(element => element.scrollWidth > element.clientWidth + 1))
                 .map(link => link.textContent.trim()));
-            const linkCount = await page.locator('aside a[href^="/recipes/"]').count();
+            const linkCount = await page.locator('aside a[href^="/examples/"]').count();
             check('docs page: the navigation shows each title without a cut', linkCount > 0 && cutLinks.length === 0, cutLinks.join(', ') || `${await page.locator('aside a').count()} links`);
             check('docs page: the contents list names a heading', await page.getByRole('link', {name: 'MapJr', exact: true}).count() > 0);
             const edit = await page.getByRole('link', {name: 'Edit this page'}).first().getAttribute('href');
@@ -242,18 +242,18 @@ try {
 
     // The pages of the header, and an address with no page.
     await runGroup('3 The pages of the header', async () => {
-        for (const path of ['/recipes', '/reference', '/guide', '/migrate', '/styles', '/play']) {
+        for (const path of ['/examples', '/reference', '/guide', '/migrate', '/styles', '/play']) {
             const {page, problems, close} = await open(path);
             check(`${path}: the page has a heading and no error`, await page.locator('h1').count() === 1 && problems.length === 0, problems.join(' | '));
             await close();
         }
         {
             // The first item of the header leads to the guide and is named for it (#3865), in the bar and in the menu for phones.
-            const wide = await open('/recipes', {width: 1280, height: 800});
+            const wide = await open('/examples', {width: 1280, height: 800});
             const bar = wide.page.getByRole('navigation', {name: 'Site'});
             check('header: the first item is "Guide", and no item is "Docs"', await bar.getByRole('link', {name: 'Guide', exact: true}).count() === 1 && await bar.getByRole('link', {name: 'Docs', exact: true}).count() === 0);
             await wide.close();
-            const phone = await open('/recipes', {width: 390, height: 844});
+            const phone = await open('/examples', {width: 390, height: 844});
             await phone.page.getByRole('button', {name: 'Open the menu'}).click();
             const menu = phone.page.getByRole('dialog');
             await menu.getByRole('link', {name: 'Guide', exact: true}).first().waitFor();
@@ -276,7 +276,7 @@ try {
             const {page, problems, close} = await open(docsPage, {width: 390, height: 844});
             check('phone: no horizontal scroll on a docs page', await overflow(page) <= 0, (await overflow(page)) + ' px');
             await page.getByRole('button', {name: 'Open the menu'}).click();
-            const link = page.getByRole('dialog').getByRole('link', {name: 'The Svelte action and store', exact: true});
+            const link = page.getByRole('dialog').locator('a[href="/reference/svelte"]');
             await link.waitFor();
             await link.click();
             await page.waitForURL('**/reference/svelte');
@@ -446,7 +446,7 @@ try {
             check('package managers: a choice of a code variant does not change the package manager', await shownPm() === 'pnpm', await shownPm());
             await page.locator('aside').getByRole('link', {name: 'Markers and popups', exact: true}).click();
             await page.waitForURL('**' + variantsPage);
-            await page.locator('aside').getByRole('link', {name: 'Getting started', exact: true}).click();
+            await page.locator('aside').getByRole('link', {name: 'Quick start', exact: true}).click();
             await page.waitForURL('**' + installPage);
             await group.waitFor();
             // waitForURL can return before the page of the new URL is rendered, so the check waits for the value it reads
@@ -716,10 +716,10 @@ try {
         }
     });
 
-    // The map of a recipe and its editor (#1121), and /play, in each browser of --browsers. The map runs in a sandboxed
+    // The map of an example page and its editor (#1121), and /play, in each browser of --browsers. The map runs in a sandboxed
     // frame (app/utils/map-frame.ts); the checks look for its canvas, which the map makes before the style loads, so
     // they do not need other hosts.
-    await runGroup('15 The map of a recipe and its editor', async () => {
+    await runGroup('15 The map of an example page and its editor', async () => {
         for (const engine of editorBrowsers) {
             const own = engine === 'chromium' ? browser : await launchOther(playwright[engine], `editor and /play in ${engine}`);
             if (!own) continue;
@@ -765,22 +765,22 @@ try {
                 const unrun = small.locator('.live-example [role="tablist"]').first().getByRole('tab', {name: 'Vue', exact: true});
                 await unrun.click();
                 const other = await footer();
-                check(`${engine}: recipe: at ${width} the line under the map fits for a variant that does not run`, fits(other), JSON.stringify(other));
+                check(`${engine}: example: at ${width} the line under the map fits for a variant that does not run`, fits(other), JSON.stringify(other));
                 if (screenshots) { const file = `${screenshots}-live-example-vue-${width}.png`; await small.locator('.live-example').first().screenshot({path: file}); console.log('screenshot', file); }
                 await small.locator('.live-example [role="tablist"]').first().getByRole('tab').first().click();
                 const code = await height('.live-example > div:last-child');
                 const reading = await footer();
-                check(`${engine}: recipe: at ${width} the line under the map fits while reading`, fits(reading), JSON.stringify(reading));
+                check(`${engine}: example: at ${width} the line under the map fits while reading`, fits(reading), JSON.stringify(reading));
                 if (screenshots) { const file = `${screenshots}-live-example-reading-${width}.png`; await small.locator('.live-example').first().screenshot({path: file}); console.log('screenshot', file); }
                 await small.getByRole('button', {name: 'Edit the Map Jr code'}).click();
                 await small.locator('.live-example .cm-content').waitFor();
                 const editing = await height('.live-example .code-editor');
                 const edited = await footer();
-                check(`${engine}: recipe: at ${width} the line under the map fits while editing`, fits(edited), JSON.stringify(edited));
+                check(`${engine}: example: at ${width} the line under the map fits while editing`, fits(edited), JSON.stringify(edited));
                 if (screenshots) { const file = `${screenshots}-live-example-editing-${width}.png`; await small.locator('.live-example').first().screenshot({path: file}); console.log('screenshot', file); }
                 await small.getByRole('button', {name: 'Close the editor'}).click();
                 const closed = await height('.live-example > div:last-child');
-                check(`${engine}: recipe: at ${width} the editor has the height of the code`, editing === code && closed === code, `code ${code}, editor ${editing}, after closing ${closed}`);
+                check(`${engine}: example: at ${width} the editor has the height of the code`, editing === code && closed === code, `code ${code}, editor ${editing}, after closing ${closed}`);
                 // The variants differ in height, and a click on a tab keeps the tab bar where it was on the screen. The
                 // place is read when the map frame shows the map of the code that it runs and has the height of its
                 // document, and the page has drawn twice since: the page holds the tab bar when it draws, and a loaded
@@ -806,7 +806,7 @@ try {
                     const panel = await height('.live-example .code-variant:visible');
                     moves.push(`${(await tab.textContent()).trim()} ${panel} px, bar ${await top() - start}`);
                 }
-                check(`${engine}: recipe: at ${width} a click on a variant tab does not move the tab bar`, moves.every(move => move.endsWith('bar 0')), moves.join('; '));
+                check(`${engine}: example: at ${width} a click on a variant tab does not move the tab bar`, moves.every(move => move.endsWith('bar 0')), moves.join('; '));
                 // The same with the arrow keys: the keydown that chooses the tab must not end the hold of the tab bar (#3657).
                 await bar.getByRole('tab').first().click();
                 await drawn();
@@ -817,7 +817,7 @@ try {
                     await drawn();
                     keyMoves.push(`${(await bar.getByRole('tab', {selected: true}).textContent()).trim()} bar ${await top() - keyStart}`);
                 }
-                check(`${engine}: recipe: at ${width} a variant tab chosen with an arrow key does not move the tab bar`, keyMoves.every(move => move.endsWith('bar 0')), keyMoves.join('; '));
+                check(`${engine}: example: at ${width} a variant tab chosen with an arrow key does not move the tab bar`, keyMoves.every(move => move.endsWith('bar 0')), keyMoves.join('; '));
                 // The map frame grows 120 px under its map more than 2 s after the click, as when the messages of its code
                 // come late, and then the page changes size after a scroll by a script (#1659).
                 const grow = (selector, size) => small.evaluate(async ({selector, size}) => {
@@ -833,7 +833,7 @@ try {
                 await small.waitForTimeout(2500);
                 await grow('.live-example .map-frame', 120);
                 const late = await top();
-                check(`${engine}: recipe: at ${width} the tab bar stays in place when the map frame grows 2.5 s after a click on a tab`, late === held, `${held} -> ${late}`);
+                check(`${engine}: example: at ${width} the tab bar stays in place when the map frame grows 2.5 s after a click on a tab`, late === held, `${held} -> ${late}`);
                 // (The map frame runs the Map Jr code for Vue too, so this click changes no frame.)
                 await bar.getByRole('tab', {name: 'Vue', exact: true}).click();
                 await drawn();
@@ -843,7 +843,7 @@ try {
                     return Math.round(scrollY);
                 });
                 const after = await grow('main', 50);
-                check(`${engine}: recipe: at ${width} a scroll after a click on a tab is not undone when the page changes size`, after === scrolled, `${scrolled} -> ${after}`);
+                check(`${engine}: example: at ${width} a scroll after a click on a tab is not undone when the page changes size`, after === scrolled, `${scrolled} -> ${after}`);
                 await sized.close();
             }
 
@@ -852,42 +852,45 @@ try {
             // The frame starts its map when it comes into view, and the example is below the first screen of the guide.
             await page.locator('.live-example .map-frame').first().scrollIntoViewIfNeeded();
             const frame = page.frameLocator('.live-example iframe');
-            check(`${engine}: recipe: the map of the Map Jr code starts`, await shown(frame.locator('#map canvas').first()));
+            check(`${engine}: example: the map of the Map Jr code starts`, await shown(frame.locator('#map canvas').first()));
             // The stylesheet of the frame styles the buttons of the example code and not the buttons of the map controls (#1355).
             const controlButton = frame.locator('.map-jr-ctrl-group button').first();
-            check(`${engine}: recipe: a button of a map control has no margin, padding or border from the frame`, await shown(controlButton) && await controlButton.evaluate(button => {
+            check(`${engine}: example: a button of a map control has no margin, padding or border from the frame`, await shown(controlButton) && await controlButton.evaluate(button => {
                 const style = getComputedStyle(button);
                 return [style.marginLeft, style.marginBottom, style.paddingTop, style.paddingLeft, style.borderTopWidth].every(value => value === '0px');
             }));
             const before = await loaded();
-            check(`${engine}: recipe: the page loads no code of the editor before "Edit"`, !before.editor, `${(before.bytes / 1024).toFixed(1)} KB of scripts`);
+            check(`${engine}: example: the page loads no code of the editor before "Edit"`, !before.editor, `${(before.bytes / 1024).toFixed(1)} KB of scripts`);
             await page.getByRole('button', {name: 'Edit the Map Jr code'}).click();
             const editor = page.locator('.live-example .cm-content');
             await shown(editor);
             const after = await loaded();
-            check(`${engine}: recipe: "Edit" loads the editor`, after.editor, `${((after.bytes - before.bytes) / 1024).toFixed(1)} KB more`);
+            check(`${engine}: example: "Edit" loads the editor`, after.editor, `${((after.bytes - before.bytes) / 1024).toFixed(1)} KB more`);
 
             const code = await page.locator('.live-example .code-variant[data-variant="main"] pre').first().textContent();
-            await replace(editor, code + "\ndocument.body.append(Object.assign(document.createElement('output'), {id: 'edited'}));\n");
+            await replace(editor, code + "\ndocument.body.append(Object.assign(document.createElement('output'), {id: 'edited', textContent: 'zoom 3 · ©'}));\n");
             await page.getByRole('button', {name: 'Run', exact: true}).click();
-            check(`${engine}: recipe: a changed example runs`, await shown(frame.locator('#edited'), 'attached') && await frame.locator('#map canvas').count() > 0);
+            check(`${engine}: example: a changed example runs`, await shown(frame.locator('#edited'), 'attached') && await frame.locator('#map canvas').count() > 0);
+            // The document of the frame has to name its character set, or "·" shows as "Â·".
+            const edited = await frame.locator('#edited').textContent();
+            check(`${engine}: example: the frame shows characters outside ASCII`, edited === 'zoom 3 · ©', edited);
             // On a page of its own, so that the later checks keep the page and the editor of the guide to the globe. The
             // example "fit" is the first of the two live examples of the guide to the view.
             const fitPage = await context.newPage();
             await fitPage.goto(base + '/guide/view-and-camera', {waitUntil: 'load'});
             await fitPage.locator('.live-example .map-frame').first().scrollIntoViewIfNeeded();
             const ownButton = fitPage.frameLocator('.live-example iframe').first().getByRole('button', {name: 'Show all landings'});
-            check(`${engine}: recipe: a button of the example code keeps the style of the frame`, await shown(ownButton) && await ownButton.evaluate(button => {
+            check(`${engine}: example: a button of the example code keeps the style of the frame`, await shown(ownButton) && await ownButton.evaluate(button => {
                 const style = getComputedStyle(button);
                 return style.marginLeft === '12px' && style.paddingLeft === '10px' && style.borderTopWidth === '1px';
             }));
             await fitPage.close();
-            check(`${engine}: recipe: no error of the page`, problems.length === 0, problems.join(' | '));
+            check(`${engine}: example: no error of the page`, problems.length === 0, problems.join(' | '));
             await replace(editor, "import {createMap} from '@map-jr/map-jr-gl';\nconst map = createMap(;\n");
             await page.keyboard.press('ControlOrMeta+Enter');
             const log = page.locator('.live-example [role="log"]');
             const logged = await shown(log) ? await log.textContent() : '';
-            check(`${engine}: recipe: an error of the code shows as text below the map, with its line`, /SyntaxError/.test(logged) && /line 2/.test(logged), logged.trim());
+            check(`${engine}: example: an error of the code shows as text below the map, with its line`, /SyntaxError/.test(logged) && /line 2/.test(logged), logged.trim());
             problems.length = 0;
 
             // /play keeps the code and the view in the address, and a copied address shows both again.
@@ -1053,8 +1056,8 @@ try {
             await page.keyboard.press('End');
             check(`${engine}: /play: End gives the editor 80% of the width`, await grabber.getAttribute('aria-valuenow') === '80' && Math.abs((await sizes()).editor - 0.8 * 1440) <= 3);
             // The split stays while the visitor moves around the site.
-            await page.locator('header a[href="/recipes"]').first().click();
-            await page.waitForURL('**/recipes');
+            await page.locator('header a[href="/examples"]').first().click();
+            await page.waitForURL('**/examples');
             await page.goBack();
             await page.locator('.code-editor').waitFor({timeout: 30000});
             check(`${engine}: /play: the split stays after a visit to another page`, await grabber.getAttribute('aria-valuenow') === '80');
@@ -1207,8 +1210,8 @@ try {
     // The raw Markdown of a page is the file of docs/.
     await runGroup('18 The raw Markdown of a page is the file of docs/', async () => {
         {
-            const raw = await fetch(base + '/raw/recipes/query.md').then(response => response.text());
-            check('/raw/recipes/query.md: equals docs/recipes/query.md', raw === readFileSync(new URL('../../docs/recipes/query.md', import.meta.url), 'utf8'));
+            const raw = await fetch(base + '/raw/examples/query.md').then(response => response.text());
+            check('/raw/examples/query.md: equals docs/examples/query.md', raw === readFileSync(new URL('../../docs/examples/query.md', import.meta.url), 'utf8'));
         }
     });
 
@@ -1217,20 +1220,20 @@ try {
         {
             const text = async path => { const response = await fetch(base + path); return {status: response.status, body: await response.text()}; };
             const llms = await text('/llms.txt');
-            check('/llms.txt: answers with the title and a link to the raw prompt', llms.status === 200 && llms.body.startsWith('# Map Jr. GL') && llms.body.includes('/raw/migrate/prompt.md'), String(llms.status));
+            check('/llms.txt: answers with the title and a link to the raw prompt', llms.status === 200 && llms.body.startsWith('# Map Jr. GL') && llms.body.includes('/raw/migrate/from-maplibre.md'), String(llms.status));
             const full = await text('/llms-full.txt');
-            check('/llms-full.txt: answers with the text of the pages', full.status === 200 && full.body.length > 100000 && full.body.includes('Migration prompt'), `${full.status}, ${full.body.length} characters`);
-            const prompt = await text('/raw/migrate/prompt.md');
-            const source = readFileSync(new URL('../../docs/migrate/prompt.md', import.meta.url), 'utf8');
-            check('/raw/migrate/prompt.md: equals docs/migrate/prompt.md', prompt.body === source);
-            const block = /^```[^\n]*\n([\s\S]*?)\n```$/m.exec(source)?.[1] ?? '';
-            check('docs/migrate/prompt.md: the prompt is between 2,000 and 8,000 characters (about 2,000 tokens at most)', block.length >= 2000 && block.length <= 8000, `${block.length} characters`);
+            check('/llms-full.txt: answers with the text of the pages', full.status === 200 && full.body.length > 100000 && full.body.includes('Migrate with a coding agent'), `${full.status}, ${full.body.length} characters`);
+            const prompt = await text('/raw/migrate/from-maplibre.md');
+            const source = readFileSync(new URL('../../docs/migrate/from-maplibre.md', import.meta.url), 'utf8');
+            check('/raw/migrate/from-maplibre.md: equals docs/migrate/from-maplibre.md', prompt.body === source);
+            const block = /^```text\n([\s\S]*?)\n```$/m.exec(source)?.[1] ?? '';
+            check('docs/migrate/from-maplibre.md: the prompt is between 1,000 and 4,000 characters (about 1,000 tokens at most)', block.length >= 1000 && block.length <= 4000, `${block.length} characters`);
 
             // The clipboard needs its own context with the permission, and a page of its own.
             const context = await browser.newContext({viewport: {width: 1440, height: 900}});
             await context.grantPermissions(['clipboard-read', 'clipboard-write'], {origin: base});
             const page = await context.newPage();
-            await page.goto(base + '/recipes/query', {waitUntil: 'networkidle'});
+            await page.goto(base + '/examples/query', {waitUntil: 'networkidle'});
             // What the button did: a tab that it opened (its fallback when the copy fails) and the warning that it wrote.
             const events = [];
             context.on('page', opened => events.push('opened a tab: ' + opened.url()));
@@ -1248,7 +1251,7 @@ try {
                 const last = await page.evaluate(() => window.__lastClipboard ?? null);
                 return {ok: arrived, detail: arrived ? `${expected.length} characters in ${Date.now() - started} ms` : `the clipboard has ${last === null ? 'no read' : last.length + ' characters'} after ${Date.now() - started} ms; ${events.join(' | ') || 'the button did nothing visible'}`};
             };
-            const first = await copy('Copy page as markdown', readFileSync(new URL('../../docs/recipes/query.md', import.meta.url), 'utf8'));
+            const first = await copy('Copy page as markdown', readFileSync(new URL('../../docs/examples/query.md', import.meta.url), 'utf8'));
             check('"Copy page as markdown" copies the file of docs/', first.ok, first.detail);
             // The labels change back after two seconds. The second click waits for that, so that a render of the buttons
             // cannot fall between its press and its release.
@@ -1256,7 +1259,7 @@ try {
             check('"Copied" changes back to "Copy page as markdown"', reverted);
             const second = await copy('Copy migration prompt', block);
             check('"Copy migration prompt" copies the block of the prompt', second.ok, second.detail);
-            // The section on the compat entry of the home page has the button "Copy prompt" of the install block (#3867).
+            // The section on the compat entry of the home page has the button "Copy prompt" (#3867).
             await page.goto(base + '/', {waitUntil: 'load'});
             const home = await copy('Copy prompt', block);
             check('home page: "Copy prompt" of the compat section copies the block of the prompt', home.ok && await page.locator('[data-home-section="compat"] [data-home-copy-prompt]').count() === 1, home.detail);
@@ -1347,7 +1350,7 @@ try {
             }, null, {timeout: 20000}).then(() => true, () => false);
             check('home page: the switch of the section Flights sets a live source with the credit of adsb.lol and the planes of the replay', flights);
             const flightCode = await page.locator('[data-home-code]').textContent();
-            check('home page: the code of the section Flights shows the sources and leaves out the data', flightCode.includes('data: {planes, focus, path, tracks}') && flightCode.includes('live: {glide: 1000, extrapolate: 3000}') && !flightCode.includes('coordinates'));
+            check('home page: the code of the section Flights shows the sources and leaves out the data', flightCode.includes('data: {planes, focus}') && flightCode.includes('live: {glide: 1000, extrapolate: 3000, trail: {positions: 90}}') && !flightCode.includes('coordinates'));
             // A plane in the view, once the camera has reached New York: the first one that the map draws at its point.
             await page.waitForFunction(() => Math.abs(document.querySelector('[data-home-map]').__homeMap.state.get().view.zoom - 7.6) < 0.05, null, {timeout: 15000}).catch(() => {});
             const plane = await page.evaluate(async () => {
@@ -1544,7 +1547,7 @@ try {
             const toggleBox = await toggle.boundingBox();
             const imageBox = await previews.locator('figure[data-scheme="light"] img').boundingBox();
             check('home page at 375 px: the toggle of the scheme is over the picture', !!toggleBox && !!imageBox && toggleBox.x >= imageBox.x && toggleBox.y >= imageBox.y && toggleBox.x + toggleBox.width <= imageBox.x + imageBox.width && toggleBox.y + toggleBox.height <= imageBox.y + imageBox.height, JSON.stringify({toggleBox, imageBox}));
-            check('home page at 375 px: the toggle has a name and "light" is pressed', await toggle.getByRole('group', {name: 'Color scheme of the picture'}).count() === 1 && await pressed('light') && !await pressed('dark'));
+            check('home page at 375 px: the toggle has a name and "light" is pressed', await toggle.getByRole('group', {name: 'Color scheme of the image'}).count() === 1 && await pressed('light') && !await pressed('dark'));
             const fetched = await page.evaluate(() => performance.getEntriesByType('resource').map(entry => new URL(entry.name).pathname).filter(path => path.startsWith('/home/style-')));
             check('home page at 375 px: the dark picture is not fetched before it is chosen', !fetched.some(path => path.endsWith('-dark.svg')), fetched.join(', '));
             await toggle.getByRole('button', {name: 'dark'}).click();
@@ -1725,9 +1728,9 @@ try {
             const {page, close} = await open('/', {init});
             await page.waitForFunction(() => document.querySelector('[data-home-map]')?.dataset.mapState === 'error' || document.querySelector('.map-jr-unavailable'), null, {timeout: 30000}).catch(() => {});
             check('home page without WebGL 2: the SVG of the first paint stays', await page.locator('svg[data-map-jr-ssr]').count() > 0);
-            check('home page without WebGL 2: the page still shows its text', await page.locator('h1').first().isVisible() && await page.getByRole('link', {name: 'Read the guide'}).first().isVisible());
+            check('home page without WebGL 2: the page still shows its text', await page.locator('h1').first().isVisible() && await page.getByRole('link', {name: 'Get started'}).first().isVisible());
             await page.evaluate(() => document.querySelector('[data-home-section="features"]').scrollIntoView({block: 'start'}));
-            check('home page without WebGL 2: a section still scrolls into view', await page.getByRole('heading', {name: 'What the library has built in'}).isVisible());
+            check('home page without WebGL 2: a section still scrolls into view', await page.getByRole('heading', {name: 'What you can build'}).isVisible());
             await close();
         }
     });
@@ -1762,8 +1765,8 @@ try {
         }
     });
 
-    // The section /styles, written from the other repositories at build (build/styles.ts, #1129). /styles is one map
-    // with a switch of the style and of the color scheme, and the address keeps the choice (#1523).
+    // The section /styles, written from the other repositories at build (build/styles.ts, #1129). /styles has a demo:
+    // one map with the settings of the chosen style, and the address keeps the choices (#1523, #5039).
     await runGroup('27 The section /styles', async () => {
         {
             const {page, close} = await open('/styles');
@@ -1794,38 +1797,51 @@ try {
                 const styles = await open('/styles', {width, height});
                 const {page} = styles;
                 await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], {origin: base});
-                const maps = await page.locator('[data-style-switch] [data-map-state]').count();
+                const map = page.locator('[data-style-demo] [data-map-state]');
+                const maps = await map.count();
                 check(`${at}: one map`, maps === 1, String(maps));
-                const map = page.locator('[data-style-switch] [data-map-state]');
-                // A style that reads `color-scheme`: the scheme buttons switch it and the address keeps it.
-                // Elevation is the first style, which /styles shows without a query.
-                await page.locator('[data-scheme-button="dark"]').click();
-                await page.waitForURL(/style=elevation&scheme=dark/, {waitUntil: 'commit'});
-                check(`${at}: the buttons choose elevation in dark`, await map.getAttribute('data-style') === 'elevation' && await map.getAttribute('data-color-scheme') === 'dark',
-                    `${await map.getAttribute('data-style')} ${await map.getAttribute('data-color-scheme')}`);
-                check(`${at}: the field shows the URL of the chosen style`, await page.locator('[data-style-url] input, input[data-style-url]').first().inputValue() === 'https://styles.map-jr.org/1/elevation.json');
-                await page.locator('[data-copy-url]').click();
+                check(`${at}: the address stays as it is until a choice`, new URL(page.url()).search === '', page.url());
+                const cards = await page.locator('[data-style-button] img').evaluateAll(images => images.map(image => image.getAttribute('src')));
+                const missing = [];
+                for (const src of cards) if (!(await fetch(base + src)).ok) missing.push(src);
+                check(`${at}: a card with an image for each of the six styles`, cards.length === 6 && !missing.length, `${cards.length} cards, missing: ${missing.join(' ')}`);
+                // (A map whose style changes twice before its first `load` can stay without `idle`: #5124.)
+                if (withMap) await page.locator('[data-style-demo] [data-map-state="idle"]').waitFor({timeout: 60000}).catch(() => {});
+                // Elevation is the first style, which /styles shows without a query. Each setting reaches the map, the
+                // code and the address.
+                const setting = name => page.locator(`[data-style-settings] [data-setting="${name}"]`);
+                await setting('color-scheme').locator('[data-choice="dark"]').click();
+                await setting('contours').locator('button').click();
+                await setting('elevation-unit').locator('[data-choice="m"]').click();
+                await page.waitForURL(/elevation-unit=m/, {waitUntil: 'commit'});
+                const query = Object.fromEntries(new URL(page.url()).searchParams);
+                check(`${at}: the address keeps the settings`, query.style === 'elevation' && query.scheme === 'dark' && query.contours === 'false' && query['elevation-unit'] === 'm', JSON.stringify(query));
+                check(`${at}: the map has the settings`, await map.getAttribute('data-color-scheme') === 'dark' && await map.getAttribute('data-global-state') === '{"elevation-unit":"m","contours":false}',
+                    `${await map.getAttribute('data-color-scheme')} ${await map.getAttribute('data-global-state')}`);
+                await page.locator('[data-style-code] [data-code-variant="main"]').click();
+                const code = page.locator('[data-style-code] pre');
+                const main = await code.innerText();
+                check(`${at}: the code has the settings`, main.includes("style: 'https://styles.map-jr.org/1/elevation.json'") && main.includes("colorScheme: 'dark'") && main.includes("globalState: {'elevation-unit': 'm', contours: false}"), main);
+                await page.locator('[data-style-code] [data-code-variant="vue"]').click();
+                const vue = await code.innerText();
+                check(`${at}: the variant Vue of the code has the settings`, vue.includes('color-scheme="dark"') && vue.includes(`:global-state="{'elevation-unit': 'm', contours: false}"`), vue);
+                await page.locator('[data-copy-code]').click();
+                // The copy ends after the click: the page says when.
+                const said = await page.locator('[data-style-demo] [role="status"]', {hasText: 'The code was copied.'}).waitFor({state: 'attached', timeout: 5000}).then(() => true, () => false);
+                check(`${at}: a live status says that the code was copied`, said);
                 const copied = await page.evaluate(() => navigator.clipboard.readText());
-                check(`${at}: the copy button copies the URL of the chosen style`, copied === 'https://styles.map-jr.org/1/elevation.json', copied);
-                const said = await page.locator('[data-copy-status]').textContent();
-                check(`${at}: a live status says that the URL was copied`, said === 'The URL was copied.', said);
-                await page.locator('[data-library-button="maplibre"]').click();
-                const maplibre = await page.locator('[data-style-url] input, input[data-style-url]').first().inputValue();
-                await page.locator('[data-copy-url]').click();
-                const copiedMaplibre = await page.evaluate(() => navigator.clipboard.readText());
-                check(`${at}: the switch shows and copies the URL for MapLibre GL JS`, maplibre === 'https://styles.map-jr.org/1/maplibre/elevation.json' && copiedMaplibre === maplibre, `${maplibre} ${copiedMaplibre}`);
-                await page.locator('[data-library-button="map-jr"]').click();
-                const details = await page.locator('[data-style-details]').innerText();
-                check(`${at}: the details name the global state and the sources of the style`, /color-scheme/.test(details) && /Attribution/.test(details), details.slice(0, 200));
-                // A style that does not read `color-scheme` has its scheme buttons off.
+                check(`${at}: the copy button copies the code`, copied.includes("import {MapJr} from '@map-jr/map-jr-gl/vue';") && copied.includes('color-scheme="dark"'), copied);
+                // The controls are those of the properties that the style reads.
+                await page.locator('[data-style-button="elevation-satellite"]').click();
+                check(`${at}: Elevation Satellite has the settings of its images and no contour lines`, await setting('imagery').count() === 1 && await setting('overlay').count() === 1 && await setting('contours').count() === 0);
                 await page.locator('[data-style-button="openfreemap-liberty"]').click();
                 await page.waitForURL(/style=openfreemap-liberty/, {waitUntil: 'commit'});
-                check(`${at}: the address has no scheme for a style without color-scheme`, !new URL(page.url()).searchParams.has('scheme'), page.url());
-                check(`${at}: the scheme buttons are off for openfreemap-liberty`, await page.locator('[data-scheme-button="dark"]').isDisabled());
+                check(`${at}: the address has only the style for a style without settings`, new URL(page.url()).search === '?style=openfreemap-liberty', page.url());
+                check(`${at}: openfreemap-liberty has no control of the global state`, await page.locator('[data-style-settings] [data-setting]').count() === 0);
                 const wide = await overflow(page);
                 check(`${at}: no horizontal scroll`, wide <= 0, String(wide));
                 if (withMap) {
-                    const idle = await page.locator('[data-style-switch] [data-map-state="idle"][data-style="openfreemap-liberty"]').waitFor({timeout: 90000}).then(() => true, () => false);
+                    const idle = await page.locator('[data-style-demo] [data-map-state="idle"][data-style="openfreemap-liberty"]').waitFor({timeout: 90000}).then(() => true, () => false);
                     check(`${at}: the map of the chosen style reaches idle`, idle);
                     check(`${at}: no failed request and no error`, styles.problems.length === 0, styles.problems.join(' | '));
                 }
@@ -1833,12 +1849,19 @@ try {
             }
 
             // A link opens the view that it names.
-            for (const [path, style, scheme] of [['/styles?style=elevation&scheme=dark', 'elevation', 'dark']]) {
+            {
+                const path = '/styles?style=elevation-satellite&scheme=dark&imagery=night';
                 const {page, close} = await open(path);
-                const map = page.locator('[data-style-switch] [data-map-state]');
-                await page.waitForFunction(name => document.querySelector('[data-style-switch] [data-map-state]')?.getAttribute('data-style') === name, style, {timeout: 10000}).catch(() => {});
-                const shown = `${new URL(page.url()).pathname}${new URL(page.url()).search} ${await map.getAttribute('data-style')} ${await map.getAttribute('data-color-scheme')}`;
-                check(`${path} opens /styles with ${style}${scheme ? ' in ' + scheme : ''}`, new URL(page.url()).pathname === '/styles' && await map.getAttribute('data-style') === style && (!scheme || await map.getAttribute('data-color-scheme') === scheme), shown);
+                const map = page.locator('[data-style-demo] [data-map-state]');
+                await page.locator('[data-style-demo] [data-style="elevation-satellite"]').waitFor({timeout: 10000}).catch(() => {});
+                const shown = [new URL(page.url()).pathname + new URL(page.url()).search, await map.getAttribute('data-style'), await map.getAttribute('data-color-scheme'), await map.getAttribute('data-global-state')].join(' ');
+                check(`${path} opens the demo with these settings`, shown === `${path} elevation-satellite dark {"imagery":"night"}`, shown);
+                // A link of the table shows the style on the map, and the page scrolls to the map.
+                await page.locator('main table a[href="/styles?style=elevation-atlas"]').click();
+                await page.locator('[data-style-demo] [data-style="elevation-atlas"]').waitFor({timeout: 10000}).catch(() => {});
+                await page.waitForFunction(() => { const top = document.querySelector('[data-style-demo]').getBoundingClientRect().top; return top >= 0 && top < 200; }, undefined, {timeout: 5000}).catch(() => {});
+                const top = await page.locator('[data-style-demo]').evaluate(demo => demo.getBoundingClientRect().top);
+                check('/styles: a link of the table shows the style on the map', await map.getAttribute('data-style') === 'elevation-atlas' && top >= 0 && top < 200, `${await map.getAttribute('data-style')}, the demo is at ${top} px`);
                 await close();
             }
         }

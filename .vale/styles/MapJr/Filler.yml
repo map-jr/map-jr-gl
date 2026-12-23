@@ -1,0 +1,28 @@
+extends: substitution
+message: "Use '%s' instead of '%s'."
+level: error
+ignorecase: true
+swap:
+  in order to: to
+  in place of: instead of
+  is able to: can
+  it is possible to: you can
+  at the same time as: with
+  the fact that: that
+  has the shape of: is
+  has no effect on: does not change
+  in the same way: (cut it)
+  as follows: (cut it)
+  allows you to: lets you
+  utili[sz]e: use
+  prior to: before
+  (?:gives?|gets?|hands?|buys?) you: (say what the thing is or does)
+  applications?: app
+  (?:in|at) the event (?:of|that): if
+  has the ability to: can
+  is used to: (say what it does)
+  a large number of: many
+  '(?:please )?note that': (cut it)
+  keep in mind that: (cut it)
+  make sure (?:to|that): (cut it)
+  at once: (cut it, or say 'immediately', 'with no transition' or 'together')

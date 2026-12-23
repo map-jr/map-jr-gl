@@ -1,248 +1,74 @@
-# From MapLibre GL JS
+# Move from MapLibre GL JS
 
-The entry `@map-jr/map-jr-gl/maplibre-compat` has the API of MapLibre GL JS 6: `new Map({...})`, `map.on(...)`,
-`map.addLayer(...)`, the controls, `Marker` and `Popup`. To migrate an application, change its imports and the calls
-that this page lists. The page is written for an application that uses MapLibre GL JS 6.
+The MapLibre compat entry, `@map-jr/map-jr-gl/maplibre-compat`, uses the same API as MapLibre GL JS 6. Your styles,
+layers, markers and event handlers stay as they are. You change the imports, add `await` to the queries, and replace the
+few calls that work in another way.
 
-## Steps
+A coding agent can do this work. See [Migrate with a coding agent](#migrate-with-a-coding-agent) to copy a prompt for
+it.
 
-1. Install the package.
+## Change the imports
 
-   ```sh
-   npm install @map-jr/map-jr-gl
-   ```
-
-2. Change the name of the module in each import. An import of all names (`import * as maplibregl from …`) and a
-   default import change in the same way.
-
-   Before:
-
-   ```js
-   import {Map, Marker, Popup} from 'maplibre-gl';
-   ```
-
-   After:
-
-   ```js
-   import {Map, Marker, Popup} from '@map-jr/map-jr-gl/maplibre-compat';
-   ```
-
-3. Remove the CSS file and the worker file of MapLibre GL JS. The library adds its own styles and loads its own
-   worker file. See [Loading](../guide/loading.md) for a page with a Content Security Policy or files on a CDN.
-
-   Before:
-
-   ```js
-   import {Map, setWorkerUrl} from 'maplibre-gl';
-   import 'maplibre-gl/dist/maplibre-gl.css';
-   import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
-
-   setWorkerUrl(workerUrl);
-   ```
-
-   After:
-
-   ```js
-   import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
-   ```
-
-4. Add `await` to each call of `queryRenderedFeatures` and `querySourceFeatures`. See
-   [Queries return a promise](#queries-return-a-promise) for what the result holds without `await`.
-
-   Before:
-
-   ```js
-   import {Map} from 'maplibre-gl';
-
-   const map = new Map({
-     container: 'map',
-     style: 'https://styles.map-jr.org/1/elevation-zero.json',
-   });
-   map.on('click', event => {
-     const features = map.queryRenderedFeatures(event.point, {
-       layers: ['building'],
-     });
-     console.log(features);
-   });
-   ```
-
-   After:
-
-   ```js
-   import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
-
-   const map = new Map({
-     container: 'map',
-     style: 'https://styles.map-jr.org/1/elevation-zero.json',
-   });
-   map.on('click', async event => {
-     const features = await map.queryRenderedFeatures(event.point, {
-       layers: ['building'],
-     });
-     console.log(features);
-   });
-   ```
-
-5. Create the map with `strict: true`, and run your application. With `strict: true`, an option or a call that the
-   map cannot carry out throws an error, so the application stops where it relies on one: see
-   [`strict`](../reference/maplibre-compat.md#strict). Remove `strict: true` after the migration.
-
-   ```js
-   import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
-
-   const map = new Map({
-     container: 'map',
-     style: 'https://styles.map-jr.org/1/elevation-zero.json',
-     strict: true,
-   });
-   ```
-
-6. Compare the properties of your style, the options of your map and the calls of your code with
-   [What is not available](#what-is-not-available). A property that the map does not read has no effect.
-
-7. If a wrapper or a plugin imports `maplibre-gl` itself, set an alias for that name: see
-   [Wrappers and plugins](wrappers.md).
-
-## Names that change
-
-| MapLibre GL JS | Map Jr. GL | Notes |
-|---|---|---|
-| `'maplibre-gl'` | `'@map-jr/map-jr-gl/maplibre-compat'` | It exports `Map`, `Marker`, `Popup`, the control classes, `LngLat`, `LngLatBounds`, `Point`, `addProtocol` and `setWorkerUrl`, and a default export with the same names. |
-| Other exports, such as `addSourceType` and `setNow` | None | An import of a name that the entry does not export fails when the application is built. |
-| `maplibre-gl/dist/maplibre-gl.css` | None | The map adds its styles to the page. |
-| `setWorkerUrl(url)`, `workerUrl` of react-map-gl | None | A URL of the worker file of MapLibre GL JS is ignored. |
-| `map.queryRenderedFeatures(...)` | `await map.queryRenderedFeatures(...)` | The arguments and the features are the same. |
-| `map.querySourceFeatures(...)` | `await map.querySourceFeatures(...)` | The arguments and the features are the same. |
-| `map.getCanvas().toDataURL()` with `preserveDrawingBuffer` | `await map.toBlob()` | See [Read the canvas with `toBlob`](#read-the-canvas-with-toblob). |
-| `map.addImage(name, image)` | `map.addImage(name, image)` | It also accepts an SVG document or a URL as the image, and returns a promise that resolves when the image is loaded. |
-| `maxPitch` up to 180 | `maxPitch` up to 180 | A higher value is limited to 180 and warns in the development build, where MapLibre GL JS throws. Above 90, see [`maxPitch`](../reference/maplibre-differences.md#maxpitch-setmaxpitch). |
-| `setRoll(roll)` | `setRoll(roll)` | The same. With `rollEnabled: true`, a drag with Ctrl and the right button rolls the map. |
-| The `pmtiles` protocol of the PMTiles library | None | A source URL that ends in `.pmtiles`, or one that starts with `pmtiles://` as in MapLibre GL JS, works with no plugin. |
-| `setRTLTextPlugin(...)` | None | Accepted with no effect. The browser shapes right-to-left text. |
-| `maplibregl-*` class names | `maplibregl-*` and `map-jr-*` | Every element has both names, so the CSS of an application still matches. |
-| `MapMouseEvent`, `GeoJSONSource` and the other event and source classes | Types of the same names | They are types only: `new` and `instanceof` do not work with them. |
-
-## Differences that most applications meet
-
-### Queries return a promise
-
-`queryRenderedFeatures` and `querySourceFeatures` return a promise of the complete result. Without `await`, the
-value is an array that has the features of GeoJSON sources and can lack the features of tile sources. `await` also
-works in MapLibre GL JS, so the same code runs with both.
-
-```js
-import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
-
-const map = new Map({
-  container: 'map',
-  style: 'https://styles.map-jr.org/1/elevation-zero.json',
-  center: [-74.0065, 40.7085],
-  zoom: 15,
-});
-map.on('mousemove', async event => {
-  const features = await map.queryRenderedFeatures(event.point, {
-    layers: ['building'],
-  });
-  map.getCanvas().style.cursor = features.length ? 'pointer' : '';
-});
+```sh
+npm install @map-jr/map-jr-gl
 ```
 
-### Read the canvas with `toBlob`
-
-> [!NOTE]
-> `canvasContextAttributes: {preserveDrawingBuffer: true}` has no effect.
-
-To read the image of the map, call `map.toBlob(type, quality)`. It waits until the map is idle and resolves to a `Blob` of the canvas.
-
-```js
-import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
-
-const map = new Map({
-  container: 'map',
-  style: 'https://styles.map-jr.org/1/elevation-zero.json',
-});
-
-async function download() {
-  const blob = await map.toBlob('image/png');
-  const link = Object.assign(document.createElement('a'), {
-    href: URL.createObjectURL(blob),
-    download: 'map.png',
-  });
-  link.click();
-}
-```
-
-### A custom layer moves the map to the main thread
-
-A custom layer (`type: 'custom'`) draws with the WebGL context of the page. A map with the default
-`renderer: 'auto'` draws in a worker, and at its first custom layer it starts again on the main thread: it keeps its
-camera, style and state, and loads its tiles again. Create the map with `renderer: 'main'` when the page adds custom
-layers, so that the map starts only once. See
-[Custom layers](../reference/maplibre-differences.md#custom-layers).
-
-```js
-import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
-
-const overlay = {
-  id: 'overlay',
-  type: 'custom',
-  render(gl) {
-    // Draw with `gl`, the WebGL context of the map.
-  },
-};
-
-const map = new Map({
-  container: 'map',
-  style: 'https://styles.map-jr.org/1/elevation-zero.json',
-  renderer: 'main',
-});
-map.on('load', () => map.addLayer(overlay));
-```
-
-### Most private members do not exist
-
-The map has the private members that wrappers read, such as `map.transform` (a copy of the camera) and `map.style._loaded`,
-and not the others, such as `map.painter` or `map.style._layers`. A plugin that reads another private member of MapLibre GL
-JS does not work, and a plugin that uses only public methods usually does. See
-[Private members that wrappers read](../reference/maplibre-differences.md#private-members-that-wrappers-read).
+Replace the name of the module. Then remove the CSS file and the worker file of MapLibre GL JS. Map Jr. GL adds its own
+CSS and loads its own worker.
 
 Before:
 
 ```js
-import {Map} from 'maplibre-gl';
+import {Map, Marker, setWorkerUrl} from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 
-const map = new Map({
-  container: 'map',
-  style: 'https://styles.map-jr.org/1/elevation-zero.json',
-});
-map.on('load', () => console.log(Object.keys(map.style._layers)));
+setWorkerUrl(workerUrl);
 ```
 
 After:
 
 ```js
-import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
-
-const map = new Map({
-  container: 'map',
-  style: 'https://styles.map-jr.org/1/elevation-zero.json',
-});
-map.on('load', () => console.log(map.getStyle().layers.map(layer => layer.id)));
+import {Map, Marker} from '@map-jr/map-jr-gl/maplibre-compat';
 ```
 
-### The style is not validated
+A default import, such as `import maplibregl from 'maplibre-gl'`, also needs only the new name. Your own CSS for classes
+such as `maplibregl-ctrl-group` still works, because the map uses the same class names. A few rules for popups and the
+cursor need a change. See [Replace calls and selectors](maplibre-differences.md#replace-calls-and-selectors) to find
+them.
 
-The production build does not validate the style, and fires no `error` event for a mistake that MapLibre GL JS
-reports, such as a value of the wrong type.
+If you use a wrapper such as react-map-gl, or a plugin, see [Wrappers and plugins](wrappers.md) to make it use Map Jr.
+GL.
 
-The development build (the `development` export condition) fires `error`
-with the text of MapLibre GL JS for a missing required field of a layer or a source, for a paint or layout value or an
-expression of the wrong type, and for an unknown paint or layout property. The map option `validateStyle: false` turns
-off these checks, except the check for an unknown property.
+## Wait for the results of queries
 
-> [!WARNING]
-> Validate a style that you write yourself with `@maplibre/maplibre-gl-style-spec`, or run the development build. In
-> the production build, a mistake in the style has no message.
+Map Jr. GL draws the map in a worker, so a query for features returns a promise. Add `await` to each call of
+`queryRenderedFeatures` and `querySourceFeatures`.
+
+Before:
+
+```js uses=map
+map.on('click', event => {
+  const features = map.queryRenderedFeatures(event.point);
+  console.log(features);
+});
+```
+
+After:
+
+```js uses=map
+map.on('click', async event => {
+  const features = await map.queryRenderedFeatures(event.point);
+  console.log(features);
+});
+```
+
+If you forget `await`, the result has no error, but it can lack features.
+
+## Find the calls that need a change
+
+Set `strict: true` while you migrate. The map then throws an error for most options and methods that have no effect in
+Map Jr. GL. It does not find a missing `await`, a private member or a CSS selector.
 
 ```js
 import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
@@ -250,42 +76,48 @@ import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
 const map = new Map({
   container: 'map',
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
-  center: [-74.0065, 40.7085],
-  zoom: 12,
-});
-map.on('load', () => {
-  map.addSource('stops', {
-    type: 'geojson',
-    data: {type: 'Point', coordinates: [-74.0065, 40.7085]},
-  });
-  // 'circle-colour' is not a paint property. The production build fires no
-  // error event, and the circle has the default color.
-  map.addLayer({
-    id: 'stops',
-    type: 'circle',
-    source: 'stops',
-    paint: {'circle-colour': '#d6453d'},
-  });
+  strict: true,
 });
 ```
 
-## Wrappers and plugins
+Open each page of your app that has a map, and use the map. Remove `strict: true` when you find no more errors.
 
-A wrapper (react-map-gl, for example) or a plugin imports `maplibre-gl` itself. Map that name to this library with an
-alias in your bundler or an import map. See [Wrappers and plugins](wrappers.md) for the alias in each bundler, the
-wrappers and plugins that run with this library, and their types.
+## Change the code that works in another way
 
-## What is not available
+Some methods return a promise instead of the map, and a few options have no effect. See
+[Differences from MapLibre GL JS](maplibre-differences.md) for the code of each change, and for what looks different on
+the map.
 
-The library does not have every part of MapLibre GL JS. See [MapLibre differences](../reference/maplibre-differences.md)
-for the full list of differences and of everything that is not available, and [The compat entry](../reference/maplibre-compat.md) for every member of `Map`.
+## Check your style
 
-## A coding agent
+Map Jr. GL reads the same styles as MapLibre GL JS. During development, the map reports a mistake in a style as an
+`error` event, as MapLibre GL JS does. The production build does not check the style, so test a new style in development
+first.
 
-The [migration prompt](prompt.md) lets a coding agent do these steps. The package contains these docs as Markdown in
-`node_modules/@map-jr/map-jr-gl/docs/`, and an `AGENTS.md` for agents.
+## Migrate with a coding agent
 
-## See also
+Copy this prompt into Claude Code, Codex, Cursor or a similar tool. The package contains this documentation, so the
+agent reads the pages for the version that you install.
 
-- [Markers and popups](../guide/markers-and-popups.md) for markers with both entries.
-- [The main API](../reference/create-map.md) for a map from one description, which new code can use in place of the compat entry.
+```text
+Migrate this project from MapLibre GL JS to Map Jr. GL.
+
+1. Search the source for `maplibre-gl` and for wrappers of it, such as react-map-gl, vue-maplibre-gl and svelte-maplibre. Also search the code and the CSS for `maplibregl-`. List the files, and the plugins and map features that they use.
+2. Install `@map-jr/map-jr-gl` with the package manager of the project. Keep `maplibre-gl` installed for now.
+3. Read these files in `node_modules/@map-jr/map-jr-gl/docs/` before you change code:
+   - `migrate/from-maplibre.md` has the changes to make.
+   - `migrate/wrappers.md` is for a project with a wrapper or a plugin.
+   - `migrate/maplibre-differences.md` has the code that changes, the options that have no effect, and what looks different.
+4. Use the entry `@map-jr/map-jr-gl/maplibre-compat`. Use the main API only if I ask for it, and read `migrate/compat-to-main-api.md` first.
+5. Make the changes, and keep the structure of the code. Search the project for each call, option and selector that `migrate/maplibre-differences.md` names. Look up each name in the docs. Do not guess a name.
+6. Create each map with `strict: true` for now. Run the type check and the build, and fix each error.
+7. Start the development server and open each page that has a map in a browser. Fix each console message that starts with `[map-jr-gl]` and each failed request of the map. Check that the map draws every layer that the project adds, and try each interaction once, such as a click that opens a popup. If you cannot use a browser, say so in the report.
+8. Remove `strict: true`. Uninstall `maplibre-gl` only if no source file, wrapper, plugin or type still imports it. Then run the build again and open the pages again.
+9. Report the files that you changed, what you checked in the browser, the messages and failed requests that remain, and each feature that the project uses and Map Jr. GL does not have.
+```
+
+## Next step
+
+The compat entry is a complete way to use Map Jr. GL, so the migration can end here. See
+[Move to the main API](compat-to-main-api.md) to describe the map in one object, or to use Map Jr. in Vue, React, Svelte
+or HTML.

@@ -1142,7 +1142,7 @@ export default async function labelQueries({page, mode}) {
         // the ink in a screenshot (#1796). The glyph file is made by the route below, so that no live glyph server is needed: every
         // character of a requested range is a box of 8 x 10 pixels at size 24 (a space is empty), 10 pixels wide. MapLibre GL JS
         // draws these boxes. This library rasterizes Hebrew and Thai with a font of the browser (documented in
-        // docs/reference/maplibre-differences.md, "Text"), so the ink of those two scripts differs in shape and the checks
+        // docs/development/maplibre-behavior.md, "Text"), so the ink of those two scripts differs in shape and the checks
         // compare where it is (its box, its center) and not its pixels.
         const boxGlyphs = (id, range) => {
             const varint = n => { const b = []; while (n > 127) { b.push(n % 128 | 128); n = Math.floor(n / 128); } b.push(n); return b; };

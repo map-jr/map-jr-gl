@@ -1,4 +1,4 @@
-// The module script of a page that has <div id="map" style="height: 400px"></div>.
+// Needs <div id="map" style="height: 400px"></div> on the page.
 import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
 
 const map = new Map({
@@ -7,5 +7,3 @@ const map = new Map({
   center: [-74.0065, 40.7085],
   zoom: 13.6,
 });
-
-map.on('zoomend', () => console.log(map.getZoom()));

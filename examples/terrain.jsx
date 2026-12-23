@@ -1,45 +1,71 @@
-// The map fills its parent element, so give the parent a height.
-import {useMemo, useRef, useState} from 'react';
+import {useRef, useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
+import {navigation, terrain} from '@map-jr/map-jr-gl/controls';
 
-const style = 'https://styles.map-jr.org/1/elevation.json';
-const MATTERHORN = [7.6586, 45.9763];
-const thresholds = {
-  ft: {9: [500, 1000], 11: [200, 1000], 12: [100, 500], 14: [50, 200], 15: [20, 100]},
-  m: {9: [200, 1000], 11: [100, 500], 12: [50, 200], 14: [20, 100], 15: [10, 50]},
-};
-
-// Additions to the style, which has the elevation source "terrarium" and relief shading: contour lines and
-// stronger 3D terrain. `null` makes the map flat, although the style has a terrain. The style shows the heights of
-// peaks in the unit of its state "elevation-unit", so `globalState` sets the unit of the contour lines there too.
-const elevation = (unit, terrain) => ({
-  terrain: terrain ? {source: 'terrarium', exaggeration: 1.5} : null,
-  globalState: {'elevation-unit': unit},
-  sources: {
-    // For each zoom level, `thresholds` sets the interval between lines and between major lines, in feet or meters.
-    contours: {type: 'contour', source: 'terrarium', multiplier: unit === 'ft' ? 3.28084 : 1, thresholds: thresholds[unit]},
+const sources = {
+  // The height of the ground at each position.
+  dem: {
+    type: 'raster-dem',
+    tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'],
+    encoding: 'terrarium',
+    tileSize: 512,
+    maxzoom: 12,
+    attribution: '© Mapterhorn',
   },
-  layers: [
-    {id: 'contour-lines', type: 'line', source: 'contours', 'source-layer': 'contours', before: 'water',
-      paint: {'line-color': 'hsla(25, 30%, 35%, 0.55)', 'line-width': ['match', ['get', 'level'], 1, 1.2, 0.5]}},
-    {id: 'contour-labels', type: 'symbol', source: 'contours', 'source-layer': 'contours', filter: ['>', ['get', 'level'], 0],
-      layout: {'symbol-placement': 'line', 'text-size': 10, 'text-font': ['Noto Sans Bold'],
-        'text-field': ['concat', ['number-format', ['get', 'ele'], {}], unit === 'ft' ? "'" : ' m']},
-      paint: {'text-color': '#6b5a48', 'text-halo-color': '#fff', 'text-halo-width': 1.5}},
-  ],
-});
+  // A line every 100 meters, and a major line every 500 meters.
+  contours: {type: 'contour', source: 'dem', thresholds: {11: [100, 500]}},
+};
+const layers = [
+  {
+    id: 'heights',
+    type: 'color-relief',
+    source: 'dem',
+    before: 'water',
+    paint: {
+      'color-relief-color': [
+        'interpolate', ['linear'], ['elevation'],
+        1500, '#b9d3a0', 2300, '#ece3b8', 3000, '#d3bfa6', 3800, '#ffffff',
+      ],
+    },
+  },
+  {
+    id: 'hills',
+    type: 'hillshade',
+    source: 'dem',
+    before: 'water',
+    paint: {'hillshade-exaggeration': 0.2},
+  },
+  {
+    id: 'contour-lines',
+    type: 'line',
+    source: 'contours',
+    'source-layer': 'contours',
+    before: 'water',
+    paint: {'line-color': '#8a6f55', 'line-width': ['match', ['get', 'level'], 1, 1.2, 0.4]},
+  },
+];
 
 export default function Terrain() {
-  const [unit, setUnit] = useState('ft'), [terrain, setTerrain] = useState(true), [height, setHeight] = useState(null);
-  // Other additions when the unit or the terrain changes. The map finds what is different.
-  const additions = useMemo(() => elevation(unit, terrain), [unit, terrain]);
   const map = useRef(null);
+  const [relief, setRelief] = useState({source: 'dem', exaggeration: 1.5});
+  const [meters, setMeters] = useState(null);
 
-  return <>
-    <MapJr ref={map} mapStyle={style} {...additions} initialView={{center: MATTERHORN, zoom: 12.4, pitch: 60, bearing: 25}} attribution={{compact: true}}
-      onClick={async e => setHeight(await map.current.queryElevation(e.lngLat))} />
-    <p>{height === null ? 'Click the map to read the elevation' : `${height.toFixed(0)} m above sea level`}</p>
-    <button onClick={() => setUnit(unit === 'ft' ? 'm' : 'ft')}>Contours in {unit === 'ft' ? 'meters' : 'feet'}</button>
-    <button onClick={() => setTerrain(!terrain)}>{terrain ? 'Flat map' : '3D terrain'}</button>
-  </>;
+  return (
+    <>
+      <div style={{height: 500}}>
+        <MapJr
+          ref={map}
+          mapStyle="https://tiles.openfreemap.org/styles/positron"
+          initialView={{center: [7.6586, 45.9763], zoom: 12.4, pitch: 60, bearing: 25}}
+          sources={sources}
+          terrain={relief}
+          layers={layers}
+          controls={[navigation(), terrain({source: 'dem', exaggeration: 1.5, onTerrainChange: setRelief})]}
+          attribution={{compact: true}}
+          onClick={async event => setMeters(await map.current.queryElevation(event.lngLat))}
+        />
+      </div>
+      <p>{meters === null ? 'Click the map to read the height of the ground.' : `Height: ${Math.round(meters)} m`}</p>
+    </>
+  );
 }

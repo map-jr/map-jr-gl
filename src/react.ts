@@ -19,7 +19,7 @@ type Undotted<K extends string> = K extends `${infer A}.${infer B}` ? `${A}${B}`
  */
 export type MapEventProps = {[K in Exclude<keyof MapEvents, 'click' | 'load' | 'idle' | 'error'> as `on${Capitalize<Undotted<K>>}`]?: (event: MapEvents[K]) => void};
 /** The props that are not an event of the map itself. */
-const OWN = new Set(['onViewChange', 'onClick', 'onFeatureDrag', 'onHover', 'onLoad', 'onIdle', 'onError', 'onFollowEnd']);
+const OWN = new Set(['onViewChange', 'onClick', 'onFeatureDrag', 'onHover', 'onLoad', 'onIdle', 'onError', 'onFollowEnd', 'onColorSchemeChange']);
 
 export interface MapJrProps extends Omit<MapDescription, 'style' | 'onViewChange'>, MapEventProps {
     /** The style: a style object, the URL of a style, or `{light, dark}`. The prop `style` is the CSS style of the element. */
@@ -48,7 +48,7 @@ export interface MapJrProps extends Omit<MapDescription, 'style' | 'onViewChange
     className?: string;
     /** The CSS style of the element, merged over `{position: 'relative', width: '100%', height: '100%'}`. */
     style?: CSSProperties;
-    /** Content over the map, and `MapOverlay` elements. */
+    /** `MapOverlay` elements, and other content over the map, which needs `position: absolute`. */
     children?: ReactNode;
 }
 
@@ -186,9 +186,9 @@ export function MapOverlay({children, color, ...options}: OverlayOptions & {chil
 export interface MapImageProps<P extends string = never> {
     /** The name of the image, for `icon-image` of a style layer. */
     name: string;
-    /** The names of the parameters of the image. The function in `children` receives a value for each one. */
+    /** The names of the image parameters. The function in `children` receives a value for each one. */
     params?: readonly P[];
-    /** The URL of an image, in place of an SVG in `children`. */
+    /** The URL of an image, instead of an SVG in `children`. */
     src?: string;
     /** The width in CSS pixels. Without it, an SVG has the width of its `viewBox`, or else of its `width` attribute, and another image has its own width. */
     width?: number;

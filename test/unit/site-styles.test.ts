@@ -2,11 +2,14 @@
 // map-jr/map-jr-styles, map-jr/maputnik and map-jr/maplibre-style-spec. The fixtures have the shape of those files.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {absoluteLinks, safeMarkdown, editingPage, indexPage, attributionParts, sectionOf, specPage, styleChoice, styleRows} from '../../website/build/styles.ts';
+import {absoluteLinks, safeMarkdown, editingPage, indexPage, sectionOf, specPage, styleChoice, styleRows} from '../../website/build/styles.ts';
 
 const readme = `# map-jr-styles
 
-Map styles for map-jr-gl.
+Map styles for map-jr-gl. To compare the styles on a live map, see
+[Styles](https://map-jr.org/styles) on the site of Map Jr. GL.
+
+![Elevation](https://raw.githubusercontent.com/map-jr/map-jr-styles/main/docs/elevation.webp)
 
 ## The styles
 
@@ -27,6 +30,16 @@ See [the changelog](CHANGELOG.md).
 ### From npm
 
 pnpm add @map-jr/styles
+
+## Change what a style shows
+
+See [Styles and dark mode](https://map-jr.org/guide/color-scheme).
+
+<!-- A note for those who edit: **Global state.** -->
+
+| Property | Values |
+|---|---|
+| \`relief\` | \`true\` |
 
 ## Release
 
@@ -60,11 +73,11 @@ test('the rows of the table of the styles, with 〃 as the text of the row above
     assert.equal(rows[2]!.text, 'The styles of OpenFreeMap.');
 });
 
-test('/styles has one map with the switch, links each style to its view on the map, and leaves out the release', () => {
-    const page = indexPage(readme, styleRows(readme));
-    assert.equal(page.match(/^::style-switch$/gm)?.length, 1);
-    assert.match(page, /\| \[Elevation\]\(\/styles\?style=elevation\) \| A terrain map\. \|/);
-    assert.ok(page.indexOf('### From OpenFreeMap') > page.indexOf('[Elevation]'), 'the styles of OpenFreeMap come after the own styles');
+test('/styles has the demo, links each style to its view on the map, and leaves out the release', () => {
+    const safe = safeMarkdown(readme);
+    const page = indexPage(safe, styleRows(safe));
+    assert.equal(page.match(/^::style-demo$/gm)?.length, 1);
+    assert.match(page, /\| \[Elevation\]\(\/styles\?style=elevation\) \| A terrain map\. \[elevation\.json\]\(https:\/\/styles\.map-jr\.org\/1\/elevation\.json\) \|/);
     assert.match(page, /\[Bright\]\(\/styles\?style=openfreemap-bright\), \[Dark\]\(\/styles\?style=openfreemap-dark\)\./);
     assert.doesNotMatch(page, /\]\(\/styles\/(?!editing|spec)/);
     assert.doesNotMatch(page, /\| OpenFreeMap Bright \|/);
@@ -74,33 +87,28 @@ test('/styles has one map with the switch, links each style to its view on the m
     assert.match(page, /^editUrl: /m);
 });
 
-const stateRows = [['`color-scheme`', '`light`, `dark`', 'The branch.'], ['`relief`', '`true`, `false`', 'The hillshade.']];
-
-test('a style of the switch has its URLs, its text, its global state and its sources', () => {
-    const [own, copy] = styleRows(readme);
-    const choice = styleChoice(own!, {state: {'color-scheme': {default: 'light'}}, sources: {
-        openmaptiles: {type: 'vector', url: 'https://tiles.openfreemap.org/planet'},
-        terrarium: {type: 'raster-dem', tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'], attribution: '<a href="https://mapterhorn.com/attribution">&copy; Mapterhorn</a>'},
-    }}, stateRows);
-    assert.equal(choice.url, 'https://styles.map-jr.org/1/elevation.json');
-    assert.deepEqual(choice.maplibre, {url: 'https://styles.map-jr.org/1/maplibre/elevation.json', own: true});
-    assert.equal(choice.text, 'A terrain map.');
-    assert.equal(choice.schemes, true);
-    assert.deepEqual(choice.state, [{property: 'color-scheme', values: 'light, dark', effect: 'The branch.'}]);
-    assert.deepEqual(choice.sources, [
-        {id: 'openmaptiles', type: 'vector', url: 'https://tiles.openfreemap.org/planet', attribution: 'tilejson'},
-        {id: 'terrarium', type: 'raster-dem', url: 'https://tiles.mapterhorn.com/{z}/{x}/{y}.webp', attribution: [{text: '© Mapterhorn', href: 'https://mapterhorn.com/attribution'}]},
-    ]);
-    const other = styleChoice(copy!, {}, stateRows);
-    assert.deepEqual(other.maplibre, {url: 'https://tiles.openfreemap.org/styles/bright', own: false});
-    assert.equal(other.schemes, false);
-    assert.deepEqual(other.state, []);
+test('/styles leaves out what is for the README only, and a link to the site is a link of the page', () => {
+    const safe = safeMarkdown(readme);
+    const page = indexPage(safe, styleRows(safe));
+    assert.match(page, /Map styles for map-jr-gl\.\n\n::style-demo/);
+    assert.doesNotMatch(page, /!\[|those who edit|on a live map/);
+    assert.match(page, /\[Styles and dark mode\]\(\/guide\/color-scheme\)/);
+    assert.match(page, /\| `relief` \| `true` \|/);
 });
 
-test('an attribution keeps its https links and drops other HTML', () => {
-    const parts = attributionParts('<a href="javascript:alert(1)">x</a> <img src=x onerror=alert(1)> <script>alert(1)</script> <a href="https://osm.org">OSM</a>');
-    assert.ok(parts.every(part => !/[<>]/.test(part.text) && (!part.href || part.href.startsWith('https://'))), JSON.stringify(parts));
-    assert.deepEqual(parts.at(-1), {text: 'OSM', href: 'https://osm.org'});
+test('/styles is complete without the sections that an older README does not have', () => {
+    const older = readme.replace(/## Change what a style shows[\s\S]*?(?=## Release)/, '');
+    const page = indexPage(older, styleRows(older));
+    assert.doesNotMatch(page, /## Change what a style shows/);
+    assert.match(page, /## Use a style/);
+});
+
+test('a style of the demo has its URL, its text, the global state that it reads, and its terrain', () => {
+    const [own, copy] = styleRows(readme);
+    assert.deepEqual(styleChoice(own!, {state: {'color-scheme': {default: 'light'}}, sources: {terrarium: {type: 'raster-dem'}}, terrain: {source: 'terrarium'}}),
+        {name: 'elevation', title: 'Elevation', text: 'A terrain map.', url: 'https://styles.map-jr.org/1/elevation.json', own: true, reads: ['color-scheme'], terrain: true, globe: false});
+    assert.deepEqual(styleChoice(copy!, {projection: {type: 'globe'}}),
+        {name: 'openfreemap-bright', title: 'OpenFreeMap Bright', text: 'The styles of OpenFreeMap.', url: 'https://styles.map-jr.org/1/openfreemap-bright.json', own: false, reads: [], globe: true});
 });
 
 test('/styles/editing has the note of the fork of Maputnik without the quote marks', () => {

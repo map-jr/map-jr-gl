@@ -32,25 +32,21 @@ export function supported(): boolean {
 /** How the library loads its workers, for `configure`. */
 export interface LoadOptions {
     /**
-     * The URL of the worker file, `map-jr-gl-worker.js`. The parts of the worker (`map-jr-gl-worker-*.js`) must be in
-     * the same folder.
-     * @default the file next to the module of the library
+     * The address of `map-jr-gl-worker.js`. The other worker files (`map-jr-gl-worker-*.js`) must be in the same folder.
+     * @default the file next to the page script
      */
     workerUrl?: string | URL;
-    /**
-     * A function that creates the worker, for a bundler that imports workers its own way (`new Worker(new URL(...))`,
-     * `?worker` of Vite). It overrides `workerUrl`.
-     */
+    /** A function that starts the worker, for a bundler with its own syntax for workers. It overrides `workerUrl`. */
     createWorker?: () => Worker;
     /**
-     * The number of workers that parse tiles, shared by all maps of the page. A change has no effect while a map of the
-     * page uses workers of the same `workerUrl` or `createWorker`. A value that is not a positive integer warns in the
-     * development build, and the map uses the default.
-     * @default 1 on a phone; on other devices the number of CPU cores less 2, from 1 to 4
+     * The number of workers that prepare tiles, for all maps of the page. A lower number leaves more of the processor to the app.
+     * A change has no effect while a map of the page uses the same worker file. A value that is not a positive integer
+     * warns in the development build, and the map uses the default.
+     * @default 1 on a phone, and up to 4 on other devices
      */
     tileWorkers?: number;
     /**
-     * The thread that renders a map whose description has no `renderer`.
+     * Where a map draws: in a worker or on the main thread. `renderer` of a description overrides it.
      * @default 'auto'
      */
     renderer?: Renderer;
@@ -183,7 +179,7 @@ export function partsComing(o: LoadOptions, workers: {postMessage(m: unknown): v
  * Referer, and Chromium does not give it the policy of a `<meta name="referrer">`. The policy is that of the last such
  * element with a valid value (of the old values, only `never` is read). A `Referrer-Policy` header of the page cannot be
  * read here: Chromium then sends the requests of the workers under the default policy, and Firefox and WebKit apply the
- * header (docs/guide/loading.md).
+ * header (docs/reference/loading.md).
  */
 export function pageReferrer(): [string, string] | undefined {
     if (!globalThis.document) return;

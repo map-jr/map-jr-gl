@@ -1,0 +1,12 @@
+extends: existence
+message: "'%s' narrates what the library does inside. Say what the reader writes or sees, or cut the sentence."
+level: error
+scope: sentence
+ignorecase: true
+nonword: true
+tokens:
+  - '\b(?:the )?(?:map|library|engine|component|renderer|module|hook|composable) (?:then |also |only |itself )?(?:asks|builds|caches|compares|computes|converts|counts|cuts|evaluates|parses|places|polls|queues|reads|registers|requests|simplifies|stores|tests|tracks)\b'
+  - '\bin (?:each|every) frame\b'
+  - '\bat most once (?:in|for|per) (?:a|each|every)\b'
+  - '\bunder the hood\b'
+  - '\b(?:draw calls?|tile workers?|map thread|vertices|texture atlas|on the GPU)\b'

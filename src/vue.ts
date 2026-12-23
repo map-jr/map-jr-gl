@@ -109,7 +109,7 @@ export const MapOverlay = defineComponent({
          * The part of the content that is at the position: `'center'`, `'bottom'`, `'top-left'` and the other sides and corners.
          * Without `anchor`, a marker takes `'center'`, and a popup chooses its anchor each time it moves: `'top'` near the top
          * edge, `'bottom'` near the bottom edge or near no edge, and `'left'` or `'right'` near a side, joined into a corner.
-         * @default `'center'` for a marker; for a popup, chosen by the position
+         * @default `'center'` for a marker, and above the position for a popup that has the space
          */
         anchor: String as PropType<OverlayOptions['anchor']>,
         /**
@@ -200,9 +200,9 @@ const forwarded = Object.fromEntries(FORWARDED.map(name => [name.replace('.', ''
 export interface MapImageProps<P extends string = never> {
     /** The name of the image, for `icon-image` of a style layer. */
     name: string;
-    /** The names of the parameters of the image, as an array of strings. The slot gets a prop for each one. */
+    /** The names of the image parameters, as an array of strings. The slot gets a prop for each one. */
     params?: readonly P[];
-    /** The URL of an image, in place of an SVG in the slot. */
+    /** The URL of an image, instead of an SVG in the slot. */
     src?: string;
     /** The width in CSS pixels. Without it, an SVG has the width of its `viewBox` or else of its `width` attribute, and another image has its own width. */
     width?: number;
@@ -268,53 +268,52 @@ export const MapImage = defineComponent(<P extends string>(props: MapImageProps<
 /** The options of the prop `ssr` of `MapJr`: how the server renders the first view as SVG. */
 export interface MapJrSSROptions {
     /**
-     * 3D terrain of the first view, as `terrain` of `renderFirstView`. `null` renders the first view flat, while the map keeps the
+     * 3D terrain of the image, or `null` for a flat image, while the map keeps the
      * prop `terrain`. When it is absent, the first view takes the prop `terrain`.
      */
     terrain?: object | null;
     /**
-     * Whether the first view has only the controls and the attribution, with their style sheet, and no picture, as `controlsOnly` of
-     * `renderFirstView`. The server then requests no tile. `ssr="controls"` is short for `:ssr="{controlsOnly: true}"`. @default false
+     * Whether the server renders only the controls and the attribution, and no image. The server then requests no tile. `ssr="controls"` is short for `:ssr="{controlsOnly: true}"`. @default false
      */
     controlsOnly?: boolean;
     /** The width in CSS pixels that the map has on most screens. @default 800 */
     width?: number;
     /** The height in CSS pixels that the map has on most screens. @default 500 */
     height?: number;
-    /** Changes for the server render, for each id of a style layer, as `overrides` of `renderToSVG`. */
+    /** Changes of layers for the server render, by the id of the layer. */
     overrides?: false | Record<string, FirstViewOverrides>;
-    /** The attribution to show, as HTML. The prop `:attribution="false"` overrides it and shows none. @default the attribution of the sources */
+    /** The attribution as HTML, instead of that of the sources. The prop `:attribution="false"` overrides it and shows none. @default the attribution of the sources */
     attribution?: string | string[];
-    /** The time in milliseconds that all requests of the render can take together, as `timeout` of `renderToSVG`. `0` sets no limit. @default 30000 */
+    /** The most time in milliseconds for all requests of one render. `0` sets no limit. @default 30000 */
     timeout?: number;
-    /** The time in milliseconds that one request can take, as `requestTimeout` of `renderToSVG`. `0` sets no limit. @default 10000 */
+    /** The most time in milliseconds for one request. `0` sets no limit. @default 10000 */
     requestTimeout?: number;
-    /** The largest body of one response in bytes, after decompression, as `maxBytes` of `renderToSVG`. `0` sets no limit. @default 0 */
+    /** The largest response in bytes, after decompression, or `0` for no limit. @default 0 */
     maxBytes?: number;
-    /** The host names that the render can request, as `allowHosts` of `renderToSVG`. Without it, all hosts are allowed. */
+    /** The host names that the render can request, for example `['tiles.openfreemap.org']`. Without it, all hosts are allowed. */
     allowHosts?: string[];
-    /** The number of zoom levels below the zoom of the render at which the server loads vector tiles, as `tileZoomOffset` of `renderToSVG`. @default 0 */
+    /** How many zoom levels lower than usual the vector tiles are, as a whole number. @default 0 */
     tileZoomOffset?: number;
-    /** The step in pixels to which the points of fills and lines are rounded, as `precision` of `renderFirstView`. @default 1 */
+    /** The grid in pixels to which the points of fills and lines are rounded, from 0.01 to 10. @default 1 */
     precision?: number;
     /**
-     * The `aria-label` of the SVG, as `label` of `renderToSVG`. Say what the map shows, for example "Map of the hotels in Bern".
+     * What the map shows, for screen readers. Say what the map shows, for example "Map of the hotels in Bern".
      * @default `Map.Title` of the prop `locale`, else `'Map'`
      */
     label?: string;
-    /** The function that the render uses for its requests, as `fetch` of `renderToSVG`. @default globalThis.fetch */
+    /** The function that loads each file. @default globalThis.fetch */
     fetch?: typeof fetch;
-    /** The most tiles that the view can need from one source, as `maxTiles` of `renderToSVG`. `0` sets no limit. @default 1000 */
+    /** The most tiles from one source. `0` sets no limit. @default 1000 */
     maxTiles?: number;
-    /** Whether raster tiles and the images of `image` sources are embedded as data URIs, as `inlineImages` of `renderFirstView`. @default false */
+    /** Whether the image contains the raster tiles and the icons, instead of links to them. @default false */
     inlineImages?: boolean;
-    /** A function that decodes images of another format than PNG and lossless WebP, such as lossy WebP, as `decodeImage` of `renderToSVG`. */
+    /** A function that decodes images other than PNG and lossless WebP. */
     decodeImage?: ImageDecoder;
-    /** A function that returns an SVG icon for an image name that the sprite does not have, as `resolveImage` of `renderToSVG`. */
+    /** A function that returns an SVG icon for an image name that the sprite does not have. */
     resolveImage?: (name: string) => {svg: string; width: number; height: number} | undefined;
-    /** A function that returns `false` for the ids of style layers to leave out of the render, as `layerFilter` of `renderToSVG`. */
+    /** A function that returns `false` for the id of each layer to leave out. */
     layerFilter?: (layerId: string) => boolean;
-    /** Whether the render uses the high-density (@2x) icon sheet and requests raster tiles at @2x, as `highDensity` of `renderToSVG`. @default false */
+    /** Whether icons and raster tiles are loaded in high density (@2x). @default false */
     highDensity?: boolean;
 }
 
@@ -330,9 +329,9 @@ export type MapJrExposed = MapInstance;
 const MapJrComponent = defineComponent({
     name: 'MapJr',
     props: {
-        /** The style: a style object, the URL of a style, or `{light, dark}`, of which the map draws the style that matches `colorScheme`. */
+        /** The style: a style object, the URL of a style, or `{light, dark}` with one style for each `colorScheme`. */
         mapStyle: {type: [String, Object] as PropType<MapDescription['style']>, required: true},
-        /** The view that the application controls, for `v-model:view`. Without it, the map starts at `initialView` and the user moves it. */
+        /** The view that your app controls, for `v-model:view`. Without it, the map starts at `initialView` and the user moves it. */
         view: Object as PropType<ViewInput | null>,
         /** The view when the map is created: a center, zoom, bearing, pitch and roll, or `bounds` to fit. */
         initialView: Object as PropType<InitialView | null>,
@@ -342,17 +341,17 @@ const MapJrComponent = defineComponent({
         layers: Array as PropType<MapDescription['layers']>,
         /** 3D terrain from a raster-dem source. It overrides the `terrain` of the style, and `null` turns 3D terrain off. */
         terrain: {type: Object as PropType<MapDescription['terrain']>, default: undefined},
-        /** The sky in place of the `sky` of the style, for example `{'sky-color': '#88c6fc'}`. `null` removes the `sky` of the style. */
+        /** The sky instead of the `sky` of the style, for example `{'sky-color': '#88c6fc'}`. `null` removes the `sky` of the style. */
         sky: {type: Object as PropType<MapDescription['sky']>, default: undefined},
-        /** The light on `fill-extrusion` layers in place of the `light` of the style. `null` removes the `light` of the style. */
+        /** The light on `fill-extrusion` layers instead of the `light` of the style. `null` removes the `light` of the style. */
         light: {type: Object as PropType<MapDescription['light']>, default: undefined},
-        /** The transition of changed paint values in place of the `transition` of the style, as `{duration, delay}` in milliseconds. `null` removes the `transition` of the style. */
+        /** The transition of changed paint values instead of the `transition` of the style, as `{duration, delay}` in milliseconds. `null` removes the `transition` of the style. */
         transition: {type: Object as PropType<MapDescription['transition']>, default: undefined},
         /** Images for `icon-image` of style layers, by name: an SVG document as a string, the URL of an image, or `{image, width, height}`. */
         images: Object as PropType<MapDescription['images']>,
         /** Sprites to add to the sprite of the style, as `[{id: 'pins', url}]`. A layer names an image of such a sprite as `id:name`. */
         sprite: Array as PropType<MapDescription['sprite']>,
-        /** GeoJSON data or the URL of GeoJSON, by the id of a GeoJSON source of the style or of `sources`. To change the data of a source, pass a new object. */
+        /** GeoJSON data or the URL of GeoJSON, by the id of its source. To change the data of a source, pass a new object. */
         data: Object as PropType<MapDescription['data']>,
         /** Paint values of layers that go between two values, again and again, as `{layer, paint: {'circle-radius': [8, 24]}, duration}`. The code loads on demand at the first item. */
         animations: Array as PropType<MapDescription['animations']>,
@@ -395,14 +394,14 @@ const MapJrComponent = defineComponent({
          * @default 1
          */
         scaleFactor: {type: Number as PropType<number | null>, default: undefined},
-        /** The height of the map center in meters above sea level, which keeps the camera above the ground at a pitch above 90 when it is high enough. Without it, the center is on the ground and follows it. */
+        /** The height of the map center in meters above sea level, for a map that looks up at the sky. Without it, the center is on the ground and follows it. */
         centerElevation: Number as PropType<number | null>,
         /** A box that the view cannot leave, as `[[west, south], [east, north]]` or `[west, south, east, north]`. */
         maxBounds: [Array, Object] as unknown as PropType<MapDescription['maxBounds']>,
         /** The CSS cursor over the map. Without it, the cursor is `pointer` over a feature of `interactive-layers`. */
         cursor: String as PropType<string | null>,
         /**
-         * Whether the wheel zooms only with Ctrl (⌘ on a Mac) and a touch pans only with two fingers, for a map in a page that scrolls.
+         * Whether the wheel zooms only with Ctrl (⌘ on a Mac) and a touch pans only with two fingers. Set it for a map in a page that scrolls.
          * @default false
          */
         cooperativeGestures: {type: Boolean as PropType<boolean | null>, default: undefined},
@@ -413,7 +412,7 @@ const MapJrComponent = defineComponent({
         colorScheme: String as PropType<MapDescription['colorScheme']>,
         /**
          * A CSS selector that matches the map or an ancestor of it while the page is dark, for example `'.dark'`. With
-         * `color-scheme="auto"`, the map, and the first view of `ssr`, follow it in place of the scheme of the browser.
+         * `color-scheme="auto"`, the map, and the first view of `ssr`, follow it instead of the scheme of the browser.
          */
         darkModeSelector: String as PropType<MapDescription['darkModeSelector']>,
         /** The texts of the controls by the keys of MapLibre GL JS, for example `{'NavigationControl.ZoomIn': 'Zoom avant'}`. */
@@ -460,15 +459,15 @@ const MapJrComponent = defineComponent({
         /** The options of the built-in attribution, or `false` to hide it. Read only when the map is created. */
         attribution: {type: [Boolean, Object] as PropType<false | AttributionOptions | null>, default: undefined},
         /**
-         * Whether the view is kept in the hash of the URL; a string is the name of the parameter. Read only when the map is created.
+         * Whether the URL keeps the view in its hash. A string is the name of the parameter. Read only when the map is created.
          * @default false
          */
         hash: {type: [Boolean, String] as PropType<boolean | string | null>, default: undefined},
         /**
-         * Whether a server renders the first view into the page: `true` (with its picture as SVG), `'controls'` (without
-         * the picture), or options. `width` and `height` are the size in CSS pixels on most screens (default 800 by 500).
+         * Whether a server renders the first view into the page: `true` (with its image as SVG), `'controls'` (without
+         * the image), or options. `width` and `height` are the size in CSS pixels on most screens (default 800 by 500).
          * `attribution` sets the credits. The other options are those of `RenderOptions` of `@map-jr/map-jr-gl/server` with
-         * the same names. `'controls'` renders only the controls and the attribution, with no picture and no request of a
+         * the same names. `'controls'` renders only the controls and the attribution, with no image and no request of a
          * tile, as `{controlsOnly: true}`.
          * @default false
          */

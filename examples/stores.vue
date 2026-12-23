@@ -1,5 +1,4 @@
 <script setup>
-// The map fills its parent element, so give the parent a height.
 import {useTemplateRef} from 'vue';
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 import {points} from '@map-jr/map-jr-gl';
@@ -10,7 +9,6 @@ const stores = [
   {name: 'Midtown', at: [-73.9857, 40.7484]},
   {name: 'Brooklyn', at: [-73.9903, 40.6928]},
 ];
-// A key of `data` makes a GeoJSON source with that id. A circle layer draws its points.
 const data = {stores: points(stores, {lngLat: s => s.at, properties: s => ({name: s.name})})};
 const layers = [{id: 'stores', type: 'circle', source: 'stores', paint: {'circle-radius': 7, 'circle-color': '#d6453d', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2}}];
 
@@ -19,6 +17,8 @@ const show = store => map.value?.moveTo({center: store.at, zoom: 15, duration: 5
 </script>
 
 <template>
-  <MapJr ref="map" :map-style="style" :initial-view="{center: [-73.995, 40.72], zoom: 11.5}" :data="data" :layers="layers" :attribution="{compact: true}" />
+  <div style="height: 400px">
+    <MapJr ref="map" :map-style="style" :initial-view="{center: [-73.995, 40.72], zoom: 11.5}" :data="data" :layers="layers" :attribution="{compact: true}" />
+  </div>
   <button v-for="store in stores" :key="store.name" @click="show(store)">{{ store.name }}</button>
 </template>

@@ -60,30 +60,28 @@ export function CityMap() {
   style="height: 400px"
 ></div>
 {#if live}<p>Zoom {$live.view.zoom.toFixed(1)}</p>{/if}`},
-    {id: 'element', label: '<map-jr>', code: `<script
-  type="module"
-  src="https://unpkg.com/@map-jr/map-jr-gl/dist/element.js"
-><\/script>
-
-<map-jr
+    {id: 'element', label: '<map-jr>', code: `<map-jr
   map-style="${style}"
   center="-122.33,37.77"
   zoom="10"
   style="height: 400px"
-></map-jr>`},
+></map-jr>
+
+<script type="module">
+  import '@map-jr/map-jr-gl/element';
+<\/script>`},
     {id: 'js', label: 'JavaScript', code: `import {createMap} from '@map-jr/map-jr-gl';
 
-const description = {
+const map = createMap('map', {
   style: '${style}',
   initialView: {center: [-122.33, 37.77], zoom: 10},
   colorScheme: 'auto',
-};
-const map = createMap('map', description);
+});
 
-// A change is the complete description again.
-map.update({...description, colorScheme: 'dark'});
+// Changes only the fields that you pass.
+map.patch({colorScheme: 'dark'});
 
-// The state of the map is a store.
+// Runs each time the zoom changes.
 map.state.subscribe(
   state => state.view.zoom,
   zoom => console.log(zoom),
@@ -96,9 +94,10 @@ const form = ref('vue');
 <template>
   <div class="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-14">
     <div>
-      <h2 id="home-frameworks" class="home-title">One description, in your framework</h2>
-      <p class="mt-4 home-lead">A map is one description, and the library applies what a new description changes. The state of the map is a store that your code watches. The package has components for Vue, Nuxt, React and Svelte, and the element <code class="font-mono text-[0.9em]">&lt;map-jr&gt;</code> for a page with no framework.</p>
-      <UButton to="/guide/which-entry" variant="link" trailing-icon="i-lucide-arrow-right" class="mt-4 px-0">Which entry to use</UButton>
+      <h2 id="home-frameworks" class="home-title">Use Map Jr. GL with your framework</h2>
+      <p class="mt-4 home-lead">You describe everything that the map shows, such as its style, its data and its controls. When your data changes, pass the new value, and the map updates to match.</p>
+      <p class="mt-3 home-lead">There is a component for Vue and for React, a module for Nuxt and an action for Svelte. Any other page can use the HTML element <code class="font-mono text-[0.9em]">&lt;map-jr&gt;</code>.</p>
+      <UButton to="/guide/getting-started" variant="link" trailing-icon="i-lucide-arrow-right" class="mt-4 px-0">Quick start</UButton>
     </div>
     <div class="home-card">
       <UTabs

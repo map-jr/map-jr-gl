@@ -68,6 +68,7 @@ abstract class Overlay extends Evented {
         map.on('_locale', this.relocalize);
         map.on('move', this.update);
         map.on('resize', this.update);
+        map.on('projectiontransition', this.update);
         map.on('remove', this.left);
         map.overlays.add(this.update);
         map.overlaid();
@@ -79,6 +80,7 @@ abstract class Overlay extends Evented {
         this.map?.off('_locale', this.relocalize);
         this.map?.off('move', this.update);
         this.map?.off('resize', this.update);
+        this.map?.off('projectiontransition', this.update);
         this.map?.off('remove', this.left);
         this.map?.overlays.delete(this.update);
         this.el.remove();

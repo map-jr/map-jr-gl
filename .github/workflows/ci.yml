@@ -93,7 +93,7 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # Prettier of website/: the recipes check and the format check of docs-lint skip without it.
+      # Prettier of website/: the example pages check and the format check of docs-lint skip without it.
       - run: pnpm --dir website install --frozen-lockfile
       # Type check, build, and the type declarations that the package publishes.
       - run: pnpm build

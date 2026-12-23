@@ -1,5 +1,4 @@
-// The module script of a page that has <div id="map" style="height: 500px"></div>. The compat entry has no colorScheme
-// and no control for it, so a button below the map sets the global state property `color-scheme`, which the style reads.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {Map, NavigationControl} from '@map-jr/map-jr-gl/maplibre-compat';
 
 const map = new Map({
@@ -11,6 +10,8 @@ const map = new Map({
 });
 map.addControl(new NavigationControl());
 
+// colorScheme is an option of createMap. Here, a button below the map sets the
+// global state that the style reads.
 const dark = window.matchMedia('(prefers-color-scheme: dark)');
 let scheme = dark.matches ? 'dark' : 'light';
 const button = document.createElement('button');

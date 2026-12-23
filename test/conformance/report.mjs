@@ -1,4 +1,4 @@
-// The Markdown that the conformance tools write into docs/ecosystem.md and docs/reference/maplibre-differences.md, and the
+// The Markdown that the conformance tools write into docs/ecosystem.md and docs/development/maplibre-behavior.md, and the
 // tables of scripts/status-tables.mjs. A cell of a table has a name, a number or one word of result. A sentence about
 // a row goes into a list after the table (#1113). This file has no browser in it, so that
 // test/unit/status-tables.test.ts can test it.
@@ -26,7 +26,7 @@ const code = names => names.map(n => '`' + n + '`').join(', ');
 /** Notes after the name of a method in the list "Available" of the block of api.mjs. */
 const apiNotes = {setTransformCameraUpdate: "(with `renderer: 'main'`)"};
 
-/** The block of api.mjs in docs/reference/maplibre-differences.md. Each argument is a sorted list of names of methods. */
+/** The block of api.mjs in docs/development/maplibre-behavior.md. Each argument is a sorted list of names of methods. */
 export function apiBlock({have, accepted, extra, missing, notCounted}) {
     // A method that is available with one renderer only gets its note after its name.
     const noted = names => names.map(n => '`' + n + '`' + (apiNotes[n] ? ' ' + apiNotes[n] : '')).join(', ');

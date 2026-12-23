@@ -20,12 +20,12 @@ const surround = computed(() => {
     return [link(pages.value[index - 1]), link(pages.value[index + 1])];
 });
 // "Copy page as markdown" and "Copy migration prompt" put the raw markdown of /raw/ on the clipboard. The prompt is the
-// block of docs/migrate/prompt.md, without its page. `copied` names the button that shows "Copied" for two seconds.
+// `text` block of docs/migrate/from-maplibre.md, without its page. `copied` names the button that shows "Copied" for two seconds.
 const copied = ref('');
 async function copyRaw(name: string, file: string, block = false) {
     const read = async () => {
         const text = await $fetch<string>(`/raw/${file}`, {responseType: 'text'});
-        return block ? /^```[^\n]*\n([\s\S]*?)\n```$/m.exec(text)?.[1] ?? text : text;
+        return block ? /^```text\n([\s\S]*?)\n```$/m.exec(text)?.[1] ?? text : text;
     };
     try {
         // The clipboard write starts inside the click and takes the text as a promise. Safari refuses a write that
@@ -50,7 +50,7 @@ const links = computed(() => {
     });
     return [
         {label: copied.value === 'page' ? 'Copied' : 'Copy page as markdown', icon: copied.value === 'page' ? 'i-lucide-check' : 'i-lucide-copy', onClick: () => copyRaw('page', entry.value!.file)},
-        {label: copied.value === 'prompt' ? 'Copied' : 'Copy migration prompt', icon: copied.value === 'prompt' ? 'i-lucide-check' : 'i-lucide-sparkles', onClick: () => copyRaw('prompt', 'migrate/prompt.md', true)},
+        {label: copied.value === 'prompt' ? 'Copied' : 'Copy migration prompt', icon: copied.value === 'prompt' ? 'i-lucide-check' : 'i-lucide-sparkles', onClick: () => copyRaw('prompt', 'migrate/from-maplibre.md', true)},
         // A page of /styles is written from the text of another repository, which `editUrl` names.
         {label: 'Edit this page', icon: 'i-lucide-pencil', to: page.value?.editUrl ?? `${site.repository}/edit/main/docs/${entry.value.file}`, target: '_blank'},
         {label: 'Report a problem with this page', icon: 'i-lucide-flag', to: `${site.repository}/issues/new?${report}`, target: '_blank'},
@@ -70,16 +70,28 @@ const tocLinks = computed(() => {
 });
 const firstWithPages = computed(() => sections.value.find(candidate => candidate.pages.length));
 
+// The block `::style-demo` of /styles needs more width than the text. The page shows the text before the block, then the
+// block over the full width, and then the rest of the text beside the table of contents.
+type Body = {value: unknown[]};
+const demoAt = computed(() => (page.value?.body as unknown as Body | undefined)?.value.findIndex(node => Array.isArray(node) && node[0] === 'style-demo') ?? -1);
+const part = (from: number, to?: number) => ({...page.value!, body: {...page.value!.body, value: (page.value!.body as unknown as Body).value.slice(from, to)}}) as unknown as NonNullable<typeof page.value>;
+
 const title = computed(() => page.value?.title ?? section.value!.title);
 useSeoMeta({title, ogTitle: title, description: () => page.value?.description ?? site.description});
 </script>
 
 <template>
-  <UPage v-if="page" :ui="{center: 'lg:col-span-7', right: 'lg:col-span-3 order-first lg:order-last'}">
+  <div v-if="page">
+  <template v-if="demoAt >= 0">
     <SheetHeader :title="page.title" :headline="section?.title" />
+    <div class="mt-8 max-w-3xl"><ContentRenderer :value="part(0, demoAt)" /></div>
+    <StyleDemo />
+  </template>
+  <UPage :ui="{center: 'lg:col-span-7', right: 'lg:col-span-3 order-first lg:order-last'}">
+    <SheetHeader v-if="demoAt < 0" :title="page.title" :headline="section?.title" />
 
     <UPageBody>
-      <ContentRenderer :value="page" />
+      <ContentRenderer :value="demoAt < 0 ? page : part(demoAt + 1)" />
 
       <USeparator v-if="surround" />
       <UContentSurround v-if="surround" :surround="surround as any" />
@@ -94,11 +106,20 @@ useSeoMeta({title, ogTitle: title, description: () => page.value?.description ??
       </UContentToc>
     </template>
   </UPage>
+  </div>
 
   <UPage v-else-if="section">
     <SheetHeader :title="section.title" headline="Section" />
     <UPageBody>
-      <UPageGrid v-if="section.pages.length">
+      <template v-if="section.groups">
+        <section v-for="group in section.groups" :key="group.title">
+          <h2 class="mt-0 mb-4 text-xl font-semibold text-highlighted">{{ group.title }}</h2>
+          <UPageGrid>
+            <UPageCard v-for="item in group.pages" :key="item.path" :to="item.path" :title="item.title" :description="item.description" variant="outline" />
+          </UPageGrid>
+        </section>
+      </template>
+      <UPageGrid v-else-if="section.pages.length">
         <UPageCard v-for="item in section.pages" :key="item.path" :to="item.path" :title="item.title" :description="item.description" variant="outline" />
       </UPageGrid>
       <template v-else>

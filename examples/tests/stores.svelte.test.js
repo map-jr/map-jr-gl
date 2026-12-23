@@ -1,12 +1,10 @@
 // @vitest-environment happy-dom
 
-// A test of the component stores.svelte, with Vitest and happy-dom.
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {flushSync, mount, unmount} from 'svelte';
 import Stores from '../stores.svelte';
 
-// happy-dom has no WebGL, so the test replaces the action mapJr. The stub makes no map: it keeps each description and
-// calls `ready` with an object that has `moveTo`, as the map has. The other exports of the entry stay as they are.
+// The stub keeps each description and passes `moveTo` to `ready`.
 const {moveTo, descriptions} = vi.hoisted(() => ({moveTo: vi.fn(), descriptions: []}));
 vi.mock('@map-jr/map-jr-gl/svelte', async importOriginal => ({
   ...await importOriginal(),

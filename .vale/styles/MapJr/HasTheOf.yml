@@ -1,0 +1,6 @@
+extends: existence
+message: "'%s' is indirect. Use a direct verb: 'uses the same API as …', 'takes its color from …', 'is as large as …'."
+level: error
+nonword: true
+tokens:
+  - '\b(?:has|have|had) the (?:same )?[\w-]+(?: [\w-]+)? of\b'

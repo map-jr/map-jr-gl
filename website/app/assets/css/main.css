@@ -19,7 +19,7 @@
  * fonts scaled to the width of the web font, so the lines break in the same places before and after the file arrives.
  * After 3 s without the file, the text shows in these faces.
  * - `size-adjust` is the width of the text of five pages (/, /guide/getting-started, /guide/markers-and-popups,
- *   /reference/map, /recipes) in the web font over its width in the local face (the headings for Besley, the code for
+ *   /reference/map, /examples) in the web font over its width in the local face (the headings for Besley, the code for
  *   IBM Plex Mono). Georgia Bold, Menlo and Courier New were measured in WebKit on macOS on 2026-12-08, where Chromium
  *   gave the same widths to 0.01%. Liberation was measured in Chromium and WebKit on Linux on 2026-12-09 (Ubuntu 26.04
  *   with the fonts of `playwright install-deps` and DejaVu, as the job `site` of CI).
@@ -28,7 +28,7 @@
  *   faces have the value at which no heading moves instead of the mean:
  *   - Georgia Bold has 102.2% instead of 101.8%: at 101.8% the heading "From MapLibre GL JS with a change of the
  *     imports" of the home page took one more line in Besley at 390 px, and at 102.2% no heading of /, the guide pages,
- *     /reference/map, /recipes, /styles and /migrate changes its lines at 390 or 1440 px (2026-12-09).
+ *     /reference/map, /examples, /styles and /migrate changes its lines at 390 or 1440 px (2026-12-09).
  *   - DejaVu Serif, the serif of the runner of CI, keeps every heading of / and /guide/getting-started at 390 and
  *     1440 px from 92% to 96.5% in Chromium and from 92% to 97% in WebKit, and has the middle of that range. No single
  *     value of Liberation Serif kept them all in Chromium, so its faces come after the faces of DejaVu Serif.
@@ -648,6 +648,10 @@ main li > code {
 @media (max-width: 39.999rem) {
   .variant-menu > .iconify {
     display: none;
+  }
+
+  .variant-menu {
+    padding-inline: 0.5rem;
   }
 }
 

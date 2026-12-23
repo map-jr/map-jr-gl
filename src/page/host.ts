@@ -180,7 +180,7 @@ export interface ClusterFeature {
     id?: string | number;
     /** The properties of a point. A cluster has `cluster: true`, `cluster_id`, `point_count` and `point_count_abbreviated`. */
     properties: Record<string, unknown>;
-    /** The position of the point or of the cluster. */
+    /** The position of the point or cluster. */
     geometry: {type: 'Point'; coordinates: [number, number]};
 }
 /**
@@ -196,7 +196,7 @@ export interface View {
     bearing: number;
     /** The pitch in degrees from straight down. */
     pitch: number;
-    /** The roll in degrees, the turn of the camera about its line of sight; a positive roll turns the picture counterclockwise on the screen. */
+    /** The roll in degrees, the turn of the camera about its line of sight. A positive roll turns the map counterclockwise on the screen. */
     roll: number;
     /** The smallest box that contains the visible map, `[[west, south], [east, north]]`. */
     bounds: [[number, number], [number, number]];
@@ -212,7 +212,7 @@ export interface ViewInput {
     /** The pitch in degrees from straight down. */
     pitch?: number;
     /**
-     * The roll in degrees, the turn of the camera about its line of sight; a positive roll turns the picture counterclockwise on the screen, as in MapLibre GL JS.
+     * The roll in degrees, the turn of the camera about its line of sight. A positive roll turns the map counterclockwise on the screen, as in MapLibre GL JS.
      * @default 0
      */
     roll?: number;
@@ -232,7 +232,7 @@ export interface InitialView extends ViewInput {
 /** The argument of `moveTo`: a view or `bounds` as in `InitialView`, and how the camera moves there. */
 export interface MoveToOptions extends InitialView {
     /**
-     * The duration of the animation in milliseconds. `0` moves the camera at once. With `fly`, a missing `duration` follows from the distance.
+     * The duration of the animation in milliseconds. `0` moves the camera with no animation. With `fly`, a missing `duration` follows from the distance.
      * @default 0
      */
     duration?: number;
@@ -243,8 +243,7 @@ export interface MoveToOptions extends InitialView {
      */
     fly?: boolean | FlyOptions;
     /**
-     * How long the camera waits at the start, in milliseconds, for the tiles of the end view (and, for a flight, the coarse
-     * tiles of its path); `true` waits up to 1000 ms, and `false` does not wait. The camera starts when those tiles have
+     * The longest time that the camera waits at the start for the tiles of the end view, in milliseconds. `true` is 1000. The camera starts when those tiles have
      * arrived, or after this time. A move that ends a running move or gesture does not wait.
      * @default false
      */
@@ -271,11 +270,11 @@ export interface DraggableLayer {
 }
 /** The argument of `onFeatureDrag`: a drag of a feature of a draggable entry of `interactiveLayers`. */
 export interface FeatureDrag {
-    /** `start` when the pointer has moved 3 pixels from the press, `move` at most once in each frame after it, and `end` at the release. */
+    /** The part of the drag: `'start'` once, `'move'` for each movement, and `'end'` at the release. */
     phase: 'start' | 'move' | 'end';
     /** The id of the feature in its source, or `undefined` when it has none. */
     id?: number | string;
-    /** The id of the GeoJSON source of the feature. */
+    /** The id of the feature's source. */
     source: string;
     /** The id of the style layer whose feature the user pressed. */
     layer: string;
@@ -362,7 +361,7 @@ export interface StylePair {
 
 /** A sprite of the field `sprite` of `MapDescription`: its `id`, which a layer writes before the image name (`id:name`), and the URL of the sprite without its extension. */
 export interface SpriteInput {
-    /** The prefix of the images of this sprite: a layer writes `id:name`. */
+    /** The name of the sprite. A layer writes `id:name` for an icon. */
     id: string;
     /** The URL of the sprite without a file extension. The map requests `url.json` and `url.png`, or `url@2x.json` and `url@2x.png` on a screen with a pixel ratio above 1. */
     url: string;
@@ -390,26 +389,24 @@ export interface MapDescription extends MapSetup {
      */
     layers?: LayerInput[] | null;
     /**
-     * 3D terrain from a raster-dem source, for example `{source: 'dem', exaggeration: 1.5}`, in place of the `terrain`
+     * 3D terrain from a raster-dem source, for example `{source: 'dem', exaggeration: 1.5}`, instead of the `terrain`
      * of the style. Without this field, the map uses the `terrain` of the style. Unlike the other fields, `null` is not the
      * same as leaving the field out: `null` turns off the `terrain` of the style.
      */
     terrain?: TerrainSpecification | null;
     /**
-     * The sky in place of the `sky` of the style: the gradient above the horizon, the fog on 3D terrain, the atmosphere of
-     * the globe and space with its stars, for example `{'sky-color': '#88c6fc'}`. Without this field, the map uses the `sky`
+     * The sky, the fog, and the space around the globe, instead of the `sky` of the style. Without this field, the map uses the `sky`
      * of the style. As with `terrain`, `null` is not the same as leaving the field out: `null` removes the `sky` of the style.
      */
     sky?: SkySpecification | null;
     /**
-     * The light in place of the `light` of the style: the light on `fill-extrusion` layers and the direction of the sun of
-     * the atmosphere of the globe, for example `{anchor: 'map', intensity: 0.6}`. Without this field, the map uses the
+     * The light on 3D buildings and on the globe, instead of the `light` of the style. Without this field, the map uses the
      * `light` of the style. As with `terrain`, `null` removes the `light` of the style, and the map uses the default light.
      */
     light?: LightSpecification | null;
     /**
-     * The transition of changed paint values in place of the `transition` of the style, as `{duration, delay}` in
-     * milliseconds, for example `{duration: 0}` for changes at once. Without this field, the map uses the `transition` of
+     * The transition of changed paint values instead of the `transition` of the style, as `{duration, delay}` in
+     * milliseconds, for example `{duration: 0}` for changes with no animation. Without this field, the map uses the `transition` of
      * the style. As with `terrain`, `null` removes the `transition` of the style, which gives `{duration: 300, delay: 0}`.
      */
     transition?: TransitionSpecification | null;
@@ -421,7 +418,7 @@ export interface MapDescription extends MapSetup {
     /** The view when the map is created: a center, zoom, bearing, pitch and roll, or `bounds` to fit. `view` overrides it, and with `hash` a view in the URL of the page overrides both. */
     initialView?: InitialView | null;
     /**
-     * A view that the application controls. Set it together with `onViewChange`, and pass each view that `onViewChange`
+     * A view that your app controls. Set it together with `onViewChange`, and pass each view that `onViewChange`
      * receives back to `view`. The map applies a new `view` with no animation; to animate the camera, call `moveTo`.
      */
     view?: ViewInput | null;
@@ -432,7 +429,7 @@ export interface MapDescription extends MapSetup {
      */
     onViewChange?: ((view: View) => void) | null;
     /**
-     * GeoJSON data or the URL of GeoJSON, by the id of a GeoJSON source of the style or of `sources`. To change the data
+     * GeoJSON data or the URL of GeoJSON, by the id of its source. To change the data
      * of a source, pass a new object; the same object again changes nothing. `patch` merges `data` by key: it changes only
      * the keys that it passes, and a key that is `null` removes the data of that source.
      */
@@ -477,7 +474,7 @@ export interface MapDescription extends MapSetup {
      */
     plugins?: PluginSpec[] | null;
     /**
-     * The projection in place of the `projection` of the style, as `{type: 'globe'}`: `type` is a built-in name, such as
+     * The projection instead of the `projection` of the style, as `{type: 'globe'}`: `type` is a built-in name, such as
      * `equal-earth` or `albers`, or a name of `addProjection` (`EPSG:3413`). The built-in names are `mercator`, `globe`,
      * `equal-earth`, `equirectangular`, `albers`, `lambert-conformal-conic` and `identity`. Without this field, the map uses the projection of the style. A globe changes to
      * Mercator between zoom 11 and 12, and `equal-earth`, `equirectangular`, `albers` and `lambert-conformal-conic` between zoom 4 and 8. The two conic
@@ -506,13 +503,12 @@ export interface MapDescription extends MapSetup {
     /** Called for each click on the map, with the point, the position and the features of `interactiveLayers` at the point. */
     onClick?: ((event: MapPointer) => void) | null;
     /**
-     * Called while the user drags a feature of a draggable entry of `interactiveLayers`: once with `phase: 'start'`, at most
-     * once in each frame with `'move'`, and once with `'end'`. The map does not move the feature: write its new position into
+     * Called while the user drags a feature of a draggable layer, with the `phase` `'start'`, `'move'` or `'end'`. The map does not move the feature: write its new position into
      * `data` here, for example with `patch`.
      */
     onFeatureDrag?: ((event: FeatureDrag) => void) | null;
     /**
-     * Called with each error of the map, such as a style or a tile that does not load, and without it the map writes each error to the console.
+     * Called with each error, such as a tile that does not load. The default writes the errors to the console.
      * The second argument is an object: its `sourceId` names the source when the error belongs to a source (a tile, TileJSON,
      * GeoJSON URL, PMTiles archive or image that failed to load), and it has no `sourceId` otherwise.
      */
@@ -533,21 +529,19 @@ export interface MapDescription extends MapSetup {
      */
     maxPitch?: number | null;
     /**
-     * The height of the map center in meters above sea level, which keeps the camera above the ground at a pitch above 90
-     * when it is high enough. The camera keeps its distance and pitch from that point. Without this field, the center is on
+     * The height of the map center in meters above sea level. Set it to look up with a pitch above 90. The camera keeps its distance and pitch from that point. Without this field, the center is on
      * the ground (3D terrain, or sea level) and follows it. While it is set, the center does not follow 3D terrain.
      */
     centerElevation?: number | null;
     /**
-     * Whether copies of the world are drawn beside it, as in MapLibre GL JS. With `false`, the view stays inside -180 to
+     * Whether a flat map repeats the world to the east and west. With `false`, the view stays inside -180 to
      * 180 degrees of longitude, no tiles of other copies load, and markers and popups stay at the longitude that they were given.
-     * A change to `false` in `update` moves the view inside at once.
+     * A change to `false` in `update` moves the view inside.
      * @default true
      */
     renderWorldCopies?: boolean | null;
     /**
-     * Whether the map draws a faint grid where it has no tile to draw yet, nor a tile of another
-     * zoom level that stands in, so that a movement shows while the tiles load. A tile of a source that only `hillshade`
+     * Whether the map shows a faint grid where the tiles have not loaded yet. A tile of a source that only `hillshade`
      * or `color-relief` layers use does not count, unless the map draws no other source of tiles. `true` takes the color of the lines from the
      * background of the style (darker on a light background, lighter on a dark one), a CSS color sets it, and `false`
      * turns the grid off. The grid follows the pitch, the globe and 3D terrain, and a style without a source of tiles has none.
@@ -564,13 +558,12 @@ export interface MapDescription extends MapSetup {
     /** A box that the view cannot leave, as `[[west, south], [east, north]]` or `[west, south, east, north]`. Without this field, the view has no limit. */
     maxBounds?: Bounds | null;
     /**
-     * The CSS cursor over the map in place of the default, which is `pointer` over a feature of `interactiveLayers`.
+     * The CSS cursor over the map instead of the default, which is `pointer` over a feature of `interactiveLayers`.
      * Elsewhere the default is `grab` on an interactive map, and the cursor of the page on a map with `interactive: false`.
      */
     cursor?: string | null;
     /**
-     * Whether the wheel zooms only with Ctrl (⌘ on a Mac) and a touch pans only with two fingers, for a map in a page
-     * that scrolls. A blocked gesture shows a hint over the map.
+     * Whether the wheel zooms only with Ctrl (⌘ on a Mac) and a touch pans only with two fingers. Set it for a map in a page that scrolls. A blocked gesture shows a hint over the map.
      * @default false
      */
     cooperativeGestures?: boolean | null;
@@ -590,7 +583,7 @@ export interface MapDescription extends MapSetup {
     /**
      * A CSS selector that matches the container of the map, or an ancestor of it, while the page is dark, for example
      * `'.dark'` for `<html class="dark">`. With `colorScheme: 'auto'`, the map is dark while the selector matches and light
-     * otherwise, in place of `prefers-color-scheme`, and it follows a change of an attribute (such as `class`) of the
+     * otherwise, instead of `prefers-color-scheme`, and it follows a change of an attribute (such as `class`) of the
      * container and its ancestors. It has no effect with `'light'` or `'dark'`. The first view of the server reads it too.
      * A selector of more than 200 characters matches nothing.
      */
@@ -606,8 +599,7 @@ export interface MapDescription extends MapSetup {
      */
     locale?: Record<string, string> | null;
     /**
-     * Space in CSS pixels at the sides of the map that the view keeps free, for example under a side panel: one number
-     * for all sides, or `{top, right, bottom, left}` with 0 for a side that is left out.
+     * Space in CSS pixels to keep free at the sides of the map: one number, or `{top, right, bottom, left}`.
      * @default 0
      */
     padding?: PaddingInput | null;
@@ -625,7 +617,7 @@ export interface AttributionOptions {
      * @default true when the map is 640 CSS pixels wide or narrower, else false
      */
     compact?: boolean;
-    /** Credits that the attribution shows with the credits of the sources of the style. It shows the credits from the shortest to the longest and leaves out a credit that a longer one contains, as MapLibre GL JS does. */
+    /** Your own credits, in addition to those of the sources. It shows the credits from the shortest to the longest and leaves out a credit that a longer one contains, as MapLibre GL JS does. */
     customAttribution?: string | string[];
 }
 /** The fields of the description that the map reads only when it is created. To change one, destroy the map and create a new one. */
@@ -654,7 +646,7 @@ export interface MapSetup {
      * @default false
      */
     hash?: boolean | string | null;
-    /** The nonce of a [Content Security Policy](docs/guide/loading.md#content-security-policy) with `style-src 'nonce-…'`, for the style sheet of the map. */
+    /** The nonce of a [Content Security Policy](docs/reference/loading.md#content-security-policy) with `style-src 'nonce-…'`, for the style sheet of the map. */
     nonce?: string | null;
 }
 
@@ -694,7 +686,7 @@ export interface OverlayOptions {
      * The part of the element that is at the position: `'center'`, `'bottom'`, `'top-left'` and the other sides and corners.
      * Without `anchor`, a marker takes `'center'`, and a popup chooses its anchor each time it moves: `'top'` near the top
      * edge, `'bottom'` near the bottom edge or near no edge, and `'left'` or `'right'` near a side, joined into a corner.
-     * @default `'center'` for a marker; for a popup, chosen by the position
+     * @default `'center'` for a marker, and above the position for a popup that has the space
      */
     anchor?: Anchor;
     /**
@@ -721,7 +713,7 @@ export interface OverlayOptions {
      */
     closeOnClick?: boolean;
     /**
-     * Whether the user can drag the element, with the mouse, a finger, a pen or the arrow keys (1 pixel, 10 with Shift) while it has the focus. A popup cannot be dragged. To keep a dropped element in place across updates, pass its
+     * Whether the user can drag the element. The arrow keys move it while it has the focus. A popup cannot be dragged. To keep a dropped element in place across updates, pass its
      * new position to `lngLat` in `onDragEnd`.
      * @default false
      */
@@ -801,7 +793,7 @@ export interface MapDataEvent<T extends string = string> extends MapEventBase<T>
     dataType: 'source' | 'style';
     /** The id of the source, for `dataType: 'source'`. */
     sourceId?: string;
-    /** For `dataType: 'source'`: `true` on `sourcedata` and `data`, which fire once the source has loaded (for every type of source), and `false` on `sourcedataloading` and `dataloading`. */
+    /** Whether the source has loaded, for `dataType: 'source'`. */
     isSourceLoaded?: boolean;
     /** The source as the style specifies it, for `dataType: 'source'`. */
     source?: unknown;
@@ -908,7 +900,7 @@ export interface MapEvents {
     boxzoomcancel: MapEventBase<'boxzoomcancel'> & {originalEvent: Event};
     /** A zoom to a box ends, with the bounds of the box as `boxZoomBounds`. */
     boxzoomend: MapEventBase<'boxzoomend'> & {originalEvent: Event; boxZoomBounds: [[number, number], [number, number]]};
-    /** About once a second while the map renders: the frames per second, the CPU time of a frame in milliseconds on the thread that renders, and the number of labels placed. */
+    /** About once a second while the map draws: the frames per second, the time of a frame in milliseconds and the number of labels. */
     stats: MapEventBase<'stats'> & {fps: number; frameMs: number; labels: number};
     /** The style names an image (`id`) that the map does not have. */
     styleimagemissing: MapEventBase<'styleimagemissing'> & {id: string};
@@ -931,7 +923,7 @@ export interface MapElevationOptions extends Pick<TileRequestOptions, 'signal' |
     source?: string;
     /** The zoom of the DEM tiles, rounded down and clamped to the source. @default the source's `maxzoom` */
     zoom?: number;
-    /** For a `LineString`: the largest distance in meters between two samples. Without it, only the vertices are sampled. */
+    /** For a `LineString`: the largest distance in meters between two samples (by default, only the positions of `coordinates` are sampled). */
     spacing?: number;
     /** The most samples of one call. `0` sets no limit. @default 100000 */
     maxSamples?: number;
@@ -964,7 +956,7 @@ export interface MapInstance {
     getResolvedDescription(): MapDescription;
     /** Removes the map, its controls and its overlays from the page. A pending `toBlob` or `once` rejects. */
     destroy(): void;
-    /** A store of the state of the map (`MapState`): `state.get()` returns it, and `state.subscribe(fn)` calls `fn` at each change. */
+    /** The map's state: `state.get()` returns it, and `state.subscribe(fn)` calls `fn` at each change. */
     readonly state: Readable<MapState>;
     /**
      * Returns the features that the style layers render at a place, the top one first.
@@ -974,8 +966,8 @@ export interface MapInstance {
      */
     queryFeatures(at?: FeaturePlace | FeatureOptions, options?: FeatureOptions): Promise<RenderedFeature[]>;
     /**
-     * Returns the features of the tile data of a source, with no need of a style layer. A position need not be in the view.
-     * @param sourceId The id of a source of the style or of `sources`.
+     * Returns the features in the data of a source, also features that no layer draws. A position need not be in the view.
+     * @param sourceId The id of a source in the style or in `sources`.
      * @param at A point of the screen or a position, or nothing for the tiles of the view. The options can be passed here instead, and `options` is then ignored.
      * @param options `sourceLayers`, `filter`, `radius` (CSS pixels), `geometry` and `zoom`.
      * @returns A promise of the features.
@@ -1002,19 +994,19 @@ export interface MapInstance {
     /**
      * Calls `listener` with the result of `querySource` now and again each time that the result changes. The forms are
      * `watchSource(sourceId, listener)`, `watchSource(sourceId, options, listener)` and `watchSource(sourceId, at, options, listener)`.
-     * @param sourceId The id of a source of the style or of `sources`.
+     * @param sourceId The id of a source in the style or in `sources`.
      * @param listener Called with the features at the start and after each change of the result.
      * @returns A function that stops the calls.
      */
     watchSource(sourceId: string, listener: (features: QueriedFeature[]) => void): () => void;
     /**
-     * @param sourceId The id of a source of the style or of `sources`.
+     * @param sourceId The id of a source in the style or in `sources`.
      * @param options The options of `querySource`.
      * @param listener Called with the features at the start and after each change of the result.
      */
     watchSource(sourceId: string, options: SourceOptions, listener: (features: QueriedFeature[]) => void): () => void;
     /**
-     * @param sourceId The id of a source of the style or of `sources`.
+     * @param sourceId The id of a source in the style or in `sources`.
      * @param at A place as for `querySource`, or `undefined` for the tiles of the view.
      * @param options The options of `querySource`.
      * @param listener Called with the features at the start and after each change of the result.
@@ -1023,33 +1015,32 @@ export interface MapInstance {
     /**
      * Merges `state` into the feature state of one feature, which `feature-state` expressions read. The map keeps the state,
      * also after a new `style`, until it is removed.
-     * @param target `id` is the `id` of the feature; `sourceLayer` is required for a vector source.
+     * @param target `id` is the `id` of the feature. A vector source also needs `sourceLayer`.
      * @param state The keys and values to set.
      */
     setFeatureState(target: {source: string; sourceLayer?: string; id: number | string}, state: Record<string, unknown>): void;
     /**
-     * Removes one key of the feature state of a feature, or its whole state when `key` is left out.
+     * Removes one key of a feature's state, or its whole state when `key` is left out.
      * @param target Without `id`, the state of all features of the source is removed.
      * @param key The key to remove. Without it, the whole state is removed.
      */
     removeFeatureState(target: {source: string; sourceLayer?: string; id?: number | string}, key?: string): void;
     /**
-     * Returns the height of the ground at a position (`[lng, lat]`) or a point of the screen, read from the elevation tiles
-     * of a `raster-dem` source of the style. The `exaggeration` of the terrain does not change it.
+     * Returns the height of the ground at a position (`[lng, lat]`) or a point of the screen, from the style's `raster-dem` source. The `exaggeration` of the terrain does not change it.
      * @param at A position, `[lng, lat]`, or a point of the screen, `{x, y}` in CSS pixels.
      * @param options `source` is the ID of the `raster-dem` source (default the first one of the style), and `zoom` is the zoom level of its tile (default its `maxzoom`).
      * @returns A promise of the height in meters, or of `null` when the tile has no data. It rejects when the style has no `raster-dem` source, or none with the ID of `options.source`.
      */
     queryElevation(at: Position | {x: number; y: number}, options?: {source?: string; zoom?: number}): Promise<number | null>;
     /**
-     * Returns the elevation profile of a route, read from the tiles of a `raster-dem` source of the style, also the tiles outside the view.
+     * Returns the elevation profile of a route, also outside the view.
      * @param at A GeoJSON `LineString`.
      * @param options `source` is the ID of the `raster-dem` source (default the first one of the style), and the other fields are those of `MapElevationOptions`.
-     * @returns A promise of an `ElevationProfile`. It rejects when the style has no `raster-dem` source, none with the ID of `options.source`, or did not load, when `options.signal` aborts, when every tile failed, and when the map is destroyed first.
+     * @returns A promise of the profile. It rejects when the style has no `raster-dem` source, when every tile failed, and when the map is destroyed first.
      */
     queryElevation(at: {type: 'LineString'; coordinates: readonly Position[]}, options?: MapElevationOptions): Promise<ElevationProfile>;
     /**
-     * Returns the height of the ground at each position of a list, read from the tiles of a `raster-dem` source of the style, also the tiles outside the view.
+     * Returns the height of the ground at each position of a list, also outside the view.
      * @param at A list of positions, `[lng, lat]`.
      * @param options `source` is the ID of the `raster-dem` source (default the first one of the style), and the other fields are those of `MapElevationOptions`.
      * @returns A promise of a list of heights in meters (`null` where a tile has no data), with `attribution` and `errors`. It rejects in the cases of the form for a `LineString`.
@@ -1057,7 +1048,7 @@ export interface MapInstance {
     queryElevation(at: readonly Position[], options?: MapElevationOptions): Promise<Elevations>;
     /**
      * Returns the map as an image once the map is idle, in the size of the canvas in device pixels. Markers, popups and controls are not in the image.
-     * @param type The MIME type of the image. Default `'image/png'`.
+     * @param type The MIME type of the image, such as `'image/jpeg'` (`'image/png'` by default).
      * @param quality From 0 to 1, for `'image/jpeg'` and `'image/webp'`.
      * @returns A promise of the image. It rejects when the map is destroyed first.
      */
@@ -1104,8 +1095,7 @@ export interface MapInstance {
      * movement of the camera by `moveTo`, `fitBounds` or `view`, or until the next call of `preload`. A gesture does not end the hold.
      * @param view Where the camera will go, as in `moveTo`.
      * @param options `timeout` is the longest wait in milliseconds (default 5000). The tiles that have not arrived then stay on their way.
-     * @returns A promise of `true` when the tiles have arrived (or failed), and `false` after `timeout`, or when a newer
-     *   `preload`, a movement by a call or the removal of the map came first. It does not reject.
+     * @returns A promise of `true` when the tiles have arrived, and of `false` after `timeout` or when another move or `preload` came first. It does not reject.
      */
     preload(view: InitialView, options?: {timeout?: number}): Promise<boolean>;
     /**
@@ -1125,8 +1115,7 @@ export interface MapInstance {
      */
     unproject(point: {x: number; y: number}): [number, number];
     /**
-     * Places an element of the page at a position of the map, as a marker, a label or a popup; the element moves with
-     * the map. For many points, a symbol layer in `layers` renders much faster.
+     * Places an HTML element at a position on the map, as a marker, a label or a popup. For many points, a symbol layer in `layers` renders much faster.
      * @param element The element to place.
      * @param options The position of the element, and whether it is a popup or can be dragged.
      * @returns An overlay with `update`, `patch` and `remove`.
@@ -1134,14 +1123,14 @@ export interface MapInstance {
     overlay(element: HTMLElement, options: OverlayOptions): MapOverlay;
     /**
      * Calls `fn` for each event of a type of `MapEvents`.
-     * @param type The name of the event.
+     * @param type The name of an event of `MapEvents`, such as `'moveend'`.
      * @param fn Called with the event.
      * @returns A function that stops the calls.
      */
     listen<K extends keyof MapEvents>(type: K, fn: (event: MapEvents[K]) => void): () => void;
     /**
-     * Waits for the next event of a type of `MapEvents`. On a map that has loaded, `once('load')` resolves at once.
-     * @param type The name of the event.
+     * Waits for the next event of a type of `MapEvents`. On a map that has loaded, `once('load')` resolves immediately.
+     * @param type The name of an event of `MapEvents`, such as `'moveend'`.
      * @returns A promise of the event. It rejects when the map is destroyed first.
      */
     once<K extends keyof MapEvents>(type: K): Promise<MapEvents[K]>;

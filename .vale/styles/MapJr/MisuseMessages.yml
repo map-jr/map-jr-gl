@@ -1,0 +1,10 @@
+extends: existence
+message: "'%s' describes a message for incorrect use. The message explains itself: cut this."
+level: error
+scope: sentence
+nonword: true
+tokens:
+  - '\bE\d{1,5}\b'
+  - '\b[Tt]he development build (?:reports|warns|gives|checks|prints)\b'
+  - '\b(?:warns|warning) once\b'
+  - '\bgets the (?:message|warning|error)\b'

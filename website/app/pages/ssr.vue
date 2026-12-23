@@ -765,7 +765,7 @@ onBeforeUnmount(() => {
             <div class="max-w-80 space-y-2 p-3 text-sm">
               <p>The server renders the first view of a map as SVG into the page, and the map replaces it a moment later. The fewer bytes the SVG has, the sooner the page shows it.</p>
               <p>Leave out what a reader does not need in that moment, check the size at several places, and copy the result to your map.</p>
-              <NuxtLink to="/guide/server-rendering#make-the-server-render-smaller" class="text-primary hover:underline">The guide: Make the server render smaller</NuxtLink>
+              <NuxtLink to="/guide/server-rendering#reduce-the-size-of-the-html" class="text-primary hover:underline">The guide: Reduce the size of the HTML</NuxtLink>
             </div>
           </template>
         </UPopover>

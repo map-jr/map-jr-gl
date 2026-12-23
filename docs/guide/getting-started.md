@@ -1,9 +1,14 @@
-# Getting started
+# Quick start
 
-This page shows how to install Map Jr. GL and how to show a first map with each entry and adapter. To choose between
-them, see [Which entry to use](which-entry.md).
+An interactive map can be the slowest part of a page. Map Jr. GL shows a map in
+[less than half the time](../reference/size-and-speed.md) of MapLibre GL JS. It draws in the background, so the rest of
+your page stays responsive.
 
-## Install the package
+A few lines of code show a city. A few more add [3D mountains](terrain.md), a [globe](globe.md) or
+[50,000 markers](../examples/many-markers.md). You describe the map in JavaScript, Vue, React or Svelte, and you change
+the map by changing the description.
+
+## Install
 
 **npm**
 
@@ -29,40 +34,33 @@ yarn add @map-jr/map-jr-gl
 bun add @map-jr/map-jr-gl
 ```
 
-The map needs a browser with WebGL2. It needs no CSS file: the library adds the styles of its controls and popups to
-the page.
+The library adds its own CSS, so there is no style sheet to import.
 
 ## Show a map
 
-Each example shows a street map of Lower Manhattan in an element that is 400 pixels high. The style is the URL of a
-MapLibre style.
+A map needs three things: an element with a height, a style, and the place to show first. A style is a JSON file that
+says which data the map shows and how to draw it. Map Jr. supports MapLibre styles.
+
+The code under "Map Jr" uses the main API. The code under "MapLibre" uses the MapLibre compat entry, which uses the same
+API as MapLibre GL JS. Use this entry to move an app from MapLibre GL JS.
 
 <!-- example:first-map:start -->
 **Map Jr**
 
 ```js [Map Jr]
-// The module script of a page that has <div id="map" style="height:
-// 400px"></div>.
+// Needs <div id="map" style="height: 400px"></div> on the page.
 import {createMap} from '@map-jr/map-jr-gl';
 
 const map = createMap('map', {
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
   initialView: {center: [-74.0065, 40.7085], zoom: 13.6},
 });
-
-// The state of the map is a store. The function runs after each change of the
-// zoom, and not at the start.
-map.state.subscribe(
-  state => state.view.zoom,
-  zoom => console.log(zoom),
-);
 ```
 
 **MapLibre**
 
 ```js [MapLibre]
-// The module script of a page that has <div id="map" style="height:
-// 400px"></div>.
+// Needs <div id="map" style="height: 400px"></div> on the page.
 import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
 
 const map = new Map({
@@ -71,70 +69,38 @@ const map = new Map({
   center: [-74.0065, 40.7085],
   zoom: 13.6,
 });
-
-map.on('zoomend', () => console.log(map.getZoom()));
 ```
 
 **Vue**
 
 ```vue [Vue]
 <script setup>
-import {ref} from 'vue';
 import {MapJr} from '@map-jr/map-jr-gl/vue';
-
-const view = ref({center: [-74.0065, 40.7085], zoom: 13.6});
 </script>
 
 <template>
   <div style="height: 400px">
     <MapJr
       map-style="https://styles.map-jr.org/1/elevation-zero.json"
-      v-model:view="view"
+      :initial-view="{center: [-74.0065, 40.7085], zoom: 13.6}"
     />
   </div>
-  <p>Zoom {{ view.zoom.toFixed(1) }}</p>
-</template>
-```
-
-**Nuxt**
-
-```vue [Nuxt]
-<script setup>
-// A page of a Nuxt app whose nuxt.config.ts has modules:
-// ['@map-jr/map-jr-gl/nuxt'].
-const view = ref({center: [-74.0065, 40.7085], zoom: 13.6});
-</script>
-
-<template>
-  <div style="height: 400px">
-    <MapJr
-      map-style="https://styles.map-jr.org/1/elevation-zero.json"
-      v-model:view="view"
-    />
-  </div>
-  <p>Zoom {{ view.zoom.toFixed(1) }}</p>
 </template>
 ```
 
 **React**
 
 ```jsx [React]
-import {useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 
 export default function CityMap() {
-  const [view, setView] = useState({center: [-74.0065, 40.7085], zoom: 13.6});
   return (
-    <>
-      <div style={{height: 400}}>
-        <MapJr
-          mapStyle="https://styles.map-jr.org/1/elevation-zero.json"
-          view={view}
-          onViewChange={setView}
-        />
-      </div>
-      <p>Zoom {view.zoom.toFixed(1)}</p>
-    </>
+    <div style={{height: 400}}>
+      <MapJr
+        mapStyle="https://styles.map-jr.org/1/elevation-zero.json"
+        initialView={{center: [-74.0065, 40.7085], zoom: 13.6}}
+      />
+    </div>
   );
 }
 ```
@@ -149,18 +115,9 @@ export default function CityMap() {
     style: 'https://styles.map-jr.org/1/elevation-zero.json',
     initialView: {center: [-74.0065, 40.7085], zoom: 13.6},
   };
-  let zoom = $state(13.6);
-  // The state of the map is a store. The function runs after each change of the
-  // zoom, and not at the start.
-  const ready = map =>
-    map.state.subscribe(
-      state => state.view.zoom,
-      value => (zoom = value),
-    );
 </script>
 
-<div use:mapJr={{description, ready}} style="height: 400px"></div>
-<p>Zoom {zoom.toFixed(1)}</p>
+<div use:mapJr={{description}} style="height: 400px"></div>
 ```
 
 **`<map-jr>`**
@@ -181,34 +138,98 @@ export default function CityMap() {
 ```
 <!-- example:first-map:end -->
 
-The map shows the streets around City Hall, and the console or the paragraph shows the zoom when the user zooms.
+If the page stays blank, check the height of the map's container. The container is the element with the id `map`, or the
+parent element of `MapJr` in Vue and React. An element with no height shows nothing.
 
-- The main API and Svelte pass one object, the description ([`MapDescription`](../reference/description.md)). The
-  components of Vue and React and the element set the fields of the same description as props and attributes.
-- The style is `style` in the description. The components and the element name it `map-style`, and React names it
-  `mapStyle`, because `style` is already an attribute of every element.
-- [`map.state`](../reference/state.md#mapstate) is the state of the map. `subscribe` returns a function that stops the calls.
-- In Vue, [`v-model:view`](../reference/vue.md#view) sets the view of the map and receives each new view.
-  React does the same with `view` and `onViewChange`.
-- In Svelte, the action `mapJr` creates the map, and `ready` receives the map when it is created. A new description
-  for the action updates the map. See [Svelte](../reference/svelte.md).
-- `<map-jr>` follows changes of its attributes. See [Attributes](../reference/element.md#attributes) for each attribute and
-  its format.
+The `style` is the URL of any MapLibre style. See the [styles page](https://map-jr.org/styles) for styles that are ready
+to use. The `center` is `[longitude, latitude]`, with the longitude first.
 
-## Give the container a height
+## Add your data
 
-The map fills its container. In the main API and the compat entry, the container is the element that you pass. The
-components fill their parent element, and `<map-jr>` is the container itself.
+This adds a point, and a layer that draws the point as a red circle:
 
-A container with no height shows nothing. A parent that has only `min-height` gives a component a height of 0,
-because a percentage height needs a parent with a set height. Set `height` on the parent, or make the parent a flex
-or grid container.
+**Map Jr**
 
-## Load the library without a bundler
+```js uses=map [Map Jr]
+map.patch({
+  data: {office: {type: 'Point', coordinates: [-74.0131, 40.7053]}},
+  layers: [
+    {
+      id: 'office',
+      type: 'circle',
+      source: 'office',
+      paint: {'circle-radius': 8, 'circle-color': '#d6453d'},
+    },
+  ],
+});
+```
 
-A page without a bundler loads the built file from a CDN in a module script. Name the version in the URL, because
-the page file and the worker file must come from the same version. Replace the version in the URLs with the version that you use:
-[npm](https://www.npmjs.com/package/@map-jr/map-jr-gl) shows the latest.
+**MapLibre**
+
+```js uses=map [MapLibre]
+map.on('load', () => {
+  map.addSource('office', {
+    type: 'geojson',
+    data: {type: 'Point', coordinates: [-74.0131, 40.7053]},
+  });
+  map.addLayer({
+    id: 'office',
+    type: 'circle',
+    source: 'office',
+    paint: {'circle-radius': 8, 'circle-color': '#d6453d'},
+  });
+});
+```
+
+With the main API, `patch` changes the fields that you pass and keeps everything else. The same fields work in
+`createMap`, so data that you have at the start can go there. See [the description](../reference/description.md) for
+every field.
+
+## Move the map
+
+**Map Jr**
+
+```js uses=map [Map Jr]
+map.moveTo({center: [-74.0131, 40.7053], zoom: 16, duration: 800});
+```
+
+**MapLibre**
+
+```js uses=map [MapLibre]
+map.easeTo({center: [-74.0131, 40.7053], zoom: 16, duration: 800});
+```
+
+The `duration` is in milliseconds. `moveTo` without a `duration` jumps to the new view.
+
+## Use a framework
+
+Map Jr. has a component for Vue and for React, a module for Nuxt, an action for Svelte, and an HTML element for other
+pages. The main API is designed for frameworks: one description holds everything that the map shows. When your state
+changes, you pass the new description, and the map updates to match.
+
+- [Vue and Nuxt](vue.md)
+- [React and Next.js](react.md)
+- [Svelte](svelte.md)
+- [HTML element](html.md), for a page without a framework or the content of a CMS
+
+## Move an app from MapLibre GL JS
+
+The MapLibre compat entry uses the same API as MapLibre GL JS, such as `new Map()`, `addLayer` and `Marker`. To move an
+app, change the import and remove the CSS file:
+
+```diff
+-import {Map, Marker} from 'maplibre-gl';
+-import 'maplibre-gl/dist/maplibre-gl.css';
++import {Map, Marker} from '@map-jr/map-jr-gl/maplibre-compat';
+```
+
+A few calls work in another way: see [Move from MapLibre GL JS](../migrate/from-maplibre.md). For a new app, use the
+main API or the component of your framework. Both APIs can run in the same app, so you can move an app one map at a
+time.
+
+## Load the library from a CDN
+
+A page without a build step can load the library from a URL.
 
 **Map Jr**
 
@@ -224,25 +245,6 @@ the page file and the worker file must come from the same version. Replace the v
   createMap('map', {
     style: 'https://styles.map-jr.org/1/elevation-zero.json',
     initialView: {center: [-74.0065, 40.7085], zoom: 13.6},
-  });
-</script>
-```
-
-**MapLibre**
-
-```html [MapLibre]
-<!doctype html>
-<meta charset="utf-8" />
-<div id="map" style="height: 400px"></div>
-<script type="module">
-  const cdn = 'https://unpkg.com/@map-jr/map-jr-gl@0.16.0/dist/';
-  const {Map} = await import(cdn + 'map-jr-gl-maplibre-compat.js');
-
-  new Map({
-    container: 'map',
-    style: 'https://styles.map-jr.org/1/elevation-zero.json',
-    center: [-74.0065, 40.7085],
-    zoom: 13.6,
   });
 </script>
 ```
@@ -265,41 +267,14 @@ the page file and the worker file must come from the same version. Replace the v
 ></map-jr>
 ```
 
-A page with a Content Security Policy needs the CDN in `script-src` and `blob:` in `worker-src`. See
-[Content Security Policy](loading.md#content-security-policy) for the complete policy, and [Loading](loading.md)
-for one file that contains the worker and for files on your own server.
+Keep the version in the URL, so that a new release cannot change your page. See
+[npm](https://www.npmjs.com/package/@map-jr/map-jr-gl) for the latest version.
 
-## Show other content in a browser without WebGL2
+## Where to go next
 
-`supported()` returns `false` in a browser that has no WebGL2. Call it before you create the map, and show other
-content when it returns `false`.
-
-```js
-import {createMap, supported} from '@map-jr/map-jr-gl';
-
-const container = document.getElementById('map');
-if (supported()) {
-  createMap(container, {
-    style: 'https://styles.map-jr.org/1/elevation-zero.json',
-    initialView: {center: [-74.0065, 40.7085], zoom: 13.6},
-  });
-} else {
-  container.textContent =
-    'This browser cannot show the map. The office is at 1 Center Street, NYC.';
-}
-```
-
-Without the check, the map reports an error to `onError` of the [description](../reference/description.md#mapdescription),
-or to the console when the description has no `onError`. It also shows the text "This browser cannot show the map." in
-the container (a bar over the first view when the page has one from the server). See
-[A browser without WebGL2](../reference/create-map.md#a-browser-without-webgl2) for how to change that text.
-
-## See also
-
-- [Which entry to use](which-entry.md) to choose between the main API, the compat entry and the adapters.
-- [The description](../reference/description.md) for every field of `MapDescription`.
-- [The main API](../reference/create-map.md) for `update`, `patch`, the state and the queries.
-- [Vue and Nuxt](../reference/vue.md), [React](../reference/react.md), [Svelte](../reference/svelte.md) and [The element](../reference/element.md) for each
-  adapter.
-- [From MapLibre GL JS](../migrate/from-maplibre.md) to move an application to the compat entry.
-- [Markers and popups](markers-and-popups.md) for the next step.
+- [Markers and popups](markers-and-popups.md)
+- [Show your data](data.md)
+- [Clicks, hover and queries](clicks-and-queries.md), with or without a map on the page
+- [Move the map](view-and-camera.md)
+- [Styles and dark mode](color-scheme.md)
+- [Deploy your map](deploy.md), for a Content Security Policy, a CDN, older browsers and accessibility

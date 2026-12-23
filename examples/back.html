@@ -1,7 +1,6 @@
 <!doctype html>
 <meta charset="utf-8">
 <title>Go back to the last view</title>
-<!-- Below the map, a line of text and a button that goes back to the view before the last click. -->
 <map-jr id="map" map-style="https://styles.map-jr.org/1/elevation-zero.json" center="-74.0065,40.7085" zoom="13.6"
         interactive-layers="landings" style="height: 500px"></map-jr>
 <p id="readout">Click a ferry landing to zoom in.</p>
@@ -31,16 +30,15 @@
   map.addEventListener('map-click', event => {
     const feature = event.detail.features[0];
     if (!feature) return;
-    // Store the view before the move, without `bounds`: a target with `bounds` fits that box instead. `map.map` is the
-    // map of the element.
+    // `bounds` is left out, because `moveTo` with `bounds` ignores the center and the zoom.
     const {center, zoom, bearing, pitch} = map.state.get().view;
     last = {center, zoom, bearing, pitch};
+    // `map.map` is the map of the element.
     map.map.moveTo({center: feature.geometry.coordinates, zoom: 17, duration: 800});
     back.disabled = false;
     readout.textContent = `${feature.properties.name}. Press Back to return.`;
   });
 
-  // `moveTo` and not the attributes `center` and `zoom`: `moveTo` always moves the map.
   back.onclick = () => {
     map.map.moveTo({...last, duration: 800});
     back.disabled = true;

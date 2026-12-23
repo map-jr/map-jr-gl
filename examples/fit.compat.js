@@ -1,5 +1,4 @@
-// The module script of a page that has <div id="map" style="height: 500px"></div>. Below the map, it adds a line of
-// text and a button that fits the map to the data again.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {Map, LngLatBounds} from '@map-jr/map-jr-gl/maplibre-compat';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
@@ -14,12 +13,9 @@ const landings = [
   {id: 7, name: 'Brooklyn Bridge Park Pier 6', lngLat: [-73.9997, 40.6930]},
 ];
 const layer = {id: 'landings', type: 'circle', source: 'landings', paint: {'circle-radius': 7, 'circle-color': '#2f7fd1', 'circle-stroke-width': 2, 'circle-stroke-color': '#fff'}};
-// The box around the data: `extend` grows it to take in each position.
 const bounds = new LngLatBounds();
 for (const l of landings) bounds.extend(l.lngLat);
 
-// The map starts with the box in the view, and 40 pixels of space around it. The space keeps the circles at the edge
-// inside the view.
 const map = new Map({container: 'map', style, bounds, fitBoundsOptions: {padding: 40}, attributionControl: {compact: true}});
 const readout = document.createElement('p');
 const showAll = Object.assign(document.createElement('button'), {textContent: 'Show all landings'});
@@ -33,6 +29,5 @@ map.on('load', () => {
   map.addLayer(layer);
 });
 
-// The same fit later, as an animation of 600 milliseconds.
 showAll.onclick = () => map.fitBounds(bounds, {padding: 40, duration: 600});
 readout.textContent = 'Move the map, then press Show all landings.';

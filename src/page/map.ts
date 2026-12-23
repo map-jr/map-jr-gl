@@ -155,7 +155,7 @@ export type PointLike = {x: number; y: number} | [number, number];
 export type FeaturePlace = {x: number; y: number} | readonly number[] | readonly {x: number; y: number}[];
 /** The options of `queryFeatures`. */
 export interface FeatureOptions {
-    /** The ids of the style layers to look in. Without it, the query looks in all style layers. */
+    /** The ids of the style layers to look in (default: all). */
     layers?: string[];
     /** A filter expression of the MapLibre style specification: the query returns only the features that pass it. */
     filter?: FilterSpecification;
@@ -169,7 +169,7 @@ export interface FeatureOptions {
 }
 /** The options of `querySource`. */
 export interface SourceOptions {
-    /** The names of the layers of a vector tile source to look in. Without it, the query looks in all of them. */
+    /** The layers of a vector source to look in (default: all). */
     sourceLayers?: string[];
     /** A filter expression of the MapLibre style specification: the query returns only the features that pass it. */
     filter?: FilterSpecification;
@@ -217,7 +217,7 @@ export interface StyleLayer {
     id: string;
     /** The type of the layer, such as `'fill'` or `'symbol'`. */
     type: string;
-    /** The id of the source of the layer. */
+    /** The id of the layer's source. */
     source?: string;
     /** The layer of the vector tile that the layer draws. */
     'source-layer'?: string;
@@ -288,7 +288,7 @@ export class Map {
     readonly doubleClickZoom = new InteractionHandler();
     /** A drag with the right mouse button, or with Ctrl and the left one, turns and tilts the map. */
     readonly dragRotate = new InteractionHandler();
-    /** A pinch with two fingers zooms and turns the map; `disableRotation()` keeps the zoom only. */
+    /** A pinch with two fingers zooms and turns the map. `disableRotation()` keeps only the zoom. */
     readonly touchZoomRotate = new TouchZoomRotateHandler();
     /** A drag up or down with two fingers tilts the map. */
     readonly touchPitch = new InteractionHandler();
@@ -1047,7 +1047,7 @@ export class Map {
 
     private unavailable?: HTMLElement;
     /**
-     * No engine could start, usually because the browser has no WebGL2. The container gets a message in place of an
+     * No engine could start, usually because the browser has no WebGL2. The container gets a message instead of an
      * empty canvas, and the caller reports the error that this returns. An application changes the message with CSS
      * (`.map-jr-unavailable`), or avoids it with `supported()`. When the container holds a first view from the server, the
      * message is a bar at the top and the first view stays.
@@ -1564,8 +1564,7 @@ export class Map {
         }).finally(() => this._wait(-1));
     }
     /**
-     * As in MapLibre: `false` from a call of `setStyle`, a style edit, a source change or a camera move until the next
-     * complete frame (the frame that fires `idle`).
+     * Returns `true` when the style and the tiles of the view are complete.
      */
     loaded() { return this.isLoaded && this.tilesLoaded && !this.jumpDirty && !this.styleLoading && this.restyled === this.restyles && !(this.videos && this.videos.playing()); }
     /** A `setStyle` whose style has not come yet. */
@@ -1580,8 +1579,7 @@ export class Map {
         return lngLat(lng, lat);
     }
     /**
-     * Only in this library: whether the far side of the globe or 3D terrain occludes a position from the camera, or the
-     * Lambert conformal conic projection does not draw it (the other hemisphere). It is `false` on a Mercator map without
+     * Only in this library: whether 3D terrain or the far side of the globe hides a position. It is `false` on a Mercator map without
      * 3D terrain, and for a position whose elevation tile has not arrived.
      */
     isLocationOccluded(lngLat: LngLatLike) {
@@ -1728,8 +1726,7 @@ export class Map {
     stop() { this.eased = undefined; this.post({type: 'stop'}); this.jumped = this.seq; return this; }
 
     /**
-     * The center and zoom that fit `bounds` ([west, south, east, north] or [[west, south], [east, north]]) in view at
-     * `bearing` (degrees, default 0), as in MapLibre GL JS. `offset` ([x, y] or {x, y}, CSS pixels) moves the box by that much from the middle of the view.
+     * Returns the center and zoom that fit `bounds` in the view. `offset` ([x, y] or {x, y}, CSS pixels) moves the box by that much from the middle of the view.
      */
     cameraForBounds(bounds: LngLatBoundsInput, o: {padding?: PaddingInput; maxZoom?: number; bearing?: number; offset?: PointLike} = {}) {
         // The map's own padding already moves the center; padding given here is on top of it.
@@ -1764,8 +1761,7 @@ export class Map {
         return this.limits(true);
     }
     /**
-     * Only in this library, after Mapbox GL JS: draws the text and the icons of every symbol layer this many times larger
-     * and places the labels again (the option `scaleFactor`).
+     * Only in this library: enlarges the labels and icons of the map, as the option `scaleFactor`.
      * @param scale The factor; 1 is the size of the style. A value that is not a number above 0 counts as 1 and warns.
      */
     setScaleFactor(scale: number) {
@@ -1828,7 +1824,7 @@ export class Map {
         this.jumped = this.seq;
         return this;
     }
-    /** Returns the height of the map center in meters: the height that `setCenterElevation` gave, or else the height of the ground there, multiplied by the exaggeration of 3D terrain (0 without 3D terrain). */
+    /** Returns the height of the map center in meters. */
     getCenterElevation() { return this.tr.elevation; }
     /** Returns the largest pitch that the user can reach, in degrees. */
     getMaxPitch() { return this.tr.maxPitch; }
@@ -2196,7 +2192,7 @@ export class Map {
         const still = !!this.motion?.matches;
         this.post({type: 'animations', list: this.animations!.map(a => ({...a, still: still && !a.essential})), hidden: this.outOfView || document.hidden});
     }
-    /** The paint loops of `animations` (#1870), in place of the ones before. */
+    /** The paint loops of `animations` (#1870), instead of the ones before. */
     _animations(list: LayerAnimation[]) {
         this.animations = list;
         if (list.length && !this.viewWatch && typeof IntersectionObserver != 'undefined') {
@@ -2276,7 +2272,7 @@ export class Map {
         const raw: Record<string, any> | undefined = this.rawStyle ? this.rawStyle.state : this.resolved?.state;
         return {...raw && Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, this.rawStyle && v && typeof v === 'object' && 'default' in v ? v.default : v])), ...this.globalState};
     }
-    /** Sets one global state value (`null` or `undefined` returns it to the style's default); layers that read it update. */
+    /** Sets a global state value, or returns it to the style's default with `null`. */
     setGlobalStateProperty(name: string, value: unknown) {
         if (value === null || value === undefined) delete this.globalState[name]; else this.globalState[name] = value;
         return this.editStyle(() => {});
@@ -2524,9 +2520,9 @@ export class Map {
             (l[group] ??= {})[name] = value;
         });
     }
-    /** Sets the value of a paint property of a style layer. */
+    /** Sets a paint property of a layer. */
     setPaintProperty(layerId: string, name: string, value: unknown) { return this.setProp('paint', layerId, name, value); }
-    /** Sets the value of a layout property of a style layer. */
+    /** Sets a layout property of a layer. */
     setLayoutProperty(layerId: string, name: string, value: unknown) {
         if (name === 'visibility') { this.toggled.add(layerId); this.keepForQuery(layerId); }
         return this.setProp('layout', layerId, name, value);
@@ -2610,7 +2606,7 @@ export class Map {
     private fontsAdded: FontSource[] = [];
 
     /**
-     * Makes an image available to `icon-image` under `name`, and returns a promise of the map; MapLibre GL JS returns the map. `source` may be an SVG document (rasterized at the
+     * Adds an image for `icon-image` under `name`, and returns a promise of the map. `source` may be an SVG document (rasterized at the
      * screen's pixel density, so it stays sharp), an image URL, or anything drawable such as an ImageBitmap or canvas.
      * `width`/`height` are the display size in CSS pixels; they default to the image's natural size.
      *
@@ -2761,7 +2757,7 @@ export class Map {
         this.updates.clear();
         for (const [name, source] of list) if (!this.removed && this.imageNames.has(name)) this.putImage(name, source, this.imageInputs.get(name)?.[1] ?? {}, undefined, true);
     }
-    /** Whether the map has an image with this name: an image that `addImage` added or an icon of a sprite of the style (`<id>:name` for a sprite that is not `default`). */
+    /** Whether the map has an image with this name, from `addImage` or from a sprite. */
     hasImage(name: string) { return this.imageNames.has(name) || this.spriteNames.includes(name); }
     /**
      * Sets a function that supplies images on demand, as in MapLibre GL JS. When a style asks for an `icon-image` nothing provides, the resolver is called with
@@ -2808,7 +2804,7 @@ export class Map {
     }
 
     /**
-     * Only in this library: returns a promise of the features of the tile data of the source `sourceId`. They need no style layer, and at a position they need not
+     * Only in this library: returns a promise of the features in the data of a source. They need no style layer, and at a position they need not
      * be on the screen (the tile is fetched if necessary). `at` is a point of the screen or a position, or nothing for the
      * tiles of the view; the options can come in its place. `MapInstance.querySource` of the main API is this method.
      */
@@ -2906,7 +2902,7 @@ export class Map {
 
 
 
-    /** Only in this library: returns a promise of the elevation of the ground in meters at a position, from the raster-dem source of the style, or `null` where it has no data. */
+    /** Only in this library: returns a promise of the ground's height in meters at a position. */
     queryElevation(at: LngLatLike | {x: number; y: number}, options: {source?: string; zoom?: number} = {}): Promise<number | null> {
         const [lng, lat] = 'x' in at ? this.tr.unproject(at.x, at.y) : toLngLat(at);
         return this.ask(id => ({type: 'elevation', id, lng, lat, ...options}));
@@ -3620,7 +3616,7 @@ export class Map {
         });
     }
 
-    /** Only in this library: returns the attribution texts of the sources of the style as they are written, which can be HTML that the attribution control shows. */
+    /** Only in this library: returns the attribution of each source, which can contain HTML. */
     getAttributions(): string[] {
         // As in MapLibre GL JS: only the sources that a visible layer uses at the current zoom, and no blank text.
         const z = this.tr.zoom, sources = this.resolved?.sources ?? {}, layers: any[] = this.rawStyle?.layers ?? [];

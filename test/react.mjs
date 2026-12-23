@@ -93,10 +93,13 @@ await require('esbuild').build({entryPoints, bundle: true, splitting: true, form
 const client = `import {createElement as h, useState, useRef, memo} from 'react';
 import {createRoot, hydrateRoot} from 'react-dom/client';
 import {MapJr, MapOverlay, MapImage, useMapState} from '/dist/react.js';
-import {navigation, scale} from '/dist/controls.js';
+import {navigation, scale, colorScheme} from '/dist/controls.js';
 const style = await (await fetch('/style.json')).json();
 const pins = ${JSON.stringify(pins)}, images = {disc: ${JSON.stringify(disc)}}, t = window.t = {drags: [], dragged: [], loads: 0, views: 0, clicks: [], hovers: [], closed: 0, renders: 0, moves: [], asked: [], objectRenders: 0, objectZooms: new Set()};
 // (A map of its own in the element, for the checks of startOnVisible.)
+// (A map whose scheme is a state of React: the button of the map must reach the state.)
+function Scheme() { const [scheme, setScheme] = useState('light'); return h('div', null, h('p', {id: 'scheme'}, scheme), h('div', {style: {height: 200}}, h(MapJr, {mapStyle: style, attribution: false, colorScheme: scheme, controls: [colorScheme()], onColorSchemeChange: setScheme}))); }
+t.mountScheme = el => { const root = createRoot(el); root.render(h(Scheme)); return root; };
 t.mountLazy = (el, props) => { const root = createRoot(el); root.render(h(MapJr, {mapStyle: style, attribution: false, ...props})); return root; };
 function Zoom() { const zoom = useMapState(s => s.view.zoom); return h('p', {id: 'zoom'}, zoom === undefined ? '' : zoom.toFixed(1)); }
 // (A selector that returns a new object at each call: one render for each change of the zoom, #1263.)
@@ -235,6 +238,11 @@ try {
     const dragged = await page.evaluate(() => ({drags: window.t.drags, center: window.t.map.current.state.get().view.center.join()}));
     check('browser: a draggable entry of interactiveLayers calls onFeatureDrag with start, move and end, and the map does not pan', dragged.drags[0]?.startsWith('start:1') && dragged.drags.at(-1)?.startsWith('end:1') && dragged.drags.every(d => d.endsWith(':pins')) && dragged.center === dragFrom.center, JSON.stringify({dragged, dragFrom}));
     await page.evaluate(() => { window.t.drag = false; });
+    // The control colorScheme() calls the prop onColorSchemeChange, so a scheme in the state of React follows the button (#5097).
+    await page.evaluate(() => { const el = document.createElement('div'); el.id = 'scheme-map'; document.body.append(el); window.schemeRoot = window.t.mountScheme(el); });
+    await page.waitForSelector('#scheme-map .map-jr-ctrl button');
+    const schemes = await page.evaluate(async () => { const read = () => document.getElementById('scheme').textContent + ':' + !!document.querySelector('#scheme-map .map-jr-dark'), out = [read()]; for (let i = 0; i < 2; i++) { document.querySelector('#scheme-map .map-jr-ctrl button').click(); await new Promise(r => setTimeout(r, 300)); out.push(read()); } window.schemeRoot.unmount(); document.getElementById('scheme-map').remove(); return out; });
+    check('browser: a click on the control colorScheme() calls the prop onColorSchemeChange, and the map keeps the scheme of the state', schemes.join() === 'light:false,dark:true,light:false', schemes.join());
     // The event of hover has the features and the position of the pointer, as the click has (#215).
     for (const [x, y] of [[450, 300], [300, 200], [600, 400], [200, 450], [700, 150]]) { await page.mouse.move(x, y); await page.waitForTimeout(400); }
     const hovered = await page.evaluate(() => { const h = window.t.hovers.find(e => e.features?.length); return {count: window.t.hovers.length, features: !!h, point: typeof h?.point?.x === 'number' && typeof h.point.y === 'number', lngLat: h?.lngLat?.length === 2, array: Array.isArray(window.t.hovers[0])}; });

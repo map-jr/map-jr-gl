@@ -1,5 +1,4 @@
-// The module script of a page that has <div id="map" style="height: 500px"></div>. A dropdown below the map switches
-// the projection.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {createMap} from '@map-jr/map-jr-gl';
 import {navigation} from '@map-jr/map-jr-gl/controls';
 
@@ -17,17 +16,12 @@ for (const name of projections) {
 select.value = 'equal-earth';
 container.after(select);
 
-// Equal Earth and equirectangular turn into Mercator between zoom 4 and 8, and the globe between zoom 11 and 12. A
-// style moves the range of the flat projections with an interpolate expression of the zoom between the two names.
-const describe = type => ({
+const map = createMap(container, {
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
-  projection: {type},
-  initialView: {center: [10, 30], zoom: 1},
+  projection: {type: select.value},
+  initialView: {center: [10, 0], zoom: 1},
   controls: [navigation()],
   attribution: {compact: true},
 });
 
-const map = createMap(container, describe(select.value));
-
-// update() takes the complete description and applies what is different. initialView only sets the first view.
-select.addEventListener('change', () => map.update(describe(select.value)));
+select.addEventListener('change', () => map.patch({projection: {type: select.value}}));

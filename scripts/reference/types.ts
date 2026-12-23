@@ -92,6 +92,10 @@ export type MapJrElement = element.MapJrElement;
 /** The members of `RenderOptions` of `@map-jr/map-jr-gl/server`; the type adds that a view is required (`RenderView`). */
 export type RenderOptions = server.RenderOptionsBase;
 export type RenderResult = server.RenderResult;
+/** The members of `FirstViewOptions` that `RenderOptions` does not have. */
+export type FirstViewOptions = Omit<server.FirstViewOptionsBase, keyof server.RenderOptionsBase>;
+export type FirstViewResult = server.FirstViewResult;
+export type FirstViewResource = server.FirstViewResource;
 export type ElementRenderOptions = server.ElementRenderOptions;
 /** The members of `ImageOptions` of `@map-jr/map-jr-gl/server`; the type adds that a view is required (`RenderView`). */
 export type ImageOptions = server.ImageOptionsBase;

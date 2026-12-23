@@ -35,7 +35,7 @@ pnpm install
 | `node test/conformance/examples.mjs --write` | Runs each example page of the MapLibre documentation with MapLibre GL JS and with the library, and writes the pages that give an error or a different image into `docs/ecosystem.md`. It takes about 30 minutes. `--filter=<regex>` runs a part of the pages. |
 | `node test/conformance/maputnik.mjs --write` | Runs Maputnik, the style editor (the fork `map-jr/maputnik`), with MapLibre GL JS and with the library: Maputnik's own end-to-end tests and a few scenarios of its use. It writes the comparison into `docs/ecosystem.md`. It takes about 10 minutes, needs `pnpm build` and a free port 8888; `--no-suite` runs only the scenarios. |
 | `node test/conformance/styles.mjs --write` | Draws the free styles of the catalog of Make with MapLibre and those of `EXTRA` in the script with MapLibre GL JS and with the library, side by side, and writes how much each pair of images differs into `docs/ecosystem.md`. Start `pnpm demo` first. |
-| `pnpm status` | Writes the test results, the sizes and the speed into the README, and the same figures to `docs/status.json`, which the docs site can read. The package on npm does not have that file. Run it two times after a change of `scripts/status-tables.mjs`, because a unit test compares the README with the file. |
+| `pnpm status` | Writes the test results into the section "Results against MapLibre GL JS" below, a short table of them into the README, the sizes and the speed into `docs/reference/size-and-speed.md`, and the same figures to `docs/status.json`, which the docs site can read. The speed has only the systems with a GPU, which are the Macs of the workflow `Browsers`; `node scripts/status.mjs --speed` updates it alone. The package on npm does not have that file. Run it two times after a change of `scripts/status-tables.mjs`, because a unit test compares the README with the file. |
 | `pnpm screenshots` | Takes the screenshots in `docs/images` from the harness page of the examples. Start `pnpm demo` first. |
 | `pnpm bench` | Measures the library in the common uses of a web map (load, first visit, pan, zoom, turn and tilt, a flight, a pan over 3D terrain, mouse drag, a drag that starts before idle, wheel, data layers, `setData` in each frame, hover with feature state, restyle, filter, queries, resize, two maps, make and remove), against MapLibre GL JS, with both renderers. It starts its own demo servers and needs `pnpm build`. `--base=<folder>` adds another build of the library (a copy of `dist/` of the commit to compare with) and the change from it; `--gl=software` is WebGL without a GPU, `--gl=gpu` the GPU of the machine with the frame rate not held to the screen's; `--only=<regex>` chooses scenarios, `--runs=<n>` the runs (3), `--dpr=<n>` the device pixel ratio of the page (1; `--dpr=2` measures text and symbols at the size of a Retina screen), `--net=fast4g` throttles every request of the page, the cached answers and the workers included, to 9 Mbit/s and 60 ms of latency (without it the network has no delay, so a change that adds a request does not show), `--profile=<folder>` records CPU profiles. The scenario `earlydrag` presses the mouse at the first frame of the map, which is before idle, moves it until the center moves, and reports the time from the press to the first frame that moved the center (run `--only=earlydrag`, with and without `--net=fast4g`). Each camera move has a line "worst time between frames" next to the 95th percentile, because one long frame in a move does not change the percentile. The scenario `setdata` counts the frames that show a tile of the new data, and sends the next one without waiting for a frame of the page, because Chromium holds a frame that draws nothing when the frame rate is unlimited. The libraries take turns within each run, because the speed of a machine drifts: compare the columns of one table. The head of `test/bench/compare.mjs` has every option. |
 | `node test/bench/marker-lag.mjs` | Measures how many frames an HTML marker trails the map in each motion (drag, throw, pinch, wheel, trackpad, `easeTo`, `flyTo`) on a flat map, the globe and 3D terrain, for both entries and both renderers, from a screencast of Chromium (#4960). It opens a window of Chromium on the GPU and needs `pnpm build` (or `--dist=<folder>`) and the network for the terrain. `--entry`, `--renderer`, `--scene` and `--motion` take lists, `--runs=<n>` repeats each motion, and `--json=<file>` writes the results. The head of the file explains the method. |
@@ -44,7 +44,14 @@ pnpm install
 | `PW_CHROMIUM=/path/to/chrome` | Names the Chromium executable that the tests, the benchmarks and `website/scripts/check.mjs` start (through `chromiumOptions()` in `test/launch.mjs`). Without it they use the build that Playwright pins (`pnpm exec playwright install chromium`, as CI does). When that build is missing and `/opt/pw-browsers/chromium` exists, as on the image of the cloud VM, they use that file. Firefox and WebKit are not affected. |
 | `WD_URL=http://localhost:4444 node test/bench/webdriver.mjs out` | The same through a WebDriver server, for a browser that Playwright cannot drive: Safari (`safaridriver -p 4444` on macOS), or a phone on a device farm. `WD_CAPS` has the capabilities as JSON. Start `pnpm demo` first, or give the page of the docs site (`https://map-jr.org/bench/`) with `BENCH_URL`. A device farm needs credentials: give `WD_USER` and `WD_KEY`, or the user part of `WD_URL` (`https://user:key@hub.example.com/wd/hub`). The script sends them as basic authentication, and it cuts the key out of error messages, of the capabilities in the result files and of `driver`. Keep the key in the environment of your shell (a GitHub secret in a workflow), never in a file of the repository. The capabilities of a service go in `WD_CAPS` (see the two examples below this table). |
 
-Two examples of a phone on a device farm follow. They use only names that the services document. For the options that turn off video and logs, and for the hub of the data center of your account, use the capability generator of the service ([BrowserStack](https://www.browserstack.com/automate/capabilities), [Sauce Labs](https://docs.saucelabs.com/dev/test-configuration-options)). Turn video off, and set an idle timeout above the length of one run of `/bench` (341 s in headless Chromium on an Apple M4 on 2026-12-14, and longer on a phone) where the service has one; the BrowserStack example sets `idleTimeout` in seconds. The page is https, because Safari on iOS 27 runs JavaScript without the JIT on an http page (#3069). The device names are examples: take them from the list of the service. These examples were not run against either service.
+Two examples of a phone on a device farm follow. They use only names that the services document. For the options that
+turn off video and logs, and for the hub of the data center of your account, use the capability generator of the service
+([BrowserStack](https://www.browserstack.com/automate/capabilities),
+[Sauce Labs](https://docs.saucelabs.com/dev/test-configuration-options)). Turn video off, and set an idle timeout above
+the length of one run of `/bench` (341 s in headless Chromium on an Apple M4 on 2026-12-14, and longer on a phone) where
+the service has one; the BrowserStack example sets `idleTimeout` in seconds. The page is https, because Safari on iOS 27
+runs JavaScript without the JIT on an http page (#3069). The device names are examples: take them from the list of the
+service. These examples were not run against either service.
 
 ```sh
 # BrowserStack (capabilities in "bstack:options")
@@ -60,42 +67,41 @@ WD_NAME=pixel-8 WD_CAPS='{"browserName":"chrome","platformName":"android","appiu
 node test/bench/webdriver.mjs out
 ```
 
-`test/bench/farm.mjs` runs `webdriver.mjs` on each device of a list and writes one table of the key measures of all
-of them (`farm.md` in the output folder). Each cell of the table gives MapLibre GL JS, the main renderer and the
-worker renderer, and a device that gave no result has a line with its error. `test/bench/farm-devices.json` is the
-list of eight phones and tablets on BrowserStack that ran on 2026-12-04 (#3169). Set `WD_USER` and `WD_KEY` in your
-shell first, as above:
+`test/bench/farm.mjs` runs `webdriver.mjs` on each device of a list and writes one table of the key measures of all of
+them (`farm.md` in the output folder). Each cell of the table gives MapLibre GL JS, the main renderer and the worker
+renderer, and a device that gave no result has a line with its error. `test/bench/farm-devices.json` is the list of
+eight phones and tablets on BrowserStack that ran on 2026-12-04 (#3169). Set `WD_USER` and `WD_KEY` in your shell first,
+as above:
 
 ```sh
 WD_URL=https://hub-cloud.browserstack.com/wd/hub BENCH_URL=https://map-jr.org/bench BENCH_BUDGET_MIN=10 \
 node test/bench/farm.mjs test/bench/farm-devices.json .cache/farm
 ```
 
-The script runs at most `FARM_PARALLEL` devices at once (5) and
-stops a device after `FARM_TIMEOUT_MIN` minutes (40). The run of the eight devices takes about 25 minutes and uses
-about 50 device minutes of the account. `node test/bench/farm.mjs --table .cache/farm` writes the table again from the
-result files. The script prints only the name of each device and how it ended; the output of `webdriver.mjs` goes
-into `<name>.log` in the output folder.
+The script runs at most `FARM_PARALLEL` devices at once (5) and stops a device after `FARM_TIMEOUT_MIN` minutes (40).
+The run of the eight devices takes about 25 minutes and uses about 50 device minutes of the account.
+`node test/bench/farm.mjs --table .cache/farm` writes the table again from the result files. The script prints only the
+name of each device and how it ended; the output of `webdriver.mjs` goes into `<name>.log` in the output folder.
 
 ### The development build
 
 `build.mjs` builds the page entries twice. The production build is `dist/<entry>.js`. The development build is
-`dist/<entry>.dev.js`, and `exports` of `package.json` names it under the `development` condition. The two builds
-differ in the constant `__DEV__` only (`define` in `build.mjs`): with `__DEV__` true, `src/page/host.ts` loads the checks
-for common mistakes (`src/page/mistakes.ts`), and `src/compat/compat-map.ts`, `src/maplibre-compat.ts` and `src/controls/controls-more.ts`
-keep the warnings of the compat entry for mistakes and for options with no effect (#2133). The shared map chunk keeps
-four warnings for a mistake of configuration or a call with no effect behind `__DEV__` too (`src/page/map.ts`,
-`src/page/loader.ts`, `src/page/protocols.ts`); its other warnings, those for a logic error at run time included, are in both
-builds. A chunk that is the same in both builds is one file in `dist/`. The size
+`dist/<entry>.dev.js`, and `exports` of `package.json` names it under the `development` condition. The two builds differ
+in the constant `__DEV__` only (`define` in `build.mjs`): with `__DEV__` true, `src/page/host.ts` loads the checks for
+common mistakes (`src/page/mistakes.ts`), and `src/compat/compat-map.ts`, `src/maplibre-compat.ts` and
+`src/controls/controls-more.ts` keep the warnings of the compat entry for mistakes and for options with no effect
+(#2133). The shared map chunk keeps four warnings for a mistake of configuration or a call with no effect behind
+`__DEV__` too (`src/page/map.ts`, `src/page/loader.ts`, `src/page/protocols.ts`); its other warnings, those for a logic
+error at run time included, are in both builds. A chunk that is the same in both builds is one file in `dist/`. The size
 budgets measure the production build. `test/host.mjs` imports `dist/map-jr-gl.dev.js` for its checks of mistakes and
-`dist/map-jr-gl.js` for the check that the production build does not request the file of the checks. The standalone
-file of the main API is built with `__DEV__` true, and the checks are inside it.
+`dist/map-jr-gl.js` for the check that the production build does not request the file of the checks. The standalone file
+of the main API is built with `__DEV__` true, and the checks are inside it.
 
 The development build also keeps a record of what a map does about a lost WebGL context. Set `window.__mapJrDebug = []`
 before the map is made. The map then adds one entry for each step, as `[milliseconds, what, data]`: the start of an
 engine in a worker, an error of that worker, each event of the engine, each restart, each second in which the map
-watches a new engine (with the last answer of the engine), and the decision after a lost context. The record has at
-most 400 entries. `test/bench/webdriver.mjs` prints it for a renderer that did not load.
+watches a new engine (with the last answer of the engine), and the decision after a lost context. The record has at most
+400 entries. `test/bench/webdriver.mjs` prints it for a renderer that did not load.
 
 ## The demo server
 
@@ -114,30 +120,31 @@ most 400 entries. `test/bench/webdriver.mjs` prints it for a renderer that did n
 
 Three tests compare the library with MapLibre GL JS:
 
-- **Expression tests.** `pnpm test:expressions` runs the expression tests of the MapLibre style specification.
-  The list `deliberate` in `test/conformance/expressions.mjs` labels the fixtures that do not pass by a decision
-  (`later` or `wontfix`), and the output counts each label. Only the owner adds a `wontfix` entry.
-  The table in the README counts every fixture, also the ones with a label. A fixture that expects a compile error
-  counts as passing when the development build gives the error of MapLibre GL JS. The production build does not check
-  expressions: it compiles such an expression and evaluates it. The output also gives the share without the `wontfix`
-  fixtures, and `docs/status.json` has the count of each decision (`expressions`).
-- **API check.** `pnpm test:api` compares the methods of `Map` with the type declarations of MapLibre GL JS. It
-  does not count a method that the declarations tag `@internal`, or one that only the class `Camera` has.
-  A method that is accepted and has no effect does not count as available. [Map methods](reference/maplibre-differences.md#map-methods)
+- **Expression tests.** `pnpm test:expressions` runs the expression tests of the MapLibre style specification. The list
+  `deliberate` in `test/conformance/expressions.mjs` labels the fixtures that do not pass by a decision (`later` or
+  `wontfix`), and the output counts each label. Only the owner adds a `wontfix` entry. The table in "Results against
+  MapLibre GL JS" counts every fixture, also the ones with a label. A fixture that expects a compile error counts as
+  passing when the development build gives the error of MapLibre GL JS. The production build does not check expressions:
+  it compiles such an expression and evaluates it. The output also gives the share without the `wontfix` fixtures, and
+  `docs/status.json` has the count of each decision (`expressions`).
+- **API check.** `pnpm test:api` compares the methods of `Map` with the type declarations of MapLibre GL JS. It does not
+  count a method that the declarations tag `@internal`, or one that only the class `Camera` has. A method that is
+  accepted and has no effect does not count as available. [Map methods](development/maplibre-behavior.md#map-methods)
   has the count and the names of each group.
-- **Style specification check.** `pnpm test:spec` compares each property of the style specification (`v8.json` of
-  the copy of `@maplibre/maplibre-gl-style-spec` that MapLibre GL JS uses) with what the library reads, and with the
-  expression inputs that the property allows. A property passes when the library reads it with every expression
-  input that the specification allows. `--gaps` lists the properties that are not read and the ones that take fewer
-  inputs, and `docs/status.json` has the two counts (`styleProperties`). A layer property that the code reads outside
-  the list `SPEC` of `src/style/style.ts` needs an entry in the table `OTHER` of `test/conformance/spec.mjs`, and the check
-  fails until it has one.
-- **Render tests.** `pnpm test:render` draws each MapLibre render test and compares the result with the expected
-  image. The first run downloads the MapLibre GL JS repository and two fonts, and five font packages of `@fontsource` (for the `font-faces` tests, checked against the npm registry) into `.cache`.
+- **Style specification check.** `pnpm test:spec` compares each property of the style specification (`v8.json` of the
+  copy of `@maplibre/maplibre-gl-style-spec` that MapLibre GL JS uses) with what the library reads, and with the
+  expression inputs that the property allows. A property passes when the library reads it with every expression input
+  that the specification allows. `--gaps` lists the properties that are not read and the ones that take fewer inputs,
+  and `docs/status.json` has the two counts (`styleProperties`). A layer property that the code reads outside the list
+  `SPEC` of `src/style/style.ts` needs an entry in the table `OTHER` of `test/conformance/spec.mjs`, and the check fails
+  until it has one.
+- **Render tests.** `pnpm test:render` draws each MapLibre render test and compares the result with the expected image.
+  The first run downloads the MapLibre GL JS repository and two fonts, and five font packages of `@fontsource` (for the
+  `font-faces` tests, checked against the npm registry) into `.cache`.
 
-The other conformance checks (`test:expressions`, `test:api`, `test:spec`) have a minimum result in `package.json`,
-and fail when the result is below it. Increase the minimum when you add a feature. The render tests have no number
-in `package.json`: each test is held to its line in `test/conformance/render-tests.json` (see below).
+The other conformance checks (`test:expressions`, `test:api`, `test:spec`) have a minimum result in `package.json`, and
+fail when the result is below it. Increase the minimum when you add a feature. The render tests have no number in
+`package.json`: each test is held to its line in `test/conformance/render-tests.json` (see below).
 
 After you change a feature, do these steps:
 
@@ -145,12 +152,51 @@ After you change a feature, do these steps:
 2. Run `pnpm test`.
 3. Run `pnpm test:render` if you changed how the map is drawn.
 4. Run `pnpm status`.
-5. Update [MapLibre differences](reference/maplibre-differences.md) if a difference changed.
+5. If a difference changed, update [MapLibre behavior](development/maplibre-behavior.md), which has the exact record of
+   each difference. Update [Differences from MapLibre GL JS](migrate/maplibre-differences.md) only when an app needs
+   other code or a user of the map sees the difference.
+
+### Results against MapLibre GL JS
+
+<!-- compatibility:start -->
+These figures are written by `pnpm status`. They compare the entry `@map-jr/map-jr-gl/maplibre-compat` with MapLibre GL
+JS 6.21.0. The file [status.json](status.json) has the same figures.
+
+Unit tests: 1648 pass and 0 fail.
+
+| Area | Map Jr. GL | MapLibre GL JS | Map Jr. GL / MapLibre GL JS | Details |
+|---|---:|---:|---:|---|
+| MapLibre expression tests | 582 of 583 | 582 of 583 | 100.0% | [Tests against MapLibre GL JS](#tests-against-maplibre-gl-js) |
+| Methods of the MapLibre `Map` class | 139 of 139 | — | 100.0% | [Map methods](reference/maplibre-compat.md#map) |
+| Properties of the MapLibre style specification | 242 of 247 | 233 of 247 | 100.0%, 10 more than MapLibre GL JS | [Tests against MapLibre GL JS](#tests-against-maplibre-gl-js) |
+| MapLibre plugins, run in a browser | 27 of 29 | — | 93.1% | [Plugins that were run](ecosystem.md#plugins-that-were-run) |
+| Plugins and frameworks, read from npm | 65 of 69 | — | 94.2% | [Each package](ecosystem.md#each-package) |
+| Example pages of the MapLibre documentation | 138 of 142 | — | 97.2% | [Example pages](ecosystem.md#the-example-pages-of-maplibre-gl-js) |
+| MapLibre render tests, the same | 1671 of 1758 | 1758 of 1758 | 95.1% | [Render tests](#render-tests) |
+| MapLibre render tests, the same or near | 1755 of 1758 | 1758 of 1758 | 99.8% | [Render tests](#render-tests) |
+| Server render compared with the map | 983 of 1189 | — | 82.7% | [Server render compared with the map](reference/server.md#server-render-compared-with-the-map) |
+
+The column "Map Jr. GL / MapLibre GL JS" is the part of the items that MapLibre GL JS passes that this library also
+passes, and the text "N more" counts the items that this library passes and MapLibre GL JS does not. Where MapLibre GL
+JS has no figure, the list is measured against MapLibre GL JS already, and the column shows the share of all items. The
+scripts compute each figure; the style specification count follows `sdk-support` of the specification, with the
+exceptions that `test/conformance/spec.mjs` lists.
+
+Map Jr. GL also reads 10 properties that MapLibre GL JS does not support: fill-layer-blend,
+fill-rounded-corner-distance, line-layer-blend, fill-extrusion-roof-shape, fill-extrusion-roof-direction,
+fill-extrusion-roof-color, fill-extrusion-roof-height, raster-layer-blend, font-faces, sparse.
+
+MapLibre render tests, the same or near: 3 differ on purpose; MapLibre GL JS itself differs from the expected image in 3
+tests where this library draws what the test means.
+
+An expression test that expects a compile error passes when the development build gives the error of MapLibre GL JS. The
+production build does not check expressions.
+<!-- compatibility:end -->
 
 ### Render tests
 
-`pnpm test:render` runs each MapLibre render test with the entry `@map-jr/map-jr-gl/maplibre-compat` and gives the
-test one status:
+`pnpm test:render` runs each MapLibre render test with the entry `@map-jr/map-jr-gl/maplibre-compat` and gives the test
+one status:
 
 | Status | Meaning |
 |---|---|
@@ -160,15 +206,14 @@ test one status:
 | `error` | The test did not end in 8 seconds (20 seconds for a test with 3D terrain) plus the time of its own waits, or the test threw an error. A method of an operation that the map does not have is such an error. |
 | `skipped` | The run cannot do the test, and does not draw it. The test has the operation `pauseTiles`, or it compares a part of the canvas only (`reportWidth` or `reportHeight`), or its `setStyle` loads a style with tiles of the package `@mapbox/mvt-fixtures` and the run could not download that package. |
 
-A test can script the map: `metadata.test.operations` of its style is a list of operations, and each operation is
-the name of a method of the map with its arguments, or one of the words in the table below. The run applies them
-after the first `idle` event, in the order and with the arguments of the test harness of MapLibre GL JS
-(`applyOperations` in `test/integration/render/render.test.ts` of the checkout in `.cache/maplibre-gl-js`). It then
-lets the map draw two frames, draws one more frame, and reads the pixels of that frame with `gl.readPixels` in its
-`render` event (#3130). MapLibre's harness also reads with `gl.readPixels`, but it reads once after the operations,
-from a canvas with `preserveDrawingBuffer`. This library does not take that option, and the browser can clear the
-drawing buffer once a frame is shown, so the run reads in the `render` event, which comes in the same task as the
-frame.
+A test can script the map: `metadata.test.operations` of its style is a list of operations, and each operation is the
+name of a method of the map with its arguments, or one of the words in the table below. The run applies them after the
+first `idle` event, in the order and with the arguments of the test harness of MapLibre GL JS (`applyOperations` in
+`test/integration/render/render.test.ts` of the checkout in `.cache/maplibre-gl-js`). It then lets the map draw two
+frames, draws one more frame, and reads the pixels of that frame with `gl.readPixels` in its `render` event (#3130).
+MapLibre's harness also reads with `gl.readPixels`, but it reads once after the operations, from a canvas with
+`preserveDrawingBuffer`. This library does not take that option, and the browser can clear the drawing buffer once a
+frame is shown, so the run reads in the `render` event, which comes in the same task as the frame.
 
 | Operation | What the run does |
 |---|---|
@@ -181,8 +226,8 @@ frame.
 | Another name | Calls the method of the map that has this name. |
 
 A test with `metadata.test.pixelRatio` runs in a page that has this device pixel ratio, and the map gets the option
-`pixelRatio`. The run compares at the size of the expected image, which is the size of the test times the pixel
-ratio. A test with `metadata.test.antialias` gets that value in `canvasContextAttributes.antialias`.
+`pixelRatio`. The run compares at the size of the expected image, which is the size of the test times the pixel ratio. A
+test with `metadata.test.antialias` gets that value in `canvasContextAttributes.antialias`.
 
 The run measures the pixels in three ways (`test/conformance/render-compare.mjs`):
 
@@ -194,21 +239,21 @@ The run measures the pixels in three ways (`test/conformance/render-compare.mjs`
 
 The run prints the count of the tests that pass by MapLibre's criterion in a line that starts with
 `By MapLibre's criterion`. With `--list`, each line also has the share by MapLibre's criterion, and the size of the
-solid area when it is 200 pixels or more. A run with
-`--maplibre` draws the same tests with MapLibre GL JS (the version in `node_modules`, 6.21) in the same harness. The
-tests come from the same checkout (MapLibre GL JS 6.17.0, the commit `a5b3ed02` of `maplibre-checkout.mjs`). It runs with the
-map options of MapLibre's harness and the glyph files of the tests, and prints its count by the same criterion. That
-run does not compare with `render-tests.json` and does not write it.
+solid area when it is 200 pixels or more. A run with `--maplibre` draws the same tests with MapLibre GL JS (the version
+in `node_modules`, 6.21) in the same harness. The tests come from the same checkout (MapLibre GL JS 6.17.0, the commit
+`a5b3ed02` of `maplibre-checkout.mjs`). It runs with the map options of MapLibre's harness and the glyph files of the
+tests, and prints its count by the same criterion. That run does not compare with `render-tests.json` and does not write
+it.
 
 The run prints the count of the skipped tests for each reason in a line that starts with `Skipped, by reason:`.
 
-The first line that the run prints has the totals. Its count for "match or are near" includes the tests that match,
-so it is the number of tests where 5% of the pixels or less are different. Each of the two counts has its percent
-of the tests that ran, with one decimal place.
+The first line that the run prints has the totals. Its count for "match or are near" includes the tests that match, so
+it is the number of tests where 5% of the pixels or less are different. Each of the two counts has its percent of the
+tests that ran, with one decimal place.
 
-The run compares the status of each test with its line in `test/conformance/render-tests.json` (#1915). It prints a
-line that starts with `WORSE:` for a test that is worse than its line (match to near or differ, near to differ, any
-status to error or skipped) and fails. It prints a line that starts with `BETTER:` for a test that is better than its line. A run
+The run compares the status of each test with its line in `test/conformance/render-tests.json` (#1915). It prints a line
+that starts with `WORSE:` for a test that is worse than its line (match to near or differ, near to differ, any status to
+error or skipped) and fails. It prints a line that starts with `BETTER:` for a test that is better than its line. A run
 without `--filter` and `--limit` also fails when fewer tests match than the file has lines `match`; that count is the
 floor of the render job of CI. A test that the file does not have is printed and does not fail the run.
 
@@ -226,24 +271,25 @@ line from `near` to `differ` that moves by at most 0.5 points, is in "Branches, 
 | `render-pass.json` | Whether each test passes by MapLibre's criterion (`pass`, `fail`, `error` or `skipped`), in the column `map-jr-gl` for this library and `maplibre-gl` for MapLibre GL JS. Only a full run with `--write` on the Chromium that Playwright pins writes it, and it writes the column of the library that ran. No check reads it, and `pnpm status` does not count it. |
 
 Each run also prints a line that starts with `CHANGED:` for a test whose status is not the status in
-`render-tests.json`. Before it counts, the run runs each such test again alone when at most 50 tests changed, because four
-tests at once load the machine and a test near a limit can move under that load only. The second result counts, and
-the run prints a line that starts with `AGAIN:` when it differs from the first. When more than 50 tests changed, none runs again, so that a change of many tests is not hidden. A test that is close to a limit can
-also have another status on another machine, because the fonts and the software renderer are not the same on each
-system (#1036). The render job installs Noto Sans Khmer from the Ubuntu package `fonts-noto-core`, as the CI of MapLibre
-GL JS does, because the browser draws Khmer text with a system font. A machine without a Khmer font draws
-`regressions/mapbox-gl-native#11729` unshaped (#1816). Commit the lines from the render job of CI, or from a run where each test of a `CHANGED:`
-line that the change cannot reach was run alone at `main` and gave the same status.
+`render-tests.json`. Before it counts, the run runs each such test again alone when at most 50 tests changed, because
+four tests at once load the machine and a test near a limit can move under that load only. The second result counts, and
+the run prints a line that starts with `AGAIN:` when it differs from the first. When more than 50 tests changed, none
+runs again, so that a change of many tests is not hidden. A test that is close to a limit can also have another status
+on another machine, because the fonts and the software renderer are not the same on each system (#1036). The render job
+installs Noto Sans Khmer from the Ubuntu package `fonts-noto-core`, as the CI of MapLibre GL JS does, because the
+browser draws Khmer text with a system font. A machine without a Khmer font draws `regressions/mapbox-gl-native#11729`
+unshaped (#1816). Commit the lines from the render job of CI, or from a run where each test of a `CHANGED:` line that
+the change cannot reach was run alone at `main` and gave the same status.
 
 The six `real-world/*` tests draw the tiles of the package `@mapbox/mvt-fixtures`, which MapLibre's harness serves on
-port 2901. The run downloads version 4.0.0 of the package once from the npm registry into
-`.cache/mvt-fixtures-4.0.0` (32 MB, `test/conformance/mvt-fixtures.mjs`) and checks its integrity. The package is not
-a dependency, and its tiles, which hold OpenStreetMap data under the ODbL 1.0, are not committed. When the download
-fails, the six tests are skipped with the reason `@mapbox/mvt-fixtures`.
+port 2901. The run downloads version 4.0.0 of the package once from the npm registry into `.cache/mvt-fixtures-4.0.0`
+(32 MB, `test/conformance/mvt-fixtures.mjs`) and checks its integrity. The package is not a dependency, and its tiles,
+which hold OpenStreetMap data under the ODbL 1.0, are not committed. When the download fails, the six tests are skipped
+with the reason `@mapbox/mvt-fixtures`.
 
-The folder `test/conformance/render-expectations/` gives labels to tests that differ by a decision. It has one JSON
-file for each label, named after the label (`globe.json`), so that a pull request that adds a label adds a file
-and does not conflict with another one (#1862). A file has these fields:
+The folder `test/conformance/render-expectations/` gives labels to tests that differ by a decision. It has one JSON file
+for each label, named after the label (`globe.json`), so that a pull request that adds a label adds a file and does not
+conflict with another one (#1862). A file has these fields:
 
 | Field | Value |
 |---|---|
@@ -254,14 +300,13 @@ and does not conflict with another one (#1862). A file has these fields:
 | `issue` | Optional. The number of the issue that has the work. |
 | `fallback` | Optional. `true` for a wide label (`globe`) that a test gets only when no other label fits it. |
 
-A test gets the label of the file that fits it. When two files that are not fallbacks fit one test, or two fallbacks
-do, the run prints a line that starts with `OVERLAP:`, and the unit tests fail: narrow one of the two, or mark the
-wider one `"fallback": true`. A file with a mistake (a misspelled decision, a label that another file has) stops the run
-with a message that names the file. The run prints, for each label, how many of its tests
-differ, and the first line says how many of the tests that differ are `wontfix` and how many are `later`. The run
-prints a line that starts with `STALE:` for a test that has a `wontfix` label and matches: remove that test from its file. It
-prints a line that starts with `UNUSED:` for a label that fits no test. A label does not change the status of a
-test.
+A test gets the label of the file that fits it. When two files that are not fallbacks fit one test, or two fallbacks do,
+the run prints a line that starts with `OVERLAP:`, and the unit tests fail: narrow one of the two, or mark the wider one
+`"fallback": true`. A file with a mistake (a misspelled decision, a label that another file has) stops the run with a
+message that names the file. The run prints, for each label, how many of its tests differ, and the first line says how
+many of the tests that differ are `wontfix` and how many are `later`. The run prints a line that starts with `STALE:`
+for a test that has a `wontfix` label and matches: remove that test from its file. It prints a line that starts with
+`UNUSED:` for a label that fits no test. A label does not change the status of a test.
 
 ### The server render against the map
 
@@ -269,22 +314,24 @@ test.
 like the map that replaces it (#3301). It draws each fixture of the render tests twice in Chromium, at the size, the
 camera and the pixel ratio of the fixture:
 
-- the SVG of `renderToSVG` of `dist/server.js` with `inlineImages: true` (the raster tiles and icons are embedded in the SVG), which runs in Node and loads the style, the tiles and the sprite from
-  the server of the render tests (`test/conformance/render-fixtures.mjs`, which `render.mjs` uses too);
+- the SVG of `renderToSVG` of `dist/server.js` with `inlineImages: true` (the raster tiles and icons are embedded in the
+  SVG), which runs in Node and loads the style, the tiles and the sprite from the server of the render tests
+  (`test/conformance/render-fixtures.mjs`, which `render.mjs` uses too);
 - the map of the entry `@map-jr/map-jr-gl` (`createMap` of `dist/map-jr-gl.js`) with the same style, until `idle`.
 
 Both get the fonts of the render tests. Chromium gets a fontconfig configuration of its own (`FONTCONFIG_FILE`, written
 into `.cache/render-server-fonts`) whose only system fonts are the Latin part of Noto Sans Devanagari from the
-`@fontsource` package of the render tests and 56 slices of Noto Sans for Arabic, Simplified Chinese (with kana), Japanese (vertical forms) and
-Korean (`test/conformance/script-fonts.mjs`, 1.9 MB, from the version 5.3.0 of the `@fontsource` packages, each file
-checked against a SHA-256 and cached in `.cache/render-server-fonts/woff`), so that text does not fall back to the
-fonts of the machine and the scores are the same on each Linux machine. A character that the web fonts and these fonts
-do not have is drawn as the missing glyph. Chromium loads no web font when fontconfig has no TrueType or OpenType font, so the run
-converts the WOFF file of the package to TrueType. On macOS and Windows the configuration has no effect. The score of a fixture is the percent of pixels whose color differs noticeably
-between the two screenshots, by the measure of the status of the render tests (`shareDifferent` of
-`render-compare.mjs`). It does not compare with the expected images of MapLibre GL JS. A fixture whose server render or
-map fails has the score `error`. The run needs `pnpm build` and the checkout of the render tests, which the first run of
-either script downloads. It takes about 3.5 minutes for the 982 fixtures that it draws.
+`@fontsource` package of the render tests and 56 slices of Noto Sans for Arabic, Simplified Chinese (with kana),
+Japanese (vertical forms) and Korean (`test/conformance/script-fonts.mjs`, 1.9 MB, from the version 5.3.0 of the
+`@fontsource` packages, each file checked against a SHA-256 and cached in `.cache/render-server-fonts/woff`), so that
+text does not fall back to the fonts of the machine and the scores are the same on each Linux machine. A character that
+the web fonts and these fonts do not have is drawn as the missing glyph. Chromium loads no web font when fontconfig has
+no TrueType or OpenType font, so the run converts the WOFF file of the package to TrueType. On macOS and Windows the
+configuration has no effect. The score of a fixture is the percent of pixels whose color differs noticeably between the
+two screenshots, by the measure of the status of the render tests (`shareDifferent` of `render-compare.mjs`). It does
+not compare with the expected images of MapLibre GL JS. A fixture whose server render or map fails has the score
+`error`. The run needs `pnpm build` and the checkout of the render tests, which the first run of either script
+downloads. It takes about 3.5 minutes for the 982 fixtures that it draws.
 
 The run leaves out two kinds of fixtures, and prints the count for each reason in a line that starts with
 `Left out, by reason:`. `test/conformance/render-server-rules.mjs` has both lists:
@@ -295,10 +342,10 @@ The run leaves out two kinds of fixtures, and prints the count for each reason i
 | `notFirstView` | A fixture with operations, a debug view (`debug`, `collisionDebug`, `showOverdrawInspector`, `showPadding`), a canvas of the harness (`addFakeCanvas`) or `reportWidth`. |
 
 `test/conformance/render-server.json` has one score for each fixture, sorted by id. The run prints a line that starts
-with `WORSE:` and fails when a score is more than 0.5 points above its line, or when a fixture that has a number
-errors. It prints `BETTER:` for a score that is more than 0.5 points below its line, `NEW:` for a fixture that the file
-does not have, and `ERROR:` for each fixture that errors. In pairs of full runs on one machine, a score moved by at most 0.3 points, in at most one
-fixture of a run.
+with `WORSE:` and fails when a score is more than 0.5 points above its line, or when a fixture that has a number errors.
+It prints `BETTER:` for a score that is more than 0.5 points below its line, `NEW:` for a fixture that the file does not
+have, and `ERROR:` for each fixture that errors. In pairs of full runs on one machine, a score moved by at most 0.3
+points, in at most one fixture of a run.
 
 | Option | What it does |
 |---|---|
@@ -331,62 +378,66 @@ pnpm serve                            # a plain static server for that output, h
 pnpm check                            # checks that output in Chromium (once: pnpm exec playwright install chromium)
 ```
 
-`pnpm check` opens a docs page, uses the navigation, the search and the color mode, loads the pages at the width
-of a phone (390 px), and waits until the map of the home page is idle. `--no-map` leaves the map out, as the
-workflow does, because the map needs the style and the tiles of other hosts. `--only=/play,/ssr` runs only the groups
-of checks that open one of these pages (a full run takes longer than the limit of one command of an agent worker); a path
-that no group opens stops the run with the list of the paths there are. `--screenshots=<path>` also saves
-pictures of the home page and of one docs page. It also edits and runs the code of a recipe and of `/play`, in the
-browsers that `--browsers=chromium,firefox,webkit` names (Chromium by default; the workflow uses Chromium). Run it
-with all three after a change of the map frames or of the editor.
+`pnpm check` opens a docs page, uses the navigation, the search and the color mode, loads the pages at the width of a
+phone (390 px), and waits until the map of the home page is idle. `--no-map` leaves the map out, as the workflow does,
+because the map needs the style and the tiles of other hosts. `--only=/play,/ssr` runs only the groups of checks that
+open one of these pages (a full run takes longer than the limit of one command of an agent worker); a path that no group
+opens stops the run with the list of the paths there are. `--screenshots=<path>` also saves pictures of the home page
+and of one docs page. It also edits and runs the code of an example page and of `/play`, in the browsers that
+`--browsers=chromium,firefox,webkit` names (Chromium by default; the workflow uses Chromium). Run it with all three
+after a change of the map frames or of the editor.
 
-The maps of the recipes and of `/play` run code that the reader can change:
+The maps of the example pages and of `/play` run code that the reader can change:
 
-- `website/app/components/MapFrame.vue` runs the code in an iframe that loads the frame page of `website/sandbox/`
-  from another host, `https://sandbox.map-jr.org` (`website/app/utils/sandbox.ts`). The page of the site sends the
-  document of the frame (`website/app/utils/map-frame.ts`) to the frame page with `postMessage`, so the frame page is
-  the same for every version of the site, and the previews of pull requests use it too. The iframe has the sandbox
-  `allow-scripts allow-same-origin`, so the code runs at the origin of the frame host: it is not opaque, as
-  geolocation in WebKit needs (#4459), and the code cannot reach the page, the storage or the cookies of the site.
-  `pnpm dev` and `website/scripts/serve.mjs` serve the frame page at `http://127.0.0.1:<port of the site + 1>/`. An
-  import map gives the code the development build of the library of this commit, which `website/build/library.ts`
-  copies to `/lib/`. `website/public/_headers` gives those files the CORS header that the frame origin needs.
+- `website/app/components/MapFrame.vue` runs the code in an iframe that loads the frame page of `website/sandbox/` from
+  another host, `https://sandbox.map-jr.org` (`website/app/utils/sandbox.ts`). The page of the site sends the document
+  of the frame (`website/app/utils/map-frame.ts`) to the frame page with `postMessage`, so the frame page is the same
+  for every version of the site, and the previews of pull requests use it too. The iframe has the sandbox
+  `allow-scripts allow-same-origin`, so the code runs at the origin of the frame host: it is not opaque, as geolocation
+  in WebKit needs (#4459), and the code cannot reach the page, the storage or the cookies of the site. `pnpm dev` and
+  `website/scripts/serve.mjs` serve the frame page at `http://127.0.0.1:<port of the site + 1>/`. An import map gives
+  the code the development build of the library of this commit, which `website/build/library.ts` copies to `/lib/`.
+  `website/public/_headers` gives those files the CORS header that the frame origin needs.
 - `website/app/components/content/LiveExample.vue` shows the map of the code of an example above the code.
-  `website/build/markdown.ts` makes it from the marks `example:<id>:start` and `example:<id>:end` of a recipe.
-  An example whose only form is a Nuxt page with `<MapJrImage>` (`static-image`) has `website/app/components/ImageExample.vue` (it renders `examples/static-image.nuxt.vue` itself) in the
-  box in place of a frame: `nuxt generate` renders the image through the module for Nuxt (`@takumi-rs/core` is a dependency of the
-  site for this) and writes it under `/_map-jr/`. The box has no button "Edit" then. A new example of this kind is listed in
+  `website/build/markdown.ts` makes it from the marks `example:<id>:start` and `example:<id>:end` of an example page. An
+  example whose only form is a Nuxt page with `<MapJrImage>` (`static-image`) has
+  `website/app/components/ImageExample.vue` (it renders `examples/static-image.nuxt.vue` itself) in the box in place of
+  a frame: `nuxt generate` renders the image through the module for Nuxt (`@takumi-rs/core` is a dependency of the site
+  for this) and writes it under `/_map-jr/`. The box has no button "Edit" then. A new example of this kind is listed in
   `imageExamples` of `LiveExample.vue` and has its file in the glob of `ImageExample.vue`.
-- `website/app/components/CodeEditor.vue` is the editor (CodeMirror 6). The pages load it as `<LazyCodeEditor>`, so
-  that its code is a file of its own that a page loads only when the editor shows.
+- `website/app/components/CodeEditor.vue` is the editor (CodeMirror 6). The pages load it as `<LazyCodeEditor>`, so that
+  its code is a file of its own that a page loads only when the editor shows.
 
 The home page is `website/app/pages/index.vue` with the components of `website/app/components/home/`:
 
-- It has one live map (`HomeMap.vue`) and a panel beside it (`HomeDemo.vue`). The panel is a list of sections (the
-  style and its global state, the view, the stars, 3D terrain, buildings, markers, the click, the server render and
-  the worker), and every control changes one value of one scene. `website/app/utils/home-scenes.ts` has the state of the
+- It has one live map (`HomeMap.vue`) and a panel beside it (`HomeDemo.vue`). The panel is a list of sections (the style
+  and its global state, the view, the stars, 3D terrain, buildings, markers, the click, the server render and the
+  worker), and every control changes one value of one scene. `website/app/utils/home-scenes.ts` has the state of the
   scene, the props of the map that it gives, and its code. The camera moves only for a projection, a style on a globe or
-  a place of "Fly to". A control that reads the map (the view, a picture) calls the map that `HomeMap.vue` exposes, and a
-  click on the map shows a popup of `HomeMap.vue` with the features and the elevation at the point.
+  a place of "Fly to". A control that reads the map (the view, a picture) calls the map that `HomeMap.vue` exposes, and
+  a click on the map shows a popup of `HomeMap.vue` with the features and the elevation at the point.
 - The map has `cooperativeGestures` until the visitor uses a control of the panel. It has the control `styles()`, and a
   choice there sets the style of the panel. The server renderer does not draw that control yet (#4332), so the first
   paint has the navigation where the map later has the button of the styles.
-- `components/SegmentedControl.vue` (the rounded toggles), `components/PlaceChips.vue` (the places of /ssr and of
-  "Fly to") and `components/OptionCards.vue` (the cards of /ssr) are shared by the pages.
+- `components/SegmentedControl.vue` (the rounded toggles), `components/PlaceChips.vue` (the places of /ssr and of "Fly
+  to") and `components/OptionCards.vue` (the cards of /ssr) are shared by the pages.
 - `HomeCode.vue` draws the code of the page with the colors of the code blocks of the docs
   (`website/app/utils/highlight.ts`).
 - The section "Server render" of the panel shows `HomeServerRender.vue`: the SVG of `renderToSVG` for the scene of the
   panel, as an `<img>`. It loads the server renderer with `import()`, and `website/nuxt.config.ts` leaves that file out
-  of the prefetch of the site, so the page loads it only when a visitor uses the switch.
-  It keeps the two renders of the current scene (with and without the settings of the style for the server) in a cache.
+  of the prefetch of the site, so the page loads it only when a visitor uses the switch. It keeps the two renders of the
+  current scene (with and without the settings of the style for the server) in a cache.
 - The first paint of the map is a file of the repository that `pnpm first-paint` writes. Run it again when the first
   view of `home-scenes.ts` changes.
-- `HomeStyles.vue` shows pictures of a style in the light and the dark scheme. They are SVG files of the server
-  renderer in `website/public/home/`, which `pnpm style-previews` writes. Run it again when the styles change.
-- The sections below the map share one scale of text: the Tailwind utilities `home-title`, `home-lead`,
-  `home-heading`, `home-text`, `home-note` and `home-card` of `website/app/assets/css/main.css`. The constant `gap` of
-  `index.vue` is the space between the sections. A new section uses them and sets no size of its own, and
-  `website/scripts/check.mjs` checks the sizes and the widths at 375, 768 and 1440 px.
+- `HomeStyles.vue` shows pictures of a style in the light and the dark scheme. They are SVG files of the server renderer
+  in `website/public/home/`, which `pnpm style-previews` writes. Run it again when the styles change.
+- `StyleDemo.vue` is the demo of `/styles`. Its cards show images in `website/public/style-images/`, which
+  `pnpm style-cards` writes. Run it again when a style changes its look. The demo and the panel of the home page share
+  `StyleSettings.vue`.
+- The sections below the map share one scale of text: the Tailwind utilities `home-title`, `home-lead`, `home-heading`,
+  `home-text`, `home-note` and `home-card` of `website/app/assets/css/main.css`. The constant `gap` of `index.vue` is
+  the space between the sections. A new section uses them and sets no size of its own, and `website/scripts/check.mjs`
+  checks the sizes and the widths at 375, 768 and 1440 px.
 - `HomeCopyPrompt.vue` is the button "Copy prompt" of the migration prompt, which the compat section and the install
   block show. It and the copy of the install command use `useCopy()` of `website/app/composables/useCopy.ts`.
 - The page measures nothing. Each figure of the cards comes from `docs/status.json` through `site.home` of the app
@@ -394,49 +445,50 @@ The home page is `website/app/pages/index.vue` with the components of `website/a
 
 Which files are pages:
 
-- `docs/nav.yml` names the sections of the navigation and their order. A section with a `folder` (`guide`,
-  `recipes`, `reference`, `migrate`) shows each markdown file of that folder, and `docs/guide/markers.md` has the
-  address `/guide/markers`. A section without a folder shows only the files that it lists.
-- A file of `docs/` that no section reaches is not on the site. This file, `style-guide.md` and `agents/` are for
-  people who work on the library: do not add them to `docs/nav.yml`.
+- `docs/nav.yml` names the sections of the navigation and their order. A section with a `folder` (`guide`, `examples`,
+  `reference`, `migrate`) shows each markdown file of that folder, and `docs/guide/markers.md` has the address
+  `/guide/markers`. A section without a folder shows only the files that it lists. The section "Examples" (`examples`)
+  has `groups`, and each page of that folder is in one group.
+- A file of `docs/` that no section reaches is not on the site. This file, `style-guide.md` and `agents/` are for people
+  who work on the library: do not add them to `docs/nav.yml`.
 - The title of a page is its first heading. The site draws it in the header of the page.
 - A relative link to another page (`[the main API](reference/events.md)`) becomes the address of that page. A relative
-  link to a file that the site does not show becomes a link to the file on GitHub. The build warns about a relative
-  link that names no file. `website/build/markdown.ts` does this.
+  link to a file that the site does not show becomes a link to the file on GitHub. The build warns about a relative link
+  that names no file. `website/build/markdown.ts` does this.
 
 Where the design is:
 
-- `website/app/assets/css/main.css` has the design tokens: the color scales `paper` (the neutral color) and
-  `survey` (the primary color), the fonts, the values of the semantic colors of Nuxt UI for the light and the dark
-  mode with their contrast, and the classes for the contour lines and the contents list.
+- `website/app/assets/css/main.css` has the design tokens: the color scales `paper` (the neutral color) and `survey`
+  (the primary color), the fonts, the values of the semantic colors of Nuxt UI for the light and the dark mode with
+  their contrast, and the classes for the contour lines and the contents list.
 - `website/app/app.config.ts` gives the scales to Nuxt UI and sets the classes of its components.
-- The body text uses the fonts of the system. The two web fonts, Besley for the headings and IBM Plex Mono for the
-  code, are in `fonts` of `website/nuxt.config.ts`. The page hides their text until the file arrives, for at most 3 s
-  (`font-display: block`). Their fallback faces in `main.css` each have a `size-adjust` measured against the web
-  font, so the text does not move when the web font arrives. When a font, a weight or the text of the pages changes
-  much, measure the faces again as the comment above them says. `pnpm check` holds the font files back for 1 s and
-  3.5 s and fails when the first view moves or the height of the page changes (#3864, #3875).
-- A component uses the semantic classes of Nuxt UI (`text-muted`, `bg-elevated`, `text-primary`), and not a shade of
-  a scale.
+- The body text uses the fonts of the system. The two web fonts, Besley for the headings and IBM Plex Mono for the code,
+  are in `fonts` of `website/nuxt.config.ts`. The page hides their text until the file arrives, for at most 3 s
+  (`font-display: block`). Their fallback faces in `main.css` each have a `size-adjust` measured against the web font,
+  so the text does not move when the web font arrives. When a font, a weight or the text of the pages changes much,
+  measure the faces again as the comment above them says. `pnpm check` holds the font files back for 1 s and 3.5 s and
+  fails when the first view moves or the height of the page changes (#3864, #3875).
+- A component uses the semantic classes of Nuxt UI (`text-muted`, `bg-elevated`, `text-primary`), and not a shade of a
+  scale.
 - `pnpm contours` draws `website/public/contours.svg` again (`website/scripts/contours.mjs`). Commit the result.
 
 Nuxt Content keeps the parsed pages in `website/.data/content`, and parses a file again only when the file changes.
 After a change of `website/build/markdown.ts` or of the hook `content:file:afterParse` in `website/nuxt.config.ts`,
 delete that folder, or the pages keep the old result.
 
-The workflow builds the library and the site for each pull request that changes `website/`, `docs/`, `examples/`,
-the root `package.json` or the workflow, runs `pnpm check --no-map`, and keeps the output as the artifact `site`. On
-`main` it then runs `wrangler deploy` with `website/wrangler.jsonc`, which publishes the output as static assets of
-the Cloudflare Worker `map-jr-site` with the custom domain `map-jr.org`. Before that it runs `wrangler deploy` with
-`website/sandbox/wrangler.jsonc`, which publishes the frame page of the map frames as the Worker `map-jr-sandbox`
-with the custom domain `sandbox.map-jr.org`. The deploy needs the repository secrets
-`CLOUDFLARE_API_TOKEN` (a token with the permission "Edit Cloudflare Workers") and `CLOUDFLARE_ACCOUNT_ID`, and the
-zone `map-jr.org` in that account. Without the secrets, the step writes a notice and the job passes.
+The workflow builds the library and the site for each pull request that changes `website/`, `docs/`, `examples/`, the
+root `package.json` or the workflow, runs `pnpm check --no-map`, and keeps the output as the artifact `site`. On `main`
+it then runs `wrangler deploy` with `website/wrangler.jsonc`, which publishes the output as static assets of the
+Cloudflare Worker `map-jr-site` with the custom domain `map-jr.org`. Before that it runs `wrangler deploy` with
+`website/sandbox/wrangler.jsonc`, which publishes the frame page of the map frames as the Worker `map-jr-sandbox` with
+the custom domain `sandbox.map-jr.org`. The deploy needs the repository secrets `CLOUDFLARE_API_TOKEN` (a token with the
+permission "Edit Cloudflare Workers") and `CLOUDFLARE_ACCOUNT_ID`, and the zone `map-jr.org` in that account. Without
+the secrets, the step writes a notice and the job passes.
 
 ## Source files
 
-Each file at the root of `src/` is an entry that `package.json` exports. The other files are in nine folders by the
-part of the library that they belong to (#104):
+Each file at the root of `src/` is an entry that `package.json` exports. The other files are in nine folders by the part
+of the library that they belong to (#104):
 
 | Folder | Content |
 |---|---|
@@ -547,41 +599,43 @@ part of the library that they belong to (#104):
 | `src/server/webp.ts` | PNG and WebP decoders for the server |
 | `src/server/server-controls.ts` | The controls of the first view from the server |
 
-The shaders of `src/engine/gl.ts`, `src/engine/terrain.ts`, `src/engine/layers-more.ts` and `src/geo/globe.ts` get the same
-short names (`SHADER_FILES` in `scripts/private-names.mjs`).
+The shaders of `src/engine/gl.ts`, `src/engine/terrain.ts`, `src/engine/layers-more.ts` and `src/geo/globe.ts` get the
+same short names (`SHADER_FILES` in `scripts/private-names.mjs`).
 
 The build and the scripts find a file of `src/` by its file name, in `src/` or in a subfolder of it
 (`scripts/src-files.mjs`, #104). Two files of `src/` must not have the same file name: the build names a chunk by the
 file name, and the scripts stop when two files share one.
 
 The build gives short names to private class members (`scripts/private-names.mjs`), because the minifier does not
-shorten property names. Declare a member `private` and use it as `this.name` to get a short name in the built files.
-Run `node scripts/private-names.mjs` to see the names that the build shortens.
-Some members cannot be private, because other files use them (`tr.worldSize`). The list `INTERNAL` in the script
-has such names, and the build shortens them too. Add a name to the list only when the class is not part of the API,
-and no browser object has a property with that name. The build fails if the name is also a key of an object
-literal, a field of a type, a string, or a member that `src/` reads from the WebGL context (`gl.depthRange`).
+shorten property names. Declare a member `private` and use it as `this.name` to get a short name in the built files. Run
+`node scripts/private-names.mjs` to see the names that the build shortens. Some members cannot be private, because other
+files use them (`tr.worldSize`). The list `INTERNAL` in the script has such names, and the build shortens them too. Add
+a name to the list only when the class is not part of the API, and no browser object has a property with that name. The
+build fails if the name is also a key of an object literal, a field of a type, a string, or a member that `src/` reads
+from the WebGL context (`gl.depthRange`).
 
-Three more steps of the build change text that a reader of a built file can meet (#2342). In `SPEC` of `src/style/style.ts`,
-the name of a property loses the layer type at its start (`'-opacity'` in `fill`; in `symbol`, the `text` of `text-`),
-and a loop after `SPEC` puts it back when the module loads (`scripts/spec-names.mjs`). Write each name of `SPEC` in full;
-the build stops when it finds no name to shorten. The page scripts have the style sheets of the controls (`CONTROL_CSS`
-and `LAST_CSS` of `src/controls/controls.ts`, `GLASS_CSS` of `src/controls/glass-css.ts`) without their line breaks
-(`scripts/minify-css.mjs`), and `server.js` keeps them. In the shaders, `layout(location=0) in` becomes
-`L(0)`, a macro that `HEAD` of `src/engine/gl.ts` defines (`scripts/minify-shaders.mjs`).
+Three more steps of the build change text that a reader of a built file can meet (#2342). In `SPEC` of
+`src/style/style.ts`, the name of a property loses the layer type at its start (`'-opacity'` in `fill`; in `symbol`, the
+`text` of `text-`), and a loop after `SPEC` puts it back when the module loads (`scripts/spec-names.mjs`). Write each
+name of `SPEC` in full; the build stops when it finds no name to shorten. The page scripts have the style sheets of the
+controls (`CONTROL_CSS` and `LAST_CSS` of `src/controls/controls.ts`, `GLASS_CSS` of `src/controls/glass-css.ts`)
+without their line breaks (`scripts/minify-css.mjs`), and `server.js` keeps them. In the shaders,
+`layout(location=0) in` becomes `L(0)`, a macro that `HEAD` of `src/engine/gl.ts` defines
+(`scripts/minify-shaders.mjs`).
 
 The production files (the page scripts, their chunks, the worker and its parts) keep the code of each message and not
 its text (`scripts/message-codes.mjs`, #2148): `[map-jr-gl] E1163 the request for the ${what} ${url} failed: ${reason}`
 prints `[map-jr-gl] E1163 https://map-jr.org/e/1163 what="tile" url="https://example.com/1/2/3.pbf" reason="HTTP 404"`.
 Each value has the name of its expression in the template (`this.url` is `url`, `MAX_RUNS` is `maxRuns`), and a string
 prints in quotes. Where the expression gives no clear name (`name`, `v`, a longer expression), the build stops until the
-list `valueNames` of the script names it. Users read these names in logs and on `docs/reference/messages.md`, so
-a change that renames a variable of a message adds its old name to `valueNames`. The development build, the standalone files and `server.js` keep the full texts. A check of a test that reads a message of a production file compares the
-code and the values, not the text. Code of `src/` that tests a message tests its code (`isPartFailure` in
-`src/engine/parts.ts`). A message whose code the source adds at run time needs an entry in the list `special` of the script,
-and the build stops when an entry no longer matches `src/`. In a module that imports `src/tiles/requests.ts` and in the
-worker file, the function `messageHead` of that file writes the code and the link, so the number of the code is in the
-built file once.
+list `valueNames` of the script names it. Users read these names in logs and on `docs/reference/messages.md`, so a
+change that renames a variable of a message adds its old name to `valueNames`. The development build, the standalone
+files and `server.js` keep the full texts. A check of a test that reads a message of a production file compares the code
+and the values, not the text. Code of `src/` that tests a message tests its code (`isPartFailure` in
+`src/engine/parts.ts`). A message whose code the source adds at run time needs an entry in the list `special` of the
+script, and the build stops when an entry no longer matches `src/`. In a module that imports `src/tiles/requests.ts` and
+in the worker file, the function `messageHead` of that file writes the code and the link, so the number of the code is
+in the built file once.
 
 The last step for the files that a map downloads up front (the page scripts of both entries with their chunks, and the
 worker file) is `scripts/compact.mjs` (#2861). The minifier makes the text short, and this step makes more of the text
@@ -589,11 +643,11 @@ repeat, which is what gzip and brotli compress. It changes only names and the or
 
 - `chooseNames` gives each local variable the one-letter name with which the text around it most often has a copy
   elsewhere in the file. In the worker file, it also renames the private members that `private-names.mjs` has shortened,
-  except the members that a part of the worker reads, and the names in the shaders (variables, functions, inputs, outputs
-  and uniforms, with the JavaScript that sets the uniforms). Two programs can use the same letter for different things. A name
-  that a shader or the JavaScript of a part of the worker uses stays.
-- `refineNames` goes through the one-letter names again, one after the other. It takes another letter when an estimate of
-  the compressed size, for gzip and for brotli together, says that the file gets smaller.
+  except the members that a part of the worker reads, and the names in the shaders (variables, functions, inputs,
+  outputs and uniforms, with the JavaScript that sets the uniforms). Two programs can use the same letter for different
+  things. A name that a shader or the JavaScript of a part of the worker uses stays.
+- `refineNames` goes through the one-letter names again, one after the other. It takes another letter when an estimate
+  of the compressed size, for gzip and for brotli together, says that the file gets smaller.
 - `orderPieces` moves top-level functions and the methods of classes next to similar ones. A function that a variable
   holds stays before the first statement that can call it when the file loads.
 
@@ -601,83 +655,83 @@ The build checks the result of the step, and it stops when a check fails. For th
 of the text before and after the step again, and the two results must be the same. For the new order, both texts must
 have the same functions, methods and statements, and everything that cannot move must be in the same order. For the
 shaders, `checkShaders` compares each program before and after, word by word. The build also stops at a shader that the
-step cannot follow: the two shaders of a program have to be an array of two template strings, what a shader includes has to be
-the text of another shader or a number, and a shader has no `struct`. No check
-covers the new names of private members, so the browser suites have to run on a build that has the step. An object with private
-members must not go from the worker to the page with `postMessage`, because the page has other names for them: send an object with
-public fields. The names at the top level of the worker file stay, because a script of `importScriptInWorkers` sees them.
+step cannot follow: the two shaders of a program have to be an array of two template strings, what a shader includes has
+to be the text of another shader or a number, and a shader has no `struct`. No check covers the new names of private
+members, so the browser suites have to run on a build that has the step. An object with private members must not go from
+the worker to the page with `postMessage`, because the page has other names for them: send an object with public fields.
+The names at the top level of the worker file stay, because a script of `importScriptInWorkers` sees them.
 
-The step takes about 50 seconds more on a machine with 10 cores. It runs on threads of its own, and it keeps its results in
-`.cache/compact`, so a build does not repeat the work for a file that did not change. The files of the development build, the standalone files, the
-parts of the worker and `server.js` do not have this step, but the development build loads the same worker file as the
-production build. `COMPACT=0 node build.mjs` leaves the step out.
+The step takes about 50 seconds more on a machine with 10 cores. It runs on threads of its own, and it keeps its results
+in `.cache/compact`, so a build does not repeat the work for a file that did not change. The files of the development
+build, the standalone files, the parts of the worker and `server.js` do not have this step, but the development build
+loads the same worker file as the production build. `COMPACT=0 node build.mjs` leaves the step out.
 
-A small change of `src/` can change many of the names that the step chooses, so the size of a compacted file also moves by up
-to about 400 bytes (gzip) in either direction, whatever the change adds. To measure what a change of less than about 1 KB adds, build both commits
-with `COMPACT=0` and compare the output of `pnpm test:size`. The limits of `pnpm test:size` are for the files that the
-package publishes, which have the step.
+A small change of `src/` can change many of the names that the step chooses, so the size of a compacted file also moves
+by up to about 400 bytes (gzip) in either direction, whatever the change adds. To measure what a change of less than
+about 1 KB adds, build both commits with `COMPACT=0` and compare the output of `pnpm test:size`. The limits of
+`pnpm test:size` are for the files that the package publishes, which have the step.
 
-Each built file has a source map beside it (`dist/<file>.js.map`), and its last line names the map. A browser fetches
-a source map only when its developer tools are open, and `pnpm test:size` does not count the maps. The map contains
-the text of the files of `src/`. A plugin of the build that changes code must return a source map of its change
-(`withMap` in `build.mjs`): `pnpm test:package` fails when a map points at the wrong lines.
+Each built file has a source map beside it (`dist/<file>.js.map`), and its last line names the map. A browser fetches a
+source map only when its developer tools are open, and `pnpm test:size` does not count the maps. The map contains the
+text of the files of `src/`. A plugin of the build that changes code must return a source map of its change (`withMap`
+in `build.mjs`): `pnpm test:package` fails when a map points at the wrong lines.
 
-The first line of each built file that `package.json` names is a comment with the name, the version and the license
-of the package. The chunks that these files share do not have the comment, because each line counts against the size
+The first line of each built file that `package.json` names is a comment with the name, the version and the license of
+the package. The chunks that these files share do not have the comment, because each line counts against the size
 budgets.
 
-The build also replaces the helper that Vite puts around each `import()` (the plugin `noPreload` in `build.mjs`).
-The helper loads CSS files and other chunks before the imported file. The library has no CSS files, so the built
-files call `import()` directly.
-The same step gives short names to the uniforms, attributes and varyings in the shaders of `src/engine/gl.ts`. Name them
-`u_...`, `a_...` and `v_...`, and use those names only for that.
-It also gives short names to the local names in the shaders. Do not give a uniform a name without `u_`, and do not
-use the name of a local variable of a shader in JavaScript.
+The build also replaces the helper that Vite puts around each `import()` (the plugin `noPreload` in `build.mjs`). The
+helper loads CSS files and other chunks before the imported file. The library has no CSS files, so the built files call
+`import()` directly. The same step gives short names to the uniforms, attributes and varyings in the shaders of
+`src/engine/gl.ts`. Name them `u_...`, `a_...` and `v_...`, and use those names only for that. It also gives short names
+to the local names in the shaders. Do not give a uniform a name without `u_`, and do not use the name of a local
+variable of a shader in JavaScript.
 
-The plugin `gl-constants` of `build.mjs` replaces each read of a WebGL constant such as `gl.TEXTURE_2D` with its
-number (`scripts/gl-constants.mjs`). It changes only reads from a variable named `gl`. When `src/` reads a constant
-that the table does not have, the build stops and names it: add its value from the WebGL specification.
+The plugin `gl-constants` of `build.mjs` replaces each read of a WebGL constant such as `gl.TEXTURE_2D` with its number
+(`scripts/gl-constants.mjs`). It changes only reads from a variable named `gl`. When `src/` reads a constant that the
+table does not have, the build stops and names it: add its value from the WebGL specification.
 
-The plugin `global-names` of `build.mjs` replaces each read of a member of `Math` and of `Array.isArray` in the
-worker file and in `server.js` with a name that one module exports (`Math.floor` becomes `Math_floor`), so that the
-minifier can shorten it (`scripts/global-names.mjs`). The page scripts and the parts of the worker keep `Math.floor`,
-because they read few such members. The build
-stops when a file of the worker reads `Math.floor` and also has the name `Math_floor`, and when a file assigns to a
-member of `Math`. Do not give a variable a name that starts with `Math_` or `Array_`.
+The plugin `global-names` of `build.mjs` replaces each read of a member of `Math` and of `Array.isArray` in the worker
+file and in `server.js` with a name that one module exports (`Math.floor` becomes `Math_floor`), so that the minifier
+can shorten it (`scripts/global-names.mjs`). The page scripts and the parts of the worker keep `Math.floor`, because
+they read few such members. The build stops when a file of the worker reads `Math.floor` and also has the name
+`Math_floor`, and when a file assigns to a member of `Math`. Do not give a variable a name that starts with `Math_` or
+`Array_`.
 
 The plugins `worker-export-names` of `build.mjs` give each export of `src/worker.ts` a short name of one or two letters,
-which the worker file sets on `MapJrWorker` and each part of the worker reads (`scripts/worker-exports.mjs`, #4686).
-A test that reads a module of the worker file from `MapJrWorker` takes the short name from `workerExportNames()` of that
+which the worker file sets on `MapJrWorker` and each part of the worker reads (`scripts/worker-exports.mjs`, #4686). A
+test that reads a module of the worker file from `MapJrWorker` takes the short name from `workerExportNames()` of that
 script. `src/worker.ts` exports only in the form `export {name} from './file.ts'`, and a part imports each name from a
 module of the worker file (`import {name} from`): the build stops at `import * as` or at `export {name} from` of such a
 module in a part.
 
 The plugin `server-browser-only` of `build.mjs` leaves out of `server.js` the methods of the classes that the map and
 the server renderer share and that only the map calls, such as `project` of `Transform` and `query` of `TileBuilder`
-(the list `serverDrops`), and the decoding of images by a browser in `src/tiles/exact-pixels.ts` (#2041). The minifier keeps
-every method of a class, so these would otherwise be in the file. The build stops when `server.js` still reads a method
-of the list: when the server renderer comes to call one, remove its name from `serverDrops`. The check sees `x.name`,
-`x['name']` and a destructuring key `{name}`, and for a private method only `this.name`. It does not see a key that
-is computed at run time, such as `x[key]`, so do not call these methods in that way.
+(the list `serverDrops`), and the decoding of images by a browser in `src/tiles/exact-pixels.ts` (#2041). The minifier
+keeps every method of a class, so these would otherwise be in the file. The build stops when `server.js` still reads a
+method of the list: when the server renderer comes to call one, remove its name from `serverDrops`. The check sees
+`x.name`, `x['name']` and a destructuring key `{name}`, and for a private method only `this.name`. It does not see a key
+that is computed at run time, such as `x[key]`, so do not call these methods in that way.
 
 ## Other browsers and operating systems
 
 The workflow `Browsers` (`.github/workflows/browsers.yml`) runs on each push that changes the code. It runs the
-benchmark page and the behavior tests (`test/interact.mjs`, `test/host.mjs`, `test/vue.mjs`, `test/element.mjs`, `test/react.mjs`) in Chromium, Firefox and WebKit on Linux, macOS and Windows. WebKit is the
-engine of Safari. The benchmark (job `bench`, limit 40 minutes) and the behavior tests (job `tests`, limit 45 minutes)
-are separate jobs, so a slow benchmark does not cancel the tests.
+benchmark page and the behavior tests (`test/interact.mjs`, `test/host.mjs`, `test/vue.mjs`, `test/element.mjs`,
+`test/react.mjs`) in Chromium, Firefox and WebKit on Linux, macOS and Windows. WebKit is the engine of Safari. The
+benchmark (job `bench`, limit 40 minutes) and the behavior tests (job `tests`, limit 45 minutes) are separate jobs, so a
+slow benchmark does not cancel the tests.
 
-The same workflow has a job `safari`, which runs only when you start the workflow by hand. It runs the benchmark
-page in Safari itself on macOS through `safaridriver` (`test/bench/webdriver.mjs`). Playwright's WebKit is another
-build of the engine, and it does not behave as Safari in each case. The results say whether a worker has
-`OffscreenCanvas` and its WebGL2 and 2D contexts, and which renderer the map took. Run it when a change touches the
-choice of the renderer, the workers or the canvas, and after a new version of Safari.
+The same workflow has a job `safari`, which runs only when you start the workflow by hand. It runs the benchmark page in
+Safari itself on macOS through `safaridriver` (`test/bench/webdriver.mjs`). Playwright's WebKit is another build of the
+engine, and it does not behave as Safari in each case. The results say whether a worker has `OffscreenCanvas` and its
+WebGL2 and 2D contexts, and which renderer the map took. Run it when a change touches the choice of the renderer, the
+workers or the canvas, and after a new version of Safari.
 
-In some runs Safari stops answering WebDriver, or ends the session, while the benchmark page runs (#3926). Each
-command of `webdriver.mjs` then fails after 120 seconds (`WD_TIMEOUT_S`), and the benchmark ends with a failure.
-The file `results/<name>-failed.txt`, the summary of the job and the field `stopped` of the JSON file name the status
-line of the page at the last answer, which gives the scenario, the library and the run. The job starts Safari and
-`safaridriver` again before its second benchmark, so that one stop does not fail both.
+In some runs Safari stops answering WebDriver, or ends the session, while the benchmark page runs (#3926). Each command
+of `webdriver.mjs` then fails after 120 seconds (`WD_TIMEOUT_S`), and the benchmark ends with a failure. The file
+`results/<name>-failed.txt`, the summary of the job and the field `stopped` of the JSON file name the status line of the
+page at the last answer, which gives the scenario, the library and the run. The job starts Safari and `safaridriver`
+again before its second benchmark, so that one stop does not fail both.
 
 | Input of a start by hand | Effect |
 |---|---|
@@ -686,11 +740,10 @@ line of the page at the last answer, which gives the scenario, the library and t
 | `simulator` | The job `safari` also tries Safari of the iOS Simulator. On the hosted runner the session started in one run of two, and no run finished the benchmark (2026-11-12). |
 
 Two things are known about these machines (2026-11-12). In Safari 27.2 on the macOS runner, the WebGL context of a
-worker is lost directly after it is made, so the map with the worker renderer does not load there and those
-scenarios of the benchmark fail; the same Safari draws in a worker on a Mac with a GPU. The system of the runner
-asks for less motion (`prefers-reduced-motion`), so a camera animation that is not `essential` does not run.
-The machines have a virtual GPU, and a simulator has the memory and the GPU of its host: these runs do not replace
-a measurement on a phone.
+worker is lost directly after it is made, so the map with the worker renderer does not load there and those scenarios of
+the benchmark fail; the same Safari draws in a worker on a Mac with a GPU. The system of the runner asks for less motion
+(`prefers-reduced-motion`), so a camera animation that is not `essential` does not run. The machines have a virtual GPU,
+and a simulator has the memory and the GPU of its host: these runs do not replace a measurement on a phone.
 
 What Safari did in these places (from the comment of 2026-11-12 on
 [issue 17](https://github.com/map-jr/map-jr-gl/issues/17), and later runs):
@@ -709,11 +762,11 @@ git fetch origin bench-results && git show origin/bench-results:README.md
 
 The workflow publishes the results first and then fails a job when a behavior test fails that is not in
 `test/browsers-known-failures.txt` (`scripts/browsers-check.mjs`), when a run printed no result, or when a benchmark did
-not finish. Each line of that file names the browser, the start of the name of a check and an open issue. Remove a
-line when its check passes, and file the issue before you add one.
+not finish. Each line of that file names the browser, the start of the name of a check and an open issue. Remove a line
+when its check passes, and file the issue before you add one.
 
-The Linux and Windows machines have no GPU, so their frame rates are low. Compare the libraries on the same machine.
-The macOS machines have a GPU.
+The Linux and Windows machines have no GPU, so their frame rates are low. Compare the libraries on the same machine. The
+macOS machines have a GPU.
 
 ## CI and merging
 
@@ -721,8 +774,8 @@ The macOS machines have a GPU.
 
 The workflows `CI`, `Browsers` and `Docs site` choose their runners by repository variables (Settings > Secrets and
 variables > Actions > Variables). A variable that is unset keeps the GitHub-hosted runner, so the workflows run on
-GitHub with no setup. `Release` stays on GitHub's runners (`ubuntu-latest`) because npm trusted publishing needs them. The npm
-documentation (https://docs.npmjs.com/trusted-publishers) says: "Also ensure you're using GitHub-hosted runners,
+GitHub with no setup. `Release` stays on GitHub's runners (`ubuntu-latest`) because npm trusted publishing needs them.
+The npm documentation (https://docs.npmjs.com/trusted-publishers) says: "Also ensure you're using GitHub-hosted runners,
 GitLab.com shared runners, or CircleCI cloud, as self-hosted runners are not currently supported."
 
 | Variable | Moves | Falls back to | Example value |
@@ -732,10 +785,9 @@ GitLab.com shared runners, or CircleCI cloud, as self-hosted runners are not cur
 | `MACOS_RUNNER` | the macOS rows of `Browsers` and its job `safari` | `macos-latest` | `nscloud-macos-sequoia-arm64-6x14` |
 | `WINDOWS_RUNNER` | the Windows rows of `Browsers` | `windows-latest` | `nscloud-windows-2022-amd64-4x8` |
 
-A value can also be a label of a Namespace runner profile (`namespace-profile-<name>`). The names of the artifacts
-of `Browsers` keep the GitHub labels (`results-macos-latest-webkit`) whatever the variable says. Delete a variable
-to move its jobs back to GitHub. Namespace documents the labels at
-https://namespace.so/docs/solutions/github-actions and
+A value can also be a label of a Namespace runner profile (`namespace-profile-<name>`). The names of the artifacts of
+`Browsers` keep the GitHub labels (`results-macos-latest-webkit`) whatever the variable says. Delete a variable to move
+its jobs back to GitHub. Namespace documents the labels at https://namespace.so/docs/solutions/github-actions and
 https://namespace.so/docs/reference/github-actions/runner-configuration.md.
 
 Every change goes through a pull request. The workflow `CI` (`.github/workflows/ci.yml`) must pass before a merge:
@@ -751,17 +803,17 @@ Every change goes through a pull request. The workflow `CI` (`.github/workflows/
 | `browser-host-worker` | In Chromium: `test/host.mjs` with `RENDERER=worker`, `test/vue.mjs`, `test/react.mjs`, `test/loading.mjs` (timeout 20 minutes) |
 | `render` | `pnpm test:render`: MapLibre's render tests against `test/conformance/render-tests.json`; it fails when a test is worse than its line or fewer tests match than the file has lines `match` |
 
-The five browser jobs run at the same time, and each starts its own demo server. `test/interact.mjs` and
-`test/host.mjs` run the checks of both renderers in a loop. The variable `RENDERER` (`main` or `worker`) makes a suite
-run one of them: `RENDERER=worker` runs only the checks in that loop for the worker renderer, and `RENDERER=main` runs
-the loop for the main renderer and every check after it. Without the variable a suite runs everything, so
-`pnpm test:browser` is the same as before. Another value fails the suite with a message. A suite that fails is run one more
-time, because the tiles come from the live network. A test that fails two times fails the job.
+The five browser jobs run at the same time, and each starts its own demo server. `test/interact.mjs` and `test/host.mjs`
+run the checks of both renderers in a loop. The variable `RENDERER` (`main` or `worker`) makes a suite run one of them:
+`RENDERER=worker` runs only the checks in that loop for the worker renderer, and `RENDERER=main` runs the loop for the
+main renderer and every check after it. Without the variable a suite runs everything, so `pnpm test:browser` is the same
+as before. Another value fails the suite with a message. A suite that fails is run one more time, because the tiles come
+from the live network. A test that fails two times fails the job.
 
 ### Jobs started by a label
 
-A pull request does not run `render`, the browser jobs or Safari by itself. A label on the pull request starts one run of
-such a job (the workflow `On demand`, `.github/workflows/on-demand.yml`, #4416, #4417):
+A pull request does not run `render`, the browser jobs or Safari by itself. A label on the pull request starts one run
+of such a job (the workflow `On demand`, `.github/workflows/on-demand.yml`, #4416, #4417):
 
 | Label | Runs | Add it when the change touches |
 |---|---|---|
@@ -772,41 +824,42 @@ such a job (the workflow `On demand`, `.github/workflows/on-demand.yml`, #4416, 
 | `run: firefox` | The job `tests` of `Browsers` in Firefox on Linux, macOS and Windows, as a start by hand with `only_browser`; it does not write `bench-results` | a change that can behave differently in Firefox |
 | `run: webkit` | The same in WebKit | a change that can behave differently in WebKit |
 
-The workflow removes the label when it starts, so each time the label is added starts one run; add it again after a
-new push. A label adds nothing to the required checks: its checks are named `run render / render`,
-`run safari / safari`, `run interact / browser-interact-main` and so on, and its runs have concurrency groups of their own, so they neither cancel `CI` nor stand in
-for `checks`, `browser` or `render`. The jobs run on the merge of the pull request with `main`. Only a branch of this
-repository runs them. Add a label with `gh api repos/map-jr/map-jr-gl/issues/<number>/labels -f 'labels[]=run: render'`.
+The workflow removes the label when it starts, so each time the label is added starts one run; add it again after a new
+push. A label adds nothing to the required checks: its checks are named `run render / render`, `run safari / safari`,
+`run interact / browser-interact-main` and so on, and its runs have concurrency groups of their own, so they neither
+cancel `CI` nor stand in for `checks`, `browser` or `render`. The jobs run on the merge of the pull request with `main`.
+Only a branch of this repository runs them. Add a label with
+`gh api repos/map-jr/map-jr-gl/issues/<number>/labels -f 'labels[]=run: render'`.
 
 ### Where a check of `test/interact.mjs` goes
 
 `test/interact.mjs` runs the checks of the files of `test/interact/`, one file for each area (#1864). An area is a
 function that gets a page of the demo (`/?renderer=<mode>`, with `window.map`) and the renderer, and the runner calls
-the areas in the order of its list `areas` for each renderer, one after the other on the same page. The areas of the list `after` (`pages-*.mjs`) run
-once after that, with `RENDERER=main` or without `RENDERER`, and their checks open pages of their own. The shared
-setup is in `test/interact/setup.mjs`: the browser, the address of the demo server, `check`, `skip`, `settle`, `idle`
-and `openDemo`.
+the areas in the order of its list `areas` for each renderer, one after the other on the same page. The areas of the
+list `after` (`pages-*.mjs`) run once after that, with `RENDERER=main` or without `RENDERER`, and their checks open
+pages of their own. The shared setup is in `test/interact/setup.mjs`: the browser, the address of the demo server,
+`check`, `skip`, `settle`, `idle` and `openDemo`.
 
-An area that throws prints one `FAIL  [<mode>] the test run was completed (area <name>) <error>`, and the next area
-runs on a new page of the demo. A check that hangs stops only its own area in the same way, because the watchdog closes the pages
-after `CHECK_TIMEOUT` seconds (default 120). `node test/interact.mjs .cache/shots --area=globe,queries` runs only the
-areas that it names, also through `node scripts/agents/suite.mjs test/interact.mjs .cache/shots --area=globe`. A run
-with `--area` has no floor of results. A run that fails ends with the line `AREAS-FAILED: <areas>` (the areas that printed a
-FAIL, or `all` when a failure belongs to no area, such as the floor). The second run of the CI job (#3053) runs only
-those areas; with `all`, or with no such line (a crash), it runs the whole suite again.
+An area that throws prints one `FAIL  [<mode>] the test run was completed (area <name>) <error>`, and the next area runs
+on a new page of the demo. A check that hangs stops only its own area in the same way, because the watchdog closes the
+pages after `CHECK_TIMEOUT` seconds (default 120). `node test/interact.mjs .cache/shots --area=globe,queries` runs only
+the areas that it names, also through `node scripts/agents/suite.mjs test/interact.mjs .cache/shots --area=globe`. A run
+with `--area` has no floor of results. A run that fails ends with the line `AREAS-FAILED: <areas>` (the areas that
+printed a FAIL, or `all` when a failure belongs to no area, such as the floor). The second run of the CI job (#3053)
+runs only those areas; with `all`, or with no such line (a crash), it runs the whole suite again.
 
 On a loaded runner, the watch of a map can move a slow but working engine worker to the main thread (E798, #4549), and
-each later map of that page then starts on the main thread until the moved worker answers, within 10 seconds (#4196, #4931). In `test/interact.mjs` and `test/host.mjs`, a check
-named `[worker]` during which such a move came fails, and its detail names the move (`test/worker-moves.mjs`). A check
-that moves a map on purpose on a page of its own calls `moves.expect(page)`. In `test/interact.mjs`, the next area then
-runs on a new page. The area `raster` runs each block of its checks in the worker renderer through `fresh`
-(`freshRuns` in `test/worker-moves.mjs`, #3612): a block in which a map moved runs again, with three runs at most in
-all, and the next run and the later blocks of the area use a new page of the demo (#4679).
+each later map of that page then starts on the main thread until the moved worker answers, within 10 seconds (#4196,
+#4931). In `test/interact.mjs` and `test/host.mjs`, a check named `[worker]` during which such a move came fails, and
+its detail names the move (`test/worker-moves.mjs`). A check that moves a map on purpose on a page of its own calls
+`moves.expect(page)`. In `test/interact.mjs`, the next area then runs on a new page. The area `raster` runs each block
+of its checks in the worker renderer through `fresh` (`freshRuns` in `test/worker-moves.mjs`, #3612): a block in which a
+map moved runs again, with three runs at most in all, and the next run and the later blocks of the area use a new page
+of the demo (#4679).
 
-A new check goes into the file of its feature, next to the checks of the same feature. An area does not depend on
-what another area did on its page, because `--area` and the page after a failure start it on a new page: a check that
-needs a camera, a layer or a route sets it up. A new area is a new file
-and its name in `areas` or `after`.
+A new check goes into the file of its feature, next to the checks of the same feature. An area does not depend on what
+another area did on its page, because `--area` and the page after a failure start it on a new page: a check that needs a
+camera, a layer or a route sets it up. A new area is a new file and its name in `areas` or `after`.
 
 | File | Its checks |
 |---|---|
@@ -841,47 +894,54 @@ and its name in `areas` or `after`.
 | `pages-terrain.mjs` | After the renderers, on pages of their own: 3D terrain (the camera over a plateau, `getBounds`, buildings on slopes, `idle` and the pictures of the ground) |
 | `pages-restart.mjs` | After the renderers, on pages of their own: a restart after a lost context, `refreshExpiredTiles`, the server-rendered SVG |
 
-The five browser jobs and `render` run only in the merge queue (`merge_group`), not on a pull request (#2902, #3558)
-and not on a push to `main` (#3213). A pull request runs `changes`, `checks` and `nuxt`. Run the suites that your
-change touches locally before you push (`node scripts/agents/suite.mjs test/host.mjs`), and the render tests of the
-groups that it touches (`node test/conformance/render.mjs --filter='<regex>'`).
+The five browser jobs and `render` run only in the merge queue (`merge_group`), not on a pull request (#2902, #3558) and
+not on a push to `main` (#3213). A pull request runs `changes`, `checks` and `nuxt`. Run the suites that your change
+touches locally before you push (`node scripts/agents/suite.mjs test/host.mjs`), and the render tests of the groups that
+it touches (`node test/conformance/render.mjs --filter='<regex>'`).
 
-The jobs `browser-*`, `browser` and `render` still exist on a pull request, and the `if:` of each skips them. A
-skipped job counts as passed for a required check, so a pull request can enter the queue, and the jobs stay required.
-The queue run is the evidence for the browser and render jobs. A push to `main` runs `checks` and `nuxt` and skips
-the browser and render jobs, because the squash merge puts on `main` the tree that the merge group tested.
+The jobs `browser-*`, `browser` and `render` still exist on a pull request, and the `if:` of each skips them. A skipped
+job counts as passed for a required check, so a pull request can enter the queue, and the jobs stay required. The queue
+run is the evidence for the browser and render jobs. A push to `main` runs `checks` and `nuxt` and skips the browser and
+render jobs, because the squash merge puts on `main` the tree that the merge group tested.
 
 `pnpm test:consistency` (`scripts/check-consistency.mjs`) fails when a field of the description has no Vue prop or no
 documentation, when a field, a member, an export or an event of the main API is not in its page of `docs/reference/`,
 when an example lacks one of its seven forms, when no document names an entry of the package, when a link between
 documents is broken, when a number of a text or of a kind of check in `src/page/mistakes.ts` is taken twice, when a
-document, a script or a file of `src/` names a path `src/….ts` that does not exist (#104), or when a file of `src/engine/`, `src/tiles/`,
-`src/style/`, `src/labels/` or `src/geo/` imports a value (not a type) from `src/page/`, `src/controls/` or `src/compat/`, or a file
-other than `src/maplibre-compat.ts` imports a value from `src/compat/` (#3048).
+document, a script or a file of `src/` names a path `src/….ts` that does not exist (#104), or when a file of
+`src/engine/`, `src/tiles/`, `src/style/`, `src/labels/` or `src/geo/` imports a value (not a type) from `src/page/`,
+`src/controls/` or `src/compat/`, or a file other than `src/maplibre-compat.ts` imports a value from `src/compat/`
+(#3048).
 
-The same command runs `node scripts/docs-lint.mjs --strict`, which fails on any finding in the user docs (a table
-cell of more than 200 characters, a block without its import, a line of code that is too long, a broken link).
-`pnpm test:examples` also runs `node test/doc-snippets.mjs`. It compiles each `js`, `ts`, `jsx`, `vue` and `svelte` fence
-of `docs/**/*.md` and fails on an import of a name that the package entry does not export. It also fails on a name that
-the fence uses and neither declares nor imports, unless a browser defines it. A fence that continues an earlier one
-lists the names that it takes from it after `uses=` (` ```js uses=map,style `). A `vue` fence with the label `[Nuxt]`
-or with `nuxt` after its language (` ```vue nuxt `) is a page of a Nuxt app and may use what Nuxt and the module
-import. A fence that is a fragment on purpose goes under a "Variations" heading or has `nocheck` after its language
-(` ```js nocheck `). A `ts` fence in `docs/reference/` shows a declaration, so only its imports are checked.
-`node test/examples.mjs` checks the files of `examples/` for undefined names in the same way
-(`test/undefined-names.mjs`).
+The same command runs `node scripts/docs-lint.mjs --strict`, which fails on any finding in the user docs (a table cell
+of more than 200 characters, a block without its import, a line of code that is too long, a broken link). It also runs
+`node scripts/docs-prose.mjs`, which keeps the user docs short. It runs [Vale](https://vale.sh) with the rules of
+`.vale/styles/MapJr/`, and it checks the word limits of `docs/style-guide.md`. The script downloads the pinned Vale to
+`.cache/` once. `docs/prose-debt.json` has a cap for each page that is older than the rules. Such a page can only get
+better, and `--write` lowers its cap. `--strict` shows what is left to fix on it. For a new rule, add a file to
+`.vale/styles/MapJr/` and a line that it must find to `test/fixtures/prose/bad.md`. In Claude Code, a hook of
+`.claude/settings.json` runs the same check after each edit of a page.
 
-The same command runs `node scripts/reference.mjs --check`. The script writes the reference tables (Name, Type,
-Default, Description) of the blocks `<!-- ref:Name:start -->` of `README.md`, `docs/` and
-`test/fixtures/reference.md` from the types and the TSDoc of `src/`, and `--check` fails when a table is out of date
-or a member has no TSDoc. `Name` is a type of `scripts/reference/types.ts`, or `Type.method` for the signature and
-the parameters of one method. After a change of a type or a comment, run `node scripts/reference.mjs --write` and
-commit the pages.
+`pnpm test:examples` also runs `node test/doc-snippets.mjs`. It compiles each `js`, `ts`, `jsx`, `vue` and `svelte`
+fence of `docs/**/*.md` and fails on an import of a name that the package entry does not export. It also fails on a name
+that the fence uses and neither declares nor imports, unless a browser defines it. A fence that continues an earlier one
+lists the names that it takes from it after `uses=` (` ```js uses=map,style
+`). A `vue` fence with the label `[Nuxt]` or with `nuxt` after its language (` ```vue nuxt `) is a page of a Nuxt app
+and may use what Nuxt and the module import. A fence that is a fragment on purpose goes under a "Variations" heading or
+has `nocheck` after its language (` ```js nocheck
+`). A `ts` fence in `docs/reference/` shows a declaration, so only its imports are checked. `node
+test/examples.mjs` checks the files of `examples/` for undefined names in the same way (`test/undefined-names.mjs`).
+
+The same command runs `node scripts/reference.mjs --check`. The script writes the reference tables (Name, Type, Default,
+Description) of the blocks `<!-- ref:Name:start -->` of `README.md`, `docs/` and `test/fixtures/reference.md` from the
+types and the TSDoc of `src/`, and `--check` fails when a table is out of date or a member has no TSDoc. `Name` is a
+type of `scripts/reference/types.ts`, or `Type.method` for the signature and the parameters of one method. After a
+change of a type or a comment, run `node scripts/reference.mjs --write` and commit the pages.
 
 It also runs `node scripts/messages.mjs --check`. The script reads `src/` with a parser and checks the messages: the
-texts that start with `[map-jr-gl]`, the texts that `warnOnce`, `refused`, `reject` and `complete` give the prefix to, and
-the numbered texts of `src/page/mistakes.ts`. It fails when a placeholder says nothing about what it stands for, when a
-message cannot be classed as a warning or an error, and when the source adds the prefix to a text that the script
+texts that start with `[map-jr-gl]`, the texts that `warnOnce`, `refused`, `reject` and `complete` give the prefix to,
+and the numbered texts of `src/page/mistakes.ts`. It fails when a placeholder says nothing about what it stands for,
+when a message cannot be classed as a warning or an error, and when the source adds the prefix to a text that the script
 cannot read; the message of the failure says which entry to add to `prefixHelpers`.
 
 A code can have a paragraph of explanation on `docs/reference/messages.md`, for a message whose one line leaves a common
@@ -899,11 +959,11 @@ comments, so a paragraph adds no bytes. Write complete sentences, and say only w
 `node scripts/messages.mjs --write` puts the paragraph in the page, and `--check` fails on a paragraph for a code that
 no message has, and on two paragraphs for one code.
 
-The page has its sections in the order of the last two digits of the code, and in the order of the code where those
-are equal. A new code is the number of its issue, so in the order of the numbers every new section would go between
-the same two sections, and two pull requests that each add a code would conflict in git (#3257). In this order two
-new codes meet only when their numbers end in the same two digits. The docs site shows the sections in the order of
-the codes (`website/build/messages.ts`), and the anchors and the links `https://map-jr.org/e/<number>` do not change.
+The page has its sections in the order of the last two digits of the code, and in the order of the code where those are
+equal. A new code is the number of its issue, so in the order of the numbers every new section would go between the same
+two sections, and two pull requests that each add a code would conflict in git (#3257). In this order two new codes meet
+only when their numbers end in the same two digits. The docs site shows the sections in the order of the codes
+(`website/build/messages.ts`), and the anchors and the links `https://map-jr.org/e/<number>` do not change.
 
 ## Where a document goes
 
@@ -938,24 +998,24 @@ beyond the repository's own. Each prints its use with no arguments (`suite.mjs -
 | `node scripts/agents/prs.mjs [--watch]` | Prints the state of the CI run of each open pull request and of the last CI run on `main`. A head is green only when the jobs of `CI` that gate a merge have passed; other workflows never make a head green, and a failed job of one is named ("green, but site failed"). With `--watch` it prints one line each time the CI run of a head finishes or its result changes, for a `Monitor`. Needs `gh`. |
 | `node scripts/agents/clean-worktrees.mjs [--apply]` | Lists the worktrees under `.claude/worktrees/` that it would remove, and keeps a worktree that is locked, has changed or untracked files, or has a commit that is neither in `origin/main` nor in a merged pull request. With `--apply` it removes the others and deletes their local branches. |
 
-The MapLibre tests are pinned to one commit (in `test/conformance/maplibre-checkout.mjs` and `expressions.mjs`), so the counts
-change only when this library changes. To take newer tests, change the commit, delete the folder in `.cache`, and
+The MapLibre tests are pinned to one commit (in `test/conformance/maplibre-checkout.mjs` and `expressions.mjs`), so the
+counts change only when this library changes. To take newer tests, change the commit, delete the folder in `.cache`, and
 set the floors again.
 
 See [CLAUDE.md](../CLAUDE.md) for who may merge what, and for the definition of done.
 
 ## A worse line of a render test that needs no owner
 
-A pull request that commits a worse line of `test/conformance/render-tests.json` lowers a floor and waits for the
-owner. This is the one exception.
+A pull request that commits a worse line of `test/conformance/render-tests.json` lowers a floor and waits for the owner.
+This is the one exception.
 
-A pull request may commit a worse line of
-`test/conformance/render-tests.json` without the owner when all of these are true:
+A pull request may commit a worse line of `test/conformance/render-tests.json` without the owner when all of these are
+true:
 - the line goes from `near` to `differ`, so the count of `match` lines does not change;
-- the percentage of the test moves by at most 0.5 points (for example 4.9% on `main` and 5.0% on the branch), the
-  same in three runs on the pinned Chromium on each side;
-- the change brings the library closer to MapLibre GL JS in what it is for, and the pull request names why this
-  test moves;
+- the percentage of the test moves by at most 0.5 points (for example 4.9% on `main` and 5.0% on the branch), the same
+  in three runs on the pinned Chromium on each side;
+- the change brings the library closer to MapLibre GL JS in what it is for, and the pull request names why this test
+  moves;
 - the fault under the worse line has an issue, which the pull request names.
 
 The pull request lists each such line with its percentages before and after. Every other worse line still needs the
@@ -967,92 +1027,91 @@ A change may follow a method of another project, or copy its code, texts or CSS,
 following are true. Otherwise leave the pull request open and ask the owner.
 
 - **The license is permissive:** MIT, ISC, BSD-2-Clause, BSD-3-Clause, 0BSD, Apache-2.0, Unicode-3.0 (the Unicode
-  License v3, for the data of the Unicode Character Database), or public domain (CC0, Unlicense). Read the license
-  file of the project at the version that you use. Do not copy from GPL, LGPL, AGPL, MPL or CC BY-SA sources (CC BY-SA
+  License v3, for the data of the Unicode Character Database), or public domain (CC0, Unlicense). Read the license file
+  of the project at the version that you use. Do not copy from GPL, LGPL, AGPL, MPL or CC BY-SA sources (CC BY-SA
   includes answers on Stack Overflow), or from code that has no license.
 - **A font for the test suite may be under the SIL Open Font License 1.1** (the owner allows it, decision on #3315,
   2026-12-06), when the suite downloads it with a checksum into `.cache` and it is neither committed nor part of the
   built files or of the package. `ACKNOWLEDGEMENTS.md` names it and says that the suite alone uses it.
 - **`ACKNOWLEDGEMENTS.md` names it.** The line names the project, its license and what follows it (the method, the
   texts, the CSS), and says whether the code in this library is new or copied.
-- **Copied text keeps its notice.** When code, texts or CSS are copied or closely translated, and not only the method
-  is followed, `THIRD-PARTY-LICENSES.md` has the license text of the project with its copyright line. The package
-  publishes that file with the built files. This meets the condition of MIT, ISC and BSD that the notice goes with
-  every copy, a minified one included. For Apache-2.0, also copy the project's `NOTICE` file if it has one, and say in
-  the file that the code was changed.
-- **No endorsement.** Do not use the name of the project or of its authors to promote this library (the third clause
-  of BSD-3-Clause). Naming them in the acknowledgements and in `docs/reference/maplibre-differences.md` is fine.
+- **Copied text keeps its notice.** When code, texts or CSS are copied or closely translated, and not only the method is
+  followed, `THIRD-PARTY-LICENSES.md` has the license text of the project with its copyright line. The package publishes
+  that file with the built files. This meets the condition of MIT, ISC and BSD that the notice goes with every copy, a
+  minified one included. For Apache-2.0, also copy the project's `NOTICE` file if it has one, and say in the file that
+  the code was changed.
+- **No endorsement.** Do not use the name of the project or of its authors to promote this library (the third clause of
+  BSD-3-Clause). Naming them in the acknowledgements and in `docs/development/maplibre-behavior.md` is fine.
 
-Copyright protects the expression of code, and not an idea, an algorithm or a formula. New code that implements a
-method (for example the curve of `flyTo`) needs only the line in `ACKNOWLEDGEMENTS.md`. A library that the built files
-contain is a dependency, and it still needs the owner. This section is general guidance, not legal advice; ask the
-owner when a case is unclear.
+Copyright protects the expression of code, and not an idea, an algorithm or a formula. New code that implements a method
+(for example the curve of `flyTo`) needs only the line in `ACKNOWLEDGEMENTS.md`. A library that the built files contain
+is a dependency, and it still needs the owner. This section is general guidance, not legal advice; ask the owner when a
+case is unclear.
 
 ## Showing a branch to the owner
 
-To show the owner a branch on a phone, link to the preview of the docs site of its pull request, where
-possible with the code to try in the playground. The workflow `Docs site` builds a preview for each pull request
-that changes a file of the site, with the library of that pull request, and its comment on the pull request gives
-the address (`https://pr-<number>-map-jr-site.belabor.workers.dev`). For a pull request that changes only `src/`, add
-the label `preview` (`gh pr edit <number> --add-label preview`): the workflow then builds the preview at once and
-again after each push, until the label is removed.
-- Write the code to try as a module of the playground (imports from `@map-jr/map-jr-gl` or the compat entry, a map
-  in the element with the id `map`), then `node scripts/agents/play-link.mjs <file> --pr <number>` prints the link to
+To show the owner a branch on a phone, link to the preview of the docs site of its pull request, where possible with the
+code to try in the playground. The workflow `Docs site` builds a preview for each pull request that changes a file of
+the site, with the library of that pull request, and its comment on the pull request gives the address
+(`https://pr-<number>-map-jr-site.belabor.workers.dev`). For a pull request that changes only `src/`, add the label
+`preview` (`gh pr edit <number> --add-label preview`): the workflow then builds the preview at once and again after each
+push, until the label is removed.
+- Write the code to try as a module of the playground (imports from `@map-jr/map-jr-gl` or the compat entry, a map in
+  the element with the id `map`), then `node scripts/agents/play-link.mjs <file> --pr <number>` prints the link to
   `/play` of the preview with that code in it. Without `--pr`, the link goes to `https://map-jr.org/play`.
 - Say in the message what to try on the phone, step by step.
-- The pages of the demo (`/?sky&pitch=85`, `/bench`) are not on the docs site. For those, the owner runs the demo on
-  the Mac with https and opens it on the phone over the local network (see the next section). A cloud session cannot
-  reach the owner's network.
+- The pages of the demo (`/?sky&pitch=85`, `/bench`) are not on the docs site. For those, the owner runs the demo on the
+  Mac with https and opens it on the phone over the local network (see the next section). A cloud session cannot reach
+  the owner's network.
 - A phone measures over https. Safari on iOS 27 runs JavaScript without the JIT on an http page whose address is not
-  `localhost` (WebKit bug 324968), and the sky scenario then gave 44 / 40 / 57 fps instead of 60 / 60 / 60 on an
-  iPhone 12 mini (#3069). Use the https server of the demo (next section) or `https://map-jr.org/bench/`. The results of the page say
-  "secure context: no" for an http page, and `test/bench/webdriver.mjs` stops with a `[bench]` message for a phone
-  on an http address.
+  `localhost` (WebKit bug 324968), and the sky scenario then gave 44 / 40 / 57 fps instead of 60 / 60 / 60 on an iPhone
+  12 mini (#3069). Use the https server of the demo (next section) or `https://map-jr.org/bench/`. The results of the
+  page say "secure context: no" for an http page, and `test/bench/webdriver.mjs` stops with a `[bench]` message for a
+  phone on an http address.
 
 ### Opening the demo on a phone over https
 
 The demo server serves https with a certificate of a local certificate authority. Each phone installs that authority
 once, and then opens the demo and `/bench` from the Mac over the Wi-Fi, with no public tunnel.
 
-1. Create the certificates on the Mac: `node scripts/local-ca.mjs`. The script writes into `~/.map-jr-dev-ca/`
-   (`--dir` or `MAP_JR_DEV_CA` changes the folder; a folder inside the repository is refused):
+1. Create the certificates on the Mac: `node scripts/local-ca.mjs`. The script writes into `~/.map-jr-dev-ca/` (`--dir`
+   or `MAP_JR_DEV_CA` changes the folder; a folder inside the repository is refused):
    - `ca.crt` and `ca.key`: the authority, valid for 824 days. A second run keeps it, so that the phones keep trusting
      it. `--force-ca` makes a new one, which each phone must then install again.
    - `ca.mobileconfig`: `ca.crt` as a configuration profile for iOS.
-   - `server.crt` and `server.key`: the certificate of the server, valid for 824 days (iOS accepts at most 825),
-     for `localhost`, `127.0.0.1`, the IPv4 addresses of the Mac on its networks and its `.local` name. Run the script
-     again when the Mac gets another address on the Wi-Fi: it makes this certificate again and keeps the authority.
+   - `server.crt` and `server.key`: the certificate of the server, valid for 824 days (iOS accepts at most 825), for
+     `localhost`, `127.0.0.1`, the IPv4 addresses of the Mac on its networks and its `.local` name. Run the script again
+     when the Mac gets another address on the Wi-Fi: it makes this certificate again and keeps the authority.
 
-   The script prints the commands and the addresses of the next steps.
+The script prints the commands and the addresses of the next steps.
 2. Start the demo with the certificate:
    `HTTPS_CERT=~/.map-jr-dev-ca/server.crt HTTPS_KEY=~/.map-jr-dev-ca/server.key pnpm demo`. The server keeps http on
-   port 8080 and adds https on port 8443 (`PORT` and `HTTPS_PORT` change them). Both listen on every interface. The
-   http server also serves the public certificate of the authority at `/ca.crt` and `/ca.mobileconfig` (from
-   `ca.crt` next to `HTTPS_CERT`, or the file that `HTTPS_CA` names). It never serves a key.
+   port 8080 and adds https on port 8443 (`PORT` and `HTTPS_PORT` change them). Both listen on every interface. The http
+   server also serves the public certificate of the authority at `/ca.crt` and `/ca.mobileconfig` (from `ca.crt` next to
+   `HTTPS_CERT`, or the file that `HTTPS_CA` names). It never serves a key.
 3. Install the authority on each phone, which is on the same Wi-Fi as the Mac:
    - iPhone: open `http://<address of the Mac>:8080/ca.mobileconfig` in Safari and allow the download. Then go to
      Settings > General > VPN & Device Management, choose "Map Jr. GL development CA", and install it. Then go to
      Settings > General > About > Certificate Trust Settings and turn on full trust for it.
-   - Android: open `http://<address of the Mac>:8080/ca.crt` in Chrome. Then go to Settings > Security >
-     More security settings > Encryption & credentials > Install a certificate > CA certificate, and choose the file.
-     The names of the menus differ between makers.
+   - Android: open `http://<address of the Mac>:8080/ca.crt` in Chrome. Then go to Settings > Security > More security
+     settings > Encryption & credentials > Install a certificate > CA certificate, and choose the file. The names of the
+     menus differ between makers.
 4. Open `https://<address of the Mac>:8443/bench` on the phone (or `https://<name>.local:8443/bench`). The results of
    the page say "secure context: yes". `test/bench/webdriver.mjs` takes the same address in `BENCH_URL`.
 
 The workflow `Browsers` can run Safari itself on a macOS runner, but only when it is started by hand (the inputs
 `safari`, `safari_only` and `simulator`) or by the label `run: safari` of a pull request (see "Jobs started by a
-label"). Start it when a change touches the choice of
-the renderer, the workers or the canvas, and read its results before you ask the owner to test in Safari. On that
-runner the worker renderer loads but takes several seconds to reach `idle` (5.8 s against 1.25 s on the main
-thread on 2026-11-14), while an iPhone shows no such gap, and the frame rates mean little: a slow or failing worker
-scenario there is not a fault of the change. The inputs are in "Other browsers and operating systems".
+label"). Start it when a change touches the choice of the renderer, the workers or the canvas, and read its results
+before you ask the owner to test in Safari. On that runner the worker renderer loads but takes several seconds to reach
+`idle` (5.8 s against 1.25 s on the main thread on 2026-11-14), while an iPhone shows no such gap, and the frame rates
+mean little: a slow or failing worker scenario there is not a fault of the change. The inputs are in "Other browsers and
+operating systems".
 
 ## How a release is made
 
 The package is `@map-jr/map-jr-gl` on npm. The first version, 0.2.0, was published by hand on 2026-11-14 from the commit
 6777dfa, which has the tag `v0.2.0`. The workflow `Release` publishes the versions after it. This section describes the
-process.
-A change of this process needs the owner.
+process. A change of this process needs the owner.
 
 ### The version number
 
@@ -1072,74 +1131,74 @@ without a change of its own `package.json`.
 ### How a breaking change is announced
 
 - The entry of the version in `CHANGELOG.md` starts with a section "Breaking changes". Each item names the entry
-  (`@map-jr/map-jr-gl` or `@map-jr/map-jr-gl/maplibre-compat`), says what stopped working, and says what to write instead.
+  (`@map-jr/map-jr-gl` or `@map-jr/map-jr-gl/maplibre-compat`), says what stopped working, and says what to write
+  instead.
 - The release on GitHub has the same text.
-- The pull request of the breaking change is not merged without the owner (see [CLAUDE.md](../CLAUDE.md)), and it
-  adds its item to the changelog itself.
-- A version with the same second number never has a breaking change. If one is merged by mistake, the next version
-  with that second number takes it back.
+- The pull request of the breaking change is not merged without the owner (see [CLAUDE.md](../CLAUDE.md)), and it adds
+  its item to the changelog itself.
+- A version with the same second number never has a breaking change. If one is merged by mistake, the next version with
+  that second number takes it back.
 
 ### The steps
 
 A release is a pull request that changes `"version"` in `package.json` and adds the section of that version to
-[CHANGELOG.md](../CHANGELOG.md). Merging it releases the version: the workflow `Release` publishes it to npm, pushes
-the tag `v<version>`, and makes the release on GitHub. Nobody pushes a tag or makes a release by hand.
+[CHANGELOG.md](../CHANGELOG.md). Merging it releases the version: the workflow `Release` publishes it to npm, pushes the
+tag `v<version>`, and makes the release on GitHub. Nobody pushes a tag or makes a release by hand.
 
-1. **Check `main`.** The workflow `CI` is green for the commit to release. A release never goes out while `CI` is red
-   on `main`. Read the results of the workflow `Browsers` for the same commit
+1. **Check `main`.** The workflow `CI` is green for the commit to release. A release never goes out while `CI` is red on
+   `main`. Read the results of the workflow `Browsers` for the same commit
    (`git fetch origin bench-results && git show origin/bench-results:README.md`).
 2. **Choose the version** with the table above, from the pull requests since the last tag
    (`git log v0.3.0..origin/main --oneline`, with the last tag in place of `v0.3.0`).
 3. **Check the docs site against the changes.** The workflow `site.yml` publishes the pages of `docs/` at
-   `https://map-jr.org/` when a pull request merges, so the pages must describe the version before it is released.
-   For each entry of the new section of [CHANGELOG.md](../CHANGELOG.md), read the pages of `docs/guide/`,
-   `docs/reference/` and `docs/migrate/` that describe its subject, and change each page that still describes the
-   behavior before the release. Each breaking entry of the changelog says what to write instead. `docs/migrate/`
-   changes only when a page there describes the changed API.
-4. **Consider the recipes.** For each new feature, decide whether a user would copy it from a recipe, and add a
-   recipe with its example in `examples/` when one would. For each change of behavior, read the recipes and the
-   examples that use the changed option or method, and update them. A pull request for these pages names the
-   recipes that it adds or updates, and the new features that it leaves without a recipe, with the reason. Steps 3
-   and 4 go into pull requests of their own, which merge before the release. The pages follow
-   [the style guide](style-guide.md), and each of these pull requests gets a review by a reviewer that did not write
-   it, against the style guide and the changelog, before it merges.
-5. **Open a pull request for the release** (`docs/release-0.4.0`). It changes `"version"` in `package.json`, adds
-   the section `## 0.4.0 (date)` to [CHANGELOG.md](../CHANGELOG.md), and updates [Browser support](guide/browser-support.md)
-   when the results of the browsers changed. The entry is written for a reader who decides whether to update:
-   breaking changes first, then what is new, then what was fixed, each with a link to its pull request. The text of
-   the section, without its heading, becomes the text of the release on GitHub.
+   `https://map-jr.org/` when a pull request merges, so the pages must describe the version before it is released. For
+   each entry of the new section of [CHANGELOG.md](../CHANGELOG.md), read the pages of `docs/guide/`, `docs/reference/`
+   and `docs/migrate/` that describe its subject, and change each page that still describes the behavior before the
+   release. Each breaking entry of the changelog says what to write instead. `docs/migrate/` changes only when a page
+   there describes the changed API.
+4. **Consider the example pages.** For each new feature, decide whether a user would copy it from an example page, and
+   add a page with its example in `examples/` when one would. For each change of behavior, read the pages and the
+   examples that use the changed option or method, and update them. A pull request for these pages names the pages that
+   it adds or updates, and the new features that it leaves without a page, with the reason. Steps 3 and 4 go into pull
+   requests of their own, which merge before the release. The pages follow [the style guide](style-guide.md), and each
+   of these pull requests gets a review by a reviewer that did not write it, against the style guide and the changelog,
+   before it merges.
+5. **Open a pull request for the release** (`docs/release-0.4.0`). It changes `"version"` in `package.json`, adds the
+   section `## 0.4.0 (date)` to [CHANGELOG.md](../CHANGELOG.md), and updates
+   [Browser support](reference/browser-support.md) when the results of the browsers changed. The entry is written for a
+   reader who decides whether to update: breaking changes first, then what is new, then what was fixed, each with a link
+   to its pull request. The text of the section, without its heading, becomes the text of the release on GitHub.
 6. **Check the package** on that branch:
 
    ```bash
    pnpm build && pnpm test && pnpm test:package && node scripts/release-notes.mjs 0.4.0
    ```
 
-   `pnpm test:package` packs the tarball and checks it (see [Commands](#commands)). The last command prints the text
-   of the release, and it fails when `CHANGELOG.md` has no section for the version.
-   The `site` job of the release pull request also checks the first paint of the home page. When it fails, run
-   `pnpm --dir website first-paint` and commit `website/app/assets/home-first-paint.html`.
+`pnpm test:package` packs the tarball and checks it (see [Commands](#commands)). The last command prints the text of the
+release, and it fails when `CHANGELOG.md` has no section for the version. The `site` job of the release pull request
+also checks the first paint of the home page. When it fails, run `pnpm --dir website first-paint` and commit
+`website/app/assets/home-first-paint.html`.
 7. **Run the similarity scan** on the commit to release, as [the page of the scan](development/similarity-scan.md)
    describes (about ten minutes, and it uploads nothing). Update the versions in its table, and add the date, the
    commit, the longest similar runs and what each is to the page in the release pull request. For a block that looks
    copied without its notice, add the notice to `ACKNOWLEDGEMENTS.md` and `THIRD-PARTY-LICENSES.md`, or rewrite the
    block, in a pull request that merges before the release. When the owner has not decided yet, the release waits.
 8. **Merge** the pull request with squash when `CI` is green. Who may merge it is in [CLAUDE.md](../CLAUDE.md).
-9. **Read the result** of the workflow `Release` for the merge commit. When it fails before `npm publish`, nothing
-   was published: fix the cause in a pull request, and the merge of that pull request runs the workflow again (or
-   start it by hand from the Actions tab with "Run workflow").
+9. **Read the result** of the workflow `Release` for the merge commit. When it fails before `npm publish`, nothing was
+   published: fix the cause in a pull request, and the merge of that pull request runs the workflow again (or start it
+   by hand from the Actions tab with "Run workflow").
 
 ### Publishing to npm
 
 The workflow `Release` (`.github/workflows/release.yml`) runs when a push to `main` changes `package.json` or
-`CHANGELOG.md`, and when it is started by hand (`workflow_dispatch`). It never runs for a pull request. The
-repository stores no token of npm. npm trusts the workflow by its file name (a *trusted publisher* in the settings
-of the package), and the job proves its identity with OpenID Connect (the permission `id-token: write`). npm adds
-a provenance statement to a version that is published this way: the page of the package then shows the commit and
-the run of the workflow that built the tarball.
+`CHANGELOG.md`, and when it is started by hand (`workflow_dispatch`). It never runs for a pull request. The repository
+stores no token of npm. npm trusts the workflow by its file name (a *trusted publisher* in the settings of the package),
+and the job proves its identity with OpenID Connect (the permission `id-token: write`). npm adds a provenance statement
+to a version that is published this way: the page of the package then shows the commit and the run of the workflow that
+built the tarball.
 
-The workflow reads the version from `package.json` and takes its text from `CHANGELOG.md`
-(`scripts/release-notes.mjs`). It stops with an error when the changelog has no section for the version. Then it
-decides:
+The workflow reads the version from `package.json` and takes its text from `CHANGELOG.md` (`scripts/release-notes.mjs`).
+It stops with an error when the changelog has no section for the version. Then it decides:
 
 | Tag `v<version>` | Version on npm | Release on GitHub | What the workflow does |
 |---|---|---|---|
@@ -1148,9 +1207,9 @@ decides:
 | Yes | Yes | Yes | Nothing |
 | No | Yes | | It stops with an error: push the tag on the commit that was published, then run the workflow by hand |
 
-A package with a scope is private by default, and `--access public` makes it public. The workflow makes the tag and
-the release with the token of the workflow (`GITHUB_TOKEN`, the permission `contents: write`). A run waits for an
-earlier run to end, so two runs cannot publish at once.
+A package with a scope is private by default, and `--access public` makes it public. The workflow makes the tag and the
+release with the token of the workflow (`GITHUB_TOKEN`, the permission `contents: write`). A run waits for an earlier
+run to end, so two runs cannot publish at once.
 
 For the tag `v0.2.0`, the workflow ran on 2026-11-14, found 0.2.0 on npm already, and published nothing, as expected for
 the first version.
@@ -1162,24 +1221,23 @@ The steps below follow the documentation of npm as it was read on 2026-11-12:
 [Creating and publishing scoped public packages](https://docs.npmjs.com/creating-and-publishing-scoped-public-packages),
 [Generating provenance statements](https://docs.npmjs.com/generating-provenance-statements),
 [Creating an organization](https://docs.npmjs.com/creating-an-organization) and
-[Configuring two-factor authentication](https://docs.npmjs.com/configuring-two-factor-authentication).
-The owner carried out these steps for 0.2.0 on 2026-11-14. The names of the buttons can differ from what the website
-shows.
+[Configuring two-factor authentication](https://docs.npmjs.com/configuring-two-factor-authentication). The owner carried
+out these steps for 0.2.0 on 2026-11-14. The names of the buttons can differ from what the website shows.
 
-The documentation describes a trusted publisher only as a setting of a package that exists
-(**Packages → the package → Settings → Trusted publishing**). It describes no way to add one for a name that was
-never published. For this reason the first version is published by hand, and it has no provenance statement. The
-workflow publishes the versions after it.
+The documentation describes a trusted publisher only as a setting of a package that exists (**Packages → the package →
+Settings → Trusted publishing**). It describes no way to add one for a name that was never published. For this reason
+the first version is published by hand, and it has no provenance statement. The workflow publishes the versions after
+it.
 
 **One time, before the first version:**
 
 1. Sign in on npmjs.com, or make a user account.
-2. Turn on two-factor authentication: click the profile picture, then **Account**, then **Enable 2FA** under
-   "Two-Factor Authentication". Save the recovery codes. npm refuses a publish from an account without it.
-3. Make the organization `map-jr`: click the profile picture, then **Add an Organization**. Write `map-jr` in the
-   field **Name**, choose the free plan **Unlimited public packages**, and click **Create**. The name of the
-   organization is the scope `@map-jr`. Whether the name `map-jr` is free on npm was not checked. If it is taken,
-   the name of the package must change before anything is published.
+2. Turn on two-factor authentication: click the profile picture, then **Account**, then **Enable 2FA** under "Two-Factor
+   Authentication". Save the recovery codes. npm refuses a publish from an account without it.
+3. Make the organization `map-jr`: click the profile picture, then **Add an Organization**. Write `map-jr` in the field
+   **Name**, choose the free plan **Unlimited public packages**, and click **Create**. The name of the organization is
+   the scope `@map-jr`. Whether the name `map-jr` is free on npm was not checked. If it is taken, the name of the
+   package must change before anything is published.
 
 **The first version (0.2.0), by hand:**
 
@@ -1190,9 +1248,9 @@ workflow publishes the versions after it.
    pnpm install --frozen-lockfile && pnpm build && pnpm test && pnpm test:package && npm publish --access public
    ```
 
-   npm asks for the second factor. The workflow `Release` also runs for the tag. It fails at the step "Publish"
-   when it runs before the package exists, because npm does not trust it yet. It publishes nothing when it runs
-   after your publish. Both results are expected for the first version.
+npm asks for the second factor. The workflow `Release` also runs for the tag. It fails at the step "Publish" when it
+runs before the package exists, because npm does not trust it yet. It publishes nothing when it runs after your publish.
+Both results are expected for the first version.
 6. Check `https://www.npmjs.com/package/@map-jr/map-jr-gl`: the page shows "public" below the name.
 
 **One time, before the second version:**
@@ -1200,27 +1258,22 @@ workflow publishes the versions after it.
 A new trusted publisher expires when no publish uses it within 2 days. Add it when the next version is ready, not
 directly after the first one.
 
-7. Open **Packages → @map-jr/map-jr-gl → Settings → Trusted publishing** on npmjs.com, and click
-   **GitHub Actions**.
+7. Open **Packages → @map-jr/map-jr-gl → Settings → Trusted publishing** on npmjs.com, and click **GitHub Actions**.
 8. Fill in the fields. npm does not check them when you save, so a mistake shows only when the workflow publishes.
 
-   | Field | Value |
-   |---|---|
-   | Organization or user | `map-jr` |
-   | Repository | `map-jr-gl` |
-   | Workflow filename | `release.yml` |
-   | Environment name | Leave it empty. The workflow uses no environment. |
-   | Allowed actions | Allow `npm publish`. Without it, the workflow can only stage a version (`npm stage publish`), which the workflow does not do. |
+| Field | Value | |---|---| | Organization or user | `map-jr` | | Repository | `map-jr-gl` | | Workflow filename |
+`release.yml` | | Environment name | Leave it empty. The workflow uses no environment. | | Allowed actions | Allow
+`npm publish`. Without it, the workflow can only stage a version (`npm stage publish`), which the workflow does not do.
+|
 
 9. Push the tag of the next version within 2 days, and read the result of the workflow `Release`.
-10. After the workflow has published one version, open **Settings → Publishing access** of the package, select
-    **Require two-factor authentication and disallow tokens**, and save. The workflow still publishes, because it
-    uses no token.
+10. After the workflow has published one version, open **Settings → Publishing access** of the package, select **Require
+    two-factor authentication and disallow tokens**, and save. The workflow still publishes, because it uses no token.
 
 Facts that the documentation states and that the workflow depends on:
 
-- Trusted publishing needs npm 11.5.1 or later and Node.js 22.14.0 or later. The workflow uses Node.js 24 and stops
-  when its npm is older.
+- Trusted publishing needs npm 11.5.1 or later and Node.js 22.14.0 or later. The workflow uses Node.js 24 and stops when
+  its npm is older.
 - It needs a runner that GitHub hosts.
 - `repository.url` in `package.json` must name this repository, with the same upper and lower case.
 - npm makes the provenance statement only when the repository and the package are public.
@@ -1228,35 +1281,34 @@ Facts that the documentation states and that the workflow depends on:
 
 A publish from the owner's computer works for every version, but such a version has no provenance statement.
 
-A published version cannot be changed. If a version has a fault, publish a new version with the fix, and mark the
-faulty version with `npm deprecate` and a message that names the version to use.
+A published version cannot be changed. If a version has a fault, publish a new version with the fix, and mark the faulty
+version with `npm deprecate` and a message that names the version to use.
 
 ## Facts about browsers that the code depends on
 
-See [Browser support](guide/browser-support.md) for what was seen in which browser.
+See [Browser support](reference/browser-support.md) for what was seen in which browser.
 
-- **WebGL2 is required.** `supported()` of both entries tests for it. Without it the map fires one `error` and puts
-  a message into the container (`.map-jr-unavailable`; see `cannotShow` in `src/page/map.ts`).
-- **The page file and the worker file must be of one version.** The build puts the version of `package.json` into
-  both (`__VERSION__`). The worker sends its version with its first message, and the page warns once when the two
-  differ (`workerReady` in `src/page/loader.ts`).
-- **Worker rendering** needs `transferControlToOffscreen`, `OffscreenCanvas` on the page and WebGL2 in a worker.
-  Where one is missing, the map renders on the main thread. WebKit on Linux and Windows (the builds that Playwright
-  uses) is such a case; Safari on macOS and iOS can render in a worker.
-- **The worker is the default renderer in every browser, Safari included.** Measured on an iPhone and on an Apple
-  M4 on 2026-11-12, the worker and the main thread draw the same frames (60 and 120 per second), and the worker
-  keeps the page thread free. On virtual macOS machines WebKit drew 6 to 14% fewer frames in a worker with 3D
-  terrain.
-- **Elevation tiles** are decoded in tile workers with `OffscreenCanvas`. Safari before 16.4 (March 2023) does not
-  have it in workers, so terrain, hillshade and contours do not work there.
-- **Web fonts in a worker:** WebKit does not load a font from a URL inside a worker. The engine fetches the font
-  file and gives the browser its bytes.
+- **WebGL2 is required.** `supported()` of both entries tests for it. Without it the map fires one `error` and puts a
+  message into the container (`.map-jr-unavailable`; see `cannotShow` in `src/page/map.ts`).
+- **The page file and the worker file must be of one version.** The build puts the version of `package.json` into both
+  (`__VERSION__`). The worker sends its version with its first message, and the page warns once when the two differ
+  (`workerReady` in `src/page/loader.ts`).
+- **Worker rendering** needs `transferControlToOffscreen`, `OffscreenCanvas` on the page and WebGL2 in a worker. Where
+  one is missing, the map renders on the main thread. WebKit on Linux and Windows (the builds that Playwright uses) is
+  such a case; Safari on macOS and iOS can render in a worker.
+- **The worker is the default renderer in every browser, Safari included.** Measured on an iPhone and on an Apple M4 on
+  2026-11-12, the worker and the main thread draw the same frames (60 and 120 per second), and the worker keeps the page
+  thread free. On virtual macOS machines WebKit drew 6 to 14% fewer frames in a worker with 3D terrain.
+- **Elevation tiles** are decoded in tile workers with `OffscreenCanvas`. Safari before 16.4 (March 2023) does not have
+  it in workers, so terrain, hillshade and contours do not work there.
+- **Web fonts in a worker:** WebKit does not load a font from a URL inside a worker. The engine fetches the font file
+  and gives the browser its bytes.
 - **Firefox** without a window draws about 3 frames per second on the page thread, so the workflow runs it with a
   window. A blocked page also stops the frames of a map that renders in a worker in Firefox (not in Chromium).
-- **`idle` comes 200 ms after a movement ends:** one more frame is drawn for the map at rest (sharp raster tiles),
-  and `idle` fires after it.
-- **Labels of layers for much higher zooms** are not built into a tile of the deepest level of its source; the tile
-  is built again when the map reaches another whole zoom. After a fast zoom from 14 to 17, the labels of small
-  places come about half a second after the zoom stops.
+- **`idle` comes 200 ms after a movement ends:** one more frame is drawn for the map at rest (sharp raster tiles), and
+  `idle` fires after it.
+- **Labels of layers for much higher zooms** are not built into a tile of the deepest level of its source; the tile is
+  built again when the map reaches another whole zoom. After a fast zoom from 14 to 17, the labels of small places come
+  about half a second after the zoom stops.
 - **The default export** of `@map-jr/map-jr-gl/maplibre-compat` exists for plugins that contain
   `import maplibregl from 'maplibre-gl'` (4 of the 15 tested). The documentation uses named imports.

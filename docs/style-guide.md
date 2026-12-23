@@ -1,414 +1,168 @@
 # Style guide for the docs
 
-This guide is for everyone who writes a page of the user docs or a TSDoc comment on a public type, people and
-agents alike. The sentence rules are in "Writing" of [CLAUDE.md](../CLAUDE.md). This guide says what belongs on a
-page and what does not. `scripts/docs-lint.mjs` checks the rules that have "(lint)" after them.
-
-The user docs are the folders `docs/guide/`, `docs/reference/`, `docs/recipes/` and `docs/migrate/`. They are plain
-GitHub markdown. The package ships them, GitHub shows them, and the docs site builds its pages from them.
+For everyone who writes `docs/guide/`, `docs/examples/`, `docs/reference/`, `docs/migrate/`, the README, the comments
+of `examples/` or a TSDoc comment. `node scripts/docs-prose.mjs` and `node scripts/docs-lint.mjs` check most
+of it on the pages of those four folders.
 
 ## The reader
 
-The reader is a developer who wants to do one thing now. They scan the page, copy code, and leave. An agent reads
-the same page with no memory of any other page. Write each page so that it works alone.
+A developer who wants one thing now. They skip to the code, copy it, change it and leave. They have not seen the
+source and do not want to.
 
-## Document the contract, not the mechanism
+## Show how to use it
 
-This is the main rule. A page says what the user gives the library, what the library gives back, and what the user
-can observe. It does not say how the code gets there.
+Write what the reader types and what they get. Leave out how the library does it.
 
-**The delete test.** Read each sentence and ask: would the reader write different code, or decide differently,
-without it? If not, delete the sentence.
+For each sentence, ask: **would the reader write different code without it?** If not, delete it. Keep the
+reason for a choice and the situation in which someone needs it: they are how the reader decides.
 
-A fact about the inside of the library stays in two cases, and it is then written as what the user sees:
+These never go into the user docs, however true they are:
 
-- **A limit that the user can reach.** State the limit and what happens beyond it.
-- **A cost that the user can avoid, or an order that the user can rely on.** State the cost or the order.
+- how the library works inside: tiles, workers, buffers, frames, comparisons, what loads when
+- a case that one application in a hundred meets
+- the warning or error for a mistake (the message already explains itself)
+- history, measurements, test evidence, issue numbers
+- what MapLibre GL JS does or lacks, except in `docs/migrate/`, in `docs/reference/maplibre-*.md` and in the introduction of
+  a guide (see "Voice")
+- how the types are built ("extends", "is a union of")
+- how to do something that works the same on a page without a map, such as a service worker
+- what every developer assumes: an unknown key does nothing, a required field is required
+- Nuxt auto-imports
+- anything another page already says: link to it
 
-| In the docs today | Why it fails | Write |
-|---|---|---|
-| "The map asks the engine at most once in a frame, for the last position of the pointer, so the value can come one frame after the move." | It explains the mechanism of a fact that fits in six words. | "`state.pointer` can be one frame late." |
-| "…draws the state that was set for the old one (`test/host.mjs` checks this with a GeoJSON source of `sources`)." | The reader cannot use the name of a test. | The sentence without the parenthesis. |
-| "Up to version 0.5, these three fields were inside a field `extend`, which no longer exists." | History belongs in `CHANGELOG.md`. | Nothing. |
-| "The map makes this texture with its first such image at 256 by 256 pixels (256 KB), and doubles its width and height, up to 2048 by 2048 pixels (16 MB), when the images do not fit." | Only the upper limit can matter to a user. | The limit and what happens to an image beyond it, or nothing when no user reaches it. |
-| "Checked: the configuration above with Next.js 16.4.6. The development servers were not run for this page." | A test log is not documentation. | The configuration, and the versions that it supports in a table when the answer differs by version. |
-| "`createMap` takes it, and `update` and `patch` take it again to change the map." | It lists the functions that accept the thing and does not say what the thing is. | "The description is one object that states everything that a map shows: the style, the data, the view and the controls. To change the map, pass a new description to `update`." |
-| "`MapDescription` extends `MapSetup`, so these fields are written in the same object." | It describes how the types are built. | "The map reads these fields only when it is created. To change one, destroy the map and create a new one." |
-| "A name that is not in the tables below has no effect." "A description with no `style` throws an error in `createMap`, `update` and `patch`." | Every developer assumes both. | Nothing. |
-| "`patch` keeps the fields that it is not given." (on the page of the description) | It is a fact about `patch`. | The sentence in the entry of `patch`. |
-| "A new URL or a new object loads that style. Two cases load nothing: an object with the same content […], an object that differs only in its `layers` […]." | It lists the branches of the code. | "The map applies a changed `style` in place where it can. When only the layers of a style object changed, the map updates those layers. For any other change, the map loads the new style." |
-| "[Change the map] teaches this." "[`layers`] has an example." | The sentence only points. | The link on the words that it supports ("pass a new description to [`update`]"), or "See [`layers`] for an example of a source with its layer." |
-| "A layer of `layers` is a layer of the style specification with one more member, `before`: the id of the layer of the style that it goes below." | It has three ideas and a chain of "of". | "Each item is a layer of the MapLibre style specification, with one more optional member: `before`. `before` is the id of a style layer, and the map inserts the new layer below that layer." |
-| "`null`: a flat map, also when the style has a `terrain`." | It does not say which setting wins. | "`null`: no 3D terrain. `null` overrides the `terrain` of the style." |
-| "A view in the URL of the page and a `view` in the description come before `initialView`." | "Come before" can mean an order or a precedence. | "With `hash`, a view in the URL of the page overrides `center`, `zoom`, `bearing` and `pitch` of `initialView`." |
-| "`fonts` has the shape of `font-faces` of the style specification: for each `text-font` name, the URL of a font file or a list of `{url, 'unicode-range'}`." | A nested shape in prose cannot be read. | The type as a code block, and then one sentence for each part. |
-| "The map jumps to it with no animation." | It says what does not happen and stops. | "The map applies a new `view` with no animation. To animate the camera, call `map.moveTo({...view, duration: 500})`." |
-| "…makes a GeoJSON source with that id and the default options." | The page does not say what the default options are. | "…the map creates one: `{type: 'geojson'}` with no other option." |
+A limit or a cost stays only when a correct program can hit it. Write it as what the user sees.
 
-The user docs never contain these (lint):
+| Before | After |
+|---|---|
+| The map compares each value by identity. To change the data, pass a new object: a change inside the old object has no effect. | To change the data, pass a new object. |
+| `getSource` returns the source, or `undefined` for an id that the style does not have, as in MapLibre GL JS. | Returns the source with this id, or `undefined`. |
+| Yes, in one app: old pages can stay on the compat entry while new ones use the main API. | Both entries can run in the same app, so you can move an existing app one page at a time. |
+| When the user asks for reduced motion (`prefers-reduced-motion: reduce`), the layer keeps the first of the two values, unless the item has `essential: true`. | With reduced motion on, the layer stays at the first value. Set `essential: true` to animate anyway. |
 
-- the name of a test file or of a file of `src/`, `scripts/` or `test/`;
-- an issue or pull request number;
-- a past version of this library, or what the library did before;
-- the date of a measurement, or the words "checked", "measured" and "seen in" as evidence;
-- a size in bytes, except on `guide/size-and-speed.md`, which reads the figures that `pnpm status` writes.
+## Voice
 
-Such a fact is not lost. A decision goes into its issue, history into `CHANGELOG.md`, a measurement into its pull
-request, and a note for contributors into `docs/development.md`.
+The docs sound like someone who knows the library well and is explaining it to a colleague. State facts plainly, and give
+the reason when it helps the reader choose. [Markers and popups](guide/markers-and-popups.md) is the model for a guide.
 
-## Write for the user, not from the source
+**Plan the page before you write it.** Do not edit the old page sentence by sentence. List what a reader comes to do, put
+the most common task first, and start with the least code that does it. Leave out what is not a step to one of those tasks.
 
-A writer who has the source open tends to write what the source shows. These rules keep that out of a page.
+**Start from MapLibre.** When a guide is about a feature of MapLibre, its introduction says that the feature works as it
+does in MapLibre, and then names what Map Jr. adds. The rest of the page does not compare the two:
 
-- **An opening says what the thing is and what it is for.** It does not list the functions that take or return the
-  thing.
-- **The content starts at once.** A page has no section of general rules before it. Do not state what every
-  developer assumes: that an unknown name has no effect, that a missing required field is an error, that the
-  development build warns about a mistake.
-- **Do not describe how the types are built.** Phrases such as "A extends B" and "is a union of" tell the reader
-  nothing to do. Say what the reader does differently.
-- **State behavior as what the user can rely on, in one statement.** A list of cases comes after it, and has only
-  the cases in which the user must act.
-- **Do not describe the messages for incorrect use.** When the library warns or throws because of a mistake, the
-  message tells the developer what to change, and the docs do not repeat it or say that it exists. Describe an error
-  only where a correct program can meet it, such as a request that fails and reaches `onError`, or a limit that a
-  correct program can reach. On the pages of the compat entry, state that a member is not supported or has no
-  effect, and leave out the message that the library gives for it.
-- **Name a value by what it is to the user,** not by how the code recognizes it: "an SVG document as a string", not
-  "a string that starts with `<`"; "the URL of a style", not "a string".
-- **A row and a section start with what the member is for,** in the user's terms, before they name any other member.
-  "`interactiveLayers` selects the style layers that respond to the pointer" comes before `state.hover` and
-  `onClick`. Each reference to another member is then a link, and the words beside it say what the reader finds
-  there.
-- **Do not refer to something that the page does not define.** "The default options" and "the usual rules" tell the
-  reader nothing. State the values, or link to the place that lists them.
-- **Link every name where it first appears,** before the first example that uses it: a method (`patch`, `moveTo`,
-  `overlay`), a member of the state, a control, the development build. The link goes to the entry of the name, and a
-  few words beside it say what the name is.
-- **Say once what the user sees** when the page says that the map does something "again" or "in place" ("loads the
-  style again"). Every other use of the phrase links to that place.
+> Map Jr. supports all the terrain features of MapLibre. […] Map Jr. also has built-in support for contour lines, which it
+> draws from the same elevation data.
 
-## Sentences
+**Explain the code.** Most of a page is code, and the text exists to make it clear. Say what the reader is about to add.
+After the code, explain only the names that a newcomer cannot guess, and what happens without an option:
 
-"Writing" of [CLAUDE.md](../CLAUDE.md) has the general rules. These are the ones that the user docs break most
-often.
+> The default pin is 41 pixels tall, so an `offset` of `[0, -41]` places the popup above it.
 
-- **Use the precise verb that developers use:** create, initialize, set, pass, apply, override, load, call, return,
-  throw, accept, receive. Do not write "make", "give", "take", "get", "come before", "has the shape of" or "goes
-  below" where one of these says it exactly. A map is created, an option is set, a function is called with its
-  arguments and returns a value.
-- **Use US spelling:** "color", "behavior", "gray", "center", "meter", "license", "canceled", "labeled",
-  "initialize", "normalize". A name of code, of CSS or of the style specification stays as it is written, and so
-  does quoted text of another project. `pnpm test:consistency` finds the common British forms in `docs/`, `src/`
-  and `examples/`; a name of code that is a British word goes into `codeNames` of `scripts/docs-lint.mjs`.
-- **One idea in each sentence.** Define a term in a sentence of its own before the sentence that uses it. Put at
-  most one "of the …" after a noun: "the id of the layer of the style that it goes below" needs two sentences.
-- **State precedence with "overrides" or "takes precedence over",** and name what is set on each side: "`null`
-  overrides the `terrain` of the style", not "a flat map, also when the style has a terrain". When two settings can
-  both be set, say which value the map uses.
-- **Show the shape of a value as code:** a type, or a short example with real values. Then write one sentence for
-  each part. Do not describe a nested shape in prose.
-- **After a sentence that says what does not happen, say how to get it.** Name the real method and option. After an
-  instruction to avoid something, say what happens otherwise, when a correct program can meet it. After "use the id
-  of a source", say where the reader finds the ids.
-- **No sentence whose only job is to point** ("X teaches this", "Y has an example", "Z lists them"). Put the link on
-  the words of the sentence that it supports, or write "See [X] for …" and say what the reader finds there.
+The reader sees one tab of a group. The text explains the code of the main API. When another variant works in another way,
+put that fact into a comment in the code of that variant, next to the line that it explains. The code of an example has the
+comment in `examples/`. Where the variant has no tab, name its API in the text: "With the MapLibre compat entry, …". Do not
+write "in the MapLibre code".
 
-## One home for each fact
+A reference entry has less room. It says what the option sets, when to use it, the default, and what the other value
+changes.
 
-A fact is written on one page. Other pages link to it. The home of a field, a method, an event or an option is its
-reference entry. The home of a task is its recipe or its guide. When two pages need the same paragraph, one of them
-needs a link. A fact about another member lives in the entry of that member: what `patch` does is not on the page
-of the description.
+- Write complete sentences, without contractions. Only a reference entry can start with its verb: "Sets…", "Returns…".
+- One idea in each sentence, at most 25 words. Connect sentences with "so", "because" and "when", and do not leave the
+  reader to guess how two facts belong together.
+- Say what a thing is for before you say how to set it. Give the default, and what the other value changes.
+- Do not coach ("Think of the map as…"), ask questions ("Starting something new?") or give an opinion.
+- Do not cut a sentence to a label ("Supports 100,000 markers."). If a sentence is worth its place, finish it.
+- Use "you" for the reader. People who look at the map are "people" or "the user".
+- Let the subject be what the sentence is about: the pin, the popup, the reader. When every sentence starts with "The
+  map", rewrite some of them. The passive is fine when nobody cares who acts: "a label is hidden".
+- Use the word that developers search for: attribution, popup, pitch, hash, render.
+- Repeat the name of a thing instead of "it", "one" or "there" when the reader has to look back. Write "Without
+  `anchor: 'bottom'`, the center of the pin is at the position", and not "Without it, the center of the pin is there".
+- Name a value by what it is ("an SVG string"), not by how the code recognizes it.
+- When two settings conflict, say which one wins: "`view` overrides `initialView`".
+- When you say that something does not happen, say how to get it.
+- Put a link on the words that it explains. To send the reader to another page, write "See [Render on the server](guide/server-rendering.md)
+  to set the size of the picture", and not "[Render on the server](guide/server-rendering.md) has the size of the picture".
+- US spelling.
 
-When two settings, two entries or two pages touch the same thing, state the rule once, say which value the map
-uses, and check that the other places agree. Two pages of the pilot disagreed about `promoteId` and about the
-offset of a popup until a reader compared them.
+## Length
 
-## The page types
+| | Whole page | Opening | One section |
+|---|---:|---:|---:|
+| Guide | 1000 words | 80 | 220 |
+| Example page | 400 | 80 | 150 |
+| Migration | 1000 | 80 | 150 |
+| Reference | – | 80 | 150 |
 
-Every page has one type, and the folder shows it.
+These are limits and not targets. A page that is clear at half the length is done, and a page that lost its reasons is
+too short. The opening ends at the first code, table or heading. Code and generated tables do not count. The comments of one
+code block have at most 40 words.
 
-| Type | Folder | The reader asks | Has | Does not have |
-|---|---|---|---|---|
-| Guide | `guide/` | "How does this part work, and how do I use it?" | One topic in the order in which a user meets it, with short examples | A complete list of options |
-| Concept | `guide/` | "Which one do I choose, and why?" | A comparison and a recommendation | Steps |
-| Recipe | `recipes/` | "How do I do X?" | Complete code for one goal | Background, lists of options |
-| Reference | `reference/` | "What exactly does it take and return?" | Every member with type, default and description | Instructions, reasons, opinion |
-| Migration | `migrate/` | "What do I change?" | Numbered steps and tables from the old name to the new one | A tour of features |
+`docs/prose-debt.json` lists the pages that are older than these limits. Such a page has a cap: to add a sentence,
+cut one. Raising a limit or a cap needs the owner.
 
-### Guide
+## Pages
 
-```markdown
-# Markers and popups
+- **Guide:** how to do the usual tasks of one topic, from the simplest to the most complete. Each task is a short snippet
+  with a few sentences. The page ends with a complete example that has every step.
+- **Example page** (`docs/examples/`): one goal, in one or two sentences that say what the feature is for. Then the complete
+  code, a short text on the lines that are not obvious, and a section for each change that a reader often wants.
+- **Reference:** what each member is, its type and its default. Start with what it is for. Show the shape of a value
+  as code. No advice.
+- **Migration:** numbered steps with code before and after, and tables from the old name to the new one.
 
-One or two sentences: what the reader can do after this page.
+Start with the content. No "This page shows…", no list of rules first, no "Overview".
 
-## The first task, as a heading
-
-One sentence, then code in each variant that differs.
-
-What the reader sees, and the one or two things that most often go wrong.
-
-## The next task
-
-## See also
-
-- Links to the reference entries and the recipes.
-```
-
-- A guide teaches the usual path. An unusual case gets one sentence and a link, or nothing.
-- A concept page starts with a table that compares the choices and ends with a recommendation.
-
-### Recipe
-
-```markdown
-# Query what is at a position
-
-One sentence that says what the code does.
-
-<!-- example:query:start -->
-(the forms of the example; `scripts/recipes.mjs` writes this block)
-<!-- example:query:end -->
-
-## How it works
-
-Three to five short points on the lines that matter, each with a link to the reference.
-
-## Variations
-
-One sentence that says what the names in the fragments are (`map`, `e`).
-
-Short changes of the code above, each with its own heading and only the lines that differ.
-
-## See also
-```
-
-- The title is the goal in the words that a user searches for.
-- The code is a complete file in every variant. It comes from a file of `examples/`, which the tests run.
-- "Variations" is the one place of the docs where a block is a fragment: see "Code".
-- Write a recipe for a task that many applications have. A task that one application in a hundred has gets none.
-- A recipe for a complex case is a starting point. It says what it leaves out.
-
-### Reference
-
-```markdown
-# The description
-
-One or two sentences that say what the thing is and what it is for, with a link to its guide on the words that the guide explains.
-
-## `MapDescription`
-
-<!-- ref:MapDescription:start -->
-| Name | Type | Default | Description |
-|---|---|---|---|
-| `style` **required** | `string \| StyleSpecification` | | The style, or the URL of a style. |
-<!-- ref:MapDescription:end -->
-
-## `style`
-
-A section for each member that needs more than its row: the accepted forms, what a change does, what is not
-supported, one short example, and "See also".
-```
-
-- `scripts/reference.mjs` writes the tables from the types and the TSDoc of `src/`. To change a row, change the
-  comment in the source.
-- A row description is one sentence of at most 200 characters (lint). More goes into a section for the member, and
-  the name in the row links to it.
-- A method has its signature, a table of parameters, **Returns** with the type, and the errors that a correct program
-  can meet.
-- The order is that of the source, and every entry has the same parts in the same order.
-- A reference states what is not supported and what the library does then. It gives no advice and no reasons.
-
-### Migration
-
-- A migration page has numbered steps with code before and after, and then tables.
-- A mapping table has the columns "MapLibre GL JS", "Map Jr. GL" and "Notes", one row for each name.
-- A difference in behavior is one row or one short section with a code example. Its explanation is at most three
-  sentences. How MapLibre GL JS works inside is not part of it.
+A heading names the task ("Open a popup on click"), the member, or what an example builds ("Example: museums and parks
+with a filter"). Do not use a heading that fits every page, such as "Complete example" or "How it works". No level below
+`###`.
 
 ## Code
 
-- Code comes first. At most one sentence stands before a code block, and it says what the code does.
-- Every example runs as it is written: it has its imports, a real URL and the setup.
-- Every block is complete, also a block that shows a change to a map that exists: it creates the map first, with
-  the two or three lines of setup that the change needs. A reader pastes one block and it runs. The lint reports a `js` or `ts` block that
-  creates a map with no import, or that uses `map` and does not declare it (lint). Where a change
-  happens later than the setup, put it in a function with a name (`movePlace`).
-- A fragment is allowed in one place: under "Variations" of a recipe. Each variation changes the complete example
-  that stands directly above it on the same page, and a second copy of that example for each variation would hide
-  the lines that differ. One sentence under the heading says what the names of the fragments are.
-- Use the official styles at `https://styles.map-jr.org/1/`: they have images and color schemes that the library
-  draws with no further setup. The default is `elevation-zero.json`. The others are `elevation.json` (with
-  elevation tiles, for terrain and hillshade), `elevation-radar.json` (a neutral base for an overlay) and
-  `openfreemap-bright.json`, `-dark`, `-fiord`, `-liberty` and `-positron` (with `glyphs` and a sprite). An example
-  that needs a second style takes it from the same host. Use another host only when the example is about that host.
-- An example relies only on layer ids and source ids that the style has. Run the example to check them.
-- An example has no code of a test or of the harness around it (a wrapper function, a `show` callback). Where a
-  recipe must copy such a file, one or two sentences directly before the first block say what the wrapper is.
-- Use names from a real application (`stations`, `selectedTrail`), not `foo` or `myLayer1`.
-- A comment in the code says why a line is there, for the one or two lines that need it.
-- Every fence has a language (lint).
+- An example runs as pasted: imports, a real URL, setup. The first block of a guide and its complete example are examples,
+  and so is the code of an example page.
+- Between those two, and after the code of an example page, use snippets: only the lines that the step adds. A snippet names what it takes from an
+  earlier block (` ```js uses=map [Map Jr] `), and it must run after that block.
+- Show the smallest program that does the job. Leave out the panel, the styling and the error handling that the
+  topic does not need.
+- Comment only what would surprise the reader. A comment never repeats the line below it or explains the library.
+- Use real names (`stations`, `selectedTrail`) and the styles at `https://styles.map-jr.org/1/`: `elevation-zero.json`
+  by default, `elevation.json` for terrain.
+- The text above a complete example says how its parts work together and what to try. Leave the text out when it would only
+  repeat what the example shows ("Each button moves the map to its store.").
+- The code of an example page comes from `examples/`. `node scripts/docs-examples.mjs` writes it into the page.
 
-### Variants
+Write one fence for each variant whose code differs, in this order, with the label in bold before it:
+`Map Jr`, `MapLibre`, `Vue`, `Nuxt`, `React`, `Svelte`, `<map-jr>`. On the page of a framework, `first=Vue` in the mark of an
+example puts that framework first. Install commands use `npm`, `pnpm`, `yarn`, `bun`.
 
-The library has seven ways to write the same map. A page shows a variant when its code differs.
+````markdown
+**Vue**
 
-| Label | For | Fence |
-|---|---|---|
-| `[Map Jr]` | `@map-jr/map-jr-gl` | `js` or `ts` |
-| `[MapLibre]` | `@map-jr/map-jr-gl/maplibre-compat` | `js` or `ts` |
-| `[Vue]` | `@map-jr/map-jr-gl/vue` | `vue` |
-| `[Nuxt]` | `@map-jr/map-jr-gl/nuxt` | `vue` |
-| `[React]` | `@map-jr/map-jr-gl/react` | `jsx` or `tsx` |
-| `[Svelte]` | `@map-jr/map-jr-gl/svelte` | `svelte` |
-| `[<map-jr>]` | `@map-jr/map-jr-gl/element` | `html` |
+```vue [Vue]
+````
 
-- Write the label after the language: ```` ```vue [Vue] ````. The site joins adjacent fences into one switcher that
-  remembers the reader's choice.
-- Write the label again in bold on a line of its own before the fence: `**Vue**`, and the element as
-  ``**`<map-jr>`**`` (lint). GitHub and the package show the fences one after the other and do not show the label of
-  a fence, so this line is what tells the reader there which variant the code is. The site removes the line when it
-  builds the switcher.
+## Tables and callouts
 
-  ````markdown
-  **Map Jr**
-
-  ```js [Map Jr]
-  map.patch({cursor: 'crosshair'});
-  ```
-
-  **MapLibre**
-
-  ```js [MapLibre]
-  map.getCanvas().style.cursor = 'crosshair';
-  ```
-  ````
-
-- Keep the order of the table, and put no other text between the fences of one group (lint).
-- Leave out a variant whose code would be the same as another one. Leave out `[Nuxt]` when it differs from `[Vue]`
-  only in the imports. Do not write that Nuxt or its module imports or registers anything for the page (auto-imports).
-  Neither the text of a page nor a comment of an example mentions them.
-- The labels `[Map Jr]` and `[MapLibre]` name the two entries in a tab. Where a sentence means the entry and not
-  the tab, it names the entry by its package name (`@map-jr/map-jr-gl`).
-- A page about one entry (`reference/vue.md`) has no labels.
-
-An install command is written for each package manager, with the same rules for the labels, the bold lines and the
-order. The site joins these fences into a switcher of their own. The reader's choice of package manager is separate
-from the choice of variant, and the menu of variants in the header does not list it. With no choice, the site shows
-npm.
-
-| Label | Fence | Command |
-|---|---|---|
-| `[npm]` | `sh` | `npm install <package>` |
-| `[pnpm]` | `sh` | `pnpm add <package>` |
-| `[yarn]` | `sh` | `yarn add <package>` |
-| `[bun]` | `sh` | `bun add <package>` |
-
-Do not mix the labels of the two tables in one group.
-
-## Tables, callouts and headings
-
-- Use a table for parallel items with the same parts, and a list for steps.
-- A table cell is at most 200 characters (lint). A cell holds a value or one sentence.
-- A number has its own column, so that the reader can compare down the column.
-- A callout is a GitHub alert: a quote whose first line is `> [!NOTE]`, `> [!TIP]` or `> [!WARNING]`. GitHub shows
-  it as an alert, and the docs site shows it as a note, tip or warning block. Choose the kind by what the block
-  says:
-
-  | Kind | Use it for |
-  |---|---|
-  | `[!WARNING]` | Something that breaks the reader's code, loses data, or breaks a license or terms of use. |
-  | `[!NOTE]` | A fact that changes what the reader writes but does not break anything when missed. |
-  | `[!TIP]` | A shorter or faster way to do the task of the section. |
-
-  ```md
-  > [!WARNING]
-  > Do not pass the result to `update`. Its `style` replaces a URL with one fixed style.
-  ```
-
-- A callout holds one or two sentences and no list, table or code block. A longer text is a section. Do not write a
-  note as a paragraph that starts "Note:" or "**Note**", and do not use `[!IMPORTANT]` or `[!CAUTION]`.
-- A page has at most two callouts, and never two in a row (lint).
-- A heading names the task or the thing: "Change the data of a source", not "Data handling". No page has a
-  heading "Overview" or "Introduction" (lint). A page has one `#` heading, and no level below `###` (lint).
-- A paragraph is at most 90 words (lint).
-- Link with the name of the target: "see [`padding`](reference/description.md#padding)", not "see here" or "see
-  above". Links between pages are relative and end in `.md`, so that they work on GitHub and in the package. A link
-  leads to a file that exists, and its anchor to a heading of that file (lint).
+- A table cell holds a value or one sentence, at most 200 characters.
+- Use `> [!WARNING]` for what breaks code or loses data, `> [!NOTE]` for what changes the code that you write, and
+  `> [!TIP]` for a shortcut. At most two on a page.
 
 ## TSDoc
 
-The comment on a public member is the row of the reference and the text that an editor shows on hover.
+The first sentence of a comment is a row of the reference and the text that an editor shows. Say what the member
+does for the user, in one sentence. Add `@default`, and `@param` where the name is not enough.
 
-```ts nocheck
-/**
- * The largest pitch that the user can reach, in degrees. A value above 180 is limited to 180.
- * @default 60
- */
-maxPitch?: number;
-```
+## Changing the docs
 
-- The first sentence is the contract. It fits into a table row.
-- `@default` has the value as code. Leave it out when the member is required or has no default.
-- A method has `@param` for each parameter that its name does not explain, and `@returns`.
-- The comment does not say how the member is implemented or where it is used inside the library.
+1. **A new feature gets the smallest text that lets someone use it:** its reference row, and an example when it needs
+   one. It gets a section, a guide or an example page only when it is a task of its own.
+2. **A fix of the library usually changes no page.** Do not document the edge case that you just fixed.
+3. Run `node scripts/docs-prose.mjs` and `pnpm test:consistency`.
+4. Get a review from the agent `docs-editor`. It cuts what the reader does not need, and it completes a sentence that is
+   too clipped. It does not add facts or caveats.
+5. Check what is left against the source or by running it.
+6. Put one before and after of each changed page into the pull request, so that the owner can judge the voice.
 
-## When the library makes a page hard to write
-
-Sometimes a page needs a paragraph only because the API is irregular: an exception to a rule, an option with no
-name for its type, a mistake that gives no message. Do not hide this with more text. Document the library as it
-is, in the shortest form, and name the change that would remove the paragraph in the report of your work, so that
-it becomes an issue with the label `area: dx`.
-
-## Review
-
-Every pull request for the user docs gets two reviews before it goes to the owner. Each reviewer is an agent or a
-person who did not write the page. The writer fixes the findings of both.
-
-The writer resolves a finding of the reader review in one of three ways, in this order of preference:
-
-1. **Link.** An undefined name gets a link to its entry on first use, with a few words that say what it is.
-2. **State.** An ambiguous sentence is replaced by the exact fact, checked in `src/` or by running it.
-3. **Cut.** A sentence that raises a question which no user needs answered is removed. The question is not
-   answered, and no mechanism goes back in to satisfy the reviewer.
-
-The pull request lists the findings that were resolved by cutting, and the findings that were not accepted with the
-reason for each.
-
-- **The reader review.** The reviewer reads only the rendered page: not the source, not the old page, not the pull
-  request. For each sentence that fails the checklist below, the reviewer reports the sentence and what a reader
-  cannot tell from it, and nothing else.
-- **The source review.** The reviewer checks every claim and every default against `src/`, and runs the examples.
-
-Give the reader reviewer this checklist as it is:
-
-1. **Ambiguous.** Can the sentence be read in two ways? Does "it", "this" or "here" have two possible referents?
-2. **Undefined term.** Does the sentence use a name, a type or a phrase ("the default options") that the page has
-   not defined and does not link?
-3. **Vague verb.** Does it say "make", "give", "take", "get", "come before", "goes", "has the shape of" where
-   create, set, pass, return, override or another exact verb is meant?
-4. **Unclear precedence.** When two settings can both be set, does the page say which value the map uses, with
-   "overrides"?
-5. **Pointer without a reason.** Does a sentence only point ("X has an example") and not say what the reader finds
-   there?
-6. **Run-on.** Does the sentence hold more than one idea, or a chain of "of the … of the …"?
-7. **Shape in prose.** Is a nested value described in words where a type or an example would show it?
-8. **Dead end.** Does a sentence say what does not happen and not say how to get it?
-9. **Written from the source.** Does a sentence say how the types are built, list the cases of the code, state what
-   every developer assumes, or describe a message that the library gives for a mistake?
-10. **Opening.** Do the first two sentences say what the thing is and what it is for?
-11. **Example.** Can each code block run as it is written? Does it use a style from `https://styles.map-jr.org/1/`?
-
-## Before you open the pull request
-
-1. Run `node scripts/docs-lint.mjs` and `pnpm test:consistency`.
-2. Do the delete test on every sentence.
-3. Do the smell test. Read the page for sentences that only a person who looks at the source could write: they
-   name how things are composed, list the branches of the code, or state a guarantee that nobody would doubt. Cut
-   them.
-4. Check every claim against `src/` or by running the code. The pull request lists what was run.
-5. Get the two reviews of "Review", and fix their findings.
-6. List in the pull request the facts that the old page had and the new page does not, with one reason for each
-   group ("history", "mechanism", "moved to the reference").
-7. Read the page on GitHub in the branch: it must read well there with no site.
+When the API needs a paragraph to explain it, the API is the problem. Write the shortest text that is clear, and file an
+issue with the label `area: dx`.

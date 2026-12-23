@@ -1,5 +1,4 @@
-// The module script of a page that has <div id="map" style="height: 500px"></div>. A line of text below the map gives
-// the position of the pin.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {createMap, defaultPin} from '@map-jr/map-jr-gl';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
@@ -13,7 +12,6 @@ const at = ([lng, lat]) => `${lng.toFixed(5)}, ${lat.toFixed(5)}`;
 
 const map = createMap(container, {style, initialView: {center: NYC, zoom: 14}, attribution: {compact: true}});
 
-// The default pin of Marker, which the user can move. The tip of the pin is at the position.
 map.overlay(defaultPin({color: '#d6453d'}), {
   lngLat: NYC, anchor: 'bottom', draggable: true,
   onDrag: lngLat => show(`Moving: ${at(lngLat)}`),

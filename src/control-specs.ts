@@ -118,8 +118,8 @@ export const globe = spec('globe', (m, _o: {}) => new m.GlobeControl());
  */
 export const colorScheme = spec('colorScheme', (m, _o: {}, instance) => new m.ColorSchemeControl(instance), () => import('./controls/color-scheme-control.ts'));
 /**
- * Creates a button that opens a list of styles, each with its label and a picture of the style. A choice sets `style`
- * of the description, keeps the camera and calls `onStyleChange` with the entry. A small second map draws the pictures
+ * Creates a button that opens a list of styles, each with its label and an image of the style. A choice sets `style`
+ * of the description, keeps the camera and calls `onStyleChange` with the entry. A small second map draws the images
  * after the map is first idle. The control is placed at `'top-right'` unless `position` sets it.
  * @param options The options of `StylesOptions`, and `position`.
  * @returns A control for `controls` of the description.
@@ -238,20 +238,20 @@ export interface StyleEntry {
      */
     colorSchemes?: boolean;
 }
-/** The options of the pictures of `styles()`. */
+/** The options of the images of `styles()`. */
 export interface StylesPreview {
-    /** The center of the pictures, with `zoom`. Without the two, the pictures show the area of the shorter side of the map around its center, at a lower zoom, and they follow the map after it has been idle for 2 seconds. */
+    /** The center of the images, with `zoom`. Without the two, the images show the area of the shorter side of the map around its center, at a lower zoom, and they follow the map after it has been idle for 2 seconds. */
     center?: Position;
-    /** The zoom of the pictures, with `center`. */
+    /** The zoom of the images, with `center`. */
     zoom?: number;
     /**
-     * Whether a picture applies the overrides that each layer of the style has for the server renderer, in
-     * `metadata["map-jr:first-view"]`: `hidden`, `filter`, `minzoom`, `maxzoom`, `paint` and `layout`. The pictures never
+     * Whether an image applies the overrides that each layer of the style has for the server renderer, in
+     * `metadata["map-jr:first-view"]`: `hidden`, `filter`, `minzoom`, `maxzoom`, `paint` and `layout`. The images never
      * apply `simplify` or `minSize`. Default `true`. A style without these overrides is drawn as it is.
      */
     firstView?: boolean;
     /**
-     * Changes the style of a picture only, for example to hide the labels. It gets a copy of the style of the entry
+     * Changes the style of an image only, for example to hide the labels. It gets a copy of the style of the entry
      * (after `firstView`), which it can change, and returns the style to draw or nothing. The map of the control keeps
      * the style of the entry as it is. A style of a URL is fetched once more for this.
      */
@@ -261,7 +261,7 @@ export interface StylesPreview {
 export interface StylesOptions {
     /** The styles of the list, in their order. */
     entries: StyleEntry[];
-    /** How the pictures are drawn. */
+    /** How the images are drawn. */
     preview?: StylesPreview;
     /**
      * Called with the entry after a choice has set `style`, `terrain` and `globalState`. An application that passes these

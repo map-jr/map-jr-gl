@@ -1,8 +1,8 @@
 # Vue
 
-The entry `@map-jr/map-jr-gl/vue` has the components and composables for Vue 3.5 or later. The component `MapJr`
-creates a map of the main API, and its props are the fields of [the description](description.md) (`MapDescription`).
-For the setup in Nuxt, see [Nuxt](nuxt.md).
+`@map-jr/map-jr-gl/vue` has the component `MapJr`, components for markers, popups and images, and composables. It works
+with Vue 3.5 and later. See [Vue and Nuxt](../guide/vue.md) for a step-by-step guide, and [Nuxt](nuxt.md) for the Nuxt
+module.
 
 ```vue
 <script setup>
@@ -25,32 +25,26 @@ const view = ref({center: [-74.0065, 40.7085], zoom: 13.6});
 
 ## `MapJr`
 
-`MapJr` is the map as a component. It fills its parent element, so the parent needs a height: a `height`, or a
-flex or grid container. A parent with only `min-height` gives the map a height of 0, and the map stays empty.
+`MapJr` fills its parent element, so set a height for the parent. Each field of the [description](description.md) is a
+prop with the same name, and `style` is `mapStyle`.
 
 ### Props
-
-Each prop sets the field of the description with the same name, except `mapStyle`, which sets `style`, and `ssr`.
-See [the description](description.md) for what each field does. In a template, write a prop in kebab-case
-(`initial-view`) or in camelCase. The props `renderer`, `fontFamily`, `antialias`, `nonce`, `attribution`
-and `hash` are read only when the map is created. To change one of them, create the component again, for example with a
-new `key`.
 
 <!-- ref:VueMapJrProps:start -->
 | Name | Type | Default | Description |
 |---|---|---|---|
-| [`mapStyle`](#mapstyle) **required** | `string \| StylePair \| StyleSpecification` | | The style: a style object, the URL of a style, or `{light, dark}`, of which the map draws the style that matches `colorScheme`. |
-| [`view`](#view) | [`ViewInput`](types.md#viewinput)` \| null` | | The view that the application controls, for `v-model:view`. |
+| [`mapStyle`](#mapstyle) **required** | `string \| StylePair \| StyleSpecification` | | The style: a style object, the URL of a style, or `{light, dark}` with one style for each `colorScheme`. |
+| [`view`](#view) | [`ViewInput`](types.md#viewinput)` \| null` | | The view that your app controls, for `v-model:view`. |
 | `initialView` | [`InitialView`](types.md#initialview)` \| null` | | The view when the map is created: a center, zoom, bearing, pitch and roll, or `bounds` to fit. |
 | `sources` | `Record<string, SourceInput> \| null` | | Sources to add to the style, by id. |
 | `layers` | `LayerInput[] \| null` | | Layers to add to the style. |
 | [`terrain`](#terrain) | `TerrainSpecification \| null` | | 3D terrain from a raster-dem source. |
-| `sky` | `SkySpecification \| null` | | The sky in place of the `sky` of the style, for example `{'sky-color': '#88c6fc'}`. |
-| `light` | `LightSpecification \| null` | | The light on `fill-extrusion` layers in place of the `light` of the style. |
-| `transition` | `TransitionSpecification \| null` | | The transition of changed paint values in place of the `transition` of the style, as `{duration, delay}` in milliseconds. |
+| `sky` | `SkySpecification \| null` | | The sky instead of the `sky` of the style, for example `{'sky-color': '#88c6fc'}`. |
+| `light` | `LightSpecification \| null` | | The light on `fill-extrusion` layers instead of the `light` of the style. |
+| `transition` | `TransitionSpecification \| null` | | The transition of changed paint values instead of the `transition` of the style, as `{duration, delay}` in milliseconds. |
 | `images` | `Record<string, ImageInput> \| null` | | Images for `icon-image` of style layers, by name: an SVG document as a string, the URL of an image, or `{image, width, height}`. |
 | `sprite` | [`SpriteInput`](description.md#spriteinput)`[] \| null` | | Sprites to add to the sprite of the style, as `[{id: 'pins', url}]`. |
-| [`data`](#data) | `Record<string, string \| GeoJSON> \| null` | | GeoJSON data or the URL of GeoJSON, by the id of a GeoJSON source of the style or of `sources`. |
+| [`data`](#data) | `Record<string, string \| GeoJSON> \| null` | | GeoJSON data or the URL of GeoJSON, by the id of its source. |
 | `animations` | `LayerAnimation[] \| null` | | Paint values of layers that go between two values, again and again, as `{layer, paint: {'circle-radius': [8, 24]}, duration}`. |
 | `follow` | `FollowInput \| null` | | The live point that the center of the camera follows, as `{source, id}`: the source is a GeoJSON source with the option `live`. |
 | `interactiveLayers` | `InteractiveLayer[] \| null` | | The style layers that respond to the pointer: their features are in the events `click` and `hover`. |
@@ -61,10 +55,10 @@ new `key`.
 | `renderWorldCopies` | `boolean \| null` | `true` | Whether copies of the world are drawn beside it. |
 | `loadingGrid` | `string \| boolean \| null` | `true` | Whether the map draws a faint grid where it has no tile to draw yet, so that a movement shows while the tiles load. |
 | `scaleFactor` | `number \| null` | `1` | How many times larger the map draws the text and the icons of every symbol layer. |
-| `centerElevation` | `number \| null` | | The height of the map center in meters above sea level, which keeps the camera above the ground at a pitch above 90 when it is high enough. |
+| `centerElevation` | `number \| null` | | The height of the map center in meters above sea level, for a map that looks up at the sky. |
 | `maxBounds` | `Bounds \| null` | | A box that the view cannot leave, as `[[west, south], [east, north]]` or `[west, south, east, north]`. |
 | `cursor` | `string \| null` | | The CSS cursor over the map. |
-| `cooperativeGestures` | `boolean \| null` | `false` | Whether the wheel zooms only with Ctrl (⌘ on a Mac) and a touch pans only with two fingers, for a map in a page that scrolls. |
+| `cooperativeGestures` | `boolean \| null` | `false` | Whether the wheel zooms only with Ctrl (⌘ on a Mac) and a touch pans only with two fingers. |
 | `colorScheme` | `ColorScheme \| null` | `'light'` | The color scheme of the controls, the popup and the attribution, for `v-model:color-scheme`. |
 | `darkModeSelector` | `string \| null` | | A CSS selector that matches the map or an ancestor of it while the page is dark, for example `'.dark'`. |
 | `locale` | `Record<string, string> \| null` | | The texts of the controls by the keys of MapLibre GL JS, for example `{'NavigationControl.ZoomIn': 'Zoom avant'}`. |
@@ -80,35 +74,24 @@ new `key`.
 | `interactive` | `boolean \| Gestures \| null` | `true` | Whether the user can move the map. |
 | `antialias` | `boolean \| null` | `false` | Whether the canvas uses multisample antialiasing. |
 | `nonce` | `string \| null` | | The nonce of a Content Security Policy with `style-src 'nonce-…'`, for the style sheet of the map. |
-| `attribution` | `false \| `[`AttributionOptions`](description.md#attributionoptions)` \| null` | | The options of the built-in attribution, or `false` to hide it. |
-| `hash` | `string \| boolean \| null` | `false` | Whether the view is kept in the hash of the URL; a string is the name of the parameter. |
-| [`ssr`](#ssr) | `'controls' \| boolean \| `[`MapJrSSROptions`](server.md#the-ssr-prop-of-mapjr) | `false` | Whether a server renders the first view into the page: `true` (with its picture as SVG), `'controls'` (without the picture), or options. |
+| `attribution` | `false \| `[`AttributionOptions`](description.md#attribution)` \| null` | | The options of the built-in attribution, or `false` to hide it. |
+| `hash` | `string \| boolean \| null` | `false` | Whether the URL keeps the view in its hash. |
+| [`ssr`](#ssr) | `'controls' \| boolean \| `[`MapJrSSROptions`](server.md#the-ssr-prop-of-mapjr) | `false` | Whether a server renders the first view into the page: `true` (with its image as SVG), `'controls'` (without the image), or options. |
 | [`startOnVisible`](#startonvisible) | `boolean` | `false` | Whether the map starts (and its code loads) when the element comes into the viewport, not when the component mounts. |
 <!-- ref:VueMapJrProps:end -->
 
+`renderer`, `fontFamily`, `antialias`, `nonce`, `attribution` and `hash` apply only when the map is created. To change
+one of them later, give the component a new `key`.
+
 ### `mapStyle`
 
-`mapStyle` sets the field [`style`](description.md#style) of the description. A Vue element reserves the name
-`style` for its CSS. With `{light, dark}`, the map draws the style that matches
-[`colorScheme`](description.md#colorscheme-and-oncolorschemechange): `'auto'` follows `dark-mode-selector` or else `prefers-color-scheme` of the
-browser, and the map loads the other style when the scheme changes. The component sees a change inside a reactive style object, such as
-`style.layers[4].paint['fill-color'] = '#d6453d'`.
+The style: a URL, a style object, or `{light, dark}` with one style for each color scheme. The map loads the other style
+when [`colorScheme`](description.md#colorscheme-and-oncolorschemechange) changes.
 
 ### `view`
 
-`view` and the event `update:view` together form `v-model:view`. The component emits `update:view` with the new
-view at each change of the view, while the user moves the map and when your code changes `view`. It also emits
-`update:view` once with the first view, right after the map is created and before `load`, so the bound value has the
-complete first view, `bounds` included. Giving that view back to `view` does not move the map.
-
-When `view` and `initialView` are both set, the fields of `view` override those of `initialView` when the map is
-created.
-
-The component sees a new object and a change of one field (`view.zoom = 15`). The map applies a new `view` with no
-animation. A `view` that equals one of the views that the map reported does not move the map: see
-[`view` and `onViewChange`](description.md#view-and-onviewchange). To return to a stored view, or to animate the
-camera, call [`moveTo`](../guide/view-and-camera.md#move-the-camera-from-code) of the map, which the
-[template ref](#the-template-ref) holds.
+Use `v-model:view` to keep the current view in a ref. To move the map with an animation, or to return to an earlier
+view, call [`moveTo`](map.md#moveto) on the [template ref](#the-template-ref):
 
 ```vue
 <script setup>
@@ -149,9 +132,8 @@ function returnToStored() {
 
 ### `data`
 
-`data` sets the field [`data`](description.md#data) of the description. The map compares the data of each source by
-identity, so the component does not see a change inside the GeoJSON of a key (`places.features.push(feature)`). To
-change the data of a source, pass a new object.
+To change the data of a source, pass a new object. The component does not see a change inside the old object. Use
+`shallowRef` for large data, because the map copies the data of a `ref`.
 
 ```vue
 <script setup>
@@ -189,15 +171,11 @@ function addPlace(event) {
 </template>
 ```
 
-A reactive object (from `ref()` or `reactive()`) in `data` works, but the map copies it, which costs time for large
-GeoJSON. Use `shallowRef` or `toRaw()`.
-
 ### `terrain`
 
-A click on the control [`terrain()`](controls.md#terrain) sets the terrain of the map and calls its option
-`onTerrainChange` with the new value. The component passes the prop `terrain` to the map again at the next change of
-any prop, and the prop then overrides the click. Keep the value of `onTerrainChange` in a ref and bind it to
-`terrain`:
+The controls [`terrain()`](controls.md#terrain), [`colorScheme()`](controls.md#colorscheme) and
+[`styles()`](controls.md#styles) change the map after a click. Keep the new value in a ref and pass it back as a prop.
+The next change of a prop otherwise replaces the choice of the user.
 
 ```vue
 <script setup>
@@ -231,71 +209,37 @@ const controls = [
 
 ### `ssr`
 
-With `ssr`, the server renders the first view of the map as SVG into the page, and the map replaces the SVG when it
-has drawn its first frame. See [The `ssr` prop of `<MapJr>`](server.md#the-ssr-prop-of-mapjr) for the options and
-the props that the server render uses. Without `ssr`, the server renders an empty element, and the map starts in it
-in the browser.
-
-To render the first view flat while the map keeps its [`terrain`](#terrain), set `ssr: {terrain: null}`.
-
-With `ssr="controls"`, the server renders only the controls of the prop `controls` and the attribution, with their
-style sheet, and no picture. It requests no tile. The map shows its canvas and its own controls in the same places when
-it has loaded its first view. See [Without the picture](server.md#without-the-picture).
+With `ssr`, the server renders an image of the map into the page, which the user sees until the map has loaded.
+`ssr="controls"` renders only the controls and the attribution. See
+[The `ssr` prop of `<MapJr>`](server.md#the-ssr-prop-of-mapjr) for the options.
 
 ### `startOnVisible`
 
-With `startOnVisible`, the component does not load the code of the map and does not start the map when it mounts. It waits
-until the element is in the viewport (an `IntersectionObserver` with its default margin), then loads the code and starts
-the map. The prop is read once, when the component mounts. A browser without `IntersectionObserver` starts the map at once.
-
-Use it for a map that is far down the page, or for one of several maps on a page. In Nuxt,
-[`hydrate-on-visible`](nuxt.md#lazymapjr) of `LazyMapJr` waits only for a component that the server rendered. A map that the
-browser creates, for example after a navigation or when its place is known only in the browser, has nothing to hydrate, and
-`startOnVisible` delays it. It can be combined with [`ssr`](#ssr). The composable `useMapJr` has no such option: start it
-when your own condition is true.
+With `startOnVisible`, the map loads its code and starts when the user scrolls to it. Use it for a map far down a page.
 
 ### Events
 
 | Event | Value | When |
 |---|---|---|
-| `update:view` | `View` | Once with the first view, and then at each change of the view. See [`view`](#view). |
-| `update:colorScheme` | `'auto' \| 'light' \| 'dark'` | When a control sets the color scheme. With `v-model:color-scheme`, the prop follows. |
-| `click` | `{point: {x, y}, lngLat: [lng, lat], features}` | At each click on the map. `features` are those of `interactiveLayers` at the point. |
-| `featuredrag` | [`FeatureDrag`](description.md#onfeaturedrag) | While the user drags a feature of a draggable entry of `interactiveLayers`, with `phase` `start`, `move` and `end`. Write the new position into the prop `data` here. |
-| `hover` | `{point: {x, y}, lngLat: [lng, lat], features}` | At each move of the pointer over features of `interactiveLayers`, and once with `features: []` when it leaves them. `features` are the top one first. |
-| `load` | `MapInstance` | Once, when the style and the first tiles have loaded. The map is not yet idle then. |
-| `idle` | none | Each time the map has drawn everything and nothing moves. |
-| `followend` | none | When a drag or `moveTo` ends the follow of the prop `follow`. Set `follow` to `null` here (`@followend="follow = null"`). |
-| `tiles` | `string[]`, [`FirstViewResource[]`](server.md#firstviewresource) | On the server only, once after the render of [`ssr`](#ssr), with the URLs of the tiles of the first view and its other files. See [Preload the first view](nuxt.md#preload-the-first-view). |
-| `error` | `Error`, [`MapErrorInfo`](events.md#maperrorinfo) | At each error of the map. The second value has `sourceId` when the error belongs to a source. Without a listener for `error`, the map writes each error to the console. |
+| `update:view` | [`View`](state.md#view) | The view changes. |
+| `update:colorScheme` | `'auto' \| 'light' \| 'dark'` | The user chooses a color scheme with a control. |
+| `click` | [`MapPointer`](types.md#types-for-the-methods-of-the-map) | The user clicks the map. `features` lists the features of `interactiveLayers`. |
+| `hover` | `MapPointer` | The pointer moves over the features of `interactiveLayers`. `features` is empty when the pointer leaves them. |
+| `featuredrag` | [`FeatureDrag`](description.md#onfeaturedrag) | The user drags a feature. |
+| `load` | [`MapInstance`](map.md#mapinstance) | The style and the first tiles have loaded. |
+| `idle` | none | The camera is still and nothing loads. |
+| `followend` | none | The map stops following a point. Set `follow` to `null`. |
+| `error` | `Error`, [`MapErrorInfo`](events.md#maperrorinfo) | A request or the style fails. |
+| `tiles` | `string[]`, [`FirstViewResource[]`](server.md#firstviewresource) | On the server, after `ssr` has rendered. See [Preload the first view](nuxt.md#preload-the-first-view). |
 
-The component also emits each other event of [`listen`](map.md#listen) of the main API, with the same value:
-`@moveend`, `@zoomend`, `@styleimagemissing`, `@sourcedata` and the others. The event `style.load` is `@styleload`.
-
-The event `tiles` has the values of `tiles` and `resources` of [`renderFirstView`](server.md#renderfirstview). In Vue
-without Nuxt, write them as preload links with the head tool of the application, as
-[`FirstViewResource`](server.md#firstviewresource) shows. The browser never emits it.
-
-The component checks for a listener of `error` and of each of these events once, when it is created. A listener
-that is added later, for example in a `v-on` object that changes, is not called. To listen later, call `map.listen`
-on the map of the [template ref](#the-template-ref). `map.listen` also receives the events of the map named
-`click`, `load`, `idle` and `error`, whose values differ from those of the component events.
-
-The event `hover` comes at each move of the pointer while features of `interactiveLayers` are under it, with the new
-`point` and `lngLat`, so a popup at `lngLat` follows the pointer. It also comes when the features under the pointer
-change. When the pointer leaves the features or the map, the event comes once with `features: []`, and then not
-again until the pointer is over a feature. After the pointer has left the map, the position is its last one over the
-map.
-
-Each event has the features that the map found at its position, so an event can come a frame after its move. A
-listener of `hover` that is added later is called too.
+The component also emits every other [event](events.md#mapevents) of the map, such as `@moveend` and `@sourcedata`. The
+event `style.load` is `@styleload`.
 
 ### The slot
 
-The default slot renders over the map, and it receives `map` (`MapInstance | null`) and `state`
-([`MapState`](state.md#mapstate) or `null`). A slot that reads `state` renders again at each change of the state,
-and `state.pointer` changes at each move of the mouse. To follow one part of the state only, call
-`map.state.subscribe` with a selector.
+The default slot shows its content over the map. Give the content `position: absolute`, as in this example, because the
+map covers an element that has no position. The slot receives `map` and [`state`](state.md#mapstate), which are `null`
+until the map is created:
 
 ```vue
 <script setup>
@@ -308,32 +252,30 @@ import {MapJr} from '@map-jr/map-jr-gl/vue';
       map-style="https://styles.map-jr.org/1/elevation-zero.json"
       v-slot="{state}"
     >
-      <p v-if="state && !state.loaded">Loading the map</p>
+      <p v-if="state && !state.loaded" class="loading">Loading the map</p>
     </MapJr>
   </div>
 </template>
+
+<style scoped>
+.loading {
+  position: absolute;
+  inset: 10px auto auto 10px;
+  margin: 0;
+}
+</style>
 ```
 
 ### The template ref
 
-A template ref on `MapJr` holds the members of the map ([`MapInstance`](map.md#mapinstance)), as the ref of the
-React component does. Call a method as `mapRef.value.moveTo(…)`, and read the state as `mapRef.value.state.get()`. In
-TypeScript, type the ref as `useTemplateRef<InstanceType<typeof MapJr>>('mapRef')`; the type `MapJrExposed` of
-`@map-jr/map-jr-gl/vue` is `MapInstance`.
-
-The code of the map loads after `onMounted` of the component that has the ref, and the members cannot be used until
-then. Call the members from `@load` or later, or use `useMapInstance()` in a component inside `MapJr`.
+A template ref on `MapJr` holds the [map](map.md), for methods such as `moveTo` and `queryFeatures`. Use the ref in an
+event handler or in `@load`, because the map does not exist yet in `onMounted`. With TypeScript, write
+`useTemplateRef<InstanceType<typeof MapJr>>('mapRef')`.
 
 ## `MapOverlay`
 
-`MapOverlay` places its content, an element of the page, at a position of the map: a marker with your own content,
-or a popup. It works only inside `MapJr`. The content is Vue content with components, events and reactive values.
-For many markers, draw a symbol layer with the points in [`data`](#data): see
-[Markers and popups](../guide/markers-and-popups.md).
-
-Without content in the slot (or with a slot that renders nothing), `MapOverlay` shows the default pin (`defaultPin` of the main API, 27 by 41 pixels, with its
-tip at the position when `anchor` is `"bottom"`). The prop `color` is a CSS color for that pin and has the default
-`'#3fb1ce'`. The pin appears after the map code has loaded; `color` has no effect when the slot has content.
+`MapOverlay` places its content on the map, as a marker or as a popup. Use it inside `MapJr`. Without content, it shows
+a pin.
 
 ```vue
 <script setup>
@@ -381,7 +323,7 @@ const popupOpen = ref(true);
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `lngLat` **required** | `[number, number]` | | The position of the content, `[lng, lat]`. |
-| `anchor` | `Anchor` | `'center'` for a marker; for a popup, chosen by the position | The part of the content that is at the position: `'center'`, `'bottom'`, `'top-left'` and the other sides and corners. |
+| `anchor` | `Anchor` | `'center'` for a marker, and above the position for a popup that has the space | The part of the content that is at the position: `'center'`, `'bottom'`, `'top-left'` and the other sides and corners. |
 | `offset` | `PopupOffset` | | A distance in CSS pixels from the position, to the right and down. |
 | `popup` | `boolean` | `false` | Whether the content is shown in a box with a tip that points to the position (a popup). |
 | `onClose` | `() => void` | | Called when the user closes the popup, as the listener `@close`. |
@@ -392,22 +334,31 @@ const popupOpen = ref(true);
 | `color` | `string` | `'#3fb1ce'` | The color of the default pin, a CSS color. |
 <!-- ref:VueMapOverlayProps:end -->
 
-The props `offset`, `closeButton` and `closeOnClick` take the values of the same options of [`overlay`](map.md#overlayoptions).
-
 | Event | Value | When |
 |---|---|---|
-| `close` | none | When the user closes the popup. A listener for `close` adds the button that closes the popup, unless `closeButton` is `false`. |
-| `dragstart` | `[lng, lat]` | When a drag starts, after the pointer has moved 3 pixels. A shorter move stays a click. |
-| `drag` | `[lng, lat]` | At each move of a drag. |
-| `dragend` | `[lng, lat]` | When the user drops the content. |
+| `close` | none | The user closes the popup. A listener for `close` adds a close button to the popup. |
+| `dragstart`, `drag`, `dragend` | `[lng, lat]` | The user drags the marker. |
 
-After a drag, the content stays where the user dropped it until `lngLat` changes. To keep the position, set
-`lngLat` in `@dragend`, as the example does.
+To draw many points, use a layer: see [Show many markers](../examples/many-markers.md).
 
 ## `MapImage`
 
-`MapImage` adds an image for the style layers of the map, from an SVG in its slot or from the URL in `src`. It works
-only inside `MapJr`. A layer uses the image by its name in `icon-image`.
+`MapImage` adds an image that your layers can use in `icon-image`. Use it inside `MapJr`. The image is an `<svg>` in the
+slot, or the URL in `src`.
+
+<!-- ref:VueMapImageProps:start -->
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `name` **required** | `string` | | The name of the image, for `icon-image` of a style layer. |
+| `params` | `readonly string[]` | | The names of the image parameters, as an array of strings. |
+| `src` | `string` | | The URL of an image, instead of an SVG in the slot. |
+| `width` | `number` | | The width in CSS pixels. |
+| `height` | `number` | | The height in CSS pixels. |
+| `pixelRatio` | `number` | `1` | The number of image pixels for one CSS pixel, for example 2 for an image "@2x". |
+<!-- ref:VueMapImageProps:end -->
+
+To draw the image in several colors, list the names of its values in `params`. Each feature sets the values from its
+properties, and the slot receives them:
 
 ```vue
 <script setup>
@@ -465,48 +416,18 @@ const layers = [
 </template>
 ```
 
-<!-- ref:VueMapImageProps:start -->
-| Name | Type | Default | Description |
-|---|---|---|---|
-| `name` **required** | `string` | | The name of the image, for `icon-image` of a style layer. |
-| `params` | `readonly string[]` | | The names of the parameters of the image, as an array of strings. |
-| `src` | `string` | | The URL of an image, in place of an SVG in the slot. |
-| `width` | `number` | | The width in CSS pixels. |
-| `height` | `number` | | The height in CSS pixels. |
-| `pixelRatio` | `number` | `1` | The number of image pixels for one CSS pixel, for example 2 for an image "@2x". |
-<!-- ref:VueMapImageProps:end -->
-
-
-- The slot receives a prop for each name of `params`. Bind it to an attribute (`:fill="color"`) or write it as text
-  (`<text>{{ label }}</text>`). With TypeScript, a prop of the slot that is not in `params` is a type error.
-- Each feature of the layer sets the parameters: from the property of the feature with that name, or from `params`
-  of an `image` expression of the layer. See [Images and fonts](../guide/images-and-fonts.md).
-- When the content of the slot changes, the map receives the new image.
-- The SVG is not in the page, so a `<style>` or an `id` inside it has no effect on the page.
-- An image of `MapImage` overrides the image of the prop `images` with the same name. When two `MapImage` have
-  one name, the map uses the image of the one that was mounted last.
-- The server render of [`ssr`](#ssr) does not draw the image.
+See [Icons and labels](../guide/images-and-fonts.md) for more examples.
 
 ## `useMapJr`
 
-`useMapJr` creates a map in an element of your own, from a description that can be a ref, a computed value or a
-function.
+`useMapJr(container, description)` creates a map in an element of your own component.
 
-```ts
-useMapJr(
-  container: MaybeRefOrGetter<HTMLElement | null | undefined>,
-  spec: MaybeRefOrGetter<MapDescription>,
-): {map: ShallowRef<MapInstance | null>; state: ShallowRef<MapState | null>}
-```
+| Parameter | Type | Description |
+|---|---|---|
+| `container` **required** | a ref or a function | The element of the map, usually a template ref. |
+| `description` **required** | a ref, a computed value or a function | The [description](description.md). |
 
-| Parameter | Description |
-|---|---|
-| `container` | The element of the map, usually a template ref. |
-| `spec` | The [description](description.md). |
-
-**Returns** `map`, a ref that holds the map, and `state`, a ref that holds the [state](state.md#mapstate). Both
-are `null` until the map is created, which happens after `onMounted`, once the code of the map has loaded. The
-map is destroyed when the component that called `useMapJr` unmounts.
+`useMapJr` returns the refs `map` and [`state`](state.md#mapstate). Both are `null` until the map is created.
 
 ```vue
 <script setup>
@@ -532,59 +453,22 @@ const {map, state} = useMapJr(
 </template>
 ```
 
-`useMapJr` calls [`update`](map.md#update) of the map each time that `spec` returns a new object. A
-computed value or a function returns one when a ref that it reads changes. A change inside a ref is not seen:
-after `const description = ref({style, cursor: ''})`, the assignment `description.value.cursor = 'crosshair'`
-changes nothing. Write `description.value = {...description.value, cursor: 'crosshair'}`. The props of `MapJr`
-differ: the component sees the changes inside a value that [How `MapJr` sees changes](#how-mapjr-sees-changes)
-lists.
+To change the map, return a new description. A change inside the old description has no effect.
 
 ## `useMapInstance`
 
-```ts
-useMapInstance(): ShallowRef<MapInstance | null>
-```
-
-**Returns** a ref that holds the map of the `MapJr` that the calling component is in. It is `null` until the map is
-created, and also in a component outside `MapJr`.
+`useMapInstance()` returns a ref with the [map](map.md#mapinstance). Call it in a component inside `MapJr`. The ref is
+`null` until the map is created.
 
 ## `useMapFeatures`
 
-```ts
-useMapFeatures(
-  at?: MaybeRefOrGetter<FeaturePlace | undefined>,
-  options?: MaybeRefOrGetter<FeatureOptions>,
-): ShallowRef<RenderedFeature[]>
-```
+`useMapFeatures(at, options)` returns a ref with the features at a place, and updates the ref when the map changes. Call
+it in a component inside `MapJr`.
 
-```ts
-type FeaturePlace =
-  | {x: number; y: number}
-  | [lng: number, lat: number]
-  | {x: number; y: number}[];
-interface FeatureOptions {
-  layers?: string[];
-  filter?: FilterSpecification;
-  radius?: number;
-}
-interface SourceOptions {
-  sourceLayers?: string[];
-  filter?: FilterSpecification;
-  radius?: number;
-  geometry?: boolean;
-  zoom?: number;
-}
-```
-
-- `FeaturePlace` is a point in CSS pixels, a position `[lng, lat]`, or the two corners of a rectangle of the screen.
-- `FeatureOptions` limits the result to the style layers in `layers` and to the features that `filter` matches, and
-  `radius` widens the place by that many CSS pixels.
-- [`SourceOptions`](map.md#sourceoptions) describes the options for `useMapSource`.
-
-**Returns** a ref with the features that the style layers draw at `at`, kept up to date as
-[`watchFeatures`](map.md#watchfeatures) of the map keeps them. Call it in a component inside `MapJr`. The place and the
-options can be refs or functions. The example is a component that a page puts inside `MapJr` with the style
-`elevation-zero.json`, which has the layer `building`.
+| Parameter | Type | Description |
+|---|---|---|
+| `at` | [`FeaturePlace`](map.md#featureplace) | A position, a point or a box of the screen. The default is the whole view. |
+| `options` | [`FeatureOptions`](map.md#featureoptions) | The layers to search, and a filter. |
 
 ```vue
 <script setup>
@@ -603,41 +487,12 @@ const buildings = useMapFeatures(() => [props.lng, props.lat], {
 
 ## `useMapSource`
 
-```ts
-useMapSource(
-  sourceId: MaybeRefOrGetter<string>,
-  at?: MaybeRefOrGetter<FeaturePlace | undefined>,
-  options?: MaybeRefOrGetter<SourceOptions>,
-): ShallowRef<QueriedFeature[]>
-```
-
-**Returns** a ref with the features of the tile data of the source `sourceId` at `at`, kept up to date as
-[`watchSource`](map.md#watchsource) of the map keeps them. Call it in a component inside `MapJr`. The id, the place
-and the options can be refs or functions.
-
-## How `MapJr` sees changes
-
-You can change the props as in other Vue code. The component sees these changes:
-
-| Change | Example |
-|---|---|
-| A new value for a prop | `view.value = {center, zoom}` |
-| A field of the view | `view.value.zoom = 15` |
-| A layer added or removed | `layers.value.push(layer)`, `layers.value.splice(0, 1)` |
-| A new object for a key of `data` | `places.value = {...places.value, features}` |
-| A part of a reactive style object | `style.layers[4].paint['fill-color'] = '#d6453d'` |
-| An array or object that the template creates again at each render | `:controls="[navigation()]"`, `:interactive-layers="['places']"` |
-
-A new array or object with the same content as the last one changes nothing. A style object that the template
-creates at each render is compared by its content, which costs time for a large style: pass the URL of the style, or
-an object that is created once.
+`useMapSource(sourceId, at, options)` returns a ref with the features in the data of a source. It also finds features
+that no layer draws. The options are [`SourceOptions`](map.md#sourceoptions).
 
 ## Plugins that need a MapLibre map
 
-The prop `plugins` runs plugins for MapLibre GL JS, such as deck.gl `MapboxOverlay` (`@deck.gl/mapbox`),
-`@mapbox/mapbox-gl-draw` and terra-draw. Make each item with `plugin()` of `@map-jr/map-jr-gl/maplibre-compat`, and
-pass the list from the first render: a map that started without a plugin reports `E267` as an error in the development build when
-`plugins` gets one. See [`plugins`](description.md#plugins).
+Pass plugins such as deck.gl in the prop [`plugins`](description.md#plugins) from the first render:
 
 ```vue
 <script setup>
@@ -662,13 +517,11 @@ const plugins = [plugin(draw, {position: 'top-left'})];
 </template>
 ```
 
-The recipe [deck.gl and a draw tool](../recipes/plugins.md) shows deck.gl and terra-draw in each form.
+See [Use deck.gl and other plugins](../examples/plugins.md) for more plugins.
 
 ## Load `MapJr` lazily without Nuxt
 
-`MapJr` works in a page that a server renders without `<ClientOnly>`: on the server it renders an empty element, and
-the map starts in that element in the browser. Without the module for Nuxt, load the component lazily with
-`defineAsyncComponent` of Vue:
+On a page from a server without Nuxt, use `defineAsyncComponent` to load the component when the user scrolls to it:
 
 ```js
 import {defineAsyncComponent, hydrateOnVisible} from 'vue';
@@ -679,12 +532,7 @@ const MapJr = defineAsyncComponent({
 });
 ```
 
-Only `MapJr` and `useMapJr` load the code of the map, when the map is mounted. The `map` of `useMapJr` is `null` until
-that code has loaded, also in `onMounted`.
-
 ## See also
 
-- [The description](description.md) for what each prop does.
-- [Nuxt](nuxt.md) for the module and `LazyMapJr`.
-- [The server renderer](server.md) for the first view from the server.
-- [Getting started](../guide/getting-started.md) for the installation.
+- [The description](description.md), for each prop
+- [Vue and Nuxt](../guide/vue.md#example-a-store-finder), for a complete store finder

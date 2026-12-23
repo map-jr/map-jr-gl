@@ -1,9 +1,6 @@
-// The map fills its parent element, so give the parent a height.
 import {useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 
-// A small style of roads and water. Its layer "shields" asks for an image named from the network and the number of the
-// first route of each road, such as "shield|US:I|95", and no sprite has such images.
 const style = {
   version: 8,
   sources: {openmaptiles: {type: 'vector', url: 'https://tiles.openfreemap.org/planet'}},
@@ -21,11 +18,9 @@ const style = {
   ],
 };
 
-// The SVG of the shield for an image name such as "shield|US:I|95": blue for an Interstate, white for a US highway and
-// yellow for other routes. The width grows with the number. The number comes from the tiles, so the characters that
-// XML reserves are escaped.
 function shield(name) {
   const [, network, ref] = name.split('|');
+  // The number comes from the tiles, so escape the characters that XML reserves.
   const text = ref.replace(/[&<>]/g, c => `&#${c.charCodeAt(0)};`);
   const width = 10 + 7 * ref.length;
   const [fill, color] = network === 'US:I' ? ['#2a57a5', '#fff'] : network === 'US:US' ? ['#fff', '#222'] : ['#fdf6d8', '#5b4f1f'];
@@ -34,16 +29,15 @@ function shield(name) {
 }
 
 export default function Shields() {
-  // The images that the page made, by name.
   const [images, setImages] = useState({});
-  // The map reports each image name that a layer asks for and that it does not have, and draws the image when the
-  // page adds it to `images`.
   function addShield(e) {
     if (e.id.startsWith('shield|')) setImages(made => ({...made, [e.id]: shield(e.id)}));
   }
 
   return <>
-    <MapJr mapStyle={style} initialView={{center: [-74.0, 40.75], zoom: 10.5}} images={images} attribution={{compact: true}} onStyleimagemissing={addShield} />
+    <div style={{height: 400}}>
+      <MapJr mapStyle={style} initialView={{center: [-74.0, 40.75], zoom: 10.5}} images={images} attribution={{compact: true}} onStyleimagemissing={addShield} />
+    </div>
     <p>{Object.keys(images).length} shields made so far</p>
   </>;
 }

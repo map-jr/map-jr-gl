@@ -43,7 +43,7 @@ export const styleChoices = [
         state: ['language', 'elevation-unit', 'relief', 'contours'], terrain: true, buildings: true, globe: false},
     {id: 'elevation-radar', label: 'Elevation Radar', text: 'A gray base for an overlay, with relief.',
         state: ['language', 'elevation-unit', 'relief'], terrain: true, buildings: true, globe: false},
-    {id: 'elevation-satellite', label: 'Elevation Satellite', text: "NASA's pictures of day and night on a globe.",
+    {id: 'elevation-satellite', label: 'Elevation Satellite', text: "NASA images of day and night on a globe.",
         state: ['language', 'elevation-unit', 'relief', 'imagery', 'overlay'], terrain: false, buildings: false, globe: true},
     {id: 'elevation-atlas', label: 'Elevation Atlas', text: 'An atlas that needs no credit, without streets.',
         state: ['language'], terrain: false, buildings: false, globe: false},
@@ -55,7 +55,7 @@ export const styleOf = (id: StyleId) => styleChoices.find(item => item.id === id
 
 // The language codes are those of the names in the tiles (the global state `language` of the elevation styles).
 export const languageChoices = [
-    {value: '', label: 'Local'},
+    {value: '', label: 'Default'},
     {value: 'en', label: 'English'},
     {value: 'de', label: 'Deutsch'},
     {value: 'fr', label: 'Français'},
@@ -169,7 +169,7 @@ export const homePlaces = {
     'Rio de Janeiro': {center: [-43.1729, -22.9519], zoom: 13.2, pitch: 60, bearing: 150},
     // The air traffic of New York, for the section Flights.
     Flights: {center: [-73.95, 40.72], zoom: 7.6, pitch: 55, bearing: -14},
-    // The Nile through Cairo: names in Arabic script with the language "Local".
+    // The Nile through Cairo: names in Arabic script with the default language.
     Cairo: {center: [31.2243, 30.0459], zoom: 12.2, pitch: 40, bearing: -15},
 } satisfies Record<string, Camera>;
 // The places of "Fly to" (PlaceChips.vue, as on /ssr): each pill names what the map shows there, and its title names the

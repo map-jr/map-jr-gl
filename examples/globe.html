@@ -1,22 +1,23 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>The world as a globe</title>
-<!-- A line of text below the map names the projection. The globe turns into Mercator between zoom 11 and 12, as in
-     MapLibre GL JS. -->
+<title>Cities on a globe</title>
 <map-jr id="map" map-style="https://styles.map-jr.org/1/elevation-zero.json" projection="globe" center="10,30" zoom="1.5"
-        style="height: 500px"></map-jr>
-<p id="readout">Projection: globe</p>
+        attribution-compact style="height: 500px"></map-jr>
+<button data-center="-74.0,40.7">New York</button>
+<button data-center="36.8,-1.3">Nairobi</button>
+<button data-center="139.7,35.7">Tokyo</button>
 <script type="module">
   import '@map-jr/map-jr-gl/element';
+  import {defaultPin} from '@map-jr/map-jr-gl';
   import {globe, navigation} from '@map-jr/map-jr-gl/controls';
 
   const map = document.getElementById('map');
-  const readout = document.getElementById('readout');
+  map.sky = {'space-color': '#010b19', 'star-intensity': 0.6};
   map.controls = [navigation(), globe()];
-  map.attribution = {compact: true};
 
-  // The button of the globe control switches between the globe and Mercator.
-  map.addEventListener('map-projectiontransition', event => {
-    readout.textContent = `Projection: ${event.detail.newProjection}`;
-  });
+  for (const button of document.querySelectorAll('button[data-center]')) {
+    const center = button.dataset.center.split(',').map(Number);
+    map.addEventListener('map-ready', () => map.map.overlay(defaultPin(), {lngLat: center, anchor: 'bottom'}));
+    button.addEventListener('click', () => map.map.moveTo({center, duration: 2000}));
+  }
 </script>

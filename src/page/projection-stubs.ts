@@ -46,14 +46,12 @@ export function addProjection(crs: ProjectionCRS | FlatProjection): void { call(
 export function removeProjection(name: string): void { call(name); }
 
 /**
- * Runs a script in each tile worker of the page, as `importScriptInWorkers` of MapLibre GL JS 6, and in each tile worker
- * and engine worker that starts later. The script can call `self.setProjectionHandler(fn)`, where `fn` turns the
+ * Runs a script in the workers of the map, as `importScriptInWorkers` of MapLibre GL JS 6. The script can call `self.setProjectionHandler(fn)`, where `fn` turns the
  * `definition` of a projection of `addProjection` into its converter: the tile workers then cut GeoJSON sources in a
  * CRS, and an engine worker renders a map in a projection without a tile grid.
  * A file `.mjs`, or a script with a line that starts with `import` or `export`, runs as a module.
  * @param url The URL of the script, which can be a `blob:` URL.
- * @returns A promise that resolves when each tile worker that runs now has run the script, and rejects when one could
- * not. Before the first map, no tile worker runs, and the promise resolves at once: a failure then writes an error.
+ * @returns A promise that resolves when the running workers have run the script, and rejects when one could not. Before the first map, the promise resolves immediately.
  */
 export function importScriptInWorkers(url: string | URL): Promise<void> { return crsLoaded().then(m => m.importScriptInWorkers(url)); }
 

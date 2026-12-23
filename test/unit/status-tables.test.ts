@@ -4,7 +4,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 // @ts-expect-error (a plain module of the scripts, without types)
-import {statusBlock, speedBlock, speedFigures,sizesBlock, serverFigures, serverBlock, serverRowText} from '../../scripts/status-tables.mjs';
+import {statusBlock, compatibilityBlock, speedBlock, speedFigures, sizesBlock, serverFigures, serverBlock, serverRowText} from '../../scripts/status-tables.mjs';
 // @ts-expect-error (a plain module of the conformance tools, without types)
 import {apiBlock, pluginsBlock, maputnikBlock, examplesBlock} from '../../test/conformance/report.mjs';
 
@@ -30,16 +30,31 @@ const figures = {
     compatibility: [{area: 'MapLibre expression tests', passing: 357, maplibre: 582, both: 357, plus: 0, total: 583, details: {text: 'Tests', href: 'docs/development.md#tests'}}, {area: 'Properties', passing: 234, maplibre: 233, both: 230, plus: 5, plusNames: ['a-blend', 'sparse'], total: 244, details: {text: 'Tests', href: 'docs/development.md#tests'}}, {area: 'Plugins', passing: 25, total: 27, details: {text: 'Each', href: 'docs/ecosystem.md'}, note: 'A note'}],
 };
 
-test('the status block has a table of sizes and a table of compatibility with one number in each cell', () => {
-    const block = statusBlock(figures);
+test('the status block of the README has the downloads, the average of each speed, and the render tests and plugins', () => {
+    const rows = [
+        {system: 'macOS', browser: 'Chromium', load: {maplibre: 900, mapJr: 400}, moving: {maplibre: 20, mapJr: 30}, markers: null},
+        {system: 'macOS', browser: 'WebKit', load: {maplibre: 1300, mapJr: 500}, moving: {maplibre: null, mapJr: 60}, markers: null},
+    ];
+    const f = {maplibre: '6.17.0', speed: {maplibre: '6.16.0', rows},
+        sizes: [{file: 'Page script and worker file of `@map-jr/map-jr-gl`', bytes: 102400, maplibreBytes: 204800}, {file: 'Page script and worker file of `@map-jr/map-jr-gl/maplibre-compat`', bytes: 112640, maplibreBytes: 204800}],
+        compatibility: [{area: 'MapLibre render tests, the same', passing: 1671, total: 1758}, {area: 'MapLibre render tests, the same or near', passing: 1755, total: 1758}, {area: 'MapLibre plugins, run in a browser', passing: 27, total: 29}]};
+    const block = statusBlock(f);
+    // The run without a figure of MapLibre GL JS for the moving map is in neither average, and a measure without a run has no row.
+    assert.deepEqual(cellsOf(block).map(row => row.slice(1)), [['100.0 KB', '200.0 KB'], ['110.0 KB', '200.0 KB'], ['450 ms', '1,100 ms'], ['30', '20']]);
+    assert.match(block, /average of Chromium and WebKit on a Mac/);
+    assert.match(block, /^<!-- status:start -->\n\|  \| Map Jr\. GL \| MapLibre GL JS 6\.16\.0 \|\n/);
+    assert.match(block, /draws 1,755 of 1,758 render tests[\s\S]* 27 of 29 pass[\s\S]*\n<!-- status:end -->$/);
+    assert.deepEqual(cellsOf(statusBlock({...f, speed: undefined})).length, 2);
+});
+
+test('the compatibility block has a table with one number in each cell, and links that count from docs/', () => {
+    const block = compatibilityBlock(figures);
     assert.deepEqual(cellsOf(block), [
-        ['Worker file', '84.3', '145.0', '58.1%'],
-        ['Server renderer', '47.7', '', ''],
-        ['MapLibre expression tests', '357 of 583', '582 of 583', '61.3%', '[Tests](docs/development.md#tests)'],
-        ['Properties', '234 of 244', '233 of 244', '98.7%, 5 more than MapLibre GL JS', '[Tests](docs/development.md#tests)'],
-        ['Plugins', '25 of 27', '—', '92.6%', '[Each](docs/ecosystem.md)'],
+        ['MapLibre expression tests', '357 of 583', '582 of 583', '61.3%', '[Tests](#tests)'],
+        ['Properties', '234 of 244', '233 of 244', '98.7%, 5 more than MapLibre GL JS', '[Tests](#tests)'],
+        ['Plugins', '25 of 27', '—', '92.6%', '[Each](ecosystem.md)'],
     ]);
-    assert.match(block, /^<!-- status:start -->\n[\s\S]*\nUnit tests: 241 pass and 0 fail\.\n[\s\S]*\n<!-- status:end -->$/);
+    assert.match(block, /^<!-- compatibility:start -->\n[\s\S]*\nUnit tests: 241 pass and 0 fail\.\n[\s\S]*\n<!-- compatibility:end -->$/);
 });
 
 test('the speed block has one table for each measure, with one number in each cell and the ratio', () => {
@@ -52,10 +67,10 @@ test('the speed block has one table for each measure, with one number in each ce
         ['macOS, Chromium', '22', '26', '1.20'],
         ['macOS, Chromium', '5', '23', '4.60'],
     ]);
-    assert.match(block, /on 2026-11-19 \(commit dea6a7f\)/);
+    assert.match(block, /the run of 2026-11-19, for commit dea6a7f\./);
 });
 
-test('the speed figures have a row for each system and browser that bench-results has, Linux Chromium included (#3775)', () => {
+test('the speed figures have a row for each browser on a system with a GPU, also when one figure is missing (#3775)', () => {
     const run = (name: string, date: string, bench: object[]) => JSON.stringify({name, date, commit: 'a254711aaaa', env: 'MapLibre GL JS 6.20.0', bench});
     const full = [
         {scenario: 'load', lib: 'maplibre', load: 678}, {scenario: 'load', lib: 'main', load: 500}, {scenario: 'load', lib: 'worker', load: 384},
@@ -66,30 +81,32 @@ test('the speed figures have a row for each system and browser that bench-result
     const partial = [{scenario: 'load', lib: 'worker', load: 458}, {scenario: 'camera', lib: 'maplibre', panFps: 8}, {scenario: 'camera', lib: 'main', panFps: 7}];
     const files: Record<string, string> = {
         'darwin-chromium.json': run('darwin-chromium', '2026-12-08T10:43:08Z', full),
-        'linux-chromium.json': run('linux-chromium', '2026-12-08T10:43:55Z', partial),
-        'linux-firefox.json': 'not json',
+        'darwin-webkit.json': run('darwin-webkit', '2026-12-08T10:43:55Z', partial),
+        'darwin-firefox.json': 'not json',
+        // The runners of Linux and Windows draw in software.
+        'linux-chromium.json': run('linux-chromium', '2026-12-08T10:43:55Z', full),
+        'win32-chromium.json': run('win32-chromium', '2026-12-08T10:43:55Z', full),
     };
     const warn = console.warn;
     console.warn = () => {};
     const speed = speedFigures((file: string) => files[file] ?? null);
     console.warn = warn;
-    assert.deepEqual(speed.rows.map((r: {system: string, browser: string}) => `${r.system}, ${r.browser}`), ['macOS, Chromium', 'Linux, Chromium']);
+    assert.deepEqual(speed.rows.map((r: {system: string, browser: string}) => `${r.system}, ${r.browser}`), ['macOS, Chromium', 'macOS, WebKit']);
     assert.deepEqual(speed.rows[1].load, {maplibre: null, mapJr: 458});
     assert.deepEqual(speed.rows[1].moving, {maplibre: 8, mapJr: 7});
     assert.equal(speed.rows[1].markers, null);
     assert.equal(speed.commit, 'a254711aaaa');
     assert.equal(speed.maplibre, '6.20.0');
     const block = speedBlock(speed, '6.20.0');
-    assert.ok(block.includes('| Linux, Chromium |  | 458 |  |'), block);
-    assert.ok(block.includes('| Linux, Chromium | 8 | 7 | 0.88 |'), block);
+    assert.ok(block.includes('| macOS, WebKit |  | 458 |  |'), block);
+    assert.ok(block.includes('| macOS, WebKit | 8 | 7 | 0.88 |'), block);
     assert.equal(speedFigures(() => null), null);
 });
 
 test('the speed block names the MapLibre GL JS that the run measured, and the installed one only for a run that recorded none (#2765)', () => {
     const rows = [{system: 'Linux', browser: 'WebKit', load: {maplibre: 1277, mapJr: 511}, moving: null, markers: null}];
-    assert.match(speedBlock({date: '2026-11-19T10:00:00Z', commit: 'dea6a7f0123', maplibre: '6.17.0', rows}, '6.20.0'), /next to MapLibre GL JS 6\.17\.0\./);
-    assert.match(speedBlock({date: '2026-11-19T10:00:00Z', commit: 'dea6a7f0123', maplibre: '6.17.0', rows}, '6.20.0', {page: true}), /next to MapLibre GL JS 6\.17\.0\./);
-    assert.match(speedBlock({date: '2026-11-19T10:00:00Z', commit: 'dea6a7f0123', rows}, '6.20.0'), /next to MapLibre GL JS 6\.20\.0\./);
+    assert.match(speedBlock({date: '2026-11-19T10:00:00Z', commit: 'dea6a7f0123', maplibre: '6.17.0', rows}, '6.20.0'), /and MapLibre GL JS 6\.17\.0\./);
+    assert.match(speedBlock({date: '2026-11-19T10:00:00Z', commit: 'dea6a7f0123', rows}, '6.20.0'), /and MapLibre GL JS 6\.20\.0\./);
 });
 
 test('the blocks of the page of sizes have the same numbers, and no link of the README', () => {
@@ -97,7 +114,7 @@ test('the blocks of the page of sizes have the same numbers, and no link of the 
     assert.deepEqual(cellsOf(sizes), [['Worker file', '84.3', '145.0', '58.1%'], ['Server renderer', '47.7', '', '']]);
     assert.match(sizes, /^<!-- sizes:start -->\n[\s\S]*\n<!-- sizes:end -->$/);
     const speed = speedBlock({date: '2026-11-19T10:00:00Z', commit: 'dea6a7f0123', rows: [
-        {system: 'macOS', browser: 'Chromium', load: {maplibre: 904.4, mapJr: 431.2}, moving: null, markers: null}]}, '6.17.0', {page: true});
+        {system: 'macOS', browser: 'Chromium', load: {maplibre: 904.4, mapJr: 431.2}, moving: null, markers: null}]}, '6.17.0');
     assert.deepEqual(cellsOf(speed), [['macOS, Chromium', '904', '431', '0.48']]);
     assert.match(speed, /the run of 2026-11-19, for commit dea6a7f\./);
     assert.doesNotMatch(speed, /[Mm]easured/);
@@ -138,9 +155,11 @@ test('the blocks of the conformance tools keep what a scenario found out of the 
 });
 
 test('the blocks in the README and in the documents have no sentence in a cell', () => {
-    const readme = readFileSync(new URL('README.md', root), 'utf8'), status = between(readme, 'status'), speed = between(readme, 'speed');
-    assert.ok(status && speed);
+    const page = (name: string) => readFileSync(new URL(name, root), 'utf8');
+    const status = between(page('README.md'), 'status'), compatibility = between(page('docs/development.md'), 'compatibility'), speed = between(page('docs/reference/size-and-speed.md'), 'speed');
+    assert.ok(status && compatibility && speed);
     noSentences(status, 110);
+    noSentences(compatibility, 110);
     assert.ok(cellsOf(speed).length > 0);
     for (const row of cellsOf(speed)) assert.ok(row.length === 4 && row.slice(1).every(isNumber), `a cell of "${row.join(' | ')}" is not one number`);
     const eco = readFileSync(new URL('docs/ecosystem.md', root), 'utf8');
@@ -148,10 +167,15 @@ test('the blocks in the README and in the documents have no sentence in a cell',
     assert.ok(eco.includes('\n## What is missing most often\n'));
 });
 
-test('docs/status.json has the figures of the blocks of the README', () => {
-    const f = JSON.parse(readFileSync(new URL('docs/status.json', root), 'utf8')), readme = readFileSync(new URL('README.md', root), 'utf8');
-    assert.equal(between(readme, 'status'), statusBlock(f));
-    assert.equal(between(readme, 'speed'), speedBlock(f.speed, f.maplibre));
+test('docs/status.json has the figures of the blocks of the README, of docs/development.md and of the page of sizes', () => {
+    const f = JSON.parse(readFileSync(new URL('docs/status.json', root), 'utf8'));
+    // The paragraphs of the pages are wrapped.
+    const flat = (text: string) => text.replace(/\s+/g, ' ');
+    const block = (file: string, name: string) => flat(between(readFileSync(new URL(file, root), 'utf8'), name));
+    assert.equal(block('README.md', 'status'), flat(statusBlock(f)));
+    assert.equal(block('docs/development.md', 'compatibility'), flat(compatibilityBlock(f)));
+    assert.equal(block('docs/reference/size-and-speed.md', 'sizes'), flat(sizesBlock(f)));
+    assert.equal(block('docs/reference/size-and-speed.md', 'speed'), flat(speedBlock(f.speed, f.maplibre)));
 });
 
 test('the figures of the server render by area group small areas, and the generated texts have the figures (#3329)', () => {

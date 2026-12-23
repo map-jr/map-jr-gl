@@ -1,60 +1,69 @@
-// The module script of a page that has <div id="map" style="height: 500px"></div>. Below the map, it adds a line of
-// text with the elevation at a click and two buttons.
-import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
+// Needs <div id="map" style="height: 500px"></div> on the page.
+import {Map, NavigationControl, TerrainControl} from '@map-jr/map-jr-gl/maplibre-compat';
 
-const style = 'https://styles.map-jr.org/1/elevation.json';
-const MATTERHORN = [7.6586, 45.9763];
-const thresholds = {
-  ft: {9: [500, 1000], 11: [200, 1000], 12: [100, 500], 14: [50, 200], 15: [20, 100]},
-  m: {9: [200, 1000], 11: [100, 500], 12: [50, 200], 14: [20, 100], 15: [10, 50]},
+const relief = {source: 'dem', exaggeration: 1.5};
+const sources = {
+  // The height of the ground at each position.
+  dem: {
+    type: 'raster-dem',
+    tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'],
+    encoding: 'terrarium',
+    tileSize: 512,
+    maxzoom: 12,
+    attribution: '© Mapterhorn',
+  },
+  // A line every 100 meters, and a major line every 500 meters.
+  contours: {type: 'contour', source: 'dem', thresholds: {11: [100, 500]}},
 };
+const layers = [
+  {
+    id: 'heights',
+    type: 'color-relief',
+    source: 'dem',
+    paint: {
+      'color-relief-color': [
+        'interpolate', ['linear'], ['elevation'],
+        1500, '#b9d3a0', 2300, '#ece3b8', 3000, '#d3bfa6', 3800, '#ffffff',
+      ],
+    },
+  },
+  {
+    id: 'hills',
+    type: 'hillshade',
+    source: 'dem',
+    paint: {'hillshade-exaggeration': 0.2},
+  },
+  {
+    id: 'contour-lines',
+    type: 'line',
+    source: 'contours',
+    'source-layer': 'contours',
+    paint: {'line-color': '#8a6f55', 'line-width': ['match', ['get', 'level'], 1, 1.2, 0.4]},
+  },
+];
 
-const map = new Map({container: 'map', style, center: MATTERHORN, zoom: 12.4, pitch: 60, bearing: 25, attributionControl: {compact: true}});
+const map = new Map({
+  container: 'map',
+  style: 'https://tiles.openfreemap.org/styles/positron',
+  center: [7.6586, 45.9763],
+  zoom: 12.4,
+  pitch: 60,
+  bearing: 25,
+  attributionControl: {compact: true},
+});
+map.addControl(new NavigationControl());
+map.addControl(new TerrainControl(relief));
+map.on('style.load', () => {
+  for (const [id, source] of Object.entries(sources)) map.addSource(id, source);
+  map.setTerrain(relief);
+  // Draw the layers below the layer water of the style.
+  for (const layer of layers) map.addLayer(layer, 'water');
+});
+
 const readout = document.createElement('p');
-const units = Object.assign(document.createElement('button'), {textContent: 'Contours in meters'});
-const flat = Object.assign(document.createElement('button'), {textContent: 'Flat map'});
-map.getContainer().after(readout, units, flat);
-
-let unit = 'ft', terrain = true;
-// Adds the contour lines and their labels in the current unit. A contour source is an addition of this library: it
-// makes lines from the elevation tiles. For each zoom level, `thresholds` sets the interval between lines and between
-// major lines, in feet or meters.
-function addContours() {
-  map.addSource('contours', {type: 'contour', source: 'terrarium', multiplier: unit === 'ft' ? 3.28084 : 1, thresholds: thresholds[unit]});
-  map.addLayer({id: 'contour-lines', type: 'line', source: 'contours', 'source-layer': 'contours',
-    paint: {'line-color': 'hsla(25, 30%, 35%, 0.55)', 'line-width': ['match', ['get', 'level'], 1, 1.2, 0.5]}}, 'water');
-  map.addLayer({id: 'contour-labels', type: 'symbol', source: 'contours', 'source-layer': 'contours', filter: ['>', ['get', 'level'], 0],
-    layout: {'symbol-placement': 'line', 'text-size': 10, 'text-font': ['Noto Sans Bold'],
-      'text-field': ['concat', ['number-format', ['get', 'ele'], {}], unit === 'ft' ? "'" : ' m']},
-    paint: {'text-color': '#6b5a48', 'text-halo-color': '#fff', 'text-halo-width': 1.5}});
-}
-
-map.on('load', () => {
-  // The style has the elevation source "terrarium", relief shading and a terrain with exaggeration 0.5.
-  map.setTerrain({source: 'terrarium', exaggeration: 1.5});
-  addContours();
+readout.textContent = 'Click the map to read the height of the ground.';
+map.getContainer().after(readout);
+map.on('click', async event => {
+  const meters = await map.queryElevation(event.lngLat);
+  readout.textContent = `Height: ${Math.round(meters)} m`;
 });
-
-map.on('click', async e => {
-  const meters = await map.queryElevation(e.lngLat);
-  const feet = meters * 3.28084;
-  readout.textContent = meters === null ? 'No elevation data here' : `${meters.toFixed(0)} m (${feet.toFixed(0)} ft) above sea level`;
-});
-
-units.onclick = () => {
-  unit = unit === 'ft' ? 'm' : 'ft';
-  units.textContent = unit === 'ft' ? 'Contours in meters' : 'Contours in feet';
-  // The style shows the heights of peaks in the unit of its state "elevation-unit".
-  map.setGlobalStateProperty('elevation-unit', unit);
-  // The options of a source do not change after it is added, so the source and its layers are added again.
-  map.removeLayer('contour-labels');
-  map.removeLayer('contour-lines');
-  map.removeSource('contours');
-  addContours();
-};
-flat.onclick = () => {
-  terrain = !terrain;
-  flat.textContent = terrain ? 'Flat map' : '3D terrain';
-  map.setTerrain(terrain ? {source: 'terrarium', exaggeration: 1.5} : null);
-};
-readout.textContent = 'Click the map to read the elevation';

@@ -151,7 +151,9 @@ test('renderFirstView with a nonce has no style attribute, so that style-src \'n
         const html = (await renderFirstView({...view, ...extra})).html;
         assert.doesNotMatch(html, /\sstyle=/);
         assert.match(html, /<style data-map-jr-ssr="" nonce="n1">/);
-        assert.match(html, /\.map-jr-ssr-w\{position:absolute;inset:0;overflow:hidden\}/);
+        assert.match(html, /\.map-jr-ssr-box\{position:absolute;inset:0;overflow:hidden\}/);
+        // The box of the picture shares no class with the attribution, or its rule moves the attribution out of the map.
+        assert.ok(!/class="[^"]*map-jr-ctrl-attrib[^"]*map-jr-ssr-box/.test(html) && !/\.map-jr-ssr-w\{position/.test(html));
     }
     // A colorScheme that is not one of the three is not written into the markup.
     const odd = (await renderFirstView({...view, colorScheme: 'x"><img src=x onerror=alert(1)>' as any})).html;

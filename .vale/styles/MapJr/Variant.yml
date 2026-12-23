@@ -1,0 +1,6 @@
+extends: existence
+message: "'%s' does not say which code. Name the API: \"With the MapLibre compat entry, …\" or \"With `createMap`, Vue or React, …\"."
+level: error
+tokens:
+  - '[Ii]n the (?:(?:MapLibre|Map Jr|Vue|React|Svelte)(?:, | and )?)+ code'
+  - '[Tt]he MapLibre code'

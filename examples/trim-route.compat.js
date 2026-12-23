@@ -1,10 +1,9 @@
-// The module script of a page that has <div id="map" style="height: 500px"></div>. A slider below the map sets how much
-// of a route the map draws, from its start.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
 
 const route = {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-74.0134, 40.7033], [-74.0105, 40.7048], [-74.0079, 40.7061], [-74.0062, 40.7092], [-74.0041, 40.7119], [-74.0012, 40.7131], [-73.9985, 40.7108], [-73.9969, 40.7061]]}};
 
-// `line-progress` is the distance along the line from 0 to 1. The step draws the line up to `progress` and nothing after it.
+// `line-progress` is 0 at the start of the line and 1 at its end. The line is transparent after `progress`.
 const gradient = progress => ['step', ['line-progress'], '#3887be', progress, 'rgba(0, 0, 0, 0)'];
 
 const map = new Map({
@@ -18,7 +17,6 @@ const slider = Object.assign(document.createElement('input'), {type: 'range', mi
 map.getContainer().after(slider);
 
 map.on('load', () => {
-  // MapLibre GL JS needs `lineMetrics: true` for `line-gradient`. Map Jr. GL accepts it and does not need it.
   map.addSource('route', {type: 'geojson', lineMetrics: true, data: route});
   map.addLayer({
     id: 'route',
@@ -29,6 +27,4 @@ map.on('load', () => {
   });
 });
 
-// A new stop changes only the paint of the layer. The map does not build the tiles of the source again, so the slider can
-// move the stop in every frame.
 slider.addEventListener('input', () => map.setPaintProperty('route', 'line-gradient', gradient(Number(slider.value))));

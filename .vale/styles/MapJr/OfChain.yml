@@ -1,0 +1,6 @@
+extends: existence
+message: "'%s' chains 'of'. Use a possessive or two sentences: 'the style layer''s id'."
+level: error
+nonword: true
+tokens:
+  - '\bof (?:the|a|an|each|its|every)(?: [\w-]+){1,2} of (?:the|a|an|each|its|every|this)\b'

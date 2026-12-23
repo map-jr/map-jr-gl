@@ -330,7 +330,7 @@ server render: the layer "<id>" has a line-blur that differs between features, a
 `Warning` `Compat entry` `Development build only`
 
 ```text
-<member> is not available in @map-jr/map-jr-gl/maplibre-compat. Remove the use, or see docs/reference/maplibre-differences.md for what replaces it.
+<member> is not available in @map-jr/map-jr-gl/maplibre-compat. Remove the use, or see docs/migrate/maplibre-differences.md for what replaces it.
 ```
 
 ## E4107
@@ -416,7 +416,7 @@ queryFeatures(): <place> is not a place. Write a point of the screen {x, y}, a p
 `Warning` `Main API` `Development build only`
 
 ```text
-<layer>: "text-writing-mode" has "vertical", and this library draws the text horizontal <why>. See docs/reference/maplibre-differences.md.
+<layer>: "text-writing-mode" has "vertical", and this library draws the text horizontal <why>. Remove "vertical" from the property.
 ```
 
 ## E1709
@@ -486,7 +486,7 @@ setTransformCameraUpdate: the function changed the camera of a movement. This li
 `Warning` `Compat entry` `Development build only`
 
 ```text
-<type>: the option <n> has no effect. Remove it; see "Options and layers with no effect" in docs/reference/maplibre-differences.md.
+<type>: the option <n> has no effect. Remove it; see "Options with no effect" in docs/migrate/maplibre-differences.md.
 ```
 
 ## E11
@@ -2690,7 +2690,7 @@ Workers are unavailable (<message>); running on the main thread. If the worker f
 `Warning` `Compat entry` `Development build only`
 
 ```text
-<method>: the result was used without `await` and was not complete (<had> of <has> features). Tile data is in a worker. Change const features = map.<method>(...); to const features = await map.<method>(...); (this also works in MapLibre GL JS). See "Feature queries" in docs/reference/maplibre-differences.md.
+<method>: the result was used without `await` and was not complete (<had> of <has> features). Tile data is in a worker. Change const features = map.<method>(...); to const features = await map.<method>(...); (this also works in MapLibre GL JS). See "Query features" in docs/migrate/maplibre-differences.md.
 ```
 
 ## E1151

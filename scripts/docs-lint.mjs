@@ -1,5 +1,5 @@
 // Checks the user docs against the rules of docs/style-guide.md that a script can check.
-// It reads docs/guide, docs/reference, docs/recipes and docs/migrate and prints one line for each finding. With `--strict`
+// It reads docs/guide, docs/reference, docs/examples and docs/migrate and prints one line for each finding. With `--strict`
 // (as `pnpm test:consistency` runs it) it exits with 1 when there is a finding. Give paths to check only those files.
 // It also checks that each relative link of a page leads to a file, and each anchor to a heading of that file.
 // It also checks that docs/, src/ and examples/ use US spelling (see `british` and `codeNames` below).
@@ -19,7 +19,7 @@ const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const args = process.argv.slice(2);
 const strict = args.includes('--strict');
 const named = args.filter(a => !a.startsWith('--'));
-const folders = ['guide', 'reference', 'recipes', 'migrate'];
+const folders = ['guide', 'reference', 'examples', 'migrate'];
 const walk = dir => !existsSync(dir) ? [] : readdirSync(dir, {withFileTypes: true}).flatMap(e =>
     e.isDirectory() ? walk(path.join(dir, e.name)) : e.name.endsWith('.md') ? [path.join(dir, e.name)] : []);
 const files = named.length ? named.map(f => path.resolve(f)) : folders.flatMap(f => walk(path.join(root, 'docs', f)));
@@ -35,7 +35,7 @@ const banned = [
     [/(?<![\w&/])#\d{2,}\b/, 'has an issue or pull request number. The issue has the history.'],
     [/\b[Cc]hecked:|\bseen in\b|\bmeasured\b/, 'gives a test log as evidence. State the fact.'],
     [/\b[Uu]p to version \d|\b[Bb]efore version \d|\bno longer exists\b/, 'tells history. CHANGELOG.md has it.'],
-    [/\b\d+(?:\.\d+)? KB\b/, 'has a size in bytes. guide/size-and-speed.md is the home of sizes.'],
+    [/\b\d+(?:\.\d+)? KB\b/, 'has a size in bytes. reference/size-and-speed.md is the home of sizes.'],
     [/\b(?:simply|blazing|obviously)\b/i, 'uses a word that the writing rules exclude.'],
 ];
 /** The variant that a line names (`**Vue**`, or **`<map-jr>`**), or undefined for any other line. */
@@ -64,10 +64,10 @@ for (const file of files) {
     const rel = path.relative(root, file);
     const find = (line, what) => findings.push(`${rel}:${line + 1}: ${what}`);
     const lines = readFileSync(file, 'utf8').split('\n');
-    const sizes = rel.endsWith(path.join('guide', 'size-and-speed.md'));
+    const sizes = rel.endsWith(path.join('reference', 'size-and-speed.md'));
     let fence = false, h1 = 0, callouts = 0, lastCallout = -9, paragraph = [], paragraphStart = 0;
     // The code of the open fence with its language and its line, the `##` section, and whether an example block is open.
-    let code = [], lang = '', fenceLine = 0, section = '', copied = false;
+    let code = [], lang = '', takes = [], fenceLine = 0, section = '', copied = false, ownOrder = false;
     let group = [], groupEnd = -9; // the labels of the fences that follow each other, and the line where the last one ended
     const endParagraph = () => {
         const words = paragraph.join(' ').split(/\s+/).filter(Boolean).length;
@@ -81,6 +81,7 @@ for (const file of files) {
             if (!fence) {
                 const info = open[2].trim();
                 code = []; lang = info.split(/\s/)[0]; fenceLine = i;
+                takes = /^docs[\\/](guide|examples|migrate)/.test(rel) ? info.match(/\buses=(\S+)/)?.[1].split(',') ?? [] : [];
                 if (!info) find(i, 'this code fence has no language.');
                 const label = info.match(/\[(.+)\]\s*$/)?.[1];
                 if (label !== undefined && !labels.includes(label)) find(i, `the label [${label}] is not a variant. The labels are ${labels.map(l => `[${l}]`).join(', ')}.`);
@@ -93,25 +94,26 @@ for (const file of files) {
                     const name = variantOf(lines.slice(0, i).findLast(l => l.trim()) ?? '');
                     if (name !== label) find(i, `the line before this fence is not the name of its variant. Write **${label.startsWith('<') ? '`' + label + '`' : label}** on a line of its own before the fence, because GitHub does not show the label.`);
                     if (group.length && setOf(label) !== setOf(group.at(-1))) find(i, `[${label}] follows [${group.at(-1)}]. A group has the labels of one table of the style guide: put text between the two groups.`);
-                    else if (group.length && labels.indexOf(label) <= labels.indexOf(group.at(-1))) find(i, `[${label}] comes after [${group.at(-1)}]. Keep the order of the style guide, each variant once.`);
+                    else if (group.length && !ownOrder && labels.indexOf(label) <= labels.indexOf(group.at(-1))) find(i, `[${label}] comes after [${group.at(-1)}]. Keep the order of the style guide, each variant once.`);
                     group.push(label);
                 }
             } else {
                 groupEnd = i;
                 // A block runs when it is pasted: it imports what it creates the map with, and it declares `map`.
-                // The fragments under "Variations" of a recipe, the copied files of an example block and the signatures of a
+                // The fragments under "Variations" of an example page, the copied files of an example block and the signatures of a
                 // reference block are not checked.
                 const text = code.join('\n');
+                // (A snippet of a guide continues an earlier block and names what it takes from it, as test/doc-snippets.mjs reads it.)
                 if ((lang === 'js' || lang === 'ts') && !copied && section !== 'Variations') {
                     if (/\b(?:createMap|new Map)\(/.test(text) && !/^\s*import\s|\bawait import\(/m.test(text)) find(fenceLine, 'this block creates a map and has no import. Every block is complete: add the import.');
-                    if (/\bmap\.\w/.test(text) && !/\b(?:const|let|var)\s+map\b/.test(text)) find(fenceLine, 'this block uses `map` and does not declare it. Every block is complete: create the map in the block.');
+                    if (/\bmap\.\w/.test(text) && !/\b(?:const|let|var)\s+map\b/.test(text) && !takes.includes('map')) find(fenceLine, 'this block uses `map` and does not declare it. Create the map in the block. In a guide, an example page or a migration page, a snippet that continues an earlier block can name what it takes from it: ```js uses=map.');
                 }
             }
             fence = !fence;
             return;
         }
         if (fence) { code.push(line); return; }
-        if (/^<!--\s*(?:example:[\w-]+|ref:[\w.]+):(start|end)\s*-->/.test(line)) copied = line.includes(':start');
+        if (/^<!--\s*(?:example:[\w-]+|ref:[\w.]+):(start|end)(?:\s+first=[\w-]+)?\s*-->/.test(line)) { copied = line.includes(':start'); ownOrder = line.includes(' first='); }
         const prose = line.replace(/`[^`]*`/g, '').replace(/\]\([^)]*\)/g, ']');
         for (const [pattern, what] of banned) {
             if (sizes && String(pattern).includes('KB')) continue;
@@ -187,7 +189,6 @@ const codeNames = {
 };
 /** Data that is spelled this way on purpose: each line that contains one of these is not checked there. */
 const quoted = [
-    ['docs/migrate/from-maplibre.md', "'circle-colour'"], // a misspelled paint property, the point of the example
     ['docs/ecosystem.md', 'render_min_height, colour, hide_3d'], // property names of the tiles that Maputnik reads
 ];
 const spellingFiles = named.length ? files : ['docs', 'src', 'examples'].flatMap(function all(dir) {

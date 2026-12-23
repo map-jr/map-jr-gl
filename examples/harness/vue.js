@@ -14,8 +14,10 @@ export const nextMap = () => new Promise(resolve => waiting.push(resolve));
 export const MapJr = defineComponent({
     name: 'MapJr',
     inheritAttrs: false,
-    setup(_, {attrs, slots}) {
+    setup(_, {attrs, slots, expose}) {
         const map = ref();
+        // (A template ref of a form holds the members of the map, as with the entry itself.)
+        expose(new Proxy({}, {has: (_, k) => !!map.value && k in map.value, get: (_, k) => map.value?.[k]}));
         // (The members of the exposed object are undefined until the map exists, which is a little after the component is mounted.)
         onMounted(async () => {
             while (!map.value?.state) await new Promise(resolve => requestAnimationFrame(resolve));

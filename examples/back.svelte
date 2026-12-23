@@ -14,7 +14,6 @@
   const layers = [{id: 'landings', type: 'circle', source: 'landings', paint: {'circle-radius': 7, 'circle-color': '#2f7fd1', 'circle-stroke-width': 2, 'circle-stroke-color': '#fff'}}];
 
   let map = null;
-  // The view before the last click, and the landing of that click.
   let last = $state.raw(null);
   const description = {
     style: 'https://styles.map-jr.org/1/elevation-zero.json',
@@ -26,7 +25,7 @@
     onClick: e => {
       const feature = e.features[0];
       if (!feature) return;
-      // Store the view before the move, without `bounds`: a target with `bounds` fits that box instead.
+      // `bounds` is left out, because `moveTo` with `bounds` ignores the center and the zoom.
       const {center, zoom, bearing, pitch} = map.state.get().view;
       last = {view: {center, zoom, bearing, pitch}, name: feature.properties.name};
       map.moveTo({center: feature.geometry.coordinates, zoom: 17, duration: 800});

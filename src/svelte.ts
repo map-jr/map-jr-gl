@@ -42,7 +42,7 @@ export function mapJr(node: HTMLElement, options: MapAction) {
 }
 
 /**
- * Returns the state of a map as a Svelte store: `subscribe` calls the function at once with the state, and after each change.
+ * Returns the state of a map as a Svelte store: `subscribe` calls the function with the state, and after each change.
  * @returns A readable store of `MapState`.
  */
 export function mapState(map: MapInstance) {

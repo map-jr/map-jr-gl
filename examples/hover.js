@@ -1,5 +1,4 @@
-// The module script of a page that has <div id="map" style="height: 500px"></div>. A line of text below the map names
-// the ferry landing under the pointer.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {createMap, points} from '@map-jr/map-jr-gl';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
@@ -14,9 +13,7 @@ const landings = [
   {id: 6, name: 'Corlears Hook', lngLat: [-73.9785, 40.7116]},
   {id: 7, name: 'Brooklyn Bridge Park Pier 6', lngLat: [-73.9997, 40.6930]},
 ];
-// The map can set the state `hover` only on a feature that has an id. `points` takes it from `id`.
 const data = {landings: points(landings, {lngLat: l => l.lngLat, id: l => l.id, properties: l => ({name: l.name})})};
-// The layer reads the state `hover` with `feature-state`: the landing under the pointer is larger and red.
 const hovered = ['boolean', ['feature-state', 'hover'], false];
 const layers = [{
   id: 'landings', type: 'circle', source: 'landings',
@@ -37,13 +34,10 @@ const map = createMap(container, {
   attribution: {compact: true},
   data,
   layers,
-  // The map gives the top feature of these layers under the pointer the feature state `hover: true`, and removes it
-  // when the pointer leaves the feature.
   interactiveLayers: ['landings'],
   hoverState: true,
 });
 
-// `state.hover` has the features of `interactiveLayers` under the pointer, the top one first.
 map.state.subscribe(state => state.hover, hover => {
   readout.textContent = hover[0]?.properties.name ?? 'Move the pointer over a ferry landing.';
 });

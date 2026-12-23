@@ -189,42 +189,41 @@ export const SPEC: Record<string, Record<string, [string, PropKind, any, string[
  * style specification's extension point, so a style carrying these stays valid for MapLibre, which ignores them.
  */
 export interface FirstViewOverrides {
-    /** Leave the layer out of server output. */
+    /** Whether to leave the layer out. */
     hidden?: boolean;
     /**
-     * An extra filter that features must also pass, e.g. to keep only major roads. It can read `["zoom"]`, which is the
+     * One more filter that features must pass, for example to keep only major roads. It can read `["zoom"]`, which is the
      * whole zoom of the render (of an over-zoomed tile too), as in a layer filter of MapLibre: a render at zoom 13.5 uses tiles of zoom 13,
      * so `["step", ["zoom"], false, 13, true]` keeps the features there and `[">=", ["zoom"], 13.5]` keeps none.
      */
     filter?: unknown;
-    /** Replaces the `minzoom` of the layer in server output. */
+    /** The `minzoom` of the layer on the server. */
     minzoom?: number;
-    /** Replaces the `maxzoom` of the layer in server output. */
+    /** The `maxzoom` of the layer on the server. */
     maxzoom?: number;
-    /** Paint properties for server output; each replaces the property of the same name of the layer, and the others stay. */
+    /** The paint properties to change. The other paint properties of the layer stay. */
     paint?: Record<string, unknown>;
-    /** Layout properties for server output; each replaces the property of the same name of the layer, and the others stay. */
+    /** The layout properties to change. The other layout properties of the layer stay. */
     layout?: Record<string, unknown>;
     /**
-     * How much of fills and lines to drop in pixels, or the size of a computed pixel of a `hillshade` or `color-relief` layer. In
+     * How much of the shape of fills and lines to drop, in pixels, or the size of one pixel of a `hillshade` or `color-relief` layer. In
      * `renderFirstView`, `renderElement` and a render with `firstView`, the default is 3 for fills and for a `hillshade` or `color-relief` layer, and 2 for lines. With `3`,
      * the image of a `hillshade` layer is about a seventh of the size of `1` and the relief is blurred. On fills, which include fill-extrusion layers, and on lines, a larger value drops more
      * vertices: a vertex goes when the triangle that it makes with its two neighbors has an area under (`simplify` / 2)²
      * square pixels, so that spikes and zigzags go and corners stay. The first and the last point of each ring and line
      * stay. With a value of 0 or less, only a vertex that rounds to the same point as the one before it goes.
-     * @default `0.6`; `1` on a `hillshade` or `color-relief` layer
+     * @default `0.6`, and `1` on a `hillshade` or `color-relief` layer
      */
     simplify?: number;
     /**
-     * Drop features smaller than this many pixels. In `renderFirstView`, `renderElement` and a render with `firstView`, the default is 8 for fill and
+     * The size in pixels under which a fill or a line is left out. In `renderFirstView`, `renderElement` and a render with `firstView`, the default is 8 for fill and
      * fill-extrusion layers. The tiles cut a road into many short pieces, and each
      * piece is tested on its own, so a large value on a line layer leaves gaps in the roads; keep it to a few pixels there.
      * @default 0.8
      */
     minSize?: number;
     /**
-     * The step in pixels to which the points of the fills and lines of the layer are rounded, from 0.01 to 10, as `precision`
-     * of the render. In `overrides` it comes before the `precision` option of the render, and in `map-jr:first-view` of the layer after
+     * The grid in pixels to which the points of the fills and lines of the layer are rounded, from 0.01 to 10. In `overrides` it comes before the `precision` option of the render, and in `map-jr:first-view` of the layer after
      * it. `precision` in `metadata["map-jr:first-view"]` of the style comes last.
      */
     precision?: number;

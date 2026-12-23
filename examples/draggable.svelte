@@ -7,7 +7,6 @@
   const at = ([lng, lat]) => `${lng.toFixed(5)}, ${lat.toFixed(5)}`;
   let text = $state(`Drag the pin. It is at ${at(NYC)}`);
 
-  // The default pin of Marker, which the user can move. The tip of the pin is at the position.
   function ready(map) {
     map.overlay(defaultPin({color: '#d6453d'}), {
       lngLat: NYC, anchor: 'bottom', draggable: true,

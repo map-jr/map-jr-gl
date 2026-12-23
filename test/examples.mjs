@@ -81,7 +81,7 @@ for (const [file, code] of [
     check(`the check finds no undefined name in ${file}`, found.length === 0, found.join(' | '));
 }
 
-// The component tests of the recipes (examples/tests/*.test.js and .jsx) must compile too. They run with Vitest, which
+// The component tests of the example pages (examples/tests/*.test.js and .jsx) must compile too. They run with Vitest, which
 // this repository does not install.
 for (const file of readdirSync(path.join(dir, 'tests')).filter(f => /\.test\.jsx?$/.test(f)).sort()) {
     let problem = '';

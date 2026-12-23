@@ -1246,6 +1246,30 @@ for (const renderer of renderers) {
         check(`[${renderer}] projection: the description replaces the projection of the style, null gives it back, and globe() switches it`,
             JSON.stringify(projection) === JSON.stringify({start: 'globe', cleared: 'vertical-perspective', mercator: 'mercator', again: 'mercator', clicked: 'globe', kept: 'globe', events: ['globe', 'vertical-perspective', 'mercator', 'globe']}), JSON.stringify(projection));
 
+        // An overlay takes its place on the flat map when the projection changes, without a movement of the map.
+        const switched = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
+            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]};
+            const host = t.lib.createMap(el, {style, projection: {type: 'globe'}, renderer, attribution: false, initialView: {center: [0, 0], zoom: 1}});
+            for (let i = 0; i < 100 && !host.state.get().idle; i++) await new Promise(r => setTimeout(r, 50));
+            const at = [60, 40], pin = document.createElement('div');
+            pin.style.cssText = 'width:10px;height:10px';
+            host.overlay(pin, {lngLat: at});
+            const off = () => {
+                const p = pin.getBoundingClientRect(), m = el.getBoundingClientRect(), {x, y} = host._map.project(at);
+                return Math.round(Math.hypot(p.x + p.width / 2 - m.x - x, p.y + p.height / 2 - m.y - y));
+            };
+            const before = pin.getBoundingClientRect().x, out = {globe: off()};
+            host.patch({projection: {type: 'mercator'}});
+            await new Promise(r => setTimeout(r, 1500));
+            out.flat = off();
+            out.moved = Math.abs(pin.getBoundingClientRect().x - before) > 5;
+            host.destroy(); el.remove();
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        check(`[${renderer}] projection: a marker takes its place on the flat map after a switch from the globe, without a movement`,
+            switched.globe <= 1 && switched.flat <= 1 && switched.moved, JSON.stringify(switched));
+
         // 3b1. The projection `identity` of MapLibre GL JS 6 (#1729): x is the longitude and y the latitude, tile 0/0/0
         // spans -90..90. Two maps on one page, one in `identity` and one in Mercator, each keep their own: a point of a
         // GeoJSON source is drawn and found where its projection puts it, and the tile workers give its position back.
@@ -3976,7 +4000,7 @@ for (const renderer of renderers) {
         // above a green one on the ground at the same latitude. In the compat entry, addSource with heightMode draws a red
         // line at 400 m far above a green one with the same coordinates in a source without it. The image comes from map.toBlob():
         // with the main renderer (WebKit on Linux always falls back to it), getCanvas().toBlob() outside a frame reads a cleared
-        // drawing buffer, as maplibre-differences.md says (#4777).
+        // drawing buffer, as maplibre-behavior.md says (#4777).
         const liftAndCompat = await page.evaluate(async renderer => {
             const t = window.t, mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
@@ -10337,7 +10361,7 @@ for (const renderer of renderers) {
     await page.close();
 }
 
-// The `querySource` example (examples/query.js and query.compat.js), on the harness page of the examples
+// The query example (examples/query.js and query.compat.js), on the harness page of the examples
 // (examples/run.html; the site must be built), with the usual number of tile workers.
 for (const code of ['core', 'compat']) {
     const page = await browser.newPage({viewport: {width: 1200, height: 800}});
@@ -10352,40 +10376,46 @@ for (const code of ['core', 'compat']) {
         }, code);
         // (The row is in the middle of the page and can be taller than the page: the clicks are in the part that shows.)
         const live = await page.locator('#query .live').boundingBox(), top = Math.max(live.y, 0);
-        const answerBox = () => page.evaluate(() => { const b = [...document.querySelectorAll('#query .live > div')].find(d => d.style.pointerEvents === 'none'); return b && !b.hidden ? b.textContent : null; });
+        const answer = () => page.evaluate(() => document.querySelector('#query .readout').textContent);
 
-        // 1. Every click gets an answer: clicks one after another, some directly after a jump (the tiles are loading),
-        // and one on the box that shows the answer before. LIMIT is generous: on the development machine (4 cores,
+        // 1. Every click gets an answer: clicks one after another, some directly after a jump (the tiles are loading).
+        // `querySource` answers at the same place too. LIMIT is generous: on the development machine (4 cores,
         // software WebGL, load average 4 to 7) the slowest of 228 clicks, a third of them directly after a jump, took 1.1 seconds.
         const LIMIT = 6000, times = [], late = [];
         for (let i = 0; i < 10; i++) {
-            const jump = i >= 4 && i % 2 === 0, onBox = i === 3 || i === 9;
+            const jump = i >= 4 && i % 2 === 0;
             await page.evaluate(([code, jump, i]) => {
                 document.querySelector('#query .readout').textContent = '';
                 const map = window.maps.query, view = {center: [-73.99 + i * 0.011, 40.7 + i * 0.007], zoom: 15.5};
                 if (jump) { if (code === 'core') map.moveTo(view); else map.jumpTo(view); }
             }, [code, jump, i]);
-            const at = onBox ? [live.x + 30, top + 22] : [live.x + 120 + i * 45, top + 150 + i * 35], start = Date.now();
+            const at = [live.x + 120 + i * 45, top + 150 + i * 35], start = Date.now();
             await page.mouse.click(at[0], at[1]);
             const answered = await page.waitForFunction(() => /features within 8 pixels/.test(document.querySelector('#query .readout').textContent), null, {timeout: LIMIT, polling: 20}).then(() => true, () => false);
-            if (answered) times.push(Date.now() - start); else late.push(`${i}${jump ? ' (after a jump)' : ''}${onBox ? ' (on the box)' : ''}`);
+            if (answered) times.push(Date.now() - start); else late.push(`${i}${jump ? ' (after a jump)' : ''}`);
+            const source = await page.evaluate(([x, y, ms]) => {
+                const map = window.maps.query, box = document.querySelector('#query .live').getBoundingClientRect();
+                const ask = map.querySource('openmaptiles', {x: x - box.left, y: y - box.top}, {radius: 8}).then(Array.isArray, () => false);
+                return Promise.race([ask, new Promise(done => setTimeout(done, ms, false))]);
+            }, [...at, LIMIT]);
+            if (!source) late.push(`${i} (querySource)`);
         }
-        check(`examples, query example (${code}): each of 10 clicks gets an answer within ${LIMIT / 1000} seconds, also after a jump and on the box of the answer`, !late.length && !!(await answerBox()), JSON.stringify({withoutAnswer: late, slowestMs: Math.max(...times)}));
+        check(`examples, query example (${code}): each of 10 clicks gets an answer within ${LIMIT / 1000} seconds, also after a jump`, !late.length && /: \S/.test(await answer()), JSON.stringify({withoutAnswer: late, slowestMs: Math.max(...times)}));
 
         // 2. The answer to an earlier click arrives after the answer to a later click: the example shows the later click.
-        await page.evaluate(() => {
-            const map = window.maps.query, ask = map.querySource, wait = ms => new Promise(r => setTimeout(r, ms));
+        await page.evaluate(code => {
+            const map = window.maps.query, name = code === 'core' ? 'queryFeatures' : 'queryRenderedFeatures', ask = map[name], wait = ms => new Promise(r => setTimeout(r, ms));
             window.asked = 0;
             // The first question gets a marked answer 2 seconds late. The questions after it are not changed.
-            map.querySource = function (...a) { const answer = ask.apply(this, a); return window.asked++ ? answer : answer.then(async () => { await wait(2000); return [{sourceLayer: 'first-click', properties: {}}]; }); };
-        });
+            map[name] = function (...a) { const answer = ask.apply(this, a); return window.asked++ ? answer : answer.then(async () => { await wait(2000); return [{sourceLayer: 'first-click', layer: {id: 'first-click'}, properties: {}}]; }); };
+        }, code);
         await page.mouse.click(live.x + 80, top + 300);
         await page.waitForFunction(() => window.asked === 1, null, {timeout: 10000});
         await page.mouse.click(live.x + live.width - 80, top + 300);
         await page.waitForFunction(() => window.asked === 2, null, {timeout: 10000});
         await page.waitForTimeout(3500); // (the late answer of the first click has arrived)
-        const shown = await answerBox();
-        check(`examples, query example (${code}): after two clicks, the answer of the last click is shown`, !!shown && !shown.includes('first-click'), JSON.stringify({shown: shown?.slice(0, 80)}));
+        const shown = await answer();
+        check(`examples, query example (${code}): after two clicks, the answer of the last click is shown`, /features within 8 pixels/.test(shown) && !shown.includes('first-click'), JSON.stringify({shown: shown.slice(0, 80)}));
     } catch (e) { check(`examples, query example (${code}): the test run was completed`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }
@@ -10472,6 +10502,20 @@ for (const form of ['react', 'vue', 'svelte', 'element']) {
     } catch (e) { check(`examples, harness page (#4413): the test run of the ${form} form was completed`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// Each button of the example `stores` moves the map to its store, in every form (#5039). The Vue form calls `moveTo` on a
+// template ref, which the harness must pass on from its own `MapJr` (examples/harness/vue.js).
+for (const form of ['core', 'compat', 'vue', 'react', 'svelte', 'element']) {
+    const page = await browser.newPage({viewport: {width: 800, height: 600}}), errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    try {
+        await page.goto(`${origin}/site/examples/run.html?id=stores&form=${form}`);
+        await page.waitForFunction(() => window.exampleError || window.maps?.stores?.state?.get().idle || window.maps?.stores?.loaded?.(), null, {timeout: 30000});
+        await page.locator('button', {hasText: 'Midtown'}).click();
+        const moved = await page.waitForFunction(() => { const m = window.maps.stores; return (m.getZoom ? m.getZoom() : m.state.get().view.zoom) === 15; }, null, {timeout: 5000}).then(() => true, () => false);
+        check(`examples, harness page: a button of stores in the ${form} form moves the map (#5039)`, moved && !errors.length, errors.join(' | '));
+    } catch (e) { check(`examples, harness page (#5039): the test run of the ${form} form of stores was completed`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // The Svelte and <map-jr> forms of each example run on the harness page and reach idle, with their line of text in
 // .readout and their buttons in .actions (#1115).
 for (const form of ['svelte', 'element']) {
@@ -10479,7 +10523,7 @@ for (const form of ['svelte', 'element']) {
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     try {
-        for (const id of ['basic', 'reactive', 'markers', 'draggable', 'images', 'terrain', 'globe', 'query', 'hover', 'fit', 'back', 'pmtiles', 'styles']) {
+        for (const id of ['basic', 'markers', 'places', 'draggable', 'images', 'terrain', 'globe', 'query', 'hover', 'fit', 'back', 'pmtiles', 'styles']) {
             await page.goto(`${origin}/site/examples/run.html?id=${id}&form=${form}`);
             const idle = await page.waitForFunction(id => window.exampleError || window.maps?.[id]?.state.get().idle, id, {timeout: 30000}).then(() => true, () => false);
             const [error, buttons, inStage] = await page.evaluate(() => [window.exampleError, document.querySelectorAll('.actions button').length, !!document.querySelector('.live canvas')]);
@@ -10487,7 +10531,7 @@ for (const form of ['svelte', 'element']) {
         }
     } catch (e) { results.push(String(e.message).split('\n')[0]); }
     check(`examples, harness page: the ${form} form of each example runs in the stage and reaches idle (#1115)`,
-        results.join(' ') === 'basic:ok reactive:ok/2 markers:ok draggable:ok images:ok terrain:ok/2 globe:ok query:ok hover:ok fit:ok/1 back:ok/1 pmtiles:ok styles:ok' && !errors.length, `${results.join(' ')} ${errors.join(' | ')}`);
+        results.join(' ') === 'basic:ok markers:ok places:ok/1 draggable:ok images:ok terrain:ok globe:ok/3 query:ok hover:ok fit:ok/1 back:ok/1 pmtiles:ok styles:ok' && !errors.length, `${results.join(' ')} ${errors.join(' | ')}`);
     await page.close();
 }
 // The Vue and React forms of each example run on the harness page (#720) and draw what the plain form draws: the
@@ -10496,11 +10540,9 @@ for (const form of ['svelte', 'element']) {
 // markers at random, and `animation` is not, because its dot, the camera that follows it and the halo move with time.
 {
     const looks = {markers: Infinity, animation: Infinity};
-    // (`route-profile` makes no map: it draws the profile of a route that queryElevation reads with no map, #4435. Its
-    // forms are compiled by test/examples.mjs, and the query by test/unit/standalone-query.test.ts.)
-    // (`plugins` imports deck.gl and terra-draw, which are not packages of the project: node test/conformance/plugins.mjs
-    // installs them, and its option --main runs the plugins in createMap and MapJr; #267.)
-    const noMap = new Set(['route-profile', 'plugins']);
+    // (`plugins` imports deck.gl, which is not a package of the project: node test/conformance/plugins.mjs installs it,
+    // and its option --main runs the plugins in createMap and MapJr; #267.)
+    const noMap = new Set(['plugins']);
     const ids = readdirSync(new URL('../examples/', import.meta.url)).filter(f => /^[\w-]+\.vue$/.test(f) && !f.endsWith('.nuxt.vue')).map(f => f.slice(0, -4)).filter(id => !noMap.has(id)).sort();
     const missing = ids.filter(id => !existsSync(new URL(`../examples/${id}.jsx`, import.meta.url)) || !existsSync(new URL(`../examples/${id}.js`, import.meta.url)));
     const shot = async (id, form) => {

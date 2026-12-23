@@ -155,9 +155,9 @@ export interface ProjectionCRS {
     name: string;
     /** The converter between lng/lat and the coordinates of the CRS. */
     projection: ProjectionConverter;
-    /** The tile grid of the tiles of the map, in the coordinates of the CRS. */
+    /** The grid of the map's tiles, in the units of the projection. */
     tileMatrixSet: TileMatrixSet;
-    /** The text that the projection handler of the tile workers turns into a converter, for GeoJSON sources (`importScriptInWorkers`). */
+    /** A text that names the projection, for the script of `importScriptInWorkers`. GeoJSON sources need it. */
     definition?: string;
 }
 /**
@@ -168,8 +168,7 @@ export interface FlatProjection {
     /** The name, with a colon (`ESRI:54009`, `custom:mollweide`), as `projection.type` of the style gives it. */
     name: string;
     /**
-     * The converter between lng/lat (degrees) and x, y in meters on a sphere of radius 6,371,008.8 m, y to the north, as
-     * proj4('EPSG:4326', definition) gives. The map calls `forward` with the longitude from its central meridian, from
+     * The converter between lng/lat in degrees and x, y in meters, with y to the north, such as the result of `proj4('EPSG:4326', definition)`. The map calls `forward` with the longitude from its central meridian, from
      * -180 to 180, so the projection is centered on longitude 0. `inverse` gives null past the edge of the world.
      */
     projection: ProjectionConverter;

@@ -393,7 +393,7 @@ export default async function compatProjection({page, mode, workerCan}) {
     // On the main thread a drag also ends at the camera that the engine drew after the function changed it: the release
     // put the camera of the page where the drag asked, and its `move` and `dragend` had a latitude past the limit of a
     // controlled react-map-gl map (#3154). A function that turns the map on each call (as in the section
-    // `setTransformCameraUpdate` of maplibre-differences.md) runs once for each `move` of the drag, as in MapLibre GL JS, and a point from
+    // `setTransformCameraUpdate` of maplibre-behavior.md) runs once for each `move` of the drag, as in MapLibre GL JS, and a point from
     // `unproject` is drawn where `project` says.
     if (mode === 'main') {
         const drag = async (lib, fn) => {

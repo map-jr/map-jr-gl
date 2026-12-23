@@ -1,5 +1,5 @@
 <!--
-  The box of a recipe whose only form is a Nuxt page with <MapJrImage> (LiveExample.vue). The box renders the example file itself
+  The box of an example page whose only form is a Nuxt page with <MapJrImage> (LiveExample.vue). The box renders the example file itself
   (examples/<id>.nuxt.vue) as a component, so that a change of the example changes the box. The module for Nuxt renders the
   image when `nuxt generate` prerenders the page, and writes it as a file under /_map-jr/ (#4098).
 -->

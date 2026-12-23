@@ -8,16 +8,15 @@ const typeOf = (style, layer) => style.sources?.[layer.source]?.type;
 /**
  * The rows of the table "What the server renderer does not draw" of docs/reference/server.md whose fixtures the run
  * leaves out. `row` is the first cell of the row, word for word: `docMismatches` checks it against the doc. `test`
- * tells whether a style has such a layer. (The rows for PMTiles in `renderFirstView`, for `map.addImage` and for
- * `images` that are not SVG need no rule: `renderToSVG` embeds PMTiles tiles, and a fixture adds an image only with an
- * operation, which leaves it out anyway.)
+ * tells whether a style has such a layer. (The row for PMTiles in `renderFirstView` needs no rule, because
+ * `renderToSVG` embeds PMTiles tiles.)
  */
 export const notDrawn = [
     {row: '`heatmap` layers', test: s => (s.layers ?? []).some(l => l.type === 'heatmap')},
     // (Every projection other than Mercator, identity, the globe and vertical-perspective, also at a zoom where the map draws it as Mercator.)
-    {row: 'The projections `equal-earth`, `equirectangular`, `albers`, `lambert-conformal-conic` and those of `addProjection`, below the zoom where the map turns them into Mercator', test: s => !!s.projection && !['mercator', 'identity', 'globe', 'vertical-perspective'].includes(s.projection.type)},
+    {row: 'Projections other than Mercator and the globe', test: s => !!s.projection && !['mercator', 'identity', 'globe', 'vertical-perspective'].includes(s.projection.type)},
     {row: '`raster` layers on `video` and `canvas` sources', test: s => (s.layers ?? []).some(l => l.type === 'raster' && ['video', 'canvas'].includes(typeOf(s, l)))},
-    {row: '`raster` layers on an `image` source whose `coordinates` are not a parallelogram in Mercator', test: s => (s.layers ?? []).some(l => l.type === 'raster' && typeOf(s, l) === 'image' && !parallelogram(s.sources[l.source].coordinates, s.zoom ?? 0))},
+    {row: '`raster` layers on an `image` source that is not a parallelogram', test: s => (s.layers ?? []).some(l => l.type === 'raster' && typeOf(s, l) === 'image' && !parallelogram(s.sources[l.source].coordinates, s.zoom ?? 0))},
     {row: '`fill-extrusion` layers with a height above 0', test: s => (s.layers ?? []).some(l => l.type === 'fill-extrusion' && aboveZero(l.paint?.['fill-extrusion-height']))},
     {row: '`line-pattern`', test: s => (s.layers ?? []).some(l => l.type === 'line' && l.paint?.['line-pattern'] !== undefined)},
     {row: '`circle-blur` above 0', test: s => (s.layers ?? []).some(l => l.type === 'circle' && aboveZero(l.paint?.['circle-blur']))},
@@ -65,7 +64,7 @@ export function docMismatches(doc, unruled = []) {
 }
 
 /** The rows of the table of server.md that need no rule, by their start (see the comment of `notDrawn`). */
-export const unruled = ['`raster` layers on a PMTiles archive', 'Images that a page adds with `map.addImage`', 'Images of `images` that are not SVG'];
+export const unruled = ['`raster` layers on a PMTiles archive'];
 
 /**
  * How many points of percent a score can rise above its line before the run counts it as worse. Text and the edges of

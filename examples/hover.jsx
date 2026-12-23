@@ -1,4 +1,3 @@
-// The map fills its parent element, so give the parent a height.
 import {useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 import {points} from '@map-jr/map-jr-gl';
@@ -15,9 +14,7 @@ const landings = [
   {id: 6, name: 'Corlears Hook', lngLat: [-73.9785, 40.7116]},
   {id: 7, name: 'Brooklyn Bridge Park Pier 6', lngLat: [-73.9997, 40.6930]},
 ];
-// The map can set the state `hover` only on a feature that has an id. `points` takes it from `id`.
 const data = {landings: points(landings, {lngLat: l => l.lngLat, id: l => l.id, properties: l => ({name: l.name})})};
-// The layer reads the state `hover` with `feature-state`: the landing under the pointer is larger and red.
 const hovered = ['boolean', ['feature-state', 'hover'], false];
 const layers = [{
   id: 'landings', type: 'circle', source: 'landings',
@@ -30,12 +27,11 @@ const layers = [{
 
 export default function Hover() {
   const [hover, setHover] = useState([]);
-  // With `hoverState`, the map gives the top feature of `interactiveLayers` under the pointer the feature state
-  // `hover: true`, and removes it when the pointer leaves the feature.
-  // `onHover` gets the features under the pointer as `features`, with the position of the pointer.
   return <>
-    <MapJr mapStyle={style} initialView={{center: NYC, zoom: 13.6}} data={data} layers={layers} interactiveLayers={['landings']} hoverState
-      attribution={{compact: true}} onHover={e => setHover(e.features)} />
+    <div style={{height: 400}}>
+      <MapJr mapStyle={style} initialView={{center: NYC, zoom: 13.6}} data={data} layers={layers} interactiveLayers={['landings']} hoverState
+        attribution={{compact: true}} onHover={e => setHover(e.features)} />
+    </div>
     <p>{hover[0]?.properties.name ?? 'Move the pointer over a ferry landing.'}</p>
   </>;
 }

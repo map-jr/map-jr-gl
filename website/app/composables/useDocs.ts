@@ -15,6 +15,8 @@ export interface DocsSection {
     // The route of the section, for a section that is a folder of docs/.
     path?: string;
     pages: DocsPage[];
+    // The same pages in their groups, for a section with groups.
+    groups?: {title: string; pages: DocsPage[]}[];
 }
 
 export async function useDocs() {
@@ -32,7 +34,8 @@ export async function useDocs() {
             return index < 0 ? section.pages.length : index;
         };
         pages.sort((a, b) => place(a) - place(b) || a.file.localeCompare(b.file));
-        return {title: section.title, path: base, pages};
+        const groups = section.groups?.map(group => ({title: group.title, pages: group.pages.flatMap(file => pages.filter(page => page.file === `${section.folder}/${file}`))}));
+        return {title: section.title, path: base, pages, groups};
     }));
 
     const pages = computed(() => sections.value.flatMap(section => section.pages));

@@ -3,7 +3,7 @@
 // An example file is the module script of a page that has <div id="map">, and it runs as it is written there. It finds
 // its container by the id "map" when its code starts (`document.getElementById('map')`, or `container: 'map'` in the
 // compat entry), it names its map `map`, and it puts what it shows beside the map directly after the container: a <p>
-// for a line of text and <button> elements, and a slider (<input>). The build loads each file with `?mount` as a function that runs the code
+// for a line of text and <button> elements, a slider (<input>) and a chart (<svg>). The build loads each file with `?mount` as a function that runs the code
 // of the file and resolves with its `map` (the plugin `examplesAsFunctions` in scripts/examples-plugins.mjs), so the harness
 // can run a file again, and on a page with several maps.
 //
@@ -85,7 +85,7 @@ function runSvelte(Component, stage) {
 
 /**
  * Runs a Vue form (a React form is `runReact`): `start(host)` mounts the component into `stage`, so that the map has its size when it
- * starts, as the map of a plain form has. The first element, which is the one of `MapJr`, stays in `stage` and fills
+ * starts, as the map of a plain form has. The first element, which holds `MapJr`, stays in `stage` and fills
  * it. The nodes after it (the <p> and the buttons of the example) move to directly after `stage`, where the other forms
  * have them. `nextMap()` (examples/harness/vue.js and react.js) resolves with the map.
  */
@@ -105,7 +105,7 @@ function runApplication(stage, start, nextMap) {
 /**
  * Runs a React form. React listens for events on its root element only, so the controls of the form (its buttons,
  * dropdowns and sliders) must stay inside that element to work (#4413). The root is therefore `actions`, where the
- * controls belong, and the element of `MapJr` moves into `stage` and fills it, as the element of a Svelte form does.
+ * controls belong, and the element that holds `MapJr` moves into `stage` and fills it, as the element of a Svelte form does.
  * The <p> of the form and the controls stay in `actions` until `mount` places them.
  */
 function runReact(Component, stage, actions) {
@@ -113,11 +113,17 @@ function runReact(Component, stage, actions) {
     // (The map starts while React renders, so `actions` has the size of `stage` until the element has moved there.)
     const was = actions.style.cssText, {width, height} = stage.getBoundingClientRect();
     Object.assign(actions.style, {display: 'block', position: 'absolute', visibility: 'hidden', width: width + 'px', height: height + 'px'});
+    // (The element has a height of its own, and a map with `bounds` reads the size when it starts, so it fills `actions` before that.)
+    const fill = document.head.appendChild(document.createElement('style'));
+    actions.dataset.starting = '';
+    fill.textContent = '[data-starting] > :first-child { height: 100% !important; }';
     flushReact(() => createRoot(actions).render(createElement(Component)));
     const element = actions.firstElementChild;
     if (!element) throw new Error('[map-jr-gl] examples: the form made no element.');
     Object.assign(element.style, {height: '100%', display: 'flow-root'});
     stage.append(element);
+    fill.remove();
+    delete actions.dataset.starting;
     actions.style.cssText = was;
     return map;
 }
@@ -144,10 +150,10 @@ export async function mount(id, form, {stage, actions, readout}) {
     for (let node = form === 'react' ? actions.firstChild : stage.nextSibling; node && node !== end;) {
         const next = node.nextSibling;
         if (node.nodeName === 'P' && readout) { node.classList.add(...readout.classList); readout.replaceWith(node); readout = null; }
-        else if (node.nodeName === 'BUTTON' || node.nodeName === 'SELECT' || node.nodeName === 'INPUT') { if (node.parentNode !== actions) actions.append(node); }
+        else if (['BUTTON', 'SELECT', 'INPUT', 'svg'].includes(node.nodeName)) { if (node.parentNode !== actions) actions.append(node); }
         // (A Svelte, Vue or React form also leaves comments and spaces there.)
         else if (node.nodeType === Node.COMMENT_NODE || (node.nodeType !== Node.ELEMENT_NODE && !node.textContent.trim())) { /* left where it is */ }
-        else throw new Error(`[map-jr-gl] examples: the example "${id}" puts a <${node.nodeName.toLowerCase()}> after its container. Put one <p> for a line of text and <button>, <select> or <input> elements there.`);
+        else throw new Error(`[map-jr-gl] examples: the example "${id}" puts a <${node.nodeName.toLowerCase()}> after its container. Put one <p> for a line of text and <button>, <select>, <input> or <svg> elements there.`);
         node = next;
     }
     return await map;

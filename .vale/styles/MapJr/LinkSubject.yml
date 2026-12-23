@@ -1,0 +1,7 @@
+extends: existence
+message: "'%s' makes a page do something. Write \"See [the page](…) to …\" or \"for …\"."
+level: error
+scope: raw
+nonword: true
+tokens:
+  - '(?:\n\n|[.!?:]\s)(?:[Tt]he )?\[[^\]]+\]\([^)]+\)(?:\s(?:and|or)\s\[[^\]]+\]\([^)]+\))?\s(?:page\s)?(?:has|have|lists?|shows?|explains?|describes?|covers?)\b'

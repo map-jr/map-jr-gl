@@ -1,5 +1,4 @@
-// The module script of a page that has <div id="map" style="height: 500px"></div>. The map shows three stores, and a
-// button below the map for each store moves the map to it.
+// Needs <div id="map" style="height: 500px"></div> on the page.
 import {createMap, points} from '@map-jr/map-jr-gl';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
@@ -14,7 +13,6 @@ const map = createMap(container, {
   style,
   initialView: {center: [-73.995, 40.72], zoom: 11.5},
   attribution: {compact: true},
-  // A key of `data` makes a GeoJSON source with that id. A circle layer draws its points.
   data: {stores: points(stores, {lngLat: s => s.at, properties: s => ({name: s.name})})},
   layers: [{id: 'stores', type: 'circle', source: 'stores', paint: {'circle-radius': 7, 'circle-color': '#d6453d', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2}}],
 });
