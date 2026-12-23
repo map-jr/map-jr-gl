@@ -1252,7 +1252,7 @@ for (const renderer of renderers) {
 
         // #5094: with a style from another origin, a relative URL in `sources` and in `data` of the description belongs to the
         // page. A relative URL of the style belongs to the style, also for a key of `data` that names a source of the style.
-        const asked5094 = [], other = origin.replace('localhost', '127.0.0.1');
+        const asked5094 = [], other5094 = origin.replace('localhost', '127.0.0.1');
         await page.route(u => u.pathname.startsWith('/p5094/'), r => {
             const u = new URL(r.request().url()), style = u.pathname.endsWith('style.json');
             if (!style) asked5094.push(`${u.origin === origin ? 'page' : 'style'}:${u.pathname.slice(7)}`);
@@ -1273,7 +1273,7 @@ for (const renderer of renderers) {
                 await found();
             } finally { map.destroy(); map.getContainer?.().remove(); }
             return out;
-        }, {renderer, other});
+        }, {renderer, other: other5094});
         await page.unroute(u => u.pathname.startsWith('/p5094/'));
         const want5094 = ['page:data', 'page:data2', 'page:own-data', 'page:sources', 'page:sources2', 'style:own'];
         check(`[${renderer}] a relative URL in "sources" and "data" belongs to the page when the style comes from another origin (#5094)`,
