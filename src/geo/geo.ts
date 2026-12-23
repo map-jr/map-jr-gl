@@ -52,10 +52,15 @@ export const MAX_HEIGHT_GRID = 1024;
 /** The number of samples a side of the height grid of an elevation image (see MAX_HEIGHT_GRID). */
 export const heightGridSize = (w: number, h: number) => Math.min(MAX_HEIGHT_GRID, Math.max(w, h, 1));
 /**
+ * The heights of an elevation tile, row by row: a height is `lo + h[i] * step`, in meters. `h` has 16-bit numbers, which take
+ * half the memory of floats. A tile with a large span has floats, with `lo` 0 and `step` 1 (see `packHeights` in tiles.ts, #5146).
+ */
+export interface HeightGrid { h: Uint16Array | Float32Array; lo: number; step: number }
+/**
  * Ground height in meters at a mercator position, from height grids keyed "z/x/y": the deepest one at or above
  * zoom `from` that covers the point, or `unknown` if there is none.
  */
-export function groundHeight(grids: Map<string, Float32Array>, mx: number, my: number, from: number, to = 0, unknown = 0): number {
+export function groundHeight(grids: Map<string, HeightGrid>, mx: number, my: number, from: number, to = 0, unknown = 0): number {
     mx -= Math.floor(mx);
     // Which grid has the heights of a place is found once for each tile of the deepest level and kept (the search
     // makes a text key for each level, which is slow when it is done for thousands of points in a frame).
@@ -68,7 +73,7 @@ export function groundHeight(grids: Map<string, Float32Array>, mx: number, my: n
         g = null;
         for (let z = from; z >= to && !g; z--) {
             const n = 2 ** z, h = grids.get(`${z}/${Math.floor(mx * n)}/${Math.floor(my * n)}`);
-            if (h) g = {h, n, G: Math.sqrt(h.length)};
+            if (h) g = {...h, n, G: Math.sqrt(h.h.length)};
         }
         if (found.of.size > 20000) found.of.clear();
         found.of.set(key, g);
@@ -77,15 +82,15 @@ export function groundHeight(grids: Map<string, Float32Array>, mx: number, my: n
     if (!g) return unknown;
     // (Bilinear between the centers of the samples, as MapLibre GL JS reads its DEM: `sampleBilinear`.)
     // (`x - Math.floor(x)` is `x % 1` for these numbers, and much faster: the engines call a function of C for `%`.)
-    const {h, n, G} = g, px = mx * n, py = my * n, fx = clamp((px - Math.floor(px)) * G - 0.5, 0, G - 1), fy = clamp((py - Math.floor(py)) * G - 0.5, 0, G - 1);
+    const {h, lo, step, n, G} = g, px = mx * n, py = my * n, fx = clamp((px - Math.floor(px)) * G - 0.5, 0, G - 1), fy = clamp((py - Math.floor(py)) * G - 0.5, 0, G - 1);
     const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(G - 1, x0 + 1), y1 = Math.min(G - 1, y0 + 1), tx = fx - x0, ty = fy - y0;
-    return (h[y0 * G + x0] * (1 - tx) + h[y0 * G + x1] * tx) * (1 - ty) + (h[y1 * G + x0] * (1 - tx) + h[y1 * G + x1] * tx) * ty;
+    return lo + step * ((h[y0 * G + x0] * (1 - tx) + h[y0 * G + x1] * tx) * (1 - ty) + (h[y1 * G + x0] * (1 - tx) + h[y1 * G + x1] * tx) * ty);
 }
-type FoundGrid = {h: Float32Array; n: number; G: number} | null;
+type FoundGrid = HeightGrid & {n: number; G: number} | null;
 /** For each set of grids: the grid of each tile that was asked for, and the last one with its key. */
 const foundGrids = new WeakMap<object, {of: Map<number, FoundGrid>; key: number; g: FoundGrid}>();
 /** Call this after a grid is added to or removed from `grids`: what groundHeight remembers about them is then out of date. */
-export function heightsChanged(grids: Map<string, Float32Array>) { foundGrids.delete(grids); }
+export function heightsChanged(grids: Map<string, HeightGrid>) { foundGrids.delete(grids); }
 
 export const mercX = (lng: number) => (lng + 180) / 360;
 const MAX_SIN = 1 - 1e-16;

@@ -4,7 +4,7 @@ import {buildTile, corners, roofs, packLabels, toGL, unpackLabels, type GlobeBui
 import {labelShape} from '../labels/label-shape.ts';
 import {decodeElevation, type DemEncoding} from './elevation.ts';
 import type {QueriedFeature, TileBoxes, TileQuery} from './query.ts';
-import {GEOJSON_LAYER, GEOJSON_PREFIX, heightGridSize} from '../geo/geo.ts';
+import {GEOJSON_LAYER, GEOJSON_PREFIX, heightGridSize, type HeightGrid} from '../geo/geo.ts';
 import {fetchWith, requestError, withTimeout, type Ask, type RequestAnswer, type RequestRules} from './requests.ts';
 import {fetchTile, newPMCache, PM_PREFIX, type TileFetchState} from './tile-fetch.ts';
 import type {GeoJSONOptions, PreparedSource} from './geojson.ts';
@@ -34,7 +34,16 @@ async function finish(ir: TileIR, req: TileRequest) {
 /** An elevation tile to fetch, and what comes back: its pixels for the GPU, and its heights, one for each pixel, with their range. */
 declare const __DEV__: boolean;
 export interface ElevationRequest { id: number; url: string; encoding: DemEncoding }
-export interface ElevationTile { width: number; height: number; pixels: Uint8Array; grid: Float32Array; lo: number; hi: number; /** When the tile is out of date (see `TileFetchState`). */ expires?: number }
+/** With this span in meters, a 16-bit height is at most 3.2 cm (half a step) from the height of the tile. */
+const MAX_PACKED_SPAN = 4096;
+/** Packs heights, of which `lo` is the lowest and `hi` the highest. */
+export function packHeights(all: Float32Array, lo: number, hi: number): HeightGrid {
+    if (!(hi - lo <= MAX_PACKED_SPAN)) return {h: all, lo: 0, step: 1};
+    const step = (hi - lo) / 65535 || 1, h = new Uint16Array(all.length);
+    for (let i = 0; i < h.length; i++) h[i] = (all[i] - lo) / step + 0.5;
+    return {h, lo, step};
+}
+export interface ElevationTile { width: number; height: number; pixels: Uint8Array; grid: HeightGrid; lo: number; hi: number; /** When the tile is out of date (see `TileFetchState`). */ expires?: number }
 /** A raster tile to fetch, and what comes back: its decoded image (none for a tile that does not exist or is empty) and the state of the fetch. */
 export interface ImageRequest { id: number; url: string }
 export interface ImageTile extends TileFetchState { image: ImageBitmap | null }
@@ -161,7 +170,7 @@ export class TileBuilder {
                     }
                 }
             }
-            return {width: w, height: h, pixels: new Uint8Array(px.data.buffer, px.data.byteOffset, px.data.byteLength), grid, lo, hi, expires: st.expires};
+            return {width: w, height: h, pixels: new Uint8Array(px.data.buffer, px.data.byteOffset, px.data.byteLength), grid: packHeights(grid, lo, hi), lo, hi, expires: st.expires};
         } finally { this.aborts.delete(req.id); }
     }
 
@@ -644,7 +653,7 @@ export function serveTiles(port: Port) {
         else if (m.type === 'query') {
             builder.query(m.url, m.q).then(result => port.postMessage({id: m.id, result}), err => port.postMessage({id: m.id, error: String(err.message)}));
         } else if (m.type === 'dem' || m.type === 'image') {
-            (m.type === 'dem' ? builder.loadElevation(m.req) : builder.loadImage(m.req)).then(result => port.postMessage({id: m.req.id, result}, !result ? [] : 'grid' in result ? [result.pixels.buffer, result.grid.buffer] : result.image ? [result.image] : []),
+            (m.type === 'dem' ? builder.loadElevation(m.req) : builder.loadImage(m.req)).then(result => port.postMessage({id: m.req.id, result}, !result ? [] : 'grid' in result ? [result.pixels.buffer, result.grid.h.buffer] : result.image ? [result.image] : []),
                 err => port.postMessage({id: m.req.id, error: (err as Error).name === 'AbortError' ? 'aborted' : String((err as Error).message), final: (err as {final?: boolean}).final, retryAfter: (err as {retryAfter?: number}).retryAfter, status: (err as {status?: number}).status, url: (err as {url?: string}).url}));
         } else if (m.type === 'load') {
             try {

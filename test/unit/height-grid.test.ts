@@ -4,7 +4,7 @@
 // Run with: pnpm test:unit
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {TileBuilder} from '../../src/tiles/tiles.ts';
+import {TileBuilder, packHeights} from '../../src/tiles/tiles.ts';
 import {groundHeight} from '../../src/geo/geo.ts';
 import {Engine} from '../../src/engine/engine.ts';
 import {fillMesh} from '../../src/engine/terrain.ts';
@@ -82,3 +82,28 @@ for (const [name, height] of [['a ridge', (x: number) => x === 301 ? 100 : 0], [
         }
     });
 }
+
+// #5146: the grids are 16-bit numbers, which take half the memory of floats.
+test('packHeights: 16-bit heights are within half a step, and the lowest and the highest height stay as they are (#5146)', () => {
+    for (const [lo, hi] of [[-12.5, 4083.5], [0, 8.25], [431, 431]]) {
+        const all = Float32Array.from({length: 256 * 256}, (_, i) => lo + (hi - lo) * (i * 7919 % 65536) / 65535);
+        const g = packHeights(all, lo, hi);
+        assert.ok(g.h instanceof Uint16Array, `${lo} to ${hi} m is packed`);
+        assert.equal(g.h.byteLength, all.byteLength / 2);
+        let worst = 0, low = Infinity, high = -Infinity;
+        all.forEach((want, i) => { const got = g.lo + g.h[i] * g.step; worst = Math.max(worst, Math.abs(got - want)); low = Math.min(low, got); high = Math.max(high, got); });
+        assert.ok(worst <= g.step / 2 + 1e-3 && worst < 0.032, `${lo} to ${hi} m: ${worst} m off at worst`);
+        assert.ok(Math.abs(low - lo) < 1e-6 && Math.abs(high - hi) < 1e-6, `${low} to ${high}`);
+    }
+});
+
+test('packHeights: heights between the 16-bit steps are rounded to the nearest one (#5146)', () => {
+    const all = Float32Array.from({length: 4096}, (_, i) => Math.abs(Math.sin(i * 12.9898)) * 4000), lo = Math.min(...all), hi = Math.max(...all), g = packHeights(all, lo, hi);
+    assert.ok(all.every((want, i) => Math.abs(g.lo + g.h[i] * g.step - want) <= g.step / 2 + 1e-3));
+});
+
+test('packHeights: a tile whose heights span more than 4,096 m keeps its exact heights (#5146)', () => {
+    // (Such as a tile with -10,000 m where it has no data: 16-bit numbers would be 11 cm off there.)
+    const all = Float32Array.from([-10000, 12.34, 4478, 0]), g = packHeights(all, -10000, 4478);
+    assert.deepEqual([...g.h].map(h => g.lo + h * g.step), [...all]);
+});

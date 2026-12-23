@@ -4,7 +4,7 @@
 // others of the renderer, which make the pictures of the ground tiles and draw the mesh. Each is called with
 // `fn.call(this, ...)` and reads the members of its class: the build gives each `this.name` the same short name in
 // every file (scripts/private-names.mjs).
-import {EXTENT, TILE_SIZE, clamp, demLevel, latFromMerc, lngFromMerc, touches, type TileID} from '../geo/geo.ts';
+import {EXTENT, TILE_SIZE, clamp, demLevel, latFromMerc, lngFromMerc, touches, type HeightGrid, type TileID} from '../geo/geo.ts';
 import {EngineTransform as Transform} from '../geo/engine-transform.ts';
 import {SHADERS, VS_COMMON, opaque, skyValues, type GLTile, type Scene, type TerrainTile} from './gl.ts';
 import {renderItems, type RenderItem} from '../labels/placement.ts';
@@ -61,12 +61,12 @@ export function fillMesh(this: any, data: Float32Array, id: TileID, tz = id.z) {
     // A ground tile whose terrain tile (`tz`, see `terrainLevel`) is of a level below the source's minzoom has no elevation
     // tile: it lies flat at 0 m, as in MapLibre GL JS (`_getSourceZoom`), and not at the height of the center (#3893).
     if (tz < src.minzoom) { data.fill(0); return; }
-    let grid: Float32Array | undefined, gz = top;
+    let grid: HeightGrid | undefined, gz = top;
     for (; gz >= src.minzoom && !grid; gz--) grid = this.heights.get(`${gz}/${id.x >> (id.z - gz)}/${id.y >> (id.z - gz)}`);
     gz++;
     // The grid found is the deepest that is loaded at or above `demLevel`, which is also what the general
     // lookup finds for the points inside the tile. So the points inside are read straight from it.
-    const direct = !!grid, G = grid ? Math.sqrt(grid.length) : 0, k = 2 ** (id.z - gz), ox = (id.x % k) / k, oy = (id.y % k) / k;
+    const direct = !!grid, {h: g, lo, step} = grid ?? {h: [], lo: 0, step: 1}, G = Math.sqrt(g.length), k = 2 ** (id.z - gz), ox = (id.x % k) / k, oy = (id.y % k) / k;
     for (let j = 0; j <= M; j++) {
         for (let i = 0; i <= M; i++) {
             // (A point on a far edge whose neighbor has no heights takes the edge of this tile's grid, as MapLibre GL JS
@@ -75,7 +75,7 @@ export function fillMesh(this: any, data: Float32Array, id: TileID, tz = id.z) {
             if (h === h || !direct) { data[j * (M + 1) + i] = h === h ? h : this.rawElevation; continue; }
             const fx = clamp((ox + i / M / k) * G - 0.5, 0, G - 1), fy = clamp((oy + j / M / k) * G - 0.5, 0, G - 1);
             const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(G - 1, x0 + 1), y1 = Math.min(G - 1, y0 + 1), tx = fx - x0, ty = fy - y0;
-            data[j * (M + 1) + i] = (grid![y0 * G + x0] * (1 - tx) + grid![y0 * G + x1] * tx) * (1 - ty) + (grid![y1 * G + x0] * (1 - tx) + grid![y1 * G + x1] * tx) * ty;
+            data[j * (M + 1) + i] = lo + step * ((g[y0 * G + x0] * (1 - tx) + g[y0 * G + x1] * tx) * (1 - ty) + (g[y1 * G + x0] * (1 - tx) + g[y1 * G + x1] * tx) * ty);
         }
     }
 }
