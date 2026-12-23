@@ -92,6 +92,8 @@ jobs:
           # The Node.js version of the workflow Release, so that `pnpm test` runs here on the version that gates a release (#4755).
           node-version: 24
           cache: pnpm
+      # A test file of a browser job that does not parse fails here, and not first in the merge queue (#5171).
+      - run: for f in test/*.mjs test/interact/*.mjs; do node --check "$f"; done
       - run: pnpm install --frozen-lockfile
       # Prettier of website/: the example pages check and the format check of docs-lint skip without it.
       - run: pnpm --dir website install --frozen-lockfile
