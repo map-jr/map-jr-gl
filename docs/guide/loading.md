@@ -268,8 +268,8 @@ Write the URL of the style as the description has it. In Chrome on a Galaxy S21 
 (150 ms of latency, 1.5 MB/s), a map of Paris was idle after 2.23 s with these links, and after 2.42 s with the
 `modulepreload` links alone. In Safari on an iPhone 12 mini they saved no time.
 
-Do not preload the worker file. The map requests it as soon as the page script runs, a link for it saved no time that
-could be measured on either phone, and Safari downloads the file twice.
+Do not preload the worker file. The map requests it as soon as the page script runs, so a link for it saves almost no
+time, and Safari downloads the file twice.
 
 ## Load one file
 
