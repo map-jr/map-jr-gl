@@ -11,7 +11,7 @@ import {layerRules} from '../engine/rules.ts';
 import {canvasDistorted} from '../tiles/distorted.ts';
 import type {CameraOptions, Command, EngineEvent, FontSource} from '../engine/engine.ts';
 import type {LayerAnimation} from '../style/style.ts';
-import type {QueriedFeature, QuerySet} from '../tiles/query.ts';
+import type {FoundFeature, QueriedFeature, QuerySet} from '../tiles/query.ts';
 import type {ProjectionSpecification, ResourceType} from '../compat/compat-types.ts';
 import type {TileBackend} from '../tiles/tiles.ts';
 import type {AttributionOptions, GeoJSONGeometry, Renderer} from './host.ts';
@@ -2898,6 +2898,8 @@ export class Map {
         const size = (l: any): QuerySet['size'] => {
             // (A line with `line-offset` is moved by the worker too: the size carries the offset.)
             const line = l.type === 'line', o = line ? l.paint?.['line-offset'] : undefined, ab = line ? [l.paint?.['line-width'], l.paint?.['line-gap-width']] : l.type === 'circle' ? [l.paint?.['circle-radius'], l.paint?.['circle-stroke-width']] : l.type === 'heatmap' ? [l.paint?.['heatmap-radius'] ?? 30, 0] : [];
+            // (Of a building: its height and its base, which the query needs also when they are numbers.)
+            if (l.type === 'fill-extrusion') return {a: l.paint?.['fill-extrusion-height'] ?? 0, b: l.paint?.['fill-extrusion-base'] ?? 0, zoom: z};
             return o || ab.some(v => v !== undefined && typeof v !== 'number') ? {line, a: ab[0], b: ab[1], o, zoom: z} : undefined;
         };
         // A circle, fill, line or fill extrusion is drawn moved by its `*-translate` (pixels; with the anchor `map` they turn
@@ -2939,10 +2941,17 @@ export class Map {
         const order = new globalThis.Map(layers.map((l, i) => [l.id, i]));
         // (From the top layer down, and in a layer the feature that is drawn last, which is on top, first.)
         // A layer that was removed while the query was in flight has no features in the answer (#705).
-        const features = (found: QueriedFeature[]): RenderedFeature[] => found.filter(f => this.getLayer(f.layer!)).reverse().sort((a, b) => order.get(b.layer!)! - order.get(a.layer!)!).map(f => ({
-            type: 'Feature', id: f.id, geometry: f.geometry!, properties: f.properties, source: f.source, sourceLayer: f.sourceLayer || undefined,
-            layer: this.getLayer(f.layer!), state: f.id === undefined ? {} : this.getFeatureState({source: f.source, sourceLayer: f.sourceLayer || undefined, id: f.id}),
-        }));
+        // The buildings of all the fill-extrusion layers come from the nearest to the farthest, as in MapLibre GL JS: one that
+        // stands behind a building of a lower layer comes after it.
+        const features = (all: FoundFeature[]): RenderedFeature[] => {
+            const found = all.filter(f => this.getLayer(f.layer!)), at = new globalThis.Map(found.map(f => [f, order.get(f.layer!)!])), tall = found.filter(f => f.depth).sort((a, b) => a.depth! - b.depth!);
+            let low = Infinity;
+            for (const f of tall) at.set(f, low = Math.min(low, at.get(f)!));
+            return [...tall, ...found.filter(f => !f.depth).reverse()].sort((a, b) => at.get(b)! - at.get(a)!).map(f => ({
+                type: 'Feature', id: f.id, geometry: f.geometry!, properties: f.properties, source: f.source, sourceLayer: f.sourceLayer || undefined,
+                layer: this.getLayer(f.layer!), state: f.id === undefined ? {} : this.getFeatureState({source: f.source, sourceLayer: f.sourceLayer || undefined, id: f.id}),
+            }));
+        };
         return {box, sets, features};
     }
     /** The features that the style layers draw in the geometry that `rendered` takes, from the top layer down. */

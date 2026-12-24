@@ -463,6 +463,49 @@ export default async function queries({page, mode}) {
             (status === 404 ? on[0] > 200 && on[1] < 50 && on[3] === 255 : on[3] === 0) && off[3] === 0, JSON.stringify({on, off}));
     }
 
+    // On a pitched map a building is found on its drawn roof and walls, and the nearest building first, as in MapLibre GL JS
+    // (#5236). A grid of points over three towers and a bridge is queried in both entries, and in the compat entry also at
+    // once. `beside` counts the points that find a building beside its outline on the ground.
+    {
+        const run = lib => page.evaluate(async ([lib, renderer]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : lib === 'main' ? '/dist/map-jr-gl.js' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            // (All in the middle of one tile: MapLibre GL JS gives a building over the edge of a tile two times.)
+            const o = 0.00275, house = (id, x, y, h, b = 0) => ({type: 'Feature', id, properties: {h, b}, geometry: {type: 'Polygon', coordinates: [[[x, y], [x + 0.0006, y], [x + 0.0006, y + 0.0004], [x, y + 0.0004], [x, y]].map(([a, b]) => [a + o, b + o])]}});
+            const data = {type: 'FeatureCollection', features: [house(1, -0.0003, -0.0002, 120), house(2, -0.0003, 0.0006, 150), house(3, 0.0006, -0.0002, 60), house(4, -0.0012, -0.0002, 100, 70)]};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:600px'}));
+            const view = {center: [o, o], zoom: 16, pitch: 60, bearing: 20}, style = {version: 8, sources: {a: {type: 'geojson', data}}, layers: [
+                {id: 'tall', type: 'fill-extrusion', source: 'a', filter: ['!=', ['id'], 3], paint: {'fill-extrusion-height': ['get', 'h'], 'fill-extrusion-base': ['get', 'b']}},
+                {id: 'outline', type: 'fill', source: 'a'},
+                {id: 'low', type: 'fill-extrusion', source: 'a', filter: ['==', ['id'], 3], paint: {'fill-extrusion-height': ['get', 'h']}}]};
+            const m = lib === 'main' ? mod.createMap(el, {renderer, attribution: false, maxPitch: 85, initialView: view, style}) : new mod.Map({container: el, renderer, ...view, maxPitch: 85, attributionControl: false, fadeDuration: 0, style});
+            await new Promise((r, j) => { if (lib === 'main') { let off; off = m.state.subscribe(s => { if (s.idle) { off?.(); r(); } }); } else m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "a building is found on its roof and its walls"')), 30000); });
+            const out = {found: [], once: [], beside: 0, high: [], highOnce: []}, name = f => f.layer.id + f.id;
+            for (let y = 15; y < 600; y += 30) for (let x = 15; x < 600; x += 30) {
+                const q = lib === 'main' ? m.queryFeatures({x, y}) : m.queryRenderedFeatures([x, y]), once = lib === 'main' ? [] : [...q].map(name), all = (await q).map(name);
+                out.found.push(all.join()); out.once.push(once.join());
+                if (all.some(n => !n.startsWith('outline') && !all.includes('outline' + n.slice(-1)))) out.beside++;
+            }
+            // (At a high pitch, a rectangle over the horizon and the whole map find the buildings below the horizon too. MapLibre GL JS finds none in a rectangle that reaches far above the horizon.)
+            const high = {...view, pitch: 72};
+            if (lib === 'main') { m.update({attribution: false, maxPitch: 85, style, view: high}); } else m.jumpTo(high);
+            const pitch = () => lib === 'main' ? m.state.get().view.pitch : m.getPitch();
+            for (let i = 0; i < 400 && Math.abs(pitch() - 72) > 0.01; i++) await new Promise(r => setTimeout(r, 50));
+            if (Math.abs(pitch() - 72) > 0.01) throw new Error(`the map has the pitch ${pitch()} and not 72 after 20 s`);
+            for (const box of [[[0, 0], [600, 600]], [[100, 20], [500, 320]]]) {
+                const q = lib === 'main' ? m.queryFeatures(box.map(([x, y]) => ({x, y}))) : m.queryRenderedFeatures(box), ids = l => [...new Set(l.filter(f => f.layer.id !== 'outline').map(name))].sort().join(), once = lib === 'main' ? '' : ids([...q]);
+                out.high.push(ids(await q)); out.highOnce.push(once);
+            }
+            if (lib === 'main') m.destroy(); else m.remove();
+            el.remove();
+            return out;
+        }, [lib, mode]);
+        const ml = await run('ml'), compat = await run('compat'), main = await run('main'), same = a => a.join('|') === ml.found.join('|'), differ = a => a.map((v, i) => v === ml.found[i] ? '' : `${i}: ${v} (${ml.found[i]})`).filter(Boolean).slice(0, 4);
+        check(`[${mode}] a pitched map: a building is found on its drawn roof and walls, the nearest first, as MapLibre GL JS, in both entries and also in the array at once (#5236)`,
+            ml.beside > 10 && same(compat.found) && same(compat.once) && same(main.found), JSON.stringify({beside: ml.beside, compat: differ(compat.found), once: differ(compat.once), main: differ(main.found)}));
+        check(`[${mode}] at pitch 72, a rectangle over the horizon and the whole map find each building in view, also at once (#5236)`,
+            [compat.high, compat.highOnce, main.high].every(h => h.length === 2 && h.every(v => v === 'low3,tall1,tall2,tall4')), JSON.stringify({ml: ml.high, compat: compat.high, once: compat.highOnce, main: main.high}));
+    }
     // In the main entry a vector source is sparse unless the style or its TileJSON sets `sparse: false` (#4316): without `sparse`
     // the tile of zoom 2 that answers 404 draws its ancestor 0/0/0 (red), and `sparse: false`, in the style or in the TileJSON
     // of a `url`, draws nothing there. (The check of #2761 above shows that the compat entry draws nothing without `sparse`.)

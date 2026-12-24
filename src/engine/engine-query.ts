@@ -7,13 +7,14 @@
 // The functions below run as methods of the engine (src/engine/engine.ts): each is called with `fn.call(this, ...)` and reads
 // the members of the engine, as the functions of 3D terrain do (src/engine/terrain.ts). The build gives each `this.name` the
 // same short name in every file (scripts/private-names.mjs). They answer from tile data, independent of what is drawn.
-import {EXTENT, clamp, latFromMerc, lngFromMerc} from '../geo/geo.ts';
+import {EXTENT, clamp, latFromMerc, lngFromMerc, type TileID} from '../geo/geo.ts';
 import {compileFilter, own as ownProperty, pickImage, textOf, type Feature} from '../style/expr.ts';
 import {overlaps} from '../tiles/tile.ts';
 import {isGeometrySource, screenTranslate, tileURL, type CompiledLayer, type SourceInfo} from '../style/style.ts';
 import {VARIANT} from '../style/markers.ts';
 import {boxAround, flatSize, groundSteps, liftOf, padBy, stretchAt} from '../labels/placement.ts';
-import {circleCenters, circleRadius, circleTouches, featureKey, fromWorld, moveReach, movedCenter, pitchedCircles, setReach, shiftBox, tileShift, tilesUnderBox, type FoundFeature, type QueriedFeature, type TileQuery} from '../tiles/query.ts';
+import {circleCenters, circleRadius, circleTouches, featureKey, fromWorld, moveReach, movedCenter, pitchedCircles, setReach, shiftBox, tileShift, tilesUnderBox, typed, type FoundFeature, type QueriedFeature, type TileQuery} from '../tiles/query.ts';
+import {buildingDepth, groundBehind, inTile} from '../tiles/query-buildings.ts';
 import type {Command} from './engine.ts';
 import type {LiveShown} from './animate.ts';
 import {sampleElevation} from '../tiles/elevation.ts';
@@ -97,8 +98,11 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
         // has grown by the farthest reach of an icon of the layer, in the other direction (an icon that reaches 30
         // pixels up from its point is under a pointer that is 30 pixels above the point). Each feature that
         // comes back is then tested with its own icon (`underIcon`). Sets with the same rectangle are asked together.
+        const tall = mine.filter(s => s.kind === 'fill-extrusion' && this.layers.some((l: CompiledLayer) => l.id === s.layer));
+        if (tall.length) jobs.push(...buildings.call(this, src, c, tall));
         const boxes = new Map<string, {box: number[]; pad: number; move?: number[]; sets: typeof mine; exact: boolean}>();
         for (const s of mine) {
+            if (s.kind === 'fill-extrusion') continue;
             const L = this.layers.find((l: CompiledLayer) => l.id === s.layer), r = s.radius;
             let reach: [number, number, number, number] | null = L?.type === 'symbol' ? iconReach.call(this, L) : null;
             // (The text of a label can reach farther than its icon: the reach covers both. Text along a line is not
@@ -151,7 +155,9 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
     // A feature that is in two tiles is given one time, when it has an id or comes from a GeoJSON source.
     const seen = new Set<string>();
     // (The tile workers give the geometry in a projection of `addProjection` as world positions: see `fromWorld`.)
-    const found = (await Promise.all(jobs)).flat();
+    const found = (await Promise.all(jobs)).flat() as FoundFeature[];
+    // (The piece of a building that is nearest to the camera is the one that is given.)
+    found.sort((a, b) => (a.depth ?? 0) - (b.depth ?? 0));
     return (this.tr.proj.c ? fromWorld(this.tr.proj, found) : found).filter(f => {
         const L = radii.has(f.layer!) && this.layers.find((l: CompiledLayer) => l.id === f.layer);
         if (L && !underIcon.call(this, L, f, c.box, shown.get(f.layer!)!)) return false;
@@ -161,6 +167,35 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
         const key = featureKey(f);
         return !key || (seen.has(key) ? false : (seen.add(key), true));
     }).concat(live);
+}
+
+/**
+ * The buildings of the fill-extrusion layers `sets` of a source that are drawn in the rectangle of a question, each with its
+ * distance from the camera (see `buildingDepth`). A building can stand in another tile than the ground under the pointer, so the
+ * tiles are those of the view that the line of sight passes over. The camera is the one that the map has when this
+ * function runs, also when the map moves before the tiles answer.
+ */
+function buildings(this: any, src: SourceInfo, c: Extract<Command, {type: 'queryRendered'}>, sets: Extract<Command, {type: 'queryRendered'}>['sets']): Promise<QueriedFeature[]>[] {
+    const tr = Object.assign(Object.create(Object.getPrototypeOf(this.tr)), this.tr), zoom = tr.zoom, jobs: Promise<QueriedFeature[]>[] = [], source = sets[0].source;
+    const asked = sets.map(s => {
+        const {height, base, roofShape} = this.layers.find((l: CompiledLayer) => l.id === s.layer).p;
+        // (Whether the tiles have the heights, found at the zoom that they were built for. The shader reads others at the zoom of the map: see `Batch.lift`.)
+        return {s, height, base, built: height.dd || base.dd || roofShape.dd || roofShape.eval(zoom) !== 'flat', ground: groundBehind(tr, c.box, s)};
+    });
+    for (const t of tr.tileCover(src.minzoom, src.maxzoom, src.tileSize, false, this.lod[source]) as TileID[]) {
+        const band = this.tiles.get(`${source}|${t.key}`)?.band ?? this.buildZoom(source, t), at = (a: typeof asked[number]) => a.built ? band : zoom;
+        // (The tiles get the present value of a height in a transition, which they do not know.)
+        const q = inTile(asked, t, a => ({a: a.height.dd ? a.s.size!.a : a.height.eval(at(a)), b: a.base.dd ? a.s.size!.b : a.base.eval(at(a)), zoom: at(a)}));
+        if (q) jobs.push(askTile.call(this, src, {
+            source, proj: tr.proj.c ? 'world' : tr.proj.name, z: t.z, zoom: t.z < src.maxzoom ? t.z : Math.max(t.z, Math.floor(zoom)), pitch: tr.pitch, bearing: tr.bearing, x: t.x, y: t.y, px: 0, py: 0, radius: 0, ...q, geometry: true,
+        }).then((found: QueriedFeature[]) => (found as FoundFeature[]).filter(f => {
+            const g = typed(f, this.states.f[source]), a = asked.find(a => a.s.layer === f.layer)!;
+            f.depth = buildingDepth(tr, a.s, f, a.height.eval(at(a), g), a.base.eval(at(a), g), c.box, t);
+            if (!c.geometry) delete f.geometry;
+            return f.depth;
+        })));
+    }
+    return jobs;
 }
 
 /** The tile of zoom `z` at a position, and the position in it (0 to 1). */

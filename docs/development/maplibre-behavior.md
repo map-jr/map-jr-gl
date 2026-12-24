@@ -266,6 +266,11 @@ A heatmap is drawn over an opaque fill or background layer above it, as in MapLi
 - Without `await`, the value is an array that can lack features, such as labels and the features of vector tiles that no earlier query asked about. A `click`, `dblclick` or `contextmenu` listener that queries `e.point` gets the features. When an array lacked features, the map fires `idle` again, so code that queries on `idle` gets them on its next call.
 - A feature of a GeoJSON source is in the result once, where MapLibre GL JS returns it once for each tile that it touches.
 
+### Queries of buildings
+
+- **MapLibre GL JS:** A query of a `fill-extrusion` layer with `fill-extrusion-translate` moves the point along the ground, so a tall building on a pitched map is found beside the place where it is drawn. The order of buildings that are parts of one `MultiPolygon` follows the first part. A rectangle that reaches above the horizon, such as the whole map at a pitch of 72, can find few of its buildings or none.
+- **This library:** A building is found where it is drawn, and the order follows the part under the point. A rectangle finds the buildings in it at each pitch. A height that depends on the zoom and on the feature is the one that the tile draws, which can be that of the zoom of the tile. The array that a query returns at once takes the whole zoom of the map for it, so on a map with a high pitch, where tiles have several zooms, only the awaited result is exact. For other points and buildings, the features and their order are those of MapLibre GL JS: the nearest building first.
+
 ### Queries on a `GeometryCollection`
 
 - **MapLibre GL JS:** A `GeometryCollection` feature comes back as one result for each of its parts and each layer that draws the feature. When a part is a line or a polygon that crosses the edge of a tile, the result has one copy of that part for each tile that it crosses. A line of a collection with a point, drawn by a circle layer and a line layer, gives six results on a view where the line crosses two tiles.
