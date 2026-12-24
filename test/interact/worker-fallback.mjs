@@ -127,7 +127,12 @@ export default async function workerFallback({page, mode, workerCan}) {
         const cdp = await page.context().newCDPSession(page).catch(() => null);
         const gesture = async (kind, withMarker) => {
             await make('gesture');
-            const start = await page.evaluate(() => { const c = window.htmlMap.getCenter(); return {lng: c.lng, zoom: window.htmlMap.getZoom()}; });
+            // (`htmlWheels`: when the page received each wheel event, also the ones after the move to this thread.)
+            const start = await page.evaluate(() => {
+                const m = window.htmlMap, c = m.getCenter(), at = window.htmlWheels = [];
+                m.getContainer().addEventListener('wheel', () => at.push(performance.now()), {capture: true, passive: true});
+                return {lng: c.lng, zoom: m.getZoom()};
+            });
             const addMarker = () => withMarker ? page.evaluate(async () => { const mod = await import('/dist/map-jr-gl-maplibre-compat.js'); new mod.Marker().setLngLat([0, 0]).addTo(window.htmlMap); }) : null;
             if (kind === 'drag') {
                 await page.mouse.move(150, 100); await page.mouse.down();
@@ -151,13 +156,19 @@ export default async function workerFallback({page, mode, workerCan}) {
                 return {dLng: +(m.getCenter().lng - start.lng).toFixed(2), dZoom: +(m.getZoom() - start.zoom).toFixed(2), moving: m.isMoving(), events: window.htmlEvents.join(), renderer: m.renderer};
             }, start);
             if (withMarker) out.renderer = await page.evaluate(async () => { const m = window.htmlMap, until = performance.now() + 8000; while (m.renderer !== 'main' && performance.now() < until) await new Promise(r => setTimeout(r, 50)); return m.renderer; });
+            out.pause = await page.evaluate(() => Math.round(Math.max(0, ...window.htmlWheels.slice(1).map((t, i) => t - window.htmlWheels[i]))));
             await done();
             return out;
         };
+        // The engine ends a wheel zoom 200 ms after its last event, so a longer pause between two events of a loaded runner
+        // makes two zooms of one, with and without a marker alike or in one of them only. Such a run is made again (#5155).
+        const oneGesture = async (kind, withMarker) => { let r; for (let i = 0; i < 10; i++) if ((r = await gesture(kind, withMarker)).pause < 150) break; return r; };
         const gestures = {};
-        for (const kind of ['drag', 'wheel', ...cdp ? ['pinch'] : []]) gestures[kind] = {without: await gesture(kind, false), with: await gesture(kind, true)};
+        for (const kind of ['drag', 'wheel', ...cdp ? ['pinch'] : []]) gestures[kind] = {without: await oneGesture(kind, false), with: await oneGesture(kind, true)};
         const same = ({without: a, with: b}) => Math.abs(a.dLng - b.dLng) <= 0.05 && Math.abs(a.dZoom - b.dZoom) <= 0.05 && !b.moving && b.events === a.events && b.renderer === 'main' && /moveend$/.test(b.events);
-        check(`[worker] compat: ${htmlNames[6]}`, Object.values(gestures).every(same) && Math.abs(gestures.drag.with.dLng) > 5 && gestures.wheel.with.dZoom > 0.3, JSON.stringify(gestures));
+        const paused = Math.max(gestures.wheel.without.pause, gestures.wheel.with.pause) >= 150;
+        check(`[worker] compat: ${htmlNames[6]}`, !paused && Object.values(gestures).every(same) && Math.abs(gestures.drag.with.dLng) > 5 && gestures.wheel.with.dZoom > 0.3,
+            (paused ? 'the wheel events had a pause of 150 ms or more in each of 10 runs, so they were not one gesture: ' : '') + JSON.stringify(gestures));
 
         // A drag that starts while the picture of the worker covers the new canvas, with a tile that takes 5 s: at the first
         // `move` of the drag, the container has one canvas (the cover went at `movestart`, and did not wait for the tile).
