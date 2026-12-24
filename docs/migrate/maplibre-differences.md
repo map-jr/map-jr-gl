@@ -1,7 +1,7 @@
 # Differences from MapLibre GL JS
 
-The MapLibre compat entry uses the same API as MapLibre GL JS 6.21 and reads the same styles. Most of your code stays as
-it is. A few methods return a promise or need another option, and some details of the map look different. See
+The MapLibre compat entry uses the same API as MapLibre GL JS 6.21 and reads the same styles. A few methods return a
+promise or need another option, and some details of the map look different. See
 [Move from MapLibre GL JS](from-maplibre.md) for the steps.
 
 ## Query features
@@ -98,6 +98,11 @@ before you call `setStyle`:
 ```js uses=map
 map.setGlobalStateProperty('language', null);
 ```
+
+## Limit the map to an area
+
+`jumpTo` and `setZoom` center the map on a `maxBounds` box that is narrower and lower than the view at the new zoom. To
+end where MapLibre GL JS does, call `setCenter` with your center afterwards.
 
 ## Save the map as an image
 
