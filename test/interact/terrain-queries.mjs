@@ -1,27 +1,25 @@
 // The checks of 3D terrain with circles and fills, the globe with terrain, and the queries of a pitched map.
 // test/interact.mjs runs them in each renderer, on the page of the demo (see docs/development.md).
-import {check, skip, origin, browser} from './setup.mjs';
+import {check, origin, browser} from './setup.mjs';
 
-export default async function terrainQueries({page, mode, decodes}) {
+export default async function terrainQueries({page, mode}) {
     // #1430: with 3D terrain a circle stands on the ground, and the ground in front of its centre hides it, as in MapLibre
     // GL JS. The ground is 1000 m with a ridge of 1500 m along lng 0.01: a circle behind the ridge is hidden (0 px), and
     // one in front of it is whole (about 1176 px for a radius of 20).
-    // (The elevation tiles are made with OffscreenCanvas in the page and decoded with it in the workers; WebKit on Windows
-    // has neither, #2875.)
-    if (!decodes) skip(`[${mode}] 3D terrain: a circle behind a ridge is hidden, and a circle in front of it is whole (#1430)`, 'no OffscreenCanvas in the page or in workers');
-    else {
+    // (The page makes the elevation tiles with a canvas element: WebKit on Windows has no OffscreenCanvas, #4995.)
+    {
         const r = await page.evaluate(async renderer => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), proto = 'ridge' + renderer;
             // The pixels of the canvas, read in the frame that draws them (the canvas keeps no picture after its frame).
             const shot = (map, w, h) => new Promise(r => { map.once('render', () => { const k = Object.assign(document.createElement('canvas'), {width: w, height: h}).getContext('2d'); k.drawImage(map.getCanvas(), 0, 0, w, h); r(k.getImageData(0, 0, w, h).data); }); map.triggerRepaint(); });
             mod.addProtocol(proto, async p => {
-                const [z, x] = p.url.split('://')[1].split('/').map(Number), c = new OffscreenCanvas(256, 256), g = c.getContext('2d'), img = g.createImageData(256, 256);
+                const [z, x] = p.url.split('://')[1].split('/').map(Number), c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d'), img = g.createImageData(256, 256);
                 for (let j = 0; j < 256; j++) for (let i = 0; i < 256; i++) {
                     const lng = (x + (i + 0.5) / 256) / 2 ** z * 360 - 180, v = 1000 + 1500 * Math.exp(-(((lng - 0.01) / 0.003) ** 2)) + 32768, k = (j * 256 + i) * 4;
                     img.data[k] = Math.floor(v / 256); img.data[k + 1] = Math.floor(v % 256); img.data[k + 2] = Math.round(v % 1 * 256); img.data[k + 3] = 255;
                 }
                 g.putImageData(img, 0, 0);
-                return {data: await (await c.convertToBlob({type: 'image/png'})).arrayBuffer()};
+                return {data: await (await fetch(c.toDataURL())).arrayBuffer()};
             });
             const red = async (point, view, want) => {
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:900px;height:700px;z-index:60'}));
@@ -50,20 +48,19 @@ export default async function terrainQueries({page, mode, decodes}) {
     // ridge keeps its full opacity. (Before #4104 3D terrain covered no marker: all four were 1.) The elevation tiles under
     // the markers (the quarter east and south of lng 0, lat 0) come 1.5 s after the others: until they arrive the height of
     // the markers is not known, and the marker in front stays whole all the time (`frontMin`; it took 0.5 then, #4386).
-    if (!decodes) skip(`[${mode}] 3D terrain: a marker behind a ridge takes occludedOpacity (main API) and opacityWhenCovered (compat), one in front is whole (#4104)`, 'no OffscreenCanvas in the page or in workers');
-    else {
+    {
         const r = await page.evaluate(async renderer => {
             const compat = await import('/dist/map-jr-gl-maplibre-compat.js'), main = await import('/dist/map-jr-gl.js'), proto = 'ridgemarker' + renderer;
             const ridge = async p => {
                 const [z, x, y] = p.url.split('://')[1].split('/').map(Number);
                 if (2 * x >= 2 ** z && 2 * y >= 2 ** z) await new Promise(r => setTimeout(r, 1500));
-                const c = new OffscreenCanvas(256, 256), g = c.getContext('2d'), img = g.createImageData(256, 256);
+                const c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d'), img = g.createImageData(256, 256);
                 for (let j = 0; j < 256; j++) for (let i = 0; i < 256; i++) {
                     const lng = (x + (i + 0.5) / 256) / 2 ** z * 360 - 180, v = 1000 + 1500 * Math.exp(-(((lng - 0.01) / 0.003) ** 2)) + 32768, k = (j * 256 + i) * 4;
                     img.data[k] = Math.floor(v / 256); img.data[k + 1] = Math.floor(v % 256); img.data[k + 2] = Math.round(v % 1 * 256); img.data[k + 3] = 255;
                 }
                 g.putImageData(img, 0, 0);
-                return {data: await (await c.convertToBlob({type: 'image/png'})).arrayBuffer()};
+                return {data: await (await fetch(c.toDataURL())).arrayBuffer()};
             };
             compat.addProtocol(proto, ridge); main.addProtocol(proto, ridge);
             const style = {version: 8, sources: {dem: {type: 'raster-dem', tiles: [proto + '://{z}/{x}/{y}'], encoding: 'terrarium', tileSize: 256, maxzoom: 12}},
@@ -107,8 +104,7 @@ export default async function terrainQueries({page, mode, decodes}) {
     // height when the map is idle (the elevation tiles of level 12 come 800 ms late, and the coarser ones at once), and no
     // elevation tile of a level above 12 is requested: the tiles of the level of the view (13 there) that `demFirst` asked for
     // before are not read.
-    if (!decodes) skip(`[${mode}] 3D terrain: the height at the center and the requested tiles are those of the level that the mesh reads (#2946, #2952)`, 'no OffscreenCanvas in the page or in workers');
-    else {
+    {
         // The code of 3D terrain arrives 1.5 s late, so that the requests that the map makes before it has it (`demFirst`) are the same in each run.
         const late = async route => { await new Promise(r => setTimeout(r, 1500)); await route.continue().catch(() => {}); };
         // (A new page: a page that has loaded the code of 3D terrain once does not ask for it again.)
@@ -121,7 +117,7 @@ export default async function terrainQueries({page, mode, decodes}) {
             const lngAt = (z, x, i) => (x + i / 256) / 2 ** z * 360 - 180, latAt = (z, y, j) => Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + j / 256) / 2 ** z))) * 180 / Math.PI;
             const asked = new Map();
             mod.addProtocol(proto, async p => {
-                const [z, x, y] = p.url.split('://')[1].split('/').map(Number), c = new OffscreenCanvas(256, 256), g = c.getContext('2d'), img = g.createImageData(256, 256);
+                const [z, x, y] = p.url.split('://')[1].split('/').map(Number), c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d'), img = g.createImageData(256, 256);
                 asked.set(z, (asked.get(z) ?? 0) + 1);
                 // The tiles that the mesh reads at the center come after the coarser ones, so that the center must wait for them (#820, #3056, #2946).
                 if (z === 12) await new Promise(r => setTimeout(r, 800));
@@ -130,7 +126,7 @@ export default async function terrainQueries({page, mode, decodes}) {
                     img.data[k] = q >> 16; img.data[k + 1] = (q >> 8) & 255; img.data[k + 2] = q & 255; img.data[k + 3] = 255;
                 }
                 g.putImageData(img, 0, 0);
-                return {data: await (await c.convertToBlob({type: 'image/png'})).arrayBuffer()};
+                return {data: await (await fetch(c.toDataURL())).arrayBuffer()};
             });
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:900px;height:700px;z-index:60'}));
             const style = {version: 8, sources: {dem: {type: 'raster-dem', tiles: [proto + '://{z}/{x}/{y}'], encoding: 'terrarium', tileSize: 256, maxzoom: 14}}, terrain: {source: 'dem'},
@@ -158,15 +154,14 @@ export default async function terrainQueries({page, mode, decodes}) {
     // pitch the ground near the horizon is drawn from a coarser level than the center. Each elevation tile here is flat at
     // 10 m times its level, so a height says which level was read. (The same map in MapLibre GL JS gives 100 at the center and
     // 80 near the horizon; before the fix it was 90, the level of a tile that was loaded further up.)
-    if (!decodes) skip(`[${mode}] 3D terrain: queryTerrainElevation near the horizon reads the coarser level that is drawn there (#4857)`, 'no OffscreenCanvas in the page or in workers');
-    else {
+    {
         const r = await page.evaluate(async renderer => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), proto = 'levels' + renderer;
             mod.addProtocol(proto, async p => {
-                const z = +p.url.split('://')[1].split('/')[0], c = new OffscreenCanvas(256, 256), g = c.getContext('2d'), img = g.createImageData(256, 256), q = (z * 10 + 32768) * 256;
+                const z = +p.url.split('://')[1].split('/')[0], c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d'), img = g.createImageData(256, 256), q = (z * 10 + 32768) * 256;
                 for (let k = 0; k < 256 * 256 * 4; k += 4) { img.data[k] = q >> 16; img.data[k + 1] = (q >> 8) & 255; img.data[k + 2] = q & 255; img.data[k + 3] = 255; }
                 g.putImageData(img, 0, 0);
-                return {data: await (await c.convertToBlob({type: 'image/png'})).arrayBuffer()};
+                return {data: await (await fetch(c.toDataURL())).arrayBuffer()};
             });
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:800px;height:600px;z-index:60'}));
             const style = {version: 8, sources: {dem: {type: 'raster-dem', tiles: [proto + '://{z}/{x}/{y}'], encoding: 'terrarium', tileSize: 512, maxzoom: 12}}, terrain: {source: 'dem'},
