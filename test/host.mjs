@@ -890,12 +890,10 @@ for (const renderer of renderers) {
         // a time read from the height came to 186 ms with the fault in one try, and to 150 ms without it in Firefox
         // on a runner of CI (#3022). With the fault, 12 to 14 frames are drawn; without it, one or two. The elevation tiles are one
         // picture in the page (1000 m everywhere), so no network decides the result. The fewest of three tries is read.
-        // Elevation tiles are decoded in the tile workers, which needs OffscreenCanvas there (#778).
-        const decodes = await inWorker(page, 'typeof OffscreenCanvas !== "undefined" && typeof createImageBitmap !== "undefined"');
         const drawsInWorker = renderer !== 'worker' || await workerRenders(page);
         const checkDraws = (name, ok, detail) => drawsInWorker ? check(name, ok, detail) : skip(name, noWorkerRender);
         const terrainName = `[${renderer}] 3D terrain that is switched on: the map is idle within three frames after the camera got its height, and does not draw on for the 200 ms after a camera that has stopped (#436)`;
-        if (!decodes || !drawsInWorker) skip(terrainName, !drawsInWorker ? noWorkerRender : 'no OffscreenCanvas in workers');
+        if (!drawsInWorker) skip(terrainName, noWorkerRender);
         else {
         const terrainIdle = await page.evaluate(async renderer => {
             const t = window.t, frames = [], times = [];
@@ -934,7 +932,7 @@ for (const renderer of renderers) {
         // terrain then goes at the `idle` after them, because a wait for the seventh frame did not end (#5173). `drawn` is the
         // number of frames before the terrain went, and at least three of the six maps must lose it while they still draw.
         const goneName = `[${renderer}] 3D terrain that goes a few frames after a jump: the map is idle and draws no more frames (#5124)`;
-        if (!decodes || !drawsInWorker) skip(goneName, !drawsInWorker ? noWorkerRender : 'no OffscreenCanvas in workers');
+        if (!drawsInWorker) skip(goneName, noWorkerRender);
         else {
         const gone = await page.evaluate(async renderer => {
             const out = [], c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
@@ -968,7 +966,7 @@ for (const renderer of renderers) {
         // looks at the ground under the centre, and the globe is 2.5 % larger, so it covers a little more of the view
         // (before #1430 it covered the same). queryElevation gives the height there.
         const globeName = `[${renderer}] 3D terrain on the globe raises the ground: the globe covers more of the view than without terrain, and queryElevation gives the height (#1430)`;
-        if (!decodes || !drawsInWorker) skip(globeName, !drawsInWorker ? noWorkerRender : 'no OffscreenCanvas in workers');
+        if (!drawsInWorker) skip(globeName, noWorkerRender);
         else {
         const globeTerrain = await page.evaluate(async renderer => {
             const t = window.t, c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
@@ -998,7 +996,7 @@ for (const renderer of renderers) {
         // #2718: the relief is drawn at every pitch, as in MapLibre GL JS. The ground is 1000 m everywhere with an exaggeration
         // of 2, and the height of the center is 2000 m at pitch 0 as well (it was 0 below 10 degrees of pitch).
         const pitchName = `[${renderer}] 3D terrain is drawn at pitch 0: the height of the center is the height of the ground times the exaggeration (#2718)`;
-        if (!decodes || !drawsInWorker) skip(pitchName, !drawsInWorker ? noWorkerRender : 'no OffscreenCanvas in workers');
+        if (!drawsInWorker) skip(pitchName, noWorkerRender);
         else {
         const pitchZero = await page.evaluate(async renderer => {
             const t = window.t, c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
@@ -1365,7 +1363,7 @@ for (const renderer of renderers) {
         // circle share a map; the hillshade has a map of its own, because it covers the world. The world is 512 px at zoom 0 in a
         // view of 600 by 400 px, so that the corners of the view are outside the world, where the background is not drawn (alpha 0), as in `identity` (#2796).
         const flatName = `[${renderer}] flat projections: a fill, a line, a circle, an icon, a text label, a building and a hillshade are drawn where project() puts them, in equal-earth and in equirectangular (#2978, #5129)`;
-        if (!decodes || !drawsInWorker) skip(flatName, !drawsInWorker ? noWorkerRender : 'no OffscreenCanvas in workers');
+        if (!drawsInWorker) skip(flatName, noWorkerRender);
         else {
         const flat = await page.evaluate(async renderer => {
             const t = window.t, out = {};
@@ -1429,7 +1427,7 @@ for (const renderer of renderers) {
         // and its north edge, the parallel 49, is an arc whose lowest point is at the central meridian -96. At zoom 10 the map is
         // Mercator: the parallel 49 is a straight line, and the fill is drawn at the center.
         const conicName = `[${renderer}] conic projections: albers and lambert-conformal-conic draw the box of the United States at zoom 2 with the parallel 49 as an arc, and Mercator at zoom 10 (#4107)`;
-        if (!decodes || !drawsInWorker) skip(conicName, !drawsInWorker ? noWorkerRender : 'no OffscreenCanvas in workers');
+        if (!drawsInWorker) skip(conicName, noWorkerRender);
         else {
         const conic = await page.evaluate(async renderer => {
             const t = window.t, out = {}, hosts = [];
@@ -1469,7 +1467,7 @@ for (const renderer of renderers) {
         // of the fan is red, and the red fan fills the view along one axis without passing an edge; at zoom 6, where the map is half Mercator and the cut
         // is at 45.8° S, and at zoom 9 (Mercator) the fill is drawn at the center of a view in the south.
         const cutName = `[${renderer}] lambert-conformal-conic draws the hemisphere of its parallels: the fan fits a phone at the lowest zoom, and the south draws at zoom 6 and 9 (#4250)`;
-        if (!decodes || !drawsInWorker) skip(cutName, !drawsInWorker ? noWorkerRender : 'no OffscreenCanvas in workers');
+        if (!drawsInWorker) skip(cutName, noWorkerRender);
         else {
         const cut = await page.evaluate(async renderer => {
             const t = window.t, out = {}, W = 390, H = 600;
@@ -3987,7 +3985,7 @@ for (const renderer of renderers) {
         // (`ground`) is within 3 px of the center, and the end of the follow moves nothing, also once the map is idle again.
         // A point at 200 m, below the ground, does not put the camera into it: the center rises above the point.
         const followTerrainName = `[${renderer}] follow over 3D terrain puts a point of a source with heightMode at the center, its end moves nothing, and a point below the ground does not put the camera into it (#4710)`;
-        if (!decodes || !drawsInWorker) skip(followTerrainName, !drawsInWorker ? noWorkerRender : 'no OffscreenCanvas in workers');
+        if (!drawsInWorker) skip(followTerrainName, noWorkerRender);
         else {
             const followTerrain = await page.evaluate(async renderer => {
                 const t = window.t, c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
@@ -4109,8 +4107,7 @@ for (const renderer of renderers) {
         // A line of a source with heightMode is drawn on 3D terrain when the source has no circle layer (#5111): on a plateau at
         // 1000 m, a red line 300 m above the ground is far above a green line on the ground with the same latitude, in both modes.
         const raisedTerrainName = `[${renderer}] a line of a source with heightMode and no circle layer is drawn at its height on 3D terrain (#5111)`;
-        if (!decodes) skip(raisedTerrainName, 'no OffscreenCanvas in workers');
-        else {
+        {
             const raisedTerrain = await page.evaluate(async renderer => {
                 const t = window.t, c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d'), out = {};
                 g.fillStyle = 'rgb(131,232,0)'; g.fillRect(0, 0, 256, 256); // 1000 m in the terrarium encoding
