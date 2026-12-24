@@ -8384,12 +8384,12 @@ for (const renderer of ['worker', 'main']) {
                         };
                     }, renderer);
                 };
-                // (The color at the top of the element of the last map in a screenshot of the page: the picture before `idle`.)
-                const topNow = async () => skies.evaluate(async b64 => {
+                // (The color near the top, or `y` pixels under it, of the element of the last map in a screenshot of the page: the picture before `idle`.)
+                const topNow = async (y = 5) => skies.evaluate(async ([b64, y]) => {
                     const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + b64)).blob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
                     g.drawImage(bmp, 0, 0);
-                    return [...g.getImageData(100, 5, 1, 1).data.slice(0, 3)].join();
-                }, (await skies.locator('body > div:last-of-type').screenshot()).toString('base64'));
+                    return [...g.getImageData(100, y, 1, 1).data.slice(0, 3)].join();
+                }, [(await skies.locator('body > div:last-of-type').screenshot()).toString('base64'), y]);
                 await open();
                 const none = await skies.evaluate(async () => { const m = window.add(75, false), out = {idle: await m.idle(), errors: m.errors}; m.destroy(); return out; });
                 check(`[${renderer}] a map without a sky never asks for the part sky (#5190)`, none.idle && !none.errors.length && !asked.length, JSON.stringify({none, asked}));
@@ -8422,6 +8422,18 @@ for (const renderer of ['worker', 'main']) {
                     return {idle: await m.idle(500), blob: m.done};
                 });
                 before.top = await topNow();
+                // A map without an opaque layer: the page shows below the horizon while the part is held back, and not the color of the sky.
+                await skies.evaluate(async () => {
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:150px;background:#fff'}));
+                    const lib = await import('/dist/map-jr-gl.js'), style = {version: 8, sources: {}, layers: [], sky: {'horizon-color': '#0f0'}};
+                    const host = lib.createMap(el, {style, initialView: {center: [0, 0], zoom: 14, pitch: 75}, maxPitch: 85, renderer: window.kind, attribution: false, loadingGrid: false});
+                    window.clear = {host, destroy: () => { host.destroy(); el.remove(); }};
+                });
+                const page = {};
+                for (const end = Date.now() + 15000; Date.now() < end && page.top !== '0,255,0'; await new Promise(r => setTimeout(r, 100))) Object.assign(page, {top: await topNow(), low: await topNow(145)});
+                await skies.evaluate(() => window.clear.destroy());
+                check(`[${renderer}] a map without an opaque layer shows the page below the horizon while the part sky is held back (#5190)`,
+                    page.top === '0,255,0' && page.low === '255,255,255', JSON.stringify(page));
                 free();
                 const after = await skies.evaluate(async () => {
                     const m = window.high, out = {idle: await m.idle(), blob: await m.blob, errors: [...m.errors, ...window.gone.errors]};

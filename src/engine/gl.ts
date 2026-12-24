@@ -2556,9 +2556,17 @@ export class GLRenderer {
         gl.viewport(0, 0, this.canvas.width, this.canvas.height);
         // (The overdraw view starts from black, as in MapLibre GL JS.)
         gl.clearColor(0, 0, 0, +!!this.debug?.linked);
-        // (While the code of the sky loads, the place above the horizon of Mercator has `horizon-color`, and the page does not show through it.)
-        if (s.skyWaits && !s.globe) { const [r, g, b, a] = skyValues(s.sky!, tr.zoom, tr.pitch).horizon; gl.clearColor(r * a, g * a, b * a, a); }
         gl.clear(this.keep ? gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT : gl.COLOR_BUFFER_BIT);
+        // (While the code of the sky loads, the place above the horizon of Mercator has `horizon-color`, and the page does not
+        // show through it. With roll the horizon is not level, and nothing is painted.)
+        if (s.skyWaits && !s.globe && !tr.roll) {
+            const [r, g, b, a] = skyValues(s.sky!, tr.zoom, tr.pitch).horizon;
+            gl.clearColor(r * a, g * a, b * a, a);
+            gl.enable(gl.SCISSOR_TEST);
+            gl.scissor(0, (tr.height - tr.cy + tr.horizon()) * this.canvas.height / tr.height, 1e6, 1e6);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+            gl.disable(gl.SCISSOR_TEST);
+        }
         this.current = null;
         this.extrusionDepth = false;
         s.skyCode?.drawSky.call(this, s);
