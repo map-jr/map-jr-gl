@@ -85,6 +85,19 @@ export default async function compatWarnings({page, mode, canWorker}) {
             for (const x of [unknown, knownPlain]) { x.getContainer().remove(); x.remove(); }
             for (const x of [dragged, draggedPlain]) { x.getContainer().remove(); x.remove(); }
             projected.getContainer().remove(); projected.remove();
+            // Options that the map does not have: one warning each, and an error with strict: true; the defaults of MapLibre GL JS give none (#5120).
+            const absent = {maplibreLogo: true, trackResize: false, clickTolerance: 10, reduceMotion: false, maxTileCacheSize: 100, transformCameraUpdate: () => ({})};
+            warnings.splice(0);
+            out.absent = Object.entries(absent).map(([k, v]) => {
+                const x = make({[k]: v}), own = warnings.splice(0);
+                x.getContainer().remove(); x.remove();
+                let code;
+                try { make({strict: true, [k]: v}); } catch (e) { code = e.code; }
+                return [k, own.length, own[0]?.includes(' ' + k), code];
+            });
+            const defaults = make({maplibreLogo: false, trackResize: true, clickTolerance: 3, reduceMotion: undefined, maxTileCacheSize: null, transformCameraUpdate: null, strict: true});
+            out.absentDefaults = warnings.splice(0);
+            defaults.getContainer().remove(); defaults.remove();
             // The defaults give no warning.
             const plain = make({projection: {type: 'mercator'}, renderWorldCopies: true, canvasContextAttributes: {antialias: false}});
             out.plain = warnings.splice(0);
@@ -104,6 +117,8 @@ export default async function compatWarnings({page, mode, canWorker}) {
             JSON.stringify(quiet.debugDraw) === '[true,false,0]', JSON.stringify(quiet.debugDraw));
         check('[main] maplibre-compat: the options of dragPan and dragRotate, rotateSpeed, pitchSpeed and aroundCenter give one warning each, and the defaults none (#673)',
             JSON.stringify(quiet.drag) === '[true,true,7,0,0]', JSON.stringify(quiet.drag));
+        check('[main] maplibre-compat: maplibreLogo, trackResize, clickTolerance, reduceMotion, maxTileCacheSize and transformCameraUpdate warn once each and throw with strict: true, and their defaults do not (#5120)',
+            quiet.absent.every(([k, n, named, code]) => n === 1 && named && code === (k === 'transformCameraUpdate' ? 'E5120' : 'E2145')) && quiet.absentDefaults.length === 0, JSON.stringify([quiet.absent, quiet.absentDefaults]));
         check('[main] maplibre-compat: fonts and addFonts() as an array warn once each with the object to write, and an object of font faces does not warn (#2265)',
             quiet.fonts.own.length === 2 && quiet.fonts.good === 0 && /E2265 new Map\(\): the option fonts: \[\{"family":"Open Sans".*\{"Open Sans": "https:\/\/example\.com\/open-sans\.woff2"\}/.test(quiet.fonts.own[0])
             && quiet.fonts.own[1].startsWith('[map-jr-gl] E2265 addFonts(): [{"family"'), JSON.stringify(quiet.fonts));

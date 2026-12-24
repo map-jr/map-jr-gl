@@ -779,6 +779,15 @@ export class Map extends CoreMap {
         }
         if (__DEV__) for (const k in o) { const text = unknownMapOption(k); if (text) this.mistake('new Map(): the option ' + k, text); }
         this.unsupported('The option logoPosition', !o.logoPosition);
+        // (#5120: each value that asks for something that the map does not do. The other value of each is the default of MapLibre GL JS.)
+        this.unsupported('The option maplibreLogo', !o.maplibreLogo);
+        this.unsupported('The option trackResize: false', o.trackResize !== false);
+        this.unsupported('The option clickTolerance', o.clickTolerance == null || o.clickTolerance === 3);
+        // (The map follows the setting of the system for reduced motion: true and false both ask for something else.)
+        this.unsupported('The option reduceMotion', o.reduceMotion == null);
+        this.unsupported('The option maxTileCacheSize', o.maxTileCacheSize == null);
+        if (o.transformCameraUpdate)
+            this.mistake('new Map(): the option transformCameraUpdate', __DEV__ ? '[map-jr-gl] E5120 new Map(): the option transformCameraUpdate has no effect. Create the map with renderer: "main" and pass the function to map.setTransformCameraUpdate().' : '');
         // (Development build) `validateStyle: false` skips the check of the style, as in MapLibre GL JS (#1748, #2121). `setStyle` can override it for one style.
         if (__DEV__) this.noValidate = this.noValidateMap = o.validateStyle === false;
         // (MapLibre GL JS 6.20 only checks terrainSkirtLength for "none": a number draws the skirts of "auto" there too, and here it warns.)

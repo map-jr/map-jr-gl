@@ -937,6 +937,14 @@ setTransformConstrain has no effect: the function needs the map to draw on the m
 <layer>: "line-dasharray" has <count> values, and the map draws the first 16. Write 16 values or fewer.
 ```
 
+## E5120
+
+`Warning` `Compat entry` `Development build only`
+
+```text
+new Map(): the option transformCameraUpdate has no effect. Create the map with renderer: "main" and pass the function to map.setTransformCameraUpdate().
+```
+
 ## E21
 
 `Warning` `Main API` `Development build only`
