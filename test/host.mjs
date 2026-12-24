@@ -930,7 +930,9 @@ for (const renderer of renderers) {
 
         // #5124: 3D terrain that goes while meshes of the ground still wait for their heights left the map busy: no `idle`, and
         // a frame in each animation frame for ever. After a jump, a few meshes are filled in each frame, so the terrain goes
-        // after 2 to 7 frames of it. (Without the fix, one to three of the six maps draw on.)
+        // after 2 to 7 frames of it. (Without the fix, one to three of the six maps draw on.) A jump can need only 6 frames: the
+        // terrain then goes at the `idle` after them, because a wait for the seventh frame did not end (#5173). `drawn` is the
+        // number of frames before the terrain went, and at least three of the six maps must lose it while they still draw.
         const goneName = `[${renderer}] 3D terrain that goes a few frames after a jump: the map is idle and draws no more frames (#5124)`;
         if (!decodes || !drawsInWorker) skip(goneName, !drawsInWorker ? noWorkerRender : 'no OffscreenCanvas in workers');
         else {
@@ -946,17 +948,20 @@ for (const renderer of renderers) {
                 const idle = () => new Promise(r => { const end = v => { clearTimeout(timer); off(); r(v); }, off = host.listen('idle', () => end(true)), timer = setTimeout(() => end(false), 15000); });
                 const first = await idle();
                 let n = 0, frames = 0;
-                const flat = new Promise(r => { const off = host.listen('render', () => { if (++n === after) { off(); host.update({...spec, style: {version: 8, sources: {}, layers}, terrain: undefined}); r(); } }); });
+                const flat = new Promise(r => {
+                    const go = () => { offRender(); offIdle(); host.update({...spec, style: {version: 8, sources: {}, layers}, terrain: undefined}); r(); };
+                    const offRender = host.listen('render', () => { if (++n === after) go(); }), offIdle = host.listen('idle', go);
+                });
                 host.moveTo({zoom: 11});
                 await flat;
-                const again = await idle(), off = host.listen('render', () => frames++);
+                const drawn = n, again = await idle(), off = host.listen('render', () => frames++);
                 await new Promise(r => setTimeout(r, 500));
                 off(); host.destroy(); el.remove();
-                out.push({after, first, again, frames});
+                out.push({after, drawn, first, again, frames});
             }
             return out;
         }, renderer);
-        check(goneName, gone.every(r => r.first && r.again && r.frames < 5), JSON.stringify(gone));
+        check(goneName, gone.every(r => r.first && r.again && r.frames < 5) && gone.filter(r => r.drawn === r.after).length >= 3, JSON.stringify(gone));
         }
 
         // #1430: 3D terrain is drawn on the globe too. The ground is 8000 m everywhere with an exaggeration of 20. The camera
