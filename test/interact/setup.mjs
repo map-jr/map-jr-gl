@@ -9,8 +9,8 @@ import {trackMoves} from '../worker-moves.mjs';
 export const out = process.argv.slice(2).find(a => !a.startsWith('--')) || '.cache/shots';
 export const browser = await launch();
 export const origin = `http://localhost:${process.env.PORT || 8080}`; // (the demo server; PORT lets two runs use two servers)
-/** What the areas share over the renderers: the count of failures and the frames of the main renderer in a blocked page. */
-export const shared = {failed: 0, mainFrames: 0};
+/** What the areas share over the renderers: the count of failures. */
+export const shared = {failed: 0};
 /** The moves of worker maps to the main thread that the watch makes: a check named [worker] during one fails and says so (#4549). */
 export const moves = trackMoves(browser);
 export const check = (name, ok, detail = '') => { [ok, detail] = moves.result(name, ok, detail); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name} ${detail}`); if (!ok) shared.failed++; counted(); finished(name); };
