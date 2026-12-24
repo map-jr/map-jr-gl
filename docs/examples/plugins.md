@@ -227,7 +227,7 @@ export default function Trips() {
   };
 </script>
 
-<div use:mapJr={{description}} style="height: 500px"></div>
+<div {@attach mapJr({description})} style="height: 500px"></div>
 ```
 
 **`<map-jr>`**

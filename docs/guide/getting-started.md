@@ -117,7 +117,7 @@ export default function CityMap() {
   };
 </script>
 
-<div use:mapJr={{description}} style="height: 400px"></div>
+<div {@attach mapJr({description})} style="height: 400px"></div>
 ```
 
 **`<map-jr>`**
@@ -203,7 +203,7 @@ The `duration` is in milliseconds. `moveTo` without a `duration` jumps to the ne
 
 ## Use a framework
 
-Map Jr. has a component for Vue and for React, a module for Nuxt, an action for Svelte, and an HTML element for other
+Map Jr. has a component for Vue and for React, a module for Nuxt, an attachment for Svelte, and an HTML element for other
 pages. The main API is designed for frameworks: one description holds everything that the map shows. When your state
 changes, you pass the new description, and the map updates to match.
 

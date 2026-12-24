@@ -505,7 +505,7 @@ const show = store =>
 </script>
 
 <div
-  use:mapJr={{description, ready: instance => (map = instance)}}
+  {@attach mapJr({description, ready: instance => (map = instance)})}
   style="height: 500px"
 ></div>
 {#each stores as store (store.name)}

@@ -518,7 +518,7 @@ export default function Stores() {
 </script>
 
 <div
-  use:mapJr={{description, ready: instance => (map = instance)}}
+  {@attach mapJr({description, ready: instance => (map = instance)})}
   style="height: 500px"
 ></div>
 {#each stores as store (store.name)}

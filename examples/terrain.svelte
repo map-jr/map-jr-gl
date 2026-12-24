@@ -64,5 +64,5 @@
   });
 </script>
 
-<div use:mapJr={{description, ready: instance => map = instance}} style="height: 500px"></div>
+<div {@attach mapJr({description, ready: instance => map = instance})} style="height: 500px"></div>
 <p>{meters === null ? 'Click the map to read the height of the ground.' : `Height: ${Math.round(meters)} m`}</p>

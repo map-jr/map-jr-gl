@@ -417,7 +417,7 @@ export default function RouteProfile() {
   });
 </script>
 
-<div use:mapJr={{description}} style="height: 500px"></div>
+<div {@attach mapJr({description})} style="height: 500px"></div>
 <svg viewBox="0 0 100 30" width="100%" height="90" preserveAspectRatio="none">
   {#if profile}<polygon points={chart(profile)} fill="#c04020" />{/if}
 </svg>

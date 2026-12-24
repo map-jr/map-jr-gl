@@ -11,7 +11,7 @@
 // module script. The build loads it with `?mount` as its markup and its script as a function (the same plugin), and
 // the harness puts the element into the container, the other elements after it, and then runs the script. A Svelte
 // form (examples/<id>.svelte) is compiled by the plugin `svelteExamples` of scripts/examples-plugins.mjs, which also gives it
-// examples/harness/svelte.js as `@map-jr/map-jr-gl/svelte`, so that the harness gets the map that the action makes. A Vue
+// examples/harness/svelte.js as `@map-jr/map-jr-gl/svelte`, so that the harness gets the map that the attachment makes. A Vue
 // form (examples/<id>.vue) is compiled by the plugin `vueReactExamples` of the same file and a React form (examples/<id>.jsx)
 // by Vite. Both get a wrapper of `MapJr` (examples/harness/vue.js, react.js) that gives the harness the map that it makes,
 // and the harness mounts them with the application of their framework. A Nuxt form needs a Nuxt app and does not run here.
@@ -70,14 +70,14 @@ function runElementPage({markup, run}, stage) {
 
 /**
  * Runs a Svelte form: the component is mounted directly after `stage`, and its first element, the element of the
- * action `mapJr`, moves into `stage` and fills it. The elements after it (its <p> and buttons) stay after `stage`.
+ * attachment `mapJr`, moves into `stage` and fills it. The elements after it (its <p> and buttons) stay after `stage`.
  */
 function runSvelte(Component, stage) {
     const before = made.length;
     mountSvelte(Component, {target: stage.parentNode, anchor: stage.nextSibling});
     flushSync();
     const element = stage.nextElementSibling, map = made[before];
-    if (!map) throw new Error('[map-jr-gl] examples: the Svelte form made no map with use:mapJr.');
+    if (!map) throw new Error('[map-jr-gl] examples: the Svelte form made no map with mapJr.');
     element.style.height = '100%';
     stage.append(element);
     return map;

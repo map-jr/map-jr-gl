@@ -38,6 +38,6 @@
   }
 </script>
 
-<div use:mapJr={{description, ready: instance => map = instance}} style="height: 500px"></div>
+<div {@attach mapJr({description, ready: instance => map = instance})} style="height: 500px"></div>
 <p>{last ? `${last.name}. Press Back to return.` : 'Click a ferry landing to zoom in.'}</p>
 <button disabled={!last} onclick={goBack}>Back</button>

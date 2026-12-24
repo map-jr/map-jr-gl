@@ -7,4 +7,4 @@
   };
 </script>
 
-<div use:mapJr={{description}} style="height: 400px"></div>
+<div {@attach mapJr({description})} style="height: 400px"></div>
