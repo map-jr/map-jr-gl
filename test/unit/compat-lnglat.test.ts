@@ -58,3 +58,16 @@ test('fromLngLat, adjustAntiMeridian and intersects', () => {
     assert.equal(new LngLatBounds([170, 0], [-170, 10]).intersects([[0, 1], [10, 2]]), false);
     assert.equal(new LngLatBounds([-180, -10], [180, 10]).intersects([[0, 1], [10, 2]]), true);
 });
+
+// The numbers are those of `distanceTo` of MapLibre GL JS 6.23.1.
+test('distanceTo gives a number for opposite points and keeps a distance below a meter (#5195)', () => {
+    for (const [from, to, meters] of [
+        [[0, 0], [180, 0], 20015114.442035925],
+        [[-180, -82], [0, 82], 20015114.442035925],
+        [[-74, 40.7], [-73.999999, 40.7], 0.08430080812845507],
+        [[-74.006, 40.7128], [139.6917, 35.6895], 10848822.982691439],
+    ] as [[number, number], [number, number], number][]) {
+        const got = new LngLat(...from).distanceTo(to);
+        assert.ok(Math.abs(got - meters) <= meters * 1e-9, `${from} to ${to}: ${got}`);
+    }
+});

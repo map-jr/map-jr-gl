@@ -24,9 +24,10 @@ export class LngLat {
     toString() { return `LngLat(${this.lng}, ${this.lat})`; }
     /** The distance to another position in meters, on a sphere. */
     distanceTo(other: LngLatInput) {
-        const o = LngLat.convert(other), rad = Math.PI / 180, lat1 = this.lat * rad, lat2 = o.lat * rad;
-        const a = Math.sin(lat1) * Math.sin(lat2) + Math.cos(lat1) * Math.cos(lat2) * Math.cos((o.lng - this.lng) * rad);
-        return 6371008.8 * Math.acos(Math.min(a, 1));
+        // The formula of Vincenty for a sphere, as in MapLibre GL JS: the arc cosine of the law of cosines gives NaN for some opposite points and loses small distances (#5195).
+        const o = LngLat.convert(other), rad = Math.PI / 180, lat1 = this.lat * rad, lat2 = o.lat * rad, d = (o.lng - this.lng) * rad;
+        const s1 = Math.sin(lat1), c1 = Math.cos(lat1), s2 = Math.sin(lat2), c2 = Math.cos(lat2), c = c2 * Math.cos(d);
+        return 6371008.8 * Math.atan2(Math.hypot(c2 * Math.sin(d), c1 * s2 - s1 * c), s1 * s2 + c1 * c);
     }
     /** Converts a position to a `LngLat`, with numbers made of strings as in MapLibre GL JS. Throws for anything else. */
     static convert(v: LngLatInput): LngLat {
