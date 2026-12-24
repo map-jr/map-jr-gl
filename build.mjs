@@ -350,11 +350,12 @@ const compacting = [], compactLater = (names, options) => { if (process.env.COMP
 // `priority` has, so the groups are in this order:
 //   - the map and the styles of its controls, which are always loaded together: one file is smaller after gzip than two;
 //   - a chunk of its own for each file that the engine shares with code of the page that loads without the engine (the
-//     queries at once, the readers of PMTiles, the styles control);
+//     queries at once, `querySource` and `queryElevation`, the readers of PMTiles, the styles control, the exact pixels
+//     of `addImage`);
 //   - the engine for main-thread rendering, with all that only the engine and its parts use, in one file (#2861).
 const chunkGroups = [
     {name: 'map', test: id => /^(map|controls|lnglat|markers|overlays)\.ts$/.test(srcBase(id)), priority: 3},
-    {debugName: 'shared', name: id => /^(expr|style|value-index|mvt|parts|tile-fetch)\.ts$/.test(srcBase(id)) ? srcBase(id).slice(0, -3) : null, priority: 2},
+    {debugName: 'shared', name: id => /^(expr|style|value-index|mvt|parts|tile-fetch|elevation|exact-pixels)\.ts$/.test(srcBase(id)) ? srcBase(id).slice(0, -3) : null, priority: 2},
     {name: 'engine-entry', test: id => srcBase(id) === 'engine-entry.ts', priority: 1},
 ];
 

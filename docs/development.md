@@ -638,8 +638,9 @@ in the worker file, the function `messageHead` of that file writes the code and 
 in the built file once.
 
 The last step for the files that a map downloads up front (the page scripts of both entries with their chunks, and the
-worker file) and for the engine for main-thread rendering is `scripts/compact.mjs` (#2861). The minifier makes the text short, and this step makes more of the text
-repeat, which is what gzip and brotli compress. It changes only names and the order of declarations:
+worker file) and for the engine for main-thread rendering is `scripts/compact.mjs` (#2861). The minifier makes the text
+short, and this step makes more of the text repeat, which is what gzip and brotli compress. It changes only names and
+the order of declarations:
 
 - `chooseNames` gives each local variable the one-letter name with which the text around it most often has a copy
   elsewhere in the file. In the worker file, it also renames the private members that `private-names.mjs` has shortened,
