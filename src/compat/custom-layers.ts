@@ -301,6 +301,8 @@ export function customLayers(map: Map, connect: (draw: NonNullable<GLRenderer['c
             }
             layer.render(gl, args);
         } catch (error) { report(error); } finally { base(gl, 1); }
+        // (A '3d' layer of this frame wrote the depth: a later fill extrusion keeps it, and the fog stays off what is nearer than the ground.)
+        return cleared;
     };
     // (What the pictures of the ground tiles show of the custom layers, see `Renderer.custom`.)
     draw.revision = () => { let r = ''; for (const [id, layer] of added) if (layer.renderToTerrainTile) r += `|${id}:${layer.terrainTileRevision ?? 0}`; return r; };
