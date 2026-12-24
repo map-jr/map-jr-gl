@@ -120,3 +120,18 @@ test('glyph files: without a network, the glyphs that were used stay and the can
         assert.equal(pixel(await draw(code(0x50, 1))), code(0x50, 1) % 251, 'the used glyph is still that of the file');
     } finally { clock.mock.restore(); timers.mock.restore(); }
 });
+
+// A stack that starts with a generic CSS family is drawn by the browser (#5098).
+test('glyph files: a stack that starts with a generic family requests no file and does not wait', () => {
+    const {atlas, requests} = setup();
+    atlas.warm([['system-ui Bold'], ['serif Bold Italic']]);
+    for (const stack of ['system-ui Bold', 'monospace,Noto Sans Regular', 'serif Bold Italic']) {
+        const g = atlas.glyph('A', `400|x|${stack}`);
+        assert.ok(!g.file && g.w > 0, `${stack} is drawn with the canvas`);
+    }
+    assert.deepEqual(requests, []);
+    assert.equal(atlas.loading, 0);
+    assert.equal(atlas.waiting, false);
+    atlas.glyph('A', '400|Noto Sans|Noto Sans Regular,system-ui');
+    assert.deepEqual(requests, [0], 'a stack that only ends with a generic family requests its file');
+});

@@ -15,7 +15,7 @@ import {type SVGParts, type SVGScene, HILLSHADE, svgParts, joinSVG, cleanCredits
 import type {DemEncoding} from './tiles/elevation.ts';
 import {type Shared, mergeSchemes, sharedFetch} from './server/schemes.ts';
 import {fontFaceRules} from './server/font-face.ts';
-import {fontFaces, splitFontKey, type FontFaces, type FontSource} from './style/resolve.ts';
+import {fontFaces, splitFontKey, startsGeneric, type FontFaces, type FontSource} from './style/resolve.ts';
 import {imageCredits} from './server/image-credits.ts';
 import {controlsParts, darkScope, textKey} from './server/server-controls.ts';
 import {ATTRIBUTES, VIEW_FIELDS, attributeOf, readAttribute} from './page/element-attributes.ts';
@@ -1323,7 +1323,7 @@ class NotingShaper extends EstimateShaper {
     }
     exact(ch: string, font: string) {
         const code = ch.codePointAt(0)!, stack = splitFontKey(font)[2], key = stack + '|' + (code >> 8);
-        if (!stack || this.face(stack, code)) return;
+        if (!stack || this.face(stack, code) || startsGeneric(stack)) return;
         let f = this.files.get(key);
         if (!f) {
             const url = this.glyphs?.replace('{fontstack}', encodeURIComponent(stack)).replace('{range}', `${code >> 8 << 8}-${(code >> 8 << 8) + 255}`);
@@ -1334,7 +1334,7 @@ class NotingShaper extends EstimateShaper {
     /** Notes the file 0-255 of a font stack, which the map requests at its start (`GlyphAtlas.warm`). */
     note(names: unknown) {
         const stack = Array.isArray(names) ? names.join(',') : String(names);
-        if (this.face(stack, 0, 255)) return;
+        if (this.face(stack, 0, 255) || startsGeneric(stack)) return;
         if (!this.files.has(stack + '|0')) this.files.set(stack + '|0', [stack, 0, undefined, this.glyphs?.replace('{fontstack}', encodeURIComponent(stack)).replace('{range}', '0-255')]);
     }
 }
