@@ -1,4 +1,4 @@
-// Prints the bytes (gzip) of each built file. Fails when the download of a map is more than 42% of what MapLibre GL JS
+// Prints the bytes (gzip) of each built file. Fails when the download of a map is more than 46% of what MapLibre GL JS
 // downloads, or when another built file is larger than its ceiling. Run after `pnpm build`.
 // The size of the library is one of its main advantages.
 import {gzipSync} from 'node:zlib';
@@ -22,10 +22,11 @@ const engine = engines.reduce((a, b) => shared(b) > shared(a) ? b : a);
 for (const f of compat) engine.delete(f); // the page has these already when it loads the engine
 
 // The limit of the download: what a page with a map downloads, the page script up front and the worker file together,
-// is at most 42% of what MapLibre GL JS downloads (its page script, its worker and its CSS), and the check fails above
+// is at most 46% of what MapLibre GL JS downloads (its page script, its worker and its CSS), and the check fails above
 // it (#2595). The limit only catches an accident, such as a dependency in the bundle. Both numbers are computed from the
 // MapLibre GL JS that is installed. The owner dropped the target of a third of MapLibre GL JS on 2026-12-11 in #2255.
-// The owner raised the limit from 40% to 42% on 2026-12-16 in #4757, when the download on Node 24 was 7 bytes over the old limit.
+// The owner raised the limit from 40% to 42% on 2026-12-16 in #4757, when the download on Node 24 was 7 bytes over the old limit,
+// and to 46% on 2026-12-24 in #5189: MapLibre GL JS 6.23.0 is about 9% smaller, and 46% of it is about what 42% of 6.21.0 was (192.1 and 191.5 KB).
 // Every pull request still says what it adds and keeps that small (CLAUDE.md, "Size").
 // A fast time to idle comes before the size of the files that load up front, so do not move code that a usual map
 // needs to a file that loads on demand only to save bytes.
@@ -44,7 +45,7 @@ const chunkName = f => f.slice('map-jr-gl-'.length, -'-XXXXXXXX.js'.length);
 const hasOwnLine = f => /^map-jr-gl-(geojson|query|sync-query)-/.test(f);
 const onDemandChunks = distJs.filter(f => isChunk(f) && !loadedWithEntries.has(f) && !hasOwnLine(f));
 const unknownChunks = onDemandChunks.filter(f => !KNOWN_CHUNKS.has(chunkName(f)));
-const worker = gz(['map-jr-gl-worker.js']), line = maplibre * 0.42;
+const worker = gz(['map-jr-gl-worker.js']), line = maplibre * 0.46;
 // The limit of the compat download is the limit of the main entry plus 9.5 KB (the owner, 2026-12-10, #4130), the
 // compat-only page script as #3171 measured it (9,500 bytes gzip, rounded up to the next 0.5 KB). #3171 found no part
 // of it that can load on demand without breaking a synchronous API of MapLibre GL JS. 11 KB: the owner's decision of
@@ -153,4 +154,4 @@ const cameraExtra = readdirSync('dist').filter(f => /^map-jr-gl-(globe|reproject
     .flatMap(f => [...withStaticImports(f)].filter(g => g !== f && !pages.has(g) && !/^map-jr-gl-flat-of-[\w-]{8}\.js$/.test(g)).map(g => [f, g]));
 for (const [f, g] of cameraExtra) console.error(`FAIL  ${f} imports ${g} when it loads: the page loads it for the camera of the projection. Import types only from the engine, and let the renderer pass what the drawing needs.`);
 if (cameraExtra.length) process.exit(1);
-if (!ok) { console.error('The built library is larger than a limit. Make it smaller. The limit of the download is 42% of MapLibre GL JS; a change of a limit or of a ceiling needs the owner.'); process.exit(1); }
+if (!ok) { console.error('The built library is larger than a limit. Make it smaller. The limit of the download is 46% of MapLibre GL JS; a change of a limit or of a ceiling needs the owner.'); process.exit(1); }

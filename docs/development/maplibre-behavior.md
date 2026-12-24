@@ -718,7 +718,7 @@ One difference stays: `extend()` replaces the corners of the bounds with new `Ln
 
 ### The root property `sky`, `setSky`, `getSky`
 
-- MapLibre GL JS draws a gradient above the horizon, fog on 3D terrain, and the atmosphere around the globe. The values can change with a transition.
+- MapLibre GL JS draws a gradient above the horizon, fog on the ground (since 6.22 also without 3D terrain and on the globe), and the atmosphere around the globe. The values can change with a transition.
 - **This library:** In Mercator, the map draws the gradient from `sky-color` to `horizon-color` above the horizon (`sky-horizon-blend`), and on 3D terrain the fog (`fog-color`, `fog-ground-blend`, `horizon-fog-blend`) above a pitch of 60, as MapLibre GL JS does. The values can be zoom functions and expressions with global state. A change of the values takes effect with no transition. On the globe the map draws the sky as MapLibre GL JS 6.17 does: the gradient starts at the edge of the sphere instead of the horizon of Mercator, in proportion to the change from Mercator to the globe, and it is drawn only where a ray passes through the atmosphere, with the opacity 1 - `atmosphere-blend`. As in MapLibre GL JS, the globe draws no fog on 3D terrain while the change to the globe is above 0. Over the globe it draws the atmosphere as MapLibre GL JS does: the scattering of the light of the sun, whose direction comes from the `position` and `anchor` of `light`, with the opacity `atmosphere-blend` (default 0.8) times the change from Mercator to the globe, fading out as the camera comes within 1 000 km of the ground. A style with no `sky` draws no atmosphere, as in MapLibre GL JS. The 14 render tests of `atmosphere-blend` and `projection/globe/atmosphere` match. The `sky` also takes `space-color`, `star-intensity` and `milky-way-intensity`, three properties that MapLibre GL JS does not have. On the globe they fill the space around the sphere and draw stars and the Milky Way there, and in Mercator they do the same above the horizon, behind the gradient of `sky-color` and `horizon-color` (see [`sky`](../reference/description.md#sky)); the server renderer draws none of them. The server renderer draws the gradient from `sky-color` to `horizon-color` above the horizon of a view with pitch, with `sky-horizon-blend`, and draws no fog (`fog-color`, `fog-ground-blend`, `horizon-fog-blend`). On the globe it draws no sky and draws the atmosphere with the colors of the map averaged around the globe (see [server.md](../reference/server.md#small-differences-from-the-map)). `setSky` replaces the `sky` of the style, and `setSky(null)` removes it. `getSky` returns the `sky` of the style, `undefined` when the style has none, and `null` after `setSky(null)`, as in MapLibre GL JS. In `@map-jr/map-jr-gl`, the field [`sky`](../reference/description.md#sky) of the description replaces the `sky` of the style, and so do the fields [`light`](../reference/description.md#light) and [`transition`](../reference/description.md#transition) for the root properties of the same names.
 
 ### Custom layers
@@ -743,12 +743,12 @@ One difference stays: `extend()` replaces the corners of the bounds with new `Ln
 
 ### `fill-extrusion-roof-color`
 
-- **MapLibre GL JS:** MapLibre GL JS 6.21 bundles the style specification 27.0.0, which does not have the property. Its validator reports it as an unknown property, and the roofs have `fill-extrusion-color`.
+- **MapLibre GL JS:** MapLibre GL JS 6.23 accepts the property and does not draw it: the roofs have `fill-extrusion-color`.
 - **This library:** The property of the style specification 27.1.0 colors the roofs of a `fill-extrusion` layer, and the walls keep `fill-extrusion-color`. It takes a color, an expression of the zoom or of the feature, and a transition (`fill-extrusion-roof-color-transition`). Unset, the roofs have `fill-extrusion-color`. With `fill-extrusion-pattern` the property has no effect, and the roofs show the image. The roof gets the light of the layer and the opacity of `fill-extrusion-opacity`, as `fill-extrusion-color` does. The server renderer draws the footprint in `fill-extrusion-color`.
 
 ### `fill-extrusion-roof-shape`, `fill-extrusion-roof-direction` and `fill-extrusion-roof-height`
 
-- **MapLibre GL JS:** MapLibre GL JS 6.21 bundles the style specification 27.0.0, which does not have the properties. Its validator reports them as unknown properties, and the roofs stay flat.
+- **MapLibre GL JS:** MapLibre GL JS 6.23 accepts the properties and does not draw them: the roofs stay flat.
 - **This library:** The properties of the style specification 27.1.0 give each building of a `fill-extrusion` layer a roof. The specification marks them as experimental (see [maplibre-style-spec#2013](https://github.com/maplibre/maplibre-style-spec/issues/2013)), so their names or meaning can change in a later version of the specification, and this library then follows. The roof is inside `fill-extrusion-height`: the height is the top of the roof, and the eaves are lower. The roof faces take `fill-extrusion-roof-color` and the light of the layer.
 
   | Property | Values | Unset |
@@ -791,7 +791,9 @@ Properties:
 - Text along a line on the ground of the globe (`text-pitch-alignment` `map`, the default along a line) whose line reaches behind the horizon. As in MapLibre GL JS the label is placed when some of its glyphs are in front of the horizon, and it takes space with the longest run of glyphs in front. MapLibre GL JS cuts each glyph at the plane of the horizon. This library leaves out each glyph whose center is behind the horizon, and draws the others whole. Text along a line on the screen (`viewport`) is hidden when one of its glyphs is behind the horizon, as in MapLibre GL JS.
 - `symbol-z-order` sorts the symbols within each tile by the y of their anchor in the tile, turned with the map, as MapLibre GL JS does. The order is found at each placement (about four times a second while the map moves), so it can lag behind a map that rotates. Icons without text that always show (`icon-allow-overlap` with no `text-field`, at a point) keep their order while the map turns, and are sorted again in the first frame after the turn.
 - `symbol-avoid-edges` has no effect, as in MapLibre GL JS 6.17, which does not read it. The development build of the main API warns one time for each layer that has it.
-- `fill-extrusion-ambient-occlusion-wall-intensity`, `-wall-radius`, `-ground-intensity` and `-ground-radius` of the style specification 27.3.0 have no effect, and the map draws no ambient occlusion. The development build of the main API warns one time for each layer and property.
+- `fill-extrusion-ambient-occlusion-wall-intensity`, `-wall-radius`, `-ground-intensity` and `-ground-radius` of the style specification 27.3.0 have no effect, and the map draws no ambient occlusion. MapLibre GL JS 6.23 draws the two `-wall-` properties and not the two `-ground-` properties. The development build of the main API warns one time for each layer and property.
+- `heatmap-geometry-mode` of the style specification 27.5.0 has no effect, as in MapLibre GL JS 6.23, which accepts the property and draws each vertex as a point. The development build of the main API warns one time for each layer that has `line` or `polygon`.
+- The light properties `ambient-color` and `ambient-intensity` of the style specification 27.6.0 have no effect. MapLibre GL JS 6.23 draws them. The development build of the main API warns one time for each of them.
 - The light property `shadow-intensity` of the style specification 27.3.0 has no effect, and the map draws no shadows. The development build of the main API warns one time for each map whose light has it.
 - The root property `centerAltitude` of a style has no effect, as in MapLibre GL JS 6.17, which does not read it. The development build of the main API warns one time for each map whose style has it.
 - The source property `volatile` has no effect, as in MapLibre GL JS 6.17, which does not read it. The development build of the main API warns one time for each source that has `volatile: true`.
@@ -848,21 +850,21 @@ A globe uses the tile cover of this library, which can choose other tiles at the
 Without them, the default values of MapLibre GL JS apply (9.314 and 3). The parameters stay with the source ID when the style changes, while MapLibre GL JS drops them with a new source object. `coveringTiles` does not use them.
 
 <!-- api:start -->
-The table counts the 139 public methods of the MapLibre `Map` class in the entry `@map-jr/map-jr-gl/maplibre-compat`. The lists below it have the names.
+The table counts the 141 public methods of the MapLibre `Map` class in the entry `@map-jr/map-jr-gl/maplibre-compat`. The lists below it have the names.
 
 | Methods of `Map` | Number | Share |
 |---|---:|---:|
-| Available | 139 | 100.0% |
+| Available | 139 | 98.6% |
 | Accepted, with no effect | 0 | 0.0% |
-| Not available | 0 | 0.0% |
-| Only in this library | 21 |  |
-| Internal to MapLibre GL JS, not counted | 17 |  |
+| Not available | 2 | 1.4% |
+| Only in this library | 22 |  |
+| Internal to MapLibre GL JS, not counted | 15 |  |
 
 - **Available:** `addControl`, `addImage`, `addLayer`, `addSource`, `addSprite`, `areTilesLoaded`, `calculateAnchoredCameraOptions`, `calculateCameraOptionsFromCameraLngLatAltRotation`, `calculateCameraOptionsFromTo`, `cameraForBounds`, `coveringTiles`, `easeTo`, `fire`, `fitBounds`, `fitScreenCoordinates`, `flyTo`, `getAnisotropicFilterPitch`, `getBearing`, `getBounds`, `getCameraTargetElevation`, `getCanvas`, `getCanvasContainer`, `getCenter`, `getCenterClampedToGround`, `getCenterElevation`, `getContainer`, `getFeatureState`, `getFilter`, `getFontFaces`, `getGlobalState`, `getGlyphs`, `getImage`, `getLayer`, `getLayersOrder`, `getLayoutProperty`, `getLight`, `getMaxBounds`, `getMaxPitch`, `getMaxZoom`, `getMinPitch`, `getMinZoom`, `getPadding`, `getPaintProperty`, `getPitch`, `getPixelRatio`, `getProjection`, `getRenderWorldCopies`, `getRoll`, `getSky`, `getSource`, `getSprite`, `getStyle`, `getStyleUrl`, `getTerrain`, `getTransformRequest`, `getVerticalFieldOfView`, `getZoom`, `getZoomSnap`, `hasControl`, `hasImage`, `isMoving`, `isRotating`, `isSourceLoaded`, `isStyleLoaded`, `isZooming`, `jumpTo`, `listImages`, `listens`, `loadImage`, `loaded`, `moveLayer`, `off`, `on`, `once`, `panBy`, `panTo`, `project`, `queryRenderedFeatures`, `querySourceFeatures`, `queryTerrainElevation`, `redraw`, `refreshTiles`, `remove`, `removeControl`, `removeFeatureState`, `removeImage`, `removeLayer`, `removeSource`, `removeSprite`, `resetNorth`, `resetNorthPitch`, `resize`, `rotateTo`, `setAnisotropicFilterPitch`, `setBearing`, `setCenter`, `setCenterClampedToGround`, `setCenterElevation`, `setEventedParent`, `setFeatureState`, `setFilter`, `setFontFaces`, `setGlobalStateProperty`, `setGlyphs`, `setLayerZoomRange`, `setLayoutProperty`, `setLight`, `setMaxBounds`, `setMaxPitch`, `setMaxZoom`, `setMinPitch`, `setMinZoom`, `setMissingStyleImageResolver`, `setPadding`, `setPaintProperty`, `setPitch`, `setPixelRatio`, `setProjection`, `setRenderWorldCopies`, `setRoll`, `setSky`, `setSourceTileLodParams`, `setSprite`, `setStyle`, `setTerrain`, `setTransformCameraUpdate` (with `renderer: 'main'`), `setTransformConstrain`, `setTransformRequest`, `setVerticalFieldOfView`, `setZoom`, `setZoomSnap`, `snapToNorth`, `stop`, `triggerRepaint`, `unproject`, `updateImage`, `zoomIn`, `zoomOut`, `zoomTo`
 - **Accepted, with no effect** (a value that the library cannot do gives one warning): none
-- **Only in this library:** `addFonts`, `animating`, `getAttributions`, `getTransformForUpdate`, `inView`, `isLocationOccluded`, `isPitching`, `isRolling`, `overlaid`, `preload`, `preloadView`, `queryElevation`, `queryFeatures`, `querySource`, `setCursor`, `setLoadingGrid`, `setScaleFactor`, `setStyleRoot`, `shownLng`, `toBlob`, `turnPending`
-- **Not available:** none
-- **Internal to MapLibre GL JS, not counted** (the declaration tags the method `@internal`, or only the class `Camera` has it, which the package does not export): `applyStateChange`, `applyUpdatedState`, `cameraForScreenBox`, `captureRotationPivot`, `followTerrain`, `getStateForUpdate`, `holdElevation`, `isHoldingElevation`, `isPitching`, `isRolling`, `migrateProjection`, `moveCenterOntoTerrain`, `orbitRotationPivot`, `putCenterBackOnTerrain`, `releaseElevation`, `setConstrainOverride`, `setProjectionTransition`
+- **Only in this library:** `addFonts`, `animating`, `getAttributions`, `getTransformForUpdate`, `inView`, `isLocationOccluded`, `isPitching`, `isRolling`, `overlaid`, `preload`, `preloadView`, `queryElevation`, `queryFeatures`, `querySource`, `setCursor`, `setLoadingGrid`, `setScaleFactor`, `setStyleRoot`, `shownLng`, `sourceBase`, `toBlob`, `turnPending`
+- **Not available:** `getZoomSnapOffset`, `setZoomSnapOffset`
+- **Internal to MapLibre GL JS, not counted** (the declaration tags the method `@internal`, or only the class `Camera` has it, which the package does not export): `applyStateChange`, `applyUpdatedState`, `cameraForScreenBox`, `captureRotationPivot`, `followTerrain`, `getStateForUpdate`, `holdElevation`, `isHoldingElevation`, `isPitching`, `isRolling`, `migrateProjection`, `orbitRotationPivot`, `releaseElevation`, `setConstrainOverride`, `setProjectionTransition`
 <!-- api:end -->
 
 ## Source methods
@@ -918,7 +920,7 @@ In the compat entry (`@map-jr/map-jr-gl/maplibre-compat`), call `map.setStyle()`
 
 ## Types
 
-The entry `@map-jr/map-jr-gl/maplibre-compat` exports types under the names of MapLibre GL JS 6.21 (`src/compat/compat-types.ts`). Each type describes what this library accepts, so a type can have fewer members than the type of MapLibre GL JS. The row "TypeScript types" in [What is different](#what-is-different) describes the event, source and style types.
+The entry `@map-jr/map-jr-gl/maplibre-compat` exports types under the names of MapLibre GL JS 6.23 (`src/compat/compat-types.ts`). Each type describes what this library accepts, so a type can have fewer members than the type of MapLibre GL JS. The row "TypeScript types" in [What is different](#what-is-different) describes the event, source and style types.
 
 These types differ from MapLibre GL JS:
 

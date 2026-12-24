@@ -422,11 +422,9 @@ if (window.trustedTypes) {
 An import of one of these names fails in your build:
 
 <!-- exports:start -->
-**A type here, not a value** (9): `ErrorEvent`, `MapBoxZoomEvent`, `MapContextEvent`, `MapLibreEvent`,
-`MapMovementEvent`, `MapProjectionEvent`, `MapSourceDataEvent`, `MapStyleDataEvent`, `MapStyleImageMissingEvent`.
+**A type here, not a value** (9): `ErrorEvent`, `MapBoxZoomEvent`, `MapContextEvent`, `MapLibreEvent`, `MapMovementEvent`, `MapProjectionEvent`, `MapSourceDataEvent`, `MapStyleDataEvent`, `MapStyleImageMissingEvent`.
 
-**Not exported** (9): `FullscreenEvent`, `GeolocateErrorEvent`, `GeolocatePositionEvent`, `MapStyleLoadEvent`,
-`MapTerrainEvent`, `MarkerClickEvent`, `MarkerDragEvent`, `PopupEvent`, `getGlobalDispatcher`.
+**Not exported** (9): `FullscreenEvent`, `GeolocateErrorEvent`, `GeolocatePositionEvent`, `MapStyleLoadEvent`, `MapTerrainEvent`, `MarkerClickEvent`, `MarkerDragEvent`, `PopupEvent`, `getGlobalDispatcher`.
 
 <!-- exports:end -->
 
