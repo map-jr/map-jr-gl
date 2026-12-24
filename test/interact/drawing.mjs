@@ -54,11 +54,11 @@ export default async function drawing({page, mode}) {
                 const ml = lib === 'ml', mod = await import(ml ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
                 if (ml) mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
                 const el = window.fog5190El = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:400px;z-index:1000;background:#fff'}));
-                const {globe, wide, model, later, ...camera} = view, [lng, lat] = camera.center, u = 90 / 2 ** camera.zoom;
+                const {globe, wide, bare, model, later, ...camera} = view, [lng, lat] = camera.center, u = 90 / 2 ** camera.zoom;
                 const square = (x, y, w) => ({type: 'geojson', data: {type: 'Polygon', coordinates: [[[x, y], [x + w, y], [x + w, y + w], [x, y + w], [x, y]]]}});
                 const style = {version: 8, ...globe && {projection: {type: globe}}, sky: {'sky-color': '#199ef3', 'horizon-color': '#f0f8ff', 'fog-color': '#ff8800', 'fog-ground-blend': fog ? 0.2 : 1, 'horizon-fog-blend': 0.6},
                     sources: {tower: square(lng - u / 2, lat + u, u / 2), field: wide ? square(lng - 80 * u, lat - 80 * u, 160 * u) : square(lng + u / 2, lat, u)}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#cfe8c0'}},
-                        {id: 'tower', type: 'fill-extrusion', source: 'tower', paint: {'fill-extrusion-color': '#8844cc', 'fill-extrusion-height': u * 111000}}, {id: 'field', type: 'fill', source: 'field', paint: {'fill-color': '#4a8f4a'}}]};
+                        {id: 'tower', type: 'fill-extrusion', source: 'tower', paint: {'fill-extrusion-color': '#8844cc', 'fill-extrusion-height': u * 111000}}, {id: 'field', type: 'fill', source: 'field', paint: {'fill-color': '#4a8f4a'}}].slice(0, bare ? 1 : 3)};
                 const map = window.fog5190 = new mod.Map({container: el, style, attributionControl: false, maxPitch: 85, ...ml ? {} : {renderer}, ...camera});
                 const settled = () => new Promise(r => { map.once('idle', () => r(true)); setTimeout(() => r(false), 30000); });
                 let idle = await settled();
@@ -103,9 +103,8 @@ export default async function drawing({page, mode}) {
         const fogs = {};
         try {
             for (const [name, view] of [['flat', {center: [0, 0], zoom: 12, pitch: 75}], ['turned', {center: [0, 40], zoom: 5, pitch: 66, bearing: 30, roll: 10}], ['globe', {center: [0, 0], zoom: 8, pitch: 70, globe: 'globe'}],
-                // (Near the ground: the cells of the grid of the globe lie deeper under the sphere than this camera is above it.
-                // The wide field covers the ground, because the background has holes there.)
-                ['near', {center: [8.5417, 47.3769], zoom: 16, pitch: 78, globe: 'vertical-perspective', wide: true}]]) {
+                // (Near the ground: cells of tiles of zoom 5 lie deeper under the sphere than this camera is above it.)
+                ['near', {center: [8.5417, 47.3769], zoom: 16, pitch: 78, globe: 'vertical-perspective'}]]) {
                 // (`sky`: the pixels that differ without fog too. In WebKit on Linux MapLibre GL JS draws another sky above the globe
                 // than in Chromium, 15% to 18% of the picture, and this library does not. They are no fault of the fog.)
                 const ml = await fogShot('ml', view, true), clear = await fogShot('ml', view, false), ours = await fogShot('mjr', view, false);
@@ -124,7 +123,15 @@ export default async function drawing({page, mode}) {
             // On the globe the depth of the sphere comes with such a layer, and the fog must not fight it: a wall behind the camera changes nothing.
             const globe = {center: [8.5417, 47.3769], zoom: 8, pitch: 75, globe: 'vertical-perspective', wide: true};
             fogs.sphere = {off: apart(await fogShot('mjr', globe, true), await fogShot('mjr', {...globe, model: {before: 'field', at: [0, 0.01, -60, 0]}}, true))};
+            // The background covers the ground at a high zoom too (#5223): the first view needs small cells of the grid, and in
+            // the last one the camera is 2 m above the ground, where rounding decided the side of the horizon.
+            for (const [center, zoom, pitch] of [[[8.5417, 47.3769], 16, 78], [[8.5417, 0], 18, 85], [[8.5417, 60], 20, 85]]) {
+                const view = {center, zoom, pitch, globe: 'vertical-perspective', bare: true};
+                (fogs.ground ??= []).push(apart(await fogShot('ml', view, false), await fogShot('mjr', view, false)));
+            }
         } catch (e) { fogs.error = String(e); }
+        check(`[${mode}] vertical-perspective: the background covers the ground at zoom 16 to 20 and a high pitch, as in MapLibre GL JS (#5223)`,
+            !fogs.error && fogs.ground.every(off => off < (browserName === 'webkit' ? 25 : 2)), JSON.stringify(fogs.error ?? fogs.ground));
         check(`[${mode}] sky: the fog without 3D terrain, flat and on the globe, is that of MapLibre GL JS (#5190)`,
             !fogs.error && ['flat', 'turned', 'globe', 'near'].every(k => fogs[k].fog > 10 && fogs[k].off < 2 && fogs[k].sky < (browserName === 'webkit' ? 25 : 2)) && fogs.setSky.off < 1 && fogs.setSky.before > 5 && fogs.model.off < 1 && fogs.modelUnderBuilding.off < 1 && fogs.sphere.off < 0.1, JSON.stringify(fogs));
     }

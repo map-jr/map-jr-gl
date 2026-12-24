@@ -965,9 +965,9 @@ export interface Scene {
     /**
      * The globe (#463), when the projection draws one at this zoom: the matrix from the unit sphere to clip space, the
      * plane of the horizon, how much of a globe (1) or of Mercator (0) is drawn, the cosine of the latitude of the
-     * center, the Mercator x of the center with the sine and cosine of its longitude, and the tiles of the background.
+     * center, and the Mercator x of the center with the sine and cosine of its longitude.
      */
-    globe?: {m: Float32Array; horizon: number[]; cam: number[]; rays: number[]; t: number; cosLat: number; lng: number[]; tiles: TileID[]};
+    globe?: {m: Float32Array; horizon: number[]; cam: number[]; rays: number[]; t: number; cosLat: number; lng: number[]};
 }
 
 /**
@@ -1892,8 +1892,8 @@ export class GLRenderer {
                 const c = color(L);
                 if (u) { this.fix(1, 1); this.fix(12, 1); this.setAll(u.u_color, c); this.setScreen(u.u_screen, NO_SCREEN); }
                 gl.bindVertexArray(this.globeGrid().vao);
-                const keys = new Set(this.globe.tiles.map(t => `${t.z}/${t.x}/${t.y}`));
-                for (const id of this.globe.tiles) {
+                const tiles = this.globeCode!.gridTiles(tr), keys = new Set(tiles.map(t => `${t.z}/${t.x}/${t.y}`));
+                for (const id of tiles) {
                     const px = 512 * 2 ** (Z - id.z), uu = u ?? place!(one, [px / EXTENT, 0, 0, 0, px / EXTENT, 0, id.x * px, id.y * px, 1])!;
                     this.placeTile(uu, id, tr.tileMatrix4(id));
                     // (The clip is wider than the tile on each side: the grid ends at the edges of the tile, and v_tile there
@@ -2392,7 +2392,7 @@ export class GLRenderer {
 
     /** Draws the tiles of the sphere with the program of `u`. */
     private drawSphere(u: Uniforms, tr: Transform, overlap = false) {
-        const tiles = this.globe!.tiles, keys = new Set(tiles.map(t => `${t.z}/${t.x}/${t.y}`));
+        const tiles = this.globeCode!.gridTiles(tr), keys = new Set(tiles.map(t => `${t.z}/${t.x}/${t.y}`));
         this.gl.bindVertexArray(this.globeGrid().vao);
         for (const id of tiles) { this.placeTile(u, id, tr.tileMatrix4(id)); this.globeCode!.drawGrid.call(this, id, keys, true, overlap); }
     }
