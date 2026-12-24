@@ -9932,13 +9932,16 @@ for (const [entry, renderer, first] of [['main API', 'worker'], ['main API', 'ma
 // an element larger than it (1400 x 700), smaller, and of other shapes, with a padding, on the globe, with the camera of the
 // style, and with `minZoom` and `maxZoom`, which limit the zoom of the image. A new size while the image shows follows the
 // image. An `update` with the same description and a new size after the hand-off keep the zoom. A map with the camera in the
-// URL and a map without a first view start at the zoom that they are given.
+// URL and a map without a first view start at the zoom that they are given. A map that is made in a hidden container
+// also shows what the image shows (#5179).
 for (const entry of ['main API', 'maplibre-compat']) {
     const page = await browser.newPage({viewport: {width: 1500, height: 800}});
     try {
         await page.goto(`${origin}/bench`);
         const {renderFirstView} = await import('../dist/server.js'), out = {};
         const center = [10, 20], zoom = 5, dot = [11, 20.5], more = Math.log2(1.75);
+        // (The render of 800 pixels shows the box at zoom 2.)
+        const hiddenBox = [[-70.3125, -1], [70.3125, 1]];
         const style = {version: 8, sources: {dot: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: dot}}}},
             layers: [{id: 'bg', type: 'background', paint: {'background-color': '#eeeeee'}}, {id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': 6, 'circle-color': '#123456'}}]};
         const cases = {
@@ -9950,6 +9953,8 @@ for (const entry of ['main API', 'maplibre-compat']) {
             // (Limits outside -2 to 22, which are the limits of the image.)
             deep: {size: [800, 400], want: 23, zoom: 23, maxZoom: 24}, far: {size: [800, 400], want: -3, zoom: -3, minZoom: -4, style: {...style, projection: {type: 'globe'}}},
             early: {size: [500, 300], then: [1400, 700], want: zoom + more},
+            // (A hidden container has no size, and it is shown while the image is up; #5179.)
+            hidden: {then: [1400, 700], want: zoom + more}, hiddenBox: {then: [1400, 700], want: 2 + more, bounds: hiddenBox}, hiddenGlobe: {then: [1400, 700], want: zoom + more, style: {...style, projection: {type: 'globe'}}},
             hash: {size: [1400, 700], want: 4, hash: '#4/20/10'}, none: {size: [1400, 700], want: zoom, bare: true},
             ...entry === 'main API' && {padding: {size: [1400, 700], want: zoom + more, padding: {left: 80, top: 40}}},
         };
@@ -9960,7 +9965,7 @@ for (const entry of ['main API', 'maplibre-compat']) {
                 history.replaceState(null, '', location.pathname + (c.hash ?? ''));
                 const size = ([w, h]) => { el.style.width = w + 'px'; el.style.height = h + 'px'; };
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:relative'}));
-                size(c.size);
+                if (c.size) size(c.size); else el.style.display = 'none';
                 if (!c.bare) el.innerHTML = html;
                 const main = entry === 'main API', lib = await import(main ? '/dist/map-jr-gl.js' : '/dist/map-jr-gl-maplibre-compat.js');
                 const camera = c.own ? {} : c.bounds ? {bounds: c.bounds} : {center, zoom: c.zoom ?? zoom}, rest = {style: c.style ?? given, ...c.maxZoom && {maxZoom: c.maxZoom}, ...c.minZoom && {minZoom: c.minZoom}, ...c.hash && {hash: true}, ...c.padding && {padding: c.padding}};
@@ -9969,11 +9974,12 @@ for (const entry of ['main API', 'maplibre-compat']) {
                 const zoomNow = () => main ? map.state.get().view.zoom : map.getZoom(), bounds = () => main ? map.state.get().view.bounds + '' : map.getBounds().toArray() + '';
                 const until = async f => { for (let i = 0; i < 300 && !f(); i++) await new Promise(r => setTimeout(r, 100)); return !!f(); };
                 const start = zoomNow();
+                if (!c.size) el.style.display = '';
                 if (c.then) { size(c.then); map.resize?.(); } // (The main API sees the new size in the next frame, long before the first image of the map.)
                 // (The image and the element are read in one task, while the image shows.)
-                const box = el.getBoundingClientRect(), r = el.querySelector('svg[data-map-jr-ssr] [fill="#123456"]')?.getBoundingClientRect();
+                const box = el.getBoundingClientRect(), r = el.querySelector('svg[data-map-jr-ssr] [fill="#123456"]')?.getBoundingClientRect(), image = !!el.querySelector('svg[data-map-jr-ssr]');
                 const loaded = await until(() => (main ? map.state.get().loaded : map.loaded()) && !el.querySelector('[data-map-jr-ssr]'));
-                const p = map.project(dot), o = {loaded, start, zoom: zoomNow(), off: r ? +Math.hypot(r.x + r.width / 2 - box.x - p.x, r.y + r.height / 2 - box.y - p.y).toFixed(1) : 0};
+                const p = map.project(dot), o = {loaded, image, start, zoom: zoomNow(), off: r ? +Math.hypot(r.x + r.width / 2 - box.x - p.x, r.y + r.height / 2 - box.y - p.y).toFixed(1) : 0};
                 if (c.after) {
                     if (main) { map.update({...description, initialView: {...camera}}); await new Promise(r => setTimeout(r, 300)); o.updated = zoomNow(); }
                     const before = bounds();
@@ -9986,8 +9992,8 @@ for (const entry of ['main API', 'maplibre-compat']) {
             }, [entry, html, c, style, center, zoom, dot]);
         }
         const near = (a, b) => Math.abs(a - b) < 1e-6;
-        check(`ssr with center and zoom (${entry}): the map starts at the view of the first view at each size of the element, and an update and a new size after the hand-off keep it (#5105)`,
-            Object.entries(cases).every(([k, c]) => out[k].loaded && near(out[k].zoom, c.want) && (c.maxZoom || c.minZoom || c.hash || out[k].off <= 2)) && near(out.larger.start, zoom + more) && out.none.start === zoom
+        check(`ssr with center and zoom (${entry}): the map starts at the view of the first view at each size of the element, and an update and a new size after the hand-off keep it (#5105, #5179)`,
+            Object.entries(cases).every(([k, c]) => out[k].loaded && (out[k].image || c.bare) && near(out[k].zoom, c.want) && (c.maxZoom || c.minZoom || c.hash || out[k].off <= 2)) && near(out.larger.start, zoom + more) && out.none.start === zoom
             && (entry !== 'main API' || near(out.larger.updated, zoom + more)) && out.larger.resized && near(out.larger.kept, zoom + more), JSON.stringify(out));
     } catch (e) { check(`ssr with center and zoom (${entry}): the test run was completed (#5105)`, false, String(e.message).split('\n')[0]); }
     await page.close();
