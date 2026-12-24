@@ -1476,7 +1476,8 @@ export function svgParts(s: SVGScene): SVGParts {
                 }
                 for (let f = 0; f < n; f++) {
                     const pf = pfs?.[b.pi ? b.pi[f] : 0];
-                    if (pfs && !pf) continue;
+                    // (A line of a fill-extrusion layer has walls and no roof, and the picture has no walls.)
+                    if (pfs && !pf || fill && b.closed?.[f]) continue;
                     const [col, a] = pf ? [pf, (b.opacity ? b.opacity[f] / 255 : 1) * opacity] : styleOf(f), w = fill ? 0 : b.width ? mix(b.width[f], b.width1?.[f], tw) : p.width.eval(zoom), outline = fill ? outlineOf(f) : '';
                     if (fill ? a <= 0 && !outline : a <= 0 && !L.ramp || w <= 0) continue;
                     // A line-cap of each feature goes on the path of the feature, and a cap of the layer on its group. The
