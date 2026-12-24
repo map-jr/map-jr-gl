@@ -1479,9 +1479,11 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
         made.svg = scopeIds(made.svg, idPrefix(made.svg));
         made.svg = `<div data-map-jr-ssr=""${scope} ${st('box', 'position:absolute;inset:0;overflow:hidden')}>${made.svg}</div>`;
     }
+    // The blends and the pixelated images of the SVG become classes too (#5101). A rule is written once.
+    if (o.nonce) made.svg = made.svg.replace(/ style="(mix-blend-mode|isolation|image-rendering):([a-z-]+)"/g, (_, name, value) => ' ' + st(value, `${name}:${value}`));
     // `html` is one `<style>` element with every rule, and then the markup. (Without a `nonce` the sheet is empty, and the positions are `style` attributes.)
     const result = (markup: string, more = ''): FirstViewResult => {
-        const css = sheet.join('') + rule + more;
+        const css = [...new Set(sheet)].join('') + rule + more;
         return {tiles, resources: made.resources, css, markup, html: (css ? `<style data-map-jr-ssr=""${o.nonce ? ` nonce="${escapeXML(o.nonce)}"` : ''}>${css}</style>` : '') + markup};
     };
     // The fonts of the style and of the options, as `@font-face` rules: the labels name their family, and the page loads the file.

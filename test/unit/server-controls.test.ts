@@ -155,6 +155,19 @@ test('renderFirstView with a nonce has no style attribute, so that style-src \'n
         // The box of the picture shares no class with the attribution, or its rule moves the attribution out of the map.
         assert.ok(!/class="[^"]*map-jr-ctrl-attrib[^"]*map-jr-ssr-box/.test(html) && !/\.map-jr-ssr-w\{position/.test(html));
     }
+    // Blended and pixelated raster tiles and the atmosphere of a globe are classes too (#5101).
+    const fetched = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhWpXlwAAAABJRU5ErkJggg==', 'base64'), {headers: {'content-type': 'image/png'}})) as typeof fetch;
+    try {
+        const raster = {version: 8, projection: {type: 'globe'}, sky: {'atmosphere-blend': 1}, sources: {r: {type: 'raster', tiles: ['http://localhost/{z}/{x}/{y}.png']}},
+            layers: [{id: 'r', type: 'raster', source: 'r', paint: {'raster-resampling': 'nearest', 'raster-layer-blend': 'multiply'}}]};
+        for (const projection of ['globe', 'mercator']) {
+            const {html} = await renderFirstView({...view, zoom: projection === 'globe' ? 1 : 4, style: {...raster, projection: {type: projection}} as any});
+            assert.doesNotMatch(html, /\sstyle=/);
+            for (const rule of ['mix-blend-mode:plus-lighter', 'mix-blend-mode:multiply', 'image-rendering:pixelated', ...projection === 'mercator' ? ['isolation:isolate'] : []])
+                assert.equal(html.split(`{${rule}}`).length, 2, `${projection}: ${rule}`);
+        }
+    } finally { globalThis.fetch = fetched; }
     // A colorScheme that is not one of the three is not written into the markup.
     const odd = (await renderFirstView({...view, colorScheme: 'x"><img src=x onerror=alert(1)>' as any})).html;
     assert.doesNotMatch(odd, /<img/);
