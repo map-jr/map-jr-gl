@@ -1186,7 +1186,7 @@ export class GLRenderer {
         }
         // (0x91B1 is COMPLETION_STATUS_KHR, which does not wait for the compile.)
         this.linkedAll ||= this.parallel && Object.values(this.programs).every(p => !p.shaders || this.gl.getProgramParameter(p.prog, 0x91B1));
-        for (const n in SHADERS) if ((this.linkedAll || this.parallel && !(n in BUILTIN) && n !== 'sky' && n !== 'fog') && !['lineStep', 'linePattern', 'patternOne', 'extrusionPattern', 'extrusionWalls', 'sphere', 'glyphRow', ...s.sky ? [] : ['sky', 'fog']].includes(n)) this.start(n as ProgramName);
+        for (const n in SHADERS) if ((this.linkedAll || this.parallel && !(n in BUILTIN) && n !== 'sky' && n !== 'fog') && !['lineStep', 'linePattern', 'patternOne', 'extrusionPattern', 'extrusionWalls', 'sphere', 'glyphRow', s.sky ? '' : 'sky', s.sky && s.sky['fog-ground-blend'] !== 1 ? '' : 'fog'].includes(n)) this.start(n as ProgramName);
         // (A map whose style has the globe and that shows Mercator at this zoom: the variants are linked when it zooms out.)
         if (this.linkedAll && s.tr.globe) this.linkGlobe(s.tr.globe);
     }
@@ -1695,7 +1695,7 @@ export class GLRenderer {
      * it). With `tile`, it draws into the picture of that ground tile, which is bound with the size `size`. `revision`
      * changes when the pictures of the ground tiles must be drawn again for the custom layers.
      */
-    custom?: ((id: string, s: Scene, tile?: TileID, size?: number, sphere?: () => void) => void) & {revision?: () => string};
+    custom?: ((id: string, s: Scene, tile?: TileID, size?: number, sphere?: () => void) => boolean | void) & {revision?: () => string};
 
     /** Draws the layers other than symbol layers, or only `only`, or the layers `from` to `to` (not `to` itself). */
     private drawLayers(s: Scene, tr: Transform, bySource: Map<string, RenderItem<GLTile>[]>, target: [number, number], pass: 'all' | 'ground' | 'buildings', only?: CompiledLayer, from = 0, to = s.layers.length) {
@@ -1861,7 +1861,7 @@ export class GLRenderer {
             // (A custom layer draws on the screen, also with 3D terrain and on the globe. On the globe it gets the matrices
             // of the globe, #1431. With 3D terrain, a layer that has `renderToTerrainTile` draws into the pictures of the
             // ground tiles instead, as in MapLibre GL JS; custom-layers.ts decides, #1787.)
-            if (L.type === 'custom') { this.custom?.(L.id, s, pass === 'ground' ? this.groundTile : undefined, target[0], () => this.sphereDepth(tr)); this.current = null; this.fixed = []; continue; }
+            if (L.type === 'custom') { if (this.custom?.(L.id, s, pass === 'ground' ? this.groundTile : undefined, target[0], () => this.sphereDepth(tr))) this.extrusionDepth = true; this.current = null; this.fixed = []; continue; }
             // (The code of the layer types heatmap, hillshade and color-relief loads on demand: until it is there, they are not drawn.)
             // (With 3D terrain a heatmap is drawn on the screen with the buildings, and not into the ground pictures, as in
             // MapLibre GL JS: see drawHeatmap.)
@@ -2271,7 +2271,7 @@ export class GLRenderer {
         this.current = null;
     }
 
-    /** True once a fill-extrusion layer of this frame has cleared the depth buffer. */
+    /** True once a fill-extrusion or '3d' custom layer of this frame has the depth buffer, which was cleared for it: later layers keep it. */
     private extrusionDepth = false;
     private uids = 0;
     /** The indices of the walls of buildings, four vertices each, for `quadCount` walls. */
@@ -2381,6 +2381,8 @@ export class GLRenderer {
         const u = this.use('sphere', tr);
         gl.colorMask(false, false, false, false);
         gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
+        // (Pushed back, or the fog, whose depth is that of the true sphere, loses to these cells in flecks near the horizon. The base state turns it off.)
+        gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(2, 2);
         this.drawSphere(u, tr, true);
         gl.colorMask(true, true, true, true);
     }
