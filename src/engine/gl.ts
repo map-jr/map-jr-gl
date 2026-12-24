@@ -794,25 +794,31 @@ SHADERS.sphere = [`${VS_COMMON}
 layout(location=0) in vec2 a_pos; void main() { gl_Position = toClip3D(a_pos, 0.0); }`, `out vec4 o; void main() { o = vec4(0.0); }`];
 // (The fog over the ground without 3D terrain, as MapLibre GL JS draws it: see `drawFog`.) In Mercator the quad of the screen: u_plane takes a
 // pixel to the ground, as (x, y, 1) / w in the units of a tile. 1 / w is linear on the screen, and so are the depth and the fog that come from it.
-// On the globe the grid of a tile: v_at has the line from the camera to the point and the depth of the buildings there (that depth in
-// gl_Position would cut the ground at the far plane of Mercator during the change to the globe), and v_w the distance in Mercator.
+// On the globe it is the quad of the screen too, and the ground is where the ray of the pixel (u_rays) meets the sphere. The grid of the tiles
+// (`globeMesh`) has flat cells of up to 0.35 degrees: from zoom 15 or so they lie deeper under the sphere than the camera is above it, which gives
+// them a wrong distance and clips them at the horizon. u_cam has the camera in radii and the square of the distance to the horizon, and u_halo.x
+// the scale of the depth. During the change to the globe the ground is no sphere, and the grid is drawn: v_at has the depth of the buildings there
+// (that depth in gl_Position would cut the ground at the far plane of Mercator) and the distance in Mercator.
 // u_fog has fog-ground-blend, horizon-fog-blend and the opacity; u_fogRange the near and the far distance of the fog (`fogRange`), and on the globe
 // the same two in radii; u_depth the depth range of the buildings.
 SHADERS.fog = [`${VS_COMMON}
-layout(location=0) in vec2 a_pos; uniform mat3 u_plane; uniform vec2 u_depth; out vec4 v_at; out float v_w;
+layout(location=0) in vec2 a_pos; uniform mat3 u_plane; uniform vec2 u_depth; out vec3 v_at;
 void main() {
 #ifdef GLOBE
-  v_at = vec4(toSphere(a_pos) + u_horizon.xyz / u_horizon.w, toClip3D(a_pos, 0.0).z); v_w = (u_matrix * vec4(unpole(a_pos), 0.0, 1.0)).w; gl_Position = toClip(a_pos);
+  if (u_globeness >= 1.0) { v_at = vec3(1.0); gl_Position = vec4(a_pos * 2.0 - 1.0, 0.0, 1.0); return; }
+  v_at = vec3(toClip3D(a_pos, 0.0).z, (u_matrix * vec4(unpole(a_pos), 0.0, 1.0)).w, 0.0); gl_Position = toClip(a_pos);
 #else
-  v_at = vec4(u_plane * vec3(a_pos, 1.0), 0.0); gl_Position = vec4(a_pos * 2.0 - 1.0, u_depth.x + u_depth.y * v_at.z, 1.0);
+  v_at = u_plane * vec3(a_pos, 1.0); gl_Position = vec4(a_pos * 2.0 - 1.0, u_depth.x + u_depth.y * v_at.z, 1.0);
 #endif
 }`, `
-uniform vec3 u_fog; uniform vec4 u_fogRange; uniform vec4 u_fogColor; uniform vec4 u_horizonColor; uniform vec4 u_clip; uniform float u_globeness; in vec4 v_at; in float v_w; out vec4 o;
+uniform vec3 u_fog; uniform vec4 u_fogRange; uniform vec4 u_fogColor; uniform vec4 u_horizonColor; uniform vec4 u_clip; uniform float u_globeness; uniform mat3 u_rays; uniform vec4 u_cam; uniform vec2 u_halo; uniform vec2 u_view; in vec3 v_at; out vec4 o;
 float at(vec2 r, float i) { return r.y / (r.y - r.x) * (1.0 - r.x * i); }
 void main() {
 #ifdef GLOBE
-  float f = mix(at(u_fogRange.xy, 1.0 / v_w), at(u_fogRange.zw, 1.0 / length(v_at.xyz)), u_globeness);
-  gl_FragDepth = 0.5 + 0.5 * v_at.w * gl_FragCoord.w;
+  vec3 q = u_rays * vec3(gl_FragCoord.x / u_halo.y, u_view.y - gl_FragCoord.y / u_halo.y, 1.0);
+  // (The ray misses the sphere where b or d is negative. i is 1 / the distance to the ground.)
+  float b = -dot(normalize(q), u_cam.xyz), d = b * b - u_cam.w, i = (b + sqrt(max(d, 0.0))) / u_cam.w, f = mix(at(u_fogRange.xy, 1.0 / v_at.y), at(u_fogRange.zw, i), u_globeness);
+  if (u_globeness < 1.0) gl_FragDepth = 0.5 + 0.5 * v_at.x * gl_FragCoord.w; else if (min(b, d) < 0.0) discard; else gl_FragDepth = 1.0 - u_halo.x * length(q) * i;
 #else
   float f = at(u_fogRange.xy, v_at.z);
   if (f > 1.0 || any(lessThan(v_at.xy, u_clip.xy * v_at.z)) || any(greaterThan(v_at.xy, u_clip.zw * v_at.z))) discard;
@@ -2444,19 +2450,28 @@ export class GLRenderer {
         const tr = s.tr, g = s.globe, gl = this.gl, v = skyValues(s.sky!, tr.zoom, tr.pitch), u = this.use('fog', tr), a = g ? risen(g.cam) : 0;
         const range: number[] = tr.fogRange(), color = (c: number[]) => [c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3]];
         // (The fog of the globe starts at the distance of the map center and ends at the horizon. It fades as the camera rises.)
-        if (g) { const c = tr.cameraDistance * 2 * Math.PI * g.cosLat / tr.worldSize, h = Math.sqrt(Math.max(Math.hypot(...g.cam) ** 2 - 1, 1e-12)); range.push(Math.min(c, h), c < h ? h : 2 * h); }
+        if (g) {
+            const c = tr.cameraDistance * 2 * Math.PI * g.cosLat / tr.worldSize, q = Math.max(Math.hypot(...g.cam) ** 2 - 1, 1e-15), h = Math.sqrt(q);
+            range.push(Math.min(c, h), c < h ? h : 2 * h);
+            gl.uniformMatrix3fv(u.u_rays!, false, g.rays);
+            this.set(u.u_cam, g.cam[0], g.cam[1], g.cam[2], q);
+            // (The depth of `toClip3D` is 1 - 0.0005 · u_globe[3].w / w, and w is the distance along the view times the length of the last row of u_globe.)
+            this.set(u.u_halo, 0.00025 * g.m[15] / Math.hypot(g.m[3], g.m[7], g.m[11]), this.canvas.height / tr.height);
+        }
         this.set(u.u_fog, v.ground, Math.min(v.horizonFog, 0.999), v.opacity * (g ? 1 - g.t + g.t * (1 - a) * (1 - v.atmosphere * a) : 1));
         this.set(u.u_fogRange, range[0], range[1], range[2] ?? 0, range[3] ?? 0);
         this.setAll(u.u_fogColor, color(v.fog)); this.setAll(u.u_horizonColor, color(v.horizon));
         if (this.extrusionDepth) { gl.enable(gl.DEPTH_TEST); gl.depthMask(false); }
         // (Without the back faces: during the change to the globe the ground folds over itself at the horizon.)
-        if (g) { gl.enable(gl.CULL_FACE); gl.cullFace(gl.FRONT); this.drawSphere(u, tr); gl.disable(gl.CULL_FACE); }
+        if (g && g.t < 1) { gl.enable(gl.CULL_FACE); gl.cullFace(gl.FRONT); this.drawSphere(u, tr); gl.disable(gl.CULL_FACE); }
         else {
-            const z = Math.max(0, Math.floor(tr.zoom)), n = 2 ** z, id = {z, x: Math.floor(tr.mx * n), y: Math.floor(tr.my * n), w: 0, key: ''}, W = this.canvas.width, H = this.canvas.height;
-            const m = screenToTile(tr.tileMatrix4(id), [W, H]), [near, far] = tr.depthRange();
-            gl.uniformMatrix3fv(u.u_plane!, false, m.map((q, i) => q * (i < 3 ? W : i < 6 ? H : 1)));
-            this.set(u.u_depth, (far + near) / (far - near), -2 * far * near / (far - near));
-            this.set(u.u_clip, tr.copies ? -1e12 : -id.x * EXTENT, -id.y * EXTENT, tr.copies ? 1e12 : (n - id.x) * EXTENT, (n - id.y) * EXTENT);
+            if (!g) {
+                const z = Math.max(0, Math.floor(tr.zoom)), n = 2 ** z, id = {z, x: Math.floor(tr.mx * n), y: Math.floor(tr.my * n), w: 0, key: ''}, W = this.canvas.width, H = this.canvas.height;
+                const m = screenToTile(tr.tileMatrix4(id), [W, H]), [near, far] = tr.depthRange();
+                gl.uniformMatrix3fv(u.u_plane!, false, m.map((q, i) => q * (i < 3 ? W : i < 6 ? H : 1)));
+                this.set(u.u_depth, (far + near) / (far - near), -2 * far * near / (far - near));
+                this.set(u.u_clip, tr.copies ? -1e12 : -id.x * EXTENT, -id.y * EXTENT, tr.copies ? 1e12 : (n - id.x) * EXTENT, (n - id.y) * EXTENT);
+            }
             gl.bindVertexArray(this.quad);
             gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         }
