@@ -4,6 +4,7 @@
 import {existsSync, readFileSync, readdirSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {CDN_URL, cdnFiles} from './cdn-urls.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const read = f => readFileSync(path.join(root, f), 'utf8');
@@ -118,11 +119,11 @@ for (const doc of [...docs, 'CLAUDE.md', 'CONTRIBUTING.md'].filter(f => existsSy
     once('check kind', [...m.matchAll(/kind === (\d+)\)/g)].map(x => x[1]));
 }
 
-// 8. A CDN URL (unpkg, jsdelivr) of the package in the documents and the examples names the version of package.json.
-for (const file of [...docs, ...readdirSync(path.join(root, 'examples'), {recursive: true}).map(f => 'examples/' + f.split(path.sep).join('/'))].filter(f => /\.(md|html|js|jsx|vue|svelte)$/.test(f))) {
+// 8. A CDN URL (unpkg, jsdelivr) of the package in the documents, the examples and the site names the version of package.json.
+for (const file of cdnFiles(root)) {
     read(file).split('\n').forEach((line, i) => {
-        for (const [url, version] of line.matchAll(/(?:unpkg\.com|cdn\.jsdelivr\.net\/npm)\/@map-jr\/map-jr-gl@([^/\s"'`)]+)/g)) {
-            if (version !== pkg.version) fail(`${file}:${i + 1}`, `the URL ${url} names version ${version}. Write @map-jr/map-jr-gl@${pkg.version}, the version of package.json.`);
+        for (const [url, , version] of line.matchAll(CDN_URL)) {
+            if (version !== pkg.version) fail(`${file}:${i + 1}`, `the URL ${url} names version ${version}. Run "node scripts/cdn-urls.mjs", which writes ${pkg.version}, the version of package.json.`);
         }
     });
 }

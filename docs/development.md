@@ -1168,6 +1168,10 @@ tag `v<version>`, and makes the release on GitHub. Nobody pushes a tag or makes 
    [Browser support](reference/browser-support.md) when the results of the browsers changed. The entry is written for a
    reader who decides whether to update: breaking changes first, then what is new, then what was fixed, each with a link
    to its pull request. The text of the section, without its heading, becomes the text of the release on GitHub.
+
+   After the change of the version, run `node scripts/cdn-urls.mjs`. It writes the new version into the CDN URLs of the
+   docs and prints each line that it changes. Then run `pnpm build && pnpm --dir website first-paint` (it needs the
+   network), and commit `website/app/assets/home-first-paint.html` when it changed.
 6. **Check the package** on that branch:
 
    ```bash
