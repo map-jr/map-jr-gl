@@ -584,8 +584,11 @@ try {
         while (!window.svelteApp && performance.now() - start0 < 10000) await new Promise(r => setTimeout(r, 20));
         const {log, set} = window.svelteApp, wait = ms => new Promise(r => setTimeout(r, ms));
         const until = async done => { const start = performance.now(); while (!done() && performance.now() - start < 10000) await wait(50); };
-        const map = log.maps[0], canvas = document.querySelector('#attached canvas');
+        const map = log.maps[0];
         await until(() => map?.state.get().loaded);
+        // (The canvas is taken after the load: where a worker cannot use WebGL, the map moves to the main thread while it
+        // starts, with a new canvas; #5208.)
+        const canvas = document.querySelector('#attached canvas');
         set('zoom', 13);
         await until(() => map.state.get().view.zoom === 13);
         set('other', 1);
