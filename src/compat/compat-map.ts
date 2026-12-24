@@ -310,7 +310,11 @@ export class Map extends CoreMap {
      * pass `__DEV__ ? text : ''`, so that the production build has no text.
      */
     private mistake(key: string, message: string) {
-        if (this.strict) throw withCode(new Error(__DEV__ ? message : `[map-jr-gl] E90 ${key} has no effect.`));
+        if (this.strict) {
+            // (An error of the constructor leaves the page no map to remove, and the core has started one: its context and its workers end here, #5234. The constructor sets `gesturing` after its last option.)
+            if (!this.gesturing) this.remove();
+            throw withCode(new Error(__DEV__ ? message : `[map-jr-gl] E90 ${key} has no effect.`));
+        }
         if (__DEV__ && !this.warned.has(key)) { this.warned.add(key); console.warn(message); }
     }
     private warned = new Set<string>();

@@ -73,7 +73,7 @@ export default async function compatWarnings({page, mode, canWorker}) {
             const own = warnings.splice(0).filter(w => w.startsWith('[map-jr-gl] '));
             const knownPlain = make({terrainSkirtLength: 'auto', localIdeographFontFamily: 'sans-serif', centerClampedToGround: true, strict: false});
             knownPlain.setStyle({version: 8, sources: {}, layers: []}, {localIdeographFontFamily: 'sans-serif'});
-            make({terrainSkirtLength: 'none'});
+            const noSkirt = make({terrainSkirtLength: 'none'});
             out.unknown = {own, plain: warnings.splice(0).length};
             // `fonts` and `addFonts()` take an object of font faces: an array warns once with the object to write, and an object does not (#2265).
             const fonts = make({fonts: [{family: 'Open Sans', src: '/x.woff2'}]});
@@ -82,7 +82,7 @@ export default async function compatWarnings({page, mode, canWorker}) {
             fontsGood.addFonts({'Open Sans': '/y.woff2'});
             out.fonts = {own: warnings.splice(0).filter(w => w.includes('E2265')), good: warnings.length};
             for (const x of [fonts, fontsGood]) { x.getContainer().remove(); x.remove(); }
-            for (const x of [unknown, knownPlain]) { x.getContainer().remove(); x.remove(); }
+            for (const x of [unknown, knownPlain, noSkirt]) { x.getContainer().remove(); x.remove(); }
             for (const x of [dragged, draggedPlain]) { x.getContainer().remove(); x.remove(); }
             projected.getContainer().remove(); projected.remove();
             // Options that the map does not have: one warning each, and an error with strict: true; the defaults of MapLibre GL JS give none (#5120).
@@ -119,6 +119,30 @@ export default async function compatWarnings({page, mode, canWorker}) {
             JSON.stringify(quiet.drag) === '[true,true,7,0,0]', JSON.stringify(quiet.drag));
         check('[main] maplibre-compat: maplibreLogo, trackResize, clickTolerance, reduceMotion, maxTileCacheSize and transformCameraUpdate warn once each and throw with strict: true, and their defaults do not (#5120)',
             quiet.absent.every(([k, n, named, code]) => n === 1 && named && code === (k === 'transformCameraUpdate' ? 'E5120' : 'E2145')) && quiet.absentDefaults.length === 0, JSON.stringify([quiet.absent, quiet.absentDefaults]));
+        // A map that strict: true refuses in the constructor is removed, because the page has no map to remove (#5234): it leaves no
+        // canvas in its container and makes no WebGL context, in both builds. (A map made after it has loaded, so the refused one had its time.)
+        const refused = await page.evaluate(async () => {
+            const out = {}, get = HTMLCanvasElement.prototype.getContext, made = new Set();
+            HTMLCanvasElement.prototype.getContext = function (kind, ...rest) { if (/webgl/.test(kind)) made.add(this); return get.call(this, kind, ...rest); };
+            try {
+                for (const build of ['.dev', '']) {
+                    const mod = await import(`/dist/map-jr-gl-maplibre-compat${build}.js`);
+                    const box = () => document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+                    const options = {renderer: 'main', attributionControl: false, strict: true, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}};
+                    const el = box(), other = box();
+                    made.clear();
+                    let threw = false;
+                    try { new mod.Map({...options, container: el, maplibreLogo: true}); } catch { threw = true; }
+                    const m = new mod.Map({...options, container: other});
+                    const loaded = await new Promise(r => { m.once('load', () => r(true)); setTimeout(() => r(false), 20000); });
+                    out[build || 'production'] = {threw, loaded, canvases: el.querySelectorAll('canvas').length, contexts: made.size, own: made.has(m.getCanvas())};
+                    m.remove(); el.remove(); other.remove();
+                }
+            } finally { HTMLCanvasElement.prototype.getContext = get; }
+            return out;
+        });
+        check('[main] maplibre-compat: a map that strict: true refuses in the constructor leaves no canvas and no WebGL context, in both builds (#5234)',
+            Object.values(refused).every(r => r.threw && r.loaded && r.canvases === 0 && r.contexts === 1 && r.own), JSON.stringify(refused));
         check('[main] maplibre-compat: fonts and addFonts() as an array warn once each with the object to write, and an object of font faces does not warn (#2265)',
             quiet.fonts.own.length === 2 && quiet.fonts.good === 0 && /E2265 new Map\(\): the option fonts: \[\{"family":"Open Sans".*\{"Open Sans": "https:\/\/example\.com\/open-sans\.woff2"\}/.test(quiet.fonts.own[0])
             && quiet.fonts.own[1].startsWith('[map-jr-gl] E2265 addFonts(): [{"family"'), JSON.stringify(quiet.fonts));
