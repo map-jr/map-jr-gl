@@ -47,7 +47,8 @@ export default async function elevationAndHash({page, mode, workerCan, decodes})
     // after the 5 s of the watch (#4836). The engine of a loaded runner starts about a second late. Here the page posts
     // the message that starts the engine, and each message after it, 1.5 s late, so that the hold ends after the watch has
     // asked its 5th question; the elevation tiles come after 6 s. The precondition, a first frame after 4.3 s, is checked
-    // apart. The check uses its own page, because after a move each later map of a page starts on the main thread (#4196).
+    // apart. On a loaded machine the first frame can take more than 15 s, so the check waits up to 60 s for it (#5227).
+    // The check uses its own page, because after a move each later map of a page starts on the main thread (#4196).
     if (mode === 'worker' && workerCan && decodes) {
         const own = await browser.newPage({viewport: {width: 600, height: 400}}), said = [];
         own.on('console', m => { if (/E798/.test(m.text())) said.push(m.text()); });
@@ -69,14 +70,14 @@ export default async function elevationAndHash({page, mode, workerCan, decodes})
             const t0 = performance.now(), m = new mod.Map({container: el, renderer: 'worker', attributionControl: false, center: [7.6586, 45.9763], zoom: 12.4, pitch: 60, style: {version: 8,
                 sources: {dem: {type: 'raster-dem', tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'], encoding: 'terrarium', tileSize: 512, maxzoom: 12}},
                 layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'relief', type: 'hillshade', source: 'dem'}], terrain: {source: 'dem', exaggeration: 1.5}}});
-            const first = await new Promise(r => { m.once('render', () => r(Math.round(performance.now() - t0))); setTimeout(() => r('no render within 15 s'), 15000); });
+            const first = await new Promise(r => { m.once('render', () => r(Math.round(performance.now() - t0))); setTimeout(() => r('no render within 60 s'), 60000); });
             // (The watch decides by its 10th second at the latest.)
             await new Promise(r => setTimeout(r, Math.max(2500, 11000 - (performance.now() - t0))));
             return {first, renderer: m.renderer};
         });
         await own.close();
         check(`[${mode}] a map with 3D terrain whose elevation tiles come after 6 s stays in the worker, also when its first frame comes after 5 s (#4836)`,
-            held.first >= 4300 && held.renderer === 'worker' && !said.length, (held.first >= 4300 ? '' : '(the precondition failed: no first frame after 4.3 s) ') + JSON.stringify({...held, said}));
+            held.first >= 4300 && held.renderer === 'worker' && !said.length, (held.first >= 4300 ? '' : '(the precondition failed: the first frame did not come between 4.3 s and 60 s) ') + JSON.stringify({...held, said}));
     }
     // setCenterElevation lasts after setCenterClampedToGround(false), as in MapLibre GL JS, and the engine keeps it (#897).
     // While the center is clamped, the call warns once and the center stays on the ground.
