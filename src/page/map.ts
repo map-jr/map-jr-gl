@@ -640,6 +640,8 @@ export class Map {
         // (A marker that was added before the style has its place in Mercator: the projection of the style moves it.)
         if (this.tr.proj !== MERCATOR) for (const place of this.overlays) place();
         if (this.removed) { giveBack(); return; }
+        // (A container that was hidden can have a size now. The engine starts with it: at no size it is done at once, and the first view goes before the observer reports the size, #5179.)
+        if (this.kept && !this.tr.width && this.container.clientWidth) this.resize();
         // (A change of the style during that step has its own result, which is newer. The engine gets it after its start.)
         if (restyled === this.restyled) this.resolved = first;
         this.warnUnsupported(this.resolved.unsupported);
@@ -1843,10 +1845,14 @@ export class Map {
         // The corners are kept as given (as MapLibre keeps them): a west edge east of the east edge crosses the antimeridian.
         const flat = bounds && (bounds instanceof LngLatBounds ? bounds.toArray().flat()
             : bounds.length === 4 ? bounds : [...LngLat.convert(bounds[0]).toArray(), ...LngLat.convert(bounds[1]).toArray()]);
+        const k = this.atStart() && this.container.querySelector('svg[data-map-jr-ssr]') && this.kept;
         this.tr.maxBounds = flat ? [flat[0], flat[1], flat[2], flat[3]] : null;
         // The engine clamps its own camera when it gets the limits. This clamps the copy here, so that `getCenter()` is right at once.
         this.tr.constrain();
-        return this.limits();
+        this.limits();
+        // (The server keeps the view of its render inside the box, and not that of the element, so the map takes the camera of the first view again, #5180.)
+        if (k) this.startAgain(k);
+        return this;
     }
     /** Returns the box that the map center stays in, or `null` when there is none. */
     getMaxBounds() { const b = this.tr.maxBounds; return b && {getWest: () => b[0], getSouth: () => b[1], getEast: () => b[2], getNorth: () => b[3], toArray: () => [[b[0], b[1]], [b[2], b[3]]]}; }
@@ -1876,16 +1882,22 @@ export class Map {
         this.post({type: 'resize', width: this.tr.width, height: this.tr.height, dpr: this.dpr});
         // A new size of a map that still has the camera of the first view from the server takes the camera of the first view
         // again while it shows. After the hand-off, `bounds` fits the element (#4744), and a map with `center` and `zoom` keeps
-        // its camera (#5105). A movement of the map ends this.
+        // its camera (#5105). A movement of the map ends this. (A container that is hidden has no size: it waits for the next one.)
         const k = this.kept, tr = this.tr;
-        if (k && (k[0] !== tr.width || k[1] !== tr.height)) {
+        if (k && tr.width && tr.height && (k[0] !== tr.width || k[1] !== tr.height)) {
+            const still = this.atStart();
             this.kept = undefined;
-            if (k[2] === tr.lng && k[3] === tr.lat && k[4] === tr.zoom) {
-                this.fitStart(this.keptFrom!);
-                if (k[2] !== tr.lng || k[3] !== tr.lat || k[4] !== tr.zoom) this.jumpTo({center: [tr.lng, tr.lat], zoom: tr.zoom});
-            }
+            if (still) this.startAgain(k);
         }
         return this;
+    }
+    /** The map still has the camera that it took from the first view from the server. */
+    private atStart() { const k = this.kept, tr = this.tr; return !!k && k[2] === tr.lng && k[3] === tr.lat && k[4] === tr.zoom; }
+    /** Takes the camera of the start again, for a map that had the camera `k`. (An engine that has not started gets the camera when it starts.) */
+    private startAgain(k: number[]) {
+        const tr = this.tr;
+        this.fitStart(this.keptFrom!);
+        if (this.resolved && (k[2] !== tr.lng || k[3] !== tr.lat || k[4] !== tr.zoom)) this.jumpTo({center: [tr.lng, tr.lat], zoom: tr.zoom});
     }
     /** The size of the map and the camera when the map took the camera of the first view from the server (#4744). */
     private kept?: number[];
@@ -1908,7 +1920,10 @@ export class Map {
         };
         const svg = this.container.querySelector('svg[data-map-jr-ssr]') as SVGSVGElement | null, box = svg?.viewBox?.baseVal;
         // (The SVG of `renderToSVG` does not cover the element: 2 is `slice`, which `renderFirstView` writes.)
-        if (!box?.width || !box.height || !w || !h || !bounds && (this.fromHash || svg!.preserveAspectRatio.baseVal.meetOrSlice !== 2)) return bounds && fit();
+        if (!box?.width || !box.height || !bounds && (this.fromHash || svg!.preserveAspectRatio.baseVal.meetOrSlice !== 2)) return bounds && fit();
+        this.keptFrom = o;
+        // (A hidden container has no size: `resize` takes the camera of the first view when it gets one, #5179.)
+        if (!w || !h) { if (bounds) fit(); this.kept = [w, h, tr.lng, tr.lat, tr.zoom]; return; }
         tr.width = box.width; tr.height = box.height;
         // (The server draws the camera without `minZoom` and `maxZoom`, so they limit only the zoom that the picture shows. The
         // middle of the element shows the middle of the picture then too.)
@@ -1921,7 +1936,6 @@ export class Map {
         tr.width = w; tr.height = h;
         tr.set(at, zoom);
         this.kept = [w, h, tr.lng, tr.lat, tr.zoom];
-        this.keptFrom = o;
     }
 
     // ---- style ----

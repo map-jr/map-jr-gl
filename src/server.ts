@@ -661,6 +661,8 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     const layers = style.layers.map(compileLayer).filter((l): l is CompiledLayer => !!l);
     const tr = new Transform();
     tr.width = o.width; tr.height = o.height;
+    // (The limits of the first view let the image have a zoom outside -2 to 22, as the map that starts from it does; `fitStart` of map.ts.)
+    tr.minZoom = Math.min(-2, (o as FirstViewOptionsBase).minZoom || 0); tr.maxZoom = Math.max(22, (o as FirstViewOptionsBase).maxZoom || 0);
     tr.maxPitch = Math.min(MAX_PITCH, o.maxPitch ?? 60);
     tr.symbolScale = usable(o.scaleFactor, '"scaleFactor"', v => v > 0 && v < Infinity, 'a number above 0, for example 1.5', message => console.warn(message)) ?? 1;
     if (o.maxTiles !== 0) tr.maxTiles = o.maxTiles ?? 1000;
