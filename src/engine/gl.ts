@@ -205,26 +205,6 @@ void main() {
   vec3 sc = s.a > 0.0 ? s.rgb / s.a : vec3(0.0), bc = b.a > 0.0 ? b.rgb / b.a : vec3(0.0);
   o = vec4((1.0 - s.a) * b.rgb + (1.0 - b.a) * s.rgb + s.a * b.a * mixed(bc, sc), s.a + b.a - s.a * b.a);
 }`],
-    // The sky (the `sky` of the style): a quad over the screen. u_sky has the distance of the horizon line in device
-    // pixels along its normal (u_sky.zw, up on the screen, turned by the roll) and the height of the band in which
-    // sky-color turns into horizon-color; below the line nothing is drawn.
-    // On the globe (u_globeSky.x, the change to the globe, above 0) it follows MapLibre's sky.fragment.glsl: the
-    // distance to the horizon is the angle of the ray of the pixel past the edge of the sphere times the distance of the
-    // camera (u_globeSky.y), and the sky fades where the ray misses the atmosphere and as the camera leaves it, times
-    // 1 - atmosphere-blend (u_globeSky.z). u_rays, u_cam and u_halo.y are those of the halo (`HALO` in globe.ts).
-    sky: [`layout(location=0) in vec2 a_pos; void main() { gl_Position = vec4(a_pos * 2.0 - 1.0, 0.0, 1.0); }`, `
-uniform vec4 u_sky; uniform vec4 u_skyColor; uniform vec4 u_horizonColor; uniform vec3 u_globeSky; uniform mat3 u_rays; uniform vec3 u_cam; uniform vec2 u_halo; uniform vec2 u_view; out vec4 o;
-void main() {
-  float b = dot(gl_FragCoord.xy, u_sky.zw) - u_sky.x, a = 1.0;
-  if (u_globeSky.x > 0.0) {
-    vec3 r = normalize(u_rays * vec3(gl_FragCoord.x / u_halo.y, u_view.y - gl_FragCoord.y / u_halo.y, 1.0));
-    float d = length(u_cam), c = max(dot(r, -u_cam), 0.0), h = 100.0 / 6371.0;
-    b = mix(b, ((acos(clamp(dot(r, -u_cam) / d, -1.0, 1.0)) - asin(min(1.0 / d, 1.0))) * u_globeSky.y + 1.0) * u_halo.y, u_globeSky.x);
-    a = mix(1.0, (1.0 - smoothstep(h, 10.0 * h, d - 1.0)) * (1.0 - smoothstep(0.0, h, sqrt(max(d * d - c * c, 0.0)) - 1.0)) * u_globeSky.z, u_globeSky.x);
-  }
-  if (b <= 0.0) discard;
-  o = (b < u_sky.y ? mix(u_skyColor, u_horizonColor, pow(1.0 - b / u_sky.y, 2.0)) : u_skyColor) * a;
-}`],
     // The grid of `loadingGrid` (#3945) on a tile: lines on the edges of 16 by 16 cells, u_width pixels wide,
     // which the fragment shader finds from its distance to the nearest edge (fwidth: in pixels).
     grid: [`${VS_COMMON}
@@ -759,9 +739,9 @@ void main() {
 /**
  * The name of a program: a built-in one, `terrain`, which the part for elevation data adds (see terrain.ts), `halo`,
  * the atmosphere of the globe, which the renderer adds from the part of the globe (see `linkGlobe`), `space` and `stars`,
- * the space around it, which it adds from the part `space` (see `drawSky`), or one of the layer types that the part `layers` adds (see layers-more.ts).
+ * the space around it, which it adds from the part `space` (see space.ts), `sky` and `fog` of the part `sky` (see sky.ts), or one of the layer types that the part `layers` adds (see layers-more.ts).
  */
-type ProgramName = keyof typeof BUILTIN | 'glyphRow' | 'lineStep' | 'linePattern' | 'patternOne' | 'extrusionPattern' | 'extrusionWalls' | 'sphere' | 'terrain' | 'halo' | 'space' | 'stars' | 'heat' | 'heatColor' | 'hillshade' | 'color-relief' | 'debug';
+type ProgramName = keyof typeof BUILTIN | 'glyphRow' | 'lineStep' | 'linePattern' | 'patternOne' | 'extrusionPattern' | 'extrusionWalls' | 'sphere' | 'sky' | 'fog' | 'terrain' | 'halo' | 'space' | 'stars' | 'heat' | 'heatColor' | 'hillshade' | 'color-relief' | 'debug';
 /**
  * The second order of a frame on the globe (see `groundFrame` in placement.ts) at the point (u, v) of a symbol: for
  * x on the screen with k = 0, for y with k = 1. Without it (Mercator, a frame of four numbers, no frame) it is 0.
@@ -865,7 +845,7 @@ interface Uniform extends WebGLUniformLocation { x?: number; y?: number; z?: num
 export type Uniforms = Record<string, Uniform | undefined>;
 interface Program { prog: WebGLProgram; u: Uniforms; shaders?: WebGLShader[]; /** The globe variant: the frame whose globe it has. */ frame?: number }
 /** The programs that have a globe variant (see `GLOBE_GLSL`). */
-const GLOBE_PROGRAMS = new Set(['grid', 'sphere', 'fill', 'pattern', 'patternOne', 'edge', 'line', 'lineStep', 'linePattern', 'circle', 'heat', 'raster', 'hillshade', 'color-relief', 'icon', 'extrusion', 'extrusionPattern', 'extrusionWalls', 'terrain']);
+const GLOBE_PROGRAMS = new Set(['grid', 'sphere', 'fog', 'fill', 'pattern', 'patternOne', 'edge', 'line', 'lineStep', 'linePattern', 'circle', 'heat', 'raster', 'hillshade', 'color-relief', 'icon', 'extrusion', 'extrusionPattern', 'extrusionWalls', 'terrain']);
 /** Floats for one corner of an icon: see `a_v` and `a_d` of the `icon` program. */
 const ICON_VERTEX = 7;
 interface IconBuffers {
@@ -962,11 +942,15 @@ export interface Scene {
     layerCode?: typeof import('./layers-more.ts');
     /** The code of space around the globe and above the horizon of Mercator, which loads on demand (space.ts). */
     spaceCode?: typeof import('../geo/space.ts');
+    /** The code of the sky and of the fog without 3D terrain, which loads on demand (sky.ts). */
+    skyCode?: typeof import('./sky.ts');
+    /** The part `sky` still loads, and the sky or the fog shows in this view. */
+    skyWaits?: boolean;
     /** 3D terrain: the ground tiles to draw, and a lookup of the heights under any tile (for buildings). */
     terrain?: {exaggeration: number; tiles: TerrainTile[]; dem(id: TileID): DemRef | null; /** The code of 3D terrain, which loads on demand (terrain.ts). */ code: typeof import('./terrain.ts'); /** No skirts (`terrainSkirtLength: "none"` of the compat entry). */ noSkirt?: boolean};
     /** The light on buildings. */
     light?: Light;
-    /** The sky above the horizon, and the fog on 3D terrain. */
+    /** The sky above the horizon, and the fog on the ground. */
     sky?: Sky;
     /** True while the camera moves. */
     moving?: boolean;
@@ -1184,6 +1168,7 @@ export class GLRenderer {
      * - Once those have linked, the other built-in programs, so that a layer that the map adds later finds its program
      *   linked.
      * - A program that a part has added (terrain, hillshade, heatmap) at once: the part loads because a layer needs it.
+     *   Those of the part `sky` start with the other built-in programs or at their first use: at a low pitch no frame needs them.
      * The engine waits for `terrain` with `linked`.
      *
      * Without KHR_parallel_shader_compile (Firefox) only the programs of the layers start here. The others, the programs
@@ -1194,7 +1179,6 @@ export class GLRenderer {
     private linkNew(s: Scene) {
         if (s.layers !== this.linkedFor) {
             this.linkedFor = s.layers;
-            if (s.sky) this.start('sky');
             for (const L of s.layers) {
                 for (const n of PROGRAMS_OF[L.type] ?? []) this.start(n);
                 if ((L.type === 'fill' || L.type === 'background' || L.type === 'fill-extrusion') && (L.p.pattern?.dd || L.p.pattern?.eval(s.tr.zoom) != null)) this.start(L.type === 'fill-extrusion' ? 'extrusionPattern' : L.p.pattern.dd ? 'pattern' : 'patternOne');
@@ -1202,7 +1186,7 @@ export class GLRenderer {
         }
         // (0x91B1 is COMPLETION_STATUS_KHR, which does not wait for the compile.)
         this.linkedAll ||= this.parallel && Object.values(this.programs).every(p => !p.shaders || this.gl.getProgramParameter(p.prog, 0x91B1));
-        for (const n in SHADERS) if ((this.linkedAll || this.parallel && !(n in BUILTIN)) && !['lineStep', 'linePattern', 'patternOne', 'extrusionPattern', 'extrusionWalls', 'sphere', 'glyphRow'].includes(n)) this.start(n as ProgramName);
+        for (const n in SHADERS) if ((this.linkedAll || this.parallel && !(n in BUILTIN) && n !== 'sky' && n !== 'fog') && !['lineStep', 'linePattern', 'patternOne', 'extrusionPattern', 'extrusionWalls', 'sphere', 'glyphRow', s.sky ? '' : 'sky', s.sky && s.sky['fog-ground-blend'] !== 1 ? '' : 'fog'].includes(n)) this.start(n as ProgramName);
         // (A map whose style has the globe and that shows Mercator at this zoom: the variants are linked when it zooms out.)
         if (this.linkedAll && s.tr.globe) this.linkGlobe(s.tr.globe);
     }
@@ -1711,7 +1695,7 @@ export class GLRenderer {
      * it). With `tile`, it draws into the picture of that ground tile, which is bound with the size `size`. `revision`
      * changes when the pictures of the ground tiles must be drawn again for the custom layers.
      */
-    custom?: ((id: string, s: Scene, tile?: TileID, size?: number, sphere?: () => void) => void) & {revision?: () => string};
+    custom?: ((id: string, s: Scene, tile?: TileID, size?: number, sphere?: () => void) => boolean | void) & {revision?: () => string};
 
     /** Draws the layers other than symbol layers, or only `only`, or the layers `from` to `to` (not `to` itself). */
     private drawLayers(s: Scene, tr: Transform, bySource: Map<string, RenderItem<GLTile>[]>, target: [number, number], pass: 'all' | 'ground' | 'buildings', only?: CompiledLayer, from = 0, to = s.layers.length) {
@@ -1831,7 +1815,7 @@ export class GLRenderer {
 
         // (`late` holds the heatmaps that are drawn after a layer above them, by the index of that layer: see heatLate.)
         const late = only || pass !== 'all' ? undefined : this.heatLate;
-        const flush = (i: number) => { const list = late?.get(i); if (list) for (const H of list) s.layerCode?.drawHeatmap.call(this, H, tr, bySource.get(H.source!) ?? [], target, s); };
+        const flush = (i: number) => { const list = late?.get(i); if (list) for (const H of list) s.layerCode?.drawHeatmap.call(this, H, tr, bySource.get(H.source!) ?? [], target, s); if (i >= 0 && i === this.fogAt && !only) s.skyCode!.drawFog.call(this, s); };
         // The part of the screen that is the tile's, in the units of the first tile of the layer in work (`first`; see
         // FS_CLIP_SCREEN), and the program that has it. On the globe a tile of the first or the last row also owns the cap of
         // its pole, as the tile mask of MapLibre GL JS does (`extendToNorthPole`): a line that is clamped to 85.05° keeps the
@@ -1877,7 +1861,7 @@ export class GLRenderer {
             // (A custom layer draws on the screen, also with 3D terrain and on the globe. On the globe it gets the matrices
             // of the globe, #1431. With 3D terrain, a layer that has `renderToTerrainTile` draws into the pictures of the
             // ground tiles instead, as in MapLibre GL JS; custom-layers.ts decides, #1787.)
-            if (L.type === 'custom') { this.custom?.(L.id, s, pass === 'ground' ? this.groundTile : undefined, target[0], () => this.sphereDepth(tr)); this.current = null; this.fixed = []; continue; }
+            if (L.type === 'custom') { if (this.custom?.(L.id, s, pass === 'ground' ? this.groundTile : undefined, target[0], () => this.sphereDepth(tr))) this.extrusionDepth = true; this.current = null; this.fixed = []; continue; }
             // (The code of the layer types heatmap, hillshade and color-relief loads on demand: until it is there, they are not drawn.)
             // (With 3D terrain a heatmap is drawn on the screen with the buildings, and not into the ground pictures, as in
             // MapLibre GL JS: see drawHeatmap.)
@@ -2287,7 +2271,7 @@ export class GLRenderer {
         this.current = null;
     }
 
-    /** True once a fill-extrusion layer of this frame has cleared the depth buffer. */
+    /** True once a fill-extrusion or '3d' custom layer of this frame has the depth buffer, which was cleared for it: later layers keep it. */
     private extrusionDepth = false;
     private uids = 0;
     /** The indices of the walls of buildings, four vertices each, for `quadCount` walls. */
@@ -2392,14 +2376,25 @@ export class GLRenderer {
      * that of the buildings (toClip3D), which the custom layers get too (see `inputs` in custom-layers.ts).
      */
     private sphereDepth(tr: Transform) {
-        const g = this.globe, gl = this.gl;
-        if (!g) return;
-        const u = this.use('sphere', tr), keys = new Set(g.tiles.map(t => `${t.z}/${t.x}/${t.y}`));
+        const gl = this.gl;
+        if (!this.globe) return;
+        const u = this.use('sphere', tr);
         gl.colorMask(false, false, false, false);
         gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
-        gl.bindVertexArray(this.globeGrid().vao);
-        for (const id of g.tiles) { this.placeTile(u, id, tr.tileMatrix4(id)); this.globeCode!.drawGrid.call(this, id, keys, true, true); }
+        // (Pushed back, or the fog, whose depth is that of the true sphere, loses to these cells in flecks near the horizon. The base state turns it off.)
+        gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(2, 2);
+        this.drawSphere(u, tr, true);
         gl.colorMask(true, true, true, true);
+    }
+
+    /** The last visible layer on the ground: without 3D terrain the fog is drawn over it (`drawFog` of sky.ts). -1 when the frame has no such fog. */
+    private fogAt = -1;
+
+    /** Draws the tiles of the sphere with the program of `u`. */
+    private drawSphere(u: Uniforms, tr: Transform, overlap = false) {
+        const tiles = this.globe!.tiles, keys = new Set(tiles.map(t => `${t.z}/${t.x}/${t.y}`));
+        this.gl.bindVertexArray(this.globeGrid().vao);
+        for (const id of tiles) { this.placeTile(u, id, tr.tileMatrix4(id)); this.globeCode!.drawGrid.call(this, id, keys, true, overlap); }
     }
 
     /** The grid of the globe (`globeMesh` in globe.ts), made at its first use. */
@@ -2532,33 +2527,6 @@ export class GLRenderer {
 
     private depthTex?: WebGLTexture; private depthFbo?: WebGLFramebuffer; private depthSize = '';
 
-    /** The sky of the style above the horizon, in Mercator and, on the globe, blended into the space around it, over that space (see space.ts). */
-    private drawSky(s: Scene) {
-        const tr = s.tr, g = s.globe;
-        if (!s.sky) return;
-        const v = skyValues(s.sky, tr.zoom, tr.pitch), gl = this.gl, k = this.canvas.height / tr.height;
-        // (The horizon is `horizon()` above the map center along the up of the camera, which the roll turns: as in MapLibre GL JS.)
-        const r = tr.roll * Math.PI / 180, nx = -Math.sin(r), ny = Math.cos(r), hz = tr.horizon();
-        const line = [((tr.cx + hz * nx) * nx + (tr.height - tr.cy + hz * ny) * ny) * k, nx, ny];
-        // (Space and its stars are behind the sky: the sky is drawn over them. In Mercator they are above the line, #4458.)
-        s.spaceCode?.drawSpace.call(this, s, v, line);
-        const u = this.use('sky', tr);
-        if (g) {
-            // atmosphere-blend fades as the camera rises, as in drawHalo (MapLibre's getAtmosphereAltitudeBlend).
-            const h = 100 / 6371, x = clamp((Math.hypot(...g.cam) - 1 - h) / (9 * h), 0, 1);
-            this.set(u.u_globeSky, g.t, tr.cameraDistance, 1 - v.atmosphere * x * x * (3 - 2 * x));
-            gl.uniformMatrix3fv(u.u_rays!, false, g.rays);
-            this.setAll(u.u_cam, g.cam);
-            this.set(u.u_halo, 0, k);
-        } else this.set(u.u_globeSky, 0, 0, 0);
-        this.set(u.u_sky, line[0], Math.max(v.skyBlend, 1e-6) * this.canvas.height / 2, nx, ny);
-        // (The colors of `skyValues` are not premultiplied; the canvas is, and a translucent sky shows space behind it.)
-        this.set(u.u_skyColor, v.sky[0] * v.sky[3], v.sky[1] * v.sky[3], v.sky[2] * v.sky[3], v.sky[3]);
-        this.set(u.u_horizonColor, v.horizon[0] * v.horizon[3], v.horizon[1] * v.horizon[3], v.horizon[2] * v.horizon[3], v.horizon[3]);
-        gl.bindVertexArray(this.quad);
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    }
-
     /** Draws a frame. Returns true if some terrain pictures are still out of date or a raster tile fades in, so another frame is wanted. */
     render(s: Scene): boolean {
         this.iconsBehind = false;
@@ -2589,9 +2557,19 @@ export class GLRenderer {
         // (The overdraw view starts from black, as in MapLibre GL JS.)
         gl.clearColor(0, 0, 0, +!!this.debug?.linked);
         gl.clear(this.keep ? gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT : gl.COLOR_BUFFER_BIT);
+        // (While the code of the sky loads, the place above the horizon of Mercator has `horizon-color`, and the page does not
+        // show through it. With roll the horizon is not level, and nothing is painted.)
+        if (s.skyWaits && !s.globe && !tr.roll) {
+            const [r, g, b, a] = skyValues(s.sky!, tr.zoom, tr.pitch).horizon;
+            gl.clearColor(r * a, g * a, b * a, a);
+            gl.enable(gl.SCISSOR_TEST);
+            gl.scissor(0, (tr.height - tr.cy + tr.horizon()) * this.canvas.height / tr.height, 1e6, 1e6);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+            gl.disable(gl.SCISSOR_TEST);
+        }
         this.current = null;
         this.extrusionDepth = false;
-        this.drawSky(s);
+        s.skyCode?.drawSky.call(this, s);
         const target: [number, number] = [this.canvas.width, this.canvas.height];
         const use = (name: ProgramName) => this.use(name, tr);
 
@@ -2602,6 +2580,7 @@ export class GLRenderer {
         // labels: their icons that the tiles have in buffers and, without 3D terrain, the layers of other types. (With
         // 3D terrain, the layers on the ground are pictures on the terrain and stay below all labels.)
         const shown = (L: CompiledLayer) => L.visible && tr.zoom >= L.minzoom && tr.zoom < L.maxzoom;
+        this.fogAt = s.skyCode?.fogLayer(s, shown) ?? -1;
         // `first` is the first shown symbol layer before `above`, with labels or only icons in buffers, so that a layer of
         // another type after a symbol layer of buffered icons splits the parts too and is drawn over those icons (#4422).
         let above = 0, first = -1;

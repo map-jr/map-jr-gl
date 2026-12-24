@@ -1,7 +1,7 @@
 // The plugin minify-shaders of build.mjs: comments and whitespace go from the GLSL templates of src/engine/gl.ts, and nothing else changes (#902).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync, readdirSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 // @ts-expect-error a script without type declarations
@@ -62,7 +62,7 @@ test('each template of GLSL that the build finds in the files of the shaders is 
     // (A comment of JavaScript with an escaped backtick paired the backticks of the build wrongly: the program "sphere"
     // kept the long name toClip3D and did not compile on the globe.)
     // (The files that the plugin minify-shaders of build.mjs edits.)
-    for (const file of ['engine/gl.ts', 'engine/terrain.ts', 'geo/globe.ts', 'geo/space.ts', 'engine/layers-more.ts', 'engine/debug-draw.ts']) {
+    for (const file of ['engine/gl.ts', 'engine/terrain.ts', 'geo/globe.ts', 'geo/space.ts', 'engine/sky.ts', 'engine/layers-more.ts', 'engine/debug-draw.ts']) {
         const code = readFileSync(new URL(`../../src/${file}`, import.meta.url), 'utf8'), spans = new Set<string>();
         const walk = (n: any) => {
             if (n?.type === 'TemplateLiteral') spans.add(`${n.start}-${n.end}`);
@@ -70,6 +70,14 @@ test('each template of GLSL that the build finds in the files of the shaders is 
         };
         walk(parseAst(code, {lang: 'ts'}, file));
         for (const [start, end] of minifyShaders(code)) assert.ok(spans.has(`${start}-${end}`), `src/${file}:${code.slice(0, start).split('\n').length}: the build takes ${JSON.stringify(code.slice(start, start + 60))} for a template of GLSL`);
+    }
+});
+
+test('each file of the engine that sets a uniform is in SHADER_FILES, so that its names are those of the built shaders (#5190)', () => {
+    // (A part that was not in the list asked its program for names that the build had changed in gl.ts: the globe had no fog.)
+    const list = /SHADER_FILES = \[(.*)\]/.exec(readFileSync(new URL('../../scripts/private-names.mjs', import.meta.url), 'utf8'))![1];
+    for (const dir of ['engine', 'geo']) for (const f of readdirSync(new URL(`../../src/${dir}`, import.meta.url)).filter(f => f.endsWith('.ts'))) {
+        if (/\bu\.u_\w|\buniform \w+ u_/.test(readFileSync(new URL(`../../src/${dir}/${f}`, import.meta.url), 'utf8'))) assert.ok(list.includes(`'${f}'`), `src/${dir}/${f} is not in SHADER_FILES of scripts/private-names.mjs`);
     }
 });
 

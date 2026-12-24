@@ -247,7 +247,7 @@ export class Map extends CoreMap {
     private removedSky(old: object) {
         this.skyLeft = {...old, 'sky-color': 'transparent', 'horizon-color': 'transparent', 'fog-color': 'transparent', 'fog-ground-blend': 1, 'atmosphere-blend': 0};
     }
-    /** Sets properties of the sky above the horizon and the fog on 3D terrain, or removes them with `null`. */
+    /** Sets properties of the sky above the horizon and the fog on the ground, or removes them with `null`. */
     setSky(sky?: Record<string, unknown> | null) {
         const unset = sky && Object.keys(sky).find(k => sky[k] == null);
         if (unset) return this.refused(`E5229 setSky(): "${unset}" has no value. Leave the property out, or give it a value.`);

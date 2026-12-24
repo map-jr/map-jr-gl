@@ -1673,6 +1673,36 @@ for (const renderer of renderers) {
             && space.stars?.bright > 20 && near(space.stars.middle, [0x40, 0x80, 0x60, 255]), JSON.stringify(space));
         }
 
+        // 3b1a. The blend of the atmosphere (#5196): `screen`, as in MapLibre GL JS since 6.23. The sun is behind the camera, so
+        // the middle of the globe is lit: c + g (1 - c) for the light c and the gray g of the background. The light is read on a
+        // black background. The layer over the atmosphere checks that the blend of the layers after it is the usual one.
+        const airName = `[${renderer}] sky: the atmosphere is blended with the map by screen, and a layer drawn after it is not (#5196)`;
+        if (!drawsInWorker) skip(airName, noWorkerRender);
+        else {
+        const air = await page.evaluate(async renderer => {
+            const out = {}, square = {type: 'Polygon', coordinates: [[[-20, -20], [20, -20], [20, 20], [-20, 20], [-20, -20]]]};
+            for (const [name, color, over] of [['black', '#000000'], ['gray', '#808080'], ['over', '#808080', true]]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+                const style = {version: 8, projection: {type: 'globe'}, sky: {'atmosphere-blend': 1}, light: {anchor: 'map', position: [1.5, 0, 180]},
+                    sources: {s: {type: 'geojson', data: square}, p: {type: 'geojson', data: {type: 'Point', coordinates: [60, 0]}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': color}},
+                        ...(over ? [{id: 'label', type: 'symbol', source: 'p', layout: {'text-field': 'A'}}, {id: 'over', type: 'fill', source: 's', paint: {'fill-color': '#ff0000', 'fill-opacity': 0.5, 'fill-antialias': false}}] : [])]};
+                const host = t.lib.createMap(el, {style, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false});
+                try {
+                    await t.idle(host);
+                    const bmp = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                    c.drawImage(bmp, 0, 0);
+                    out[name] = [...c.getImageData(bmp.width >> 1, bmp.height >> 1, 1, 1).data];
+                } catch (e) { out[name] = String(e); }
+                host.destroy(); el.remove();
+            }
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        const like = (px, want) => Array.isArray(px) && px.every((v, i) => Math.abs(v - want[i]) <= 3);
+        const screened = Array.isArray(air.black) && air.black.map((c, i) => i === 3 ? 255 : c + 128 * (1 - c / 255));
+        check(airName, screened && air.black[2] > 80 && like(air.gray, screened) && like(air.over, [(screened[0] + 255) / 2, screened[1] / 2, screened[2] / 2, 255]), JSON.stringify(air));
+        }
+
         // 3b1'. Space in Mercator (#4458): at pitch 75 `star-intensity` draws stars above the horizon of the sky, behind a
         // transparent `sky-color`, and nothing below it; a translucent `sky-color` is drawn over space, premultiplied; and a
         // view without the horizon draws no space. The view is 600 by 400; the top 60 px are sky, and 300 to 400 are ground.
@@ -8324,6 +8354,113 @@ for (const renderer of ['worker', 'main']) {
                     missing.idle && missing.errors.length === 1 && /vertical/.test(missing.errors[0]) && missing.below === 0 && missing.beside === 1 && missingAsked.length > 0
                     && again.idle && again.errors.length === 1 && againAsked.length > 0, JSON.stringify({missing, missingAsked, again, againAsked}));
             } finally { await columns.close(); }
+            // The sky and the fog without 3D terrain are the part `sky` (#5190). The route holds the part until `free()`: a map
+            // that shows no horizon is idle without it, and one that shows the sky is idle, and gives its image, with the sky.
+            const skies = await browser.newPage({viewport: {width: 900, height: 600}});
+            try {
+                const asked = [], file = /map-jr-gl-(worker-sky|sky-[\w-]+)\.js/;
+                let free = () => {}, held = Promise.resolve(), given = 0;
+                const hold = () => { held = new Promise(r => free = r); };
+                skies.context().on('request', r => { if (file.test(r.url())) asked.push(r.url()); });
+                await skies.context().route(file, async route => { await held; given++; await route.continue().catch(() => {}); });
+                const open = async () => {
+                    await skies.goto(origin + '/bench');
+                    await skies.evaluate(async renderer => {
+                        const lib = await import('/dist/map-jr-gl.js'), sky = {'sky-color': '#00f', 'horizon-color': '#0f0', 'sky-horizon-blend': 0};
+                        const style = sky => ({version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f00'}}], ...sky ? {sky} : {}});
+                        const until = async (f, ms = 15000) => { for (let t = 0; t < ms && !f(); t += 50) await new Promise(r => setTimeout(r, 50)); return !!f(); };
+                        window.kind = renderer;
+                        window.add = (pitch, withSky = true) => {
+                            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:150px'})), errors = [], view = {center: [0, 0], zoom: 14, pitch};
+                            const host = lib.createMap(el, {style: style(withSky && sky), initialView: view, maxPitch: 85, renderer, attribution: false, onError: e => errors.push(e.message)});
+                            const m = {host, errors, idle: ms => until(() => host.state.get().idle, ms), withSky: () => host.update({style: style(sky), initialView: view, maxPitch: 85}), destroy: () => { host.destroy(); el.remove(); }};
+                            // (The colors at the top and at the bottom of the image, as "r,g,b".)
+                            m.shot = async () => {
+                                const bmp = await createImageBitmap(await host.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                                g.drawImage(bmp, 0, 0);
+                                return [0, bmp.height - 1].map(y => [...g.getImageData(100, y, 1, 1).data.slice(0, 3)].join());
+                            };
+                            return m;
+                        };
+                    }, renderer);
+                };
+                // (The color near the top, or `y` pixels under it, of the element of the last map in a screenshot of the page: the picture before `idle`.)
+                const topNow = async (y = 5) => skies.evaluate(async ([b64, y]) => {
+                    const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + b64)).blob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                    g.drawImage(bmp, 0, 0);
+                    return [...g.getImageData(100, y, 1, 1).data.slice(0, 3)].join();
+                }, [(await skies.locator('body > div:last-of-type').screenshot()).toString('base64'), y]);
+                await open();
+                const none = await skies.evaluate(async () => { const m = window.add(75, false), out = {idle: await m.idle(), errors: m.errors}; m.destroy(); return out; });
+                check(`[${renderer}] a map without a sky never asks for the part sky (#5190)`, none.idle && !none.errors.length && !asked.length, JSON.stringify({none, asked}));
+                hold();
+                const low = await skies.evaluate(async () => { const m = window.add(0), out = {idle: await m.idle(), shot: await m.shot(), errors: m.errors}; window.low = m; return out; });
+                check(`[${renderer}] a map with a sky that shows no horizon is idle before the part sky has loaded (#5190)`,
+                    low.idle && low.shot.join('|') === '255,0,0|255,0,0' && !low.errors.length && asked.length > 0, JSON.stringify({low, asked}));
+                // An unpitched map does not wait for the fog (the owner, #5190): Mercator, the globe where it fills the map, and
+                // the globe at a low zoom, where the edge of the sphere shows (its light is not in this part).
+                const fogs = await skies.evaluate(async () => {
+                    const lib = await import('/dist/map-jr-gl.js'), out = {};
+                    for (const [type, zoom] of [['mercator', 14], ['globe', 8], ['globe', 1]]) {
+                        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'})), errors = [];
+                        const host = lib.createMap(el, {style: {version: 8, projection: {type}, sky: {'fog-color': '#0ff', 'fog-ground-blend': 0.2, 'horizon-fog-blend': 0.5}, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f00'}}]},
+                            initialView: {center: [0, 0], zoom, pitch: 0}, renderer: window.kind, attribution: false, onError: e => errors.push(e.message)});
+                        for (let t = 0; t < 15000 && !(host.state.get().loaded && host.state.get().idle); t += 50) await new Promise(r => setTimeout(r, 50));
+                        const {loaded, idle} = host.state.get();
+                        out[`${type} ${zoom}`] = {loaded, idle, renderer: host.state.get().renderer, errors};
+                        host.destroy(); el.remove();
+                    }
+                    return out;
+                });
+                check(`[${renderer}] a style with fog at pitch 0, in Mercator and on the globe: load and idle come while the part sky is held back (#5190)`,
+                    Object.values(fogs).every(m => m.loaded && m.idle && !m.errors.length) && asked.length > 0 && !given, JSON.stringify({fogs, asked, given}));
+                // A second map on the page shows the horizon, and a third is removed while the part loads.
+                const before = await skies.evaluate(async () => {
+                    const m = window.high = window.add(75), gone = window.add(75);
+                    m.blob = m.shot().then(s => m.done = s);
+                    await new Promise(r => setTimeout(r, 1000)); gone.destroy(); window.gone = gone;
+                    return {idle: await m.idle(500), blob: m.done};
+                });
+                before.top = await topNow();
+                // A map without an opaque layer: the page shows below the horizon while the part is held back, and not the color of the sky.
+                await skies.evaluate(async () => {
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:150px;background:#fff'}));
+                    const lib = await import('/dist/map-jr-gl.js'), style = {version: 8, sources: {}, layers: [], sky: {'horizon-color': '#0f0'}};
+                    const host = lib.createMap(el, {style, initialView: {center: [0, 0], zoom: 14, pitch: 75}, maxPitch: 85, renderer: window.kind, attribution: false, loadingGrid: false});
+                    window.clear = {host, destroy: () => { host.destroy(); el.remove(); }};
+                });
+                const page = {};
+                for (const end = Date.now() + 15000; Date.now() < end && page.top !== '0,255,0'; await new Promise(r => setTimeout(r, 100))) Object.assign(page, {top: await topNow(), low: await topNow(145)});
+                await skies.evaluate(() => window.clear.destroy());
+                check(`[${renderer}] a map without an opaque layer shows the page below the horizon while the part sky is held back (#5190)`,
+                    page.top === '0,255,0' && page.low === '255,255,255', JSON.stringify(page));
+                free();
+                const after = await skies.evaluate(async () => {
+                    const m = window.high, out = {idle: await m.idle(), blob: await m.blob, errors: [...m.errors, ...window.gone.errors]};
+                    return out;
+                });
+                check(`[${renderer}] a map that shows the horizon is not idle, and toBlob() waits, until the part sky has drawn; until then the place of the sky has horizon-color (#5190)`,
+                    !before.idle && !before.blob && before.top === '0,255,0' && after.idle && after.blob.join('|') === '0,0,255|255,0,0' && !after.errors.length, JSON.stringify({before, after}));
+                // A sky that comes later: the map is busy again until the sky is drawn.
+                await open();
+                hold();
+                const added = await skies.evaluate(async () => {
+                    const m = window.late = window.add(75, false), out = {first: await m.idle()};
+                    m.withSky(); await new Promise(r => setTimeout(r, 500)); out.busy = !m.host.state.get().idle;
+                    return out;
+                });
+                free();
+                Object.assign(added, await skies.evaluate(async () => ({idle: await window.late.idle(), shot: await window.late.shot(), errors: window.late.errors})));
+                check(`[${renderer}] a sky that a change of the style adds is drawn before the map is idle again (#5190)`,
+                    added.first && added.busy && added.idle && added.shot[0] === '0,0,255' && !added.errors.length, JSON.stringify(added));
+                // The part does not load: one error that names it, and the map is idle without a sky.
+                await skies.context().unroute(file);
+                await skies.context().route(file, route => route.fulfill({status: 404, body: ''}));
+                await open();
+                const missing = await skies.evaluate(async () => { const m = window.add(75), out = {idle: await m.idle(), shot: await m.shot(), errors: m.errors}; return out; });
+                check(`[${renderer}] the part sky does not load: one error that names the file, and the map is idle without a sky (#5190)`,
+                    missing.idle && missing.errors.length === 1 && /sky/.test(missing.errors[0]) && missing.shot.join('|') === '0,0,0|255,0,0', JSON.stringify(missing));
+            } finally { await skies.close(); }
             // The queries of features are the part `query` (#2342). A map loads it after its first `idle`, and a query
             // finds the features. When the part does not load, a query rejects with an error that names the file, and
             // the map stays idle.
