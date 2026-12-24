@@ -178,17 +178,19 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
 function buildings(this: any, src: SourceInfo, c: Extract<Command, {type: 'queryRendered'}>, sets: Extract<Command, {type: 'queryRendered'}>['sets']): Promise<QueriedFeature[]>[] {
     const tr = Object.assign(Object.create(Object.getPrototypeOf(this.tr)), this.tr), zoom = tr.zoom, jobs: Promise<QueriedFeature[]>[] = [], source = sets[0].source;
     const asked = sets.map(s => {
-        const {height, base} = this.layers.find((l: CompiledLayer) => l.id === s.layer).p;
-        return {s, height, base, ground: groundBehind(tr, c.box, s)};
+        const {height, base, roofShape} = this.layers.find((l: CompiledLayer) => l.id === s.layer).p;
+        // (Whether the tiles have the heights, found at the zoom that they were built for. The shader reads others at the zoom of the map: see `Batch.lift`.)
+        return {s, height, base, built: height.dd || base.dd || roofShape.dd || roofShape.eval(zoom) !== 'flat', ground: groundBehind(tr, c.box, s)};
     });
     for (const t of tr.tileCover(src.minzoom, src.maxzoom, src.tileSize, false, this.lod[source]) as TileID[]) {
+        const band = this.tiles.get(`${source}|${t.key}`)?.band ?? this.buildZoom(source, t), at = (a: typeof asked[number]) => a.built ? band : zoom;
         // (The tiles get the present value of a height in a transition, which they do not know.)
-        const q = inTile(asked, t, a => ({a: a.height.dd ? a.s.size!.a : a.height.eval(zoom), b: a.base.dd ? a.s.size!.b : a.base.eval(zoom), zoom: zoom}));
+        const q = inTile(asked, t, a => ({a: a.height.dd ? a.s.size!.a : a.height.eval(at(a)), b: a.base.dd ? a.s.size!.b : a.base.eval(at(a)), zoom: at(a)}));
         if (q) jobs.push(askTile.call(this, src, {
             source, proj: tr.proj.c ? 'world' : tr.proj.name, z: t.z, zoom: t.z < src.maxzoom ? t.z : Math.max(t.z, Math.floor(zoom)), pitch: tr.pitch, bearing: tr.bearing, x: t.x, y: t.y, px: 0, py: 0, radius: 0, ...q, geometry: true,
         }).then((found: QueriedFeature[]) => (found as FoundFeature[]).filter(f => {
             const g = typed(f, this.states.f[source]), a = asked.find(a => a.s.layer === f.layer)!;
-            f.depth = buildingDepth(tr, a.s, f, a.height.eval(zoom, g), a.base.eval(zoom, g), c.box, t);
+            f.depth = buildingDepth(tr, a.s, f, a.height.eval(at(a), g), a.base.eval(at(a), g), c.box, t);
             if (!c.geometry) delete f.geometry;
             return f.depth;
         })));
