@@ -248,6 +248,8 @@ function shaderTexts(ast, code) {
     const isNumber = n => typeof n?.value === 'number' || n?.object?.name === 'Math' || n?.type === 'BinaryExpression' && isNumber(n.left) && isNumber(n.right) || n?.type === 'Identifier' && isNumber(held(n, inits));
     walkAll(ast, (n, parent) => {
         if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && n.init) inits.set(n.id.start, n.init);
+        // (An imported name is a number: build.mjs checks that a file with shaders imports none from another file, #2861.)
+        if (n.type === 'ImportSpecifier') inits.set(n.local.start, {value: 0});
         if (n.type !== 'TemplateLiteral' || !n.quasis.some(q => GLSL.test(q.value.raw))) return;
         const t = {node: n, words: [], pair: parent?.type === 'ArrayExpression' ? parent : null};
         texts.push(t);
