@@ -302,13 +302,13 @@ try {
         const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), host = t.map.value, zoom = () => host._map.getZoom(), until = async test => { for (let i = 0; i < 100 && !test(); i++) await wait(100); };
         host.moveTo({zoom: 15, duration: 200});
         await until(() => t.view.value.zoom === 15 && !host.state.get().moving);
-        const away = zoom();
+        const away = zoom(), marks = Object.getOwnPropertySymbols(host.description.view.center).length; // (the mark of the report, which tells an echo through another map)
         t.view.value.zoom = 14.2;
-        await until(() => zoom() === 14.2);
+        await until(() => zoom() === 14.2 && host.state.get().view.zoom === 14.2); // (the report of the worker comes later than the camera)
         await wait(300);
-        return {away, zoom: zoom(), ref: t.view.value.zoom, state: host.state.get().view.zoom};
+        return {away, marks, zoom: zoom(), ref: t.view.value.zoom, state: host.state.get().view.zoom};
     });
-    check('browser: a field of v-model:view set back to its value before a movement moves the map (#5091)', back.away === 15 && back.zoom === 14.2 && back.ref === 14.2 && back.state === 14.2, JSON.stringify(back));
+    check('browser: a field of v-model:view set back to its value before a movement moves the map, and the description keeps the mark of the report (#5091)', back.away === 15 && back.marks === 1 && back.zoom === 14.2 && back.ref === 14.2 && back.state === 14.2, JSON.stringify(back));
     // A component without the prop terrain gives `undefined` to the description, which keeps the terrain of the style; `null` would make the map flat (#1104).
     const unsetTerrain = await page.evaluate(() => { const d = t.map.value.description; return d.terrain === undefined ? 'undefined' : JSON.stringify(d.terrain); });
     check('browser: without the prop terrain, the description has terrain undefined, so the map keeps the terrain of the style (#1104)', unsetTerrain === 'undefined', unsetTerrain);

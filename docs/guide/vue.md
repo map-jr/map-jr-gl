@@ -201,8 +201,8 @@ const view = ref({center: [-73.995, 40.72], zoom: 11.5});
 </template>
 ```
 
-Set a field of the ref, such as `view.zoom = 11.5`, to move the map without an animation. For a move with an animation,
-call `moveTo` on the ref of the component.
+Set a field of the ref, such as `view.value.zoom = 14`, to move the map without an animation. For a move with an
+animation, call `moveTo` on the ref of the component.
 
 ## Render the first view on the server
 

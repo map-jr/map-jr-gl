@@ -399,6 +399,42 @@ for (const renderer of renderers) {
                 JSON.stringify(owned) === JSON.stringify({followed: 16, pulled: 0, returned: 13, soon: 13, applied: 1, given: 13}), JSON.stringify(owned));
         }
 
+        // 2 (continued). Two maps that share one view, which the application applies 400 ms late: as the object that it got, as a copy, or as an object of its fields. An echo that comes
+        // back through the other map moves nothing, the second map follows, and a button that sets the first view again moves both, also while echoes are due (#5091).
+        for (const form of ['the object', 'a copy', 'the fields']) {
+            const shared = await page.evaluate(async ([renderer, form]) => {
+                const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), first = {center: [-74.0065, 40.7085], zoom: 13};
+                const maps = [], jumps = [0, 0], els = [];
+                let view = first, waiting = 0, changed = 0;
+                const describe = () => ({style: {version: 8, sources: {}, layers: []}, view, renderer, attribution: false, onViewChange: v => {
+                    const mine = form === 'the object' ? v : form === 'a copy' ? {...v} : {center: v.center, zoom: v.zoom, bearing: v.bearing, pitch: v.pitch};
+                    waiting++; changed = performance.now();
+                    setTimeout(() => { waiting--; give(mine); }, 400);
+                }});
+                const give = v => { view = v; changed = performance.now(); for (const m of maps) m.update(describe()); };
+                for (const i of [0, 1]) {
+                    els[i] = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:absolute;left:-2000px;top:0;width:${200 + i * 60}px;height:150px`}));
+                    const m = maps[i] = t.lib.createMap(els[i], describe()), jump = m._map.jumpTo;
+                    m._map.jumpTo = (...a) => { jumps[i]++; return jump.apply(m._map, a); };
+                }
+                const zooms = () => maps.map(m => m.state.get().view.zoom).join(), until = async test => { for (let i = 0; i < 400 && !test(); i++) await wait(50); };
+                // (Maps that pull each other never get here: the last wait then ends after 20 s, and the result is "not settled".)
+                const settled = async () => { const done = () => !waiting && maps.every(m => !m.state.get().moving) && performance.now() - changed > 600; await until(done); return done() ? zooms() : 'not settled'; };
+                await Promise.all(maps.map(m => m.once('load'))); await settled();
+                jumps.fill(0); maps[0].moveTo({zoom: 15, duration: 1000}); await until(() => maps[0].state.get().view.zoom === 15);
+                const out = {followed: await settled(), pulled: jumps[0], follows: jumps[1] > 0};
+                jumps.fill(0); give({...view, ...first});
+                out.button = await settled(); out.applied = jumps.join();
+                maps[0].moveTo({zoom: 14, duration: 300}); await until(() => maps[0].state.get().view.zoom === 14 && !maps[0].state.get().moving && view.zoom !== 13);
+                jumps.fill(0); give({...view, ...first});
+                out.soon = await settled(); out.once = jumps[0];
+                maps.forEach(m => m.destroy()); els.forEach(el => el.remove());
+                return out;
+            }, [renderer, form]);
+            check(`[${renderer}] two maps that share one view, given back as ${form} 400 ms later: an echo through the other map moves nothing, and an earlier view moves both maps (#5091)`,
+                JSON.stringify(shared) === JSON.stringify({followed: '15,15', pulled: 0, follows: true, button: '13,13', applied: '1,1', soon: '13,13', once: 1}), JSON.stringify(shared));
+        }
+
         // 2 (continued). The state says `moving: true` and `idle: false` when `moveTo()` returns with a duration, before the engine reports (#4060). Two maps on one page do not share it.
         const early = await page.evaluate(async () => {
             const t = window.t, h = t.host, wait = ms => new Promise(r => setTimeout(r, ms)), at = () => { const s = h.state.get(); return [s.moving, s.idle]; };

@@ -1141,6 +1141,11 @@ export interface MapInstance {
 // (A field that `a` does not have is not compared: an owned view such as `{center, zoom}` equals a full view that the map reported.)
 const same = (a: ViewInput | undefined, b: ViewInput | undefined) => !!a && !!b && (['zoom', 'bearing', 'pitch', 'roll'] as const).every(k => a[k] === undefined || a[k] === b[k]) && (!a.center || (a.center[0] === b.center?.[0] && a.center[1] === b.center?.[1]));
 
+/** The key of the mark, the same as in plain.ts. (An import of that file would make one more file that each map loads.) */
+const MARK = Symbol.for('map-jr-gl.report');
+/** The mark on the `center` of a view that a map reported (see `marks` in `makeMap`). */
+interface Mark {readonly by: symbol; readonly n: number; readonly view: View; readonly from?: Mark}
+type Marked = {[MARK]?: Mark} | undefined;
 
 /** Stops a description with no style, with a message that says what to write (a caller in JavaScript has no type check). */
 function complete(spec: MapDescription, method: string, fix: string) {
@@ -1404,13 +1409,37 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // `run`: the number of the last views of `reported` that can still come back as a late echo (#1190). The echoes come in the
     // order of the reports, so an echo ends the wait for the views before it. In an application that has given no view back
     // (`echoes`), only the views of the latest movement can.
-    let run = 0, fresh = false, echoes = false;
+    // This is only for an application that makes a new `center` (`structuredClone`): the others give the mark of the report back (`marks`).
+    let run = 0, fresh = false, echoes = false, marks = false;
+    // Two maps can share one view: a report comes back through the other map as a report of that map. So the `center` of each
+    // report has a mark: the map (`by`), the number of the report (`n`), its view, and the report of another map that the view follows (`from`).
+    // `seen` has the last number that came back from each map, `follows` the marks of the views that the map takes from others and has not
+    // reported yet, and `wanted` the last view that the application set itself, until the map
+    // follows another one, with the maps that have reported it since.
+    const me = Symbol(), seen = new globalThis.Map<symbol, number>();
+    let count = 0, follows: Mark[] = [], wanted = spec.view, wantedBy = new Set<symbol>();
     const report = (view: View) => {
         reported.push(view); run++;
         if (reported.length > 60) reported.shift();
-        const copy: View = {...view, center: [...view.center]};
-        ours.add(view).add(copy);
+        const copy: View = {...view, center: [...view.center]}, i = follows.findIndex(m => same(m.view, view));
+        // (Frozen: Vue makes no proxy of it.)
+        const mark: Mark = Object.freeze({by: me, n: ++count, view, from: follows[i]});
+        follows = follows.slice(i + 1);
+        for (const v of [view, copy]) { ours.add(v); Object.defineProperty(v.center, MARK, {value: mark}); }
         return copy;
+    };
+    // Whether the map leaves a view that has the mark of a report where it is: `undefined` when the view is a new value.
+    const relayed = (view: ViewInput, mark?: Mark) => {
+        if (!mark || !same(view, mark.view)) return;
+        marks = true;
+        const {by, n, from = mark} = mark, had = (m: Mark) => m.by === me || seen.get(m.by)! >= m.n;
+        // (The echoes come in the order of the reports: a report that came back before is a stored view.)
+        if (seen.get(by)! >= n) return;
+        const echo = had(from) || same(wanted, mark.view) && !wantedBy.has(by);
+        if (same(wanted, mark.view)) wantedBy.add(by);
+        for (const m of [mark, from]) seen.set(m.by, Math.max(m.n, seen.get(m.by) ?? 0));
+        if (!echo && !same(view, viewOf())) { follows = [...follows.slice(-59), from]; wanted = undefined; map.jumpTo(view); }
+        return true;
     };
     const waiting = new Set<() => void>(); // the promises of `once` that wait for an event
     let now = spec, alive = true, pointer: {x: number; y: number} | null = null, asking = false;
@@ -1747,15 +1776,18 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         // (Before the view: a view past the antimeridian is constrained by the new setting.)
         if ((next.renderWorldCopies ?? true) !== (before?.renderWorldCopies ?? true) && before) { map.setRenderWorldCopies(next.renderWorldCopies ?? true); map.jumpTo({}); }
         if (next.view && before && next.view !== before.view) {
-            const {view} = next, known = same(view, before.view), late = reported.findIndex((v, i) => i >= reported.length - run && same(view, v));
-            // (A render can pass the view of the application again: only `bounds` shows that it is from a report.)
-            if (late >= 0 && (echoes || !known || 'bounds' in view)) { echoes = true; run = reported.length - 1 - late; }
-            // An echo is not applied: a view that the map waits for, a view of the map during a movement, or the object that the map
-            // reported. Another earlier view is a new value (#5091).
-            if (!known && late < 0) {
-                const {moving, view: at} = state.get();
-                if (!(moving || ours.has(view)) || !reported.some(v => same(view, v))) map.jumpTo(view);
-                else if (__DEV__ && (echoes || !moving) && !same(view, at)) check(1190);
+            const {view} = next, known = same(view, before.view);
+            if (!relayed(view, (view.center as Marked)?.[MARK])) {
+                const late = marks ? -1 : reported.findIndex((v, i) => i >= reported.length - run && same(view, v));
+                // (A render can pass the view of the application again: only `bounds` shows that it is from a report.)
+                if (late >= 0 && (echoes || !known || 'bounds' in view)) { echoes = true; run = reported.length - 1 - late; }
+                // An echo is not applied: a view that the map waits for, a view of the map during a movement, or the object that the map
+                // reported. Another earlier view is a new value (#5091).
+                if (!known && late < 0) {
+                    const {moving, view: at} = state.get();
+                    if (!(moving || ours.has(view)) || !reported.some(v => same(view, v))) { wanted = view; wantedBy = new Set(); follows = []; map.jumpTo(view); }
+                    else if (__DEV__ && (echoes || marks || !moving) && !same(view, at)) check(1190);
+                }
             }
         }
         if ((next.loadingGrid ?? true) !== (before?.loadingGrid ?? true) && before) map.setLoadingGrid(next.loadingGrid ?? true);
