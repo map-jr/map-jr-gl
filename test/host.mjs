@@ -9942,6 +9942,8 @@ for (const entry of ['main API', 'maplibre-compat']) {
             maxZoom: {size: [1400, 700], want: 5.5, maxZoom: 5.5}, over: {size: [1400, 700], want: 4.5, maxZoom: 4.5},
             // (The limit applies to the zoom that the image shows, 1.807, and not to the zoom before the scale.)
             minZoom: {size: [1400, 700], want: 2, zoom: 1, minZoom: 2}, box: {size: [1400, 700], want: 2, bounds: [[-140, -20], [140, 20]], minZoom: 2}, low: {size: [1400, 700], want: more, zoom: 0},
+            // (Limits outside -2 to 22, which are the limits of the image.)
+            deep: {size: [800, 400], want: 23, zoom: 23, maxZoom: 24}, far: {size: [800, 400], want: -3, zoom: -3, minZoom: -4, style: {...style, projection: {type: 'globe'}}},
             early: {size: [500, 300], then: [1400, 700], want: zoom + more},
             hash: {size: [1400, 700], want: 4, hash: '#4/20/10'}, none: {size: [1400, 700], want: zoom, bare: true},
             ...entry === 'main API' && {padding: {size: [1400, 700], want: zoom + more, padding: {left: 80, top: 40}}},

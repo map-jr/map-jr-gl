@@ -1901,7 +1901,7 @@ export class Map {
     private fitStart(o: MapOptions) {
         const tr = this.tr, {width: w, height: h} = tr, bounds = o.bounds, {minZoom, maxZoom} = tr, fit = (free?: boolean) => {
             const f = bounds && this.cameraForBounds(bounds, {bearing: o.bearing, ...o.fitBoundsOptions});
-            if (free) { tr.minZoom = -2; tr.maxZoom = 22; }
+            if (free) { tr.minZoom = Math.min(-2, minZoom); tr.maxZoom = Math.max(22, maxZoom); }
             tr.set(f ? [f.center.lng, f.center.lat] : o.center ?? [0, 0], f ? f.zoom : o.zoom ?? 0, o.bearing ?? 0, o.pitch ?? 0);
         };
         const svg = this.container.querySelector('svg[data-map-jr-ssr]') as SVGSVGElement | null, box = svg?.viewBox?.baseVal;
