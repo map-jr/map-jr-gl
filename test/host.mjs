@@ -1539,6 +1539,36 @@ for (const renderer of renderers) {
             && space.stars?.bright > 20 && near(space.stars.middle, [0x40, 0x80, 0x60, 255]), JSON.stringify(space));
         }
 
+        // 3b1a. The blend of the atmosphere (#5196): `screen`, as in MapLibre GL JS since 6.23. The sun is behind the camera, so
+        // the middle of the globe is lit: c + g (1 - c) for the light c and the gray g of the background. The light is read on a
+        // black background. The layer over the atmosphere checks that the blend of the layers after it is the usual one.
+        const airName = `[${renderer}] sky: the atmosphere is blended with the map by screen, and a layer drawn after it is not (#5196)`;
+        if (!drawsInWorker) skip(airName, noWorkerRender);
+        else {
+        const air = await page.evaluate(async renderer => {
+            const out = {}, square = {type: 'Polygon', coordinates: [[[-20, -20], [20, -20], [20, 20], [-20, 20], [-20, -20]]]};
+            for (const [name, color, over] of [['black', '#000000'], ['gray', '#808080'], ['over', '#808080', true]]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+                const style = {version: 8, projection: {type: 'globe'}, sky: {'atmosphere-blend': 1}, light: {anchor: 'map', position: [1.5, 0, 180]},
+                    sources: {s: {type: 'geojson', data: square}, p: {type: 'geojson', data: {type: 'Point', coordinates: [60, 0]}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': color}},
+                        ...(over ? [{id: 'label', type: 'symbol', source: 'p', layout: {'text-field': 'A'}}, {id: 'over', type: 'fill', source: 's', paint: {'fill-color': '#ff0000', 'fill-opacity': 0.5, 'fill-antialias': false}}] : [])]};
+                const host = t.lib.createMap(el, {style, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false});
+                try {
+                    await t.idle(host);
+                    const bmp = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                    c.drawImage(bmp, 0, 0);
+                    out[name] = [...c.getImageData(bmp.width >> 1, bmp.height >> 1, 1, 1).data];
+                } catch (e) { out[name] = String(e); }
+                host.destroy(); el.remove();
+            }
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        const like = (px, want) => Array.isArray(px) && px.every((v, i) => Math.abs(v - want[i]) <= 3);
+        const screened = Array.isArray(air.black) && air.black.map((c, i) => i === 3 ? 255 : c + 128 * (1 - c / 255));
+        check(airName, screened && air.black[2] > 80 && like(air.gray, screened) && like(air.over, [(screened[0] + 255) / 2, screened[1] / 2, screened[2] / 2, 255]), JSON.stringify(air));
+        }
+
         // 3b1'. Space in Mercator (#4458): at pitch 75 `star-intensity` draws stars above the horizon of the sky, behind a
         // transparent `sky-color`, and nothing below it; a translucent `sky-color` is drawn over space, premultiplied; and a
         // view without the horizon draws no space. The view is 600 by 400; the top 60 px are sky, and 300 to 400 are ground.

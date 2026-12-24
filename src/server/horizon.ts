@@ -174,7 +174,8 @@ function scatter(r: number[], r0: number[], s: number[]): number[] {
     }
     const pR = 3 / (16 * Math.PI) * (1 + mu * mu), pM = 3 / (8 * Math.PI) * ((1 - gg) * (mu * mu + 1)) / ((1 + gg - 2 * mu * G) ** 1.5 * (2 + gg));
     const a = Math.exp(-(Math.hypot(...KR) * Math.hypot(...tR) + KM * Math.hypot(...tM))) ** (1 / 2.2);
-    return [...[0, 1, 2].map(k => (1 - Math.exp(-22 * (pR * KR[k] * tR[k] + pM * KM * tM[k]))) ** (1 / 2.2)), 1 - a];
+    const c = [0, 1, 2].map(k => (1 - Math.exp(-22 * (pR * KR[k] * tR[k] + pM * KM * tM[k]))) ** (1 / 2.2));
+    return [...c, Math.max(1 - a, ...c)];
 }
 
 /**
@@ -209,29 +210,27 @@ export function halo(tr: Transform, sky: Sky | undefined, light: Light | undefin
     for (let k = 0; k < 8; k++) { const w = lum(pt(0.85, k * Math.PI / 4)); dx += w * Math.cos(k * Math.PI / 4); dy += w * Math.sin(k * Math.PI / 4); }
     const ph = Math.atan2(dy, dx), half = lum(pt(0.5, ph)) / 2;
     for (let i = -16, prev = lum(pt(-0.85, ph)); i <= 17 && half > 0.01 && prev < half; i++) { const v = lum(pt(i / 20, ph)); if (v >= half) t0 = (i - 1 + (half - prev) / (v - prev)) / 20; prev = v; }
-    // The map adds the color of the atmosphere (premultiplied, often above its alpha) to the map times 1 - alpha (#3364),
-    // which one gradient cannot do: a black gradient with the alpha darkens the map, and a second one adds the color
-    // with `plus-lighter` (its stops have the color divided by its largest channel and that channel as the opacity).
-    // Each side of the edge has its own two gradients, from the points of the side, and a clip of the half plane.
+    // The map blends the premultiplied color of the atmosphere with `screen` (#5196), which `mix-blend-mode` does with a
+    // gradient of the color divided by its alpha and the alpha as the opacity.
+    // Each side of the edge has its own gradient, from the points of the side, and a clip of the half plane.
     const stop = (at: number, c: number[], a: number) => `<stop offset="${at}" stop-color="#${c.map(v => Math.round(v * 255).toString(16).padStart(2, '0')).join('')}"${a < 0.999 ? ` stop-opacity="${+a.toFixed(3)}"` : ''}/>`;
     const ell = `<ellipse cx="${+cx.toFixed(1)}" cy="${+cy.toFixed(1)}" rx="${+rx.toFixed(1)}" ry="${+ry.toFixed(1)}"`;
     let defs = '', body = '';
     for (const side of t0 < 1 ? [1, -1] : [0]) {
-        let dark = '', lit = '';
+        let stops = '';
         for (const at of [0, 0.4, 0.6, 0.72, 0.8, 0.85, 0.88, 0.9, 0.91, 0.92, 0.93, 0.94, 0.96, 0.98, 1]) {
             // (The points of the circle of this stop on this side, or the one on the axis nearest to the side.)
             const c = [0, 0, 0, 0], on = [...Array(8)].map((_, k) => ph + k * Math.PI / 4).filter(a => (at * Math.cos(a - ph) - t0) * side >= 0);
             if (!on.length) on.push(ph + (side < 0 ? Math.PI : 0));
             for (const a of on) pt(at, a).forEach((v, i) => c[i] += v / on.length);
-            const m = Math.max(c[0], c[1], c[2], 1e-6);
-            dark += stop(at, [0, 0, 0], c[3] * blend);
-            lit += stop(at, c.slice(0, 3).map(v => v / m), m * blend);
+            const m = Math.max(c[3], 1e-6);
+            stops += stop(at, c.slice(0, 3).map(v => v / m), m * blend);
         }
         const n = id + (side < 0 ? '-b' : ''), ux = Math.cos(ph) * rx, uy = Math.sin(ph) * ry, L = 4 * side;
         const ex = cx + ux * t0, ey = cy + uy * t0, clip = side ? ` clip-path="url(#${n}-c)"` : '';
         if (side) defs += `<clipPath id="${n}-c"><path d="M${[[ex - uy * L, ey + ux * L], [ex + (ux - uy) * L, ey + (uy + ux) * L], [ex + (ux + uy) * L, ey + (uy - ux) * L], [ex + uy * L, ey - ux * L]].map(q => q.map(v => +v.toFixed(1)).join(' ')).join('L')}z"/></clipPath>`;
-        defs += `<radialGradient id="${n}">${dark}</radialGradient><radialGradient id="${n}-l">${lit}</radialGradient>`;
-        body += `${ell} fill="url(#${n})"${clip}/>${ell} fill="url(#${n}-l)"${clip} style="mix-blend-mode:plus-lighter"/>`;
+        defs += `<radialGradient id="${n}">${stops}</radialGradient>`;
+        body += `${ell} fill="url(#${n})"${clip} style="mix-blend-mode:screen"/>`;
     }
     return [defs, body];
 }
