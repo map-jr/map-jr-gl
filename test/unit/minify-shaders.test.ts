@@ -62,7 +62,7 @@ test('each template of GLSL that the build finds in the files of the shaders is 
     // (A comment of JavaScript with an escaped backtick paired the backticks of the build wrongly: the program "sphere"
     // kept the long name toClip3D and did not compile on the globe.)
     // (The files that the plugin minify-shaders of build.mjs edits.)
-    for (const file of ['engine/gl.ts', 'engine/terrain.ts', 'geo/globe.ts', 'geo/space.ts', 'engine/sky.ts', 'engine/layers-more.ts', 'engine/debug-draw.ts']) {
+    for (const file of ['engine/gl.ts', 'engine/terrain.ts', 'geo/globe.ts', 'geo/space.ts', 'engine/sky.ts', 'engine/buildings.ts', 'engine/layers-more.ts', 'engine/debug-draw.ts']) {
         const code = readFileSync(new URL(`../../src/${file}`, import.meta.url), 'utf8'), spans = new Set<string>();
         const walk = (n: any) => {
             if (n?.type === 'TemplateLiteral') spans.add(`${n.start}-${n.end}`);

@@ -8268,6 +8268,92 @@ for (const renderer of ['worker', 'main']) {
                 check(`[${renderer}] the part sky does not load: one error that names the file, and the map is idle without a sky (#5190)`,
                     missing.idle && missing.errors.length === 1 && /sky/.test(missing.errors[0]) && missing.shot.join('|') === '0,0,0|255,0,0', JSON.stringify(missing));
             } finally { await skies.close(); }
+            // The code that draws fill-extrusion layers is the part `buildings` (#2861). The route holds the part until `free()`:
+            // a map whose view has no building is idle without it, and one that shows a building is idle, and gives its image,
+            // with the building.
+            const town = await browser.newPage({viewport: {width: 900, height: 600}});
+            try {
+                const asked = [], file = /map-jr-gl-(worker-buildings|buildings-[\w-]+)\.js/;
+                let free = () => {}, held = Promise.resolve();
+                const hold = () => { held = new Promise(r => free = r); };
+                town.context().on('request', r => { if (file.test(r.url())) asked.push(r.url()); });
+                await town.context().route(file, async route => { await held; await route.continue().catch(() => {}); });
+                const open = async () => {
+                    await town.goto(origin + '/bench');
+                    await town.evaluate(async renderer => {
+                        const lib = await import('/dist/map-jr-gl.js'), d = 0.002, ring = [[-d, -d], [d, -d], [d, d], [-d, d], [-d, -d]];
+                        const until = async (f, ms = 15000) => { for (let t = 0; t < ms && !f(); t += 50) await new Promise(r => setTimeout(r, 50)); return !!f(); };
+                        // `o`: `none` for a style without buildings, and else fields of the layer.
+                        const style = (o = {}) => ({version: 8, sources: {b: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [ring]}}}},
+                            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#00f'}}, ...o.none ? [] : [{id: 'b3', type: 'fill-extrusion', source: 'b', paint: {'fill-extrusion-color': '#f00', 'fill-extrusion-height': 20}, ...o}]]});
+                        window.add = (o, view = {}) => {
+                            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:150px'})), errors = [], initialView = {center: [0, 0], zoom: 15, ...view};
+                            const host = lib.createMap(el, {style: style(o), initialView, renderer, attribution: false, onError: e => errors.push(e.message)});
+                            const m = {host, errors, idle: ms => until(() => host.state.get().idle, ms), change: o => host.update({style: style(o), initialView}), destroy: () => { host.destroy(); el.remove(); }};
+                            // (The color at the center of the image: "building" or "ground".)
+                            m.shot = async () => {
+                                const bmp = await createImageBitmap(await host.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                                g.drawImage(bmp, 0, 0);
+                                const [r, , b] = g.getImageData(bmp.width >> 1, bmp.height >> 1, 1, 1).data;
+                                return r > 100 && b < 100 ? 'building' : r < 50 && b > 200 ? 'ground' : `${r},${b}`;
+                            };
+                            return m;
+                        };
+                    }, renderer);
+                };
+                await open();
+                const none = await town.evaluate(async () => { const m = window.add({none: true}), out = {idle: await m.idle(), errors: m.errors}; m.destroy(); return out; });
+                check(`[${renderer}] a map without a fill-extrusion layer never asks for the part buildings (#2861)`, none.idle && !none.errors.length && !asked.length, JSON.stringify({none, asked}));
+                hold();
+                const flat = await town.evaluate(async () => {
+                    const out = {};
+                    for (const [name, o, view] of [['zoom', {minzoom: 16}], ['hidden', {layout: {visibility: 'none'}}], ['away', {}, {center: [40, 20]}], ['clear', {paint: {'fill-extrusion-color': '#f00', 'fill-extrusion-height': 20, 'fill-extrusion-opacity': 0}}]]) {
+                        const m = window.add(o, view); out[name] = [await m.idle(), await m.shot(), ...m.errors].join(); m.destroy();
+                    }
+                    return out;
+                });
+                check(`[${renderer}] a map with no building in the view is idle before the part buildings has loaded (#2861)`,
+                    Object.values(flat).join('|') === Array(4).fill('true,ground').join('|') && asked.length > 0, JSON.stringify({flat, asked}));
+                // A second map on the page has no building in its view, and a third is removed while the part loads.
+                const before = await town.evaluate(async () => {
+                    const m = window.high = window.add(), gone = window.gone = window.add(), low = window.low = window.add({minzoom: 16});
+                    m.blob = m.shot().then(s => m.done = s);
+                    const other = await low.idle(); await new Promise(r => setTimeout(r, 1000)); gone.destroy();
+                    return {other, idle: m.host.state.get().idle, blob: m.done ?? null};
+                });
+                free();
+                const after = await town.evaluate(async () => {
+                    const m = window.high, out = {idle: await m.idle(), blob: await m.blob};
+                    // (The view of the second map moves to a zoom with the building, whose code is there.)
+                    window.low.host.moveTo({zoom: 16.5, duration: 0}); await window.low.idle();
+                    return {...out, low: await window.low.shot(), errors: [...m.errors, ...window.gone.errors, ...window.low.errors]};
+                });
+                check(`[${renderer}] a map that shows a building is not idle, and toBlob() waits, until the part buildings has drawn (#2861)`,
+                    before.other && !before.idle && before.blob === null && after.idle && after.blob === 'building' && after.low === 'building' && !after.errors.length, JSON.stringify({before, after}));
+                // A layer that comes later: the map is busy again until the building is drawn.
+                await open();
+                hold();
+                const added = await town.evaluate(async () => {
+                    const m = window.late = window.add({none: true}), out = {first: await m.idle()};
+                    m.change({}); await new Promise(r => setTimeout(r, 1500)); out.busy = !m.host.state.get().idle;
+                    return out;
+                });
+                free();
+                Object.assign(added, await town.evaluate(async () => {
+                    const m = window.late, out = {idle: await m.idle(), shot: await m.shot()};
+                    m.change({none: true}); out.gone = await m.shot(); m.change({}); out.again = await m.shot();
+                    return {...out, errors: m.errors};
+                }));
+                check(`[${renderer}] a building layer that a change of the style adds is drawn before the map is idle again (#2861)`,
+                    added.first && added.busy && added.idle && added.shot === 'building' && added.gone === 'ground' && added.again === 'building' && !added.errors.length, JSON.stringify(added));
+                // The part does not load: one error that names it, and the map is idle without buildings.
+                await town.context().unroute(file);
+                await town.context().route(file, route => route.fulfill({status: 404, body: ''}));
+                await open();
+                const missing = await town.evaluate(async () => { const m = window.add(); return {idle: await m.idle(), shot: await m.shot(), errors: m.errors}; });
+                check(`[${renderer}] the part buildings does not load: one error that names the file, and the map is idle without buildings (#2861)`,
+                    missing.idle && missing.errors.length === 1 && /buildings/.test(missing.errors[0]) && missing.shot === 'ground', JSON.stringify(missing));
+            } finally { await town.close(); }
             // The queries of features are the part `query` (#2342). A map loads it after its first `idle`, and a query
             // finds the features. When the part does not load, a query rejects with an error that names the file, and
             // the map stays idle.

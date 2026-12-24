@@ -17,7 +17,7 @@ import type {ElevationTile, FeatureStates, Hub, TileBackend, TileRequest} from '
 import {globeBuild, overlaps, type TileGL} from '../tiles/tile.ts';
 import {newPMCache} from '../tiles/tile-fetch.ts';
 import {isPartFailure, oncePerPart, part, type PartName} from './parts.ts';
-import {RARE_LAYERS, hasSpace} from './gl-names.ts';
+import {RARE_LAYERS, hasBuildings, hasSpace} from './gl-names.ts';
 
 export interface CameraOptions {
     center?: LngLatLike; zoom?: number; bearing?: number; pitch?: number; /** The roll in degrees. */ roll?: number; /** Space at the edges covered by other things: top, right, bottom, left. */ padding?: [number, number, number, number];
@@ -998,6 +998,10 @@ export class Engine {
     private skyLoading = false;
     /** Whether the last frame lacks a sky or a fog whose code still loads: the map is not idle then. */
     private skyWaits = false;
+    /** The code that draws fill-extrusion layers (the part `buildings`, #2861), once a style with such a layer has asked for it. */
+    private buildingsCode?: typeof import('./buildings.ts');
+    private buildingsLoad?: Promise<void>;
+    private buildingsLoading = false;
     /**
      * 3D terrain while its code loads: the elevation tiles of the view are requested now, in parallel with the code. The
      * frame asks for the nearest one (it places the camera) before the tiles of the flat layers, and for the others after
@@ -1185,6 +1189,13 @@ export class Engine {
             this.skyLoading = true;
             this.skyLoad = part('sky').then(m => { this.skyCode = m; }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); })
                 .finally(() => { this.skyLoading = false; if (this.skyWaits) this.invalidate(); });
+        }
+        // The buildings: a map is idle without this code while no tile of the view has a building (`noBuildings` of the
+        // renderer), so it does not count as pending here (#2861).
+        if (!this.buildingsLoad && hasBuildings(style.layers)) {
+            this.buildingsLoading = true;
+            this.buildingsLoad = part('buildings').then(m => { this.buildingsCode = m; if (this.renderer.linkedFor) this.renderer.linkedFor = []; }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); })
+                .finally(() => { this.buildingsLoading = false; if (this.renderer.noBuildings) this.invalidate(); });
         }
         // 3D terrain: its code starts to load with the style, in parallel with the first elevation tiles (#1849).
         if (style.terrain && !this.terrainLoad) this.terrainLoad = part('dem').then(m => { if (!this.lost) { this.terrainPart = m; this.invalidate(); } },
@@ -3172,21 +3183,23 @@ export class Engine {
         // (`drawSky` also draws space, which can show at any pitch.)
         this.skyWaits = this.skyLoading && !!sky && (hasSpace(sky) || skyShows(tr, globeScene));
         if (!hold) this.fenceUp();
-        const behind = hold || this.renderer.render({live, anim: this.anim, tr, layers: this.layers, items, labels, gridTiles, atlas: this.atlas, clock: clockAt, icon: this.pattern, light: this.style.light, sky, moving: settling, glide: settling || followed, globe: globeScene, layerCode: this.layerCode, spaceCode: this.spaceCode, skyCode: this.skyCode, skyWaits: this.skyWaits,
+        const behind = hold || this.renderer.render({live, anim: this.anim, tr, layers: this.layers, items, labels, gridTiles, atlas: this.atlas, clock: clockAt, icon: this.pattern, light: this.style.light, sky, moving: settling, glide: settling || followed, globe: globeScene, layerCode: this.layerCode, spaceCode: this.spaceCode, skyCode: this.skyCode, skyWaits: this.skyWaits, buildingsCode: this.buildingsCode,
             // (Past the time limit and still unplaced: draw the ground flat, with its draped layers, rather than raise
             // terrain around a camera in the wrong place; #2589.)
             terrain: ground ? {exaggeration: unplaced ? 0 : this.exaggeration, tiles: ground, dem: this.demRef, code: this.terrainCode!, noSkirt: this.noSkirt} : undefined});
+        // (A frame that lacks a part of the picture whose code still loads.)
+        const lacks = this.skyWaits || this.buildingsLoading && this.renderer.noBuildings;
 
         if (cameraChanged || animating !== this.moving || proposed || this.easeSent) {
             this.lastCamera = camera; this.easeSent = false;
             this.moving = animating;
-            this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, dem: terrain ? this.demZoom(this.style.sources[terrain.source]) : 0, groundRange: tr.groundRange, padding: tr.padding, moving: animating, follow: this.followOnly || undefined, tiles: complete && !this.spritePending && !this.skyWaits && !this.atlas.loading, seq: this.seq, at: Date.now() - performance.now() + (frozen ?? now),
+            this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, dem: terrain ? this.demZoom(this.style.sources[terrain.source]) : 0, groundRange: tr.groundRange, padding: tr.padding, moving: animating, follow: this.followOnly || undefined, tiles: complete && !this.spritePending && !lacks && !this.atlas.loading, seq: this.seq, at: Date.now() - performance.now() + (frozen ?? now),
                 grab: this.grab ? [this.grab.lng, this.grab.lat, this.grab.seq] : undefined});
         }
         const labelWork = fading || this.placeDirty || !!this.placeJob;
         const busy = animating && !this.followOnly || labelWork && !this.followOnly || clockAt < this.transitionEnd || this.iconsRev !== this.iconsDone || behind || this.renderer.iconsBehind || !!terrain && (this.meshBehind || this.demLoading || !this.terrainCode && !!this.terrainPart) || centreWaits;
         // (The first `idle` that reaches the page does not wait for the camera to settle: MapLibre GL JS fires `load` and `idle` while the page moves the camera in each frame, #4477. In a worker a jump of the page can come before the task of `send` and cancel it: the next frame sends it, #4543.)
-        const idle = complete && !busy && (!settling || !this.idleSent) && !this.spritePending && !this.skyWaits && !this.contourWait && !this.atlas.loading;
+        const idle = complete && !busy && (!settling || !this.idleSent) && !this.spritePending && !lacks && !this.contourWait && !this.atlas.loading;
         // (The frame for the map at rest comes when the 200 ms are over, not 200 ms after this frame.)
         if (settling && !busy) setTimeout(() => this.repaint(), 200 - (began - this.cameraMovedAt));
         // (Also after a follow: its frames keep the map idle, so the timer is not one for each frame.)

@@ -5,8 +5,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {SHADERS} from '../../src/engine/gl.ts';
+import {registerShaders} from '../../src/engine/buildings.ts';
 import {MAX_IMAGES} from '../../src/tiles/tile.ts';
 
+registerShaders();
 /** The text of a shader after `#ifdef`, `#ifndef`, `#else` and `#endif`, with the names that its own `#define` lines define. */
 const preprocess = (src: string) => {
     const defined = new Set<string>(), keep: boolean[] = [], out: string[] = [];
@@ -30,7 +32,7 @@ test('the programs of a pattern that depends on the feature have the table of th
 test('a plain line or building has no table, and a fill with one image reads it from uniforms', () => {
     assert.equal(table('line'), undefined);
     assert.equal(table('extrusion'), undefined);
-    assert.doesNotMatch(preprocess(SHADERS.extrusion[1]), /u_img|v_rect/);
+    assert.doesNotMatch(preprocess(SHADERS.extrusion![1]), /u_img|v_rect/);
     // (patternOne: no place for each vertex, no varyings of the image, one texture.)
     const [vs, fs] = SHADERS.patternOne!.map(preprocess);
     assert.doesNotMatch(vs, /a_pi|u_pr|flat out/);

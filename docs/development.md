@@ -555,6 +555,7 @@ of the library that they belong to (#104):
 | `src/engine/gl-names.ts` | Names that the renderer and the files that load on demand share |
 | `src/engine/terrain.ts` | 3D terrain, which loads on demand with `src/engine/dem.ts` as the part `dem` (#1849). Its functions run as methods of the engine and the renderer. |
 | `src/engine/dem.ts` | The part `dem`: the contour lines and 3D terrain |
+| `src/engine/buildings.ts` | The shaders and the drawing code of `fill-extrusion` layers, which load on demand as the part `buildings` (#2861). `drawBuildings` runs as a method of the renderer. |
 | `src/engine/layers-more.ts` | The shaders and the drawing code of the layer types `heatmap`, `hillshade` and `color-relief`, which load on demand as the part `layers` (#2215). Its functions run as methods of the renderer. |
 | `src/engine/parts.ts` | The parts of the worker that load on demand (#79) |
 | `src/engine/rules.ts` | Which changes of a style need new tiles |
@@ -599,8 +600,8 @@ of the library that they belong to (#104):
 | `src/server/webp.ts` | PNG and WebP decoders for the server |
 | `src/server/server-controls.ts` | The controls of the first view from the server |
 
-The shaders of `src/engine/gl.ts`, `src/engine/terrain.ts`, `src/engine/layers-more.ts` and `src/geo/globe.ts` get the
-same short names (`SHADER_FILES` in `scripts/private-names.mjs`).
+The shaders of `src/engine/gl.ts`, `src/engine/terrain.ts`, `src/engine/buildings.ts`, `src/engine/layers-more.ts` and
+`src/geo/globe.ts` get the same short names (`SHADER_FILES` in `scripts/private-names.mjs`).
 
 The build and the scripts find a file of `src/` by its file name, in `src/` or in a subfolder of it
 (`scripts/src-files.mjs`, #104). Two files of `src/` must not have the same file name: the build names a chunk by the

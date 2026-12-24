@@ -27,7 +27,7 @@ async function renderer(parallel = true) {
     };
     const r = Object.assign(Object.create(GLRenderer.prototype), {gl, programs: {}, globePrograms: {}, parallel, linkedAll: false}) as any;
     /** The start of a frame with layers of these types (see `linkNew`). */
-    const frame = (...types: string[]) => r.linkNew({layers: frameLayers(types), tr: {zoom: 10}});
+    const frame = (...types: string[]) => r.linkNew({layers: frameLayers(types), tr: {zoom: 10}, buildingsCode: SHADERS.extrusion && {}});
     return {r, SHADERS, linked, asked, done, frame};
 }
 const NO_PATTERN = {dd: false, eval: () => undefined};
@@ -100,6 +100,23 @@ test('without KHR_parallel_shader_compile, only the programs of the layers link 
     assert.deepEqual(names(), ['fill', 'edge', 'line'], 'the other built-in programs do not start');
     r.ready('circle');
     assert.deepEqual(names(), ['fill', 'edge', 'line', 'circle'], 'a program links at its first use');
+});
+
+test('the programs of the buildings start with the layers once the part buildings has loaded, and only in a map that has buildings (#2861)', async () => {
+    for (const parallel of [true, false]) {
+        const {r, SHADERS, linked, frame} = await renderer(parallel);
+        const names = () => linked.map(p => Object.keys(SHADERS).find(n => p.source.includes(SHADERS[n as keyof typeof SHADERS]![0]) && p.source.endsWith(SHADERS[n as keyof typeof SHADERS]![1])));
+        delete SHADERS.extrusion; delete SHADERS.extrusionWalls; delete SHADERS.extrusionPattern;
+        frame('background', 'fill-extrusion');
+        assert.deepEqual(names().filter(n => n?.startsWith('extrusion')), [], 'the part has not loaded');
+        (await import('../../src/engine/buildings.ts')).registerShaders();
+        const flat = await renderer(parallel);
+        flat.frame('background');
+        assert.ok(!flat.linked.some(p => p.source.includes(SHADERS.extrusion![0])), 'a map without buildings does not link them before its first programs');
+        r.linkedFor = []; // (as the engine does when the part arrives)
+        frame('background', 'fill-extrusion');
+        assert.equal(linked.filter(p => p.source.includes(SHADERS.extrusion![0])).length, 2, 'extrusion and extrusionWalls, once each');
+    }
 });
 
 test('a switch to the globe starts the globe variants of the programs and waits until they have linked', async () => {

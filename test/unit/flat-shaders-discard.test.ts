@@ -4,8 +4,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {SHADERS} from '../../src/engine/gl.ts';
+import {registerShaders} from '../../src/engine/buildings.ts';
 import {TERRAIN_SHADERS} from '../../src/engine/terrain.ts';
 
+registerShaders();
 const without = (src: string) => src.replace(/\/\/[^\n]*/g, '').replace(/#ifdef GLOBE\n[^#]*#endif/g, '');
 
 for (const [name, [, fragment]] of Object.entries({extrusion: SHADERS.extrusion!, extrusionWalls: SHADERS.extrusionWalls!, extrusionPattern: SHADERS.extrusionPattern!, terrain: TERRAIN_SHADERS}))
