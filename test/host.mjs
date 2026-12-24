@@ -8359,16 +8359,17 @@ for (const renderer of ['worker', 'main']) {
             const skies = await browser.newPage({viewport: {width: 900, height: 600}});
             try {
                 const asked = [], file = /map-jr-gl-(worker-sky|sky-[\w-]+)\.js/;
-                let free = () => {}, held = Promise.resolve();
+                let free = () => {}, held = Promise.resolve(), given = 0;
                 const hold = () => { held = new Promise(r => free = r); };
                 skies.context().on('request', r => { if (file.test(r.url())) asked.push(r.url()); });
-                await skies.context().route(file, async route => { await held; await route.continue().catch(() => {}); });
+                await skies.context().route(file, async route => { await held; given++; await route.continue().catch(() => {}); });
                 const open = async () => {
                     await skies.goto(origin + '/bench');
                     await skies.evaluate(async renderer => {
                         const lib = await import('/dist/map-jr-gl.js'), sky = {'sky-color': '#00f', 'horizon-color': '#0f0', 'sky-horizon-blend': 0};
                         const style = sky => ({version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f00'}}], ...sky ? {sky} : {}});
                         const until = async (f, ms = 15000) => { for (let t = 0; t < ms && !f(); t += 50) await new Promise(r => setTimeout(r, 50)); return !!f(); };
+                        window.kind = renderer;
                         window.add = (pitch, withSky = true) => {
                             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:150px'})), errors = [], view = {center: [0, 0], zoom: 14, pitch};
                             const host = lib.createMap(el, {style: style(withSky && sky), initialView: view, maxPitch: 85, renderer, attribution: false, onError: e => errors.push(e.message)});
@@ -8396,6 +8397,23 @@ for (const renderer of ['worker', 'main']) {
                 const low = await skies.evaluate(async () => { const m = window.add(0), out = {idle: await m.idle(), shot: await m.shot(), errors: m.errors}; window.low = m; return out; });
                 check(`[${renderer}] a map with a sky that shows no horizon is idle before the part sky has loaded (#5190)`,
                     low.idle && low.shot.join('|') === '255,0,0|255,0,0' && !low.errors.length && asked.length > 0, JSON.stringify({low, asked}));
+                // An unpitched map does not wait for the fog (the owner, #5190): Mercator, the globe where it fills the map, and
+                // the globe at a low zoom, where the edge of the sphere shows (its light is not in this part).
+                const fogs = await skies.evaluate(async () => {
+                    const lib = await import('/dist/map-jr-gl.js'), out = {};
+                    for (const [type, zoom] of [['mercator', 14], ['globe', 8], ['globe', 1]]) {
+                        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'})), errors = [];
+                        const host = lib.createMap(el, {style: {version: 8, projection: {type}, sky: {'fog-color': '#0ff', 'fog-ground-blend': 0.2, 'horizon-fog-blend': 0.5}, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f00'}}]},
+                            initialView: {center: [0, 0], zoom, pitch: 0}, renderer: window.kind, attribution: false, onError: e => errors.push(e.message)});
+                        for (let t = 0; t < 15000 && !(host.state.get().loaded && host.state.get().idle); t += 50) await new Promise(r => setTimeout(r, 50));
+                        const {loaded, idle} = host.state.get();
+                        out[`${type} ${zoom}`] = {loaded, idle, renderer: host.state.get().renderer, errors};
+                        host.destroy(); el.remove();
+                    }
+                    return out;
+                });
+                check(`[${renderer}] a style with fog at pitch 0, in Mercator and on the globe: load and idle come while the part sky is held back (#5190)`,
+                    Object.values(fogs).every(m => m.loaded && m.idle && !m.errors.length) && asked.length > 0 && !given, JSON.stringify({fogs, asked, given}));
                 // A second map on the page shows the horizon, and a third is removed while the part loads.
                 const before = await skies.evaluate(async () => {
                     const m = window.high = window.add(75), gone = window.add(75);
