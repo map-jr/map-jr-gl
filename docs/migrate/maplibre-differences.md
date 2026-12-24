@@ -230,14 +230,14 @@ options.
 ## What looks different on the map
 
 - **Labels:** Arabic, Hebrew and Indic text uses a font of the browser or
-  [your web font](../guide/images-and-fonts.md#choose-the-font-of-a-label), not the glyph files. So does a `text-font`
-  that starts with a generic family such as `system-ui`.
+  [your web font](../guide/images-and-fonts.md#choose-the-font-of-a-label), not the glyph files. So does text
+  whose `text-font` starts with a generic family such as `system-ui`.
 - **3D terrain:** Labels and icons are above all layers on the ground.
 - **A new style:** The map keeps the last image until the tiles of the new style are ready.
-- **A failed tile:** A tile that failed from a short network error appears when the connection is back.
+- **A failed tile:** After a short network error, the tile appears when the connection is back.
 - **A mistake in a style:** The map draws the other layers. MapLibre GL JS does not load the style.
-- **Attribution:** The map shows the text and the links of an attribution, without images or bold text.
-- **Popups:** The Escape key closes a focused popup that has a close button.
+- **Attribution:** The map shows the text and links of an attribution, without images or bold text.
+- **Popups:** The Escape key closes a popup that has a close button and the keyboard focus.
 - **Dashes and hillshade:** A line uses the first 16 values of `line-dasharray`, and a hillshade uses at most 8 lights.
 
 ## What Map Jr. GL adds
