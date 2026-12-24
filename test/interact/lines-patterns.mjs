@@ -5,7 +5,7 @@ import {browser, check, skip, origin} from './setup.mjs';
 import {browserName, noWorkerRender} from '../launch.mjs';
 import {PNG} from 'pngjs';
 
-export default async function linesPatterns({page, mode, decodes, canWorker}) {
+export default async function linesPatterns({page, mode, canWorker}) {
     // #5092: a uniform is set only when its value changes. These calls were most of the WebGL calls of a frame. The view has
     // fills with outlines, buildings, lines, circles and several tiles, and it is drawn again without a change.
     if (mode === 'main') {
@@ -380,10 +380,8 @@ export default async function linesPatterns({page, mode, decodes, canWorker}) {
     // #3580: the same for a hillshade and a color-relief layer, which draw half-black on white over a flat elevation tile
     // (terrarium, elevation 0). Before the fix SwiftShader (CI, or SWIFTSHADER=1 on macOS) gave 13 to 32 holes in each view;
     // the GPU of a Mac gives 0 or 1, so the check shows the fault only in software GL.
-    // (The tile workers decode elevation tiles with OffscreenCanvas; WebKit on Windows has none, #2875.)
     const demEdgeName = '[main] compat: on a pitched map each pixel at the edge of two hillshade or color-relief tiles is drawn once, with no hole and no pixel drawn twice (#3580)';
-    if (mode === 'main' && !decodes) skip(demEdgeName, 'no OffscreenCanvas in workers');
-    else if (mode === 'main') {
+    if (mode === 'main') {
         const pg = await browser.newPage({viewport: {width: 600, height: 400}, deviceScaleFactor: 2});
         await pg.goto(page.url());
         const r = await pg.evaluate(async () => {

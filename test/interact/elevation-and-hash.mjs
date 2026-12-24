@@ -1,13 +1,12 @@
 // The checks of terrain off and on, the elevation of the center, the field of view, the options hash and bounds,
 // color-relief, the encoding custom, the labels of high zooms. test/interact.mjs runs them in each renderer, on the
 // page of the demo (see docs/development.md).
-import {check, skip, idle, browser, origin} from './setup.mjs';
+import {check, idle, browser, origin} from './setup.mjs';
 
-export default async function elevationAndHash({page, mode, workerCan, decodes}) {
+export default async function elevationAndHash({page, mode, workerCan}) {
     // 3D terrain off and on again: the elevation tiles that are loaded stay, so the relief does not go away for a
-    // moment and no tile is asked for again. Elevation tiles need OffscreenCanvas in the workers (#778).
-    if (!decodes) skip(`[${mode}] 3D terrain off and on again asks for no elevation tile again, and the ground has its height at once`, 'no OffscreenCanvas in workers');
-    else {
+    // moment and no tile is asked for again.
+    {
         const asked = [];
         let done = 0;
         const count = r => { if (r.url().includes('tiles.mapterhorn.com')) asked.push(r.url()); };
@@ -49,7 +48,7 @@ export default async function elevationAndHash({page, mode, workerCan, decodes})
     // asked its 5th question; the elevation tiles come after 6 s. The precondition, a first frame after 4.3 s, is checked
     // apart. On a loaded machine the first frame can take more than 15 s, so the check waits up to 60 s for it (#5227).
     // The check uses its own page, because after a move each later map of a page starts on the main thread (#4196).
-    if (mode === 'worker' && workerCan && decodes) {
+    if (mode === 'worker' && workerCan) {
         const own = await browser.newPage({viewport: {width: 600, height: 400}}), said = [];
         own.on('console', m => { if (/E798/.test(m.text())) said.push(m.text()); });
         await own.route(`${origin}/terrain-hold.html`, r => r.fulfill({contentType: 'text/html', body: '<!doctype html><meta charset="utf-8"><body style="margin:0">'}));
@@ -356,11 +355,11 @@ export default async function elevationAndHash({page, mode, workerCan, decodes})
         m.removeLayer('test-relief');
         return seen;
     });
-    if (decodes) check(`[${mode}] image tiles are not built again as geometry`, imageErrors.length === 0, imageErrors.slice(0, 2).join(' | '));
+    check(`[${mode}] image tiles are not built again as geometry`, imageErrors.length === 0, imageErrors.slice(0, 2).join(' | '));
 
     // #568: a `color-relief` layer colours the ground by its elevation. The view is around the Matterhorn, where all the
     // ground is above 1000 m: the ramp is red up to 1000 m and blue from 1001 m.
-    if (decodes) {
+    {
         const relief = await page.evaluate(async mode => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:200px'}));
@@ -386,7 +385,7 @@ export default async function elevationAndHash({page, mode, workerCan, decodes})
     // `color-relief-color` with one stop draws the colour of the stop. With two stops at one elevation it draws one of
     // the two colours (the expression of the style decides which one), and not a colour that the division by the
     // distance of zero between the stops makes.
-    if (decodes) {
+    {
         const custom = await page.evaluate(async mode => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:200px'}));
