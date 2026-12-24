@@ -53,6 +53,12 @@ export class AJAXError extends Error {
 const webgl = (image: unknown) => typeof (image as {data?: {renderWithWebGL?: unknown}} | undefined)?.data?.renderWithWebGL == 'function';
 const ajax = (e: any) => typeof e?.status == 'number' && !(e instanceof AJAXError) ? Object.assign(Object.setPrototypeOf(e, AJAXError.prototype), {statusText: '', body: new Blob()}) : e;
 
+// The `sprite` of a style with its relative URLs joined to `base`. (MapLibre GL JS refuses a relative URL. Here the page's go to the page
+// and the style's to the style, #5166. A URL that cannot be joined stays as it is, and loading it reports the error.)
+const joined = (url: string, base: string) => { try { return /^[a-z][a-z0-9+.-]*:/i.test(url) || !url ? url : absolute(url, base); } catch { return url; } };
+const spritesFrom = <T>(sprite: T, base: string): T => (typeof sprite === 'string' ? joined(sprite, base)
+    : Array.isArray(sprite) ? sprite.map(s => typeof s?.url === 'string' ? {...s, url: joined(s.url, base)} : s) : sprite) as T;
+
 /**
  * The types of `on`, `once`, `off` and `getSource` as in MapLibre GL JS: the event of a listener follows from the name
  * of the event, and a name that is not in the list gets an event of the type `any`. (Types only: the methods are those
@@ -310,7 +316,11 @@ export class Map extends CoreMap {
      * pass `__DEV__ ? text : ''`, so that the production build has no text.
      */
     private mistake(key: string, message: string) {
-        if (this.strict) throw withCode(new Error(__DEV__ ? message : `[map-jr-gl] E90 ${key} has no effect.`));
+        if (this.strict) {
+            // (An error of the constructor leaves the page no map to remove, and the core has started one: its context and its workers end here, #5234. The constructor sets `gesturing` after its last option.)
+            if (!this.gesturing) this.remove();
+            throw withCode(new Error(__DEV__ ? message : `[map-jr-gl] E90 ${key} has no effect.`));
+        }
         if (__DEV__ && !this.warned.has(key)) { this.warned.add(key); console.warn(message); }
     }
     private warned = new Set<string>();
@@ -1383,7 +1393,9 @@ export class Map extends CoreMap {
         });
     }
     /** Returns the sprites of the style as `{id, url}` objects. A sprite that the style gives as one URL has the id `'default'`. */
-    getSprite(): SpriteInput[] { const s = this.rawStyle?.sprite; return typeof s === 'string' ? [{id: 'default', url: s}] : s ?? []; }
+    getSprite(): SpriteInput[] { const s = spritesFrom(this.rawStyle?.sprite, this.styleBase); return typeof s === 'string' ? [{id: 'default', url: s}] : s ?? []; }
+    /** Replaces the sprites of the style, or removes them with `null`. */
+    setSprite(url: string | SpriteInput[] | null) { return this.setStyleRoot('sprite', spritesFrom(url, document.baseURI) || null); }
     /** Adds a sprite sheet with an id and a URL to the style, as in MapLibre GL JS. Its images have the names `id:name`. */
     addSprite(id: string, url: string) { return this.setSprite([...this.getSprite().filter((s: {id: string}) => s.id !== id), {id, url}]); }
     /** Removes the sprite sheet with this id from the style. */

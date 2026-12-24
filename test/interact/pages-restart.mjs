@@ -91,6 +91,46 @@ export default async function pagesRestart() {
         await page.close();
     }
 
+    // The same for sprites (#5166): the page's URL of `setSprite` and `addSprite` belongs to the page, and the sprite of the
+    // style to the style, also when `addSprite`, `removeSprite` or a list from `getSprite` sets it again.
+    {
+        const page = await browser.newPage({viewport: {width: 600, height: 400}});
+        const asked = [], other = origin.replace('localhost', '127.0.0.1');
+        await page.route(u => u.pathname.startsWith('/p5166/'), r => {
+            const u = new URL(r.request().url()), headers = {'access-control-allow-origin': '*'}, name = u.pathname.slice(7).replace(/(@2x)?\.\w+$/, '');
+            if (name === 'style') return r.fulfill({headers, json: {version: 8, sprite: 'own', sources: {}, layers: []}}).catch(() => {});
+            asked.push(`${u.origin === origin ? 'page' : 'style'}:${name}`);
+            return r.fulfill(u.pathname.endsWith('.json') ? {headers, json: {[name]: {x: 0, y: 0, width: 1, height: 1, pixelRatio: 1}}}
+                : {headers, contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')}).catch(() => {});
+        });
+        await page.goto(`${origin}/bench`);
+        const images = await page.evaluate(async other => {
+            const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const map = new Map({renderer: 'main', attributionControl: false, style: `${other}/p5166/style.json`,
+                container: document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:99'}))});
+            const out = [], has = async (...names) => {
+                const want = names.sort().join(), now = () => map.listImages().sort().join();
+                for (let i = 0; i < 300 && now() !== want; i++) await new Promise(r => setTimeout(r, 50));
+                out.push(now());
+            };
+            await has('own');
+            map.addSprite('a', '/p5166/add');
+            await has('own', 'a:add');
+            map.removeSprite('a');
+            await has('own');
+            map.setSprite([...map.getSprite(), {id: 'l', url: '/p5166/list'}]);
+            await has('own', 'l:list');
+            map.setSprite('/p5166/set');
+            await has('set');
+            map.remove();
+            return out;
+        }, other);
+        const got = [...new Set(asked)].sort().join();
+        check('[main] a relative URL of setSprite and addSprite belongs to the page, and the sprite of the style to the style, when the style comes from another origin (#5166)',
+            images.join(' ') === 'own a:add,own own l:list,own set' && got === 'page:add,page:list,page:set,style:own', JSON.stringify({images, asked}));
+        await page.close();
+    }
+
     // `refreshExpiredTiles: false` of the compat entry keeps a tile when it expires, as in MapLibre GL JS 6.17, and warns
     // nothing (#687). The other map on the same page has the default and requests its tile with `max-age=1` again.
     if (renderers.includes('main')) {
