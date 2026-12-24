@@ -4,7 +4,8 @@
 import type {Transform} from '../geo/geo.ts';
 import {prepareSource, sliceGeoJSON, type GeoJSONOptions, type PreparedSource} from '../tiles/geojson.ts';
 import {compileProp} from '../style/expr.ts';
-import {circleCenters, circleRadius, circleTouches, featureKey, moveReach, movedCenter, pitchedCircles, queryTile, setReach, shiftBox, tileShift, tilesUnderBox, type QueriedFeature, type QuerySet} from '../tiles/query.ts';
+import {circleCenters, circleRadius, circleTouches, featureKey, moveReach, movedCenter, pitchedCircles, queryTile, setReach, shiftBox, tileShift, tilesUnderBox, under, type FoundFeature, type QueriedFeature, type QuerySet} from '../tiles/query.ts';
+import {buildingDepth, groundBehind, heightsOf, sweepOf} from '../tiles/query-buildings.ts';
 
 // (By the data and the name of the projection: the features are cut in the projection of the map.)
 const prepared = new WeakMap<object, Record<string, PreparedSource>>();
@@ -31,6 +32,7 @@ export function queryGeoJSON(source: string, spec: GeoJSONOptions & {data: objec
     // (The tiles are chosen under the rectangle grown by the reach of the set; see `setReach`.)
     const groups = new Map<string, {box: number[]; pad: number; move?: [number, number]; sets: QuerySet[]}>();
     for (const s of sets) {
+        if (s.kind === 'fill-extrusion') continue;
         const tilted = pitched?.circles.has(s), b = tilted ? pitched!.box : pitched?.box ?? box, pad = tilted ? 0 : setReach(s) + moveReach(tr, box, s), move = tilted ? undefined : tileShift(tr, s), key = b.join() + ',' + pad + ',' + move;
         groups.set(key, {box: b, pad, move, sets: [...groups.get(key)?.sets ?? [], s]});
     }
@@ -43,6 +45,28 @@ export function queryGeoJSON(source: string, spec: GeoJSONOptions & {data: objec
             seen.add(key);
             out.push(f);
         }
+    }
+    // The buildings, where they are drawn (see `buildingDepth`), from the tiles of the ground that they can stand on. The
+    // nearest piece of a feature that several tiles hold is the one that is given.
+    const tall: FoundFeature[] = [];
+    for (const s of sets) if (s.kind === 'fill-extrusion') {
+        const ground = under(groundBehind(tr, box, s), Math.max(0, ...s.most ?? [])), xs = ground.map(p => p[0]), ys = ground.map(p => p[1]), zoom = Math.min(Math.max(Math.floor(tr.zoom), 0), spec.maxzoom ?? 18);
+        const range = (n: number) => [Math.min(...xs), Math.max(...xs), Math.max(0, Math.min(...ys)), Math.min(1 - 1e-9, Math.max(...ys))].map(v => Math.floor(v * n));
+        // (A question that covers very many tiles takes larger ones.)
+        let z = zoom, r = range(2 ** z);
+        while (z && (r[1] - r[0] + 1) * (r[3] - r[2] + 1) > 256) r = range(2 ** --z);
+        const n = 2 ** z;
+        for (let tx = r[0]; tx <= r[1]; tx++) for (let y = r[2]; y <= r[3]; y++) {
+            const w = Math.floor(tx / n), x = tx - w * n, q = sweepOf(ground, {z, x, y, w});
+            if (q) for (const f of queryTile(sliceGeoJSON(data, z, x, y), {source, proj, z, zoom, pitch: tr.pitch, bearing: tr.bearing, x, y, px: 0, py: 0, radius: 0, box: q.box, geometry: true, sets: [{...s, radius: 0, sweep: q.sweep}]}, states) as FoundFeature[]) {
+                f.depth = buildingDepth(tr, s, f, ...heightsOf(s, f, states), box, {z, x, y, w});
+                if (f.depth) tall.push(f);
+            }
+        }
+    }
+    for (const f of tall.sort((a, b) => a.depth! - b.depth!)) {
+        const key = featureKey(f);
+        if (!key || !seen.has(key)) seen.add(key), out.push(f);
     }
     return out;
 }

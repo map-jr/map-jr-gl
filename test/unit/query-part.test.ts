@@ -7,7 +7,7 @@ import {readFileSync} from 'node:fs';
 const sources = (file: string) => JSON.parse(readFileSync(`dist/${file}.map`, 'utf8')).sources.map((s: string) => s.replace(/^.*\/src\//, 'src/'));
 
 test('the code of the queries of features is the part query, and not in the worker file or server.js', () => {
-    for (const file of ['src/engine/engine-query.ts', 'src/tiles/query.ts']) {
+    for (const file of ['src/engine/engine-query.ts', 'src/tiles/query.ts', 'src/tiles/query-buildings.ts']) {
         assert.ok(!sources('map-jr-gl-worker.js').includes(file), `the worker file has ${file}`);
         assert.ok(!sources('server.js').includes(file), `server.js has ${file}`);
         assert.ok(sources('map-jr-gl-worker-query.js').includes(file), `the part query has no ${file}`);

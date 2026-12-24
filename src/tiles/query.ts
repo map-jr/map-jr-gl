@@ -45,7 +45,8 @@ export interface TileQuery {
     sets?: QuerySet[];
 }
 /** A feature of a GeoJSON source as a tile gives it for a rectangle: `index` is its place in the data of the source. The engine removes it. */
-export type FoundFeature = QueriedFeature & {index?: number; at?: string};
+/** (`near`: the polygons of a building that `QuerySet.sweep` touches, see `nearRings`. `depth`: how far a found building is from the camera, see query-buildings.ts. The page orders the buildings by it.) */
+export type FoundFeature = QueriedFeature & {index?: number; at?: string; depth?: number; near?: number[][][]};
 /**
  * A key for a feature that several tiles hold, so that a query gives the feature one time: for a GeoJSON feature its
  * place in the data, and for another feature its id. Two GeoJSON features with the same id are two results, as in
@@ -73,6 +74,8 @@ export interface QuerySet {
      * ring that it makes, as in MapLibre GL JS (#5216).
      */
     kind?: 'circle' | 'fill' | 'fill-extrusion';
+    /** A fill-extrusion layer: the ground that its buildings can hide from the camera at the question (see `groundBehind` of query-buildings.ts), in tile units (a third number is a height, see `under`). A feature with a polygon whose box touches it is found, and `buildingDepth` tests it afterwards. */
+    sweep?: number[][];
     /** A circle layer: the first value is true when `circle-pitch-alignment` is `map`, the second when `circle-pitch-scale` is `map`. */
     pitch?: [boolean, boolean];
     /**
@@ -81,6 +84,8 @@ export interface QuerySet {
      * `a` is `line-width` and `b` is `line-gap-width`, all in pixels. `scale` is the tile units of one pixel; without
      * it the set's `radius` is used. For a line `o` is `line-offset` in pixels: the line is tested where it is drawn,
      * moved to the right of its direction, as MapLibre GL JS does (`offsetLine`).
+     * For a fill-extrusion layer `a` is `fill-extrusion-height` and `b` is `fill-extrusion-base`, in meters, also when they
+     * are numbers (see `buildingDepth`).
      */
     size?: {line?: boolean; a: unknown; b: unknown; o?: unknown; zoom: number; scale?: number};
     /**
@@ -147,9 +152,14 @@ export function setReach(s: QuerySet): number {
     return r < Infinity ? r : s.radius;
 }
 
-function outside(c: number[]) {
+/** The box around the points of `c` from number `i` to `end`: left, top, right, bottom. */
+export function boxOf(c: number[], i = 0, end = c.length) {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (let i = 0; i < c.length; i += 2) x0 = Math.min(x0, c[i]), x1 = Math.max(x1, c[i]), y0 = Math.min(y0, c[i + 1]), y1 = Math.max(y1, c[i + 1]);
+    for (; i < end; i += 2) x0 = Math.min(x0, c[i]), x1 = Math.max(x1, c[i]), y0 = Math.min(y0, c[i + 1]), y1 = Math.max(y1, c[i + 1]);
+    return [x0, y0, x1, y1];
+}
+function outside(c: number[]) {
+    const [x0, y0, x1, y1] = boxOf(c);
     return x1 < 0 || y1 < 0 || x0 > EXTENT || y0 > EXTENT;
 }
 
@@ -178,7 +188,7 @@ export function fromWorld(P: Proj, found: QueriedFeature[]) {
 }
 
 /** True if a feature's geometry is at the position (within the radius), or touches the box when one is given. */
-function touches(type: number, c: number[], ends: number[], px: number, py: number, radius: number, box?: number[]): boolean {
+export function touches(type: number, c: number[], ends: number[], px: number, py: number, radius: number, box?: number[]): boolean {
     const r2 = radius * radius, x0 = box ? box[0] - radius : 0, y0 = box ? box[1] - radius : 0, x1 = box ? box[2] + radius : 0, y1 = box ? box[3] + radius : 0;
     // For a box, "inside" asks if one corner of the box is in the polygon: that finds a polygon that contains the whole box.
     const qx = box ? box[0] : px, qy = box ? box[1] : py;
@@ -253,6 +263,28 @@ function boxesOf(features: TileLayers[string]['features']): Float32Array {
 }
 
 /**
+ * The polygons of a feature whose box touches `sweep`, each as its rings (the numbers of `c`; the last point of a ring is
+ * not its first). One feature can have all the buildings of a tile, and only a few of them are on the line of sight. A
+ * line and a point are polygons of their own.
+ */
+function nearRings(type: number, c: number[], ends: number[], sweep: number[][]): number[][][] {
+    const out: number[][][] = [];
+    let start = 0, outer = 0, open = false;
+    for (const end of ends) {
+        // (A ring that turns as the first one does starts a polygon: see the geometry of `queryTile`.)
+        let a = 0;
+        if (type === 3) for (let i = start, j = end - 1; i < end; j = i++) a += (c[j * 2] - c[i * 2]) * (c[i * 2 + 1] + c[j * 2 + 1]);
+        if (type !== 3 || a) {
+            if (!outer) outer = Math.sign(a);
+            if (Math.sign(a) === outer) { open = meets(sweep, boxOf(c, start * 2, end * 2)); if (open) out.push([]); }
+            if (open) out[out.length - 1].push(c.slice(start * 2, end * 2));
+        }
+        start = end;
+    }
+    return out;
+}
+
+/**
  * Finds every feature in a vector tile at (or within `radius` of) a position, or in a box. With `boxes` (kept by the
  * caller with the decoded tile, and filled here at the first question for a source layer), a later question reads
  * only the features near it: the result is the same.
@@ -270,14 +302,16 @@ export function queryTile(data: Uint8Array | TileLayers, q: TileQuery, states?: 
     const n = 2 ** q.z, P = projectionOf(q.proj), toLngLat = (x: number, y: number) => { x = (q.x + x / EXTENT) / n; y = (q.y + y / EXTENT) / n; return q.proj == 'world' ? [x, y] : [P.lng(x, y), P.lat(x, y)]; };
     // Without sets there is one question for all the data. With sets (the style layers of a rendered-features query)
     // each feature is read one time and tested for each set.
-    const sets = (q.sets ?? [{layer: undefined as string | undefined, sourceLayer: undefined as string | undefined, filter: q.filter, also: undefined as unknown, radius: q.radius, ring: undefined as boolean | undefined, kind: undefined as 'circle' | 'fill' | 'fill-extrusion' | undefined, at: undefined as number[] | undefined}])
+    const sets = (q.sets ?? [{layer: undefined as string | undefined, sourceLayer: undefined as string | undefined, filter: q.filter, also: undefined as unknown, radius: q.radius, ring: undefined as boolean | undefined, sweep: undefined as number[][] | undefined, kind: undefined as 'circle' | 'fill' | 'fill-extrusion' | undefined, at: undefined as number[] | undefined}])
         .map(s => {
             const size = 'size' in s && s.size?.scale ? {...s.size, r: compileProp(s.size.a, 'number', s.size.line ? 1 : 5), w: compileProp(s.size.b, 'number', 0), o: compileProp(s.size.o, 'number', 0)} : null;
             // How far from the question a feature of the set can be found, in tile units: the distance of the set, or its
             // size when that is the same for each feature (a width that depends on the zoom alone, as most line layers
             // have). A size or an offset that depends on the feature, and an offset, give no such distance.
             const reach = !size ? s.radius : size.r.dd || size.w.dd || size.o.dd || size.o.eval(size.zoom) ? Infinity : Math.min(Math.max(sizeOf(size.line, size.r.eval(size.zoom), size.w.eval(size.zoom)), 0), 1e4) * size.scale!;
-            return {...s, test: compileFilter(s.filter), test2: compileFilter(s.also), size, reach};
+            // (A building: its height and its base, unless the caller leaves them out.)
+            const tall = s.sweep && 'size' in s && s.size && [compileProp(s.size.a, 'number', 0), compileProp(s.size.b, 'number', 0)], at = 'size' in s && s.size?.zoom || 0;
+            return {...s, test: compileFilter(s.filter), test2: compileFilter(s.also), size, reach, high: tall && ((f: Parameters<typeof tall[0]['eval']>[1]) => Math.max(tall[0].eval(at, f), tall[1].eval(at, f)))};
         });
     for (const name in layers) {
         if (q.sourceLayers && !q.sourceLayers.includes(name)) continue;
@@ -312,6 +346,9 @@ export function queryTile(data: Uint8Array | TileLayers, q: TileQuery, states?: 
                 // more than its size at a sharp corner, so such a feature is always read.)
                 if (b && !named && size && !offset && far(b, o, radius)) continue;
                 if (set.kind === 'fill' && f.type === 1) continue;
+                // (A low building is only on the line of sight where that is low: this leaves out most of the features before their geometry is read.)
+                const sweep = set.sweep && (set.high ? under(set.sweep, set.high(f)) : set.sweep);
+                if (sweep && b && !meets(sweep, [...b.subarray(o, o + 4)])) continue;
                 if (!c) {
                     // (A large feature, such as the water of a tile, is near every question: its geometry is read one time.)
                     const was = known?.read[i];
@@ -333,11 +370,13 @@ export function queryTile(data: Uint8Array | TileLayers, q: TileQuery, states?: 
                 }
                 // A circle layer draws a circle at each vertex of a line or a polygon, and finds the feature there only.
                 if (set.kind === 'circle' && f.type !== 1) { te = []; for (let k = 1; k <= c.length / 2; k++) te.push(k); }
-                if (!touches(ring ? 2 : set.kind === 'circle' ? 1 : set.kind && f.type === 2 ? 3 : f.type, offset ? offsetLine(tc, te, offset) : tc, te, q.px, q.py, radius, q.box) && !named) continue;
+                const near = sweep && nearRings(f.type, c, ends, sweep);
+                if (!(near ? near.length : touches(ring ? 2 : set.kind === 'circle' ? 1 : set.kind && f.type === 2 ? 3 : f.type, offset ? offsetLine(tc, te, offset) : tc, te, q.px, q.py, radius, q.box)) && !named) continue;
                 // (A tile that is kept for the next question keeps the properties of its features: the answer gets a copy.)
                 const feature: FoundFeature = {source: q.source, sourceLayer: name === GEOJSON_LAYER ? '' : name, id: f.id, type: TYPES[f.type], properties: boxes ? {...f.properties} : f.properties};
                 if (set.layer !== undefined) feature.layer = set.layer;
                 if (q.box && f.index !== undefined) feature.index = f.index;
+                if (near) feature.near = near;
                 if (set.at) feature.at = `${q.z}/${q.x}/${q.y}/${i}`;
                 if (q.geometry) {
                     if (!geometry) {
@@ -413,16 +452,22 @@ export function movedCenter(tr: Transform, s: QuerySet, mx: number, my: number):
 }
 
 const sizes = new WeakMap<QuerySet, {r: ReturnType<typeof compileProp>; w: ReturnType<typeof compileProp>}>();
+/** The two sizes of a set (`QuerySet.size`), and the found feature `f` as they are evaluated with, with its state in `states`. */
+export function sizesOf(s: QuerySet, f: QueriedFeature, states?: MapStates['f'][string]) {
+    let size = sizes.get(s);
+    if (!size) sizes.set(s, size = {r: compileProp(s.size!.a, 'number', 5), w: compileProp(s.size!.b, 'number', 0)});
+    return {...size, g: typed(f, states)};
+}
+/** A found feature as the expressions of a style read it, with its state in `states`. */
+export const typed = (f: QueriedFeature, states?: MapStates['f'][string]) => ({type: TYPES.lastIndexOf(f.type as typeof TYPES[number]), id: f.id, properties: f.properties, state: f.id === undefined ? undefined : states?.[`${f.sourceLayer ?? ''}|${f.id}`]});
 /**
  * The radius with the stroke in pixels that a circle layer draws a found feature with: the set's `radius`, or for a
  * size that depends on the feature, its size at the zoom of the map with its state in `states` (as `queryTile` evaluates it).
  */
 export function circleRadius(s: QuerySet, f: QueriedFeature, states?: MapStates['f'][string]): number {
     if (!s.size) return s.radius;
-    let size = sizes.get(s);
-    if (!size) sizes.set(s, size = {r: compileProp(s.size.a, 'number', 5), w: compileProp(s.size.b, 'number', 0)});
-    const g = {type: TYPES.lastIndexOf(f.type as typeof TYPES[number]), id: f.id, properties: f.properties, state: f.id === undefined ? undefined : states?.[`${f.sourceLayer ?? ''}|${f.id}`]};
-    return Math.min(Math.max(size.r.eval(s.size.zoom, g) + size.w.eval(s.size.zoom, g), 0), 1e4);
+    const {r, w, g} = sizesOf(s, f, states);
+    return Math.min(Math.max(r.eval(s.size.zoom, g) + w.eval(s.size.zoom, g), 0), 1e4);
 }
 
 /** The positions of a geometry (in longitude and latitude) where a circle layer draws a circle. */
@@ -430,6 +475,35 @@ export function circleCenters(g: GeoJSONGeometry): number[][] {
     if (g.type === 'GeometryCollection') return g.geometries.flatMap(circleCenters);
     const c = g.coordinates as unknown[];
     return g.type === 'Point' ? [c as number[]] : c.flat(g.type === 'MultiPolygon' ? 2 : /^(Polygon|MultiLineString)$/.test(g.type) ? 1 : 0) as number[][];
+}
+
+/**
+ * The part of the ground of `groundBehind` where the line of sight is at most `high` meters high: a building of that
+ * height can stand there. The points come in pairs, the two ends of a line of sight, each with its height as the third
+ * number. Points without a height stay.
+ */
+export function under(points: number[][], high: number): number[][] {
+    if (points[0]?.[2] === undefined) return points;
+    const out: number[][] = [], h = Math.max(0, high) + 1;
+    for (let i = 0; i < points.length; i += 2) {
+        const [p, q] = [points[i], points[i + 1]], at = p.map((v, j) => v + (q[j] - v) * (h - p[2]) / (q[2] - p[2]));
+        if (p[2] <= h || q[2] <= h) out.push(p[2] <= h ? p : at, q[2] <= h ? q : at);
+    }
+    return out;
+}
+
+/** Whether the convex hull of `points` touches the rectangle `b`: no line through two of the points, and no side of `b`, has them on its two sides. */
+export function meets(points: number[][], b: number[]): boolean {
+    const [x0, y0, x1, y1] = b;
+    const apart = (nx: number, ny: number) => {
+        let lo = Infinity, hi = -Infinity;
+        for (const [x, y] of points) { const v = x * nx + y * ny; if (v < lo) lo = v; if (v > hi) hi = v; }
+        const m = (x0 + x1) / 2 * nx + (y0 + y1) / 2 * ny, r = (x1 - x0) / 2 * Math.abs(nx) + (y1 - y0) / 2 * Math.abs(ny);
+        return hi < m - r || lo > m + r;
+    };
+    if (!points.length || !(x0 <= x1) || apart(1, 0) || apart(0, 1)) return false;
+    for (let i = 1; i < points.length; i++) for (let j = 0; j < i; j++) if (apart(points[i][1] - points[j][1], points[j][0] - points[i][0])) return false;
+    return true;
 }
 
 /**
