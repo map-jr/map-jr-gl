@@ -2,7 +2,7 @@
 // renderer, on the page of the demo (see docs/development.md).
 import {out, check, idle} from './setup.mjs';
 
-export default async function terrain({page, mode, decodes}) {
+export default async function terrain({page, mode}) {
     // 3D terrain, as people use it: a dragged point of ground stays under the pointer on a tilted map, and nothing
     // moves once the drag is over.
     await page.evaluate(() => { const m = window.map; m.jumpTo({center: [7.70, 45.99], zoom: 12, bearing: 20, pitch: 60}); m.setTerrain({source: 'dem', exaggeration: 1.5}); });
@@ -59,7 +59,7 @@ export default async function terrain({page, mode, decodes}) {
         m.jumpTo({center: [7.70, 45.99], zoom: 12, bearing: 0, pitch: 60});
         const flat = m.project(peak);
         m.setTerrain({source: 'dem', exaggeration: 1});
-        for (let i = 0; i < 150 && !(m.areTilesLoaded() && i > 20); i++) await new Promise(r => setTimeout(r, 100));
+        for (let i = 0; i < 300 && !(m.areTilesLoaded() && i > 20); i++) await new Promise(r => setTimeout(r, 100));
         const centre = m.project(m.getCenter()), size = m.getContainer().getBoundingClientRect();
         // On the raised ground a summit appears higher up the screen, and screen points convert both ways.
         const lifted = m.project(peak), ground = m.unproject({x: 600, y: 300}), again = m.project(ground);
@@ -68,16 +68,14 @@ export default async function terrain({page, mode, decodes}) {
         m.jumpTo({pitch: 0});
         return {...out, off: m.getTerrain(), flat};
     });
-    // (`decodes` says whether the tile workers can decode elevation tiles; test/interact.mjs asks the browser once.)
-    if (!decodes) console.log(`INFO  [${mode}] not tested in this browser (no OffscreenCanvas in workers): 3D terrain heights, relief shading`);
-    else check(`[${mode}] 3D terrain turns on and off, keeping the map centre in the middle`, terrain.on === 'dem' && terrain.off === null && terrain.loaded && terrain.lift > 30 && terrain.roundTrip < 1 && Math.abs(terrain.centre.x - terrain.mid[0]) < 0.5 && Math.abs(terrain.centre.y - terrain.mid[1]) < 0.5, JSON.stringify(terrain));
+    check(`[${mode}] 3D terrain turns on and off, keeping the map centre in the middle`, terrain.on === 'dem' && terrain.off === null && terrain.loaded && terrain.lift > 30 && terrain.roundTrip < 1 && Math.abs(terrain.centre.x - terrain.mid[0]) < 0.5 && Math.abs(terrain.centre.y - terrain.mid[1]) < 0.5, JSON.stringify(terrain));
     // #4300: with 3D terrain, the labels of a vector tile that arrives show in the same frame as its fills, which are
     // drawn into the picture of the ground tile. The tile of `u` arrives first, so that the picture has just been made,
     // and the tile of `v` (red water, blue labels) 150 ms later, while the tile of `w` never comes: the picture is not
     // complete, and a picture that is not complete waited up to half a second before it was made again. Each frame
     // counts the red and the blue pixels. (The page reads the canvas of the main renderer in the event `render`, and
     // that of a worker in its own frames.)
-    if (decodes) {
+    {
         const tag = Math.random().toString(36).slice(2);
         let release, releaseU;
         const held = new Promise(r => release = r), heldU = new Promise(r => releaseU = r);
