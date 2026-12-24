@@ -131,7 +131,9 @@ async function worker(queue) {
         const view = {center: style.center ?? [0, 0], zoom: style.zoom ?? 0, bearing: style.bearing ?? 0, pitch: style.pitch ?? 0};
         try {
             const page = await pageFor(ratio);
-            const {svg} = await renderToSVG({style, ...view, ...meta.maxPitch !== undefined && {maxPitch: meta.maxPitch}, width, height, highDensity: ratio > 1, inlineImages: true, timeout: 8000});
+            // As in render.mjs, a map with 3D terrain has 20 s, because it takes longer on a loaded machine.
+            const timeout = style.terrain ? 20000 : 8000;
+            const {svg} = await renderToSVG({style, ...view, ...meta.maxPitch !== undefined && {maxPitch: meta.maxPitch}, width, height, highDensity: ratio > 1, inlineImages: true, timeout});
             // The SVG in the page, as the first view shows it, after its images and its fonts have loaded.
             await page.evaluate(async ({svg, width, height}) => {
                 window.serverMap?.destroy();
@@ -148,16 +150,16 @@ async function worker(queue) {
             }, {svg, width, height});
             const serverShot = PNG.sync.read(await page.locator('#shot').screenshot());
             // The map of the main API at the same view, until idle.
-            const errors = await page.evaluate(async ({style, view, width, height, fontFaces, maxPitch}) => {
+            const errors = await page.evaluate(async ({style, view, width, height, fontFaces, maxPitch, timeout}) => {
                 const box = Object.assign(document.createElement('div'), {id: 'shot'});
                 Object.assign(box.style, {width: width + 'px', height: height + 'px', position: 'relative', background: '#fff'});
                 document.body.replaceChildren(box);
                 const errors = [];
                 const map = window.serverMap = window.mapjr.createMap(box, {style, initialView: view, fonts: fontFaces, renderer: 'main', attribution: false, interactive: false, ...maxPitch !== undefined && {maxPitch}, onError: e => errors.push(String(e?.message ?? e))});
-                await Promise.race([map.once('idle'), new Promise((_, reject) => setTimeout(() => reject(new Error('the map was not idle after 8 s' + (errors.length ? ': ' + errors[0] : ''))), 8000))]);
+                await Promise.race([map.once('idle'), new Promise((_, reject) => setTimeout(() => reject(new Error(`the map was not idle after ${timeout / 1000} s` + (errors.length ? ': ' + errors[0] : ''))), timeout))]);
                 await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
                 return errors;
-            }, {style, view, width, height, fontFaces, maxPitch: meta.maxPitch});
+            }, {style, view, width, height, fontFaces, maxPitch: meta.maxPitch, timeout});
             const mapShot = PNG.sync.read(await page.locator('#shot').screenshot());
             if (mapShot.width !== serverShot.width || mapShot.height !== serverShot.height) throw new Error(`the two pictures have different sizes (${serverShot.width}x${serverShot.height} and ${mapShot.width}x${mapShot.height})`);
             scores[id] = Math.round(shareDifferent(serverShot.data, mapShot.data, 0.1285) * 1000) / 10;
