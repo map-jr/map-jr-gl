@@ -1,7 +1,7 @@
 # Differences from MapLibre GL JS
 
-The MapLibre compat entry uses the same API as MapLibre GL JS 6.21 and reads the same styles. Most of your code stays as
-it is. A few methods return a promise or need another option, and some details of the map look different. See
+The MapLibre compat entry uses the same API as MapLibre GL JS 6.21 and reads the same styles. A few methods return a
+promise or need another option, and some details of the map look different. See
 [Move from MapLibre GL JS](from-maplibre.md) for the steps.
 
 ## Query features
@@ -98,6 +98,12 @@ before you call `setStyle`:
 ```js uses=map
 map.setGlobalStateProperty('language', null);
 ```
+
+## Set the zoom of a map with `maxBounds`
+
+When the `maxBounds` box is smaller than the view in width and height, `setZoom` and a `jumpTo` with a `zoom` center the
+map on the box. MapLibre GL JS stays as near to your center as the box allows. To get that result, call `setCenter` with
+your center afterwards.
 
 ## Save the map as an image
 
@@ -234,7 +240,6 @@ options.
   whose `text-font` starts with a generic family such as `system-ui`.
 - **3D terrain:** Labels and icons are above all layers on the ground.
 - **A new style:** The map keeps the last image until the tiles of the new style are ready.
-- **A failed tile:** After a short network error, the tile appears when the connection is back.
 - **A mistake in a style:** The map draws the other layers. MapLibre GL JS does not load the style.
 - **Attribution:** The map shows the text and links of an attribution, without images or bold text.
 - **Popups:** The Escape key closes a popup that has a close button and the keyboard focus.
