@@ -51,10 +51,10 @@ export default async function drawing({page, mode}) {
                 const ml = lib === 'ml', mod = await import(ml ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
                 if (ml) mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
                 const el = window.fog5190El = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:400px;z-index:1000;background:#fff'}));
-                const {globe, ...camera} = view, [lng, lat] = camera.center, u = 90 / 2 ** camera.zoom;
+                const {globe, wide, ...camera} = view, [lng, lat] = camera.center, u = 90 / 2 ** camera.zoom;
                 const square = (x, y, w) => ({type: 'geojson', data: {type: 'Polygon', coordinates: [[[x, y], [x + w, y], [x + w, y + w], [x, y + w], [x, y]]]}});
                 const style = {version: 8, ...globe && {projection: {type: globe}}, sky: {'sky-color': '#199ef3', 'horizon-color': '#f0f8ff', 'fog-color': '#ff8800', 'fog-ground-blend': fog ? 0.2 : 1, 'horizon-fog-blend': 0.6},
-                    sources: {tower: square(lng - u / 2, lat + u, u / 2), field: square(lng + u / 2, lat, u)}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#cfe8c0'}},
+                    sources: {tower: square(lng - u / 2, lat + u, u / 2), field: wide ? square(lng - 80 * u, lat - 80 * u, 160 * u) : square(lng + u / 2, lat, u)}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#cfe8c0'}},
                         {id: 'tower', type: 'fill-extrusion', source: 'tower', paint: {'fill-extrusion-color': '#8844cc', 'fill-extrusion-height': u * 111000}}, {id: 'field', type: 'fill', source: 'field', paint: {'fill-color': '#4a8f4a'}}]};
                 const map = window.fog5190 = new mod.Map({container: el, style, attributionControl: false, maxPitch: 85, ...ml ? {} : {renderer}, ...camera});
                 const idle = await new Promise(r => { map.once('idle', () => r(true)); setTimeout(() => r(false), 30000); });
@@ -71,8 +71,9 @@ export default async function drawing({page, mode}) {
         const fogs = {};
         try {
             for (const [name, view] of [['flat', {center: [0, 0], zoom: 12, pitch: 75}], ['turned', {center: [0, 40], zoom: 5, pitch: 66, bearing: 30, roll: 10}], ['globe', {center: [0, 0], zoom: 8, pitch: 70, globe: 'globe'}],
-                // (Near the ground: the cells of the grid of the globe lie deeper under the sphere than this camera is above it.)
-                ['near', {center: [8.5417, 47.3769], zoom: 16, pitch: 78, globe: 'vertical-perspective'}]]) {
+                // (Near the ground: the cells of the grid of the globe lie deeper under the sphere than this camera is above it.
+                // The wide field covers the ground, because the background has holes there.)
+                ['near', {center: [8.5417, 47.3769], zoom: 16, pitch: 78, globe: 'vertical-perspective', wide: true}]]) {
                 const ml = await fogShot('ml', view, true);
                 fogs[name] = {off: apart(ml, await fogShot('mjr', view, true)), fog: apart(ml, await fogShot('ml', view, false))};
             }
