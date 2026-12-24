@@ -325,31 +325,51 @@ export function covering(tr: Transform, minzoom: number, maxzoom: number, tileSi
     // The camera distance in radii, at which the tile of the zoom of the map is wanted.
     const unit = tr.cameraDistance / f.radius, margin = 0.15, edge = [1 + 120 / tr.width, 1 + 120 / tr.height];
     // The lowest and highest ground in view, in meters (the sphere of `frame` is at sea level).
-    const [lo, hi] = tr.groundRange ?? [tr.elevation, tr.elevation];
+    const [lo, hi] = tr.groundRange ?? [tr.elevation, tr.elevation], heights = [...new Set([lo, tr.elevation, hi])];
     // The point of the sphere under the camera, in Mercator units: the nearest point of a tile is its point nearest to this one.
     const cl = Math.hypot(...f.cam), under = [mercX(Math.atan2(f.cam[0], f.cam[2]) / RAD), mercY(clamp(Math.asin(f.cam[1] / cl) / RAD, -85.051129, 85.051129))];
     // The places under nine points of the screen: a tile that has one of them is in view, however large it is.
     const seen: number[][] = [];
     for (const sx of [0, 0.5, 1]) for (const sy of [0, 0.5, 1]) seen.push(toMerc(tr, sx * tr.width, sy * tr.height));
+    // The part of the globe in view is where each of these planes is 0 or more: the horizon and the four edges of the
+    // screen, for points of the unit sphere (the ground is at the height of the center, as in `toMerc`).
+    const up = 1 + tr.elevation / EARTH, rim = [...f.horizon.slice(0, 3), f.horizon[3] * up], planes = [rim, ...[0, 1, 4, 5].map(k => {
+        const v = [0, 1, 2, 3].map(i => (f.m[i * 4 + 3] + (k & 4 ? -1 : 1) * f.m[i * 4 + (k & 1)]) * (i < 3 ? up : 1)), l = Math.hypot(v[0], v[1], v[2]);
+        return v.map(c => c / l);
+    })];
+    /** The places in view where two planes (with normals of length 1) and the sphere meet, in Mercator units. */
+    const meet = (a: number[], b: number[]) => {
+        const c = dot(a, b), k = 1 - c * c, u = (b[3] * c - a[3]) / k, v = (a[3] * c - b[3]) / k, p = [0, 1, 2].map(i => a[i] * u + b[i] * v), t = Math.sqrt((1 - dot(p, p)) / k);
+        // (`t` is not a number when the line of the two planes misses the sphere.)
+        return !(t < Infinity) ? [] : [t, -t].map(t => p.map((v, i) => v + t * (a[(i + 1) % 3] * b[(i + 2) % 3] - a[(i + 2) % 3] * b[(i + 1) % 3])))
+            .filter(p => planes.every(e => dot(p, e) + e[3] > -1e-9)).map(p => [mercX(Math.atan2(p[0], p[2]) / RAD), clamp(mercY(Math.asin(clamp(p[1], -1, 1)) / RAD), 0, 1)]);
+    };
+    for (const e of planes.slice(1)) seen.push(...meet(e, rim));
+    // Whether a side of the tile crosses the edge of the part in view. (A side at the edge of the world is no side: the tile goes on to the pole.)
+    const crosses = (x: number, y: number, n: number) => [0, 1, 2, 3].some(k => {
+        if (k > 1 && (y + k - 2) % n === 0) return false;
+        const a = ((x + k) / n - 0.5) * 2 * PI, side = k > 1 ? [0, 1, 0, -sphere(0, (y + k - 2) / n)[1]] : [Math.cos(a), 0, -Math.sin(a), 0];
+        return planes.some(e => meet(side, e).some(([px, py]) => Math.abs((px - (x + 0.5) / n + 1.5) % 1 - 0.5) * n < 0.5 + 1e-6 && Math.abs(py * n - y - 0.5) < 0.5 + 1e-6));
+    });
     const has = (x: number, y: number, n: number, p: number[]) => { const px = (p[0] - Math.floor(p[0])) * n, py = p[1] * n; return px >= x && px <= x + 1 && py >= y && py <= y + 1; };
     const visit = (z: number, x: number, y: number) => {
         const n = 2 ** z, pts: number[][] = [];
         // Sample points of the tile (5 x 5, and the pole for a tile at the edge of the world). A tile is in view when one
-        // of them is on the near side of the horizon and on the screen, or when it has a place under the screen.
+        // of them is on the near side of the horizon and on the screen, or when it has a place under the screen. In a
+        // wide or a tall view all sample points can miss the screen: then a side of the tile crosses its edge (#5265).
         for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) pts.push(sphere((x + i / 4) / n, (y + j / 4) / n));
         if (y === 0) pts.push([0, 1, 0]);
         if (y === n - 1) pts.push([0, -1, 0]);
-        const inView = seen.some(p => has(x, y, n, p)) || pts.some(p => {
-            if (dot(p, f.horizon) + f.horizon[3] < -1e-3) return false;
-            const c = clipOf(f, p);
+        const inView = seen.some(p => has(x, y, n, p)) || pts.some(p => dot(p, f.horizon) + f.horizon[3] >= -1e-3 && heights.some(h => {
+            const c = clipOf(f, p, h / EARTH);
             return c[2] > 1e-6 && Math.abs(c[0] / c[2]) <= 1 + margin && Math.abs(c[1] / c[2]) <= 1 + margin;
-        });
+        }));
         // The tile is also left out when all of a hull around it is more than 60 pixels outside one edge of the view (#1922),
         // so that a label of a tile at the edge can still reach the screen. The hull has the sample points and a row 1/16 of
         // a tile past the edge toward the equator (where the parallel bows out of the hull), at the lowest ground of 3D
         // terrain, and these points at the highest ground, lifted above the bulge of the sphere between them.
         const lifts = [lo / EARTH, (1 + hi / EARTH) / Math.cos(PI / 2 ** (z + 1)) - 1], hull = [...pts, ...[0, 1, 2, 3, 4].map(i => sphere((x + i / 4) / n, (y < n / 2 ? y + 1 + 1 / 16 : y - 1 / 16) / n))];
-        if (!inView || z > 1 && [0, 1, 2, 3].some(k => hull.every(p => lifts.every(l => { const c = clipOf(f, p, l); return (k & 2 ? c[k & 1] : -c[k & 1]) > c[2] * edge[k & 1]; })))) return;
+        if (z > 1 && [0, 1, 2, 3].some(k => hull.every(p => lifts.every(l => { const c = clipOf(f, p, l); return (k & 2 ? c[k & 1] : -c[k & 1]) > c[2] * edge[k & 1]; }))) || !inView && !crosses(x, y, n)) return;
         const ux = under[0] - Math.floor(under[0] - x / n + 0.5 - 0.5 / n), nearest = sphere(clamp(ux, x / n, (x + 1) / n), clamp(under[1], y / n, (y + 1) / n));
         const near = Math.min(...[...pts, nearest].map(p => Math.hypot(p[0] - f.cam[0], p[1] - f.cam[1], p[2] - f.cam[2])));
         // A tile far from the latitude of the center has other pixels on the sphere: Mercator tiles get smaller toward
