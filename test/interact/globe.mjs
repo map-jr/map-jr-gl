@@ -28,6 +28,29 @@ export default async function globe({page, mode, workerCan}) {
         check(`[${mode}] the globe: a marker of overlay() on the far side takes occludedOpacity (default 0.2), and one on the near side is whole (#4104)`,
             JSON.stringify(r) === '["0.5","1","0.2","0.3"]', JSON.stringify(r));
     }
+    // #5204: a layer without `minzoom` or `maxzoom` is drawn, queried and attributed at every zoom, as in MapLibre GL JS
+    // 6.23. A `minzoom` of 0 is no limit there either, and a `maxzoom` of 24 still hides the layer above it.
+    {
+        const r = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:50'}));
+            const fill = (d, limits) => ({version: 8, projection: {type: 'globe'}, sources: {a: {type: 'geojson', attribution: 'A', data: {type: 'Polygon', coordinates: [[[-d, -d], [d, -d], [d, d], [-d, d], [-d, -d]]]}}},
+                layers: [{id: 'f', type: 'fill', source: 'a', paint: {'fill-color': '#f00'}, ...limits}]});
+            const out = [];
+            for (const [zoom, d, limits] of [[-3, 60, {}], [-3, 60, {minzoom: 0}], [-3, 60, {minzoom: 1}], [24.5, 0.01, {}], [24.5, 0.01, {maxzoom: 24}]]) {
+                const map = new mod.Map({container: el, style: fill(d, limits), center: [0, 0], zoom, minZoom: -4, maxZoom: 26, renderer, attributionControl: false});
+                await new Promise(res => { map.once('idle', res); setTimeout(res, 15000); });
+                const bmp = await createImageBitmap(await map.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                c.drawImage(bmp, 0, 0);
+                out.push([c.getImageData(bmp.width / 2, bmp.height / 2, 1, 1).data[0] > 200, (await map.queryRenderedFeatures([200, 200])).length, map.getAttributions().length]);
+                map.remove();
+            }
+            el.remove();
+            return out;
+        }, mode);
+        check(`[${mode}] the globe: a layer without minzoom or maxzoom is drawn at zoom -3 and 24.5 (#5204)`,
+            JSON.stringify(r) === '[[true,1,1],[true,1,1],[false,0,0],[true,1,1],[false,0,0]]', JSON.stringify(r));
+    }
     // The globe (#463): a map with the projection globe draws a sphere (the corners of the canvas stay empty), places
     // a point where `project` says, turns under a drag as in MapLibre GL JS, and turns into Mercator at zoom 12.
     // A second map on the page with Mercator is not affected.
