@@ -4,7 +4,7 @@
 // and `buildingDepth` tests each of them on the screen.
 import {EXTENT, clamp, mercX, mercY, type Transform} from '../geo/geo.ts';
 import type {MapStates} from '../style/expr.ts';
-import {boxOf, meets, sizesOf, tileShift, touches, type FoundFeature, type QueriedFeature, type QuerySet} from './query.ts';
+import {boxOf, meets, sizesOf, tileShift, touches, under, type FoundFeature, type QueriedFeature, type QuerySet, type TileQuery} from './query.ts';
 
 /**
  * The ground that a building under the rectangle `box` of the screen can stand on: points in Mercator units (0 to 1)
@@ -50,10 +50,20 @@ export function groundBehind(tr: Transform, box: number[], s?: QuerySet): number
     return out.map(([x, y, ...h]) => [x - m[0] / ws, y - m[1] / ws, ...h]);
 }
 
-/** The question for the buildings of a tile: `ground` (see `groundBehind`) in its units, and the rectangle around it. Nothing when no building of the tile can be under the question. */
-export function sweepOf(ground: number[][], t: {z: number; x: number; y: number; w: number}): {box: [number, number, number, number]; sweep: number[][]} | undefined {
-    const n = 2 ** t.z, sweep = ground.map(([x, y, ...h]) => [((x - t.w) * n - t.x) * EXTENT, (y * n - t.y) * EXTENT, ...h]);
-    return meets(sweep, [0, 0, EXTENT, EXTENT]) ? {sweep, box: boxOf(sweep.flatMap(p => p.slice(0, 2))) as [number, number, number, number]} : undefined;
+/**
+ * The question for the buildings of a tile, in one pass for all the fill-extrusion layers of a source: each set of `asked` whose
+ * `ground` (see `groundBehind`) touches the tile, with that ground in tile units, and the rectangle around them. Nothing when
+ * no building of the tile can be under the question. `size` gives the height and the base of a set for the tile.
+ */
+export function inTile<A extends {s: QuerySet; ground: number[][]}>(asked: A[], t: {z: number; x: number; y: number; w: number}, size: (a: A) => QuerySet['size']): {box: [number, number, number, number]; sets: QuerySet[]} | undefined {
+    const n = 2 ** t.z, sets: QuerySet[] = [], all: number[] = [];
+    for (const a of asked) {
+        const sweep = a.ground.map(([x, y, ...h]) => [((x - t.w) * n - t.x) * EXTENT, (y * n - t.y) * EXTENT, ...h]);
+        if (!meets(sweep, [0, 0, EXTENT, EXTENT])) continue;
+        for (const p of sweep) all.push(p[0], p[1]);
+        sets.push({...a.s, radius: 0, sweep, size: size(a)});
+    }
+    return sets.length ? {box: boxOf(all) as [number, number, number, number], sets} : undefined;
 }
 
 /** The point `h` meters high at a Mercator position (0 to 1) in pixels of the screen, and its distance from the camera in pixels along the view (as `projectTile` of the engine gives it, which the page does not have). */
@@ -117,4 +127,28 @@ export function heightsOf(s: QuerySet, f: QueriedFeature, states?: MapStates['f'
     if (!s.size) return [0, 0];
     const {r, w, g} = sizesOf(s, f, states);
     return [r.eval(s.size.zoom, g), w.eval(s.size.zoom, g)];
+}
+
+/**
+ * For the page (sync-query.ts): the buildings of the sets of a GeoJSON source where they are drawn, the nearest first, from the
+ * tiles of the ground that they can stand on. `ask` answers a question (see `queryTile`) from the tile that it names.
+ */
+export function buildingsAt(tr: Transform, box: number[], sets: QuerySet[], zoom: number, ask: (z: number, x: number, y: number, q: Partial<TileQuery>) => FoundFeature[], states?: MapStates['f'][string]): FoundFeature[] {
+    const tall: FoundFeature[] = [];
+    const asked = sets.filter(s => s.kind === 'fill-extrusion').map(s => ({s, ground: under(groundBehind(tr, box, s), Math.max(0, ...s.most ?? []))}));
+    const ground = asked.flatMap(a => a.ground), xs = ground.map(p => p[0]), ys = ground.map(p => p[1]);
+    const range = (n: number) => [Math.min(...xs), Math.max(...xs), Math.max(0, Math.min(...ys)), Math.min(1 - 1e-9, Math.max(...ys))].map(v => Math.floor(v * n));
+    // (A question that covers very many tiles takes larger ones.)
+    let z = zoom, r = range(2 ** z);
+    while (z && (r[1] - r[0] + 1) * (r[3] - r[2] + 1) > 256) r = range(2 ** --z);
+    const n = 2 ** z;
+    for (let tx = r[0]; tx <= r[1]; tx++) for (let y = r[2]; y <= r[3]; y++) {
+        const w = Math.floor(tx / n), x = tx - w * n, t = {z, x, y, w}, q = inTile(asked, t, a => a.s.size);
+        if (q) for (const f of ask(z, x, y, {...q, zoom})) {
+            const {s} = asked.find(a => a.s.layer === f.layer)!;
+            f.depth = buildingDepth(tr, s, f, ...heightsOf(s, f, states), box, t);
+            if (f.depth) tall.push(f);
+        }
+    }
+    return tall.sort((a, b) => a.depth! - b.depth!);
 }

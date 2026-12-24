@@ -244,7 +244,7 @@ function offsetLine(c: number[], ends: number[], d: number) {
  * The boxes of the features of one source layer of a decoded tile: x0, y0, x1, y1 of each feature, in tile units. A
  * feature with no point has a box that nothing touches.
  */
-export type TileBoxes = Record<string, {box: Float32Array; /** The geometry of the features that a question has read, by their place. */ read: ({c: number[]; ends: number[]} | undefined)[]; /** How many numbers `read` holds. */ kept: number}>;
+export type TileBoxes = Record<string, {box: Float32Array; /** The geometry of the features that a question has read, by their place. */ read: ({c: number[]; ends: number[]; /** See `ringsOf`. */ rings?: number[]} | undefined)[]; /** How many numbers `read` holds. */ kept: number}>;
 /**
  * A decoded tile keeps at most this many numbers of geometry for the next questions, in all its source layers: up to
  * about 3 megabytes for a tile, and a tile worker keeps six tiles.
@@ -262,24 +262,45 @@ function boxesOf(features: TileLayers[string]['features']): Float32Array {
     return out;
 }
 
-/**
- * The polygons of a feature whose box touches `sweep`, each as its rings (the numbers of `c`; the last point of a ring is
- * not its first). One feature can have all the buildings of a tile, and only a few of them are on the line of sight. A
- * line and a point are polygons of their own.
- */
-function nearRings(type: number, c: number[], ends: number[], sweep: number[][]): number[][][] {
-    const out: number[][][] = [];
-    let start = 0, outer = 0, open = false;
+/** Whether the line between the two points of `sweep` starts in the ring of `c` from point `start` to `end`, or crosses it. */
+function onWay(c: number[], start: number, end: number, [[px, py], [qx, qy]]: number[][]): boolean {
+    let inside = false;
+    for (let i = start, j = end - 1; i < end; j = i++) {
+        const ax = c[j * 2], ay = c[j * 2 + 1], bx = c[i * 2], by = c[i * 2 + 1], side = (x: number, y: number) => (bx - ax) * (y - ay) - (by - ay) * (x - ax), way = (x: number, y: number) => (qx - px) * (y - py) - (qy - py) * (x - px);
+        if (way(ax, ay) * way(bx, by) <= 0 && side(px, py) * side(qx, qy) <= 0) return true;
+        if ((ay > py) !== (by > py) && px < (bx - ax) * (py - ay) / (by - ay) + ax) inside = !inside;
+    }
+    return inside;
+}
+
+/** The rings of a feature, five numbers for each: which way it turns (0: not at all) and its box. A line and a point are rings that turn the same way. */
+function ringsOf(type: number, c: number[], ends: number[]): number[] {
+    const out: number[] = [];
+    let start = 0;
     for (const end of ends) {
-        // (A ring that turns as the first one does starts a polygon: see the geometry of `queryTile`.)
-        let a = 0;
+        let a = type === 3 ? 0 : 1;
         if (type === 3) for (let i = start, j = end - 1; i < end; j = i++) a += (c[j * 2] - c[i * 2]) * (c[i * 2 + 1] + c[j * 2 + 1]);
-        if (type !== 3 || a) {
-            if (!outer) outer = Math.sign(a);
-            if (Math.sign(a) === outer) { open = meets(sweep, boxOf(c, start * 2, end * 2)); if (open) out.push([]); }
-            if (open) out[out.length - 1].push(c.slice(start * 2, end * 2));
-        }
+        out.push(Math.sign(a), ...boxOf(c, start * 2, end * 2));
         start = end;
+    }
+    return out;
+}
+
+/**
+ * The polygons of a feature whose box touches `sweep` (for a point, those that the line of sight passes over), each as its rings
+ * (the numbers of `c`; the last point of a ring is not its first). One feature can have all the buildings of a tile, and
+ * only a few of them are on the line of sight. `rings`: see `ringsOf`.
+ */
+function nearRings(c: number[], ends: number[], sweep: number[][], rings: number[]): number[][][] {
+    const out: number[][][] = [];
+    let outer = 0, open = false;
+    for (let k = 0, o = 0; k < ends.length; k++, o += 5) {
+        const a = rings[o], start = k ? ends[k - 1] : 0;
+        if (!a) continue;
+        // (A ring that turns as the first one does starts a polygon: see the geometry of `queryTile`.)
+        if (!outer) outer = a;
+        if (a === outer) { open = meets(sweep, rings, o + 1) && (sweep.length > 2 || onWay(c, start, ends[k], sweep)); if (open) out.push([]); }
+        if (open) out[out.length - 1].push(c.slice(start * 2, ends[k] * 2));
     }
     return out;
 }
@@ -339,6 +360,7 @@ export function queryTile(data: Uint8Array | TileLayers, q: TileQuery, states?: 
             for (const set of mine) {
                 const named = set.at?.includes(i);
                 if (b && !named && far(b, o, set.reach)) continue;
+                if (b && set.sweep && !meets(set.sweep, b, o)) continue;
                 if ((set.test && !set.test({zoom: q.zoom ?? q.z, f, pitch: q.pitch, bearing: q.bearing})) || (set.test2 && !set.test2({zoom: q.zoom ?? q.z, f, pitch: q.pitch, bearing: q.bearing}))) continue;
                 const size = set.size, radius = size ? Math.min(Math.max(sizeOf(size.line, size.r.eval(size.zoom, f), size.w.eval(size.zoom, f)), 0), 1e4) * size.scale! : set.radius;
                 const offset = size && (f.type === 2 || set.ring) ? Math.min(Math.max(size.o.eval(size.zoom, f), -1e4), 1e4) * size.scale! : 0;
@@ -348,7 +370,7 @@ export function queryTile(data: Uint8Array | TileLayers, q: TileQuery, states?: 
                 if (set.kind === 'fill' && f.type === 1) continue;
                 // (A low building is only on the line of sight where that is low: this leaves out most of the features before their geometry is read.)
                 const sweep = set.sweep && (set.high ? under(set.sweep, set.high(f)) : set.sweep);
-                if (sweep && b && !meets(sweep, [...b.subarray(o, o + 4)])) continue;
+                if (b && sweep && !meets(sweep, b, o)) continue;
                 if (!c) {
                     // (A large feature, such as the water of a tile, is near every question: its geometry is read one time.)
                     const was = known?.read[i];
@@ -370,7 +392,7 @@ export function queryTile(data: Uint8Array | TileLayers, q: TileQuery, states?: 
                 }
                 // A circle layer draws a circle at each vertex of a line or a polygon, and finds the feature there only.
                 if (set.kind === 'circle' && f.type !== 1) { te = []; for (let k = 1; k <= c.length / 2; k++) te.push(k); }
-                const near = sweep && nearRings(f.type, c, ends, sweep);
+                const near = sweep && nearRings(c, ends, sweep, known?.read[i] ? known.read[i]!.rings ??= ringsOf(f.type, c, ends) : ringsOf(f.type, c, ends));
                 if (!(near ? near.length : touches(ring ? 2 : set.kind === 'circle' ? 1 : set.kind && f.type === 2 ? 3 : f.type, offset ? offsetLine(tc, te, offset) : tc, te, q.px, q.py, radius, q.box)) && !named) continue;
                 // (A tile that is kept for the next question keeps the properties of its features: the answer gets a copy.)
                 const feature: FoundFeature = {source: q.source, sourceLayer: name === GEOJSON_LAYER ? '' : name, id: f.id, type: TYPES[f.type], properties: boxes ? {...f.properties} : f.properties};
@@ -492,17 +514,19 @@ export function under(points: number[][], high: number): number[][] {
     return out;
 }
 
-/** Whether the convex hull of `points` touches the rectangle `b`: no line through two of the points, and no side of `b`, has them on its two sides. */
-export function meets(points: number[][], b: number[]): boolean {
-    const [x0, y0, x1, y1] = b;
-    const apart = (nx: number, ny: number) => {
+/** Whether the convex hull of `points` touches the rectangle at `o` of `b`: no side of it, and no line through two of the points, has them on its two sides. */
+export function meets(points: number[][], b: ArrayLike<number>, o = 0): boolean {
+    const x0 = b[o], y0 = b[o + 1], x1 = b[o + 2], y1 = b[o + 3], n = points.length;
+    let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+    for (let i = 0; i < n; i++) { const p = points[i], x = p[0], y = p[1]; if (x < left) left = x; if (x > right) right = x; if (y < top) top = y; if (y > bottom) bottom = y; }
+    if (!(x0 <= x1 && left <= x1 && right >= x0 && top <= y1 && bottom >= y0)) return false;
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, w = x1 - cx, h = y1 - cy;
+    for (let i = 1; i < n; i++) for (let j = 0; j < i; j++) {
+        const nx = points[i][1] - points[j][1], ny = points[j][0] - points[i][0], m = cx * nx + cy * ny, r = w * Math.abs(nx) + h * Math.abs(ny);
         let lo = Infinity, hi = -Infinity;
-        for (const [x, y] of points) { const v = x * nx + y * ny; if (v < lo) lo = v; if (v > hi) hi = v; }
-        const m = (x0 + x1) / 2 * nx + (y0 + y1) / 2 * ny, r = (x1 - x0) / 2 * Math.abs(nx) + (y1 - y0) / 2 * Math.abs(ny);
-        return hi < m - r || lo > m + r;
-    };
-    if (!points.length || !(x0 <= x1) || apart(1, 0) || apart(0, 1)) return false;
-    for (let i = 1; i < points.length; i++) for (let j = 0; j < i; j++) if (apart(points[i][1] - points[j][1], points[j][0] - points[i][0])) return false;
+        for (let k = 0; k < n; k++) { const v = points[k][0] * nx + points[k][1] * ny; if (v < lo) lo = v; if (v > hi) hi = v; }
+        if (hi < m - r || lo > m + r) return false;
+    }
     return true;
 }
 

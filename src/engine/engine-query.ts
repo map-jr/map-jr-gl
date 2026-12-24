@@ -14,7 +14,7 @@ import {isGeometrySource, screenTranslate, tileURL, type CompiledLayer, type Sou
 import {VARIANT} from '../style/markers.ts';
 import {boxAround, flatSize, groundSteps, liftOf, padBy, stretchAt} from '../labels/placement.ts';
 import {circleCenters, circleRadius, circleTouches, featureKey, fromWorld, moveReach, movedCenter, pitchedCircles, setReach, shiftBox, tileShift, tilesUnderBox, typed, type FoundFeature, type QueriedFeature, type TileQuery} from '../tiles/query.ts';
-import {buildingDepth, groundBehind, sweepOf} from '../tiles/query-buildings.ts';
+import {buildingDepth, groundBehind, inTile} from '../tiles/query-buildings.ts';
 import type {Command} from './engine.ts';
 import type {LiveShown} from './animate.ts';
 import {sampleElevation} from '../tiles/elevation.ts';
@@ -98,9 +98,11 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
         // has grown by the farthest reach of an icon of the layer, in the other direction (an icon that reaches 30
         // pixels up from its point is under a pointer that is 30 pixels above the point). Each feature that
         // comes back is then tested with its own icon (`underIcon`). Sets with the same rectangle are asked together.
+        const tall = mine.filter(s => s.kind === 'fill-extrusion' && this.layers.some((l: CompiledLayer) => l.id === s.layer));
+        if (tall.length) jobs.push(...buildings.call(this, src, c, tall));
         const boxes = new Map<string, {box: number[]; pad: number; move?: number[]; sets: typeof mine; exact: boolean}>();
         for (const s of mine) {
-            if (s.kind === 'fill-extrusion') { jobs.push(...buildings.call(this, src, c, s)); continue; }
+            if (s.kind === 'fill-extrusion') continue;
             const L = this.layers.find((l: CompiledLayer) => l.id === s.layer), r = s.radius;
             let reach: [number, number, number, number] | null = L?.type === 'symbol' ? iconReach.call(this, L) : null;
             // (The text of a label can reach farther than its icon: the reach covers both. Text along a line is not
@@ -168,25 +170,25 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
 }
 
 /**
- * The buildings of a fill-extrusion layer that are drawn in the rectangle of a question, each with its distance from the
- * camera (see `buildingDepth`). A building can stand in another tile than the ground under the pointer, so the tiles are
- * those of the view that the line of sight passes over. The camera, the height and the base are those of the question,
- * also when the map moves before the tiles answer.
+ * The buildings of the fill-extrusion layers `sets` of a source that are drawn in the rectangle of a question, each with its
+ * distance from the camera (see `buildingDepth`). A building can stand in another tile than the ground under the pointer, so the
+ * tiles are those of the view that the line of sight passes over. The camera is the one that the map has when this
+ * function runs, also when the map moves before the tiles answer.
  */
-function buildings(this: any, src: SourceInfo, c: Extract<Command, {type: 'queryRendered'}>, s: Extract<Command, {type: 'queryRendered'}>['sets'][number]): Promise<QueriedFeature[]>[] {
-    const L: CompiledLayer | undefined = this.layers.find((l: CompiledLayer) => l.id === s.layer), tr = Object.assign(Object.create(Object.getPrototypeOf(this.tr)), this.tr), P = L?.p, zoom = tr.zoom, jobs: Promise<QueriedFeature[]>[] = [];
-    if (!P) return jobs;
-    const ground = groundBehind(tr, c.box, s), {height, base} = P;
-    // (The tiles get the present value of a height in a transition, which they do not know.)
-    const size = s.size && {a: height.dd ? s.size.a : height.eval(zoom), b: base.dd ? s.size.b : base.eval(zoom), zoom};
-    for (const t of tr.tileCover(src.minzoom, src.maxzoom, src.tileSize, false, this.lod[s.source]) as TileID[]) {
-        const q = sweepOf(ground, t);
+function buildings(this: any, src: SourceInfo, c: Extract<Command, {type: 'queryRendered'}>, sets: Extract<Command, {type: 'queryRendered'}>['sets']): Promise<QueriedFeature[]>[] {
+    const tr = Object.assign(Object.create(Object.getPrototypeOf(this.tr)), this.tr), zoom = tr.zoom, jobs: Promise<QueriedFeature[]>[] = [], source = sets[0].source;
+    const asked = sets.map(s => {
+        const {height, base} = this.layers.find((l: CompiledLayer) => l.id === s.layer).p;
+        return {s, height, base, ground: groundBehind(tr, c.box, s)};
+    });
+    for (const t of tr.tileCover(src.minzoom, src.maxzoom, src.tileSize, false, this.lod[source]) as TileID[]) {
+        // (The tiles get the present value of a height in a transition, which they do not know.)
+        const q = inTile(asked, t, a => ({a: a.height.dd ? a.s.size!.a : a.height.eval(zoom), b: a.base.dd ? a.s.size!.b : a.base.eval(zoom), zoom: zoom}));
         if (q) jobs.push(askTile.call(this, src, {
-            source: s.source, proj: tr.proj.c ? 'world' : tr.proj.name, z: t.z, zoom: t.z < src.maxzoom ? t.z : Math.max(t.z, Math.floor(zoom)), pitch: tr.pitch, bearing: tr.bearing, x: t.x, y: t.y, px: 0, py: 0, radius: 0, box: q.box, geometry: true,
-            sets: [{layer: s.layer, sourceLayer: s.sourceLayer, filter: s.filter, also: s.also, radius: 0, kind: s.kind, sweep: q.sweep, size}],
+            source, proj: tr.proj.c ? 'world' : tr.proj.name, z: t.z, zoom: t.z < src.maxzoom ? t.z : Math.max(t.z, Math.floor(zoom)), pitch: tr.pitch, bearing: tr.bearing, x: t.x, y: t.y, px: 0, py: 0, radius: 0, ...q, geometry: true,
         }).then((found: QueriedFeature[]) => (found as FoundFeature[]).filter(f => {
-            const g = typed(f, this.states.f[s.source]);
-            f.depth = buildingDepth(tr, s, f, height.eval(zoom, g), base.eval(zoom, g), c.box, t);
+            const g = typed(f, this.states.f[source]), a = asked.find(a => a.s.layer === f.layer)!;
+            f.depth = buildingDepth(tr, a.s, f, a.height.eval(zoom, g), a.base.eval(zoom, g), c.box, t);
             if (!c.geometry) delete f.geometry;
             return f.depth;
         })));

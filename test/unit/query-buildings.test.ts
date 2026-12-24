@@ -165,3 +165,20 @@ test('at a high pitch a rectangle that reaches the horizon finds each low buildi
     }
 });
 
+test('the layers of a source ask each tile together', async () => {
+    const tr = camera(), asked: TileQuery[] = [], layers = ['a', 'b', 'c'].map(id => extrusion(id, ['get', 'height']));
+    const found = await askEngine(engine(tr, [house('tower', 0, 0, 100)], layers, asked), on(tr, 0, 0, 100), layers);
+    assert.deepEqual(found.sort(), ['a:tower', 'b:tower', 'c:tower']);
+    assert.equal(asked.length, new Set(asked.map(q => `${q.z}/${q.x}/${q.y}`)).size);
+});
+
+test('at once, a second question reads the heights of the buildings near it only', () => {
+    let reads = 0;
+    const tr = camera(), town = Array.from({length: 400}, (_, i) => { const h = house(`${i}`, i % 20 * 3 - 30, Math.floor(i / 20) * 3 - 30, 20); Object.defineProperty(h.properties, 'height', {enumerable: true, get: () => (reads++, 20)}); return h; });
+    const data = {type: 'FeatureCollection', features: town}, again = () => queryGeoJSON('s', {data}, tr, [400, 300, 400, 300], [set()]);
+    again();
+    reads = 0;
+    again();
+    assert.ok(reads < 100, `${reads} reads`);
+});
+
