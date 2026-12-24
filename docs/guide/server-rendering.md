@@ -118,10 +118,9 @@ const {html} = await renderFirstView(
 />
 ```
 
-With `bounds` in `initialView`, the image fits the container, and the map starts with the same view at every size. With
-`center` and `zoom`, a smaller container shows the middle of the image. A larger container enlarges the image, and the
-map then shows a larger area than the image did. To avoid this change, use `bounds`, or set the size of the largest
-container.
+The map starts with the view that the image shows. With `bounds` in `initialView`, the image is scaled to fit the
+container. With `center` and `zoom`, a smaller container shows the middle of the image. A larger container enlarges the
+image, so the map starts at a higher zoom level. To keep your zoom level, set the size of the largest container.
 
 ## Show controls and dark mode in the image
 
