@@ -1168,6 +1168,10 @@ tag `v<version>`, and makes the release on GitHub. Nobody pushes a tag or makes 
    [Browser support](reference/browser-support.md) when the results of the browsers changed. The entry is written for a
    reader who decides whether to update: breaking changes first, then what is new, then what was fixed, each with a link
    to its pull request. The text of the section, without its heading, becomes the text of the release on GitHub.
+
+   After the change of the version, run `node scripts/cdn-urls.mjs`. It writes the new version into the CDN URLs of the
+   docs and prints each line that it changes. Then run `pnpm build && pnpm --dir website first-paint` (it needs the
+   network), and commit `website/app/assets/home-first-paint.html` when it changed.
 6. **Check the package** on that branch:
 
    ```bash
@@ -1176,8 +1180,7 @@ tag `v<version>`, and makes the release on GitHub. Nobody pushes a tag or makes 
 
 `pnpm test:package` packs the tarball and checks it (see [Commands](#commands)). The last command prints the text of the
 release, and it fails when `CHANGELOG.md` has no section for the version. The `site` job of the release pull request
-also checks the first paint of the home page. When it fails, run `pnpm --dir website first-paint` and commit
-`website/app/assets/home-first-paint.html`.
+also checks the first paint of the home page. When it fails, run the command of step 5 again.
 7. **Run the similarity scan** on the commit to release, as [the page of the scan](development/similarity-scan.md)
    describes (about ten minutes, and it uploads nothing). Update the versions in its table, and add the date, the
    commit, the longest similar runs and what each is to the page in the release pull request. For a block that looks
