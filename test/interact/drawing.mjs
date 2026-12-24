@@ -43,6 +43,81 @@ export default async function drawing({page, mode}) {
     await page.unroute('**/slow-1449.png');
     check(`[${mode}] the first idle comes after the picture of an image source has loaded, and a picture that fails says so once (#1449)`,
         picture.idle && picture.px?.[0] > 200 && picture.px[1] < 60 && picture.said?.length === 1 && picture.said[0].includes('no-such-1449.png'), JSON.stringify(picture));
+    // The fog of the `sky` over the ground without 3D terrain, flat and on the globe, as MapLibre GL JS 6.23 draws it: under the
+    // buildings, over the other layers (#5190). Each library draws the same views on the page, and the pictures are compared.
+    {
+        const fogShot = async (lib, view, fog) => {
+            let drawn, png;
+            try {
+            drawn = await page.evaluate(async ({lib, view, fog, renderer}) => {
+                const ml = lib === 'ml', mod = await import(ml ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (ml) mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = window.fog5190El = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:400px;z-index:1000;background:#fff'}));
+                const {globe, wide, model, ...camera} = view, [lng, lat] = camera.center, u = 90 / 2 ** camera.zoom;
+                const square = (x, y, w) => ({type: 'geojson', data: {type: 'Polygon', coordinates: [[[x, y], [x + w, y], [x + w, y + w], [x, y + w], [x, y]]]}});
+                const style = {version: 8, ...globe && {projection: {type: globe}}, sky: {'sky-color': '#199ef3', 'horizon-color': '#f0f8ff', 'fog-color': '#ff8800', 'fog-ground-blend': fog ? 0.2 : 1, 'horizon-fog-blend': 0.6},
+                    sources: {tower: square(lng - u / 2, lat + u, u / 2), field: wide ? square(lng - 80 * u, lat - 80 * u, 160 * u) : square(lng + u / 2, lat, u)}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#cfe8c0'}},
+                        {id: 'tower', type: 'fill-extrusion', source: 'tower', paint: {'fill-extrusion-color': '#8844cc', 'fill-extrusion-height': u * 111000}}, {id: 'field', type: 'fill', source: 'field', paint: {'fill-color': '#4a8f4a'}}]};
+                const map = window.fog5190 = new mod.Map({container: el, style, attributionControl: false, maxPitch: 85, ...ml ? {} : {renderer}, ...camera});
+                const settled = () => new Promise(r => { map.once('idle', () => r(true)); setTimeout(() => r(false), 30000); });
+                let idle = await settled();
+                // (A '3d' custom layer before the layer `model.before`: a wall at `model.at` that draws with the prelude of each library.)
+                if (model && idle) {
+                    const x = l => (180 + l) / 360, y = l => (180 - 180 / Math.PI * Math.log(Math.tan(Math.PI / 4 + l * Math.PI / 360))) / 360;
+                    const [a, b, d, h] = [x(lng + model.at[0] * u), x(lng + model.at[1] * u), y(lat + model.at[2] * u), model.at[3] * u];
+                    let prog, buf;
+                    map.addLayer({id: 'model', type: 'custom', renderingMode: '3d', onAdd(m, gl) { buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([a, d, 0, b, d, 0, a, d, h, b, d, h]), gl.STATIC_DRAW); },
+                        render(gl, args) {
+                            if (!prog) {
+                                const shader = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
+                                prog = gl.createProgram();
+                                gl.attachShader(prog, shader(gl.VERTEX_SHADER, `#version 300 es\n${args.shaderData.vertexShaderPrelude}\n${args.shaderData.define}\nin vec3 q; void main() { gl_Position = projectTileWithElevation(q.xy, q.z); }`));
+                                gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, '#version 300 es\nprecision highp float; out vec4 o; void main() { o = vec4(0.1, 0.1, 0.9, 1.0); }'));
+                                gl.linkProgram(prog);
+                            }
+                            gl.useProgram(prog);
+                            const data = args.defaultProjectionData, at = k => gl.getUniformLocation(prog, 'u_projection_' + k);
+                            gl.uniformMatrix4fv(at('matrix'), false, data.mainMatrix); gl.uniformMatrix4fv(at('fallback_matrix'), false, data.fallbackMatrix);
+                            gl.uniform4f(at('tile_mercator_coords'), ...data.tileMercatorCoords); gl.uniform4f(at('clipping_plane'), ...data.clippingPlane); gl.uniform1f(at('transition'), data.projectionTransition);
+                            gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+                            const q = gl.getAttribLocation(prog, 'q'); gl.enableVertexAttribArray(q); gl.vertexAttribPointer(q, 3, gl.FLOAT, false, 0, 0);
+                            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+                        }}, model.before);
+                    map.triggerRepaint();
+                    idle = await settled();
+                }
+                await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+                return idle;
+            }, {lib, view, fog, renderer: mode});
+            png = PNG.sync.read(await page.screenshot({clip: {x: 0, y: 0, width: 500, height: 400}}));
+            } finally { await page.evaluate(() => { window.fog5190?.remove(); window.fog5190El?.remove(); window.fog5190 = window.fog5190El = undefined; }); }
+            if (!drawn) throw new Error(`the map of ${lib} was not idle in 30 s`);
+            return png.data;
+        };
+        // The share of the pixels, in percent, that differ by more than 12 of 255 in a channel.
+        const apart = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if ([0, 1, 2].some(k => Math.abs(a[i + k] - b[i + k]) > 12)) n++; return n / a.length * 400; };
+        const fogs = {};
+        try {
+            for (const [name, view] of [['flat', {center: [0, 0], zoom: 12, pitch: 75}], ['turned', {center: [0, 40], zoom: 5, pitch: 66, bearing: 30, roll: 10}], ['globe', {center: [0, 0], zoom: 8, pitch: 70, globe: 'globe'}],
+                // (Near the ground: the cells of the grid of the globe lie deeper under the sphere than this camera is above it.
+                // The wide field covers the ground, because the background has holes there.)
+                ['near', {center: [8.5417, 47.3769], zoom: 16, pitch: 78, globe: 'vertical-perspective', wide: true}]]) {
+                const ml = await fogShot('ml', view, true);
+                fogs[name] = {off: apart(ml, await fogShot('mjr', view, true)), fog: apart(ml, await fogShot('ml', view, false))};
+            }
+            // A '3d' custom layer before the last ground layer stays clear of the fog, with a building below it and above it.
+            for (const [name, before] of [['model', 'field'], ['modelUnderBuilding', 'tower']]) {
+                const view = {center: [0, 0], zoom: 12, pitch: 75, model: {before, at: [-1.2, 0.4, 2, 90000]}};
+                const ml = await fogShot('ml', view, true);
+                fogs[name] = {off: apart(ml, await fogShot('mjr', view, true))};
+            }
+            // On the globe the depth of the sphere comes with such a layer, and the fog must not fight it: a wall behind the camera changes nothing.
+            const globe = {center: [8.5417, 47.3769], zoom: 8, pitch: 75, globe: 'vertical-perspective', wide: true};
+            fogs.sphere = {off: apart(await fogShot('mjr', globe, true), await fogShot('mjr', {...globe, model: {before: 'field', at: [0, 0.01, -60, 0]}}, true))};
+        } catch (e) { fogs.error = String(e); }
+        check(`[${mode}] sky: the fog without 3D terrain, flat and on the globe, is that of MapLibre GL JS (#5190)`,
+            !fogs.error && ['flat', 'turned', 'globe', 'near'].every(k => fogs[k].fog > 10 && fogs[k].off < 2) && fogs.model.off < 1 && fogs.modelUnderBuilding.off < 1 && fogs.sphere.off < 0.1, JSON.stringify(fogs));
+    }
     // #3945: the compat entry draws no grid on the tiles that have not arrived (the tiles of `v` never answer), unless
     // `setLoadingGrid(true)` or the option `loadingGrid` turns it on. The map is never idle, so `toBlob` would wait: the map
     // is read from screenshots of the page, once its corner has the color of the background (#f0e8d8).

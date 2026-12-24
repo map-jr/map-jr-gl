@@ -121,6 +121,7 @@ export function partUrls(o: LoadOptions): Record<string, string> | undefined {
         roofs: at('roofs', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-roofs.js?no-inline', import.meta.url)),
         vertical: at('vertical', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-vertical.js?no-inline', import.meta.url)),
         space: at('space', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-space.js?no-inline', import.meta.url)),
+        sky: at('sky', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-sky.js?no-inline', import.meta.url)),
         animate: at('animate', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-animate.js?no-inline', import.meta.url)),
         webp: at('webp', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-webp.js?no-inline', import.meta.url)),
     };
@@ -143,7 +144,7 @@ const partCode = new globalThis.Map<string, Promise<string | null>>();
  * `dem` too, and a globe the part `globe`, in the engine worker (`engineWorker`; #1849, #2006). An engine on the page loads the chunk of that part instead.
  * A globe also needs the part `subdivide` in the tile workers (#2075), and a layer of the type heatmap, hillshade or
  * color-relief the part `layers` in the engine worker (#2215). A map whose `sky` has `space-color`, `star-intensity` or
- * `milky-way-intensity` needs the part `space` there, on the globe and in Mercator, and not in a flat projection (#4108, #4458).
+ * `milky-way-intensity` needs the part `space` there, on the globe and in Mercator, and any `sky` the part `sky` (#5190), and not in a flat projection (#4108, #4458).
  */
 export function prefetchParts(o: LoadOptions, style: {sources?: Record<string, {type?: string; url?: unknown; tiles?: unknown; encoding?: unknown}>; terrain?: unknown; projection?: {type?: unknown}; layers?: unknown; sky?: Record<string, unknown>}, engineWorker: boolean) {
     const urls = partUrls(o);
@@ -155,7 +156,7 @@ export function prefetchParts(o: LoadOptions, style: {sources?: Record<string, {
     // (The tile workers cut the tiles of a globe with the part `subdivide`, also when the engine is on the page.)
     const type = typeOf(style?.projection);
     if (globeStops(type)) names.push('subdivide', ...engineWorker ? ['globe', ...flatName(type) ? ['reproject'] : []] : []);
-    if (engineWorker && hasSpace(style?.sky) && !flatName(type)) names.push('space');
+    if (engineWorker && style?.sky && !flatName(type)) names.push('sky', ...hasSpace(style.sky) ? ['space'] : []);
     for (const name of names) {
         const url = urls[name];
         if (!url || partCode.has(url)) continue;
