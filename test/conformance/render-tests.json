@@ -908,7 +908,7 @@
 "projection/globe/atmosphere/base": "match",
 "projection/globe/atmosphere/light-position-map": "match",
 "projection/globe/atmosphere/ligth-position-viewport": "match",
-"projection/globe/atmosphere/pitched": "differ",
+"projection/globe/atmosphere/pitched": "match",
 "projection/globe/atmosphere/zoom": "match",
 "projection/globe/background": "match",
 "projection/globe/background-opacity": "match",

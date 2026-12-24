@@ -164,7 +164,7 @@ test('renderFirstView with a nonce has no style attribute, so that style-src \'n
         for (const projection of ['globe', 'mercator']) {
             const {html} = await renderFirstView({...view, zoom: projection === 'globe' ? 1 : 4, style: {...raster, projection: {type: projection}} as any});
             assert.doesNotMatch(html, /\sstyle=/);
-            for (const rule of ['mix-blend-mode:plus-lighter', 'mix-blend-mode:multiply', 'image-rendering:pixelated', ...projection === 'mercator' ? ['isolation:isolate'] : []])
+            for (const rule of [projection === 'globe' ? 'mix-blend-mode:screen' : 'mix-blend-mode:plus-lighter', 'mix-blend-mode:multiply', 'image-rendering:pixelated', ...projection === 'mercator' ? ['isolation:isolate'] : []])
                 assert.equal(html.split(`{${rule}}`).length, 2, `${projection}: ${rule}`);
         }
     } finally { globalThis.fetch = fetched; }
