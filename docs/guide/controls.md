@@ -609,7 +609,7 @@ export default function Control() {
   });
 </script>
 
-<div use:mapJr={{description}} style="height: 500px"></div>
+<div {@attach mapJr({description})} style="height: 500px"></div>
 <p>Style: {styles[current]}</p>
 <div hidden>
   <button

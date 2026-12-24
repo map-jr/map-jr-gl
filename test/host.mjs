@@ -930,7 +930,9 @@ for (const renderer of renderers) {
 
         // #5124: 3D terrain that goes while meshes of the ground still wait for their heights left the map busy: no `idle`, and
         // a frame in each animation frame for ever. After a jump, a few meshes are filled in each frame, so the terrain goes
-        // after 2 to 7 frames of it. (Without the fix, one to three of the six maps draw on.)
+        // after 2 to 7 frames of it. (Without the fix, one to three of the six maps draw on.) A jump can need only 6 frames: the
+        // terrain then goes at the `idle` after them, because a wait for the seventh frame did not end (#5173). `drawn` is the
+        // number of frames before the terrain went, and at least three of the six maps must lose it while they still draw.
         const goneName = `[${renderer}] 3D terrain that goes a few frames after a jump: the map is idle and draws no more frames (#5124)`;
         if (!decodes || !drawsInWorker) skip(goneName, !drawsInWorker ? noWorkerRender : 'no OffscreenCanvas in workers');
         else {
@@ -946,17 +948,20 @@ for (const renderer of renderers) {
                 const idle = () => new Promise(r => { const end = v => { clearTimeout(timer); off(); r(v); }, off = host.listen('idle', () => end(true)), timer = setTimeout(() => end(false), 15000); });
                 const first = await idle();
                 let n = 0, frames = 0;
-                const flat = new Promise(r => { const off = host.listen('render', () => { if (++n === after) { off(); host.update({...spec, style: {version: 8, sources: {}, layers}, terrain: undefined}); r(); } }); });
+                const flat = new Promise(r => {
+                    const go = () => { offRender(); offIdle(); host.update({...spec, style: {version: 8, sources: {}, layers}, terrain: undefined}); r(); };
+                    const offRender = host.listen('render', () => { if (++n === after) go(); }), offIdle = host.listen('idle', go);
+                });
                 host.moveTo({zoom: 11});
                 await flat;
-                const again = await idle(), off = host.listen('render', () => frames++);
+                const drawn = n, again = await idle(), off = host.listen('render', () => frames++);
                 await new Promise(r => setTimeout(r, 500));
                 off(); host.destroy(); el.remove();
-                out.push({after, first, again, frames});
+                out.push({after, drawn, first, again, frames});
             }
             return out;
         }, renderer);
-        check(goneName, gone.every(r => r.first && r.again && r.frames < 5), JSON.stringify(gone));
+        check(goneName, gone.every(r => r.first && r.again && r.frames < 5) && gone.filter(r => r.drawn === r.after).length >= 3, JSON.stringify(gone));
         }
 
         // #1430: 3D terrain is drawn on the globe too. The ground is 8000 m everywhere with an exaggeration of 20. The camera
@@ -8797,6 +8802,58 @@ for (const renderer of renderers) {
     } catch (e) { check('glyph file that fails: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// A `text-font` that starts with a generic CSS family is drawn by the browser and requests no glyph file, so it gives no
+// error for a missing file (#5098): a constant, a zoom or data expression and a section of `format`. A stack that only
+// ends with a generic family requests its file as before (#2951).
+{
+    const page = await browser.newPage({viewport: {width: 400, height: 300}});
+    try {
+        const asked = [], warned = [];
+        await page.route(/\/test-glyphs-5098\//, route => { asked.push(decodeURIComponent(new URL(route.request().url()).pathname.split('/')[2])); route.fulfill({status: 404, body: ''}); });
+        page.on('console', m => { if (m.type() === 'warning' && m.text().includes('test-glyphs-5098')) warned.push(m.text()); });
+        await page.goto(`${origin}/style.json`);
+        const out = {};
+        // (The labels are 48 px apart, from 54 px of the page.)
+        const bands = () => Promise.all([0, 1, 2, 3, 4].map(i => page.screenshot({clip: {x: 100, y: 30 + 48 * i, width: 200, height: 48}}).then(b => b.toString('base64'))));
+        for (const how of ['worker', 'main', 'compat']) {
+            asked.length = 0; warned.length = 0;
+            const run = labels => page.evaluate(async ({how, labels}) => {
+                const fonts = [['literal', ['system-ui Bold']], ['step', ['zoom'], ['literal', ['monospace']], 10, ['literal', ['serif']]],
+                    ['case', ['has', 'none'], ['literal', ['Test Sans']], ['literal', ['serif Bold Italic']]], ['literal', ['system-ui']], ['literal', ['Test Sans', 'system-ui']]];
+                const style = {version: 8, glyphs: '/test-glyphs-5098/{fontstack}/{range}.pbf', sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, ...!labels ? [] : fonts.map((font, i) => ({id: `t${i}`, type: 'symbol', source: 'p', layout: {
+                        'text-field': i === 3 ? ['format', 'Ab ', {}, 'Cd', {'text-font': ['literal', ['cursive']]}] : 'Abcd', 'text-font': font, 'text-size': 24, 'text-offset': [0, 2 * (i - 2)], 'text-allow-overlap': true}}))]};
+                const el = window.el5098 = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99;background:#fff'}));
+                const errors = [];
+                let idle;
+                if (how === 'compat') {
+                    const lib = await import('/dist/map-jr-gl-maplibre-compat.js');
+                    const map = window.map5098 = new lib.Map({container: el, style, center: [0, 0], zoom: 2, attributionControl: false, fadeDuration: 0});
+                    map.on('error', e => errors.push(e.error.message));
+                    idle = await Promise.race([map.once('idle').then(() => true), new Promise(r => setTimeout(() => r(false), 20000))]);
+                } else {
+                    const lib = await import('/dist/map-jr-gl.js');
+                    const map = window.map5098 = lib.createMap(el, {style, renderer: how, initialView: {center: [0, 0], zoom: 2}, attribution: false, onError: e => errors.push(e.message)});
+                    idle = await new Promise(r => { map.state.subscribe(s => s.idle, v => v && r(true)); setTimeout(() => r(false), 20000); });
+                }
+                await new Promise(r => setTimeout(r, 500));
+                return {idle, errors};
+            }, {how, labels});
+            const remove = () => page.evaluate(how => { how === 'compat' ? window.map5098.remove() : window.map5098.destroy(); window.el5098.remove(); }, how);
+            await run(false);
+            const blank = await bands();
+            await remove();
+            const r = await run(true), shot = await bands();
+            await remove();
+            // (The compat entry writes a warning for a glyph file that fails, the main entry an error.)
+            const messages = how === 'compat' ? warned : r.errors;
+            out[how] = {idle: r.idle, drawn: shot.map((s, i) => s !== blank[i]), asked: [...new Set(asked)], messages: messages.slice()};
+        }
+        check('a text-font that starts with a generic family requests no glyph file, reports no error and is drawn, in both entries (#5098)',
+            Object.values(out).every(o => o.idle && o.drawn.every(Boolean) && o.asked.join(';') === 'Test Sans,system-ui' && o.messages.length === 1 && o.messages[0].includes('Test%20Sans')), JSON.stringify(out));
+    } catch (e) { check('generic font with glyphs: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // Labels without glyph files are drawn with a canvas, and the engine reads no pixels back to make them (#1841): in
 // Firefox, getImageData (and readPixels, convertToBlob) in a worker waits until the page thread is free, and the map
 // stops while the page is busy. The check counts these calls in the page and in every worker, for each renderer.
@@ -9920,6 +9977,71 @@ for (const [entry, renderer, first] of [['main API', 'worker'], ['main API', 'ma
         check('ssr with bounds: the map starts at the view of the first view in elements of 512, 622 and 1000 px for a render of 800 px, a new size after the hand-off fits bounds, and a new size after a movement keeps the camera (#4744)',
             out.every(o => o.loaded && o.off <= 2) && Math.abs(out[0].resized.got - out[0].resized.want) < 0.01 && out[0].moved === 3, JSON.stringify(out));
     } catch (e) { check('ssr with bounds: the test run was completed (#4744)', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
+// With `center` and `zoom`, the map also takes the camera of the first view (#5105), in both entries: a render of 800 x 400 in
+// an element larger than it (1400 x 700), smaller, and of other shapes, with a padding, on the globe, with the camera of the
+// style, and with `minZoom` and `maxZoom`, which limit the zoom of the image. A new size while the image shows follows the
+// image. An `update` with the same description and a new size after the hand-off keep the zoom. A map with the camera in the
+// URL and a map without a first view start at the zoom that they are given.
+for (const entry of ['main API', 'maplibre-compat']) {
+    const page = await browser.newPage({viewport: {width: 1500, height: 800}});
+    try {
+        await page.goto(`${origin}/bench`);
+        const {renderFirstView} = await import('../dist/server.js'), out = {};
+        const center = [10, 20], zoom = 5, dot = [11, 20.5], more = Math.log2(1.75);
+        const style = {version: 8, sources: {dot: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: dot}}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#eeeeee'}}, {id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': 6, 'circle-color': '#123456'}}]};
+        const cases = {
+            larger: {size: [1400, 700], want: zoom + more, after: true}, smaller: {size: [500, 300], want: zoom}, wide: {size: [1200, 300], want: zoom + Math.log2(1.5)}, high: {size: [500, 700], want: zoom + more},
+            globe: {size: [1400, 700], want: zoom + more, style: {...style, projection: {type: 'globe'}}}, style: {size: [1400, 700], want: zoom + more, style: {...style, center, zoom}, own: true},
+            maxZoom: {size: [1400, 700], want: 5.5, maxZoom: 5.5}, over: {size: [1400, 700], want: 4.5, maxZoom: 4.5},
+            // (The limit applies to the zoom that the image shows, 1.807, and not to the zoom before the scale.)
+            minZoom: {size: [1400, 700], want: 2, zoom: 1, minZoom: 2}, box: {size: [1400, 700], want: 2, bounds: [[-140, -20], [140, 20]], minZoom: 2}, low: {size: [1400, 700], want: more, zoom: 0},
+            // (Limits outside -2 to 22, which are the limits of the image.)
+            deep: {size: [800, 400], want: 23, zoom: 23, maxZoom: 24}, far: {size: [800, 400], want: -3, zoom: -3, minZoom: -4, style: {...style, projection: {type: 'globe'}}},
+            early: {size: [500, 300], then: [1400, 700], want: zoom + more},
+            hash: {size: [1400, 700], want: 4, hash: '#4/20/10'}, none: {size: [1400, 700], want: zoom, bare: true},
+            ...entry === 'main API' && {padding: {size: [1400, 700], want: zoom + more, padding: {left: 80, top: 40}}},
+        };
+        for (const [name, c] of Object.entries(cases)) {
+            const {html} = await renderFirstView({style: c.style ?? style, ...c.bounds ? {bounds: c.bounds} : {center, zoom: c.zoom ?? zoom}, width: 800, height: 400, viewPadding: c.padding, maxZoom: c.maxZoom});
+            out[name] = await page.evaluate(async ([entry, html, c, given, center, zoom, dot]) => {
+                document.body.replaceChildren();
+                history.replaceState(null, '', location.pathname + (c.hash ?? ''));
+                const size = ([w, h]) => { el.style.width = w + 'px'; el.style.height = h + 'px'; };
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:relative'}));
+                size(c.size);
+                if (!c.bare) el.innerHTML = html;
+                const main = entry === 'main API', lib = await import(main ? '/dist/map-jr-gl.js' : '/dist/map-jr-gl-maplibre-compat.js');
+                const camera = c.own ? {} : c.bounds ? {bounds: c.bounds} : {center, zoom: c.zoom ?? zoom}, rest = {style: c.style ?? given, ...c.maxZoom && {maxZoom: c.maxZoom}, ...c.minZoom && {minZoom: c.minZoom}, ...c.hash && {hash: true}, ...c.padding && {padding: c.padding}};
+                const description = {...rest, initialView: camera, attribution: false};
+                const map = main ? lib.createMap(el, description) : new lib.Map({...rest, ...camera, container: el, attributionControl: false});
+                const zoomNow = () => main ? map.state.get().view.zoom : map.getZoom(), bounds = () => main ? map.state.get().view.bounds + '' : map.getBounds().toArray() + '';
+                const until = async f => { for (let i = 0; i < 300 && !f(); i++) await new Promise(r => setTimeout(r, 100)); return !!f(); };
+                const start = zoomNow();
+                if (c.then) { size(c.then); map.resize?.(); } // (The main API sees the new size in the next frame, long before the first image of the map.)
+                // (The image and the element are read in one task, while the image shows.)
+                const box = el.getBoundingClientRect(), r = el.querySelector('svg[data-map-jr-ssr] [fill="#123456"]')?.getBoundingClientRect();
+                const loaded = await until(() => (main ? map.state.get().loaded : map.loaded()) && !el.querySelector('[data-map-jr-ssr]'));
+                const p = map.project(dot), o = {loaded, start, zoom: zoomNow(), off: r ? +Math.hypot(r.x + r.width / 2 - box.x - p.x, r.y + r.height / 2 - box.y - p.y).toFixed(1) : 0};
+                if (c.after) {
+                    if (main) { map.update({...description, initialView: {...camera}}); await new Promise(r => setTimeout(r, 300)); o.updated = zoomNow(); }
+                    const before = bounds();
+                    size([1000, 600]);
+                    o.resized = await until(() => bounds() !== before);
+                    o.kept = zoomNow();
+                }
+                if (main) map.destroy(); else map.remove();
+                return o;
+            }, [entry, html, c, style, center, zoom, dot]);
+        }
+        const near = (a, b) => Math.abs(a - b) < 1e-6;
+        check(`ssr with center and zoom (${entry}): the map starts at the view of the first view at each size of the element, and an update and a new size after the hand-off keep it (#5105)`,
+            Object.entries(cases).every(([k, c]) => out[k].loaded && near(out[k].zoom, c.want) && (c.maxZoom || c.minZoom || c.hash || out[k].off <= 2)) && near(out.larger.start, zoom + more) && out.none.start === zoom
+            && (entry !== 'main API' || near(out.larger.updated, zoom + more)) && out.larger.resized && near(out.larger.kept, zoom + more), JSON.stringify(out));
+    } catch (e) { check(`ssr with center and zoom (${entry}): the test run was completed (#5105)`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }
 

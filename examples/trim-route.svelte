@@ -20,5 +20,5 @@
   });
 </script>
 
-<div use:mapJr={{description}} style="height: 500px"></div>
+<div {@attach mapJr({description})} style="height: 500px"></div>
 <input type="range" min="0" max="1" step="0.01" aria-label="Progress" bind:value={progress} />

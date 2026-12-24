@@ -13,7 +13,7 @@
   });
 </script>
 
-<div use:mapJr={{description}} style="height: 500px"></div>
+<div {@attach mapJr({description})} style="height: 500px"></div>
 <p>Style: {styles[current]}</p>
 <div hidden>
   <button bind:this={button} class="next" onclick={() => current = (current + 1) % styles.length}>Next style</button>

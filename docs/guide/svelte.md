@@ -1,7 +1,7 @@
 # Svelte
 
-`mapJr` is a Svelte action that puts a map into an element. One object, the description, holds what the map shows. The
-examples on this page use Svelte 5.
+`mapJr` is a Svelte attachment that puts a map into an element. One object, the description, holds what the map shows.
+The examples on this page need Svelte 5.29 or newer.
 
 ## Add a map
 
@@ -21,7 +21,7 @@ npm install @map-jr/map-jr-gl
   };
 </script>
 
-<div use:mapJr={{description}} style="height: 400px"></div>
+<div {@attach mapJr({description})} style="height: 400px"></div>
 ```
 
 The map fills the element, so the element needs a height.
@@ -61,7 +61,7 @@ Add GeoJSON in `data`, and a layer that draws the data in `layers`. This map sho
   });
 </script>
 
-<div use:mapJr={{description}} style="height: 400px"></div>
+<div {@attach mapJr({description})} style="height: 400px"></div>
 <label><input type="checkbox" bind:checked={openOnly} /> Open now</label>
 ```
 
@@ -89,7 +89,7 @@ const description = $derived({
 
 ## Move the map
 
-The action calls `ready` with the map. Keep the map in a variable, and call `moveTo` on it:
+`mapJr` calls `ready` with the map. Keep the map in a variable, and call `moveTo` on it:
 
 ```svelte
 <script>
@@ -110,7 +110,7 @@ The action calls `ready` with the map. Keep the map in a variable, and call `mov
   }
 </script>
 
-<div use:mapJr={{description, ready}} style="height: 400px"></div>
+<div {@attach mapJr({description, ready})} style="height: 400px"></div>
 <button onclick={showMidtown}>Midtown</button>
 ```
 
@@ -141,7 +141,7 @@ The map has [many other methods](../reference/map.md#mapinstance), such as `quer
   });
 </script>
 
-<div use:mapJr={{description, ready}} style="height: 400px"></div>
+<div {@attach mapJr({description, ready})} style="height: 400px"></div>
 <button bind:this={office} onclick={() => visits++}>Office: {visits}</button>
 ```
 
@@ -170,7 +170,7 @@ See [Markers and popups](markers-and-popups.md) to add popups, or to show many m
   }
 </script>
 
-<div use:mapJr={{description, ready}} style="height: 400px"></div>
+<div {@attach mapJr({description, ready})} style="height: 400px"></div>
 {#if live}<p>Zoom {$live.view.zoom.toFixed(1)}</p>{/if}
 ```
 
@@ -211,7 +211,7 @@ export async function load() {
   const {data} = $props();
 </script>
 
-<div use:mapJr={{description}} style="position: relative; height: 400px">
+<div {@attach mapJr({description})} style="position: relative; height: 400px">
   {@html data.firstView}
 </div>
 ```
@@ -267,7 +267,7 @@ the map moves to the store in half a second. Click a button below the map to try
 </script>
 
 <div
-  use:mapJr={{description, ready: instance => (map = instance)}}
+  {@attach mapJr({description, ready: instance => (map = instance)})}
   style="height: 500px"
 ></div>
 {#each stores as store (store.name)}
@@ -569,8 +569,8 @@ export default function Stores() {
 
 ## Test a component that has a map
 
-A test environment such as happy-dom cannot draw a map. Replace the action with a stub, and test what your component passes
-to the map. The test below is for the store finder above. To run it, install `vitest`, `happy-dom` and
+A test environment such as happy-dom cannot draw a map. Replace the attachment with a stub, and test what your component
+passes to the map. The test below is for the store finder above. To run it, install `vitest`, `happy-dom` and
 `@sveltejs/vite-plugin-svelte`, and add this configuration:
 
 ```js
@@ -601,10 +601,9 @@ const {moveTo, descriptions} = vi.hoisted(() => ({
 }));
 vi.mock('@map-jr/map-jr-gl/svelte', async importOriginal => ({
   ...(await importOriginal()),
-  mapJr(node, options) {
+  mapJr: options => () => {
     descriptions.push(options.description);
     options.ready?.({moveTo});
-    return {update: next => descriptions.push(next.description), destroy() {}};
   },
 }));
 
@@ -634,5 +633,5 @@ describe('Stores', () => {
 
 ## See also
 
-- [The action and the store](../reference/svelte.md)
+- [The attachment and the store](../reference/svelte.md)
 - [The description](../reference/description.md), for every field

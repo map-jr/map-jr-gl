@@ -15,7 +15,8 @@ import {type SVGParts, type SVGScene, HILLSHADE, svgParts, joinSVG, cleanCredits
 import type {DemEncoding} from './tiles/elevation.ts';
 import {type Shared, mergeSchemes, sharedFetch} from './server/schemes.ts';
 import {fontFaceRules} from './server/font-face.ts';
-import {fontFaces, splitFontKey, type FontFaces, type FontSource} from './style/resolve.ts';
+import {fontFaces, splitFontKey, startsGeneric, type FontFaces, type FontSource} from './style/resolve.ts';
+import {imageCredits} from './server/image-credits.ts';
 import {controlsParts, darkScope, textKey} from './server/server-controls.ts';
 import {ATTRIBUTES, VIEW_FIELDS, attributeOf, readAttribute} from './page/element-attributes.ts';
 import type {AttributionOptions, ColorScheme, ControlSpec, MapDescription, SpriteInput} from './page/host.ts';
@@ -452,7 +453,7 @@ const RENDER_OPTIONS = ['style', 'colorScheme', 'globalState', 'center', 'zoom',
     'maxBytes', 'maxTiles', 'allowHosts', 'decodeImage', 'tileZoomOffset', 'precision'];
 const FIRST_VIEW_OPTIONS = [...RENDER_OPTIONS, 'attribution', 'controls', 'locale', 'nonce', 'minZoom', 'maxZoom', 'projection', 'attributionOptions', 'darkModeSelector', 'controlsOnly'];
 // ("inlineImages" is not an option of `renderToImage`, but it has its own warning, E1582.)
-const IMAGE_OPTIONS = [...RENDER_OPTIONS, 'rasteriser', 'format', 'quality', 'pixelRatio', 'projection'];
+const IMAGE_OPTIONS = [...RENDER_OPTIONS, 'rasteriser', 'format', 'quality', 'pixelRatio', 'projection', 'attribution'];
 const ELEMENT_OPTIONS = ['maxPitch', 'label', 'layerFilter', 'inlineImages', 'highDensity', 'resolveImage', 'overrides', 'firstView', 'fetch', 'timeout', 'requestTimeout', 'maxBytes', 'maxTiles', 'allowHosts', 'decodeImage', 'tileZoomOffset', 'precision',
     'width', 'height', 'attribution', 'terrain', 'attributes', 'controlsOnly'];
 // Objects that a render function made from options that were already checked, so that the inner call does not warn again.
@@ -1322,7 +1323,7 @@ class NotingShaper extends EstimateShaper {
     }
     exact(ch: string, font: string) {
         const code = ch.codePointAt(0)!, stack = splitFontKey(font)[2], key = stack + '|' + (code >> 8);
-        if (!stack || this.face(stack, code)) return;
+        if (!stack || this.face(stack, code) || startsGeneric(stack)) return;
         let f = this.files.get(key);
         if (!f) {
             const url = this.glyphs?.replace('{fontstack}', encodeURIComponent(stack)).replace('{range}', `${code >> 8 << 8}-${(code >> 8 << 8) + 255}`);
@@ -1333,7 +1334,7 @@ class NotingShaper extends EstimateShaper {
     /** Notes the file 0-255 of a font stack, which the map requests at its start (`GlyphAtlas.warm`). */
     note(names: unknown) {
         const stack = Array.isArray(names) ? names.join(',') : String(names);
-        if (this.face(stack, 0, 255)) return;
+        if (this.face(stack, 0, 255) || startsGeneric(stack)) return;
         if (!this.files.has(stack + '|0')) this.files.set(stack + '|0', [stack, 0, undefined, this.glyphs?.replace('{fontstack}', encodeURIComponent(stack)).replace('{range}', '0-255')]);
     }
 }
@@ -1421,10 +1422,9 @@ export interface FirstViewResource {
  */
 export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewResult> {
     checkOptions('renderFirstView', o, FIRST_VIEW_OPTIONS);
-    // The map keeps the center and the zoom at any size of the element, so the image is drawn at 1:1, centered and cropped
-    // by a box of the element's size. An element that is wider or higher than the render is covered: the image is scaled
-    // up as little as covers it, and is not letterboxed (#1427). With `bounds` the image is scaled to cover the element, and
-    // the map starts at the view that it shows (#4744).
+    // With `center` and `zoom`, the image is drawn at 1:1, centered and cropped by a box of the element's size. An element that
+    // is wider or higher than the render is covered: the image is scaled up as little as covers it, and is not letterboxed
+    // (#1427). With `bounds` the image is scaled to cover the element. The map starts at the view that the image shows (#4744, #5105).
     // With a `nonce` the sizes and positions are rules of a style sheet that carries it, and the markup has no `style` attribute, which
     // a Content Security Policy with `style-src 'nonce-…'` blocks (#466). Without a `nonce` they stay `style` attributes. A rule is named
     // by its content, so that two maps with different sizes on one page do not share a class.
@@ -1651,6 +1651,12 @@ export interface ImageOptionsBase extends Omit<RenderOptionsBase, 'inlineImages'
     pixelRatio?: number;
     /** The projection, which replaces that of the style. With `{type: 'globe'}`, the image draws the globe. */
     projection?: {type?: unknown} | null;
+    /**
+     * The attribution to draw in the bottom right corner of the image: `true` for the attribution of the sources in view,
+     * or your own text.
+     * @default false
+     */
+    attribution?: boolean | string | string[];
 }
 /** The result of `renderToImage`: the bytes of the image, its MIME type (`image/jpeg` and others), the URLs of the tiles and the credits. */
 export interface ImageResult {
@@ -1660,7 +1666,7 @@ export interface ImageResult {
     contentType: string;
     /** The URLs of the tiles in view. */
     tiles: string[];
-    /** The attribution of the sources in view, as HTML. Show it with the image. */
+    /** The attribution of the sources in view, as HTML. Show it with the image, or draw it into the image with the option `attribution`. */
     attribution: string[];
 }
 
@@ -1679,6 +1685,8 @@ export async function renderToImage(o: ImageOptions): Promise<ImageResult> {
     // The rasteriser gets the size in device pixels, so the limit applies to the size times `pixelRatio`.
     if (o.pixelRatio !== undefined && !(typeof o.pixelRatio == 'number' && o.pixelRatio > 0 && o.pixelRatio < Infinity)) throw new Error(`[map-jr-gl] E13500 renderToImage(): "pixelRatio" is ${typeof o.pixelRatio == 'string' ? JSON.stringify(o.pixelRatio) : String(o.pixelRatio)}. Pass a number greater than 0, for example pixelRatio: 2.`);
     if (o.quality !== undefined && !(typeof o.quality == 'number' && o.quality >= 0 && o.quality <= 100)) throw new Error(`[map-jr-gl] E4261 renderToImage(): "quality" is ${typeof o.quality == 'string' ? JSON.stringify(o.quality) : String(o.quality)}. Pass a number from 0 to 100, for example quality: 75.`);
+    const own = o.attribution ?? false;
+    if (typeof own != 'boolean' && ![own].flat().every(a => typeof a == 'string')) throw new Error(`[map-jr-gl] E5040 renderToImage(): "attribution" is ${given(own)}. Pass true for the attribution of the sources, or a string or a list of strings with your own.`);
     for (const option of ['width', 'height'] as const) {
         const side = o[option], pixels = side * (o.pixelRatio ?? 1), ratio = o.pixelRatio;
         if (pixels > MAX_SIZE && side <= MAX_SIZE) throw new Error(`[map-jr-gl] E23500 renderToImage(): "${option}" ${side} times "pixelRatio" ${ratio} is ${pixels} pixels, which is above the limit of ${MAX_SIZE}. Pass a smaller "${option}" or "pixelRatio".`);
@@ -1690,7 +1698,8 @@ export async function renderToImage(o: ImageOptions): Promise<ImageResult> {
     // (Takumi 2.20 cannot take the images of an inline SVG by key: its option `images` serves `<img>` elements only, so the raster
     // tiles stay `data:` URLs (#3354).)
     const plain = svg.replace(/ data-map-jr-ssr="" style="[^"]*"/, '');
-    const image = await o.rasteriser.render(`<div style="display:flex;width:${o.width}px;height:${o.height}px">${plain}</div>`, {
+    const credits = own ? imageCredits(own === true ? attribution : [own].flat(), {height: o.height, dark: o.colorScheme === 'dark', fontFamily: o.fontFamily ?? DEFAULT_FONT}) : '';
+    const image = await o.rasteriser.render(`<div style="display:flex;width:${o.width}px;height:${o.height}px${credits && ';position:relative;overflow:hidden'}">${plain}${credits}</div>`, {
         width: Math.max(1, Math.round(o.width * ratio)), height: Math.max(1, Math.round(o.height * ratio)), format, devicePixelRatio: ratio, // output size is in device pixels
         ...(format === 'png' ? {} : {quality: Math.round(o.quality ?? 75)}),
     });

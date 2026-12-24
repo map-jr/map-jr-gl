@@ -38,5 +38,5 @@
   }
 </script>
 
-<div use:mapJr={{description, ready}} style="height: 500px"></div>
+<div {@attach mapJr({description, ready})} style="height: 500px"></div>
 <p>{Object.keys(images).length} shields made so far</p>

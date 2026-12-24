@@ -17,7 +17,7 @@
   };
 </script>
 
-<div use:mapJr={{description, ready: instance => map = instance}} style="height: 500px"></div>
+<div {@attach mapJr({description, ready: instance => map = instance})} style="height: 500px"></div>
 {#each stores as store (store.name)}
   <button onclick={() => map?.moveTo({center: store.at, zoom: 15, duration: 500})}>{store.name}</button>
 {/each}

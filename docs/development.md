@@ -22,7 +22,7 @@ pnpm install
 | `pnpm test:jsc` | Runs the deopt checks of `test/unit/*-deopt.test.ts` in JavaScriptCore, the engine of Safari, as well as V8 (#3481). Each case of `test/unit/jsc/` is bundled with esbuild and run in the `jsc` shell of macOS (`/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc`; the variable `JSC` names another). A case fails when JavaScriptCore throws away the optimized code of the function that it checks (`reoptimizationRetryCount`) or never compiles it. `KNOWN` in `test/unit/jsc/run.mjs` lists the checks that fail on `main`, each with its issue, and a listed check that passes fails the run. `--verbose` also prints each speculation failure with its function, bytecode offset and reason. On a machine without the shell it says so and exits with 0. CI does not run it. |
 | `pnpm test:cloudflare` | Runs the server renderer in the Cloudflare runtime. Start `pnpm demo` first. |
 | `pnpm test:nuxt` | Builds a Nuxt application with the module (`test/nuxt-fixture/`), renders its pages on the server and loads them in Chromium. Run `pnpm build` first. It installs Nuxt from npm, so it needs the network. The job `nuxt` of CI runs it. |
-| `pnpm test:frameworks` | Builds a Next.js application with the React adapter (`test/next-fixture/`) and a SvelteKit application with the Svelte action (`test/sveltekit-fixture/`), renders the page of each on the server and loads it in Chromium (#701). `node test/frameworks.mjs next` or `node test/frameworks.mjs sveltekit` runs one of them. Run `pnpm build` first. It installs each framework from npm into a folder outside the repository, so it needs the network. CI runs it only if the job `frameworks` is kept. |
+| `pnpm test:frameworks` | Builds a Next.js application with the React adapter (`test/next-fixture/`) and a SvelteKit application with the Svelte attachment (`test/sveltekit-fixture/`), renders the page of each on the server and loads it in Chromium (#701). `node test/frameworks.mjs next` or `node test/frameworks.mjs sveltekit` runs one of them. Run `pnpm build` first. It installs each framework from npm into a folder outside the repository, so it needs the network. CI runs it only if the job `frameworks` is kept. |
 | `pnpm test:render` | Runs the MapLibre render tests. This takes about 10 minutes. |
 | `pnpm test:render-server` | Compares the server render with the map for each render-test fixture that is a first view. This takes about 3 minutes. See [The server render against the map](#the-server-render-against-the-map). |
 | `pnpm test:size` | Prints the bytes (gzip) of each built file. Fails if the page script and the worker file together are more than 46% of what MapLibre GL JS downloads (for `@map-jr/map-jr-gl/maplibre-compat`, 46% plus 11 KB for the page script that only the compat entry loads, #4130 and #4656), or if another built file is larger than its ceiling in `scripts/size-check.mjs`. Run `pnpm build` first. |
@@ -1168,6 +1168,10 @@ tag `v<version>`, and makes the release on GitHub. Nobody pushes a tag or makes 
    [Browser support](reference/browser-support.md) when the results of the browsers changed. The entry is written for a
    reader who decides whether to update: breaking changes first, then what is new, then what was fixed, each with a link
    to its pull request. The text of the section, without its heading, becomes the text of the release on GitHub.
+
+   After the change of the version, run `node scripts/cdn-urls.mjs`. It writes the new version into the CDN URLs of the
+   docs and prints each line that it changes. Then run `pnpm build && pnpm --dir website first-paint` (it needs the
+   network), and commit `website/app/assets/home-first-paint.html` when it changed.
 6. **Check the package** on that branch:
 
    ```bash

@@ -8,10 +8,9 @@ import Stores from '../stores.svelte';
 const {moveTo, descriptions} = vi.hoisted(() => ({moveTo: vi.fn(), descriptions: []}));
 vi.mock('@map-jr/map-jr-gl/svelte', async importOriginal => ({
   ...await importOriginal(),
-  mapJr(node, options) {
+  mapJr: options => () => {
     descriptions.push(options.description);
     options.ready?.({moveTo});
-    return {update: next => descriptions.push(next.description), destroy() {}};
   },
 }));
 

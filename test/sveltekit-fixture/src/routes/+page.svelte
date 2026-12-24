@@ -1,5 +1,5 @@
 <script>
-  // The action `mapJr` runs only in the browser, so the server render has the empty element.
+  // The attachment `mapJr` runs only in the browser, so the server render has the empty element.
   // The style has one layer and no request, so that the page does not need a network. The point of `data`
   // needs a part of the worker, which the bundler must copy and the worker must find (#5089).
   import {mapJr} from '@map-jr/map-jr-gl/svelte';
@@ -16,6 +16,6 @@
   };
 </script>
 
-<div id="frame" style="width: 400px; height: 300px" use:mapJr={{description, ready}}></div>
+<div id="frame" style="width: 400px; height: 300px" {@attach mapJr({description, ready})}></div>
 <p id="state">{loaded ? 'loaded' : 'waiting'}</p>
 <p id="dots">{dots}</p>

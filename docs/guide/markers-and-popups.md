@@ -952,7 +952,7 @@ export default function Places() {
 </script>
 
 <div
-  use:mapJr={{description, ready: instance => (map = instance)}}
+  {@attach mapJr({description, ready: instance => (map = instance)})}
   style="height: 500px"
 ></div>
 <button onclick={toggle}

@@ -82,7 +82,7 @@ props of the Vue and React components, the options of the Svelte action, and the
 |---|---|---|---|
 | `description` **required** | [`MapDescription`](../../docs/reference/description.md#mapdescription) | | The description of the map. |
 | `ready` | `(map: `[`MapInstance`](../../docs/reference/map.md#mapinstance)`) => void` | | Called with the map once it is created. |
-| `startOnVisible` | `boolean` | `false` | Whether the map starts when the element comes into the viewport, not when the action runs. |
+| `startOnVisible` | `boolean` | `false` | Whether the map starts when the element comes into the viewport, not immediately. |
 <!-- ref:SvelteMapAction:end -->
 ## `MapJrElement`
 

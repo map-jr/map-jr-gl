@@ -9,7 +9,7 @@
 /** How far below the middle of a line the baseline is, in ems. The value puts text where MapLibre draws it. */
 export const BASELINE = 0.38;
 
-import {cssFamilies, fontKey, splitFontKey} from '../style/resolve.ts';
+import {cssFamilies, startsGeneric, fontKey, splitFontKey} from '../style/resolve.ts';
 import {Pbf} from '../tiles/mvt.ts';
 import {pickImage, warnOnce} from '../style/expr.ts';
 import {finalFailure, httpError} from '../tiles/requests.ts';
@@ -971,6 +971,8 @@ export class GlyphAtlas extends BaseShaper {
         const range = code >> 8, key = stack + '|' + range, had = this.ranges.get(key);
         // (A file that keeps only the glyphs that were used is requested again for another one. The browser often has it in its cache.)
         if (had !== undefined && !(had && had.part && !had.asked.has(code))) return had;
+        // (A stack that starts with a generic family has no file: the canvas draws it, as after a file that failed; #5098.)
+        if (startsGeneric(stack)) { this.ranges.set(key, null); return null; }
         this.ranges.set(key, 0);
         this.loading++;
         this.load(key, this.glyphsURL!.replace('{fontstack}', encodeURIComponent(stack)).replace('{range}', `${range * 256}-${range * 256 + 255}`), 0, had || undefined);

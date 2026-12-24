@@ -27,6 +27,6 @@
   const showAll = () => map.fitBounds(bounds, {fitPadding: 40, duration: 600});
 </script>
 
-<div use:mapJr={{description, ready: instance => map = instance}} style="height: 500px"></div>
+<div {@attach mapJr({description, ready: instance => map = instance})} style="height: 500px"></div>
 <p>Move the map, then press Show all landings.</p>
 <button onclick={showAll}>Show all landings</button>

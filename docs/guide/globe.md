@@ -478,7 +478,7 @@ export default function Globe() {
   }
 </script>
 
-<div use:mapJr={{description, ready}} style="height: 500px"></div>
+<div {@attach mapJr({description, ready})} style="height: 500px"></div>
 {#each cities as city}
   <button onclick={() => map.moveTo({center: city.center, duration: 2000})}
     >{city.name}</button

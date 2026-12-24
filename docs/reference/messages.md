@@ -707,6 +707,22 @@ Removed after 0.12.0.
 <call>: "preload" is <preload>, which is not a number of milliseconds of 0 or more, true or false, so the camera does not wait for the tiles. Write for example preload: 1000, or preload: true for up to 1000 ms.
 ```
 
+## E5114
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E5114 https://map-jr.org/e/5114 projection=… longitude=… latitude=…
+```
+
+`Development build`
+
+```text
+addProjection(): forward() of the converter that the projection handler of the workers made for the projection <projection> does not give two finite numbers at the longitude <longitude> and the latitude <latitude>. Check the script of importScriptInWorkers() that calls self.setProjectionHandler(). The map draws on the main thread.
+```
+
 ## E11214
 
 `Error` `Both entries`
@@ -935,6 +951,14 @@ setTransformConstrain has no effect: the function needs the map to draw on the m
 
 ```text
 <layer>: "line-dasharray" has <count> values, and the map draws the first 16. Write 16 values or fewer.
+```
+
+## E5120
+
+`Warning` `Compat entry` `Development build only`
+
+```text
+new Map(): the option transformCameraUpdate has no effect. Create the map with renderer: "main" and pass the function to map.setTransformCameraUpdate().
 ```
 
 ## E21
@@ -2137,6 +2161,14 @@ server render: the options have no "center" and no "zoom", and no "bounds". Pass
 
 ```text
 layer "<id>": in the order of "<type>-sort-key", the features of a tile form more than <MAX_RUNS> runs with the same "line-dasharray", so the key orders the features only within each value. Give the features of one value keys next to each other, or make a layer for each value.
+```
+
+## E5040
+
+`Error` `Server renderer`
+
+```text
+renderToImage(): "attribution" is <own>. Pass true for the attribution of the sources, or a string or a list of strings with your own.
 ```
 
 ## E11640

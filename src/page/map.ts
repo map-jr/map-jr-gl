@@ -499,7 +499,7 @@ export class Map {
             // The camera is in the fragment of the URL, as in MapLibre (see hash.ts, which is loaded only for this option).
             // The fragment gives the camera at the start and overrides `center`, `zoom` and `bounds`, as in MapLibre; the options are for a URL without one.
             const all = location.hash.slice(1), p = (key === true ? all : new URLSearchParams(all).get(key) ?? '').split('/').map(Number);
-            if (p.length > 2 && p.every(Number.isFinite)) this.options = options = {...options, zoom: p[0], center: [p[2], p[1]], bounds: undefined, bearing: p[3] ?? 0, pitch: p[4] ?? 0};
+            if (p.length > 2 && p.every(Number.isFinite)) this.options = options = {...options, zoom: p[0], center: [p[2], p[1]], bounds: undefined, bearing: p[3] ?? 0, pitch: p[4] ?? 0}, this.fromHash = true;
             // (A movement can end before the file has loaded: it is written then.)
             let early = false;
             this.once('moveend', () => { early = true; });
@@ -509,7 +509,7 @@ export class Map {
         // As in MapLibre, `bounds` comes before `center` and `zoom`: the map starts with that area in view.
         // (The padding of the map is in place for the first fit, so that the box fits into the free part; the main API passes it, #1162.)
         if (options.startPadding !== undefined) this.tr.padding = paddingOf(options.startPadding);
-        if (options.bounds) this.fitStart(options);
+        this.fitStart(options);
         // As in MapLibre, `interactive: false` turns every handler off, and `enable()` on one turns it on later (#196).
         // The map still fires its mouse events (#253), and a touch scrolls the page until a handler is enabled.
         const still = options.interactive === false;
@@ -618,7 +618,10 @@ export class Map {
         // the camera: with a zoom in the options and no center, the center is [0, 0], not that of the style.
         const sc = this.rawStyle;
         this.tr.proj = projectionOf(sc.projection?.type);
-        if (o.center === undefined && o.zoom === undefined && o.bearing === undefined && o.pitch === undefined && o.roll === undefined && !o.bounds) this.tr.set(sc.center, sc.zoom, sc.bearing, sc.pitch, sc.roll as number | undefined);
+        if (o.center === undefined && o.zoom === undefined && o.bearing === undefined && o.pitch === undefined && o.roll === undefined && !o.bounds) {
+            this.tr.set(sc.center, sc.zoom, sc.bearing, sc.pitch, sc.roll as number | undefined);
+            if (sc.center || sc.zoom !== undefined) this.fitStart(sc as MapOptions);
+        }
         const restyled = this.restyled, [first] = await Promise.all([this.resolveNow(), this.globeReady()]);
         // (Values set before the style was there.)
         if (Object.keys(this.globalState).length) first.state = {...first.state, ...this.globalState};
@@ -627,7 +630,10 @@ export class Map {
         // style before it constrains the camera).
         if ((this.tr.globe || !this.tr.proj.wraps) && !this.restarting && !o.bounds) {
             const c = o.center === undefined && o.zoom === undefined && o.bearing === undefined && o.pitch === undefined && o.roll === undefined ? sc : o;
-            if (c.center !== undefined || c.zoom !== undefined) this.tr.set(c.center ?? [0, 0], c.zoom ?? 0, c.bearing ?? 0, c.pitch ?? 0, c.roll as number | undefined ?? 0);
+            if (c.center !== undefined || c.zoom !== undefined) {
+                this.tr.set(c.center ?? [0, 0], c.zoom ?? 0, c.bearing ?? 0, c.pitch ?? 0, c.roll as number | undefined ?? 0);
+                this.fitStart(c as MapOptions);
+            }
         }
         // (`bounds` on a globe, in a flat projection or in a projection of `addProjection` fits again, now in the projection that the map draws: #2776.)
         if ((this.tr.globe || this.tr.proj.c) && !this.restarting && o.bounds) this.fitStart(o);
@@ -804,7 +810,7 @@ export class Map {
             for (const w of this.workers.splice(0)) w.terminate();
             this.tilePool?.release();
             this.tilePool = undefined; // (a `remove` during the start below must not give the same workers back again)
-            this.ready = false; this.queue = []; this.tilesLoaded = this.onlyJumps = false; this.seq = this.nonJumpSeq = 0; this.buffer = undefined; this.jumped = 0; this.beganAt = 0; this.turned = this.reported = 0;
+            this.ready = false; this.queue = []; this.tilesLoaded = this.onlyJumps = false; this.seq = this.nonJumpSeq = 0; this.buffer = undefined; this.jumped = 0; this.beganAt = 0; this.turned = this.reported = this.inputSeq = 0;
             this.loadedSources.clear(); this._sourcesChanged?.(); this.engineImages.clear(); // (the new engine has no tiles and no images)
             const old = this.canvas, fresh = old.cloneNode() as HTMLCanvasElement, tr = this.tr;
             this.uncover();
@@ -840,13 +846,15 @@ export class Map {
      * waits for the start or a restart that runs, and does nothing when the engine is on this thread already. It also
      * waits while a pointer is down: the new canvas did not see the press, so a drag or a pinch would stop (#4960).
      * For an HTML marker (`html`) it waits while the map moves too (for up to 10 s), so that a wheel zoom, a fling or an
-     * `easeTo` ends as it began, and it moves only while the map still has a marker.
+     * `easeTo` ends as it began, and it moves only while the map still has a marker. A report of the worker can be late,
+     * so it also waits for the report of the last command of a gesture (`inputSeq`): a wheel zoom, or a drag or a pinch
+     * that was released, would else lose what the old engine has not reported (#5155). (`resumeEase` replays an ease.)
      */
     protected async toMainThread(html?: boolean) {
         // (The restart copies the style: it waits for a task, so that the custom layer and the other changes of the
         // task of the caller are in the copy.)
         const until = performance.now() + 10000;
-        do await new Promise(r => setTimeout(r, 50)); while (!this.removed && (!this.ready || this.restarting || this.pressed?.size || html && this.moving && performance.now() < until));
+        do await new Promise(r => setTimeout(r, 50)); while (!this.removed && (!this.ready || this.restarting || this.pressed?.size || html && (this.moving || this.reported < this.inputSeq) && performance.now() < until));
         if (this.renderer === 'worker' && (!html || this.overlays.size)) await this.restart(true, true);
     }
     /** The pointers that are down on the canvas (see `bindInput`). */
@@ -1082,7 +1090,7 @@ export class Map {
         // (A command that changes or reads the images goes after the updates of this task. A repaint does not wait.)
         if (c.type === 'style' || c.type === 'templates' || c.type === 'removeImage' || c.type === 'snapshot' || c.type === 'image' && !c.update) this.sendUpdates();
         if (c.type !== 'query' && c.type !== 'elevation' && c.type !== 'queryRendered' && c.type !== 'frames' && c.type !== 'beforeFrames' && c.type !== 'snapshot' && c.type !== 'tileReport' && c.type !== 'tileLoads' && c.type !== 'live' && c.type !== 'animations' && c.type !== 'pause') { this.flushRelease(); if (c.type !== 'stop') this.awaitingRest = false; if (c.type === 'jump' && !this.jumpDirty) { this.jumpDirty = true; this.jumpFrame = false; this.jumpSeq = this.seq + 1; requestAnimationFrame(() => { this.jumpFrame = true; this.jumpEnd(); }); setTimeout(() => this.jumpEnd(true), 250); }
-        if ((c.type === 'jump' || c.type === 'geojson') && (this.tilesLoaded || this.onlyJumps)) { this.onlyJumps = true; if (c.type === 'geojson') { this.tilesLoaded = false; this.dataSeq = this.seq + 1; } } else this.tilesLoaded = this.onlyJumps = false; (c as {seq?: number}).seq = ++this.seq; if (c.type !== 'jump') this.nonJumpSeq = this.seq; }
+        if ((c.type === 'jump' || c.type === 'geojson') && (this.tilesLoaded || this.onlyJumps)) { this.onlyJumps = true; if (c.type === 'geojson') { this.tilesLoaded = false; this.dataSeq = this.seq + 1; } } else this.tilesLoaded = this.onlyJumps = false; (c as {seq?: number}).seq = ++this.seq; if (c.type !== 'jump') this.nonJumpSeq = this.seq; if (c.type === 'wheel' || c.type === 'pan' || c.type === 'fling' || c.type === 'zoom' || c.type === 'rotate') this.inputSeq = this.seq; }
         if (c.type === 'query' || c.type === 'queryRendered') this.tilePool?.wake(); // (#824)
         if (!this.ready) this.queue.push([c, transfer]); else if (this.batched) this.batched.push(c); else this.deliver(c, transfer);
     }
@@ -1866,38 +1874,54 @@ export class Map {
     resize() {
         this.measure();
         this.post({type: 'resize', width: this.tr.width, height: this.tr.height, dpr: this.dpr});
-        // A new size of a map that still has the camera of the first view from the server fits `bounds` again (#4744): to the
-        // first view while it shows, and to the element after the hand-off. A movement of the map ends this.
+        // A new size of a map that still has the camera of the first view from the server takes the camera of the first view
+        // again while it shows. After the hand-off, `bounds` fits the element (#4744), and a map with `center` and `zoom` keeps
+        // its camera (#5105). A movement of the map ends this.
         const k = this.kept, tr = this.tr;
         if (k && (k[0] !== tr.width || k[1] !== tr.height)) {
             this.kept = undefined;
-            if (k[2] === tr.lng && k[3] === tr.lat && k[4] === tr.zoom) { this.fitStart(this.options); this.jumpTo({center: [tr.lng, tr.lat], zoom: tr.zoom}); }
+            if (k[2] === tr.lng && k[3] === tr.lat && k[4] === tr.zoom) {
+                this.fitStart(this.keptFrom!);
+                if (k[2] !== tr.lng || k[3] !== tr.lat || k[4] !== tr.zoom) this.jumpTo({center: [tr.lng, tr.lat], zoom: tr.zoom});
+            }
         }
         return this;
     }
     /** The size of the map and the camera when the map took the camera of the first view from the server (#4744). */
     private kept?: number[];
+    /** The camera or the `bounds` that `kept` was made from. (A restart writes the camera of the map into the options.) */
+    private keptFrom?: MapOptions;
+    /** The camera at the start is that of the URL, which the first view from the server does not show. */
+    private fromHash?: boolean;
     /**
-     * Sets the camera that fits `bounds` at the start. With a first view from the server in the container, it is the camera
-     * that the first view shows (#4744): the server fits `bounds` to the size of its render, and the picture is scaled to
-     * cover the element, so the map takes the center under the middle of the picture and the zoom of the fit plus that scale.
-     * The hand-off then does not move the map, and on an element of another shape the picture and the map crop the same part of `bounds`.
+     * Sets the camera of the start: the fit of `bounds`, or the camera that a first view from the server in the container
+     * shows. The server draws `bounds` (#4744) or `center` and `zoom` (#5105) at the size of its render, and the picture is
+     * scaled to cover the element, so the map takes the center under the middle of the picture and the zoom plus that scale.
+     * The hand-off then does not move the map. The picture of `center` and `zoom` is never made smaller than its render.
+     * Without `bounds` and without a first view, the camera stays as it is.
      */
     private fitStart(o: MapOptions) {
-        const tr = this.tr, {width: w, height: h} = tr, fit = () => {
-            const f = this.cameraForBounds(o.bounds!, {bearing: o.bearing, ...o.fitBoundsOptions});
-            tr.set([f.center.lng, f.center.lat], f.zoom, o.bearing ?? 0, o.pitch ?? 0);
+        const tr = this.tr, {width: w, height: h} = tr, bounds = o.bounds, {minZoom, maxZoom} = tr, fit = (free?: boolean) => {
+            const f = bounds && this.cameraForBounds(bounds, {bearing: o.bearing, ...o.fitBoundsOptions});
+            if (free) { tr.minZoom = Math.min(-2, minZoom); tr.maxZoom = Math.max(22, maxZoom); }
+            tr.set(f ? [f.center.lng, f.center.lat] : o.center ?? [0, 0], f ? f.zoom : o.zoom ?? 0, o.bearing ?? 0, o.pitch ?? 0);
         };
-        const box = (this.container.querySelector('svg[data-map-jr-ssr]') as SVGSVGElement | null)?.viewBox?.baseVal;
-        if (!box?.width || !box.height || !w || !h) return fit();
-        const s = Math.max(w / box.width, h / box.height);
+        const svg = this.container.querySelector('svg[data-map-jr-ssr]') as SVGSVGElement | null, box = svg?.viewBox?.baseVal;
+        // (The SVG of `renderToSVG` does not cover the element: 2 is `slice`, which `renderFirstView` writes.)
+        if (!box?.width || !box.height || !w || !h || !bounds && (this.fromHash || svg!.preserveAspectRatio.baseVal.meetOrSlice !== 2)) return bounds && fit();
         tr.width = box.width; tr.height = box.height;
-        fit();
+        // (The server draws the camera without `minZoom` and `maxZoom`, so they limit only the zoom that the picture shows. The
+        // middle of the element shows the middle of the picture then too.)
+        fit(true);
+        tr.minZoom = minZoom; tr.maxZoom = maxZoom;
+        const zoom = Math.max(minZoom, Math.min(tr.zoom + Math.log2(Math.max(w / box.width, h / box.height, bounds ? 0 : 1)), maxZoom)), s = 2 ** (zoom - tr.zoom);
         // (The middle of the picture is the middle of the element. The map center is off that middle by half of the padding.)
-        const at = tr.unproject(box.width / 2 + (tr.cx - box.width / 2) / s, box.height / 2 + (tr.cy - box.height / 2) / s), zoom = tr.zoom + Math.log2(s);
+        const x = box.width / 2 + (tr.cx - box.width / 2) / s, y = box.height / 2 + (tr.cy - box.height / 2) / s;
+        const at = x === tr.cx && y === tr.cy ? [tr.lng, tr.lat] as [number, number] : tr.unproject(x, y);
         tr.width = w; tr.height = h;
         tr.set(at, zoom);
         this.kept = [w, h, tr.lng, tr.lat, tr.zoom];
+        this.keptFrom = o;
     }
 
     // ---- style ----
@@ -3018,6 +3042,8 @@ export class Map {
     protected inertial = false;
     private awaitingInertia = false;
     private engineMoving = false;
+    /** The `seq` of the last command of a gesture that moves the camera (see `toMainThread`). */
+    private inputSeq = 0;
     /** The `seq` of the last turn of a rotate drag, and of the last command whose camera the engine has reported. */
     private turned = 0;
     private reported = 0;
