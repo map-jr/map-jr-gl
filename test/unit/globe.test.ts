@@ -161,6 +161,43 @@ test('globe: with 3D terrain, a tile is kept while its ground is on the screen (
     assert.ok(tr.tileCover(0, 22, 512).some(t => t.key === '11/1524/839'));
 });
 
+test('globe: each place of the ground in view has a tile, in wide and tall views at any camera (#5265)', () => {
+    // The pixels of a grid over the screen whose place on the ground has no tile in the cover.
+    const holes = (tr: ReturnType<typeof make>, tileSize = 512, N = 16) => {
+        const keys = new Set(tr.tileCover(0, 14, tileSize).map(t => t.key)), {cam} = globe.frame(tr), m = globe.rays(tr), r = 1 + tr.elevation / 6371008.8, out: string[] = [];
+        for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) {
+            // The ray through the pixel, and whether it meets the ground (off the globe, toMerc gives a point of the horizon).
+            const x = tr.width * i / N, y = tr.height * j / N, d = [0, 1, 2].map(k => m[k] * x + m[3 + k] * y + m[6 + k]);
+            const a = Math.hypot(...d) ** 2, b = d[0] * cam[0] + d[1] * cam[1] + d[2] * cam[2];
+            if (b >= 0 || b * b <= a * (Math.hypot(...cam) ** 2 - r * r)) continue;
+            // (The tiles at the edge of the world go on to the poles.)
+            const place = globe.toMerc(tr, x, y).map(v => Math.min(1 - 1e-9, Math.max(0, v)));
+            let z = 0;
+            while (z <= 14 && !keys.has(`${z}/${place.map(v => Math.floor(v * 2 ** z)).join('/')}`)) z++;
+            if (z > 14) out.push(`${x},${y}`);
+        }
+        return out;
+    };
+    // The view of the issue: the tile 3/4/2 was missing.
+    const wide = make([38.6, 37.6], 4.98, 309);
+    wide.width = 900; wide.height = 100;
+    assert.deepEqual(holes(wide), []);
+    // Generated views (the same ones in each run), on ground at sea level and at 3000 m.
+    let seed = 1;
+    const random = (lo: number, hi: number) => lo + (hi - lo) * (seed = (seed * 1664525 + 1013904223) % 2 ** 32) / 2 ** 32;
+    const sizes = [[900, 100], [100, 900], [2560, 200], [160, 1600], [1200, 300], [390, 844], [1440, 900]], bad: string[] = [];
+    for (let i = 0; i < 1400; i++) {
+        const [w, h] = sizes[i % sizes.length], tr = make([0, 0], 0);
+        tr.width = w; tr.height = h; tr.maxPitch = 85;
+        if (i % 2) tr.padding = [random(0, h * 0.6), random(0, w * 0.4), random(0, h * 0.3), random(0, w * 0.3)];
+        if (i % 4 > 1) { tr.elevation = 3000; tr.groundRange = [3000, 3000]; }
+        tr.set([random(-180, 180), random(-85, 85)], random(0, 11.5), random(0, 360), i % 3 ? random(0, 85) : 0, i % 5 > 2 ? random(-180, 180) : 0);
+        const at = holes(tr, i % 8 > 3 ? 256 : 512);
+        if (at.length) bad.push(`${w}x${h} ${tr.lng},${tr.lat} zoom ${tr.zoom} bearing ${tr.bearing} pitch ${tr.pitch} roll ${tr.roll} padding ${tr.padding} elevation ${tr.elevation}: ${at.length} pixels, the first at ${at[0]}`);
+    }
+    assert.deepEqual(bad, []);
+});
+
 test('globe: a drag turns the globe so that the place stays under the pointer, and keeps the size of the planet', () => {
     const tr = make([0, 0], 2);
     const [lng, lat] = tr.unproject(500, 350);
@@ -286,12 +323,17 @@ test('globe: frame() is kept while the view is the same and is rebuilt when any 
     const changes: Array<(t: typeof tr) => void> = [
         t => { t.width = 801; }, t => { t.height = 601; }, t => { t.lng += 1; }, t => { t.lat += 1; }, t => { t.zoom += 0.5; },
         t => { t.bearing += 1; }, t => { t.pitch += 1; }, t => { t.elevation = 100; },
+        t => { t.roll = 10; }, t => { t.fov = 1; },
         ...[0, 1, 2, 3].map(i => (t: typeof tr) => { t.padding = t.padding.map((v, j) => j === i ? 50 : v) as typeof t.padding; }),
     ];
     for (const change of changes) {
         const other = make([10, 20], 2, 15, 30), g = globe.frame(other);
         change(other);
         assert.notEqual(globe.frame(other), g, String(change));
+        // The frame is that of a new map with the same view (#5264).
+        const fresh = make([10, 20], 2, 15, 30);
+        change(fresh);
+        assert.deepEqual(globe.frame(other), globe.frame(fresh), String(change));
     }
     // Two transforms keep their own frames.
     assert.notEqual(globe.frame(make([10, 20], 2, 15, 30)), f);
