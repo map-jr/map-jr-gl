@@ -465,7 +465,7 @@
 "geojson/inline-feature": "match",
 "geojson/inline-invalid": "match",
 "geojson/inline-linestring-circle": "match",
-"geojson/inline-linestring-fill": "differ",
+"geojson/inline-linestring-fill": "match",
 "geojson/inline-linestring-line": "match",
 "geojson/inline-linestring-symbol": "match",
 "geojson/inline-malformed": "match",
