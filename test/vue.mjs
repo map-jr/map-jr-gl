@@ -560,6 +560,50 @@ try {
     });
     check('browser: the option startOnVisible of the Svelte action mapJr makes the map when the element is in the viewport and not before (#4743)',
         action.before.ready === 0 && !action.before.canvas && action.after.ready === 1 && action.after.canvas, JSON.stringify(action));
+    // The attachment `{@attach mapJr(…)}` in a compiled Svelte component. Svelte runs it again for each new description:
+    // the map stays, gets `update`, and goes only with the element (#5090).
+    const {build} = await import('esbuild'), {compile} = await import('svelte/compiler');
+    const component = `<script>
+  import {mapJr} from '@map-jr/map-jr-gl/svelte';
+  let {log} = $props();
+  let zoom = $state(12), shown = $state(true), other = $state(0);
+  const description = $derived({style: '/style.json', attribution: false, view: {center: [-74.0065, 40.7085], zoom}});
+  const ready = map => { log.maps.push(map); other; };
+  export function set(name, value) { if (name === 'zoom') zoom = value; else if (name === 'shown') shown = value; else other = value; }
+</script>
+{#if shown}<div id="attached" style="width:200px;height:150px" {@attach mapJr({description, ready})}></div>{/if}`;
+    const bundle = await build({stdin: {contents: "import {mount, flushSync} from 'svelte'; import App from 'app'; const log = {maps: []}; const app = mount(App, {target: document.body, props: {log}}); window.svelteApp = {log, set: (n, v) => { app.set(n, v); flushSync(); }};", resolveDir: root, loader: 'js'},
+        bundle: true, format: 'esm', write: false, conditions: ['browser'], logLevel: 'silent', plugins: [{name: 'app', setup(b) {
+            b.onResolve({filter: /^app$/}, () => ({path: 'app', namespace: 'app'}));
+            b.onResolve({filter: /^@map-jr\/map-jr-gl\/svelte$/}, () => ({path: '/dist/svelte.js', external: true}));
+            b.onLoad({filter: /.*/, namespace: 'app'}, () => ({contents: compile(component, {filename: 'App.svelte', generate: 'client'}).js.code, loader: 'js', resolveDir: root}));
+        }}]});
+    await page.addScriptTag({type: 'module', content: bundle.outputFiles[0].text});
+    const attachment = await page.evaluate(async () => {
+        const start0 = performance.now();
+        while (!window.svelteApp && performance.now() - start0 < 10000) await new Promise(r => setTimeout(r, 20));
+        const {log, set} = window.svelteApp, wait = ms => new Promise(r => setTimeout(r, ms));
+        const until = async done => { const start = performance.now(); while (!done() && performance.now() - start < 10000) await wait(50); };
+        const map = log.maps[0], canvas = document.querySelector('#attached canvas');
+        await until(() => map?.state.get().loaded);
+        set('zoom', 13);
+        await until(() => map.state.get().view.zoom === 13);
+        set('other', 1);
+        await wait(200);
+        const changed = {maps: log.maps.length, zoom: map.state.get().view.zoom, sameCanvas: !!canvas && document.querySelector('#attached canvas') === canvas};
+        // (The element is kept here: a destroyed map takes its canvas out of the element.)
+        const element = document.querySelector('#attached');
+        set('shown', false);
+        await wait(200);
+        const gone = {element: element.isConnected, canvas: element.querySelector('canvas') !== null};
+        set('shown', true);
+        await until(() => log.maps.length === 2);
+        const again = {maps: log.maps.length, canvas: !!document.querySelector('#attached canvas')};
+        set('shown', false);
+        return {changed, gone, again};
+    });
+    check('browser: the Svelte attachment mapJr keeps one map for a new description, and destroys it with the element (#5090)',
+        attachment.changed.maps === 1 && attachment.changed.zoom === 13 && attachment.changed.sameCanvas && !attachment.gone.element && !attachment.gone.canvas && attachment.again.maps === 2 && attachment.again.canvas, JSON.stringify(attachment));
     // The event `error`: a component with a listener gets each error; without a listener the map writes it to the console.
     const failing = await page.evaluate(async () => {
         const {createApp, h} = await import('vue'), {MapJr} = await import('/dist/vue.js'), wait = ms => new Promise(r => setTimeout(r, ms));

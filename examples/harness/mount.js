@@ -70,14 +70,14 @@ function runElementPage({markup, run}, stage) {
 
 /**
  * Runs a Svelte form: the component is mounted directly after `stage`, and its first element, the element of the
- * action `mapJr`, moves into `stage` and fills it. The elements after it (its <p> and buttons) stay after `stage`.
+ * attachment `mapJr`, moves into `stage` and fills it. The elements after it (its <p> and buttons) stay after `stage`.
  */
 function runSvelte(Component, stage) {
     const before = made.length;
     mountSvelte(Component, {target: stage.parentNode, anchor: stage.nextSibling});
     flushSync();
     const element = stage.nextElementSibling, map = made[before];
-    if (!map) throw new Error('[map-jr-gl] examples: the Svelte form made no map with use:mapJr.');
+    if (!map) throw new Error('[map-jr-gl] examples: the Svelte form made no map with mapJr.');
     element.style.height = '100%';
     stage.append(element);
     return map;

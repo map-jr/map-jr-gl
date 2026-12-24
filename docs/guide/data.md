@@ -778,7 +778,7 @@ export default function Clusters() {
 </script>
 
 <div
-  use:mapJr={{description, ready: instance => (map = instance)}}
+  {@attach mapJr({description, ready: instance => (map = instance)})}
   style="height: 500px"
 ></div>
 <p>{message}</p>

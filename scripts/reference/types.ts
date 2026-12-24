@@ -86,7 +86,7 @@ export type VueMapImageProps = VueMapImagePropsOf<string>;
 export type ReactMapJrProps = react.MapJrProps;
 /** The props of the React component `MapImage` of `@map-jr/map-jr-gl/react`. */
 export type ReactMapImageProps = react.MapImageProps<string>;
-/** The options of the Svelte action `mapJr` of `@map-jr/map-jr-gl/svelte`. */
+/** The options of the Svelte attachment `mapJr` of `@map-jr/map-jr-gl/svelte`. */
 export type SvelteMapAction = svelte.MapAction;
 export type MapJrElement = element.MapJrElement;
 /** The members of `RenderOptions` of `@map-jr/map-jr-gl/server`; the type adds that a view is required (`RenderView`). */

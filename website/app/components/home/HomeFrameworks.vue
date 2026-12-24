@@ -56,7 +56,7 @@ export function CityMap() {
 <\/script>
 
 <div
-  use:mapJr={{description, ready: instance => (map = instance)}}
+  {@attach mapJr({description, ready: instance => (map = instance)})}
   style="height: 400px"
 ></div>
 {#if live}<p>Zoom {$live.view.zoom.toFixed(1)}</p>{/if}`},

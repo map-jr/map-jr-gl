@@ -52,7 +52,7 @@ const svelteEntry = path.join(root, '../dist/svelte.js'), svelteShim = normalize
 /**
  * Compiles the Svelte forms of the examples (examples/<id>.svelte) with svelte/compiler, a development dependency. An
  * import of `@map-jr/map-jr-gl/svelte` in such a file gets examples/harness/svelte.js, which keeps the map that the
- * action makes, so that the harness can return it (examples/harness/mount.js).
+ * attachment makes, so that the harness can return it (examples/harness/mount.js).
  */
 export const svelteExamples = {
     name: 'map-jr-svelte-examples',

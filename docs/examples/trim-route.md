@@ -342,7 +342,7 @@ export default function TrimRoute() {
   });
 </script>
 
-<div use:mapJr={{description}} style="height: 500px"></div>
+<div {@attach mapJr({description})} style="height: 500px"></div>
 <input
   type="range"
   min="0"
