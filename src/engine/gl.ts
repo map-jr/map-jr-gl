@@ -965,9 +965,9 @@ export interface Scene {
     /**
      * The globe (#463), when the projection draws one at this zoom: the matrix from the unit sphere to clip space, the
      * plane of the horizon, how much of a globe (1) or of Mercator (0) is drawn, the cosine of the latitude of the
-     * center, and the Mercator x of the center with the sine and cosine of its longitude. (Nothing reads `tiles`: see `gridTiles` of globe.ts.)
+     * center, and the Mercator x of the center with the sine and cosine of its longitude.
      */
-    globe?: {m: Float32Array; horizon: number[]; cam: number[]; rays: number[]; t: number; cosLat: number; lng: number[]; tiles?: TileID[]};
+    globe?: {m: Float32Array; horizon: number[]; cam: number[]; rays: number[]; t: number; cosLat: number; lng: number[]};
 }
 
 /**
