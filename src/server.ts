@@ -1653,8 +1653,8 @@ export interface ImageOptionsBase extends Omit<RenderOptionsBase, 'inlineImages'
     /** The projection, which replaces that of the style. With `{type: 'globe'}`, the image draws the globe. */
     projection?: {type?: unknown} | null;
     /**
-     * The attribution to draw in the bottom right corner of the image: `true` for that of the sources in view, or your own text. The
-     * image has only the text of HTML, without its links. The text takes at most half of the height of the image, and the rest is cut.
+     * The attribution to draw in the bottom right corner of the image: `true` for the attribution of the sources in view,
+     * or your own text.
      * @default false
      */
     attribution?: boolean | string | string[];

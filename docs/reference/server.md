@@ -229,7 +229,7 @@ const {image, contentType} = await renderToImage({
 ```
 
 This image is 1600 by 1000 pixels, for sharp text on a high-density screen. Show the `attribution` of the result next to
-it, or set `attribution: true` to draw it into the image.
+the image, or set `attribution: true` to draw the attribution into the image.
 
 ### `ImageOptions`
 
@@ -243,7 +243,7 @@ it, or set `attribution: true` to draw it into the image.
 | `quality` | `number` | `75` | The quality of a `'jpeg'` or `'webp'` image, from 0 to 100. |
 | `pixelRatio` | `number` | `1` | The number of image pixels for one CSS pixel. |
 | `projection` | `{type?: unknown} \| null` | | The projection, which replaces that of the style. |
-| `attribution` | `boolean \| string \| string[]` | `false` | The attribution to draw in the bottom right corner of the image: `true` for that of the sources in view, or your own text. |
+| `attribution` | `boolean \| string \| string[]` | `false` | The attribution to draw in the bottom right corner of the image: `true` for the attribution of the sources in view, or your own text. |
 <!-- ref:ImageOptions:end -->
 
 To draw labels and the attribution in your own font, register the font file with `renderer.registerFont(bytes)` of Takumi.
