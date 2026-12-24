@@ -254,6 +254,109 @@ export const defineCachedFunction = (fn, o) => async (...args) => { const k = aw
     } finally { globalThis.fetch = real; }
 });
 
+test('cache: a refresh runs under waitUntil, and a load that never ends blocks no other request on a platform with waitUntil (#5271)', async () => {
+    const {mkdtempSync} = await import('node:fs');
+    const {tmpdir} = await import('node:os');
+    const {join} = await import('node:path');
+    const {build} = await import('esbuild');
+    // A small `defineCachedFunction` with the parts of Nitro's that matter here: the open loads are kept for each function, and a
+    // refresh goes to `waitUntil` only when the first argument is the event. test/nuxt.mjs runs the real one in Node and in workerd.
+    const stub = {name: 'stub', setup(b: any) {
+        b.onResolve({filter: /^#/}, (a: any) => ({path: a.path, namespace: 'stub'}));
+        b.onLoad({filter: /.*/, namespace: 'stub'}, (a: any) => ({loader: 'js', contents: a.path === '#imports' ? `
+            const store = new Map();
+            globalThis.expireMapJrCache = () => store.forEach(e => { e.old = true; });
+            export const useStorage = () => ({getMount: () => ({base: 'x'})});
+            export const defineCachedFunction = (fn, o) => {
+                const pending = {};
+                return async (...args) => {
+                    const key = await o.getKey(...args), entry = store.get(key), event = args[0]?.isEvent ? args[0] : undefined;
+                    if (entry && !entry.old) return entry.value;
+                    const resolve = async () => {
+                        const mine = !pending[key];
+                        if (mine) pending[key] = fn(...args);
+                        try {
+                            const value = await pending[key];
+                            if (mine && o.validate({value})) store.set(key, {value});
+                            return value;
+                        } finally { if (mine) delete pending[key]; }
+                    };
+                    const load = resolve();
+                    if (!entry) return load;
+                    event?.waitUntil(load);
+                    load.catch(() => {});
+                    return entry.value;
+                };
+            };` : 'export default {maxAge: 60, swr: true, base: "map-jr", tiles: false};'}));
+    }};
+    const out = join(mkdtempSync(join(tmpdir(), 'map-jr-cache-')), 'cache.mjs'), real = globalThis.fetch;
+    await build({entryPoints: [new URL('../../src/nuxt-cache.ts', import.meta.url).pathname], bundle: true, format: 'esm', outfile: out, plugins: [stub], logLevel: 'silent'});
+    let hook: any;
+    (await import(out)).default({hooks: {hook: (_: string, fn: Function) => { hook = fn; }}});
+    const request = (platform: boolean) => {
+        const work: Promise<unknown>[] = [], waitUntil = (p: Promise<unknown>) => { work.push(p); };
+        const event: any = {isEvent: true, waitUntil, context: platform ? {waitUntil} : {}};
+        hook(event);
+        return {work, get: async (url: string, init?: RequestInit) => (await event.context.mapJrFetch(url, init)).text() as Promise<string>};
+    };
+    // Each request to the server waits in `open` until the test answers it, or until its signal ends it.
+    let open: ((text: string) => void)[] = [];
+    globalThis.fetch = ((_: string, init?: RequestInit) => new Promise((resolve, reject) => {
+        open.push(text => resolve(new Response(text)));
+        init?.signal?.addEventListener('abort', () => reject(init.signal!.reason));
+    })) as any;
+    const requests = async (n: number) => { for (let i = 0; i < 200 && open.length < n; i++) await new Promise(r => setTimeout(r, 5)); assert.equal(open.length, n); };
+    const within = <T>(p: Promise<T>) => Promise.race([p, new Promise<never>((_, no) => { setTimeout(() => no(new Error('the render waits for a load that never ends')), 2000).unref(); })]);
+    try {
+        for (const platform of [true, false]) {
+            const url = `http://example.test/style-${platform}.json`;
+            open = [];
+            const first = request(platform).get(url);
+            await requests(1);
+            if (platform) {
+                // The first request ended, so its load never does. The next one loads the style itself.
+                const next = request(true).get(url);
+                await requests(2);
+                open[1]('one');
+                assert.equal(await within(next), 'one');
+            } else {
+                // A Node server makes one request for two renders at the same time.
+                const next = request(false).get(url);
+                await new Promise(r => setTimeout(r, 50));
+                assert.equal(open.length, 1);
+                open[0]('one');
+                assert.deepEqual(await Promise.all([first, next]), ['one', 'one']);
+            }
+            // The render after the expiry gets the old copy, and its refresh is under `waitUntil` and does not end with the signal of the render.
+            (globalThis as any).expireMapJrCache();
+            open = [];
+            const stale = request(platform), ac = new AbortController();
+            assert.equal(await within(stale.get(url, {signal: ac.signal})), 'one');
+            assert.equal(stale.work.length, 1);
+            await requests(1);
+            ac.abort();
+            open[0]('two');
+            await within(stale.work[0]);
+            assert.equal(await within(request(platform).get(url)), 'two');
+        }
+        // A render that waits for the load of another render does not end with the signal of that one.
+        open = [];
+        const url = 'http://example.test/joined.json', ac = new AbortController();
+        const first = request(false).get(url, {signal: ac.signal});
+        await requests(1);
+        const second = request(false).get(url, {signal: new AbortController().signal});
+        await new Promise(r => setTimeout(r, 50));
+        ac.abort(new Error('the limit of the first render'));
+        await assert.rejects(first, /the limit of the first render/);
+        await requests(2);
+        open[1]('joined');
+        assert.equal(await within(second), 'joined');
+    } finally {
+        globalThis.fetch = real;
+        delete (globalThis as any).expireMapJrCache;
+    }
+});
+
 test('dist/nuxt.js, a module of the build of Nuxt, imports no chunk of the library, such as the chunk of the map (#3392)', async () => {
     const {readFile} = await import('node:fs/promises');
     const code = await readFile(new URL('../../dist/nuxt.js', import.meta.url), 'utf8');

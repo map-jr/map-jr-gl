@@ -24,6 +24,8 @@ type Stored = {status: number; headers: [string, string][]; body: string; live?:
 const MAX_BODY = 8 * 1024 * 1024;
 /** How long the render goes without the cache after the store failed, in milliseconds. */
 const PAUSE = 60000;
+/** The reason with which the signal of a render ends the load that it started. */
+const STOPPED = new DOMException('The render that started this request ended.', 'AbortError');
 
 /** The `Range` header of the `init` of a request, or null. */
 const rangeOf = (init?: RequestInit) => new Headers(init?.headers).get('range');
@@ -103,19 +105,43 @@ export default (nitroApp: any) => {
         };
     }
     // (Wrapped, not passed by reference: Cloudflare Workers reject calls to a detached global `fetch`.)
-    const load = async (url: string, init?: RequestInit): Promise<Stored> => store(await fetch(url, init), o.tiles || isGlyphs(url), rangeOf(init));
-    const cached = defineCachedFunction(load, {
+    const load = async (_event: unknown, url: string, init?: RequestInit): Promise<Stored> => store(await fetch(url, init), o.tiles || isGlyphs(url), rangeOf(init));
+    // (The event is the first argument, so that Nitro gives a refresh in the background and the write to the store to `event.waitUntil`.)
+    const create = () => defineCachedFunction(load, {
         name: 'fetch', group: 'map-jr-gl', base: o.base, maxAge: o.maxAge, swr: o.swr,
         // (A response that followed a redirect is stored apart from one with `redirect: 'manual'`, which `allowHosts` uses.)
-        getKey: async (url: string, init?: RequestInit) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode((init?.redirect ?? '') + ' ' + url + (rangeOf(init) ? ' ' + rangeOf(init) : ''))))].map(b => b.toString(16).padStart(2, '0')).join(''),
+        getKey: async (_event: unknown, url: string, init?: RequestInit) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode((init?.redirect ?? '') + ' ' + url + (rangeOf(init) ? ' ' + rangeOf(init) : ''))))].map(b => b.toString(16).padStart(2, '0')).join(''),
         validate: (entry: {value?: Stored}) => !!entry.value && !entry.value.live,
     });
-    const cachedFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, range = rangeOf(init);
-        if (Date.now() < pausedUntil || !/^https?:/i.test(url) || (init?.method && init.method !== 'GET') || (typeof input === 'object' && 'headers' in input && input.headers.has('range')) || (range !== null && !keepsRange(range, o.tiles)) || (!o.tiles && isTile(url))) return fetch(input, init);
-        const v: Stored = await cached(url, init);
-        // (A response that is not stored can reach two renders that requested it at the same time.)
-        return v.live ? v.live.clone() : new Response(Uint8Array.from(atob(v.body), c => c.charCodeAt(0)), {status: v.status, headers: v.headers});
-    };
-    nitroApp.hooks.hook('request', (event: any) => { event.context.mapJrFetch = cachedFetch; });
+    const shared = create();
+    nitroApp.hooks.hook('request', (event: any) => {
+        let own: typeof shared | undefined;
+        event.context.mapJrFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+            const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, range = rangeOf(init);
+            if (Date.now() < pausedUntil || !/^https?:/i.test(url) || (init?.method && init.method !== 'GET') || (typeof input === 'object' && 'headers' in input && input.headers.has('range')) || (range !== null && !keepsRange(range, o.tiles)) || (!o.tiles && isTile(url))) return fetch(input, init);
+            // On Cloudflare Workers (the platform has `waitUntil`), the promises and the bodies of a request end with it, and Nitro
+            // keeps the promise of each open load in the function. So each request has its own function there: a load that was cut off
+            // does not block later requests, and no request reads the body of another one (#5271). The store is the same.
+            const cached = event.context.waitUntil ? own ??= create() : shared;
+            const signal = init?.signal;
+            for (;;) {
+                const ac = new AbortController(), stop = () => ac.abort(STOPPED);
+                if (signal?.aborted) stop();
+                signal?.addEventListener('abort', stop);
+                try {
+                    const v: Stored = await cached(event, url, {...init, signal: ac.signal});
+                    // (A response that is not stored can reach two renders that requested it at the same time.)
+                    if (v.live) return v.live.clone();
+                    // (A refresh can still run in the background. It does not end with the signal of the render that started it.)
+                    signal?.removeEventListener('abort', stop);
+                    return new Response(Uint8Array.from(atob(v.body), c => c.charCodeAt(0)), {status: v.status, headers: v.headers});
+                } catch (e) {
+                    signal?.removeEventListener('abort', stop);
+                    if (signal?.aborted) throw signal.reason;
+                    // (Another render started this load, and its signal ended it. This render loads again, within its own limit.)
+                    if (e !== STOPPED) throw e;
+                }
+            }
+        };
+    });
 };

@@ -5,7 +5,8 @@
 // a missing package of Takumi needs that (#3392).
 // It builds the application again with the cache of the server render on, and with a store of the cache that fails (#3393),
 // and counts the requests of the render at a local server.
-// Then it builds the same application with the Nitro preset `cloudflare-module` and runs its server in workerd (Miniflare).
+// Then it builds the same application with the Nitro preset `cloudflare-module` and runs its server in workerd (Miniflare),
+// where the cache must request an expired response again (#5271).
 import {execFileSync, spawn, spawnSync} from 'node:child_process';
 import {cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:http';
@@ -38,7 +39,7 @@ const field = (n, bytes) => [...varint(n << 3 | 2), ...varint(bytes.length), ...
 const labelTile = Buffer.from(field(3, [...field(1, utf8('place')), ...[[200, 200], [3900, 200], [200, 3900], [3900, 3900]].flatMap(([x, y]) => field(2, [...field(2, [0, 0]), 24, 1, ...field(4, [9, ...varint(2 * x), ...varint(2 * y)])])),
     ...field(3, utf8('name')), ...field(4, field(1, utf8('Alpha'))), 40, ...varint(4096), 120, 2]));
 const fixture = createServer((req, res) => {
-    const at = req.url.startsWith('/tiles/') ? '/tiles' : req.url, o = `http://127.0.0.1:${fixture.address().port}`;
+    const at = req.url.startsWith('/tiles/') ? '/tiles' : req.url.replace('?left', ''), o = `http://127.0.0.1:${fixture.address().port}`;
     counts[at] = (counts[at] ?? 0) + 1;
     if (at === '/tiles') return req.url.endsWith('?labels') ? res.writeHead(200).end(labelTile) : res.writeHead(204).end();
     if (at === '/labels.json') return res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({version: 8, glyphs: `${o}/fonts/{fontstack}/{range}.pbf`, sprite: `${o}/sprite`,
@@ -412,12 +413,11 @@ try {
 } catch (e) {
     check('nuxt generate', false, e.stack);
 }
-fixture.close();
 imageFixture.close();
 
 // The preset cloudflare-module takes @takumi-rs/wasm. Without it, the build stops with the message that names the package.
 try {
-    const build = () => spawnSync('npx', ['nuxt', 'build'], {cwd: app, env: {...process.env, NITRO_PRESET: 'cloudflare-module'}, encoding: 'utf8', timeout: 480000});
+    const build = () => spawnSync('npx', ['nuxt', 'build'], {cwd: app, env: {...process.env, NITRO_PRESET: 'cloudflare-module', MAP_JR_CACHE: 'short'}, encoding: 'utf8', timeout: 480000});
     const missing = build(), out = missing.stdout + missing.stderr;
     check('cloudflare-module without @takumi-rs/wasm: the build fails with the message that names the package',
         missing.status !== 0 && /\[map-jr-gl\] E3392 .*@takumi-rs\/wasm/.test(out), (out.match(/.*E3392.*/) || [out.slice(-300)])[0]);
@@ -427,15 +427,42 @@ try {
     // (Every module of the server, because the server imports some of them with a specifier that Miniflare cannot follow.)
     const dir = path.join(app, '.output/server');
     const files = readdirSync(dir, {recursive: true}).filter(f => /\.(mjs|wasm)$/.test(f)).sort((a, b) => (b === 'index.mjs') - (a === 'index.mjs'));
-    const mf = new Miniflare({compatibilityDate: '2025-01-01', modulesRoot: dir,
-        modules: files.map(f => ({type: f.endsWith('.wasm') ? 'CompiledWasm' : 'ESModule', path: path.join(dir, f), contents: readFileSync(path.join(dir, f))}))});
-    try {
-        const res = await mf.dispatchFetch('http://localhost/map.jpg'), body = Buffer.from(await res.arrayBuffer());
-        check('cloudflare-module: the route renders a JPEG with the rasterizer of the module (@takumi-rs/wasm) in workerd', isJpeg(res, body), describe(res, body));
-    } finally { await mf.dispose(); }
+    const modules = files.map(f => ({type: f.endsWith('.wasm') ? 'CompiledWasm' : 'ESModule', path: path.join(dir, f), contents: readFileSync(path.join(dir, f))}));
+    // (Without the flag handle_cross_request_promise_resolution, which the date turns on, workerd settles a promise of another request in a different way.)
+    for (const flags of [[], ['no_handle_cross_request_promise_resolution']]) {
+        const name = `cloudflare-module${flags.map(f => ', ' + f).join('')}`;
+        let log = '';
+        const mf = new Miniflare({compatibilityDate: '2025-01-01', compatibilityFlags: flags, modulesRoot: dir, modules,
+            handleRuntimeStdio: (...streams) => { for (const stream of streams) stream.on('data', d => { log += d; }); }});
+        try {
+            if (!flags.length) {
+                const res = await mf.dispatchFetch('http://localhost/map.jpg'), body = Buffer.from(await res.arrayBuffer());
+                check('cloudflare-module: the route renders a JPEG with the rasterizer of the module (@takumi-rs/wasm) in workerd', isJpeg(res, body), describe(res, body));
+            }
+            // The cache in workerd (#5271): a render after `maxAge` (1 s) requests the style again, each time that it expires.
+            const get = (page, style) => mf.dispatchFetch(`http://localhost/${page}?style=${encodeURIComponent(style)}`).then(r => r.text());
+            const seen = [];
+            let svg = true;
+            counts['/style.json'] = 0;
+            for (let i = 0; i < 3; i++) {
+                if (i) await new Promise(r => setTimeout(r, 1300));
+                svg &&= (await get('ssr-remote', styleUrl)).includes('data-map-jr-ssr');
+                // (The refresh goes on after the response. The next wait starts when its request has arrived and the style, after 250 ms, is stored.)
+                for (let t = 0; t < 50 && counts['/style.json'] <= i; t++) await new Promise(r => setTimeout(r, 100));
+                await new Promise(r => setTimeout(r, 500));
+                seen.push(counts['/style.json']);
+            }
+            check(`${name}: the style is requested again each time that it expires`, svg && seen.join() === '1,2,3', `requests after each render: ${seen}, svg ${svg}`);
+            // A request that ends before the style is there does not block the next render.
+            const left = `${styleUrl}?left`, first = await get('cache-left', left), t0 = performance.now(), html = await get('ssr-remote', left);
+            check(`${name}: a render finishes after a request that ended during the load of the same style`, first === 'left' && html.includes('data-map-jr-ssr'), `${Math.round(performance.now() - t0)} ms`);
+            check(`${name}: no error of the cache in the log`, !log.includes('[cache]'), log.slice(0, 500));
+        } finally { await mf.dispose(); }
+    }
 } catch (e) {
     check('cloudflare-module', false, e.stack);
 }
+fixture.close();
 if (!failed) rmSync(work, {recursive: true, force: true});
 else console.log(`The application is in ${app}.`);
 console.log(failed ? `${failed} FAIL` : 'all passed');
