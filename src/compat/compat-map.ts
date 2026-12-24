@@ -347,12 +347,12 @@ export class Map extends CoreMap {
                 pitch: Math.acos(Math.max(-1, Math.min(1, wz / d))) / r, bearing: Math.hypot(wx, wy) < d * 1e-9 ? this.tr.bearing : Math.atan2(-wx, -wy) / r};
         }
         if (this.tr.globeness && !this.tr.flat) {
-            // On a globe, as MapLibre GL JS: the camera and the target on a sphere of radius 1, the target at sea level, and
+            // On a globe, as MapLibre GL JS 6.22: the camera and the target over a sphere of radius 1, each at its altitude, and
             // the way from the target to the camera in the east, north and up of the target.
             const R = EARTH_CIRCUMFERENCE / 2 / Math.PI, r = Math.PI / 180, v = (lng: number, lat: number, k: number) =>
                 [Math.sin(lng * r) * Math.cos(lat * r) * k, Math.sin(lat * r) * k, Math.cos(lng * r) * Math.cos(lat * r) * k];
-            const c = v(fl, fa, 1 + altitudeFrom / R), t = v(tl, ta, 1), w = c.map((x, i) => x - t[i]), d = Math.hypot(...w), sl = Math.sin(tl * r), cl = Math.cos(tl * r), sa = Math.sin(ta * r);
-            if (d < 1e-12 || Math.hypot(...c.map((x, i) => x - t[i] * (1 + altitudeTo! / R))) < 1e-12) throw new Error("Can't calculate camera options with same From and To");
+            const c = v(fl, fa, 1 + altitudeFrom / R), t = v(tl, ta, 1), w = c.map((x, i) => x - t[i] * (1 + altitudeTo! / R)), d = Math.hypot(...w), sl = Math.sin(tl * r), cl = Math.cos(tl * r), sa = Math.sin(ta * r);
+            if (d < 1e-12) throw new Error("Can't calculate camera options with same From and To");
             const e = w[0] * cl - w[2] * sl, n = -sa * sl * w[0] + Math.cos(ta * r) * w[1] - sa * cl * w[2], u = w.reduce((s, x, i) => s + x * t[i], 0);
             return {center: new LngLat(tl, ta), elevation: altitudeTo, zoom: Math.log2(this.tr.cameraDistance / d / (TILE_SIZE / 2 / Math.PI / Math.cos(Math.min(Math.abs(ta), 85.051129) * r))),
                 pitch: Math.acos(Math.max(-1, Math.min(1, u / d))) / r, bearing: Math.hypot(e, n) < d * 1e-9 ? this.tr.bearing : Math.atan2(-e, -n) / r};
