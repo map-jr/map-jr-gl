@@ -5,6 +5,48 @@ import {readFileSync} from 'node:fs';
 import {browserName} from '../launch.mjs';
 
 export default async function labelQueries({page, mode}) {
+    // The filter of a symbol layer can read `["distance-from-camera"]`: the placement evaluates it, and again when only the center, the
+    // zoom or the pitch changes. A query finds the symbols that pass it (also those farther than the center, which `far` keeps),
+    // and each set is that of MapLibre GL JS (#4500). The 25 points are in a column, from the bottom of the screen (0) up.
+    const distance = await page.evaluate(async renderer => {
+        const views = async (lib, want) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+            // (Every elevation tile has the same picture, so the source has one zoom that both libraries read: the ground rises 100 m each 0.6 km.)
+            const dem = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), c = dem.getContext('2d');
+            for (let y = 0; y < 256; y++) { const h = 32768 + 100 * Math.min(y, 256 - y); c.fillStyle = `rgb(${h >> 8},${h & 255},0)`; c.fillRect(0, y, 256, 1); }
+            const layer = (id, filter) => ({id, type: 'symbol', source: 'p', filter, layout: {'icon-image': 'dot', 'icon-allow-overlap': true, 'icon-ignore-placement': true}});
+            const m = new mod.Map({container: el, ...lib === 'ml' ? {} : {renderer}, center: [0.044, 10.04], zoom: 12, maxPitch: 85, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                sources: {dem: {type: 'raster-dem', tiles: [dem.toDataURL('image/png')], encoding: 'terrarium', tileSize: 512, maxzoom: 8},
+                    p: {type: 'geojson', data: {type: 'FeatureCollection', features: Array.from({length: 25}, (_, n) => ({type: 'Feature', properties: {n}, geometry: {type: 'Point', coordinates: [0.044, 10.04 + (n - 8) * 0.0049]}}))}}},
+                layers: [layer('near', ['<=', ['distance-from-camera'], 1.5]), layer('far', ['>', ['distance-from-camera'], 1.22]), layer('mix', ['all', ['<=', ['distance-from-camera'], 1.12], ['>', ['pitch'], 20]])]}});
+            m.once('style.load', () => { m.addImage('dot', {width: 10, height: 10, data: new Uint8Array(400).fill(200)}); });
+            // (An `idle` of the view before can come after the change when the map renders in a worker, so this map is read until it has the sets of `want`.)
+            const out = {}, read = async (name, change) => {
+                const idle = new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+                change?.();
+                await idle;
+                for (const end = performance.now() + 8000; ; await new Promise(r => setTimeout(r, 50))) {
+                    const found = await m.queryRenderedFeatures({layers: ['near', 'far', 'mix']});
+                    out[name] = ['near', 'far', 'mix'].map(id => found.filter(f => f.layer.id === id).map(f => f.properties.n).sort((a, b) => a - b).join()).join(' | ');
+                    if (!want || out[name] === want[name] || performance.now() > end) break;
+                }
+            };
+            await read('flat');
+            await read('pitch', () => m.jumpTo({pitch: 60}));
+            await read('center', () => m.jumpTo({center: [0.044, 10.065]}));
+            await read('zoom', () => m.jumpTo({zoom: 11.5}));
+            await read('lower', () => m.jumpTo({pitch: 50}));
+            await read('terrain', () => m.setTerrain({source: 'dem', exaggeration: 1}));
+            m.remove(); el.remove();
+            return out;
+        };
+        const ml = await views('ml');
+        return {ours: await views('ours', ml), ml};
+    }, mode);
+    check(`[${mode}] the filter of a symbol layer reads ["distance-from-camera"] flat, tilted, after a move of the center or the zoom alone and on 3D terrain, as in MapLibre GL JS (#4500)`,
+        Object.keys(distance.ml).every(k => distance.ours[k] === distance.ml[k]) && new Set(Object.values(distance.ml)).size === 6 && distance.ml.zoom.split(' | ').every(s => s.includes(',')), JSON.stringify(distance));
     // `idle` comes after changed data is drawn, not before. With the engine on the main thread, a listener can read the
     // canvas in the event: it must show the new picture. A source is not loaded directly after its data changed.
     if (mode === 'main') {

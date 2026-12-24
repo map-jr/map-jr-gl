@@ -47,7 +47,7 @@ export function queryGeoJSON(source: string, spec: GeoJSONOptions & {data: objec
     });
     const ask = (z: number, x: number, y: number, q: Partial<TileQuery>) => {
         const t = keep(data, `${z}/${x}/${y}`, () => ({layers: sliceGeoJSON(data, z, x, y), boxes: {} as TileBoxes}));
-        return queryTile(t.layers, {source, proj, z, x, y, pitch: tr.pitch, bearing: tr.bearing, px: 0, py: 0, radius: 0, geometry: true, ...q}, states, t.boxes);
+        return queryTile(t.layers, {source, proj, z, x, y, px: 0, py: 0, radius: 0, geometry: true, ...q}, states, t.boxes);
     };
     const out: QueriedFeature[] = [], seen = new Set<string>(), pitched = pitchedCircles(tr, box, sets);
     // (A set with a translation is asked in each tile with the rectangle of the tile moved back; see `shiftBox`.)

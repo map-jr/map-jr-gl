@@ -1204,9 +1204,11 @@ export function* placing(
             // over-scaling of the tile, which MapLibre GL JS cuts into tiles 4 levels above the `maxZoom` of the map for a vector
             // source only (`TileIR.cut`, see `squares`): a GeoJSON tile keeps its whole over-scaling (#4639).
             const ov = 2 ** Math.max(0, Math.floor(tz) - it.id.z), unit = ov / (it.tile.cut ? Math.min(ov, 2 ** Math.max(0, Math.floor(tr.maxZoom) - 4 - it.id.z)) : 1) / 16 * tr.symbolScale;
-            // A filter that reads `["pitch"]` or `["bearing"]` is evaluated here with the camera, the over-zoomed zoom of the
-            // tile (`tz`) and the tile for `within` and `distance`, as MapLibre GL JS does (`_passesCameraFilter`, #3803).
-            const camera = L.camera && L.filter ? {zoom: tz, f: null as Feature | null, pitch: tr.pitch, bearing: tr.bearing} : null, cameraTile: [number, number, number] = [it.id.z, it.id.x, it.id.y];
+            // A filter that reads `["pitch"]`, `["bearing"]` or `["distance-from-camera"]` is evaluated here with the camera, the
+            // over-zoomed zoom of the tile (`tz`) and the tile for `within` and `distance`, as MapLibre GL JS does
+            // (`_passesCameraFilter`, #3803). The distance is that of the anchor at the height of the symbol, along the view
+            // direction (`_distanceFromCamera`, #4500).
+            const camera = L.camera && L.filter ? {zoom: tz, f: null as Feature | null, pitch: tr.pitch, bearing: tr.bearing, distance: 1} : null, cameraTile: [number, number, number] = [it.id.z, it.id.x, it.id.y];
             // (An indexed loop, and no function and no array for each label that the placement does not keep: this runs for
             // each label in each frame of a moving map, #3380. The candidates, the tries and the box of a candidate are in the
             // lists of this run.)
@@ -1214,12 +1216,12 @@ export function* placing(
                 const l = labels[ln];
                 if (pause && ++count % PAUSE_EVERY === 0 && pause()) yield;
                 if (l.x < it.clip[0] || l.y < it.clip[1] || l.x >= it.clip[2] || l.y >= it.clip[3]) continue;
-                if (camera && l.feat) { camera.f = l.feat.rings ? withRings(l.feat) : l.feat; geo.tile = cameraTile; if (!L.filter!(camera)) continue; }
                 const lift = liftOf(tr, it.id, l), pa = tr.projectTile(it.id, l.x, l.y, lift, pt), ax = pa[0], ay = pa[1], depth = pa[2];
                 // (`ox` and `oy`: how far the anchor is outside the grown view.)
                 const ox = Math.max(-margin - ax, ax - tr.width - margin), oy = Math.max(-margin - ay, ay - tr.height - margin), outside = ox > 0 || oy > 0;
                 // (An icon along a line without text is tried as at a point: MapLibre GL JS places it when its box reaches into the view (#1738).)
                 if (outside && (l.angle !== null && l.text || ox > band || oy > band)) continue;
+                if (camera && l.feat) { camera.f = l.feat.rings ? withRings(l.feat) : l.feat; camera.distance = depth / tr.cameraDistance; geo.tile = cameraTile; if (!L.filter!(camera)) continue; }
                 // On the globe, a label behind the horizon is not placed, also when it may overlap (as in MapLibre GL JS).
                 // Text without an icon that follows its line on the ground has no test of its anchor, as in MapLibre GL JS
                 // (`placeCollisionCircles`): `followLine` keeps the longest run of its glyphs in front of the horizon (#2686).

@@ -4455,6 +4455,33 @@ for (const renderer of renderers) {
         check(`[${renderer}] queryFeatures and onClick find a live point where a symbol layer draws its icon now, with its current properties (#4472)`,
             JSON.stringify(liveSymbolQuery.hit) === '["liveArrow:one"]' && JSON.stringify(liveSymbolQuery.edge) === '["liveArrow:one"]' && liveSymbolQuery.miss.length === 0 && JSON.stringify(liveSymbolQuery.byLayer) === '["liveArrow:one"]'
             && liveSymbolQuery.geometry === 'Point' && liveSymbolQuery.movedOld.length === 0 && JSON.stringify(liveSymbolQuery.moved) === '["liveArrow:two"]' && JSON.stringify(liveSymbolQuery.clicked) === '[["liveArrow:two"]]', JSON.stringify(liveSymbolQuery));
+        // The filter of a symbol layer that reads the camera is evaluated for a live point too, at its place in the frame (#4500).
+        const liveCamera = await page.evaluate(async renderer => {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:100'}));
+            const dot = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#00c000"/></svg>';
+            const point = (id, lat) => ({type: 'Feature', id, properties: {}, geometry: {type: 'Point', coordinates: [0, lat]}});
+            // (At zoom 2 and pitch 60 the point at 35° is 1.6 times as far from the camera as the center. Flat, it is out of the view.)
+            const layer = (id, filter) => ({id, type: 'symbol', source: 'v', filter, layout: {'icon-image': 'dot'}});
+            const host = window.t.lib.createMap(el, {style: {version: 8, sources: {}, layers: []}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false, images: {dot},
+                sources: {v: {type: 'geojson', live: {glide: 0}}}, data: {v: {type: 'FeatureCollection', features: [point(1, 0), point(2, 35)]}},
+                layers: [layer('near', ['<=', ['distance-from-camera'], 1.5]), layer('far', ['>', ['distance-from-camera'], 1.5]), layer('tilted', ['>', ['pitch'], 30])]});
+            const sets = async want => {
+                let got;
+                for (const end = performance.now() + 8000; performance.now() < end; await new Promise(r => setTimeout(r, 50))) {
+                    const found = await host.queryFeatures({layers: ['near', 'far', 'tilted']});
+                    got = ['near', 'far', 'tilted'].map(id => found.filter(f => f.layer.id === id).map(f => f.id).sort().join()).join('|');
+                    if (got === want) break;
+                }
+                return got;
+            };
+            const out = {flat: await sets('1||')};
+            host.moveTo({center: [0, 0], zoom: 2, pitch: 60});
+            out.tilted = await sets('1|2|1,2');
+            host.destroy(); el.remove();
+            return out;
+        }, renderer);
+        check(`[${renderer}] the filter of a symbol layer reads the distance from the camera and the pitch for a live point (#4500)`,
+            liveCamera.flat === '1||' && liveCamera.tilted === '1|2|1,2', JSON.stringify(liveCamera));
         // The image of a live icon that the map does not have is asked for with `styleimagemissing`, as for an icon of a tile, and
         // the icon is drawn when the image arrives (#4357). (The listener gives the image 300 ms later, after the first frames.)
         const liveMissing = await page.evaluate(async renderer => {

@@ -85,14 +85,14 @@ const compound: Record<string, [T, (T[] | T)[]]> = {};
 const ty = (s: string): T => { const m = /^\[([a-z]+)(\d*)\]$/.exec(s); return m ? arr(m[1], m[2] ? +m[2] : undefined) : s; };
 for (const line of ('error:error:string;typeof:string:value;to-rgba:[number4]:color;rgb:color:number,number,number;rgba:color:number,number,number,number;' +
     'has:boolean:string|string,object;get:value:string|string,object;feature-state:value:string;properties:object:;geometry-type:string:;id:value:;' +
-    'zoom pitch bearing heatmap-density elevation line-progress ln2 pi e:number:;accumulated:value:;+ * min max:number:*number;-:number:number,number|number;' +
+    'zoom pitch bearing distance-from-camera heatmap-density elevation line-progress ln2 pi e:number:;accumulated:value:;+ * min max:number:*number;-:number:number,number|number;' +
     '/ % ^:number:number,number;sqrt log10 ln log2 sin cos tan asin acos atan abs round floor ceil:number:number;all any:boolean:boolean,boolean|*boolean;' +
     '!:boolean:boolean;is-supported-script:boolean:string;upcase downcase:string:string;concat:string:*value;split:[string]:string,string;' +
     'join:string:[string],string;resolved-locale:string:collator').split(';')) {
     const [names, type, sigs] = line.split(':');
     for (const name of names.split(' ')) compound[name] = [ty(type), sigs.split('|').map(s => s[0] === '*' ? ty(s.slice(1)) : s ? s.split(',').map(ty) : [])];
 }
-const feature = ['properties', 'geometry-type', 'id', 'feature-state'], globals = ['zoom', 'pitch', 'bearing', 'heatmap-density', 'elevation', 'line-progress', 'accumulated', 'is-supported-script'];
+const feature = ['properties', 'geometry-type', 'id', 'feature-state'], globals = ['zoom', 'pitch', 'bearing', 'distance-from-camera', 'heatmap-density', 'elevation', 'line-progress', 'accumulated', 'is-supported-script'];
 const sig = (s: T[] | T) => Array.isArray(s) ? `(${s.map(typeName).join(', ')})` : `(${typeName(s)}...)`;
 
 function parseCompound(e: any[], x: Ctx): N | null {
@@ -107,7 +107,7 @@ function parseCompound(e: any[], x: Ctx): N | null {
         args.forEach((a, i) => check(at(sx, i + 1), Array.isArray(s) ? s[i] : s, a.t));
         if (!errors.length) {
             const op = e[0], own = (op === 'get' || op === 'has') && args.length === 1 || feature.includes(op);
-            const n = node(type, args, {f: own, s: op === 'feature-state', z: op === 'zoom', c: op === 'pitch' || op === 'bearing', g: globals.includes(op), x: op === 'error'});
+            const n = node(type, args, {f: own, s: op === 'feature-state', z: op === 'zoom', c: ['pitch', 'bearing', 'distance-from-camera'].includes(op), g: globals.includes(op), x: op === 'error'});
             // (The one value of a compound expression that is folded: "get" from a literal object.)
             if (op === 'get' && args.length === 2 && args.every(a => a.known)) return literal(type, Object.hasOwn(args[1].v as object, args[0].v as string) ? (args[1].v as any)[args[0].v as string] ?? null : null);
             return n;
@@ -441,7 +441,7 @@ const curve = (e: any): string => !Array.isArray(e) ? '' : e[0] === 'let' ? curv
 /**
  * MapLibre's errors for the expression `e` of a property whose type and flags are `code` (see `expressionCode` in
  * scripts/style-spec-values.mjs), as `createPropertyExpression` and `validateExpression` give them, each with the key
- * of its place in `e` ('' for the whole expression). `layout` marks a layout property (or 'filter', a filter, whose code has no type: MapLibre expects none; 'symbol filter', the filter of a symbol layer, the one place of `["pitch"]` and `["bearing"]`; 'cluster', the expressions of `clusterProperties`, which take no zoom and no feature state), where "feature-state" is not
+ * of its place in `e` ('' for the whole expression). `layout` marks a layout property (or 'filter', a filter, whose code has no type: MapLibre expects none; 'symbol filter', the filter of a symbol layer, the one place of `["pitch"]`, `["bearing"]` and `["distance-from-camera"]`; 'cluster', the expressions of `clusterProperties`, which take no zoom and no feature state), where "feature-state" is not
  * supported. The errors of ["zoom"] in the wrong place are not here: `zoomCurveError` of src/page/mistakes.ts has them.
  */
 export function expressionErrors(e: unknown, code: string, layout?: boolean | 'filter' | 'symbol filter' | 'cluster'): ExprError[] {
