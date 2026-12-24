@@ -435,6 +435,28 @@ for (const renderer of renderers) {
                 JSON.stringify(shared) === JSON.stringify({followed: '15,15', pulled: 0, follows: true, button: '13,13', applied: '1,1', soon: '13,13', once: 1}), JSON.stringify(shared));
         }
 
+        // 2 (continued). An application that gives no view back, and passes a view that it stored: a shallow copy of it moves the map, and the object itself does not and warns (#5091).
+        const stored = await page.evaluate(async renderer => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms));
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            let last, view;
+            const describe = () => ({style: {version: 8, sources: {}, layers: []}, view, initialView: {center: [-74.0065, 40.7085], zoom: 13}, renderer, attribution: false, onViewChange: v => { last = v; }});
+            const host = t.lib.createMap(el, describe()), zoom = () => host.state.get().view.zoom, until = async test => { for (let i = 0; i < 200 && !test(); i++) await wait(50); };
+            const move = async z => { host.moveTo({zoom: z, duration: 200}); await until(() => zoom() === z && last.zoom === z && !host.state.get().moving); };
+            const give = async (v, z) => { view = v; host.update(describe()); await until(() => zoom() === z); await wait(200); return zoom(); };
+            await host.once('load');
+            const warn = console.warn; let warnings = 0; console.warn = (...a) => { if (/E1190|is a view that the map reported earlier/.test(a[0])) warnings++; else warn(...a); };
+            await move(15); const fifteen = last; await move(14); const fourteen = last; await move(11);
+            const out = {copy: await give({...fifteen}, 15)};
+            await move(11);
+            out.object = await give(fourteen, 11); out.warnings = warnings;
+            out.other = await give({...fifteen}, 15);
+            console.warn = warn; host.destroy(); el.remove();
+            return out;
+        }, renderer);
+        check(`[${renderer}] an application that gives no view back: a copy of a view that it stored moves the map, and the object itself does not and warns (#5091)`,
+            JSON.stringify(stored) === JSON.stringify({copy: 15, object: 11, warnings: 1, other: 15}), JSON.stringify(stored));
+
         // 2 (continued). The state says `moving: true` and `idle: false` when `moveTo()` returns with a duration, before the engine reports (#4060). Two maps on one page do not share it.
         const early = await page.evaluate(async () => {
             const t = window.t, h = t.host, wait = ms => new Promise(r => setTimeout(r, ms)), at = () => { const s = h.state.get(); return [s.moving, s.idle]; };

@@ -1410,7 +1410,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // order of the reports, so an echo ends the wait for the views before it. In an application that has given no view back
     // (`echoes`), only the views of the latest movement can.
     // This is only for an application that makes a new `center` (`structuredClone`): the others give the mark of the report back (`marks`).
-    let run = 0, fresh = false, echoes = false, marks = false;
+    let run = 0, fresh = false, echoes = false, marks = false, fed = false; // (`fed`: a report has come back as an echo)
     // Two maps can share one view: a report comes back through the other map as a report of that map. So the `center` of each
     // report has a mark: the map (`by`), the number of the report (`n`), its view, and the report of another map that the view follows (`from`).
     // `seen` has the last number that came back from each map, `follows` the marks of the views that the map takes from others and has not
@@ -1435,7 +1435,11 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         const {by, n, from = mark} = mark, had = (m: Mark) => m.by === me || seen.get(m.by)! >= m.n;
         // (The echoes come in the order of the reports: a report that came back before is a stored view.)
         if (seen.get(by)! >= n) return;
+        // An application that gives no view back can pass one that it stored: a report of this map from before the latest movement.
+        // (A slow application answers the first report first, so that one can be late before anything has come back.)
+        if (!fed && by === me && n > 1 && reported.indexOf(mark.view) < reported.length - run) return;
         const echo = had(from) || same(wanted, mark.view) && !wantedBy.has(by);
+        fed ||= echo;
         if (same(wanted, mark.view)) wantedBy.add(by);
         for (const m of [mark, from]) seen.set(m.by, Math.max(m.n, seen.get(m.by) ?? 0));
         if (!echo && !same(view, viewOf())) { follows = [...follows.slice(-59), from]; wanted = undefined; map.jumpTo(view); }
