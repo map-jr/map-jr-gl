@@ -1843,10 +1843,14 @@ export class Map {
         // The corners are kept as given (as MapLibre keeps them): a west edge east of the east edge crosses the antimeridian.
         const flat = bounds && (bounds instanceof LngLatBounds ? bounds.toArray().flat()
             : bounds.length === 4 ? bounds : [...LngLat.convert(bounds[0]).toArray(), ...LngLat.convert(bounds[1]).toArray()]);
+        const k = this.atStart() && this.container.querySelector('svg[data-map-jr-ssr]') && this.kept;
         this.tr.maxBounds = flat ? [flat[0], flat[1], flat[2], flat[3]] : null;
         // The engine clamps its own camera when it gets the limits. This clamps the copy here, so that `getCenter()` is right at once.
         this.tr.constrain();
-        return this.limits();
+        this.limits();
+        // (The server keeps the view of its render inside the box, and not that of the element, so the map takes the camera of the first view again, #5180.)
+        if (k) this.startAgain(k);
+        return this;
     }
     /** Returns the box that the map center stays in, or `null` when there is none. */
     getMaxBounds() { const b = this.tr.maxBounds; return b && {getWest: () => b[0], getSouth: () => b[1], getEast: () => b[2], getNorth: () => b[3], toArray: () => [[b[0], b[1]], [b[2], b[3]]]}; }
@@ -1879,13 +1883,19 @@ export class Map {
         // its camera (#5105). A movement of the map ends this. (A container that is hidden has no size: it waits for the next one.)
         const k = this.kept, tr = this.tr;
         if (k && tr.width && tr.height && (k[0] !== tr.width || k[1] !== tr.height)) {
+            const still = this.atStart();
             this.kept = undefined;
-            if (k[2] === tr.lng && k[3] === tr.lat && k[4] === tr.zoom) {
-                this.fitStart(this.keptFrom!);
-                if (k[2] !== tr.lng || k[3] !== tr.lat || k[4] !== tr.zoom) this.jumpTo({center: [tr.lng, tr.lat], zoom: tr.zoom});
-            }
+            if (still) this.startAgain(k);
         }
         return this;
+    }
+    /** The map still has the camera that it took from the first view from the server. */
+    private atStart() { const k = this.kept, tr = this.tr; return !!k && k[2] === tr.lng && k[3] === tr.lat && k[4] === tr.zoom; }
+    /** Takes the camera of the start again, for a map that had the camera `k`. (An engine that has not started gets the camera when it starts.) */
+    private startAgain(k: number[]) {
+        const tr = this.tr;
+        this.fitStart(this.keptFrom!);
+        if (this.resolved && (k[2] !== tr.lng || k[3] !== tr.lat || k[4] !== tr.zoom)) this.jumpTo({center: [tr.lng, tr.lat], zoom: tr.zoom});
     }
     /** The size of the map and the camera when the map took the camera of the first view from the server (#4744). */
     private kept?: number[];
