@@ -7,38 +7,66 @@
  *   let map = $state(null);
  *   let description = $derived({style, initialView, data: {places}, layers: [placesLayer]});
  * </script>
- * <div use:mapJr={{description, ready: instance => map = instance}} style="height: 400px"></div>
+ * <div {@attach mapJr({description, ready: instance => map = instance})} style="height: 400px"></div>
  * ```
- * `mapJr` is an action: Svelte calls it with the element, calls `update` when the description is another object, and
- * `destroy` when the element goes. It does not need the Svelte package, so it works with each version of Svelte.
+ * `mapJr(options)` is an attachment (Svelte 5.29). `mapJr(node, options)` is the same as an action, for `use:`.
+ * Neither needs the Svelte package.
  * `mapState(map)` gives the state of the map as a Svelte store (`const live = mapState(map)`, then `$live.view.zoom`).
  */
 import {whenVisible} from './page/visible.ts';
 import {makeMap, type MapInstance, type MapDescription, type MapState} from './page/host.ts';
 
-/** The options of the action `mapJr`. */
+/** The options of `mapJr`. */
 export interface MapAction {
     /** The description of the map. A new object applies it with `update`. */
     description: MapDescription;
     /** Called with the map once it is created. */
     ready?: (map: MapInstance) => void;
-    /** Whether the map starts when the element comes into the viewport, not when the action runs. Read once. @default false */
+    /** Whether the map starts when the element comes into the viewport, not immediately. Read once. @default false */
     startOnVisible?: boolean;
 }
 
-/**
- * A Svelte action that creates a map in the element, applies each new `description`, and destroys the map with the element.
- * @returns The object with `update` and `destroy` that Svelte calls.
- */
-export function mapJr(node: HTMLElement, options: MapAction) {
+function action(node: HTMLElement, options: MapAction, name: string) {
     let map: MapInstance | undefined, latest = options;
-    const start = () => { map = makeMap(node, latest.description, 'use:mapJr'); latest.ready?.(map); };
+    const start = () => { map = makeMap(node, latest.description, name); latest.ready?.(map); };
     const stopWaiting = options.startOnVisible ? whenVisible(node, start) : (start(), () => {});
     return {
         // (Before the map starts, the new description is kept for the start.)
         update(next: MapAction) { latest = next; map?.update(next.description); },
         destroy() { stopWaiting(); map?.destroy(); },
     };
+}
+
+// The map of each element that has the attachment, the description that it shows, and the number of the last run.
+const attached = new WeakMap<HTMLElement, {handle: ReturnType<typeof action>; description: MapDescription; run: number}>();
+
+// Svelte runs an attachment again when the state that it reads changes: it calls the function that the last run
+// returned, and then the new one, on the same element. The map stays for that, and goes only when no run follows.
+function attach(options: MapAction) {
+    return (node: HTMLElement) => {
+        const {description} = options;
+        let entry = attached.get(node);
+        if (!entry) attached.set(node, entry = {handle: action(node, options, '{@attach mapJr}'), description, run: 0});
+        // (Only another object is applied: a run for other state that `ready` or `update` read must not call `update`.)
+        else if (entry.description !== description) entry.handle.update(options), entry.description = description;
+        const current = entry, run = ++current.run;
+        return () => queueMicrotask(() => {
+            if (current.run !== run) return;
+            attached.delete(node);
+            current.handle.destroy();
+        });
+    };
+}
+
+/**
+ * Creates a map in an element, applies each new `description`, and destroys the map with the element. Write
+ * `{@attach mapJr(options)}`, or `use:mapJr={options}`.
+ * @returns With the options, the attachment. With the element and the options, the object of the action.
+ */
+export function mapJr(options: MapAction): (node: HTMLElement) => () => void;
+export function mapJr(node: HTMLElement, options: MapAction): {update(next: MapAction): void; destroy(): void};
+export function mapJr(first: HTMLElement | MapAction, options?: MapAction): any {
+    return 'nodeType' in first ? action(first, options!, 'use:mapJr') : attach(first);
 }
 
 /**

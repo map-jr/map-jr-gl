@@ -357,7 +357,7 @@ const proj4 = await (await import('esbuild')).build({entryPoints: ['proj4'], abs
 // The <map-jr> forms (.html) and the Svelte forms (.svelte) of the examples run too, and reach idle with no page error
 // (#1115). A <map-jr> form is the page itself, with an import map put after its <meta charset>. A Svelte form is
 // compiled with svelte/compiler and bundled with esbuild into a page that mounts it in <body>; its imports of the
-// entry go to examples/harness/svelte.js, which keeps the map that the action makes. The Vue, Nuxt and React forms
+// entry go to examples/harness/svelte.js, which keeps the map that the attachment makes. The Vue, Nuxt and React forms
 // are only compiled (test/examples.mjs): running them needs an application of each framework.
 {
     const {readdirSync, readFileSync} = await import('node:fs');

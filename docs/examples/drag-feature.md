@@ -302,12 +302,12 @@ export default function DragFeature() {
 </script>
 
 <div
-  use:mapJr={{
+  {@attach mapJr({
     description,
     ready: m => {
       map = m;
     },
-  }}
+  })}
   style="height: 500px"
 ></div>
 <p>

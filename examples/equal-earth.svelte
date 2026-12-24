@@ -14,7 +14,7 @@
   });
 </script>
 
-<div use:mapJr={{description}} style="height: 500px"></div>
+<div {@attach mapJr({description})} style="height: 500px"></div>
 <select bind:value={projection} aria-label="Projection">
   {#each projections as name}
     <option>{name}</option>

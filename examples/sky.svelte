@@ -30,7 +30,7 @@
   });
 </script>
 
-<div use:mapJr={{description}} style="height: 500px"></div>
+<div {@attach mapJr({description})} style="height: 500px"></div>
 <select bind:value={time} aria-label="Time of day">
   {#each Object.keys(times) as name}
     <option>{name}</option>

@@ -432,7 +432,7 @@ export default function Markers() {
   };
 </script>
 
-<div use:mapJr={{description, ready}} style="height: 500px"></div>
+<div {@attach mapJr({description, ready})} style="height: 500px"></div>
 <p>50,000 markers. Zoom in past 12: 500 of them become pins. Click one.</p>
 ```
 

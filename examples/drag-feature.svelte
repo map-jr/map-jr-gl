@@ -23,5 +23,5 @@
   };
 </script>
 
-<div use:mapJr={{description, ready: m => { map = m; }}} style="height: 500px"></div>
+<div {@attach mapJr({description, ready: m => { map = m; }})} style="height: 500px"></div>
 <p>{dragging ? 'Moving:' : 'Drag the dot. It is at'} {position[0].toFixed(5)}, {position[1].toFixed(5)}</p>

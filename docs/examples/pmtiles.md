@@ -259,12 +259,12 @@ export default function Boundaries() {
 </script>
 
 <div
-  use:mapJr={{
+  {@attach mapJr({
     description,
     ready: instance => {
       map = instance;
     },
-  }}
+  })}
   style="height: 500px"
 ></div>
 <p>{names || 'Click the map to see the country and the state.'}</p>

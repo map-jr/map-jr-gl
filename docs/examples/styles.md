@@ -314,7 +314,7 @@ export default function StyleSwitcher() {
   });
 </script>
 
-<div use:mapJr={{description}} style="height: 500px"></div>
+<div {@attach mapJr({description})} style="height: 500px"></div>
 <p>{entry.label}, {scheme}</p>
 ```
 

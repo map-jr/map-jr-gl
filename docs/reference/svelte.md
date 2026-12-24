@@ -1,7 +1,7 @@
 # Svelte
 
-`@map-jr/map-jr-gl/svelte` has the action `mapJr`, which puts a map into an element, and `mapState`, which returns the
-state of the map as a store. See [Svelte](../guide/svelte.md) for a step-by-step guide.
+`@map-jr/map-jr-gl/svelte` has the attachment `mapJr`, which puts a map into an element, and `mapState`, which returns
+the state of the map as a store. See [Svelte](../guide/svelte.md) for a step-by-step guide.
 
 ```svelte
 <script>
@@ -18,7 +18,7 @@ state of the map as a store. See [Svelte](../guide/svelte.md) for a step-by-step
 </script>
 
 <div
-  use:mapJr={{description, ready: instance => (map = instance)}}
+  {@attach mapJr({description, ready: instance => (map = instance)})}
   style="height: 400px"
 ></div>
 {#if live}<p>Zoom {$live.view.zoom.toFixed(1)}</p>{/if}
@@ -26,14 +26,15 @@ state of the map as a store. See [Svelte](../guide/svelte.md) for a step-by-step
 
 ## `mapJr`
 
-Write `use:mapJr={options}` on the element that contains the map, and set a height for the element.
+Write `{@attach mapJr(options)}` on the element that contains the map, and set a height for the element. The attachment
+needs Svelte 5.29 or newer.
 
 <!-- ref:SvelteMapAction:start -->
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `description` **required** | [`MapDescription`](description.md#mapdescription) | | The description of the map. |
 | `ready` | `(map: `[`MapInstance`](map.md#mapinstance)`) => void` | | Called with the map once it is created. |
-| `startOnVisible` | `boolean` | `false` | Whether the map starts when the element comes into the viewport, not when the action runs. |
+| `startOnVisible` | `boolean` | `false` | Whether the map starts when the element comes into the viewport, not immediately. |
 <!-- ref:SvelteMapAction:end -->
 
 `ready` receives the [map](map.md). Keep the map in a variable to call its methods, such as `moveTo` and `overlay`. Call
@@ -65,7 +66,7 @@ To change the map, pass a new description. Create it with `$derived`, so that it
   });
 </script>
 
-<div use:mapJr={{description}} style="height: 400px"></div>
+<div {@attach mapJr({description})} style="height: 400px"></div>
 <button onclick={() => stations.push([-73.9772, 40.7527])}>
   Add a station
 </button>

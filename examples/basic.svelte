@@ -13,5 +13,5 @@
   const live = $derived(map && mapState(map));
 </script>
 
-<div use:mapJr={{description, ready: instance => map = instance}} style="height: 500px"></div>
+<div {@attach mapJr({description, ready: instance => map = instance})} style="height: 500px"></div>
 <p>{$live?.renderer ? `${$live.renderer} rendering` : 'Starting'}</p>

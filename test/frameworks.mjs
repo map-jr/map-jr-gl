@@ -1,5 +1,5 @@
 // Builds a small Next.js application (test/next-fixture/, the React adapter) and a small SvelteKit application
-// (test/sveltekit-fixture/, the Svelte action), renders the page of each on the server and loads the map in a browser (#701).
+// (test/sveltekit-fixture/, the Svelte attachment), renders the page of each on the server and loads the map in a browser (#701).
 //   node test/frameworks.mjs [next] [sveltekit]   (after pnpm build; needs the network for npm)
 // Like test/nuxt.mjs, it installs the package from the tarball that `pnpm pack` writes, and it builds the application in a
 // folder outside the repository, so that the application finds only the packages that it installs.
@@ -29,7 +29,7 @@ const apps = {
         build: ['npx', ['vite', 'build']],
         start: port => ['node', ['build/index.js'], {PORT: String(port), HOST: '127.0.0.1'}],
         // The action runs in the browser only, so the server renders the element and the text "waiting".
-        server: {className: 'id="frame"', name: 'use:mapJr in SvelteKit'},
+        server: {className: 'id="frame"', name: '{@attach mapJr} in SvelteKit'},
     },
 };
 
