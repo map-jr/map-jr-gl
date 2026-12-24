@@ -2926,7 +2926,7 @@ export class Map {
             return [x * c - y * s, x * s + y * c];
         };
         const was = (l: any) => this.queryStale.get(l.id);
-        const sets = layers.filter(l => l.source && (!only || only.has(l.id)) && (was(l) ? was(l)!.visibility : l.layout?.visibility) !== 'none' && z >= (l.minzoom ?? 0) && z < (l.maxzoom ?? 24)
+        const sets = layers.filter(l => l.source && (!only || only.has(l.id)) && (was(l) ? was(l)!.visibility : l.layout?.visibility) !== 'none' && z >= (l.minzoom || -Infinity) && z < (l.maxzoom || Infinity)
             && this.rawStyle.sources[l.source] && !/raster|image/.test(this.rawStyle.sources[l.source].type) && !/raster|hillshade/.test(l.type)).map(l => ({
             layer: l.id as string, source: l.source as string, sourceLayer: l['source-layer'] as string | undefined, filter: was(l) ? was(l)!.filter : l.filter, also: options.filter,
             // How far from its geometry a feature is drawn, in pixels: half the line width, the circle radius, a part of an icon or text.
@@ -3683,7 +3683,7 @@ export class Map {
         // As in MapLibre GL JS: only the sources that a visible layer uses at the current zoom, and no blank text.
         const z = this.tr.zoom, sources = this.resolved?.sources ?? {}, layers: any[] = this.rawStyle?.layers ?? [];
         // A `visibility` expression of the global state is evaluated by the engine, which reports the layers it hides (#1032).
-        const used = new Set(layers.filter(l => l.source && (Array.isArray(l.layout?.visibility) ? !this.hidden.has(l.id) : l.layout?.visibility !== 'none') && z >= (l.minzoom ?? 0) && z < (l.maxzoom ?? 24)).map(l => l.source as string));
+        const used = new Set(layers.filter(l => l.source && (Array.isArray(l.layout?.visibility) ? !this.hidden.has(l.id) : l.layout?.visibility !== 'none') && z >= (l.minzoom || -Infinity) && z < (l.maxzoom || Infinity)).map(l => l.source as string));
         return [...new Set(Object.entries(sources).filter(([id]) => used.has(id)).map(([, s]) => s.attribution?.trim()).filter((a): a is string => !!a))];
     }
 

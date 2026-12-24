@@ -377,7 +377,8 @@ function compileOne(l: LayerJSON): CompiledLayer | null {
         fixedSize: l.layout?.['icon-offset'] != null,
         relief, steps, ramp: ramp ?? (l.type === 'heatmap' ? colorRamp(l.paint?.['heatmap-color'] ?? HEATMAP_COLORS) : g ? colorRamp(g) : undefined),
         id: l.id, type: l.type, source: l.source, sourceLayer: l['source-layer'], camera, cameraGeometry,
-        minzoom: l.minzoom ?? -2, maxzoom: l.maxzoom ?? 24,
+        // A layer without a limit is drawn at every zoom. As in MapLibre GL JS, a limit of 0 is no limit either (#5204).
+        minzoom: l.minzoom || -Infinity, maxzoom: l.maxzoom || Infinity,
         // Pattern fills need sprite images, which are not supported yet; hiding them beats drawing solid black.
         // `visibility` can be an expression of the global state (as in MapLibre GL JS); a change of that state compiles the layers again.
         visible: (Array.isArray(l.layout?.visibility) ? compileProp(l.layout.visibility, 'string', 'visible').eval(0) : l.layout?.visibility) !== 'none', keep: l.keep, filter: own && extra ? c => own(c) && extra(c) : own ?? extra, p,

@@ -703,14 +703,14 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     }
 
     // The server render draws a `fill-extrusion` layer as its flat footprint (#3194). A visible layer at this zoom with a height other than 0 warns once per process.
-    if (!warnedExtrusion && style.layers.some(l => l.type === 'fill-extrusion' && l.layout?.visibility !== 'none' && tr.zoom >= (l.minzoom ?? 0) && tr.zoom < (l.maxzoom ?? 24) && (l.paint as any)?.['fill-extrusion-height'] !== undefined && (l.paint as any)['fill-extrusion-height'] !== 0)) {
+    if (!warnedExtrusion && style.layers.some(l => l.type === 'fill-extrusion' && l.layout?.visibility !== 'none' && tr.zoom >= (l.minzoom || -Infinity) && tr.zoom < (l.maxzoom || Infinity) && (l.paint as any)?.['fill-extrusion-height'] !== undefined && (l.paint as any)['fill-extrusion-height'] !== 0)) {
         warnedExtrusion = true;
         warn('[map-jr-gl] E3194 server render: the server render draws a fill-extrusion layer as its flat footprint, without walls and a roof, and the map draws them in the browser. This warning is written once. Give the layer a "fill-extrusion-height" of 0 or hide it to write no warning.');
     }
 
     // A roof shape other than "flat" is drawn in the browser only: the footprint has no roof. One warning per process (#3814).
     if (!warnedRoofs) {
-        const roofedLayer = style.layers.find(l => l.type === 'fill-extrusion' && l.layout?.visibility !== 'none' && tr.zoom >= (l.minzoom ?? 0) && tr.zoom < (l.maxzoom ?? 24) && ((l.layout as any)?.['fill-extrusion-roof-shape'] ?? 'flat') !== 'flat');
+        const roofedLayer = style.layers.find(l => l.type === 'fill-extrusion' && l.layout?.visibility !== 'none' && tr.zoom >= (l.minzoom || -Infinity) && tr.zoom < (l.maxzoom || Infinity) && ((l.layout as any)?.['fill-extrusion-roof-shape'] ?? 'flat') !== 'flat');
         if (roofedLayer) {
             warnedRoofs = true;
             const layerId = String(roofedLayer.id).slice(0, 80);

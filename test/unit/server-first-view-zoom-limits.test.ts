@@ -26,7 +26,19 @@ test('renderFirstView draws zoom 23 with maxZoom 24, and zoom 22 without it (#51
 
 test('renderFirstView draws zoom -3 with minZoom -4 on the globe, and zoom -2 without it (#5184)', async () => {
     const style = styleOf([40, 0], 'globe'), view = {style, zoom: -3};
-    style.layers[0].minzoom = -4; // (A layer without `minzoom` is drawn from zoom -2 up, in the map too.)
     const far = await offset({...view, minZoom: -4}), usual = await offset(view);
     assert.ok(far > 1 && Math.abs(usual / far - 2) < 0.1, `${usual} and ${far}`);
+});
+
+// As in MapLibre GL JS 6.23, which was run: a layer is drawn at every zoom when it has no limit, and a limit of 0 is none.
+test('renderFirstView draws a layer at zoom -3 and 24.5 unless a limit of the layer hides it (#5204)', async () => {
+    const drawn = async (zoom: number, limits: object) => {
+        const style = styleOf([0, 0], 'globe');
+        Object.assign(style.layers[0], limits);
+        return (await renderFirstView({style, center: [0, 0], zoom, width: 800, height: 400, minZoom: -4, maxZoom: 26} as any)).html.includes('<circle');
+    };
+    for (const zoom of [-3, 24.5]) assert.equal(await drawn(zoom, {}), true, `no limit at ${zoom}`);
+    assert.equal(await drawn(-3, {minzoom: 0}), true, 'minzoom 0');
+    assert.equal(await drawn(-3, {minzoom: 1}), false, 'minzoom 1');
+    assert.equal(await drawn(24.5, {maxzoom: 24}), false, 'maxzoom 24');
 });
