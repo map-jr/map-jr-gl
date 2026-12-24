@@ -1395,6 +1395,22 @@ MapImage "<image name>" is not inside MapJr, so no map gets the image. Put it in
 addProjection(): the name <projection> has no colon. Name the projection like "EPSG:3413" or "custom:mollweide": names without a colon are for the built-in projections.
 ```
 
+## E5229
+
+`Error` `Compat entry`
+
+`Production build`
+
+```text
+[map-jr-gl] E5229 https://map-jr.org/e/5229 unset=…
+```
+
+`Development build`
+
+```text
+setSky(): "<unset>" has no value. Leave the property out, or give it a value.
+```
+
 ## E10129
 
 `Warning` `React component` `Development build only`

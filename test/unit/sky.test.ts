@@ -47,10 +47,10 @@ test('setSky(null) leaves getSky() at null, as in MapLibre GL JS 6.17 (#916)', a
     const g = globalThis as unknown as Record<string, unknown>;
     g.__DEV__ ??= false; g.__VERSION__ ??= 'test';
     const {Map} = await import('../../src/compat/compat-map.ts');
-    const map: any = {rawStyle: {sky: {'sky-color': '#ff0000'}}, editStyle(fn: (s: any) => void) { fn(this.rawStyle); return this; }};
+    const map: any = Object.assign(Object.create(Map.prototype), {rawStyle: {sky: {'sky-color': '#ff0000'}}, editStyle(fn: (s: any) => void) { fn(this.rawStyle); return this; }});
     Map.prototype.setSky.call(map, null);
     assert.equal(Map.prototype.getSky.call(map), null);
-    const none: any = {rawStyle: {}, editStyle: map.editStyle};
+    const none: any = Object.assign(Object.create(Map.prototype), {rawStyle: {}, editStyle: map.editStyle});
     Map.prototype.setSky.call(none, null);
     assert.equal(Map.prototype.getSky.call(none), undefined);
 });
