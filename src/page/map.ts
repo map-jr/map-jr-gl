@@ -14,7 +14,7 @@ import type {LayerAnimation} from '../style/style.ts';
 import type {QueriedFeature, QuerySet} from '../tiles/query.ts';
 import type {ProjectionSpecification, ResourceType} from '../compat/compat-types.ts';
 import type {TileBackend} from '../tiles/tiles.ts';
-import type {AttributionOptions, GeoJSONGeometry, Renderer, SpriteInput} from './host.ts';
+import type {AttributionOptions, GeoJSONGeometry, Renderer} from './host.ts';
 import {acquireTileWorkers, defaults as loadDefaults, pageReferrer, partUrls, partsComing, poolStarts, prefetchParts, startWorker, workerStalled, type LoadOptions} from './loader.ts';
 import {fillTemplate, sizedSVG, svgSize, templateSlots, VARIANT} from '../style/markers.ts';
 import {AttributionControl, CONTROL_CSS, LAST_CSS, adoptClasses, cls, type Control, type ControlPosition} from '../controls/controls.ts';
@@ -2321,12 +2321,10 @@ export class Map {
         if (!terrain) { this.tr.heightAt = undefined; if (!this.centreHeld) this.tr.elevation = 0; }
         return this.editStyle(s => { if (terrain) s.terrain = terrain; else delete s.terrain; this.fire('terrain', {terrain}); });
     }
-    /** Replaces the sprites of the style, or removes them with `null`. */
-    setSprite(url: string | SpriteInput[] | null) { return this.editStyle(s => { if (url) s.sprite = url; else delete s.sprite; }); }
     /** Returns the `terrain` of the style, or `null` when the map has no 3D terrain. */
     getTerrain(): {source: string; exaggeration?: number} | null { return this.rawStyle?.terrain ?? null; }
-    /** @internal Replaces the `sky`, `light` or `transition` of the style, or removes it with `null` or `undefined`: the fields of the description of the same names (#4136). */
-    setStyleRoot(key: 'sky' | 'light' | 'transition', value: unknown) { return this.editStyle(s => { if (value == null) delete s[key]; else s[key] = value; }); }
+    /** @internal Replaces the `sky`, `light`, `transition` or `sprite` of the style, or removes it with `null` or `undefined`: the fields of the description of the same names (#4136). */
+    setStyleRoot(key: 'sky' | 'light' | 'transition' | 'sprite', value: unknown) { return this.editStyle(s => { if (value == null) delete s[key]; else s[key] = value; }); }
     /** A source or a style that cannot be used: the map reports it, and draws the rest of the style or keeps its style. */
     private sourceFailed = (error: unknown) => { const sourceId = (error as {sourceId?: string})?.sourceId; this.fire('error', {error, ...sourceId && {sourceId}}); };
     /**
