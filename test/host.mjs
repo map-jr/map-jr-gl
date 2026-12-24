@@ -8461,6 +8461,68 @@ for (const renderer of ['worker', 'main']) {
                 check(`[${renderer}] the part sky does not load: one error that names the file, and the map is idle without a sky (#5190)`,
                     missing.idle && missing.errors.length === 1 && /sky/.test(missing.errors[0]) && missing.shot.join('|') === '0,0,0|255,0,0', JSON.stringify(missing));
             } finally { await skies.close(); }
+            // Space and its stars are the part `space`, and the sky draws them (#5253). The routes hold both parts: a map whose
+            // view shows no space loads and is idle without them, and one that shows space, also later, waits for both.
+            const spaces = await browser.newPage({viewport: {width: 900, height: 600}});
+            try {
+                const free = {}, given = [], asked = new Set();
+                for (const [name, file] of [['sky', /map-jr-gl-(worker-sky|sky-[\w-]+)\.js/], ['space', /map-jr-gl-(worker-space|space-[\w-]+)\.js/]]) {
+                    const held = new Promise(r => free[name] = r);
+                    await spaces.context().route(file, async route => { asked.add(name); await held; given.push(name); await route.continue().catch(() => {}); });
+                }
+                await spaces.goto(origin + '/bench');
+                const early = await spaces.evaluate(async renderer => {
+                    const lib = await import('/dist/map-jr-gl.js'), maps = window.maps = {}, out = {};
+                    window.until = async (f, ms = 15000) => { for (let t = 0; t < ms && !f(); t += 50) await new Promise(r => setTimeout(r, 50)); return !!f(); };
+                    window.addSpace = (type, zoom, pitch) => {
+                        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:150px'})), errors = [];
+                        const style = {version: 8, projection: {type}, sky: {'sky-color': 'rgba(0,0,0,0)', 'horizon-color': 'rgba(0,0,0,0)', 'space-color': '#0000ff', 'star-intensity': 1, 'atmosphere-blend': 0}, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ff0000'}}]};
+                        const host = lib.createMap(el, {style, initialView: {center: [0, 0], zoom, pitch}, maxPitch: 85, renderer, attribution: false, onError: e => errors.push(e.message)});
+                        const ready = () => { const {loaded, idle} = host.state.get(); return loaded && idle; };
+                        // (Whether the image has a pixel of the space, and whether it has one of the ground.)
+                        const shot = async () => {
+                            const bmp = await createImageBitmap(await host.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                            g.drawImage(bmp, 0, 0);
+                            const d = g.getImageData(0, 0, bmp.width, bmp.height).data, out = {space: false, ground: false};
+                            for (let i = 0; i < d.length; i += 4) { out.space ||= d[i] < 5 && d[i + 2] > 250; out.ground ||= d[i] > 250 && d[i + 2] < 5; }
+                            return out;
+                        };
+                        return {host, errors, ready, shot};
+                    };
+                    // (Maps that show no space: they are removed, except one, so that few contexts are open at once.)
+                    for (const [name, type, zoom, pitch] of [['mercator', 'mercator', 14, 0], ['globe', 'globe', 8, 0], ['pitched', 'mercator', 14, 60], ['later', 'globe', 8, 0]]) {
+                        const m = maps[name] = window.addSpace(type, zoom, pitch);
+                        const ready = await until(m.ready);
+                        out[name] = {ready, ...ready && await m.shot(), errors: m.errors};
+                        if (name !== 'later') m.host.destroy();
+                    }
+                    return out;
+                }, renderer);
+                check(`[${renderer}] a style with space and stars: a view that shows no space is loaded and idle while the parts sky and space are held back (#5253)`,
+                    Object.values(early).every(m => m.ready && m.ground && !m.space && !m.errors.length) && asked.size === 2 && !given.length, JSON.stringify({early, asked: [...asked], given}));
+                // The map that is idle zooms out to a view with space, and two new maps start with space.
+                const waits = () => spaces.evaluate(async () => {
+                    await new Promise(r => setTimeout(r, 1500));
+                    return Object.fromEntries(['later', 'out', 'high'].map(name => [name, {idle: maps[name].host.state.get().idle, image: !!maps[name].image}]));
+                });
+                await spaces.evaluate(async () => {
+                    maps.later.host.moveTo({zoom: 1});
+                    await until(() => maps.later.host.state.get().view.zoom < 1.01);
+                    for (const [name, type, zoom, pitch] of [['out', 'globe', 1, 0], ['high', 'mercator', 14, 80]]) maps[name] = window.addSpace(type, zoom, pitch);
+                    for (const name of ['later', 'out', 'high']) maps[name].shot().then(image => maps[name].image = image);
+                });
+                const both = await waits();
+                free.sky();
+                const one = await waits();
+                free.space();
+                const drawn = await spaces.evaluate(async () => {
+                    const out = {};
+                    for (const name of ['later', 'out', 'high']) { const m = maps[name]; out[name] = {ready: await until(() => m.ready() && m.image), ...m.image, errors: m.errors}; }
+                    return out;
+                });
+                check(`[${renderer}] a view that shows space, also one that comes later, is not idle, and toBlob() waits, until both parts have drawn it (#5253)`,
+                    [both, one].every(o => Object.values(o).every(m => !m.idle && !m.image)) && Object.values(drawn).every(m => m.ready && m.space && m.ground && !m.errors.length), JSON.stringify({both, one, drawn}));
+            } finally { await spaces.close(); }
             // The queries of features are the part `query` (#2342). A map loads it after its first `idle`, and a query
             // finds the features. When the part does not load, a query rejects with an error that names the file, and
             // the map stays idle.
