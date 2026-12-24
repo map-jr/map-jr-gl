@@ -211,7 +211,7 @@ if (supported()) {
 
 ## Options with no effect
 
-Remove these options of `Map`: `clickTolerance`, `fadeDuration`, `logoPosition`, `maplibreLogo`,
+Remove these options of `Map`: `clickTolerance`, `fadeDuration`, `logoPosition`, `maplibreLogo`, `maxTileCacheSize`,
 `pitchWithRotate: false`, `reduceMotion`, `trackResize`, and `canvasContextAttributes` except `antialias`. Also remove
 `locationOccludedOpacity` of `Popup`.
 
