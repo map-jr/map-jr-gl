@@ -707,6 +707,22 @@ Removed after 0.12.0.
 <call>: "preload" is <preload>, which is not a number of milliseconds of 0 or more, true or false, so the camera does not wait for the tiles. Write for example preload: 1000, or preload: true for up to 1000 ms.
 ```
 
+## E5114
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E5114 https://map-jr.org/e/5114 projection=… longitude=… latitude=…
+```
+
+`Development build`
+
+```text
+addProjection(): forward() of the converter that the projection handler of the workers made for the projection <projection> does not give two finite numbers at the longitude <longitude> and the latitude <latitude>. Check the script of importScriptInWorkers() that calls self.setProjectionHandler(). The map draws on the main thread.
+```
+
 ## E11214
 
 `Error` `Both entries`

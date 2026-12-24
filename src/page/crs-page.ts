@@ -1,22 +1,10 @@
 // The page side of the projections of `addProjection`, which loads on demand at the first call of `addProjection` or
 // `importScriptInWorkers` (projection-stubs.ts): the projection of each recorded CRS, and the scripts of the tile workers.
 import {crsProj} from '../geo/crs.ts';
-import {flatOf} from '../geo/flat-of.ts';
+import {badPoint, flatOf} from '../geo/flat-of.ts';
 import {flats, projections, type FlatProjection, type ProjectionCRS} from '../geo/geo.ts';
 import {poolStarts, tilePool} from './loader.ts';
 import {crsCalls} from './projection-stubs.ts';
-
-/**
- * Where `forward` of a projection without a tile grid does not give two finite numbers, as [longitude, latitude] of a
- * grid of 30 by 15 degrees over the world, or the error that it threw. The grid ends 0.1 degrees before each pole: a
- * projection can have no single point at the pole itself.
- */
-function badPoint(f: FlatProjection['projection']) {
-    for (let i = 0; i <= 12; i++) for (let j = 0; j <= 12; j++) {
-        const at = [-180 + i * 30, Math.max(-89.9, Math.min(89.9, -90 + j * 15))], r = f.forward(at);
-        if (!Number.isFinite(r?.[0]) || !Number.isFinite(r?.[1])) return at;
-    }
-}
 
 /** Does the calls of `addProjection` and `removeProjection` that projection-stubs.ts recorded, in their order. */
 export function sync() {
