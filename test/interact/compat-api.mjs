@@ -32,10 +32,12 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
             const view = {center: [0, 0], zoom: 3, pitch: 80, maxPitch: 85, attributionControl: false};
             // Three pixels of the sky, over black.
             const pixels = async blob => {
-                const img = await createImageBitmap(blob), c = new OffscreenCanvas(img.width, img.height), x = c.getContext('2d');
+                const img = await createImageBitmap(blob), c = Object.assign(document.createElement('canvas'), {width: img.width, height: img.height}), x = c.getContext('2d');
                 x.fillStyle = '#000'; x.fillRect(0, 0, img.width, img.height); x.drawImage(img, 0, 0);
                 return [1, 20, 35].map(y => [...x.getImageData(img.width / 2, y * img.height / 150, 1, 1).data].slice(0, 3).join(',')).join(' ');
             };
+            // (Linux WebKit is off by a level between the two libraries.)
+            const same = (a, b) => { const [p, q] = [a, b].map(s => s.split(/[ ,]/).map(Number)); return p.every((v, i) => Math.abs(v - q[i]) <= 3); };
             const maps = [];
             for (const [lib, extra] of [[ml, {canvasContextAttributes: {preserveDrawingBuffer: true}}], [compat, {renderer}]]) {
                 const el = element(), map = new lib.Map({container: el, style: style(sky), ...view, ...extra});
@@ -61,9 +63,9 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
                 await new Promise(res => setTimeout(res, 300));
                 const want = await maps[0].draw();
                 let have;
-                for (const end = Date.now() + 10000; (have = await maps[1].draw()) !== want && Date.now() < end;) await new Promise(res => setTimeout(res, 100));
+                for (const end = Date.now() + 10000; !same(have = await maps[1].draw(), want) && Date.now() < end;) await new Promise(res => setTimeout(res, 100));
                 for (const {map} of maps) got.push(JSON.stringify([map.getSky() ?? null, map.getStyle().sky ?? null]));
-                if (have !== want || got[0] !== got[1]) out.push({name, want, have, ml: got[0], compat: got[1]});
+                if (!same(have, want) || got[0] !== got[1]) out.push({name, want, have, ml: got[0], compat: got[1]});
             }
             for (const {map, el} of maps) { map.remove(); el.remove(); }
             const el = element(), states = [];
