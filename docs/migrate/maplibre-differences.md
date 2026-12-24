@@ -99,10 +99,11 @@ before you call `setStyle`:
 map.setGlobalStateProperty('language', null);
 ```
 
-## Limit the map to an area
+## Set the zoom of a map with `maxBounds`
 
-`jumpTo` and `setZoom` center the map on a `maxBounds` box that is narrower and lower than the view at the new zoom. To
-end where MapLibre GL JS does, call `setCenter` with your center afterwards.
+When the `maxBounds` box is smaller than the view in width and height, `setZoom` and a `jumpTo` with a `zoom` center the
+map on the box. MapLibre GL JS stays as near to your center as the box allows. To get that result, call `setCenter` with
+your center afterwards.
 
 ## Save the map as an image
 
@@ -239,7 +240,6 @@ options.
   whose `text-font` starts with a generic family such as `system-ui`.
 - **3D terrain:** Labels and icons are above all layers on the ground.
 - **A new style:** The map keeps the last image until the tiles of the new style are ready.
-- **A failed tile:** After a short network error, the tile appears when the connection is back.
 - **A mistake in a style:** The map draws the other layers. MapLibre GL JS does not load the style.
 - **Attribution:** The map shows the text and links of an attribution, without images or bold text.
 - **Popups:** The Escape key closes a popup that has a close button and the keyboard focus.
