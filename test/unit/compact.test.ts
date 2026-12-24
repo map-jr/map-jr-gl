@@ -246,6 +246,8 @@ test('compact: the build stops when a new name in a shader has another meaning',
     assert.throws(() => withNames('link(`out vec2 v1;void main(){v1=vec2(1.);}`,`in vec2 v1;void main(){}`)', {foreign: none}), /array of two/);
     assert.throws(() => withNames('var b=`float f(float x){return x;}`,s=[`${e?b:""}void main(){}`,`void main(){}`]', {foreign: none}), /no shader text/);
     assert.throws(() => withNames('var t=2,b=`float f(float x){return x;}`;function g(t){return [`${t}void main(){}`,`void main(){}`]}', {foreign: none}), /no shader text/);
+    // (An imported name is a number: build.mjs checks that no shader comes from another file.)
+    assert.match(withNames('import{M as M}from"./map.js";var s=[`uniform float abc;void main(){float d=${16/M}*abc;}`,`void main(){}`]', {foreign: none}), /\$\{16\/\w\}/);
     assert.throws(() => withNames('var s=[`struct K{vec2 pos;};void main(){}`,`void main(){}`]', {foreign: none}), /struct/);
     assert.throws(() => withNames('var s=[`uniform float a;\\nvoid main(){}`,`void main(){}`]', {foreign: none}), /escape/);
     assert.throws(() => withNames('var s=[`#version 300 es\nuniform float a;void main(){}`,`void main(){}`]', {foreign: none}), /#version/);

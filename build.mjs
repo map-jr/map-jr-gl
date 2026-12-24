@@ -385,6 +385,16 @@ await run(esm(entries), undefined, [messageCodes, controlCss, noColorsOnPage]);
 // change a file of the production build.
 const production = Object.fromEntries(readdirSync('dist').map(f => [f, readFileSync('dist/' + f, 'utf8')]));
 compactLater([...new Set(['map-jr-gl.js', 'map-jr-gl-maplibre-compat.js'].flatMap(f => [...withStaticImports(f, fromDist)]))]);
+// The engine for main-thread rendering too (#2861). Its parts put their shaders together with those of the engine, as the
+// parts of the worker do, so the names that they have in them stay.
+{
+    const chunks = Object.keys(production).filter(f => /^map-jr-gl-(?!worker-).*-[\w-]{8}\.js$/.test(f)), engine = chunks.filter(f => f.startsWith('map-jr-gl-engine-entry-'));
+    if (engine.length !== 1) throw new Error(`build.mjs: the engine for main-thread rendering is one chunk, and dist/ has ${engine.length}: ${engine.join(', ')}. Check chunkGroups in build.mjs.`);
+    // (compact.mjs takes a name that a shader of the engine has from another file for a number.)
+    for (const f of withStaticImports(engine[0], fromDist)) if (f !== engine[0] && shaderWords(production[f]).all.size) throw new Error(`build.mjs: the engine for main-thread rendering imports dist/${f}, which has shaders. Put its file of src/ into the group engine-entry of chunkGroups.`);
+    const words = chunks.filter(f => f !== engine[0]).map(f => shaderWords(production[f]));
+    compactLater(engine, () => ({foreign: Object.fromEntries(['all', 'props'].map(k => [k, new Set(words.flatMap(w => [...w[k]]))]))}));
+}
 await run(esm(entries, {entryFileNames: '[name].dev.js'}), {__WORKER_SRC__: '""', __DEV__: 'true'}, [controlCss, noColorsOnPage]);
 for (const f in production) if (readFileSync('dist/' + f, 'utf8') !== production[f]) throw new Error(`The development build changed dist/${f}, a file of the production build.`);
 for (const {names, done} of compacting) (await done).forEach((r, i) => { writeFileSync('dist/' + names[i], r.code); if (r.map) writeFileSync(`dist/${names[i]}.map`, JSON.stringify(r.map)); });

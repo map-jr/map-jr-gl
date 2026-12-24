@@ -638,7 +638,7 @@ in the worker file, the function `messageHead` of that file writes the code and 
 in the built file once.
 
 The last step for the files that a map downloads up front (the page scripts of both entries with their chunks, and the
-worker file) is `scripts/compact.mjs` (#2861). The minifier makes the text short, and this step makes more of the text
+worker file) and for the engine for main-thread rendering is `scripts/compact.mjs` (#2861). The minifier makes the text short, and this step makes more of the text
 repeat, which is what gzip and brotli compress. It changes only names and the order of declarations:
 
 - `chooseNames` gives each local variable the one-letter name with which the text around it most often has a copy
@@ -656,7 +656,7 @@ of the text before and after the step again, and the two results must be the sam
 have the same functions, methods and statements, and everything that cannot move must be in the same order. For the
 shaders, `checkShaders` compares each program before and after, word by word. The build also stops at a shader that the
 step cannot follow: the two shaders of a program have to be an array of two template strings, what a shader includes has
-to be the text of another shader or a number, and a shader has no `struct`. No check covers the new names of private
+to be the text of another shader or a number (a name that the file imports counts as a number), and a shader has no `struct`. No check covers the new names of private
 members, so the browser suites have to run on a build that has the step. An object with private members must not go from
 the worker to the page with `postMessage`, because the page has other names for them: send an object with public fields.
 The names at the top level of the worker file stay, because a script of `importScriptInWorkers` sees them.
