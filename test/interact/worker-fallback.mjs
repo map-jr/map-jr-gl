@@ -31,7 +31,8 @@ export default async function workerFallback({page, mode, workerCan}) {
         'a popup added after load moves the map to the main thread (#4960)', "renderer: 'worker' keeps the worker with a marker (#4960)",
         'a marker added and removed before the start keeps the worker, with no move (#4960)',
         'a drag, a wheel zoom and a pinch during which a marker is added end as without it, and the map then moves to the main thread (#4960)',
-        'a drag during the move removes the picture of the worker at its first move, while a tile is still slow (#4960)'];
+        'a drag during the move removes the picture of the worker at its first move, while a tile is still slow (#4960)',
+        'a wheel zoom, a pinch and a rotate drag whose reports from the worker are late end as without a marker that is added then (#5155)'];
     if (mode === 'worker' && !workerCan) for (const name of htmlNames) skip(`[worker] compat: ${name}`, noWorkerRender);
     else if (mode === 'worker') {
         const make = (kind) => page.evaluate(async kind => {
@@ -183,6 +184,51 @@ export default async function workerFallback({page, mode, workerCan}) {
         await done();
         await page.unroute('**/no-such-slow-4960/**');
         check(`[worker] compat: ${htmlNames[7]}`, slow.covered && slow.atFirstMove === 1 && slow.renderer === 'main', JSON.stringify(slow));
+
+        // A marker that is added after the input of a gesture and before the worker has reported it (every message of the
+        // worker comes 500 ms late here): the map moves after the report, and the new engine does not lose the gesture. The
+        // events are dispatched in the page, so that a loaded runner does not change what the gesture is.
+        const late = (kind, withMarker) => page.evaluate(async ({kind, withMarker}) => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:10'}));
+            const code = `const post = self.postMessage.bind(self); self.postMessage = (m, t) => setTimeout(() => post(m, t), 500); importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
+            const url = URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
+            const m = new mod.Map({container: el, center: [0, 0], zoom: 3, attributionControl: false, dragPan: {inertia: false}, createWorker: () => new Worker(url),
+                style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            const wait = ms => new Promise(r => setTimeout(r, ms)), frame = () => new Promise(r => requestAnimationFrame(r));
+            await new Promise(r => { m.once('load', r); setTimeout(r, 12000); });
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 3000); });
+            const atLoad = m.renderer, c = m.getCanvas(), box = c.getBoundingClientRect(), at = x => ({bubbles: true, cancelable: true, clientX: box.left + x, clientY: box.top + 100});
+            const pointer = (type, x, id, o) => c.dispatchEvent(new PointerEvent(type, {...at(x), pointerId: id, buttons: type === 'pointerup' ? 0 : o?.buttons ?? 1, isPrimary: id === 1, pointerType: 'mouse', button: 0, ...o}));
+            if (kind === 'wheel') c.dispatchEvent(new WheelEvent('wheel', {...at(150), deltaY: -100}));
+            else if (kind === 'pinch') {
+                const finger = (type, id, x) => pointer(type, x, id, {pointerType: 'touch'});
+                finger('pointerdown', 1, 120); finger('pointerdown', 2, 180);
+                for (let i = 1; i <= 6; i++) { await frame(); finger('pointermove', 1, 120 - 8 * i); finger('pointermove', 2, 180 + 8 * i); }
+                await frame(); await frame();
+                finger('pointerup', 1, 72); finger('pointerup', 2, 228);
+            } else {
+                // (A drag with the right button, which rests before its release: no inertia, whose ease the new engine would run again.)
+                const right = {button: 2, buttons: 2};
+                pointer('pointerdown', 150, 1, right);
+                for (const x of [180, 210]) { await frame(); pointer('pointermove', x, 1, right); }
+                await wait(250);
+                pointer('pointerup', 210, 1, right);
+            }
+            if (withMarker) new mod.Marker().setLngLat([0, 0]).addTo(m);
+            // (The report of the gesture, then the move to this thread for the marker.)
+            await wait(2000);
+            const until = performance.now() + 12000;
+            while ((m.isMoving() || withMarker && m.renderer !== 'main') && performance.now() < until) await wait(50);
+            await wait(1000);
+            const out = {atLoad, renderer: m.renderer, zoom: +m.getZoom().toFixed(2), bearing: +m.getBearing().toFixed(2)};
+            m.remove(); el.remove(); URL.revokeObjectURL(url);
+            return out;
+        }, {kind, withMarker});
+        const lateRuns = {};
+        for (const kind of ['wheel', 'pinch', 'rotate']) lateRuns[kind] = {without: await late(kind, false), with: await late(kind, true)};
+        const kept5155 = ({without: a, with: b}) => a.atLoad === 'worker' && b.atLoad === 'worker' && b.renderer === 'main' && Math.abs(a.zoom - b.zoom) <= 0.05 && Math.abs(a.bearing - b.bearing) <= 0.5;
+        check(`[worker] compat: ${htmlNames[8]}`, Object.values(lateRuns).every(kept5155) && lateRuns.wheel.without.zoom > 3.05 && lateRuns.pinch.without.zoom > 3.5 && Math.abs(lateRuns.rotate.without.bearing) > 10, JSON.stringify(lateRuns));
     }
     // An HTML marker follows a drag in the frame after each pointer move, as the worker draws it, and does not wait for
     // the camera that the engine reports, which came one frame after the picture (#38). The worker here sends its
