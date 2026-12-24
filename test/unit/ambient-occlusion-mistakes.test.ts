@@ -1,4 +1,4 @@
-// The `fill-extrusion-ambient-occlusion-*` properties and the light property `shadow-intensity` of the style specification
+// The `fill-extrusion-ambient-occlusion-ground-*` properties and the light property `shadow-intensity` of the style specification
 // 27.3.0 and `heatmap-geometry-mode` of 27.5.0 are accepted and not drawn. The development build says so once (#4498, #4499,
 // #5193). The ambient light of 27.6.0 is drawn (#5191).
 import {test} from 'node:test';
@@ -12,7 +12,7 @@ const run = (f: (c: Checked) => void) => {
     return warnings;
 };
 
-test('fill-extrusion-ambient-occlusion-*: the main API warns once for each layer and property, and not for an unknown property', () => {
+test('fill-extrusion-ambient-occlusion-ground-*: the main API warns once for each layer and property, and not for the properties of the walls (#4498, #5192)', () => {
     const style = {layers: [
         {id: 'a', type: 'fill-extrusion', source: 's', paint: {'fill-extrusion-ambient-occlusion-wall-intensity': 0.5, 'fill-extrusion-ambient-occlusion-wall-radius-transition': {duration: 0}, 'fill-extrusion-height': 5}},
         {id: 'b', type: 'fill-extrusion', source: 's', paint: {'fill-extrusion-ambient-occlusion-ground-radius': 4}},
@@ -20,8 +20,7 @@ test('fill-extrusion-ambient-occlusion-*: the main API warns once for each layer
     ]};
     const warnings = run(c => { check(c, 4, style); check(c, 4, style); });
     assert.deepEqual(warnings.filter(w => w.includes('ambient')), [
-        '[map-jr-gl] E4498 the fill-extrusion layer "a": "fill-extrusion-ambient-occlusion-wall-intensity" has no effect: the map does not draw ambient occlusion yet (#4498). Remove the property.',
-        '[map-jr-gl] E4498 the fill-extrusion layer "b": "fill-extrusion-ambient-occlusion-ground-radius" has no effect: the map does not draw ambient occlusion yet (#4498). Remove the property.',
+        '[map-jr-gl] E4498 the fill-extrusion layer "b": "fill-extrusion-ambient-occlusion-ground-radius" has no effect: the map draws ambient occlusion on walls only (#4498). Remove the property.',
     ]);
     assert.equal(warnings.filter(w => w.includes('no such property')).length, 0);
 });

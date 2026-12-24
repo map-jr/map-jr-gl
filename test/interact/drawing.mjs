@@ -490,21 +490,27 @@ export default async function drawing({page, mode}) {
             layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
                 {id: 'x', type: 'fill-extrusion', source: 's', paint: {'fill-extrusion-color': '#808080', 'fill-extrusion-height': 800000, 'fill-extrusion-vertical-gradient': false}}]}});
         const idle = () => new Promise((r, no) => { m.once('idle', r); setTimeout(() => no(new Error('no idle in 20 s')), 20000); m.triggerRepaint(); });
-        const read = async () => {
+        const read = async (rows = [50, 100]) => {
             await idle();
             const bmp = await createImageBitmap(await m.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d'), k = bmp.width / 300;
             c.drawImage(bmp, 0, 0);
-            return [50, 100].map(y => [...c.getImageData(150 * k, y * k, 1, 1).data.slice(0, 3)]);
+            return rows.map(y => [...c.getImageData(150 * k, y * k, 1, 1).data.slice(0, 3)]);
         };
         try {
             const out = {none: await read()};
             m.setLight({'ambient-color': '#0000ff', 'ambient-intensity': 0.9, intensity: 0.3}); out.both = await read();
+            // `fill-extrusion-ambient-occlusion-wall-intensity` and `-wall-radius` take the ambient light from the foot of the
+            // wall (#5192). The two rows are near the foot, below the rows of the other readings.
+            m.setPaintProperty('x', 'fill-extrusion-ambient-occlusion-wall-intensity', 1); m.setPaintProperty('x', 'fill-extrusion-ambient-occlusion-wall-radius', 400000);
+            out.foot = await read([50, 100, 145, 155]);
             return out;
         } finally { m.remove(); el.remove(); }
     }, mode).catch(e => ({error: String(e)}));
-    const nearColors = (a, b) => a?.flat().every((v, i) => Math.abs(v - b.flat()[i]) <= 2);
+    const nearColors = (a, b, by = 2) => a?.flat().every((v, i) => Math.abs(v - b.flat()[i]) <= by);
     check(`[${mode}] light: ambient-color and ambient-intensity color the roof and the walls of a building as in MapLibre GL JS (#5191)`,
         nearColors(ambient.none, [[135, 135, 135], [102, 102, 102]]) && nearColors(ambient.both, [[41, 41, 163], [20, 20, 142]]), JSON.stringify(ambient));
+    check(`[${mode}] fill-extrusion-ambient-occlusion-wall-*: the foot of a wall is darker, and its top and the roof are not, as in MapLibre GL JS (#5192)`,
+        nearColors(ambient.foot, [[41, 41, 163], [20, 20, 142], [20, 20, 91], [20, 20, 51]], 5), JSON.stringify(ambient.foot ?? ambient));
 
     // A transition of `text-translate` and of `icon-translate` moves the text and the icon of a label in each frame, with no
     // camera move, as MapLibre GL JS draws them (#2478): before, both stayed where the last placement had put them. The text

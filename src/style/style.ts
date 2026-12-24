@@ -69,6 +69,8 @@ export const SPEC: Record<string, Record<string, [string, PropKind, any, string[
         roofShape: ['fill-extrusion-roof-shape', 'string', 'flat'],
         roofDirection: ['fill-extrusion-roof-direction', 'number', -1],
         roofHeight: ['fill-extrusion-roof-height', 'number', -1],
+        occlusion: ['fill-extrusion-ambient-occlusion-wall-intensity', 'number', 0],
+        occlusionRadius: ['fill-extrusion-ambient-occlusion-wall-radius', 'number', 3],
     },
     circle: {
         color: ['circle-color', 'color', '#000'],

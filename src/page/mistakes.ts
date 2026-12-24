@@ -72,7 +72,7 @@ texts[30] = (layerId, sourceType) => `hoverState: a feature of the layer "${laye
 texts[2412] = (gesture, wrongValue) => `interactive: ${wrongValue ? `the value of "${gesture}" is not true or false, so the gesture stays on. Write true or false.` : `"${gesture}" is not a gesture, so it has no effect. Write one of dragPan, scrollZoom, dragRotate, doubleClickZoom, touchZoomRotate, touchPitch, keyboard or boxZoom.`}`;
 texts[3244] = (field, why) => `${field}: ${why}`;
 texts[14357] = (layer, property) => `${layer}: "${property}" has no effect, because the layer draws a source with the option "live", whose icons are drawn without collision. Remove "${property}" from the layer, or use a source without "live" for this layer if its icons must avoid other symbols.`;
-texts[4498] = (layer, property) => `${layer}: "${property}" has no effect: the map does not draw ambient occlusion yet (#4498). Remove the property.`;
+texts[4498] = (layer, property) => `${layer}: "${property}" has no effect: the map draws ambient occlusion on walls only (#4498). Remove the property.`;
 texts[5193] = layer => `${layer}: "heatmap-geometry-mode" has no effect: the map draws each vertex as a point (#5193). Remove the property.`;
 texts[4499] = () => 'light: "shadow-intensity" has no effect: the map does not draw shadows yet (#4499). Remove the property.';
 texts[1692] = layer => `${layer}: "symbol-avoid-edges" has no effect, as in MapLibre GL JS, which does not read it. Remove the property.`;
@@ -509,7 +509,7 @@ const rootValues = {
 const differ = (a: unknown, b: unknown) => a !== b && JSON.stringify(a) !== JSON.stringify(b);
 /** The properties of the style specification that the map does not read (and so are not in `SPEC` of src/style/style.ts), by layer type. */
 const unread: Record<string, string> = {line: 'line-gradient', symbol: 'symbol-avoid-edges', heatmap: 'heatmap-color heatmap-geometry-mode',
-    'color-relief': 'color-relief-color', 'fill-extrusion': 'fill-extrusion-ambient-occlusion-wall-intensity fill-extrusion-ambient-occlusion-wall-radius fill-extrusion-ambient-occlusion-ground-intensity fill-extrusion-ambient-occlusion-ground-radius'};
+    'color-relief': 'color-relief-color', 'fill-extrusion': 'fill-extrusion-ambient-occlusion-ground-intensity fill-extrusion-ambient-occlusion-ground-radius'};
 /** The paint and layout properties of the style specification for the layer type `type` (with line-dash-offset of this library, #4362), or undefined for a type that the map does not know or that has none. */
 export const layerProperties = (type: string) => Object.hasOwn(SPEC, type) && type !== 'custom'
     ? [...Object.values(SPEC[type]).map(p => p[0]).filter(n => n !== 'heatmap-no-such-property'), 'visibility', ...unread[type]?.split(' ') ?? []] : undefined;
@@ -592,8 +592,8 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         for (const l of Array.isArray(layers) ? layers : []) if (l?.type === 'symbol' && l.layout?.['symbol-avoid-edges'] != null) warn(1692, `the symbol layer "${l.id}"`);
         // (The value `point` is the default, which the map draws: #5193.)
         for (const l of Array.isArray(layers) ? layers : []) if (l?.type === 'heatmap' && (l.layout?.['heatmap-geometry-mode'] ?? 'point') !== 'point') warn(5193, `the heatmap layer "${l.id}"`);
-        // (The ambient occlusion of 27.3.0 is accepted and not drawn: #4498.)
-        for (const l of Array.isArray(layers) ? layers : []) if (l?.type === 'fill-extrusion') for (const k in l.paint) if (k.startsWith('fill-extrusion-ambient-occlusion-') && !k.endsWith('-transition') && l.paint[k] != null) warn(4498, `the fill-extrusion layer "${l.id}"`, k);
+        // (The ambient occlusion on the ground of 27.3.0 is accepted and not drawn: #4498.)
+        for (const l of Array.isArray(layers) ? layers : []) if (l?.type === 'fill-extrusion') for (const k in l.paint) if (k.startsWith('fill-extrusion-ambient-occlusion-ground-') && !k.endsWith('-transition') && l.paint[k] != null) warn(4498, `the fill-extrusion layer "${l.id}"`, k);
         // (Vertical text stays horizontal on the ground of a tilted map: #1009.)
         for (const l of Array.isArray(layers) ? layers : []) {
             const modes = l?.layout?.['text-writing-mode'];
