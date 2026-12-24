@@ -2139,6 +2139,14 @@ server render: the options have no "center" and no "zoom", and no "bounds". Pass
 layer "<id>": in the order of "<type>-sort-key", the features of a tile form more than <MAX_RUNS> runs with the same "line-dasharray", so the key orders the features only within each value. Give the features of one value keys next to each other, or make a layer for each value.
 ```
 
+## E5040
+
+`Error` `Server renderer`
+
+```text
+renderToImage(): "attribution" is <own>. Pass true for the attribution of the sources, or a string or a list of strings with your own.
+```
+
 ## E11640
 
 `Error` `Server renderer`

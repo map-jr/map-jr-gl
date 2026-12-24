@@ -264,8 +264,9 @@ await writeFile('new-york.png', image);
 console.log(attribution);
 ```
 
-The image does not contain the attribution. Show the text of `attribution` next to the image. See
-[Show a static image of a map](../examples/static-image.md) to do this with a component in Nuxt. See
+Show the text of `attribution` next to the image.
+[Show a static image of a map](../examples/static-image.md) does this with a component in Nuxt. For an image that is
+shown alone, such as a preview in a social network, set `attribution: true` to draw the text into the image. See
 [`renderToImage`](../reference/server.md#rendertoimage) to create images on Cloudflare Workers.
 
 ## Save the map as an SVG file
