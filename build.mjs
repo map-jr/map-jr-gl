@@ -346,14 +346,25 @@ const compacting = [], compactLater = (names, options) => { if (process.env.COMP
     compactLater([file], () => ({members, taken, script: true, foreign}));
 }
 
+// The files of src/ that share a chunk. A group also takes what its files import, except what a group with a higher
+// `priority` has, so the groups are in this order:
+//   - the map and the styles of its controls, which are always loaded together: one file is smaller after gzip than two;
+//   - a chunk of its own for each file that the engine shares with code of the page that loads without the engine (the
+//     queries at once, the readers of PMTiles, the styles control);
+//   - the engine for main-thread rendering, with all that only the engine and its parts use, in one file (#2861).
+const chunkGroups = [
+    {name: 'map', test: id => /^(map|controls|lnglat|markers|overlays)\.ts$/.test(srcBase(id)), priority: 3},
+    {debugName: 'shared', name: id => /^(expr|style|value-index|mvt|parts|tile-fetch)\.ts$/.test(srcBase(id)) ? srcBase(id).slice(0, -3) : null, priority: 2},
+    {name: 'engine-entry', test: id => srcBase(id) === 'engine-entry.ts', priority: 1},
+];
+
 // The default build. The page loads map-jr-gl.js, which is small; it finds map-jr-gl-worker.js beside itself, and the
 // engine for main-thread rendering is a separate chunk that is only fetched if that path is taken.
 const esm = (input, extra = {}) => ({
     rollupOptions: {input, external: ['vue', '@map-jr/map-jr-gl/vue', 'react', 'react-dom', '@nuxt/kit', '@map-jr/map-jr-gl/server', /^node:/, /^@takumi-rs\//, /^#/], preserveEntrySignatures: 'strict', output: {format: 'es', entryFileNames: '[name].js',
         // (A chunk of the files of the module for Nuxt, such as the hash of <MapJrImage>, keeps the prefix `nuxt-`, which the ceiling of scripts/size-check.mjs covers.)
         chunkFileNames: chunk => chunk.name.startsWith('nuxt-') ? '[name]-[hash].js' : 'map-jr-gl-[name]-[hash].js',
-        // (The map and the styles of its controls are always loaded together: one file is smaller after gzip than two.)
-        ...(extra.codeSplitting === false ? {} : {manualChunks: id => /^(map|controls|lnglat|markers|overlays)\.ts$/.test(srcBase(id)) ? 'map' : undefined}), ...extra}},
+        ...(extra.codeSplitting === false ? {} : {codeSplitting: {groups: chunkGroups}}), ...extra}},
 });
 // Two entries in one build, so that they share their chunks: the main entry (the new API) and the entry that is a
 // replacement for MapLibre GL JS.
