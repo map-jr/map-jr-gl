@@ -109,6 +109,8 @@ export function buildingDepth(tr: Transform, s: QuerySet, f: FoundFeature, heigh
     };
     for (const rings of polygons) {
         const ground = rings.map(r => { const o: number[][] = []; for (let i = 0; i < r.length; i += 2) o.push([(t.x + r[i] / EXTENT) / n + t.w + m[0] / ws, (t.y + r[i + 1] / EXTENT) / n + m[1] / ws]); return o; }), all = ground.flat();
+        // (Without copies of the world, the map draws nothing past its edge.)
+        if (!tr.copies && !tr.globeness && (all.every(p => p[0] > 1) || all.every(p => p[0] < 0))) continue;
         // (On 3D terrain a polygon stands on the ground at the mean of its points, and a base of 0 reaches 10 m lower, as it is drawn.)
         const mean = (i: number) => all.reduce((v, p) => v + p[i], 0) / all.length, lift = tr.heightAt ? tr.heightAt(mean(0) - t.w - m[0] / ws, mean(1) - m[1] / ws, undefined, t.z) : 0;
         const top = Math.max(0, height) + lift, low = Math.max(0, base) + lift - (tr.heightAt && !(base > 0) ? 10 : 0);
@@ -143,7 +145,7 @@ export function buildingsAt(tr: Transform, box: number[], sets: QuerySet[], zoom
     while (z && (r[1] - r[0] + 1) * (r[3] - r[2] + 1) > 256) r = range(2 ** --z);
     const n = 2 ** z;
     for (let tx = r[0]; tx <= r[1]; tx++) for (let y = r[2]; y <= r[3]; y++) {
-        const w = Math.floor(tx / n), x = tx - w * n, t = {z, x, y, w}, q = inTile(asked, t, a => a.s.size);
+        const w = Math.floor(tx / n), x = tx - w * n, t = {z, x, y, w}, q = (!w || tr.copies) && inTile(asked, t, a => a.s.size);
         if (q) for (const f of ask(z, x, y, {...q, zoom})) {
             const {s} = asked.find(a => a.s.layer === f.layer)!;
             f.depth = buildingDepth(tr, s, f, ...heightsOf(s, f, states), box, t);

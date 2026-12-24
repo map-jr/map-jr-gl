@@ -196,3 +196,11 @@ test('at once, a second question reads the heights of the buildings near it only
     assert.ok(reads < 100, `${reads} reads`);
 });
 
+test('without copies of the world, a building past the edge of the world is not found at once', () => {
+    const tr = camera(60, 90), at = (lng: number) => ({type: 'Feature', properties: {name: 'east', height: 100, base: 0}, geometry: {type: 'Polygon', coordinates: [[[lng, LAT], [lng + 0.002, LAT], [lng + 0.002, LAT + 0.001], [lng, LAT + 0.001], [lng, LAT]]]}});
+    for (const copies of [true, false]) {
+        tr.worldCopies = copies;
+        tr.lng = 179.999;
+        assert.deepEqual(ask(tr, [at(-179.999)], [0, 0, 800, 600]), copies ? ['east'] : []);
+    }
+});
