@@ -4315,6 +4315,14 @@ update(): "view" is a view that the map reported earlier, so the map does not mo
 <control>: the option <option> has no effect.<instead>
 ```
 
+## E5191
+
+`Warning` `Main API` `Development build only`
+
+```text
+light: "<property>" has no effect: the map does not draw a separate ambient light yet (#5191). Remove the property.
+```
+
 ## E1692
 
 `Warning` `Main API` `Development build only`
@@ -4399,6 +4407,14 @@ The storage mount of the cache of the module for Nuxt failed, for example becaus
 
 ```text
 nuxt.config: the storage "<base>" of the option "cache" failed, so the server render of <MapJr ssr> does not use the cache for a minute: <cause>. Check the mount "<base>" of nitro.storage.
+```
+
+## E5193
+
+`Warning` `Main API` `Development build only`
+
+```text
+<layer>: "heatmap-geometry-mode" has no effect: the map draws each vertex as a point (#5193). Remove the property.
 ```
 
 ## E13393

@@ -1,6 +1,6 @@
 # MapLibre compat entry
 
-`@map-jr/map-jr-gl/maplibre-compat` uses the same API as MapLibre GL JS 6.21. Change the import, and your code and
+`@map-jr/map-jr-gl/maplibre-compat` uses the same API as MapLibre GL JS 6.23. Change the import, and your code and
 plugins run with Map Jr. See [Move from MapLibre GL JS](../migrate/from-maplibre.md) for the steps.
 
 ```js
@@ -422,11 +422,9 @@ if (window.trustedTypes) {
 An import of one of these names fails in your build:
 
 <!-- exports:start -->
-**A type here, not a value** (9): `ErrorEvent`, `MapBoxZoomEvent`, `MapContextEvent`, `MapLibreEvent`,
-`MapMovementEvent`, `MapProjectionEvent`, `MapSourceDataEvent`, `MapStyleDataEvent`, `MapStyleImageMissingEvent`.
+**A type here, not a value** (9): `ErrorEvent`, `MapBoxZoomEvent`, `MapContextEvent`, `MapLibreEvent`, `MapMovementEvent`, `MapProjectionEvent`, `MapSourceDataEvent`, `MapStyleDataEvent`, `MapStyleImageMissingEvent`.
 
-**Not exported** (9): `FullscreenEvent`, `GeolocateErrorEvent`, `GeolocatePositionEvent`, `MapStyleLoadEvent`,
-`MapTerrainEvent`, `MarkerClickEvent`, `MarkerDragEvent`, `PopupEvent`, `getGlobalDispatcher`.
+**Not exported** (9): `FullscreenEvent`, `GeolocateErrorEvent`, `GeolocatePositionEvent`, `MapStyleLoadEvent`, `MapTerrainEvent`, `MarkerClickEvent`, `MarkerDragEvent`, `PopupEvent`, `getGlobalDispatcher`.
 
 <!-- exports:end -->
 
