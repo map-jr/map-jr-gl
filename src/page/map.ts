@@ -1899,17 +1899,20 @@ export class Map {
      * Without `bounds` and without a first view, the camera stays as it is.
      */
     private fitStart(o: MapOptions) {
-        const tr = this.tr, {width: w, height: h} = tr, bounds = o.bounds, fit = () => {
+        const tr = this.tr, {width: w, height: h} = tr, bounds = o.bounds, {minZoom, maxZoom} = tr, fit = (free?: boolean) => {
             const f = bounds && this.cameraForBounds(bounds, {bearing: o.bearing, ...o.fitBoundsOptions});
+            if (free) { tr.minZoom = -2; tr.maxZoom = 22; }
             tr.set(f ? [f.center.lng, f.center.lat] : o.center ?? [0, 0], f ? f.zoom : o.zoom ?? 0, o.bearing ?? 0, o.pitch ?? 0);
         };
         const svg = this.container.querySelector('svg[data-map-jr-ssr]') as SVGSVGElement | null, box = svg?.viewBox?.baseVal;
         // (The SVG of `renderToSVG` does not cover the element: 2 is `slice`, which `renderFirstView` writes.)
         if (!box?.width || !box.height || !w || !h || !bounds && (this.fromHash || svg!.preserveAspectRatio.baseVal.meetOrSlice !== 2)) return bounds && fit();
         tr.width = box.width; tr.height = box.height;
-        fit();
-        // (`maxZoom` can be below the zoom of the picture. The middle of the element still shows the middle of the picture then.)
-        const zoom = Math.min(tr.zoom + Math.log2(Math.max(w / box.width, h / box.height, bounds ? 0 : 1)), tr.maxZoom), s = 2 ** (zoom - tr.zoom);
+        // (The server draws the camera without `minZoom` and `maxZoom`, so they limit only the zoom that the picture shows. The
+        // middle of the element shows the middle of the picture then too.)
+        fit(true);
+        tr.minZoom = minZoom; tr.maxZoom = maxZoom;
+        const zoom = Math.max(minZoom, Math.min(tr.zoom + Math.log2(Math.max(w / box.width, h / box.height, bounds ? 0 : 1)), maxZoom)), s = 2 ** (zoom - tr.zoom);
         // (The middle of the picture is the middle of the element. The map center is off that middle by half of the padding.)
         const x = box.width / 2 + (tr.cx - box.width / 2) / s, y = box.height / 2 + (tr.cy - box.height / 2) / s;
         const at = x === tr.cx && y === tr.cy ? [tr.lng, tr.lat] as [number, number] : tr.unproject(x, y);

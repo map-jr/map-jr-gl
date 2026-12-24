@@ -9925,7 +9925,7 @@ for (const [entry, renderer, first] of [['main API', 'worker'], ['main API', 'ma
 
 // With `center` and `zoom`, the map also takes the camera of the first view (#5105), in both entries: a render of 800 x 400 in
 // an element larger than it (1400 x 700), smaller, and of other shapes, with a padding, on the globe, with the camera of the
-// style, and with `maxZoom` below the zoom of the image (the middle stays then). A new size while the image shows follows the
+// style, and with `minZoom` and `maxZoom`, which limit the zoom of the image. A new size while the image shows follows the
 // image. An `update` with the same description and a new size after the hand-off keep the zoom. A map with the camera in the
 // URL and a map without a first view start at the zoom that they are given.
 for (const entry of ['main API', 'maplibre-compat']) {
@@ -9939,12 +9939,15 @@ for (const entry of ['main API', 'maplibre-compat']) {
         const cases = {
             larger: {size: [1400, 700], want: zoom + more, after: true}, smaller: {size: [500, 300], want: zoom}, wide: {size: [1200, 300], want: zoom + Math.log2(1.5)}, high: {size: [500, 700], want: zoom + more},
             globe: {size: [1400, 700], want: zoom + more, style: {...style, projection: {type: 'globe'}}}, style: {size: [1400, 700], want: zoom + more, style: {...style, center, zoom}, own: true},
-            maxZoom: {size: [1400, 700], want: 5.5, maxZoom: 5.5}, early: {size: [500, 300], then: [1400, 700], want: zoom + more},
+            maxZoom: {size: [1400, 700], want: 5.5, maxZoom: 5.5}, over: {size: [1400, 700], want: 4.5, maxZoom: 4.5},
+            // (The limit applies to the zoom that the image shows, 1.807, and not to the zoom before the scale.)
+            minZoom: {size: [1400, 700], want: 2, zoom: 1, minZoom: 2}, box: {size: [1400, 700], want: 2, bounds: [[-140, -20], [140, 20]], minZoom: 2}, low: {size: [1400, 700], want: more, zoom: 0},
+            early: {size: [500, 300], then: [1400, 700], want: zoom + more},
             hash: {size: [1400, 700], want: 4, hash: '#4/20/10'}, none: {size: [1400, 700], want: zoom, bare: true},
             ...entry === 'main API' && {padding: {size: [1400, 700], want: zoom + more, padding: {left: 80, top: 40}}},
         };
         for (const [name, c] of Object.entries(cases)) {
-            const {html} = await renderFirstView({style: c.style ?? style, center, zoom, width: 800, height: 400, viewPadding: c.padding, maxZoom: c.maxZoom});
+            const {html} = await renderFirstView({style: c.style ?? style, ...c.bounds ? {bounds: c.bounds} : {center, zoom: c.zoom ?? zoom}, width: 800, height: 400, viewPadding: c.padding, maxZoom: c.maxZoom});
             out[name] = await page.evaluate(async ([entry, html, c, given, center, zoom, dot]) => {
                 document.body.replaceChildren();
                 history.replaceState(null, '', location.pathname + (c.hash ?? ''));
@@ -9953,7 +9956,7 @@ for (const entry of ['main API', 'maplibre-compat']) {
                 size(c.size);
                 if (!c.bare) el.innerHTML = html;
                 const main = entry === 'main API', lib = await import(main ? '/dist/map-jr-gl.js' : '/dist/map-jr-gl-maplibre-compat.js');
-                const camera = c.own ? {} : {center, zoom}, rest = {style: c.style ?? given, ...c.maxZoom && {maxZoom: c.maxZoom}, ...c.hash && {hash: true}, ...c.padding && {padding: c.padding}};
+                const camera = c.own ? {} : c.bounds ? {bounds: c.bounds} : {center, zoom: c.zoom ?? zoom}, rest = {style: c.style ?? given, ...c.maxZoom && {maxZoom: c.maxZoom}, ...c.minZoom && {minZoom: c.minZoom}, ...c.hash && {hash: true}, ...c.padding && {padding: c.padding}};
                 const description = {...rest, initialView: camera, attribution: false};
                 const map = main ? lib.createMap(el, description) : new lib.Map({...rest, ...camera, container: el, attributionControl: false});
                 const zoomNow = () => main ? map.state.get().view.zoom : map.getZoom(), bounds = () => main ? map.state.get().view.bounds + '' : map.getBounds().toArray() + '';
@@ -9977,7 +9980,7 @@ for (const entry of ['main API', 'maplibre-compat']) {
         }
         const near = (a, b) => Math.abs(a - b) < 1e-6;
         check(`ssr with center and zoom (${entry}): the map starts at the view of the first view at each size of the element, and an update and a new size after the hand-off keep it (#5105)`,
-            Object.entries(cases).every(([k, c]) => out[k].loaded && near(out[k].zoom, c.want) && (c.maxZoom || c.hash || out[k].off <= 2)) && near(out.larger.start, zoom + more) && out.none.start === zoom
+            Object.entries(cases).every(([k, c]) => out[k].loaded && near(out[k].zoom, c.want) && (c.maxZoom || c.minZoom || c.hash || out[k].off <= 2)) && near(out.larger.start, zoom + more) && out.none.start === zoom
             && (entry !== 'main API' || near(out.larger.updated, zoom + more)) && out.larger.resized && near(out.larger.kept, zoom + more), JSON.stringify(out));
     } catch (e) { check(`ssr with center and zoom (${entry}): the test run was completed (#5105)`, false, String(e.message).split('\n')[0]); }
     await page.close();
