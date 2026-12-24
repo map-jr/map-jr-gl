@@ -201,8 +201,8 @@ const view = ref({center: [-73.995, 40.72], zoom: 11.5});
 </template>
 ```
 
-Use `v-model:view` to read the view, and call `moveTo` on the ref of the component to move the map. A move with `moveTo`
-can be animated, and it also works when the map returns to a view that it had before.
+Set a field of the ref, such as `view.zoom = 11.5`, to move the map without an animation. For a move with an animation,
+call `moveTo` on the ref of the component.
 
 ## Render the first view on the server
 

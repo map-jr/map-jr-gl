@@ -324,7 +324,7 @@ for (const renderer of renderers) {
         const held = await page.evaluate(() => { const t = window.t; t.stops.forEach(f => f()); const now = t.host.state.get().view.center; return {before: t.before, now}; });
         check(`[${renderer}] listen: preventDefault() of a mousedown stops the drag`, held.before[0] === held.now[0] && held.before[1] === held.now[1], JSON.stringify(held));
 
-        // 2. The view: the map reports each change; a view that it reported is not applied again; another view moves the map.
+        // 2. The view: the map reports each change; an echo is not applied again; another view moves the map.
         const view = await page.evaluate(async () => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms));
             t.host.moveTo({zoom: 15, duration: 300});
@@ -336,24 +336,68 @@ for (const renderer of renderers) {
             t.host.update(t.spec = {...t.spec, view: old}); // a late echo: a view of the latest movement, passed after its end
             await wait(300);
             const afterEcho = t.host.state.get().view.zoom, echoSaid = said();
-            // A view of an earlier movement is a stored view: the map ignores it and warns once.
+            // After another movement whose last view the application gives back, the object of an earlier view is ignored with one warning, and a copy of it moves the map (#5091).
             t.host.moveTo({zoom: 14.5, duration: 300});
             for (let i = 0; i < 100 && !(Math.abs(t.host.state.get().view.zoom - 14.5) < 1e-6 && !t.host.state.get().moving); i++) await wait(100);
             await wait(300);
+            t.host.update(t.spec = {...t.spec, view: t.views.at(-1)});
             t.host.update(t.spec = {...t.spec, view: last});
             await wait(300);
+            const stored = t.host.state.get().view.zoom;
+            t.host.update(t.spec = {...t.spec, view: t.views.at(-1)});
             t.host.update(t.spec = {...t.spec, view: last});
             await wait(100);
-            const storedSaid = said(), stored = t.host.state.get().view.zoom;
+            const storedSaid = said();
+            t.host.update(t.spec = {...t.spec, view: t.views.at(-1)});
+            t.host.update(t.spec = {...t.spec, view: {...last}});
+            for (let i = 0; i < 80 && t.host.state.get().view.zoom !== 15; i++) await wait(100);
+            const copied = t.host.state.get().view.zoom;
             console.warn = warn;
             t.host.update(t.spec = {...t.spec, view: {center: [-74.0, 40.71], zoom: 13.5, bearing: 20, pitch: 0}});
             for (let i = 0; i < 80 && t.host.state.get().view.zoom !== 13.5; i++) await wait(100); // (a slow machine)
             await wait(300);
             const s = t.host.state.get().view;
-            return {reported, last: last?.zoom, afterEcho, echoSaid, storedSaid, stored, moved: [s.zoom, s.bearing, +s.center[0].toFixed(3)], zoomEvents: t.seen.filter(x => x === 'zoom').length};
+            return {reported, last: last?.zoom, afterEcho, echoSaid, storedSaid, stored, copied, moved: [s.zoom, s.bearing, +s.center[0].toFixed(3)], zoomEvents: t.seen.filter(x => x === 'zoom').length};
         });
-        check(`[${renderer}] the view: changes are reported, a reported view is not applied again and warns once in the development build for a stored view and not for a late echo (#1190), a new view moves the map`,
-            view.reported >= 2 && view.last === 15 && view.afterEcho === 15 && view.echoSaid === 0 && view.storedSaid === 1 && view.stored === 14.5 && view.moved.join() === '13.5,20,-74' && view.zoomEvents >= 2, JSON.stringify(view));
+        check(`[${renderer}] the view: changes are reported, the object of a reported view is not applied again and warns once in the development build for a stored view and not for a late echo (#1190), a copy of a stored view (#5091) and a new view move the map`,
+            view.reported >= 2 && view.last === 15 && view.afterEcho === 15 && view.echoSaid === 0 && view.storedSaid === 1 && view.stored === 14.5 && view.copied === 15 && view.moved.join() === '13.5,20,-74' && view.zoomEvents >= 2, JSON.stringify(view));
+
+        // 2 (continued). An application that gives each view back, at once or 400 ms later, as the object that it got or as a copy. A late echo moves nothing, also after two
+        // jumps that ended before the first echo came (#1190). A button that sets the first view again moves the map, right after the movement too, and no echo takes it back (#5091).
+        for (const [delay, copies] of [[0, false], [0, true], [400, false], [400, true]]) {
+            const owned = await page.evaluate(async ([renderer, delay, copies]) => {
+                const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms));
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+                const first = {center: [-74.0065, 40.7085], zoom: 13};
+                let view = first, waiting = 0, changed = 0;
+                const describe = () => ({style: {version: 8, sources: {}, layers: []}, view, renderer, attribution: false, onViewChange: v => {
+                    const give = () => { view = copies ? {...v} : v; host.update(describe()); };
+                    changed = performance.now();
+                    if (delay) { waiting++; setTimeout(() => { waiting--; changed = performance.now(); give(); }, delay); } else give();
+                }});
+                const host = t.lib.createMap(el, describe());
+                let jumps = 0;
+                const jump = host._map.jumpTo; host._map.jumpTo = (...a) => { jumps++; return jump.apply(host._map, a); };
+                const zoom = () => host.state.get().view.zoom, until = async test => { for (let i = 0; i < 400 && !test(); i++) await wait(50); };
+                // (No echo waits, and nothing has changed for a time: a map that goes back and forth never gets here.)
+                const settled = async () => { await until(() => !waiting && !host.state.get().moving && performance.now() - changed > 600); return !waiting && zoom(); };
+                await host.once('load'); await settled();
+                host.moveTo({zoom: 14, duration: 300}); await until(() => zoom() === 14 && !host.state.get().moving);
+                host.moveTo({zoom: 15}); await until(() => zoom() === 15);
+                host.moveTo({zoom: 16}); await until(() => zoom() === 16);
+                const out = {followed: await settled(), pulled: jumps - 2};
+                view = {...view, ...first}; host.update(describe()); await until(() => zoom() === 13);
+                out.returned = await settled();
+                // (The slow application still waits for most of the echoes of this movement when the button sets the view.)
+                host.moveTo({zoom: 14, duration: 300}); await until(() => zoom() === 14 && !host.state.get().moving && view.zoom !== 13);
+                jumps = 0; view = {...view, ...first}; host.update(describe()); await until(() => zoom() === 13);
+                out.soon = await settled(); out.applied = jumps; out.given = view.zoom;
+                host.destroy(); el.remove();
+                return out;
+            }, [renderer, delay, copies]);
+            check(`[${renderer}] an application that gives ${copies ? 'a copy of ' : ''}each view back ${delay ? delay + ' ms later' : 'at once'}: an echo moves nothing (#1190), and an earlier view that it sets moves the map (#5091)`,
+                JSON.stringify(owned) === JSON.stringify({followed: 16, pulled: 0, returned: 13, soon: 13, applied: 1, given: 13}), JSON.stringify(owned));
+        }
 
         // 2 (continued). The state says `moving: true` and `idle: false` when `moveTo()` returns with a duration, before the engine reports (#4060). Two maps on one page do not share it.
         const early = await page.evaluate(async () => {

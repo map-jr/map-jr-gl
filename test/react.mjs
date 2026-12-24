@@ -197,6 +197,18 @@ try {
     check('browser: useMapState with a selector that returns a new object renders once for each change and keeps the tree (#1263)', model.object?.text === '15.0' && model.object.renders <= model.object.zooms + 1, JSON.stringify(model.object));
     check('browser: the view follows the map and moves it; useMapState, controls, overlays and markers follow React', model.followed === 15 && model.shown === '15.0' && model.controls === 2 && model.moved === 14 && model.pinOk && model.tip && model.pinMoved
         && model.closed === 1 && model.tipGone && model.views > 1 && model.before === 1 && model.after === 0, JSON.stringify(model));
+    // A button that sets the view back to the zoom before a movement, in a copy of the last view (#5091).
+    const back = await page.evaluate(async () => {
+        const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), host = t.map.current, zoom = () => host.state.get().view.zoom, until = async test => { for (let i = 0; i < 100 && !test(); i++) await wait(100); };
+        host.moveTo({zoom: 15, duration: 200});
+        await until(() => t.view.zoom === 15 && !host.state.get().moving);
+        const away = zoom();
+        t.setView({...t.view, zoom: 14});
+        await until(() => zoom() === 14);
+        await wait(300);
+        return {away, zoom: zoom(), state: t.view.zoom};
+    });
+    check('browser: a copy of the view with the zoom from before a movement moves the map (#5091)', back.away === 15 && back.zoom === 14 && back.state === 14, JSON.stringify(back));
     // A MapOverlay with no content shows the default pin, in the color of the prop `color`, with its tip at the position.
     const defaultPin = await page.evaluate(async () => {
         const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), host = t.map.current, frame = document.getElementById('frame').getBoundingClientRect();

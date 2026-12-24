@@ -1399,7 +1399,19 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // The views that the map reported a short time ago. An application that owns the view gives them back, often some
     // frames later; they are not applied again, or the map would go back while the user moves it.
     const reported: View[] = [];
-    let run = 0, fresh = false; // the number of the last views of `reported` that belong to the latest movement (#1190)
+    // The objects that the application got. (`onViewChange` gets a copy: Vue changes a field of its view in place, #5091.)
+    const ours = new WeakSet<object>();
+    // `run`: the number of the last views of `reported` that can still come back as a late echo (#1190). The echoes come in the
+    // order of the reports, so an echo ends the wait for the views before it. In an application that has given no view back
+    // (`echoes`), only the views of the latest movement can.
+    let run = 0, fresh = false, echoes = false;
+    const report = (view: View) => {
+        reported.push(view); run++;
+        if (reported.length > 60) reported.shift();
+        const copy: View = {...view, center: [...view.center]};
+        ours.add(view).add(copy);
+        return copy;
+    };
     const waiting = new Set<() => void>(); // the promises of `once` that wait for an event
     let now = spec, alive = true, pointer: {x: number; y: number} | null = null, asking = false;
     // The ids of the layers of `interactiveLayers`, and whether a feature belongs to a draggable entry (#4875).
@@ -1426,11 +1438,11 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         // (A move that only follows a live point keeps the map idle, #1870.)
         const idle = map._followMoving && state.get().idle;
         if (same(view, state.get().view) && view.bounds + '' === state.get().view.bounds + '') return state.set({moving, idle});
-        if (fresh) { run = 0; fresh = false; }
-        reported.push(view); run++;
-        if (reported.length > 60) reported.shift();
+        if (fresh && !echoes) run = 0;
+        fresh = false;
+        const copy = report(view);
         state.set({view, moving, idle});
-        now.onViewChange?.(view);
+        now.onViewChange?.(copy);
     };
     map.on('movestart', () => { early = false; fresh = true; moved(true); });
     map.on('move', () => moved(true));
@@ -1439,10 +1451,9 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // The first view is reported once, after `createMap` has returned, unless a move has reported a view before (#1135).
     queueMicrotask(() => {
         if (!alive || reported.length) return;
-        const view = viewOf();
-        reported.push(view);
+        const view = viewOf(), copy = report(view);
         state.set({view});
-        now.onViewChange?.(view);
+        now.onViewChange?.(copy);
     });
 
     // A feature with no id is the same as the one before when its geometry type, its first position and its properties are
@@ -1735,10 +1746,17 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         }
         // (Before the view: a view past the antimeridian is constrained by the new setting.)
         if ((next.renderWorldCopies ?? true) !== (before?.renderWorldCopies ?? true) && before) { map.setRenderWorldCopies(next.renderWorldCopies ?? true); map.jumpTo({}); }
-        if (next.view && !same(next.view, before?.view) && before) {
-            if (!reported.some(v => same(next.view, v))) map.jumpTo(next.view);
-            // (A view that the map reported is not applied. A view of the latest movement can be a late echo of a slow application, so only a view of an earlier movement is a stored view: #1190.)
-            else if (__DEV__ && !state.get().moving && !same(next.view, state.get().view) && !(run && reported.slice(-run).some(v => same(next.view, v)))) check(1190);
+        if (next.view && before && next.view !== before.view) {
+            const {view} = next, known = same(view, before.view), late = reported.findIndex((v, i) => i >= reported.length - run && same(view, v));
+            // (A render can pass the view of the application again: only `bounds` shows that it is from a report.)
+            if (late >= 0 && (echoes || !known || 'bounds' in view)) { echoes = true; run = reported.length - 1 - late; }
+            // An echo is not applied: a view that the map waits for, a view of the map during a movement, or the object that the map
+            // reported. Another earlier view is a new value (#5091).
+            if (!known && late < 0) {
+                const {moving, view: at} = state.get();
+                if (!(moving || ours.has(view)) || !reported.some(v => same(view, v))) map.jumpTo(view);
+                else if (__DEV__ && (echoes || !moving) && !same(view, at)) check(1190);
+            }
         }
         if ((next.loadingGrid ?? true) !== (before?.loadingGrid ?? true) && before) map.setLoadingGrid(next.loadingGrid ?? true);
         if ((next.scaleFactor ?? 1) !== (before?.scaleFactor ?? 1) && before) map.setScaleFactor(next.scaleFactor ?? 1);

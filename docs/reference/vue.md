@@ -90,8 +90,8 @@ when [`colorScheme`](description.md#colorscheme-and-oncolorschemechange) changes
 
 ### `view`
 
-Use `v-model:view` to keep the current view in a ref. To move the map with an animation, or to return to an earlier
-view, call [`moveTo`](map.md#moveto) on the [template ref](#the-template-ref):
+Use `v-model:view` to keep the current view in a ref. To move the map with an animation, call
+[`moveTo`](map.md#moveto) on the [template ref](#the-template-ref):
 
 ```vue
 <script setup>

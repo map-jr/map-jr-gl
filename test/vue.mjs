@@ -296,6 +296,19 @@ try {
     });
     check('browser: the prop projection sets the projection of the map, and null gives back that of the style', JSON.stringify(projected) === JSON.stringify({on: 'globe', off: 'none', events: ['globe', 'mercator']}), JSON.stringify(projected));
     check('browser: v-model:view follows the map and moves it; the points of data, the layers and the images follow their props', model.image && !model.imageAfter && model.followed === 15 && model.moved === 13.5 && model.field === 14.2 && model.views > 2 && model.pushed === 1 && model.replaced === '0,1' && model.before === 1 && model.after === 0, JSON.stringify(model));
+    // A button that sets a field of v-model:view back to its value before a movement: the ref holds the object of the last report, which Vue changes in place, so the zoom
+    // is read from the camera (#5091).
+    const back = await page.evaluate(async () => {
+        const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), host = t.map.value, zoom = () => host._map.getZoom(), until = async test => { for (let i = 0; i < 100 && !test(); i++) await wait(100); };
+        host.moveTo({zoom: 15, duration: 200});
+        await until(() => t.view.value.zoom === 15 && !host.state.get().moving);
+        const away = zoom();
+        t.view.value.zoom = 14.2;
+        await until(() => zoom() === 14.2);
+        await wait(300);
+        return {away, zoom: zoom(), ref: t.view.value.zoom, state: host.state.get().view.zoom};
+    });
+    check('browser: a field of v-model:view set back to its value before a movement moves the map (#5091)', back.away === 15 && back.zoom === 14.2 && back.ref === 14.2 && back.state === 14.2, JSON.stringify(back));
     // A component without the prop terrain gives `undefined` to the description, which keeps the terrain of the style; `null` would make the map flat (#1104).
     const unsetTerrain = await page.evaluate(() => { const d = t.map.value.description; return d.terrain === undefined ? 'undefined' : JSON.stringify(d.terrain); });
     check('browser: without the prop terrain, the description has terrain undefined, so the map keeps the terrain of the style (#1104)', unsetTerrain === 'undefined', unsetTerrain);
