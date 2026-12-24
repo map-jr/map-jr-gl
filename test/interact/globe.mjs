@@ -681,22 +681,25 @@ export default async function globe({page, mode, workerCan}) {
             const held = new Promise(r => release = r);
             await own.route('**/held-5156.json', async r => { await held; await r.fulfill({json: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}}).catch(() => {}); });
             await own.goto(`${origin}/blank-5156.html`);
-            // (One tile worker, and in the worker mode one more worker for the engine.)
-            const all = mode === 'worker' && workerCan ? 2 : 1;
-            const late = await own.evaluate(async ([mode, all]) => {
-                let started = 0;
-                window.Worker = class extends Worker { constructor(...a) { super(...a); this.addEventListener('message', e => { if (e.data?.type === 'hello') started++; }); } };
+            // (One tile worker, and one more worker for the engine where the page can give a canvas to a worker. That worker
+            // starts also where it cannot use WebGL, as in WebKit on Linux, and the map then draws on the main thread, #5199.
+            // `imported` counts the workers that ran the script: importScriptInWorkers also resolves when it asked none.)
+            const late = await own.evaluate(async mode => {
+                const all = mode === 'worker' && 'transferControlToOffscreen' in HTMLCanvasElement.prototype && typeof OffscreenCanvas !== 'undefined' ? 2 : 1;
+                let started = 0, imported = 0;
+                window.Worker = class extends Worker { constructor(...a) { super(...a); this.addEventListener('message', e => { if (e.data?.type === 'hello') started++; if (e.data?.imported && !e.data.error) imported++; }); } };
                 const {configure, createMap, importScriptInWorkers} = await import('/dist/map-jr-gl.js');
                 configure({tileWorkers: 1});
                 window.lateMap = createMap('map', {renderer: mode, style: '/held-5156.json'});
                 for (let i = 0; i < 400 && started < all; i++) await new Promise(r => setTimeout(r, 50));
                 const script = URL.createObjectURL(new Blob(['self.setProjectionHandler(() => null);'], {type: 'text/javascript'}));
-                return {started, script: await importScriptInWorkers(script).then(() => 'ran', e => String(e.message))};
-            }, [mode, all]).catch(e => ({error: String(e)}));
+                const ran = await importScriptInWorkers(script).then(() => 'ran', e => String(e.message));
+                return {all, started, imported, script: ran};
+            }, mode).catch(e => ({error: String(e)}));
             release();
             await own.close();
             check(`[${mode}] importScriptInWorkers runs its script in tile workers that started before the code of projections loaded and have no map yet (#5156)`,
-                late.started === all && late.script === 'ran', JSON.stringify(late));
+                late.started === late.all && late.imported === 1 && late.script === 'ran', JSON.stringify(late));
         }
         // A projection of addProjection without a tile grid (#2825), Mollweide in meters with the radius of proj4, on a page
         // of its own (the registry is per page). The map renders in the mode that it asks for: in a worker, the handler of a
