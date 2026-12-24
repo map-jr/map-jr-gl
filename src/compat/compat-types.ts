@@ -250,7 +250,7 @@ export type ProjectionSpecification = {
 };
 export type SourceSpecification = {type: string; [key: string]: unknown};
 export type TerrainSpecification = {source: string; exaggeration?: number};
-export type LightSpecification = {anchor?: PropertyValueSpecification<'map' | 'viewport'>; position?: PropertyValueSpecification<[number, number, number]>; color?: PropertyValueSpecification<string>; intensity?: PropertyValueSpecification<number>};
+export type LightSpecification = {anchor?: PropertyValueSpecification<'map' | 'viewport'>; position?: PropertyValueSpecification<[number, number, number]>; color?: PropertyValueSpecification<string>; intensity?: PropertyValueSpecification<number>; 'ambient-color'?: PropertyValueSpecification<string>; 'ambient-intensity'?: PropertyValueSpecification<number>};
 /**
  * The sky of a style: the gradient above the horizon, the fog on the ground and the atmosphere of the globe, as in the
  * style specification, and `space-color`, `star-intensity` and `milky-way-intensity` for space and the stars around the

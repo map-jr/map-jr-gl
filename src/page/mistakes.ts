@@ -73,7 +73,6 @@ texts[2412] = (gesture, wrongValue) => `interactive: ${wrongValue ? `the value o
 texts[3244] = (field, why) => `${field}: ${why}`;
 texts[14357] = (layer, property) => `${layer}: "${property}" has no effect, because the layer draws a source with the option "live", whose icons are drawn without collision. Remove "${property}" from the layer, or use a source without "live" for this layer if its icons must avoid other symbols.`;
 texts[4498] = (layer, property) => `${layer}: "${property}" has no effect: the map does not draw ambient occlusion yet (#4498). Remove the property.`;
-texts[5191] = property => `light: "${property}" has no effect: the map does not draw a separate ambient light yet (#5191). Remove the property.`;
 texts[5193] = layer => `${layer}: "heatmap-geometry-mode" has no effect: the map draws each vertex as a point (#5193). Remove the property.`;
 texts[4499] = () => 'light: "shadow-intensity" has no effect: the map does not draw shadows yet (#4499). Remove the property.';
 texts[1692] = layer => `${layer}: "symbol-avoid-edges" has no effect, as in MapLibre GL JS, which does not read it. Remove the property.`;
@@ -503,7 +502,7 @@ function checkValue(where: string, v: any, c: string, found: (where: string, why
 /** The properties of `sky`, `light`, `transition` and `terrain` of the style specification, each with its code for `checkValue`. */
 const rootValues = {
     sky: 'sky-color c "#88c6fc"|horizon-color c "#ffffff"|fog-color c "#ffffff"|fog-ground-blend n0,1 0.5|horizon-fog-blend n0,1 0.8|sky-horizon-blend n0,1 0.5|atmosphere-blend n0,1 0.8|space-color c "rgba(0,0,0,0)"|star-intensity n0,1 0|milky-way-intensity n0,1 0',
-    light: 'anchor emap,viewport "map"|position a3 [1.5,90,80]|color c "#ffffff"|intensity n0,1 0.5',
+    light: 'anchor emap,viewport "map"|position a3 [1.5,90,80]|color c "#ffffff"|intensity n0,1 0.5|ambient-color c "#334466"|ambient-intensity n0,1 0.5',
     transition: 'duration !n0, 300|delay !n0, 0',
     terrain: 'source !S "dem"|exaggeration n0, 1.5',
 };
@@ -684,7 +683,6 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
             for (const k in v) {
                 const [, code, example] = spec.find(e => e[0] === k) ?? [];
                 if (f === 'light' && k === 'shadow-intensity') { warn(4499); continue; }
-                if (f === 'light' && k.startsWith('ambient-')) { warn(5191, k); continue; }
                 if (!code) warn(3244, f, `"${k}" is not a property of "${f}". The map keeps it in its style as written and does not read it. Write one of ${names}.`);
                 else checkValue(k, v[k], code, (_, why) => warn(3244, f, `"${k}": ${why}. The map keeps the value in its style as written. Write for example {"${k}": ${example}}.`));
             }

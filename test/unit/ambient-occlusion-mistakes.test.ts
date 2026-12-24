@@ -1,6 +1,6 @@
 // The `fill-extrusion-ambient-occlusion-*` properties and the light property `shadow-intensity` of the style specification
-// 27.3.0, `heatmap-geometry-mode` of 27.5.0 and the ambient light of 27.6.0 are accepted and not drawn. The development build
-// says so once (#4498, #4499, #5193, #5191).
+// 27.3.0 and `heatmap-geometry-mode` of 27.5.0 are accepted and not drawn. The development build says so once (#4498, #4499,
+// #5193). The ambient light of 27.6.0 is drawn (#5191).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {check, type Checked} from '../../src/page/mistakes.ts';
@@ -32,10 +32,13 @@ test('light.shadow-intensity: the main API warns once that it has no effect', ()
     assert.deepEqual(warnings, ['[map-jr-gl] E4499 light: "shadow-intensity" has no effect: the map does not draw shadows yet (#4499). Remove the property.']);
 });
 
-test('light.ambient-color and light.ambient-intensity: the main API warns once for each that it has no effect', () => {
+test('light.ambient-color and light.ambient-intensity are drawn: no warning, and a wrong value gets the message of a root value (#5191)', () => {
     const base = {style: {version: 8, sources: {}, layers: []}};
-    const warnings = run(c => { check(c, 2, {...base, light: {'ambient-color': '#00f', 'ambient-intensity': 0.5}}); check(c, 2, {...base, light: {'ambient-color': '#0f0', 'ambient-intensity': 0.5}}); });
-    assert.deepEqual(warnings, ['ambient-color', 'ambient-intensity'].map(k => `[map-jr-gl] E5191 light: "${k}" has no effect: the map does not draw a separate ambient light yet (#5191). Remove the property.`));
+    assert.deepEqual(run(c => check(c, 2, {...base, light: {'ambient-color': '#00f', 'ambient-intensity': ['interpolate', ['linear'], ['zoom'], 10, 0, 16, 1]}})), []);
+    const warnings = run(c => check(c, 2, {...base, light: {'ambient-color': 'no color', 'ambient-intensity': 2}}));
+    assert.equal(warnings.length, 2);
+    assert.match(warnings[0], /E3244 light: "ambient-color": color expected, "no color" found/);
+    assert.match(warnings[1], /E3244 light: "ambient-intensity": 2 is greater than the maximum value 1/);
 });
 
 test('heatmap-geometry-mode: the main API warns once for each layer whose mode is not point, the default', () => {
