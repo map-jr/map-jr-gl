@@ -16,7 +16,7 @@ test('consecutive road layers between labels cost one break in the labels, and p
     const empty = () => {};
     const renderer = Object.assign(Object.create(GLRenderer.prototype), {
         canvas: {}, gl: {enable: empty, blendFunc: empty, viewport: empty, clearColor: empty, clear: empty, activeTexture: empty, bindVertexArray: empty},
-        linkNew: empty, dropRamps: empty, drawSky: empty, drawIcons: empty,
+        linkNew: empty, dropRamps: empty, drawIcons: empty,
         iconQuads(_labels: unknown, _custom: unknown, _icon: unknown, _s: unknown, cuts: number[], at: number[]) { at.push(...cuts.map(() => 0)); return []; },
         textQuads: () => [],
         drawLayers(...args: any[]) {
