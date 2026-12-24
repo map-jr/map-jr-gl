@@ -53,7 +53,7 @@ export default async function drawing({page, mode}) {
                 const ml = lib === 'ml', mod = await import(ml ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
                 if (ml) mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
                 const el = window.fog5190El = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:400px;z-index:1000;background:#fff'}));
-                const {globe, wide, model, ...camera} = view, [lng, lat] = camera.center, u = 90 / 2 ** camera.zoom;
+                const {globe, wide, model, later, ...camera} = view, [lng, lat] = camera.center, u = 90 / 2 ** camera.zoom;
                 const square = (x, y, w) => ({type: 'geojson', data: {type: 'Polygon', coordinates: [[[x, y], [x + w, y], [x + w, y + w], [x, y + w], [x, y]]]}});
                 const style = {version: 8, ...globe && {projection: {type: globe}}, sky: {'sky-color': '#199ef3', 'horizon-color': '#f0f8ff', 'fog-color': '#ff8800', 'fog-ground-blend': fog ? 0.2 : 1, 'horizon-fog-blend': 0.6},
                     sources: {tower: square(lng - u / 2, lat + u, u / 2), field: wide ? square(lng - 80 * u, lat - 80 * u, 160 * u) : square(lng + u / 2, lat, u)}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#cfe8c0'}},
@@ -61,6 +61,8 @@ export default async function drawing({page, mode}) {
                 const map = window.fog5190 = new mod.Map({container: el, style, attributionControl: false, maxPitch: 85, ...ml ? {} : {renderer}, ...camera});
                 const settled = () => new Promise(r => { map.once('idle', () => r(true)); setTimeout(() => r(false), 30000); });
                 let idle = await settled();
+                // (A `setSky` with one property: the fog keeps the other ones, #5229.)
+                if (later && idle) { map.setSky(later); idle = await settled(); }
                 // (A '3d' custom layer before the layer `model.before`: a wall at `model.at` that draws with the prelude of each library.)
                 if (model && idle) {
                     const x = l => (180 + l) / 360, y = l => (180 - 180 / Math.PI * Math.log(Math.tan(Math.PI / 4 + l * Math.PI / 360))) / 360;
@@ -105,6 +107,10 @@ export default async function drawing({page, mode}) {
                 const ml = await fogShot('ml', view, true);
                 fogs[name] = {off: apart(ml, await fogShot('mjr', view, true)), fog: apart(ml, await fogShot('ml', view, false))};
             }
+            {
+                const view = {center: [0, 0], zoom: 12, pitch: 75}, later = {'fog-ground-blend': 0.5}, ml = await fogShot('ml', {...view, later}, true);
+                fogs.setSky = {off: apart(ml, await fogShot('mjr', {...view, later}, true)), before: apart(ml, await fogShot('ml', view, true))};
+            }
             // A '3d' custom layer before the last ground layer stays clear of the fog, with a building below it and above it.
             for (const [name, before] of [['model', 'field'], ['modelUnderBuilding', 'tower']]) {
                 const view = {center: [0, 0], zoom: 12, pitch: 75, model: {before, at: [-1.2, 0.4, 2, 90000]}};
@@ -116,7 +122,7 @@ export default async function drawing({page, mode}) {
             fogs.sphere = {off: apart(await fogShot('mjr', globe, true), await fogShot('mjr', {...globe, model: {before: 'field', at: [0, 0.01, -60, 0]}}, true))};
         } catch (e) { fogs.error = String(e); }
         check(`[${mode}] sky: the fog without 3D terrain, flat and on the globe, is that of MapLibre GL JS (#5190)`,
-            !fogs.error && ['flat', 'turned', 'globe', 'near'].every(k => fogs[k].fog > 10 && fogs[k].off < 2) && fogs.model.off < 1 && fogs.modelUnderBuilding.off < 1 && fogs.sphere.off < 0.1, JSON.stringify(fogs));
+            !fogs.error && ['flat', 'turned', 'globe', 'near'].every(k => fogs[k].fog > 10 && fogs[k].off < 2) && fogs.setSky.off < 1 && fogs.setSky.before > 5 && fogs.model.off < 1 && fogs.modelUnderBuilding.off < 1 && fogs.sphere.off < 0.1, JSON.stringify(fogs));
     }
     // #3945: the compat entry draws no grid on the tiles that have not arrived (the tiles of `v` never answer), unless
     // `setLoadingGrid(true)` or the option `loadingGrid` turns it on. The map is never idle, so `toBlob` would wait: the map
