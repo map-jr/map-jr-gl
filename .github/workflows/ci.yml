@@ -58,7 +58,7 @@ jobs:
             {"part": "interact-main-slow", "renderer": "main", "suites": "\"test/interact.mjs .cache/shots --area=compat-camera,camera-events,style-and-errors --floor=138\"", "timeout": 22},
             {"part": "interact-worker", "renderer": "worker", "suites": "\"test/interact.mjs .cache/shots\"", "timeout": 30},
             {"part": "host-main", "renderer": "main", "suites": "test/host.mjs", "timeout": 74},
-            {"part": "host-worker", "renderer": "worker", "suites": "test/host.mjs test/vue.mjs test/element.mjs test/react.mjs test/loading.mjs", "timeout": 38}
+            {"part": "host-worker", "renderer": "worker", "suites": "test/host.mjs test/vue.mjs test/element.mjs test/react.mjs test/loading.mjs", "timeout": 53}
           ]
           EOF
           if [ "$ON_DEMAND" = render ]; then echo "matrix=$(jq -c . parts.json)" >> "$GITHUB_OUTPUT"; echo "browser=false" >> "$GITHUB_OUTPUT"; echo "render=true" >> "$GITHUB_OUTPUT"; echo "render: true (the label run: render)" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
@@ -129,7 +129,9 @@ jobs:
   # rerun of host.mjs took 25.7 to 29.4 minutes in 17 runs (the run of #4633 took 31.0 and was cancelled at the limit, so
   # it is taken as 31.1), and without a rerun it took at most 20.3. The rerun of host.mjs takes 9.9 to 11.7 minutes, and
   # the setup at most 1.5. The limit of host-worker is the longest run with one rerun plus 20 percent: 31.1 * 1.2 = 37.3,
-  # which is 38 minutes. For the other parts, the setup (the job without that step)
+  # which was 38 minutes. In the 60 runs of the merge queue of 2026-12-23 and 2026-12-24, a run without a rerun took at
+  # most 28.9 minutes, of which host.mjs took at most 14.5, and a run was cancelled at the limit, so the limit is
+  # (28.9 + 14.5) * 1.2 = 52.1, which is 53 minutes (#5261). For the other parts, the setup (the job without that step)
   # took at most 1.3 minutes in the runs of 2026-12-03 and 2026-12-04 (at most 1.6 in the runs of 2026-12-15); two runs have an outlier in the install of the browser (6.2 and 12.4), which the limits do not cover.
   # The limit of host-main was set from 17.1 minutes and cancelled 15 runs of 2026-12-09 to 2026-12-11 that ran host.mjs
   # again (#4329). From the 218 runs of CI on main and in the merge queue since 2026-12-04, the step takes a median of 21.7
