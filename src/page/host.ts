@@ -1758,8 +1758,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             // (A changed `sky`, `light` or `transition` goes to the style that the map has, without a new style. Before the
             // style has loaded, `restyle` puts the field of the last description into it; #4136.)
             if (styled && before) for (const k of ROOT) if (differ(next[k], before[k])) map.setStyleRoot(k, rootOf(next, k));
-            // (A changed `sprite` goes to `setSprite`, which loads the sprite files only, as the diff of MapLibre GL JS does; #1194.)
-            if (before && differ(next.sprite, before.sprite)) { state.set({idle: false}); map.setSprite(sprites(next.sprite)); }
+            // (A changed `sprite` goes to `setStyleRoot`, which loads the sprite files only, as the diff of MapLibre GL JS does; #1194.)
+            if (before && differ(next.sprite, before.sprite)) { state.set({idle: false}); map.setStyleRoot('sprite', sprites(next.sprite)); }
             // (Layers that went to the map as edits are checked now, as a new style is, and not only when the map is next idle; #1684.)
             // (A new style object that went to the map as edits is checked as a style is: its zoom curves too, #1765. The layers of the description are checked with the style that the map has, so that a `before` that names no layer warns, #1766.)
             if (__DEV__ && before && differ(next.style, before.style)) check(4, styleFor(next.style, styledDark));
