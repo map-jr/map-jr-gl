@@ -55,7 +55,7 @@ rmSync('dist', {recursive: true, force: true});
 mkdirSync('dist', {recursive: true});
 
 /**
- * Makes the shader programs smaller: the GLSL in src/engine/gl.ts, src/engine/terrain.ts, src/geo/globe.ts, src/geo/space.ts, src/engine/layers-more.ts and src/engine/debug-draw.ts keeps its comments and layout
+ * Makes the shader programs smaller: the GLSL in src/engine/gl.ts, src/engine/terrain.ts, src/geo/globe.ts, src/geo/space.ts, src/engine/sky.ts, src/engine/layers-more.ts and src/engine/debug-draw.ts keeps its comments and layout
  * in the source, but the built files do not need them. Whitespace and comments go, a number loses the zeros it does not
  * need (`1.0` is `1.`), and declarations of one type that follow each other become one (`uniform vec4 a,b;`), so the
  * programs stay the same (scripts/minify-shaders.mjs).
@@ -63,7 +63,7 @@ mkdirSync('dist', {recursive: true});
 const shaders = {
     name: 'minify-shaders',
     transform(code, id) {
-        if (!/^(gl|terrain|globe|space|layers-more|debug-draw)\.ts$/.test(srcBase(id))) return null;
+        if (!/^(gl|terrain|globe|space|sky|layers-more|debug-draw)\.ts$/.test(srcBase(id))) return null;
         const edited = new MagicString(code);
         for (const [start, end, text] of minifyShaders(code)) edited.overwrite(start, end, text);
         return withMap(edited, id);

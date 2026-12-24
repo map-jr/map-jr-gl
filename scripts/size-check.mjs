@@ -142,7 +142,7 @@ for (const f of unknownChunks) { ok = false; console.error(`OVER  ${f}: a chunk 
 // A part of src/engine/parts.ts loads on demand, also with the engine on the main thread. An import of a name from its file
 // (a constant, for example) puts the whole chunk into the files that the engine loads up front: the constants of
 // GeoJSON did that with 4.8 KB of geojson.ts until #4837.
-const PART_CHUNK = /^map-jr-gl-(geojson|dem|pmtiles|within|globe|reproject|subdivide|layers-more|engine-query|color-names|mlt|projection-handler|debug-draw|round-corners|roof-shapes|vertical|space|animate)-[\w-]{8}\.js$/;
+const PART_CHUNK = /^map-jr-gl-(geojson|dem|pmtiles|within|globe|reproject|subdivide|layers-more|engine-query|color-names|mlt|projection-handler|debug-draw|round-corners|roof-shapes|vertical|space|sky|animate)-[\w-]{8}\.js$/;
 const staticParts = [...engine].filter(f => PART_CHUNK.test(f));
 for (const f of staticParts) console.error(`FAIL  ${f}: the engine on the main thread imports this part when it loads. Import the names that the engine needs from a file that it loads anyway, and load the part with part() of src/engine/parts.ts.`);
 if (staticParts.length) process.exit(1);
