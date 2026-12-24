@@ -323,12 +323,17 @@ test('globe: frame() is kept while the view is the same and is rebuilt when any 
     const changes: Array<(t: typeof tr) => void> = [
         t => { t.width = 801; }, t => { t.height = 601; }, t => { t.lng += 1; }, t => { t.lat += 1; }, t => { t.zoom += 0.5; },
         t => { t.bearing += 1; }, t => { t.pitch += 1; }, t => { t.elevation = 100; },
+        t => { t.roll = 10; }, t => { t.fov = 1; },
         ...[0, 1, 2, 3].map(i => (t: typeof tr) => { t.padding = t.padding.map((v, j) => j === i ? 50 : v) as typeof t.padding; }),
     ];
     for (const change of changes) {
         const other = make([10, 20], 2, 15, 30), g = globe.frame(other);
         change(other);
         assert.notEqual(globe.frame(other), g, String(change));
+        // The frame is that of a new map with the same view (#5264).
+        const fresh = make([10, 20], 2, 15, 30);
+        change(fresh);
+        assert.deepEqual(globe.frame(other), globe.frame(fresh), String(change));
     }
     // Two transforms keep their own frames.
     assert.notEqual(globe.frame(make([10, 20], 2, 15, 30)), f);
