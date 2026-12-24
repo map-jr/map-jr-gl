@@ -95,7 +95,7 @@ export interface ResolvedStyle { layers: LayerJSON[]; /** The `raster-fade-durat
     flat?: {name: string; pre?: string; glsl: string; d?: string};
     /** The light on buildings (the `light` of the style). */
     light?: Light;
-    /** The sky above the horizon and the fog on 3D terrain (the `sky` of the style). */
+    /** The sky above the horizon and the fog on the ground (the `sky` of the style). */
     sky?: Sky;
     /** The root property `transition` of the style (#960). */
     transition?: {duration?: number; delay?: number};

@@ -225,7 +225,7 @@ export class Map extends CoreMap {
     setLight(light: {anchor?: 'map' | 'viewport'; position?: [number, number, number]; color?: string; intensity?: number}) {
         return this.editStyle(s => { s.light = {...s.light, ...light}; });
     }
-    /** Sets the sky above the horizon and the fog on 3D terrain, or removes them with `null`. */
+    /** Sets the sky above the horizon and the fog on the ground, or removes them with `null`. */
     setSky(sky?: Record<string, unknown> | null) {
         // As in MapLibre GL JS, removing a sky leaves `sky: null` in the style, and removing none changes nothing.
         return this.editStyle(s => { if (sky) s.sky = {...sky}; else if (s.sky !== undefined) s.sky = null; });
