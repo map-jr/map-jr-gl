@@ -1304,7 +1304,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // `held`: a change of the scheme (class, state and global state) that waits for the style of the new scheme (#4113).
     let styledDark = false, latest = spec, held = false, release = () => {};
     const darkOf = (d: Given) => d.colorScheme === 'dark' || d.colorScheme === 'auto' && autoDark(box, d.darkModeSelector);
-    const restyle = (next: Given) => { styled = false; styledDark = darkOf(next); map.setStyle(styleFor(next.style, styledDark) as MapOptions['style'], {transformStyle: (_, style) => {
+    const restyle = (next: Given) => { styled = false; styledDark = darkOf(next); map.setStyle(styleFor(next.style, styledDark) as MapOptions['style'], {...{wholeSky: true}, transformStyle: (_, style) => {
         styled = true;
         // (The old style stays in its old scheme until this one is applied; the new scheme reaches the map in the same step.)
         if (held) { held = false; release(); }
