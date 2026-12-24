@@ -225,13 +225,31 @@ export class Map extends CoreMap {
     setLight(light: {anchor?: 'map' | 'viewport'; position?: [number, number, number]; color?: string; intensity?: number}) {
         return this.editStyle(s => { s.light = {...s.light, ...light}; });
     }
-    /** Sets the sky above the horizon and the fog on 3D terrain, or removes them with `null`. */
+    // MapLibre GL JS draws each value of the sky that a call or a new style with `diff` gave until another replaces it, and
+    // `getSky` returns the object of the last one (#5229). `rawStyle.sky` is what the map draws, `skyGiven` is the object that
+    // was given for the sky `skyDrawn`, and `skyLeft` is what stays of a removed sky.
+    private skyDrawn?: object;
+    private skyGiven?: Record<string, unknown>;
+    private skyLeft?: object;
+    private drawnSky(old: any, sky: Record<string, unknown>) {
+        const given: any = old && this.getSky();
+        // As in MapLibre GL JS, a sky that repeats values of the last one changes nothing, also `getSky`.
+        if (given && Object.keys(sky).every(k => JSON.stringify(sky[k]) === JSON.stringify(given[k]))) return old;
+        this.skyGiven = {...sky};
+        return this.skyDrawn = {...(old || this.skyLeft), ...sky};
+    }
+    private removedSky(old: object) {
+        this.skyLeft = {...old, 'sky-color': 'transparent', 'horizon-color': 'transparent', 'fog-color': 'transparent', 'fog-ground-blend': 1, 'atmosphere-blend': 0};
+    }
+    /** Sets properties of the sky above the horizon and the fog on 3D terrain, or removes them with `null`. */
     setSky(sky?: Record<string, unknown> | null) {
-        // As in MapLibre GL JS, removing a sky leaves `sky: null` in the style, and removing none changes nothing.
-        return this.editStyle(s => { if (sky) s.sky = {...sky}; else if (s.sky !== undefined) s.sky = null; });
+        const unset = sky && Object.keys(sky).find(k => sky[k] == null);
+        if (unset) return this.refused(`E5229 setSky(): "${unset}" has no value. Leave the property out, or give it a value.`);
+        // As in MapLibre GL JS 6.17, removing a sky leaves `sky: null` in the style, and removing none changes nothing.
+        return this.editStyle(s => { if (sky) s.sky = this.drawnSky(s.sky, sky); else if (s.sky !== undefined) { if (s.sky) this.removedSky(s.sky); s.sky = null; } });
     }
     /** The `sky` of the style: `undefined` when the style has none, and `null` after `setSky(null)` removed it. */
-    getSky(): Record<string, unknown> | null | undefined { return this.rawStyle?.sky; }
+    getSky(): Record<string, unknown> | null | undefined { const sky: any = this.rawStyle?.sky; return sky && sky === this.skyDrawn ? this.skyGiven : sky; }
     /** Whether the map has this control. */
     hasControl(control: Control) { return this.controls.has(control); }
     _getUIString(key: string): string | undefined {
@@ -292,7 +310,11 @@ export class Map extends CoreMap {
      * pass `__DEV__ ? text : ''`, so that the production build has no text.
      */
     private mistake(key: string, message: string) {
-        if (this.strict) throw withCode(new Error(__DEV__ ? message : `[map-jr-gl] E90 ${key} has no effect.`));
+        if (this.strict) {
+            // (An error of the constructor leaves the page no map to remove, and the core has started one: its context and its workers end here, #5234. The constructor sets `gesturing` after its last option.)
+            if (!this.gesturing) this.remove();
+            throw withCode(new Error(__DEV__ ? message : `[map-jr-gl] E90 ${key} has no effect.`));
+        }
         if (__DEV__ && !this.warned.has(key)) { this.warned.add(key); console.warn(message); }
     }
     private warned = new Set<string>();
@@ -1035,9 +1057,16 @@ export class Map extends CoreMap {
         // As in MapLibre GL JS 6.17, a new style without `diff` has an image manager of its own: the images that `addImage` added are
         // gone, with no `onRemove()` and no more `render()`, and a layer that uses one fires `styleimagemissing` (#2309).
         if (!diff) for (const name of [...this.imageInputs.keys()]) if (!this.styleImageNames.has(name)) { this.dropAnimated(name, false); super.removeImage(name); }
-        return super.setStyle(style, !this.customs?.size ? {transformStyle: own, diff} : {diff, transformStyle: (previous: any, next: any) => {
-            next = own ? own(previous, next) : next;
-            if (options.diff === false) { this.customs!.clear(); this.customLayers?.forget(); return next; }
+        return super.setStyle(style, {diff, transformStyle: (previous: any, next: any) => {
+            const sky = previous?.sky;
+            next = own ? own(sky ? {...previous, sky: this.getSky()} : previous, next) : next;
+            if (!diff) { this.skyLeft = undefined; this.customs?.clear(); this.customLayers?.forget(); return next; }
+            // (Before the first style, there is nothing to keep. A restyle of the main API, for a map with `plugins`,
+            // replaces the whole sky, as its field `sky` does.)
+            if (!previous || (options as {wholeSky?: boolean}).wholeSky) return next;
+            if (next.sky) next = {...next, sky: this.drawnSky(sky, next.sky)};
+            else if (sky) this.removedSky(sky);
+            if (!this.customs?.size) return next;
             const layers = [...next.layers], ids = new Set(layers.map((l: {id: string}) => l.id));
             previous.layers.forEach((l: any, i: number) => {
                 if (!l.implementation || ids.has(l.id)) return;
@@ -1336,7 +1365,12 @@ export class Map extends CoreMap {
     /** Returns the fields of the light that the style sets, or `{}` when the style has no light. */
     getLight(): {anchor?: string; position?: number[]; color?: string; intensity?: number} { return {...this.rawStyle?.light}; }
     /** The style, as in MapLibre GL JS: without its custom layers. */
-    getStyle() { const style = super.getStyle(); if (style) style.layers = style.layers.filter((l: {type: string}) => l.type !== 'custom'); return style; }
+    getStyle() {
+        const style: any = super.getStyle();
+        if (style) style.layers = style.layers.filter((l: {type: string}) => l.type !== 'custom');
+        if (style?.sky) style.sky = {...this.getSky()};
+        return style;
+    }
     /** Returns the ids of the style layers, from the bottom layer up. */
     getLayersOrder(): string[] { return this.rawStyle?.layers.filter((l: any) => l).map((l: any) => l.id) ?? []; }
     /** Returns the value of a paint property as the style sets it, or `undefined` when the style does not set it. */

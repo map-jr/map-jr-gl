@@ -21,6 +21,68 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
         check('maplibre-compat: map.renderer is undefined before the map has loaded and \'worker\' or \'main\' after (#1222)',
             r.before === 'undefined' && (r.after === 'worker' || r.after === 'main'), JSON.stringify(r));
     }
+    // #5229: setSky and setStyle with `diff` draw each value of the sky that was given until another replaces it, and getSky
+    // returns the object of the last call, as in MapLibre GL JS. The `sky` of the main API, also with `plugins`, replaces it.
+    {
+        const r = await page.evaluate(async renderer => {
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.js'), main = await import('/dist/map-jr-gl.js'), ml = await import('/ml/maplibre-gl.mjs');
+            const sky = {'sky-color': '#0000ff', 'horizon-color': '#00ff00', 'sky-horizon-blend': 0.5};
+            const style = given => ({version: 8, sources: {}, transition: {duration: 0}, ...(given && {sky: given}), layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ff0000'}}]});
+            const element = () => document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const view = {center: [0, 0], zoom: 3, pitch: 80, maxPitch: 85, attributionControl: false};
+            // Three pixels of the sky, over black.
+            const pixels = async blob => {
+                const img = await createImageBitmap(blob), c = new OffscreenCanvas(img.width, img.height), x = c.getContext('2d');
+                x.fillStyle = '#000'; x.fillRect(0, 0, img.width, img.height); x.drawImage(img, 0, 0);
+                return [1, 20, 35].map(y => [...x.getImageData(img.width / 2, y * img.height / 150, 1, 1).data].slice(0, 3).join(',')).join(' ');
+            };
+            const maps = [];
+            for (const [lib, extra] of [[ml, {canvasContextAttributes: {preserveDrawingBuffer: true}}], [compat, {renderer}]]) {
+                const el = element(), map = new lib.Map({container: el, style: style(sky), ...view, ...extra});
+                // (MapLibre GL JS reports the value of undefined as an error, and so does the library.)
+                map.on('error', () => {});
+                await new Promise(res => { map.on('load', res); setTimeout(res, 15000); });
+                maps.push({map, el, draw: async () => pixels(map.toBlob && lib === compat ? await map.toBlob() : await new Promise(res => { map.once('render', () => map.getCanvas().toBlob(res)); map.triggerRepaint(); }))});
+            }
+            const steps = {
+                'one property': m => m.setSky({'sky-color': '#ff00ff'}),
+                'a second call': m => m.setSky({'horizon-color': '#ffff00'}),
+                'a value of undefined': m => m.setSky({'horizon-color': undefined}),
+                'setStyle': m => m.setStyle(style({'sky-color': '#00ffff'})),
+                'setStyle(getStyle())': m => m.setStyle(m.getStyle()),
+                'no sky': m => m.setSky(),
+                'one property after no sky': m => m.setSky({'horizon-color': '#ffffff'}),
+            };
+            const out = [];
+            for (const [name, step] of Object.entries(steps)) {
+                const got = [];
+                for (const {map} of maps) await step(map);
+                // (The library under test is read until it shows what MapLibre GL JS shows, for 10 s at most.)
+                await new Promise(res => setTimeout(res, 300));
+                const want = await maps[0].draw();
+                let have;
+                for (const end = Date.now() + 10000; (have = await maps[1].draw()) !== want && Date.now() < end;) await new Promise(res => setTimeout(res, 100));
+                for (const {map} of maps) got.push(JSON.stringify([map.getSky() ?? null, map.getStyle().sky ?? null]));
+                if (have !== want || got[0] !== got[1]) out.push({name, want, have, ml: got[0], compat: got[1]});
+            }
+            for (const {map, el} of maps) { map.remove(); el.remove(); }
+            const el = element(), states = [];
+            const description = given => ({style: style(), sky: given, center: [0, 0], zoom: 3, renderer, plugins: [compat.plugin(() => {})]});
+            const made = main.createMap(el, description(sky)), loaded = () => new Promise(res => { made.state.subscribe(s => s.loaded, l => l && res()); setTimeout(res, 15000); });
+            await loaded();
+            made.update(description({'sky-color': '#ff00ff'}));
+            states.push(made.getResolvedDescription().style.sky);
+            made.update({...description({'sky-color': '#00ffff'}), style: {...style(sky), sources: {marker: {type: 'geojson', data: {type: 'FeatureCollection', features: []}}}}});
+            // (The new style has come when its source is there.)
+            for (const end = Date.now() + 10000; made.getResolvedDescription().style.sources.marker === undefined && Date.now() < end;) await new Promise(res => setTimeout(res, 50));
+            states.push(made.getResolvedDescription().style.sky);
+            made.destroy(); el.remove();
+            return {out, states: JSON.stringify(states)};
+        }, mode);
+        check(`${mode}: maplibre-compat setSky and setStyle keep drawing the properties of the sky that they leave out, and getSky returns the last object, as MapLibre GL JS does (#5229)`,
+            r.out.length === 0, JSON.stringify(r.out));
+        check(`${mode}: the sky of the main API with plugins replaces the whole sky (#5229)`, r.states === JSON.stringify([{'sky-color': '#ff00ff'}, {'sky-color': '#00ffff'}]), r.states);
+    }
     // #4062: getCanvas().clientWidth and clientHeight are the size of the container at a pixel ratio of 2, as in MapLibre GL JS.
     {
         const pg = await browser.newPage({viewport: {width: 400, height: 300}, deviceScaleFactor: 2});
