@@ -2,6 +2,7 @@
 // lines, the array of queryRenderedFeatures after a paint change. test/interact.mjs runs them in each renderer, on
 // the page of the demo (see docs/development.md).
 import {check} from './setup.mjs';
+import {browserName} from '../launch.mjs';
 import {readFileSync} from 'node:fs';
 import {PNG} from 'pngjs';
 
@@ -97,15 +98,18 @@ export default async function drawing({page, mode}) {
             return png.data;
         };
         // The share of the pixels, in percent, that differ by more than 12 of 255 in a channel.
-        const apart = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if ([0, 1, 2].some(k => Math.abs(a[i + k] - b[i + k]) > 12)) n++; return n / a.length * 400; };
+        const differs = (a, b, i) => [0, 1, 2].some(k => Math.abs(a[i + k] - b[i + k]) > 12);
+        const apart = (a, b, counts = () => true) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (counts(i) && differs(a, b, i)) n++; return n / a.length * 400; };
         const fogs = {};
         try {
             for (const [name, view] of [['flat', {center: [0, 0], zoom: 12, pitch: 75}], ['turned', {center: [0, 40], zoom: 5, pitch: 66, bearing: 30, roll: 10}], ['globe', {center: [0, 0], zoom: 8, pitch: 70, globe: 'globe'}],
                 // (Near the ground: the cells of the grid of the globe lie deeper under the sphere than this camera is above it.
                 // The wide field covers the ground, because the background has holes there.)
                 ['near', {center: [8.5417, 47.3769], zoom: 16, pitch: 78, globe: 'vertical-perspective', wide: true}]]) {
-                const ml = await fogShot('ml', view, true);
-                fogs[name] = {off: apart(ml, await fogShot('mjr', view, true)), fog: apart(ml, await fogShot('ml', view, false))};
+                // (`sky`: the pixels that differ without fog too. In WebKit on Linux MapLibre GL JS draws another sky above the globe
+                // than in Chromium, 15% to 18% of the picture, and this library does not. They are no fault of the fog.)
+                const ml = await fogShot('ml', view, true), clear = await fogShot('ml', view, false), ours = await fogShot('mjr', view, false);
+                fogs[name] = {off: apart(ml, await fogShot('mjr', view, true), i => !differs(clear, ours, i)), fog: apart(ml, clear), sky: apart(clear, ours)};
             }
             {
                 const view = {center: [0, 0], zoom: 12, pitch: 75}, later = {'fog-ground-blend': 0.5}, ml = await fogShot('ml', {...view, later}, true);
@@ -122,7 +126,7 @@ export default async function drawing({page, mode}) {
             fogs.sphere = {off: apart(await fogShot('mjr', globe, true), await fogShot('mjr', {...globe, model: {before: 'field', at: [0, 0.01, -60, 0]}}, true))};
         } catch (e) { fogs.error = String(e); }
         check(`[${mode}] sky: the fog without 3D terrain, flat and on the globe, is that of MapLibre GL JS (#5190)`,
-            !fogs.error && ['flat', 'turned', 'globe', 'near'].every(k => fogs[k].fog > 10 && fogs[k].off < 2) && fogs.setSky.off < 1 && fogs.setSky.before > 5 && fogs.model.off < 1 && fogs.modelUnderBuilding.off < 1 && fogs.sphere.off < 0.1, JSON.stringify(fogs));
+            !fogs.error && ['flat', 'turned', 'globe', 'near'].every(k => fogs[k].fog > 10 && fogs[k].off < 2 && fogs[k].sky < (browserName === 'webkit' ? 25 : 2)) && fogs.setSky.off < 1 && fogs.setSky.before > 5 && fogs.model.off < 1 && fogs.modelUnderBuilding.off < 1 && fogs.sphere.off < 0.1, JSON.stringify(fogs));
     }
     // #3945: the compat entry draws no grid on the tiles that have not arrived (the tiles of `v` never answer), unless
     // `setLoadingGrid(true)` or the option `loadingGrid` turns it on. The map is never idle, so `toBlob` would wait: the map
