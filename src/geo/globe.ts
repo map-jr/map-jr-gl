@@ -448,7 +448,8 @@ bool shown(vec4 c) { return c.z <= c.w; }
 // The atmosphere on the globe: a port of atmosphere.fragment.glsl of MapLibre GL JS (BSD-3-Clause), which follows
 // glsl-atmosphere (Rayleigh and Mie scattering, 5 steps along the ray and 3 toward the sun). u_rays gives the ray
 // of a screen pixel in the space of the unit sphere, u_cam is the camera and u_sun the direction to the sun there.
-// The globe is scaled to the radius of the earth. u_halo is the blend and the device pixels per pixel.
+// The globe is scaled to the radius of the earth. u_halo is the blend and the device pixels per pixel. The alpha is at
+// least the brightest channel, so that the color stays a premultiplied one (MapLibre GL JS 6.23).
 export const HALO: [string, string] = [`layout(location=0) in vec2 a_pos; void main() { gl_Position = vec4(a_pos * 2.0 - 1.0, 0.0, 1.0); }`, `
 uniform mat3 u_rays; uniform vec3 u_cam; uniform vec3 u_sun; uniform vec2 u_halo; uniform vec2 u_view; out vec4 o;
 const float RP = 6371e3, RA = 6471e3, HR = 8e3, HM = 1.2e3, KM = 21e-6, G = 0.758;
@@ -480,7 +481,7 @@ void main() {
   }
   c.rgb = 1.0 - exp(-c.rgb);
   c = pow(c, vec4(1.0 / 2.2));
-  o = vec4(c.rgb, 1.0 - c.a) * u_halo.x;
+  o = vec4(c.rgb, max(1.0 - c.a, max(c.r, max(c.g, c.b)))) * u_halo.x;
 }`];
 
 /**
@@ -609,7 +610,7 @@ export function holdGlobe(this: any, wanted: Set<string>, frameNo: number) {
  * atmosphere-blend times the change to the globe, and it fades out as the camera comes within ten heights of the
  * atmosphere (100 km) of the ground. The sun comes from the position of `light`: with the anchor `map` it stays over
  * one place of the globe, with `viewport` (the default) it turns with the view. The renderer passes the functions that
- * read these from the style (`HALO_STYLE` of gl.ts).
+ * read these from the style (`HALO_STYLE` of gl.ts). The light is blended with `screen`, as in MapLibre GL JS since 6.23.
  */
 export function drawHalo(this: any, s: Scene, {skyValues, lightOnMap, compileProp}: HaloStyle) {
     const g = s.globe, tr = s.tr;
@@ -624,7 +625,9 @@ export function drawHalo(this: any, s: Scene, {skyValues, lightOnMap, compilePro
     gl.uniform3fv(u.u_sun, sun);
     gl.uniform2f(u.u_halo, blend, this.canvas.height / tr.height);
     gl.bindVertexArray(this.quad);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_COLOR);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 }
 
 /**
