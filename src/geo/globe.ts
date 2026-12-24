@@ -363,6 +363,15 @@ export function covering(tr: Transform, minzoom: number, maxzoom: number, tileSi
     return out.sort((a, b) => a.near - b.near).slice(0, cap).map(({near: _, ...t}) => t);
 }
 
+/**
+ * The tiles of the view that `globeMesh` is drawn on for the background and the depth of the sphere. A flat cell lies under
+ * the sphere, and the GPU interpolates the side of the horizon (z in `mixClip`), which is not linear, over it: with
+ * tiles of zoom 5 at zoom 16 and a high pitch that cut most of the ground (#5223). One level more puts a
+ * cell a quarter as deep, and one zoom of the map doubles the depth in pixels, so with half a level for each zoom a cell
+ * near the camera stays about 0.05 pixels deep.
+ */
+export const gridTiles = (tr: Transform) => tr.tileCover(0, Math.max(5, Math.ceil(tr.zoom / 2) + 2), TILE_SIZE);
+
 /** The position of a tile in Mercator units, for the shader: x and y of its corner and the size of a tile unit. */
 export const tileMerc = (id: TileID): [number, number, number, number] => {
     const n = 2 ** id.z;
@@ -400,7 +409,9 @@ vec3 toSphere(vec2 t) {
 // f is the Mercator position in clip space, s the point on the sphere (a radius of 1 is the ground).
 vec4 mixClip(vec4 f, vec3 s, bool pole) {
   vec4 g = u_globe * vec4(s, 1.0);
-  g.z = (1.0 - dot(s, u_horizon.xyz) - u_horizon.w) * g.w;
+  // (4e-7: the rounding of the side of the horizon in 32-bit numbers is up to about 2.3e-7, and near the ground, at zoom 20 and a
+  // high pitch, that was more than the side itself and cut the ground, #5223. It shows 2.5 m past the horizon, about 0.1 pixels.)
+  g.z = (1.0 - dot(s, u_horizon.xyz) - u_horizon.w - 4e-7) * g.w;
   if (u_globeness >= 1.0) return g;
   vec4 r = vec4(mix(f.xy, g.xy, u_globeness), mix(0.0, g.z, clamp((u_globeness - 0.2) / 0.8, 0.0, 1.0)), mix(f.w, g.w, u_globeness));
   // The caps at the poles show only in the last 2 percent of the change to the globe.

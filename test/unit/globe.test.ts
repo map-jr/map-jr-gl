@@ -296,3 +296,16 @@ test('globe: frame() is kept while the view is the same and is rebuilt when any 
     // Two transforms keep their own frames.
     assert.notEqual(globe.frame(make([10, 20], 2, 15, 30)), f);
 });
+
+test('globe: the cells of the tiles of the background are small beside the height of the camera, in few tiles (#5223)', () => {
+    for (const lat of [0, 47.3769, 84]) for (const zoom of [6, 8, 12, 16, 20]) for (const pitch of [0, 60, 85]) {
+        const tr = make([8.5417, lat], zoom, 0, pitch), f = globe.frame(tr), height = Math.hypot(...f.cam) - 1, tiles = globe.gridTiles(tr);
+        // (How far the middle of the diagonal of the largest cell lies under the sphere, in radii.)
+        const under = Math.max(...tiles.map(({z, x, y}) => {
+            const n = 32 * 2 ** z, a = globe.sphere(x * 32 / n, y * 32 / n), b = globe.sphere((x * 32 + 1) / n, (y * 32 + 1) / n);
+            return 1 - Math.hypot(a[0] + b[0], a[1] + b[1], a[2] + b[2]) / 2;
+        }));
+        assert.ok(under < height * 0.05, `lat ${lat}, zoom ${zoom}, pitch ${pitch}: a cell lies ${under / height} of the height of the camera under the sphere`);
+        assert.ok(tiles.length <= 40, `lat ${lat}, zoom ${zoom}, pitch ${pitch}: ${tiles.length} tiles`);
+    }
+});
