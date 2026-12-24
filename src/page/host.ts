@@ -1789,8 +1789,9 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
                 // reported. Another earlier view is a new value (#5091).
                 if (!known && late < 0) {
                     const {moving, view: at} = state.get();
-                    if (!(moving || ours.has(view)) || !reported.some(v => same(view, v))) { wanted = view; wantedBy = new Set(); follows = []; map.jumpTo(view); }
-                    else if (__DEV__ && (echoes || marks || !moving) && !same(view, at)) check(1190);
+                    // (No mark has come back, and this view has the `bounds` of a report or echoes have come: the application gives back deep copies. An earlier view does not move its map, or two maps would pull each other without end.)
+                    if (!(moving || ours.has(view) || !marks && (echoes || 'bounds' in view)) || !reported.some(v => same(view, v))) { wanted = view; wantedBy = new Set(); follows = []; map.jumpTo(view); }
+                    else if (__DEV__ && (marks || !moving) && !same(view, at)) check(1190);
                 }
             }
         }

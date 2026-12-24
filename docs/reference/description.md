@@ -440,7 +440,7 @@ See [`InitialView`](types.md#initialview) for all fields. To move the map later,
 ## `view` and `onViewChange`
 
 Use `view` when the state of your app holds the view, for example to show two maps of the same place. `onViewChange`
-reports each change of the view. Store the value, and pass it back in `view`:
+reports each change of the view. Store the value, and pass it back in `view`, not as a deep copy (`structuredClone`, JSON):
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';

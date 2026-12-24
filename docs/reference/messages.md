@@ -4296,7 +4296,7 @@ The source "<source name>": "redFactor", "greenFactor", "blueFactor" and "baseSh
 `Warning` `Main API` `Development build only`
 
 ```text
-update(): "view" is a view that the map reported earlier, and the map does not move to it: "view" is the object that the map reported, or the map was moving. The map takes such a view for the late answer of a slow application. To return to a stored view, pass a copy ({...view}) while the map does not move, or call moveTo(view).
+update(): "view" is a view that the map reported earlier, so the map does not move. The map takes it for the late answer of a slow application when it is the object that the map reported, when the map moves, or when the application gives views back as deep copies (structuredClone, JSON). To return to a stored view, pass a shallow copy ({...view}) of what onViewChange gave while the map does not move, or call moveTo(view).
 ```
 
 ## E10090

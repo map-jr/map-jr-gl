@@ -457,6 +457,40 @@ for (const renderer of renderers) {
         check(`[${renderer}] an application that gives no view back: a copy of a view that it stored moves the map, and the object itself does not and warns (#5091)`,
             JSON.stringify(stored) === JSON.stringify({copy: 15, object: 11, warnings: 1, other: 15}), JSON.stringify(stored));
 
+        // 2 (continued). An application that gives each view back as a deep copy has no mark: an earlier view does not move the map and warns, and two maps that share it settle (#5091).
+        const cloned = await page.evaluate(async renderer => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), first = {center: [-74.0065, 40.7085], zoom: 13};
+            const maps = [], els = [];
+            let view = first, waiting = 0, changed = 0;
+            const describe = () => ({style: {version: 8, sources: {}, layers: []}, view, renderer, attribution: false, onViewChange: v => {
+                const mine = structuredClone(v);
+                waiting++; changed = performance.now();
+                setTimeout(() => { waiting--; give(mine); }, 400);
+            }});
+            const give = v => { view = v; changed = performance.now(); for (const m of maps) m.update(describe()); };
+            for (const i of [0, 1]) {
+                els[i] = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+                maps[i] = t.lib.createMap(els[i], describe());
+            }
+            const zooms = () => maps.map(m => m.state.get().view.zoom).join(), until = async test => { for (let i = 0; i < 400 && !test(); i++) await wait(50); };
+            const settled = async () => { const done = () => !waiting && maps.every(m => !m.state.get().moving) && performance.now() - changed > 600; await until(done); return done() ? zooms() : 'not settled'; };
+            await Promise.all(maps.map(m => m.once('load'))); await settled();
+            maps[0].moveTo({zoom: 15, duration: 300}); await until(() => maps[0].state.get().view.zoom === 15); // (short: a map keeps the last 60 views)
+            const out = {followed: await settled()};
+            const warn = console.warn; let warnings = 0; console.warn = (...a) => { if (/E1190|is a view that the map reported earlier/.test(a[0])) warnings++; else warn(...a); };
+            give({...first});
+            out.earlier = await settled(); out.warned = warnings > 0;
+            console.warn = warn;
+            // (A map that is made while the other moves sees only copies of the views that it follows.)
+            maps[0].moveTo({zoom: 16, duration: 600}); await wait(350);
+            maps[1].destroy(); maps[1] = t.lib.createMap(els[1], describe()); await maps[1].once('load'); await wait(400);
+            out.remade = await settled();
+            maps.forEach(m => m.destroy()); els.forEach(el => el.remove());
+            return out;
+        }, renderer);
+        check(`[${renderer}] two maps that share one view, given back as a deep copy 400 ms later: they settle, also after one map is made again during a move, and an earlier view moves neither and warns (#5091)`,
+            JSON.stringify(cloned) === JSON.stringify({followed: '15,15', earlier: '15,15', warned: true, remade: '16,16'}), JSON.stringify(cloned));
+
         // 2 (continued). The state says `moving: true` and `idle: false` when `moveTo()` returns with a duration, before the engine reports (#4060). Two maps on one page do not share it.
         const early = await page.evaluate(async () => {
             const t = window.t, h = t.host, wait = ms => new Promise(r => setTimeout(r, ms)), at = () => { const s = h.state.get(); return [s.moving, s.idle]; };
