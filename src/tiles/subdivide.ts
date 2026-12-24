@@ -191,8 +191,8 @@ export function globeFill(b: Batch, globe: GlobeCut): GLBatch | null {
         features.push(polygons);
     }
     const cut = globe.cutFill(features, globe);
-    if (!cut.idx.length) return null;
     const rings = b.antialias !== false || b.outline ? cutRings(g, globe, true) : undefined, base = cut.pos.length / 2;
+    if (!cut.idx.length && !rings) return null;
     const pos = new Int16Array(cut.pos.length + (rings?.coords.length ?? 0));
     pos.set(cut.pos);
     let edges: Uint32Array | undefined;

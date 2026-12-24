@@ -75,7 +75,10 @@ export interface Batch {
     most?: number[];
     /** Lines with a gradient: for each feature, how far along the whole line it starts and ends (0 to 1). */
     progress?: Float32Array;
-    /** Lines: 1 for each feature that is a polygon, whose rings are closed (see `tessellateLine`); present when one is. */
+    /**
+     * Lines: 1 for each feature that is a polygon, whose rings are closed (see `tessellateLine`). Building extrusions: 1 for
+     * each feature that is a line, which has walls and no roof, as in MapLibre GL JS. Present when a feature has 1.
+     */
     closed?: Uint8Array;
     cap?: string;
     /** Lines whose `line-cap` depends on the feature: the cap of each feature, as its index in `LINE_CAPS`. */
@@ -543,7 +546,6 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             // (A value that does not depend on the feature is read by the shader, with its transition; a change of it to 0 or from 0 builds the tile again: see layerRules.)
             const rhSet = shaped && L.paint['fill-extrusion-roof-height'] != null, rhLive = rhSet && !p.roofHeight.dd && (!!p.roofHeight.zoom || p.roofHeight.eval(zs) > 0);
             const heights: number[] = [], bases: number[] = [], lift = extrude && !shaped && !p.height.dd && !p.base.dd;
-            const want = kind === 'fill' ? 3 : kind === 'circle' ? 1 : 0;
             nc = ne = nf = 0;
             const line = L.type === 'line';
             // (The heights of the points of a line or a circle, once a feature has them: see `Geom.heights`.)
@@ -582,8 +584,9 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             const round = (extrude || L.type === 'fill') && corners.code && geo.tile ? corners.code.units(p.round.eval(zs), geo.tile) : 0;
             for (let n = 0; n < fs.length; n++) {
                 const f = fs[n];
-                // Circle and heatmap layers take any geometry: every vertex of a line or polygon is a point.
-                if (kind === 'circle' ? false : want ? f.type !== want : f.type === 1) continue;
+                // Circle and heatmap layers take any geometry: every vertex of a line or polygon is a point. The other layers
+                // take lines and polygons: a fill layer fills a line as a ring, as MapLibre GL JS does (#5216).
+                if (kind !== 'circle' && f.type === 1) continue;
                 ctx.f = f.whole ?? f;
                     f.state = f.id === undefined ? undefined : states?.[L.source!]?.[`${L.sourceLayer ?? ''}|${f.id}`];
                 if (L.filter && !L.filter(ctx)) continue;
@@ -592,10 +595,12 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 const g = geometry(f);
                 const c = g.coords;
                 // (fill-extrusion-rounded-corner-distance rounds only a flat roof, as in the draft of MapLibre GL JS.)
-                const shape = shaped ? Math.max(0, roofs.code!.ROOF_SHAPES.indexOf(p.roofShape.eval(zs, f))) : 0;
+                const shape = shaped && f.type === 3 ? Math.max(0, roofs.code!.ROOF_SHAPES.indexOf(p.roofShape.eval(zs, f))) : 0;
                 let start = g.p0;
                 for (let r = g.r0; r < g.r1; r++) {
                     const end = g.ringEnds[r];
+                    // (As in MapLibre GL JS (`classifyRings`), a line of a MultiLineString that has no area makes no ring.)
+                    if (kind === 'fill' && f.type === 2 && g.r1 > g.r0 + 1 && !ringArea(c, start, end)) { start = end; continue; }
                     if (kind === 'circle') {
                         if (circle && f.heights && !hts) hts = new Array(nc / 2).fill(0);
                         for (let i = start; i < end; i++) { xy(c[i * 2], c[i * 2 + 1]); hts?.push(f.heights?.[i - g.p0] ?? 0); ringEnd(); }
@@ -617,7 +622,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                     ringEnd();
                     start = end;
                 }
-                featEnd(line && f.type === 3 ? 1 : 0);
+                featEnd(line === (f.type === 3) ? 1 : 0);
                 caps?.push(Math.max(0, LINE_CAPS.indexOf(p.cap.eval(zs, f))));
                 joins?.push(Math.max(0, LINE_JOINS.indexOf(p.join.eval(zs, f))));
                 if (ddColor) { featureColor(color, zs); if (color1) featureColor(color1, z1); }
@@ -662,7 +667,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             if (color1?.some((c, i) => c !== color[i])) batch.color1 = Uint8Array.from(color1);
             if (ddOpacity) batch.opacity = Uint8Array.from(opacity);
             if (progress) batch.progress = Float32Array.from(progress);
-            if (line && bcl.subarray(0, nf).includes(1)) batch.closed = bcl.slice(0, nf);
+            if ((line || extrude) && bcl.subarray(0, nf).includes(1)) batch.closed = bcl.slice(0, nf);
             if (caps) batch.caps = Uint8Array.from(caps);
             if (joins) batch.joins = Uint8Array.from(joins);
             if (scalarProp?.dd) batch[line ? 'width' : 'radius'] = Float32Array.from(scalar);
@@ -992,7 +997,8 @@ export function tessellate(b: Batch, globe?: GlobeCut, /** Gets the groups of th
         const polygon = (p0: number, p1: number, holes: number[]) => {
             // (The box has the holes too: in a polygon that is not valid a hole can lie outside the outer ring.)
             if (groups) group(groups, used, coords, p0, p1, b.geom.half ? 2 : 1);
-            const tris = earcut(coords.subarray(p0 * 2, p1 * 2) as any, holes);
+            // (A line of two points has no area and one edge, which MapLibre GL JS draws: a triangle of no area keeps it.)
+            const cut = earcut(coords.subarray(p0 * 2, p1 * 2) as any, holes), tris = cut.length ? cut : [0, 0, 0];
             if (used + tris.length > idx.length) { const more = new Uint32Array(Math.max(idx.length * 2, used + tris.length)); more.set(idx); idx = more; }
             for (let i = 0; i < tris.length; i++) idx[used++] = tris[i] + p0;
             if (color) spread(color, b.color!, f, p0, p1);
@@ -1173,7 +1179,7 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
     const other = (h: number) => WALL_OTHER * Math.floor(Math.min(60000, Math.max(0, h)));
     // (The values of the feature, for `polygon`, which is made once for the batch and not for each building. `dist` is
     // used again for each ring.)
-    let f = 0, top = 0, bottom = 0, otherTop = 0, otherBottom = 0;
+    let f = 0, top = 0, bottom = 0, otherTop = 0, otherBottom = 0, open: number | undefined;
     const dist: number[] = [], ring: number[] = [];
     const polygon = (p0: number, p1: number, holes: number[]) => {
         let coords: ArrayLike<number> = geom.coords.subarray(p0 * 2, p1 * 2), bounds = ring;
@@ -1207,7 +1213,7 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
                 rs[o] = sv[i + 2]; rs[o + 1] = R; rs[o + 2] = sv[i + 3]; rs[o + 3] = sv[i + 4];
             }
             for (let i = 0; i < si.length; i++) idx[used++] = base + si[i];
-        } else {
+        } else if (!open) {
             const roof = count, cut = globe && globe.cutFill([[{coords, holes}]], {grid: globe.grid}), at = cut ? cut.pos : coords, tris = cut ? cut.idx : earcut(coords as any, holes);
             room(at.length / 2, tris.length);
             for (let i = 0; i < at.length; i += 2, count++) { const k = count * 2; pos[k] = at[i]; pos[k + 1] = at[i + 1]; v[k] = top; v[k + 1] = ROOF; feats[count] = f; }
@@ -1217,14 +1223,14 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
         if (globe) {
             // (cutLine repeats the first point of a ring at its end: it is dropped.)
             const out: number[] = [], ends = [0];
-            for (let r = 0; r + 1 < bounds.length; r++) { globe.cutLine(coords, bounds[r], bounds[r + 1], Math.max(1, globe.grid), out, true); out.length -= 2; ends.push(out.length / 2); }
+            for (let r = 0; r + 1 < bounds.length; r++) { globe.cutLine(coords, bounds[r], bounds[r + 1], Math.max(1, globe.grid), out, !open); if (!open) out.length -= 2; ends.push(out.length / 2); }
             coords = out; bounds = ends;
         }
         p0 = 0;
         // The side of an edge that is outside depends on the direction of the outer ring.
         let area = 0;
         for (let i = p0, j = p0 + bounds[1] - 1; i < p0 + bounds[1]; j = i++) area += coords[j * 2] * coords[i * 2 + 1] - coords[i * 2] * coords[j * 2 + 1];
-        const out = area >= 0 ? 1 : -1;
+        const out = open || area >= 0 ? 1 : -1;
         for (let r = 0; r + 1 < bounds.length; r++) {
             const s = p0 + bounds[r], e = p0 + bounds[r + 1], n = e - s;
             if (outside(coords, s, e)) continue;
@@ -1239,7 +1245,7 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
             room(n * 4, n * 6);
             for (let i = s, j = e - 1; i < e; j = i++) {
                 const ax = coords[j * 2], ay = coords[j * 2 + 1], bx = coords[i * 2], by = coords[i * 2 + 1], len = hypot(bx - ax, by - ay);
-                if (!len || buffer(coords, i, j)) continue;
+                if (!len || open && i === s || buffer(coords, i, j)) continue;
                 if (plain) {
                     const q = walls * WALL, k = out > 0 ? 0 : 2;
                     wi[q + k] = ax * 2; wi[q + k + 1] = ay * 2; wi[q + 2 - k] = bx * 2; wi[q + 3 - k] = by * 2;
@@ -1277,7 +1283,7 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
     /** Gives each vertex of the polygon from `first` its centroid. */
     const centroid = (first: number, cx: number, cy: number, cn: number, firstWall = walls) => { const x = Math.floor(cx / cn), y = Math.floor(cy / cn); for (let i = first; i < count; i++) { c[i * 2] = x; c[i * 2 + 1] = y; } for (let i = firstWall; i < walls; i++) { wi[i * WALL + 8] = x; wi[i * WALL + 9] = y; } };
     for (; f < featEnds.length; f++) {
-        top = b.height![f]; bottom = Math.min(b.base ? b.base[f] : 0, top); otherTop = other(top); otherBottom = other(bottom);
+        open = b.closed?.[f]; top = b.height![f]; bottom = Math.min(b.base ? b.base[f] : 0, top); otherTop = other(top); otherBottom = other(bottom);
         eachPolygon(geom, f, polygon);
     }
     // (A ring without an area, such as a fence that is drawn as a line and back, has walls and no roof.)
