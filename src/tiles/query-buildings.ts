@@ -28,13 +28,24 @@ export function groundBehind(tr: Transform, box: number[], s?: QuerySet): number
         // (Tiles have one copy of the world here: ground on both sides of the antimeridian is the whole width.)
         if (b[0] < 0 || b[2] > 1) b[0] = 0, b[2] = 1;
         if (!point || !b[0] && b[2] === 1) out = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
-    } else for (const [x, y] of corners) {
-        // The line of sight: at `t` it is t * d deep in the view, and 0 is the camera, `up` pixels above the ground.
-        const [sx, sy] = tr.rolled(x - tr.cx, y - tr.cy, true), up = d * cp - tr.flatZ, down = d * cp + sy * sp, far = 7 * Math.max(1, up / d);
-        const at = (t: number) => { const rx = t * sx, ry = d * sp + t * (sy * cp - d * sp); return [mx + (cos * rx + sin * ry) / ws, my + (cos * ry - sin * rx) / ws, ...tr.heightAt ? [] : [(up - t * down) / ppm]]; };
-        const hit = up / down, t = down > 0 && hit > 0 && hit < far ? hit : far;
-        // (With 3D terrain, it ends at the ground that is seen there.)
-        out.push(tr.heightAt && t < far ? tr.screenToGround(x, y) : at(t), at(0));
+    } else {
+        // (The far plane of the map is about 7 d away, and farther for a camera that is less than 100 m high: see `farZ` of the engine.)
+        const up = d * cp - tr.flatZ, far = 7 * Math.max(1, up / d, 100 * ppm / up), rays = corners.map(([x, y]) => [...tr.rolled(x - tr.cx, y - tr.cy, true), x, y]);
+        // A side of a rectangle that crosses the line of the farthest ground, just below the horizon, has a line of sight there
+        // too: that of a corner above it stays high over the ground, and `under` leaves it out.
+        const line = (up / far * 1.05 - d * cp) / sp;
+        if (!tr.heightAt) for (let i = 0, n = rays.length; i < n; i++) {
+            const a = rays[i], b = rays[(i + 1) % n];
+            if (a[1] < line !== b[1] < line) rays.push(a.map((v, j) => v + (b[j] - v) * (line - a[1]) / (b[1] - a[1])));
+        }
+        for (const [sx, sy, x, y] of rays) {
+            // The line of sight: at `t` it is t * d deep in the view, and 0 is the camera, `up` pixels above the ground.
+            const down = d * cp + sy * sp;
+            const at = (t: number) => { const rx = t * sx, ry = d * sp + t * (sy * cp - d * sp); return [mx + (cos * rx + sin * ry) / ws, my + (cos * ry - sin * rx) / ws, ...tr.heightAt ? [] : [(up - t * down) / ppm]]; };
+            const hit = up / down, t = down > 0 && hit > 0 && hit < far ? hit : far;
+            // (With 3D terrain, it ends at the ground that is seen there.)
+            out.push(tr.heightAt && t < far ? tr.screenToGround(x, y) : at(t), at(0));
+        }
     }
     return out.map(([x, y, ...h]) => [x - m[0] / ws, y - m[1] / ws, ...h]);
 }

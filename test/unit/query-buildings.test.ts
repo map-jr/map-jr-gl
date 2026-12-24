@@ -6,7 +6,10 @@ import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 import * as globe from '../../src/geo/globe.ts';
 import {of} from '../../src/geo/reproject.ts';
 import {queryGeoJSON} from '../../src/compat/sync-query.ts';
-import {meets, type QuerySet} from '../../src/tiles/query.ts';
+import {meets, queryTile, type QuerySet, type TileQuery} from '../../src/tiles/query.ts';
+import {queryRendered} from '../../src/engine/engine-query.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {prepareSource, sliceGeoJSON} from '../../src/tiles/geojson.ts';
 
 const LAT = 52.37, LNG = 4.9;
 /** A square building with sides of `size` degrees of latitude around a place `x`, `y` of those sizes from the center. */
@@ -129,3 +132,36 @@ test('meets() finds the rectangles that a convex hull touches', () => {
     assert.equal(meets([[5, 5]], [4, 4, 6, 6]), true);
     assert.equal(meets([[5, 5]], [Infinity, Infinity, -Infinity, -Infinity]), false);
 });
+
+/** An engine with one GeoJSON source `s` that answers `queryRendered`; `asked` gets the question for each tile. The tiles were built for the zoom `band`. */
+const engine = (tr: Transform, features: object[], layers: object[], asked: TileQuery[], band?: number) => {
+    const data = prepareSource({type: 'FeatureCollection', features}, {}, 18), compiled = layers.map(l => compileLayer(l as never)!);
+    return {
+        tr, layers: compiled, tiles: {get: () => band && {band}, values: () => []}, backends: [{query: async (_: string, q: TileQuery) => { asked.push(q); return queryTile(sliceGeoJSON(data, q.z, q.x, q.y), q); }}],
+        nextBackend: 0, geoHome: () => 0, buildZoom: (_: string, t: {z: number}) => t.z, dpr: 1, lod: {}, most: new WeakMap(), states: {f: {}}, labels: new Map(),
+        style: {sources: {s: {type: 'geojson', minzoom: 0, maxzoom: 18, tileSize: 512, tiles: ['geojson://s/{z}/{x}/{y}']}}},
+    };
+};
+const extrusion = (id: string, height: unknown) => ({id, type: 'fill-extrusion', source: 's', paint: {'fill-extrusion-height': height}});
+const askEngine = async (e: object, box: number[], layers: ReturnType<typeof extrusion>[]) =>
+    (await queryRendered.call(e, {type: 'queryRendered', id: 1, box: box.length === 2 ? [...box, ...box] : box, geometry: true, sets: layers.map(l => ({...set({layer: l.id, size: {a: l.paint['fill-extrusion-height'], b: 0, zoom: 16}}), source: 's'}))} as never)).map(f => f.layer + ':' + f.properties.name);
+
+test('at a high pitch a rectangle that reaches the horizon finds each low building in it', async () => {
+    for (const pitch of [0, 60, 69, 70, 75, 80, 85]) for (const roll of [0, 20]) {
+        const tr = camera(pitch, 0), town = [], layers = [extrusion('b', ['get', 'height'])];
+        tr.roll = roll;
+        for (let x = -12; x <= 12; x += 3) for (let y = -4; y <= 80; y += 4) town.push(house(`${x},${y}`, x, y, 10));
+        // (The whole map, a rectangle that crosses the horizon, and one that ends just below it.)
+        const top = tr.cy - tr.horizon();
+        for (const box of [[0, 0, 800, 600], [300, Math.max(0, top - 60), 500, Math.max(60, top + 60)], [300, Math.max(0, top + 4), 500, Math.max(60, top + 70)]]) {
+            const drawn = town.filter(h => {
+                const [x, y] = h.properties.name.split(',').map(Number), c = tr.view((h.geometry.coordinates[0][0][0] - LNG) * tr.worldSize / 360, -y * 0.0004 / Math.cos(LAT * Math.PI / 180) * tr.worldSize / 360, 0), p = on(tr, x, y, 10);
+                return c[2] > 0 && c[2] < 6.6 * tr.cameraDistance && p[0] > box[0] && p[0] < box[2] && p[1] > box[1] && p[1] < box[3];
+            }).map(h => h.properties.name);
+            const once = new Set(ask(tr, town, box)), found = new Set((await askEngine(engine(tr, town, layers, []), box, layers)).map(n => n.slice(2)));
+            if (box[2] === 800) assert.ok(drawn.length, 'the test has buildings in view');
+            for (const [name, set] of [['at once', once], ['the engine', found]] as const) assert.deepEqual(drawn.filter(n => !set.has(n)), [], `${name}, pitch ${pitch}, roll ${roll}, ${box}`);
+        }
+    }
+});
+
