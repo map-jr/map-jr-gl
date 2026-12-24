@@ -804,7 +804,7 @@ export class Map {
             for (const w of this.workers.splice(0)) w.terminate();
             this.tilePool?.release();
             this.tilePool = undefined; // (a `remove` during the start below must not give the same workers back again)
-            this.ready = false; this.queue = []; this.tilesLoaded = this.onlyJumps = false; this.seq = this.nonJumpSeq = 0; this.buffer = undefined; this.jumped = 0; this.beganAt = 0; this.turned = this.reported = 0;
+            this.ready = false; this.queue = []; this.tilesLoaded = this.onlyJumps = false; this.seq = this.nonJumpSeq = 0; this.buffer = undefined; this.jumped = 0; this.beganAt = 0; this.turned = this.reported = this.inputSeq = 0;
             this.loadedSources.clear(); this._sourcesChanged?.(); this.engineImages.clear(); // (the new engine has no tiles and no images)
             const old = this.canvas, fresh = old.cloneNode() as HTMLCanvasElement, tr = this.tr;
             this.uncover();
@@ -840,13 +840,15 @@ export class Map {
      * waits for the start or a restart that runs, and does nothing when the engine is on this thread already. It also
      * waits while a pointer is down: the new canvas did not see the press, so a drag or a pinch would stop (#4960).
      * For an HTML marker (`html`) it waits while the map moves too (for up to 10 s), so that a wheel zoom, a fling or an
-     * `easeTo` ends as it began, and it moves only while the map still has a marker.
+     * `easeTo` ends as it began, and it moves only while the map still has a marker. A report of the worker can be late,
+     * so it also waits for the report of the last command of a gesture (`inputSeq`): a wheel zoom, or a drag or a pinch
+     * that was released, would else lose what the old engine has not reported (#5155). (`resumeEase` replays an ease.)
      */
     protected async toMainThread(html?: boolean) {
         // (The restart copies the style: it waits for a task, so that the custom layer and the other changes of the
         // task of the caller are in the copy.)
         const until = performance.now() + 10000;
-        do await new Promise(r => setTimeout(r, 50)); while (!this.removed && (!this.ready || this.restarting || this.pressed?.size || html && this.moving && performance.now() < until));
+        do await new Promise(r => setTimeout(r, 50)); while (!this.removed && (!this.ready || this.restarting || this.pressed?.size || html && (this.moving || this.reported < this.inputSeq) && performance.now() < until));
         if (this.renderer === 'worker' && (!html || this.overlays.size)) await this.restart(true, true);
     }
     /** The pointers that are down on the canvas (see `bindInput`). */
@@ -1082,7 +1084,7 @@ export class Map {
         // (A command that changes or reads the images goes after the updates of this task. A repaint does not wait.)
         if (c.type === 'style' || c.type === 'templates' || c.type === 'removeImage' || c.type === 'snapshot' || c.type === 'image' && !c.update) this.sendUpdates();
         if (c.type !== 'query' && c.type !== 'elevation' && c.type !== 'queryRendered' && c.type !== 'frames' && c.type !== 'beforeFrames' && c.type !== 'snapshot' && c.type !== 'tileReport' && c.type !== 'tileLoads' && c.type !== 'live' && c.type !== 'animations' && c.type !== 'pause') { this.flushRelease(); if (c.type !== 'stop') this.awaitingRest = false; if (c.type === 'jump' && !this.jumpDirty) { this.jumpDirty = true; this.jumpFrame = false; this.jumpSeq = this.seq + 1; requestAnimationFrame(() => { this.jumpFrame = true; this.jumpEnd(); }); setTimeout(() => this.jumpEnd(true), 250); }
-        if ((c.type === 'jump' || c.type === 'geojson') && (this.tilesLoaded || this.onlyJumps)) { this.onlyJumps = true; if (c.type === 'geojson') { this.tilesLoaded = false; this.dataSeq = this.seq + 1; } } else this.tilesLoaded = this.onlyJumps = false; (c as {seq?: number}).seq = ++this.seq; if (c.type !== 'jump') this.nonJumpSeq = this.seq; }
+        if ((c.type === 'jump' || c.type === 'geojson') && (this.tilesLoaded || this.onlyJumps)) { this.onlyJumps = true; if (c.type === 'geojson') { this.tilesLoaded = false; this.dataSeq = this.seq + 1; } } else this.tilesLoaded = this.onlyJumps = false; (c as {seq?: number}).seq = ++this.seq; if (c.type !== 'jump') this.nonJumpSeq = this.seq; if (c.type === 'wheel' || c.type === 'pan' || c.type === 'fling' || c.type === 'zoom' || c.type === 'rotate') this.inputSeq = this.seq; }
         if (c.type === 'query' || c.type === 'queryRendered') this.tilePool?.wake(); // (#824)
         if (!this.ready) this.queue.push([c, transfer]); else if (this.batched) this.batched.push(c); else this.deliver(c, transfer);
     }
@@ -3018,6 +3020,8 @@ export class Map {
     protected inertial = false;
     private awaitingInertia = false;
     private engineMoving = false;
+    /** The `seq` of the last command of a gesture that moves the camera (see `toMainThread`). */
+    private inputSeq = 0;
     /** The `seq` of the last turn of a rotate drag, and of the last command whose camera the engine has reported. */
     private turned = 0;
     private reported = 0;
