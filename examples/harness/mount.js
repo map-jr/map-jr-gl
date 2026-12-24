@@ -11,7 +11,7 @@
 // module script. The build loads it with `?mount` as its markup and its script as a function (the same plugin), and
 // the harness puts the element into the container, the other elements after it, and then runs the script. A Svelte
 // form (examples/<id>.svelte) is compiled by the plugin `svelteExamples` of scripts/examples-plugins.mjs, which also gives it
-// examples/harness/svelte.js as `@map-jr/map-jr-gl/svelte`, so that the harness gets the map that the action makes. A Vue
+// examples/harness/svelte.js as `@map-jr/map-jr-gl/svelte`, so that the harness gets the map that the attachment makes. A Vue
 // form (examples/<id>.vue) is compiled by the plugin `vueReactExamples` of the same file and a React form (examples/<id>.jsx)
 // by Vite. Both get a wrapper of `MapJr` (examples/harness/vue.js, react.js) that gives the harness the map that it makes,
 // and the harness mounts them with the application of their framework. A Nuxt form needs a Nuxt app and does not run here.

@@ -26,8 +26,8 @@ the state of the map as a store. See [Svelte](../guide/svelte.md) for a step-by-
 
 ## `mapJr`
 
-Write `{@attach mapJr(options)}` (Svelte 5.29 or newer) on the element that contains the map, and set a
-height for the element.
+Write `{@attach mapJr(options)}` on the element that contains the map, and set a height for the element. The attachment
+needs Svelte 5.29 or newer.
 
 <!-- ref:SvelteMapAction:start -->
 | Name | Type | Default | Description |

@@ -96,7 +96,7 @@ const form = ref('vue');
     <div>
       <h2 id="home-frameworks" class="home-title">Use Map Jr. GL with your framework</h2>
       <p class="mt-4 home-lead">You describe everything that the map shows, such as its style, its data and its controls. When your data changes, pass the new value, and the map updates to match.</p>
-      <p class="mt-3 home-lead">There is a component for Vue and for React, a module for Nuxt and an action for Svelte. Any other page can use the HTML element <code class="font-mono text-[0.9em]">&lt;map-jr&gt;</code>.</p>
+      <p class="mt-3 home-lead">There is a component for Vue and for React, a module for Nuxt and an attachment for Svelte. Any other page can use the HTML element <code class="font-mono text-[0.9em]">&lt;map-jr&gt;</code>.</p>
       <UButton to="/guide/getting-started" variant="link" trailing-icon="i-lucide-arrow-right" class="mt-4 px-0">Quick start</UButton>
     </div>
     <div class="home-card">
