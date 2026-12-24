@@ -18,7 +18,7 @@
  * The formulas of Equal Earth are those of Šavrič, Patterson and Jenny (2018). The code is new.
  */
 import {EXTENT, TILE_SIZE, clamp, flats, keepSize, latFromMerc, lngFromMerc, mercX, mercY, type Flat, type ProjectionConverter, type TileID, type Transform} from './geo.ts';
-import {flatOf} from './flat-of.ts';
+import {badPoint, flatOf} from './flat-of.ts';
 export * from './flat-of.ts';
 import type {ResolvedStyle} from '../style/resolve.ts';
 
@@ -108,9 +108,17 @@ export function conic(type: string): Flat {
  */
 export function flatIn({name, pre, glsl, d}: NonNullable<ResolvedStyle['flat']>, handler: ((definition: string) => ProjectionConverter) | null) {
     if (!handler) throw new Error(`the projection "${name}" has a "definition", but the workers have no projection handler. Call importScriptInWorkers() with a script that calls self.setProjectionHandler()`);
-    let projection;
-    try { projection = handler(d!); } catch (err) { throw new Error(`the projection handler of the workers failed for the projection "${name}" (${(err as Error)?.message})`); }
-    flats.set(name, {...flatOf({name, projection, glsl: '', definition: d}), pre, glsl});
+    let converter;
+    try { converter = handler(d!); } catch (err) { throw new Error(`the projection handler of the workers failed for the projection "${name}" (${(err as Error)?.message})`); }
+    // (The converter of the workers can differ from the one of the page, which crs-page.ts has checked: without this, its
+    // NaN gives a map with no tiles. The engine moves to the main thread, which has the converter of the page. #5114.)
+    const at = badPoint(converter);
+    if (at) {
+        const [longitude, latitude] = at, projection = JSON.stringify(name);
+        console.error(`[map-jr-gl] E5114 addProjection(): forward() of the converter that the projection handler of the workers made for the projection ${projection} does not give two finite numbers at the longitude ${longitude} and the latitude ${latitude}. Check the script of importScriptInWorkers() that calls self.setProjectionHandler(). The map draws on the main thread.`);
+        throw new Error(`the projection handler of the workers gives no finite numbers for the projection "${name}"`);
+    }
+    flats.set(name, {...flatOf({name, projection: converter, glsl: '', definition: d}), pre, glsl});
 }
 
 /** Column-major 4x4 matrices, as WebGL takes them. */

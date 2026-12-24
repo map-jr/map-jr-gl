@@ -2,6 +2,18 @@
 // page that registers only a CRS does not load reproject.ts (crs-page.ts), and the page that registers a flat one does.
 import {clamp, type Flat, type FlatProjection} from './geo.ts';
 
+/**
+ * Where `forward` of a projection without a tile grid does not give two finite numbers, as [longitude, latitude] of a
+ * grid of 30 by 15 degrees over the world, or the error that it threw. The grid ends 0.1 degrees before each pole: a
+ * projection can have no single point at the pole itself.
+ */
+export function badPoint(f: FlatProjection['projection']) {
+    for (let i = 0; i <= 12; i++) for (let j = 0; j <= 12; j++) {
+        const at = [-180 + i * 30, Math.max(-89.9, Math.min(89.9, -90 + j * 15))], r = f.forward(at);
+        if (!Number.isFinite(r?.[0]) || !Number.isFinite(r?.[1])) return at;
+    }
+}
+
 const EARTH = 6371008.8;
 /** The radius in meters on which the meters of a `FlatProjection` are read: the mean radius of the earth, as in the rest of the map. */
 const R = EARTH, D = 180 / Math.PI;

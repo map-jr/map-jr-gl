@@ -145,3 +145,13 @@ test('addProjection without a tile grid: an engine worker makes the projection f
     assert.deepEqual(P.f(1, 0.5), page.f(1, 0.5));
     assert.deepEqual(P.i!(1, 0.5), page.i!(1, 0.5));
 });
+
+test('addProjection without a tile grid: a converter of the workers that gives NaN is an error, and the worker does not take the projection (#5114)', () => {
+    const spec = {name: 'test:workernan', pre: '', glsl: '', d: '+proj=moll'}, said: string[] = [], error = console.error;
+    console.error = (m: string) => said.push(m);
+    try {
+        assert.throws(() => flatIn(spec, () => ({forward: () => [NaN, NaN], inverse: MOLLWEIDE.projection.inverse})), /gives no finite numbers for the projection "test:workernan"/);
+    } finally { console.error = error; }
+    assert.match(said[0], /E5114 addProjection\(\): forward\(\) of the converter that the projection handler of the workers made for the projection "test:workernan" does not give two finite numbers at the longitude -180 and the latitude -89.9/);
+    assert.equal(flats.has('test:workernan'), false);
+});
