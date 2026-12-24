@@ -122,6 +122,11 @@ export function splitFontKey(key: string): [variant: string, family: string, sta
 /** The CSS generic family keywords: a `text-font` name that is one of them stays unquoted, so that it names the fonts of the system. */
 const GENERIC = /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|math|emoji|fangsong|ui-serif|ui-sans-serif|ui-monospace|ui-rounded)$/i;
 /**
+ * Whether the first name of a font stack is a generic family keyword ("system-ui Bold,Noto Sans Regular"): the browser draws
+ * such a stack, and no glyph file of it is requested (#5098).
+ */
+export const startsGeneric = (stack: string) => GENERIC.test(parseFontName(stack.split(',')[0]).family);
+/**
  * The CSS family list of a font stack ("Segoe UI Semibold,system-ui" -> `"Segoe UI", system-ui`): each name without its
  * weight and style words, in order, once each, quoted unless it is a generic family keyword.
  */

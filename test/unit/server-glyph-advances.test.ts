@@ -268,3 +268,11 @@ test('a line that the map draws with the canvas (Arabic, Hebrew, Devanagari) lis
         assert.ok(!urls.some(u => u.includes(range)), `${text}: ${urls.join(', ')}`);
     }
 });
+
+test('a label whose font starts with a generic family requests no glyph file and keeps the estimate (#5098)', async () => {
+    const s = style('glyphs-generic.test', 'Market Street'), urls: string[] = [];
+    s.layers[0].layout['text-font'] = ['system-ui Bold', 'Test Sans'];
+    const {svg} = await renderToSVG({style: s, ...view, fetch: async input => { urls.push(String(input)); return new Response(null, {status: 404}); }});
+    assert.deepEqual(urls, []);
+    assert.ok(width(svg) > 0);
+});

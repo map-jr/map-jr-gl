@@ -8797,6 +8797,58 @@ for (const renderer of renderers) {
     } catch (e) { check('glyph file that fails: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// A `text-font` that starts with a generic CSS family is drawn by the browser and requests no glyph file, so it gives no
+// error for a missing file (#5098): a constant, a zoom or data expression and a section of `format`. A stack that only
+// ends with a generic family requests its file as before (#2951).
+{
+    const page = await browser.newPage({viewport: {width: 400, height: 300}});
+    try {
+        const asked = [], warned = [];
+        await page.route(/\/test-glyphs-5098\//, route => { asked.push(decodeURIComponent(new URL(route.request().url()).pathname.split('/')[2])); route.fulfill({status: 404, body: ''}); });
+        page.on('console', m => { if (m.type() === 'warning' && m.text().includes('test-glyphs-5098')) warned.push(m.text()); });
+        await page.goto(`${origin}/style.json`);
+        const out = {};
+        // (The labels are 48 px apart, from 54 px of the page.)
+        const bands = () => Promise.all([0, 1, 2, 3, 4].map(i => page.screenshot({clip: {x: 100, y: 30 + 48 * i, width: 200, height: 48}}).then(b => b.toString('base64'))));
+        for (const how of ['worker', 'main', 'compat']) {
+            asked.length = 0; warned.length = 0;
+            const run = labels => page.evaluate(async ({how, labels}) => {
+                const fonts = [['literal', ['system-ui Bold']], ['step', ['zoom'], ['literal', ['monospace']], 10, ['literal', ['serif']]],
+                    ['case', ['has', 'none'], ['literal', ['Test Sans']], ['literal', ['serif Bold Italic']]], ['literal', ['system-ui']], ['literal', ['Test Sans', 'system-ui']]];
+                const style = {version: 8, glyphs: '/test-glyphs-5098/{fontstack}/{range}.pbf', sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, ...!labels ? [] : fonts.map((font, i) => ({id: `t${i}`, type: 'symbol', source: 'p', layout: {
+                        'text-field': i === 3 ? ['format', 'Ab ', {}, 'Cd', {'text-font': ['literal', ['cursive']]}] : 'Abcd', 'text-font': font, 'text-size': 24, 'text-offset': [0, 2 * (i - 2)], 'text-allow-overlap': true}}))]};
+                const el = window.el5098 = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99;background:#fff'}));
+                const errors = [];
+                let idle;
+                if (how === 'compat') {
+                    const lib = await import('/dist/map-jr-gl-maplibre-compat.js');
+                    const map = window.map5098 = new lib.Map({container: el, style, center: [0, 0], zoom: 2, attributionControl: false, fadeDuration: 0});
+                    map.on('error', e => errors.push(e.error.message));
+                    idle = await Promise.race([map.once('idle').then(() => true), new Promise(r => setTimeout(() => r(false), 20000))]);
+                } else {
+                    const lib = await import('/dist/map-jr-gl.js');
+                    const map = window.map5098 = lib.createMap(el, {style, renderer: how, initialView: {center: [0, 0], zoom: 2}, attribution: false, onError: e => errors.push(e.message)});
+                    idle = await new Promise(r => { map.state.subscribe(s => s.idle, v => v && r(true)); setTimeout(() => r(false), 20000); });
+                }
+                await new Promise(r => setTimeout(r, 500));
+                return {idle, errors};
+            }, {how, labels});
+            const remove = () => page.evaluate(how => { how === 'compat' ? window.map5098.remove() : window.map5098.destroy(); window.el5098.remove(); }, how);
+            await run(false);
+            const blank = await bands();
+            await remove();
+            const r = await run(true), shot = await bands();
+            await remove();
+            // (The compat entry writes a warning for a glyph file that fails, the main entry an error.)
+            const messages = how === 'compat' ? warned : r.errors;
+            out[how] = {idle: r.idle, drawn: shot.map((s, i) => s !== blank[i]), asked: [...new Set(asked)], messages: messages.slice()};
+        }
+        check('a text-font that starts with a generic family requests no glyph file, reports no error and is drawn, in both entries (#5098)',
+            Object.values(out).every(o => o.idle && o.drawn.every(Boolean) && o.asked.join(';') === 'Test Sans,system-ui' && o.messages.length === 1 && o.messages[0].includes('Test%20Sans')), JSON.stringify(out));
+    } catch (e) { check('generic font with glyphs: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // Labels without glyph files are drawn with a canvas, and the engine reads no pixels back to make them (#1841): in
 // Firefox, getImageData (and readPixels, convertToBlob) in a worker waits until the page thread is free, and the map
 // stops while the page is busy. The check counts these calls in the page and in every worker, for each renderer.
