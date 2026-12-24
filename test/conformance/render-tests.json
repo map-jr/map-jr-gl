@@ -300,7 +300,7 @@
 "fill-color/zoom-and-property-function": "match",
 "fill-extrusion-ambient-occlusion-wall/literal": "match",
 "fill-extrusion-ambient-occlusion-wall/opacity": "match",
-"fill-extrusion-ambient-occlusion-wall/pattern": "near",
+"fill-extrusion-ambient-occlusion-wall/pattern": "differ",
 "fill-extrusion-ambient-occlusion-wall/terrain": "match",
 "fill-extrusion-base/default": "match",
 "fill-extrusion-base/function": "match",
