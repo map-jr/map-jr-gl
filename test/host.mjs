@@ -5199,6 +5199,27 @@ for (const renderer of renderers) {
         }, renderer);
         check(`[${renderer}] queryFeatures finds a circle, a live circle and a line of a source with heightMode where they are drawn, and not on the ground under them (#5345)`,
             Object.values(raisedQuery).every(r => r.drawn > 0 && !r.wrong && r.all === '1,false'), JSON.stringify(raisedQuery));
+        // The array that `queryRenderedFeatures` of the compat entry gives at once does not have a raised circle or line at its place on the
+        // ground, and once the engine has answered it has the feature where it is drawn. A flat layer of the same page is in it at once.
+        const raisedNow = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'})), out = {};
+            const source = (type, coordinates, heightMode) => ({type: 'geojson', ...heightMode && {heightMode}, data: {type: 'Feature', properties: {}, geometry: {type, coordinates}}});
+            const map = new mod.Map({container: el, renderer, center: [0, 0], zoom: 9, pitch: 60, attributionControl: false, style: {version: 8,
+                sources: {circle: source('Point', [0, 0, 12000], 'absolute'), line: source('LineString', [[-0.8, 0, 12000], [0.8, 0, 12000]], 'ground'), flat: source('Point', [0, 0, 12000])},
+                layers: [{id: 'circle', type: 'circle', source: 'circle', paint: {'circle-radius': 8}}, {id: 'line', type: 'line', source: 'line', paint: {'line-width': 12}}, {id: 'flat', type: 'circle', source: 'flat', paint: {'circle-radius': 8}}]}});
+            await new Promise(r => { map.once('idle', r); setTimeout(r, 15000); });
+            const now = (p, id) => { const l = map.queryRenderedFeatures(p, {layers: [id]}); return l.length; }, ground = map.project([0, 0]);
+            for (let i = 0; i < 100 && !now(ground, 'flat'); i++) await new Promise(r => setTimeout(r, 50));
+            for (const id of ['circle', 'line', 'flat']) {
+                let y = 0;
+                for (let v = 2; v < 398 && !y; v += 3) if ((await map.queryRenderedFeatures([ground.x, v], {layers: [id]})).length) y = v + 3;
+                out[id] = {up: Math.round(ground.y - y), ground: now(ground, id), drawn: (await map.queryRenderedFeatures([ground.x, y], {layers: [id]}), now([ground.x, y], id))};
+            }
+            map.remove(); el.remove();
+            return out;
+        }, renderer);
+        check(`[${renderer}] the array of queryRenderedFeatures has a circle and a line of a source with heightMode where they are drawn, and not on the ground under them`,
+            ['circle', 'line'].every(id => raisedNow[id].up > 20 && !raisedNow[id].ground && raisedNow[id].drawn === 1) && raisedNow.flat.ground === 1 && raisedNow.flat.drawn === 1, JSON.stringify(raisedNow));
         // A line of a source with heightMode is drawn on 3D terrain when the source has no circle layer (#5111): on a plateau at
         // 1000 m, a red line 300 m above the ground is far above a green line on the ground with the same latitude, in both modes.
         const raisedTerrainName = `[${renderer}] a line of a source with heightMode and no circle layer is drawn at its height on 3D terrain (#5111)`;

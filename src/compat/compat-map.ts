@@ -1733,8 +1733,8 @@ export class Map extends CoreMap {
      * The tile data is in a worker, so the complete result is a promise: `await map.queryRenderedFeatures(...)`.
      * The value is also an array, for code that uses the result at once as MapLibre permits. As an array it has the
      * answer of the engine to the same question before, if there is one. The features of the GeoJSON sources whose data
-     * the page has are read from that data, except those of symbol layers: placement decides which labels are shown,
-     * and only the engine has it. Plugins that draw and edit on the map query their own GeoJSON sources in this way.
+     * the page has are read from that data, except those of symbol layers and of the circle and line layers of a source with
+     * `heightMode`: only the engine knows which labels are shown and what is drawn in the air. Plugins that draw and edit on the map query their own GeoJSON sources in this way.
      */
     queryRenderedFeatures(geometry?: PointLike | [PointLike, PointLike] | RenderedQueryOptions, options?: RenderedQueryOptions): MapGeoJSONFeature[] & PromiseLike<MapGeoJSONFeature[]> {
         const {box, sets, features} = this.rendered(geometry, options);
@@ -1746,8 +1746,9 @@ export class Map extends CoreMap {
         // The GeoJSON sources that the page has the data of are read here, also when an answer was kept: that answer can
         // be from before a `setData`. A symbol layer is not: placement, which only the engine has, decides which of its
         // labels are shown and where each icon is drawn, so its features come from the answer of the engine (#2587).
+        // So do the circle and line layers of a source with `heightMode`: only the engine finds them in the air, where they are drawn.
         // (`setData` drops a kept answer that has the source: see `forget`.)
-        const sync = this.syncQuery, symbols = new Set((this.rawStyle?.layers ?? []).filter((l: any) => l?.type === 'symbol').map((l: any) => l.id));
+        const sync = this.syncQuery, symbols = new Set((this.rawStyle?.layers ?? []).filter((l: any) => l?.type === 'symbol' || /^(circle|line)$/.test(l?.type) && /^(ground|absolute)$/.test(this.rawStyle.sources?.[l.source]?.heightMode)).map((l: any) => l.id));
         if (sync) for (const [id, spec] of Object.entries<any>(this.rawStyle?.sources ?? {})) {
             const mine = sets.filter(s => s.source === id && !symbols.has(s.layer));
             const data = mine.length && spec.type === 'geojson' && this.geoData(id);
