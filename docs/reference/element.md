@@ -213,12 +213,12 @@ pin. A popup inside a marker opens when the user clicks the marker, and another 
   <map-jr-marker lng-lat="-74.0134,40.7052" anchor="bottom">
     <strong>Station</strong>
   </map-jr-marker>
-  <p>Our office is at 1 Example Street.</p>
+  <p slot="fallback">Our office is at 1 Example Street.</p>
 </map-jr>
 ```
 
-Both elements must be direct children of `<map-jr>`, or the popup a child of a marker. Any other content, such as the
-paragraph, shows only when the browser cannot draw the map.
+Both elements must be direct children of `<map-jr>`, or the popup a child of a marker. A child with `slot="fallback"` shows
+only when the browser cannot draw the map. Other content stays visible over the map if you give it `position: absolute`.
 
 Add this CSS to your page, so that the content does not show before the script has loaded:
 

@@ -351,12 +351,13 @@ try {
         await p.close();
     }
 
-    // `<map-jr-marker>` and `<map-jr-popup>`, and the other content of the element (#5321). The map is 600 by 400 at the zoom 4 around [10, 20].
+    // `<map-jr-marker>` and `<map-jr-popup>`, and the fallback of the element (#5321). The map is 600 by 400 at the zoom 4 around [10, 20].
     pages['/marks'] = `<style>map-jr{width:600px;height:400px}.tag{width:60px;height:20px;background:#fff}map-jr-marker:not(:defined),map-jr-popup:not(:defined){display:none}</style><map-jr id="a" map-style="/plain.json" center="10,20" zoom="4">
   <map-jr-marker id="pin" lng-lat="10,20"><map-jr-popup id="inpin"><a href="#x" id="link">Text of the pin</a></map-jr-popup></map-jr-marker>
   <map-jr-marker id="own" lng-lat="5,20" anchor="bottom"><div class="tag">Own</div></map-jr-marker>
   <map-jr-popup id="free" lng-lat="15,15" anchor="top">Free</map-jr-popup>
-  <p id="back">No map here: <a id="call" href="#call">call us</a></p> Bare text
+  <p id="back" slot="fallback">No map here: <a id="call" href="#call">call us</a></p>
+  <div id="legend" style="position:absolute;left:10px;top:50px;z-index:1">Legend</div>
 </map-jr><script type="module">
   window.wait = async f => { for (let i = 0; i < 100 && !f(); i++) await new Promise(r => setTimeout(r, 30)); return !!f(); };
   window.$ = id => document.getElementById(id);
@@ -377,9 +378,9 @@ try {
             return {at: [at.x, at.y].map(Math.round), pin: box(pin), own: box($('own').firstElementChild), ownAt: [own.x, own.y].map(Math.round), free: box($('free')), hidden: [box($('inpin')), box($('back'))], text: $('a').innerText.replace(/\s+/g, ' ').trim(), parents: ['pin', 'own', 'inpin'].map(id => $(id).parentElement.id).join()};
         });
         const {at, pin, own, ownAt} = placed;
-        check('browser: a marker without content is a pin with its tip at lng-lat, a marker with content has its anchor there, a popup of the map is open, and other content is hidden (#5321)',
+        check('browser: a marker without content is a pin with its tip at lng-lat, a marker with content has its anchor there, a popup of the map is open, a child with slot="fallback" is hidden, and another child stays (#5321)',
             before === 'false,false,false,true' && Math.abs(pin[0] + pin[2] / 2 - at[0]) <= 1 && Math.abs(pin[1] + pin[3] - at[1]) <= 1 && Math.abs(own[0] + 30 - ownAt[0]) <= 1 && Math.abs(own[1] + 20 - ownAt[1]) <= 1
-            && !!placed.free && placed.hidden.every(b => b === null) && !/No map|Bare|Text of/.test(placed.text) && placed.parents === 'a,a,pin', JSON.stringify({before, ...placed}));
+            && !!placed.free && placed.hidden.every(b => b === null) && !/No map|Text of/.test(placed.text) && /Legend/.test(placed.text) && placed.parents === 'a,a,pin', JSON.stringify({before, ...placed}));
 
         // The popup of a marker: a click opens it above the pin and closes it, the keyboard too, and the focus comes back.
         const role = () => p.evaluate(() => ({role: $('pin').getAttribute('role'), name: $('pin').getAttribute('aria-label'), tab: $('pin').tabIndex, expanded: $('pin').getAttribute('aria-expanded'), open: $('inpin').open, box: box($('inpin')), home: $('inpin').parentElement?.id, focus: document.activeElement.id || document.activeElement.className}));
@@ -474,7 +475,7 @@ try {
         await p.waitForFunction(() => document.getElementById('a').map, null, {timeout: 30000});
         await p.waitForTimeout(1500);
         const seen = await p.evaluate(() => { const r = $('call').getBoundingClientRect(); return {text: $('a').innerText.replace(/\s+/g, ' ').trim(), hit: document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.id, message: !!document.querySelector('.map-jr-unavailable'), marks: [box($('pin')), box($('own')), box($('free'))]}; });
-        check('browser: without WebGL2, the other content of the element shows in place of the message, and no marker (#5321)', seen.text === 'No map here: call us Bare text' && seen.hit === 'call' && !seen.message && seen.marks.every(b => b === null), JSON.stringify(seen));
+        check('browser: without WebGL2, the child with slot="fallback" shows in place of the message, and no marker (#5321)', seen.text === 'No map here: call us Legend' && seen.hit === 'call' && !seen.message && seen.marks.every(b => b === null), JSON.stringify(seen));
         await p.close();
     }
 

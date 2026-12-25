@@ -129,7 +129,6 @@ export class MapJrElement extends Base {
 
     private start(spec: MapDescription) {
         holders.add(this);
-        this.hideFallback();
         const map = this.made = makeMap(this, spec, '<map-jr>');
         this.first = spec.initialView;
         this.firstProp = this.props.initialView;
@@ -166,26 +165,18 @@ export class MapJrElement extends Base {
     private parts() { return [...this.querySelectorAll<MapJrMarkerElement | MapJrPopupElement>('*')].filter(e => e instanceof MapJrMarkerElement || e instanceof MapJrPopupElement); }
 
     /**
-     * The other content that the page put into the element is for a browser that cannot draw the map (#5321). It is hidden
-     * while the map works. (Not what a script adds to a map that exists, such as the element of a plugin.)
+     * When no engine could start, the children with `slot="fallback"` show in place of the message of the map (#5321). The style
+     * sheet below hides them while the canvas shows. (The element has no shadow root: the attribute is only a mark.)
      */
-    private hideFallback() {
-        for (const n of [...this.childNodes]) {
-            if (n.nodeType === 3 && n.textContent!.trim()) { const span = document.createElement('span'); n.replaceWith(span); span.append(n); span.dataset.mapJrFallback = ''; }
-            if (n instanceof Element && !(n instanceof MapJrMarkerElement || n instanceof MapJrPopupElement) && !n.matches('style,script,template,[data-map-jr-ssr],[data-map-jr-size]')) n.setAttribute('data-map-jr-fallback', '');
-        }
-    }
-    /** Shows that content in place of the message of the map, when no engine could start. */
     private showFallback() {
-        const own = this.querySelectorAll(':scope > [data-map-jr-fallback]'), message = this.querySelector(':scope > .map-jr-unavailable');
+        const message = this.querySelector(':scope > .map-jr-unavailable');
         if (!message) return;
         holders.delete(this);
         for (const part of this.parts()) part.leave();
-        if (!own.length) return;
-        for (const e of own) e.removeAttribute('data-map-jr-fallback');
+        if (!this.querySelector(':scope > [slot=fallback]')) return;
         message.remove();
         // (The empty canvas would lie over the links of the content.)
-        this.querySelector<HTMLElement>(':scope > canvas')!.style.display = 'none';
+        this.querySelector<HTMLElement>(':scope > canvas')!.hidden = true;
     }
 
     /** Dispatches `map-` and the name, also to listeners outside of a shadow root, as `click` of the browser is (#5321). Returns `false` when a listener called `preventDefault()` (only `map-error` can be canceled). */
@@ -260,7 +251,7 @@ export interface MapJrElementEventMap extends HTMLElementEventMap, ForwardedEven
 let sheet: CSSStyleSheet | undefined;
 const display = (root: Document | ShadowRoot) => {
     try {
-        if (!sheet) { sheet = new CSSStyleSheet(); sheet.replaceSync(':where(map-jr,map-jr-marker){display:block}[data-map-jr-fallback],map-jr-marker:not(.map-jr-marker),map-jr-popup{display:none!important}.map-jr-popup-content>div>map-jr-popup{display:block!important}'); }
+        if (!sheet) { sheet = new CSSStyleSheet(); sheet.replaceSync(':where(map-jr,map-jr-marker){display:block}.map-jr-canvas[hidden]{display:none}.map-jr-canvas:not([hidden])~[slot=fallback],map-jr-marker:not(.map-jr-marker),map-jr-popup{display:none!important}.map-jr-popup-content>div>map-jr-popup{display:block!important}'); }
         if (!root.adoptedStyleSheets.includes(sheet)) root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
     } catch { /* the page gives the element display: block */ }
 };
