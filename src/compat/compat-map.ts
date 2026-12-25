@@ -114,19 +114,15 @@ export interface Map {
  * false) and `isBypassed(event)` (whether Ctrl, or ⌘ on a Mac, is down in the event). Its code loads on demand at the first `enable()` (cooperative-gestures.ts), so that a map without it pays little.
  */
 const cooperativeGestures = (map: CoreMap) => {
-    let on = false, stop: (() => void) | undefined, touchAction = '';
-    // (The canvas is read each time: a fall back from the worker to the main thread replaces it; #777.)
-    const style = () => map.getCanvas().style;
+    let on = false, stop: (() => void) | undefined;
     const isBypassed = (event: MouseEvent | WheelEvent | PointerEvent) => event[navigator.userAgent.includes('Mac') ? 'metaKey' : 'ctrlKey'];
-    const disable = () => { if (on) { on = false; stop?.(); stop = map.gate = undefined; style().touchAction = touchAction; } };
+    const disable = () => { if (on) { on = false; stop?.(); stop = map.gate = undefined; } };
     map.on('remove', disable);
     return {enable() {
         if (on) return;
         on = true;
         // Until the file has loaded, the gestures are blocked without the hint: a wheel zooms only with Ctrl (⌘ on a
         // Mac), and one finger scrolls the page.
-        touchAction = style().touchAction;
-        style().touchAction = 'pan-x pan-y';
         map.gate = (type, e) => type === 'touch_pan' || !isBypassed(e as WheelEvent);
         // (After the import, the handler may be off again or the map removed: `disable()` has then set `on` to false.)
         import('../controls/cooperative-gestures.ts').then(m => { if (on && !stop) stop = m.cooperate(map); });

@@ -1282,8 +1282,6 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // `cooperativeGestures`: the handler of the compat entry (cooperative-gestures.ts) loads on demand. Until it has
     // loaded, the gestures are blocked without the hint. `stop` removes the hint; `cooperating` is the wanted state.
     let cooperating = false, stop: (() => void) | undefined;
-    // (The canvas is read each time: a fall back from the worker to the main thread replaces it; #777.)
-    let touchAction = map.getCanvas().style.touchAction;
     // `interactive` changes while the map runs: every handler goes off or on, as `interactive: false` does when the map is made (#213).
     // (A handler that a plugin turned off alone is on again after `interactive: true`.)
     const interact = (value: Given['interactive']) => {
@@ -1291,13 +1289,10 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         let on = false;
         for (const k of GESTURES) { const x = flags[k] !== false; on ||= x; map[k][x ? 'enable' : 'disable'](); }
         for (const c of cls(map, 'interactive').split(' ')) canvas.classList.toggle(c, on);
-        touchAction = on ? 'none' : '';
-        if (!cooperating) canvas.style.touchAction = touchAction;
     };
     const cooperate = (on: boolean) => {
         cooperating = on;
-        if (!on) { stop?.(); stop = map.gate = undefined; map.getCanvas().style.touchAction = touchAction; return; }
-        map.getCanvas().style.touchAction = 'pan-x pan-y';
+        if (!on) { stop?.(); stop = map.gate = undefined; return; }
         map.gate = (type, e) => type === 'touch_pan' || !(e as WheelEvent)[navigator.userAgent.includes('Mac') ? 'metaKey' : 'ctrlKey'];
         // (After the import, the field may be off again or the map destroyed.)
         import('../controls/cooperative-gestures.ts').then(m => { if (alive && cooperating && !stop) stop = m.cooperate(map); });

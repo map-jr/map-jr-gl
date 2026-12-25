@@ -14043,6 +14043,22 @@ for (const renderer of renderers) {
             });
             check('[main] a map draws its frame again in the task that prints the page (#5321)', print.printed === '0,170,0,255', JSON.stringify(print));
         }
+        // One finger scrolls the page over a map without `dragPan`, and two fingers still zoom the map, as in MapLibre GL JS.
+        if (cdpTouch) {
+            const cdp = await phone.newCDPSession(page), out = {};
+            const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints: points.map(([x, y], id) => ({x, y, id}))});
+            const move = async at => { await touch('touchStart', at(0)); for (let i = 1; i <= 12; i++) { await touch('touchMove', at(i)); await page.waitForTimeout(16); } await touch('touchEnd', []); await page.waitForTimeout(400); };
+            const read = () => page.evaluate(() => { const o = {scroll: scrollY, zoom: s.host.state.get().view.zoom, lat: s.host.state.get().view.center[1]}; scrollTo(0, 0); return o; });
+            for (const [name, interactive] of [['off', {dragPan: false}], ['on', true]]) {
+                await page.evaluate(interactive => s.make({interactive}), interactive);
+                await move(i => [[200, 300 - i * 12]]);
+                const one = await read();
+                await move(i => [[180 - i * 6, 200], [220 + i * 6, 200]]);
+                out[name] = {one, two: await read()};
+            }
+            check(`[${renderer}] with dragPan off, one finger scrolls the page and two fingers zoom the map; with it on, one finger moves the map (#5321)`,
+                out.off.one.scroll > 50 && Math.abs(out.off.one.lat - 20) < 0.01 && out.off.two.zoom > 4 && out.on.one.scroll === 0 && out.on.one.lat < 15 && out.on.two.zoom > 4, JSON.stringify(out));
+        } else skip(`[${renderer}] with dragPan off, one finger scrolls the page (#5321)`, noCDP);
     } catch (e) { check(`[${renderer}] the checks of a story map were completed (#5321)`, false, String(e.message).split('\n')[0]); }
     finally { await phone.close(); }
 }
