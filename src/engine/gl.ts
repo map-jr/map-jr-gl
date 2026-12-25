@@ -534,7 +534,7 @@ void main() {
 #endif
   float base = t > 0.5 ? other : max(a_v.z, 0.0), height = t > 0.5 ? max(a_v.z, 0.0) : other, z = a_v.z;
   // (The height and the base of the layer, when the tile has 1 and 0 for them: see Batch.lift.)
-  if (u_hb.x > 0.5) { height = u_hb.y; base = min(u_hb.z, height); z = roof || t > 0.5 ? height : base; }
+  if (u_hb.x > 0.5) { height = u_hb.y; base = u_hb.z; z = roof || t > 0.5 ? height : base; }
   // fill-extrusion-roof-shape: the roof lies inside fill-extrusion-height. A vertex of a roof, or of the top of a wall
   // under it, is lower than the height by the roof height times (1 - a_rs.x). The roof height is a_rs.y, or
   // fill-extrusion-roof-height of the layer (u_rh) clamped to the height of the building, -1 - a_rs.y (as in the draft
@@ -2132,9 +2132,9 @@ export class GLRenderer {
                     if (extrude) {
                         // The position of the light is a distance, an azimuth and a polar angle. With the `viewport`
                         // anchor (the default) the light turns with the view; with `map` it stays at one compass direction.
-                        // (The values of the light can be functions of zoom.)
+                        // (The values of the light can be functions of zoom. A color is multiplied by its alpha, as in MapLibre GL JS.)
                         const light = s.light ?? {}, at = (v: unknown, kind: 'number' | 'color' | 'string', def: unknown) => compileProp(v, kind, def).eval(zoom);
-                        const [r, az, polar] = at(light.position, 'string', [1.15, 210, 30]) as number[], lc = at(light.color, 'color', '#fff') as number[];
+                        const [r, az, polar] = at(light.position, 'string', [1.15, 210, 30]) as number[], lc = (at(light.color, 'color', '#fff') as number[]).map((v, i, c) => i < 3 ? v * c[3] : 1);
                         const a = (az + 90) * Math.PI / 180 + (lightOnMap(light, zoom) ? 0 : LIGHT_TURN * tr.bearing * Math.PI / 180), p = polar * Math.PI / 180;
                         const lx = LIGHT_X * r * Math.cos(a) * Math.sin(p), ly = LIGHT_Y * r * Math.sin(a) * Math.sin(p), lz = r * Math.cos(p);
                         this.set(u.u_lightPos, lx, ly, lz);
