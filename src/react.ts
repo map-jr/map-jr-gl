@@ -9,7 +9,7 @@ import {createContext, createElement as h, forwardRef, useCallback, useContext, 
 import {createPortal} from 'react-dom';
 declare const __DEV__: boolean;
 import {whenVisible} from './page/visible.ts';
-import {makeMap, watchHover, defaultPin, type MapEvents, type MapInstance, type MapOverlay as Overlay, type MapPointer, type MapDescription, type MapErrorInfo, type MapState, type OverlayOptions, type View} from './page/host.ts';
+import {makeMap, watchHover, defaultPin, type MapEvents, type MapInstance, type MapOverlay as Overlay, type MapPointer, type MapDescription, type MapError, type MapErrorInfo, type MapState, type OverlayOptions, type View} from './page/host.ts';
 
 type Undotted<K extends string> = K extends `${infer A}.${infer B}` ? `${A}${B}` : K;
 /**
@@ -33,7 +33,7 @@ export interface MapJrProps extends Omit<MapDescription, 'style' | 'onViewChange
     /** Called each time the camera is still and nothing loads. */
     onIdle?: () => void;
     /** Called with each error of the map. Without it, the map writes each error to the console. */
-    onError?: (error: Error, info: MapErrorInfo) => void;
+    onError?: (error: MapError, info: MapErrorInfo) => void;
     /**
      * The first view rendered on a server, as HTML: `html` of the result of `renderFirstView` from `@map-jr/map-jr-gl/server`. The
      * page shows it until the map has rendered. Read only on the first render.
