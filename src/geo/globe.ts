@@ -380,7 +380,7 @@ export function covering(tr: Transform, minzoom: number, maxzoom: number, tileSi
         for (let i = 0; i < 4; i++) visit(z + 1, x * 2 + (i & 1), y * 2 + (i >> 1));
     };
     visit(0, 0, 0);
-    return out.sort((a, b) => a.near - b.near).slice(0, cap).map(({near: _, ...t}) => t);
+    return out.sort((a, b) => a.near - b.near).slice(0, cap).map(({near: _, ...t}) => ({...t, at: tr.zoom}));
 }
 
 /**
