@@ -85,6 +85,95 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
             r.out.length === 0, JSON.stringify(r.out));
         check(`${mode}: the sky of the main API with plugins replaces the whole sky (#5229)`, r.states === JSON.stringify([{'sky-color': '#ff00ff'}, {'sky-color': '#00ffff'}]), r.states);
     }
+    // #5239: a setSky call with a wrong value or an unknown property fires `error` and changes nothing, as in MapLibre GL JS.
+    {
+        const r = await page.evaluate(async renderer => {
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.js'), ml = await import('/ml/maplibre-gl.mjs');
+            const sky = {'sky-color': '#0000ff', 'horizon-color': '#00ff00'};
+            const wrong = [{'sky-color': 'nope'}, {'sky-color': 'currentcolor'}, {'fog-color': 'hwb(0 0% 0%)'}, {'sky-color': 5}, {'sky-color': [1, 2, 3]}, {'fog-ground-blend': 2}, {'atmosphere-blend': '1'}, {'sky-color': '#ff0000', 'sky-colour': '#ff0000'}, {'sky-color-transition': 5}, 'blue', [1], false];
+            const right = [{'sky-color-transition': {duration: 0}}, {'fog-color': 'RebeccaPurple'}, {'fog-color': 'rgb(1 2 3 / 50%)'}, {'fog-color': 'hsl(10,20%,30%)'}, {'fog-color': '#abcd'}, {'sky-color': ['interpolate', ['linear'], ['zoom'], 0, 'red', 10, 'black']}, {'horizon-color': {stops: [[0, '#ff0'], [10, '#000']]}}, {'fog-ground-blend': 1}];
+            const got = [];
+            for (const [lib, extra] of [[ml, {}], [compat, {renderer}]]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+                const map = new lib.Map({container: el, style: {version: 8, sources: {}, sky, layers: []}, attributionControl: false, ...extra});
+                let errors = 0;
+                map.on('error', () => errors++);
+                await new Promise(res => { map.on('load', res); setTimeout(res, 15000); });
+                const out = [];
+                for (const value of [...wrong, ...right]) {
+                    errors = 0;
+                    map.setSky(value);
+                    out.push(JSON.stringify([value, !!errors, map.getSky(), map.getStyle().sky]));
+                }
+                got.push(out);
+                map.remove(); el.remove();
+            }
+            return got[0].flatMap((want, i) => want === got[1][i] ? [] : [{ml: want, compat: got[1][i]}]);
+        }, mode);
+        check(`${mode}: maplibre-compat setSky refuses a wrong value or an unknown property with an error and changes nothing, as MapLibre GL JS does (#5239)`, r.length === 0, JSON.stringify(r));
+    }
+    // #5240: the light keeps each value that a call or a new style with `diff` gave until another replaces it, also after a
+    // style with no light, and a setLight call with a property without a value changes nothing, as in MapLibre GL JS.
+    {
+        const r = await page.evaluate(async renderer => {
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.js'), main = await import('/dist/map-jr-gl.js'), ml = await import('/ml/maplibre-gl.mjs');
+            const light = {anchor: 'map', color: '#ff0000', intensity: 0.8, position: [1.5, 90, 40]};
+            const sources = {s: {type: 'geojson', data: {type: 'Polygon', coordinates: [[[-10, -10], [10, -10], [10, 10], [-10, 10], [-10, -10]]]}}};
+            const style = (given, name) => ({version: 8, name, sources, transition: {duration: 0}, ...(given && {light: given}), layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                {id: 'x', type: 'fill-extrusion', source: 's', paint: {'fill-extrusion-color': '#808080', 'fill-extrusion-height': 800000, 'fill-extrusion-vertical-gradient': false}}]});
+            const element = () => document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+            // The roof and a wall of the building.
+            const pixels = async blob => {
+                const img = await createImageBitmap(blob), x = Object.assign(document.createElement('canvas'), {width: img.width, height: img.height}).getContext('2d');
+                x.drawImage(img, 0, 0);
+                return [60, 100].map(y => [...x.getImageData(img.width / 2, y * img.height / 200, 1, 1).data].slice(0, 3).join(',')).join(' ');
+            };
+            const same = (a, b) => { const [p, q] = [a, b].map(s => s.split(/[ ,]/).map(Number)); return p.every((v, i) => Math.abs(v - q[i]) <= 3); };
+            const maps = [];
+            for (const [lib, extra] of [[ml, {canvasContextAttributes: {preserveDrawingBuffer: true}}], [compat, {renderer}]]) {
+                const el = element(), map = new lib.Map({container: el, style: style(light), center: [0, 0], zoom: 2, pitch: 70, maxPitch: 85, attributionControl: false, fadeDuration: 0, ...extra});
+                map.on('error', () => {});
+                await new Promise(res => { map.once('idle', res); setTimeout(res, 15000); });
+                // (MapLibre GL JS fires the error of a refused light on its Light, which has no parent: with no listener it goes to the console.)
+                if (lib === ml) map.style.light.on('error', () => {});
+                maps.push({map, el, draw: async () => pixels(lib === compat ? await map.toBlob() : await new Promise(res => { map.once('render', () => map.getCanvas().toBlob(res)); map.triggerRepaint(); }))});
+            }
+            const steps = {
+                'a color of undefined': m => m.setLight({color: undefined, intensity: 0.2}),
+                'a color of null': m => m.setLight({color: null}),
+                'setStyle with no light': m => m.setStyle(style()),
+                'setStyle(getStyle())': m => m.setStyle(m.getStyle()),
+                'setStyle with a color': m => m.setStyle(style({color: '#0000ff'})),
+                'a second style with no light': m => m.setStyle(style(undefined, 'b')),
+                'setLight': m => m.setLight({intensity: 0.4}),
+                'setStyle with transformStyle': m => m.setStyle(style(), {transformStyle: (previous, next) => ({...next, light: previous.light})}),
+                'setStyle without diff': m => m.setStyle(style(), {diff: false}),
+            };
+            const out = [];
+            for (const [name, step] of Object.entries(steps)) {
+                for (const {map} of maps) await step(map);
+                await new Promise(res => setTimeout(res, 300));
+                const want = await maps[0].draw();
+                let have;
+                for (const end = Date.now() + 10000; !same(have = await maps[1].draw(), want) && Date.now() < end;) await new Promise(res => setTimeout(res, 100));
+                const got = maps.map(({map}) => JSON.stringify([map.getLight(), map.getStyle().light ?? null]));
+                if (!same(have, want) || got[0] !== got[1]) out.push({name, want, have, ml: got[0], compat: got[1]});
+            }
+            for (const {map, el} of maps) { map.remove(); el.remove(); }
+            // The field `light` of the main API replaces the whole light.
+            const el = element(), description = given => ({style: style(), light: given, center: [0, 0], zoom: 2, renderer, plugins: [compat.plugin(() => {})]});
+            const made = main.createMap(el, description(light));
+            await new Promise(res => { made.state.subscribe(s => s.loaded, l => l && res()); setTimeout(res, 15000); });
+            made.update({...description({color: '#0000ff'}), style: {...style(light), sources: {...sources, marker: sources.s}}});
+            for (const end = Date.now() + 10000; made.getResolvedDescription().style.sources.marker === undefined && Date.now() < end;) await new Promise(res => setTimeout(res, 50));
+            const replaced = JSON.stringify(made.getResolvedDescription().style.light);
+            made.destroy(); el.remove();
+            return {out, replaced};
+        }, mode);
+        check(`${mode}: maplibre-compat setStyle and setLight keep the values of the light that MapLibre GL JS keeps, in getLight and in the picture of a building (#5240)`,
+            r.out.length === 0, JSON.stringify(r.out));
+        check(`${mode}: the light of the main API with plugins replaces the whole light (#5240)`, r.replaced === JSON.stringify({color: '#0000ff'}), r.replaced);
+    }
     // #4062: getCanvas().clientWidth and clientHeight are the size of the container at a pixel ratio of 2, as in MapLibre GL JS.
     {
         const pg = await browser.newPage({viewport: {width: 400, height: 300}, deviceScaleFactor: 2});
