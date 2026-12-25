@@ -1107,6 +1107,31 @@ for (const renderer of renderers) {
             ['stop', 'jump', 'drag'].every(k => { const m = cutMoves['padding ' + k]; return m.during && m.left === 200 && m.height === 3000 && Math.abs(m.lat - 45) < 1e-4; }) && cutMoves.key.east && Math.abs(cutMoves.key.lat - 45) < 1e-4, JSON.stringify(cutMoves));
         check(`[${renderer}] a gesture or a jump ends a move with a new centerElevation: the center has the height, and the camera stays where it is (#5339)`,
             ['stop', 'jump', 'drag'].every(k => { const m = cutMoves['height ' + k]; return m.during && m.height === 3000 && m.moved < m.limit; }), JSON.stringify(cutMoves));
+        // A gesture that pauses before its release (#5286): the engine is idle before the `moveend`, and `state.idle` is `true` again after it.
+        const pausedIdle = await page.evaluate(async renderer => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), out = {};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:100'}));
+            for (const kind of ['pan', 'rotate', 'tap and drag']) {
+                const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, initialView: {center: [10, 45], zoom: 9}});
+                await t.idle(host);
+                const button = kind === 'rotate' ? 2 : 0, pointerType = kind === 'tap and drag' ? 'touch' : 'mouse';
+                const send = (type, d) => host._map.getCanvas().dispatchEvent(new PointerEvent('pointer' + type, {pointerId: 1, pointerType, button: type === 'move' ? -1 : button, buttons: type === 'up' ? 0 : button || 1, clientX: kind === 'tap and drag' ? 200 : 200 + d, clientY: kind === 'tap and drag' ? 150 + d : 150, bubbles: true, cancelable: true}));
+                if (kind === 'tap and drag') { send('down', 0); send('up', 0); }
+                send('down', 0);
+                for (let d = 8; d <= 48; d += 8) { send('move', d); await wait(16); }
+                const moving = host.state.get().moving;
+                for (let i = 0; i < 250 && !host.state.get().idle; i++) await wait(20);
+                const held = host.state.get().idle;
+                send('up', 48);
+                const once = await Promise.race([wait(100).then(() => host.once('idle')).then(() => true), wait(5000).then(() => false)]);
+                out[kind] = {moving, held, once, idle: host.state.get().idle, end: !host.state.get().moving};
+                host.destroy();
+            }
+            el.remove();
+            return out;
+        }, renderer);
+        check(`[${renderer}] a pan, a rotation and a tap and drag that pause before the release: state.idle is true after them, and once('idle') resolves (#5286)`,
+            Object.values(pausedIdle).every(r => r.moving && r.held && r.once && r.idle && r.end), JSON.stringify(pausedIdle));
         // The engine has ended a fit and the page does not know yet (#5339): the page is busy across the end, and then the padding and
         // the height change in one patch. The first of the two commands does not take the new zoom of the fit from the second.
         const lateFit = await page.evaluate(async renderer => {

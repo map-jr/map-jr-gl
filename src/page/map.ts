@@ -3205,7 +3205,7 @@ export class Map {
         if (r) this.fire('rotateend');
         if (p) this.fire('pitchend');
         // (The zoom inertia of a pinch goes on as an ease, with no second `movestart`, as in MapLibre GL JS, #2606.)
-        if (inertia) inertia(); else this.fire('moveend');
+        if (inertia) inertia(); else this.moveEnded();
     }
     /** Ends the zoom, rotate and pitch of a gesture whose drag goes on, with their end events (#2651). */
     private endAxes() {
@@ -3237,6 +3237,8 @@ export class Map {
     protected halt() { this.awaitingInertia = false; this.easedDuringDrag = false; if (this.moving) this.settle(); }
     /** @internal The engine has reported the end of a movement. (The compat entry ends a wheel zoom a moment later, #5064.) */
     protected rested() { this.settle(); }
+    /** Fires `moveend`. After a gesture that paused before its release the engine is idle already: one more frame brings the `idle` after the `moveend`, as in MapLibre GL JS (#5286). */
+    private moveEnded() { this.fire('moveend'); if (!this.removed && this._still()) this.triggerRepaint(); }
     /** Ends a movement: the end events of zoom, rotate, pitch and roll, then `moveend`. */
     private settle() {
         this.moving = false; this.easedDuringDrag = false;
@@ -3245,7 +3247,7 @@ export class Map {
         if (this.rotating) { this.rotating = false; this.fire('rotateend'); }
         if (this.pitching) { this.pitching = false; this.fire('pitchend'); }
         if (this.rolling) { this.rolling = false; this.fire('rollend'); }
-        this.fire('moveend');
+        this.moveEnded();
         this.wheelDone?.();
     }
     private gated?: (gestureType: 'wheel_zoom' | 'touch_pan', e: Event) => boolean;
@@ -3740,7 +3742,7 @@ export class Map {
                 if (e.type === 'blur') zoom(); else mouseEvent('dblclick', e, {}, zoom);
                 tapDrag = null;
                 lastTap.t = 0;
-                if (wasDragging) { this.moving = false; this.fire('moveend'); }
+                if (wasDragging) { this.moving = false; this.moveEnded(); }
                 return;
             }
             const last = samples[samples.length - 1];
