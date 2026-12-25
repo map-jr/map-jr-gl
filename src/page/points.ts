@@ -9,7 +9,7 @@ export interface PointsOptions<R> {
     lngLat: (record: R, index: number) => readonly number[] | null | undefined;
     /** The id of the record's feature. Without it, the features have no id. */
     id?: (record: R, index: number) => string | number | undefined;
-    /** The properties of the record's feature. Without it, the properties are the record itself, or `{}` for a record that is an array. */
+    /** The properties of the record's feature. Without it, the properties are the record itself. */
     properties?: (record: R, index: number) => Record<string, unknown>;
 }
 export interface PointFeature<P = Record<string, unknown>> { type: 'Feature'; id?: string | number; properties: P; geometry: {type: 'Point'; coordinates: [number, number]} }
