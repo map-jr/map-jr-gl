@@ -128,8 +128,11 @@ export function drawSky(this: any, s: Scene) {
     const tr = s.tr, g = s.globe;
     if (!s.sky) return;
     const v = skyValues(s.sky, tr.zoom, tr.pitch), gl = this.gl, k = this.canvas.height / tr.height;
-    // (The horizon is `horizon()` above the map center along the up of the camera, which the roll turns: as in MapLibre GL JS.)
-    const r = tr.roll * Math.PI / 180, nx = -Math.sin(r), ny = Math.cos(r), hz = tr.horizon();
+    // (The horizon is above the map center along the up of the camera, which the roll turns: `horizon()`, or in Mercator a pixel under
+    // the line where the ground meets the far plane, when that is higher, as `getMercatorSkyHorizon` of MapLibre GL JS has it: #5211.)
+    const r = tr.roll * Math.PI / 180, nx = -Math.sin(r), ny = Math.cos(r), p = tr.pitch * Math.PI / 180, d = tr.cameraDistance;
+    const up = d * Math.cos(p) + (tr.elevation - Math.min(0, tr.elevation, tr.lowUnder ?? 0)) * tr.pixelsPerMetre;
+    const hz = Math.max(tr.horizon(), !g && Math.sin(p) > 1e-6 && up > 0 ? d * (Math.cos(p) - up / tr.farZ()) / Math.sin(p) - 1 : -Infinity);
     const line = [((tr.cx + hz * nx) * nx + (tr.height - tr.cy + hz * ny) * ny) * k, nx, ny];
     // (Space and its stars are behind the sky: the sky is drawn over them. In Mercator they are above the line, #4458.)
     s.spaceCode?.drawSpace.call(this, s, v, line);
