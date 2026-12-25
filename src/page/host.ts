@@ -152,8 +152,8 @@ export interface LiveTrail {
     positions: number;
 }
 
-export type {LayerAnimation} from '../style/style.ts';
-import type {LayerAnimation} from '../style/style.ts';
+export type {EasingName, LayerAnimation} from '../style/style.ts';
+import type {EasingName, LayerAnimation} from '../style/style.ts';
 
 /**
  * The field `follow` of `MapDescription`: the live point that the center of the camera follows, and how the camera moves
@@ -249,10 +249,10 @@ export interface MoveToOptions extends InitialView {
      */
     preload?: number | boolean;
     /**
-     * How the speed changes during the animation: a function from the time (0 to 1) to the progress (0 to 1).
-     * @default starts and ends slowly
+     * How the speed changes during the animation: one of the names, or a function from the time (0 to 1) to the progress (0 to 1).
+     * @default a curve that starts fast and ends slowly
      */
-    easing?: (time: number) => number;
+    easing?: EasingName | ((time: number) => number);
 }
 /** Where the pointer is over the map: `point` in CSS pixels from the top left corner of the map, `lngLat` as `[lng, lat]`. */
 export interface PointerPosition {
@@ -1951,6 +1951,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     function moveTo({duration, fly, preload, ...target}: MoveToOptions, name = 'moveTo') {
         const view = aim(target, name);
         check(4114, name + '()', preload);
+        if (target.easing) check(65321, target.easing);
         // (A jump with `preload` is an ease of 1 ms, which the engine holds until the tiles arrive; see `easeTo` of map.ts.)
         map.preloadMs = preload === true ? 1000 : typeof preload === 'number' && preload > 0 ? preload : undefined;
         map._tell = name === 'moveTo';

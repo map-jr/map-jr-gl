@@ -10,7 +10,7 @@ import {DEFAULT_FONT, absolute, baseOf, fromApp, fromPage, derefLayers, fontFace
 import {layerRules} from '../engine/rules.ts';
 import {canvasDistorted} from '../tiles/distorted.ts';
 import type {CameraOptions, Command, EngineEvent, FontSource} from '../engine/engine.ts';
-import type {LayerAnimation} from '../style/style.ts';
+import type {EasingName, LayerAnimation} from '../style/style.ts';
 import type {FoundFeature, QueriedFeature, QuerySet} from '../tiles/query.ts';
 import type {ProjectionSpecification, ResourceType} from '../compat/compat-types.ts';
 import type {TileBackend} from '../tiles/tiles.ts';
@@ -1733,7 +1733,7 @@ export class Map {
      * MapLibre GL JS. `easing` maps the time (0 to 1) to the progress (0 to 1); it is sampled into a table of 65
      * values, because a function cannot be sent to the engine's worker.
      */
-    easeTo(o: CameraInput & {duration?: number; aroundPoint?: [number, number]; offset?: PointLike; easing?: (t: number) => number; /** @internal The zoom to add to the zoom that the engine has when the ease starts (`zoom` is then the page's estimate). */ zoomBy?: number}) {
+    easeTo(o: CameraInput & {duration?: number; aroundPoint?: [number, number]; offset?: PointLike; easing?: EasingName | ((t: number) => number); /** @internal The zoom to add to the zoom that the engine has when the ease starts (`zoom` is then the page's estimate). */ zoomBy?: number}) {
         // (A move that ends a running move or gesture does not wait for its tiles, #4114; the engine also checks its animation.)
         const fly = this.flight, chase = this._chase, wait = this.moving || this.dragging ? 0 : this.preloadMs; this.flight = this._chase = this.preloadMs = undefined;
         const {zoom, bearing, pitch, roll, aroundPoint: around} = o;
@@ -1767,7 +1767,7 @@ export class Map {
         }
         // (A jump of `follow` has no center, which would end the follow: the follow puts the center on the point; #4586.)
         if (duration <= 0) return this.jumpTo({...o, center: chase ? undefined : center, elevation: undefined});
-        const easing = o.easing && Array.from({length: 65}, (_, i) => o.easing!(i / 64));
+        const {easing: curve} = o, easing = typeof curve === 'function' ? Array.from({length: 65}, (_, i) => curve(i / 64)) : curve;
         // An ease that sets no center (a zoom, a turn or a tilt by a button, a key, a double click or the inertia of a pinch near
         // the point) keeps the follow of a live point, which places the center in each frame (#4697, #4698).
         const keep = !chase && !!this.followed && !center && !around || undefined;

@@ -16,7 +16,7 @@ export {SHADERS, VS_COMMON, FS_CLIP_SCREEN, TERRAIN_GLSL, lightOnMap, screenToTi
 export {CollisionGrid, FULL_CLIP, boxAround, columnSteps, flatSize, groundSteps, liftOf, lineCircles, padBy, perspective, placeLabels, quadBox, renderItems, stretchAt} from './labels/placement.ts';
 export {symbolSrc} from './labels/symbol-src.ts';
 export {compileExpr, compileFilter, compileProp, own, paintT, parseColor, pickImage, textOf, warnOnce} from './style/expr.ts';
-export {SPEC, LIGHT_PROPS, blend, ease, isGeometrySource, mapTranslate, screenTranslate, tileURL} from './style/style.ts';
+export {SPEC, LIGHT_PROPS, EASINGS, blend, isGeometrySource, mapTranslate, screenTranslate, tileURL} from './style/style.ts';
 export {decodeElevation, sampleElevation} from './tiles/elevation.ts';
 export {decodePixels, imagePixels} from './tiles/exact-pixels.ts';
 export {checkImage, MAX_TILE_PIXELS} from './tiles/bounds.ts';

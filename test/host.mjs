@@ -14555,6 +14555,42 @@ for (const renderer of renderers) {
         });
         check(`[${renderer}] moveTo() to the view that the map has fires movestart and moveend, so once('moveend') resolves (#5321)`,
             Object.values(same).every(o => o.ended && o.events === 'movestart,moveend' && !o.moving && o.waited && !o.update), JSON.stringify(same));
+        // The names are those of `animations`, with the same curves: the middle of a move is at the value of the curve there.
+        const named = await page.evaluate(async () => {
+            const out = {}, curves = {linear: t => t, ease: t => t < 0.5 ? 4 * t ** 3 : 1 - 4 * (1 - t) ** 3, 'ease-out': t => 1 - (1 - t) ** 3};
+            for (const [name, curve] of Object.entries(curves)) {
+                // (The same curve as a name and as a function, on two maps that start in one task: they are at the same place at each time.)
+                const host = await s.make(), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:relative;width:390px;height:200px'}));
+                const other = s.lib.createMap(el, {style: s.style, renderer: 'main', initialView: {center: [10, 20], zoom: 3}});
+                await other.once('idle');
+                const track = h => { const list = []; h.listen('move', () => list.push([performance.now(), (h.state.get().view.center[0] - 10) / 20])); return list; };
+                const a = track(host), b = track(other), move = {center: [30, 20], duration: 2000};
+                const ends = [host.once('moveend'), other.once('moveend')];
+                host.moveTo({...move, easing: name}); other.moveTo({...move, easing: curve});
+                await Promise.all(ends);
+                // (The time at which each map passes a part of the way.)
+                const pass = (list, at) => { const i = list.findIndex(p => p[1] >= at), p = list[i - 1] ?? [list[0][0], 0], q = list[i]; return p[0] + (q[0] - p[0]) * (at - p[1]) / (q[1] - p[1] || 1); };
+                const share = list => (pass(list, 0.25) - pass(list, 0.1)) / (pass(list, 0.9) - pass(list, 0.1));
+                out[name] = {name: +share(a).toFixed(3), fn: +share(b).toFixed(3), end: host.state.get().view.center[0]};
+                other.destroy(); el.remove();
+            }
+            return out;
+        });
+        // (The share of the time from 10% to 90% of the way that is over at 25% of the way: 0.188, 0.252 and 0.114.)
+        check(`[${renderer}] moveTo() takes the names linear, ease and ease-out, with the curves of animations (#5321)`,
+            Object.entries({linear: 0.188, ease: 0.252, 'ease-out': 0.114}).every(([k, want]) => Math.abs(named[k].name - want) < 0.03 && Math.abs(named[k].fn - want) < 0.03 && Math.abs(named[k].end - 30) < 0.01), JSON.stringify(named));
+        const wrong = await page.evaluate(async renderer => {
+            const dev = await import('/dist/map-jr-gl.dev.js'), warn = console.warn, list = [], el = document.body.appendChild(document.createElement('div'));
+            console.warn = (...a) => { list.push(a.join(' ')); };
+            const host = dev.createMap(el, {style: s.style, renderer, initialView: {center: [10, 20], zoom: 3}});
+            await host.once('load');
+            for (const easing of ['ease', t => t, 'ease-in']) host.moveTo({zoom: 4, duration: 50, easing});
+            for (let i = 0; i < 100 && !list.some(t => t.includes('E65321')); i++) await new Promise(r => setTimeout(r, 50));
+            console.warn = warn; host.destroy(); el.remove();
+            return list.filter(t => t.includes('E65321'));
+        }, renderer);
+        check(`[${renderer}] a wrong name of an easing gets a message with the three names in the development build (#5321)`,
+            wrong.length === 1 && /"ease-in".*'linear', 'ease' or 'ease-out'/.test(wrong[0]), JSON.stringify(wrong));
         const eased = await page.evaluate(async () => {
             const out = {}, easing = t => t < 1 ? 0 : 1;
             for (const [name, more] of [['ease', {}], ['fly', {fly: true}]]) {

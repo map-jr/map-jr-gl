@@ -390,7 +390,11 @@ function compileOne(l: LayerJSON): CompiledLayer | null {
     };
 }
 
-export const ease = (t: number) => 4 * (t < 0.5 ? t * t * t : 3 * (t - t * t) + t * t * t - 0.75);
+const ease = (t: number) => 4 * (t < 0.5 ? t * t * t : 3 * (t - t * t) + t * t * t - 0.75);
+/** A curve of a movement of the camera or of an animation of a layer. */
+export type EasingName = 'linear' | 'ease' | 'ease-out';
+/** The curves of these names, for `animations` and `moveTo`. */
+export const EASINGS: Record<EasingName, (t: number) => number> = {linear: t => t, ease, 'ease-out': t => 1 - (1 - t) ** 3};
 const numbers = (a: any) => Array.isArray(a) && a.every(x => typeof x == 'number');
 /** The value at `t` between `a` and `b`: numbers, and lists of numbers of one length (a color premultiplied), else `b`. */
 export function blend(a: any, b: any, t: number, color: boolean): any {
@@ -423,7 +427,7 @@ export interface LayerAnimation {
     /** `true` starts each pass again at the first value, `'alternate'` goes back and forth, and `false` makes one pass. @default true */
     repeat?: boolean | 'alternate';
     /** @default 'linear' */
-    easing?: 'linear' | 'ease' | 'ease-out';
+    easing?: EasingName;
     /**
      * Whether the animation runs when the user asks for reduced motion (`prefers-reduced-motion: reduce`). Without it, the
      * layer then keeps the first of the two values. @default false
