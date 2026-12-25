@@ -2718,7 +2718,7 @@ Removed after 0.12.0.
 `Warning` `Main API` `Development build only`
 
 ```text
-<where>: "<property>" has no effect, because this library does not read it, while MapLibre GL JS does. Remove the property, or see docs/reference/maplibre-differences.md.
+<where>: "<property>" has no effect, because this library does not read it, while MapLibre GL JS does. Remove the property, or see docs/migrate/maplibre-differences.md.
 ```
 
 ## E1148
@@ -3204,7 +3204,7 @@ Removed after 0.12.0.
 `Development build`
 
 ```text
-setNow(): only now() and isTimeFrozen() follow the frozen time. The animations of the map do not freeze. See "What is different" in docs/reference/maplibre-differences.md.
+setNow(): only now() and isTimeFrozen() follow the frozen time. The animations of the map do not freeze. See "What is different" in docs/migrate/maplibre-differences.md.
 ```
 
 ## E14361

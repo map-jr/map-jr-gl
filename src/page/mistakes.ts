@@ -743,7 +743,11 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         // The values of the style and of `sources` and `layers` against the style specification, as the compat entry checks
         // them (#3830). (A GeoJSON source without `data` has its own warning, 1189, in kind 2. A legacy filter is not reported here.)
         const all = [...a.layers, ...b?.layers ?? []], allSources: Record<string, any> = {};
-        for (const [id, x] of Object.entries({...a.sources, ...b?.sources} as Record<string, any>)) allSources[id] = x?.type === 'geojson' && x.data == null ? {...x, data: {}} : x;
+        for (const [id, x] of Object.entries({...a.sources, ...b?.sources} as Record<string, any>)) {
+            // (`live` of a GeoJSON source is an option of this library that the style does not get, #5326.)
+            const {live: _, ...rest} = x ?? {};
+            allSources[id] = x?.type === 'geojson' ? {...rest, data: x.data ?? {}} : x;
+        }
         validateStyle({sources: allSources, layers: all}, (where, why, warning) => {
             const m = /^layers\[(\d+)\]\.?/.exec(where), l = m && all[+m[1]], rest = m ? where.slice(m[0].length) : '';
             // (`volatile` of a source has its own warning, 20648.)
