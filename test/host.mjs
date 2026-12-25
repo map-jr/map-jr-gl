@@ -528,6 +528,31 @@ for (const renderer of renderers) {
                 JSON.stringify(shared) === JSON.stringify({followed: '15,15', pulled: 0, follows: true, button: '13,13', applied: '1,1', soon: '13,13', once: 1}), JSON.stringify(shared));
         }
 
+        // 2 (continued). Both of these maps move within the delay: they end at one view, that of the application (#5207).
+        const together = await page.evaluate(async renderer => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), out = {};
+            // (The two moves: their zooms, their durations and the time between their starts. The last case has three maps.)
+            for (const [name, zooms, durations, gap, copy] of [['same', [12, 12.25], [600, 600], 0], ['later', [15, 11], [300, 900], 150, true], ['jumps', [15, 11], [0, 0], 100], ['three', [15, 11, 13.5], [500, 500, 200], 60, true]]) {
+                const maps = [], els = [];
+                let view = {center: [-74.0065, 40.7085], zoom: 13}, waiting = 0, changed = 0, given = 0;
+                const describe = () => ({style: {version: 8, sources: {}, layers: []}, view, renderer, attribution: false, onViewChange: v => {
+                    waiting++; changed = performance.now();
+                    setTimeout(() => { waiting--; given++; view = copy ? {...v} : v; changed = performance.now(); for (const m of maps) m.update(describe()); }, 400);
+                }});
+                for (const i in zooms) { els[i] = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:absolute;left:-2000px;top:0;width:${200 + i * 60}px;height:150px`})); maps[i] = t.lib.createMap(els[i], describe()); }
+                const settled = async () => { const done = () => !waiting && maps.every(m => !m.state.get().moving) && performance.now() - changed > 600; for (let i = 0; i < 400 && !done(); i++) await wait(50); return done(); };
+                await Promise.all(maps.map(m => m.once('load'))); await settled();
+                given = 0;
+                for (const i in zooms) { if (+i && gap) await wait(gap); maps[i].moveTo({zoom: zooms[i], center: [-74 + i * 0.01, 40.7], duration: durations[i]}); }
+                const ended = await settled(), ends = [view, ...maps.map(m => m.state.get().view)].map(v => [v.zoom.toFixed(6), ...v.center.map(c => c.toFixed(6))].join());
+                out[name] = {ended, one: new Set(ends).size === 1, moved: given > 0 && !ends[0].startsWith('13.000000'), ends};
+                maps.forEach(m => m.destroy()); els.forEach(el => el.remove());
+            }
+            return out;
+        }, renderer);
+        check(`[${renderer}] maps that share one view, given back 400 ms later, and that move at the same time end at the view of the application (#5207)`,
+            Object.values(together).every(r => r.ended && r.one && r.moved), JSON.stringify(together));
+
         // 2 (continued). An application that gives no view back, and passes a view that it stored: a shallow copy of it moves the map, and the object itself does not and warns (#5091).
         const stored = await page.evaluate(async renderer => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms));

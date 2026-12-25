@@ -1430,7 +1430,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // reported yet, and `wanted` the last view that the application set itself, until the map
     // follows another one, with the maps that have reported it since.
     const me = Symbol(), seen = new globalThis.Map<symbol, number>();
-    let count = 0, follows: Mark[] = [], wanted = spec.view, wantedBy = new Set<symbol>();
+    // `last`: the number of the last report of a movement of this map itself, and `led`: the map has taken a view of another map since.
+    let count = 0, follows: Mark[] = [], wanted = spec.view, wantedBy = new Set<symbol>(), last = 0, led = false;
     const report = (view: View) => {
         reported.push(view); run++;
         if (reported.length > 60) reported.shift();
@@ -1438,6 +1439,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         // (Frozen: Vue makes no proxy of it.)
         const mark: Mark = Object.freeze({by: me, n: ++count, view, from: follows[i]});
         follows = follows.slice(i + 1);
+        if (!mark.from) { last = count; led = false; }
         for (const v of [view, copy]) { ours.add(v); Object.defineProperty(v.center, MARK, {value: mark}); }
         return copy;
     };
@@ -1455,7 +1457,10 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         fed ||= echo;
         if (same(wanted, mark.view)) wantedBy.add(by);
         for (const m of [mark, from]) seen.set(m.by, Math.max(m.n, seen.get(m.by) ?? 0));
-        if (!echo && !same(view, viewOf())) { follows = [...follows.slice(-59), from]; wanted = undefined; map.jumpTo(view); }
+        // (Two maps that moved at the same time took the view of each other. The application has the last of these views, so the map that
+        // reported it goes back to it, #5207. A report that follows another view (`mark.from`) moves no map, so this ends.)
+        const back = led && by === me && n === last;
+        if ((!echo || back) && !same(view, viewOf())) { follows = [...follows.slice(-59), from]; wanted = undefined; led = !back; map.jumpTo(view); }
         return true;
     };
     const waiting = new Set<() => void>(); // the promises of `once` that wait for an event
