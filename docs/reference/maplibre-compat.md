@@ -35,7 +35,7 @@ below describe only the additions and the differences. See
 | `scaleFactor` | `number` | `1` | [Enlarges the labels and icons](description.md#scalefactor) of the map. |
 | `loadingGrid` | `boolean \| string` | `false` | Shows [a grid](description.md#loadinggrid) while tiles load. |
 | `nonce` | `string` | | The nonce of your [Content Security Policy](loading.md#content-security-policy). |
-| `renderer` | `'auto' \| 'worker' \| 'main'` | `'auto'` | [Where the map draws](description.md#renderer). Set `'main'` if your app adds a custom layer. |
+| `renderer` | `'auto' \| 'worker' \| 'main'` | `'auto'` | [Where the map draws](description.md#renderer). With `'main'`, a map with a custom layer loads its tiles only once. |
 | [`strict`](#strict) | `boolean` | `false` | Throws an error for an option or a method that has no effect. |
 
 Some options of MapLibre GL JS have no effect. See
