@@ -862,6 +862,7 @@ camera, a layer or a route sets it up. A new area is a new file and its name in 
 |---|---|
 | `drawing.mjs` | What the map draws at the start: a hidden container, image sources, paint transitions, text along lines, the array of `queryRenderedFeatures` after a paint change |
 | `globe.mjs` | The globe, Equal Earth and `addProjection`: drawing, queries, drags and pinches |
+| `globe-drawing.mjs` | What the globe draws (fills, buildings, 3D terrain) against MapLibre GL JS or the ground in view |
 | `camera-events.mjs` | The events of camera calls and gestures as in MapLibre GL JS (`stop`, `easeTo`, drag, pinch, `resize`, `jumpTo`, roll), and drag pan and wheel zoom of the demo map |
 | `demo-map.mjs` | The demo map: the CSS of the controls, marker hover and click, `easeTo`, frames while the page is blocked, `querySource`, attribution, `addImage` |
 | `images.mjs` | Images of `addImage`: `render()` and `renderWithWebGL`, replacement, `setStyle`, wrong sizes, `updateImage` |

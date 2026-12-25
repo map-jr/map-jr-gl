@@ -175,7 +175,7 @@ const partImport = /(?<=\(\) => )import\('((?:\.\.?\/)+(?:[\w-]+\/)*)([\w-]+)\.t
 // The small functions of src/tiles/requests.ts that a part uses (`withCode`, which the plugin `errorCodes` adds to each coded
 // `new Error`, and the functions of the messages) are copied into the part too: the worker file need not export them,
 // and the module has no state that two copies could split (#2596).
-const partOwn = /(^\.\.?|\/src)\/(?:(?:\.\.|[\w-]+)\/)*(contour|terrain|query|query-buildings|crs|requests|flat-of|sky-horizon|hillshade-lights|bright-stars)\.ts$|^@maplibre\/mlt\b|[\\/]node_modules[\\/]/;
+const partOwn = /(^\.\.?|\/src)\/(?:(?:\.\.|[\w-]+)\/)*(contour|terrain|query|query-buildings|crs|requests|flat-of|hillshade-lights|bright-stars|sky-horizon)\.ts$|^@maplibre\/mlt\b|[\\/]node_modules[\\/]/;
 const partsFile = 'src/' + srcPath('parts.ts');
 const workerParts = [...readFileSync(partsFile, 'utf8').matchAll(/^ {4}(\w+): \(\) => import\('((?:\.\.?\/)+(?:[\w-]+\/)*[\w-]+\.ts)'\),$/gm)]
     .map(m => ({name: m[1], entry: path.posix.join(path.posix.dirname(partsFile), m[2])}));

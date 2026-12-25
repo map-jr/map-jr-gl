@@ -415,7 +415,7 @@ export function of(name: string, P = PROJECTIONS[name] ?? conic(name)) {
      * points of the screen. The level of a tile comes from its area on the screen: a tile is drawn when a square of that
      * area has a side of `tileSize` pixels or less.
      */
-    function covering(tr: Transform, minzoom: number, maxzoom: number, tileSize: number, round: boolean, cap = 160): TileID[] {
+    function covering(tr: Transform, minzoom: number, maxzoom: number, tileSize: number, round: boolean, cap = Math.max(160, 3 * tr.width * tr.height / tileSize ** 2)): TileID[] {
         const f = frame(tr), W = tr.width, H = tr.height, margin = 0.15, out: (TileID & {near: number})[] = [], seen: V2[] = [], cut = cutAt(tr.globeness);
         for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) seen.push(place(tr, i / 4 * W, j / 4 * H));
         const visit = (z: number, x: number, y: number, w: number) => {
@@ -437,11 +437,13 @@ export function of(name: string, P = PROJECTIONS[name] ?? conic(name)) {
             }
             const side = Math.sqrt(sum * W * H / 8 * 360 / n / (b - a));
             // (A tile with a point behind the camera takes the level of the zoom of the map.)
-            const wanted = Math.min(maxzoom, (round ? Math.round : Math.floor)(pts.every(c => c[2] > 0) ? z + Math.log2(side / tileSize) : tr.zoom + Math.log2(512 / tileSize)));
+            const level = (round ? Math.round : Math.floor)(pts.every(c => c[2] > 0) ? z + Math.log2(side / tileSize) : tr.zoom + Math.log2(512 / tileSize)), wanted = Math.min(maxzoom, Math.max(level - less, Math.min(minzoom, level)));
             if (z >= maxzoom || z >= wanted) { if (z >= minzoom) out.push({z, x, y, w, key: `${z}/${x}/${y}`, near: Math.hypot(pts[12][0], pts[12][1])}); return; }
             for (let i = 0; i < 4; i++) visit(z + 1, x * 2 + (i & 1), y * 2 + (i >> 1), w);
         };
-        for (const w of [0, -1, 1]) visit(0, 0, 0, w);
+        // (A view that needs more than `cap` tiles takes lower levels, as on the globe, and leaves no ground without a tile, #5266.)
+        let less = 0;
+        do { out.length = 0; for (const w of [0, -1, 1]) visit(0, 0, 0, w); } while (out.length > cap && less++ < 8);
         return out.sort((a, b) => a.near - b.near).slice(0, cap).map(({near: _, ...t}) => t);
     }
 

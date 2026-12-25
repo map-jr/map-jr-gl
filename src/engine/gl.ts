@@ -897,7 +897,7 @@ interface GLBuffers {
     /** The walls of buildings (see `WALL` in tile.ts), which have no attributes: `count` is six indices for each wall, as in the cells. */ wall?: WebGLTexture;
     type: GLBatch['type']; vao: WebGLVertexArrayObject; count: number; /** UNSIGNED_SHORT or UNSIGNED_INT. */ indexType: number; color: boolean; /** A fill with a buffer of `Batch.opacity`. */ opacity?: boolean; scalar: boolean; /** A circle with a buffer of the stroke color (1) or of the stroke width and blur (2) for each feature, an extrusion with a buffer of `Batch.roof` (1). */ stroke?: number; bufs: WebGLBuffer[];
     edgeVao?: WebGLVertexArrayObject; edgeCount?: number; /** The edges have the outline color of each feature (`Batch.edge`). */ edge?: boolean; /** See `Batch.pats`. */ pats?: string[]; /** See `Batch.dash`. */ dash?: number[]; /** A line whose vertices have no distance along the line (see `LINE_THIN`). */ thin?: boolean; /** See `Batch.lift`. */ lift?: boolean;
-    /** A heatmap on a globe below zoom 6: each point is a grid of corners in sevenths (see `tessellate`). */ grid?: boolean;
+    /** A heatmap on a globe below zoom 6: each point is a grid of corners in sevenths (see `tessellate`). A fill that was cut for the globe: the count with the strip past the sides of its tile (see `GLBatch`). */ grid?: boolean | number;
     /** See `cellsOf` in tile.ts. */ cells?: Float32Array;
 }
 /**
@@ -1333,7 +1333,7 @@ export class GLRenderer {
                 if (b.pi) attr(14, b.pi, 1, gl.UNSIGNED_BYTE);
                 const piBuf = b.pi && bufs[bufs.length - 1];
                 index(b.idx);
-                count = b.idx.length;
+                count = b.grid ?? b.idx.length;
                 if (b.edges?.length) {
                     // Same vertices, a second index list: edges cost no extra vertex memory.
                     const [posBuf, colorBuf] = bufs, color1Buf = b.color1 ? bufs[2] : colorBuf, opacityBuf = b.opacity ? bufs[b.color ? b.color1 ? 3 : 2 : 1] : undefined;
@@ -1407,7 +1407,7 @@ export class GLRenderer {
                 index(b.idx);
                 count = b.idx.length;
             }
-            sent.set(b, batches[id] = {wall, type: b.type, vao, count, indexType, color: !!b.color, opacity: b.type === 'fill' && !!b.opacity, scalar, stroke: b.type === 'circle' ? (b.stroke ? 1 : 0) | (b.sb ? 2 : 0) : b.type === 'extrusion' ? (b.roof ? 1 : 0) | (b.rs ? 2 : 0) : 0, bufs, edgeVao, edgeCount: b.type === 'fill' ? b.edges?.length : undefined, edge: b.type === 'fill' && !!b.edge, pats: b.pats, dash: b.dash, thin: b.type === 'line' && b.thin, cells: b.cells, grid: b.type === 'circle' && b.grid, lift: b.type === 'extrusion' && b.lift});
+            sent.set(b, batches[id] = {wall, type: b.type, vao, count, indexType, color: !!b.color, opacity: b.type === 'fill' && !!b.opacity, scalar, stroke: b.type === 'circle' ? (b.stroke ? 1 : 0) | (b.sb ? 2 : 0) : b.type === 'extrusion' ? (b.roof ? 1 : 0) | (b.rs ? 2 : 0) : 0, bufs, edgeVao, edgeCount: b.type === 'fill' ? b.edges?.length : undefined, edge: b.type === 'fill' && !!b.edge, pats: b.pats, dash: b.dash, thin: b.type === 'line' && b.thin, cells: b.cells, grid: b.type === 'fill' ? b.grid != null && b.idx.length : b.type === 'circle' && b.grid, lift: b.type === 'extrusion' && b.lift});
         }
         let icons: Record<string, IconBuffers> | undefined;
         for (const id in t.icons) {
@@ -1861,13 +1861,15 @@ export class GLRenderer {
         let screen: Float32Array | number[] | undefined, screenOf: unknown;
         // (`e` lets two neighbor tiles overlap by so many units on the globe, only for an opaque fill. From zoom 12 its tiles
         // are not cut at their edges, and both dropped a row of pixels whose v_tile was a unit off, #5224.)
+        // (`cut`: the fill ends at the sides of its tile, where it meets the next one. These sides are open: v_tile is a little off
+        // at the edge, and both tiles dropped single pixels there, #5300.)
         // (A raised line clips by its tile units, as on the globe: a pixel of it is not above the tile of the ground under it.)
-        const clipTo = (u: Uniforms, it: RenderItem<GLTile>, first: RenderItem<GLTile>, dx: number, dy: number, air?: boolean, e = 0) => {
+        const clipTo = (u: Uniforms, it: RenderItem<GLTile>, first: RenderItem<GLTile>, dx: number, dy: number, air?: boolean, e = 0, cut?: boolean) => {
             if (!air && screenOf !== first) { screenOf = first; screen = this.globe ? NO_SCREEN : screenToTile(first.matrix4, target); }
             this.setScreen(u.u_screen, air ? NO_SCREEN : screen!);
             const c = this.clip;
             if (air && !this.globe) c.set(it.clip);
-            else if (this.globe) { const [x0, y0, x1, y1] = it.clip, {y, z} = it.id; c[0] = x0 - e; c[1] = y || y0 ? y0 - e : -1e6; c[2] = x1 + e; c[3] = y < 2 ** z - 1 || y1 < EXTENT ? y1 + e : 1e6; }
+            else if (this.globe) { const [x0, y0, x1, y1] = it.clip, {y, z} = it.id; c[0] = x0 || !cut ? x0 - e : -1e6; c[1] = y0 || y && !cut ? y0 - e : -1e6; c[2] = x1 < EXTENT || !cut ? x1 + e : 1e6; c[3] = y1 < EXTENT || y < 2 ** z - 1 && !cut ? y1 + e : 1e6; }
             else clipIn(first.id, it.id, it.clip, c, dx / first.scale, dy / first.scale);
             this.setAll(u.u_clip, c);
         };
@@ -2082,7 +2084,7 @@ export class GLRenderer {
                     if (!u) continue;
                     this.setAll(u.u_ct, colorT(L, it.tile.z ?? it.id.z));
                     this.placeTile(u, it.id, m, shiftBy(it, tx, ty));
-                    clipTo(u, it, items[0], clipX, clipY);
+                    clipTo(u, it, items[0], clipX, clipY, false, 0, !edges && !!b.grid);
                     this.set(u.u_world, edges ? target[0] : 0, edges ? target[1] : 0);
                     gl.bindVertexArray(edges ? b.edgeVao! : b.vao);
                     if (edges) gl.drawElements(gl.LINES, b.edgeCount!, b.indexType, 0); else drawRanges(b, ranges);
@@ -2144,10 +2146,11 @@ export class GLRenderer {
                         this.set(u.u_lightPos, lx, ly, lz);
                         // On the globe, the light turned from east, south and up at the center of the map to the axes of
                         // the sphere (MapLibre's transformLightDirection). Here x and y of the light and of the normals have the opposite sign
-                        // of MapLibre's (LIGHT_X, LIGHT_Y), and the shader turns them back.
+                        // of MapLibre's (LIGHT_X, LIGHT_Y), and the shader turns them back. The light has the length 1 there: its distance counts in Mercator only.
                         if (this.globe) {
                             const sl = Math.sin(tr.lng * Math.PI / 180), cl = Math.cos(tr.lng * Math.PI / 180), sp = Math.sin(tr.lat * Math.PI / 180), cp = Math.cos(tr.lat * Math.PI / 180);
-                            this.set(u.u_lightGlobe, -lx * cl - ly * sl * sp + lz * sl * cp, ly * cp + lz * sp, lx * sl - ly * cl * sp + lz * cl * cp);
+                            const len = Math.abs(r) || 1;
+                            this.set(u.u_lightGlobe, (-lx * cl - ly * sl * sp + lz * sl * cp) / len, (ly * cp + lz * sp) / len, (lx * sl - ly * cl * sp + lz * cl * cp) / len);
                         }
                         this.set(u.u_lightColor, lc[0], lc[1], lc[2]);
                         // Without ambient-color and ambient-intensity, the color of the light and 1 - intensity stand in, and a
@@ -2228,7 +2231,8 @@ export class GLRenderer {
                 // The dasharray of a batch of a line-dasharray with a value for each feature (#1807).
                 if (b.dash) setDash(u, b.dash); else if (dashes) setDash(u, b.thin ? null : dashes);
                 this.placeTile(u, it.id, m, sh);
-                if (b.type === 'fill' || b.type === 'line') clipTo(u, it, items[0], clipX, clipY, !!raised, this.globe && program === 'fill' && !b.color && color(L)[3] === 1 ? 8 : 0); else this.setAll(u.u_clip, it.clip);
+                const solid = !!this.globe && program === 'fill' && !b.color && color(L)[3] === 1;
+                if (b.type === 'fill' || b.type === 'line') clipTo(u, it, items[0], clipX, clipY, !!raised, solid ? 8 : 0, b.type === 'fill' && !!b.grid); else this.setAll(u.u_clip, it.clip);
                 gl.bindVertexArray(b.vao);
                 if (u !== lastU) { lastU = u; zt = NaN; }
                 // Attributes without a buffer read these constants, so shaders need no variants.
@@ -2266,7 +2270,7 @@ export class GLRenderer {
                     drawRanges(b, ranges);
                     gl.colorMask(true, true, true, true);
                     pending.push(later(program, u, it, m, sh, names, b, ct, ranges, hb));
-                } else drawRanges(b, ranges);
+                } else drawRanges(b, solid && this.globe!.center && b.grid ? [0, b.grid as number] : ranges);
             }
             if (L.type === 'fill' && L.p.antialias.eval(zoom) !== false) {
                 // Edge pass: the style's outline color if it has one, otherwise the fill's own color as antialiasing. As in
