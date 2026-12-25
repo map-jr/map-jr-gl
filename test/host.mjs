@@ -223,6 +223,29 @@ for (const renderer of renderers) {
             return out;
         }, renderer).catch(e => ({error: String(e)}));
         check(`[${renderer}] a map in a display:none container fires idle, and draws once shown (#964)`, hidden.idle && hidden.shown && hidden.width === hidden.want, JSON.stringify(hidden));
+        // A new map whose container keeps its size fires no `resize` and no event of a move, as in MapLibre GL JS, and a
+        // container that gets another size before the first call of the ResizeObserver still gives the map that size (#5332).
+        const started = await page.evaluate(async renderer => {
+            const t = window.t, out = {};
+            for (const width of [300, 200]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'})), log = [];
+                const h = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: []}, initialView: {center: [10, 20], zoom: 4}, renderer, attribution: false});
+                for (const type of ['resize', 'movestart', 'move', 'moveend', 'load']) h.listen(type, () => log.push(type));
+                el.style.width = width + 'px';
+                const c = () => el.querySelector('canvas').width, want = Math.round(width * devicePixelRatio), until = Date.now() + 15000;
+                await t.idle(h);
+                while (c() !== want && Date.now() < until) await new Promise(r => requestAnimationFrame(r));
+                // (The first call of the observer comes with a frame of the page, and the answer of the engine after it.)
+                await new Promise(r => setTimeout(r, 500));
+                const [w, , e] = h.state.get().view.bounds.flat();
+                out[width] = {log: log.join(), width: c(), want, degrees: Math.round((e - w) * 100) / 100};
+                h.destroy(); el.remove();
+            }
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        check(`[${renderer}] a new map fires no resize and no move event when its container keeps its size, and takes a size that changes before the first call of the observer (#5332)`,
+            started[300]?.log === 'load' && started[300].width === started[300].want && started[200].log.includes('resize') && started[200].width === started[200].want
+            && Math.abs(started[200].degrees / started[300].degrees - 2 / 3) < 0.01, JSON.stringify(started));
         // raster-fade-duration in the main entry: a raster layer that gives none shows its tiles at once (the compat entry
         // fades them in over 300 ms, as MapLibre GL JS does), and a style that sets it fades them in (#1694). The check
         // counts the frames from the answer of the held tile to `idle`: a tile that shows at once takes a few (5 on 2026-11-24), and
