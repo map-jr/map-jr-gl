@@ -95,9 +95,9 @@ setTrustedTypesPolicy(
 );
 ```
 
-## Vite 5
+## Vite 5 to 7
 
-Vite 5 does not find the worker file in development. Exclude the library from the dependencies that Vite prepares:
+Vite 5, 6 and 7 do not find the worker file in development. Exclude the library from the dependencies that Vite prepares:
 
 ```js
 // vite.config.js

@@ -35,8 +35,8 @@ export default defineConfig({
 });
 ```
 
-Vite 5 needs the setting `optimizeDeps` to find the worker file of Map Jr. GL in development. Vite 8 does not need this
-setting.
+Vite 5, 6 and 7 need the setting `optimizeDeps` to find the worker file of Map Jr. GL in development. Vite 8 does not
+need this setting.
 
 Then remove the import of `maplibre-gl.css`, and the `workerUrl` prop if you use react-map-gl.
 
