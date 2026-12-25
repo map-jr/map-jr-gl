@@ -142,9 +142,9 @@ library is compared with.
   ([#5151]). Ten seconds after a movement, a map with 3D terrain frees the pictures of the ground that it does not
   show, up to 134 MB ([#5141]). After a visit of five cities, the tiles take 30% less GPU memory. A return to an
   earlier city at the zoom before then takes about 0.65 s in place of 0.24 s on a Galaxy S21 ([#5136]).
-- Both entries, size: the engine for rendering on the main thread is 115.5 KB, where it was 123.9 KB, and a map that
-  uses it requests five files less ([#5263]). Shorter names in the shaders take 1.6 KB off the download of a map
-  ([#5135]).
+- Both entries, size: a map downloads 187.0 KB, where it downloaded 190.1 KB, and 196.8 KB in place of 200.2 KB with
+  `@map-jr/map-jr-gl/maplibre-compat`. The engine for rendering on the main thread is 116.0 KB, where it was 123.9 KB,
+  and a map that uses it requests five files less ([#5135], [#5263]).
 
 [#5044]: https://github.com/map-jr/map-jr-gl/pull/5044
 [#5122]: https://github.com/map-jr/map-jr-gl/pull/5122
