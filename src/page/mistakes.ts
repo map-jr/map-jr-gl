@@ -116,6 +116,7 @@ texts[1139] = (where, near) => `${where}: a layer of this type has no such prope
 texts[1748] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The map draws what it can, but MapLibre GL JS rejects the style. Correct it as the style specification requires.`;
 texts[3830] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The style specification does not allow this, so the map draws what it can. Correct it as the style specification requires.`;
 texts[5361] = (where, operator) => `${where}: "${operator}" is not an operator of an expression, so the map cannot read the value. Write "${nearestOf(operator, operators.split(' '), 1)}".`;
+texts[5388] = layer => `layers: the layer "${layer}" has the type "custom", which "layers" does not take, so the map does not draw it. Add it in "plugins": plugins: [plugin(map => { map.addLayer(layer); return () => map.removeLayer(layer.id); })], with plugin() of @map-jr/map-jr-gl/maplibre-compat.`;
 texts[2555] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The map draws the layer, and MapLibre GL JS writes a warning too. Write the whole filter in expression syntax.`;
 texts[11139] = (where, near) => `${where}: unknown property "${where.slice(where.lastIndexOf('.') + 1)}". The map draws the layer without it, but MapLibre GL JS rejects the style. ${near ? `Write "${near}".` : 'Check the name in the style specification, or remove it.'}`;
 texts[1683] = (where, group) => `${where}: this is a ${group} property. The map reads it here all the same, but MapLibre GL JS rejects the style. Move it to "${group}".`;
@@ -747,6 +748,7 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         properties([...a.layers, ...b?.layers ?? []], a.projection);
         // The values of the style and of `sources` and `layers` against the style specification, as the compat entry checks
         // them (#3830). (A GeoJSON source without `data` has its own warning, 1189, in kind 2. A legacy filter is not reported here.)
+        for (const l of b?.layers ?? []) if (l?.type === 'custom') warn(5388, l.id);
         const all = [...a.layers, ...b?.layers ?? []], allSources: Record<string, any> = {};
         for (const [id, x] of Object.entries({...a.sources, ...b?.sources} as Record<string, any>)) allSources[id] = x?.type === 'geojson' && x.data == null ? {...x, data: {}} : x;
         validateStyle({sources: allSources, layers: all}, (where, why, warning) => {

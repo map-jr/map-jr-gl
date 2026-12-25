@@ -55,3 +55,14 @@ test('createMap: a misspelled operator gets a message with its name and the righ
         assert.match(kept[2], /"d", paint\.circle-radius: number expected, array found/);
     } finally { console.warn = warn; }
 });
+
+test('createMap: a custom layer in "layers" gets a message that names plugins and plugin(), and one that a plugin added gets none (#5388)', () => {
+    const warnings: string[] = [], warn = console.warn;
+    console.warn = (m: string) => { warnings.push(m); };
+    try {
+        const c = {map: {}, warned: new Set<string>(), spec: () => ({}), ready: () => false} as unknown as Checked, custom = (id: string) => ({id, type: 'custom', render() {}});
+        check(c, 4, {version: 8, sources: {}, layers: [custom('of a plugin')]}, {layers: [custom('mine')]});
+        assert.equal(warnings.length, 1, warnings.join('\n'));
+        assert.match(warnings[0], /^\[map-jr-gl\] E5388 layers: the layer "mine" has the type "custom".* "plugins": plugins: \[plugin\(map => /);
+    } finally { console.warn = warn; }
+});

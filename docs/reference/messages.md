@@ -4335,6 +4335,14 @@ data: a feature of the source "<source>" has "trail", which a source reads only 
 data: the feature "<id>" of the source "<source>" has a "trail" that is not a list of positions [lng, lat], so its trail starts empty. Write for example trail: [[-74.01, 40.70], [-74.0, 40.71]].
 ```
 
+## E5388
+
+`Warning` `Main API` `Development build only`
+
+```text
+layers: the layer "<layer>" has the type "custom", which "layers" does not take, so the map does not draw it. Add it in "plugins": plugins: [plugin(map => { map.addLayer(layer); return () => map.removeLayer(layer.id); })], with plugin() of @map-jr/map-jr-gl/maplibre-compat.
+```
+
 ## E1189
 
 `Warning` `Main API` `Development build only`
