@@ -120,7 +120,7 @@ A feature that [`queryFeatures`](map.md#queryfeatures), `state.hover` and `onCli
 | `type` **required** | `'Feature'` | | Always `'Feature'`. |
 | `id` | `number \| string` | | The id of the feature in its source, if it has one. |
 | `geometry` **required** | `Exclude<GeoJSONGeometry, {type: 'GeometryCollection'}>` | | The geometry as GeoJSON, in longitude and latitude. |
-| `properties` **required** | `Record<string, unknown>` | | The properties of the feature. |
+| `properties` **required** | `Record<string, any>` | | The properties of the feature. |
 | `source` **required** | `string` | | The id of the source. |
 | `sourceLayer` | `string` | | The layer of the vector tile, for a vector source. |
 | `layer` **required** | [`StyleLayer`](#stylelayer) | | The style layer that draws the feature. |
