@@ -285,7 +285,7 @@ map.on('move', () => {
 });
 ```
 
-In Vue, use `v-model:view` or `useMapState`. In React, use `useMapState`. See
+In Vue, use `v-model:view`. In React, use `useMapState`. See
 [Vue and Nuxt](vue.md#keep-the-view-in-your-own-state) and [React and Next.js](react.md#show-the-zoom-or-the-position)
 to read the view in a component.
 

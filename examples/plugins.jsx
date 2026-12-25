@@ -1,7 +1,7 @@
 import {useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 import {plugin} from '@map-jr/map-jr-gl/maplibre-compat';
-import {MapboxOverlay} from '@deck.gl/mapbox';
+import {MapLibreOverlay} from '@deck.gl/maplibre';
 import {ArcLayer} from '@deck.gl/layers';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
@@ -15,7 +15,7 @@ const trips = [
 ];
 
 function createPlugins() {
-  const overlay = new MapboxOverlay({
+  const overlay = new MapLibreOverlay({
     layers: [
       new ArcLayer({
         id: 'trips',

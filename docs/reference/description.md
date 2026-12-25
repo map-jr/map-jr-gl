@@ -41,7 +41,7 @@ To change the map, pass the fields that change to [`patch`](map.md#patch), or a 
 | [`images`](#images) | `Record<string, ImageInput> \| null` | | Images for `icon-image` and the pattern properties of style layers, by name: an SVG document as a string, the URL of an image, or `{image, width, height}`. |
 | [`sprite`](#sprite) | [`SpriteInput`](#spriteinput)`[] \| null` | | Sprites to add to the sprite of the style, as `[{id: 'pins', url: 'https://example.com/sprites/pins'}]`. |
 | [`controls`](#controls) | `ControlSpec[] \| null` | | Controls from `@map-jr/map-jr-gl/controls`, for example `[navigation(), scale()]`. |
-| [`plugins`](#plugins) | `PluginSpec[] \| null` | | Plugins for MapLibre GL JS, each made with `plugin()` of `@map-jr/map-jr-gl/maplibre-compat`, for example `[plugin(new MapboxOverlay({layers}))]`. |
+| [`plugins`](#plugins) | `PluginSpec[] \| null` | | Plugins for MapLibre GL JS, each made with `plugin()` of `@map-jr/map-jr-gl/maplibre-compat`, for example `[plugin(new MapLibreOverlay({layers}))]`. |
 | [`projection`](#projection) | `ProjectionSpecification \| null` | | The projection instead of the `projection` of the style, as `{type: 'globe'}`: `type` is a built-in name, such as `equal-earth` or `albers`, or a name of `addProjection` (`EPSG:3413`). |
 | [`globalState`](#globalstate) | `Record<string, unknown> \| null` | | Values for the `global-state` expressions of the style, by name, for example `{season: 'winter'}`. |
 | [`interactiveLayers`](#interactivelayers) | `InteractiveLayer[] \| null` | | The style layers that respond to the pointer: their features appear in [`state.hover`](state.md#mapstate) and in `onClick`. |
@@ -983,10 +983,10 @@ Runs plugins for MapLibre GL JS, such as deck.gl, Mapbox GL Draw and Terra Draw.
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
 import {plugin} from '@map-jr/map-jr-gl/maplibre-compat';
-import {MapboxOverlay} from '@deck.gl/mapbox';
+import {MapLibreOverlay} from '@deck.gl/maplibre';
 import {ScatterplotLayer} from '@deck.gl/layers';
 
-const overlay = new MapboxOverlay({layers: []});
+const overlay = new MapLibreOverlay({layers: []});
 createMap('map', {
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
   initialView: {center: [-74.0065, 40.7085], zoom: 13},

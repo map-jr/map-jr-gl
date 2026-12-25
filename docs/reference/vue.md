@@ -270,7 +270,8 @@ import {MapJr} from '@map-jr/map-jr-gl/vue';
 
 A template ref on `MapJr` holds the [map](map.md), for methods such as `moveTo` and `queryFeatures`. Use the ref in an
 event handler or in `@load`, because the map does not exist yet in `onMounted`. With TypeScript, write
-`useTemplateRef<InstanceType<typeof MapJr>>('mapRef')`.
+`useTemplateRef<InstanceType<typeof MapJr>>('mapRef')`. In Nuxt, this type needs
+`import {MapJr} from '#components'`.
 
 ## `MapOverlay`
 

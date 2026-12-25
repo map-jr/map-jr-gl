@@ -26,7 +26,7 @@ class PluginMap extends Map {
     protected override observed(first: boolean) { Object.getPrototypeOf(Map.prototype).observed.call(this, first); }
 }
 
-/** A plugin that `plugin()` takes as an object: a control of MapLibre GL JS, as deck.gl `MapboxOverlay` and mapbox-gl-draw are. */
+/** A plugin that `plugin()` takes as an object: a control of MapLibre GL JS, as deck.gl `MapLibreOverlay` and mapbox-gl-draw are. */
 export interface PluginControl<M = Map> {
     /** Called when the map adds the plugin. The element that it returns goes into the corner of `position`. */
     onAdd(map: M): HTMLElement;
@@ -50,7 +50,7 @@ export interface PluginOptions {
 }
 
 // (A number for each plugin object, so that the item has a text of its own: the adapters compare descriptions as JSON,
-// and a plugin object such as deck.gl `MapboxOverlay` refers to itself.)
+// and a plugin object such as deck.gl `MapLibreOverlay` refers to itself.)
 const ids = new WeakMap<object, number>();
 let count = 0;
 /**
