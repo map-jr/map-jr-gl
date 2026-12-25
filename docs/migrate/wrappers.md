@@ -80,7 +80,7 @@ These plugins were tested, and they need no alias:
 These plugins were tested with the alias, because they import `maplibre-gl`:
 
 - `@geoman-io/maplibre-geoman-free`
-- `@maplibre/maplibre-gl-inspect`
+- `@maplibre/maplibre-gl-inspect`. The first click on the map can open no popup. The next clicks open it.
 - `@watergis/maplibre-gl-export`
 
 Another plugin usually works when it calls only public methods. A plugin that reads private members, such as

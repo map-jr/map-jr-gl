@@ -337,6 +337,60 @@ for (const renderer of renderers) {
         check(`[${renderer}] once('idle') resolves at once on an idle map, and after a change of data, layers, style or view with the next idle event (#5341)`,
             ['first', 'again', 'data', 'layers', 'style', 'moveTo'].every(k => settled[k] === true), JSON.stringify(settled));
 
+        // `once('idle')` waits for the picture of the last change also when the change is a feature state, an image, a global state,
+        // live data or a new size of the container. The canvas has the new picture when the promise resolves (the review of #5438).
+        const shown = await page.evaluate(async renderer => {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px'}));
+            const icon = color => ({image: `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><rect width="60" height="60" fill="${color}"/></svg>`});
+            const at = (lng, properties = {}) => ({type: 'FeatureCollection', features: [{type: 'Feature', id: 1, properties, geometry: {type: 'Point', coordinates: [lng, 0]}}]});
+            const flag = (yes, no) => ['case', ['boolean', ['feature-state', 'on'], false], yes, no];
+            const h = window.t.lib.createMap(el, {style: {version: 8, sources: {}, state: {bg: {default: '#ffffff'}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': ['global-state', 'bg']}}]},
+                initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false, onError: () => {}, sources: {live: {type: 'geojson', live: {glide: 0}}}, data: {dot: at(0), pin: at(20), live: at(-20)}, images: {pin: icon('#0000ff')},
+                layers: [{id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': 15, 'circle-color': flag('#ff0000', '#00ff00')}}, {id: 'pin', type: 'symbol', source: 'pin', layout: {'icon-image': 'pin', 'icon-allow-overlap': true}},
+                    {id: 'live', type: 'circle', source: 'live', paint: {'circle-radius': 15, 'circle-color': '#000000'}}]});
+            const within = (p, ms) => Promise.race([p.then(() => true), new Promise(r => setTimeout(() => r(false), ms))]);
+            // The color of the canvas at a longitude of the equator, as #rrggbb.
+            const color = async (lng, w = 200) => {
+                const c = document.createElement('canvas').getContext('2d', {willReadFrequently: true}), canvas = el.querySelector('canvas'), k = canvas.width / w;
+                c.canvas.width = canvas.width; c.canvas.height = canvas.height;
+                // (The frame of a worker reaches the canvas of the page before `idle`; the main thread clears its buffer after a frame, so `toBlob` reads it there.)
+                const bitmap = renderer === 'worker' ? canvas : await createImageBitmap(await h.toBlob());
+                c.drawImage(bitmap, 0, 0);
+                const p = h.project([lng, 0]);
+                return '#' + [...c.getImageData(Math.round(p.x * k), Math.round(p.y * k), 1, 1).data.slice(0, 3)].map(v => v.toString(16).padStart(2, '0')).join('');
+            };
+            const out = {first: await within(h.once('idle'), 20000)}, feature = {source: 'dot', id: 1};
+            for (const [name, change, lng, want] of [
+                ['setFeatureState', () => h.setFeatureState(feature, {on: true}), 0, '#ff0000'],
+                ['removeFeatureState', () => h.removeFeatureState(feature), 0, '#00ff00'],
+                ['images', () => h.patch({images: {pin: icon('#ff00ff')}}), 20, '#ff00ff'],
+                ['globalState', () => h.patch({globalState: {bg: '#ffff00'}}), 33, '#ffff00'],
+                ['live', () => h.patch({data: {live: at(-30)}}), -30, '#000000'],
+            ]) {
+                await within(h.once('idle'), 20000);
+                await new Promise(r => setTimeout(r, 300));
+                let events = 0;
+                const off = h.listen('idle', () => { events++; });
+                change();
+                const idle = h.state.get().idle, came = await within(h.once('idle'), 20000), got = await color(lng);
+                off();
+                out[name] = came && events > 0 && got === want && idle === (name === 'live') || {came, events, got, idle};
+            }
+            // A new size of the container: the canvas has it when the promise resolves.
+            el.style.width = '260px';
+            const came = await within(h.once('idle'), 20000), width = el.querySelector('canvas').width;
+            out.resize = came && width === Math.round(260 * devicePixelRatio) || {came, width};
+            // An image that does not load brings an `idle` too, and a map at rest still answers at once.
+            h.patch({images: {gone: '/no-such-image.png'}});
+            out.failed = await within(h.once('idle'), 20000);
+            await new Promise(r => setTimeout(r, 300));
+            out.again = await within(h.once('idle'), 50) && h.state.get().idle;
+            h.destroy(); el.remove();
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        check(`[${renderer}] once('idle') after a feature state, an image, a global state, live data or a new size of the container resolves when the canvas shows it (review of #5438)`,
+            ['first', 'setFeatureState', 'removeFeatureState', 'images', 'globalState', 'live', 'resize', 'failed', 'again'].every(k => shown[k] === true), JSON.stringify(shown));
+
         // 1b2. A map in a `display: none` container fires `load` and `idle`, as in MapLibre GL JS, and `display: block`
         // later draws it and fires `idle` again (#964).
         const hidden = await page.evaluate(async renderer => {
@@ -7162,6 +7216,25 @@ for (const renderer of renderers) {
             return out;
         }, renderer);
         check(`[${renderer}] with a plugin, the description replaces a source and drops one that the plugin has removed (#5407)`, pluginSources.maxzoom === 5 && pluginSources.left === 'a' && !pluginSources.thrown && !pluginSources.errors.length, JSON.stringify(pluginSources));
+
+        // The development build of the main entry with plugin() of the production compat entry, whose map has no `styleNow`:
+        // patch({layers}) and patch({images}) work (review of #5437).
+        const mixed = await page.evaluate(async renderer => {
+            const t = window.t, {plugin} = await import('/dist/map-jr-gl-maplibre-compat.js'), errors = [];
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:300px'}));
+            let m, thrown = '';
+            const h = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: []}, renderer, data: {d: {type: 'Point', coordinates: [0, 0]}}, onError: e => errors.push(e.message), plugins: [plugin(x => { m = x; }, {key: 'p'})]});
+            await h.once('idle');
+            try {
+                h.patch({layers: [{id: 'd', type: 'circle', source: 'd'}]});
+                h.patch({images: {dot: '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>'}});
+                await h.once('idle');
+            } catch (e) { thrown = e.message; }
+            const out = {styleNow: typeof m.styleNow, layers: m.getStyle().layers.map(l => l.id).join(), thrown, errors};
+            h.destroy(); el.remove();
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        check(`[${renderer}] the development build with plugin() of the production compat entry takes patch({layers}) and patch({images}) (review of #5437)`, mixed.styleNow === 'undefined' && mixed.layers === 'd' && !mixed.thrown && !mixed.errors.length, JSON.stringify(mixed));
 
         // 4b. An SVG image without a viewBox has the size of its width and height attributes (#175): a 9×9 image that
         // replaces a 40×40 one under the same name is drawn at 9×9 centred on its anchor, and the 40×40 one is not cropped.

@@ -70,6 +70,25 @@ export default async function lostContext({page, mode, workerCan}) {
             return events;
         });
         check(`[${mode}] a lost WebGL context, compat entry: movestart, move, resize and moveend fire before webglcontextrestored (#3159)`, compat.join() === 'webglcontextlost,movestart,move,resize,moveend,webglcontextrestored', compat.join());
+        // The listeners of the page on the canvas go to the new canvas (#5443).
+        const listened = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+            const m = new mod.Map({container: el, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [0, 0], zoom: 2, attributionControl: false, renderer: 'main'});
+            await new Promise(r => m.once('load', r));
+            const old = m.getCanvas(), kept = () => { n.kept++; }, gone = () => { n.gone++; }, n = {kept: 0, gone: 0, lost: 0, restored: 0};
+            old.addEventListener('probe', kept); old.addEventListener('probe', gone);
+            m.on('webglcontextlost', () => { n.lost++; }); m.on('webglcontextrestored', () => { n.restored++; });
+            old.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
+            for (let i = 0; i < 100 && !n.restored; i++) await new Promise(r => setTimeout(r, 100));
+            old.removeEventListener('probe', gone);
+            const fresh = m.getCanvas(), replaced = fresh !== old;
+            fresh.dispatchEvent(new Event('probe')); fresh.removeEventListener('probe', kept); fresh.dispatchEvent(new Event('probe'));
+            m.remove(); el.remove();
+            return {replaced, ...n};
+        });
+        check(`[${mode}] a lost WebGL context, compat entry: the listeners of the page on getCanvas() are on the new canvas, and removeEventListener on either canvas ends them (#5443)`,
+            JSON.stringify(listened) === JSON.stringify({replaced: true, kept: 1, gone: 0, lost: 1, restored: 1}), JSON.stringify(listened));
         // A click while the map starts again reaches it: the input listens again on the new canvas at once (#4721). The page
         // clicks each few milliseconds from before the loss until the restart has ended, and counts the answers. It also clicks on
         // the new canvas at the moment it is in the page (`swap`): the clicks of the timer can all miss a fast restart, and a slow

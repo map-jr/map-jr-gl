@@ -815,9 +815,9 @@ export class Map extends CoreMap {
      * `nonce` of this library.
      */
     // (The first signature takes a variable of the type `MapOptions`; the second takes other options of MapLibre GL JS.)
-    constructor(options: MapOptions & {strict?: boolean});
-    constructor(options: MapOptions & {strict?: boolean; [option: string]: unknown});
-    constructor(options: MapOptions & {strict?: boolean; [option: string]: unknown}) {
+    constructor(options: MapOptions);
+    constructor(options: MapOptions & {[option: string]: unknown});
+    constructor(options: MapOptions & {[option: string]: unknown}) {
         const o = options as Record<string, any>, context = o.canvasContextAttributes;
         // The name that stylesheets for MapLibre GL JS select by, added before the core measures the container, as
         // MapLibre GL JS does: CSS on `.maplibregl-map` can give the container its size.
@@ -835,6 +835,7 @@ export class Map extends CoreMap {
         if (o.transformConstrain) { this.setTransformConstrain(o.transformConstrain); this.jumpTo({center: o.center, zoom: o.zoom}); }
         // (A canvas that replaces this one is a copy of it.)
         this.getCanvas().classList.add('maplibregl-canvas');
+        this.keepListeners();
         // As in MapLibre GL JS, the element of getCanvasContainer() has `maplibregl-touch-drag-pan` while dragPan is
         // enabled and `maplibregl-touch-zoom-rotate` while touchZoomRotate is enabled. Wrappers read them; the library does not.
         for (const [handler, name] of [[this.dragPan, 'touch-drag-pan'], [this.touchZoomRotate, 'touch-zoom-rotate']] as const) {
@@ -1417,6 +1418,35 @@ export class Map extends CoreMap {
         if (!Object.hasOwn(cv, 'clientWidth')) Object.defineProperties(cv, {clientWidth: {get: () => box.clientWidth}, clientHeight: {get: () => box.clientHeight}});
         return cv;
     }
+    /** The listeners that the page has on the canvas: the arguments of each `addEventListener`. */
+    private canvasListeners: [string, EventListener, (boolean | AddEventListenerOptions)?][] = [];
+    /**
+     * MapLibre GL JS keeps one canvas, and here a new one can replace it (the first `Marker` of a map in a worker, a lost context).
+     * An app or a plugin adds listeners to `getCanvas()` once, so the map records them and adds them to the new canvas
+     * (#5443). A canvas that was replaced passes on what is added to it and removed from it. (The engine on this thread
+     * listens for `webglcontextlost` of its own canvas, which must not move.)
+     */
+    private keepListeners() {
+        const cv = this.getCanvas(), {addEventListener: add, removeEventListener: remove} = cv, all = this.canvasListeners;
+        const capture = (o?: boolean | EventListenerOptions) => !!(typeof o == 'object' ? o?.capture : o);
+        const at = (type: string, fn: unknown, o?: boolean | EventListenerOptions) => all.findIndex(l => l[0] === type && l[1] === fn && capture(l[2]) === capture(o));
+        const forget = (...l: Parameters<typeof at>) => { const i = at(...l); if (i >= 0) all.splice(i, 1); };
+        cv.addEventListener = (type: string, fn: EventListener, o?: boolean | AddEventListenerOptions) => {
+            const now = this.getCanvas();
+            if (now !== cv) return now.addEventListener(type, fn, o);
+            if (fn && type !== 'webglcontextlost' && at(type, fn, o) < 0) {
+                all.push([type, fn, o]);
+                if (typeof o == 'object' && o?.once) add.call(cv, type, () => forget(type, fn, o), o);
+            }
+            add.call(cv, type, fn, o);
+        };
+        cv.removeEventListener = (type: string, fn: EventListener, o?: boolean | EventListenerOptions) => {
+            const now = this.getCanvas();
+            remove.call(cv, type, fn, o);
+            if (now !== cv) now.removeEventListener(type, fn, o); else forget(type, fn, o);
+        };
+    }
+    protected override canvasReplaced() { this.keepListeners(); for (const l of this.canvasListeners.splice(0)) this.getCanvas().addEventListener(...l); }
     /** Returns the container of the map. MapLibre GL JS returns an element inside the container, which this library does not have. */
     getCanvasContainer() { return this.container; }
     /** Removes the map and its controls from the page, as in MapLibre GL JS. The tile workers of the page end 3 s after the last map was removed, where MapLibre GL JS ends its workers at once: a map that is created in that time uses them. */
@@ -1663,6 +1693,7 @@ export class Map extends CoreMap {
      */
     queryRenderedFeatures(geometry?: PointLike | [PointLike, PointLike] | RenderedQueryOptions, options?: RenderedQueryOptions): MapGeoJSONFeature[] & PromiseLike<MapGeoJSONFeature[]> {
         const {box, sets, features} = this.rendered(geometry, options);
+        this.noteBox(box);
         // At once: the answer of the engine to the same question before, if there is one (see `answers`).
         const key = this.questionKey(box, sets), all = this.questionKey(box), kept = this.answers.get(key);
         const wide = !kept && sets.every(s => !s.also) ? this.answers.get(all) : undefined, wanted = new Set(sets.map(s => s.layer));
@@ -1710,12 +1741,24 @@ export class Map extends CoreMap {
      * caller did not get, the map fires `idle` again.
      */
     private answers = new globalThis.Map<string, {found: QueriedFeature[]; sources: Set<string>}>();
+    /**
+     * The boxes that listeners of a click asked, as offsets from the point of the event (`x0, y0, x1, y1`), at most 4: the map
+     * then asks the engine for these boxes too, where it asks for the point (#5444). `clicked`: the point of the event that fires now.
+     */
+    private boxes: number[][] = [];
+    declare private clicked?: XY;
+    private noteBox(box: number[]) {
+        const at = this.clicked, by = at && box.map((v, i) => v - (i % 2 ? at.y : at.x));
+        // (Only a box around the point: another box, such as the whole view, has other offsets at the next click.)
+        if (by && by[0] <= 0 && by[1] <= 0 && by[2] >= 0 && by[3] >= 0 && by.some(v => v) && box.some((v, i) => v !== [0, 0, this.tr.width, this.tr.height][i])
+            && !this.boxes.some(b => b.every((v, i) => Math.abs(v - by[i]) < 1e-6))) this.boxes = [by, ...this.boxes].slice(0, 4);
+    }
     private again = false;
     private refired = new Set<string>();
     private sourceEvents = new globalThis.Map<string, Evented>();
     private questionKey(box: number[], sets?: {layer: string; also?: unknown}[]) {
         const t = this.tr;
-        return JSON.stringify([t.lng, t.lat, t.zoom, t.bearing, t.pitch, t.roll, t.width, t.height, box, sets ? sets.map(s => [s.layer, s.also]) : 0]);
+        return JSON.stringify([t.lng, t.lat, t.zoom, t.bearing, t.pitch, t.roll, t.width, t.height, box.map(v => Math.round(v * 1e3)), sets ? sets.map(s => [s.layer, s.also]) : 0]);
     }
     /** (`turn` counts the changes of data by the page. An answer to a question from before such a change is not kept.) */
     private turn = 0;
@@ -1789,6 +1832,7 @@ export class Map extends CoreMap {
             data = {...this.moveData, ...data};
             if (type === 'moveend') this.moveData = undefined;
         }
+        if (/^touch/.test(type) && (data.originalEvent as PointerEvent | undefined)?.pointerType === 'touch') this.touchLists(type, data as never);
         // As in MapLibre, `point` and `points` of mouse and touch events are a `Point`.
         // (In place: the object has a getter, `defaultPrevented`, that a copy would lose.)
         if (data.point) data.point = Point.convert(data.point as Point);
@@ -1796,13 +1840,14 @@ export class Map extends CoreMap {
         if (Array.isArray(data.points) && data.points.every((p: any) => Array.isArray(p) || (p && typeof p.x === 'number' && typeof p.y === 'number'))) data.points = data.points.map(Point.convert);
         const point = data.point as Point | undefined;
         if (!point || !this.rawStyle || data.asked) return super.fire(type, data);
-        const warm = () => {
-            const {box, sets} = this.rendered([point.x, point.y]), key = this.questionKey(box), turn = this.turn;
+        const warmAt = (b: number[]) => {
+            const {box, sets} = this.rendered([[point.x + b[0], point.y + b[1]], [point.x + b[2], point.y + b[3]]]), key = this.questionKey(box), turn = this.turn;
             if (!sets.length || this.answers.has(key)) return;
             if (!this.asking.has(key)) this.asking.set(key, this.ask<QueriedFeature[]>(id => ({type: 'queryRendered', id, box, sets, geometry: true}))
                 .then(found => this.keep(key, found, turn, sets), () => {}).finally(() => this.asking.delete(key)));
             return this.asking.get(key);
         };
+        const warm = () => { const asked = [[0, 0, 0, 0], ...this.boxes].map(warmAt).filter(a => a); return asked.length ? Promise.all(asked).then(() => {}) : undefined; };
         if (type === 'mousemove') {
             clearTimeout(this.resting); this.resting = setTimeout(warm, 50);
             const move = this.lastMove?.data === data ? this.lastMove : this.lastMove = {data};
@@ -1813,9 +1858,25 @@ export class Map extends CoreMap {
         if (!/^(click|dblclick|contextmenu)$/.test(type)) return this.fireWithLayers(type, data, type === 'mousedown' ? pressing : undefined);
         const pending = warm();
         // (The descriptors are copied, so that the getter `defaultPrevented` stays live.)
-        const send = () => this.fireWithLayers(type, Object.defineProperties({asked: true}, Object.getOwnPropertyDescriptors(data)));
+        const send = () => { this.clicked = point; try { return this.fireWithLayers(type, Object.defineProperties({asked: true}, Object.getOwnPropertyDescriptors(data))); } finally { this.clicked = undefined; } };
         if (!pending) return send();
         return Promise.race([pending, new Promise(r => setTimeout(r, 300))]).then(send);
+    }
+    /**
+     * The touch events of the map come from pointer events, and MapLibre GL JS gives a `TouchEvent`: the pointer event gets its
+     * lists `touches`, `targetTouches` and `changedTouches` (#5445). As there, `points` and `lngLats` of `touchend` have the
+     * finger that lifted, and those of `touchcancel` the fingers that stay.
+     */
+    private touchLists(type: string, data: {originalEvent: PointerEvent; points: unknown[]; lngLats: unknown[]}) {
+        const e = data.originalEvent, ids = [...this.pressed?.keys() ?? []], c = this.container, r = c.getBoundingClientRect(), sx = r.width / c.offsetWidth || 1, sy = r.height / c.offsetHeight || 1;
+        const own = (_: unknown, i: number) => ids[i] === e.pointerId, others = (_: unknown, i: number) => ids[i] !== e.pointerId, all = ids.map(identifier => {
+            const p = this.pressed!.get(identifier)!, mine = identifier === e.pointerId;
+            const clientX = mine ? e.clientX : (p.x + c.clientLeft) * sx + r.left, clientY = mine ? e.clientY : (p.y + c.clientTop) * sy + r.top;
+            return {identifier, target: mine ? e.target : this.getCanvas(), clientX, clientY, pageX: clientX + scrollX, pageY: clientY + scrollY, screenX: clientX + e.screenX - e.clientX, screenY: clientY + e.screenY - e.clientY};
+        });
+        const ends = /end|cancel/.test(type), touches = ends ? all.filter(others) : all;
+        if (!('touches' in e)) Object.defineProperties(e, {touches: {value: touches}, targetTouches: {value: touches}, changedTouches: {value: all.filter(own)}});
+        if (ends) for (const k of ['points', 'lngLats'] as const) data[k] = data[k].filter(type === 'touchend' ? own : others);
     }
     /**
      * Fires the event, and then the listeners of `on(type, layerId, listener)` for the types that the core map does not send to
@@ -1845,10 +1906,11 @@ export class Map extends CoreMap {
     private lastMove?: {data: Record<string, unknown>; again?: boolean};
     private inMove?: {data: Record<string, unknown>; again?: boolean};
     // The map of MapLibre GL JS has a `painter`, and some code reads it to check for WebGL (#205). This map has none.
-    // In the development build only, reading it warns once per map; the value stays `undefined`.
+    // In the development build with `strict: true`, reading it warns once per map; the value stays `undefined`. (Without `strict` it does
+    // not warn: react-map-gl reads every member of the map to find its methods, #5454.)
     static {
         if (__DEV__) Object.defineProperty(this.prototype, 'painter', {configurable: true, get(this: Map) {
-            if (this.warned && !this.warned.has('painter')) this.warned.add('painter'), console.warn('[map-jr-gl] E205 map.painter does not exist in @map-jr/map-jr-gl/maplibre-compat. To check for WebGL, use supported(); a failed start fires "error" with a GPUInitializationError.');
+            if (this.strict && this.warned && !this.warned.has('painter')) this.warned.add('painter'), console.warn('[map-jr-gl] E205 map.painter does not exist in @map-jr/map-jr-gl/maplibre-compat. To check for WebGL, use supported(); a failed start fires "error" with a GPUInitializationError.');
             return undefined;
         }});
     }

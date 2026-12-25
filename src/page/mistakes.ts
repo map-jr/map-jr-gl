@@ -115,7 +115,7 @@ texts[43814] = (layer, shape) => `${layer}: "fill-extrusion-roof-shape" is ${sha
 texts[1139] = (where, near) => `${where}: a layer of this type has no such property in the style specification, so the map ignores it. ${near ? `Write "${near}".` : 'Check the name in the style specification, or remove it.'}`;
 texts[1748] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The map draws what it can, but MapLibre GL JS rejects the style. Correct it as the style specification requires.`;
 texts[3830] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The style specification does not allow this, so the map draws what it can. Correct it as the style specification requires.`;
-texts[5361] = (where, operator) => `${where}: "${operator}" is not an operator of an expression, so the map cannot read the value. Write "${nearestOf(operator, operators.split(' '), 1)}".`;
+texts[5361] = (where, operator) => `${where}: "${operator}" is not an operator of an expression, so the map cannot read the value. Write "${nearestOperator(operator)}".`;
 texts[5388] = layer => `layers: the layer "${layer}" has the type "custom", which "layers" does not take, so the map does not draw it. Add it in "plugins": plugins: [plugin(map => { map.addLayer(layer); return () => map.removeLayer(layer.id); })], with plugin() of @map-jr/map-jr-gl/maplibre-compat.`;
 texts[2555] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The map draws the layer, and MapLibre GL JS writes a warning too. Write the whole filter in expression syntax.`;
 texts[11139] = (where, near) => `${where}: unknown property "${where.slice(where.lastIndexOf('.') + 1)}". The map draws the layer without it, but MapLibre GL JS rejects the style. ${near ? `Write "${near}".` : 'Check the name in the style specification, or remove it.'}`;
@@ -508,6 +508,8 @@ const rootValues = {
     transition: 'duration !n0, 300|delay !n0, 0',
     terrain: 'source !S "dem"|exaggeration n0, 1.5',
 };
+/** The sources, layers and projection of the style that the map has. (A map of the production compat entry, which `plugin()` gives the description, has no `styleNow`.) */
+export const styleOf = (map: Map) => map.styleNow ? map.styleNow() : map.getStyle() as ReturnType<NonNullable<Map['styleNow']>>;
 const differ = (a: unknown, b: unknown) => a !== b && JSON.stringify(a) !== JSON.stringify(b);
 /** The properties of the style specification that the map does not read (and so are not in `SPEC` of src/style/style.ts), by layer type. */
 const unread: Record<string, string> = {line: 'line-gradient', symbol: 'symbol-avoid-edges', heatmap: 'heatmap-color heatmap-geometry-mode',
@@ -531,6 +533,8 @@ function nearestOf(key: string, names: readonly string[], least: number): string
     for (const n of names) { const d = distance(key, n); if (d < best) { best = d; near = n; } }
     return near;
 }
+/** The operator that a misspelled one means, or ''. (`=` is as near to `!=` and to `e` as to `==`.) */
+const nearestOperator = (op: string) => op === '=' ? '==' : nearestOf(op, operators.split(' '), 1);
 /**
  * Calls `found` for each key of `paint` and `layout` of the layers that the style specification does not have for the
  * type of the layer, with the group, the key and the nearest property of that type ('' when none is near). A key of
@@ -628,7 +632,7 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
             else if (type !== 'geojson') warn(14875, id, layer.source);
             else if (!spec.onFeatureDrag) warn(24875, id);
         }
-        const now = map.styleNow!();
+        const now = styleOf(map);
         properties(now?.layers, now?.projection);
         // (The icons of a live source are placed without collision, whatever the layer says: #4357.)
         for (const l of now?.layers ?? []) {
@@ -642,7 +646,7 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
     } else if (kind === 2) {
         const next = a as Given, before = b as Given | undefined;
         // (A template that is replaced by one with other slots: the layers of the map give it the same parameters.)
-        if (before && differ(next.images, before.images) && c.ready()) slots(map.styleNow!()?.layers ?? [], [], next.images);
+        if (before && differ(next.images, before.images) && c.ready()) slots(styleOf(map)?.layers ?? [], [], next.images);
         if (!before && 'glyphs' in next) warn(20);
         if (!before && next.view && (next.initialView as {bounds?: unknown} | undefined)?.bounds) warn(1148, c.name);
         if (typeof next.projection === 'string') warn(4171, before ? 'update()' : c.name, next.projection);
@@ -763,7 +767,7 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
             // an index, such as `text-variable-anchor`, is no expression.)
             const [, g, k, at] = /^(paint|layout)\.([\w-]+)(.*)/.exec(rest) ?? [], v = g && l[g][k!];
             const op = /^Unknown expression "([^"]+)"/.exec(why)?.[1] ?? (Array.isArray(v) && (!at || v.some(x => typeof x !== 'string')) ? v[0] : undefined);
-            if (!warning && typeof op === 'string' && !operators.split(' ').includes(op) && nearestOf(op, operators.split(' '), 1)) return warn(5361, `the layer "${l.id}", ${g ? `${g}.${k}` : rest}`, op);
+            if (!warning && typeof op === 'string' && !operators.split(' ').includes(op) && nearestOperator(op)) return warn(5361, `${typeof l.id === 'string' ? `the layer "${l.id}"` : m![0].replace(/\.$/, '')}, ${g ? `${g}.${k}` : rest}`, op);
             // (`volatile` of a source has its own warning, 20648.)
             if (!warning && !why.endsWith('unknown property "volatile"')) warn(3830, typeof l?.id === 'string' ? `the layer "${l.id}"${rest && ', ' + rest}` : where.replace(/^sources\.([^.]+)(\.)?/, (_, id, dot) => `the source "${id}"${dot ? ', ' : ''}`), why);
         });

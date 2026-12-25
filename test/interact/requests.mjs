@@ -393,7 +393,8 @@ export default async function requests({page, mode}) {
             fonts4139['main U+0000-00FF'] === 1 && fonts4139['worker U+0000-00FF'] === 1 && fonts4139['main U+0400-04FF'] === 0 && fonts4139['worker U+0400-04FF'] === 0 && asked.length === 2,
             JSON.stringify({...fonts4139, asked}));
     }
-    // map.painter (#205): the development build warns once per map, and the value is undefined; the production build does not warn.
+    // map.painter (#205): the development build warns once per map with `strict: true`, and the value is undefined; the production build
+    // does not warn, and neither does a map without `strict`, because react-map-gl reads every member of the map (#5454).
     const painter = await page.evaluate(async () => {
         const out = {}, warn = console.warn;
         for (const file of ['map-jr-gl-maplibre-compat.dev.js', 'map-jr-gl-maplibre-compat.js']) {
@@ -402,7 +403,7 @@ export default async function requests({page, mode}) {
             try {
                 for (let i = 0; i < 2; i++) {
                     const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:100px;height:100px'}));
-                    maps.push(new mod.Map({container: el, attributionControl: false, style: {version: 8, sources: {}, layers: []}}));
+                    maps.push(new mod.Map({container: el, attributionControl: false, strict: i > 0, style: {version: 8, sources: {}, layers: []}}));
                 }
                 out[file] = {values: maps.flatMap(m => [m.painter, m.painter]).map(v => v === undefined), warns: warns.filter(w => w.includes('painter'))};
             } finally { console.warn = warn; for (const m of maps) { const el = m.getContainer(); m.remove(); el.remove(); } }
@@ -410,8 +411,8 @@ export default async function requests({page, mode}) {
         return out;
     });
     const devP = painter['map-jr-gl-maplibre-compat.dev.js'], prodP = painter['map-jr-gl-maplibre-compat.js'];
-    check(`[${mode}] map.painter is undefined; the development build warns once per map, the production build does not warn`,
-        [...devP.values, ...prodP.values].every(Boolean) && devP.warns.length === 2 && devP.warns.every(w => w.startsWith('[map-jr-gl] E205 map.painter') && w.includes('supported()')) && prodP.warns.length === 0, JSON.stringify(painter));
+    check(`[${mode}] map.painter is undefined; the development build warns once with strict: true and not without it, the production build does not warn (#5454)`,
+        [...devP.values, ...prodP.values].every(Boolean) && devP.warns.length === 1 && devP.warns.every(w => w.startsWith('[map-jr-gl] E205 map.painter') && w.includes('supported()')) && prodP.warns.length === 0, JSON.stringify(painter));
     // A member of MapLibre GL JS that a class here does not have (#206): the development build warns once per name, and
     // a map that is used as usual, with controls, a marker and a popup, gives no such warning.
     const missing = await page.evaluate(async () => {
