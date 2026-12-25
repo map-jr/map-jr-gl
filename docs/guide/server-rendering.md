@@ -234,6 +234,9 @@ const {html} = await renderFirstView(
 );
 ```
 
+With `colorScheme: 'auto'`, [one style with both light and dark colors](color-scheme.md) makes a smaller page than
+two styles.
+
 The option `overrides` hides or simplifies one layer in the image. See [Tune the first view](https://map-jr.org/ssr) to
 find the largest layers of your style and to create the `overrides` for them.
 
