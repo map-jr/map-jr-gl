@@ -3310,6 +3310,8 @@ new Map(): the option projection has no effect, as in MapLibre GL JS 6.17. Put "
 
 `Error` `Both entries`
 
+The request for the resource failed. When a file of `glyphs` gives HTTP 404, the server often does not have the font that the message names. A layer with no `text-font` asks for "Open Sans Regular" and "Arial Unicode MS Regular", which many servers do not have: set `text-font` to a font that the other layers of the style use.
+
 `Production build`
 
 ```text
