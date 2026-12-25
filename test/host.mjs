@@ -896,6 +896,34 @@ for (const renderer of renderers) {
         }, renderer);
         check(`[${renderer}] a new padding and centerElevation during a moveTo or the move of a follow: it ends at its target with them, and nothing jumps (#5339)`,
             ['move', 'fly', 'bounds', 'follow'].every(k => { const m = padMoves[k]; return m.started && m.during && m.left === 300 && m.height === 5000 && m.reports > 1 && m.spread < 0.01 && (k === 'bounds' ? m.end.split(',')[2] === String(m.fit) : m.end === '10,45,7,50'); }), JSON.stringify(padMoves));
+        // The engine has ended a fit and the page does not know yet (#5339): the page is busy across the end, and then the padding and
+        // the height change in one patch. The first of the two commands does not take the new zoom of the fit from the second.
+        const lateFit = await page.evaluate(async renderer => {
+            const t = window.t, bounds = [[5, 40], [15, 48]], out = [];
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:800px;height:600px;z-index:100'}));
+            for (const at of [270, 285, 295]) {
+                const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, initialView: {center: [0, 20], zoom: 2}});
+                await t.idle(host);
+                host.moveTo({bounds, duration: 300});
+                const start = performance.now();
+                await new Promise(r => setTimeout(r, at));
+                while (performance.now() < start + 330);
+                // (Without a report of the end, the page still has the move.)
+                const moving = host.state.get().moving;
+                host.patch({padding: {left: 300}, centerElevation: 5000});
+                await new Promise(r => setTimeout(r, 200));
+                await t.idle(host);
+                const zoom = +host.state.get().view.zoom.toFixed(3);
+                host.moveTo({bounds});
+                await t.idle(host);
+                out.push({moving, zoom, fit: +host.state.get().view.zoom.toFixed(3)});
+                host.destroy();
+            }
+            el.remove();
+            return out;
+        }, renderer);
+        check(`[${renderer}] a new padding and centerElevation right after the engine has ended a fit give the zoom of the new padding (#5339)`,
+            lateFit.every(r => !r.moving || r.zoom === r.fit), JSON.stringify(lateFit));
 
         // 3. A new style object: a layer is added and found by a query; with the old style again it is gone.
         const style = await page.evaluate(async () => {

@@ -1482,7 +1482,7 @@ export class Engine {
                 if (c.gesture) this.unadjust();
                 if (c.on && this.ease) { this.bend(c); break; }
                 // (The move has ended in the engine and the page did not know: a new end of it holds only while nothing else has moved the camera.)
-                if (c.on) { this.grab = null; if (this.arrived !== this.cameraNow().join()) c.center = c.zoom = undefined; }
+                if (c.on) { this.grab = null; if (!this.arrived) c.center = c.zoom = undefined; }
                 else if (Object.keys(c).some(k => k !== 'type' && k !== 'seq' && k !== 'fov')) this.stop();
                 if (c.center) this.unfollow();
                 if (c.padding) tr.padding = c.padding; if (c.fov) tr.fov = c.fov; tr.set(c.center, c.zoom, c.bearing, c.pitch, c.roll); if (c.center || c.zoom !== undefined) this.centreGiven = true;
@@ -1565,7 +1565,7 @@ export class Engine {
                 break;
             }
             case 'rotate': {
-                this.unadjust();
+                this.unadjust(); this.arrived = false;
                 // With a point (the center of the fingers of a pinch) the turn keeps the place under that point, as MapLibre GL JS does (#2678).
                 const at = c.x === undefined ? undefined : tr.unproject(c.x, c.y!);
                 tr.set(undefined, undefined, tr.bearing + c.delta, tr.pitch + (c.pitch ?? 0), c.roll === undefined ? undefined : tr.roll + c.roll);
@@ -1718,6 +1718,7 @@ export class Engine {
             // (A frame that a paused engine did not draw is drawn now, once for all the changes.)
             case 'pause': this.paused = c.on; if (this.wants !== this.served) this.repaint(); return;
             case 'animations': case 'live': case 'follow':
+                if (c.type === 'follow') this.arrived = false;
                 // (#1870: the code is a part that loads on demand, animate.ts. The commands that come while it loads
                 // wait for it in their order; once it has loaded, a command runs at once, in its order with the camera commands.)
                 if (this.anim) { this.anim.animate.call(this, c); break; }
@@ -1843,14 +1844,14 @@ export class Engine {
     /** Ends a move before its end. A padding that still changes gets its last value, and the place under the new center of the view stays there. */
     private endEase() {
         const inset = this.ease?.inset, tr = this.tr;
-        this.ease = null;
+        this.ease = null; this.arrived = false;
         if (!inset) return;
         const to = Object.assign(new Transform(), tr, {padding: inset}), at = tr.panned(to.cx - tr.cx, to.cy - tr.cy);
         tr.padding = inset;
         tr.set(at);
     }
-    /** The camera at the end of the last move that was not ended early. */
-    private arrived = '';
+    /** The last move went to its end, and no gesture, move or follow has come after it. */
+    private arrived = false;
     /**
      * Gives the running move a new padding, a new height of the center or a new end (#5339). The move goes on: what changes
      * at its end grows from nothing in this frame to all of it at the end, so that the picture does not jump.
@@ -2073,7 +2074,7 @@ export class Engine {
             }
             pose(tr, e, k);
             if (e.lead && k < 1) { const w = (1 - k) / (1 - e.lead[2]); tr.lng += e.lead[0] * w; tr.lat += e.lead[1] * w; tr.constrain(); }
-            if (t >= 1) this.ease = null, this.target = null, this.arrived = this.cameraNow().join();
+            if (t >= 1) this.ease = null, this.target = null, this.arrived = true;
         }
         const w = this.wheel;
         if (w && w.doneAt === undefined) {
