@@ -53,8 +53,9 @@ function pathData(b: Batch, f: number, close: boolean, box: number[], u: number,
         const start = r ? ringEnds[r - 1] : 0, end = ringEnds[r];
         // (A flat ring without an offset is read from the tile, with no copy.)
         if (!off && !P && !G) { d += ringData(b.geom.coords, start * 2, end * 2, k * u, close, box, minSize, tol, cap, true, shut); continue; }
-        const src = off ? offsetLine(b.geom.coords, start, end, k, off, shut) : b.geom.coords, pts: number[] = [];
-        for (let i = start; i < end; i++) pts.push(src[i * 2] * k, src[i * 2 + 1] * k);
+        let pts: number[] = [];
+        for (let i = start * 2; i < end * 2; i++) pts.push(b.geom.coords[i] * k);
+        if (off) pts = offsetLine(pts, off, shut, b.joins ? LINE_JOINS[b.joins[f]] : b.join, b);
         const s = ringPath(pts, close, box, u, minSize, tol, cap, P, shut);
         d += s;
         if (s) G?.(pts);
@@ -425,31 +426,40 @@ function overlaps(b: Batch): Uint32Array {
     return out;
 }
 
+/** The cosine of half a turn of 75 degrees: a sharper corner has a pair of vertices on each side, as in `tessellateLine`. */
+const SHARP = Math.cos(75 / 2 * Math.PI / 180), SQRT3 = Math.sqrt(3);
+
 /**
- * `line-offset`: the points of a line moved by `off` (tile units after `k`; positive is to the right of the direction of
- * the line). A corner moves along its miter, which is shortened to the normal of the first segment where it would grow too long.
- * `ring`: the line is a ring of a polygon, whose two ends at one point are moved to the same miter, as in the map.
- * The result is indexed like `coords` (only from `start` to `end` is set).
+ * `line-offset`: the points `p` of a line moved by `off` (tile units; positive is to the right of the direction of the line),
+ * through the middles of the pairs of vertices that the map draws (`tessellateLine`; #5319). A corner moves along its miter.
+ * Where it turns more than 120 degrees and gets no miter join (`join` and the limits of the batch), it moves twice the offset
+ * along the bisector, eased to the side of each segment for a miter from 3 to 8. A corner that turns more than 75 degrees
+ * has a point on each segment, 15 pixels from it, which moves along the segment as far as the corner does. (`simplify` drops
+ * these points where the line is straight.) `ring`: the line is a ring of a polygon, whose two ends are one corner.
  */
-function offsetLine(coords: ArrayLike<number>, start: number, end: number, k: number, off: number, ring: boolean): number[] {
-    const out: number[] = [], nx: number[] = [], ny: number[] = [];
-    const m = end - start;
-    ring &&= coords[start * 2] === coords[end * 2 - 2] && coords[start * 2 + 1] === coords[end * 2 - 1];
-    for (let i = 0; i < m - 1; i++) {
-        const dx = coords[(start + i + 1) * 2] - coords[(start + i) * 2], dy = coords[(start + i + 1) * 2 + 1] - coords[(start + i) * 2 + 1], l = Math.hypot(dx, dy) || 1;
-        nx.push(-dy / l); ny.push(dx / l);
-    }
-    for (let i = 0; i < m; i++) {
-        const a = i ? i - 1 : ring ? m - 2 : 0, c = i < m - 1 ? i : ring ? 0 : m - 2;
-        let ox = nx[a], oy = ny[a];
-        if (a !== c) {
-            const d = 1 + nx[a] * nx[c] + ny[a] * ny[c];
-            if (d > 0.25) { ox = (nx[a] + nx[c]) / d; oy = (ny[a] + ny[c]) / d; }
-            // (Without a miter, each end of a ring takes the normal of its own segment.)
-            else if (ring && !i) { ox = nx[c]; oy = ny[c]; }
+function offsetLine(p: number[], off: number, ring: boolean, join: string | undefined, {miterLimit, roundLimit, sharp = 0}: Batch): number[] {
+    p = p.filter((_, i) => i < 2 || p[i & ~1] !== p[(i & ~1) - 2] || p[i | 1] !== p[(i | 1) - 2]);
+    const n = p.length / 2, out: number[] = [], minCos = 1 / Math.max(1, join === 'round' ? roundLimit ?? 1.05 : join === 'bevel' ? 1.05 : miterLimit ?? 2);
+    if (n < 2) return p;
+    /** The direction and the length of the segment `i`. */
+    const seg = (i: number) => { const dx = p[i * 2 + 2] - p[i * 2], dy = p[i * 2 + 3] - p[i * 2 + 1], l = Math.hypot(dx, dy); return [dx / l, dy / l, l]; };
+    let [ax, ay, al] = seg(ring ? n - 2 : 0);
+    for (let i = 0; i < n; i++) {
+        const [bx, by, bl] = i < n - 1 ? seg(i) : ring ? seg(0) : [ax, ay, al], x = p[i * 2], y = p[i * 2 + 1];
+        const mx = -ay - by, my = ax + bx, ml = Math.hypot(mx, my), cos = ml / 2, add = (ox: number, oy: number, d = 0, dx = 0, dy = 0) => out.push(x + dx * d + ox * off, y + dy * d + oy * off);
+        // (`c`: how far the offset moves the corner and the point near it along their segment, for each unit of the offset.)
+        const near = cos < SHARP ? sharp : 0, c = near && cos > 0.125 ? Math.max(-SQRT3, Math.min(SQRT3, (ay * bx - ax * by) / ml / cos)) * Math.min(1, (8 - 1 / cos) / 5) : 0;
+        if (near && i && al > 2 * near) add(-ay + c * ax, ax + c * ay, -near, ax, ay);
+        if (cos >= Math.min(minCos, 0.5)) add(mx / ml / cos, my / ml / cos);
+        else {
+            // (`w`: the pairs of a flipbevel are eased to the normal's part across the bisector, 1 / sin of half the turn long.)
+            const e = Math.min(1, Math.max(0, (1 / cos - 3) / 5)), w = join === 'round' ? e : e / (1 - cos * cos), t = (2 * (1 - e) - (w > e ? w * cos : 0)) / (ml || 1);
+            // (The first corner of a ring starts where its last one ends.)
+            if (i) add(mx * t - ay * w, my * t + ax * w);
+            add(mx * t - by * w, my * t + bx * w);
         }
-        const j = (start + i) * 2;
-        out[j] = (coords[j] * k + ox * off) / k; out[j + 1] = (coords[j + 1] * k + oy * off) / k;
+        if (near && i < n - 1 && bl > 2 * near) add(-by - c * bx, bx - c * by, near, bx, by);
+        [ax, ay, al] = [bx, by, bl];
     }
     return out;
 }
@@ -1586,7 +1596,7 @@ export function svgParts(s: SVGScene): SVGParts {
                         const cap = dash && fc === 'square' ? {half: wt / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: '', o: sh} : undefined;
                         // (A solid line without an offset is joined to the lines of its look below: `joins`. The ring of a polygon has no loose end.)
                         const d = turn <= 1 && !fill && !dash && !off && !grp && !b.closed?.[f] && (!pieces || single) ? (gather(key, f), '')
-                            : pieces && !single ? pathData({...b, geom, closed: b.closed?.slice(f, f + 1)}, 0, fill, box, pu, minSize, tol, cap, off, P) : pathData(b, f, fill, box, pu, minSize, tol, cap, off, P);
+                            : pieces && !single ? pathData({...b, geom, closed: b.closed?.slice(f, f + 1), joins: b.joins?.slice(f, f + 1)}, 0, fill, box, pu, minSize, tol, cap, off, P) : pathData(b, f, fill, box, pu, minSize, tol, cap, off, P);
                         const add = (k: string, d: string) => { if (!d) return; if (grp) fg += `<path ${k} vector-effect="non-scaling-stroke" d="${d}"/>`; else groups.set(k, (groups.get(k) ?? '') + d); };
                         add(key, d);
                         if (cap?.e) { add(sk(col, grp ? 1 : a), cap.e); lineKeys.add('cap'); }
