@@ -102,6 +102,9 @@ texts[5321] = (attribute, right) => `<map-jr>: the element has no attribute "${a
 texts[15321] = (property, right) => `<map-jr>: the element has no property "${property}", so it has no effect. Write "${right}".`;
 texts[25321] = (attribute, right) => `<map-jr>: the element has no attribute "${attribute}", so it has no effect. To turn the option off, write "${right}". The option is on without an attribute.`;
 texts[35321] = (attribute, property) => `<map-jr>: the element has no attribute "${attribute}", so it has no effect. Set the property "${property}" of the element in a script.`;
+texts[45321] = (attribute, name) => `${attribute} cannot be read, so the element ignores it. ${({'lng-lat': 'Write the longitude and the latitude with a comma between them, for example lng-lat="13.4,52.52".', anchor: 'Write "center", "top", "bottom", "left", "right" or a corner such as "top-left".',
+    offset: 'Write the distance to the right and down in pixels, for example offset="0,-10".', 'occluded-opacity': 'Write a number from 0 to 1.'} as Record<string, string>)[name]}`;
+texts[55321] = problem => `${problem}, so the map does not show it. Put the element into <map-jr> and give it a position, for example lng-lat="13.4,52.52".`;
 texts[1057] = (where, reason) => `${where}: ${reason} The map draws it, but MapLibre GL JS rejects the style. Write ["zoom"] only as the input of one ["step", ["zoom"], ...] or ["interpolate", ..., ["zoom"], ...] at the top of the expression (or as the result of a top-level "let", or as one argument of a top-level "coalesce"), and put the other parts in its outputs.`;
 texts[1195] = (control, custom) => custom
     ? `controls: two custom() controls have the key "${control}", so the map adds only the first. Give each custom() control its own "key".`

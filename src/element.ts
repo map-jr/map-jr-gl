@@ -17,6 +17,7 @@ import {makeMap, watchHover, type FeatureDrag, type MapDescription, type MapEven
 import {logError} from './page/map.ts';
 import {ATTRIBUTES, VIEW_FIELDS, attributeOf, readAttribute, type AttributeKind} from './page/element-attributes.ts';
 import {FORWARDED, type Forwarded} from './page/map-events.ts';
+import {holders, MapJrMarkerElement, MapJrPopupElement, send, takeOver} from './element-overlays.ts';
 declare const __DEV__: boolean;
 
 /**
@@ -74,9 +75,7 @@ export class MapJrElement extends Base {
 
     constructor() {
         super();
-        // A property that the page set before the element was defined is an own property of the element, which hides
-        // the property of the class: it is taken over.
-        for (const k of PROPERTIES) if (Object.hasOwn(this, k)) { const v = this[k]; delete this[k]; this[k] = v as never; }
+        takeOver(this, PROPERTIES);
     }
 
     /** The map (`MapInstance`), from the microtask after the element is in the page with a style until it is removed, or else `null`. */
@@ -129,6 +128,8 @@ export class MapJrElement extends Base {
     }
 
     private start(spec: MapDescription) {
+        holders.add(this);
+        this.hideFallback();
         const map = this.made = makeMap(this, spec, '<map-jr>');
         this.first = spec.initialView;
         this.firstProp = this.props.initialView;
@@ -140,6 +141,7 @@ export class MapJrElement extends Base {
             ...FORWARDED.map(name => map.listen(name as 'move', e => this.emit(name.replace('.', ''), e))),
         ];
         this.emit('ready', map);
+        for (const part of this.parts()) part.changed();
         // (The fields of the class itself are own properties too: those of another element are left out.)
         if (__DEV__) import('./page/mistakes.ts').then(m => {
             const fields = Object.keys(document.createElement(this.localName));
@@ -151,6 +153,8 @@ export class MapJrElement extends Base {
         this.waiting?.();
         this.waiting = undefined;
         this.seen = false;
+        // (The map takes its overlays out of the page when it goes: the markers and the popups leave it before.)
+        for (const part of this.parts()) part.leave();
         // (The map is destroyed first, so that a listener of `map-remove` gets the event.)
         this.made?.destroy();
         for (const stop of this.stops) stop();
@@ -158,8 +162,34 @@ export class MapJrElement extends Base {
         this.made = null;
     }
 
+    /** The markers and the popups that are children of the element. (An open popup is in a box of the map.) */
+    private parts() { return [...this.querySelectorAll<MapJrMarkerElement | MapJrPopupElement>('*')].filter(e => e instanceof MapJrMarkerElement || e instanceof MapJrPopupElement); }
+
+    /**
+     * The other content that the page put into the element is for a browser that cannot draw the map (#5321). It is hidden
+     * while the map works. (Not what a script adds to a map that exists, such as the element of a plugin.)
+     */
+    private hideFallback() {
+        for (const n of [...this.childNodes]) {
+            if (n.nodeType === 3 && n.textContent!.trim()) { const span = document.createElement('span'); n.replaceWith(span); span.append(n); span.dataset.mapJrFallback = ''; }
+            if (n instanceof Element && !(n instanceof MapJrMarkerElement || n instanceof MapJrPopupElement) && !n.matches('style,script,template,[data-map-jr-ssr],[data-map-jr-size]')) n.setAttribute('data-map-jr-fallback', '');
+        }
+    }
+    /** Shows that content in place of the message of the map, when no engine could start. */
+    private showFallback() {
+        const own = this.querySelectorAll(':scope > [data-map-jr-fallback]'), message = this.querySelector(':scope > .map-jr-unavailable');
+        if (!message) return;
+        holders.delete(this);
+        for (const part of this.parts()) part.leave();
+        if (!own.length) return;
+        for (const e of own) e.removeAttribute('data-map-jr-fallback');
+        message.remove();
+        // (The empty canvas would lie over the links of the content.)
+        this.querySelector<HTMLElement>(':scope > canvas')!.style.display = 'none';
+    }
+
     /** Dispatches `map-` and the name, also to listeners outside of a shadow root, as `click` of the browser is (#5321). Returns `false` when a listener called `preventDefault()` (only `map-error` can be canceled). */
-    private emit(name: string, detail?: unknown) { return this.dispatchEvent(new CustomEvent('map-' + name, {detail, bubbles: true, composed: true, cancelable: name === 'error'})); }
+    private emit(name: string, detail?: unknown) { return send(this, 'map-' + name, detail, name === 'error'); }
 
     /** The fields of the view attributes that can be read. */
     private viewOfAttributes(): Record<string, unknown> {
@@ -191,7 +221,7 @@ export class MapJrElement extends Base {
         return {...out, onViewChange: v => { this.emit('viewchange', v); }, onColorSchemeChange: v => { this.emit('colorschemechange', v); }, onClick: e => { this.emit('click', e); }, onFeatureDrag: e => { this.emit('featuredrag', e); }, onFollowEnd: () => { this.emit('followend'); },
             // (An error goes to the console unless a listener of `map-error` calls `preventDefault()`, as for the event
             // `error` of `window`. The listeners cannot be counted: `{once: true}` and `removeEventListener` are not seen.)
-            onError: (e: Error & {sourceId?: string}, {sourceId}) => { if (sourceId) e.sourceId = sourceId; if (this.emit('error', e)) logError(e); }} as MapDescription;
+            onError: (e: Error & {sourceId?: string}, {sourceId}) => { this.showFallback(); if (sourceId) e.sourceId = sourceId; if (this.emit('error', e)) logError(e); }} as MapDescription;
     }
 
     /** (Development build) a warning of src/page/mistakes.ts, once for each element and text. */
@@ -230,7 +260,7 @@ export interface MapJrElementEventMap extends HTMLElementEventMap, ForwardedEven
 let sheet: CSSStyleSheet | undefined;
 const display = (root: Document | ShadowRoot) => {
     try {
-        if (!sheet) { sheet = new CSSStyleSheet(); sheet.replaceSync(':where(map-jr){display:block}'); }
+        if (!sheet) { sheet = new CSSStyleSheet(); sheet.replaceSync(':where(map-jr,map-jr-marker){display:block}[data-map-jr-fallback],map-jr-marker:not(.map-jr-marker),map-jr-popup{display:none!important}.map-jr-popup-content>div>map-jr-popup{display:block!important}'); }
         if (!root.adoptedStyleSheets.includes(sheet)) root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
     } catch { /* the page gives the element display: block */ }
 };
@@ -238,7 +268,10 @@ const display = (root: Document | ShadowRoot) => {
 if (globalThis.customElements && !customElements.get('map-jr')) {
     display(document);
     customElements.define('map-jr', MapJrElement);
+    customElements.define('map-jr-marker', MapJrMarkerElement);
+    customElements.define('map-jr-popup', MapJrPopupElement);
 }
 
-declare global { interface HTMLElementTagNameMap { 'map-jr': MapJrElement } }
+declare global { interface HTMLElementTagNameMap { 'map-jr': MapJrElement; 'map-jr-marker': MapJrMarkerElement; 'map-jr-popup': MapJrPopupElement } }
+export {MapJrMarkerElement, MapJrPopupElement};
 export type {MapDescription, MapInstance};

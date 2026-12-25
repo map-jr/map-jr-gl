@@ -197,31 +197,58 @@ The element also has these properties:
 
 ## Markers and popups
 
-To place your own HTML on the map, call [`overlay`](map.md#overlay) of the map:
+Put `<map-jr-marker>` and `<map-jr-popup>` into the element to show HTML at a position. A marker without content is a
+pin. A popup inside a marker opens when the user clicks the marker, and another popup is open from the start:
 
 ```html
 <map-jr
-  id="office-map"
   map-style="https://styles.map-jr.org/1/elevation-zero.json"
   center="-74.0065,40.7085"
   zoom="14"
   style="height: 400px"
-></map-jr>
-<script type="module">
-  import 'https://unpkg.com/@map-jr/map-jr-gl@0.17.0/dist/element.js';
-
-  const element = document.getElementById('office-map');
-  element.addEventListener('map-ready', event => {
-    const pin = Object.assign(document.createElement('div'), {
-      className: 'pin',
-      textContent: 'Office',
-    });
-    event.detail.overlay(pin, {lngLat: [-74.0065, 40.7085], anchor: 'bottom'});
-  });
-</script>
+>
+  <map-jr-marker lng-lat="-74.0065,40.7085">
+    <map-jr-popup>Our office</map-jr-popup>
+  </map-jr-marker>
+  <map-jr-marker lng-lat="-74.0134,40.7052" anchor="bottom">
+    <strong>Station</strong>
+  </map-jr-marker>
+  <p>Our office is at 1 Example Street.</p>
+</map-jr>
 ```
 
-See [Markers and popups](../guide/markers-and-popups.md) for more examples.
+Both elements must be direct children of `<map-jr>`, or the popup a child of a marker. Any other content, such as the
+paragraph, shows only when the browser cannot draw the map.
+
+Add this CSS to your page, so that the content does not show before the script has loaded:
+
+```css
+map-jr-marker:not(:defined),
+map-jr-popup:not(:defined) {
+  display: none;
+}
+```
+
+See [Markers and popups](../guide/markers-and-popups.md) to show many markers.
+
+## Attributes and events of markers and popups
+
+| Attribute | Element | Value |
+|---|---|---|
+| `lng-lat` | both | The longitude and the latitude. A popup in a marker takes the position of the marker. |
+| `anchor` | both | The part of the element at the position, such as `bottom` or `top-left`. |
+| `offset` | both | The distance to the right and down in pixels: `offset="0,-10"`. |
+| `color` | marker | The color of the pin. |
+| `draggable` | marker | Lets the user drag the marker, or move it with the arrow keys. |
+| `occluded-opacity` | marker | The opacity from 0 to 1 behind terrain or the globe. The default is 0.2. |
+| `open` | popup | Whether the popup is open. |
+| `no-close-button` | popup | Hides the button that closes the popup. |
+| `close-on-click` | popup | Closes the popup when the user clicks the map. |
+
+The property `lngLat` is the current position. The property `open` opens and closes a popup.
+
+A marker fires `marker-dragstart`, `marker-drag` and `marker-dragend` with `[lng, lat]` as `detail`. A popup fires
+`popup-close` when the user closes it.
 
 ## See also
 

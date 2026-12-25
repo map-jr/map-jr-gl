@@ -78,6 +78,20 @@ export default function App() {
 }
 ```
 
+**`<map-jr>`**
+
+```html [<map-jr>]
+<map-jr
+  map-style="https://styles.map-jr.org/1/elevation-zero.json"
+  center="-73.9857,40.7484"
+  zoom="13"
+  style="height: 400px"
+>
+  <!-- For your own design, put the content inside map-jr-marker. -->
+  <map-jr-marker lng-lat="-73.9857,40.7484"></map-jr-marker>
+</map-jr>
+```
+
 Positions are `[longitude, latitude]`, with the longitude first. The `anchor` is the part of the marker that is at the
 position. With `anchor: 'bottom'`, the tip of the pin is at the position.
 

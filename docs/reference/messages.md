@@ -1170,6 +1170,26 @@ The image "<image>" has more than <MAX_VARIANTS> different sets of values for it
 The image "<image>" cannot be drawn with the values of its slots (<message>). Check that the SVG is well-formed, also with a value in each slot.
 ```
 
+## E45321
+
+`Warning` `Main API` `Development build only`
+
+```text
+<attribute> cannot be read, so the element ignores it. Write the longitude and the latitude with a comma between them, for example lng-lat="13.4,52.52".
+```
+
+```text
+<attribute> cannot be read, so the element ignores it. Write "center", "top", "bottom", "left", "right" or a corner such as "top-left".
+```
+
+```text
+<attribute> cannot be read, so the element ignores it. Write the distance to the right and down in pixels, for example offset="0,-10".
+```
+
+```text
+<attribute> cannot be read, so the element ignores it. Write a number from 0 to 1.
+```
+
 ## E50121
 
 `Error` `Main API`
@@ -1184,6 +1204,14 @@ The image "<image>" cannot be drawn with the values of its slots (<message>). Ch
 
 ```text
 the style: the image "<image name>" did not load. Give an SVG document or the URL of an image that the page can read.
+```
+
+## E55321
+
+`Warning` `Main API` `Development build only`
+
+```text
+<problem>, so the map does not show it. Put the element into <map-jr> and give it a position, for example lng-lat="13.4,52.52".
 ```
 
 ## E22

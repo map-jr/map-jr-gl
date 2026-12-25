@@ -1621,7 +1621,7 @@ export async function renderElement(description: MapDescription, options: Elemen
         // page. A `<span>` stays. The rule gives it the display of a `<div>`, with no specificity,
         // and the rules of the controls, whose root is `div:where(…)`, get the root `span:where(…)`, #5321.)
         first = (await renderFirstView(inner)).html.replace(/<style[^]*?<\/style>|<(\/?)div(?=[\s>])/g, (all, end) => end === undefined ? all.replace(/\bdiv:where\(/g, 'span:where(') : end ? '</span' : '<span data-map-jr-block=""');
-        first = `<style data-map-jr-ssr=""${d.nonce ? ` nonce="${quote(d.nonce)}"` : ''}>:where([data-map-jr-block]){display:block}</style>${first}`;
+        first = `<style data-map-jr-ssr=""${d.nonce ? ` nonce="${quote(d.nonce)}"` : ''}>:where([data-map-jr-block]){display:block}map-jr-marker:not(:defined),map-jr-popup:not(:defined){display:none}</style>${first}`;
     } catch (cause) {
         console.error(`[map-jr-gl] E40826 renderElement(): the server render failed, and the element has no first view. The map draws in the browser. The cause: ${(cause as Error)?.message ?? cause}`);
     }

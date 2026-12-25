@@ -14,3 +14,15 @@ element.addEventListener('own-event', event => event.type);
 document.querySelector('map-jr')?.addEventListener('map-hover', event => event.detail.point.x);
 // @ts-expect-error: the detail of map-click has no `zoom`
 element.addEventListener('map-click', event => event.detail.zoom);
+
+// The marker and the popup.
+import type {MapJrMarkerElement, MapJrPopupElement} from '@map-jr/map-jr-gl/element';
+const marker: MapJrMarkerElement = document.createElement('map-jr-marker'), popup: MapJrPopupElement = document.createElement('map-jr-popup');
+marker.lngLat = [13.4, 52.52];
+marker.addEventListener('marker-dragend', event => event.detail[0].toFixed(3));
+popup.open = true;
+popup.addEventListener('popup-close', event => event.target);
+marker.append(popup);
+element.append(marker);
+// @ts-expect-error: a position is not a text
+marker.lngLat = '13.4,52.52';
