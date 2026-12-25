@@ -286,9 +286,12 @@ deck.gl layers, call `overlay.setProps({layers})`.
 
 deck.gl is a control: an object that you would pass to `addControl` in MapLibre GL JS. Some plugins take the map
 instead, such as the drawing tool terra-draw. For these plugins, pass a function that starts the plugin and returns a
-function that stops it. Install `terra-draw` and `terra-draw-maplibre-gl-adapter` first:
+function that stops it. Install `terra-draw` and `terra-draw-maplibre-gl-adapter` first. This code lets people draw a
+polygon, and passes the finished shape to your app as GeoJSON:
 
-```js
+**Map Jr**
+
+```js [Map Jr]
 import {plugin} from '@map-jr/map-jr-gl/maplibre-compat';
 import {TerraDraw, TerraDrawPolygonMode} from 'terra-draw';
 import {TerraDrawMapLibreGLAdapter} from 'terra-draw-maplibre-gl-adapter';
@@ -300,11 +303,53 @@ const drawing = plugin(map => {
   });
   draw.start();
   draw.setMode('polygon');
+  draw.on('finish', id => console.log(draw.getSnapshotFeature(id).geometry));
   return () => draw.stop();
 });
 ```
 
-Then add `drawing` to `plugins`.
+**Vue**
+
+```vue [Vue]
+<script setup>
+import {ref} from 'vue';
+import {MapJr} from '@map-jr/map-jr-gl/vue';
+import {plugin} from '@map-jr/map-jr-gl/maplibre-compat';
+import {TerraDraw, TerraDrawPolygonMode} from 'terra-draw';
+import {TerraDrawMapLibreGLAdapter} from 'terra-draw-maplibre-gl-adapter';
+
+const area = ref(null);
+const plugins = [
+  plugin(map => {
+    const draw = new TerraDraw({
+      adapter: new TerraDrawMapLibreGLAdapter({map}),
+      modes: [new TerraDrawPolygonMode()],
+    });
+    draw.start();
+    draw.setMode('polygon');
+    draw.on(
+      'finish',
+      id => (area.value = draw.getSnapshotFeature(id).geometry),
+    );
+    return () => draw.stop();
+  }),
+];
+</script>
+
+<template>
+  <div style="height: 400px">
+    <MapJr
+      map-style="https://styles.map-jr.org/1/elevation-zero.json"
+      :initial-view="{center: [-74.0065, 40.7085], zoom: 13}"
+      :plugins="plugins"
+    />
+  </div>
+  <p v-if="area">{{ area.coordinates[0].length - 1 }} corners</p>
+</template>
+```
+
+Add `drawing` to `plugins`. To let people draw a shape with one drag, use the mode
+`new TerraDrawFreehandMode({drawInteraction: 'click-drag'})`, and call `draw.setMode('freehand')`.
 
 ## Choose the corner for the buttons of a plugin
 
