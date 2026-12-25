@@ -997,7 +997,7 @@ export class Engine {
     private spaceCode?: typeof import('../geo/space.ts');
     private spaceLoad?: Promise<void>;
     private spaceLoading = false;
-    /** The code of the sky and of the fog without 3D terrain (the part `sky`, #5190), once a style with a `sky` has asked for it. */
+    /** The code of the sky and of the fog (the part `sky`, #5190), once a style with a `sky` has asked for it. */
     private skyCode?: typeof import('./sky.ts');
     private skyLoad?: Promise<void>;
     private skyLoading = false;
@@ -1184,7 +1184,7 @@ export class Engine {
             this.spaceLoad = part('space').then(m => { this.spaceCode = m; }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); })
                 .finally(() => { this.spaceLoading = false; if (this.skyWaits) this.invalidate(); });
         }
-        // The sky and the fog without 3D terrain: a map whose view shows neither is idle without this code (`skyShows`), so
+        // The sky and the fog: a map whose view shows neither is idle without this code (`skyShows`), so
         // it does not count as pending here (#5190).
         if (!this.skyLoad && style.sky && !flatName(style.projection?.type)) {
             this.skyLoading = true;
