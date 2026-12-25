@@ -710,7 +710,8 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
             if (isStylePair(st)) { if (!st.light !== !st.dark) warn(46, st.light ? 'dark' : 'light', st.light ? 'light' : 'dark'); }
             else if (!('version' in st && 'layers' in st)) warn(45);
         }
-        if (before) for (const k of setupOnly) if (differ(next[k], before[k])) warn(8, k);
+        // (Leaving out `initialView` asks for nothing: an app can start with it and then control `view`, #5362.)
+        if (before) for (const k of setupOnly) if (differ(next[k], before[k]) && !(k === 'initialView' && next[k] == null)) warn(8, k);
     } else if (kind === 3) {
         const o = b as FeatureOptions;
         if (c.ready()) known(3, o.layers);
