@@ -219,6 +219,27 @@ test('globe: each place of the ground in view has a tile, in wide and tall views
     assert.ok(between <= 2, `${between} views`);
 });
 
+test('globe: a center with a height of its own moves neither the ground in the cover nor the horizon (#5340, #5267, #5301)', () => {
+    // (Without 3D terrain the ground is at sea level. With it, the ground is where the elevation data has it.)
+    for (const [elevation, ground] of [[12000, undefined], [-400, undefined], [12000, [-430, -400]], [9000, [200, 900]]] as [number, [number, number]?][]) for (const [zoom, pitch] of [[6, 60], [9, 60], [10.5, 30]]) {
+        const tr = make([35.5, 31.5], 0);
+        tr.elevation = elevation;
+        if (ground) { tr.heightAt = () => ground[0]; tr.groundRange = ground; }
+        tr.set([35.5, 31.5], zoom, 30, pitch);
+        const name = `center ${elevation} m, ground ${ground}, zoom ${zoom}, pitch ${pitch}`, near = ground ? ground[1] : 0;
+        assert.equal(tr.ground, near, name);
+        for (const h of ground ?? [0]) assert.deepEqual(holes(tr, 512, 16, h), [], name);
+        const f = globe.frame(tr);
+        assert.ok(Math.abs(f.horizon[3] + (1 + Math.min(near, 0) / 6371008.8) ** 2 / Math.hypot(...f.cam)) < 1e-15, name);
+    }
+    // The same camera over other ground has another horizon (the frame is kept for a camera).
+    const tr = make([35.5, 31.5], 9);
+    tr.elevation = -400;
+    const before = globe.frame(tr).horizon[3];
+    tr.heightAt = () => -400;
+    assert.ok(globe.frame(tr).horizon[3] > before);
+});
+
 test('globe: a drag turns the globe so that the place stays under the pointer, and keeps the size of the planet', () => {
     const tr = make([0, 0], 2);
     const [lng, lat] = tr.unproject(500, 350);
