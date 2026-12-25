@@ -10447,7 +10447,7 @@ for (const entry of ['main API', 'maplibre-compat']) {
 }
 
 // A map with `view` starts at exactly that view, also in an element larger than the image from the server, so an application that
-// saves the view and renders the next page from it does not zoom in at each load. `state.imageZoom` is the zoom that shows what the
+// saves the view and renders the next page from it does not zoom in at each load. `state.firstViewZoom` is the zoom that shows what the
 // image shows, and a map that gets it as its `view` before `load` takes over with no move (#5328). `initialView` is as before.
 {
     const page = await browser.newPage({viewport: {width: 1500, height: 800}});
@@ -10465,14 +10465,14 @@ for (const entry of ['main API', 'maplibre-compat']) {
                 el.innerHTML = html;
                 const lib = await import('/dist/map-jr-gl.js'), views = [], view = {center, zoom};
                 let description = {style, [how === 'initialView' ? 'initialView' : 'view']: view, attribution: false, onViewChange: v => { views.push(v.zoom); }};
-                const map = lib.createMap(el, description), start = map.state.get().view.zoom, early = map.state.get().imageZoom;
+                const map = lib.createMap(el, description), start = map.state.get().view.zoom, early = map.state.get().firstViewZoom;
                 el.style.display = '';
                 if (how === 'cover') map.update(description = {...description, view: {center, zoom: early}});
                 const box = el.getBoundingClientRect(), r = el.querySelector('svg[data-map-jr-ssr] [fill="#123456"]').getBoundingClientRect();
                 for (let i = 0; i < 300 && !map.state.get().loaded; i++) await new Promise(r => setTimeout(r, 50));
                 const s = map.state.get(), p = map.project(dot);
                 map.destroy();
-                return {loaded: s.loaded, start, early, zoom: s.view.zoom, imageZoom: s.imageZoom, views, off: Math.hypot(r.x + r.width / 2 - box.x - p.x, r.y + r.height / 2 - box.y - p.y)};
+                return {loaded: s.loaded, start, early, zoom: s.view.zoom, firstViewZoom: s.firstViewZoom, views, off: Math.hypot(r.x + r.width / 2 - box.x - p.x, r.y + r.height / 2 - box.y - p.y)};
             }, [html, zoom, how, given, center, dot]);
         };
         out.loads = [];
@@ -10481,11 +10481,11 @@ for (const entry of ['main API', 'maplibre-compat']) {
         out.globe = await run(5, 'view', {...style, projection: {type: 'globe'}});
         out.cover = await run(5, 'cover');
         out.initialView = await run(5, 'initialView');
-        const near = (a, b) => Math.abs(a - b) < 1e-6, exact = o => o.loaded && o.start === 5 && o.zoom === 5 && o.views.length > 0 && o.views.every(z => z === 5) && near(o.imageZoom, 5 + more);
-        check('ssr with view: the map starts at exactly the view of the application, also after four loads that give the zoom back, and state.imageZoom is the zoom of the image (#5328)',
+        const near = (a, b) => Math.abs(a - b) < 1e-6, exact = o => o.loaded && o.start === 5 && o.zoom === 5 && o.views.length > 0 && o.views.every(z => z === 5) && near(o.firstViewZoom, 5 + more);
+        check('ssr with view: the map starts at exactly the view of the application, also after four loads that give the zoom back, and state.firstViewZoom is the zoom of the image (#5328)',
             out.loads.length === 4 && out.loads.every(o => exact(o) && near(o.early, 5 + more)) && exact(out.hidden) && exact(out.globe), JSON.stringify(out));
-        check('ssr with view: a map that gets state.imageZoom before load shows what the image shows, and initialView starts there as before (#5328)',
-            out.cover.loaded && near(out.cover.zoom, 5 + more) && out.cover.off <= 2 && out.initialView.loaded && near(out.initialView.start, 5 + more) && near(out.initialView.zoom, 5 + more) && out.initialView.off <= 2 && out.initialView.imageZoom === undefined, JSON.stringify({cover: out.cover, initialView: out.initialView}));
+        check('ssr with view: a map that gets state.firstViewZoom before load shows what the image shows, and initialView starts there as before (#5328)',
+            out.cover.loaded && near(out.cover.zoom, 5 + more) && out.cover.off <= 2 && out.initialView.loaded && near(out.initialView.start, 5 + more) && near(out.initialView.zoom, 5 + more) && out.initialView.off <= 2 && out.initialView.firstViewZoom === undefined, JSON.stringify({cover: out.cover, initialView: out.initialView}));
     } catch (e) { check('ssr with view: the test run was completed (#5328)', false, String(e.message).split('\n')[0]); }
     await page.close();
 }

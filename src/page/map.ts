@@ -1911,8 +1911,8 @@ export class Map {
     private kept?: number[];
     /** The camera or the `bounds` that `kept` was made from. (A restart writes the camera of the map into the options.) */
     private keptFrom?: MapOptions;
-    /** @internal With `exactView`: the zoom at which the map shows what the first view from the server shows (`state.imageZoom`). */
-    imageZoom?: number;
+    /** @internal With `exactView`: the zoom at which the map shows what the first view from the server shows (`state.firstViewZoom`). */
+    firstViewZoom?: number;
     /** The camera at the start is that of the URL, which the first view from the server does not show. */
     private fromHash?: boolean;
     /**
@@ -1945,7 +1945,7 @@ export class Map {
         const at = x === tr.cx && y === tr.cy ? [tr.lng, tr.lat] as [number, number] : tr.unproject(x, y);
         tr.width = w; tr.height = h;
         // (The `view` of the main API is the camera that the application owns: the map starts at exactly that view, #5328.)
-        if (this.options.exactView) { this.imageZoom = zoom; fit(); } else tr.set(at, zoom);
+        if (this.options.exactView) { this.firstViewZoom = zoom; fit(); } else tr.set(at, zoom);
         this.kept = [w, h, tr.lng, tr.lat, tr.zoom];
     }
 
