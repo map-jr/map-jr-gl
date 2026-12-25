@@ -122,12 +122,64 @@ export default async function pagesRestart() {
             await has('own', 'l:list');
             map.setSprite('/p5166/set');
             await has('set');
+            // (#5248: a URL that `transformStyle` adds is the application's, and one of the new style is the style's.)
+            map.setStyle(`${other}/p5166/style.json`, {transformStyle: (previous, style) => ({...style, sprite: [{id: 'default', url: style.sprite}, {id: 't', url: '/p5166/transform'}]})});
+            await has('own', 't:transform');
+            map.setStyle(`${other}/p5166/style.json`, {diff: false, transformStyle: (previous, style) => ({...style, sprite: '/p5166/whole'})});
+            await has('whole');
             map.remove();
             return out;
         }, other);
         const got = [...new Set(asked)].sort().join();
-        check('[main] a relative URL of setSprite and addSprite belongs to the page, and the sprite of the style to the style, when the style comes from another origin (#5166)',
-            images.join(' ') === 'own a:add,own own l:list,own set' && got === 'page:add,page:list,page:set,style:own', JSON.stringify({images, asked}));
+        check('[main] a relative URL of setSprite, addSprite and transformStyle belongs to the page, and the sprite of the style to the style, when the style comes from another origin (#5166, #5248)',
+            images.join(' ') === 'own a:add,own own l:list,own set own,t:transform whole' && got === 'page:add,page:list,page:set,page:transform,page:whole,style:own', JSON.stringify({images, asked}));
+        await page.close();
+    }
+
+    // #5249: addSprite and removeSprite request only the sheets that the map does not have, as in MapLibre GL JS. A sheet
+    // that failed is asked for again with the next change.
+    for (const renderer of renderers) {
+        const page = await browser.newPage({viewport: {width: 600, height: 400}});
+        const asked = [];
+        await page.route(u => u.pathname.startsWith('/p5249/'), r => {
+            const file = new URL(r.request().url()).pathname.slice(7), name = file.replace(/(@2x)?\.\w+$/, '');
+            asked.push(file);
+            if (name === 'bad') return r.fulfill({status: 404}).catch(() => {});
+            return r.fulfill(file.endsWith('.json') ? {json: {[name]: {x: 0, y: 0, width: 1, height: 1, pixelRatio: 1}}}
+                : {contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')}).catch(() => {});
+        });
+        await page.goto(`${origin}/bench`);
+        const steps = await page.evaluate(async renderer => {
+            const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const map = new Map({renderer, attributionControl: false, style: {version: 8, sprite: `${location.origin}/p5249/own`, sources: {}, layers: []},
+                container: document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:99'}))});
+            map.on('error', () => {});
+            const out = [], has = async (...names) => {
+                const want = names.sort().join(), now = () => map.listImages().sort().join();
+                for (let i = 0; i < 300 && now() !== want; i++) await new Promise(r => setTimeout(r, 50));
+                out.push(now());
+            };
+            await has('own');
+            map.addSprite('a', '/p5249/a');
+            await has('own', 'a:a');
+            // (Two calls at once: the first sheet is still on its way for the second.)
+            map.addSprite('b', '/p5249/b');
+            map.addSprite('c', '/p5249/c');
+            await has('own', 'a:a', 'b:b', 'c:c');
+            map.removeSprite('a');
+            await has('own', 'b:b', 'c:c');
+            map.addSprite('x', '/p5249/bad');
+            await new Promise(r => setTimeout(r, 500));
+            map.addSprite('a', '/p5249/a');
+            await has('own', 'a:a', 'b:b', 'c:c');
+            await new Promise(r => setTimeout(r, 500));
+            map.remove();
+            return out;
+        }, renderer);
+        const got = ['own', 'a', 'b', 'c', 'bad'].map(name => asked.filter(f => f.replace(/(@2x)?\.\w+$/, '') === name).length);
+        // (`a` is requested again after removeSprite has removed it, and `bad` after each change since it failed.)
+        check(`[${renderer}] addSprite and removeSprite do not request the sprites that stay again (#5249)`,
+            steps.join(' ') === 'own a:a,own a:a,b:b,c:c,own b:b,c:c,own a:a,b:b,c:c,own' && got.join() === '2,4,2,2,4', JSON.stringify({steps, asked, got}));
         await page.close();
     }
 
