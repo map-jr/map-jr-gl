@@ -220,15 +220,15 @@ export function touches(type: number, c: number[], ends: number[], px: number, p
  */
 export const sizeOf = (line: boolean | undefined, a: number, b: number) => line ? (b > 0 ? b + 2 * a : a) / 2 : a + b;
 
-/** The lines of `c` (rings that end at `ends`) moved by `d` to the right of their direction, as `offsetLine` of MapLibre GL JS does. */
-function offsetLine(c: number[], ends: number[], d: number) {
+/** The lines of `c` (rings that end at `ends`) moved by `d` to the right of their direction, as `offsetLine` of MapLibre GL JS does. `closed`: each is a ring that ends at its first point, whose corner there moves as it is drawn (see `tessellateLine`). */
+function offsetLine(c: number[], ends: number[], d: number, closed: boolean) {
     const out = c.slice(), unit = (x: number, y: number) => { const l = Math.hypot(x, y); return l ? [x / l, y / l] : [0, 0]; };
     let start = 0;
     for (const end of ends) {
         for (let i = start; i < end; i++) {
-            const x = c[i * 2], y = c[i * 2 + 1];
+            const x = c[i * 2], y = c[i * 2 + 1], a = i > start ? i - 1 : closed ? end - 2 : i, b = i < end - 1 ? i + 1 : closed ? start + 1 : i;
             // (The normal of a segment of zero length is zero, so a repeated point takes the normal of the other segment.)
-            const ab = i > start ? unit(x - c[i * 2 - 2], y - c[i * 2 - 1]) : [0, 0], bc = i < end - 1 ? unit(c[i * 2 + 2] - x, c[i * 2 + 3] - y) : [0, 0];
+            const ab = unit(x - c[a * 2], y - c[a * 2 + 1]), bc = unit(c[b * 2] - x, c[b * 2 + 1] - y);
             const n1 = [-ab[1], ab[0]], n2 = [-bc[1], bc[0]], [bx, by] = unit(n1[0] + n2[0], n1[1] + n2[1]), cos = bx * n2[0] + by * n2[1];
             out[i * 2] = x + bx * d / (cos || 1);
             out[i * 2 + 1] = y + by * d / (cos || 1);
@@ -393,7 +393,7 @@ export function queryTile(data: Uint8Array | TileLayers, q: TileQuery, states?: 
                 // A circle layer draws a circle at each vertex of a line or a polygon, and finds the feature there only.
                 if (set.kind === 'circle' && f.type !== 1) { te = []; for (let k = 1; k <= c.length / 2; k++) te.push(k); }
                 const near = sweep && nearRings(c, ends, sweep, known?.read[i] ? known.read[i]!.rings ??= ringsOf(f.type, c, ends) : ringsOf(f.type, c, ends));
-                if (!(near ? near.length : touches(ring ? 2 : set.kind === 'circle' ? 1 : set.kind && f.type === 2 ? 3 : f.type, offset ? offsetLine(tc, te, offset) : tc, te, q.px, q.py, radius, q.box)) && !named) continue;
+                if (!(near ? near.length : touches(ring ? 2 : set.kind === 'circle' ? 1 : set.kind && f.type === 2 ? 3 : f.type, offset ? offsetLine(tc, te, offset, !!ring) : tc, te, q.px, q.py, radius, q.box)) && !named) continue;
                 // (A tile that is kept for the next question keeps the properties of its features: the answer gets a copy.)
                 const feature: FoundFeature = {source: q.source, sourceLayer: name === GEOJSON_LAYER ? '' : name, id: f.id, type: TYPES[f.type], properties: boxes ? {...f.properties} : f.properties};
                 if (set.layer !== undefined) feature.layer = set.layer;
