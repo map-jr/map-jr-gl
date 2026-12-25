@@ -744,23 +744,25 @@ percentage of pixels that differ.
 <!-- server-areas:start -->
 | Area | Fixtures | Within 1 % | Within 5 % | Median |
 |---|---:|---:|---:|---:|
-| `background` | 17 | 16 | 16 | 0.0% |
+| `background` | 19 | 18 | 18 | 0.0% |
 | `circle` | 62 | 11 | 49 | 3.4% |
 | `combinations` | 105 | 53 | 104 | 1.0% |
-| `fill` | 78 | 40 | 74 | 0.9% |
-| `geojson` | 24 | 18 | 24 | 0.0% |
-| `hillshade` | 20 | 20 | 20 | 0.2% |
-| `icon` | 133 | 86 | 112 | 0.0% |
-| `line` | 139 | 56 | 113 | 1.5% |
-| `projection` | 95 | 53 | 86 | 1.0% |
-| `raster` | 36 | 30 | 31 | 0.0% |
-| `regressions` | 65 | 36 | 61 | 0.9% |
+| `fill` | 94 | 56 | 90 | 0.6% |
+| `filter` | 10 | 4 | 10 | 1.1% |
+| `geojson` | 25 | 18 | 24 | 0.0% |
+| `hillshade` | 27 | 26 | 26 | 0.1% |
+| `icon` | 138 | 87 | 116 | 0.0% |
+| `line` | 154 | 69 | 128 | 1.5% |
+| `projection` | 109 | 57 | 91 | 1.0% |
+| `raster` | 50 | 43 | 45 | 0.0% |
+| `regressions` | 68 | 37 | 64 | 0.9% |
 | `resampling` | 10 | 10 | 10 | 0.0% |
+| `sky` | 29 | 10 | 27 | 3.5% |
 | `sprites` | 10 | 10 | 10 | 0.0% |
-| `symbol` | 30 | 26 | 29 | 0.3% |
-| `terrain` | 22 | 3 | 13 | 4.1% |
-| `text` | 257 | 42 | 151 | 4.1% |
+| `symbol` | 33 | 29 | 32 | 0.4% |
+| `terrain` | 31 | 4 | 17 | 4.5% |
+| `text` | 267 | 44 | 161 | 4.0% |
 | `visibility` | 21 | 16 | 20 | 0.0% |
-| Other | 65 | 23 | 60 | 1.6% |
-| All | 1189 | 549 | 983 | 1.3% |
+| Other | 53 | 24 | 48 | 1.3% |
+| All | 1315 | 626 | 1090 | 1.2% |
 <!-- server-areas:end -->

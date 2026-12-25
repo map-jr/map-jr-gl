@@ -159,38 +159,29 @@ After you change a feature, do these steps:
 ### Results against MapLibre GL JS
 
 <!-- compatibility:start -->
-These figures are written by `pnpm status`. They compare the entry `@map-jr/map-jr-gl/maplibre-compat` with MapLibre GL
-JS 6.21.0. The file [status.json](status.json) has the same figures.
+These figures are written by `pnpm status`. They compare the entry `@map-jr/map-jr-gl/maplibre-compat` with MapLibre GL JS 6.23.1. The file [status.json](status.json) has the same figures.
 
-Unit tests: 1648 pass and 0 fail.
+Unit tests: 2017 pass and 0 fail.
 
 | Area | Map Jr. GL | MapLibre GL JS | Map Jr. GL / MapLibre GL JS | Details |
 |---|---:|---:|---:|---|
 | MapLibre expression tests | 582 of 583 | 582 of 583 | 100.0% | [Tests against MapLibre GL JS](#tests-against-maplibre-gl-js) |
-| Methods of the MapLibre `Map` class | 139 of 139 | — | 100.0% | [Map methods](reference/maplibre-compat.md#map) |
-| Properties of the MapLibre style specification | 242 of 247 | 233 of 247 | 100.0%, 10 more than MapLibre GL JS | [Tests against MapLibre GL JS](#tests-against-maplibre-gl-js) |
+| Methods of the MapLibre `Map` class | 141 of 141 | — | 100.0% | [Map methods](reference/maplibre-compat.md#map) |
+| Properties of the MapLibre style specification | 245 of 256 | 244 of 256 | 99.2%, 4 more than MapLibre GL JS | [Tests against MapLibre GL JS](#tests-against-maplibre-gl-js) |
 | MapLibre plugins, run in a browser | 27 of 29 | — | 93.1% | [Plugins that were run](ecosystem.md#plugins-that-were-run) |
 | Plugins and frameworks, read from npm | 65 of 69 | — | 94.2% | [Each package](ecosystem.md#each-package) |
-| Example pages of the MapLibre documentation | 138 of 142 | — | 97.2% | [Example pages](ecosystem.md#the-example-pages-of-maplibre-gl-js) |
-| MapLibre render tests, the same | 1671 of 1758 | 1758 of 1758 | 95.1% | [Render tests](#render-tests) |
-| MapLibre render tests, the same or near | 1755 of 1758 | 1758 of 1758 | 99.8% | [Render tests](#render-tests) |
-| Server render compared with the map | 983 of 1189 | — | 82.7% | [Server render compared with the map](reference/server.md#server-render-compared-with-the-map) |
+| Example pages of the MapLibre documentation | 139 of 142 | — | 97.9% | [Example pages](ecosystem.md#the-example-pages-of-maplibre-gl-js) |
+| MapLibre render tests, the same | 1797 of 1871 | 1871 of 1871 | 96.0% | [Render tests](#render-tests) |
+| MapLibre render tests, the same or near | 1859 of 1871 | 1871 of 1871 | 99.4% | [Render tests](#render-tests) |
+| Server render compared with the map | 1090 of 1315 | — | 82.9% | [Server render compared with the map](reference/server.md#server-render-compared-with-the-map) |
 
-The column "Map Jr. GL / MapLibre GL JS" is the part of the items that MapLibre GL JS passes that this library also
-passes, and the text "N more" counts the items that this library passes and MapLibre GL JS does not. Where MapLibre GL
-JS has no figure, the list is measured against MapLibre GL JS already, and the column shows the share of all items. The
-scripts compute each figure; the style specification count follows `sdk-support` of the specification, with the
-exceptions that `test/conformance/spec.mjs` lists.
+The column "Map Jr. GL / MapLibre GL JS" is the part of the items that MapLibre GL JS passes that this library also passes, and the text "N more" counts the items that this library passes and MapLibre GL JS does not. Where MapLibre GL JS has no figure, the list is measured against MapLibre GL JS already, and the column shows the share of all items. The scripts compute each figure; the style specification count follows `sdk-support` of the specification, with the exceptions that `test/conformance/spec.mjs` lists.
 
-Map Jr. GL also reads 10 properties that MapLibre GL JS does not support: fill-layer-blend,
-fill-rounded-corner-distance, line-layer-blend, fill-extrusion-roof-shape, fill-extrusion-roof-direction,
-fill-extrusion-roof-color, fill-extrusion-roof-height, raster-layer-blend, font-faces, sparse.
+Map Jr. GL also reads 4 properties that MapLibre GL JS does not support: fill-extrusion-roof-shape, fill-extrusion-roof-direction, fill-extrusion-roof-color, fill-extrusion-roof-height.
 
-MapLibre render tests, the same or near: 3 differ on purpose; MapLibre GL JS itself differs from the expected image in 3
-tests where this library draws what the test means.
+MapLibre render tests, the same or near: 3 differ on purpose; MapLibre GL JS itself differs from the expected image in 3 tests where this library draws what the test means.
 
-An expression test that expects a compile error passes when the development build gives the error of MapLibre GL JS. The
-production build does not check expressions.
+An expression test that expects a compile error passes when the development build gives the error of MapLibre GL JS. The production build does not check expressions.
 <!-- compatibility:end -->
 
 ### Render tests
