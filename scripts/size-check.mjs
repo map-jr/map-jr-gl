@@ -88,7 +88,7 @@ const sizes = [
     // The parts of the worker that a worker loads when the style needs one (src/engine/parts.ts, #79). They are not in the
     // download of a usual map. The part `mlt` is the decoder of MapLibre Tiles of the MLT project (`@maplibre/mlt`, 18 KB),
     // which only a map with a source with `encoding: 'mlt'` loads (#1436).
-    ...readdirSync('dist').filter(f => /^map-jr-gl-worker-\w+\.js$/.test(f)).map(f => [`${f}, on demand`, gz([f]), f === 'map-jr-gl-worker-mlt.js' ? 20 : 12]),
+    ...readdirSync('dist').filter(f => /^map-jr-gl-worker-\w+\.js$/.test(f)).map(f => [`${f}, on demand`, gz([f]), f === 'map-jr-gl-worker-mlt.js' ? 20 : f === 'map-jr-gl-worker-query.js' ? 13 : 12]), // (13 KB for the queries: the owner's decision of 2026-12-25 in #5383)
     // The standalone files (everything in one file, for a page without a bundler or an import map), the module for Nuxt,
     // the adapter for Svelte and the on-demand chunks that are not parts of the worker. Their ceilings are about 15%
     // above their size on 2026-12-03 (#693, the owner's decision), and they only catch an accident. The owner raised the

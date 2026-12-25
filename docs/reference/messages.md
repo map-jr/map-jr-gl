@@ -1220,6 +1220,22 @@ the style: the image "<image name>" did not load. Give an SVG document or the UR
 <problem>, so the map does not show it. Put the element into <map-jr> and give it a position, for example lng-lat="13.4,52.52".
 ```
 
+## E95321
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E95321 https://map-jr.org/e/95321 code=…
+```
+
+`Development build`
+
+```text
+geolocate(): the browser gave no position (code <code>). Check that the location service of the device is on, and try again.
+```
+
 ## E22
 
 `Warning` `Main API` `Development build only`
