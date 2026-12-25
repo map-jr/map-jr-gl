@@ -58,7 +58,7 @@ short scenario in `test/conformance/plugins/`. The plugin imports `maplibre-gl` 
 | 9 | @vis.gl/react-maplibre 8.1.3, react 19.3.1, react-dom 19.3.1 | Pass |
 | 10 | @vis.gl/react-maplibre 8.1.3, react 19.3.1, react-dom 19.3.1 | Pass |
 | 11 | @indoorequal/vue-maplibre-gl 9.0.1, vue 3.5.47 | Pass |
-| 12 | @deck.gl/mapbox 9.4.2, @deck.gl/layers 9.4.2, @deck.gl/core 9.4.2 | Pass |
+| 12 | @deck.gl/maplibre 10.0.0, @deck.gl/layers 10.0.0, @deck.gl/core 10.0.0 | Pass |
 | 13 | @maplibre/maplibre-gl-geocoder 1.10.0 | Pass |
 | 14 | @maplibre/maplibre-gl-directions 0.10.1 | Pass |
 | 15 | @mapbox/mapbox-gl-language 1.0.1 | Pass |
@@ -90,7 +90,7 @@ What each scenario found:
 9. events: move, load; layer from <Layer>: true; marker: true; control: true; popup: true; zoom after jumpTo: 13.00
 10. default renderer: drag followed by the state: true; state change from outside: true; onMove that limits the latitude: true (after the drag: map 40.72000, limit 40.72000; during the drag the map went 0.01676° past the limit); warnings about setTransformCameraUpdate: 0 before the limit, 0 after it. renderer 'main': drag followed by the state: true; state change from outside: true; onMove that limits the latitude: true (after the drag: map 40.72000, limit 40.72000; during the drag the map went 0.00000° past the limit); warnings about setTransformCameraUpdate: 0 before the limit, 0 after it
 11. events: load; layer from <MglCircleLayer>: true; marker: true; control: true
-12. deck.gl canvas: true; frames drawn: 2 then 4; the point at the map center was picked there: true
+12. deck.gl canvas: true; frames drawn: 4 then 9; the point at the map center was picked there: true; the canvas is gone after the removal: true
 13. the control is in the page: true; result: Eiffel Tower; the map went to the place: true; marker: true
 14. routes: 1; layers of the plugin: 11; features under the first waypoint, read at once: 7; waypoints added by a click on the map: 1
 15. the plugin changes the text fields: true; the map has the changed fields: true; in 5 s, style.load fired 2 times and setStyle was called 3 times

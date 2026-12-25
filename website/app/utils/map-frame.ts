@@ -33,8 +33,8 @@ const entries = {
 // packages of deck.gl come from esm.sh, because they must share one copy of @deck.gl/core.
 const packages = {
     'proj4': 'https://cdn.jsdelivr.net/npm/proj4@2.23.0/+esm',
-    '@deck.gl/mapbox': 'https://esm.sh/@deck.gl/mapbox@9.4.3',
-    '@deck.gl/layers': 'https://esm.sh/@deck.gl/layers@9.4.3',
+    '@deck.gl/maplibre': 'https://esm.sh/@deck.gl/maplibre@10.0.0',
+    '@deck.gl/layers': 'https://esm.sh/@deck.gl/layers@10.0.0',
 };
 
 // Text in a <script> element: "</script" and "<!--" would end it or change how it is read.

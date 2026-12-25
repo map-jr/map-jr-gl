@@ -75,7 +75,7 @@ These plugins were tested, and they need no alias:
 - **Drawing:** `@mapbox/mapbox-gl-draw`, `terra-draw`
 - **Search and directions:** `@maplibre/maplibre-gl-geocoder`, `@maplibre/maplibre-gl-directions`
 - **Two maps side by side:** `@maplibre/maplibre-gl-compare`, `@mapbox/mapbox-gl-sync-move`
-- **Data and layers:** `@deck.gl/mapbox` with `interleaved: false`, `maplibre-gl-opacity`, `@mapbox/mapbox-gl-language`
+- **Data and layers:** `@deck.gl/maplibre` with `interleaved: false`, `maplibre-gl-opacity`, `@mapbox/mapbox-gl-language`
 
 These plugins were tested with the alias, because they import `maplibre-gl`:
 

@@ -16,14 +16,14 @@ import {freeBasemaps, glJsPlugins, glJsWithoutNpm, loadCatalog} from './catalog.
 
 const root = path.resolve(import.meta.dirname, '../..'), dir = path.join(root, '.cache/plugins'), scenarios = path.join(import.meta.dirname, 'plugins');
 const PACKAGES = {draw: '@mapbox/mapbox-gl-draw', 'terra-draw': 'terra-draw terra-draw-maplibre-gl-adapter', compare: '@maplibre/maplibre-gl-compare', 'sync-move': '@mapbox/mapbox-gl-sync-move',
-    pmtiles: 'pmtiles', opacity: 'maplibre-gl-opacity', inspect: '@maplibre/maplibre-gl-inspect', export: '@watergis/maplibre-gl-export', react: '@vis.gl/react-maplibre react react-dom', 'react-controlled': '@vis.gl/react-maplibre react react-dom', vue: '@indoorequal/vue-maplibre-gl vue', deck: '@deck.gl/mapbox @deck.gl/layers @deck.gl/core', geocoder: '@maplibre/maplibre-gl-geocoder', directions: '@maplibre/maplibre-gl-directions', language: '@mapbox/mapbox-gl-language', geoman: '@geoman-io/maplibre-geoman-free', 'svelte-gl': 'svelte-maplibre-gl svelte esbuild-svelte',
+    pmtiles: 'pmtiles', opacity: 'maplibre-gl-opacity', inspect: '@maplibre/maplibre-gl-inspect', export: '@watergis/maplibre-gl-export', react: '@vis.gl/react-maplibre react react-dom', 'react-controlled': '@vis.gl/react-maplibre react react-dom', vue: '@indoorequal/vue-maplibre-gl vue', deck: '@deck.gl/maplibre @deck.gl/layers @deck.gl/core', geocoder: '@maplibre/maplibre-gl-geocoder', directions: '@maplibre/maplibre-gl-directions', language: '@mapbox/mapbox-gl-language', geoman: '@geoman-io/maplibre-geoman-free', 'svelte-gl': 'svelte-maplibre-gl svelte esbuild-svelte',
     contour: 'maplibre-contour', dates: '@openhistoricalmap/maplibre-gl-dates', diplomat: '@americana/diplomat', legend: '@watergis/maplibre-gl-legend', 'layer-control': 'maplibre-gl-layer-control',
     measures: 'maplibre-gl-measures', 'terradraw-control': '@watergis/maplibre-gl-terradraw', spiderfy: '@nazka/map-gl-js-spiderfy', mask: 'maplibre-gl-mask-plugin', 'svg-export': '@versatiles/maplibre-svg-export',
     transition: 'maplibre-transition', geogrid: 'geogrid-maplibre-gl', 'maptiler-sdk': '@maptiler/sdk'};
 // The plugins of the catalog of Make with MapLibre (catalog.mjs) that no scenario runs, with the reason.
 // `--uncovered` prints the plugins of the catalog that are in neither list.
 const NOT_RUN = {
-    'deck.gl': 'run as @deck.gl/mapbox (the scenario deck)',
+    'deck.gl': 'run as @deck.gl/maplibre (the scenario deck)',
     '@esri/maplibre-arcgis': 'needs an ArcGIS key',
     'maplibre-gl-indoorequal': 'needs a key of indoor=',
     '@maptoolkit/maplibre-style-control': 'switches between the styles of Maptoolkit, which need a key',

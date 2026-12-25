@@ -356,7 +356,7 @@ createMap('map', {
 });
 ```
 
-The first argument is a control object, such as `MapboxOverlay` of deck.gl, or a function that receives the map. The
+The first argument is a control object, such as `MapLibreOverlay` of deck.gl, or a function that receives the map. The
 function returns another function that removes the plugin.
 
 | Option | Type | Default | Description |

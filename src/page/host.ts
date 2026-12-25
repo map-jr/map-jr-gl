@@ -468,7 +468,7 @@ export interface MapDescription extends MapSetup {
     controls?: ControlSpec[] | null;
     /**
      * Plugins for MapLibre GL JS, each made with `plugin()` of `@map-jr/map-jr-gl/maplibre-compat`, for example
-     * `[plugin(new MapboxOverlay({layers}))]`. Each plugin receives a map with the members of a map of MapLibre GL JS.
+     * `[plugin(new MapLibreOverlay({layers}))]`. Each plugin receives a map with the members of a map of MapLibre GL JS.
      * The map removes a plugin when a later description does not have it. Only a map whose first description has a
      * plugin can take plugins: a plugin in a later description is not added, and the development build reports an error.
      */
