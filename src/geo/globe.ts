@@ -347,8 +347,9 @@ export function fit(tr: Transform, [w, s, e, n]: number[], fit: {center: {lng: n
     return Number.isFinite(scale) && scale ? {center: fit.center, zoom: Math.min(t.zoom + Math.log2(scale), maxZoom)} : fit;
 }
 
-export function covering(tr: Transform, minzoom: number, maxzoom: number, tileSize: number, round: boolean, cap = 160): TileID[] {
-    const f = frame(tr), exact = tr.zoom + Math.log2(TILE_SIZE / tileSize), out: (TileID & {near: number})[] = [];
+export function covering(tr: Transform, minzoom: number, maxzoom: number, tileSize: number, round: boolean, cap = Math.max(160, 3 * tr.width * tr.height / tileSize ** 2)): TileID[] {
+    const f = frame(tr), exact = tr.zoom + Math.log2(TILE_SIZE / tileSize), level = round ? Math.round : Math.floor;
+    let out: (TileID & {near: number; want: number})[] = [];
     // The camera distance in radii, at which the tile of the zoom of the map is wanted.
     const unit = tr.cameraDistance / f.radius, margin = 0.15, edge = [1 + 120 / tr.width, 1 + 120 / tr.height];
     // The lowest and highest ground in view, in meters (the sphere of `frame` is at sea level).
@@ -402,15 +403,26 @@ export function covering(tr: Transform, minzoom: number, maxzoom: number, tileSi
         // A tile far from the latitude of the center has other pixels on the sphere: Mercator tiles get smaller toward
         // the poles, by the cosine of the latitude (pts[12] is the middle of the tile).
         const cos = Math.max(1e-3, Math.sqrt(1 - pts[12][1] ** 2)) / Math.cos(Math.min(Math.abs(tr.lat), 85.051129) * RAD);
-        const wanted = Math.min(maxzoom, (round ? Math.round : Math.floor)(exact + Math.log2(unit / Math.max(near, 1e-9) * cos)));
-        if (z >= maxzoom || z >= wanted) { if (z >= minzoom) out.push({z, x, y, w: 0, key: `${z}/${x}/${y}`, near}); return; }
+        const want = exact + Math.log2(unit / Math.max(near, 1e-9) * cos), wanted = Math.min(maxzoom, level(want));
+        if (z >= maxzoom || z >= wanted) { if (z >= minzoom) out.push({z, x, y, w: 0, key: `${z}/${x}/${y}`, near, want}); return; }
         for (let i = 0; i < 4; i++) visit(z + 1, x * 2 + (i & 1), y * 2 + (i >> 1));
     };
     visit(0, 0, 0);
+    // A view that needs more than `cap` tiles takes lower levels, the lower the farther a tile is from the camera, so that
+    // the ground at the horizon keeps its tiles (#5266). (Three times the tiles of a flat view, as in the rule of MapLibre GL JS.)
+    for (let k = 0.25, all = out; out.length > cap && k < 20; k *= 1.4) {
+        const kept = new Map<string, typeof out[0]>();
+        for (const t of all) {
+            const z = clamp(level(t.want - k * Math.max(0, exact - t.want) - Math.max(0, k - 2)), Math.min(minzoom, t.z), t.z), x = t.x >> t.z - z, y = t.y >> t.z - z, key = `${z}/${x}/${y}`, same = kept.get(key);
+            if (same) same.near = Math.min(same.near, t.near); else kept.set(key, {...t, z, x, y, key});
+        }
+        // (A tile inside a lower one that is kept is not needed.)
+        out = [...kept.values()].filter(t => { for (let d = 1; d <= t.z; d++) if (kept.has(`${t.z - d}/${t.x >> d}/${t.y >> d}`)) return false; return true; });
+    }
     // (In the change to Mercator a tile is on the copy of the world nearest to the center, because the shader mixes in its
     // place on the flat map: next to the antimeridian the tiles of the other side were a world away, #5306.)
     const copy = (t: TileID) => tr.globeness < 1 ? Math.round(tr.mx - (t.x + 0.5) / 2 ** t.z) : 0;
-    return out.sort((a, b) => a.near - b.near).slice(0, cap).map(({near: _, ...t}) => ({...t, w: copy(t)}));
+    return out.sort((a, b) => a.near - b.near).slice(0, cap).map(({near: _, want: __, ...t}) => ({...t, w: copy(t)}));
 }
 
 /**

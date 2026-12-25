@@ -161,23 +161,38 @@ test('globe: with 3D terrain, a tile is kept while its ground is on the screen (
     assert.ok(tr.tileCover(0, 22, 512).some(t => t.key === '11/1524/839'));
 });
 
+/** The pixels of a grid over the screen whose place on the ground, `metres` high, has no tile in the cover. */
+const holes = (tr: ReturnType<typeof make>, tileSize = 512, N = 16, metres = tr.elevation) => {
+    const keys = new Set(tr.tileCover(0, 14, tileSize).map(t => t.key)), {cam} = globe.frame(tr), m = globe.rays(tr), r = 1 + metres / 6371008.8, out: string[] = [];
+    if (Math.hypot(...cam) <= r) return out; // (The camera is under that ground.)
+    for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) {
+        // The ray through the pixel, and whether it meets the ground (off the globe, toMerc gives a point of the horizon).
+        const x = tr.width * i / N, y = tr.height * j / N, d = [0, 1, 2].map(k => m[k] * x + m[3 + k] * y + m[6 + k]);
+        const a = Math.hypot(...d) ** 2, b = d[0] * cam[0] + d[1] * cam[1] + d[2] * cam[2];
+        if (b >= 0 || b * b <= a * (Math.hypot(...cam) ** 2 - r * r)) continue;
+        // (The tiles at the edge of the world go on to the poles.)
+        const place = globe.toMerc(tr, x, y, metres).map(v => Math.min(1 - 1e-9, Math.max(0, v)));
+        let z = 0;
+        while (z <= 14 && !keys.has(`${z}/${place.map(v => Math.floor(v * 2 ** z)).join('/')}`)) z++;
+        if (z > 14) out.push(`${x},${y}`);
+    }
+    return out;
+};
+
+test('globe: the ground in view of a very large map has tiles, of a lower zoom far away, and their count is bounded (#5266)', () => {
+    for (const [w, h, zoom, pitch] of [[3840, 2160, 5.5, 45], [3840, 2160, 9.3, 60], [3840, 2160, 11, 85], [1440, 900, 11.5, 85]]) {
+        const tr = make([10, 47], 0);
+        tr.width = w; tr.height = h; tr.maxPitch = 85;
+        tr.set([10, 47], zoom, 20, pitch);
+        const tiles = tr.tileCover(0, 14, 256, true), deepest = Math.max(...tiles.map(t => t.z));
+        assert.deepEqual(holes(tr, 256, 50), [], `${w}x${h} zoom ${zoom}`);
+        assert.ok(tiles.length <= Math.max(160, 3 * w * h / 256 ** 2), `${tiles.length} tiles`);
+        // The nearest tiles keep the level of the camera.
+        assert.ok(tiles[0].z >= Math.min(14, Math.round(zoom + 1)) && tiles[0].z >= deepest - 1, `${tiles[0].key} of ${deepest}`);
+    }
+});
+
 test('globe: each place of the ground in view has a tile, in wide and tall views at any camera (#5265)', () => {
-    // The pixels of a grid over the screen whose place on the ground has no tile in the cover.
-    const holes = (tr: ReturnType<typeof make>, tileSize = 512, N = 16) => {
-        const keys = new Set(tr.tileCover(0, 14, tileSize).map(t => t.key)), {cam} = globe.frame(tr), m = globe.rays(tr), r = 1 + tr.elevation / 6371008.8, out: string[] = [];
-        for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) {
-            // The ray through the pixel, and whether it meets the ground (off the globe, toMerc gives a point of the horizon).
-            const x = tr.width * i / N, y = tr.height * j / N, d = [0, 1, 2].map(k => m[k] * x + m[3 + k] * y + m[6 + k]);
-            const a = Math.hypot(...d) ** 2, b = d[0] * cam[0] + d[1] * cam[1] + d[2] * cam[2];
-            if (b >= 0 || b * b <= a * (Math.hypot(...cam) ** 2 - r * r)) continue;
-            // (The tiles at the edge of the world go on to the poles.)
-            const place = globe.toMerc(tr, x, y).map(v => Math.min(1 - 1e-9, Math.max(0, v)));
-            let z = 0;
-            while (z <= 14 && !keys.has(`${z}/${place.map(v => Math.floor(v * 2 ** z)).join('/')}`)) z++;
-            if (z > 14) out.push(`${x},${y}`);
-        }
-        return out;
-    };
     // The view of the issue: the tile 3/4/2 was missing.
     const wide = make([38.6, 37.6], 4.98, 309);
     wide.width = 900; wide.height = 100;
