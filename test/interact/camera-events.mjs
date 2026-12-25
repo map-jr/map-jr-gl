@@ -243,6 +243,7 @@ export default async function cameraEvents({page, mode}) {
             // inertia: samples older than 160 ms do not count there, as in MapLibre GL JS, so a pinch with a longer span has none.
             // The macOS runner draws frames that far apart. Such a pinch is made again, up to four times, and when each one is too
             // slow the check prints SKIP with the span. That depends on the times of the page only, never on the result (#4929).
+            // A turn also needs a speed of 60 degrees per second (see `turnInertia`): moves of 4 degrees have it up to 66 ms.
             const flick = async (turn, pan, pause) => {
                 await setup('ours');
                 const before = await page.evaluate(async ([turn, pan, pause]) => {
@@ -263,12 +264,12 @@ export default async function cameraEvents({page, mode}) {
                 await page.waitForFunction(() => { const m = window.gestureMap, s = JSON.stringify([m.getBearing(), m.getCenter()]); if (m.isMoving() || s !== window.flickSeen) { window.flickSeen = s; window.flickQuiet = performance.now(); } return performance.now() - window.flickQuiet > 300; }, null, {timeout: 8000, polling: 20}).catch(() => {});
                 return page.evaluate(([before, x, y]) => { const m = window.gestureMap, c = m.getCenter(), p = m.project(window.flickPoint), out = {gesture: [before[0], before[1] - 10], inertia: [m.getBearing() - before[0], c.lng - before[1], c.lat - before[2]], center: [c.lng - 10, c.lat - 45], slip: Math.hypot(p.x - x, p.y - y), span: window.flickSpan}; m.getContainer().remove(); m.remove(); return out; }, [before, 160 + 20 * pan, 200]);
             };
-            const inTime = r => !(r.span > 150);
-            const fastFlick = async (turn, pan) => { let r; for (let i = 0; i < 4 && !(r && inTime(r)); i++) r = await flick(turn, pan, false).catch(e => ({error: String(e)})); return r; };
-            const checkFlick = (name, fast, ok, detail) => inTime(fast) ? check(name, ok, detail) : skip(name, `the frames of this runner are too far apart for inertia: ${fast.span} ms from the last move but one to the frame after the release, and at most 160 ms count (#4929)`);
+            const longest = turn => turn ? Math.min(150, Math.abs(turn) * 1000 / 60 - 1) : 150, inTime = (r, turn) => !(r.span > longest(turn));
+            const fastFlick = async (turn, pan) => { let r; for (let i = 0; i < 4 && !(r && inTime(r, turn)); i++) r = await flick(turn, pan, false).catch(e => ({error: String(e)})); return r; };
+            const checkFlick = (name, turn, fast, ok, detail) => inTime(fast, turn) ? check(name, ok, detail) : skip(name, `the frames of this runner are too far apart for inertia: ${fast.span} ms from the last move but one to the frame after the release, and at most ${Math.floor(longest(turn))} ms give inertia (#4929)`);
             {
                 const fast = await fastFlick(4, 0), still = await flick(4, 0, true).catch(e => ({error: String(e)}));
-                checkFlick(`[${mode}] a pinch released while it turns goes on turning in its direction, around the fingers, and one released after a pause does not (#2650)`, fast, fast.inertia?.[0] * fast.gesture[0] > 0.1 && fast.slip < 3 && Math.abs(still.inertia?.[0]) < 0.05, JSON.stringify({fast, still}));
+                checkFlick(`[${mode}] a pinch released while it turns goes on turning in its direction, around the fingers, and one released after a pause does not (#2650)`, 4, fast, fast.inertia?.[0] * fast.gesture[0] > 0.1 && fast.slip < 3 && Math.abs(still.inertia?.[0]) < 0.05, JSON.stringify({fast, still}));
             }
             {
                 // A turn of two fingers 40 px from the center of the map keeps the place under the fingers: the center of the map
@@ -304,7 +305,7 @@ export default async function cameraEvents({page, mode}) {
             }
             {
                 const fast = await fastFlick(0, 5), still = await flick(0, 5, true).catch(e => ({error: String(e)}));
-                checkFlick(`[${mode}] a pinch released while its center moves goes on moving in its direction, and one released after a pause does not (#2650)`, fast, fast.inertia?.[1] * fast.gesture[1] > 0.005 && Math.abs(fast.inertia[0]) < 1e-6 && Math.abs(still.inertia?.[1]) < 1e-3, JSON.stringify({fast, still}));
+                checkFlick(`[${mode}] a pinch released while its center moves goes on moving in its direction, and one released after a pause does not (#2650)`, 0, fast, fast.inertia?.[1] * fast.gesture[1] > 0.005 && Math.abs(fast.inertia[0]) < 1e-6 && Math.abs(still.inertia?.[1]) < 1e-3, JSON.stringify({fast, still}));
             }
             // A pinch around a point away from the center of an Equal Earth map keeps the place under the middle of the fingers
             // there, through the gesture and its inertia, at zoom 2 and at zoom 6 (in the change to Mercator; #2810). CDP sends
