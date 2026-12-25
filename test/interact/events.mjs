@@ -407,6 +407,23 @@ export default async function events({page, mode, workerCan}) {
         window.popup?.remove(); return r;
     });
     check(`[${mode}] a touch tap with no hover: a click listener reads the features of tiles at once`, tap.found > 0, JSON.stringify(tap));
+    // #5444: a listener that reads the features of a box around the click at once, as maplibre-gl-inspect does. The map learns the
+    // box from the first click (whose array can be incomplete), and the later clicks, at other places, have all its features.
+    const boxed = await page.evaluate(async () => {
+        const m = window.map, c = m.getCanvas(), x = c.clientWidth / 2, y = c.clientHeight / 2, got = [];
+        const read = async e => { const found = m.queryRenderedFeatures([[e.point.x - 5, e.point.y - 5], [e.point.x + 5, e.point.y + 5]]), i = got.push([[...found].filter(f => f.sourceLayer).length]) - 1; got[i].push((await found).filter(f => f.sourceLayer).length); };
+        m.on('click', read);
+        for (const [dx, dy] of [[-120, 60], [130.4, 80.7], [-60, -90]]) {
+            for (let i = 0; i < 100 && !(m.areTilesLoaded() && !m.isMoving()); i++) await new Promise(f => setTimeout(f, 100));
+            window.touch('pointerdown', 11, x + dx, y + dy); await new Promise(f => setTimeout(f, 80)); window.touch('pointerup', 11, x + dx, y + dy);
+            await new Promise(f => setTimeout(f, 1000));
+            window.popup?.remove();
+        }
+        m.off('click', read);
+        return got;
+    });
+    check(`[${mode}] compat: a click listener reads the features of a box around the point at once, from the second click on (#5444)`,
+        boxed.length === 3 && boxed.slice(1).every(([now, later]) => later > 0 && now === later), JSON.stringify(boxed));
     const stale = await page.evaluate(async () => {
         const m = window.map, idle = () => new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "queryRenderedFeatures: the array is not the answer from before"')), 30000); }), at = [-74.0065, 40.7085];
         m.jumpTo({center: at, zoom: 14});
