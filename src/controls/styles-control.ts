@@ -5,7 +5,7 @@ import type {Map} from '../page/map.ts';
 import type {MapDescription, MapInstance, ViewInput} from '../page/host.ts';
 import {createMap} from '../page/host.ts';
 import {cls, ui, type Control} from './controls.ts';
-import {button, group, svg} from './controls-more.ts';
+import {button, group, removeButtons, svg} from './controls-more.ts';
 import type {StylesOptions, StyleEntry} from '../control-specs.ts';
 import type {StyleSpecification} from '../compat/compat-types.ts';
 import {applySSROverrides} from '../style/style.ts';
@@ -429,6 +429,6 @@ export class StylesControl implements Control {
         this.small?.destroy();
         for (const stop of this.stops) stop();
         for (const url of this.urls) if (url) URL.revokeObjectURL(url);
-        this.el?.remove();
+        removeButtons(this.el);
     }
 }

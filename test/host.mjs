@@ -9042,6 +9042,54 @@ for (const renderer of renderers) {
     } catch (e) { check('removed while loading: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// A destroyed map with controls that have buttons is freed (#5325). The buttons watch <head> and the document for CSS
+// that loads late (#770), and the removal of the control ends that, without a later change of the page. The check counts
+// the containers that are alive after a forced collection, which Chromium has through its DevTools protocol.
+if (browserName === 'chromium') {
+    for (const entry of ['main', 'compat']) {
+        const page = await browser.newPage({viewport: {width: 900, height: 600}});
+        try {
+            await page.goto(origin + '/bench');
+            await page.evaluate(async entry => {
+                const style = {version: 8, sources: {dem: {type: 'raster-dem', tiles: ['/none/{z}/{x}/{y}.png']}}, layers: [{id: 'bg', type: 'background'}]};
+                const lib = await import(entry === 'main' ? '/dist/map-jr-gl.js' : '/dist/map-jr-gl-maplibre-compat.js'), controls = entry === 'main' && await import('/dist/controls.js');
+                window.refs = [];
+                const make = async () => {
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:600px;height:500px'}));
+                    window.refs.push(new WeakRef(el));
+                    let destroy;
+                    if (entry === 'main') {
+                        const c = controls, host = lib.createMap(el, {style, attribution: false, controls: [c.navigation(), c.fullscreen(), c.globe(), c.terrain({source: 'dem'}), c.geolocate(), c.colorScheme(), c.styles({entries: [{label: 'a', style}]})]});
+                        await host.once('load');
+                        destroy = () => host.destroy();
+                    } else {
+                        const map = new lib.Map({container: el, style, center: [0, 0], zoom: 2}), navigation = new lib.NavigationControl();
+                        for (const c of [navigation, new lib.FullscreenControl(), new lib.GlobeControl(), new lib.TerrainControl({source: 'dem'}), new lib.GeolocateControl()]) map.addControl(c);
+                        await map.once('load');
+                        map.removeControl(navigation);
+                        map.addControl(navigation);
+                        destroy = () => map.remove();
+                    }
+                    const buttons = el.querySelectorAll('button').length;
+                    destroy(); el.remove();
+                    return buttons;
+                };
+                window.buttons = [];
+                for (let i = 0; i < 5; i++) window.buttons.push(await make());
+            }, entry);
+            const cdp = await page.context().newCDPSession(page);
+            let alive = 5;
+            for (let i = 0; i < 30 && alive; i++) {
+                await page.waitForTimeout(500);
+                await cdp.send('HeapProfiler.collectGarbage');
+                alive = await page.evaluate(() => window.refs.filter(r => r.deref()).length);
+            }
+            const buttons = await page.evaluate(() => window.buttons);
+            check(`[${entry}] five maps with controls that have buttons are freed after they are destroyed (#5325)`, alive === 0 && buttons.every(n => n >= 7), JSON.stringify({alive, buttons}));
+        } catch (e) { check(`[${entry}] destroyed maps with buttons: the test run was completed`, false, String(e.message).split('\n')[0]); }
+        await page.close();
+    }
+} else skip('destroyed maps with controls that have buttons are freed (#5325)', `${browserName} has no CDP session to force a collection`);
 // `transformRequest` of the description (#386): it changes the requests of the style, its sources and its tiles,
 // also those that a tile worker makes, and the map calls the function of the last description.
 {
