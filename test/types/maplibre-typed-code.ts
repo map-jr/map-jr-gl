@@ -1,7 +1,7 @@
 // Values typed with the types of maplibre-gl, passed to `@map-jr/map-jr-gl/maplibre-compat` (issue #208). A project
 // that keeps `maplibre-gl` for its type imports, as react-map-gl projects do, needs these to compile. They are not run.
 import type * as M from 'maplibre-gl';
-import {Map, plugin, type IControl, type DataDrivenPropertyValueSpecification, type VisibilitySpecification, type ColorSpecification, type GeoJSONSourceSpecification, type VectorSourceSpecification, type RasterSourceSpecification, type RasterDEMSourceSpecification, type ImageSourceSpecification, type VideoSourceSpecification, type SpriteSpecification, type PromoteIdSpecification, type StyleSpecification, type LightSpecification, type LayerSpecification, type SourceSpecification, type TerrainSpecification, type ProjectionSpecification, type FillLayerSpecification, type SymbolLayerSpecification, type FilterSpecification, type ExpressionSpecification, type AddLayerObject} from '@map-jr/map-jr-gl/maplibre-compat';
+import {Map, plugin, type IControl, type DataDrivenPropertyValueSpecification, type VisibilitySpecification, type ColorSpecification, type GeoJSONSourceSpecification, type VectorSourceSpecification, type RasterSourceSpecification, type RasterDEMSourceSpecification, type ImageSourceSpecification, type VideoSourceSpecification, type SpriteSpecification, type PromoteIdSpecification, type StylePropertySpecification, type LegacyFilterSpecification, type SchemaSpecification, type ValidationError, type StyleSpecification, type LightSpecification, type LayerSpecification, type SourceSpecification, type TerrainSpecification, type ProjectionSpecification, type FillLayerSpecification, type SymbolLayerSpecification, type FilterSpecification, type ExpressionSpecification, type AddLayerObject} from '@map-jr/map-jr-gl/maplibre-compat';
 declare const ms: M.StyleSpecification; const a: StyleSpecification = ms;
 declare const ml: M.LightSpecification; const b: LightSpecification = ml;
 declare const mly: M.LayerSpecification; const c: LayerSpecification = mly;
@@ -28,7 +28,12 @@ declare const s8: M.PromoteIdSpecification; const t8: PromoteIdSpecification = s
 declare const s9: M.VisibilitySpecification; const t9: VisibilitySpecification = s9;
 declare const s10: M.DataDrivenPropertyValueSpecification<M.ColorSpecification>; const t10: DataDrivenPropertyValueSpecification<ColorSpecification> = s10;
 const sources: SourceSpecification[] = [t1, t2, t3, t4, t5, t6];
-console.log(sources, t7, t8, t9, t10);
+// The types that style editors import (#5453).
+declare const s11: M.StylePropertySpecification; const t11: StylePropertySpecification = s11;
+declare const s12: M.LegacyFilterSpecification; const t12: LegacyFilterSpecification = s12; const f12: FilterSpecification = t12;
+declare const s13: M.SchemaSpecification; const t13: SchemaSpecification = s13;
+declare const s14: M.ValidationError; const t14: ValidationError = s14;
+console.log(sources, t7, t8, t9, t10, t11, f12, t13, t14);
 
 // A control that is typed for maplibre-gl, such as MapLibreOverlay of deck.gl, and one that uses the `Map` of this library (#5389).
 declare class Overlay implements M.IControl { constructor(options: {layers: unknown[]}); onAdd(map: M.Map): HTMLElement; onRemove(map: M.Map): void; getDefaultPosition(): M.ControlPosition }

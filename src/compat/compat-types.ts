@@ -345,6 +345,24 @@ export type ColorSpecification = string;
 export type VisibilitySpecification = 'visible' | 'none' | ExpressionSpecification;
 /** The same type as `PropertyValueSpecification`, whose functions can also read a property of the feature. */
 export type DataDrivenPropertyValueSpecification<T> = PropertyValueSpecification<T>;
+/** A filter of the legacy form, such as `['==', 'class', 'path']`. */
+export type LegacyFilterSpecification = ['has' | '!has', string] | ['==' | '!=' | '>' | '>=' | '<' | '<=', string, string | number | boolean]
+    | ['in' | '!in', string, ...(string | number | boolean)[]] | ['all' | 'any' | 'none', ...LegacyFilterSpecification[]];
+/** A value of `state` of a style, which `global-state` expressions read. */
+export type SchemaSpecification = {default?: unknown};
+/** The description of one property of the style specification, as the package of the specification has it. Style editors read it. */
+export type StylePropertySpecification = {
+    type: 'number' | 'string' | 'boolean' | 'enum' | 'color' | 'array' | 'padding' | 'numberArray' | 'colorArray' | 'variableAnchorOffsetCollection' | 'projectionDefinition';
+    'property-type': 'data-driven' | 'cross-faded' | 'cross-faded-data-driven' | 'color-ramp' | 'data-constant' | 'constant';
+    expression?: {interpolated: boolean; parameters: string[]}; transition: boolean; default?: unknown;
+    /** For an `array`: the type of its items, and the number of them. */
+    value?: 'number' | 'string'; length?: number;
+    /** For an `enum`: its values. */
+    values?: Record<string, {}>;
+    tokens?: boolean; overridable?: boolean;
+};
+/** An error of the validation of a style, as the package of the specification gives it. */
+export type ValidationError = {message: string; identifier: string; line: number; severity: 'error' | 'warning'};
 /** The transition of a style: how long a changed paint value takes to move to its new value, and how long it waits first, in milliseconds. */
 export type TransitionSpecification = {duration?: number; delay?: number};
 export type StyleSpecification = {
