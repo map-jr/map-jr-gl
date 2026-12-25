@@ -292,6 +292,9 @@ You choose the name of the state. The layer reads `selected` with `['feature-sta
 with `['feature-state', 'hover']`. Feature state works in `paint` properties such as colors and opacities, and not in
 `layout`. In Vue and React, call `setFeatureState` on the ref of the component.
 
+If your source has clusters, see [Highlight a point from a list](../examples/clusters.md#highlight-a-point-from-a-list)
+to highlight a point that is inside a cluster.
+
 ## Ask what is at a position
 
 A query finds everything that the map draws at a position, including the roads and buildings of the style:
