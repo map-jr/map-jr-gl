@@ -177,7 +177,20 @@ return.
 ## The style types
 
 The types for a style use the names of MapLibre GL JS, such as `StyleSpecification`, `SourceSpecification` and
-`ExpressionSpecification`. Each kind of layer has its own type, such as `FillLayerSpecification`.
+`ExpressionSpecification`. Each kind of layer has its own type, such as `FillLayerSpecification`. `StyleInput` is a style
+object for [`style`](description.md#style), which can also be an imported JSON file.
+
+When your code builds an expression in steps, declare it as `ExpressionSpecification`:
+
+```ts
+import type {ExpressionSpecification} from '@map-jr/map-jr-gl';
+
+const colors = {bus: '#d6453d', tram: '#2e6fbb'};
+
+const color: ExpressionSpecification = ['match', ['get', 'kind']];
+for (const [kind, value] of Object.entries(colors)) color.push(kind, value);
+color.push('#888888');
+```
 
 ## Types for the methods of the map
 

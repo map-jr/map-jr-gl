@@ -1,4 +1,4 @@
-// The types of one layer type check the prefix of each name in `paint` and `layout` (#319).
+// The types of one layer type check each name in `paint` and `layout` (#319, #5353).
 // `node test/examples.mjs` checks that it compiles against the built types (dist/types). It is not run.
 import type {
     BackgroundLayerSpecification, FillLayerSpecification, FillExtrusionLayerSpecification, LineLayerSpecification, CircleLayerSpecification,

@@ -20,7 +20,7 @@ import type {Checked} from './mistakes.ts';
 import {absolute as joinURL, fromPage, derefLayers, fontFaces, type FontFaces} from '../style/resolve.ts';
 import type {LngLatBoundsInput} from '../geo/lnglat.ts';
 import type {PaddingInput} from '../geo/geo.ts';
-import type {BackgroundLayerSpecification, CircleLayerSpecification, ColorReliefLayerSpecification, FillExtrusionLayerSpecification, FillLayerSpecification, HeatmapLayerSpecification, HillshadeLayerSpecification, LineLayerSpecification, LightSpecification, ProjectionSpecification, RasterLayerSpecification, SkySpecification, SourceSpecification, StyleSpecification, SymbolLayerSpecification, TerrainSpecification, TransitionSpecification} from '../compat/compat-types.ts';
+import type {LayerSpecification, LightSpecification, ProjectionSpecification, SkySpecification, SourceSpecification, StyleInput, StyleSpecification, TerrainSpecification, TransitionSpecification} from '../compat/compat-types.ts';
 import {unset, type Given} from './unset.ts';
 import {withCode} from '../tiles/requests.ts';
 import {queryElevation as elevationOf} from './tile-query-load.ts';
@@ -114,7 +114,7 @@ export type GeoJSON = {type: 'FeatureCollection'; features: readonly GeoJSONFeat
  * A source of the field `sources` of `MapDescription`: a source of the style specification, except that a GeoJSON source
  * needs no `data` when its id is a key of `data` of the description.
  */
-export type SourceInput = SourceSpecification | (Omit<Extract<SourceSpecification, {type: 'geojson'}>, 'data'> & {data?: Extract<SourceSpecification, {type: 'geojson'}>['data']; live?: LiveOptions | null});
+export type SourceInput = SourceSpecification & {live?: LiveOptions | null};
 
 /**
  * The option `live` of a GeoJSON source of `sources`: the source holds points that move, which the map draws itself at
@@ -169,9 +169,9 @@ export interface FollowInput extends Omit<MoveToOptions, 'center' | 'bounds' | '
 }
 /**
  * A layer of the field `layers` of `MapDescription`: a style layer of one of the types that the library draws, with
- * `before`. TypeScript checks `type` and the prefix of each name in `paint` and `layout`.
+ * `before`. TypeScript checks `type`, and the names and the values in `paint` and `layout`.
  */
-export type LayerInput = (BackgroundLayerSpecification | FillLayerSpecification | FillExtrusionLayerSpecification | LineLayerSpecification | CircleLayerSpecification | HeatmapLayerSpecification | RasterLayerSpecification | HillshadeLayerSpecification | ColorReliefLayerSpecification | SymbolLayerSpecification) & {before?: string};
+export type LayerInput = LayerSpecification & {before?: string};
 /** A cluster or a point that the cluster methods of `MapInstance` return, as GeoJSON in longitude and latitude. */
 export interface ClusterFeature {
     /** Always `'Feature'`. */
@@ -354,9 +354,9 @@ export type Renderer = 'auto' | 'worker' | 'main';
 /** One style for the light color scheme and one for the dark, the pair form of `style` in `MapDescription`. Each is a style object or the URL of a style. */
 export interface StylePair {
     /** The style for the light color scheme: a style object or the URL of a style. */
-    light: string | StyleSpecification;
+    light: string | StyleInput;
     /** The style for the dark color scheme: a style object or the URL of a style. */
-    dark: string | StyleSpecification;
+    dark: string | StyleInput;
 }
 
 /** A sprite of the field `sprite` of `MapDescription`: its `id`, which a layer writes before the image name (`id:name`), and the URL of the sprite without its extension. */
@@ -377,7 +377,7 @@ export interface MapDescription extends MapSetup {
      * The style: a style object, the URL of a style, or `{light, dark}` with one style for the light and one for the dark color scheme.
      * With `{light, dark}`, the map uses the style of the resolved `colorScheme`, and loads the other style when the scheme changes.
      */
-    style: string | StyleSpecification | StylePair;
+    style: string | StyleInput | StylePair;
     /**
      * Sources to add to the style, by id. A source here overrides the source of the style that has the same id. A GeoJSON source
      * whose id is a key of `data` needs no `data` of its own: it sets the options of the source, and `data` sets the features.

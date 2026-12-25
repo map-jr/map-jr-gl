@@ -575,6 +575,7 @@ of the library that they belong to (#104):
 | `src/style/color-names.ts` | The CSS color names |
 | `src/style/style-images.ts` | The images in `metadata['map-jr:images']` of a style (#495) |
 | `src/style/style-spec-values.ts` | The values of the style specification for the development build, which `scripts/style-spec-values.mjs` writes |
+| `src/style/style-types.ts` | The TypeScript types of the layers and the names of the operators, which `scripts/style-types.mjs` writes |
 | `src/labels/text.ts` | Text shaping and the glyph atlas |
 | `src/labels/placement.ts` | The placement of labels |
 | `src/labels/collision.ts` | The boxes and circles of placed labels in a grid |

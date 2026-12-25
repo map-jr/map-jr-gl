@@ -23,7 +23,7 @@ To change the map, pass the fields that change to [`patch`](map.md#patch), or a 
 <!-- ref:MapDescription:start -->
 | Name | Type | Default | Description |
 |---|---|---|---|
-| [`style`](#style) **required** | `string \| StyleSpecification \| `[`StylePair`](#stylepair) | | The style: a style object, the URL of a style, or `{light, dark}` with one style for the light and one for the dark color scheme. |
+| [`style`](#style) **required** | `string \| StyleInput \| `[`StylePair`](#stylepair) | | The style: a style object, the URL of a style, or `{light, dark}` with one style for the light and one for the dark color scheme. |
 | [`sources`](#sources) | `Record<string, SourceInput> \| null` | | Sources to add to the style, by id. |
 | [`layers`](#layers) | `LayerInput[] \| null` | | Layers to add to the style, in order. |
 | [`terrain`](#terrain) | `TerrainSpecification \| null` | | 3D terrain from a raster-dem source, for example `{source: 'dem', exaggeration: 1.5}`, instead of the `terrain` of the style. |
@@ -111,8 +111,8 @@ When you change the style, the map keeps the view, and it keeps your `data`, `la
 <!-- ref:StylePair:start -->
 | Name | Type | Description |
 |---|---|---|
-| `light` | `string \| StyleSpecification` | The style for the light color scheme: a style object or the URL of a style. |
-| `dark` | `string \| StyleSpecification` | The style for the dark color scheme: a style object or the URL of a style. |
+| `light` | `string \| StyleInput` | The style for the light color scheme: a style object or the URL of a style. |
+| `dark` | `string \| StyleInput` | The style for the dark color scheme: a style object or the URL of a style. |
 <!-- ref:StylePair:end -->
 
 ### Color values
