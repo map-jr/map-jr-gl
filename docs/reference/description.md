@@ -227,8 +227,8 @@ const sources = {
 const layers = [{id: 'drone', type: 'raster', source: 'drone'}];
 ```
 
-A video plays in a loop without sound. For a canvas, set `canvas` to the id of the element. Set `animate: false` when
-the canvas does not change.
+An image has the type `image`, and one `url` instead of `urls`. A video plays in a loop without sound. For a canvas,
+set `canvas` to the id of the element. Set `animate: false` when the canvas does not change.
 
 ### Size bounds of files
 
