@@ -415,6 +415,8 @@ function underIcon(this: any, L: CompiledLayer, q: FoundFeature, box: number[], 
     if (text || !overlaps(L.p.iconOverlapMode.eval(z, f), L.p.iconOverlap.eval(z, f))) return false;
     const turn = L.p.iconRotate.eval(z, f) * Math.PI / 180;
     return points.some(([lng, lat]) => {
+        // (An icon behind the horizon of the globe is not drawn, and MapLibre GL JS does not place it: #5279.)
+        if (tr.globeness && tr.globe!.hidden(tr, tr.proj.x(lng, lat), tr.proj.y(lng, lat))) return false;
         const [x, y] = tr.project(lng, lat);
         // (On a tilted map or the globe a near icon is larger and a far icon is smaller, as it is drawn.)
         const depth = tr.pitch || tr.globeness ? tr.projectTile({z: 0, x: 0, y: 0, w: 0, key: ''}, tr.proj.x(lng, lat) * EXTENT, tr.proj.y(lng, lat) * EXTENT)[2] : 0;
