@@ -2625,10 +2625,12 @@ export class Engine {
         const n = 2 ** id.z;
         if (!gl.raw) return;
         for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-            const y = id.y + dy, k = `${source}|${id.z}/${(id.x + dx + n) % n}/${y}`, o = this.tiles.get(k)?.gl;
+            const y = id.y + dy, k = `${source}|${id.z}/${(id.x + dx + n) % n}/${y}`, t = this.tiles.get(k), o = t?.gl;
             if (k === key || y < 0 || y >= n || !o?.raw) continue;
             this.renderer.backfillDem(gl, o, dx, dy);
             this.renderer.backfillDem(o, gl, -dx, -dy);
+            // (The picture of 3D terrain that shows the neighbor is found again.)
+            t!.rev = ++this.tilesVersion;
         }
     }
 

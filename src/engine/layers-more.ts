@@ -68,7 +68,8 @@ void main() {
   ${FS_CLIP_SCREEN}
   // Slopes are divided by cos(latitude) to undo the mercator projection's stretching.
   float scaleFactor = cos(radians((u_latrange.x - u_latrange.y) * (1.0 - v_uv.y) + u_latrange.y));
-  vec2 deriv = (texture(u_image, v_uv).rg - 128.0 / 255.0) * 8.0 / scaleFactor;
+  // (The slopes have a border of 1 pixel, see demPrepare in gl.ts.)
+  vec2 size = vec2(textureSize(u_image, 0)), deriv = (texture(u_image, (v_uv * (size - 2.0) + 1.0) / size).rg - 128.0 / 255.0) * 8.0 / scaleFactor;
   float aspect = deriv.x != 0.0 ? atan(deriv.y, -deriv.x) : PI / 2.0 * (deriv.y > 0.0 ? 1.0 : -1.0);
   float intensity = u_light.x, shade = abs(mod((aspect + u_sun[0].x) / PI + 1.5, 2.0) - 1.0);
   if (u_light.y > 0.0) {

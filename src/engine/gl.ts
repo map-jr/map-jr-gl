@@ -655,25 +655,25 @@ void main() {
   o = vec4(rgb * c.a, c.a) * u_adjust.x;
 }`],
 
-    // Turns encoded elevation into slope (dz/dx, dz/dy), once per tile, so shading can sample it smoothly.
-    demPrepare: [`layout(location=0) in vec2 a_pos; out vec2 v_uv;
-void main() { v_uv = a_pos; gl_Position = vec4(a_pos * 2.0 - 1.0, 0.0, 1.0); }`, `
-uniform sampler2D u_dem; uniform float u_zoom; uniform float u_world; uniform vec4 u_unpack; in vec2 v_uv; out vec4 o;
-float elev(ivec2 p, ivec2 size) {
-  vec4 c = texelFetch(u_dem, clamp(p, ivec2(0), size - 1) + 2, 0) * 255.0;
+    // Turns encoded elevation into slope (dz/dx, dz/dy), so shading can sample it smoothly (see `prepareSlopes`).
+    demPrepare: [`layout(location=0) in vec2 a_pos;
+void main() { gl_Position = vec4(a_pos * 2.0 - 1.0, 0.0, 1.0); }`, `
+uniform sampler2D u_dem; uniform float u_zoom; uniform float u_world; uniform vec4 u_unpack; out vec4 o;
+float elev(ivec2 p) {
+  vec4 c = texelFetch(u_dem, p, 0) * 255.0;
   c.a = -1.0;
   return dot(c, u_unpack);
 }
 void main() {
-  // (The slopes are those of the image without its border, which the neighbor tiles fill later.)
-  ivec2 size = textureSize(u_dem, 0) - 4, p = ivec2(v_uv * vec2(size));
-  float a = elev(p + ivec2(-1, -1), size), b = elev(p + ivec2(0, -1), size), c = elev(p + ivec2(1, -1), size);
-  float d = elev(p + ivec2(-1, 0), size), f = elev(p + ivec2(1, 0), size);
-  float g = elev(p + ivec2(-1, 1), size), h = elev(p + ivec2(0, 1), size), i = elev(p + ivec2(1, 1), size);
+  // (The image has a border of 2 pixels, and the slopes have one of 1 pixel, as in MapLibre GL JS.)
+  ivec2 p = ivec2(gl_FragCoord.xy) + 1;
+  float a = elev(p + ivec2(-1, -1)), b = elev(p + ivec2(0, -1)), c = elev(p + ivec2(1, -1));
+  float d = elev(p + ivec2(-1, 0)), f = elev(p + ivec2(1, 0));
+  float g = elev(p + ivec2(-1, 1)), h = elev(p + ivec2(0, 1)), i = elev(p + ivec2(1, 1));
   float factor = u_zoom < 2.0 ? 0.4 : u_zoom < 4.5 ? 0.35 : 0.3;
   float exaggeration = u_zoom < 15.0 ? (u_zoom - 15.0) * factor : 0.0;
   // Elevation differences over 8 pixel widths; the mercator world is 2^25.2562 meters wide.
-  vec2 deriv = vec2((c + f + f + i) - (a + d + d + g), (g + h + h + i) - (a + b + b + c)) * float(size.x) / pow(2.0, exaggeration + (u_world - u_zoom));
+  vec2 deriv = vec2((c + f + f + i) - (a + d + d + g), (g + h + h + i) - (a + b + b + c)) * float(textureSize(u_dem, 0).x - 4) / pow(2.0, exaggeration + (u_world - u_zoom));
   // Flat ground is stored as 128/255, which 8 bits hold exactly.
   o = clamp(vec4(deriv / 8.0 + 128.0 / 255.0, 1.0, 1.0), 0.0, 1.0);
 }`],
@@ -923,6 +923,8 @@ export interface GLTile {
     lat?: [number, number];
     /** Elevation tiles: the encoded heights as downloaded, their size in pixels and how to decode them. */
     raw?: WebGLTexture; rawSize?: number; unpack?: number[]; /** The elevation image is square, so neighbor tiles can fill its border (see `backfillDem`). */ square?: boolean;
+    /** Elevation tiles: the zoom of the tile and the size of `tex`, whose slopes `prepareSlopes` computes while `flat` is set. */
+    slopes?: [number, number, number]; flat?: boolean;
 }
 
 /** The part of an elevation tile that lies under some other tile. */
@@ -1607,30 +1609,45 @@ export class GLRenderer {
         if (mip) { gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_NEAREST); }
         const tile: GLTile = {...emptyTile(), uid: ++this.uids, tex, mip};
         if (dem) {
-            const n = 2 ** id.z, P = this.proj, slopes = this.newTexture(), u = this.ready('demPrepare');
-            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, image.width, image.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-            gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
-            gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, slopes, 0);
-            gl.viewport(0, 0, image.width, image.height);
-            gl.disable(gl.BLEND);
-            gl.useProgram(u.prog);
-            gl.activeTexture(gl.TEXTURE0);
-            gl.bindTexture(gl.TEXTURE_2D, tex);
-            this.setInt(u.u.u_dem, 0);
-            this.set(u.u.u_zoom, id.z);
-            // (The log2 of the width of the world at zoom 0 in meters, and 3 for the 8 of the slope kernel. Mercator
-            // keeps the 25.2562 of MapLibre GL JS; another projection takes its own meters, as in MapLibre GL JS 6.)
-            this.set(u.u.u_world, P.wraps ? 28.2562 : Math.log2(P.m(0)) + 3);
-            this.setAll(u.u.u_unpack, tile.unpack = demUnpack(encoding!));
-            gl.bindVertexArray(this.quad);
-            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-            gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+            const n = 2 ** id.z, P = this.proj, slopes = this.newTexture(), w = image.width + 2, h = image.height + 2;
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+            tile.slopes = [id.z, w, h]; tile.flat = true;
+            tile.unpack = demUnpack(encoding!);
             tile.raw = tex; tile.rawSize = image.width; tile.square = image.width === image.height;
             tile.tex = slopes;
             // (The latitudes of the edges undo the stretch of Mercator in the hillshade. A world that does not repeat has none.)
             tile.lat = P.wraps ? [P.lat(0, id.y / n), P.lat(0, (id.y + 1) / n)] : [0, 0];
         }
         return tile;
+    }
+
+    /**
+     * Computes the slopes of the elevation tiles that the hillshade layers of the frame draw and that are new, or that got
+     * the edge of a neighbor (see `backfillDem`) since: once for each tile in a frame, before the frame draws anything.
+     */
+    private prepareSlopes(s: Scene) {
+        const gl = this.gl;
+        for (const L of s.layers) if (L.type === 'hillshade' && L.visible) for (const items of [s.items, ...s.terrain?.tiles.map(t => t.items) ?? []]) for (const {tile: t} of items.get(L.source!) ?? []) {
+            if (!t.flat) continue;
+            t.flat = false;
+            const {prog, u} = this.ready('demPrepare'), [z, w, h] = t.slopes!, P = this.proj;
+            gl.useProgram(prog);
+            gl.activeTexture(gl.TEXTURE0);
+            gl.bindTexture(gl.TEXTURE_2D, t.raw!);
+            gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
+            gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.tex!, 0);
+            gl.viewport(0, 0, w, h);
+            gl.disable(gl.BLEND);
+            this.setInt(u.u_dem, 0);
+            this.set(u.u_zoom, z);
+            // (The log2 of the width of the world at zoom 0 in meters, and 3 for the 8 of the slope kernel. Mercator
+            // keeps the 25.2562 of MapLibre GL JS; another projection takes its own meters, as in MapLibre GL JS 6.)
+            this.set(u.u_world, P.wraps ? 28.2562 : Math.log2(P.m(0)) + 3);
+            this.setAll(u.u_unpack, t.unpack!);
+            gl.bindVertexArray(this.quad);
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+            gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        }
     }
 
     /**
@@ -1647,6 +1664,9 @@ export class GLRenderer {
         gl.bindTexture(gl.TEXTURE_2D, to.raw!);
         gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, x, y, x - dx * d, y - dy * d, dx ? 2 : d, dy ? 2 : d);
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        to.flat = true;
+        // (A picture of 3D terrain that shows the tile knows it by this number: it draws again.)
+        to.uid = ++this.uids;
     }
 
     /** Frees the buffers of a batch. */
@@ -2593,6 +2613,7 @@ export class GLRenderer {
         this.linkNew(s);
         this.frame++;
         this.dropRamps(s.layers);
+        this.prepareSlopes(s);
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         this.debug?.code.begin.call(this);

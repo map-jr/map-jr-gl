@@ -2,6 +2,7 @@
 // color-relief, the encoding custom, the labels of high zooms. test/interact.mjs runs them in each renderer, on the
 // page of the demo (see docs/development.md).
 import {check, idle, browser, origin} from './setup.mjs';
+import {rgbaPNG} from '../png.mjs';
 
 export default async function elevationAndHash({page, mode, workerCan}) {
     // 3D terrain off and on again: the elevation tiles that are loaded stay, so the relief does not go away for a
@@ -420,6 +421,48 @@ export default async function elevationAndHash({page, mode, workerCan}) {
             return out;
         }, mode);
         check(`[${mode}] a color-relief layer colours the ground by its elevation, with color-relief-opacity`, relief.idle && relief.full.join() === '0,0,255' && Math.abs(relief.half[0] - 128) < 3 && Math.abs(relief.half[1] - 128) < 3 && relief.half[2] === 255, JSON.stringify(relief));
+    }
+
+    // #5394: a hillshade over a plane with one slope has one color, also at the borders of its four elevation tiles, which
+    // arrive one after the other (each one has to compute its slopes again when a neighbor comes), and also in the pictures of
+    // 3D terrain. On the main thread the check counts the draws into each texture of slopes (256 pixels and a border): at
+    // most one for each frame.
+    {
+        const own = await browser.newPage({viewport: {width: 400, height: 300}});
+        await own.goto(page.url());
+        let last = Promise.resolve();
+        await own.route(/\/dem-5394\//, route => {
+            const [z, x, y] = new URL(route.request().url()).pathname.match(/\d+/g).slice(1).map(Number), half = 2 ** z * 128;
+            const body = rgbaPNG(256, 256, (i, j) => { const h = 32768 + (x * 256 + i - half) * 16 + (y * 256 + j - half) * 8; return [h >> 8, h & 255, 0, 255]; });
+            last = last.then(() => new Promise(r => setTimeout(r, 150))).then(() => route.fulfill({status: 200, contentType: 'image/png', body}));
+        });
+        const plane = {};
+        for (const kind of ['flat', 'terrain']) plane[kind] = await own.evaluate(async ([mode, kind]) => {
+            const P = WebGL2RenderingContext.prototype, old = {viewport: P.viewport, framebufferTexture2D: P.framebufferTexture2D, drawArrays: P.drawArrays}, draws = new Map();
+            let size, texture, frame = 0, on = true, most = 0;
+            const tick = () => { frame++; draws.clear(); if (on) requestAnimationFrame(tick); };
+            tick();
+            P.viewport = function (...a) { size = a[2] === a[3] ? a[2] : 0; return old.viewport.apply(this, a); };
+            P.framebufferTexture2D = function (...a) { texture = a[3]; return old.framebufferTexture2D.apply(this, a); };
+            P.drawArrays = function (...a) { if (size === 258) { const n = (draws.get(texture) ?? 0) + 1; draws.set(texture, n); most = Math.max(most, n); } return old.drawArrays.apply(this, a); };
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:300px;height:200px'}));
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 12, style: {version: 8,
+                sources: {dem: {type: 'raster-dem', tiles: [`${location.origin}/dem-5394/{z}/{x}/{y}.png`], encoding: 'terrarium', tileSize: 256}},
+                ...kind === 'terrain' && {terrain: {source: 'dem', exaggeration: 0.0001}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'relief', type: 'hillshade', source: 'dem'}]}});
+            const out = {idle: await new Promise(r => { m.once('idle', () => r(true)); setTimeout(() => r(false), 30000); })};
+            const bmp = await createImageBitmap(await m.toBlob()), c = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+            c.drawImage(bmp, 0, 0);
+            const d = c.getImageData(0, 0, bmp.width, bmp.height).data;
+            out.lo = 255; out.hi = 0;
+            for (let i = 0; i < d.length; i += 4) { out.lo = Math.min(out.lo, d[i]); out.hi = Math.max(out.hi, d[i]); }
+            m.remove(); el.remove(); on = false; Object.assign(P, old);
+            return {...out, most};
+        }, [mode, kind]);
+        await own.close();
+        check(`[${mode}] a hillshade over a plane has one color, also at the borders of elevation tiles that arrive one after the other, with and without 3D terrain (#5394)`,
+            Object.values(plane).every(v => v.idle && v.hi < 250 && v.hi - v.lo <= 1 && v.most === (mode === 'main' ? 1 : 0)), JSON.stringify(plane));
     }
 
     // #590: `encoding: 'custom'` of a `raster-dem` source. With the factors 0 and `baseShift: -500`, every elevation is
