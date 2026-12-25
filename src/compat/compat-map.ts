@@ -26,7 +26,7 @@ import {operators} from '../style/style-spec-values.ts';
  */
 function coverLevel(tr: Transform, mx: number, my: number, tileSize = TILE_SIZE): number {
     const zoom = tr.zoom + Math.log2(TILE_SIZE / (Math.max(MIN_TILE_SIZE, tileSize) || TILE_SIZE)), z = Math.max(0, Math.floor(zoom));
-    if (tr.globeness || tr.pitch <= 0.5) return Math.min(z, 22);
+    if (tr.globeness && z < 5 || tr.pitch <= 0.5) return Math.min(z, 22);
     const ml = tr.mlRule(), maxZ = ml ? 22 : Math.min(z, 22), d = tr.cameraDistance, ws = tr.worldSize, cam = tr.cameraPosition();
     const zoomAt = ml ? lodZoom([9.314, 3], zoom, Math.abs(Math.cos(tr.pitch * Math.PI / 180) * d) / ws, d / ws, tr.fov) : null;
     // (The same descent as `visit` of coveringPitched, along the tiles that hold the point.)
@@ -63,6 +63,7 @@ const spritesFrom = <T>(sprite: T, base: string): T => (typeof sprite === 'strin
 // the page, as with `setSprite` (#5248). `styles` are the URLs that the two styles had.
 const addedSprites = (sprite: any, styles: unknown[]) => Array.isArray(sprite) ? sprite.map(s => styles.includes(s?.url) ? s : spritesFrom([s], document.baseURI)[0])
     : styles.includes(sprite) ? sprite : spritesFrom(sprite, document.baseURI);
+const spriteList = (s: string | SpriteInput[] | null | undefined): SpriteInput[] => typeof s === 'string' ? [{id: 'default', url: s}] : s ?? [];
 const spriteURLs = (sprite: any): unknown[] => Array.isArray(sprite) ? sprite.map(s => s?.url) : [sprite];
 
 /**
@@ -144,10 +145,19 @@ const lightProperty = /^(?:anchor|(position|color|ambient-color|intensity|(?:amb
 const known = new Set(operators.split(' '));
 const isConstant = (e: any): boolean => !Array.isArray(e) || e[0] == 'literal' || known.has(e[0]) && !/^(id|properties|geometry-type|feature-state|within|distance)$/.test(e[0])
     && (e.length > 2 || !/^(get|has)$/.test(e[0])) && e.every((a, i) => !i || (e[0] == 'match' ? i % 2 == 0 && i < e.length - 1 : i == 1 && /^interpolate/.test(e[0])) || isConstant(a));
+// Whether `e` reads the zoom, and whether it does so only where MapLibre GL JS accepts it: as the input of one `step` or `interpolate`
+// at the top, or in a top-level `let` or `coalesce`.
+const zooms = (e: any): boolean => Array.isArray(e) && e[0] != 'literal' && (e[0] == 'zoom' || operands(e).some(zooms));
+// (The labels of a `match` are arrays that are no expressions.)
+const operands = (e: any[]) => e[0] == 'match' ? e.filter((_, i) => i % 2 || i == e.length - 1) : e;
+const zoomsAtTop = (e: any): boolean => {
+    const inner = Array.isArray(e) ? operands(e).filter(zooms) : [], at = e[0] == 'step' ? 1 : /^interpolate/.test(e[0]) ? 2 : 0;
+    return !zooms(e) || inner.length == 1 && (at ? inner[0] === e[at] && inner[0].length == 1 : e[0] == 'coalesce' || e[0] == 'let' && inner[0] === e[e.length - 1]) && (!!at || zoomsAtTop(inner[0]));
+};
 // Whether the property `k` of the light or of the sky takes `v`, as in MapLibre GL JS. (The type of an expression is not
-// checked, except the array in `["literal", …]` for the position, whose length counts.)
+// checked, except that `["literal", …]` has three numbers for the position and a value of the type of the property for another one.)
 const takes = (k: string, v: any): boolean => {
-    if (Array.isArray(v) && typeof v[0] == 'string') return k == 'position' && v[0] == 'literal' ? takes(k, v[1]) : isConstant(v);
+    if (Array.isArray(v) && typeof v[0] == 'string') return v[0] != 'literal' ? isConstant(v) && zoomsAtTop(v) : k == 'position' ? Array.isArray(v[1]) && typeof v[1][0] != 'string' && takes(k, v[1]) : k.endsWith('color') ? isColor(v[1]) : typeof v[1] == (k == 'anchor' ? 'string' : 'number');
     // (A function of the zoom. One with a `property` would read a feature.)
     if (v && typeof v == 'object' && !Array.isArray(v)) return v.property === undefined && Array.isArray(v.stops) && v.stops.every((stop: any) => takes(k, stop?.[1]));
     if (k == 'anchor') return v === 'map' || v === 'viewport';
@@ -936,7 +946,10 @@ export class Map extends CoreMap {
         const held = this.gesturing = () => handlers.some(h => h.isActive());
         this.on('move', () => { this.byHand ||= held(); });
         const wheel = () => { this.byHand ||= this.scrollZoom.isEnabled(); };
-        this.getCanvasContainer().addEventListener('wheel', wheel, {passive: true});
+        const box = this.getCanvasContainer();
+        box.addEventListener('wheel', wheel, {passive: true});
+        // (The container of the application can stay in the page, and it must not keep a removed map; #5467.)
+        this.once('remove', () => box.removeEventListener('wheel', wheel));
         // (A pause during a gesture also ends a move: the snap waits until the pointers of the gesture lift.)
         const end = () => {
             if (!this.byHand || held() || this.isMoving() || this.turnPending()) return;
@@ -1146,7 +1159,9 @@ export class Map extends CoreMap {
         // As in MapLibre GL JS 6.17, a new style without `diff` has an image manager of its own: the images that `addImage` added are
         // gone, with no `onRemove()` and no more `render()`, and a layer that uses one fires `styleimagemissing` (#2309).
         if (!diff) for (const name of [...this.imageInputs.keys()]) if (!this.styleImageNames.has(name)) { this.dropAnimated(name, false); super.removeImage(name); }
-        return super.setStyle(style, {diff, transformStyle: (previous: any, next: any) => {
+        // (As in MapLibre GL JS, with `diff` the next line of the page sees the sources and the layers of a style object; #5466. A restyle of
+        // the main API waits, as in a map without plugins.)
+        return super.setStyle(style, {diff, now: diff && !(options as {wholeSky?: boolean}).wholeSky, transformStyle: (previous: any, next: any) => {
             const sky = previous?.sky, light = previous?.light;
             if (own) {
                 // (Read before the function runs, which can change the objects.)
@@ -1508,8 +1523,11 @@ export class Map extends CoreMap {
         if (style) style.layers = style.layers.filter((l: {type: string}) => l.type !== 'custom');
         return style && this.givenRoots(style);
     }
-    // Puts the `sky` and the `light` that were given into a copy of the style, in place of what the map draws.
+    // Puts the `sky`, the `light` and the `sprite` that were given into a copy of the style, in place of what the map draws.
     private givenRoots(style: any) {
+        if (this.spriteDrawn && this.rawStyle!.sprite === this.spriteDrawn) {
+            if (this.spriteGiven?.length) style.sprite = typeof this.spriteGiven === 'string' ? this.spriteGiven : this.spriteGiven.map(s => ({...s})); else delete style.sprite;
+        }
         if (style.sky) style.sky = {...this.getSky()};
         if (style.light && this.rawStyle!.light === this.lightDrawn) {
             if (this.lightGiven) style.light = {...this.lightGiven}; else delete style.light;
@@ -1532,13 +1550,24 @@ export class Map extends CoreMap {
         });
     }
     /** Returns the sprites of the style as `{id, url}` objects. A sprite that the style gives as one URL has the id `'default'`. */
-    getSprite(): SpriteInput[] { const s = spritesFrom(this.rawStyle?.sprite, this.styleBase); return typeof s === 'string' ? [{id: 'default', url: s}] : s ?? []; }
-    /** Replaces the sprites of the style, or removes them with `null`. */
-    setSprite(url: string | SpriteInput[] | null) { return this.setStyleRoot('sprite', spritesFrom(url, document.baseURI) || null); }
+    getSprite(): SpriteInput[] { return spriteList(this.spriteDrawn && this.rawStyle?.sprite === this.spriteDrawn ? this.spriteGiven : spritesFrom(this.rawStyle?.sprite, this.styleBase)); }
+    // MapLibre GL JS keeps the images of a sprite that `setSprite` does not name until `removeSprite` or `setSprite(null)`, and
+    // `getSprite` and `getStyle` give the new value only (#5468). `rawStyle.sprite` is what the map draws, and `spriteGiven` is what was
+    // given for `spriteDrawn`, a list that has more sprites.
+    private spriteDrawn?: SpriteInput[];
+    private spriteGiven?: string | SpriteInput[] | null;
+    private drawSprites(given: string | SpriteInput[] | null, removed?: string) {
+        const next = spriteList(given), left = spriteList(spritesFrom(this.rawStyle?.sprite, this.styleBase)).filter(s => s.id !== removed && !next.some(n => n.id === s.id));
+        this.spriteGiven = given;
+        this.spriteDrawn = left.length ? [...next, ...left] : undefined;
+        return this.setStyleRoot('sprite', this.spriteDrawn ?? (next.length ? given : null));
+    }
+    /** Sets the sprites of the style, or removes them all with `null`. The images of a sprite with another id stay, as in MapLibre GL JS. */
+    setSprite(url: string | SpriteInput[] | null) { return url?.length ? this.drawSprites(spritesFrom(url, document.baseURI)) : this.setStyleRoot('sprite', null); }
     /** Adds a sprite sheet with an id and a URL to the style, as in MapLibre GL JS. Its images have the names `id:name`. */
     addSprite(id: string, url: string) { return this.setSprite([...this.getSprite().filter((s: {id: string}) => s.id !== id), {id, url}]); }
     /** Removes the sprite sheet with this id from the style. */
-    removeSprite(id: string) { const rest = this.getSprite().filter((s: {id: string}) => s.id !== id); return this.setSprite(rest.length ? rest : null); }
+    removeSprite(id: string) { const rest = this.getSprite().filter((s: {id: string}) => s.id !== id); return this.drawSprites(rest, id); }
     /** Returns the `glyphs` URL of the style, or `null`. */
     getGlyphs(): string | null { return this.rawStyle?.glyphs ?? null; }
     /** Sets the `glyphs` URL of the style. The map loads them from this URL. */
@@ -1874,14 +1903,14 @@ export class Map extends CoreMap {
         if (!pending) return send();
         return Promise.race([pending, new Promise(r => setTimeout(r, 300))]).then(send);
     }
-    /** Whether `points` and `lngLats` of `touchend` have only the finger that lifted, as in MapLibre GL JS. (A map of the main API with plugins has each finger, as without plugins.) */
+    /** Whether `points` and `lngLats` of `touchend` have only the finger that lifted, and `point` is the center of `points`, as in MapLibre GL JS. (A map of the main API with plugins has the events of one without plugins.) */
     protected liftedOnly = true;
     /**
      * The touch events of the map come from pointer events, and MapLibre GL JS gives a `TouchEvent`: the pointer event gets its
      * lists `touches`, `targetTouches` and `changedTouches` (#5445). As there, `points` and `lngLats` of `touchend` have the
-     * finger that lifted, and those of `touchcancel` the fingers that stay.
+     * finger that lifted, and those of `touchcancel` the fingers that stay. `point` is the center of `points`.
      */
-    private touchLists(type: string, data: {originalEvent: PointerEvent; points: unknown[]; lngLats: unknown[]}) {
+    private touchLists(type: string, data: {originalEvent: PointerEvent; points: {x: number; y: number}[]; lngLats: unknown[]; point?: {x: number; y: number}; lngLat?: unknown}) {
         const e = data.originalEvent, ids = [...this.pressed?.keys() ?? []], c = this.container, r = c.getBoundingClientRect(), sx = r.width / c.offsetWidth || 1, sy = r.height / c.offsetHeight || 1;
         const own = (_: unknown, i: number) => ids[i] === e.pointerId, others = (_: unknown, i: number) => ids[i] !== e.pointerId, all = ids.map(identifier => {
             const p = this.pressed!.get(identifier)!, mine = identifier === e.pointerId;
@@ -1890,7 +1919,10 @@ export class Map extends CoreMap {
         });
         const ends = /end|cancel/.test(type), touches = ends ? all.filter(others) : all;
         if (!('touches' in e)) Object.defineProperties(e, {touches: {value: touches}, targetTouches: {value: touches}, changedTouches: {value: all.filter(own)}});
-        if (ends && this.liftedOnly) for (const k of ['points', 'lngLats'] as const) data[k] = data[k].filter(type === 'touchend' ? own : others);
+        if (!this.liftedOnly) return;
+        if (ends) for (const k of ['points', 'lngLats'] as const) data[k] = data[k].filter(type === 'touchend' ? own : others) as never[];
+        const n = data.points.length;
+        if (n > 1) data.lngLat = this.unproject(data.point = data.points.reduce((a, p) => ({x: a.x + p.x / n, y: a.y + p.y / n}), {x: 0, y: 0}));
     }
     /**
      * Fires the event, and then the listeners of `on(type, layerId, listener)` for the types that the core map does not send to

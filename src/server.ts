@@ -815,7 +815,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             try { tiles = tr.tileCover(0, 22, TILE_SIZE).slice(0, 96); } finally { tr.maxTiles = most; }
             const fresh = [...tiles.map(g => ({g, z: demLevel({z: tr.terrainLevel(g, dem.tileSize)}, dem)})), {g: {z: zc, x: Math.floor(cx * n), y: Math.floor(tr.my * n)}, z: top}].flatMap(({g, z}) => {
                 const x = g.x >> g.z - z, y = g.y >> g.z - z;
-                return z < dem.minzoom || tried.has(`${z}/${x}/${y}`) || outside(dem, z, x, y) ? [] : [{z, x, y}];
+                return z < dem.minzoom || z > g.z || tried.has(`${z}/${x}/${y}`) || outside(dem, z, x, y) ? [] : [{z, x, y}];
             });
             // Where a tile fails or is empty, the level above stands in, down to the "minzoom" of the source, as in the map.
             await Promise.all(fresh.map(async ({z, x, y}) => {
@@ -1620,7 +1620,11 @@ export async function renderElement(description: MapDescription, options: Elemen
         // (The options come from the description; the center, the zoom and the bounds are those that this function worked out above.)
         const inner = {...firstViewOptions(d, {...rest, width, height, attribution}), center: (view.center as LngLatLike) ?? [0, 0], zoom: (view.zoom as number) ?? 0, bounds: fit ? fit as LngLatBoundsInput : undefined};
         checkedOptions.add(inner);
-        first = (await renderFirstView(inner)).html;
+        // (In a paragraph, the parser of HTML ends the paragraph at a `<div>`, and the first view would leave the element and cover the
+        // page. A `<span>` stays. The rule gives it the display of a `<div>`, with no specificity,
+        // and the rules of the controls, whose root is `div:where(…)`, get the root `span:where(…)`, #5321.)
+        first = (await renderFirstView(inner)).html.replace(/<style[^]*?<\/style>|<(\/?)div(?=[\s>])/g, (all, end) => end === undefined ? all.replace(/\bdiv:where\(/g, 'span:where(') : end ? '</span' : '<span data-map-jr-block=""');
+        first = `<style data-map-jr-ssr=""${d.nonce ? ` nonce="${quote(d.nonce)}"` : ''}>:where([data-map-jr-block]){display:block}map-jr-marker:not(:defined),map-jr-popup:not(:defined){display:none}</style>${first}`;
     } catch (cause) {
         console.error(`[map-jr-gl] E40826 renderElement(): the server render failed, and the element has no first view. The map draws in the browser. The cause: ${(cause as Error)?.message ?? cause}`);
     }

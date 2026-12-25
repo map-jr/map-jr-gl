@@ -2,7 +2,7 @@
 // camera on the page, which must agree with the GLSL of the same file.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {flatName, flatY, flats, globeStops} from '../../src/geo/geo.ts';
+import {flatName, flatY, flats, globeStops, mercX, mercY} from '../../src/geo/geo.ts';
 import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 import {PROJECTIONS, of as builtIn} from '../../src/geo/reproject.ts';
 import {addProjection} from '../../src/page/projection-stubs.ts';
@@ -193,3 +193,22 @@ for (const name of names) {
         assert.ok(b[0] < 10 && b[2] > 10 && b[1] < 48 && b[3] > 48 && b[2] - b[0] < 80, `the bounds are ${b}`);
     });
 }
+
+test('reproject: a very large view has a tile for each place of the ground, and their count is bounded (#5266)', () => {
+    for (const name of ['equal-earth', 'equirectangular']) for (const [zoom, pitch] of [[5.45, 0], [5.45, 50]]) {
+        const tr = transform(name, [0, 0], 0);
+        tr.width = 3840; tr.height = 2160;
+        tr.set([10, 40], zoom, 0, pitch);
+        const tiles = tr.tileCover(0, 14, 256, true), keys = new Set(tiles.map(t => t.key)), missing: string[] = [];
+        assert.ok(tiles.length > 160 && tiles.length <= 3 * 3840 * 2160 / 256 ** 2, `${name}: ${tiles.length} tiles`);
+        for (let i = 0; i <= 24; i++) for (let j = 0; j <= 24; j++) {
+            const x = tr.width * i / 24, y = tr.height * j / 24, [lng, lat] = tr.unproject(x, y), [px, py] = tr.project(lng, lat);
+            // (A pixel outside the world gives a place that is drawn elsewhere.)
+            if (Math.hypot(px - x, py - y) > 0.5 || Math.abs(lat) > 85) continue;
+            let z = 0;
+            while (z <= 14 && !keys.has(`${z}/${Math.floor(mercX(lng) * 2 ** z)}/${Math.floor(mercY(lat) * 2 ** z)}`)) z++;
+            if (z > 14) missing.push(`${x},${y}`);
+        }
+        assert.deepEqual(missing, [], `${name}, pitch ${pitch}`);
+    }
+});

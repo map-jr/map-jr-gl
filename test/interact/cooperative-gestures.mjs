@@ -115,6 +115,10 @@ export default async function cooperativeGestures({page, mode}) {
     // #4001: with cooperativeGestures, a two-finger flick glides when the fingers lift apart (the first lift ends the pan and
     // takes the inertia, as in MapLibre GL JS), and as far as a one-finger flick of the same speed without it, and not farther.
     // The flick moves 20 px every 40 ms for 12 steps (500 px/s, paced to absolute times so that a slow CDP call does not slow it).
+    // The glide follows from the times at which the last moves and the release reach the page, and on the macOS runner they come
+    // late or in bunches. So only a flick whose last three moves came 15 to 75 ms apart, with a frame at most 60 ms after the last
+    // one, counts. When three of eight flicks do not come in time, the check prints SKIP with the times. The times are those of
+    // the page, so a flick in time that does not glide fails the check (#4929).
     const flickName = '[main] maplibre-compat: cooperativeGestures: a two-finger flick whose fingers lift 100 ms apart glides, about as far as a one-finger flick of the same speed and not farther (#4001)';
     if (mode === 'main' && browserName !== 'chromium') skip(flickName, noCDP);
     if (mode === 'main' && browserName === 'chromium') {
@@ -127,7 +131,10 @@ export default async function cooperativeGestures({page, mode}) {
                 const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [0, 0], zoom: 3, cooperativeGestures: gated});
                 await new Promise(r => m.once('load', r));
                 await new Promise(r => setTimeout(r, 600));
-                window.flick = {m, el};
+                const moves = [];
+                window.flick = {m, el, moves};
+                document.addEventListener('touchmove', window.flick.move = () => { moves.push(performance.now()); }, true);
+                document.addEventListener('touchend', window.flick.up = () => { window.flick.end ??= new Promise(r => requestAnimationFrame(() => r(performance.now()))); }, true);
             }, gated);
             const start = await page.evaluate(() => window.flick.m.getCenter().lng);
             const at = i => fingers === 1 ? [{id: 0, x: 250 + i * 20, y: 300}] : [{id: 0, x: 250 + i * 20, y: 280}, {id: 1, x: 250 + i * 20, y: 320}];
@@ -139,13 +146,23 @@ export default async function cooperativeGestures({page, mode}) {
             await page.waitForTimeout(2000);
             // (The drag is 240 px at zoom 3, where 360 degrees are 4096 px: what the center moved beyond it is the glide.)
             const px = Math.abs(await page.evaluate(() => window.flick.m.getCenter().lng) - start) * 4096 / 360 - 240;
-            await page.evaluate(() => { window.flick.m.remove(); window.flick.el.remove(); window.flick = undefined; });
-            return px;
+            const times = await page.evaluate(async () => {
+                const f = window.flick, last = f.moves.slice(-3), end = await Promise.race([f.end, 0]);
+                document.removeEventListener('touchmove', f.move, true); document.removeEventListener('touchend', f.up, true);
+                f.m.remove(); f.el.remove(); window.flick = undefined;
+                return [last[1] - last[0], last[2] - last[1], end - last[2]].map(Math.round);
+            });
+            return {px, times, inTime: times[0] >= 15 && times[0] <= 75 && times[1] >= 15 && times[1] <= 75 && times[2] <= 60};
         };
-        const mean = async (...args) => { const runs = []; for (let i = 0; i < 3; i++) runs.push(await glide(...args)); return runs.reduce((a, b) => a + b) / runs.length; };
-        const one = await mean(1, 0, false), two = await mean(2, 100, true);
+        const mean = async (...args) => {
+            const runs = [], seen = [];
+            for (let i = 0; i < 8 && runs.length < 3; i++) { const r = await glide(...args); seen.push(r.times.join('/')); if (r.inTime) runs.push(r.px); }
+            return {px: runs.reduce((a, b) => a + b, 0) / runs.length, late: runs.length < 3, seen: seen.join(' ')};
+        };
+        const one = await mean(1, 0, false), two = one.late ? one : await mean(2, 100, true);
         await cdp.detach();
-        check(flickName, two > 1.5 && two < one * 1.3 + 1, `one finger ${one.toFixed(1)} px, two fingers 100 ms apart ${two.toFixed(1)} px`);
+        if (one.late || two.late) skip(flickName, `the touch events of this runner come too late or in bunches for inertia: ms between the last three moves and to the frame after the release ${two.seen} (#4929)`);
+        else check(flickName, two.px > 1.5 && two.px < one.px * 1.3 + 1, `one finger ${one.px.toFixed(1)} px, two fingers 100 ms apart ${two.px.toFixed(1)} px (ms ${one.seen}, ${two.seen})`);
     }
     // #3849: with cooperativeGestures, a finger that lands on a control counts toward the two fingers: two fingers, one on
     // the zoom-in button, move the map, and their touchmove is defaultPrevented. One finger that starts on the button

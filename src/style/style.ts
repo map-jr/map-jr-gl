@@ -437,12 +437,12 @@ export interface LayerAnimation {
  * Values that a feature decides, texts, and lists of another length change at once. Gives the end of the last one (0 for none).
  * `clock` gives the time of a frame (the time of `setNow` of the compat entry while it is frozen; #3141).
  */
-export function transition(l: CompiledLayer, json: LayerJSON, was: CompiledLayer, root: {duration?: number; delay?: number} | undefined, now: number, clock = () => performance.now()): number {
+export function transition(l: CompiledLayer, json: LayerJSON, was: CompiledLayer, root: {duration?: number; delay?: number} | undefined, now: number, clock = () => performance.now(), spec = SPEC[l.type]): number {
     let last = 0;
     if (was.type !== l.type) return last;
     for (const k in l.p) {
-        const [name, kind] = SPEC[l.type][k], from = was.p[k], to = l.p[k];
-        if (kind === 'raw' || kind === 'discrete' || from.dd || to.dd) continue;
+        const [name, kind] = spec[k], from = was.p[k], to = l.p[k];
+        if (!from || kind === 'raw' || kind === 'discrete' || from.dd || to.dd) continue;
         // (A value that did not change keeps the transition that it is in.)
         if (l.paint[name] === was.paint[name]) { if ((from as any).end > now) { l.p[k] = from; last = Math.max(last, (from as any).end); } continue; }
         const o = {duration: 300, delay: 0, ...root, ...json.paint?.[name + '-transition']}, begin = now + (+o.delay || 0), span = +o.duration || 0, end = begin + span;
@@ -461,5 +461,22 @@ export function transition(l: CompiledLayer, json: LayerJSON, was: CompiledLayer
         }} as Prop;
     }
     return last;
+}
+
+/** The values of the `light` of a style that have a transition. (An ambient value that is not set has no default: it changes at once.) */
+const LIGHT: Record<string, [string, PropKind, any]> = {color: ['color', 'color', '#fff'], position: ['position', 'string', [1.15, 210, 30]], intensity: ['intensity', 'number', 0.5],
+    ambientColor: ['ambient-color', 'color', undefined], ambientIntensity: ['ambient-intensity', 'number', undefined]};
+/** The light of a style as a layer, whose values move to those of a new style over their transition, as in MapLibre GL JS (#5272). */
+export function compileLight(light: any): CompiledLayer {
+    const p: Record<string, Prop> = {}, paint: Record<string, string> = {};
+    for (const k in LIGHT) { const [name, kind, def] = LIGHT[k], v = light?.[name] ?? def; if (v != null) { p[k] = compileProp(v, kind, def); paint[name] = JSON.stringify(v); } }
+    return {type: 'light', p, paint} as unknown as CompiledLayer;
+}
+export const lightTransition = (l: CompiledLayer, light: unknown, was: CompiledLayer, root: {duration?: number; delay?: number} | undefined, now: number, clock: () => number) => transition(l, {paint: light} as LayerJSON, was, root, now, clock, LIGHT);
+/** The `light` of a style with the values of this moment for those of `l` that are in a transition. */
+export function lightNow(light: any, l: CompiledLayer, zoom: number) {
+    const out = {...light};
+    for (const k in l.p) if ('end' in l.p[k]) { const v = l.p[k].eval(zoom) as any; out[LIGHT[k][0]] = LIGHT[k][1] === 'color' ? v.map((c: number, i: number) => i < 3 ? Math.min(255, c * 255) : c) : v; }
+    return out;
 }
 

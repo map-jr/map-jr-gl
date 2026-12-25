@@ -1416,10 +1416,13 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     const watchPage = () => {
         watcher ??= new MutationObserver(records => { if (records.some(r => r.type === 'childList')) watchPage(); paint(); });
         watcher.disconnect();
-        for (let e: Element | null = box; e; e = e.parentElement) watcher.observe(e, {attributes: true, childList: e !== box});
-        // (The chain of parents stops at a shadow root or a fragment, whose children are watched too.)
-        const root = box.getRootNode();
-        if (root.nodeType === 11) watcher.observe(root, {childList: true});
+        // (The chain of parents stops at a shadow root or a fragment, whose children are watched too. It goes on at the host of a shadow root, #5321.)
+        for (let e: Element | null | undefined = box; e;) {
+            watcher.observe(e, {attributes: true, childList: e !== box});
+            const up: ParentNode | null = e.parentNode;
+            if (up?.nodeType === 11) watcher.observe(up, {childList: true});
+            e = e.parentElement ?? (up as ShadowRoot | null)?.host;
+        }
         if (!box.isConnected) watcher.observe(box.ownerDocument, {childList: true, subtree: true});
     };
     const scheme = (d: Given) => {
@@ -1455,7 +1458,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // reported yet, and `wanted` the last view that the application set itself, until the map
     // follows another one, with the maps that have reported it since.
     const me = Symbol(), seen = new globalThis.Map<symbol, number>();
-    let count = 0, follows: Mark[] = [], wanted = spec.view, wantedBy = new Set<symbol>();
+    // `last`: the number of the last report of a movement of this map itself, and `led`: the map has taken a view of another map since.
+    let count = 0, follows: Mark[] = [], wanted = spec.view, wantedBy = new Set<symbol>(), last = 0, led = false;
     const report = (view: View) => {
         reported.push(view); run++;
         if (reported.length > 60) reported.shift();
@@ -1463,6 +1467,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         // (Frozen: Vue makes no proxy of it.)
         const mark: Mark = Object.freeze({by: me, n: ++count, view, from: follows[i]});
         follows = follows.slice(i + 1);
+        if (!mark.from) { last = count; led = false; }
         for (const v of [view, copy]) { ours.add(v); Object.defineProperty(v.center, MARK, {value: mark}); }
         return copy;
     };
@@ -1480,7 +1485,10 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         fed ||= echo;
         if (same(wanted, mark.view)) wantedBy.add(by);
         for (const m of [mark, from]) seen.set(m.by, Math.max(m.n, seen.get(m.by) ?? 0));
-        if (!echo && !same(view, viewOf())) { follows = [...follows.slice(-59), from]; wanted = undefined; map.jumpTo(view); }
+        // (Two maps that moved at the same time took the view of each other. The application has the last of these views, so the map that
+        // reported it goes back to it, #5207. A report that follows another view (`mark.from`) moves no map, so this ends.)
+        const back = led && by === me && n === last;
+        if ((!echo || back) && !same(view, viewOf())) { follows = [...follows.slice(-59), from]; wanted = undefined; led = !back; map.jumpTo(view); }
         return true;
     };
     const waiting = new Set<() => void>(); // the promises of `once` that wait for an event
@@ -1601,15 +1609,11 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         if (d.started) send('end');
         drag = undefined;
         if (d.started) { if (!now.cursor) map.setCursor(''); hover(); }
-        // (The map sends no click for a press that a listener took: a release without a drag is a click of the map.)
-        else if (e?.type === 'mouseup' || e?.type === 'touchend') {
-            map.fire('click', {point: e.point, lngLat: e.lngLat, originalEvent: e.originalEvent, preventDefault() {}, defaultPrevented: false});
-            // (The map does not see this tap, so a second tap near it within 300 ms zooms in here, as a double tap does elsewhere.)
-            if (e.type === 'touchend' && e.point) {
-                const t = Date.now();
-                if (tapped && t - tapped.t < 300 && Math.hypot(e.point.x - tapped.x, e.point.y - tapped.y) < 30) { tapped = undefined; if (map.doubleClickZoom.isEnabled()) map.easeTo({zoom: map.getZoom() + 1, aroundPoint: [e.point.x, e.point.y], duration: 300}); }
-                else tapped = {t, x: e.point.x, y: e.point.y};
-            }
+        // (The map fires the click of this tap and takes no double tap from it, so a second tap near it within 500 ms zooms in here, as a double tap does elsewhere.)
+        else if (e?.type === 'touchend' && e.point) {
+            const t = Date.now();
+            if (tapped && t - tapped.t < 500 && Math.hypot(e.point.x - tapped.x, e.point.y - tapped.y) < 30) { tapped = undefined; if (map.doubleClickZoom.isEnabled()) map.easeTo({zoom: map.getZoom() + 1, aroundPoint: [e.point.x, e.point.y], duration: 300}); }
+            else tapped = {t, x: e.point.x, y: e.point.y};
         }
     };
     const pressed = (e: any) => {

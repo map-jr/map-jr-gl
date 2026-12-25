@@ -4,7 +4,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {compileLayer} from '../../src/style/style.ts';
 import {buildTile, tessellate} from '../../src/tiles/tile.ts';
-import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
+import {prepareGeoJSON, prepareSource, sliceGeoJSON} from '../../src/tiles/geojson.ts';
 import {fourNumbers} from './building-vertices.ts';
 
 test('fill-extrusion-pattern: the walls carry the distance along the ring', () => {
@@ -31,4 +31,16 @@ test('fill-extrusion-pattern: the walls carry the distance along the ring', () =
         assert.equal(spans[w][0], w ? spans[w - 1][1] : 0);
         assert.ok(Math.abs(spans[w][1] - spans[w][0] - spans[w][2]) < 1e-3);
     }
+});
+
+test('fill-extrusion-pattern: a ring that the tile cuts starts at its first point that is left, as in MapLibre GL JS (#5274)', () => {
+    // A square around the corner of four tiles, with no buffer: each tile has one corner of it.
+    const square = [[-0.2, -0.2], [-0.2, 0.2], [0.2, 0.2], [0.2, -0.2], [-0.2, -0.2]];
+    const ring = (x: number, y: number) => {
+        const c: number[] = [];
+        Object.values(sliceGeoJSON(prepareSource({type: 'Polygon', coordinates: [square]}, {buffer: 0}), 8, x, y))[0].features[0].geometry(4096, c, []);
+        // (Each point as the side of the tile that it is on, or `c` for the corner of the square.)
+        return Array.from({length: c.length / 2}, (_, i) => [c[i * 2], c[i * 2 + 1]]).map(([a, b]) => (a % 4096 ? 'c' : a ? 'e' : 'w') + (b % 4096 ? 'c' : b ? 's' : 'n')).join(' ');
+    };
+    assert.deepEqual([ring(127, 128), ring(127, 127), ring(128, 127), ring(128, 128)], ['cc cn en ec', 'cs cc ec es', 'wc cc cs ws', 'cn cc wc wn']);
 });

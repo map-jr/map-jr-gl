@@ -381,7 +381,7 @@ const scenarios = [
             const v = camValues('pan', f); delete v.panGap;
             return {values: {add, ...v}};
         }})),
-    {id: 'geojson', name: 'GeoJSON setData', note: '10,000 points, new data in every frame for 3 s (#878)', measures: [['add', 'addSource to idle', 'ms', 0], ['fps', 'Frames per second during the updates', 'fps', 1], ['calls', 'setData calls per second', '/s', 1], ['worst', 'Worst frame gap', 'ms', 0], ['after', 'Last setData to idle', 'ms', 0]],
+    {id: 'geojson', name: 'GeoJSON setData', note: '10,000 points, new data in every frame for 3 s (#878); the map stands still, so it draws only when new data is ready', measures: [['add', 'addSource to idle', 'ms', 0], ['fps', 'Rate of updates: pictures with new data per second (not dropped frames)', '/s', 1], ['calls', 'setData calls per second', '/s', 1], ['worst', 'Worst frame gap', 'ms', 0], ['after', 'Last setData to idle', 'ms', 0]],
         async run(lib) {
             const {map, ids} = await loaded(lib), sets = [0, 1, 2, 3].map(i => points(10000, i + 1));
             const a0 = performance.now(), armed = nextIdle(map);

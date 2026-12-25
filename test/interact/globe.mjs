@@ -250,6 +250,25 @@ export default async function globe({page, mode, workerCan}) {
         }, mode);
         check(`[${mode}] fill-extrusion-opacity for each feature: the building of 0.2 is light and not dark, the one of 1 is solid (#2760)`,
             ddOpacity.faint[0] > 200 && ddOpacity.faint[1] > 130 && ddOpacity.faint[1] < 240 && ddOpacity.solid[0] > 150 && ddOpacity.solid[1] < 60, JSON.stringify(ddOpacity));
+        // #5279: on a tilted globe, a query of the whole view finds the icons without text that MapLibre GL JS finds, and none behind the horizon.
+        const beyond = await page.evaluate(async renderer => {
+            const ids = async lib => {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:800px;height:600px'})), features = [];
+                for (let lng = -90; lng <= 90; lng += 6) for (let lat = -46; lat <= 84; lat += 5) features.push({type: 'Feature', properties: {n: `${lng}/${lat}`}, geometry: {type: 'Point', coordinates: [lng, lat]}});
+                const m = new mod.Map({container: el, ...lib === 'ml' ? {} : {renderer}, center: [0, 20], zoom: 2, pitch: 60, attributionControl: false, fadeDuration: 0, style: {version: 8, projection: {type: 'globe'},
+                    sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features}}}, layers: [{id: 'p', type: 'symbol', source: 'p', layout: {'icon-image': 'dot', 'icon-allow-overlap': true}}]}});
+                m.once('style.load', () => { m.addImage('dot', {width: 12, height: 12, data: new Uint8Array(576).fill(200)}); });
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+                const found = (await m.queryRenderedFeatures({layers: ['p']})).map(f => f.properties.n).sort();
+                m.remove(); el.remove();
+                return found;
+            };
+            const ml = await ids('ml'), ours = await ids('ours');
+            return {ml: ml.length, ours: ours.length, same: ml.join() === ours.join(), more: ours.filter(n => !ml.includes(n)).length};
+        }, mode);
+        check(`[${mode}] a tilted globe: queryRenderedFeatures finds the icons that MapLibre GL JS finds, and none behind the horizon (#5279)`, beyond.ml > 50 && beyond.same, JSON.stringify(beyond));
         // On the globe at a pitch, queryRenderedFeatures finds an icon moved by `icon-translate` where it is drawn: the point
         // moved in tile units, as in MapLibre GL JS (#1822). The place of a move in screen pixels is 27 pixels further down.
         // An icon on the ground (`icon-pitch-alignment: map`) is drawn at the same moved anchor; it stayed at the anchor (#4653).
@@ -723,6 +742,24 @@ export default async function globe({page, mode, workerCan}) {
             await own.close();
             check(`[${mode}] importScriptInWorkers runs its script in tile workers that started before the code of projections loaded and have no map yet (#5156)`,
                 late.started === late.all && late.imported === 1 && late.script === 'ran', JSON.stringify(late));
+        }
+        // When the library's own file for projections does not load, importScriptInWorkers rejects with the message about that
+        // file, and does not blame the script of the user, which has not run (#5321).
+        {
+            const own = await browser.newPage({viewport: {width: 600, height: 400}});
+            await own.route('**/blank-5321.html', r => r.fulfill({contentType: 'text/html', body: '<!doctype html><div id="map" style="width:400px;height:300px"></div>'}));
+            await own.route('**/map-jr-gl-worker-crs*.js*', r => r.fulfill({status: 404, body: ''}));
+            await own.goto(`${origin}/blank-5321.html`);
+            const said = await own.evaluate(async mode => {
+                const {createMap, importScriptInWorkers} = await import('/dist/map-jr-gl.dev.js');
+                const map = createMap('map', {renderer: mode, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                await new Promise(r => map.state.subscribe(s => s.loaded, v => v && r()));
+                const run = code => importScriptInWorkers(URL.createObjectURL(new Blob([code], {type: 'text/javascript'}))).then(() => 'ran', e => String(e.message));
+                return run('self.setProjectionHandler(() => null);');
+            }, mode).catch(e => String(e));
+            await own.close();
+            check(`[${mode}] importScriptInWorkers names the file of the library that did not load, and not the script of the user (#5321)`,
+                said.startsWith('[map-jr-gl] E31846 ') && said.includes('worker-crs') && !said.includes('E71729'), said);
         }
         // A projection of addProjection without a tile grid (#2825), Mollweide in meters with the radius of proj4, on a page
         // of its own (the registry is per page). The map renders in the mode that it asks for: in a worker, the handler of a

@@ -401,8 +401,10 @@ export class GeolocateControl extends Evented implements Control {
     private failed(map: Map, err: {code: number; message: string}) {
         if (this.map !== map) return;
         this.fire('error', {code: err.code, message: err.message});
-        // (`onError` of the main API gets it. MapLibre GL JS fires it on the control only, #5456.)
-        if (isMain(map)) map.fire('error', {error: new Error(err.message)});
+        // (`onError` of the main API gets it. MapLibre GL JS fires it on the control only, #5456. A browser can leave the message empty.)
+        if (!isMain(map)) return;
+        const error = err.message ? new Error(err.message) : new Error(`[map-jr-gl] E95321 geolocate(): the browser gave no position (code ${err.code}). Check that the location service of the device is on, and try again.`);
+        map.fire('error', {error: Object.assign(error, {cause: err})});
     }
     private follow(map: Map, p: GeolocationPosition) {
         const {longitude: x, latitude: y, accuracy} = p.coords, o = this.options;

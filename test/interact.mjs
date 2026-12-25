@@ -13,7 +13,7 @@ import {browser, check, shared, tally, only, renderers, openDemo, moves} from '.
 import {workerRenders} from './launch.mjs';
 
 // The areas that run in each renderer, in this order. A new check goes into the area of its feature.
-const areas = ['drawing', 'globe', 'camera-events', 'demo-map', 'images', 'gestures', 'geojson', 'events', 'requests',
+const areas = ['drawing', 'globe', 'globe-drawing', 'camera-events', 'demo-map', 'images', 'gestures', 'geojson', 'events', 'requests',
     'lost-context', 'queries', 'terrain', 'label-queries', 'compat-api', 'lines-patterns', 'style-and-errors', 'raster',
     'worker-fallback', 'compat-warnings', 'terrain-queries', 'cooperative-gestures', 'controls', 'compat-projection',
     'compat-controls', 'compat-camera', 'popups-markers', 'elevation-and-hash'];

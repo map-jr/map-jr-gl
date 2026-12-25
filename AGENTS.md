@@ -21,7 +21,9 @@ The package contains its documentation as markdown, so you read the version that
 - `node_modules/@map-jr/map-jr-gl/docs/reference/` has every option, method, event and type.
 - `node_modules/@map-jr/map-jr-gl/docs/examples/` has complete examples.
 - `node_modules/@map-jr/map-jr-gl/docs/migrate/maplibre-differences.md` lists each difference from MapLibre GL JS.
-- The same pages are at `https://map-jr.org/raw/<path>.md`, and `https://map-jr.org/llms.txt` lists them.
+- The same pages are at `https://map-jr.org/raw/<path>.md`, and `https://map-jr.org/llms.txt` lists them. Add `.react`,
+  `.vue`, `.nuxt`, `.svelte`, `.main`, `.compat` or `.element` before `.md` for the code of one form only, such as
+  `https://map-jr.org/raw/guide/data.react.md`.
 
 ## Migrate from MapLibre GL JS
 

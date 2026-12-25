@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {compileLayer} from '../../src/style/style.ts';
 import {LINE_THIN, LINE_VERTEX, buildTile, tessellate, toGL} from '../../src/tiles/tile.ts';
+import type {TileLayers} from '../../src/tiles/tile.ts';
 import {layerRules} from '../../src/engine/rules.ts';
 
 const bytes = new Uint8Array(readFileSync(new URL('../fixtures/14-4823-6160.pbf', import.meta.url)));
@@ -32,5 +33,17 @@ test('line distance: a line that gets dashes needs new tiles, and a change of it
         const line = toGL(buildTile(bytes, 14, [compileLayer(road('a', {'line-dasharray': none}))!], false)).tile.layers.a as {thin?: boolean};
         assert.equal(line.thin, undefined);
         assert.equal(rules({'line-dasharray': none}), rules({'line-dasharray': [2, 1]}));
+    }
+});
+
+test('line distance: a polygon ring with a gradient has the dashes of one without it, and the first color of the gradient (#5317)', () => {
+    const ring: TileLayers = {road: {features: [{type: 3, properties: {}, geometry(_extent: number, coords: number[], ringEnds: number[]) { coords.push(1000, 2000, 3000, 2500, 3000, 1500); ringEnds.push(3); return 1; }} as any]}};
+    const of = (paint: object) => tessellate(buildTile(ring, 14, [compileLayer({id: 'l', type: 'line', source: 's', 'source-layer': 'road', paint: {'line-width': 12, 'line-dasharray': [2, 1], ...paint}} as any)!], false).layers.l) as any;
+    const gradient = {'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, '#000', 1, '#888']};
+    for (const paint of [{}, {'line-offset': 10}]) {
+        const plain = of(paint), g = of({...paint, ...gradient});
+        assert.deepEqual(g.v, plain.v);
+        assert.deepEqual(g.gain, plain.gain);
+        assert.ok(g.color.every((c: number, i: number) => c === (i % 4 === 3 ? 255 : 0)), 'line-progress is 0');
     }
 });

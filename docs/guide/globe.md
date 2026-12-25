@@ -637,13 +637,16 @@ export default function Globe() {
   zoom="1.5"
   attribution-compact
   style="height: 500px"
-></map-jr>
+>
+  <map-jr-marker lng-lat="-74.0,40.7"></map-jr-marker>
+  <map-jr-marker lng-lat="36.8,-1.3"></map-jr-marker>
+  <map-jr-marker lng-lat="139.7,35.7"></map-jr-marker>
+</map-jr>
 <button data-center="-74.0,40.7">New York</button>
 <button data-center="36.8,-1.3">Nairobi</button>
 <button data-center="139.7,35.7">Tokyo</button>
 <script type="module">
   import '@map-jr/map-jr-gl/element';
-  import {defaultPin} from '@map-jr/map-jr-gl';
   import {globe, navigation} from '@map-jr/map-jr-gl/controls';
 
   const map = document.getElementById('map');
@@ -652,9 +655,6 @@ export default function Globe() {
 
   for (const button of document.querySelectorAll('button[data-center]')) {
     const center = button.dataset.center.split(',').map(Number);
-    map.addEventListener('map-ready', () =>
-      map.map.overlay(defaultPin(), {lngLat: center, anchor: 'bottom'}),
-    );
     button.addEventListener('click', () =>
       map.map.moveTo({center, duration: 2000}),
     );
