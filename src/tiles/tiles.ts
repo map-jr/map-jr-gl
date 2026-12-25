@@ -49,7 +49,7 @@ export interface ElevationTile { width: number; height: number; pixels: Uint8Arr
 export interface ImageRequest { id: number; url: string }
 export interface ImageTile extends TileFetchState { image: ImageBitmap | null }
 /** `overscaled`: for a tile of the deepest level of its source, the zoom of the map that the tile is built for. */
-export interface TileRequest { id: number; source: string; url: string; z: number; overscaled: number | false; /** The tile: zoom, x and y, for `within` and `distance`. */ at?: [number, number, number]; /** `url` is that of this ancestor (zoom, x and y) of the tile `at`, whose features are cut to the tile (see `standIn` in engine.ts). */ cut?: [number, number, number]; /** Built again after a change of the style: the bytes that the builder has are good. */ again?: boolean; /** The `ETag` of the built tile that an expired tile is fetched again for: a response with the same `ETag` is not parsed or built again (see `TileIR.unchanged`). */ etag?: string; /** The map draws icons from buffers of the tile (see `IconBatch`). */ direct?: boolean; /** For a vector source, the `maxZoom` of the map: an over-zoomed tile cuts its lines where MapLibre GL JS cuts the tile (see `slices` in tile.ts). */ maxZoom?: number;
+export interface TileRequest { id: number; source: string; url: string; z: number; overscaled: number | false; /** See `buildTile`. */ high?: number; /** The tile: zoom, x and y, for `within` and `distance`. */ at?: [number, number, number]; /** `url` is that of this ancestor (zoom, x and y) of the tile `at`, whose features are cut to the tile (see `standIn` in engine.ts). */ cut?: [number, number, number]; /** Built again after a change of the style: the bytes that the builder has are good. */ again?: boolean; /** The `ETag` of the built tile that an expired tile is fetched again for: a response with the same `ETag` is not parsed or built again (see `TileIR.unchanged`). */ etag?: string; /** The map draws icons from buffers of the tile (see `IconBatch`). */ direct?: boolean; /** For a vector source, the `maxZoom` of the map: an over-zoomed tile cuts its lines where MapLibre GL JS cuts the tile (see `slices` in tile.ts). */ maxZoom?: number;
     /** For a vector source with roof shapes: the URLs of the tiles around the tile of `url`, by cell (see `gather` in roof-shapes.ts), null outside the world. */ near?: (string | null)[];
     /** The map can show the globe: fills and lines are cut along a grid (see subdivide.ts). */ globe?: GlobeBuild;
     /**
@@ -300,7 +300,7 @@ export class TileBuilder {
             if (changed && !layers.some(L => Object.hasOwn(data, L.sourceLayer ?? GEOJSON_LAYER) && data[L.sourceLayer ?? GEOJSON_LAYER]?.features.some(f => changed.has(`${L.sourceLayer ?? ''}|${f.id}`)))) return {layers: {}, labels: Object.create(null), same: true};
         }
         const seed = this.seeds[req.source];
-        return buildTile(data, req.z, layers, req.overscaled, this.states.f, this.templates, req.direct, req.maxZoom, seed && req.at ? {name: seed, at: req.at} : undefined);
+        return buildTile(data, req.z, layers, req.overscaled, this.states.f, this.templates, req.direct, req.maxZoom, seed && req.at ? {name: seed, at: req.at} : undefined, req.high);
     }
     async loadIR(req: TileRequest): Promise<TileIR> {
         if (this.geo) await this.geo;

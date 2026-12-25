@@ -1152,7 +1152,8 @@ export class Engine {
             for (const l of this.layers) { const was = olds.get(l.id); if (was) this.transitionEnd = Math.max(this.transitionEnd, transition(l, json.get(l.id)!, was, style.transition, at, this.clockFn)); }
         }
         this.anim?.restyle.call(this);
-        this.zoomBuilt = new Set(this.layers.filter(l => l.type === 'fill-extrusion' && Object.values(l.p).some((p: any) => p?.dd && p.zoom)).map(l => l.source));
+        const built = (of: (p: CompiledLayer['p']) => any[]) => new Set(this.layers.filter(l => l.type === 'fill-extrusion' && of(l.p).some(p => p?.dd && p.zoom)).map(l => l.source));
+        this.zoomBuilt = built(Object.values); this.highBuilt = built(p => [p.height, p.base]);
         this.imageSources = Object.keys(style.sources).filter(name => /^raster/.test(style.sources[name].type) && this.layers.some(l => l.source === name && l.visible));
         if (style.sprite && style.sprite !== this.spriteUrl) {
             this.spriteUrl = style.sprite;
@@ -2209,10 +2210,11 @@ export class Engine {
      * The zoom that a tile is built for: its own level. A tile of the deepest level of its source also serves each
      * zoom past that level. The standard 3D buildings layer gives a height that depends on the zoom and on the feature
      * (it grows from 0 between zoom 15 and 15.05), so such a tile is built for the zoom of the map, and built again when
-     * the zoom has changed and is still.
+     * the zoom has changed and is still. A tile below the deepest level is built again for such a height too, and only its
+     * heights are found at the zoom of the map (`TileRequest.high`, #5259).
      */
     private buildZoom(source: string, id: TileID) {
-        return id.z >= this.style.sources[source].maxzoom ? Math.max(id.z, this.zoomBuilt.has(source) ? this.tr.zoom : Math.floor(this.tr.zoom)) : id.z;
+        return id.z >= this.style.sources[source].maxzoom ? Math.max(id.z, this.zoomBuilt.has(source) ? this.tr.zoom : Math.floor(this.tr.zoom)) : this.highBuilt.has(source) ? Math.max(id.z, this.tr.zoom) : id.z;
     }
     /**
      * The request to build a tile. A tile of the deepest level of its source is shown at each higher zoom also. It has
@@ -2220,7 +2222,7 @@ export class Engine {
      * the map comes to another whole zoom. (A city has thousands of labels that show only from zoom 17.)
      */
     private build(req: number, source: string, id: TileID, t: TileState, /** A build of some layers for the zoom that the tile has (see `rebuildState`). */ same?: boolean, /** The expired tile asks for its own URL, not for the ancestor that it was cut from (see `rebuild`). */ own?: boolean): TileRequest {
-        const src = this.style.sources[source], band = same ? t.band! : t.band = this.buildZoom(source, id);
+        const src = this.style.sources[source], band = same ? t.band! : t.band = this.buildZoom(source, id), deepest = id.z >= src.maxzoom;
         // (`z` is the level of the tile, and `overscaled` the zoom that its style is found at. A tile built for a zoom between
         // two levels, of a source with a 3D buildings layer (see `buildZoom`), keeps its level as `z`: its labels are sized
         // and spaced from the two, #2964.)
@@ -2230,7 +2232,7 @@ export class Engine {
         // (A vector source with roof shapes: the URLs of the tiles around, for the frame of a building that the edge of a tile cuts, #3814.)
         const near = src.type === 'vector' && this.style.layers?.some(l => l.source === source && l.type === 'fill-extrusion' && (l.layout?.['fill-extrusion-roof-shape'] ?? 'flat') !== 'flat')
             ? Array.from({length: 9}, (_, c) => { const x = ((f[1] + Math.floor(c / 3) - 1) % n + n) % n, y = f[2] + c % 3 - 1; return y < 0 || y >= n || this.outside(src, f[0], x, y) ? null : tileURL(src, f[0], x, y, this.dpr, this.tr?.proj.c?.tileMatrixSet); }) : undefined;
-        return {id: req, source, url: tileURL(src, f[0], f[1], f[2], this.dpr, this.tr?.proj.c?.tileMatrixSet), cut, near, at: [id.z, id.x, id.y], z: id.z, overscaled: band >= src.maxzoom && band, maxZoom: src.type === 'vector' ? this.tr?.maxZoom : undefined, direct: true, globe: this.globeWait || this.tr?.globeStops ? globeBuild(id, Math.max(id.z, band)) : undefined};
+        return {id: req, source, url: tileURL(src, f[0], f[1], f[2], this.dpr, this.tr?.proj.c?.tileMatrixSet), cut, near, at: [id.z, id.x, id.y], z: id.z, overscaled: deepest && band, high: deepest ? undefined : band, maxZoom: src.type === 'vector' ? this.tr?.maxZoom : undefined, direct: true, globe: this.globeWait || this.tr?.globeStops ? globeBuild(id, deepest ? band : id.z) : undefined};
     }
     /** The tile is outside the `bounds` of the source: it is empty, and the map does not request it (also for the tiles around a tile, for roof shapes). */
     private outside(src: ResolvedStyle["sources"][string], z: number, x: number, y: number) {
@@ -2242,6 +2244,7 @@ export class Engine {
      * A vector tile of a `sparse` source that the server does not have is built from its nearest ancestor that the server
      * has, cut to the area of the tile, at the zoom of the tile, as MapLibre GL JS cuts it (`_loadFromNearestAncestor`).
      * Its filters, lines, labels and queries are then those of its own zoom. The ancestor is drawn in its place meanwhile.
+    private highBuilt = new Set<string | undefined>();
      */
     private standIn(source: string, id: TileID, key: string, t: TileState, from: [number, number, number], backend?: number, expires?: number) {
         if (t.band === undefined || t.rebuilding || t.from?.join() === from.join()) return t.rebuilding;

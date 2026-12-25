@@ -307,7 +307,7 @@ export const batchedLayer = (p: CompiledLayer['p'], zs: number) => !p.sortKey.dd
 /** Whether an icon of a layer of `batchedLayer` goes to the buffers of the tile: an icon without text of a point feature, that may overlap, does not fit text and has no halo. */
 export const batchedIcon = (ic: NonNullable<LabelSrc['icon']>, text: string, along: boolean) => !text && !along && !ic.area && ic.overlap && ic.fit === 'none' && !(ic.haloWidth > 0 && ic.halo[3] > 0);
 
-export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: CompiledLayer[], overscaled: number | false, states?: MapStates['f'], templates?: Record<string, string[]>, /** Icons that need no place among the labels go to `icons` (see `IconBatch`). */ direct?: boolean, /** For a vector source, the `maxZoom` of the map (see `slices`). */ maxZoom?: number, /** For a vector source with `geometrySeed`: the name of the property, and the tile (zoom, x and y). See `seedParts`. */ seed?: {name: string; at: number[]}): TileIR {
+export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: CompiledLayer[], overscaled: number | false, states?: MapStates['f'], templates?: Record<string, string[]>, /** Icons that need no place among the labels go to `icons` (see `IconBatch`). */ direct?: boolean, /** For a vector source, the `maxZoom` of the map (see `slices`). */ maxZoom?: number, /** For a vector source with `geometrySeed`: the name of the property, and the tile (zoom, x and y). See `seedParts`. */ seed?: {name: string; at: number[]}, /** The zoom that the heights of buildings are found at, when it is not that of the tile (see `buildZoom` in the engine). */ high?: number): TileIR {
     const vt: TileLayers = data instanceof Uint8Array ? decodeVectorTile(data) : data;
     // The geometry of each feature that a layer draws, read once for the tile. Every feature is read into the same two
     // lists, and its geometry is a range of them: two lists of its own for each feature were about a fourth of what the
@@ -673,7 +673,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 // (A ring of a polygon has no progress, as in MapLibre GL JS: it takes the first color of the gradient, and its dashes are those of a line without one.)
                 if (progress) progress.push(f.properties.mapbox_clip_start ?? 0, f.type === 3 ? 0 : f.properties.mapbox_clip_end ?? 1);
                 // (As in MapLibre GL JS, a negative height or base is 0.)
-                if (extrude) heights.push(lift ? 1 : Math.max(0, p.height.eval(zs, f))), bases.push(lift ? 0 : Math.max(0, p.base.eval(zs, f)));
+                if (extrude) heights.push(lift ? 1 : Math.max(0, p.height.eval(high ?? zs, f))), bases.push(lift ? 0 : Math.max(0, p.base.eval(high ?? zs, f)));
                 // fill-extrusion-roof-height: NaN when the style does not set it (the height then follows the pitch of the shape), -1
                 // when the shader takes it from the layer (see `RoofMesh`), else the value for this feature in meters.
                 if (shaped) { shapes.push(shape); dirs.push(p.roofDirection.eval(zs, f)); rhs.push(!rhSet ? NaN : rhLive ? -1 : Math.max(0, p.roofHeight.eval(zs, f))); outlines.push((f.whole ?? f).outline); }
