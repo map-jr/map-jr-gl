@@ -104,6 +104,64 @@ export default async function labelQueries({page, mode, workerCan}) {
         check(`[${mode}] maplibre-compat: the idle after a jumpTo that follows the first answer of a query has the labels of the new view, and it comes once (#5278)`,
             r.first === 'idle' && r.labels.length === 8 && r.labels.every(l => l === true) && Object.values(r.idles).every(n => n === 1) && (mode === 'main' || r.was === (workerCan ? 'worker' : 'main') && r.now === 'main' && r.moved.join() === 'idle,tilted'), JSON.stringify(r));
     }
+    // With the engine on this thread, a `jumpTo` or an `easeTo` in a `render` listener runs in the middle of a frame, and that frame
+    // sent an `idle` of the view before with the number of the new command (#5297). The `idle` after it now comes after a frame of the
+    // new view, once. A map whose camera jumps in each frame from its start still gets `load` and `idle` (#4477).
+    {
+        const r = await page.evaluate(async renderer => {
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.js'), main = await import('/dist/map-jr-gl.js'), out = {};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}}, layers: [{id: 'c', type: 'circle', source: 'p'}]};
+            const options = {container: el, renderer, center: [0, 0], zoom: 5, maxPitch: 85, attributionControl: false, style};
+            const wait = ms => new Promise(r => setTimeout(r, ms)), until = async done => { for (const end = performance.now() + 15000; !done() && performance.now() < end;) await wait(20); };
+            for (const entry of ['main', 'compat']) {
+                let on, jump, ease, frame, pitch, remove, now, n = 0;
+                if (entry === 'compat') {
+                    const m = new compat.Map(options);
+                    on = (type, f) => { m.on(type, f); return () => m.off(type, f); };
+                    jump = p => m.jumpTo({pitch: p}); ease = p => m.easeTo({pitch: p, duration: 300}); frame = () => m.triggerRepaint();
+                    pitch = () => m.getPitch(); remove = () => m.remove(); now = () => m.renderer;
+                } else {
+                    const m = main.createMap(el, {style, renderer, initialView: {center: [0, 0], zoom: 5}, maxPitch: 85, attribution: false});
+                    on = (type, f) => m.listen(type, f);
+                    jump = p => m.moveTo({pitch: p}); ease = p => m.moveTo({pitch: p, duration: 300}); frame = () => m.setFeatureState({source: 'p', id: 1}, {n: n++});
+                    pitch = () => m.state.get().view.pitch; remove = () => m.destroy(); now = () => m.state.get().renderer;
+                }
+                let first = 0;
+                const offFirst = on('idle', () => first++);
+                await until(() => first);
+                await wait(700); offFirst();
+                // Draws one frame, moves the camera in its `render`, and notes each `idle` after that: whether a frame of the new view
+                // came before it, and whether the camera is where the move ends.
+                const after = async (move, to) => {
+                    let moved = false, frames = 0;
+                    const idles = [];
+                    const offRender = on('render', () => { if (moved) frames++; else { moved = true; move(to); } });
+                    const offIdle = on('idle', () => { if (moved) idles.push(frames > 0 && Math.abs(pitch() - to) < 0.01); });
+                    frame();
+                    await until(() => idles.length);
+                    await wait(700); offRender(); offIdle();
+                    return idles.join();
+                };
+                const got = out[entry] = {first: first > 0, renderer: now(), jumps: []};
+                for (const p of [50, 0, 40, 10, 30]) got.jumps.push(await after(jump, p));
+                got.same = await after(jump, 30);
+                got.ease = await after(ease, 45);
+                remove();
+            }
+            // A jump in each `render` from the start of the map.
+            const m = new compat.Map(options);
+            let loaded = false, idle = false;
+            m.on('load', () => loaded = true); m.on('idle', () => idle = true);
+            m.on('render', () => m.jumpTo({bearing: m.getBearing() + 1}));
+            await until(() => loaded && idle);
+            out.jumping = [loaded, idle];
+            m.remove(); el.remove();
+            return out;
+        }, mode);
+        check(`[${mode}] the idle after a jumpTo or an easeTo in a render listener is of the new view and comes once, and a map that jumps in each frame gets its first idle (#5297)`,
+            [r.main, r.compat].every(e => e.first && e.renderer === (workerCan ? mode : 'main') && [...e.jumps, e.same, e.ease].every(i => i === 'true')) && r.jumping.every(Boolean), JSON.stringify(r));
+    }
     // `idle` comes after changed data is drawn, not before. With the engine on the main thread, a listener can read the
     // canvas in the event: it must show the new picture. A source is not loaded directly after its data changed.
     if (mode === 'main') {
