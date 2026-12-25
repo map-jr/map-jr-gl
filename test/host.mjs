@@ -10503,7 +10503,7 @@ for (const [build, file] of [['the development build, and the file of the checks
 // build puts the text back, for a warning and for an error, once for all workers and maps (#5354).
 for (const [name, file, short] of [['the development build', 'map-jr-gl.dev.js'], ['the development build of the compat entry', 'map-jr-gl-maplibre-compat.dev.js'], ['the standalone file', 'map-jr-gl-standalone.js'], ['the production build', 'map-jr-gl.js', true]]) for (const renderer of ['worker', 'main']) {
     const page = await browser.newPage({viewport: {width: 600, height: 400}}), warned = [];
-    page.on('console', m => { if (/ E(2148|14587) /.test(m.text())) warned.push(m.text()); });
+    page.on('console', m => { if (/ E(2148|14587|4069) /.test(m.text())) warned.push(m.text()); });
     await page.route(/\/gone\//, route => route.fulfill({status: 403, body: ''}));
     try {
         await page.goto(`${origin}/style.json`);
@@ -10514,6 +10514,7 @@ for (const [name, file, short] of [['the development build', 'map-jr-gl.dev.js']
             const style = {version: 8, sources: {
                 p: {type: 'geojson', data: {type: 'FeatureCollection', features: [...Array(50).keys()].map(point)}},
                 gone: {type: 'vector', tiles: [location.origin + '/gone/{z}/{x}/{y}.pbf'], maxzoom: 4},
+                tiny: {type: 'raster', tiles: [location.origin + '/none/{z}/{x}/{y}.png'], tileSize: 32},
             }, layers: [
                 {id: 'c', type: 'circle', source: 'p', paint: {'circle-radius': ['interpolat', ['linear'], ['get', 'n'], 0, 1, 50, 9]}},
                 {id: 'g', type: 'line', source: 'gone', 'source-layer': 'x'},
@@ -10529,10 +10530,12 @@ for (const [name, file, short] of [['the development build', 'map-jr-gl.dev.js']
             return errors;
         }, [file, renderer])).filter(m => !m.includes(' E1748 '));
         const op = short ? '[map-jr-gl] E2148 https://map-jr.org/e/2148 op="interpolat"' : '[map-jr-gl] E2148 Unsupported expression "interpolat"';
+        // (The engine worker wrote this one to its own console, in the short form in each build, #5441.)
+        const size = short ? '[map-jr-gl] E4069 https://map-jr.org/e/4069 source="tiny" tileSize="32" minTileSize=64' : '[map-jr-gl] E4069 The source "tiny": a "tileSize" of 32 counts as 64. Give the size in pixels of the tiles of the source, for example 256 or 512.';
         const tile = short ? /^\[map-jr-gl\] E2106 https:\/\/map-jr\.org\/e\/2106 source="gone" E1163 https:\/\/map-jr\.org\/e\/1163 what="tile" url="http[^"]+\.pbf" reason="HTTP 403"/
             : /^\[map-jr-gl\] E2106 The source "gone": E1163 the request for the tile http\S+\.pbf failed: HTTP 403/;
-        check(`${name}, renderer "${renderer}": a warning and an error of a worker print ${short ? 'the code, the link and the values' : 'their text with the values'}, and the warning prints once for two maps (#5354)`,
-            warned.length === 1 && warned[0] === op && errors.length > 0 && errors.every(m => tile.test(m)), JSON.stringify({warned, errors: errors.slice(0, 3)}));
+        check(`${name}, renderer "${renderer}": a warning and an error of a worker print ${short ? 'the code, the link and the values' : 'their text with the values'}, and each warning prints once for two maps (#5354, #5441)`,
+            warned.length === 2 && warned.includes(op) && warned.includes(size) && errors.length > 0 && errors.every(m => tile.test(m)), JSON.stringify({warned, errors: errors.slice(0, 3)}));
     } catch (e) { check(`${name}, renderer "${renderer}": the messages of a worker: the test run was completed`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }

@@ -104,9 +104,9 @@ export function conic(type: string): Flat {
 /**
  * Makes in an engine worker the projection `flat` of the style that the page sent (see `flatOf`) with the projection
  * handler of the workers (projection-handler.ts). It throws when it cannot: the engine then moves to the main thread
- * (worker.ts).
+ * (worker.ts). `warnOnce` is that of expr.ts, which the page does not load with this file.
  */
-export function flatIn({name, pre, glsl, d}: NonNullable<ResolvedStyle['flat']>, handler: ((definition: string) => ProjectionConverter) | null) {
+export function flatIn({name, pre, glsl, d}: NonNullable<ResolvedStyle['flat']>, handler: ((definition: string) => ProjectionConverter) | null, warnOnce: (msg: string) => void) {
     if (!handler) throw new Error(`the projection "${name}" has a "definition", but the workers have no projection handler. Call importScriptInWorkers() with a script that calls self.setProjectionHandler()`);
     let converter;
     try { converter = handler(d!); } catch (err) { throw new Error(`the projection handler of the workers failed for the projection "${name}" (${(err as Error)?.message})`); }
@@ -115,7 +115,7 @@ export function flatIn({name, pre, glsl, d}: NonNullable<ResolvedStyle['flat']>,
     const at = badPoint(converter);
     if (at) {
         const [longitude, latitude] = at, projection = JSON.stringify(name);
-        console.error(`[map-jr-gl] E5114 addProjection(): forward() of the converter that the projection handler of the workers made for the projection ${projection} does not give two finite numbers at the longitude ${longitude} and the latitude ${latitude}. Check the script of importScriptInWorkers() that calls self.setProjectionHandler(). The map draws on the main thread.`);
+        warnOnce(`E5114 addProjection(): forward() of the converter that the projection handler of the workers made for the projection ${projection} does not give two finite numbers at the longitude ${longitude} and the latitude ${latitude}. Check the script of importScriptInWorkers() that calls self.setProjectionHandler(). The map draws on the main thread.`);
         throw new Error(`the projection handler of the workers gives no finite numbers for the projection "${name}"`);
     }
     flats.set(name, {...flatOf({name, projection: converter, glsl: '', definition: d}), pre, glsl});

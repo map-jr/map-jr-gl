@@ -570,8 +570,6 @@ export class Engine {
     private placeCost = 0;
     /** The placement that runs in slices while the camera moves, until it ends. */
     private placeJob: PlaceJob | null = null;
-    /** Whether the map has warned that the text of a view does not fit in the glyph atlas (#3046). */
-    private toldGlyphsFull = false;
     /**
      * The `resets` of the atlas and the camera of the last placement from an empty atlas that did not fit (see `placeAgain`).
      * An atlas that has been emptied since does not hold the glyphs of that view, also when a placement while the camera
@@ -786,14 +784,11 @@ export class Engine {
     /** The atlas keeps the glyphs of the view of `job`, and the text that needs more waits (see `keep` of the atlas). */
     private fitted(job: PlaceJob) {
         this.atlas.keep = true; this.fittedCamera = this.atlas.resets + '|' + job.camera;
-        if (!this.toldGlyphsFull) {
-            this.toldGlyphsFull = true;
-            // E3046: The text of every label that the map places at one time must fit in one glyph atlas of 2048 × 2048
-            // pixels. A glyph has the same size in the atlas at each "text-size". Text with many different characters, or
-            // a font with tall glyphs, can need more. The map then shows the labels that come first in the order of
-            // placement, and leaves out the labels after them, also their icons.
-            console.warn('[map-jr-gl] E3046 The text of the labels in this view needs more glyphs than the glyph atlas holds (2048 × 2048 pixels), so some labels are not shown. Show fewer labels at this zoom, with "minzoom" or a "filter" on the symbol layers, or zoom in.');
-        }
+        // E3046: The text of every label that the map places at one time must fit in one glyph atlas of 2048 × 2048
+        // pixels. A glyph has the same size in the atlas at each "text-size". Text with many different characters, or
+        // a font with tall glyphs, can need more. The map then shows the labels that come first in the order of
+        // placement, and leaves out the labels after them, also their icons.
+        warnOnce('E3046 The text of the labels in this view needs more glyphs than the glyph atlas holds (2048 × 2048 pixels), so some labels are not shown. Show fewer labels at this zoom, with "minzoom" or a "filter" on the symbol layers, or zoom in.');
     }
 
     /** The deepest loaded elevation tile at or above a position, and its zoom. */
@@ -1068,9 +1063,6 @@ export class Engine {
      * `data`: the data of the GeoJSON sources that are new or changed. Without it (at the start), the sources of `style`
      * carry their data. The engine does not keep the data: the tile workers have it.
      */
-    /** The sources with `encoding: 'custom'` whose factors got the message of `setStyle`. */
-    /** The sources that were warned about: E590 by name, and E4069 by a space and the name. */
-    private toldEncoding = new Set<string>();
     /** The `turn` of the last whole style that the page sent (see `imagemissing`). */
     private styleTurn?: number;
 
@@ -1085,12 +1077,12 @@ export class Engine {
         // TileJSON as they are. When one is not a finite number, the source and its contours are read as `mapbox`.
         for (const [name, src] of Object.entries(style.sources)) {
             // (The tile cover takes a `tileSize` below 64 as 64; #4069.)
-            if (!(src.tileSize >= MIN_TILE_SIZE) && !this.toldEncoding.has(' ' + name)) { this.toldEncoding.add(' ' + name); console.warn(`[map-jr-gl] E4069 The source "${name}": a "tileSize" of ${JSON.stringify(src.tileSize)} counts as ${MIN_TILE_SIZE}. Give the size in pixels of the tiles of the source, for example 256 or 512.`); }
+            if (!(src.tileSize >= MIN_TILE_SIZE)) warnOnce(`E4069 The source "${name}": a "tileSize" of ${JSON.stringify(src.tileSize)} counts as ${MIN_TILE_SIZE}. Give the size in pixels of the tiles of the source, for example 256 or 512.`);
             const bad = (e?: string | number[]) => typeof e == 'object' && !e.every(Number.isFinite);
             if (src.contour && bad(src.contour.encoding)) src.contour.encoding = 'mapbox';
             if (!bad(src.encoding)) continue;
             src.encoding = 'mapbox';
-            if (!this.toldEncoding.has(name)) { this.toldEncoding.add(name); console.warn(`[map-jr-gl] E590 The source "${name}": "redFactor", "greenFactor", "blueFactor" and "baseShift" of the encoding "custom" must be finite numbers. The source is read with the encoding "mapbox". Write a number for each one, or leave it out for its default (1, 1, 1 and 0).`); }
+            warnOnce(`E590 The source "${name}": "redFactor", "greenFactor", "blueFactor" and "baseShift" of the encoding "custom" must be finite numbers. The source is read with the encoding "mapbox". Write a number for each one, or leave it out for its default (1, 1, 1 and 0).`);
         }
         // The globe (#463): the stops say at which zooms the projection draws it. Its code loads with the first style
         // that needs it (a part of the worker, `map-jr-gl-worker-globe.js`, or a chunk for the engine on the main
