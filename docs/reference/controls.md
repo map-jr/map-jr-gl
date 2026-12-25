@@ -76,7 +76,7 @@ With `trackUserLocation: true`, the map shows the position as a blue dot and fol
 the map stops following, and the dot keeps moving. A click on the button follows the position again.
 
 The map fires `geolocate` for each position. When the user denies the permission, `onError` of the description receives
-the error:
+an error whose `cause` has the `code` 1:
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';

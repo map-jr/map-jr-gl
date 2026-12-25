@@ -142,17 +142,21 @@ export default async function compatControls({page, mode}) {
         const denied = await page.evaluate(async () => {
             const {createMap} = await import('/dist/map-jr-gl.js'), {geolocate} = await import('/dist/controls.js');
             const real = Object.getOwnPropertyDescriptor(Navigator.prototype, 'geolocation'), errors = [];
-            Object.defineProperty(navigator, 'geolocation', {configurable: true, value: {getCurrentPosition: (ok, fail) => setTimeout(() => fail({code: 1, message: 'denied'}), 0)}});
+            Object.defineProperty(navigator, 'geolocation', {configurable: true, value: {getCurrentPosition: (ok, fail) => setTimeout(() => fail(errors.length ? {code: 2, message: ''} : {code: 1, message: 'denied'}), 0)}});
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
-            const map = createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, renderer: 'main', attribution: false, controls: [geolocate()], onError: e => errors.push(e.message)});
+            const map = createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, renderer: 'main', attribution: false, controls: [geolocate()], onError: e => errors.push([e.message, e.cause?.code])});
             for (let i = 0; i < 100 && !el.querySelector('.map-jr-ctrl-geolocate'); i++) await new Promise(r => setTimeout(r, 50));
-            el.querySelector('.map-jr-ctrl-geolocate')?.click();
-            await new Promise(r => setTimeout(r, 200));
+            // (The second click: no position, and a browser that gives no message for it, #5321.)
+            for (const n of [1, 2]) {
+                el.querySelector('.map-jr-ctrl-geolocate')?.click();
+                for (let i = 0; i < 100 && errors.length < n; i++) await new Promise(r => setTimeout(r, 20));
+            }
             map.destroy(); el.remove();
             if (real) delete navigator.geolocation;
             return errors;
         });
-        check('[main] geolocate() of the main API: a denied location goes to onError (#5456)', denied.join() === 'denied', JSON.stringify(denied));
+        check('[main] geolocate() of the main API: a denied location goes to onError (#5456), with the error of the browser as its cause, and never with an empty message (#5321)',
+            denied.length === 2 && denied[0].join() === 'denied,1' && /^\[map-jr-gl\] E5321 /.test(denied[1][0]) && denied[1][1] === 2, JSON.stringify(denied));
         // Without `trackUserLocation`, the position of a click shows the dot and the accuracy circle, as in MapLibre GL JS (#5446).
         const once = {};
         for (const lib of ['ml', 'jr']) once[lib] = await page.evaluate(async lib => {
