@@ -513,6 +513,11 @@ export default async function drawing({page, mode}) {
         };
         try {
             const out = {none: await read()};
+            // A base above the height draws the walls from the inside, also with a base for each feature (#5257).
+            const heights = (base, height) => { m.setPaintProperty('x', 'fill-extrusion-base', base); m.setPaintProperty('x', 'fill-extrusion-height', height); };
+            heights(800000, 100000); out.inside = [await read()];
+            heights(['coalesce', ['get', 'none'], 800000], 100000); out.inside.push(await read());
+            heights(0, 800000);
             m.setLight({'ambient-color': '#0000ff', 'ambient-intensity': 0.9, intensity: 0.3}); out.both = await read();
             // `fill-extrusion-ambient-occlusion-wall-intensity` and `-wall-radius` take the ambient light from the foot of the
             // wall (#5192). The two rows are near the foot, below the rows of the other readings.
@@ -524,6 +529,8 @@ export default async function drawing({page, mode}) {
     const nearColors = (a, b, by = 2) => a?.flat().every((v, i) => Math.abs(v - b.flat()[i]) <= by);
     check(`[${mode}] light: ambient-color and ambient-intensity color the roof and the walls of a building as in MapLibre GL JS (#5191)`,
         nearColors(ambient.none, [[135, 135, 135], [102, 102, 102]]) && nearColors(ambient.both, [[41, 41, 163], [20, 20, 142]]), JSON.stringify(ambient));
+    check(`[${mode}] fill-extrusion: a building with a base above its height has walls, as in MapLibre GL JS (#5257)`,
+        [0, 1].every(i => nearColors(ambient.inside?.[i], [[68, 68, 68], [135, 135, 135]])), JSON.stringify(ambient.inside ?? ambient));
     check(`[${mode}] fill-extrusion-ambient-occlusion-wall-*: the foot of a wall is darker, and its top and the roof are not, as in MapLibre GL JS (#5192)`,
         nearColors(ambient.foot, [[41, 41, 163], [20, 20, 142], [20, 20, 91], [20, 20, 51]], 5), JSON.stringify(ambient.foot ?? ambient));
 

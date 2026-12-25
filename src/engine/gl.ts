@@ -534,7 +534,7 @@ void main() {
 #endif
   float base = t > 0.5 ? other : max(a_v.z, 0.0), height = t > 0.5 ? max(a_v.z, 0.0) : other, z = a_v.z;
   // (The height and the base of the layer, when the tile has 1 and 0 for them: see Batch.lift.)
-  if (u_hb.x > 0.5) { height = u_hb.y; base = min(u_hb.z, height); z = roof || t > 0.5 ? height : base; }
+  if (u_hb.x > 0.5) { height = u_hb.y; base = u_hb.z; z = roof || t > 0.5 ? height : base; }
   // fill-extrusion-roof-shape: the roof lies inside fill-extrusion-height. A vertex of a roof, or of the top of a wall
   // under it, is lower than the height by the roof height times (1 - a_rs.x). The roof height is a_rs.y, or
   // fill-extrusion-roof-height of the layer (u_rh) clamped to the height of the building, -1 - a_rs.y (as in the draft
