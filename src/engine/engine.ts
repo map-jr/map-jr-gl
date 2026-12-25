@@ -472,6 +472,8 @@ export class Engine {
     private wentIdle = false;
     /** Whether an `idle` has gone to the page. A first `idle` that a command of the page canceled in its task (`send` below) is owed to it (#4543). */
     private idleSent = false;
+    /** The count of the commands `jump` and `ease`. */
+    private cameraCalls = 0;
     /** When the previous frame began (performance.now()). */
     private lastFrameAt = 0;
     /** The time of `setNow` of the compat entry: the animations and transitions take it in place of `performance.now()` (#3141). It is on the scale of `performance.now()` of the engine: the engine turns the `Date.now()` time of the command into it (#4523). */
@@ -1434,6 +1436,7 @@ export class Engine {
         // about a state from before its last command.)
         const seq = (c as {seq?: number}).seq;
         if (seq) this.seq = seq;
+        if (c.type === 'jump' || c.type === 'ease') this.cameraCalls++;
         switch (c.type) {
             case 'resize':
                 if (sameSize) {
@@ -2545,6 +2548,8 @@ export class Engine {
     // A frame has one time, the time at its start, as in MapLibre GL JS: the camera of a follow and the live point that it
     // follows are placed at it (#4512). The time of `requestAnimationFrame` is earlier by the callbacks that ran before this one.
     private frame() {
+        // (With the engine on the page, a listener of an event of this frame can jump or start an ease: see `moved` below.)
+        const calls = this.cameraCalls;
         const tr = this.tr, frameNo = ++this.frameNo, began = performance.now(), now = began, skipPre = this.skipPreFrame, frozen = this.frozen, clockAt = frozen ?? began;
         if (this.terrainPart && !this.terrainCode && this.renderer.linked('terrain')) this.terrainCode = this.terrainPart;
         this.skipPreFrame = false;
@@ -3224,7 +3229,11 @@ export class Engine {
         // and a timer of 100 ms then sent `idle` about 100 ms after the frame (#3901). (Nor does it ask for an animation
         // frame: in WebKit, one that waits runs before the message of the page that came in the same frame, and about one
         // frame in six was lost while the page called `triggerRepaint()` in each of its frames; #3172.)
-        if (idle && !this.wasIdle) {
+        // (A listener has moved the camera: this frame is of the view before, and its `idle` would carry the number of the
+        // new command, so the page would take it for the new view, #5297. The first `idle` still goes, as `load` must come
+        // while the page jumps in each frame, #4477; another one follows for the new view.)
+        const moved = this.cameraCalls !== calls;
+        if (idle && !this.wasIdle && !(moved && this.idleSent)) {
             // The fallback fonts of the scripts on the map are looked up for every font of the labels, at every zoom, before a
             // zoom needs them, in tasks after `idle` and only while the map stays idle (#4532).
             setTimeout(() => {
@@ -3240,7 +3249,7 @@ export class Engine {
             // (The pictures of the ground out of view are for a movement that comes back: a map at rest for 10 s gives their memory back, #5140.)
             clearTimeout(this.restTimer);
             if (this.terrainCode) this.restTimer = setTimeout(() => { if (this.wasIdle && !this.lost) this.terrainCode!.freeUnseen.call(this.renderer); }, 10000);
-            if (typeof document !== 'undefined' && !this.inResize) { this.idleSent = this.rest = true; this.emit({type: 'idle', seq: this.seq}); }
+            if (typeof document !== 'undefined' && !this.inResize) { this.idleSent = true; this.rest = !moved; this.emit({type: 'idle', seq: this.seq}); }
             else {
                 const seq = this.seq;
                 const send = this.idleSend = () => { if (this.idleSend === send) { this.idleSend = undefined; if (this.wasIdle && seq === this.seq) { this.idleSent = this.rest = true; this.emit({type: 'idle', seq}); } } };
@@ -3261,7 +3270,7 @@ export class Engine {
         // software, each would ask for the next, and a map at rest would draw without end; #971.)
         if (began - this.lastFrameAt > 100 && !skipPre) this.extraFrame();
         this.lastFrameAt = began;
-        this.wasIdle = idle;
+        this.wasIdle = idle && !moved;
         const st = this.stats, end = performance.now();
         // (The code of the queries also starts to load after the second frame, so that the first query of a busy main thread does not wait for the three requests in a row; #2342.)
         if (++st.frames === 2 && !this.partsSent.has('query')) this.needQueries().catch(() => {});
