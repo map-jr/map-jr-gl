@@ -1282,7 +1282,7 @@ for (const renderer of renderers) {
             return message;
         }, renderer);
         check(noDemName,
-            (renderer === 'worker' ? noDem === '[map-jr-gl] E11214 https://map-jr.org/e/11214' : noDem.startsWith('[map-jr-gl] E11214 queryElevation()') && noDem.includes('raster-dem')), noDem);
+            noDem.startsWith('[map-jr-gl] E11214 queryElevation()') && noDem.includes('raster-dem'), noDem);
         }
 
         // #1213: the option `source` of queryElevation reads the named raster-dem source, and an unknown one rejects.
@@ -1301,7 +1301,7 @@ for (const renderer of renderers) {
             return out;
         }, renderer);
         check(namedName,
-            named[0] === 1000 && named[1] === 2000 && (renderer === 'worker' ? named[2] === '[map-jr-gl] E1214 https://map-jr.org/e/1214 source="none"' : String(named[2]).includes('"none"')), JSON.stringify(named));
+            named[0] === 1000 && named[1] === 2000 && String(named[2]).startsWith('[map-jr-gl] E1214 queryElevation()') && named[2].includes('"none"'), JSON.stringify(named));
         }
 
         // #4435: the standalone queryElevation of the main entry works on a page with a map: it reads the protocol that
@@ -2503,7 +2503,7 @@ for (const renderer of renderers) {
             return errs;
         }, renderer).catch(e => [{message: String(e)}]);
         check(`[${renderer}] a PMTiles archive on a server that ignores Range gives the error E277 to onError, not a TypeError (#2863)`,
-            noRange.some(e => /E277 .*t2863\/a\.pmtiles.*megabytes=70/.test(e.message) && e.sourceId === 'pm') && !noRange.some(e => /TypeError|is not a function/.test(e.message)) && !errors.length, JSON.stringify({noRange, ranges: ranges2863.slice(0, 4), errors}));
+            noRange.some(e => /E277 PMTiles .*t2863\/a\.pmtiles: .*\(70 MB\)/.test(e.message) && e.sourceId === 'pm') && !noRange.some(e => /TypeError|is not a function/.test(e.message)) && !errors.length, JSON.stringify({noRange, ranges: ranges2863.slice(0, 4), errors}));
         await page.unroute(/\/t2863\//);
 
         // 3d. Two maps with one `extend` object whose source has its data at a URL: both load it.

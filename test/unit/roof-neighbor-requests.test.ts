@@ -7,6 +7,8 @@ import {PortBackend, serveTiles, TileBuilder, type TileRequest} from '../../src/
 import {roofs} from '../../src/tiles/tile.ts';
 import * as code from '../../src/tiles/roof-shapes.ts';
 
+// (The page side of a tile worker reads `__DEV__`, which the build defines.)
+(globalThis as any).__DEV__ = false;
 roofs.code = code;
 const varint = (n: number) => { const o: number[] = []; for (; n > 127; n = Math.floor(n / 128)) o.push(n % 128 | 128); o.push(n); return o; };
 const field = (tag: number, wire: number, ...body: number[]) => [...varint(tag << 3 | wire), ...(wire === 2 ? varint(body.length) : []), ...body];
