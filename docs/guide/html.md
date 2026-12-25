@@ -11,7 +11,7 @@ This page is complete. Save it as an HTML file and open it in a browser.
 <meta charset="utf-8" />
 <script
   type="module"
-  src="https://unpkg.com/@map-jr/map-jr-gl@0.16.0/dist/element.js"
+  src="https://unpkg.com/@map-jr/map-jr-gl@0.17.0/dist/element.js"
 ></script>
 
 <map-jr
@@ -46,7 +46,7 @@ Set the properties `data` and `layers` of the element from a script. The map the
   style="height: 400px"
 ></map-jr>
 <script type="module">
-  import 'https://unpkg.com/@map-jr/map-jr-gl@0.16.0/dist/element.js';
+  import 'https://unpkg.com/@map-jr/map-jr-gl@0.17.0/dist/element.js';
 
   const map = document.getElementById('map');
   map.data = {

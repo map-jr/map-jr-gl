@@ -8,7 +8,7 @@ check that it contains no code of those projects without the notice that their l
 
 | Project | Version | License | Where the source comes from |
 |---|---|---|---|
-| MapLibre GL JS | 6.21.0 | BSD-3-Clause | `node_modules/maplibre-gl/src` after `pnpm install` (test files removed) |
+| MapLibre GL JS | 6.23.1 | BSD-3-Clause | `node_modules/maplibre-gl/src` after `pnpm install` (test files removed) |
 | supercluster | 9.1.0 | ISC | `npm pack supercluster@9.1.0`, file `index.js` |
 | kdbush | 4.1.0 | ISC | `npm pack kdbush@4.1.0`, file `index.js` (supercluster uses it) |
 | maplibre-contour | 0.2.0 | BSD-3-Clause | `npm pack maplibre-contour@0.2.0`, folder `src` (test files removed) and `dist/index.mjs` |
@@ -59,6 +59,36 @@ them. The table has the version that the last scan used, and the scan for a rele
 project and changes the table. The version of MapLibre GL JS is the one in `package.json` (`maplibre-gl`), which is the
 version that `test/conformance` and the docs compare with. When a project of `ACKNOWLEDGEMENTS.md` is not in the table,
 add it.
+
+## Result of 2026-12-25
+
+The scan ran for the release 0.17.0 on `main` at the commit `8f1cdbf9`, with 44,696 lines of TypeScript in `src/` and
+78,913 lines in the source of MapLibre GL JS 6.23.1 (test files and `.d.ts` files left out). The other projects were
+supercluster 9.1.0, kdbush 4.1.0, maplibre-contour 0.2.0 and geojson-vt 5.0.4, each the latest version. The draft
+maplibre/maplibre-gl-js#9213 was not compared, because the session that ran the scan could not read that repository
+on GitHub.
+
+- **jscpd** (25 tokens) found 12 clones between `src/` and the other projects. They are the clones of 2026-12-21 at
+  their new lines. The longest has 94 tokens (`compat-types.ts:398-415`, the `StyleImageInterface` type).
+- **`scripts/similarity-scan.mjs`** found 137 runs of at least 40 tokens. The longest run has 212 tokens (`IDEO_BREAK`,
+  `src/labels/text.ts:182`, copied and acknowledged). The decisions of 2026-12-21 hold. The runs on lines that changed
+  since `v0.16.0` are these:
+
+| Tokens | Map Jr. GL | Other project | Decision |
+|---|---|---|---|
+| 44 | `src/engine/gl.ts:2010` (`u_spin`) | MapLibre `webgl/program/raster_program.ts:91-93` (`spinWeights`) | Close translation, with the factors of the saturation and the contrast beside it. The formula was in 0.16.0 too. Notice added in #5288. |
+| 45, 42 | `src/engine/animate.ts:558`, `src/tiles/query.ts:521` | MapLibre `render/subdivision.ts:130-134`, `util/util.ts:336-342` | Unrelated: the bounding box of points. |
+| 43 | `src/engine/gl.ts:1362-1364` | MapLibre `webgl/context.ts:263-266` | Unrelated: the same WebGL calls to set up a texture. |
+| 58, 52, 44, 43, 41, 40, 40 | `src/page/map.ts:5-7`, `:12-16`, `src/page/host.ts:20-23`, `src/engine/engine-query.ts:15-16`, `src/labels/placement.ts:4-8`, `src/engine/engine.ts:9-10`, `src/server.ts:23-27` | MapLibre imports | Unrelated: lists of imported names. |
+| 58, 50, 50, 43, 43, 42, 41 | `src/compat/compat-types.ts:73-93`, `src/engine/engine.ts:241`, `src/tiles/tile.ts:75-95`, `src/page/map.ts:56-79`, `src/server.ts:77-108`, `src/page/host.ts:515-550`, `:390-419` | MapLibre `ui/map.ts`, `ui/handler_manager.ts` | Unrelated: declarations of options and fields. |
+| 52, 46, 43, 40 | `src/engine/gl.ts:870`, `src/server.ts:457-458`, `src/engine/engine.ts:3193`, `src/page/mistakes.ts:176-178` | MapLibre `util/dom.ts`, `camera/project_camera.ts:72-79` | Unrelated: lists of names in strings, and an object literal. |
+
+The two tools do not compare the text of a shader inside a string of `src/`. The ambient light and the ambient occlusion
+of the extrusion program (#5280, #5287) were read next to `fill_extrusion.vertex.glsl` and
+`fill_extrusion.fragment.glsl` of MapLibre GL JS 6.23.1. They follow the method, with the same formulas in code of their
+own, and `ACKNOWLEDGEMENTS.md` names both.
+
+With the notice of #5288, no block is a copy of code without its notice.
 
 ## Result of 2026-12-21
 

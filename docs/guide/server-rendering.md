@@ -337,7 +337,7 @@ import {createServer} from 'node:http';
 import {navigation} from '@map-jr/map-jr-gl/controls';
 import {firstViewOptions, renderFirstView} from '@map-jr/map-jr-gl/server';
 
-const files = 'https://unpkg.com/@map-jr/map-jr-gl@0.16.0/dist/';
+const files = 'https://unpkg.com/@map-jr/map-jr-gl@0.17.0/dist/';
 const description = {
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
   initialView: {center: [-73.995, 40.72], zoom: 11.5},
