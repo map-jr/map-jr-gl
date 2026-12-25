@@ -745,6 +745,38 @@ export default async function queries({page, mode}) {
             ours['ring-inside'] === '' && ours['ring-edge'] === 'ring' && (ours['off-west'] === 'off') !== (ours['off-east'] === 'off') && ours['off-edge'] === '' && JSON.stringify(ours) === JSON.stringify(ml), JSON.stringify({ours, ml}));
     }
 
+    // A polygon over four tiles, whose corners turn up to 152 degrees, with an offset to each side: a query finds the line
+    // where it is drawn (`missed`: places of a grid of 4 pixels where it does not) and finds it at no more places without a
+    // line than MapLibre GL JS does (`extra`; #5318, #5319).
+    {
+        const run = (lib, offset) => page.evaluate(async ([lib, mode, offset]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:500px;height:300px'}));
+            const m = new mod.Map({container: el, renderer: mode, center: [0, 0], zoom: 6, attributionControl: false, fadeDuration: 0, pixelRatio: 1, style: {version: 8,
+                sources: {p: {type: 'geojson', data: {type: 'Polygon', coordinates: [[[-2, 0], [2, 1], [2, -1], [-2, 0]]]}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'l', type: 'line', source: 'p', paint: {'line-color': '#000', 'line-width': 6, 'line-offset': offset}}]}});
+            await new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check of a query with line-offset (#5318)')), 30000); });
+            const c = Object.assign(document.createElement('canvas'), {width: 500, height: 300}).getContext('2d', {willReadFrequently: true});
+            if (lib === 'ml') await new Promise(r => { m.once('render', () => { c.drawImage(m.getCanvas(), 0, 0); r(); }); m.triggerRepaint(); });
+            else c.drawImage(await createImageBitmap(await m.toBlob()), 0, 0);
+            const {data} = c.getImageData(0, 0, 500, 300), out = {found: 0, missed: 0, extra: 0}, asked = [];
+            for (let y = 4; y < 296; y += 4) for (let x = 4; x < 496; x += 4) {
+                // (A place at the edge of the line, with dark and light pixels around it, is not counted.)
+                let dark = 0;
+                for (let v = -2; v <= 2; v++) for (let u = -2; u <= 2; u++) if (data[((y + v) * 500 + x + u) * 4] < 250) dark++;
+                if (dark === 0 || dark === 25) asked.push(Promise.resolve(m.queryRenderedFeatures([x, y], {layers: ['l']})).then(f => { if (dark) out[f.length ? 'found' : 'missed']++; else if (f.length) out.extra++; }));
+            }
+            await Promise.all(asked);
+            m.remove(); el.remove();
+            return out;
+        }, [lib, mode, offset]);
+        const r = {};
+        for (const offset of [30, -30]) for (const lib of ['ours', 'ml']) r[lib + offset] = await run(lib, offset);
+        check(`[${mode}] queryRenderedFeatures: line-offset on a polygon over several tiles with sharp corners is found where it is drawn, and nowhere else (#5318, #5319)`,
+            [30, -30].every(o => { const q = r['ours' + o]; return q.found > 50 && q.missed <= 1 && q.extra <= Math.max(5, r['ml' + o].extra); }), JSON.stringify(r));
+    }
+
     // #2217: with line-offset, a miter join longer than 2 (line-miter-limit 4, a turn of 133 degrees, miter 2.5) moves
     // twice the offset along the miter, as MAX_OFFSET_MITER_LENGTH of MapLibre GL JS does. Before, it moved the full
     // miter, and the tip reached about 4 px farther. (The bisector of the corner lies near a diagonal of the tile, so

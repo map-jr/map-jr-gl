@@ -2,7 +2,7 @@
  * Image decoders for the server renderer, where there is no browser to decode elevation tiles: PNG, and lossless
  * WebP (VP8L), the usual format of WebP elevation tiles. Lossy WebP is not handled.
  */
-import type {Pixels} from '../tiles/exact-pixels.ts';
+import {imagePixels, type Pixels} from '../tiles/exact-pixels.ts';
 
 class Bits {
     private pos = 0; private bit = 0;
@@ -349,4 +349,16 @@ export function imageSize(bytes: Uint8Array): [number, number] | undefined {
 /** Decodes a PNG or lossless WebP image by looking at its first bytes. */
 export function decodeImage(bytes: Uint8Array): Promise<Pixels> | Pixels {
     return bytes[0] === 0x52 && bytes[1] === 0x49 ? decodeWebPLossless(bytes) : decodePNG(bytes);
+}
+
+/**
+ * The pixels of an image, on a page. A tile worker without `OffscreenCanvas` (WebKit on Windows) asks for those of an elevation tile
+ * that `decodeImage` cannot read, such as a JPEG or a lossy WebP (#4994; the part `webp` of src/engine/parts.ts). An image element
+ * reads it, because that browser has no `createImageBitmap`.
+ */
+export async function pagePixels(bytes: Uint8Array): Promise<Pixels> {
+    const image = new Image(), url = image.src = URL.createObjectURL(new Blob([bytes as BlobPart]));
+    try { await image.decode(); } finally { URL.revokeObjectURL(url); }
+    const {naturalWidth: width, naturalHeight: height} = image;
+    return {width, height, data: imagePixels(image, width, height)};
 }

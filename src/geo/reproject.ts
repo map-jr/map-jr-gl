@@ -104,9 +104,9 @@ export function conic(type: string): Flat {
 /**
  * Makes in an engine worker the projection `flat` of the style that the page sent (see `flatOf`) with the projection
  * handler of the workers (projection-handler.ts). It throws when it cannot: the engine then moves to the main thread
- * (worker.ts).
+ * (worker.ts). `warnOnce` is that of expr.ts, which the page does not load with this file.
  */
-export function flatIn({name, pre, glsl, d}: NonNullable<ResolvedStyle['flat']>, handler: ((definition: string) => ProjectionConverter) | null) {
+export function flatIn({name, pre, glsl, d}: NonNullable<ResolvedStyle['flat']>, handler: ((definition: string) => ProjectionConverter) | null, warnOnce: (msg: string) => void) {
     if (!handler) throw new Error(`the projection "${name}" has a "definition", but the workers have no projection handler. Call importScriptInWorkers() with a script that calls self.setProjectionHandler()`);
     let converter;
     try { converter = handler(d!); } catch (err) { throw new Error(`the projection handler of the workers failed for the projection "${name}" (${(err as Error)?.message})`); }
@@ -115,7 +115,7 @@ export function flatIn({name, pre, glsl, d}: NonNullable<ResolvedStyle['flat']>,
     const at = badPoint(converter);
     if (at) {
         const [longitude, latitude] = at, projection = JSON.stringify(name);
-        console.error(`[map-jr-gl] E5114 addProjection(): forward() of the converter that the projection handler of the workers made for the projection ${projection} does not give two finite numbers at the longitude ${longitude} and the latitude ${latitude}. Check the script of importScriptInWorkers() that calls self.setProjectionHandler(). The map draws on the main thread.`);
+        warnOnce(`E5114 addProjection(): forward() of the converter that the projection handler of the workers made for the projection ${projection} does not give two finite numbers at the longitude ${longitude} and the latitude ${latitude}. Check the script of importScriptInWorkers() that calls self.setProjectionHandler(). The map draws on the main thread.`);
         throw new Error(`the projection handler of the workers gives no finite numbers for the projection "${name}"`);
     }
     flats.set(name, {...flatOf({name, projection: converter, glsl: '', definition: d}), pre, glsl});
@@ -292,7 +292,7 @@ export function of(name: string, P = PROJECTIONS[name] ?? conic(name)) {
     }
 
     /** Screen pixels to the place there: degrees of longitude from the central meridian, and the latitude. */
-    function place(tr: Transform, px: number, py: number, meters = tr.elevation): V2 {
+    function place(tr: Transform, px: number, py: number, meters = tr.ground): V2 {
         const m = frame(tr).m, z = meters / EARTH, nx = px / tr.width * 2 - 1, ny = 1 - py / tr.height * 2;
         // The point of the plane under the pixel: clip x = nx · w and clip y = ny · w, two linear equations in x and y.
         const c = [0, 1, 3].map(r => m[8 + r] * z + m[12 + r]), a0 = m[0] - nx * m[3], b0 = m[4] - nx * m[7], a1 = m[1] - ny * m[3], b1 = m[5] - ny * m[7];
@@ -323,7 +323,7 @@ export function of(name: string, P = PROJECTIONS[name] ?? conic(name)) {
      */
     function screenOf(tr: Transform, lng: number, lat: number): number[] {
         if (tr.globeness < 1) return tr.mercToScreen(mercX(tr.lng + wrap(lng - tr.lng)), mercY(clamp(lat, -MAX_LAT, MAX_LAT)));
-        const c = clipOf(frame(tr), wrap(lng - cm(tr)), lat, tr.elevation / EARTH);
+        const c = clipOf(frame(tr), wrap(lng - cm(tr)), lat, tr.ground / EARTH);
         return [(c[0] / c[2] + 1) / 2 * tr.width, (1 - c[1] / c[2]) / 2 * tr.height];
     }
     function toLngLat(tr: Transform, px: number, py: number, meters?: number): V2 {
@@ -391,11 +391,11 @@ export function of(name: string, P = PROJECTIONS[name] ?? conic(name)) {
      * counts as a point of the cut. A pole of a conic projection in view makes the bounds reach it, with all longitudes,
      * as on the globe: the edges of the screen do not pass the apex of the fan.
      */
-    function bounds(tr: Transform, [x0, y0, x1, y1] = [0, 0, tr.width, tr.height]): [number, number, number, number] {
+    function bounds(tr: Transform, [x0, y0, x1, y1] = [0, 0, tr.width, tr.height], meters?: number): [number, number, number, number] {
         const N = 16, cut = cutAt(tr.globeness) / RAD;
         let west = Infinity, east = -Infinity, south = 90, north = -90;
         for (let i = 0; i <= N; i++) for (const [px, py] of [[x0 + (x1 - x0) * i / N, y0], [x0 + (x1 - x0) * i / N, y1], [x0, y0 + (y1 - y0) * i / N], [x1, y0 + (y1 - y0) * i / N]]) {
-            let [d, lat] = place(tr, px, py);
+            let [d, lat] = place(tr, px, py, meters);
             if (P.cut) lat = P.cut * Math.max(P.cut * lat, cut);
             west = Math.min(west, d); east = Math.max(east, d); south = Math.min(south, lat); north = Math.max(north, lat);
         }

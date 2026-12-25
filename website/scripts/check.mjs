@@ -1212,6 +1212,11 @@ try {
         {
             const raw = await fetch(base + '/raw/examples/query.md').then(response => response.text());
             check('/raw/examples/query.md: equals docs/examples/query.md', raw === readFileSync(new URL('../../docs/examples/query.md', import.meta.url), 'utf8'));
+            // The same page with the code of one variant (#5363). `/llms.txt` says how to form the address.
+            const one = await fetch(base + '/raw/examples/query.react.md'), text = await one.text(), labels = [...text.matchAll(/^```\w+ (?:.*)\[(.+)\]$/gm)].map(match => match[1]);
+            check('/raw/examples/query.react.md: has the code for React and no other variant', one.status === 200 && labels.length > 0 && labels.every(label => label === 'React'), `${one.status}, ${labels}`);
+            const llms = await fetch(base + '/llms.txt').then(response => response.text());
+            check('/llms.txt: names the address of a page with the code of one variant', llms.includes('/raw/guide/data.react.md'));
         }
     });
 

@@ -70,6 +70,25 @@ export default async function lostContext({page, mode, workerCan}) {
             return events;
         });
         check(`[${mode}] a lost WebGL context, compat entry: movestart, move, resize and moveend fire before webglcontextrestored (#3159)`, compat.join() === 'webglcontextlost,movestart,move,resize,moveend,webglcontextrestored', compat.join());
+        // The listeners of the page on the canvas go to the new canvas (#5443).
+        const listened = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+            const m = new mod.Map({container: el, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [0, 0], zoom: 2, attributionControl: false, renderer: 'main'});
+            await new Promise(r => m.once('load', r));
+            const old = m.getCanvas(), kept = () => { n.kept++; }, gone = () => { n.gone++; }, n = {kept: 0, gone: 0, lost: 0, restored: 0};
+            old.addEventListener('probe', kept); old.addEventListener('probe', gone);
+            m.on('webglcontextlost', () => { n.lost++; }); m.on('webglcontextrestored', () => { n.restored++; });
+            old.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
+            for (let i = 0; i < 100 && !n.restored; i++) await new Promise(r => setTimeout(r, 100));
+            old.removeEventListener('probe', gone);
+            const fresh = m.getCanvas(), replaced = fresh !== old;
+            fresh.dispatchEvent(new Event('probe')); fresh.removeEventListener('probe', kept); fresh.dispatchEvent(new Event('probe'));
+            m.remove(); el.remove();
+            return {replaced, ...n};
+        });
+        check(`[${mode}] a lost WebGL context, compat entry: the listeners of the page on getCanvas() are on the new canvas, and removeEventListener on either canvas ends them (#5443)`,
+            JSON.stringify(listened) === JSON.stringify({replaced: true, kept: 1, gone: 0, lost: 1, restored: 1}), JSON.stringify(listened));
         // A click while the map starts again reaches it: the input listens again on the new canvas at once (#4721). The page
         // clicks each few milliseconds from before the loss until the restart has ended, and counts the answers. It also clicks on
         // the new canvas at the moment it is in the page (`swap`): the clicks of the timer can all miss a fast restart, and a slow
@@ -139,6 +158,30 @@ export default async function lostContext({page, mode, workerCan}) {
             check(`[${mode}] a drag with the ${button ? 'right' : 'left'} button goes on after a lost WebGL context, and its release ends it (#4979)`,
                 kept.swapped && kept.still && !kept.moving && (button ? Math.abs(Math.abs(kept.bearing) - 80) < 1 && kept.log === 'webglcontextlost,webglcontextrestored' : Math.abs(kept.x - 300) < 2 && kept.log === 'dragstart,webglcontextlost,webglcontextrestored,dragend'), JSON.stringify(kept));
         }
+        // The turns that the old engine has not drawn before it lost the context count too (#5078): the moves and the event of the loss
+        // come in one task here, so no frame comes between them.
+        const owed = await page.evaluate(async () => {
+            const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99999'}));
+            const m = new Map({container: el, renderer: 'main', center: [0, 0], zoom: 3, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(r => m.once('load', r));
+            const old = m.getCanvas(), back = new Promise(r => m.once('webglcontextrestored', r));
+            const ev = (type, x, buttons) => m.getCanvas().dispatchEvent(new PointerEvent(type, {bubbles: true, pointerId: 7, pointerType: 'mouse', button: type === 'pointermove' ? -1 : 2, buttons, clientX: x, clientY: 150}));
+            ev('pointerdown', 200, 2);
+            for (const x of [210, 220]) { ev('pointermove', x, 2); await wait(50); }
+            for (const x of [230, 240]) ev('pointermove', x, 2);
+            old.dispatchEvent(new Event('webglcontextlost'));
+            await Promise.race([back, wait(20000)]);
+            await wait(300);
+            for (const x of [250, 260]) { ev('pointermove', x, 2); await wait(50); }
+            await wait(300);
+            ev('pointerup', 260, 0);
+            await wait(300);
+            const r = {bearing: +m.getBearing().toFixed(1), moving: m.isMoving(), swapped: m.getCanvas() !== old};
+            m.remove(); el.remove();
+            return r;
+        });
+        check(`[${mode}] a drag with the right button keeps the turns that were not drawn before the WebGL context was lost (#5078)`, owed.swapped && !owed.moving && Math.abs(Math.abs(owed.bearing) - 48) < 1, JSON.stringify(owed));
     }
 
     // A lost WebGL context during an `easeTo`: the new engine runs the animation for the time that is left, so the camera
@@ -277,5 +320,34 @@ export default async function lostContext({page, mode, workerCan}) {
         check(names[1], changing.drawn.filter(d => d.startsWith('late')).at(-1) === 'late1', JSON.stringify(changing));
         check(names[2], eight.idles.length > 0 && eight.idles.every(([drawn]) => drawn === 7) && eight.loads === 1 && changing.loads === 1, JSON.stringify(eight));
         check(names[3], changing.idles.length > 0 && changing.idles[0][1] >= 0 && changing.idles[0][1] < 5000, JSON.stringify(changing.idles));
+    }
+
+    // #5075: an image that never finishes loading does not hold the restart after a lost WebGL context: `webglcontextrestored`
+    // fires, the map draws the image that loads, and a query is answered.
+    {
+        const name = `[${mode}] a lost WebGL context: an image that never finishes loading does not keep webglcontextrestored from firing (#5075)`;
+        if (mode === 'worker' && !workerCan) skip(name, noWorkerRender);
+        else {
+            const out = await page.evaluate(async mode => {
+                const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js'), decode = HTMLImageElement.prototype.decode, workers = [];
+                const svg = name => `<svg viewBox="0 0 8 8"><rect width="8" height="8" fill="#f00" data-test="hang-5075 ${name}"/></svg>`;
+                const patched = URL.createObjectURL(new Blob([`const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { const gl = get.call(this, kind, ...rest); if (gl && /webgl/.test(kind)) self.addEventListener('message', e => { if (e.data === 'lose-5075') gl.getExtension('WEBGL_lose_context').loseContext(); }); return gl; }; importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`], {type: 'text/javascript'}));
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:99999'}));
+                const m = new Map({container: el, renderer: mode, center: [0, 0], zoom: 3, attributionControl: false, ...mode === 'worker' && {createWorker: () => { const w = new Worker(patched); workers.push(w); return w; }},
+                    style: {version: 8, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}}, layers: [{id: 'p', type: 'symbol', source: 'p', layout: {'icon-image': 'good'}}]}});
+                try {
+                    await Promise.all(['good', 'hangs'].map(n => m.addImage(n, svg(n))));
+                    await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+                    HTMLImageElement.prototype.decode = function () { return decodeURIComponent(this.src).includes('hang-5075 hangs') ? new Promise(() => {}) : decode.call(this); };
+                    const start = performance.now(), after = type => new Promise(r => { m.once(type, () => r(Math.round(performance.now() - start))); setTimeout(r, 15000, null); });
+                    const lost = after('webglcontextlost'), back = after('webglcontextrestored');
+                    if (mode === 'main') m.getCanvas().getContext('webgl2').getExtension('WEBGL_lose_context').loseContext(); else for (const w of workers) w.postMessage('lose-5075');
+                    const out = {lost: await lost !== null, restored: await back};
+                    out.found = (await m.queryRenderedFeatures([150, 100])).length;
+                    return out;
+                } finally { HTMLImageElement.prototype.decode = decode; m.remove(); el.remove(); }
+            }, mode);
+            check(name, out.lost && out.restored !== null && out.found === 1, JSON.stringify(out));
+        }
     }
 }

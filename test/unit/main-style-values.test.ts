@@ -82,6 +82,20 @@ test('createMap: a misspelled operator gets a message with its name and the righ
     } finally { console.warn = warn; }
 });
 
+test('createMap: the operator "=" gets the advice "==", and a layer without an "id" is named by its place (review of #5437)', () => {
+    const warnings: string[] = [], warn = console.warn;
+    console.warn = (m: string) => { warnings.push(m); };
+    try {
+        const c = {map: {}, warned: new Set<string>(), spec: () => ({}), ready: () => false} as unknown as Checked;
+        check(c, 4, {version: 8, sources: {s: {type: 'geojson', data: {type: 'FeatureCollection', features: []}}}, layers: [
+            {id: 'a', type: 'circle', source: 's', filter: ['=', ['get', 'a'], 1]},
+            {type: 'circle', source: 's', paint: {'circle-radius': ['gett', 'n']}},
+        ]});
+        const text = (where: string, op: string, near: string) => `[map-jr-gl] E5361 ${where}: "${op}" is not an operator of an expression, so the map cannot read the value. Write "${near}".`;
+        assert.deepEqual(warnings.filter(w => w.includes('E5361')), [text('the layer "a", filter[0]', '=', '=='), text('layers[1], paint.circle-radius', 'gett', 'get')]);
+    } finally { console.warn = warn; }
+});
+
 test('createMap: a custom layer in "layers" gets a message that names plugins and plugin(), and one that a plugin added gets none (#5388)', () => {
     const warnings: string[] = [], warn = console.warn;
     console.warn = (m: string) => { warnings.push(m); };

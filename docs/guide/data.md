@@ -247,6 +247,8 @@ To draw only a part of the data, add a `filter` to the layer. This layer draws o
 const withBikes = {...stationLayer, filter: ['>', ['get', 'bikes'], 0]};
 ```
 
+See [Filter points with a slider](../examples/filter-slider.md) to let the user change the filter, and to add a legend.
+
 ## Change the data
 
 **Map Jr**

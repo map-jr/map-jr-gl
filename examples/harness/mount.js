@@ -3,7 +3,7 @@
 // An example file is the module script of a page that has <div id="map">, and it runs as it is written there. It finds
 // its container by the id "map" when its code starts (`document.getElementById('map')`, or `container: 'map'` in the
 // compat entry), it names its map `map`, and it puts what it shows beside the map directly after the container: a <p>
-// for a line of text and <button> elements, a slider (<input>) and a chart (<svg>). The build loads each file with `?mount` as a function that runs the code
+// for a line of text and <button> elements, a slider (<input>, also in a <label>) and a chart (<svg>). The build loads each file with `?mount` as a function that runs the code
 // of the file and resolves with its `map` (the plugin `examplesAsFunctions` in scripts/examples-plugins.mjs), so the harness
 // can run a file again, and on a page with several maps.
 //
@@ -150,10 +150,10 @@ export async function mount(id, form, {stage, actions, readout}) {
     for (let node = form === 'react' ? actions.firstChild : stage.nextSibling; node && node !== end;) {
         const next = node.nextSibling;
         if (node.nodeName === 'P' && readout) { node.classList.add(...readout.classList); readout.replaceWith(node); readout = null; }
-        else if (['BUTTON', 'SELECT', 'INPUT', 'svg'].includes(node.nodeName)) { if (node.parentNode !== actions) actions.append(node); }
+        else if (['BUTTON', 'SELECT', 'INPUT', 'LABEL', 'svg'].includes(node.nodeName)) { if (node.parentNode !== actions) actions.append(node); }
         // (A Svelte, Vue or React form also leaves comments and spaces there.)
         else if (node.nodeType === Node.COMMENT_NODE || (node.nodeType !== Node.ELEMENT_NODE && !node.textContent.trim())) { /* left where it is */ }
-        else throw new Error(`[map-jr-gl] examples: the example "${id}" puts a <${node.nodeName.toLowerCase()}> after its container. Put one <p> for a line of text and <button>, <select>, <input> or <svg> elements there.`);
+        else throw new Error(`[map-jr-gl] examples: the example "${id}" puts a <${node.nodeName.toLowerCase()}> after its container. Put one <p> for a line of text and <button>, <select>, <input>, <label> or <svg> elements there.`);
         node = next;
     }
     return await map;

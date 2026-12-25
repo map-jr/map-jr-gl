@@ -250,6 +250,25 @@ export default async function globe({page, mode, workerCan}) {
         }, mode);
         check(`[${mode}] fill-extrusion-opacity for each feature: the building of 0.2 is light and not dark, the one of 1 is solid (#2760)`,
             ddOpacity.faint[0] > 200 && ddOpacity.faint[1] > 130 && ddOpacity.faint[1] < 240 && ddOpacity.solid[0] > 150 && ddOpacity.solid[1] < 60, JSON.stringify(ddOpacity));
+        // #5279: on a tilted globe, a query of the whole view finds the icons without text that MapLibre GL JS finds, and none behind the horizon.
+        const beyond = await page.evaluate(async renderer => {
+            const ids = async lib => {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:800px;height:600px'})), features = [];
+                for (let lng = -90; lng <= 90; lng += 6) for (let lat = -46; lat <= 84; lat += 5) features.push({type: 'Feature', properties: {n: `${lng}/${lat}`}, geometry: {type: 'Point', coordinates: [lng, lat]}});
+                const m = new mod.Map({container: el, ...lib === 'ml' ? {} : {renderer}, center: [0, 20], zoom: 2, pitch: 60, attributionControl: false, fadeDuration: 0, style: {version: 8, projection: {type: 'globe'},
+                    sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features}}}, layers: [{id: 'p', type: 'symbol', source: 'p', layout: {'icon-image': 'dot', 'icon-allow-overlap': true}}]}});
+                m.once('style.load', () => { m.addImage('dot', {width: 12, height: 12, data: new Uint8Array(576).fill(200)}); });
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+                const found = (await m.queryRenderedFeatures({layers: ['p']})).map(f => f.properties.n).sort();
+                m.remove(); el.remove();
+                return found;
+            };
+            const ml = await ids('ml'), ours = await ids('ours');
+            return {ml: ml.length, ours: ours.length, same: ml.join() === ours.join(), more: ours.filter(n => !ml.includes(n)).length};
+        }, mode);
+        check(`[${mode}] a tilted globe: queryRenderedFeatures finds the icons that MapLibre GL JS finds, and none behind the horizon (#5279)`, beyond.ml > 50 && beyond.same, JSON.stringify(beyond));
         // On the globe at a pitch, queryRenderedFeatures finds an icon moved by `icon-translate` where it is drawn: the point
         // moved in tile units, as in MapLibre GL JS (#1822). The place of a move in screen pixels is 27 pixels further down.
         // An icon on the ground (`icon-pitch-alignment: map`) is drawn at the same moved anchor; it stayed at the anchor (#4653).

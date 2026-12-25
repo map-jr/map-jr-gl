@@ -451,8 +451,6 @@ The development build prints the code and the text. The production build prints 
 prints in quotes, and a number without. The section of each code gives the names. The server renderer
 (\`@map-jr/map-jr-gl/server\`) and the standalone files print the full text.
 
-E590, E3046, E4069 and E5114 can have the short form in the development build too, when a worker writes them.
-
 Each section starts with tags for the kind of the message (\`Error\` or \`Warning\`), for its entry, and for \`Development build only\` where the message exists only in the development build. Where the two builds print different text, the section shows the text of each build under a label, \`Production build\` or \`Development build\`.
 
 An error of the library that has a code in its message also carries the code in its field \`code\`, such as

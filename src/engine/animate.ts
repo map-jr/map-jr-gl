@@ -48,10 +48,11 @@ function liveAt(p: LiveState, now: number): LiveAt {
  * repeat), `animStarts` (when each one started, by its JSON), `live` (the live points by source and id) and `followed`
  * (the live point, source and id, that the center of the camera follows until the camera is moved in another way).
  */
-export function animate(this: any, c: Extract<Command, {type: 'animations' | 'live' | 'follow'}>) {
+export function animate(this: any, c: Extract<Command, {type: 'animations' | 'live' | 'follow' | 'pins'}>) {
     this.anims ??= [];
     this.live ??= new Map();
     if (c.type === 'animations') { this.anims = c.list; this.animHidden = !!c.hidden; restyle.call(this); }
+    else if (c.type === 'pins') { this.pins = c.pins; this.pinned = undefined; }
     else if (c.type === 'live') {
         // (The number of positions of the trail is known before `setLive`, which checks the layers of a source that becomes live.
         // At most 10,000: the owner's decision of 2026-12-12 in #4361.)
@@ -148,7 +149,7 @@ function setLive(this: any, source: string, points: LivePoint[] | null, duration
     if (had !== live.has(source)) restyle.call(this);
 }
 
-/** A live symbol of the last frame for the queries: its layer, its point and where its icon and its text are on the screen (`Placed.iconBox`, `Placed.boxes`). */
+/** A live symbol of the last frame for the queries: its layer, its point with the properties of the newest data, and where its icon and its text are on the screen (`Placed.iconBox`, `Placed.boxes`). */
 export type LiveShown = {layer: string; f: Feature; x: number; y: number; boxes: number[][]};
 
 /** The live points of a source where they are drawn now, for the queries of engine-query.ts. */
@@ -225,6 +226,14 @@ export function liveFrame(this: any, clockAt: number, tr: Transform, items?: Map
             items.set(source, lines);
             if (ground && !raisedTrails(this.layers, source)) drape(source, lines, boxes, ground, translated.call(this, source, this.pictureZoom || tr.zoom));
         }
+    }
+    // (The places of the overlays that stay on a live point, when one has changed: #5352.)
+    if (this.pins) {
+        const pins = (this.pins as [string, string | number][]).map(([source, id]) => {
+            const p = (this.live as Map<string, Map<string | number, LiveState>>).get(source)?.get(id), at = p && liveAt(p, clockAt);
+            return [source, id, at ? [lngFromMerc(at.x), latFromMerc(at.y)] : null] as [string, string | number, [number, number] | null];
+        }), text = JSON.stringify(pins);
+        if (text !== this.pinned) { this.pinned = text; this.emit({type: 'places', pins}); }
     }
     return [live, playing];
 }
@@ -369,7 +378,7 @@ export function liveLabels(this: any, tr: Transform, live: Map<string, LiveAt[]>
     }
     const placed = placeLabels(tr, [...items.values()], layers, this.atlas, new CollisionGrid(), this.icon);
     if (!placed.length) return;
-    this.liveShown = placed.map(p => ({layer: p.layer, f: of[p.src.at].a.f, x: of[p.src.at].a.x, y: of[p.src.at].a.y, boxes: [...p.boxes ?? [], ...p.iconBox ? [p.iconBox] : []]}));
+    this.liveShown = placed.map(p => ({layer: p.layer, f: of[p.src.at].a.ends?.[1] ?? of[p.src.at].a.f, x: of[p.src.at].a.x, y: of[p.src.at].a.y, boxes: [...p.boxes ?? [], ...p.iconBox ? [p.iconBox] : []]}));
     labels.push(...placed);
     const index = new Map((this.layers as CompiledLayer[]).map((L, i) => [L.id, i]));
     labels.sort((a, b) => (index.get(a.layer) ?? -1) - (index.get(b.layer) ?? -1));
@@ -550,11 +559,12 @@ function viewBox(tr: Transform, z: number, low = tr.elevation): Box {
 function inView(tr: Transform, zs?: [number, number]): Box {
     const n = 2 ** Math.max(0, Math.floor(tr.zoom));
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    if (tr.globeness) { const [w, s, e, north] = tr.globe!.bounds(tr); x0 = mercX(w); x1 = mercX(e); y0 = mercY(north); y1 = mercY(s); }
+    const ground = tr.groundRange;
+    // (With 3D terrain the heights can be above the ground, so the box goes from the lowest ground to `zs` above the highest.)
+    if (zs && ground) zs = [Math.min(ground[0], zs[0]), ground[1] + Math.max(0, zs[1])];
+    if (tr.globeness) for (const h of zs ?? [undefined]) { const [w, s, e, north] = tr.globe!.bounds(tr, undefined, h); x0 = Math.min(x0, mercX(w)); x1 = Math.max(x1, mercX(e)); y0 = Math.min(y0, mercY(north)); y1 = Math.max(y1, mercY(s)); }
     else {
-        const ground = tr.groundRange;
-        // (With 3D terrain the heights can be above the ground, so the box goes from the lowest ground to `zs` above the highest.)
-        if (zs) tr.groundRange = ground ? [Math.min(ground[0], zs[0]), ground[1] + Math.max(0, zs[1])] : zs;
+        if (zs) tr.groundRange = zs;
         for (const [x, y] of tr.footprints().flat()) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
         tr.groundRange = ground;
     }

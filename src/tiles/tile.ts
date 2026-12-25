@@ -307,7 +307,7 @@ export const batchedLayer = (p: CompiledLayer['p'], zs: number) => !p.sortKey.dd
 /** Whether an icon of a layer of `batchedLayer` goes to the buffers of the tile: an icon without text of a point feature, that may overlap, does not fit text and has no halo. */
 export const batchedIcon = (ic: NonNullable<LabelSrc['icon']>, text: string, along: boolean) => !text && !along && !ic.area && ic.overlap && ic.fit === 'none' && !(ic.haloWidth > 0 && ic.halo[3] > 0);
 
-export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: CompiledLayer[], overscaled: number | false, states?: MapStates['f'], templates?: Record<string, string[]>, /** Icons that need no place among the labels go to `icons` (see `IconBatch`). */ direct?: boolean, /** For a vector source, the `maxZoom` of the map (see `slices`). */ maxZoom?: number, /** For a vector source with `geometrySeed`: the name of the property, and the tile (zoom, x and y). See `seedParts`. */ seed?: {name: string; at: number[]}): TileIR {
+export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: CompiledLayer[], overscaled: number | false, states?: MapStates['f'], templates?: Record<string, string[]>, /** Icons that need no place among the labels go to `icons` (see `IconBatch`). */ direct?: boolean, /** For a vector source, the `maxZoom` of the map (see `slices`). */ maxZoom?: number, /** For a vector source with `geometrySeed`: the name of the property, and the tile (zoom, x and y). See `seedParts`. */ seed?: {name: string; at: number[]}, /** The zoom that the heights of buildings are found at, when it is not that of the tile (see `buildZoom` in the engine). */ high?: number): TileIR {
     const vt: TileLayers = data instanceof Uint8Array ? decodeVectorTile(data) : data;
     // The geometry of each feature that a layer draws, read once for the tile. Every feature is read into the same two
     // lists, and its geometry is a range of them: two lists of its own for each feature were about a fourth of what the
@@ -670,9 +670,10 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 const sw = circle && p.strokeWidth.dd ? p.strokeWidth.eval(zs, f) : 0, cb = circle && p.blur.dd ? p.blur.eval(zs, f) : 0, r = heat && p.radius.dd ? p.radius.eval(zs, f) : 0;
                 if (ddSb) sb.push(heat ? r : sw, heat ? (moves(p.radius) ? p.radius.eval(z1, f) - r : 0) : cb);
                 if (circle) { dz(0, sw); dz(1, cb); }
-                if (progress) progress.push(f.properties.mapbox_clip_start ?? 0, f.properties.mapbox_clip_end ?? 1);
+                // (A ring of a polygon has no progress, as in MapLibre GL JS: it takes the first color of the gradient, and its dashes are those of a line without one.)
+                if (progress) progress.push(f.properties.mapbox_clip_start ?? 0, f.type === 3 ? 0 : f.properties.mapbox_clip_end ?? 1);
                 // (As in MapLibre GL JS, a negative height or base is 0.)
-                if (extrude) heights.push(lift ? 1 : Math.max(0, p.height.eval(zs, f))), bases.push(lift ? 0 : Math.max(0, p.base.eval(zs, f)));
+                if (extrude) heights.push(lift ? 1 : Math.max(0, p.height.eval(high ?? zs, f))), bases.push(lift ? 0 : Math.max(0, p.base.eval(high ?? zs, f)));
                 // fill-extrusion-roof-height: NaN when the style does not set it (the height then follows the pitch of the shape), -1
                 // when the shader takes it from the layer (see `RoofMesh`), else the value for this feature in meters.
                 if (shaped) { shapes.push(shape); dirs.push(p.roofDirection.eval(zs, f)); rhs.push(!rhSet ? NaN : rhLive ? -1 : Math.max(0, p.roofHeight.eval(zs, f))); outlines.push((f.whole ?? f).outline); }
@@ -1446,7 +1447,7 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
         if (b.progress) {
             // The place along the whole line goes in the color's red, green and blue bytes, as one 24-bit number, so that
             // the steps of a `step` gradient a millionth of the line apart stay apart (#1808).
-            const from = b.progress[f * 2], part = Math.min(1, Math.max(0, from + (b.progress[f * 2 + 1] - from) * dist / ringLength)), t = Math.round(part * 16777215), c = count * 4;
+            const from = b.progress[f * 2], span = b.progress[f * 2 + 1] - from, part = Math.min(1, Math.max(0, from + span * dist / ringLength)), t = Math.round(part * 16777215), c = count * 4;
             if (c + 4 > color.length) { const more = new Uint8Array(color.length * 2); more.set(color); color = more; }
             color[c] = t >> 16; color[c + 1] = t >> 8 & 255; color[c + 2] = t & 255; color[c + 3] = b.color ? b.color[f * 4 + 3] : 255;
             if (b.color1) {
@@ -1455,7 +1456,7 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
             }
             // The dashes of a line with a gradient: MapLibre measures such a line as 16383 tile units from end to
             // end, whatever its length. The same is done here, so that the dashes are those of MapLibre.
-            dist = part * 16383.5;
+            if (span) dist = part * 16383.5;
         }
         const o = count * LINE_VERTEX;
         if (o + LINE_VERTEX > packed.byteLength) { const more = new ArrayBuffer(packed.byteLength * 2); new Uint8Array(more).set(new Uint8Array(packed)); packed = more; view = new DataView(packed); }
@@ -1543,7 +1544,7 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
     const walk = (xs: ArrayLike<number>, ys: ArrayLike<number>, n: number, d0: number, capA?: string, capB?: string, hs?: ArrayLike<number>) => {
         if (b.progress) { ringLength = 0; for (let i = 0; i < n - 1; i++) ringLength += hypot(xs[i + 1] - xs[i], ys[i + 1] - ys[i]) / 2; }
         // (A line with a gradient is measured in parts of the whole line.)
-        if (b.moved) lines.push(count, b.progress ? (b.progress[f * 2 + 1] - b.progress[f * 2]) * 16383.5 / ringLength : 1);
+        if (b.moved) lines.push(count, b.progress && (b.progress[f * 2 + 1] - b.progress[f * 2]) * 16383.5 / ringLength || 1);
         // As in MapLibre GL JS, the dashes of a polygon ring start with the length of its closing segment counted.
         last = -1; mid1 = mid2 = -1;
         let dist = closed ? hypot(xs[n - 1] - xs[n - 2], ys[n - 1] - ys[n - 2]) / 2 : d0, pdx = 0, pdy = 0, plen = 0;

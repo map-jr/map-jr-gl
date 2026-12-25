@@ -16,6 +16,7 @@ class PluginMap extends Map {
     // (No snap to north after a gesture, and the attribution of the main entry: compact only on a narrow map.)
     constructor(options: MapOptions) { super({attributionControl: {}, bearingSnap: 0, ...options} as never); }
     protected override keepsOldQuery = false;
+    protected override liftedOnly = false;
     protected override geojsonBuffer() { return undefined; }
     protected override sparse() { return true; }
     protected override rasterFade() { return 0; }
@@ -23,6 +24,9 @@ class PluginMap extends Map {
     // (A new size of the container does not fire `movestart` and `moveend`, so `state.moving` and `state.idle` do not change; the plugin still hears `resize`, which the engine report fires.)
     protected override fireResize = false;
     override resize() { return Object.getPrototypeOf(Map.prototype).resize.call(this); }
+    protected override rested() { this.halt(); }
+    // (`centerElevation` of the description, which needs no `setCenterClampedToGround(false)`.)
+    override setCenterElevation(meters: number | null) { return Object.getPrototypeOf(Map.prototype).setCenterElevation.call(this, meters); }
     protected override observed(first: boolean) { Object.getPrototypeOf(Map.prototype).observed.call(this, first); }
 }
 

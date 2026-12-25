@@ -14,7 +14,7 @@ import {Marker, Popup, part, type PopupOffset} from './overlays.ts';
 export {defaultPin} from './overlays.ts';
 import {autoDark, dataTypeError, extended, isStylePair, styleFor, withData, type Anchor} from '../style/markers.ts';
 import type {QueriedFeature} from '../tiles/query.ts';
-import {cls, LAST_CSS, type Control, type ControlPosition} from '../controls/controls.ts';
+import {cls, LAST_CSS, sanitizeAttribution, shownCredits, type Control, type ControlPosition} from '../controls/controls.ts';
 import {GLASS_CSS} from '../controls/glass-css.ts';
 import type {Checked} from './mistakes.ts';
 import {absolute as joinURL, fromPage, derefLayers, fontFaces, type FontFaces} from '../style/resolve.ts';
@@ -171,7 +171,7 @@ export interface FollowInput extends Omit<MoveToOptions, 'center' | 'bounds' | '
  * A layer of the field `layers` of `MapDescription`: a style layer of one of the types that the library draws, with
  * `before`. TypeScript checks `type`, and the names and the values in `paint` and `layout`.
  */
-export type LayerInput = LayerSpecification & {before?: string};
+export type LayerInput = LayerSpecification & {before?: string | {type: LayerSpecification['type']}};
 /** A cluster or a point that the cluster methods of `MapInstance` return, as GeoJSON in longitude and latitude. */
 export interface ClusterFeature {
     /** Always `'Feature'`. */
@@ -333,6 +333,10 @@ const liveOf = (s: Given, id: string) => (s.sources?.[id] as {live?: LiveOptions
 const parts = (s: Given): StyleParts => ({sources: s.sources && Object.fromEntries(Object.entries(s.sources).map(([id, v]) => [id, fromPage(liveOf(s, id) === undefined ? v : (({live: _, ...rest}) => rest)(v as {live?: unknown}))])) as StyleParts['sources'], layers: s.layers, terrain: s.terrain});
 /** The `data` of the sources that the map cuts into tiles: a source with the option `live` gets its points in the engine (#1870). */
 const tiled = (s: Given, data: Given['data']) => data && Object.fromEntries(Object.entries(data).filter(([id]) => !liveOf(s, id)));
+/** A layer of a style as the edits of the layers read it. */
+type StyleLayer = {id: string; paint?: Record<string, unknown>; layout?: Record<string, unknown>; filter?: unknown; minzoom?: number; maxzoom?: number} & Record<string, unknown>;
+/** The keys of a layer that the map changes in place. */
+const EDITED = ['paint', 'layout', 'filter', 'minzoom', 'maxzoom'];
 /** The fields of `MapDescription` that take the place of a root property of the style of the same name (#4136). */
 const ROOT = ['sky', 'light', 'transition'] as const;
 type Root = typeof ROOT[number];
@@ -384,8 +388,9 @@ export interface MapDescription extends MapSetup {
      */
     sources?: Record<string, SourceInput> | null;
     /**
-     * Layers to add to the style, in order. A layer with `before` is inserted below the style layer with that id, and a
-     * layer without `before` is drawn on top.
+     * Layers to add to the style, in order. A layer with the id of a layer of the style replaces that layer. A layer with
+     * `before` is inserted below the style layer with that id, or with `{type: 'symbol'}` below the first layer of that
+     * type in the style. A new layer without `before` is drawn on top.
      */
     layers?: LayerInput[] | null;
     /**
@@ -682,10 +687,20 @@ export interface SourceState {
     loaded: boolean;
 }
 
+/** A point of a GeoJSON source with the option `live`, by the id of the source and the `id` of the feature. */
+export interface LivePointRef {
+    /** The id of the source. */
+    source: string;
+    /** The `id` of the feature in the data of the source. */
+    id: string | number;
+}
 /** Where an element of the page is on the map, for `overlay`. */
 export interface OverlayOptions {
-    /** The position of the element, `[lng, lat]`. */
-    lngLat: Position;
+    /**
+     * The position of the element, `[lng, lat]`, or `{source, id}` of a live point. With a live point, the element stays on the point
+     * while it moves, and it is hidden while the data does not have the point. It cannot be dragged then.
+     */
+    lngLat: Position | LivePointRef;
     /**
      * The part of the element that is at the position: `'center'`, `'bottom'`, `'top-left'` and the other sides and corners.
      * Without `anchor`, a marker takes `'center'`, and a popup chooses its anchor each time it moves: `'top'` near the top
@@ -744,7 +759,7 @@ export interface MapOverlay {
      * other options. `anchor`, `popup` or `draggable` set to `undefined` returns to its default. Another option set to
      * `undefined` is removed, except `lngLat`, which keeps the position. After `remove`, `patch` has no effect.
      */
-    patch(options: Partial<Omit<OverlayOptions, 'lngLat'>> & {lngLat?: Position}): void;
+    patch(options: Partial<Omit<OverlayOptions, 'lngLat'>> & {lngLat?: OverlayOptions['lngLat']}): void;
     /** Removes the element from the map. */
     remove(): void;
 }
@@ -783,7 +798,7 @@ export interface MapTouchEvent<T extends string = string> extends MapPointerEven
 }
 /** The member that a press (`mousedown`, `touchstart`) has besides those of its event. */
 export interface MapPressFeatures {
-    /** The features of `interactiveLayers` under the press, the top one first, as `onClick` has them. The map waits for them for up to 300 ms before it starts a drag, and the list is empty when they take longer. */
+    /** The features of `interactiveLayers` under the press, the top one first, as `onClick` has them. The map waits for them for up to 300 ms before it starts a drag. When they take longer, the list has the features of `state.hover` if the pointer rested there, and else it is empty. */
     features: RenderedFeature[];
 }
 /** The error that `onError` receives. */
@@ -924,8 +939,8 @@ export interface MapEvents {
     projectiontransition: MapEventBase<'projectiontransition'> & {newProjection: string};
     /** The geolocate control of `@map-jr/map-jr-gl/controls` received a position. */
     geolocate: MapEventBase<'geolocate'> & {coords: GeolocationCoordinates};
-    /** An error of the map. `error` is the value that failed, which can be other than an `Error`; `onError` of the description receives it as an `Error`. `sourceId` names the source of a tile, TileJSON, GeoJSON URL, PMTiles archive or image that failed to load. The `error` of a request that failed with an HTTP status (0 for no response) has the fields `status` and `url`. */
-    error: MapEventBase<'error'> & {error: unknown; sourceId?: string};
+    /** An error of the map. `error` is what `onError` of the description receives. `sourceId` names the source of a tile, TileJSON, GeoJSON URL, PMTiles archive or image that failed to load. The `error` of a failed request has the fields `status` (0 when no answer came) and `url`. */
+    error: MapEventBase<'error'> & {error: MapError; sourceId?: string};
 }
 
 /** The options of `MapInstance.queryElevation` for a route or a list of positions: those of the standalone `queryElevation` that the map does not set, and `source`. */
@@ -1064,6 +1079,11 @@ export interface MapInstance {
      * @returns A promise of the image. It rejects when the map is destroyed first.
      */
     toBlob(type?: string, quality?: number): Promise<Blob>;
+    /**
+     * Returns the credits of the map as HTML, to show them outside the map.
+     * @returns The credits of the sources that the map draws at this zoom, and `customAttribution` of the description. Each one has only text and links.
+     */
+    getAttributions(): string[];
     /**
      * Returns the zoom level at which a cluster of a GeoJSON source with `cluster: true` divides.
      * @param sourceId The id of a GeoJSON source with `cluster: true`.
@@ -1286,6 +1306,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v));
     // The sources of the base style: a source of the description with one of these ids replaces it, and only a new style gives it back.
     let baseSources: object = {};
+    // The layers of the base style: a layer of the description with one of these ids replaces it, and an edit gives it back (#5367).
+    let baseLayers: StyleLayer[] = [];
     // The terrain of the base style, which a description without `terrain` gives back without a new style (#1143).
     let styleTerrain: TerrainSpecification | null = null, styleSprite: unknown;
     // The `sky`, `light` and `transition` of the base style, which a description without the field gives back without a new style (#4136).
@@ -1311,6 +1333,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // does not keep the page busy before the first tiles are requested (#628). `styleCode` is the load of the code.
     let fromStyle: Record<string, ImageInput> = {}, wantedImages = spec.images, styleTurn = 0, asked = new Set<string>(), styleCode: Promise<unknown> | undefined;
     const adding = new globalThis.Map<string, Promise<unknown>>();
+    let drawing = 0; // the images that are loaded or drawn now
     const absolute = (faces: FontFaces | undefined) => { const out: FontFaces = {}; for (const f of fontFaces(faces, document.baseURI)) ((out[f.name!] ??= []) as {url: string; 'unicode-range'?: string[]}[]).push({url: f.src, ...(f.unicodeRange ? {'unicode-range': f.unicodeRange.split(', ')} : {})}); return out; };
     const typeError = (id: string, type: string) => setTimeout(() => { if (alive) map.fire('error', {error: dataTypeError(id, type)}); });
     // `style: {light, dark}`: the scheme of the style that the map has (`colorScheme` resolved), and the last description.
@@ -1322,6 +1345,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         // (The old style stays in its old scheme until this one is applied; the new scheme reaches the map in the same step.)
         if (held) { held = false; release(); }
         baseSources = style.sources ?? {};
+        if (Array.isArray(style.layers)) style = {...style, layers: baseLayers = derefLayers(style.layers)};
         styleTerrain = style.terrain ?? null;
         styleRoot = {sky: style.sky, light: style.light, transition: style.transition};
         styleSprite = style.sprite;
@@ -1430,7 +1454,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // reported yet, and `wanted` the last view that the application set itself, until the map
     // follows another one, with the maps that have reported it since.
     const me = Symbol(), seen = new globalThis.Map<symbol, number>();
-    let count = 0, follows: Mark[] = [], wanted = spec.view, wantedBy = new Set<symbol>();
+    // `last`: the number of the last report of a movement of this map itself, and `led`: the map has taken a view of another map since.
+    let count = 0, follows: Mark[] = [], wanted = spec.view, wantedBy = new Set<symbol>(), last = 0, led = false;
     const report = (view: View) => {
         reported.push(view); run++;
         if (reported.length > 60) reported.shift();
@@ -1438,6 +1463,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         // (Frozen: Vue makes no proxy of it.)
         const mark: Mark = Object.freeze({by: me, n: ++count, view, from: follows[i]});
         follows = follows.slice(i + 1);
+        if (!mark.from) { last = count; led = false; }
         for (const v of [view, copy]) { ours.add(v); Object.defineProperty(v.center, MARK, {value: mark}); }
         return copy;
     };
@@ -1455,7 +1481,10 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         fed ||= echo;
         if (same(wanted, mark.view)) wantedBy.add(by);
         for (const m of [mark, from]) seen.set(m.by, Math.max(m.n, seen.get(m.by) ?? 0));
-        if (!echo && !same(view, viewOf())) { follows = [...follows.slice(-59), from]; wanted = undefined; map.jumpTo(view); }
+        // (Two maps that moved at the same time took the view of each other. The application has the last of these views, so the map that
+        // reported it goes back to it, #5207. A report that follows another view (`mark.from`) moves no map, so this ends.)
+        const back = led && by === me && n === last;
+        if ((!echo || back) && !same(view, viewOf())) { follows = [...follows.slice(-59), from]; wanted = undefined; led = !back; map.jumpTo(view); }
         return true;
     };
     const waiting = new Set<() => void>(); // the promises of `once` that wait for an event
@@ -1473,8 +1502,9 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // `isMoving()` of MapLibre GL JS does after `easeTo()`), and the next report of the engine, or the end of the move, replaces it.
     let early = false;
     const unearly = () => { if (early) { early = false; if (alive && state.get().moving && !map.isMoving()) state.set({moving: false}); } };
+    const asError = (error: unknown): MapError => error instanceof Error ? error : new Error(String(error));
     map.on('error', e => {
-        const error = e.error instanceof Error ? e.error : new Error(String(e.error));
+        const error = asError(e.error);
         // (This listener takes the place of the report of the map itself: an error must not be lost in silence.)
         if (now.onError) now.onError(error, typeof e.sourceId === 'string' ? {sourceId: e.sourceId} : {}); else logError(error);
     });
@@ -1490,6 +1520,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         state.set({view, moving, idle});
         now.onViewChange?.(copy);
     };
+    map._cameraSet = () => moved(state.get().moving);
     map.on('movestart', () => { early = false; fresh = true; moved(true); });
     map.on('move', () => moved(true));
     map.on('moveend', () => { early = false; moved(false); });
@@ -1516,16 +1547,20 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // one query for the last of them, and the last position is asked again when it has changed during a query.
     const heard = new Set<(asked: PointerPosition | null) => void>();
     hoverQueries.set(state, heard);
+    let answer: {at: {x: number; y: number}; view: string; found: RenderedFeature[]} | undefined;
+    const viewText = () => JSON.stringify(viewOf());
+    map.hoverFeatures = point => answer && Math.abs(answer.at.x - point.x) + Math.abs(answer.at.y - point.y) < 1 && answer.view === viewText() ? answer.found : undefined;
     const hover = async () => {
         if (asking || !alive) return;
         asking = true;
         while (alive) {
             await new Promise(r => requestAnimationFrame(r));
             if (!alive) break;
-            const at = pointer, asked = state.get().pointer, layers = layerIds();
+            const at = pointer, asked = state.get().pointer, layers = layerIds(), view = viewText();
             // (A query is rejected when the map is removed or loses its WebGL context: nothing is under the pointer then.)
             const found = at && layers?.length ? await map.queryFeatures(at, {layers}).catch(() => []) : [];
             if (!alive) break;
+            answer = at ? {at, view, found} : undefined;
             const before = state.get().hover;
             if (found.length !== before.length || found.some((f, i) => f.id !== before[i].id || (f.layer as any)?.id !== (before[i].layer as any)?.id || f.source !== before[i].source || f.id == null && !sameNoId(f, before[i]))) state.set({hover: found});
             // (A function that throws does not stop the others, as in the store.)
@@ -1568,15 +1603,11 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         if (d.started) send('end');
         drag = undefined;
         if (d.started) { if (!now.cursor) map.setCursor(''); hover(); }
-        // (The map sends no click for a press that a listener took: a release without a drag is a click of the map.)
-        else if (e?.type === 'mouseup' || e?.type === 'touchend') {
-            map.fire('click', {point: e.point, lngLat: e.lngLat, originalEvent: e.originalEvent, preventDefault() {}, defaultPrevented: false});
-            // (The map does not see this tap, so a second tap near it within 300 ms zooms in here, as a double tap does elsewhere.)
-            if (e.type === 'touchend' && e.point) {
-                const t = Date.now();
-                if (tapped && t - tapped.t < 300 && Math.hypot(e.point.x - tapped.x, e.point.y - tapped.y) < 30) { tapped = undefined; if (map.doubleClickZoom.isEnabled()) map.easeTo({zoom: map.getZoom() + 1, aroundPoint: [e.point.x, e.point.y], duration: 300}); }
-                else tapped = {t, x: e.point.x, y: e.point.y};
-            }
+        // (The map fires the click of this tap and takes no double tap from it, so a second tap near it within 300 ms zooms in here, as a double tap does elsewhere.)
+        else if (e?.type === 'touchend' && e.point) {
+            const t = Date.now();
+            if (tapped && t - tapped.t < 300 && Math.hypot(e.point.x - tapped.x, e.point.y - tapped.y) < 30) { tapped = undefined; if (map.doubleClickZoom.isEnabled()) map.easeTo({zoom: map.getZoom() + 1, aroundPoint: [e.point.x, e.point.y], duration: 300}); }
+            else tapped = {t, x: e.point.x, y: e.point.y};
         }
     };
     const pressed = (e: any) => {
@@ -1641,23 +1672,68 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // (At `idle`, and not when the style comes: an application can add a layer or a source itself in `load`.)
     map.on('idle', () => check(1));
 
+    // Edits the layers of the map from those of the style `from` with `before` to those of `base` with `next`, in the order of
+    // `extended()`, so that the map has the layers that a new style would give (#859, #875, #5367). A layer that stays gets its new values, and a changed
+    // `minzoom` or `maxzoom` goes to `setLayerZoomRange` (#871). The layers that an application added through the core map stay. It takes the old
+    // layers out, and the function that it returns does the rest, after the edits of the sources.
+    const editLayers = (from: StyleLayer[], base: StyleLayer[], next: Given['layers'], before: Given['layers'], differ: (a: unknown, b: unknown) => boolean) => {
+        const merged = (layers: StyleLayer[], more: Given['layers']): StyleLayer[] => extended({layers}, {layers: more as any}).layers;
+        const was = merged(from, before), is = merged(base, next), old = new globalThis.Map(was.map((w, i) => [w.id, i])), ids = new Set(is.map(l => l.id)), wasBase = new Set(from), isBase = new Set(base);
+        // (A `before` that names a layer that only the core map has.)
+        const beyond = (list: Given['layers'], id: string) => { const at = list?.find(l => l.id === id)?.before; return typeof at === 'string' && !ids.has(at) && map.getLayer(at) ? at : undefined; };
+        // (A layer of the style and the layer of the description that replaces it are two layers.)
+        const kept = is.filter(l => old.has(l.id) && isBase.has(l) === wasBase.has(was[old.get(l.id)!]) && beyond(next, l.id) === beyond(before, l.id));
+        // (The longest run of kept layers whose order is right stays in place, and the others are added again.)
+        const at = kept.map(l => old.get(l.id)!), runs: number[][] = [];
+        let run = at;
+        if (at.some((x, i) => x < at[i - 1])) {
+            run = [];
+            at.forEach((x, i) => {
+                let best: number[] = [];
+                for (let j = 0; j < i; j++) if (at[j] < x && runs[j].length > best.length) best = runs[j];
+                runs.push(best = [...best, x]);
+                if (best.length > run.length) run = best;
+            });
+        }
+        const stay = new Set(run.map(i => was[i].id));
+        // (The layer of an application or a plugin that is directly above one that goes: the layer that takes its place goes below it again, #5367.)
+        const live = map._order(), above = new globalThis.Map(live.map((id, i) => [id, live[i + 1]]));
+        for (const w of was) if (!stay.has(w.id) && map.getLayer(w.id)) map.removeLayer(w.id);
+        return () => {
+            let anchor: string | undefined;
+            for (const l of is.reverse()) {
+                const w = was[old.get(l.id)!], out = beyond(next, l.id);
+                if (!stay.has(l.id)) {
+                    // (A last layer of the style goes below the layers that the application added after the style.)
+                    if (!anchor && !out && base.some(b => b.id === l.id)) { const live = map._order(); anchor = live[live.findLastIndex(id => ids.has(id)) + 1]; }
+                    // (Only when no other layer of the description comes between the two: a new order moves the layer.)
+                    const near = above.get(l.id), order = map._order(), i = near && !ids.has(near) ? order.indexOf(near) : -1;
+                    map.addLayer(copy(l), out ?? (i >= 0 && order.slice(i).find(id => id === anchor || ids.has(id)) === anchor ? near : anchor));
+                } else if (l !== w) {
+                    for (const g of ['paint', 'layout'] as const) {
+                        const x = l[g] ?? {}, y = w[g] ?? {};
+                        for (const k in {...x, ...y}) if (differ(x[k], y[k])) (g === 'paint' ? map.setPaintProperty : map.setLayoutProperty).call(map, l.id, k, x[k] === undefined ? undefined : copy(x[k]));
+                    }
+                    if (differ(l.filter, w.filter)) map.setFilter(l.id, l.filter === undefined ? undefined : copy(l.filter));
+                    if (differ(l.minzoom, w.minzoom) || differ(l.maxzoom, w.maxzoom)) map.setLayerZoomRange(l.id, l.minzoom, l.maxzoom);
+                }
+                if (!out && map.getLayer(l.id)) anchor = l.id;
+            }
+        };
+    };
+
     // A change of only `sources`, `layers` and `terrain` goes to the map as edits, so that the style is not loaded again and the layers that the
     // application added through the core map stay. A changed source of any type is replaced in place, and its tiles load
     // again; a GeoJSON source whose `data` alone changed gets `setData`, as the diff of MapLibre GL JS does (#4741). It
     // returns false, with nothing changed, for a change that needs a new style: a source id that the style has, a changed `type`, `source` or
-    // `source-layer` of a layer. A changed `minzoom` or `maxzoom` goes to `setLayerZoomRange` (#871). A new order of the layers, a new layer before one that stays
-    // and another `before` move the layers of `layers` (#859).
+    // `source-layer` of a layer.
     const edit = (next: StyleParts, before: StyleParts, differ: (a: unknown, b: unknown) => boolean) => {
         const was = before.layers ?? [], is = next.layers ?? [], ns = next.sources ?? {}, os = before.sources ?? {};
-        const ids = (a: typeof is, b: typeof is) => a.filter(l => b.some(x => x.id === l.id)).map(l => l.id).join('\n');
-        const kept = is.filter(l => was.some(w => w.id === l.id)), keys = ['paint', 'layout', 'filter', 'minzoom', 'maxzoom', 'id', 'before'];
-        // (A new order, a new layer before one that stays, or another `before`: the layers of `layers` are added again
-        // in their order, with the rule of `extended()`, as the style would have them (#859).)
-        const moved = ids(is, was) !== ids(was, is) || is.some((l, i) => !kept.includes(l) && i < is.indexOf(kept[kept.length - 1])) || kept.some(l => differ(l.before, was.find(x => x.id === l.id)!.before));
+        const kept = is.filter(l => was.some(w => w.id === l.id)), keys = [...EDITED, 'id', 'before'];
         for (const id in ns) if (!Object.hasOwn(os, id) && map.getSource(id)) return false;
         for (const id in {...ns, ...os}) if (Object.hasOwn(baseSources, id)) return false;
         for (const l of kept) { const w = was.find(x => x.id === l.id)!; if (Object.keys({...l, ...w}).some(k => !keys.includes(k) && differ((l as Record<string, unknown>)[k], (w as Record<string, unknown>)[k]))) return false; }
-        for (const w of was) if (!kept.some(l => l.id === w.id)) map.removeLayer(w.id);
+        const put = editLayers(baseLayers, baseLayers, is, was, differ);
         for (const id in os) if (!Object.hasOwn(ns, id)) { sent.delete(id); dropSource(id); }
         for (const id in ns) {
             const n = ns[id] as {type?: string; data?: unknown}, o = os[id] as typeof n | undefined, only = o && n.type === 'geojson' && o.type === 'geojson' && !differ({...n, data: 0}, {...o, data: 0});
@@ -1666,17 +1742,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             if (only && n.data != null) { if (!wantedData || !Object.hasOwn(wantedData, id)) (map.getSource(id) as {setData(d: unknown): void}).setData(n.data); }
             else { sent.delete(id); map._putSource(id, n.type === 'geojson' && n.data == null && wantedData && Object.hasOwn(wantedData, id) ? {...n, data: {type: 'FeatureCollection', features: []}} : n); }
         }
-        if (moved) for (const l of kept) map.removeLayer(l.id);
-        else for (const l of kept) {
-            const w = was.find(x => x.id === l.id)!;
-            for (const g of ['paint', 'layout'] as const) {
-                const a = (l[g] ?? {}) as Record<string, unknown>, b = (w[g] ?? {}) as Record<string, unknown>;
-                for (const k in {...a, ...b}) if (differ(a[k], b[k])) (g === 'paint' ? map.setPaintProperty : map.setLayoutProperty).call(map, l.id, k, a[k]);
-            }
-            if (differ(l.filter, w.filter)) map.setFilter(l.id, l.filter);
-            if (differ(l.minzoom, w.minzoom) || differ(l.maxzoom, w.maxzoom)) map.setLayerZoomRange(l.id, l.minzoom, l.maxzoom);
-        }
-        for (const {before: at, ...l} of is) if (moved || !kept.some(k => k.id === l.id)) map.addLayer(copy(l) as {id: string}, at && map.getLayer(at) ? at : undefined);
+        put();
         // (A changed `terrain` goes to `setTerrain`, after the sources that it can name. No `terrain` gives back that of the style, #1143.)
         if (differ(next.terrain, before.terrain)) map.setTerrain(next.terrain === undefined ? styleTerrain : next.terrain && copy(next.terrain));
         giveData();
@@ -1687,40 +1753,20 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // the map as edits, as `setStyle(style, {diff: true})` of MapLibre GL JS does (#858). A layer that is new or removed,
     // and a new order of the layers, are edits too (#875). It returns false, with nothing changed, when anything else
     // differs: a key of the style other than `layers`, a new layer whose source the map does not have, or another key of
-    // a layer that stays. A changed `minzoom` or `maxzoom` goes to `setLayerZoomRange` (#871).
-    const editStyle = (next: unknown, before: unknown, differ: (a: unknown, b: unknown) => boolean) => {
-        type L = Record<string, unknown> & {id: string; paint?: Record<string, unknown>; layout?: Record<string, unknown>};
+    // a layer that stays. `added` are the layers of the description before the change.
+    const editStyle = (next: unknown, before: unknown, added: Given['layers'], differ: (a: unknown, b: unknown) => boolean) => {
         const a = styleFor(next, styledDark) as Record<string, unknown>, b = styleFor(before, styledDark) as Record<string, unknown>;
         if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || !Array.isArray(a.layers) || !Array.isArray(b.layers)) return false;
         // (The layers are compared after `ref` is resolved, as in MapLibre GL JS: a new `layout` of a layer reaches the layers that name it, #1814.)
-        const is = derefLayers(a.layers) as L[], was = derefLayers(b.layers) as L[], keys = ['paint', 'layout', 'filter', 'minzoom', 'maxzoom'];
+        const is = derefLayers(a.layers) as StyleLayer[], was = derefLayers(b.layers) as StyleLayer[];
         if (Object.keys({...a, ...b}).some(k => k !== 'layers' && differ(a[k], b[k]))) return false;
         if (is.some(l => !l || typeof l.id !== 'string') || new Set(is.map(l => l.id)).size !== is.length) return false;
-        const old = (id: string) => was.find(w => w?.id === id), kept = is.filter(l => old(l.id));
         for (const l of is) {
-            const w = old(l.id);
-            if (w ? !map.getLayer(l.id) || Object.keys({...l, ...w}).some(k => !keys.includes(k) && differ(l[k], w[k])) : map.getLayer(l.id) || typeof l.source === 'string' && !map.getSource(l.source)) return false;
+            const w = was.find(w => w?.id === l.id);
+            if (w ? !map.getLayer(l.id) || Object.keys({...l, ...w}).some(k => !EDITED.includes(k) && differ(l[k], w[k])) : map.getLayer(l.id) && !added?.some(x => x.id === l.id) || typeof l.source === 'string' && !map.getSource(l.source)) return false;
         }
-        // (The layers stay in place when the kept layers keep their order and every new layer comes after them.
-        // Otherwise the layers of the style are added again in their order, before the first layer that the application
-        // added after them, if any.)
-        const order = (x: L[]) => x.filter(l => l && (x === is ? old(l.id) : is.some(n => n.id === l.id))).map(l => l.id).join('\n');
-        const last = kept.length ? is.indexOf(kept[kept.length - 1]) : -1;
-        const moved = order(is) !== order(was) || is.some((l, i) => !old(l.id) && i < last);
-        const live = moved || kept.length < is.length ? (map.getStyle()!.layers as {id: string}[]).map(l => l.id) : [] as string[], ids = new Set(was.map(w => w?.id));
-        const anchor = live.slice(live.findLastIndex(id => ids.has(id)) + 1).find(id => !ids.has(id));
-        for (const w of was) if (w && !is.some(l => l.id === w.id) && map.getLayer(w.id)) map.removeLayer(w.id);
-        if (moved) for (const l of kept) map.removeLayer(l.id);
-        else for (const l of kept) {
-            const w = old(l.id)!;
-            for (const g of ['paint', 'layout'] as const) {
-                const x = l[g] ?? {}, y = w[g] ?? {};
-                for (const k in {...x, ...y}) if (differ(x[k], y[k])) (g === 'paint' ? map.setPaintProperty : map.setLayoutProperty).call(map, l.id, k, x[k] === undefined ? undefined : copy(x[k]));
-            }
-            if (differ(l.filter, w.filter)) map.setFilter(l.id, l.filter === undefined ? undefined : copy(l.filter) as any);
-            if (differ(l.minzoom, w.minzoom) || differ(l.maxzoom, w.maxzoom)) map.setLayerZoomRange(l.id, l.minzoom as number | undefined, l.maxzoom as number | undefined);
-        }
-        for (const l of is) if (moved || !old(l.id)) map.addLayer(copy(l) as {id: string}, anchor);
+        editLayers(was, is, added, added, differ)();
+        baseLayers = is;
         return true;
     };
 
@@ -1737,10 +1783,11 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             images.set(name, key);
             const spec = v && typeof v === 'object' && 'image' in v ? v : null;
             // (An image that does not load is an error of the map, and the map goes on without it.)
-            const p = map.addImage(name, spec ? spec.image : v as ImageSource, spec ?? {}).then(busy, (e: unknown) => {
+            drawing++;
+            const p = map.addImage(name, spec ? spec.image : v as ImageSource, spec ?? {}).catch((e: unknown) => {
                 // (The message of a mistake in the pixels, E2233, names the image and the sizes, so it goes on as it is.)
                 if (alive && images.get(name) === key) map.fire('error', {error: (e as Error)?.message?.startsWith('[map-jr-gl] E2233') ? e as Error : new Error(Object.hasOwn(wantedImages ?? {}, name) ? `[map-jr-gl] E20121 images: the image "${name}" did not load. Give an SVG document or the URL of an image that the page can read.` : `[map-jr-gl] E50121 the style: the image "${name}" did not load. Give an SVG document or the URL of an image that the page can read.`)});
-            });
+            }).finally(() => { drawing--; busy(); if (alive && !drawing && !state.get().idle && map._still()) map.triggerRepaint(); }); // (an image that failed sent no command: this one brings the `idle`)
             adding.set(name, p);
         }
         return only && adding.get(only);
@@ -1748,7 +1795,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // (The map asks for an image that a layer names and that it does not have. The answer waits for the code of the images.)
     map.setMissingStyleImageResolver(name => { asked.add(name); return Promise.resolve(styleCode).then(() => putImages(name)) as Promise<void>; });
     // A change that gave the engine work makes the map not idle until the engine reports idle again (#411).
-    const busy = () => { if (alive && state.get().idle && !map.areTilesLoaded()) state.set({idle: false}); };
+    // (An image of the description that loads or is drawn (`drawing`) is such a change too.)
+    const busy = () => { if (alive && state.get().idle && (drawing || !map._still())) state.set({idle: false}); };
     const apply = (input: MapDescription, before?: Given) => {
         const next = unset(input);
         // (A description that is made again each time, as in a template of a framework, has new objects with the same
@@ -1765,7 +1813,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             else if (!Object.hasOwn(before.data ?? {}, id) && s.type !== 'geojson') typeError(id, s.type!);
         }
         // (After a new style the data waits for the `styledata` event: the engine must have the new style first.)
-        const restyled = !!before && (map.styleFailed && !styled || differ(next.style, before.style) && !(styled && editStyle(next.style, before.style, differ)) || (['sources', 'layers', 'terrain'] as const).some(k => differ(next[k], before[k])) && !(styled && edit(parts(next), parts(before), differ)) || differ(next.sprite, before.sprite) && !styled);
+        const restyled = !!before && (map.styleFailed && !styled || differ(next.style, before.style) && !(styled && editStyle(next.style, before.style, before.layers, differ)) || (['sources', 'layers', 'terrain'] as const).some(k => differ(next[k], before[k])) && !(styled && edit(parts(next), parts(before), differ)) || differ(next.sprite, before.sprite) && !styled);
         if (restyled) { state.set({idle: false}); sent.clear(); restyle(next); }
         else {
             // (A changed `sky`, `light` or `transition` goes to the style that the map has, without a new style. Before the
@@ -1778,8 +1826,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             if (__DEV__ && before && differ(next.style, before.style)) check(4, styleFor(next.style, styledDark));
             // (A source that is replaced in place is checked against the layers that use it: its `type` can no longer fit them; #4771.)
             if (__DEV__ && before && (next.layers && differ(next.layers, before.layers) || next.sources && differ(next.sources, before.sources))) {
-                const now = map.styleNow!(), added = new Set((next.layers ?? []).map((l: {id: string}) => l?.id));
-                check(4, {sources: now?.sources, layers: now?.layers.filter((l: {id: string}) => !added.has(l.id)) ?? []}, {sources: next.sources, layers: next.layers});
+                const now = map.styleNow ? map.styleNow() : map.getStyle() as ReturnType<NonNullable<Map['styleNow']>>, added = new Set((next.layers ?? []).map((l: {id: string}) => l?.id));
+                check(4, {sources: now?.sources, layers: [...now?.layers.filter((l: {id: string}) => !added.has(l.id)) ?? [], ...baseLayers.filter(l => added.has(l.id))]}, {sources: next.sources, layers: next.layers});
             }
             for (const id of madeData) if (!Object.hasOwn(next.data ?? {}, id)) { madeData.delete(id); sent.delete(id); dropSource(id); }
         }
@@ -1813,9 +1861,9 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         if (next.minZoom !== before?.minZoom && before) map.setMinZoom(next.minZoom);
         if (next.maxZoom !== before?.maxZoom && before) map.setMaxZoom(next.maxZoom);
         if (next.maxPitch !== before?.maxPitch && before) map.setMaxPitch(next.maxPitch);
-        if ((next.centerElevation ?? null) !== (before?.centerElevation ?? null)) map.setCenterElevation(next.centerElevation ?? null);
+        if ((next.centerElevation ?? null) !== (before?.centerElevation ?? null)) map._onward(() => map.setCenterElevation(next.centerElevation ?? null));
         if (differ(next.maxBounds, before?.maxBounds)) map.setMaxBounds(next.maxBounds as LngLatBoundsInput | null | undefined);
-        if (differ(next.padding ?? 0, before?.padding ?? 0)) map.jumpTo({padding: next.padding ?? 0});
+        if (differ(next.padding ?? 0, before?.padding ?? 0)) map._onward(() => map.jumpTo({padding: next.padding ?? 0}));
         // (Before the style is there, the style gets the projection of the description when it comes: see `restyle`.)
         // (The map keeps these values across a new style; only the names whose values changed are set.)
         forced = next.globalState?.['color-scheme'] != null;
@@ -1900,6 +1948,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         // (A jump with `preload` is an ease of 1 ms, which the engine holds until the tiles arrive; see `easeTo` of map.ts.)
         map.preloadMs = preload === true ? 1000 : typeof preload === 'number' && preload > 0 ? preload : undefined;
         if (fly) map.flyTo({...view, duration, ...(fly === true ? {} : fly)}); else if (duration || map.preloadMs) map.easeTo({...view, duration: duration || 0}); else map.jumpTo(view);
+        if (name === 'moveTo') map._ends(() => aim(target, name));
         // (An animation is sent: the state says `moving` now, and not at the report of the engine, which can be late.)
         // (A jump, or an ease that reduced motion made a jump, is sent too: the state says `idle: false` from the call until the engine reports `idle`, #4538.)
         if (!map.animating()) { unearly(); if (alive && state.get().idle) state.set({idle: false}); } else if (!map.isMoving()) { early = true; state.set({moving: true, idle: false}); }
@@ -1972,6 +2021,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     const hostEvent = (e: any) => {
         const out = Object.defineProperties({} as any, Object.getOwnPropertyDescriptors(e));
         out.target = host;
+        if (e.type === 'error') out.error = asError(e.error); // (a function of the page, such as `transformRequest`, can throw any value)
         if (e.lngLat) out.lngLat = pair(e.lngLat);
         if (e.lngLats) out.lngLats = e.lngLats.map(pair);
         if (e.boxZoomBounds) out.boxZoomBounds = e.boxZoomBounds.toArray();
@@ -2007,8 +2057,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         destroy,
         state,
         queryFeatures,
-        setFeatureState(target, value) { if (alive) map.setFeatureState(target, value); },
-        removeFeatureState(target, key) { if (alive) map.removeFeatureState(target, key); },
+        setFeatureState(target, value) { if (alive) { map.setFeatureState(target, value); busy(); } },
+        removeFeatureState(target, key) { if (alive) { map.removeFeatureState(target, key); busy(); } },
         clusterExpansionZoom: (id, clusterId) => cluster('clusterExpansionZoom', id, s => s.getClusterExpansionZoom(clusterId)),
         clusterChildren: (id, clusterId) => cluster('clusterChildren', id, s => s.getClusterChildren(clusterId)),
         clusterLeaves: (id, clusterId, options) => cluster('clusterLeaves', id, s => {
@@ -2058,6 +2108,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             })();
         }) as MapInstance['queryElevation'],
         toBlob: (type, quality) => map.toBlob(type, quality),
+        // (The strings of the attribution control, #5358: the credits come from other parties, and only their text and links are given.)
+        getAttributions: () => shownCredits(map, spec.attribution || undefined).map(html => { const el = document.createElement('p'); sanitizeAttribution(html, el); return el.innerHTML; }).filter(Boolean),
         moveTo,
         fitBounds: (bounds, o = {}) => moveTo({...o, bounds}, 'fitBounds'),
         preload: (view, o = {}) => map.preloadView(aim(view, 'preload'), o.timeout ?? 5000),
@@ -2066,15 +2118,28 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         overlay(element, o) {
             check(1647, 'overlay()', o);
             let now = o;
+            // (An overlay on a live point, #5352: the engine reports the place that each frame draws, and before the first report it is that of the
+            // last data. `at` is the last place, or nothing while the data does not have the point: the element is then not on the page.)
+            let at: Position | null | undefined, unpin: (() => void) | undefined;
+            const live = () => { const p = now.lngLat; return p && 'source' in p ? p : undefined; };
+            const pin = () => {
+                unpin?.();
+                const p = live();
+                at = p && map._livePlace(p.source, p.id);
+                unpin = p && map._pin(p.source, p.id, place => { at = place; if (made) put(made); });
+            };
+            const put = <T extends Marker | Popup>(m: T): T => { if (live() && !at) m._hide(); else m.setLngLat(live() ? at! : now.lngLat as Position); return m; };
             const make = () => {
                 if (!now.popup) {
-                    const m = new Marker({element, anchor: now.anchor, offset: Array.isArray(now.offset) ? now.offset : undefined, draggable: now.draggable, opacityWhenCovered: now.occludedOpacity}).setLngLat(now.lngLat).addTo(map);
+                    const m = new Marker({element, anchor: now.anchor, offset: Array.isArray(now.offset) ? now.offset : undefined, draggable: now.draggable && !live(), opacityWhenCovered: now.occludedOpacity});
+                    put(m).addTo(map);
                     // (The callbacks of the latest options run, so that a framework can pass a new function each render.)
-                    const at = (): [number, number] => { const p = m.getLngLat(); return [p.lng, p.lat]; };
-                    m.on('dragstart', () => now.onDragStart?.(at())); m.on('drag', () => now.onDrag?.(at())); m.on('dragend', () => now.onDragEnd?.(at()));
+                    const where = (): [number, number] => { const p = m.getLngLat(); return [p.lng, p.lat]; };
+                    m.on('dragstart', () => now.onDragStart?.(where())); m.on('drag', () => now.onDrag?.(where())); m.on('dragend', () => now.onDragEnd?.(where()));
                     return m;
                 }
-                const p = new GlassPopup({anchor: now.anchor, offset: now.offset, closeButton: now.closeButton ?? !!now.onClose, closeOnClick: !!now.closeOnClick}).setLngLat(now.lngLat).setDOMContent(element).addTo(map);
+                const p = new GlassPopup({anchor: now.anchor, offset: now.offset, closeButton: now.closeButton ?? !!now.onClose, closeOnClick: !!now.closeOnClick});
+                put(p).setDOMContent(element).addTo(map);
                 // (`destroy()` closes the popup with the map. That is not the user's close, so `onClose` does not run.)
                 p.on('close', () => { if (alive && made === p) now.onClose?.(); });
                 // (Escape or the button then returns the focus to the element that had it, else to the map.)
@@ -2082,23 +2147,25 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
                 if (performance.now() - keyAt < 1000) { if (active && box.contains(active)) p.opener = active; p.focusFirst(); }
                 return p;
             };
+            pin();
             let made: Marker | Popup | null = make();
             const set = (next: OverlayOptions) => {
                 const again = !!next.popup !== !!now.popup || next.anchor !== now.anchor || JSON.stringify(next.offset) !== JSON.stringify(now.offset) || (next.closeButton ?? !!next.onClose) !== (now.closeButton ?? !!now.onClose) || !!next.closeOnClick !== !!now.closeOnClick;
                 // (Only a new position moves the element: a render during or after a drag that passes the same
                 // `lngLat` again leaves it where the user put it.)
-                const moved = String(next.lngLat) !== String(now.lngLat);
+                const moved = JSON.stringify(next.lngLat) !== JSON.stringify(now.lngLat);
                 now = next;
                 if (!made) return;
+                if (moved) pin();
                 if (again) { const old = made; made = null; old.remove(); made = make(); return; }
-                if (made instanceof Marker) made.setDraggable(!!next.draggable).setOpacity(undefined, next.occludedOpacity ?? 0.2);
-                if (moved) made.setLngLat(next.lngLat);
+                if (made instanceof Marker) made.setDraggable(!!next.draggable && !live()).setOpacity(undefined, next.occludedOpacity ?? 0.2);
+                if (moved) put(made);
             };
             const overlay: MapOverlay = {
                 update(next) { check(1647, 'update()', next); set(next); },
                 // (An explicit `lngLat: undefined` keeps the position: the element cannot be placed without one.)
                 patch(part) { check(1647, 'patch()', part); set({...now, ...part, lngLat: part?.lngLat ?? now.lngLat}); },
-                remove() { const old = made; made = null; old?.remove(); },
+                remove() { const old = made; made = null; unpin?.(); old?.remove(); },
             };
             return overlay;
         },
@@ -2107,7 +2174,9 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             return new Promise<any>((resolve, reject) => {
                 const removed = () => new Error(`[map-jr-gl] E484 once("${type}"): the map was removed.`);
                 if (!alive) return reject(removed());
-                if (type === 'load' && state.get().loaded || type === 'idle' && state.get().idle) return resolve({type, target: host});
+                // (A map that has not drawn its last change is not idle: that change can be new data, a feature state or a new size of the container.)
+                if (type === 'idle' && state.get().idle) { map._still(true); busy(); }
+                if (type === 'load' && state.get().loaded || type === 'idle' && state.get().idle && map._shows) return resolve({type, target: host});
                 // (A hidden page draws for a call that waits for `idle`, #4915.)
                 const idle = type === 'idle' ? 1 : 0;
                 const fn = (event: any) => { map.off(type, fn); map._wait(-idle); waiting.delete(drop); resolve(hostEvent(event)); };

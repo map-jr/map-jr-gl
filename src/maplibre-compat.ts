@@ -250,9 +250,12 @@ import {configure as set, supported} from './page/loader.ts';
 import {addProjection, importScriptInWorkers, removeProjection} from './page/projection-stubs.ts';
 import {protocols} from './page/protocols.ts';
 declare const __VERSION__: string; // the version of package.json, set by the build
+declare const __MAPLIBRE_VERSION__: string; // the version of the installed maplibre-gl, set by the build
 let workerUrl = '', workerCount = 0, imageRequests = 16;
-/** The version of this library. */
-export const getVersion = () => __VERSION__;
+/** The version of MapLibre GL JS that this entry follows: a plugin that asks for a version turns on what that version has (#5405). */
+export const getVersion = () => __MAPLIBRE_VERSION__;
+/** The version of Map Jr. GL. */
+export const libraryVersion: string = __VERSION__;
 /** A URL of MapLibre GL JS's worker file (`maplibre-gl-worker.mjs`, `maplibre-gl-csp-worker.js`) or a `blob:` URL (a wrapper such as
  * `@maptiler/sdk` passes a blob that imports that file) is ignored with one warning: that file cannot run here, and the library
  * finds its own worker file. */
@@ -445,7 +448,7 @@ export default {
     GeolocateEvent, AJAXError, EdgeInsets, addSourceType, prewarm, clearPrewarmedResources,
     AttributionControl, NavigationControl, ScaleControl, FullscreenControl, GeolocateControl, TerrainControl, LogoControl, GlobeControl,
     addProjection, removeProjection, importScriptInWorkers,
-    supported, getVersion, setWorkerUrl, getWorkerUrl, setWorkerCount, getWorkerCount, setMaxParallelImageRequests, getMaxParallelImageRequests, setRTLTextPlugin, getRTLTextPluginStatus,
+    supported, getVersion, libraryVersion, setWorkerUrl, getWorkerUrl, setWorkerCount, getWorkerCount, setMaxParallelImageRequests, getMaxParallelImageRequests, setRTLTextPlugin, getRTLTextPluginStatus,
 };
 export {createTileMesh, type CreateTileMeshOptions, type TileMesh, type IndicesType} from './compat/tile-mesh.ts';
 export {now, setNow, restoreNow, isTimeFrozen} from './compat/clock.ts';

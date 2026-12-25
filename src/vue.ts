@@ -15,7 +15,7 @@ import type {ImageDecoder} from './tiles/exact-pixels.ts';
 import type {RenderedFeature} from './page/map.ts';
 import type {QueriedFeature} from './tiles/query.ts';
 import {plain} from './plain.ts';
-import {sizeSheet, whenVisible} from './page/visible.ts';
+import {sizeSheet, trailKeeper, whenVisible} from './page/visible.ts';
 
 /** A description whose fields are the objects behind Vue's reactive objects (a reactive object cannot go to a worker). */
 function unwrapped(spec: MapDescription): MapDescription {
@@ -35,22 +35,24 @@ export function useMapJr(container: MaybeRefOrGetter<HTMLElement | null | undefi
 function mapIn(container: MaybeRefOrGetter<HTMLElement | null | undefined>, spec: MaybeRefOrGetter<MapDescription>, name: string, waits?: () => boolean): {map: ShallowRef<MapInstance | null>; state: ShallowRef<MapState | null>} {
     const host = shallowRef<MapInstance | null>(null), state = shallowRef<MapState | null>(null);
     let stop: (() => void) | undefined, stopWaiting: (() => void) | undefined, gone = false;
+    const keep = trailKeeper(), read = () => keep(unwrapped(toValue(spec)));
     // (The map code loads here, with `import()`, so that a component that imports only `MapOverlay`, `MapImage` or
     // `useMapInstance` from this file does not load the map (#159).)
     onMounted(async () => {
         const el = toValue(container);
         if (!el) return;
+        read();
         // (With `startOnVisible`, the map code loads when the element is in the viewport, not before.)
         if (waits?.()) await new Promise<void>(go => { stopWaiting = whenVisible(el, go); });
         if (gone) return;
         const {makeMap} = await import('./page/vue-host.ts');
         if (gone) return;
-        const made = host.value = makeMap(el, unwrapped(toValue(spec)), name);
+        const made = host.value = makeMap(el, read(), name);
         state.value = made.state.get();
         stop = made.state.subscribe(s => { state.value = s; });
     });
     // (A new description object is a change. The fields are compared by the map, not by Vue.)
-    watch(() => toValue(spec), next => host.value?.update(unwrapped(next)), {flush: 'post'});
+    watch(() => toValue(spec), next => { if (host.value) host.value.update(unwrapped(next)); else read(); }, {flush: 'post'});
     onBeforeUnmount(() => { gone = true; stopWaiting?.(); stop?.(); host.value?.destroy(); host.value = null; });
     return {map: host, state};
 }
@@ -105,8 +107,11 @@ function kept<T, S extends unknown[] = any[]>(sources: {[K in keyof S]: () => S[
 export const MapOverlay = defineComponent({
     name: 'MapOverlay',
     props: {
-        /** The position of the content, `[lng, lat]`. */
-        lngLat: {type: Array as unknown as PropType<Position>, required: true},
+        /**
+         * The position of the content, `[lng, lat]`, or `{source, id}` of a live point. With a live point, the content stays on the point
+         * while it moves, and it is hidden while the data does not have the point. It cannot be dragged then.
+         */
+        lngLat: {type: [Array, Object] as unknown as PropType<OverlayOptions['lngLat']>, required: true},
         /**
          * The part of the content that is at the position: `'center'`, `'bottom'`, `'top-left'` and the other sides and corners.
          * Without `anchor`, a marker takes `'center'`, and a popup chooses its anchor each time it moves: `'top'` near the top
@@ -159,7 +164,7 @@ export const MapOverlay = defineComponent({
     setup(props, {slots, emit, attrs}) {
         const host = useMapInstance(), el = shallowRef<HTMLElement | null>(null), shown = shallowRef(false), bare = inject(BARE, false);
         let overlay: Overlay | null = null;
-        const options = (): OverlayOptions => ({lngLat: [props.lngLat[0], props.lngLat[1]], anchor: props.anchor, offset: Array.isArray(props.offset) ? [props.offset[0], props.offset[1]] : props.offset, popup: props.popup, onClose: props.onClose, closeButton: props.closeButton, closeOnClick: props.closeOnClick,
+        const options = (): OverlayOptions => ({lngLat: 'source' in props.lngLat ? {source: props.lngLat.source, id: props.lngLat.id} : [props.lngLat[0], props.lngLat[1]], anchor: props.anchor, offset: Array.isArray(props.offset) ? [props.offset[0], props.offset[1]] : props.offset, popup: props.popup, onClose: props.onClose, closeButton: props.closeButton, closeOnClick: props.closeOnClick,
             draggable: props.draggable, occludedOpacity: props.occludedOpacity, onDragStart: p => emit('dragstart', p), onDrag: p => emit('drag', p), onDragEnd: p => emit('dragend', p)});
         // The map starts after this component is there, so the element is put on the map when the two exist.
         watch([host, el, options], ([map, element, o]) => {

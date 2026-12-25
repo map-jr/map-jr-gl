@@ -256,7 +256,7 @@ layout(location=0) in vec4 a_packed; layout(location=1) in vec4 a_color; layout(
 layout(location=9) in float a_offset1; layout(location=10) in float a_blur1; layout(location=11) in float a_gap1; layout(location=12) in vec4 a_color1; uniform vec2 u_ct;
 uniform float u_width; uniform float u_scale; uniform float u_gap; uniform float u_offset; uniform vec4 u_zt; uniform float u_floorWidth;
 uniform float u_dpr;
-out vec4 v_color; out vec2 v_tile; out float v_d; out float v_hw; out float v_w; out float v_dist; out float v_persp; out float v_fw; out float v_blur; out float v_gap; out float v_aa;
+out vec4 v_color; out vec2 v_tile; out float v_d; out float v_hw; out float v_w; out float v_dist; out float v_persp; out float v_fw; out float v_blur; out float v_gap; out float v_aa; out float v_far;
 #ifdef PATTERN
 ${PAT_VS}
 #endif
@@ -292,6 +292,7 @@ void main() {
   // center and not the ground: the trail of a plane that the camera follows is kilometers above the ground.)
   if (u_raise > 0.0) { hm = a_height + (u_raise > 1.5 ? ground(a_v.xy / ${EXTENT}.0) : 0.0); float w0 = toClip3D(o, u_center).w, w1 = toClip3D(o, hm).w; ls *= w0 > 0.0 && w1 > 0.0 ? min(w1 / w0, 1.0) : 1.0; }
   v_tile = o + e * v_hw * ls;
+  v_far = u_raise > 0.0 ? horizonSide3(v_tile, hm) : 1.0; // (toClip hides the far side of the globe, and toClip3D does not, #5338)
   gl_Position = at(v_tile);
   // As v_gamma_scale of MapLibre GL JS: the pixels of the width that one pixel of the screen spans across the line here,
   // so that the soft edge stays one screen pixel wide where a tilted view draws the line thinner (far, or seen edge on)
@@ -300,7 +301,7 @@ void main() {
   v_persp = length(e) / length((q.xy - at(o).xy) / q.w * u_view * 0.5);
 }`, `
 uniform vec4 u_color; uniform vec4 u_clip; uniform float u_dash[16]; uniform int u_dashN; uniform float u_dashScale; uniform float u_dashOffset; uniform float u_blur; uniform mat3 u_screen;
-in float v_blur; in float v_gap; in float v_aa;
+in float v_blur; in float v_gap; in float v_aa; in float v_far;
 uniform sampler2D u_img; uniform vec2 u_patSize;
 #ifdef STEPS
 uniform highp sampler2D u_stops;
@@ -315,6 +316,7 @@ vec4 wrapTexel(vec2 k) { ivec2 t = ivec2(v_rect.xy + mod(k, v_rect.zw)); return 
 #endif
 in vec4 v_color; in vec2 v_tile; in float v_d; in float v_hw; in float v_w; in float v_dist; in float v_persp; in float v_fw; out vec4 o;
 void main() {
+  if (v_far < 0.0) discard;
   ${FS_CLIP_SCREEN}
   vec4 c = v_color * u_color;
   if (u_patSize.x != 0.0) c = vec4(1.0, 1.0, 1.0, c.a);
@@ -422,16 +424,14 @@ layout(location=0) in vec4 a_v; layout(location=1) in vec4 a_color; layout(locat
 out vec2 v_uv; out vec4 v_color; out vec4 v_halo; out vec3 v_params;
 void main() { v_uv = a_v.zw / u_tex; v_color = a_color; v_halo = a_halo; v_params = a_params;
   vec2 c = a_v.xy / u_view * 2.0 - 1.0; gl_Position = vec4(c.x, -c.y, 0.0, 1.0); }`, `
-uniform sampler2D u_sdf; uniform bool u_pass; in vec2 v_uv; in vec4 v_color; in vec4 v_halo; in vec3 v_params; out vec4 o;
+// u_pass: 0 draws the fill, 1 the halo, and 2 both (see \`drawLabels\`).
+uniform sampler2D u_sdf; uniform int u_pass; in vec2 v_uv; in vec4 v_color; in vec4 v_halo; in vec3 v_params; out vec4 o;
 void main() {
-  float d = texture(u_sdf, v_uv).r, g = u_pass ? v_params.z : v_params.y;
-  float edge = u_pass ? v_params.x : 0.75;
-  vec4 c = u_pass ? v_halo : v_color;
-  float a = smoothstep(edge - g, edge + g, d);
+  float d = texture(u_sdf, v_uv).r, g = v_params.y, a = v_color.a * smoothstep(0.75 - g, 0.75 + g, d);
+  o = u_pass == 1 ? vec4(0.0) : vec4(v_color.rgb * a, a);
   // The halo stops where the glyph starts, as in MapLibre GL JS: the inner cut is the glyph edge, moved out by the blur.
-  if (u_pass) a = min(a, 1.0 - smoothstep(0.75, 0.75 + 2.0 * g, d));
-  a *= c.a;
-  o = vec4(c.rgb * a, a);
+  g = v_params.z; a = v_halo.a * min(smoothstep(v_params.x - g, v_params.x + g, d), 1.0 - smoothstep(0.75, 0.75 + 2.0 * g, d));
+  if (u_pass > 0) o += (1.0 - o.a) * vec4(v_halo.rgb * a, a);
 }`],
 
     // The distance field of glyphs that the canvas drew (#1841), into the texture of the glyph atlas: the same field as
@@ -2707,7 +2707,7 @@ export class GLRenderer {
 
     /**
      * Draws placed labels layer by layer, as MapLibre GL JS does: the icons of a layer, then its text in one pass for the
-     * halos and one for the fill, so that an icon of a later layer is drawn over the text of an earlier one (#2750). The
+     * halos and one for the fill, or in one pass for both when the halo is at most a pixel wide (#5323), so that an icon of a later layer is drawn over the text of an earlier one (#2750). The
      * labels come sorted by layer (`Engine`), the icons and the text each go to the GPU in one upload, and each layer
      * draws its range of them. A program switch happens only where a layer has both kinds or the kind changes. The
      * icons that the tiles of the layers `start` to `end` (not `end` itself) have in buffers are drawn in the same order,
@@ -2725,14 +2725,23 @@ export class GLRenderer {
         const plainAt: number[] = [], customAt: number[] = [], textAt: number[] = [];
         this.iconQuads(labels, false, s.icon, s, cuts, plainAt);
         const icons = this.iconQuads(labels, true, s.icon, s, cuts, customAt, plainAt[plainAt.length - 1]);
-        const quads = this.textQuads(labels, s.tr, cuts, textAt); // shaping may add glyphs, so build quads before uploading the atlas
+        // The first label of each part of the text that is drawn by itself: a layer, or in a layer with two passes whose texts can
+        // overlap, the labels of one `symbol-sort-key`. `parts` has the place of each layer in it, and `once` whether it has one pass.
+        const texts: number[] = [], parts: number[] = [], once: boolean[] = [], {at: index, byId} = this.indexOf(s.layers);
+        for (let g = 0; g + 1 < cuts.length; g++) {
+            const p = byId.get(labels[cuts[g]].layer)?.p, w = p?.haloWidth, gap = p?.spacing;
+            parts.push(texts.length); texts.push(cuts[g]);
+            if (!(once[g] = !!w && !w.dd && w.eval(s.tr.zoom) <= 1 && !(gap && !gap.dd && gap.eval(s.tr.zoom) < 0)) && p?.sortKey?.dd)
+                for (let j = cuts[g] + 1; j < cuts[g + 1]; j++) { const {src} = labels[j]; if (src.key !== labels[j - 1].src.key && (src.overlap || src.ignore)) texts.push(j); }
+        }
+        parts.push(texts.length); texts.push(labels.length);
+        const quads = this.textQuads(labels, s.tr, texts, textAt); // shaping may add glyphs, so build quads before uploading the atlas
         if (this.sdfVersion !== s.atlas.version) this.glyphs(s.atlas);
         if (icons.length) { gl.bindBuffer(gl.ARRAY_BUFFER, this.spriteBuf); gl.bufferData(gl.ARRAY_BUFFER, icons, gl.DYNAMIC_DRAW); }
         if (quads.length) { gl.bindBuffer(gl.ARRAY_BUFFER, this.textBuf); gl.bufferData(gl.ARRAY_BUFFER, quads, gl.DYNAMIC_DRAW); }
         let tex: WebGLTexture | null = null, kind = '', next = start;
         // (The icons from buffers of the layers up to `last`, which change the program, the texture and the vertex array.)
         const buffered = (last: number) => { last = Math.min(last, end); if (last > next && this.drawIcons(s, s.tr, next, last)) { tex = null; kind = ''; } next = Math.max(next, last); };
-        const index = this.indexOf(s.layers).at;
         gl.activeTexture(gl.TEXTURE0);
         for (let g = 0; g + 1 < cuts.length; g++) {
             buffered((index.get(labels[cuts[g]].layer) ?? -1) + 1);
@@ -2746,8 +2755,7 @@ export class GLRenderer {
                 }
                 gl.drawArrays(gl.TRIANGLES, from / 10, (to - from) / 10);
             }
-            const from = textAt[g], n = textAt[g + 1] - from;
-            if (!n) continue;
+            if (textAt[parts[g]] === textAt[parts[g + 1]]) continue;
             const u = use('text');
             if (kind !== 'text') {
                 gl.bindTexture(gl.TEXTURE_2D, tex = this.sdfTex);
@@ -2756,10 +2764,10 @@ export class GLRenderer {
                 gl.bindVertexArray(this.textVao);
                 kind = 'text';
             }
-            this.setInt(u.u_pass, 1);
-            gl.drawArrays(gl.TRIANGLES, from, n);
-            this.setInt(u.u_pass, 0);
-            gl.drawArrays(gl.TRIANGLES, from, n);
+            for (let k = parts[g]; k < parts[g + 1]; k++) for (const pass of once[g] ? [2] : [1, 0]) {
+                this.setInt(u.u_pass, pass);
+                gl.drawArrays(gl.TRIANGLES, textAt[k], textAt[k + 1] - textAt[k]);
+            }
         }
         buffered(end);
     }

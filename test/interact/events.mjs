@@ -196,6 +196,7 @@ export default async function events({page, mode, workerCan}) {
         const read = rebuilds - edit, readMs = Math.round(performance.now() - asked);
         // The page sends only the features that changed: with 10,000 states, one call sends one state.
         for (let i = 0; i < 10000; i++) m.setFeatureState({source: 'omt', sourceLayer: 'building', id: 100000 + i}, {hover: true});
+        await wait(0); // (the calls of one task go together, #5381)
         const sent = [];
         MessagePort.prototype.postMessage = function (message, ...rest) { if (message?.type === 'featureState') sent.push(JSON.stringify(message.states).length); return post.call(this, message, ...rest); };
         m.setFeatureState(f, {hover: false});
@@ -220,6 +221,34 @@ export default async function events({page, mode, workerCan}) {
     }, mode);
     check(`[${mode}] setFeatureState with a text id on a vector source warns once`, fs.warned.length === 1 && fs.warned[0].startsWith('[map-jr-gl] E294 https://map-jr.org/e/294 source="omt" id="'), JSON.stringify(fs.warned));
     check(`[${mode}] feature state is set, merged and removed, and the map is idle after a state that no layer reads`, fs.both.hover === true && fs.both.picked === 1 && !('hover' in fs.one) && fs.one.picked === 1 && Object.keys(fs.none).length === 0 && fs.idle, JSON.stringify(fs));
+    // The calls of one task send one command for each source, and a query right after them sees the new state (#5381). The
+    // radius of the points is 0 without the state, so the tile worker finds a point 10 px away only when it has the state.
+    const many = await page.evaluate(async () => {
+        const m = window.map, s = 'fs-many', c = m.getCenter(), at = m.project(c), posts = [];
+        const data = {type: 'FeatureCollection', features: Array.from({length: 500}, (_, id) => ({type: 'Feature', id: id + 1, properties: {}, geometry: {type: 'Point', coordinates: [c.lng, c.lat]}}))};
+        m.addSource(s, {type: 'geojson', data}); m.addSource(s + '2', {type: 'geojson', data});
+        m.addLayer({id: s, type: 'circle', source: s, paint: {'circle-radius': ['case', ['boolean', ['feature-state', 'on'], false], 20, 0]}});
+        await new Promise(r => m.once('idle', r));
+        const was = [Worker.prototype, MessagePort.prototype].map(p => [p, p.postMessage]);
+        for (const [p, post] of was) p.postMessage = function (c, ...rest) { if (c?.type === 'featureState') posts.push([this, c.source, Object.keys(c.states).length]); return post.call(this, c, ...rest); };
+        const ask = () => m.queryFeatures({x: at.x + 10, y: at.y}, {layers: [s]});
+        for (let id = 1; id <= 500; id++) for (const source of [s, s + '2']) m.setFeatureState({source, id}, {on: true, id});
+        const found = await ask();
+        for (let id = 1; id <= 499; id++) m.removeFeatureState({source: s, id});
+        const left = await ask();
+        // (A state that cannot be copied is reported, and the others of its task arrive.)
+        let error = ''; m.once('error', e => error = e.error.message);
+        const bad = {on: () => {}}; bad.self = bad; // (neither a structured clone nor JSON takes it)
+        m.setFeatureState({source: s, id: 1}, bad); m.setFeatureState({source: s, id: 2}, {on: true});
+        const rest = await ask();
+        for (const [p, post] of was) p.postMessage = post;
+        const to = posts[0]?.[0], first = posts.filter(p => p[0] === to).slice(0, 3).map(p => p.slice(1));
+        m.removeLayer(s); m.removeSource(s); m.removeSource(s + '2');
+        return {first, found: found.length, state: found.every(f => f.state.on && f.state.id === f.id), left: left.map(f => f.id), rest: rest.map(f => f.id).sort(), error};
+    });
+    check(`[${mode}] the setFeatureState and removeFeatureState calls of one task send one command for each source, and a query right after sees them (#5381)`,
+        JSON.stringify(many.first) === '[["fs-many",500],["fs-many2",500],["fs-many",499]]' && many.found === 500 && many.state && many.left.join() === '500', JSON.stringify(many));
+    check(`[${mode}] a feature state that cannot be copied does not stop the other states of its task (#5381)`, many.rest.join() === '2,500' && /E242/.test(many.error), JSON.stringify(many));
     // A GeoJSON feature with the id '12' has the id 12 (#528). The string and the number name the same feature state, as
     // in MapLibre GL JS 6.17.0, and '012' is another id there and here (#753).
     const digitId = await page.evaluate(async () => {
@@ -347,6 +376,71 @@ export default async function events({page, mode, workerCan}) {
             ours.first.loading === 'a,source,false b,source,false' && ours.addSource.loading === 'c,source,false' && !ours.addSource.style && Object.values(ours).every(s => s.first) && ['first', 'addSource', 'setStyle'].every(k => ours[k].loading === ml[k].loading), JSON.stringify({ours, maplibre: ml}));
     }
 
+    // A map of its own for the two checks below, with a mouse of the browser and a finger of synthetic pointer events.
+    await page.evaluate(async mode => {
+        const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
+        const el = Object.assign(document.createElement('div'), {id: 'map5395'});
+        el.style.cssText = 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:99999';
+        document.body.appendChild(el);
+        const m = window.m5395 = new Map({container: el, renderer: mode, center: [0, 0], zoom: 3, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+        window.s5395 = {log: [], prevent: false};
+        for (const t of ['dragend', 'moveend', 'click', 'dblclick']) m.on(t, () => s5395.log.push(t));
+        for (const t of ['mousedown', 'touchstart']) m.on(t, e => { if (s5395.prevent) e.preventDefault(); });
+        await new Promise(r => m.once('load', r));
+    }, mode);
+    const hand5395 = {
+        mouse: {to: x => page.mouse.move(x, 200), down: () => page.mouse.down(), up: () => page.mouse.up()},
+        touch: Object.fromEntries([['to', 'pointermove'], ['down', 'pointerdown'], ['up', 'pointerup']].map(([k, type]) => [k, x => page.evaluate(([type, x]) => {
+            window.x5395 = x ?? window.x5395;
+            if (type === 'pointermove' && !window.d5395) return;
+            window.d5395 = type !== 'pointerup';
+            m5395.getCanvas().dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, isPrimary: true, pointerType: 'touch', pointerId: 53, button: type === 'pointermove' ? -1 : 0, buttons: type === 'pointerup' ? 0 : 1, clientX: window.x5395, clientY: 200}));
+        }, [type, x])])),
+    };
+    const now5395 = () => page.evaluate(() => ({lng: +m5395.getCenter().lng.toFixed(3), moving: m5395.isMoving(), log: s5395.log.splice(0).join()}));
+    // dragPan.disable() during a drag ends it, as in MapLibre GL JS: the map stays where it is, also at the release and after
+    // enable() in the same drag (#5395).
+    for (const kind of ['mouse', 'touch']) {
+        const hand = hand5395[kind];
+        await page.evaluate(() => { m5395.jumpTo({center: [0, 0], zoom: 3}); s5395.log.length = 0; });
+        await hand.to(400); await hand.down();
+        for (let i = 1; i <= 5; i++) { await hand.to(400 - i * 10); await page.waitForTimeout(16); }
+        await page.evaluate(() => m5395.dragPan.disable());
+        for (let i = 6; i <= 15; i++) await hand.to(400 - i * 10);
+        await page.waitForFunction(() => s5395.log.includes('moveend'), null, {timeout: 5000}).catch(() => {});
+        const off = await now5395();
+        await page.evaluate(() => m5395.dragPan.enable());
+        for (let i = 16; i <= 20; i++) await hand.to(400 - i * 10);
+        await page.waitForTimeout(200);
+        const on = await now5395();
+        await hand.up(); await page.waitForTimeout(500);
+        const end = await now5395();
+        await hand.to(400); await hand.down();
+        for (let i = 1; i <= 5; i++) { await hand.to(400 - i * 10); await page.waitForTimeout(16); }
+        await page.waitForTimeout(300); await hand.up(); await page.waitForTimeout(500);
+        const next = await now5395();
+        check(`[${mode}] dragPan.disable() during a drag (${kind}) ends it: dragend and moveend fire, and enable() and the release move nothing (#5395)`,
+            Math.abs(off.lng - 4.395) < 0.01 && off.log === 'dragend,moveend' && !off.moving && on.lng === off.lng && on.log === '' && end.lng === off.lng && end.log === '' && Math.abs(next.lng - 8.789) < 0.01 && next.log === 'dragend,moveend', JSON.stringify({off, on, end, next}));
+    }
+    // A listener that prevents the press stops the pan and not the click, as in MapLibre GL JS (#5396).
+    const prevented = {};
+    await page.evaluate(() => { m5395.jumpTo({center: [0, 0]}); s5395.prevent = true; s5395.log.length = 0; });
+    for (const kind of ['mouse', 'touch']) {
+        const hand = hand5395[kind];
+        await hand.to(300); await hand.down(); await hand.up(); await page.waitForTimeout(400);
+        prevented[kind] = (await now5395()).log;
+        await hand.to(300); await hand.down(); await hand.to(302); await hand.up(); await page.waitForTimeout(400);
+        prevented[kind + ' 2 px'] = (await now5395()).log;
+        await hand.to(300); await hand.down(); for (let i = 1; i <= 8; i++) await hand.to(300 + i * 5); await hand.up(); await page.waitForTimeout(400);
+        const far = await now5395();
+        prevented[kind + ' 40 px'] = far.log + (far.lng === 0 ? '' : ' moved');
+    }
+    await page.mouse.dblclick(300, 200); await page.waitForTimeout(400);
+    prevented.double = (await now5395()).log.split(',').filter(t => t !== 'moveend').join();
+    await page.evaluate(() => { m5395.remove(); document.getElementById('map5395').remove(); });
+    check(`[${mode}] preventDefault() on mousedown or touchstart keeps the click of a click and a tap, two of a double click, and none after a drag (#5396)`,
+        prevented.mouse === 'click' && prevented['mouse 2 px'] === 'click' && prevented['mouse 40 px'] === '' && prevented.touch === 'click' && prevented['touch 2 px'] === 'click' && prevented['touch 40 px'] === '' && prevented.double === 'click,click,dblclick', JSON.stringify(prevented));
+
     // #765: as in MapLibre, `data` fires with `dataType: 'source'` and `e.tile` for each tile that loads.
     const tileEvents = await page.evaluate(async () => {
         const m = window.map, got = new Set(), drawn = new Set(), odd = 'a/b|c';
@@ -438,6 +532,23 @@ export default async function events({page, mode, workerCan}) {
         window.popup?.remove(); return r;
     });
     check(`[${mode}] a touch tap with no hover: a click listener reads the features of tiles at once`, tap.found > 0, JSON.stringify(tap));
+    // #5444: a listener that reads the features of a box around the click at once, as maplibre-gl-inspect does. The map learns the
+    // box from the first click (whose array can be incomplete), and the later clicks, at other places, have all its features.
+    const boxed = await page.evaluate(async () => {
+        const m = window.map, c = m.getCanvas(), x = c.clientWidth / 2, y = c.clientHeight / 2, got = [];
+        const read = async e => { const found = m.queryRenderedFeatures([[e.point.x - 5, e.point.y - 5], [e.point.x + 5, e.point.y + 5]]), i = got.push([[...found].filter(f => f.sourceLayer).length]) - 1; got[i].push((await found).filter(f => f.sourceLayer).length); };
+        m.on('click', read);
+        for (const [dx, dy] of [[-120, 60], [130.4, 80.7], [-60, -90]]) {
+            for (let i = 0; i < 100 && !(m.areTilesLoaded() && !m.isMoving()); i++) await new Promise(f => setTimeout(f, 100));
+            window.touch('pointerdown', 11, x + dx, y + dy); await new Promise(f => setTimeout(f, 80)); window.touch('pointerup', 11, x + dx, y + dy);
+            await new Promise(f => setTimeout(f, 1000));
+            window.popup?.remove();
+        }
+        m.off('click', read);
+        return got;
+    });
+    check(`[${mode}] compat: a click listener reads the features of a box around the point at once, from the second click on (#5444)`,
+        boxed.length === 3 && boxed.slice(1).every(([now, later]) => later > 0 && now === later), JSON.stringify(boxed));
     const stale = await page.evaluate(async () => {
         const m = window.map, idle = () => new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "queryRenderedFeatures: the array is not the answer from before"')), 30000); }), at = [-74.0065, 40.7085];
         m.jumpTo({center: at, zoom: 14});
