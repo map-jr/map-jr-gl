@@ -546,7 +546,9 @@ void main() {
   v_p = patAt(roof ? a_v.xy : vec2(a_ed, max(z, 0.0) * u_hf));
 #endif
   // (As in MapLibre, a translucent color is multiplied by its alpha and then drawn solid; only the opacity of the layer shows through.)
-  vec4 color = mix(a_color, a_color1, u_ct.xxxy), c = PAT > 0.5 ? vec4(1.0, 1.0, 1.0, u_color.a) : vec4(color.rgb * u_color.rgb, color.a * u_color.a);
+  vec4 color = mix(a_color, a_color1, u_ct.xxxy), c = vec4(PAT > 0.5 ? vec3(1.0) : color.rgb * u_color.rgb, color.a * u_color.a);
+  // (A building with the opacity 0 is not drawn, as in MapLibre GL JS: its depth would hide the buildings behind it.)
+  if (c.a <= 0.0) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
   // fill-extrusion-roof-color: a roof takes the color of a_roof (for each feature, or 1) times u_roof, and keeps the opacity.
   // (u_roof.a is 0 when the layer has no roof color, and a pattern ignores it.)
   if (roof && u_roof.a > 0.5 && PAT < 0.5) c.rgb = a_roof.rgb * u_roof.rgb;
@@ -2154,7 +2156,7 @@ export class GLRenderer {
                         if (ao) this.set(u.u_ao, ao[0], ao[1]);
                         this.set(u.u_gradient, L.p.gradient.eval(zoom) === false ? 0 : 1);
                         const base = L.p.color.dd ? [1, 1, 1, 1] : L.p.color.eval(zoom);
-                        this.set(u.u_color, base[0] * base[3], base[1] * base[3], base[2] * base[3], L.p.opacity.eval(zoom));
+                        this.set(u.u_color, base[0] * base[3], base[1] * base[3], base[2] * base[3], L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom));
                         // fill-extrusion-roof-color, also while it transitions from or to fill-extrusion-color (see compileLayer).
                         const roof = !L.roofed && !('end' in L.p.roof) ? [0, 0, 0, 0] : L.p.roof.dd ? [1, 1, 1, 1] : L.p.roof.eval(zoom);
                         // fill-extrusion-roof-height that does not depend on the feature, with its transition (see `buildTile`).
