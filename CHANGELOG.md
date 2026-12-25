@@ -64,7 +64,7 @@ library is compared with.
 - `@map-jr/map-jr-gl/maplibre-compat`: with a `zoomSnap` above 1, the zoom buttons, the keys, a double click, a double
   tap, `zoomIn` and `zoomOut` move by `zoomSnap`, where they moved by 1. With any `zoomSnap`, the inertia of a pinch
   ends on a step, and `new Map({bounds})` starts at the step below, so that the bounds fit. This is as in MapLibre GL
-  JS. To move by another amount, call `easeTo` with a `zoom` ([#5284]).
+  JS. To keep steps of 1, set a `zoomSnap` of 1 or less ([#5284]).
 
 ### New
 
