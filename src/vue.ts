@@ -15,7 +15,7 @@ import type {ImageDecoder} from './tiles/exact-pixels.ts';
 import type {RenderedFeature} from './page/map.ts';
 import type {QueriedFeature} from './tiles/query.ts';
 import {plain} from './plain.ts';
-import {sizeSheet, whenVisible} from './page/visible.ts';
+import {sizeSheet, trailKeeper, whenVisible} from './page/visible.ts';
 
 /** A description whose fields are the objects behind Vue's reactive objects (a reactive object cannot go to a worker). */
 function unwrapped(spec: MapDescription): MapDescription {
@@ -35,22 +35,24 @@ export function useMapJr(container: MaybeRefOrGetter<HTMLElement | null | undefi
 function mapIn(container: MaybeRefOrGetter<HTMLElement | null | undefined>, spec: MaybeRefOrGetter<MapDescription>, name: string, waits?: () => boolean): {map: ShallowRef<MapInstance | null>; state: ShallowRef<MapState | null>} {
     const host = shallowRef<MapInstance | null>(null), state = shallowRef<MapState | null>(null);
     let stop: (() => void) | undefined, stopWaiting: (() => void) | undefined, gone = false;
+    const keep = trailKeeper(), read = () => keep(unwrapped(toValue(spec)));
     // (The map code loads here, with `import()`, so that a component that imports only `MapOverlay`, `MapImage` or
     // `useMapInstance` from this file does not load the map (#159).)
     onMounted(async () => {
         const el = toValue(container);
         if (!el) return;
+        read();
         // (With `startOnVisible`, the map code loads when the element is in the viewport, not before.)
         if (waits?.()) await new Promise<void>(go => { stopWaiting = whenVisible(el, go); });
         if (gone) return;
         const {makeMap} = await import('./page/vue-host.ts');
         if (gone) return;
-        const made = host.value = makeMap(el, unwrapped(toValue(spec)), name);
+        const made = host.value = makeMap(el, read(), name);
         state.value = made.state.get();
         stop = made.state.subscribe(s => { state.value = s; });
     });
     // (A new description object is a change. The fields are compared by the map, not by Vue.)
-    watch(() => toValue(spec), next => host.value?.update(unwrapped(next)), {flush: 'post'});
+    watch(() => toValue(spec), next => { if (host.value) host.value.update(unwrapped(next)); else read(); }, {flush: 'post'});
     onBeforeUnmount(() => { gone = true; stopWaiting?.(); stop?.(); host.value?.destroy(); host.value = null; });
     return {map: host, state};
 }
