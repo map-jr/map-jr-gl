@@ -876,7 +876,7 @@ export class Map {
         if (this.renderer === 'worker' && (!html || this.overlays.size)) await this.restart(true, true);
     }
     /** The pointers that are down on the canvas (see `bindInput`). */
-    private pressed?: globalThis.Map<number, unknown>;
+    protected pressed?: globalThis.Map<number, {x: number; y: number}>;
 
     /**
      * A new engine (after a fall back or a restart) runs the last `easeTo` for the time that is left; #777, #807. An

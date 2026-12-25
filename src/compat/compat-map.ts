@@ -1818,6 +1818,7 @@ export class Map extends CoreMap {
             data = {...this.moveData, ...data};
             if (type === 'moveend') this.moveData = undefined;
         }
+        if (/^touch/.test(type) && (data.originalEvent as PointerEvent | undefined)?.pointerType === 'touch') this.touchLists(type, data as never);
         // As in MapLibre, `point` and `points` of mouse and touch events are a `Point`.
         // (In place: the object has a getter, `defaultPrevented`, that a copy would lose.)
         if (data.point) data.point = Point.convert(data.point as Point);
@@ -1845,6 +1846,22 @@ export class Map extends CoreMap {
         const send = () => this.fireWithLayers(type, Object.defineProperties({asked: true}, Object.getOwnPropertyDescriptors(data)));
         if (!pending) return send();
         return Promise.race([pending, new Promise(r => setTimeout(r, 300))]).then(send);
+    }
+    /**
+     * The touch events of the map come from pointer events, and MapLibre GL JS gives a `TouchEvent`: the pointer event gets its
+     * lists `touches`, `targetTouches` and `changedTouches` (#5445). As there, `points` and `lngLats` of `touchend` have the
+     * finger that lifted, and those of `touchcancel` the fingers that stay.
+     */
+    private touchLists(type: string, data: {originalEvent: PointerEvent; points: unknown[]; lngLats: unknown[]}) {
+        const e = data.originalEvent, ids = [...this.pressed?.keys() ?? []], c = this.container, r = c.getBoundingClientRect(), sx = r.width / c.offsetWidth || 1, sy = r.height / c.offsetHeight || 1;
+        const own = (_: unknown, i: number) => ids[i] === e.pointerId, others = (_: unknown, i: number) => ids[i] !== e.pointerId, all = ids.map(identifier => {
+            const p = this.pressed!.get(identifier)!, mine = identifier === e.pointerId;
+            const clientX = mine ? e.clientX : (p.x + c.clientLeft) * sx + r.left, clientY = mine ? e.clientY : (p.y + c.clientTop) * sy + r.top;
+            return {identifier, target: mine ? e.target : this.getCanvas(), clientX, clientY, pageX: clientX + scrollX, pageY: clientY + scrollY, screenX: clientX + e.screenX - e.clientX, screenY: clientY + e.screenY - e.clientY};
+        });
+        const ends = /end|cancel/.test(type), touches = ends ? all.filter(others) : all;
+        if (!('touches' in e)) Object.defineProperties(e, {touches: {value: touches}, targetTouches: {value: touches}, changedTouches: {value: all.filter(own)}});
+        if (ends) for (const k of ['points', 'lngLats'] as const) data[k] = data[k].filter(type === 'touchend' ? own : others);
     }
     /**
      * Fires the event, and then the listeners of `on(type, layerId, listener)` for the types that the core map does not send to
