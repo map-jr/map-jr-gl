@@ -5,6 +5,9 @@ import {badPoint, flatOf} from '../geo/flat-of.ts';
 import {flats, projections, type FlatProjection, type ProjectionCRS} from '../geo/geo.ts';
 import {poolStarts, tilePool} from './loader.ts';
 import {crsCalls} from './projection-stubs.ts';
+import {fullTexts} from '../tiles/worker-texts.ts';
+
+declare const __DEV__: boolean; // true in the development build (dist/*.dev.js)
 
 /** Does the calls of `addProjection` and `removeProjection` that projection-stubs.ts recorded, in their order. */
 export function sync() {
@@ -48,6 +51,7 @@ function importIn(w: Worker, url: string, parts?: Record<string, string>) {
         const id = ++asked, answer = (e: MessageEvent) => {
             if (e.data?.imported !== id) return;
             w.removeEventListener('message', answer);
+            if (__DEV__) fullTexts(e.data);
             if (e.data.error) reject(new Error(`[map-jr-gl] E71729 importScriptInWorkers(): the tile workers could not run ${url} (${e.data.error}). Check that the URL answers with a script that runs without an error in a worker. A worker has no window or document, so the script can use only what a worker has, such as self.setProjectionHandler().`)); else resolve();
         };
         w.addEventListener('message', answer);

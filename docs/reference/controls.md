@@ -115,6 +115,61 @@ otherwise replaces the choice of the user.
 Adds a button that switches between a globe and a flat map. The button changes the map and not the `projection` of your
 description.
 
+To keep the projection in the state of your app, listen to the event `projectiontransition`:
+
+**Vue**
+
+```vue [Vue]
+<script setup>
+import {ref} from 'vue';
+import {MapJr} from '@map-jr/map-jr-gl/vue';
+import {globe} from '@map-jr/map-jr-gl/controls';
+
+const projection = ref({type: 'globe'});
+</script>
+
+<template>
+  <div style="height: 400px">
+    <MapJr
+      map-style="https://styles.map-jr.org/1/elevation-zero.json"
+      :initial-view="{center: [10, 30], zoom: 1.5}"
+      :projection="projection"
+      :controls="[globe()]"
+      @projectiontransition="projection = {type: $event.newProjection}"
+    />
+  </div>
+  <p>Projection: {{ projection.type }}</p>
+</template>
+```
+
+**React**
+
+```jsx [React]
+import {useState} from 'react';
+import {MapJr} from '@map-jr/map-jr-gl/react';
+import {globe} from '@map-jr/map-jr-gl/controls';
+
+export default function App() {
+  const [projection, setProjection] = useState({type: 'globe'});
+  return (
+    <>
+      <div style={{height: 400}}>
+        <MapJr
+          mapStyle="https://styles.map-jr.org/1/elevation-zero.json"
+          initialView={{center: [10, 30], zoom: 1.5}}
+          projection={projection}
+          controls={[globe()]}
+          onProjectiontransition={event =>
+            setProjection({type: event.newProjection})
+          }
+        />
+      </div>
+      <p>Projection: {projection.type}</p>
+    </>
+  );
+}
+```
+
 ## `colorScheme()`
 
 Adds a button that switches between a light and a dark map. A click calls

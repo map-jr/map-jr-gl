@@ -161,6 +161,8 @@ for (const file of files) {
         for (const [, target, anchor] of line.replace(/`[^`]*`/g, '').matchAll(/\]\((?!https?:|mailto:)([^)#\s]*)(?:#([^)\s]*))?\)/g)) {
             const to = target ? path.join(path.dirname(file), target) : file;
             if (!existsSync(to)) find(i, `the link to ${target} leads to no file.`);
+            // (The site and the npm package have only the four folders, so a link to another file of the repository is dead there, #5376.)
+            else if (!folders.includes(path.relative(path.join(root, 'docs'), to).split(path.sep)[0])) find(i, `the link to ${target} leaves the folders docs/{${folders.join(',')}}, and the site and the package have no other file. Link to https://github.com/map-jr/map-jr-gl/blob/main/${path.relative(root, to).split(path.sep).join('/')}.`);
             else if (anchor && to.endsWith('.md') && !anchors(to).has(anchor)) find(i, `the link to ${target}#${anchor} leads to no heading of that file.`);
         }
     });

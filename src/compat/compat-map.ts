@@ -17,7 +17,7 @@ import {LngLat, LngLatBounds, lngLat, boundsOf, type LngLatBoundsInput} from '..
 import {followClock, isTimeFrozen, now} from './clock.ts';
 import type {SetClusterOptions, AddLayerObject, CustomLayerInterface, StyleImageInterface, GeoJSONFeature, MapGeoJSONFeature, MapEventType, MapLayerEventType, Source, MapOptions, EaseToOptions, PreloadOption, StyleSwapOptions, FitBoundsOptions, QuerySourceFeatureOptions, FeatureIdentifier, StyleSpecification, Subscription} from './compat-types.ts';
 import {templateSlots} from '../style/markers.ts';
-import type {Control} from '../controls/controls.ts';
+import type {Control, ControlPosition} from '../controls/controls.ts';
 
 /**
  * The level of the tile of `tileCover(0, 22, tileSize)` that holds the mercator point (mx, my) in view, without the work
@@ -58,6 +58,11 @@ const ajax = (e: any) => typeof e?.status == 'number' && !(e instanceof AJAXErro
 const joined = (url: string, base: string) => { try { return /^[a-z][a-z0-9+.-]*:/i.test(url) || !url ? url : absolute(url, base); } catch { return url; } };
 const spritesFrom = <T>(sprite: T, base: string): T => (typeof sprite === 'string' ? joined(sprite, base)
     : Array.isArray(sprite) ? sprite.map(s => typeof s?.url === 'string' ? {...s, url: joined(s.url, base)} : s) : sprite) as T;
+// The `sprite` that `transformStyle` gave: a URL that was in neither style before is the application's, and it is joined to
+// the page, as with `setSprite` (#5248). `styles` are the URLs that the two styles had.
+const addedSprites = (sprite: any, styles: unknown[]) => Array.isArray(sprite) ? sprite.map(s => styles.includes(s?.url) ? s : spritesFrom([s], document.baseURI)[0])
+    : styles.includes(sprite) ? sprite : spritesFrom(sprite, document.baseURI);
+const spriteURLs = (sprite: any): unknown[] => Array.isArray(sprite) ? sprite.map(s => s?.url) : [sprite];
 
 /**
  * The types of `on`, `once`, `off` and `getSource` as in MapLibre GL JS: the event of a listener follows from the name
@@ -135,6 +140,20 @@ const skyProperty = /^(?:(sky|horizon|fog|space)-color|(?:fog-ground|horizon-fog
 // compiler to the page script (9.8 KB). The keywords and the syntaxes that MapLibre GL JS does not read are refused first.
 const isColor = (v: unknown) => typeof v == 'string' && /^\s*(#[\da-f]+|[a-z]+|(rgba?|hsla?|oklab|oklch|color)\(.*\))\s*$/i.test(v)
     && !/text$|^\s*(accent|active|appworkspace|background|button|canvas|currentcolor|field|highlight|inactive|info|inherit|initial|mark|menu|revert|scrollbar|selecteditem|threed|unset|window)/i.test(v) && CSS.supports('color', v);
+// The properties of `light`. Group 1 is set for a property that has a transition, and group 2 for the transition.
+const lightProperty = /^(?:anchor|(position|color|ambient-color|intensity|(?:ambient|shadow)-intensity)(-transition)?)$/;
+// Whether the property `k` of the light takes `v`, as in MapLibre GL JS. (An expression is not checked further, except
+// the array in `["literal", …]` for the position, whose length counts.)
+const isLight = (k: string, v: any): boolean => {
+    if (Array.isArray(v) && typeof v[0] == 'string' && /^([a-z]|[-+*\/%^]$)/.test(v[0])) return k != 'position' || v[0] != 'literal' || isLight(k, v[1]);
+    // (A function of the zoom. One with a `property` would read a feature.)
+    if (v && typeof v == 'object' && !Array.isArray(v)) return v.property === undefined && Array.isArray(v.stops) && v.stops.every((stop: any) => isLight(k, stop?.[1]));
+    if (k == 'anchor') return v === 'map' || v === 'viewport';
+    if (k == 'position') return Array.isArray(v) && v.length == 3 && v.every(n => typeof n == 'number' && !Number.isNaN(n));
+    return k.endsWith('color') ? isColor(v) : typeof v == 'number' && v >= 0 && v <= 1;
+};
+const isTransition = (v: unknown) => !!v && typeof v == 'object' && !Array.isArray(v)
+    && Object.entries(v).every(([k, n]) => (k == 'duration' || k == 'delay') && (n === undefined || typeof n == 'number' && n >= 0));
 /** The fields that a camera method copies onto the events of its move, as `eventData` in MapLibre GL JS. */
 type EventData = Record<string, unknown>;
 type XY = {x: number; y: number};
@@ -236,9 +255,18 @@ export class Map extends CoreMap {
     }
     /** Sets the light on buildings: its anchor, position (distance, azimuth, polar angle), color and intensity, and the color and intensity of the ambient light. */
     setLight(light: {anchor?: 'map' | 'viewport'; position?: [number, number, number]; color?: string; intensity?: number; 'ambient-color'?: string; 'ambient-intensity'?: number}) {
-        // As in MapLibre GL JS, one property without a value refuses the whole call (#5240).
-        const unset = light && (Object.keys(light) as (keyof typeof light)[]).find(k => light[k] == null);
+        // As in MapLibre GL JS, a call that only repeats values of the light changes nothing and is not checked.
+        const drawn: Record<string, unknown> = this.getLight(), keys = Object.keys(light || {}) as (keyof typeof light)[];
+        if (keys.every(k => JSON.stringify(light[k]) === JSON.stringify(drawn[k]))) return this;
+        if (typeof light != 'object' || Array.isArray(light)) return this.refused('E15304 setLight(): the light is not an object. Pass an object such as {"intensity": 0.3}.');
+        // As in MapLibre GL JS, one property without a value (#5240) or with a wrong one (#5304) refuses the whole call.
+        const unset = keys.find(k => light[k] == null);
         if (unset) return this.refused(`E5240 setLight(): "${unset}" has no value. Leave the property out, or give it a value.`);
+        const wrong = keys.find(k => {
+            const found = lightProperty.exec(k);
+            return !found || !(found[2] ? isTransition(light[k]) : isLight(k, light[k]));
+        });
+        if (wrong !== undefined) return this.refused(`E5304 setLight(): "${wrong}" is not a property of the light, or does not take this value. "anchor" is "map" or "viewport", "position" is three numbers, a property that ends in "color" takes a color, and one that ends in "intensity" takes a number from 0 to 1.`);
         return this.editStyle(s => { s.light = {...s.light, ...light}; });
     }
     // MapLibre GL JS draws each value of the light that a call or a new style with `diff` gave until another replaces it, also
@@ -284,7 +312,7 @@ export class Map extends CoreMap {
     /** Returns the `sky` of the last `setSky` call or of the style, `undefined` when there is none, and `null` after `setSky(null)` removed it. */
     getSky(): Record<string, unknown> | null | undefined { const sky: any = this.rawStyle?.sky; return sky && sky === this.skyDrawn ? this.skyGiven : sky; }
     /** Whether the map has this control. */
-    hasControl(control: Control) { return this.controls.has(control); }
+    hasControl(control: Control<any>) { return this.controls.has(control); }
     _getUIString(key: string): string | undefined {
         const text = this.uiLocale?.[key];
         return typeof text == 'string' ? text : undefined;
@@ -1034,9 +1062,9 @@ export class Map extends CoreMap {
      * Adds a control to a corner of the map, as in MapLibre GL JS.
      * @param position `'top-left'`, `'top-right'`, `'bottom-left'` or `'bottom-right'`. When it is left out, the corner that `getDefaultPosition()` of the control returns, or else `'top-right'`.
      */
-    addControl(control: Parameters<CoreMap['addControl']>[0], position?: Parameters<CoreMap['addControl']>[1]) {
+    addControl<M = Map>(control: Control<M>, position?: ControlPosition) {
         // (The core adds the attribution in its constructor, before the fields of this class exist: hence `??=`.)
-        return (control as {onAdd?: unknown} | undefined)?.onAdd ? ((this.added ??= []).push(control), super.addControl(control, position)) : this.refused('E259 addControl(): the argument is not a control. Pass an object with onAdd and onRemove methods.');
+        return (control as {onAdd?: unknown} | undefined)?.onAdd ? ((this.added ??= []).push(control as Control<any>), super.addControl(control as Control<any>, position)) : this.refused('E259 addControl(): the argument is not a control. Pass an object with onAdd and onRemove methods.');
     }
     private warnedTypes?: Set<string>;
     /**
@@ -1068,8 +1096,8 @@ export class Map extends CoreMap {
         if (one !== layer) (this.customs ??= new globalThis.Map()).set(id, layer as CustomLayerInterface);
         // As in MapLibre GL JS, a source object in the layer becomes a source with the id of the layer.
         if (source && typeof source === 'object') {
-            if (this.rawStyle?.sources[id]) return this.refused(`E469 addLayer: the layer "${id}" has a source object, and the style has a source with the id "${id}" already. Remove that source first, or pass source: "${id}".`);
-            super.addSource(id, source);
+            if (this.rawStyle?.sources[id]) throw withCode(new Error(`[map-jr-gl] E469 addLayer: the layer "${id}" has a source object, and the style has a source with the id "${id}" already. Remove that source first, or pass source: "${id}".`));
+            this.addSource(id, source);
             one = {...one, source: id};
         }
         return super.addLayer(one, beforeId);
@@ -1108,7 +1136,12 @@ export class Map extends CoreMap {
         if (!diff) for (const name of [...this.imageInputs.keys()]) if (!this.styleImageNames.has(name)) { this.dropAnimated(name, false); super.removeImage(name); }
         return super.setStyle(style, {diff, transformStyle: (previous: any, next: any) => {
             const sky = previous?.sky, light = previous?.light;
-            next = own ? own(previous && this.givenRoots({...previous}), next) : next;
+            if (own) {
+                // (Read before the function runs, which can change the objects.)
+                const urls = [...spriteURLs(previous?.sprite), ...spriteURLs(next.sprite)];
+                next = own(previous && this.givenRoots({...previous}), next);
+                if (next?.sprite) next = {...next, sprite: addedSprites(next.sprite, urls)};
+            }
             if (!diff) { this.skyLeft = undefined; this.customs?.clear(); this.customLayers?.forget(); return next; }
             // (Before the first style, there is nothing to keep. A restyle of the main API, for a map with `plugins`,
             // replaces the whole sky and the whole light, as its fields `sky` and `light` do.)
@@ -1134,12 +1167,15 @@ export class Map extends CoreMap {
     }
     private initialState?: Record<string, unknown>;
     private applyState(state?: Record<string, unknown>) { for (const name in state) this.setGlobalStateProperty(name, state[name]); }
-    /** Adds a source to the style, as in MapLibre GL JS. */
+    /** Adds a source to the style. As in MapLibre GL JS, an `id` that the style has and a source without a `type` throw. */
     addSource(id: string, source: object) {
-        return this.rawStyle?.sources[id] ? this.refused(`E20070 addSource: the style has a source with the id "${id}" already. Remove that source first, or use another id.`) : super.addSource(id, source);
+        if (this.rawStyle?.sources[id]) throw withCode(new Error(`[map-jr-gl] E20070 addSource: the style has a source with the id "${id}" already. Remove that source first, or use another id.`));
+        if (!(source as {type?: string} | undefined)?.type) throw withCode(new Error(`[map-jr-gl] E5407 addSource: the source "${id}" has no "type". Add the type, such as "geojson" or "vector".`));
+        return super.addSource(id, source);
     }
-    /** Removes a source from the style, as in MapLibre GL JS. */
+    /** Removes a source from the style. As in MapLibre GL JS, an `id` that the style does not have throws. */
     removeSource(id: string) {
+        if (this.rawStyle && !this.rawStyle.sources[id]) throw withCode(new Error(`[map-jr-gl] E15407 removeSource: the style has no source with the id "${id}". Call getSource("${id}") first to check.`));
         const user = this.rawStyle?.layers.find((l: any) => l?.source === id);
         return user ? this.refused(`E2004 removeSource: the layer "${user.id}" uses the source "${id}". Remove the layer first.`) : (this.forgetSource(id), this.sourceEvents.delete(id), this.dataPending.delete(id), delete this.lods[id], this.post({type: 'lod', sources: [id], lod: []}), super.removeSource(id));
     }
@@ -1698,7 +1734,7 @@ export class Map extends CoreMap {
         for (const [key, a] of this.sourceAnswers) if (a.sourceId === sourceId) this.sourceAnswers.delete(key);
     }
     /** Loads the tiles of a source again, for example after the data behind its URL changed. */
-    refreshTiles(sourceId: string) { this.forget(sourceId); this.forgetSource(sourceId); this.unloaded(sourceId); this.post({type: 'refresh', source: sourceId}); return this; }
+    refreshTiles(sourceId: string) { this.uncoverSoon(); this.forget(sourceId); this.forgetSource(sourceId); this.unloaded(sourceId); this.post({type: 'refresh', source: sourceId}); return this; }
     private keep(key: string, found: QueriedFeature[], turn: number, sets: {source?: string}[]) {
         if (turn !== this.turn) return;
         this.answers.delete(key);

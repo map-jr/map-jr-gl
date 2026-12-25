@@ -53,6 +53,7 @@ a new object.
 | `hover` | [`RenderedFeature`](types.md#renderedfeature)`[]` | The features of `interactiveLayers` under the pointer, the top one first. |
 | `pointer` | [`PointerPosition`](#pointerposition)` \| null` | Where the pointer is over the map, or `null` when it is not over the map. |
 | `renderer` | `'worker' \| 'main' \| undefined` | The thread that renders the map, or `undefined` until `loaded` is `true`. |
+| `firstViewZoom` | `number \| undefined` | The zoom level at which a map with `view` matches the image from the server. |
 | `colorScheme` | `'light' \| 'dark'` | The color scheme of the controls: `colorScheme` of the description, with `'auto'` resolved. |
 | `sources` | `Record<string, `[`SourceState`](#sourcestate)`>` | One entry for each source of the style and of `sources`, by id. |
 <!-- ref:MapState:end -->

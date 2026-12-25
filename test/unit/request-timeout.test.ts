@@ -5,6 +5,8 @@ import {register} from 'node:module';
 import {withTimeout} from '../../src/tiles/requests.ts';
 import {LocalBackend, TileBuilder} from '../../src/tiles/tiles.ts';
 
+// (The map reads `__DEV__`, which the build defines.)
+(globalThis as any).__DEV__ = false;
 // The engine and the map start in Node: src/engine/gl.ts is replaced by a renderer that does nothing, and the glyph atlas
 // draws on a canvas that does nothing. Each request then goes to a `fetch` that never answers.
 const fakeGL = new URL('./fixtures/fake-gl.mjs', import.meta.url).href;

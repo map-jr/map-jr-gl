@@ -52,7 +52,7 @@ function pathData(b: Batch, f: number, close: boolean, box: number[], u: number,
         const start = r ? ringEnds[r - 1] : 0, end = ringEnds[r];
         // (A flat ring without an offset is read from the tile, with no copy.)
         if (!off && !P && !G) { d += ringData(b.geom.coords, start * 2, end * 2, k * u, close, box, minSize, tol, cap); continue; }
-        const src = off ? offsetLine(b.geom.coords, start, end, k, off) : b.geom.coords, pts: number[] = [];
+        const src = off ? offsetLine(b.geom.coords, start, end, k, off, !!b.closed?.[f]) : b.geom.coords, pts: number[] = [];
         for (let i = start; i < end; i++) pts.push(src[i * 2] * k, src[i * 2 + 1] * k);
         const s = ringPath(pts, close, box, u, minSize, tol, cap, P);
         d += s;
@@ -415,21 +415,25 @@ function overlaps(b: Batch): Uint32Array {
 /**
  * `line-offset`: the points of a line moved by `off` (tile units after `k`; positive is to the right of the direction of
  * the line). A corner moves along its miter, which is shortened to the normal of the first segment where it would grow too long.
+ * `ring`: the line is a ring of a polygon, whose two ends at one point are moved to the same miter, as in the map.
  * The result is indexed like `coords` (only from `start` to `end` is set).
  */
-function offsetLine(coords: ArrayLike<number>, start: number, end: number, k: number, off: number): number[] {
+function offsetLine(coords: ArrayLike<number>, start: number, end: number, k: number, off: number, ring: boolean): number[] {
     const out: number[] = [], nx: number[] = [], ny: number[] = [];
     const m = end - start;
+    ring &&= coords[start * 2] === coords[end * 2 - 2] && coords[start * 2 + 1] === coords[end * 2 - 1];
     for (let i = 0; i < m - 1; i++) {
         const dx = coords[(start + i + 1) * 2] - coords[(start + i) * 2], dy = coords[(start + i + 1) * 2 + 1] - coords[(start + i) * 2 + 1], l = Math.hypot(dx, dy) || 1;
         nx.push(-dy / l); ny.push(dx / l);
     }
     for (let i = 0; i < m; i++) {
-        const a = Math.max(i - 1, 0), c = Math.min(i, m - 2);
+        const a = i ? i - 1 : ring ? m - 2 : 0, c = i < m - 1 ? i : ring ? 0 : m - 2;
         let ox = nx[a], oy = ny[a];
         if (a !== c) {
             const d = 1 + nx[a] * nx[c] + ny[a] * ny[c];
             if (d > 0.25) { ox = (nx[a] + nx[c]) / d; oy = (ny[a] + ny[c]) / d; }
+            // (Without a miter, each end of a ring takes the normal of its own segment.)
+            else if (ring && !i) { ox = nx[c]; oy = ny[c]; }
         }
         const j = (start + i) * 2;
         out[j] = (coords[j] * k + ox * off) / k; out[j + 1] = (coords[j + 1] * k + oy * off) / k;
@@ -1569,7 +1573,7 @@ export function svgParts(s: SVGScene): SVGParts {
                         const cap = dash && fc === 'square' ? {half: wt / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: '', o: sh} : undefined;
                         // (A solid line without an offset is joined to the lines of its look below: `joins`.)
                         const d = turn <= 1 && !fill && !dash && !off && !grp && (!pieces || single) ? (gather(key, f), '')
-                            : pieces && !single ? pathData({...b, geom}, 0, fill, box, pu, minSize, tol, cap, off, P) : pathData(b, f, fill, box, pu, minSize, tol, cap, off, P);
+                            : pieces && !single ? pathData({...b, geom, closed: b.closed?.slice(f, f + 1)}, 0, fill, box, pu, minSize, tol, cap, off, P) : pathData(b, f, fill, box, pu, minSize, tol, cap, off, P);
                         const add = (k: string, d: string) => { if (!d) return; if (grp) fg += `<path ${k} vector-effect="non-scaling-stroke" d="${d}"/>`; else groups.set(k, (groups.get(k) ?? '') + d); };
                         add(key, d);
                         if (cap?.e) { add(sk(col, grp ? 1 : a), cap.e); lineKeys.add('cap'); }

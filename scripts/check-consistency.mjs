@@ -151,6 +151,15 @@ for (const file of naming.filter(f => existsSync(path.join(root, f)))) {
     });
 }
 
+// 9b. Each file of docs/ that AGENTS.md (which ships in the package), a message (docs/reference/messages.md has the texts) or a
+// file of src/ names is a file that exists (#5327).
+for (const file of ['AGENTS.md', 'docs/reference/messages.md', ...filesOf('src').filter(f => f.endsWith('.ts'))]) {
+    read(file).split('\n').forEach((line, i) => {
+        for (const [at] of line.matchAll(/(?<![\w-])docs\/(?:[\w-]+\/)*[\w.-]+\.(?:md|json|yml)\b/g))
+            if (!existsSync(path.join(root, at))) fail(`${file}:${i + 1}`, `names ${at}, which does not exist. Write the path that the file has now.`);
+    });
+}
+
 // 10. The folders of src/ keep their meaning (#104, #3048): a file of engine/, tiles/, style/, labels/ or geo/ imports no
 // value (a type is allowed) from page/, controls/ or compat/, so that the engine and the tile workers do not depend on the
 // page or on the compat entry; and only src/maplibre-compat.ts (and the files of compat/) import a value from compat/.

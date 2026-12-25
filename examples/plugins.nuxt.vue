@@ -1,7 +1,7 @@
 <script setup>
 // A page of a Nuxt app whose nuxt.config.ts has modules: ['@map-jr/map-jr-gl/nuxt'].
 import {plugin} from '@map-jr/map-jr-gl/maplibre-compat';
-import {MapboxOverlay} from '@deck.gl/mapbox';
+import {MapLibreOverlay} from '@deck.gl/maplibre';
 import {ArcLayer} from '@deck.gl/layers';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
@@ -13,7 +13,7 @@ const trips = [
   {from: [-73.957, 40.7143], riders: 3},
 ];
 
-const overlay = new MapboxOverlay({
+const overlay = new MapLibreOverlay({
   layers: [
     new ArcLayer({
       id: 'trips',

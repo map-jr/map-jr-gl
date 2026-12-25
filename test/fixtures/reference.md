@@ -10,7 +10,7 @@ props of the Vue and React components, the options of the Svelte action, and the
 <!-- ref:VueMapJrProps:start -->
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `mapStyle` **required** | `string \| StylePair \| StyleSpecification` | | The style: a style object, the URL of a style, or `{light, dark}` with one style for each `colorScheme`. |
+| `mapStyle` **required** | `string \| StyleInput \| StylePair` | | The style: a style object, the URL of a style, or `{light, dark}` with one style for each `colorScheme`. |
 | `view` | [`ViewInput`](../../docs/reference/types.md#viewinput)` \| null` | | The view that your app controls, for `v-model:view`. |
 | `initialView` | [`InitialView`](../../docs/reference/types.md#initialview)` \| null` | | The view when the map is created: a center, zoom, bearing, pitch and roll, or `bounds` to fit. |
 | `sources` | `Record<string, SourceInput> \| null` | | Sources to add to the style, by id. |
@@ -67,7 +67,7 @@ props of the Vue and React components, the options of the Svelte action, and the
 | `onHover` | `(event: MapPointer) => void` | | Called at each move of the pointer while features of `interactiveLayers` are under it, and when those features change, with `{point, lngLat, features}` (the top feature first). |
 | `onLoad` | `() => void` | | Called when the style and the first tiles have loaded. |
 | `onIdle` | `() => void` | | Called each time the camera is still and nothing loads. |
-| `onError` | `(error: Error, info: MapErrorInfo) => void` | | Called with each error of the map. |
+| `onError` | `(error: MapError, info: MapErrorInfo) => void` | | Called with each error of the map. |
 | `firstView` | `string` | | The first view rendered on a server, as HTML: `html` of the result of `renderFirstView` from `@map-jr/map-jr-gl/server`. |
 | `startOnVisible` | `boolean` | `false` | Whether the map starts when the element comes into the viewport, not when the component mounts. |
 | `className` | `string` | | A CSS class to add to the element, after the class `map-jr-react`. |

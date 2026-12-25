@@ -13,6 +13,7 @@ import type {ContourConfig, DEM} from './contour.ts';
 import {browserDecodes, decodePixels, type ImageDecoder} from './exact-pixels.ts';
 import {checkEncoded, checkImage, MAX_TILE_PIXELS} from './bounds.ts';
 import {part, type PartName, type Parts} from '../engine/parts.ts';
+import {fullTexts} from './worker-texts.ts';
 
 /**
  * Builds a tile, cut for the globe with the code of the part `subdivide`, which loads on demand. When the part does not
@@ -555,6 +556,8 @@ export class PortBackend implements TileBackend {
             // The worker asks about a request: pass the question on, and the answer back.
             // (The answer can carry the number that the engine gave the question. The worker must get its own number back:
             // each worker counts its questions separately.)
+            // (In the worker of the engine `__DEV__` is false: the page of the map gives the texts.)
+            if (__DEV__) fullTexts(e.data);
             if (e.data.type === 'warn') return warnOnce(e.data.msg);
             // The bytes of a tile for the roofs of other tiles (`Hub`): a worker gives them, or asks for them. The first that
             // asks for a tile that no worker fetches gets none, and fetches it.

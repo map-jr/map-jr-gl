@@ -141,7 +141,8 @@ The package contains its types. TypeScript 5 or later finds them with `moduleRes
 or `"nodenext"`.
 
 Import the types from the main entry in every framework. If you define the layers before the description, declare them
-as `LayerInput[]`, because TypeScript otherwise reads each `type` as a `string`:
+as `LayerInput[]`, because TypeScript otherwise reads each `type` as a `string`. A clicked feature can have any
+type of geometry, so check `geometry.type` before you use its coordinates:
 
 ```ts
 import {createMap, points, type LayerInput} from '@map-jr/map-jr-gl';
@@ -150,11 +151,16 @@ const shops = [{name: 'Midtown Gears', at: [-73.985, 40.754]}];
 
 const layers: LayerInput[] = [{id: 'shops', type: 'circle', source: 'shops'}];
 
-createMap('map', {
+const map = createMap('map', {
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
   initialView: {center: [-73.985, 40.754], zoom: 13},
   data: {shops: points(shops, {lngLat: shop => shop.at})},
   layers,
+  interactiveLayers: ['shops'],
+  onClick: ({features: [shop]}) => {
+    if (shop?.geometry.type === 'Point')
+      map.moveTo({center: shop.geometry.coordinates});
+  },
 });
 ```
 

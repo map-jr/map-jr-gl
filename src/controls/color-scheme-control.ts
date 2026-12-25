@@ -3,7 +3,7 @@
 import type {Map} from '../page/map.ts';
 import type {MapInstance} from '../page/host.ts';
 import {ui, type Control} from './controls.ts';
-import {button, group, svg} from './controls-more.ts';
+import {button, group, removeButtons, svg} from './controls-more.ts';
 import {trustedHTML} from '../page/trusted.ts';
 import {autoDark} from '../style/markers.ts';
 
@@ -43,5 +43,5 @@ export class ColorSchemeControl implements Control {
         else console.warn('[map-jr-gl] E541 colorScheme(): the control works only in the controls of a map of the main API (createMap).');
         return el;
     }
-    onRemove() { this.stop?.(); this.el?.remove(); }
+    onRemove() { this.stop?.(); removeButtons(this.el); }
 }

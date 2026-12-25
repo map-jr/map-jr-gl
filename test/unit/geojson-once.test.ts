@@ -3,6 +3,9 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {PortBackend, serveTiles} from '../../src/tiles/tiles.ts';
 
+// (The page side of a tile worker reads `__DEV__`, which the build defines.)
+(globalThis as any).__DEV__ = false;
+
 const data = {type: 'FeatureCollection', features: [{type: 'Feature', id: 1, properties: {a: 1}, geometry: {type: 'Point', coordinates: [10, 20]}}]};
 
 test('PortBackend sends the encoded bytes of a GeoJSON update, and the worker indexes them', async () => {

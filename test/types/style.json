@@ -1,0 +1,1 @@
+{"version":8,"sources":{"p":{"type":"geojson","cluster":true,"data":"x"}},"layers":[{"id":"bg","type":"background","paint":{"background-color":"#fff"}},{"id":"c","type":"circle","source":"p","filter":["==",["get","a"],1],"paint":{"circle-radius":["interpolate",["linear"],["zoom"],1,2,3,4]}}]}

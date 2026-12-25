@@ -152,5 +152,5 @@ test('cells: the tile that goes to the renderer, with its sorted indices and its
         h.update(id + k);
         h.update(ArrayBuffer.isView(v) ? new Uint8Array(v.buffer, v.byteOffset, v.byteLength) : String(JSON.stringify(v)));
     }
-    assert.equal(h.digest('hex'), '588f6e16f40137fa740a16bf4a288f9ef64b016d79d48bc313c0f3f0d362139b');
+    assert.equal(h.digest('hex'), 'df01f6d0fd7927c8f7ff65560a524f9950b99fcc4967b41dd317a3ba1534d331');
 });

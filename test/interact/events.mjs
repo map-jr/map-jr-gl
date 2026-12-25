@@ -316,6 +316,37 @@ export default async function events({page, mode, workerCan}) {
         && ['mousedown', 'mouseup', 'mousemove', 'dblclick', 'contextmenu', 'wheel', 'mouseout'].every(t => ev.types.includes(t)) && ev.renders > 5 && ev.sourcedata > 0 && ev.lngLat && ev.bounds && ev.handler && zBox > zBox0 + 1,
         JSON.stringify({c0, cBlocked, cOff, cMoved, zBlocked, zMoved, zBox0, zBox, ...ev}));
 
+    // #5408: `sourcedataloading` fires once for each source of a new style and for `addSource`, before the first `sourcedata`
+    // of the source, and `addSource` fires no `styledataloading`, as in MapLibre GL JS (which also fires one for each tile).
+    {
+        const run = lib => page.evaluate(async ([lib, mode]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const src = () => ({type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}});
+            const style = (...ids) => ({version: 8, sources: Object.fromEntries(ids.map(id => [id, src()])), layers: ids.map(id => ({id, type: 'circle', source: id}))});
+            const m = new mod.Map({container: el, style: style('a', 'b'), ...lib === 'ml' ? {} : {renderer: mode}, center: [0, 0], zoom: 1}), out = {};
+            let log = [];
+            for (const t of ['sourcedataloading', 'styledataloading', 'sourcedata']) m.on(t, e => { if (!e.tile) log.push([t, e.sourceId, e.dataType, e.isSourceLoaded]); });
+            const step = async (name, act, ids) => {
+                log = [];
+                act();
+                const until = performance.now() + 10000;
+                while (performance.now() < until && !(ids.every(id => log.some(l => l[0] === 'sourcedata' && l[1] === id)) && m.loaded())) await new Promise(r => setTimeout(r, 50));
+                const loading = log.filter(l => l[0] === 'sourcedataloading');
+                out[name] = {loading: loading.map(l => l.slice(1).join()).sort().join(' '), first: ids.every(id => { const i = log.findIndex(l => l[1] === id); return log[i]?.[0] === 'sourcedataloading' && log.some(l => l[0] === 'sourcedata' && l[1] === id); }), style: log.some(l => l[0] === 'styledataloading')};
+            };
+            await step('first', () => {}, ['a', 'b']);
+            await step('addSource', () => { m.addSource('c', src()); }, ['c']);
+            await step('setStyle', () => { m.setStyle(style('a', 'd'), {diff: false}); }, ['a', 'd']);
+            m.remove(); el.remove();
+            return out;
+        }, [lib, mode]);
+        const [ours, ml] = await Promise.all([run('ours'), run('ml')]);
+        check(`[${mode}] compat: sourcedataloading fires once for addSource and for each source of a new style, before its sourcedata, as in MapLibre GL JS (#5408)`,
+            ours.first.loading === 'a,source,false b,source,false' && ours.addSource.loading === 'c,source,false' && !ours.addSource.style && Object.values(ours).every(s => s.first) && ['first', 'addSource', 'setStyle'].every(k => ours[k].loading === ml[k].loading), JSON.stringify({ours, maplibre: ml}));
+    }
+
     // #765: as in MapLibre, `data` fires with `dataType: 'source'` and `e.tile` for each tile that loads.
     const tileEvents = await page.evaluate(async () => {
         const m = window.map, got = new Set(), drawn = new Set(), odd = 'a/b|c';

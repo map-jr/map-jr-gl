@@ -1,6 +1,6 @@
 // Needs <div id="map" style="height: 500px"></div> on the page.
 import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
-import {MapboxOverlay} from '@deck.gl/mapbox';
+import {MapLibreOverlay} from '@deck.gl/maplibre';
 import {ArcLayer} from '@deck.gl/layers';
 
 const office = [-74.0105, 40.7075];
@@ -11,7 +11,7 @@ const trips = [
   {from: [-73.957, 40.7143], riders: 3},
 ];
 
-const overlay = new MapboxOverlay({
+const overlay = new MapLibreOverlay({
   layers: [
     new ArcLayer({
       id: 'trips',

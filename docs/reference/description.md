@@ -23,7 +23,7 @@ To change the map, pass the fields that change to [`patch`](map.md#patch), or a 
 <!-- ref:MapDescription:start -->
 | Name | Type | Default | Description |
 |---|---|---|---|
-| [`style`](#style) **required** | `string \| StyleSpecification \| `[`StylePair`](#stylepair) | | The style: a style object, the URL of a style, or `{light, dark}` with one style for the light and one for the dark color scheme. |
+| [`style`](#style) **required** | `string \| StyleInput \| `[`StylePair`](#stylepair) | | The style: a style object, the URL of a style, or `{light, dark}` with one style for the light and one for the dark color scheme. |
 | [`sources`](#sources) | `Record<string, SourceInput> \| null` | | Sources to add to the style, by id. |
 | [`layers`](#layers) | `LayerInput[] \| null` | | Layers to add to the style, in order. |
 | [`terrain`](#terrain) | `TerrainSpecification \| null` | | 3D terrain from a raster-dem source, for example `{source: 'dem', exaggeration: 1.5}`, instead of the `terrain` of the style. |
@@ -41,14 +41,14 @@ To change the map, pass the fields that change to [`patch`](map.md#patch), or a 
 | [`images`](#images) | `Record<string, ImageInput> \| null` | | Images for `icon-image` and the pattern properties of style layers, by name: an SVG document as a string, the URL of an image, or `{image, width, height}`. |
 | [`sprite`](#sprite) | [`SpriteInput`](#spriteinput)`[] \| null` | | Sprites to add to the sprite of the style, as `[{id: 'pins', url: 'https://example.com/sprites/pins'}]`. |
 | [`controls`](#controls) | `ControlSpec[] \| null` | | Controls from `@map-jr/map-jr-gl/controls`, for example `[navigation(), scale()]`. |
-| [`plugins`](#plugins) | `PluginSpec[] \| null` | | Plugins for MapLibre GL JS, each made with `plugin()` of `@map-jr/map-jr-gl/maplibre-compat`, for example `[plugin(new MapboxOverlay({layers}))]`. |
+| [`plugins`](#plugins) | `PluginSpec[] \| null` | | Plugins for MapLibre GL JS, each made with `plugin()` of `@map-jr/map-jr-gl/maplibre-compat`, for example `[plugin(new MapLibreOverlay({layers}))]`. |
 | [`projection`](#projection) | `ProjectionSpecification \| null` | | The projection instead of the `projection` of the style, as `{type: 'globe'}`: `type` is a built-in name, such as `equal-earth` or `albers`, or a name of `addProjection` (`EPSG:3413`). |
 | [`globalState`](#globalstate) | `Record<string, unknown> \| null` | | Values for the `global-state` expressions of the style, by name, for example `{season: 'winter'}`. |
 | [`interactiveLayers`](#interactivelayers) | `InteractiveLayer[] \| null` | | The style layers that respond to the pointer: their features appear in [`state.hover`](state.md#mapstate) and in `onClick`. |
 | [`hoverState`](#hoverstate) | `boolean \| null` | `false` | Whether the top feature of `interactiveLayers` under the pointer has the feature state `hover: true`, for `feature-state` expressions. |
 | [`onClick`](#onclick) | `((event: MapPointer) => void) \| null` | | Called for each click on the map, with the point, the position and the features of `interactiveLayers` at the point. |
 | [`onFeatureDrag`](#onfeaturedrag) | `((event: `[`FeatureDrag`](#onfeaturedrag)`) => void) \| null` | | Called while the user drags a feature of a draggable layer, with the `phase` `'start'`, `'move'` or `'end'`. |
-| `onError` | `((error: Error, info: MapErrorInfo) => void) \| null` | | Called with each error, such as a tile that does not load. |
+| `onError` | `((error: MapError, info: MapErrorInfo) => void) \| null` | | Called with each error, such as a tile that does not load. |
 | `minZoom` | `number \| null` | `-2` | The smallest zoom level of the map. |
 | `maxZoom` | `number \| null` | `22` | The largest zoom level of the map. |
 | `maxPitch` | `number \| null` | `60` | The largest pitch of the map in degrees, at most 180, where a pitch above 90 looks up. |
@@ -111,8 +111,8 @@ When you change the style, the map keeps the view, and it keeps your `data`, `la
 <!-- ref:StylePair:start -->
 | Name | Type | Description |
 |---|---|---|
-| `light` | `string \| StyleSpecification` | The style for the light color scheme: a style object or the URL of a style. |
-| `dark` | `string \| StyleSpecification` | The style for the dark color scheme: a style object or the URL of a style. |
+| `light` | `string \| StyleInput` | The style for the light color scheme: a style object or the URL of a style. |
+| `dark` | `string \| StyleInput` | The style for the dark color scheme: a style object or the URL of a style. |
 <!-- ref:StylePair:end -->
 
 ### Color values
@@ -462,6 +462,8 @@ const map = createMap('map', describe());
 view = {...view, zoom: 15};
 map.update(describe());
 ```
+
+To start with the `bounds` of an area, pass `initialView`, and leave out `view` until the first call of `onViewChange`.
 
 A new `view` moves the map without an animation. To animate a move, call [`moveTo`](map.md#moveto) instead. If your app
 only reads the view, use `onViewChange` or [`map.state`](state.md) without `view`.
@@ -981,10 +983,10 @@ Runs plugins for MapLibre GL JS, such as deck.gl, Mapbox GL Draw and Terra Draw.
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
 import {plugin} from '@map-jr/map-jr-gl/maplibre-compat';
-import {MapboxOverlay} from '@deck.gl/mapbox';
+import {MapLibreOverlay} from '@deck.gl/maplibre';
 import {ScatterplotLayer} from '@deck.gl/layers';
 
-const overlay = new MapboxOverlay({layers: []});
+const overlay = new MapLibreOverlay({layers: []});
 createMap('map', {
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
   initialView: {center: [-74.0065, 40.7085], zoom: 13},

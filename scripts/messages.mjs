@@ -448,9 +448,10 @@ same texts in \`dist/messages.json\` (each code with its kind and its texts), so
 The development build prints the code and the text. The production build prints the code, the address
 \`https://map-jr.org/e/<number>\` and the values of the placeholders in their order, each with its name, for example
 \`[map-jr-gl] E1163 https://map-jr.org/e/1163 what="tile" url="https://example.com/1/2/3.pbf" reason="HTTP 404"\`. A string
-prints in quotes, and a number without. The section of each code gives the names. The worker prints the same short form
-in both builds. The server renderer (\`@map-jr/map-jr-gl/server\`) and the standalone files print the full
-text.
+prints in quotes, and a number without. The section of each code gives the names. The server renderer
+(\`@map-jr/map-jr-gl/server\`) and the standalone files print the full text.
+
+E590, E3046, E4069 and E5114 can have the short form in the development build too, when a worker writes them.
 
 Each section starts with tags for the kind of the message (\`Error\` or \`Warning\`), for its entry, and for \`Development build only\` where the message exists only in the development build. Where the two builds print different text, the section shows the text of each build under a label, \`Production build\` or \`Development build\`.
 

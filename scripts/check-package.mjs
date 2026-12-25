@@ -12,9 +12,12 @@
 //      and its client build does not contain the server renderer.
 //   6. A page of test/consumer that only imports the element entry, built with esbuild and with Vite, defines <map-jr>
 //      (in Node with a stub customElements; test/loading.mjs opens the pages in a browser).
+//   7. A file that imports the entries compiles with `skipLibCheck: false` in a folder outside the repository, where no
+//      dependency of the repository can be found (#5347).
 import {execFileSync} from 'node:child_process';
-import {cpSync, mkdirSync, readFileSync, rmSync, statSync} from 'node:fs';
+import {cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {SourceMap} from 'node:module';
+import os from 'node:os';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {srcBase} from './src-files.mjs';
@@ -79,6 +82,22 @@ try { run('pnpm', ['exec', 'attw', tarball, '--ignore-rules', 'cjs-resolves-to-e
             else console.log(`ok    a page that only imports ${pkg.name}/element, built with ${name}, defines <map-jr>`);
         }
     } catch (e) { failures.push(`the page test/consumer/element.html does not build against the tarball: ${String(e.message ?? e).split('\n').slice(0, 3).join(' ')}`); }
+}
+
+// 7. The type declarations import nothing that an application does not have. (In .cache, TypeScript would find the
+//    node_modules of the repository. The entries for Vue, React and Nuxt need the types of the framework.)
+{
+    const app = mkdtempSync(path.join(os.tmpdir(), 'map-jr-gl-types-')), installed = path.join(app, 'node_modules', ...pkg.name.split('/'));
+    const entries = ['', '/maplibre-compat', '/controls', '/svelte', '/element', '/standalone', '/server', '/worker'];
+    try {
+        mkdirSync(installed, {recursive: true});
+        run('tar', ['-xzf', tarball, '-C', installed, '--strip-components=1']);
+        writeFileSync(path.join(app, 'app.ts'), entries.map((e, i) => `export * as entry${i} from '${pkg.name}${e}';\n`).join(''));
+        writeFileSync(path.join(app, 'tsconfig.json'), JSON.stringify({compilerOptions: {target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true, noEmit: true, skipLibCheck: false, lib: ['ES2023', 'DOM', 'DOM.Iterable'], types: []}, files: ['app.ts']}));
+        run(process.execPath, [path.join(root, 'node_modules/typescript/bin/tsc'), '-p', app]);
+        console.log(`ok    the types of ${entries.length} entries compile with skipLibCheck: false outside the repository`);
+    } catch (e) { failures.push(`the types of the tarball do not compile with skipLibCheck: false outside the repository: ${String(e.stdout || e.message).trim().split('\n').slice(0, 3).join(' ')}`); }
+    finally { rmSync(app, {recursive: true, force: true}); }
 }
 
 const named = new Map();

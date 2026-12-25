@@ -196,8 +196,8 @@ createMap('map', {
 });
 ```
 
-The error of a failed request also has `status`, the HTTP status, and `url`. Without `onError`, the map writes each
-error to the console.
+For a failed request, the `MapError` also has `status`, the HTTP status, and `url`. The `status` is 0 when no response
+arrives, for example when the user is offline. Without `onError`, the map writes each error to the console.
 
 ## A lost WebGL context
 
