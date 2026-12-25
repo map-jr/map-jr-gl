@@ -1391,7 +1391,7 @@ for (const renderer of renderers) {
             return message;
         }, renderer);
         check(noDemName,
-            (renderer === 'worker' ? noDem === '[map-jr-gl] E11214 https://map-jr.org/e/11214' : noDem.startsWith('[map-jr-gl] E11214 queryElevation()') && noDem.includes('raster-dem')), noDem);
+            noDem.startsWith('[map-jr-gl] E11214 queryElevation()') && noDem.includes('raster-dem'), noDem);
         }
 
         // #1213: the option `source` of queryElevation reads the named raster-dem source, and an unknown one rejects.
@@ -1410,7 +1410,7 @@ for (const renderer of renderers) {
             return out;
         }, renderer);
         check(namedName,
-            named[0] === 1000 && named[1] === 2000 && (renderer === 'worker' ? named[2] === '[map-jr-gl] E1214 https://map-jr.org/e/1214 source="none"' : String(named[2]).includes('"none"')), JSON.stringify(named));
+            named[0] === 1000 && named[1] === 2000 && String(named[2]).startsWith('[map-jr-gl] E1214 queryElevation()') && named[2].includes('"none"'), JSON.stringify(named));
         }
 
         // #4435: the standalone queryElevation of the main entry works on a page with a map: it reads the protocol that
@@ -2667,7 +2667,7 @@ for (const renderer of renderers) {
             return errs;
         }, renderer).catch(e => [{message: String(e)}]);
         check(`[${renderer}] a PMTiles archive on a server that ignores Range gives the error E277 to onError, not a TypeError (#2863)`,
-            noRange.some(e => /E277 .*t2863\/a\.pmtiles.*megabytes=70/.test(e.message) && e.sourceId === 'pm') && !noRange.some(e => /TypeError|is not a function/.test(e.message)) && !errors.length, JSON.stringify({noRange, ranges: ranges2863.slice(0, 4), errors}));
+            noRange.some(e => /E277 PMTiles .*t2863\/a\.pmtiles\?\w+: .*\(70 MB\)/.test(e.message) && e.sourceId === 'pm') && !noRange.some(e => /TypeError|is not a function/.test(e.message)) && !errors.length, JSON.stringify({noRange, ranges: ranges2863.slice(0, 4), errors}));
         await page.unroute(/\/t2863\//);
 
         // 3d. Two maps with one `extend` object whose source has its data at a URL: both load it.
@@ -10439,6 +10439,44 @@ for (const [build, file] of [['the development build, and the file of the checks
                 : lost.noStyle === '[map-jr-gl] E57 createMap(): the description has no "style". Pass the URL of a style or a style object as "style".'
                 && lost.notCluster === '[map-jr-gl] clusterLeaves(): E217 "nope" is not a GeoJSON source of the style.', JSON.stringify(lost));
     } catch (e) { check(`${build}: the test run was completed`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
+// The worker file is the same in both builds and sends the code and the values of a message. The page of the development
+// build puts the text back, for a warning and for an error, once for all workers and maps (#5354).
+for (const [name, file, short] of [['the development build', 'map-jr-gl.dev.js'], ['the development build of the compat entry', 'map-jr-gl-maplibre-compat.dev.js'], ['the standalone file', 'map-jr-gl-standalone.js'], ['the production build', 'map-jr-gl.js', true]]) for (const renderer of ['worker', 'main']) {
+    const page = await browser.newPage({viewport: {width: 600, height: 400}}), warned = [];
+    page.on('console', m => { if (/ E(2148|14587) /.test(m.text())) warned.push(m.text()); });
+    await page.route(/\/gone\//, route => route.fulfill({status: 403, body: ''}));
+    try {
+        await page.goto(`${origin}/style.json`);
+        // (The compat entry also reports the misspelled operator as an error of the page, E1748.)
+        const errors = (await page.evaluate(async ([file, renderer]) => {
+            const lib = await import('/dist/' + file), errors = [], maps = [];
+            const point = i => ({type: 'Feature', id: i, properties: {n: i}, geometry: {type: 'Point', coordinates: [i, 0]}});
+            const style = {version: 8, sources: {
+                p: {type: 'geojson', data: {type: 'FeatureCollection', features: [...Array(50).keys()].map(point)}},
+                gone: {type: 'vector', tiles: [location.origin + '/gone/{z}/{x}/{y}.pbf'], maxzoom: 4},
+            }, layers: [
+                {id: 'c', type: 'circle', source: 'p', paint: {'circle-radius': ['interpolat', ['linear'], ['get', 'n'], 0, 1, 50, 9]}},
+                {id: 'g', type: 'line', source: 'gone', 'source-layer': 'x'},
+            ]};
+            for (let i = 0; i < 2; i++) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:fixed;inset:0;left:${i * 50}%;width:50%;z-index:99`}));
+                if (lib.createMap) maps.push(lib.createMap(el, {style, renderer, initialView: {center: [0, 0], zoom: 3}, attribution: false, onError: e => errors.push(e.message)}));
+                else { const map = new lib.Map({container: el, style, renderer, center: [0, 0], zoom: 3, attributionControl: false}); map.on('error', e => errors.push(e.error.message)); maps.push(map); }
+            }
+            for (const end = performance.now() + 30000; performance.now() < end && errors.filter(m => m.includes('/gone/')).length < 2;) await new Promise(r => setTimeout(r, 100));
+            await new Promise(r => setTimeout(r, 500));
+            for (const m of maps) (m.destroy ?? m.remove).call(m);
+            return errors;
+        }, [file, renderer])).filter(m => !m.includes(' E1748 '));
+        const op = short ? '[map-jr-gl] E2148 https://map-jr.org/e/2148 op="interpolat"' : '[map-jr-gl] E2148 Unsupported expression "interpolat"';
+        const tile = short ? /^\[map-jr-gl\] E2106 https:\/\/map-jr\.org\/e\/2106 source="gone" E1163 https:\/\/map-jr\.org\/e\/1163 what="tile" url="http[^"]+\.pbf" reason="HTTP 403"/
+            : /^\[map-jr-gl\] E2106 The source "gone": E1163 the request for the tile http\S+\.pbf failed: HTTP 403/;
+        check(`${name}, renderer "${renderer}": a warning and an error of a worker print ${short ? 'the code, the link and the values' : 'their text with the values'}, and the warning prints once for two maps (#5354)`,
+            warned.length === 1 && warned[0] === op && errors.length > 0 && errors.every(m => tile.test(m)), JSON.stringify({warned, errors: errors.slice(0, 3)}));
+    } catch (e) { check(`${name}, renderer "${renderer}": the messages of a worker: the test run was completed`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }
 
