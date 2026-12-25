@@ -1048,6 +1048,8 @@ export class Engine {
      * would hold it for as long as a slow server takes.)
      */
     private styleHold = 0;
+    /** The URL of the glyph files changed, and tiles with labels of the style before can still be on screen. */
+    private newGlyphs = false;
     /**
      * A switch from Mercator to the globe that waits for the cut tiles: until then the map is drawn in Mercator. (A
      * tile without the cut has long triangles, which cut through the sphere near its edge, so that the background
@@ -1178,7 +1180,7 @@ export class Engine {
             this.styleKeys = new Set([...keys].filter(k => this.styleKeys.has(k) || !this.fontsLoaded.has(k)));
             if (style.fonts?.length) this.loadFonts(style.fonts);
         }
-        if (style.glyphs !== this.atlas.glyphsURL) { this.atlas.setGlyphs(style.glyphs); this.relabel(); }
+        if (style.glyphs !== this.atlas.glyphsURL) { this.newGlyphs = true; this.atlas.setGlyphs(style.glyphs); this.relabel(); }
         // The layer types whose code loads on demand: it is part of the first complete picture, as the sprite is (#2215).
         // When it arrives, the pictures of the 3D terrain that were drawn without these layers are stale.
         if (!this.layerLoad && style.layers.some(l => RARE_LAYERS.test(l.type))) {
@@ -3072,6 +3074,12 @@ export class Engine {
             this.placeZoom = tr.zoom;
             // (A placement in slices keeps a copy of the camera of its start.)
             const at = sliced ? Object.assign(new Transform(), tr, {padding: [...tr.padding]}) : tr, layers = this.layers;
+            // (After a new URL of the glyph files, a tile that waits for its build with the new style places no labels: they
+            // would ask the new server for a font of the old style.)
+            const old = new Set<unknown>();
+            if (this.newGlyphs) for (const [key, t] of this.tiles) if (t.band !== undefined && t.gl && this.outdated(key, t)) old.add(t.gl);
+            this.newGlyphs = old.size > 0;
+            const from = old.size ? all.filter(it => !old.has(it.tile)) : all;
             // (While the camera moves, a symbol layer that the zoom has just reached waits: see `low` of `placing`.)
             const low = sliced ? this.lowZoom : undefined;
             // (A label with several anchors tries the one that it shows first, as in MapLibre GL JS. Before the first `idle` it
@@ -3081,8 +3089,8 @@ export class Engine {
             const reserve = (L: CompiledLayer, g: CollisionGrid) => this.reserve(g, items, L, at);
             const rejected = this.renderer.debug?.showCollisionBoxes ? [] : undefined;
             const made: PlaceJob = {
-                run: placing(at, all, layers, this.atlas, new CollisionGrid(), this.icon, reserve, shown, this.bySource, sliced ? () => performance.now() > made.until : undefined, low, rejected), rejected,
-                again: shaper => placeLabels(at, all, layers, shaper, new CollisionGrid(), this.icon, reserve, shown, this.bySource, undefined, low, rejected && (made.rejected = [])), camera, layers, glyphGen: this.atlas.resets,
+                run: placing(at, from, layers, this.atlas, new CollisionGrid(), this.icon, reserve, shown, this.bySource, sliced ? () => performance.now() > made.until : undefined, low, rejected), rejected,
+                again: shaper => placeLabels(at, from, layers, shaper, new CollisionGrid(), this.icon, reserve, shown, this.bySource, undefined, low, rejected && (made.rejected = [])), camera, layers, glyphGen: this.atlas.resets,
                 angle: -tr.turn * Math.PI / 180, fade: zooming ? ZOOMING_FADE : FADE, until: 0, cost: 0,
                 waited: layers.some(L => L.type === 'symbol' && tr.zoom >= L.minzoom && waits(L, tr.zoom, low))};
             job = this.placeJob = made;

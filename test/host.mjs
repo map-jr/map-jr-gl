@@ -10088,6 +10088,45 @@ if (browserName === 'chromium') {
     } catch (e) { check('generic font with glyphs: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// One update() with a new style URL and a new `text-font`: the tiles on screen still have the labels of the old font, and
+// they do not ask the glyph server of the new style for it (#5321).
+{
+    const page = await browser.newPage({viewport: {width: 400, height: 300}});
+    try {
+        const asked = [];
+        const style = (server, font) => ({version: 8, glyphs: `/test-glyphs-5321-${server}/{fontstack}/{range}.pbf`, sources: {s: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}},
+            layers: [{id: 'base', type: 'symbol', source: 's', layout: {'text-field': 'Base', 'text-font': [font]}}]});
+        await page.route(/\/test-style-5321-/, async route => {
+            const b = route.request().url().endsWith('-b.json');
+            await route.fulfill({json: b ? style('b', 'Font B') : style('a', 'Font A')});
+        });
+        await page.route(/\/test-glyphs-5321-/, route => { const [server, font] = decodeURIComponent(new URL(route.request().url()).pathname).split('/').slice(1); asked.push(`${server.at(-1)}: ${font}`); route.fulfill({status: 404, body: ''}); });
+        await page.goto(`${origin}/style.json`);
+        const out = {};
+        for (const renderer of ['worker', 'main']) {
+            asked.length = 0;
+            const drawn = await page.evaluate(async renderer => {
+                const lib = await import('/dist/map-jr-gl.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+                const description = (server, font) => ({renderer, style: `/test-style-5321-${server}.json`, initialView: {center: [0, 0], zoom: 2}, attribution: false, onError() {},
+                    data: {own: {type: 'Point', coordinates: [10, 10]}}, layers: [{id: 'own', type: 'symbol', source: 'own', layout: {'text-field': 'Own', 'text-font': [font]}}]});
+                const map = lib.createMap(el, description('a', 'Font A'));
+                const labels = async () => { for (let i = 0; i < 200; i++) { if ((await map.queryFeatures(undefined, {layers: ['own', 'base']})).length === 2) return true; await new Promise(r => setTimeout(r, 50)); } return false; };
+                const before = await labels();
+                map.update(description('b', 'Font B'));
+                await map.once('style.load');
+                // (Both labels are there again, and the map is idle.)
+                const after = await labels();
+                await new Promise(r => setTimeout(r, 500));
+                map.destroy(); el.remove();
+                return before && after;
+            }, renderer);
+            out[renderer] = {drawn, asked: [...new Set(asked)].sort()};
+        }
+        check('a new style URL and a new text-font in one update() do not request the old font from the new glyph server (#5321)',
+            Object.values(out).every(o => o.drawn && o.asked.join() === 'a: Font A,b: Font B'), JSON.stringify(out));
+    } catch (e) { check('new style and font: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // Labels without glyph files are drawn with a canvas, and the engine reads no pixels back to make them (#1841): in
 // Firefox, getImageData (and readPixels, convertToBlob) in a worker waits until the page thread is free, and the map
 // stops while the page is busy. The check counts these calls in the page and in every worker, for each renderer.
