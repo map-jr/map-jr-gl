@@ -486,8 +486,8 @@ export class Map {
         // stays centered instead of being stretched to the new shape. The box is sized in device pixels and scaled back
         // down so one frame pixel is one screen pixel.
         this.canvas.style.cssText = 'position:absolute;left:0;top:0;transform-origin:0 0;object-fit:none;object-position:center;touch-action:none;outline:none;max-width:none';
-        // A first view from the server is under the canvas until `load`: the canvas stays hidden while it draws, so it never shows half a map over the picture.
-        if (c.querySelector('[data-map-jr-ssr]')) this.canvas.style.visibility = 'hidden';
+        // A first view from the server is under the canvas until `load`: the canvas stays hidden while it draws, so it never shows half a map over the picture. (A first view with `controlsOnly` has no picture, and the canvas shows as it draws, #4927.)
+        if (c.querySelector('svg[data-map-jr-ssr]')) this.canvas.style.visibility = 'hidden';
         this.canvas.tabIndex = 0;
         // (As in MapLibre GL JS: assistive technology says that this is a map.)
         this.canvas.setAttribute('role', 'region');
