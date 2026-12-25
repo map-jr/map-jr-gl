@@ -4399,7 +4399,7 @@ for (const renderer of renderers) {
             check(followTerrainName, centered(followTerrain.absolute) && still(followTerrain.absolute) && centered(followTerrain.ground) && still(followTerrain.ground)
                 && followTerrain.absolute.landed === 1000 && followTerrain.below.height > 900, JSON.stringify(followTerrain));
         }
-        // A center that goes up a slope of 3D terrain (#5415). The ground rises by 20,000 m for each degree to the west,
+        // A center that goes up a slope of 3D terrain (#5415, #5416). The ground rises by 20,000 m for each degree to the west,
         // and the camera looks west, up the slope. The way is inside one elevation tile, which is there at the first `idle`.
         // (The tiles are made here and not in the page: a canvas of the page waits for the GPU, which the frames of the map keep
         // busy for up to a minute with WebGL in software.)
@@ -4444,6 +4444,25 @@ for (const renderer of renderers) {
         }, [renderer, slopeMap]).catch(e => ({error: String(e)}));
         await checkDecoding(page, `[${renderer}] 3D terrain: with a moveTo in each frame up a slope, the center has the height of the ground and the camera stays above it (#5415)`,
             climb.start?.height === 1800 && climb.low > 300 && Math.abs(climb.end.height - climb.end.ground) < 25 && climb.end.zoom === 13.5, JSON.stringify(climb));
+
+        const followedUp = await page.evaluate(async ([renderer, make]) => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'})), wait = ms => new Promise(r => setTimeout(r, ms));
+            const van = i => ({van: {type: 'Feature', id: 'v', properties: {}, geometry: {type: 'Point', coordinates: [0.26 - i * 0.008, 0.04]}}});
+            const {host, camera} = (0, eval)(make)(t, renderer, el, {sources: {van: {type: 'geojson', live: {glide: 200}}}, data: van(0), layers: [{id: 'v', type: 'circle', source: 'van'}], follow: {source: 'van', id: 'v'}});
+            try {
+                await t.idle(host);
+                const out = {start: camera()};
+                // (A pause after each part of the way: the camera is at rest there, and at the end.)
+                for (let i = 1; i <= 10; i++) { host.patch({data: van(i)}); await wait(i % 5 ? 200 : 700); }
+                // The center comes to the height of the ground when the elevation tile there has arrived: up to 15 s.
+                for (const end = Date.now() + 15000; ;) { out.end = camera(); if (out.end.lng === 0.18 && Math.abs(out.end.height - out.end.ground) < 25 || Date.now() > end) break; await wait(100); }
+                await wait(600);
+                out.later = camera();
+                return out;
+            } finally { host.destroy(); el.remove(); t.gpuDone(); }
+        }, [renderer, slopeMap]).catch(e => ({error: String(e)}));
+        await checkDecoding(page, `[${renderer}] 3D terrain: a follow up a slope ends with the zoom and the pitch of its start, with the center on the ground and the camera above it (#5416)`,
+            !!followedUp.later && [followedUp.end, followedUp.later].every(c => c.lng === 0.18 && c.zoom === 13.5 && c.pitch === 75 && Math.abs(c.height - c.ground) < 25 && c.above > 300), JSON.stringify(followedUp));
 
         // A finished block of a trail with heights keeps the top of a straight climb (#4694): at zoom 9 and pitch 60, a red trail
         // whose 600 past positions go east in a straight line up to 20,000 m and down again reaches far above a green line on
