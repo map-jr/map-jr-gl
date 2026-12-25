@@ -156,11 +156,16 @@ export default async function drawing({page, mode}) {
                 const view = {center: [8.5417, 47.3769], zoom, pitch, globe: 'vertical-perspective', world: true};
                 (fogs.large ??= []).push({zoom, pitch, mjr: filled(await fogShot('mjr', view, false)), ml: filled(await fogShot('ml', view, false))});
             }
+            // Where four tiles meet at the map center, no row or column of pixels between two tiles of that `fill` is left out (3,357 pixels were).
+            const seam = {center: [-90, 66.51326044311186], zoom: 22, pitch: 60, globe: 'vertical-perspective', world: true};
+            fogs.seam = {mjr: filled(await fogShot('mjr', seam, false)), ml: filled(await fogShot('ml', seam, false))};
         } catch (e) { fogs.error = String(e); }
         check(`[${mode}] vertical-perspective: buildings and fills at zoom 16 to 20 are drawn as in MapLibre GL JS (#5224, #5219)`,
             !fogs.error && fogs.high.every(v => v.ml > 500 && Math.abs(v.mjr - v.ml) < v.ml * 0.02 && v.off < 0.5), JSON.stringify(fogs.error ?? fogs.high));
         check(`[${mode}] vertical-perspective: a large fill covers the ground at zoom 20 and 22 and a high pitch (#5219)`,
             !fogs.error && fogs.large.every(v => v.ml > 100000 && Math.abs(v.mjr - v.ml) < v.ml * 0.01), JSON.stringify(fogs.error ?? fogs.large));
+        check(`[${mode}] vertical-perspective: a large fill has no gaps between its tiles at zoom 22 (#5219)`,
+            !fogs.error && fogs.seam.ml > 100000 && Math.abs(fogs.seam.mjr - fogs.seam.ml) < 50, JSON.stringify(fogs.error ?? fogs.seam));
         check(`[${mode}] vertical-perspective: the background covers the ground at zoom 16 to 20 and a high pitch (#5223)`,
             !fogs.error && fogs.ground.every(off => off.mjr < 1), JSON.stringify(fogs.error ?? fogs.ground));
         check(`[${mode}] sky: the fog without 3D terrain, flat and on the globe, is that of MapLibre GL JS (#5190)`,

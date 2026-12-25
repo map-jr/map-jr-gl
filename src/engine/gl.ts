@@ -1857,13 +1857,15 @@ export class GLRenderer {
         // a function made in the loop of the layers, or of the batches, kept the values of each layer and each batch in an
         // object that was made in each frame, #3380.)
         let screen: Float32Array | number[] | undefined, screenOf: unknown;
+        // (`e` lets two neighbor tiles overlap by so many units on the globe, only for an opaque fill. From zoom 12 its tiles
+        // are not cut at their edges, and both dropped a row of pixels whose v_tile was a unit off, #5224.)
         // (A raised line clips by its tile units, as on the globe: a pixel of it is not above the tile of the ground under it.)
-        const clipTo = (u: Uniforms, it: RenderItem<GLTile>, first: RenderItem<GLTile>, dx: number, dy: number, air?: boolean) => {
+        const clipTo = (u: Uniforms, it: RenderItem<GLTile>, first: RenderItem<GLTile>, dx: number, dy: number, air?: boolean, e = 0) => {
             if (!air && screenOf !== first) { screenOf = first; screen = this.globe ? NO_SCREEN : screenToTile(first.matrix4, target); }
             this.setScreen(u.u_screen, air ? NO_SCREEN : screen!);
             const c = this.clip;
             if (air && !this.globe) c.set(it.clip);
-            else if (this.globe) { const [x0, y0, x1, y1] = it.clip, {y, z} = it.id; c[0] = x0; c[1] = y || y0 ? y0 : -1e6; c[2] = x1; c[3] = y < 2 ** z - 1 || y1 < EXTENT ? y1 : 1e6; }
+            else if (this.globe) { const [x0, y0, x1, y1] = it.clip, {y, z} = it.id; c[0] = x0 - e; c[1] = y || y0 ? y0 - e : -1e6; c[2] = x1 + e; c[3] = y < 2 ** z - 1 || y1 < EXTENT ? y1 + e : 1e6; }
             else clipIn(first.id, it.id, it.clip, c, dx / first.scale, dy / first.scale);
             this.setAll(u.u_clip, c);
         };
@@ -2223,7 +2225,7 @@ export class GLRenderer {
                 // The dasharray of a batch of a line-dasharray with a value for each feature (#1807).
                 if (b.dash) setDash(u, b.dash); else if (dashes) setDash(u, b.thin ? null : dashes);
                 this.placeTile(u, it.id, m, sh);
-                if (b.type === 'fill' || b.type === 'line') clipTo(u, it, items[0], clipX, clipY, !!raised); else this.setAll(u.u_clip, it.clip);
+                if (b.type === 'fill' || b.type === 'line') clipTo(u, it, items[0], clipX, clipY, !!raised, this.globe && program === 'fill' && !b.color && color(L)[3] === 1 ? 8 : 0); else this.setAll(u.u_clip, it.clip);
                 gl.bindVertexArray(b.vao);
                 if (u !== lastU) { lastU = u; zt = NaN; }
                 // Attributes without a buffer read these constants, so shaders need no variants.
