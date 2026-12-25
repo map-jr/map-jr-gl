@@ -4,12 +4,12 @@ import {check} from './setup.mjs';
 import {readFileSync} from 'node:fs';
 import {browserName} from '../launch.mjs';
 
-export default async function labelQueries({page, mode}) {
+export default async function labelQueries({page, mode, workerCan}) {
     // The filter of a symbol layer can read `["distance-from-camera"]`: the placement evaluates it, and again when only the center, the
     // zoom or the pitch changes. A query finds the symbols that pass it (also those farther than the center, which `far` keeps),
     // and each set is that of MapLibre GL JS (#4500). The 25 points are in a column, from the bottom of the screen (0) up.
     const distance = await page.evaluate(async renderer => {
-        const views = async (lib, want) => {
+        const views = async lib => {
             const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
             if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
@@ -22,16 +22,13 @@ export default async function labelQueries({page, mode}) {
                     p: {type: 'geojson', data: {type: 'FeatureCollection', features: Array.from({length: 25}, (_, n) => ({type: 'Feature', properties: {n}, geometry: {type: 'Point', coordinates: [0.044, 10.04 + (n - 8) * 0.0049]}}))}}},
                 layers: [layer('near', ['<=', ['distance-from-camera'], 1.5]), layer('far', ['>', ['distance-from-camera'], 1.22]), layer('mix', ['all', ['<=', ['distance-from-camera'], 1.12], ['>', ['pitch'], 20]])]}});
             m.once('style.load', () => { m.addImage('dot', {width: 10, height: 10, data: new Uint8Array(400).fill(200)}); });
-            // (An `idle` of the view before can come after the change when the map renders in a worker, so this map is read until it has the sets of `want`.)
+            // (One query for each view: the `idle` after a change is of the new view, #5278.)
             const out = {}, read = async (name, change) => {
                 const idle = new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
                 change?.();
                 await idle;
-                for (const end = performance.now() + 8000; ; await new Promise(r => setTimeout(r, 50))) {
-                    const found = await m.queryRenderedFeatures({layers: ['near', 'far', 'mix']});
-                    out[name] = ['near', 'far', 'mix'].map(id => found.filter(f => f.layer.id === id).map(f => f.properties.n).sort((a, b) => a - b).join()).join(' | ');
-                    if (!want || out[name] === want[name] || performance.now() > end) break;
-                }
+                const found = await m.queryRenderedFeatures({layers: ['near', 'far', 'mix']});
+                out[name] = ['near', 'far', 'mix'].map(id => found.filter(f => f.layer.id === id).map(f => f.properties.n).sort((a, b) => a - b).join()).join(' | ');
             };
             await read('flat');
             await read('pitch', () => m.jumpTo({pitch: 60}));
@@ -42,11 +39,71 @@ export default async function labelQueries({page, mode}) {
             m.remove(); el.remove();
             return out;
         };
-        const ml = await views('ml');
-        return {ours: await views('ours', ml), ml};
+        return {ml: await views('ml'), ours: await views('ours')};
     }, mode);
     check(`[${mode}] the filter of a symbol layer reads ["distance-from-camera"] flat, tilted, after a move of the center or the zoom alone and on 3D terrain, as in MapLibre GL JS (#4500)`,
         Object.keys(distance.ml).every(k => distance.ours[k] === distance.ml[k]) && new Set(Object.values(distance.ml)).size === 6 && distance.ml.zoom.split(' | ').every(s => s.includes(',')), JSON.stringify(distance));
+    // The first answer to a question that the array lacked fires `idle` again, in a timer. A jumpTo before that timer got this
+    // `idle`, and its listener read the labels of the view before (#5278). Now the `idle` after a jumpTo is the one of the engine: it has
+    // the labels of the new view, and it comes once, also for a jump to the same camera, with new data, and after a move to this thread.
+    {
+        const r = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {labels: [], idles: {}};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const data = n => ({type: 'FeatureCollection', features: [{type: 'Feature', properties: {n}, geometry: {type: 'Point', coordinates: [0, 0]}}]});
+            const layer = (id, filter) => ({id, type: 'symbol', source: 'p', filter, layout: {'icon-image': 'dot', 'icon-allow-overlap': true}});
+            // (`auto` is the worker here too, and only a map with `auto` moves to this thread for a marker.)
+            const m = new mod.Map({container: el, renderer: renderer === 'worker' ? 'auto' : renderer, center: [0, 0], zoom: 5, maxPitch: 85, attributionControl: false, fadeDuration: 0,
+                style: {version: 8, sources: {p: {type: 'geojson', data: data(0)}}, layers: [layer('flat', ['<', ['pitch'], 30]), layer('tilted', ['>', ['pitch'], 30])]}});
+            m.once('style.load', () => m.addImage('dot', {width: 10, height: 10, data: new Uint8Array(400).fill(200)}));
+            const wait = ms => new Promise(r => setTimeout(r, ms)), idle = () => Promise.race([new Promise(r => m.once('idle', () => r('idle'))), wait(15000).then(() => 'no idle within 15 s')]);
+            const shown = async () => [...new Set((await m.queryRenderedFeatures({layers: ['flat', 'tilted']})).map(f => f.layer.id))].join();
+            // Asks a new question, and calls `change` directly after the answer. A frame of the page comes before the timer: that is so
+            // in about one jump of five, and here in each, because the first animation frame that `change` asks for runs at once.
+            let size = 0;
+            const answered = async change => {
+                await m.queryRenderedFeatures([[0, 0], [299 - size++, 199]], {layers: ['flat', 'tilted']});
+                const raf = window.requestAnimationFrame;
+                window.requestAnimationFrame = f => { window.requestAnimationFrame = raf; queueMicrotask(() => f(performance.now())); return 0; };
+                try { change(); } finally { window.requestAnimationFrame = raf; }
+            };
+            // The count of the `idle` events from `change` until 700 ms after the first one.
+            const count = async change => {
+                let n = 0;
+                const on = () => { n++; };
+                await answered(() => { change(); m.on('idle', on); });
+                const got = n ? 'idle' : await idle();
+                await wait(700); m.off('idle', on);
+                return got === 'idle' ? n : got;
+            };
+            out.first = await idle();
+            for (let i = 0; i < 8; i++) {
+                const pitch = i % 2 ? 0 : 60 - i;
+                let next;
+                await answered(() => { m.jumpTo({pitch}); next = idle(); });
+                const got = await next, found = await shown();
+                out.labels.push(got === 'idle' ? found === (pitch ? 'tilted' : 'flat') : got);
+            }
+            await wait(500);
+            out.idles.jump = await count(() => m.jumpTo({pitch: 40}));
+            out.idles.same = await count(() => m.jumpTo({pitch: 40}));
+            out.idles.data = await count(() => { m.jumpTo({pitch: 10}); m.getSource('p').setData(data(1)); });
+            if (renderer === 'worker') {
+                out.was = m.renderer;
+                new mod.Marker().setLngLat([0, 0]).addTo(m);
+                for (const end = performance.now() + 15000; m.renderer !== 'main' && performance.now() < end;) await wait(20);
+                out.now = m.renderer;
+                m.jumpTo({pitch: 50});
+                out.moved = [await idle(), await shown()];
+                await wait(500);
+                out.idles.moved = await count(() => m.jumpTo({pitch: 20}));
+            }
+            m.remove(); el.remove();
+            return out;
+        }, mode);
+        check(`[${mode}] maplibre-compat: the idle after a jumpTo that follows the first answer of a query has the labels of the new view, and it comes once (#5278)`,
+            r.first === 'idle' && r.labels.length === 8 && r.labels.every(l => l === true) && Object.values(r.idles).every(n => n === 1) && (mode === 'main' || r.was === (workerCan ? 'worker' : 'main') && r.now === 'main' && r.moved.join() === 'idle,tilted'), JSON.stringify(r));
+    }
     // `idle` comes after changed data is drawn, not before. With the engine on the main thread, a listener can read the
     // canvas in the event: it must show the new picture. A source is not loaded directly after its data changed.
     if (mode === 'main') {

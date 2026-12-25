@@ -535,7 +535,7 @@ void main() {
 #endif
   float base = t > 0.5 ? other : max(a_v.z, 0.0), height = t > 0.5 ? max(a_v.z, 0.0) : other, z = a_v.z;
   // (The height and the base of the layer, when the tile has 1 and 0 for them: see Batch.lift.)
-  if (u_hb.x > 0.5) { height = u_hb.y; base = min(u_hb.z, height); z = roof || t > 0.5 ? height : base; }
+  if (u_hb.x > 0.5) { height = u_hb.y; base = u_hb.z; z = roof || t > 0.5 ? height : base; }
   // fill-extrusion-roof-shape: the roof lies inside fill-extrusion-height. A vertex of a roof, or of the top of a wall
   // under it, is lower than the height by the roof height times (1 - a_rs.x). The roof height is a_rs.y, or
   // fill-extrusion-roof-height of the layer (u_rh) clamped to the height of the building, -1 - a_rs.y (as in the draft
@@ -547,7 +547,9 @@ void main() {
   v_p = patAt(roof ? a_v.xy : vec2(a_ed, max(z, 0.0) * u_hf));
 #endif
   // (As in MapLibre, a translucent color is multiplied by its alpha and then drawn solid; only the opacity of the layer shows through.)
-  vec4 color = mix(a_color, a_color1, u_ct.xxxy), c = PAT > 0.5 ? vec4(1.0, 1.0, 1.0, u_color.a) : vec4(color.rgb * u_color.rgb, color.a * u_color.a);
+  vec4 color = mix(a_color, a_color1, u_ct.xxxy), c = vec4(PAT > 0.5 ? vec3(1.0) : color.rgb * u_color.rgb, color.a * u_color.a);
+  // (A building with the opacity 0 is not drawn, as in MapLibre GL JS: its depth would hide the buildings behind it.)
+  if (c.a <= 0.0) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
   // fill-extrusion-roof-color: a roof takes the color of a_roof (for each feature, or 1) times u_roof, and keeps the opacity.
   // (u_roof.a is 0 when the layer has no roof color, and a pattern ignores it.)
   if (roof && u_roof.a > 0.5 && PAT < 0.5) c.rgb = a_roof.rgb * u_roof.rgb;
@@ -2133,9 +2135,9 @@ export class GLRenderer {
                     if (extrude) {
                         // The position of the light is a distance, an azimuth and a polar angle. With the `viewport`
                         // anchor (the default) the light turns with the view; with `map` it stays at one compass direction.
-                        // (The values of the light can be functions of zoom.)
+                        // (The values of the light can be functions of zoom. A color is multiplied by its alpha, as in MapLibre GL JS.)
                         const light = s.light ?? {}, at = (v: unknown, kind: 'number' | 'color' | 'string', def: unknown) => compileProp(v, kind, def).eval(zoom);
-                        const [r, az, polar] = at(light.position, 'string', [1.15, 210, 30]) as number[], lc = at(light.color, 'color', '#fff') as number[];
+                        const [r, az, polar] = at(light.position, 'string', [1.15, 210, 30]) as number[], lc = (at(light.color, 'color', '#fff') as number[]).map((v, i, c) => i < 3 ? v * c[3] : 1);
                         const a = (az + 90) * Math.PI / 180 + (lightOnMap(light, zoom) ? 0 : LIGHT_TURN * tr.bearing * Math.PI / 180), p = polar * Math.PI / 180;
                         const lx = LIGHT_X * r * Math.cos(a) * Math.sin(p), ly = LIGHT_Y * r * Math.sin(a) * Math.sin(p), lz = r * Math.cos(p);
                         this.set(u.u_lightPos, lx, ly, lz);
@@ -2157,7 +2159,7 @@ export class GLRenderer {
                         if (ao) this.set(u.u_ao, ao[0], ao[1]);
                         this.set(u.u_gradient, L.p.gradient.eval(zoom) === false ? 0 : 1);
                         const base = L.p.color.dd ? [1, 1, 1, 1] : L.p.color.eval(zoom);
-                        this.set(u.u_color, base[0] * base[3], base[1] * base[3], base[2] * base[3], L.p.opacity.eval(zoom));
+                        this.set(u.u_color, base[0] * base[3], base[1] * base[3], base[2] * base[3], L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom));
                         // fill-extrusion-roof-color, also while it transitions from or to fill-extrusion-color (see compileLayer).
                         const roof = !L.roofed && !('end' in L.p.roof) ? [0, 0, 0, 0] : L.p.roof.dd ? [1, 1, 1, 1] : L.p.roof.eval(zoom);
                         // fill-extrusion-roof-height that does not depend on the feature, with its transition (see `buildTile`).

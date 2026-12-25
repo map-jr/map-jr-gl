@@ -258,8 +258,9 @@ export interface TileImage {
     alpha?: true | {width: number; height: number; data: Uint8Array | Uint8ClampedArray};
 }
 
+/** Adds a color to `out` in bytes. An `alpha` of a feature outside 0 to 1 is clamped: in a byte, 1.2 would be 0.2. */
 function pushColor(out: number[], c: RGBA, alpha: number) {
-    out.push(Math.round(c[0] * 255), Math.round(c[1] * 255), Math.round(c[2] * 255), Math.round(c[3] * alpha * 255));
+    out.push(Math.round(c[0] * 255), Math.round(c[1] * 255), Math.round(c[2] * 255), Math.round(c[3] * Math.min(1, Math.max(0, alpha)) * 255));
 }
 
 const WHITE: RGBA = [1, 1, 1, 1];
@@ -628,7 +629,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 if (ddColor) { featureColor(color, zs); if (color1) featureColor(color1, z1); }
                 if (ddRoof) { const c = p.roof.eval(zs, f); pushColor(roofColors, [c[0] * c[3], c[1] * c[3], c[2] * c[3], 1], 1); }
                 if (names) { let j = pats.indexOf(names[n]); if (j < 0) j = pats.push(names[n]) - 1; pi.push(j); }
-                if (ddOpacity) opacity.push(Math.round((p.opacity.dd ? p.opacity.eval(zs, f) : 1) * 255));
+                if (ddOpacity) opacity.push(Math.round((p.opacity.dd ? Math.min(1, Math.max(0, p.opacity.eval(zs, f))) : 1) * 255));
                 if (ddEdge) for (const [out, at] of edge1 ? [[edge, zs], [edge1, z1]] as const : [[edge, zs]] as const) pushColor(out, p.outline.eval(at, f), p.opacity.dd ? p.opacity.eval(at, f) : 1);
                 if (scalarProp?.dd) {
                     const now = scalarProp.eval(zs, f), then = scalarProp.eval(z1, f);
@@ -1186,8 +1187,8 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
         bounds.length = 0; bounds.push(0); for (let h = 0; h < holes.length; h++) bounds.push(holes[h]); bounds.push(p1 - p0);
         if (outside(coords, 0, bounds[1])) return;
         // (The box has the holes too: in a polygon that is not valid a hole can lie outside the outer ring.)
-        if (groups) group(groups, used, coords, 0, p1 - p0, 1, top);
-        if (wallGroups) group(wallGroups, walls * 6, coords, 0, p1 - p0, 1, top);
+        if (groups) group(groups, used, coords, 0, p1 - p0, 1, Math.max(top, bottom));
+        if (wallGroups) group(wallGroups, walls * 6, coords, 0, p1 - p0, 1, Math.max(top, bottom));
         const firstWall = walls;
         // On 3D terrain, MapLibre GL JS lifts each polygon by the ground at its centroid (the mean of its points,
         // without the closing point of a ring), so the roof stays flat and every part of a MultiPolygon has its own.
@@ -1204,7 +1205,7 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
         const rh = shapes && b.shape![f] ? b.rh![f] : NaN, shaped = shapes && b.shape![f] ? roofs.code!.roof(coords, bounds, b.shape![f], rh === -1 ? 1 : rh, b.dir![f] < 0 ? NaN : b.dir![f], b.upm!, earcut as any, b.hulls![f]?.()) : null;
         // (The second number of a vertex: the roof height in meters, clamped to the height of the building, or -1 minus that
         // height when the shader takes the roof height from the layer.)
-        const span = top - bottom, R = !shaped ? 0 : rh === -1 ? -1 - span : Math.min(shaped.height, span);
+        const span = Math.max(0, top - bottom), R = !shaped ? 0 : rh === -1 ? -1 - span : Math.min(shaped.height, span);
         if (shaped) {
             const sv = shaped.v, si = shaped.idx, base = count;
             room(sv.length / 5, si.length);
@@ -1219,7 +1220,8 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
             for (let i = 0; i < at.length; i += 2, count++) { const k = count * 2; pos[k] = at[i]; pos[k + 1] = at[i + 1]; v[k] = top; v[k + 1] = ROOF; feats[count] = f; }
             for (let i = 0; i < tris.length; i++) idx[used++] = roof + tris[i];
         }
-        if (top <= bottom) return centroid(first, cx, cy, cn);
+        // (A base above the height has walls too, as in MapLibre GL JS. They wind the other way, so the renderer draws their inside.)
+        if (top === bottom) return centroid(first, cx, cy, cn);
         if (globe) {
             // (cutLine repeats the first point of a ring at its end: it is dropped.)
             const out: number[] = [], ends = [0];
@@ -1283,7 +1285,7 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
     /** Gives each vertex of the polygon from `first` its centroid. */
     const centroid = (first: number, cx: number, cy: number, cn: number, firstWall = walls) => { const x = Math.floor(cx / cn), y = Math.floor(cy / cn); for (let i = first; i < count; i++) { c[i * 2] = x; c[i * 2 + 1] = y; } for (let i = firstWall; i < walls; i++) { wi[i * WALL + 8] = x; wi[i * WALL + 9] = y; } };
     for (; f < featEnds.length; f++) {
-        open = b.closed?.[f]; top = b.height![f]; bottom = Math.min(b.base ? b.base[f] : 0, top); otherTop = other(top); otherBottom = other(bottom);
+        open = b.closed?.[f]; top = b.height![f]; bottom = b.base ? b.base[f] : 0; otherTop = other(top); otherBottom = other(bottom);
         eachPolygon(geom, f, polygon);
     }
     // (A ring without an area, such as a fence that is drawn as a line and back, has walls and no roof.)
@@ -1757,7 +1759,7 @@ export function toGL(ir: TileIR, globe?: GlobeCut): {tile: TileGL; transfer: Arr
         if (walls) delete (g as {walls?: unknown}).walls;
         if (small) {
             let top = 0;
-            for (const h of b.height ?? []) if (h > top) top = h;
+            for (const list of [b.height, b.base]) for (const h of list ?? []) if (h > top) top = h;
             group(groups, 0, b.geom.coords, 0, b.geom.coords.length / 2, b.geom.half ? 2 : 1, top);
             if (walls) cellsOf(walls.batch, groups, true);
             cellsOf(g, groups, true);

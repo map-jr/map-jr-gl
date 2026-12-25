@@ -128,6 +128,13 @@ const cooperativeGestures = (map: CoreMap) => {
 };
 declare const __VERSION__: string; // the version of package.json, set by the build
 declare const __DEV__: boolean;
+// The properties of `sky`: those of the style specification, and `space-color`, `star-intensity` and `milky-way-intensity`
+// of this library. Group 1 is set for a color, and group 2 for a transition.
+const skyProperty = /^(?:(sky|horizon|fog|space)-color|(?:fog-ground|horizon-fog|sky-horizon|atmosphere)-blend|(?:star|milky-way)-intensity)(-transition)?$/;
+// Whether `v` is a color that the sky takes. It asks the browser, because `parseColor` of expr.ts would add the expression
+// compiler to the page script (9.8 KB). The keywords and the syntaxes that MapLibre GL JS does not read are refused first.
+const isColor = (v: unknown) => typeof v == 'string' && /^\s*(#[\da-f]+|[a-z]+|(rgba?|hsla?|oklab|oklch|color)\(.*\))\s*$/i.test(v)
+    && !/text$|^\s*(accent|active|appworkspace|background|button|canvas|currentcolor|field|highlight|inactive|info|inherit|initial|mark|menu|revert|scrollbar|selecteditem|threed|unset|window)/i.test(v) && CSS.supports('color', v);
 /** The fields that a camera method copies onto the events of its move, as `eventData` in MapLibre GL JS. */
 type EventData = Record<string, unknown>;
 type XY = {x: number; y: number};
@@ -229,8 +236,16 @@ export class Map extends CoreMap {
     }
     /** Sets the light on buildings: its anchor, position (distance, azimuth, polar angle), color and intensity, and the color and intensity of the ambient light. */
     setLight(light: {anchor?: 'map' | 'viewport'; position?: [number, number, number]; color?: string; intensity?: number; 'ambient-color'?: string; 'ambient-intensity'?: number}) {
+        // As in MapLibre GL JS, one property without a value refuses the whole call (#5240).
+        const unset = light && (Object.keys(light) as (keyof typeof light)[]).find(k => light[k] == null);
+        if (unset) return this.refused(`E5240 setLight(): "${unset}" has no value. Leave the property out, or give it a value.`);
         return this.editStyle(s => { s.light = {...s.light, ...light}; });
     }
+    // MapLibre GL JS draws each value of the light that a call or a new style with `diff` gave until another replaces it, also
+    // after a style with no light, and `getStyle` gives the light of the new style (#5240). `rawStyle.light` is what the map
+    // draws, and `lightGiven` is the light of the new style for the light `lightDrawn`.
+    private lightDrawn?: object;
+    private lightGiven?: object;
     // MapLibre GL JS draws each value of the sky that a call or a new style with `diff` gave until another replaces it, and
     // `getSky` returns the object of the last one (#5229). `rawStyle.sky` is what the map draws, `skyGiven` is the object that
     // was given for the sky `skyDrawn`, and `skyLeft` is what stays of a removed sky.
@@ -251,6 +266,18 @@ export class Map extends CoreMap {
     setSky(sky?: Record<string, unknown> | null) {
         const unset = sky && Object.keys(sky).find(k => sky[k] == null);
         if (unset) return this.refused(`E5229 setSky(): "${unset}" has no value. Leave the property out, or give it a value.`);
+        if (sky != null) {
+            if (typeof sky != 'object' || Array.isArray(sky)) return this.refused('E15239 setSky(): the sky is not an object. Pass an object such as {"sky-color": "#88c6fc"}, or call setSky() to remove it.');
+            // As in MapLibre GL JS, one wrong property refuses the whole call (#5239). (An object or an expression is not checked further.)
+            const wrong = Object.keys(sky).find(k => {
+                const v = sky[k], found = skyProperty.exec(k);
+                if (!found) return true;
+                if (found[2]) return typeof v != 'object' || Array.isArray(v);
+                if (typeof v == 'object') return Array.isArray(v) && typeof v[0] != 'string';
+                return found[1] ? !isColor(v) : !(typeof v == 'number' && v >= 0 && v <= 1);
+            });
+            if (wrong !== undefined) return this.refused(`E5239 setSky(): "${wrong}" is not a property of the sky, or does not take this value. A property that ends in "-color" takes a color, and one that ends in "-blend" or "-intensity" takes a number from 0 to 1.`);
+        }
         // As in MapLibre GL JS 6.17, removing a sky leaves `sky: null` in the style, and removing none changes nothing.
         return this.editStyle(s => { if (sky) s.sky = this.drawnSky(s.sky, sky); else if (s.sky !== undefined) { if (s.sky) this.removedSky(s.sky); s.sky = null; } });
     }
@@ -1080,14 +1107,21 @@ export class Map extends CoreMap {
         // gone, with no `onRemove()` and no more `render()`, and a layer that uses one fires `styleimagemissing` (#2309).
         if (!diff) for (const name of [...this.imageInputs.keys()]) if (!this.styleImageNames.has(name)) { this.dropAnimated(name, false); super.removeImage(name); }
         return super.setStyle(style, {diff, transformStyle: (previous: any, next: any) => {
-            const sky = previous?.sky;
-            next = own ? own(sky ? {...previous, sky: this.getSky()} : previous, next) : next;
+            const sky = previous?.sky, light = previous?.light;
+            next = own ? own(previous && this.givenRoots({...previous}), next) : next;
             if (!diff) { this.skyLeft = undefined; this.customs?.clear(); this.customLayers?.forget(); return next; }
             // (Before the first style, there is nothing to keep. A restyle of the main API, for a map with `plugins`,
-            // replaces the whole sky, as its field `sky` does.)
+            // replaces the whole sky and the whole light, as its fields `sky` and `light` do.)
             if (!previous || (options as {wholeSky?: boolean}).wholeSky) return next;
             if (next.sky) next = {...next, sky: this.drawnSky(sky, next.sky)};
             else if (sky) this.removedSky(sky);
+            if (light) {
+                const drawn = {...light, ...next.light};
+                this.lightGiven = next.light;
+                // (A light with equal values keeps its object: a style that differs in nothing else is not set, and `getStyle`
+                // knows the drawn light by its object.)
+                next = {...next, light: this.lightDrawn = JSON.stringify(drawn) === JSON.stringify(light) ? light : drawn};
+            }
             if (!this.customs?.size) return next;
             const layers = [...next.layers], ids = new Set(layers.map((l: {id: string}) => l.id));
             previous.layers.forEach((l: any, i: number) => {
@@ -1387,13 +1421,20 @@ export class Map extends CoreMap {
     _stop(_allowGestures?: boolean) { return this.stop(); }
     _render() { this.triggerRepaint(); }
     _update() { this.triggerRepaint(); }
-    /** Returns the fields of the light that the style sets, or `{}` when the style has no light. */
+    /** Returns the fields of the light that the map draws with, or `{}` when no style and no `setLight` call gave one. */
     getLight(): {anchor?: string; position?: number[]; color?: string; intensity?: number; 'ambient-color'?: string; 'ambient-intensity'?: number} { return {...this.rawStyle?.light}; }
     /** The style, as in MapLibre GL JS: without its custom layers. */
     getStyle() {
         const style: any = super.getStyle();
         if (style) style.layers = style.layers.filter((l: {type: string}) => l.type !== 'custom');
-        if (style?.sky) style.sky = {...this.getSky()};
+        return style && this.givenRoots(style);
+    }
+    // Puts the `sky` and the `light` that were given into a copy of the style, in place of what the map draws.
+    private givenRoots(style: any) {
+        if (style.sky) style.sky = {...this.getSky()};
+        if (style.light && this.rawStyle!.light === this.lightDrawn) {
+            if (this.lightGiven) style.light = {...this.lightGiven}; else delete style.light;
+        }
         return style;
     }
     /** Returns the ids of the style layers, from the bottom layer up. */
@@ -1609,10 +1650,13 @@ export class Map extends CoreMap {
             if (!awaited && this.summary(found) !== given) this.incomplete('queryRenderedFeatures', now.length, found.length);
             // The array that the caller got at once was not the complete result. Code that reads the array asks again
             // on `idle` (and the map is idle, or will be): tell it, and the same question then has the answer at once.
+            // (Not when the engine has sent an `idle` since the answer, or will send one because of a newer command: after a
+            // jump, this `idle` would be of the view before, #5278.)
             if (this.summary(found) !== given && !this.again && !this.refired.has(key)) {
                 this.refired.add(key); // (one time for a question: a listener with many questions must not make `idle` fire for ever)
                 this.again = true;
-                setTimeout(() => { this.again = false; if (this.areTilesLoaded() && !this.isMoving()) this.fire('idle'); });
+                const at = this.idleNow();
+                setTimeout(() => { this.again = false; if (at && at === this.idleNow() && this.areTilesLoaded() && !this.isMoving()) this.fire('idle'); });
             }
             return features([...found]);
         }) : Promise.resolve([]);
