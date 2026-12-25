@@ -1080,6 +1080,22 @@ setSourceTileLodParams: there is no source "<sourceId>". Add the source first, o
 The option pixelRatio is <ratio>. Give a number above 0, or leave it out to follow devicePixelRatio.
 ```
 
+## E5321
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E5321 https://map-jr.org/e/5321 code=…
+```
+
+`Development build`
+
+```text
+geolocate(): the browser gave no position (code <code>). Check that the location service of the device is on, and try again.
+```
+
 ## E10121
 
 `Error` `Both entries`

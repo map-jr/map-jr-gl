@@ -743,6 +743,24 @@ export default async function globe({page, mode, workerCan}) {
             check(`[${mode}] importScriptInWorkers runs its script in tile workers that started before the code of projections loaded and have no map yet (#5156)`,
                 late.started === late.all && late.imported === 1 && late.script === 'ran', JSON.stringify(late));
         }
+        // When the library's own file for projections does not load, importScriptInWorkers rejects with the message about that
+        // file, and does not blame the script of the user, which has not run (#5321).
+        {
+            const own = await browser.newPage({viewport: {width: 600, height: 400}});
+            await own.route('**/blank-5321.html', r => r.fulfill({contentType: 'text/html', body: '<!doctype html><div id="map" style="width:400px;height:300px"></div>'}));
+            await own.route('**/map-jr-gl-worker-crs*.js*', r => r.fulfill({status: 404, body: ''}));
+            await own.goto(`${origin}/blank-5321.html`);
+            const said = await own.evaluate(async mode => {
+                const {createMap, importScriptInWorkers} = await import('/dist/map-jr-gl.dev.js');
+                const map = createMap('map', {renderer: mode, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                await new Promise(r => map.state.subscribe(s => s.loaded, v => v && r()));
+                const run = code => importScriptInWorkers(URL.createObjectURL(new Blob([code], {type: 'text/javascript'}))).then(() => 'ran', e => String(e.message));
+                return run('self.setProjectionHandler(() => null);');
+            }, mode).catch(e => String(e));
+            await own.close();
+            check(`[${mode}] importScriptInWorkers names the file of the library that did not load, and not the script of the user (#5321)`,
+                said.startsWith('[map-jr-gl] E31846 ') && said.includes('worker-crs') && !said.includes('E71729'), said);
+        }
         // A projection of addProjection without a tile grid (#2825), Mollweide in meters with the radius of proj4, on a page
         // of its own (the registry is per page). The map renders in the mode that it asks for: in a worker, the handler of a
         // script of importScriptInWorkers makes the converter from the `definition`. It draws its outline (the ellipse
