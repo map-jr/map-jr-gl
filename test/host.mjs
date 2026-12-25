@@ -2380,6 +2380,61 @@ for (const renderer of renderers) {
         checkDraws(`[${renderer}] null in every optional field draws the same map as a description without those keys, and warns nothing`,
             nulls.same === true && nulls.warned.length === 0, JSON.stringify(nulls).slice(0, 2000));
 
+        // 3b2z. New data, and a new feature state that a symbol layer reads, stay when a change of a paint value that no tile
+        // depends on follows in the next task, before the frame that builds the tiles again (#5414).
+        const kept = await page.evaluate(async renderer => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), empty = {version: 8, sources: {}, layers: []};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            // (`patch` with new data does not always set `idle` to false at once: the wait lets the map see it first.)
+            const still = async host => { await wait(150); await t.idle(host); };
+            // The middle of the drawn rows in the center column, or null when nothing is drawn there.
+            const row = async host => {
+                const b = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: b.width, height: b.height}).getContext('2d', {willReadFrequently: true});
+                c.drawImage(b, 0, 0);
+                const d = c.getImageData(b.width >> 1, 0, 1, b.height).data, ys = [];
+                for (let y = 0; y < b.height; y++) if (d[y * 4 + 3] > 200) ys.push(y);
+                return ys.length ? {mid: (ys[0] + ys.at(-1)) / 2 * 200 / b.height, high: (ys.at(-1) - ys[0]) * 200 / b.height} : null;
+            };
+            // Reads until `good` accepts the drawing, up to 3 s: a map that lost the change stays idle and never does.
+            const until = async (host, good) => { let last; for (const end = Date.now() + 3000; ;) { last = await row(host); if (good(last) || Date.now() > end) return {ok: good(last), last}; await wait(100); } };
+            const spec = {style: empty, initialView: {center: [0, 0], zoom: 3}, renderer, attribution: false, loadingGrid: false};
+            const line = y => ({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-10, y], [10, y]]}});
+            const lines = color => [{id: 'ln', type: 'line', source: 'ln', paint: {'line-color': color, 'line-width': 6}}];
+            const out = {data: [], state: []};
+            let host = t.lib.createMap(el, {...spec, data: {ln: line(0)}, layers: lines('#f00')});
+            await still(host);
+            for (let i = 0; i < 4; i++) {
+                const y = i % 2 ? -6 : 6, want = host.project([0, y]).y;
+                host.patch({data: {ln: line(y)}});
+                await wait(0);
+                host.patch({layers: lines(i % 2 ? '#f00' : '#080')});
+                await still(host);
+                out.data.push(await until(host, r => !!r && Math.abs(r.mid - want) < 2 && r.high < 12));
+            }
+            host.destroy();
+            const point = {type: 'Feature', id: 7, properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}};
+            const marks = color => [
+                {id: 'mark', type: 'symbol', source: 'p', layout: {'icon-image': 'square', 'icon-allow-overlap': true}, paint: {'icon-opacity': ['case', ['boolean', ['feature-state', 'off'], false], 0, 1]}},
+                {id: 'none', type: 'circle', source: 'p', filter: ['==', ['get', 'none'], 1], paint: {'circle-color': color}},
+            ];
+            const square = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><path d="M0 0h20v20H0z"/></svg>';
+            host = t.lib.createMap(el, {...spec, images: {square}, data: {p: point}, layers: marks('#111')});
+            await still(host);
+            out.first = await until(host, r => !!r);
+            for (let i = 0; i < 4; i++) {
+                const off = i % 2 === 0;
+                host.setFeatureState({source: 'p', id: 7}, {off});
+                await wait(0);
+                host.patch({layers: marks(off ? '#222' : '#111')});
+                await still(host);
+                out.state.push(await until(host, r => !r === off));
+            }
+            host.destroy(); el.remove();
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        check(`[${renderer}] new data and a new feature state are drawn when a change of a paint value follows before the next frame (#5414)`,
+            !!kept.first?.ok && kept.data.length === 4 && kept.data.every(r => r.ok) && kept.state.length === 4 && kept.state.every(r => r.ok), JSON.stringify(kept));
+
         // 3b3. `patch` merges `data` by key, and a key that is `null` removes its source; `layers` is replaced whole (#1160).
         const merged = await page.evaluate(async renderer => {
             const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));

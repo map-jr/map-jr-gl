@@ -1217,8 +1217,9 @@ export class Engine {
                 else {
                     // A tile is out of date when it was built for other rules than the present ones. (A layer that is
                     // hidden and shown again has the rules of before: its tiles are good.) A tile that is on its way
-                    // was built with the rules of some moment between: it is built again.
-                    const stale = t.state === 'loading' || !!t.rebuilding ? was[1] !== now[1] || !!t.stale : t.rules !== undefined && t.rules !== now[1];
+                    // was built with the rules of some moment between: it is built again. A tile that waits for new data or a
+                    // new feature state still waits: it was marked, and its rules are those of the last style (#5414).
+                    const stale = t.state === 'loading' || !!t.rebuilding ? was[1] !== now[1] || !!t.stale : !!t.reload || t.rules !== undefined && (t.rules !== now[1] || !!t.stale && t.rules === was[1]);
                     // A stale tile that is not on screen goes: kept, it would stand in for a tile of another zoom,
                     // drawn with the rules before until its rebuild arrives (#550).
                     if (stale && t.state === 'ok' && !t.rebuilding && t.used < this.frameNo - 1) this.dropTile(key, t);
