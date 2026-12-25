@@ -2219,6 +2219,22 @@ layer "<id>": in the order of "<type>-sort-key", the features of a tile form mor
 renderToImage(): "attribution" is <own>. Pass true for the attribution of the sources, or a string or a list of strings with your own.
 ```
 
+## E5240
+
+`Error` `Compat entry`
+
+`Production build`
+
+```text
+[map-jr-gl] E5240 https://map-jr.org/e/5240 unset=…
+```
+
+`Development build`
+
+```text
+setLight(): "<unset>" has no value. Leave the property out, or give it a value.
+```
+
 ## E11640
 
 `Error` `Server renderer`
