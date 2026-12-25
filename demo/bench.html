@@ -33,6 +33,7 @@
   <h1>Benchmark against MapLibre GL JS</h1>
   <p>The page runs MapLibre GL JS and this library (the entry <code>@map-jr/map-jr-gl/maplibre-compat</code>, on the main thread and in a worker) one after another in this browser, on the GPU of this device, with the same style and the same views. Keep the tab in front and do not touch the map while it runs. Each scenario runs as many times as "Runs" says, and the table gives the median and the range (lowest to highest) over the runs.</p>
   <p>A page cannot read the memory of the browser's processes, so the page does not report memory. The lifecycle scenario counts the workers that the page started and that were not ended instead.</p>
+  <p>The page counts the frames with a listener of the <code>render</code> event. With such a listener, the worker renderer waits in each frame for the answer of the page, so its frame rates here are a little lower than those of a map without the listener. On a Galaxy S21 the page gave 57 to 59.5 frames per second where the screen showed 60 (<a href="https://github.com/map-jr/map-jr-gl/issues/5103">#5103</a>).</p>
   <ul id="scenarios"></ul>
   <div class="controls">
     <button id="run">Run all</button>
