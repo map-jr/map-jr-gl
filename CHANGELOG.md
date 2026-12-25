@@ -7,6 +7,193 @@ number, and its entry starts with a section "Breaking changes". See
 `#12` is a link to pull request 12. A change without a number comes from before 2026-11-11, when the repository had
 no pull requests.
 
+## 0.17.0 (TODO: date)
+
+This entry covers the changes after 0.16.0 (the tag `v0.16.0`). MapLibre GL JS 6.23.1 is now the version that the
+library is compared with.
+
+### Breaking changes
+
+- Both entries, styles: a map with a `sky` and no 3D terrain has fog on the ground above a pitch of 60, in Mercator
+  and on the globe, as in MapLibre GL JS since 6.22. The fog also appears when the style sets no fog property, and it
+  is white by default. Set `fog-color` for another color, or `'fog-ground-blend': 1` for no fog. The sunlit side of a
+  globe with a `sky` is less bright, because the atmosphere is blended as in MapLibre GL JS 6.23 ([#5250]).
+- Both entries: a relative URL that your code passes belongs to the page, where it was joined to the URL of the style.
+  This covers `data` and `sources` of the description ([#5165]), and in the compat entry `addSource`, `setData`,
+  `setTiles`, `setUrl` ([#5165]), `setSprite` and `addSprite` ([#5247]). A relative URL inside a style that is loaded
+  by URL still belongs to the style. Pass a complete URL to read a file from the server of the style. In the compat
+  entry, write `map.setSprite(map.getSprite())` in place of `map.setSprite(map.getStyle().sprite)`.
+- `@map-jr/map-jr-gl`, Vue (`v-model:view`) and React (`view`): a `view` that your code sets back to an earlier view
+  moves the map, where the map ignored it. Code that passes an old view and relied on this now sees the map move. The
+  map still ignores a deep copy of an earlier view (`structuredClone`, JSON), the stored object itself, and an earlier
+  view that arrives during a movement. Pass a shallow copy such as `{...saved}`, or call `moveTo`. `onViewChange` now
+  receives a copy of `state.view` and not the same object ([#5187]).
+- Both entries: a map with `center` and `zoom` whose container has a first view of the server starts with the view
+  that the image shows, as a map with `bounds` does since 0.16.0. A container larger than the render enlarges the
+  image, so the map starts at a higher zoom than `zoom`: 5.8 in place of 5 for a render of 800 by 400 pixels in a
+  container of 1400 by 700. To keep your zoom, render the first view at the size of the largest container ([#5178]).
+- Both entries: `queryFeatures`, `queryRenderedFeatures`, clicks and hovers find a building of a `fill-extrusion`
+  layer on its drawn roof and walls, where they found it on its outline on the ground. On a pitched map they find
+  buildings that they did not find before, and the nearest building comes first. To find the building that stands on a
+  position of the ground, call `querySource` with the position in `@map-jr/map-jr-gl` ([#5245]).
+- Both entries, styles: a `fill` or `fill-extrusion` layer also draws the lines of its source, as MapLibre GL JS does.
+  A `fill` layer fills the line as a ring, and a `fill-extrusion` layer draws a wall for each segment. To draw only
+  the polygons of a source that has both, add the filter `['==', ['geometry-type'], 'Polygon']` ([#5230]).
+- Both entries, styles: a layer without `minzoom` or `maxzoom` is drawn at every zoom, where it was hidden below zoom
+  -2 and from zoom 24. A limit of 0 is no limit, as in MapLibre GL JS, so `maxzoom: 0` no longer hides a layer. Use
+  `visibility: 'none'` to hide it ([#5269]).
+- Both entries, styles: a label whose `text-font` starts with a generic font of CSS, such as `system-ui` or `serif`,
+  is drawn by the browser, and the map no longer requests a glyph file for it. When your glyph server has a font under
+  such a name, give the font another name on the server and in the style ([#5183]).
+- Both entries: the `filter` option of a query sees the pitch 0 and the bearing 0, as in MapLibre GL JS, where it saw
+  those of the map. Read `getPitch()` or `state.view` in your code and choose the filter there. A query of a symbol
+  layer whose own filter has `pitch` or `bearing` returns the labels of the last placement, so a query directly after
+  a jump returns those of the view before ([#5281]).
+- Both entries: the look of the box and the close button of a popup is in the style sheet of the map and no longer in
+  inline styles. Rules of a page for `.maplibregl-popup-content`, `.map-jr-popup-content` and the close button now
+  apply without `!important`. A page that still loads `maplibre-gl.css` gets the popups of that file: remove it, and
+  check your rules for these classes and general rules such as `button:hover` ([#5162]).
+- `@map-jr/map-jr-gl/maplibre-compat`: `setSky`, and `setStyle` with `diff`, keep drawing the properties of the sky
+  that they leave out, as in MapLibre GL JS, where they reset them. `getSky()` returns the object of the last call.
+  Give each property that must change, or call `setStyle` with `diff: false` to replace the sky. A call with a
+  property that is `undefined` or `null` changes nothing and fires E5229 ([#5237]).
+- `@map-jr/map-jr-gl/maplibre-compat`: `new Map()` with `strict: true` throws for `maplibreLogo`, `trackResize`,
+  `clickTolerance`, `reduceMotion`, `maxTileCacheSize` and `transformCameraUpdate` when the value asks for something
+  that the map does not do. Without `strict` it warns once. Remove the option, and use `setTransformCameraUpdate()` in
+  place of `transformCameraUpdate` ([#5177]).
+
+### New
+
+- Both entries, styles: the properties `ambient-color` and `ambient-intensity` of `light` set the light that reaches
+  every face of a building, as in MapLibre GL JS 6.23 ([#5280]). See [`light`](docs/reference/description.md#light).
+- Both entries, styles: `fill-extrusion-ambient-occlusion-wall-intensity` and
+  `fill-extrusion-ambient-occlusion-wall-radius` darken the foot of the walls of buildings, as in MapLibre GL JS 6.23
+  ([#TODO-5192]).
+- Both entries, styles: the filter of a symbol layer can read `['distance-from-camera']`, as in MapLibre GL JS 6.23.
+  For example, `['<=', ['distance-from-camera'], 1.5]` hides the labels that are more than 1.5 times as far from the
+  camera as the center of the map ([#5281]).
+- `@map-jr/map-jr-gl/maplibre-compat`: the option `zoomSnapOffset` and the methods `getZoomSnapOffset` and
+  `setZoomSnapOffset` move the grid that `zoomSnap` snaps to, as in MapLibre GL JS 6.23. A snap of 1 with an offset of
+  0.25 gives the zooms 0.25, 1.25 and so on. With a `zoomSnap` above 1, the zoom buttons, the keys, a double click and
+  a double tap move by `zoomSnap` ([#TODO-5194]).
+- `@map-jr/map-jr-gl/server`: `renderToImage` draws the attribution into the image with `attribution: true`, or your
+  own text with a string or a list of strings. Use it for an image that is shown alone, such as a preview in a social
+  network ([#5185]). See [`renderToImage`](docs/reference/server.md#rendertoimage).
+- `@map-jr/map-jr-gl/svelte`: `mapJr(options)` returns an attachment, for `{@attach mapJr({description})}` in Svelte
+  5.29 or later. Svelte 5.63 reports `use:` as deprecated. The action `use:mapJr` still works ([#5181]). See
+  [Svelte](docs/guide/svelte.md).
+- The development build warns when a layer has `heatmap-geometry-mode`, which the map does not draw (E5193) ([#5197]).
+- The docs are rewritten and much shorter, with new guides for Vue and Nuxt, React, Svelte and `<map-jr>`. In the
+  package, `docs/recipes/` is now `docs/examples/`, and the differences from MapLibre GL JS are in
+  `docs/migrate/maplibre-differences.md` ([#5044]).
+
+### Fixed
+
+- `@map-jr/map-jr-gl/nuxt`: with `mapJr: {cache: true}` on Cloudflare Workers, the cached files are requested again
+  each time `maxAge` passes, and the log has no `[cache] SWR handler error.` A render no longer waits until its time
+  limit for the load of a request that has ended. On Workers, renders at the same time no longer share one request,
+  and each cached file is requested once more after the update ([#5275]). A page that imports `createMap` no longer
+  preloads the parts of the worker, about 94 KB ([#5134]).
+- Both entries, labels: text from local fonts can be read again in Chrome 159 on Android, where each letter was a
+  filled block ([#5126]). Labels of a dense view no longer miss letters ([#5128]).
+- Both entries, buildings: a map with a `fill-extrusion` layer in `equal-earth`, `equirectangular`, Albers or another
+  flat projection draws the buildings and goes idle ([#5130]). A `fill-extrusion` layer with the opacity 0 no longer
+  hides the buildings of a later layer ([#5150]).
+- Both entries, the globe: a wide or tall view no longer misses ground tiles, and a new vertical field of view is
+  drawn at once ([#5277]). With `vertical-perspective` at a high zoom, the background covers the ground ([#5276]).
+  Markers and popups take their place at once after a switch from the globe to the flat map ([#5044]).
+- Both entries, 3D terrain: a map whose terrain is removed during a movement goes idle again and stops drawing at rest
+  ([#5153]). A `line` layer of a source with `heightMode` is drawn without a `circle` layer on the same source
+  ([#5161]). In Firefox on Windows, the first picture on the worker renderer no longer comes a second or more late
+  ([#5170]).
+- Both entries, the camera: when `maxBounds` are shorter than the view on one axis, the map keeps the other axis
+  inside them too ([#5205]). A marker that is added directly after a wheel zoom, a pinch or a rotate drag no longer
+  undoes the gesture ([#5198]).
+- Both entries, the first view of the server: the map takes the view of the image also when its container is hidden at
+  the start, with `maxBounds`, and past zoom 22 ([#5203]). With `minZoom`, a map with `bounds` no longer starts too
+  close ([#5178]).
+- Both entries: a style with `space-color`, `star-intensity` or `milky-way-intensity` no longer waits for the code of
+  the stars when its view shows no space ([#5282]).
+- Both entries: when a page preloads the worker file, Chromium no longer downloads the file again for each worker
+  ([#5132]).
+- Both entries, projections: `importScriptInWorkers` no longer rejects while the first map of the page is starting
+  ([#5168]). When a converter in the workers returns `NaN`, the map draws on the main thread and reports E5114, where
+  it stayed empty with no message ([#5205]).
+- `@map-jr/map-jr-gl/react`: `onColorSchemeChange` is called. It was never called before ([#5044]).
+- `@map-jr/map-jr-gl/maplibre-compat`: `LngLat.distanceTo` returns a number for opposite points, where it could return
+  `NaN`, and is exact below a meter ([#5201]). On the globe, `calculateCameraOptionsFromTo` measures the distance to
+  the target at its altitude, so the zoom and the pitch differ slightly for a target above sea level ([#5197]). A map
+  that `strict: true` refuses no longer stays in the page with its WebGL context ([#5238]).
+- `@map-jr/map-jr-gl/server`: a render requests only the images that its view draws: 8 requests in place of 230 for a
+  view of New York in the style Elevation Zero. An image that the view does not draw no longer warns or rejects
+  ([#5164]). A pattern that is the constant name of an SVG image is drawn ([#5241]). With a `nonce`, the first view
+  has no `style` attributes for blended tiles, the atmosphere and pixelated images ([#5202]), and its attribution is
+  inside the map ([#5044]).
+- Both entries, speed: on an iPhone 12 mini, a tilted view of Manhattan draws about 58 frames per second, where it
+  drew 54 to 55 ([#5148]). On a Galaxy S21, the script of a frame takes 5 to 8% less time with 3D terrain ([#5143])
+  and 2 to 3% less in a tilted city ([#5145]). In `@map-jr/map-jr-gl`, a view with the trails of 220 moving planes
+  draws 46 frames per second on the Galaxy S21, where it drew 42 ([#5122]).
+- Both entries, memory: the heights of 3D terrain take half the memory, 17 MB in place of 35 MB on the page in one
+  test. `queryTerrainElevation` of the compat entry rounds them by at most 3.2 cm, and `queryElevation` does not round
+  ([#5151]). Ten seconds after a movement, a map with 3D terrain frees the pictures of the ground that it does not
+  show, up to 134 MB ([#5141]). After a visit of five cities, the tiles take 30% less GPU memory. A return to an
+  earlier city at the zoom before then takes about 0.65 s in place of 0.24 s on a Galaxy S21 ([#5136]).
+- Both entries, size: the engine for rendering on the main thread is 115.5 KB, where it was 123.9 KB, and a map that
+  uses it requests five files less ([#5263]). Shorter names in the shaders take 1.6 KB off the download of a map
+  ([#5135]).
+
+[#5044]: https://github.com/map-jr/map-jr-gl/pull/5044
+[#5122]: https://github.com/map-jr/map-jr-gl/pull/5122
+[#5126]: https://github.com/map-jr/map-jr-gl/pull/5126
+[#5128]: https://github.com/map-jr/map-jr-gl/pull/5128
+[#5130]: https://github.com/map-jr/map-jr-gl/pull/5130
+[#5132]: https://github.com/map-jr/map-jr-gl/pull/5132
+[#5134]: https://github.com/map-jr/map-jr-gl/pull/5134
+[#5135]: https://github.com/map-jr/map-jr-gl/pull/5135
+[#5136]: https://github.com/map-jr/map-jr-gl/pull/5136
+[#5141]: https://github.com/map-jr/map-jr-gl/pull/5141
+[#5143]: https://github.com/map-jr/map-jr-gl/pull/5143
+[#5145]: https://github.com/map-jr/map-jr-gl/pull/5145
+[#5148]: https://github.com/map-jr/map-jr-gl/pull/5148
+[#5150]: https://github.com/map-jr/map-jr-gl/pull/5150
+[#5151]: https://github.com/map-jr/map-jr-gl/pull/5151
+[#5153]: https://github.com/map-jr/map-jr-gl/pull/5153
+[#5161]: https://github.com/map-jr/map-jr-gl/pull/5161
+[#5162]: https://github.com/map-jr/map-jr-gl/pull/5162
+[#5164]: https://github.com/map-jr/map-jr-gl/pull/5164
+[#5165]: https://github.com/map-jr/map-jr-gl/pull/5165
+[#5168]: https://github.com/map-jr/map-jr-gl/pull/5168
+[#5170]: https://github.com/map-jr/map-jr-gl/pull/5170
+[#5177]: https://github.com/map-jr/map-jr-gl/pull/5177
+[#5178]: https://github.com/map-jr/map-jr-gl/pull/5178
+[#5181]: https://github.com/map-jr/map-jr-gl/pull/5181
+[#5183]: https://github.com/map-jr/map-jr-gl/pull/5183
+[#5185]: https://github.com/map-jr/map-jr-gl/pull/5185
+[#5187]: https://github.com/map-jr/map-jr-gl/pull/5187
+[#5197]: https://github.com/map-jr/map-jr-gl/pull/5197
+[#5198]: https://github.com/map-jr/map-jr-gl/pull/5198
+[#5201]: https://github.com/map-jr/map-jr-gl/pull/5201
+[#5202]: https://github.com/map-jr/map-jr-gl/pull/5202
+[#5203]: https://github.com/map-jr/map-jr-gl/pull/5203
+[#5205]: https://github.com/map-jr/map-jr-gl/pull/5205
+[#5230]: https://github.com/map-jr/map-jr-gl/pull/5230
+[#5237]: https://github.com/map-jr/map-jr-gl/pull/5237
+[#5238]: https://github.com/map-jr/map-jr-gl/pull/5238
+[#5241]: https://github.com/map-jr/map-jr-gl/pull/5241
+[#5245]: https://github.com/map-jr/map-jr-gl/pull/5245
+[#5247]: https://github.com/map-jr/map-jr-gl/pull/5247
+[#5250]: https://github.com/map-jr/map-jr-gl/pull/5250
+[#5263]: https://github.com/map-jr/map-jr-gl/pull/5263
+[#5269]: https://github.com/map-jr/map-jr-gl/pull/5269
+[#5275]: https://github.com/map-jr/map-jr-gl/pull/5275
+[#5276]: https://github.com/map-jr/map-jr-gl/pull/5276
+[#5277]: https://github.com/map-jr/map-jr-gl/pull/5277
+[#5280]: https://github.com/map-jr/map-jr-gl/pull/5280
+[#5281]: https://github.com/map-jr/map-jr-gl/pull/5281
+[#5282]: https://github.com/map-jr/map-jr-gl/pull/5282
+[#TODO-5192]: https://github.com/map-jr/map-jr-gl/pull/TODO
+[#TODO-5194]: https://github.com/map-jr/map-jr-gl/pull/TODO
+
 ## 0.16.0 (2026-12-21)
 
 This entry covers the changes after 0.15.0 (the tag `v0.15.0`).
