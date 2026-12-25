@@ -15,7 +15,7 @@ import type {ImageDecoder} from './tiles/exact-pixels.ts';
 import type {RenderedFeature} from './page/map.ts';
 import type {QueriedFeature} from './tiles/query.ts';
 import {plain} from './plain.ts';
-import {whenVisible} from './page/visible.ts';
+import {sizeSheet, whenVisible} from './page/visible.ts';
 
 /** A description whose fields are the objects behind Vue's reactive objects (a reactive object cannot go to a worker). */
 function unwrapped(spec: MapDescription): MapDescription {
@@ -55,6 +55,8 @@ function mapIn(container: MaybeRefOrGetter<HTMLElement | null | undefined>, spec
     return {map: host, state};
 }
 
+/** Whether the server wrote the styles of `MapJr` as a style sheet with the nonce, and no `style` attribute (#5365). */
+const BARE = Symbol('map-jr-bare') as unknown as import('vue').InjectionKey<boolean>;
 const HOST = Symbol('map-jr') as unknown as import('vue').InjectionKey<ShallowRef<MapInstance | null>>;
 
 /** The map of the `MapJr` component that this component is in (a ref; it has the map when the map has started). */
@@ -155,7 +157,7 @@ export const MapOverlay = defineComponent({
     emits: ['close', 'dragstart', 'drag', 'dragend'],
     inheritAttrs: false,
     setup(props, {slots, emit, attrs}) {
-        const host = useMapInstance(), el = shallowRef<HTMLElement | null>(null), shown = shallowRef(false);
+        const host = useMapInstance(), el = shallowRef<HTMLElement | null>(null), shown = shallowRef(false), bare = inject(BARE, false);
         let overlay: Overlay | null = null;
         const options = (): OverlayOptions => ({lngLat: [props.lngLat[0], props.lngLat[1]], anchor: props.anchor, offset: Array.isArray(props.offset) ? [props.offset[0], props.offset[1]] : props.offset, popup: props.popup, onClose: props.onClose, closeButton: props.closeButton, closeOnClick: props.closeOnClick,
             draggable: props.draggable, occludedOpacity: props.occludedOpacity, onDragStart: p => emit('dragstart', p), onDrag: p => emit('drag', p), onDragEnd: p => emit('dragend', p)});
@@ -173,6 +175,7 @@ export const MapOverlay = defineComponent({
             if (holder.value === element) element.replaceChildren(made);
         }, {flush: 'post', immediate: true});
         // (Not shown until it is on the map: on a server, and before the map has started, it has no position.)
+        // (`hidden` hides it where a Content Security Policy blocks the `style` attribute, #5365.)
         // The visibility is Vue state, so a re-render with fallthrough attributes does not hide the content again (#161).
         // The style is an object: Vue then sets and removes only `display`, and keeps the `position` and the transform
         // that the overlay writes into the inline style (#243). A string or `undefined` would replace the whole style.
@@ -182,7 +185,7 @@ export const MapOverlay = defineComponent({
             const content = slots.default?.();
             // The element moves into the map, out of the parent that Vue knows. The fragment keeps anchors in that parent, so that Vue
             // inserts and removes the nodes next to this component at places that exist (#2383).
-            return h(Fragment, [h('div', mergeProps(attrs, {ref: el, style: {display: shown.value ? undefined : 'none'}}), blank(content) ? [h('div', {ref: holder})] : content)]);
+            return h(Fragment, [h('div', mergeProps(attrs, {ref: el, hidden: shown.value ? attrs.hidden : true, ...bare ? {} : {style: {display: shown.value ? undefined : 'none'}}}), blank(content) ? [h('div', {ref: holder})] : content)]);
         };
     },
 });
@@ -501,7 +504,13 @@ const MapJrComponent = defineComponent({
         // The styles of the element of the component and of the container of the map. A Content Security Policy blocks the
         // `style` attributes of a page from a server, and hydration does not set them: new objects make Vue set them by
         // script, which a policy allows (#5365).
-        const sizes = () => [{position: 'relative', width: '100%', height: '100%'}, {position: 'absolute', inset: '0'}] as const, styles = shallowRef(sizes());
+        // With a nonce, the server writes them as a style sheet and no `style` attribute, so that the map has its size before the
+        // script runs. (In the browser, the element of the server says so: an application can have the nonce on the server only.)
+        const rendered = getCurrentInstance()?.vnode.el as HTMLElement | null | undefined, bare = rendered ? rendered.firstElementChild?.hasAttribute('style') === false : typeof document === 'undefined' && !!props.nonce;
+        const sizes = () => [{position: 'relative', width: '100%', height: '100%'}, {position: 'absolute', inset: '0'}] as const, styles = shallowRef<ReturnType<typeof sizes> | []>(bare ? [] : sizes());
+        provide(BARE, bare);
+        // (Vue writes `style=""` for a style that is undefined.)
+        const styled = (i: 0 | 1) => styles.value[i] && {style: styles.value[i]};
         onMounted(() => { if (!el.value!.style.position) styles.value = sizes(); });
         // Each part of the description is found on its own, so that a change of one prop does not make the other parts
         // again. Objects from Vue can be changed in place: the view, the layers, a reactive style. (Not the data of a
@@ -587,7 +596,8 @@ const MapJrComponent = defineComponent({
         // The first view from the server: the SVG and the credits. On the server they are made here. In the browser,
         // when the page came from the server, they are read from the element that is there already: the component then
         // renders the same content, and Vue finds no difference. The map removes them when it has drawn its first frame.
-        const first = shallowRef((getCurrentInstance()?.vnode.el as HTMLElement | null)?.firstElementChild?.innerHTML ?? '');
+        const sheet = !rendered && bare ? sizeSheet(props.nonce!, '.map-jr-vue{position:relative;width:100%;height:100%}.map-jr-vue>div:first-child{position:absolute;inset:0}.map-jr-vue [hidden]{display:none!important}') : '';
+        const first = shallowRef(rendered?.firstElementChild?.innerHTML ?? sheet);
         // (Vite writes `false` for `import.meta.env.SSR` in a client build, which then drops this code and does not emit
         // the server renderer as a file. Without Vite, `import.meta.env` is undefined and the server render runs.)
         // The `fetch` of the cache of the module for Nuxt (src/nuxt-cache.ts, #3393), which a plugin of the server provides
@@ -620,7 +630,7 @@ const MapJrComponent = defineComponent({
                 minZoom: props.minZoom, maxZoom: props.maxZoom, maxPitch: props.maxPitch, projection: props.projection,
                 padding: props.padding, renderWorldCopies: props.renderWorldCopies, maxBounds: props.maxBounds, centerElevation: props.centerElevation,
             } as MapDescription), o as import('./server.ts').DescriptionRenderOptions));
-            first.value = view.html;
+            first.value = sheet + view.html;
             preload?.(view.tiles, view.resources);
             emit('tiles', view.tiles, view.resources);
             } catch (cause) {
@@ -629,10 +639,10 @@ const MapJrComponent = defineComponent({
                 if (listensForError) emit('error', error, {});
             }
         });
-        return () => h('div', {class: 'map-jr-vue', style: styles.value[0]}, [
+        return () => h('div', {class: 'map-jr-vue', ...styled(0)}, [
             // (The prop is left out when there is no first view: a page whose Trusted Types policy names do not include `vue`
             // blocks even `innerHTML = ''`, and the mount would fail (#2896). Hydration does not assign it.)
-            h('div', {ref: el, style: styles.value[1], ...first.value ? {innerHTML: first.value} : {}}),
+            h('div', {ref: el, ...styled(1), ...first.value ? {innerHTML: first.value} : {}}),
             // (`state` is read when the slot reads it: a slot that does not read it does not render again at each move of the
             // pointer, which changes `state.pointer`.)
             slots.default?.({map: host.value, get state() { return state.value; }}),

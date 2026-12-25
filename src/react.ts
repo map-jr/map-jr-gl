@@ -8,7 +8,7 @@
 import {createContext, createElement as h, forwardRef, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 declare const __DEV__: boolean;
-import {whenVisible} from './page/visible.ts';
+import {sizeSheet, whenVisible} from './page/visible.ts';
 import {makeMap, watchHover, defaultPin, type MapEvents, type MapInstance, type MapOverlay as Overlay, type MapPointer, type MapDescription, type MapErrorInfo, type MapState, type OverlayOptions, type View} from './page/host.ts';
 
 type Undotted<K extends string> = K extends `${infer A}.${infer B}` ? `${A}${B}` : K;
@@ -102,7 +102,10 @@ export const MapJr = forwardRef<MapInstance | null, MapJrProps>(function MapJr(p
     const owners = useRef(new globalThis.Map<object, GivenImage>()), [, again] = useState(0);
     // One object for the life of the component: some React versions (the 18.3 canary of Next.js 14) set `innerHTML`
     // again for a new object, which deletes the canvas of the map (#188).
-    const [html] = useState(() => ({__html: firstView ?? ''}));
+    // With a nonce, the server writes the sizes of the two elements as a style sheet and no `style` attribute, so that the first
+    // view has its size before the script runs (#5365). The styles come with the second render, before the map starts.
+    const [sized, setSized] = useState(!rest.nonce);
+    const [html] = useState(() => ({__html: (rest.nonce && typeof document === 'undefined' ? sizeSheet(rest.nonce, '.map-jr-react{position:relative;width:100%;height:100%}.map-jr-react>div:first-child{position:absolute;inset:0}') : '') + (firstView ?? '')}));
     const give = useCallback((owner: object, image: GivenImage | null) => {
         if (JSON.stringify(owners.current.get(owner) ?? null) === JSON.stringify(image)) return;
         if (image) owners.current.set(owner, image); else owners.current.delete(owner);
@@ -125,6 +128,7 @@ export const MapJr = forwardRef<MapInstance | null, MapJrProps>(function MapJr(p
         return () => { for (const stop of stops) stop(); };
     }, [host, events.join()]);
     useEffect(() => {
+        if (!sized) return setSized(true);
         let stops: (() => void)[] = [];
         // (The description of the last render, because with `startOnVisible` the map starts after the mount.)
         const start = () => {
@@ -139,7 +143,7 @@ export const MapJr = forwardRef<MapInstance | null, MapJrProps>(function MapJr(p
         };
         const stopWaiting = startOnVisible ? whenVisible(el.current!, start) : (start(), () => {});
         return () => { stopWaiting(); for (const stop of stops) stop(); const map = made.current; made.current = null; map?.destroy(); setHost(null); };
-    }, []);
+    }, [sized]);
     // A render that leaves the description as it was sends no `update()`: after a style that failed to load, `update()` with the
     // same URL requests it again (#2949), and a render must not repeat the request. The description of the last `update()` is
     // kept as text, so that a change made in place shows. A function member other than the three wrappers is compared by identity.
@@ -151,9 +155,9 @@ export const MapJr = forwardRef<MapInstance | null, MapJrProps>(function MapJr(p
         made.current.update(spec);
     });
     useImperativeHandle(ref, () => host as MapInstance, [host]);
-    return h('div', {className: 'map-jr-react' + (className ? ' ' + className : ''), style: {position: 'relative', width: '100%', height: '100%', ...style}},
+    return h('div', {className: 'map-jr-react' + (className ? ' ' + className : ''), style: sized ? {position: 'relative', width: '100%', height: '100%', ...style} : style},
         // (The HTML of the server stays in this element until the map removes it: React does not look at its content.)
-        h('div', {ref: el, style: {position: 'absolute', inset: 0}, suppressHydrationWarning: true, dangerouslySetInnerHTML: html}),
+        h('div', {ref: el, style: sized ? {position: 'absolute', inset: 0} : undefined, suppressHydrationWarning: true, dangerouslySetInnerHTML: html}),
         h(Images.Provider, {value: give}, h(Host.Provider, {value: host}, children)));
 });
 
