@@ -9918,6 +9918,37 @@ for (const renderer of ['main']) { // (A page cannot lose the context of a worke
     } catch (e) { check('fill-extrusion-opacity 0: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// The same for a building of the opacity 0 beside others in its layer: it does not hide the building inside it (#5213). An
+// expression that gives 0 without a feature does not hide the layer, and an opacity above 1 is 1.
+{
+    const page = await browser.newPage({viewport: {width: 300, height: 300}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        const colors = await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js'), colors = {};
+            const square = (w, color, height, o) => ({type: 'Feature', properties: {color, height, o}, geometry: {type: 'Polygon', coordinates: [[[-w, -w], [w, -w], [w, w], [-w, w], [-w, -w]]]}});
+            for (const [name, high, opacity] of [['solid', 1, ['get', 'o']], ['clear', 0, ['get', 'o']], ['fallback', 0, ['number', ['get', 'o'], 0]]]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+                const host = lib.createMap(el, {style: {version: 8, sources: {s: {type: 'geojson', data: {type: 'FeatureCollection', features: [square(0.002, '#ff0000', 300, high), square(0.001, '#0000ff', 100, 1.2)]}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'b', type: 'fill-extrusion', source: 's', paint: {'fill-extrusion-color': ['get', 'color'], 'fill-extrusion-height': ['get', 'height'], 'fill-extrusion-opacity': opacity}}]},
+                initialView: {center: [0, 0], zoom: 15}, attribution: false});
+                await new Promise((resolve, reject) => {
+                    const timer = setTimeout(() => reject(new Error('the map was not idle after 15000 ms')), 15000);
+                    const off = host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(timer); off(); resolve(); } });
+                });
+                const img = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: img.width, height: img.height}).getContext('2d');
+                c.drawImage(img, 0, 0);
+                colors[name] = [...c.getImageData(img.width / 2, img.height / 2, 1, 1).data].slice(0, 3);
+                host.destroy(); el.remove();
+            }
+            return colors;
+        });
+        const blue = ([r, , b]) => b > 150 && r < 100;
+        check('fill-extrusion-opacity for each feature: a building at 0 does not hide the building inside it (#5213)',
+            colors.solid[0] > 150 && colors.solid[2] < 100 && blue(colors.clear) && blue(colors.fallback), JSON.stringify(colors));
+    } catch (e) { check('fill-extrusion-opacity for each feature: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 
 // fill-extrusion-roof-shape, -direction and -height (the style specification 27.1, #3814): each shape draws sloped faces,
 // which the light shades differently, and a roof that lies inside the height (the height is the top of the roof); a direction
