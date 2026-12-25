@@ -19,7 +19,8 @@ rest of your page stays responsive. Both renderers draw the same map.
 The default, `renderer: 'auto'`, draws in a worker when the browser supports it. Older versions of Safari draw on the
 main thread. Set `renderer: 'main'` in two cases:
 
-- The map has a layer with `type: 'custom'`, which needs the WebGL context of the page.
+- The map has a layer with `type: 'custom'`. Without this setting, the map moves to the main thread when you add the
+  layer, and it loads its tiles again.
 - You want to find out whether a problem comes from the worker.
 
 **Map Jr**

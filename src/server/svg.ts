@@ -44,17 +44,19 @@ const linejoin = (join: string | undefined, miterLimit: number | undefined) => j
  * `minSize` and `tol` (path units) drop features and vertices too small to see at this scale. A path unit is `1 / u` tile
  * units; `P` puts the points of a ring (tile units) on the screen of a tilted view instead (see `cut`), and `u` is then the
  * path units of one unit of `cut`. `G` gets the points of each ring that is visible (tile units, after `line-offset`).
+ * A ring of a polygon in a line batch ends with `z`, so that its first corner has the join of the others, as in the map (#5313).
  */
 function pathData(b: Batch, f: number, close: boolean, box: number[], u: number, minSize: number, tol: number, cap?: Cap, off = 0, P?: (pts: number[], close: boolean) => number[][], G?: (pts: number[]) => void): string {
-    const {ringEnds, featEnds} = b.geom, k = b.geom.half ? 0.5 : 1;
+    const {ringEnds, featEnds} = b.geom, k = b.geom.half ? 0.5 : 1, shut = !close && b.type === 'line' && !!b.closed?.[f];
     let d = '';
     for (let r = f ? featEnds[f - 1] : 0; r < featEnds[f]; r++) {
         const start = r ? ringEnds[r - 1] : 0, end = ringEnds[r];
         // (A flat ring without an offset is read from the tile, with no copy.)
-        if (!off && !P && !G) { d += ringData(b.geom.coords, start * 2, end * 2, k * u, close, box, minSize, tol, cap); continue; }
-        const src = off ? offsetLine(b.geom.coords, start, end, k, off, !!b.closed?.[f]) : b.geom.coords, pts: number[] = [];
-        for (let i = start; i < end; i++) pts.push(src[i * 2] * k, src[i * 2 + 1] * k);
-        const s = ringPath(pts, close, box, u, minSize, tol, cap, P);
+        if (!off && !P && !G) { d += ringData(b.geom.coords, start * 2, end * 2, k * u, close, box, minSize, tol, cap, true, shut); continue; }
+        let pts: number[] = [];
+        for (let i = start * 2; i < end * 2; i++) pts.push(b.geom.coords[i] * k);
+        if (off) pts = offsetLine(pts, off, shut, b.joins ? LINE_JOINS[b.joins[f]] : b.join, b);
+        const s = ringPath(pts, close, box, u, minSize, tol, cap, P, shut);
         d += s;
         if (s) G?.(pts);
     }
@@ -62,18 +64,18 @@ function pathData(b: Batch, f: number, close: boolean, box: number[], u: number,
 }
 
 /** The path data of one ring (tile units), as `pathData` describes it. */
-function ringPath(pts: number[], close: boolean, box: number[], u: number, minSize: number, tol: number, cap?: Cap, P?: (pts: number[], close: boolean) => number[][]): string {
-    if (!P) return ringData(pts, 0, pts.length, u, close, box, minSize, tol, cap);
+function ringPath(pts: number[], close: boolean, box: number[], u: number, minSize: number, tol: number, cap?: Cap, P?: (pts: number[], close: boolean) => number[][], shut = false): string {
+    if (!P) return ringData(pts, 0, pts.length, u, close, box, minSize, tol, cap, true, shut);
     let d = '';
-    for (const q of P(pts, close)) d += ringData(q, 0, q.length, u, close, box, minSize, tol, cap, false);
+    for (const q of P(pts, close)) d += ringData(q, 0, q.length, u, close, box, minSize, tol, cap, false, shut);
     return d;
 }
 
 // The work arrays of `ringData`, which grow to the longest ring. (They hold nothing between two calls.)
 let nx = new Int32Array(0), pv = nx, hv = nx, ar = new Float64Array(0), hk = ar;
 
-/** The path data of the points `q[from..to)` (`x, y` pairs) times `scale`, in path units, as `pathData` describes it. */
-function ringData(q: ArrayLike<number>, from: number, to: number, scale: number, close: boolean, box: number[], minSize: number, tol: number, cap?: Cap, clip = true): string {
+/** The path data of the points `q[from..to)` (`x, y` pairs) times `scale`, in path units, as `pathData` describes it. `shut`: an open ring that ends at its first point gets a `z`. */
+function ringData(q: ArrayLike<number>, from: number, to: number, scale: number, close: boolean, box: number[], minSize: number, tol: number, cap?: Cap, clip = true, shut = false): string {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (let i = from; i < to; i += 2) {
         const x = q[i] * scale, y = q[i + 1] * scale;
@@ -144,8 +146,10 @@ function ringData(q: ArrayLike<number>, from: number, to: number, scale: number,
         } else continue;
         px = x; py = y;
     }
-    if (cap && n >= 2 && !close) cap.e += capEnds(cap, sx, sy, ax, ay, bx, by, px, py, len);
-    return n >= (close ? 3 : 2) ? (close ? ring + 'z' : ring) : '';
+    // (A piece of a ring that the horizon or nearer ground cuts does not end at its first point, and stays open.)
+    shut &&= n > 2 && px === Math.round(q[from] * scale) && py === Math.round(q[from + 1] * scale);
+    if (cap && n >= 2 && !close && !shut) cap.e += capEnds(cap, sx, sy, ax, ay, bx, by, px, py, len);
+    return n >= (close ? 3 : 2) ? (close || shut ? ring + 'z' : ring) : '';
 }
 
 /**
@@ -216,7 +220,10 @@ function tiltPieces(tr: Transform, id: TileID, b: Batch, f: number, scale: numbe
     const {coords, ringEnds, featEnds} = b.geom, k = b.geom.half ? 0.5 : 1, at = tileProjector(tr, id), near = tr.cameraDistance / 10, L = one ? Infinity : per ? per * Math.ceil(32 / per) : 256;
     const p: [number, number, number] = [0, 0, 0], g = tr.globeness, n = 2 ** id.z, c0 = Math.cosh(Math.PI * (1 - 2 * tr.my));
     const by = new Map<number, [number, number, number, number[][]]>(), t: number[] = [];
+    // (`first`: the first piece of the ring with its step and a pixel of the screen along its direction.)
+    let first: [number[], number, number, number] | undefined;
     for (let r = f ? featEnds[f - 1] : 0; r < featEnds[f]; r++) for (let i = r ? ringEnds[r - 1] : 0, last = NaN, s = 0, hold: number[] | null = null; i < ringEnds[r] - 1; i++) {
+        if (!s) first = undefined;
         const x = coords[i * 2] * k, y = coords[i * 2 + 1] * k, dx = coords[i * 2 + 2] * k - x, dy = coords[i * 2 + 3] * k - y, l = Math.hypot(dx, dy);
         t.length = 0; t.push(0);
         if (!l) continue;
@@ -235,12 +242,19 @@ function tiltPieces(tr: Transform, id: TileID, b: Batch, f: number, scale: numbe
                 // (The piece before a joint goes on by a pixel on the screen, so that the soft ends of the two pieces leave no light seam.)
                 if (q !== last && last === last) { const z = by.get(last)![3].at(-1)!, m = z.length; z[m - 2] += ux / A; z[m - 1] += uy / A; }
                 if (q !== last) e[3].push(hold ?? [x + dx * t[j], y + dy * t[j]]);
+                first ??= [e[3].at(-1)!, q, ux / A, uy / A];
                 e[3][e[3].length - 1].push(x + dx * t[j + 1], y + dy * t[j + 1]);
             }
             hold = null;
             e[0] += C * lj; e[1] += A * lj; e[2] += A * A * lj; last = q;
         }
         s += l;
+        // The ring of a polygon goes on from its last piece to its first, so that the corner there has a join (#5313).
+        if (b.closed?.[f] && i === ringEnds[r] - 2 && first && last === last && !per) {
+            const [p, q, px, py] = first, lines = by.get(q)![3], z = by.get(last)![3].at(-1)!, m = z.length;
+            if (z === p || z[m - 2] !== p[0] || z[m - 1] !== p[1]) continue;
+            if (q === last) { z.push(...p.slice(2)); lines.splice(lines.indexOf(p), 1); } else z.push(p[0] + px, p[1] + py);
+        }
     }
     return [...by.values()].map(([c, a, aa, rings]) => {
         if (one) return [r32(c / a / scale), r32(c / a / scale), b.geom, c, a];
@@ -412,31 +426,40 @@ function overlaps(b: Batch): Uint32Array {
     return out;
 }
 
+/** The cosine of half a turn of 75 degrees: a sharper corner has a pair of vertices on each side, as in `tessellateLine`. */
+const SHARP = Math.cos(75 / 2 * Math.PI / 180), SQRT3 = Math.sqrt(3);
+
 /**
- * `line-offset`: the points of a line moved by `off` (tile units after `k`; positive is to the right of the direction of
- * the line). A corner moves along its miter, which is shortened to the normal of the first segment where it would grow too long.
- * `ring`: the line is a ring of a polygon, whose two ends at one point are moved to the same miter, as in the map.
- * The result is indexed like `coords` (only from `start` to `end` is set).
+ * `line-offset`: the points `p` of a line moved by `off` (tile units; positive is to the right of the direction of the line),
+ * through the middles of the pairs of vertices that the map draws (`tessellateLine`; #5319). A corner moves along its miter.
+ * Where it turns more than 120 degrees and gets no miter join (`join` and the limits of the batch), it moves twice the offset
+ * along the bisector, eased to the side of each segment for a miter from 3 to 8. A corner that turns more than 75 degrees
+ * has a point on each segment, 15 pixels from it, which moves along the segment as far as the corner does. (`simplify` drops
+ * these points where the line is straight.) `ring`: the line is a ring of a polygon, whose two ends are one corner.
  */
-function offsetLine(coords: ArrayLike<number>, start: number, end: number, k: number, off: number, ring: boolean): number[] {
-    const out: number[] = [], nx: number[] = [], ny: number[] = [];
-    const m = end - start;
-    ring &&= coords[start * 2] === coords[end * 2 - 2] && coords[start * 2 + 1] === coords[end * 2 - 1];
-    for (let i = 0; i < m - 1; i++) {
-        const dx = coords[(start + i + 1) * 2] - coords[(start + i) * 2], dy = coords[(start + i + 1) * 2 + 1] - coords[(start + i) * 2 + 1], l = Math.hypot(dx, dy) || 1;
-        nx.push(-dy / l); ny.push(dx / l);
-    }
-    for (let i = 0; i < m; i++) {
-        const a = i ? i - 1 : ring ? m - 2 : 0, c = i < m - 1 ? i : ring ? 0 : m - 2;
-        let ox = nx[a], oy = ny[a];
-        if (a !== c) {
-            const d = 1 + nx[a] * nx[c] + ny[a] * ny[c];
-            if (d > 0.25) { ox = (nx[a] + nx[c]) / d; oy = (ny[a] + ny[c]) / d; }
-            // (Without a miter, each end of a ring takes the normal of its own segment.)
-            else if (ring && !i) { ox = nx[c]; oy = ny[c]; }
+function offsetLine(p: number[], off: number, ring: boolean, join: string | undefined, {miterLimit, roundLimit, sharp = 0}: Batch): number[] {
+    p = p.filter((_, i) => i < 2 || p[i & ~1] !== p[(i & ~1) - 2] || p[i | 1] !== p[(i | 1) - 2]);
+    const n = p.length / 2, out: number[] = [], minCos = 1 / Math.max(1, join === 'round' ? roundLimit ?? 1.05 : join === 'bevel' ? 1.05 : miterLimit ?? 2);
+    if (n < 2) return p;
+    /** The direction and the length of the segment `i`. */
+    const seg = (i: number) => { const dx = p[i * 2 + 2] - p[i * 2], dy = p[i * 2 + 3] - p[i * 2 + 1], l = Math.hypot(dx, dy); return [dx / l, dy / l, l]; };
+    let [ax, ay, al] = seg(ring ? n - 2 : 0);
+    for (let i = 0; i < n; i++) {
+        const [bx, by, bl] = i < n - 1 ? seg(i) : ring ? seg(0) : [ax, ay, al], x = p[i * 2], y = p[i * 2 + 1];
+        const mx = -ay - by, my = ax + bx, ml = Math.hypot(mx, my), cos = ml / 2, add = (ox: number, oy: number, d = 0, dx = 0, dy = 0) => out.push(x + dx * d + ox * off, y + dy * d + oy * off);
+        // (`c`: how far the offset moves the corner and the point near it along their segment, for each unit of the offset.)
+        const near = cos < SHARP ? sharp : 0, c = near && cos > 0.125 ? Math.max(-SQRT3, Math.min(SQRT3, (ay * bx - ax * by) / ml / cos)) * Math.min(1, (8 - 1 / cos) / 5) : 0;
+        if (near && i && al > 2 * near) add(-ay + c * ax, ax + c * ay, -near, ax, ay);
+        if (cos >= Math.min(minCos, 0.5)) add(mx / ml / cos, my / ml / cos);
+        else {
+            // (`w`: the pairs of a flipbevel are eased to the normal's part across the bisector, 1 / sin of half the turn long.)
+            const e = Math.min(1, Math.max(0, (1 / cos - 3) / 5)), w = join === 'round' ? e : e / (1 - cos * cos), t = (2 * (1 - e) - (w > e ? w * cos : 0)) / (ml || 1);
+            // (The first corner of a ring starts where its last one ends.)
+            if (i) add(mx * t - ay * w, my * t + ax * w);
+            add(mx * t - by * w, my * t + bx * w);
         }
-        const j = (start + i) * 2;
-        out[j] = (coords[j] * k + ox * off) / k; out[j + 1] = (coords[j + 1] * k + oy * off) / k;
+        if (near && i < n - 1 && bl > 2 * near) add(-by - c * bx, bx - c * by, near, bx, by);
+        [ax, ay, al] = [bx, by, bl];
     }
     return out;
 }
@@ -477,7 +500,7 @@ export interface SVGScene {
     /** The `hillshade` layers that the server drew into one image of the view (#3637), by id: the image and the part of the view that it covers (x, y, width, height, in pixels). */
     views?: Map<string, {href: string; rect: number[]}>;
     labels: Placed[];
-    /** The `sky` of the style: the gradient above the horizon of a view with pitch in Mercator (not the fog on the ground), and the atmosphere around the globe. */
+    /** The `sky` of the style: the gradient above the horizon of a view with pitch in Mercator and the fog on the ground, and the atmosphere around the globe. */
     sky?: Record<string, unknown>;
     /** Sprite sheet for icons; `image` may be a URL or a data URI. */
     sprite?: Sprite | null;
@@ -585,7 +608,7 @@ export function svgParts(s: SVGScene): SVGParts {
     const near = tr.cameraDistance / 10, off = (q: number[][]) => q.every(e => e[2] < near) || [0, 1].some(k => q.every(e => (e[k] + 2) * e[2] < 0) || q.every(e => (e[k] - (k ? tr.height : tr.width) - 2) * e[2] > 0));
     // The sky above the horizon line (#3207): the horizon is `horizon()` pixels above the center along the up of the camera, and the
     // map blends sky-color into horizon-color over sky-horizon-blend times half the height, with the square of the distance (drawSky).
-    let above = '', horizonPoly = '';
+    let above = '', horizonPoly = '', fog = '';
     // (On the globe the server draws the atmosphere and no sky: the sky of the map there starts at the edge of the sphere
     // and is drawn only where a ray passes through the atmosphere, see `halo` of horizon.ts and server.md.)
     if (s.sky && tr.pitch > 0 && !tr.globeness) {
@@ -599,6 +622,26 @@ export function svgParts(s: SVGScene): SVGParts {
             defs.push(`<linearGradient id="sky" gradientUnits="userSpaceOnUse" x1="${num(px)}" y1="${num(py)}" x2="${num(px + band * nx)}" y2="${num(py - band * ny)}">${[0, 0.25, 0.5, 0.75, 1].map(stop).join('')}</linearGradient>`);
             horizonPoly = `${pt(-1, 0)}L${pt(1, 0)}L${pt(1, -1)}L${pt(-1, -1)}`;
             above = `<path d="M${pt(-1, 0)}L${pt(1, 0)}L${pt(1, 1)}L${pt(-1, 1)}z" fill="url(#sky)"/>`;
+        }
+        // The fog on the ground (#5251), as `FOG` of sky.ts draws it above a pitch of 60. The fog `f` is linear on the screen along the up of
+        // the camera, because 1 / depth is: 0 at the near and 1 at the far distance of `fogRange`. So one gradient has it, from
+        // fog-ground-blend to 1: its opacity is the square of the way, and its color goes from fog-color to horizon-color from
+        // horizon-fog-blend on. On 3D terrain it is the fog of the plane through the center of the map.
+        const from = at('fog-ground-blend', 'number', 0.5) as number, [n0, n1] = tr.fogRange(), d = tr.cameraDistance, up = (f: number) => (1 - d * (1 - f * (n1 - n0) / n1) / n0) * d / Math.tan(tr.pitch * Math.PI / 180);
+        const b0 = up(from), b1 = up(1), corners = [[0, 0], [tr.width, 0], [tr.width, tr.height], [0, tr.height]];
+        if (tr.pitch > 60 && tr.pitch < 90 && from < 1 && corners.some(([x, y]) => b(x, y) + hz > b0)) {
+            const L = 2 * (tr.width + tr.height), end = Math.min(b1, hz), pt = (a: number, v: number) => `${num(tr.cx + v * nx + a * ny * L)} ${num(tr.cy - v * ny + a * nx * L)}`;
+            const mix = Math.min(at('horizon-fog-blend', 'number', 0.8), 0.999) as number, linear = (c: RGBA) => [c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3]].map(v => v ** 2.2), c0 = linear(at('fog-color', 'color', '#ffffff')), c1 = linear(hor);
+            const stop = (t: number) => {
+                const e = Math.min(1, Math.max(0, (from + t * (1 - from) - mix) / (1 - mix))), m = e * e * (3 - 2 * e), c = c0.map((v, i) => (v + (c1[i] - v) * m) ** (1 / 2.2));
+                return `<stop offset="${+t.toFixed(3)}" stop-color="${hex(c.slice(0, 3).map(v => Math.min(1, v / (c[3] || 1))))}" stop-opacity="${+(c[3] * t * t * Math.min(1, (tr.pitch - 60) / 10)).toFixed(3)}"/>`;
+            };
+            const turn = Math.max(0, (mix - from) / (1 - from)), stops = [0, 1, 2, 3, 4, 5, 6, 7, 8].map(i => i / 8).concat([0, 1, 2, 3].map(i => turn + (1 - turn) * i / 4)).sort((x, y) => x - y);
+            defs.push(`<linearGradient id="fog" gradientUnits="userSpaceOnUse" x1="${num(tr.cx + b0 * nx)}" y1="${num(tr.cy - b0 * ny)}" x2="${num(tr.cx + b1 * nx)}" y2="${num(tr.cy - b1 * ny)}">${[...new Set(stops)].map(stop).join('')}</linearGradient>`);
+            // (No fog lies past the edge of the world: `clip` is the world on the screen where the view shows its edge.)
+            const w = tr.copies ? 20 : 0, clip = corners.map(([x, y]) => tr.screenToMerc(x, y)).some(([x, y]) => y < 0 || y > 1 || !w && (x < 0 || x > 1));
+            if (clip) defs.push(`<clipPath id="fog-clip"><path d="${cut(tr, {z: 0, x: 0, y: 0, w: 0} as TileID, [[-w, 0], [1 + w, 0], [1 + w, 1], [-w, 1]].flat().map(v => v * EXTENT), true).map(q => 'M' + q.map(v => num(v / Q)).join(' ') + 'z').join('')}"/></clipPath>`);
+            fog = `<path d="M${pt(-1, b0)}L${pt(1, b0)}L${pt(1, end)}L${pt(-1, end)}z" fill="url(#fog)"${clip ? ' clip-path="url(#fog-clip)"' : ''}/>`;
         }
     }
     // Lines drawn as [body index, attributes, path data]; path data written by two layers (a road and its casing) goes once into <defs>.
@@ -822,8 +865,12 @@ export function svgParts(s: SVGScene): SVGParts {
                 // of that halo is half as wide, which is closer to the map, whose ramp has a fixed width in units of the field
                 // there (#4201): with the whole ramp, `icon-text-fit/sdf-dot-text-fit` differs from the map in 1.8% of its pixels
                 // against 1.5%.)
+                // (The halo stops where the icon starts, as in the map: under a translucent color a third cut takes the inside of the icon out
+                // of it, at the edge of the icon moved in by the blur, #5324. An opaque color covers it there.)
+                const hg = (edge ? g / 2 : g) + Math.min(0.99, at(L?.p.iconHaloBlur, ic.haloBlur) * 1.19 / z / 8);
                 const look = `<feGaussianBlur stdDeviation="${num(edge ? 0.25 * i.k : 0.25)}" result="d"/>` + (hw > 0 && hc[3] > 0
-                    ? pass(hc, 0.75 - Math.min(0.7, hw / z / 8), (edge ? g / 2 : g) + Math.min(0.99, at(L?.p.iconHaloBlur, ic.haloBlur) * 1.19 / z / 8), '', ' result="h"') +
+                    ? pass(hc, 0.75 - Math.min(0.7, hw / z / 8), hg, '', ' result="h"') +
+                        (color[3] < 1 ? pass([0, 0, 0, 1], 0.75 + hg, hg, ' in="d"', ' result="c"') + '<feComposite in="h" in2="c" operator="out" result="h"/>' : '') +
                         pass(color, 0.75, g, ' in="d"', '') + '<feMerge><feMergeNode in="h"/><feMergeNode/></feMerge>'
                     : pass(color, 0.75, g, '', ''));
                 let id = filters.get(look);
@@ -1055,7 +1102,12 @@ export function svgParts(s: SVGScene): SVGParts {
     // The opacity of a layer goes through an array of doubles, so that it is a double for V8 whatever the style wrote. Layers
     // of opacity 1 (a small integer) and then one of 0.5 made the compiled code leave at the first 0.5 (#3402).
     const op = [.5];
-    for (const L of s.layers) {
+    // (The fog is over the last visible layer that lies on the ground, and under the layers after it, as `fogLayer` of sky.ts has it. It
+    // is in no group of a layer: its mark has no id.)
+    const foggy = fog ? s.layers.findLastIndex(L => L.visible && zoom >= L.minzoom && zoom < L.maxzoom && !L.raised && ['background', 'fill', 'line', 'raster', 'hillshade', 'color-relief'].includes(L.type)) : -1;
+    const drawFog = () => { marks.push(['', body.length]); body.push(fog); };
+    for (const [i, L] of s.layers.entries()) {
+        if (foggy >= 0 && i === foggy + 1) drawFog();
         // (The path units of the fills and lines of the layer for each pixel: its own `precision`, else that of the scene; #3711.)
         const r = L.ssr?.precision ? 1 / L.ssr.precision : R;
         marks.push([L.id, body.length]);
@@ -1571,9 +1623,9 @@ export function svgParts(s: SVGScene): SVGParts {
                         const [pat, da, wt, sk, sh] = look(kt, kd);
                         const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${apart ? '' : outline}${own ? '\n' + set : ''}` : sk(col, grp ? 1 : a) + da + (sh ? ` stroke-dashoffset="${num(sh)}"` : '') + (grp ? '' : lc);
                         const cap = dash && fc === 'square' ? {half: wt / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: '', o: sh} : undefined;
-                        // (A solid line without an offset is joined to the lines of its look below: `joins`.)
-                        const d = turn <= 1 && !fill && !dash && !off && !grp && (!pieces || single) ? (gather(key, f), '')
-                            : pieces && !single ? pathData({...b, geom, closed: b.closed?.slice(f, f + 1)}, 0, fill, box, pu, minSize, tol, cap, off, P) : pathData(b, f, fill, box, pu, minSize, tol, cap, off, P);
+                        // (A solid line without an offset is joined to the lines of its look below: `joins`. The ring of a polygon has no loose end.)
+                        const d = turn <= 1 && !fill && !dash && !off && !grp && !b.closed?.[f] && (!pieces || single) ? (gather(key, f), '')
+                            : pieces && !single ? pathData({...b, geom, closed: b.closed?.slice(f, f + 1), joins: b.joins?.slice(f, f + 1)}, 0, fill, box, pu, minSize, tol, cap, off, P) : pathData(b, f, fill, box, pu, minSize, tol, cap, off, P);
                         const add = (k: string, d: string) => { if (!d) return; if (grp) fg += `<path ${k} vector-effect="non-scaling-stroke" d="${d}"/>`; else groups.set(k, (groups.get(k) ?? '') + d); };
                         add(key, d);
                         if (cap?.e) { add(sk(col, grp ? 1 : a), cap.e); lineKeys.add('cap'); }
@@ -1653,13 +1705,14 @@ export function svgParts(s: SVGScene): SVGParts {
     }
     // Each style layer that drew something is a group with its id in `data-layer`. It is not an `id`: the ids of one
     // document must be unique, and the clip, path and icon ids above or a second SVG on the same page could repeat it.
+    if (foggy >= 0 && foggy === s.layers.length - 1) drawFog();
     if (airAt < 0) airAt = body.length;
     marks.push(['', body.length]);
     // (Labels of a layer that `layers` does not have are drawn above all layers.)
     for (const list of byLayer.values()) symbols(list);
     marks.forEach(([layer, at, extra], k) => {
         const end = marks[k + 1]?.[1];
-        if (end === undefined || end === at) return;
+        if (end === undefined || end === at || !layer) return;
         body[at] = `<g data-layer="${escapeXML(layer)}"${extra ?? ''}>${body[at]}`;
         body[end - 1] += '</g>';
     });

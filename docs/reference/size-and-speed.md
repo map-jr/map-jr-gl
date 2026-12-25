@@ -1,7 +1,8 @@
 # Size and speed
 
-Compared with MapLibre GL JS, Map Jr. GL downloads less than half as much code and shows a map in less than half the
-time. A map with 10,000 markers also moves several times more smoothly.
+Compared with MapLibre GL JS, Map Jr. GL downloads less than half as much code. With popups or HTML markers, it
+downloads about 80% as much. It shows a map in less than half the time. A map with 10,000 markers in a layer moves
+several times more smoothly.
 
 ## Download size
 
@@ -15,9 +16,11 @@ Sizes in KB, compressed with gzip, next to MapLibre GL JS 6.23.1. The page scrip
 | Server renderer | 155.8 |  |  |
 <!-- sizes:end -->
 
-A page in the browser does not load the server renderer. The components for Vue, React and Svelte add less than 5 KB.
+The components for Vue, React and Svelte add less than 5 KB. A few features load one more small file, such as 3D
+terrain, the globe and PMTiles.
 
-A few features load one more small file when a map uses them, such as 3D terrain, the globe and PMTiles.
+A popup, or a marker that is an HTML element, adds about 130 KB, because the map then draws on the main thread.
+[`renderer: 'worker'`](description.md#renderer) avoids this.
 
 ## Speed in browsers
 
@@ -49,9 +52,8 @@ Frames per second while a map with 10,000 markers moves. A ratio above 1 means t
 ## What the numbers mean
 
 Load to idle is the time until the map has drawn its first view completely. Each figure comes from one run on a virtual
-machine. Use these numbers to compare the two libraries, and not to predict the speed on a real device.
+machine, so it does not predict the speed on a real device.
 
 ## Measure on your device
 
-Open the [benchmark page](https://map-jr.org/bench/) in the browser that you want to test, and select "Run all". The
-page runs both libraries with the same maps, and shows the times and frames per second.
+Open the [benchmark page](https://map-jr.org/bench/) in the browser that you want to test, and select "Run all".

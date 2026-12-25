@@ -783,7 +783,7 @@ export interface MapTouchEvent<T extends string = string> extends MapPointerEven
 }
 /** The member that a press (`mousedown`, `touchstart`) has besides those of its event. */
 export interface MapPressFeatures {
-    /** The features of `interactiveLayers` under the press, the top one first, as `onClick` has them. The map waits for them for up to 300 ms before it starts a drag, and the list is empty when they take longer. */
+    /** The features of `interactiveLayers` under the press, the top one first, as `onClick` has them. The map waits for them for up to 300 ms before it starts a drag. When they take longer, the list has the features of `state.hover` if the pointer rested there, and else it is empty. */
     features: RenderedFeature[];
 }
 /** The error that `onError` receives. */
@@ -924,8 +924,8 @@ export interface MapEvents {
     projectiontransition: MapEventBase<'projectiontransition'> & {newProjection: string};
     /** The geolocate control of `@map-jr/map-jr-gl/controls` received a position. */
     geolocate: MapEventBase<'geolocate'> & {coords: GeolocationCoordinates};
-    /** An error of the map. `error` is the value that failed, which can be other than an `Error`; `onError` of the description receives it as an `Error`. `sourceId` names the source of a tile, TileJSON, GeoJSON URL, PMTiles archive or image that failed to load. The `error` of a request that failed with an HTTP status (0 for no response) has the fields `status` and `url`. */
-    error: MapEventBase<'error'> & {error: unknown; sourceId?: string};
+    /** An error of the map. `error` is what `onError` of the description receives. `sourceId` names the source of a tile, TileJSON, GeoJSON URL, PMTiles archive or image that failed to load. The `error` of a failed request has the fields `status` (0 when no answer came) and `url`. */
+    error: MapEventBase<'error'> & {error: MapError; sourceId?: string};
 }
 
 /** The options of `MapInstance.queryElevation` for a route or a list of positions: those of the standalone `queryElevation` that the map does not set, and `source`. */
@@ -1311,6 +1311,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // does not keep the page busy before the first tiles are requested (#628). `styleCode` is the load of the code.
     let fromStyle: Record<string, ImageInput> = {}, wantedImages = spec.images, styleTurn = 0, asked = new Set<string>(), styleCode: Promise<unknown> | undefined;
     const adding = new globalThis.Map<string, Promise<unknown>>();
+    let drawing = 0; // the images that are loaded or drawn now
     const absolute = (faces: FontFaces | undefined) => { const out: FontFaces = {}; for (const f of fontFaces(faces, document.baseURI)) ((out[f.name!] ??= []) as {url: string; 'unicode-range'?: string[]}[]).push({url: f.src, ...(f.unicodeRange ? {'unicode-range': f.unicodeRange.split(', ')} : {})}); return out; };
     const typeError = (id: string, type: string) => setTimeout(() => { if (alive) map.fire('error', {error: dataTypeError(id, type)}); });
     // `style: {light, dark}`: the scheme of the style that the map has (`colorScheme` resolved), and the last description.
@@ -1476,8 +1477,9 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // `isMoving()` of MapLibre GL JS does after `easeTo()`), and the next report of the engine, or the end of the move, replaces it.
     let early = false;
     const unearly = () => { if (early) { early = false; if (alive && state.get().moving && !map.isMoving()) state.set({moving: false}); } };
+    const asError = (error: unknown): MapError => error instanceof Error ? error : new Error(String(error));
     map.on('error', e => {
-        const error = e.error instanceof Error ? e.error : new Error(String(e.error));
+        const error = asError(e.error);
         // (This listener takes the place of the report of the map itself: an error must not be lost in silence.)
         if (now.onError) now.onError(error, typeof e.sourceId === 'string' ? {sourceId: e.sourceId} : {}); else logError(error);
     });
@@ -1493,6 +1495,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         state.set({view, moving, idle});
         now.onViewChange?.(copy);
     };
+    map._cameraSet = () => moved(state.get().moving);
     map.on('movestart', () => { early = false; fresh = true; moved(true); });
     map.on('move', () => moved(true));
     map.on('moveend', () => { early = false; moved(false); });
@@ -1519,16 +1522,20 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // one query for the last of them, and the last position is asked again when it has changed during a query.
     const heard = new Set<(asked: PointerPosition | null) => void>();
     hoverQueries.set(state, heard);
+    let answer: {at: {x: number; y: number}; view: string; found: RenderedFeature[]} | undefined;
+    const viewText = () => JSON.stringify(viewOf());
+    map.hoverFeatures = point => answer && Math.abs(answer.at.x - point.x) + Math.abs(answer.at.y - point.y) < 1 && answer.view === viewText() ? answer.found : undefined;
     const hover = async () => {
         if (asking || !alive) return;
         asking = true;
         while (alive) {
             await new Promise(r => requestAnimationFrame(r));
             if (!alive) break;
-            const at = pointer, asked = state.get().pointer, layers = layerIds();
+            const at = pointer, asked = state.get().pointer, layers = layerIds(), view = viewText();
             // (A query is rejected when the map is removed or loses its WebGL context: nothing is under the pointer then.)
             const found = at && layers?.length ? await map.queryFeatures(at, {layers}).catch(() => []) : [];
             if (!alive) break;
+            answer = at ? {at, view, found} : undefined;
             const before = state.get().hover;
             if (found.length !== before.length || found.some((f, i) => f.id !== before[i].id || (f.layer as any)?.id !== (before[i].layer as any)?.id || f.source !== before[i].source || f.id == null && !sameNoId(f, before[i]))) state.set({hover: found});
             // (A function that throws does not stop the others, as in the store.)
@@ -1740,10 +1747,11 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             images.set(name, key);
             const spec = v && typeof v === 'object' && 'image' in v ? v : null;
             // (An image that does not load is an error of the map, and the map goes on without it.)
-            const p = map.addImage(name, spec ? spec.image : v as ImageSource, spec ?? {}).then(busy, (e: unknown) => {
+            drawing++;
+            const p = map.addImage(name, spec ? spec.image : v as ImageSource, spec ?? {}).catch((e: unknown) => {
                 // (The message of a mistake in the pixels, E2233, names the image and the sizes, so it goes on as it is.)
                 if (alive && images.get(name) === key) map.fire('error', {error: (e as Error)?.message?.startsWith('[map-jr-gl] E2233') ? e as Error : new Error(Object.hasOwn(wantedImages ?? {}, name) ? `[map-jr-gl] E20121 images: the image "${name}" did not load. Give an SVG document or the URL of an image that the page can read.` : `[map-jr-gl] E50121 the style: the image "${name}" did not load. Give an SVG document or the URL of an image that the page can read.`)});
-            });
+            }).finally(() => { drawing--; busy(); if (alive && !drawing && !state.get().idle && map._still()) map.triggerRepaint(); }); // (an image that failed sent no command: this one brings the `idle`)
             adding.set(name, p);
         }
         return only && adding.get(only);
@@ -1751,7 +1759,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // (The map asks for an image that a layer names and that it does not have. The answer waits for the code of the images.)
     map.setMissingStyleImageResolver(name => { asked.add(name); return Promise.resolve(styleCode).then(() => putImages(name)) as Promise<void>; });
     // A change that gave the engine work makes the map not idle until the engine reports idle again (#411).
-    const busy = () => { if (alive && state.get().idle && !map.areTilesLoaded()) state.set({idle: false}); };
+    // (An image of the description that loads or is drawn (`drawing`) is such a change too.)
+    const busy = () => { if (alive && state.get().idle && (drawing || !map._still())) state.set({idle: false}); };
     const apply = (input: MapDescription, before?: Given) => {
         const next = unset(input);
         // (A description that is made again each time, as in a template of a framework, has new objects with the same
@@ -1781,7 +1790,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             if (__DEV__ && before && differ(next.style, before.style)) check(4, styleFor(next.style, styledDark));
             // (A source that is replaced in place is checked against the layers that use it: its `type` can no longer fit them; #4771.)
             if (__DEV__ && before && (next.layers && differ(next.layers, before.layers) || next.sources && differ(next.sources, before.sources))) {
-                const now = map.styleNow!(), added = new Set((next.layers ?? []).map((l: {id: string}) => l?.id));
+                const now = map.styleNow ? map.styleNow() : map.getStyle() as ReturnType<NonNullable<Map['styleNow']>>, added = new Set((next.layers ?? []).map((l: {id: string}) => l?.id));
                 check(4, {sources: now?.sources, layers: now?.layers.filter((l: {id: string}) => !added.has(l.id)) ?? []}, {sources: next.sources, layers: next.layers});
             }
             for (const id of madeData) if (!Object.hasOwn(next.data ?? {}, id)) { madeData.delete(id); sent.delete(id); dropSource(id); }
@@ -1816,9 +1825,9 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         if (next.minZoom !== before?.minZoom && before) map.setMinZoom(next.minZoom);
         if (next.maxZoom !== before?.maxZoom && before) map.setMaxZoom(next.maxZoom);
         if (next.maxPitch !== before?.maxPitch && before) map.setMaxPitch(next.maxPitch);
-        if ((next.centerElevation ?? null) !== (before?.centerElevation ?? null)) map.setCenterElevation(next.centerElevation ?? null);
+        if ((next.centerElevation ?? null) !== (before?.centerElevation ?? null)) map._onward(() => map.setCenterElevation(next.centerElevation ?? null));
         if (differ(next.maxBounds, before?.maxBounds)) map.setMaxBounds(next.maxBounds as LngLatBoundsInput | null | undefined);
-        if (differ(next.padding ?? 0, before?.padding ?? 0)) map.jumpTo({padding: next.padding ?? 0});
+        if (differ(next.padding ?? 0, before?.padding ?? 0)) map._onward(() => map.jumpTo({padding: next.padding ?? 0}));
         // (Before the style is there, the style gets the projection of the description when it comes: see `restyle`.)
         // (The map keeps these values across a new style; only the names whose values changed are set.)
         forced = next.globalState?.['color-scheme'] != null;
@@ -1903,6 +1912,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         // (A jump with `preload` is an ease of 1 ms, which the engine holds until the tiles arrive; see `easeTo` of map.ts.)
         map.preloadMs = preload === true ? 1000 : typeof preload === 'number' && preload > 0 ? preload : undefined;
         if (fly) map.flyTo({...view, duration, ...(fly === true ? {} : fly)}); else if (duration || map.preloadMs) map.easeTo({...view, duration: duration || 0}); else map.jumpTo(view);
+        if (name === 'moveTo') map._ends(() => aim(target, name));
         // (An animation is sent: the state says `moving` now, and not at the report of the engine, which can be late.)
         // (A jump, or an ease that reduced motion made a jump, is sent too: the state says `idle: false` from the call until the engine reports `idle`, #4538.)
         if (!map.animating()) { unearly(); if (alive && state.get().idle) state.set({idle: false}); } else if (!map.isMoving()) { early = true; state.set({moving: true, idle: false}); }
@@ -1975,6 +1985,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     const hostEvent = (e: any) => {
         const out = Object.defineProperties({} as any, Object.getOwnPropertyDescriptors(e));
         out.target = host;
+        if (e.type === 'error') out.error = asError(e.error); // (a function of the page, such as `transformRequest`, can throw any value)
         if (e.lngLat) out.lngLat = pair(e.lngLat);
         if (e.lngLats) out.lngLats = e.lngLats.map(pair);
         if (e.boxZoomBounds) out.boxZoomBounds = e.boxZoomBounds.toArray();
@@ -2010,8 +2021,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         destroy,
         state,
         queryFeatures,
-        setFeatureState(target, value) { if (alive) map.setFeatureState(target, value); },
-        removeFeatureState(target, key) { if (alive) map.removeFeatureState(target, key); },
+        setFeatureState(target, value) { if (alive) { map.setFeatureState(target, value); busy(); } },
+        removeFeatureState(target, key) { if (alive) { map.removeFeatureState(target, key); busy(); } },
         clusterExpansionZoom: (id, clusterId) => cluster('clusterExpansionZoom', id, s => s.getClusterExpansionZoom(clusterId)),
         clusterChildren: (id, clusterId) => cluster('clusterChildren', id, s => s.getClusterChildren(clusterId)),
         clusterLeaves: (id, clusterId, options) => cluster('clusterLeaves', id, s => {
@@ -2110,7 +2121,9 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             return new Promise<any>((resolve, reject) => {
                 const removed = () => new Error(`[map-jr-gl] E484 once("${type}"): the map was removed.`);
                 if (!alive) return reject(removed());
-                if (type === 'load' && state.get().loaded || type === 'idle' && state.get().idle) return resolve({type, target: host});
+                // (A map that has not drawn its last change is not idle: that change can be new data, a feature state or a new size of the container.)
+                if (type === 'idle' && state.get().idle) { map._still(true); busy(); }
+                if (type === 'load' && state.get().loaded || type === 'idle' && state.get().idle && map._shows) return resolve({type, target: host});
                 // (A hidden page draws for a call that waits for `idle`, #4915.)
                 const idle = type === 'idle' ? 1 : 0;
                 const fn = (event: any) => { map.off(type, fn); map._wait(-idle); waiting.delete(drop); resolve(hostEvent(event)); };

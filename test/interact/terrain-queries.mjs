@@ -103,7 +103,8 @@ export default async function terrainQueries({page, mode}) {
     // there is (#4849), so the height at the center is that of the bilinear read of the tile of level 12. The center has that
     // height when the map is idle (the elevation tiles of level 12 come 800 ms late, and the coarser ones at once), and no
     // elevation tile of a level above 12 is requested: the tiles of the level of the view (13 there) that `demFirst` asked for
-    // before are not read.
+    // before are not read. (The map is small: with WebGL in software on a loaded machine, a map of 900 x 700 px with 3D terrain
+    // took 10 to more than 30 s to go idle, and one of 300 x 240 px takes 2 to 5 s with the same levels at the center; #5228.)
     {
         // The code of 3D terrain arrives 1.5 s late, so that the requests that the map makes before it has it (`demFirst`) are the same in each run.
         const late = async route => { await new Promise(r => setTimeout(r, 1500)); await route.continue().catch(() => {}); };
@@ -128,7 +129,7 @@ export default async function terrainQueries({page, mode}) {
                 g.putImageData(img, 0, 0);
                 return {data: await (await fetch(c.toDataURL())).arrayBuffer()};
             });
-            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:900px;height:700px;z-index:60'}));
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:240px;z-index:60'}));
             const style = {version: 8, sources: {dem: {type: 'raster-dem', tiles: [proto + '://{z}/{x}/{y}'], encoding: 'terrarium', tileSize: 256, maxzoom: 14}}, terrain: {source: 'dem'},
                 layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ccc'}}]};
             const center = [8.3, 46.8], map = new mod.Map({container: el, style, center, zoom: 12.5, pitch: 60, renderer, attributionControl: false});

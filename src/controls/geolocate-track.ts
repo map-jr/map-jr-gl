@@ -3,7 +3,8 @@
 import type {Map} from '../page/map.ts';
 import {cls, toggleClass} from './controls.ts';
 
-type WatchState = 'OFF' | 'WAITING_ACTIVE' | 'ACTIVE_LOCK' | 'ACTIVE_ERROR' | 'BACKGROUND' | 'BACKGROUND_ERROR';
+/** `ONCE` and `ONCE_ERROR`: the control has no `trackUserLocation`, and the position of the last click shows. */
+type WatchState = 'OFF' | 'ONCE' | 'ONCE_ERROR' | 'WAITING_ACTIVE' | 'ACTIVE_LOCK' | 'ACTIVE_ERROR' | 'BACKGROUND' | 'BACKGROUND_ERROR';
 /** What the tracker needs from the control. */
 export interface TrackHost {
     fire(type: string): unknown;
@@ -25,7 +26,7 @@ const LAYERS = [
     {id: ID + '-dot', paint: {'circle-radius': 7.5, 'circle-color': ['case', ['>', ['get', 'stale'], 0.5], '#aaa', '#1da1f2'], 'circle-stroke-width': 2, 'circle-stroke-color': '#fff', 'circle-pitch-scale': 'viewport'}},
 ];
 
-/** Returns `click()` (one step of the button) and `remove()`. `live`: the map is one of the main API (see above). */
+/** Returns `click()` (one step of the button), `once()` (the position of a control without `trackUserLocation`) and `remove()`. `live`: the map is one of the main API (see above). */
 export function tracker(host: TrackHost, map: Map, b: HTMLButtonElement, positionOptions: PositionOptions | undefined, showDot: boolean, showCircle: boolean, live: boolean) {
     let state: WatchState = 'OFF', watch: number | undefined, last: GeolocationPosition | undefined, own = false, dot: HTMLElement | undefined, circle: HTMLElement | undefined, shown = false, following = false;
     const layers = live && showDot ? LAYERS.slice(showCircle ? 0 : 1) : [];
@@ -110,6 +111,12 @@ export function tracker(host: TrackHost, map: Map, b: HTMLButtonElement, positio
     map.on('movestart', onMoveStart); map.on('dragstart', onUserMove); map.on('moveend', onMoveEnd);
     if (live) { map.on('styledata', onStyle); map.on('_followend', onFollowEnd); } else map.on('move', place);
     return {
+        /** Shows the dot and the circle at `p`, or hides them with `null`. Without `p`, the request failed: a dot that shows is out of date. */
+        once(p?: GeolocationPosition | null) {
+            if (p !== undefined) last = p ?? undefined;
+            state = p === undefined ? 'ONCE_ERROR' : 'ONCE';
+            place();
+        },
         click() {
             switch (state) {
                 case 'OFF':

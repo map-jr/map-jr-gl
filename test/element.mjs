@@ -478,6 +478,37 @@ try {
         await p.close();
     }
 
+    // The canvas is hidden until `load` only while the first view has a picture: over a first view of the controls it shows the
+    // first frame, although a tile has not come yet (#4927). (The tiles of the map answer when the check has read the canvas.)
+    {
+        const slow = {version: 8, sources: {t: {type: 'raster', tiles: [origin + '/slow/{z}/{x}/{y}.png'], tileSize: 512}}, layers: [{id: 'b', type: 'background', paint: {'background-color': '#abc'}}, {id: 't', type: 'raster', source: 't'}]};
+        const tile = PNG.sync.write(Object.assign(new PNG({width: 1, height: 1}), {data: Buffer.from([0, 128, 0, 255])})), seen = {};
+        for (const controlsOnly of [true, false]) {
+            const view = {center: [10, 20], zoom: 4}, {html} = await renderFirstView({style: slow, ...view, controls: [navigation()], width: 600, height: 200, controlsOnly, fetch: async () => new Response(tile, {headers: {'content-type': 'image/png'}})});
+            const p = await browser.newPage({viewport: {width: 900, height: 600}});
+            let answer;
+            const held = new Promise(resolve => { answer = resolve; });
+            await p.route(origin + '/slow/**', async r => { await held; await r.fulfill({contentType: 'image/png', body: tile}).catch(() => {}); });
+            await p.route(origin + '/hidden', r => r.fulfill({contentType: 'text/html', body: `<!doctype html><meta charset="utf-8"><div id="a" style="position:relative;width:600px;height:200px">${html}</div><script type="module">
+                import {createMap} from '/dist/map-jr-gl.js'; import {navigation} from '/dist/controls.js';
+                window.loads = 0;
+                const map = createMap(document.getElementById('a'), {style: ${JSON.stringify(slow)}, initialView: ${JSON.stringify(view)}, controls: [navigation()]});
+                map._map.on('load', () => window.loads++); map._map.on('render', () => { window.drawn = true; });</script>`}));
+            // (The picture links the tiles, so the page itself is not loaded yet.)
+            await p.goto(origin + '/hidden', {waitUntil: 'domcontentloaded'});
+            await p.waitForFunction(() => window.drawn, null, {timeout: 60000});
+            const read = () => p.evaluate(() => ({canvas: getComputedStyle(document.querySelector('#a > canvas')).visibility, loads: window.loads}));
+            const before = await read(), color = hex(pixels(await p.screenshot()).at(300, 100));
+            answer();
+            await p.waitForFunction(() => window.loads, null, {timeout: 60000});
+            seen[controlsOnly ? 'controls' : 'picture'] = {before, color, after: await read()};
+            await p.close();
+        }
+        const {controls: c, picture: v} = seen;
+        check('browser: over a first view of the controls only, the canvas shows its first frame before load, and over a picture it stays hidden until load (#4927)',
+            c.before.canvas === 'visible' && !c.before.loads && c.color === 'aabbcc' && v.before.canvas === 'hidden' && !v.before.loads && v.after.canvas === 'visible', JSON.stringify(seen));
+    }
+
     // #3227: an SVG image of `images` or of the style comes from another party, and nothing of it runs or loads a
     // document in the page: not in the first view of renderFirstView and of renderElement, not in a document of
     // renderToSVG, and not in the map of the main API, of the element and of the compat entry. Each vector sets a

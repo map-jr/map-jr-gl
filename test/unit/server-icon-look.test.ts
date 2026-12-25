@@ -58,6 +58,14 @@ test('the halo of a distance-field icon is drawn around it in icon-halo-color', 
     near(await center('dot', paint, 50 + 18), [0, 0, 255, 255], 40);
 });
 
+test('the halo of a distance-field icon does not show through a translucent icon-color', async () => {
+    const paint = {'icon-color': 'rgba(255, 0, 0, 0.6)', 'icon-halo-color': '#0000ff', 'icon-halo-width': 4};
+    // The middle has the color of the icon over the white background, and the halo is around it.
+    near(await center('dot', paint), [255, 102, 102, 255]);
+    near(await center('dot', paint, 50 + 18), [0, 0, 255, 255], 40);
+    near(await center('dot', {...paint, 'icon-halo-color': 'rgba(0, 0, 255, 0.5)'}), [255, 102, 102, 255]);
+});
+
 test('the edge of a distance-field icon of the @2x sheet of highDensity is one device pixel, as on a screen with two to a CSS pixel', async () => {
     // (The @2x sheet is the same picture with pixelRatio 2, so the icon is half as large in CSS pixels and as large in device pixels.)
     const fetch2 = (async (url: string) => String(url).endsWith('@2x.json')

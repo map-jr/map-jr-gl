@@ -90,8 +90,10 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
         const r = await page.evaluate(async renderer => {
             const compat = await import('/dist/map-jr-gl-maplibre-compat.js'), ml = await import('/ml/maplibre-gl.mjs');
             const sky = {'sky-color': '#0000ff', 'horizon-color': '#00ff00'};
-            const wrong = [{'sky-color': 'nope'}, {'sky-color': 'currentcolor'}, {'fog-color': 'hwb(0 0% 0%)'}, {'sky-color': 5}, {'sky-color': [1, 2, 3]}, {'fog-ground-blend': 2}, {'atmosphere-blend': '1'}, {'sky-color': '#ff0000', 'sky-colour': '#ff0000'}, {'sky-color-transition': 5}, 'blue', [1], false];
-            const right = [{'sky-color-transition': {duration: 0}}, {'fog-color': 'RebeccaPurple'}, {'fog-color': 'rgb(1 2 3 / 50%)'}, {'fog-color': 'hsl(10,20%,30%)'}, {'fog-color': '#abcd'}, {'sky-color': ['interpolate', ['linear'], ['zoom'], 0, 'red', 10, 'black']}, {'horizon-color': {stops: [[0, '#ff0'], [10, '#000']]}}, {'fog-ground-blend': 1}];
+            const wrong = [{'sky-color': 'nope'}, {'sky-color': 'currentcolor'}, {'fog-color': 'hwb(0 0% 0%)'}, {'sky-color': 5}, {'sky-color': [1, 2, 3]}, {'fog-ground-blend': 2}, {'atmosphere-blend': '1'}, {'sky-color': '#ff0000', 'sky-colour': '#ff0000'}, {'sky-color-transition': 5}, 'blue', [1], false,
+                // #5421: an operator that does not exist, a transition that is none, and an expression that reads a feature.
+                {'fog-ground-blend': ['nope']}, {'sky-color': ['case', true, ['nope'], 'red']}, {'sky-color-transition': {duration: -1}}, {'sky-color-transition': {foo: 1}}, {'sky-color': ['get', 'x']}, {'fog-ground-blend': ['+', 0.1, ['id']]}, {'fog-ground-blend': {type: 'identity', property: 'x'}}];
+            const right = [{'sky-color-transition': {duration: 0}}, {'fog-color': 'RebeccaPurple'}, {'fog-color': 'rgb(1 2 3 / 50%)'}, {'fog-color': 'hsl(10,20%,30%)'}, {'fog-color': '#abcd'}, {'sky-color': ['interpolate', ['linear'], ['zoom'], 0, 'red', 10, 'black']}, {'horizon-color': {stops: [[0, '#ff0'], [10, '#000']]}}, {'fog-ground-blend': 1}, {'sky-color': ['match', 'nope', ['nope', 'x'], 'red', 'blue']}, {'fog-ground-blend': ['number', ['get', 'x', ['literal', {x: 0.5}]]]}];
             const got = [];
             for (const [lib, extra] of [[ml, {}], [compat, {renderer}]]) {
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
@@ -102,7 +104,8 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
                 const out = [];
                 for (const value of [...wrong, ...right]) {
                     errors = 0;
-                    map.setSky(value);
+                    // (MapLibre GL JS throws the error of an expression that reads a feature.)
+                    try { map.setSky(value); } catch { errors++; }
                     out.push(JSON.stringify([value, !!errors, map.getSky(), map.getStyle().sky]));
                 }
                 got.push(out);
@@ -186,6 +189,7 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
             const wrong = [{anchor: 'screen'}, {position: [1, 2]}, {position: [1, 2, 3, 4]}, {position: ['1', '2', '3']}, {position: [NaN, 2, 3]}, {position: 'up'}, {position: ['literal', [1, 2]]},
                 {color: 'nope'}, {color: 'currentcolor'}, {color: 5}, {intensity: 5}, {intensity: -0.1}, {intensity: '0.5'}, {intensity: NaN}, {intensity: []}, {intensity: {}}, {intensity: {stops: [[0, 5]]}}, {intensity: {property: 'x', stops: [[0, 0.5]]}},
                 {'ambient-color': 'nope'}, {'ambient-intensity': 2}, {'shadow-intensity': 2}, {'color-transition': 5}, {'color-transition': {duration: -1}}, {'color-transition': {foo: 1}}, {'anchor-transition': {duration: 0}},
+                {intensity: ['nope']}, {color: ['case', true, ['nope'], 'red']}, {color: ['get', 'x']}, {intensity: ['+', 0.1, ['id']]}, {anchor: ['get', 'x']}, {position: ['get', 'x']}, // (#5421)
                 {colour: 'red'}, {intensity: 0.2, colour: 'red'}, {intensity: 0.2, color: undefined}, {anchor: 'map', colour: undefined}, 'blue', [1],
                 {colour: undefined}, {'ambient-color': undefined}, {'color-transition': undefined}, {anchor: 'map', intensity: 0.8}, {}, '', 5, null, undefined];
             const right = [{anchor: 'viewport'}, {position: [1.5, 200, 60]}, {color: 'RebeccaPurple'}, {color: ['rgb', 0, 0, 255]}, {intensity: ['interpolate', ['linear'], ['zoom'], 0, 0.2, 9, 0.4]},
@@ -212,7 +216,7 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
             const out = [];
             const call = value => maps.map(m => {
                 m.errors = 0;
-                m.map.setLight(value);
+                try { m.map.setLight(value); } catch { m.errors++; }
                 return JSON.stringify([!!m.errors, Object.entries(m.map.getLight()).sort()]);
             });
             const picture = async name => {

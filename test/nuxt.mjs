@@ -109,8 +109,13 @@ writeFileSync(path.join(app, '.npmrc'), 'fund=false\naudit=false\n');
 // vue and @nuxt/kit come with nuxt; they meet the peer dependencies of the package. The route /map.jpg of the fixture needs
 // @takumi-rs/core with the preset node-server; @takumi-rs/wasm is installed for the Cloudflare preset below.
 // @nuxt/fonts finds the files of "Noto Sans" in public/fonts for the images of the page /image-fonts (#3396).
-run('npm', ['install', '--no-package-lock', 'nuxt@^4', 'vue@^3', '@takumi-rs/core@^2.20.0', '@nuxt/fonts@^1.2.2', '@fontsource/noto-sans@^5.0.0', tarball], app);
+run('npm', ['install', '--no-package-lock', 'nuxt@^4', 'vue@^3', '@takumi-rs/core@^2.20.0', '@nuxt/fonts@^1.2.2', '@fontsource/noto-sans@^5.0.0', 'typescript@^5', 'vue-tsc@^3', '@types/node', tarball], app);
 for (const weight of [400, 700]) cpSync(path.join(app, `node_modules/@fontsource/noto-sans/files/noto-sans-latin-${weight}-normal.woff2`), path.join(app, `public/fonts/noto-sans-${weight}.woff2`));
+{
+    // The type check reads the route /map.jpg in the project of the application too, through the types of `$fetch` (#5370).
+    const checked = spawnSync('npx', ['nuxt', 'typecheck'], {cwd: app, encoding: 'utf8', timeout: 480000}), errors = (checked.stdout + checked.stderr).match(/.*error TS\d+.*/g) ?? [];
+    check('nuxt typecheck: the application with a route that imports #map-jr-gl/rasteriser has no type error (#5370)', checked.status === 0 && !errors.length, `status ${checked.status} ${errors.slice(0, 3).join(' | ')}`);
+}
 {
     // The page /lazy-overlay alone has `LazyMapJr` and a component that imports `MapOverlay` from `@map-jr/map-jr-gl/vue` (#4747).
     const built = spawnSync('npx', ['nuxt', 'build'], {cwd: app, env: {...process.env, FIXTURE_ONLY: 'lazy-overlay'}, encoding: 'utf8', timeout: 480000});

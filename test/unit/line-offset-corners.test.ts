@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import {compileLayer} from '../../src/style/style.ts';
 import {layerRules} from '../../src/engine/rules.ts';
 import {buildTile, tessellate, LINE_VERTEX, LINE_NORMAL} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
 import type {TileLayers} from '../../src/tiles/tile.ts';
 import {queryTile} from '../../src/tiles/query.ts';
 import {renderToSVG} from '../../src/server.ts';
@@ -20,13 +21,16 @@ const tile = (type: 2 | 3, points: number[][]): TileLayers => ({road: {features:
 /** The two vertices of each pair of the line: the point, its distance, its `gain`, and the vector that an offset of 1 moves it along (as in the shader). */
 function pairs(type: 2 | 3, points: number[][], paint: object, layout: object = {}) {
     const out = tessellate(buildTile(tile(type, points), 14, [compileLayer({id: 'l', type: 'line', source: 's', 'source-layer': 'road', paint, layout} as any)!], false).layers.l) as any;
+    return decode(out);
+}
+function decode(out: any) {
     const view = new DataView(out.v.buffer, out.v.byteOffset, out.v.byteLength), vs = [];
     for (let o = 0; o < view.byteLength; o += LINE_VERTEX) {
         const at = (i: number) => view.getInt16(o + i, true), nx = at(4) / LINE_NORMAL, ny = at(6) / LINE_NORMAL, side = at(8), s = Math.abs(side), long = Math.hypot(nx, ny);
         let k = 2 / Math.max(long, 2), c = s > 1 && s < 15361 ? (s - 2) / 4096 - 2 : 0;
         if (s > 15360 && s < 16384) { k = (Math.abs(s - 15872) - 1) / 510; c = Math.sign(s - 15872) * (1 - k) * 2 / long; }
         k *= Math.sign(side);
-        vs.push({x: at(0) / 2, y: at(2) / 2, dist: view.getFloat32(o + 12, true), gain: out.gain?.[o / LINE_VERTEX] as number | undefined, ox: nx * k + ny * c, oy: ny * k - nx * c});
+        vs.push({x: at(0) / 2, y: at(2) / 2, dist: view.getFloat32(o + 12, true), gain: out.gain?.[o / LINE_VERTEX] as number | undefined, ox: nx * k + ny * c, oy: ny * k - nx * c, side});
     }
     return vs;
 }
@@ -95,7 +99,7 @@ test('line-offset: the server renderer moves the two ends of a polygon ring to o
         sources: {p: {type: 'geojson', data: {type: 'Polygon', coordinates: [[[5, 5], [40, 5], [40, 30], [5, 30], [5, 5]]]}}},
         layers: [{id: 'l', type: 'line', source: 'p', paint: {'line-color': '#000', 'line-width': 2, 'line-offset': 10}}]}});
     // (Up, right, down and left: as far down as up, and as far left as right.)
-    assert.match(svg, / d="M\S+ \S+v-(\d+)h(\d+)v\1h-\2"/);
+    assert.match(svg, / d="M\S+ \S+v-(\d+)h(\d+)v\1h-\2z"/);
 });
 
 /** Two rings whose first corner turns more than 120 degrees: 152 and 166 degrees. */
@@ -117,38 +121,36 @@ test('line-offset: a query finds a polygon ring with a sharp first corner where 
     }
 });
 
-test('line-offset: the server renderer moves each segment of a ring with a sharp first corner to its side', async () => {
-    const path = async (ring: number[][], offset: number) => {
-        const {svg} = await renderToSVG({center: [2.8, 2.75], zoom: 6, width: 400, height: 300, style: {version: 8,
-            sources: {p: {type: 'geojson', data: {type: 'Polygon', coordinates: [ring]}}},
-            layers: [{id: 'l', type: 'line', source: 'p', paint: {'line-color': '#000', 'line-width': 6, 'line-offset': offset}}]}});
-        const points: number[][] = [];
+test('line-offset: the path of the server renderer follows the line of the map at sharp corners', async () => {
+    const at = (r: number, a: number) => [2.8 + r * Math.cos(a), 2.75 + r * Math.sin(a)];
+    const star = Array.from({length: 17}, (_, i) => at(i % 2 ? 0.7 : 1.9, i % 16 * Math.PI / 8)), square = [0, 1, 2, 3, 0].map(i => at(0.5, i * Math.PI / 2));
+    // (Turns of 152 and 166 degrees at the first corner.)
+    const thin = [[[-2, 0], [2, 1], [2, -1], [-2, 0]], [[-2, 0], [1, 0.25], [1, -0.25], [-2, 0]]].map(r => r.map(([x, y]) => [x * 0.6 + 2.8, y * 0.6 + 2.75]));
+    for (const [name, ring] of Object.entries({star, square, thin: thin[0], thinner: thin[1]})) for (const type of ['Polygon', 'LineString']) for (const join of ['miter', 'bevel', 'round']) for (const offset of [30, -30, 14]) {
+        const data = {type, coordinates: type === 'Polygon' ? [ring] : ring}, layer = {id: 'l', type: 'line', source: 'p', layout: {'line-join': join}, paint: {'line-color': '#000', 'line-width': 6, 'line-offset': offset}};
+        const {svg} = await renderToSVG({center: [2.8, 2.75], zoom: 6, width: 400, height: 400, style: {version: 8, sources: {p: {type: 'geojson', data: data as any}}, layers: [layer as any]}});
+        const path: number[][] = [];
         let x = 0, y = 0;
         for (const [, c, args] of svg.match(/ d="(M[^"]*)"/)![1].matchAll(/([Mlhv])([^Mlhvz]*)/g)) {
             const n = args.match(/-?(\d+\.?\d*|\.\d+)/g)!.map(Number);
             for (let i = 0; i < n.length; i += c === 'h' || c === 'v' ? 1 : 2) {
                 if (c === 'M') [x, y] = [n[i], n[i + 1]]; else if (c === 'h') x += n[i]; else if (c === 'v') y += n[i]; else { x += n[i]; y += n[i + 1]; }
-                points.push([x, y]);
+                path.push([x, y]);
             }
         }
-        return points;
-    };
-    // (Turns of 152 and 166 degrees at the first corner.)
-    for (const shape of [[[-2, 0], [2, 1], [2, -1], [-2, 0]], [[-2, 0], [1, 0.25], [1, -0.25], [-2, 0]]]) {
-        const ring = shape.map(([x, y]) => [x * 0.6 + 2.8, y * 0.6 + 2.75]), base = await path(ring, 0);
-        // (The units of the path in a pixel: the first segment of the ring is this many degrees of longitude long.)
-        const px = 512 * 2 ** 6 / 360, units = Math.hypot(base[1][0] - base[0][0], base[1][1] - base[0][1]) / Math.hypot((ring[1][0] - ring[0][0]) * px, (ring[1][1] - ring[0][1]) * px);
-        for (const offset of [14, -14]) {
-            const moved = await path(ring, offset);
-            assert.equal(moved.length, base.length);
-            for (let i = 0; i < base.length - 1; i++) {
-                const dx = base[i + 1][0] - base[i][0], dy = base[i + 1][1] - base[i][1], l = Math.hypot(dx, dy);
-                for (const [x, y] of [moved[i], moved[i + 1]]) {
-                    const side = ((y - base[i][1]) * dx - (x - base[i][0]) * dy) / l / units;
-                    // (The tiler may turn the ring around, which changes the side.)
-                    assert.ok(Math.abs(Math.abs(side) - 14) < 0.5, `offset ${offset}, segment ${i}: an end is ${side} pixels from the line`);
-                }
-            }
+        // The middles of the pairs of vertices of the map, in the units of the path: a quarter of a pixel, 2 units of the tile.
+        // (Each outer vertex of the fan of a round join has the middle of the fan, and a fan's own middle (side 0) is not needed.)
+        const out = tessellate(buildTile(sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: data} as any), 6, 32, 31), 6, [compileLayer(layer as any)!], false).layers.l)! as any;
+        const vs = decode(out).filter(v => v.side), drawn: number[][] = [];
+        for (let i = 0; i < vs.length;) {
+            const pair = Math.abs(vs[i].side) < 16384 ? vs.slice(i, i += 2) : [vs[i++]], mean = (f: (v: typeof vs[0]) => number) => pair.reduce((t, v) => t + f(v), 0) / pair.length / 2;
+            drawn.push([mean(v => v.x + v.ox * offset * 8), mean(v => v.y + v.oy * offset * 8)]);
         }
+        const away = (p: number[], line: number[][]) => Math.min(...line.slice(1).map((b, i) => {
+            const a = line[i], dx = b[0] - a[0], dy = b[1] - a[1], t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+            return Math.hypot(a[0] + dx * t - p[0], a[1] + dy * t - p[1]);
+        }));
+        // (`simplify` moves the path by up to 0.6 pixels.)
+        for (const [points, line] of [[drawn, path], [path, drawn]]) for (const p of points) assert.ok(away(p, line) < 3, `${name}, ${type}, ${join}, offset ${offset}: the line of ${line === path ? 'the server' : 'the map'} is ${away(p, line) / 4} pixels from ${p}`);
     }
 });

@@ -59,7 +59,11 @@ const surface = compatSurface(root), absent = [...theirValues].filter(n => !surf
 const typeOnly = absent.filter(n => surface.types.has(n)), none = absent.filter(n => !surface.types.has(n));
 console.log(`Exports of maplibre-gl that the entry lacks: ${absent.length} (${typeOnly.length} of them are types here)`);
 // The types that `maplibre-gl` exports and the entry does not (#5353).
+// (`export *` of the style specification adds its types, such as `LegacyFilterSpecification`, #5453.)
+const specDir = path.dirname(createRequire(createRequire(import.meta.url).resolve('maplibre-gl/package.json')).resolve('@maplibre/maplibre-gl-style-spec/package.json'));
+const specText = readFileSync(path.join(specDir, 'dist/index.d.ts'), 'utf8'), specList = specText.slice(specText.lastIndexOf('export {'));
 const theirTypes = new Set([
+    ...[...specText.matchAll(/^export (?:declare )?(?:type|interface|class) (\w+)/gm), ...specList.matchAll(/[{,]\s*type (?:[\w$]+ as )?(\w+)(?=\s*[,}])/g)].map(m => m[1]),
     ...[...dtsText.matchAll(/^export (?:declare )?(?:type|interface) (\w+)/gm)].map(m => m[1]),
     ...[...exportList.matchAll(/[{,]\s*type (?:[\w$]+ as )?(\w+)(?=\s*[,}])/g)].map(m => m[1]),
 ]);

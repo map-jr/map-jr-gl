@@ -175,6 +175,13 @@ test('#map-jr-gl/rasteriser takes @takumi-rs/core on a Node.js preset and @takum
     assert.equal(edge.wasm, true);
 });
 
+test('the type check of the application knows #map-jr-gl/rasteriser, which it reads through the types of the routes (#5370)', () => {
+    const tsConfig: any = {compilerOptions: {paths: {'~': ['../app']}}};
+    mod.setup({}, {options: {}, hook: (name: string, fn: Function) => { if (name === 'prepare:types') fn({tsConfig}); }});
+    assert.match(tsConfig.compilerOptions.paths['#map-jr-gl/rasteriser'][0], /types\/nuxt-rasteriser-node\.d\.ts$/);
+    assert.deepEqual(tsConfig.compilerOptions.paths['~'], ['../app']);
+});
+
 test('<MapJrImage> adds its Nitro plugin, the route /_map-jr/** and a rasterizer that rejects at run time when Takumi is missing (#3395)', async () => {
     const config = nitroConfig();
     assert.ok(config.plugins.some((p: string) => /nuxt-image-server\.js$/.test(p)));

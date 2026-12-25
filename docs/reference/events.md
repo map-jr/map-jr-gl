@@ -78,7 +78,7 @@ To wait for one event, use `await map.once('load')`. For clicks on features, for
 | `terrain` | [`MapEventBase`](#mapeventbase)`<'terrain'> & {terrain: {source: string; exaggeration?: number} \| null}` | The terrain changed. |
 | `projectiontransition` | [`MapEventBase`](#mapeventbase)`<'projectiontransition'> & {newProjection: string}` | The projection was applied, by a new style or a change of the projection type. |
 | `geolocate` | [`MapEventBase`](#mapeventbase)`<'geolocate'> & {coords: GeolocationCoordinates}` | The geolocate control of `@map-jr/map-jr-gl/controls` received a position. |
-| `error` | [`MapEventBase`](#mapeventbase)`<'error'> & {error: unknown; sourceId?: string}` | An error of the map. |
+| `error` | [`MapEventBase`](#mapeventbase)`<'error'> & {error: MapError; sourceId?: string}` | An error of the map. |
 <!-- ref:MapEvents:end -->
 
 ### Which event to wait for

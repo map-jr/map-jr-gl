@@ -33,7 +33,7 @@ const nuxtModule: any = defineNuxtModule({
         if (keys) console.warn(`[map-jr-gl] E1241 nuxt.config: the module @map-jr/map-jr-gl/nuxt has the options "cache", "preload" and "image.fonts", so it ignores ${keys}. Remove them, and set the props of <MapJr> instead.`);
         // (By package specifier, so that the generated `components.d.ts` and `imports.d.ts` take the types from `exports`.)
         const vue = '@map-jr/map-jr-gl/vue', controls = '@map-jr/map-jr-gl/controls';
-        // Vite 5 in development must not pre-bundle the package, or the tile worker file is missing (docs/reference/loading.md). Vite 8 needs no entry; it stays for older versions.
+        // Vite 5 to 7 in development must not pre-bundle the package, or the tile worker file is missing (docs/reference/loading.md). Vite 8 needs no entry; it stays for older versions.
         const deps = ((nuxt.options.vite ||= {}).optimizeDeps ||= {});
         deps.exclude = [...(deps.exclude || []), '@map-jr/map-jr-gl', vue, controls];
         // `MapJr` and `LazyMapJr` come from dist/nuxt-map-jr.js, which only passes `MapJr` of `@map-jr/map-jr-gl/vue` on (build.mjs writes it). With the
@@ -75,13 +75,15 @@ const RASTERISER = '#map-jr-gl/rasteriser';
 const here = dirname(fileURLToPath(import.meta.url));
 
 function addRasteriser(nuxt: any) {
+    // (Both files have the same types.)
+    const typed = (config: any) => { ((config.compilerOptions ||= {}).paths ||= {})[RASTERISER] = [join(here, 'types/nuxt-rasteriser-node.d.ts')]; };
+    // (The type check of the application reads the server routes too: the types of `$fetch` import them, #5370.)
+    nuxt.hook('prepare:types', ({tsConfig}: any) => typed(tsConfig));
     nuxt.hook('nitro:config', (config: any) => {
         // (A module of Nitro runs for each Nitro of the build, also for the one that prerenders the pages of `nuxt generate`,
         // so each Nitro chooses the build of Takumi for its own preset.)
         (config.modules ||= []).push(rasteriserForPreset);
-        // (Both files have the same types.)
-        const paths = (((config.typescript ||= {}).tsConfig ||= {}).compilerOptions ||= {}).paths ||= {};
-        paths[RASTERISER] = [join(here, 'types/nuxt-rasteriser-node.d.ts')];
+        typed((config.typescript ||= {}).tsConfig ||= {});
     });
 }
 
