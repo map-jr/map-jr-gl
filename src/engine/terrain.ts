@@ -19,17 +19,12 @@ layout(location=0) in vec3 a_pos; layout(location=1) in float a_height; uniform 
 #ifdef GLOBE
 uniform vec4 u_cam; out vec2 v_at;
 #endif
-void main() { vec2 p = u_part.xy + clamp(a_pos.xy, 0.0, 1.0) * u_part.z, t = a_pos.xy * ${EXTENT}.0; v_uv = vec2(p.x, 1.0 - p.y); gl_Position = toClip3D(t, a_height * u_exag - a_pos.z * u_skirt);
-  // (v_at has the distances for the fog: along the view in Mercator, and on the globe from the camera, in radii. A flat projection has no fog.
-  // On the globe v_side is horizonSide(t): the place on the sphere is computed once for both.)
+void main() { vec2 p = u_part.xy + clamp(a_pos.xy, 0.0, 1.0) * u_part.z, t = a_pos.xy * ${EXTENT}.0; v_uv = vec2(p.x, 1.0 - p.y); v_side = horizonSide(t); gl_Position = toClip3D(t, a_height * u_exag - a_pos.z * u_skirt);
+  // (The distances for the fog: along the view in Mercator, and on the globe from the camera, in radii. A flat projection has no fog.)
 #ifdef SPHERE
-  vec3 s = toSphere(t); v_side = dot(s, u_horizon.xyz) + u_horizon.w;
-  v_at = vec2((u_matrix * vec4(unpole(t), a_height * u_exag, 1.0)).w, distance(s * (1.0 + a_height * u_exag / 6371008.8), u_cam.xyz));
-#else
-  v_side = horizonSide(t);
-#ifdef GLOBE
+  v_at = vec2((u_matrix * vec4(unpole(t), a_height * u_exag, 1.0)).w, distance(toSphere(t) * (1.0 + a_height * u_exag / 6371008.8), u_cam.xyz));
+#elif defined(GLOBE)
   v_at = vec2(1.0);
-#endif
 #endif
 }`, `
 uniform sampler2D u_drape; in vec2 v_uv; in float v_side; out vec4 o;
