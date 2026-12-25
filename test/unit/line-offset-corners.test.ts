@@ -95,7 +95,7 @@ test('line-offset: the server renderer moves the two ends of a polygon ring to o
         sources: {p: {type: 'geojson', data: {type: 'Polygon', coordinates: [[[5, 5], [40, 5], [40, 30], [5, 30], [5, 5]]]}}},
         layers: [{id: 'l', type: 'line', source: 'p', paint: {'line-color': '#000', 'line-width': 2, 'line-offset': 10}}]}});
     // (Up, right, down and left: as far down as up, and as far left as right.)
-    assert.match(svg, / d="M\S+ \S+v-(\d+)h(\d+)v\1h-\2"/);
+    assert.match(svg, / d="M\S+ \S+v-(\d+)h(\d+)v\1h-\2z"/);
 });
 
 /** Two rings whose first corner turns more than 120 degrees: 152 and 166 degrees. */

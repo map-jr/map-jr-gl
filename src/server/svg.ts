@@ -44,17 +44,18 @@ const linejoin = (join: string | undefined, miterLimit: number | undefined) => j
  * `minSize` and `tol` (path units) drop features and vertices too small to see at this scale. A path unit is `1 / u` tile
  * units; `P` puts the points of a ring (tile units) on the screen of a tilted view instead (see `cut`), and `u` is then the
  * path units of one unit of `cut`. `G` gets the points of each ring that is visible (tile units, after `line-offset`).
+ * A ring of a polygon in a line batch ends with `z`, so that its first corner has the join of the others, as in the map (#5313).
  */
 function pathData(b: Batch, f: number, close: boolean, box: number[], u: number, minSize: number, tol: number, cap?: Cap, off = 0, P?: (pts: number[], close: boolean) => number[][], G?: (pts: number[]) => void): string {
-    const {ringEnds, featEnds} = b.geom, k = b.geom.half ? 0.5 : 1;
+    const {ringEnds, featEnds} = b.geom, k = b.geom.half ? 0.5 : 1, shut = !close && b.type === 'line' && !!b.closed?.[f];
     let d = '';
     for (let r = f ? featEnds[f - 1] : 0; r < featEnds[f]; r++) {
         const start = r ? ringEnds[r - 1] : 0, end = ringEnds[r];
         // (A flat ring without an offset is read from the tile, with no copy.)
-        if (!off && !P && !G) { d += ringData(b.geom.coords, start * 2, end * 2, k * u, close, box, minSize, tol, cap); continue; }
-        const src = off ? offsetLine(b.geom.coords, start, end, k, off, !!b.closed?.[f]) : b.geom.coords, pts: number[] = [];
+        if (!off && !P && !G) { d += ringData(b.geom.coords, start * 2, end * 2, k * u, close, box, minSize, tol, cap, true, shut); continue; }
+        const src = off ? offsetLine(b.geom.coords, start, end, k, off, shut) : b.geom.coords, pts: number[] = [];
         for (let i = start; i < end; i++) pts.push(src[i * 2] * k, src[i * 2 + 1] * k);
-        const s = ringPath(pts, close, box, u, minSize, tol, cap, P);
+        const s = ringPath(pts, close, box, u, minSize, tol, cap, P, shut);
         d += s;
         if (s) G?.(pts);
     }
@@ -62,18 +63,18 @@ function pathData(b: Batch, f: number, close: boolean, box: number[], u: number,
 }
 
 /** The path data of one ring (tile units), as `pathData` describes it. */
-function ringPath(pts: number[], close: boolean, box: number[], u: number, minSize: number, tol: number, cap?: Cap, P?: (pts: number[], close: boolean) => number[][]): string {
-    if (!P) return ringData(pts, 0, pts.length, u, close, box, minSize, tol, cap);
+function ringPath(pts: number[], close: boolean, box: number[], u: number, minSize: number, tol: number, cap?: Cap, P?: (pts: number[], close: boolean) => number[][], shut = false): string {
+    if (!P) return ringData(pts, 0, pts.length, u, close, box, minSize, tol, cap, true, shut);
     let d = '';
-    for (const q of P(pts, close)) d += ringData(q, 0, q.length, u, close, box, minSize, tol, cap, false);
+    for (const q of P(pts, close)) d += ringData(q, 0, q.length, u, close, box, minSize, tol, cap, false, shut);
     return d;
 }
 
 // The work arrays of `ringData`, which grow to the longest ring. (They hold nothing between two calls.)
 let nx = new Int32Array(0), pv = nx, hv = nx, ar = new Float64Array(0), hk = ar;
 
-/** The path data of the points `q[from..to)` (`x, y` pairs) times `scale`, in path units, as `pathData` describes it. */
-function ringData(q: ArrayLike<number>, from: number, to: number, scale: number, close: boolean, box: number[], minSize: number, tol: number, cap?: Cap, clip = true): string {
+/** The path data of the points `q[from..to)` (`x, y` pairs) times `scale`, in path units, as `pathData` describes it. `shut`: an open ring that ends at its first point gets a `z`. */
+function ringData(q: ArrayLike<number>, from: number, to: number, scale: number, close: boolean, box: number[], minSize: number, tol: number, cap?: Cap, clip = true, shut = false): string {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (let i = from; i < to; i += 2) {
         const x = q[i] * scale, y = q[i + 1] * scale;
@@ -144,8 +145,10 @@ function ringData(q: ArrayLike<number>, from: number, to: number, scale: number,
         } else continue;
         px = x; py = y;
     }
-    if (cap && n >= 2 && !close) cap.e += capEnds(cap, sx, sy, ax, ay, bx, by, px, py, len);
-    return n >= (close ? 3 : 2) ? (close ? ring + 'z' : ring) : '';
+    // (A piece of a ring that the horizon or nearer ground cuts does not end at its first point, and stays open.)
+    shut &&= n > 2 && px === Math.round(q[from] * scale) && py === Math.round(q[from + 1] * scale);
+    if (cap && n >= 2 && !close && !shut) cap.e += capEnds(cap, sx, sy, ax, ay, bx, by, px, py, len);
+    return n >= (close ? 3 : 2) ? (close || shut ? ring + 'z' : ring) : '';
 }
 
 /**
@@ -216,7 +219,10 @@ function tiltPieces(tr: Transform, id: TileID, b: Batch, f: number, scale: numbe
     const {coords, ringEnds, featEnds} = b.geom, k = b.geom.half ? 0.5 : 1, at = tileProjector(tr, id), near = tr.cameraDistance / 10, L = one ? Infinity : per ? per * Math.ceil(32 / per) : 256;
     const p: [number, number, number] = [0, 0, 0], g = tr.globeness, n = 2 ** id.z, c0 = Math.cosh(Math.PI * (1 - 2 * tr.my));
     const by = new Map<number, [number, number, number, number[][]]>(), t: number[] = [];
+    // (`first`: the first piece of the ring with its step and a pixel of the screen along its direction.)
+    let first: [number[], number, number, number] | undefined;
     for (let r = f ? featEnds[f - 1] : 0; r < featEnds[f]; r++) for (let i = r ? ringEnds[r - 1] : 0, last = NaN, s = 0, hold: number[] | null = null; i < ringEnds[r] - 1; i++) {
+        if (!s) first = undefined;
         const x = coords[i * 2] * k, y = coords[i * 2 + 1] * k, dx = coords[i * 2 + 2] * k - x, dy = coords[i * 2 + 3] * k - y, l = Math.hypot(dx, dy);
         t.length = 0; t.push(0);
         if (!l) continue;
@@ -235,12 +241,19 @@ function tiltPieces(tr: Transform, id: TileID, b: Batch, f: number, scale: numbe
                 // (The piece before a joint goes on by a pixel on the screen, so that the soft ends of the two pieces leave no light seam.)
                 if (q !== last && last === last) { const z = by.get(last)![3].at(-1)!, m = z.length; z[m - 2] += ux / A; z[m - 1] += uy / A; }
                 if (q !== last) e[3].push(hold ?? [x + dx * t[j], y + dy * t[j]]);
+                first ??= [e[3].at(-1)!, q, ux / A, uy / A];
                 e[3][e[3].length - 1].push(x + dx * t[j + 1], y + dy * t[j + 1]);
             }
             hold = null;
             e[0] += C * lj; e[1] += A * lj; e[2] += A * A * lj; last = q;
         }
         s += l;
+        // The ring of a polygon goes on from its last piece to its first, so that the corner there has a join (#5313).
+        if (b.closed?.[f] && i === ringEnds[r] - 2 && first && last === last && !per) {
+            const [p, q, px, py] = first, lines = by.get(q)![3], z = by.get(last)![3].at(-1)!, m = z.length;
+            if (z === p || z[m - 2] !== p[0] || z[m - 1] !== p[1]) continue;
+            if (q === last) { z.push(...p.slice(2)); lines.splice(lines.indexOf(p), 1); } else z.push(p[0] + px, p[1] + py);
+        }
     }
     return [...by.values()].map(([c, a, aa, rings]) => {
         if (one) return [r32(c / a / scale), r32(c / a / scale), b.geom, c, a];
@@ -1571,8 +1584,8 @@ export function svgParts(s: SVGScene): SVGParts {
                         const [pat, da, wt, sk, sh] = look(kt, kd);
                         const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${apart ? '' : outline}${own ? '\n' + set : ''}` : sk(col, grp ? 1 : a) + da + (sh ? ` stroke-dashoffset="${num(sh)}"` : '') + (grp ? '' : lc);
                         const cap = dash && fc === 'square' ? {half: wt / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: '', o: sh} : undefined;
-                        // (A solid line without an offset is joined to the lines of its look below: `joins`.)
-                        const d = turn <= 1 && !fill && !dash && !off && !grp && (!pieces || single) ? (gather(key, f), '')
+                        // (A solid line without an offset is joined to the lines of its look below: `joins`. The ring of a polygon has no loose end.)
+                        const d = turn <= 1 && !fill && !dash && !off && !grp && !b.closed?.[f] && (!pieces || single) ? (gather(key, f), '')
                             : pieces && !single ? pathData({...b, geom, closed: b.closed?.slice(f, f + 1)}, 0, fill, box, pu, minSize, tol, cap, off, P) : pathData(b, f, fill, box, pu, minSize, tol, cap, off, P);
                         const add = (k: string, d: string) => { if (!d) return; if (grp) fg += `<path ${k} vector-effect="non-scaling-stroke" d="${d}"/>`; else groups.set(k, (groups.get(k) ?? '') + d); };
                         add(key, d);
