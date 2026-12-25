@@ -380,6 +380,19 @@ try {
         return {waits, red};
     });
     check('browser: a trail that is sent before a map with startOnVisible starts is drawn (#5349)', trails.waits && trails.red > 1000, JSON.stringify(trails));
+    // `MapOverlay` with `{source, id}` of a live point as `lngLat` stays on the point (#5352).
+    const pinned = await page.evaluate(async () => {
+        const {createElement: h} = await import('react'), {MapOverlay} = await import('/dist/react.js'), t = window.trailOf, el = t.box(0), map = {current: null};
+        const root = window.t.mountLazy(el, {ref: map, mapStyle: t.mapStyle, ...t.spec, data: t.first, children: h(MapOverlay, {lngLat: {source: 'bus', id: 1}}, h('b', {id: 'live-pin'}, 'x'))});
+        const x = () => { const r = document.getElementById('live-pin')?.getBoundingClientRect(); return r && r.x + r.width / 2 - el.getBoundingClientRect().x; };
+        const on = lng => t.until(() => map.current?.state.get().idle && Math.abs(x() - map.current.project([lng, 0]).x) < 1);
+        const first = await on(0);
+        root.again({data: t.next});
+        const next = await on(3);
+        root.unmount(); el.remove();
+        return {first, next};
+    });
+    check('browser: a MapOverlay with the source and the id of a live point is on the point, and moves with it (#5352)', pinned.first && pinned.next, JSON.stringify(pinned));
     // An image as a child component: the SVG of its content is a template of the map, and it follows the component.
     const child = await page.evaluate(async () => {
         const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), map = t.map.current._map, add = map.addImage, given = [];

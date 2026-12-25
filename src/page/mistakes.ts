@@ -116,6 +116,7 @@ texts[1139] = (where, near) => `${where}: a layer of this type has no such prope
 texts[1748] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The map draws what it can, but MapLibre GL JS rejects the style. Correct it as the style specification requires.`;
 texts[3830] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The style specification does not allow this, so the map draws what it can. Correct it as the style specification requires.`;
 texts[5361] = (where, operator) => `${where}: "${operator}" is not an operator of an expression, so the map cannot read the value. Write "${nearestOf(operator, operators.split(' '), 1)}".`;
+texts[5352] = (call, sourceId) => `${call}: "lngLat" names the source "${sourceId}", which "sources" does not have with the option "live", so the element is not shown. Write live: {glide: 1000} on that source, or give "lngLat" as [lng, lat].`;
 texts[5350] = (sourceId, id) => `data: the feature "${id}" of the live source "${sourceId}" has another "trail", but the map reads "trail" only when it gets a point for the first time. Send the new position without "trail": the map adds it to the line. To replace the line, remove the point with one update and add it again with the next.`;
 texts[5410] = (layer, before) => `layers: the layer "${layer}" has before: ${before}, but the style has no layer of that type, so the layer goes on top. Write {type: "symbol"} with the type of a layer of the style, or the id of a layer.`;
 texts[5388] = layer => `layers: the layer "${layer}" has the type "custom", which "layers" does not take, so the map does not draw it. Add it in "plugins": plugins: [plugin(map => { map.addLayer(layer); return () => map.removeLayer(layer.id); })], with plugin() of @map-jr/map-jr-gl/maplibre-compat.`;
@@ -744,6 +745,8 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         const o = b as {popup?: boolean; offset?: unknown; occludedOpacity?: number};
         if (a !== 'patch()' && !o.popup && o.offset !== undefined && !Array.isArray(o.offset) && !c.warned.has('214')) { c.warned.add('214'); console.warn(mistake(214, a)); }
         if (a !== 'patch()' && o.popup && o.occludedOpacity !== undefined && !c.warned.has('4104')) { c.warned.add('4104'); console.warn(mistake(4104, a)); }
+        const p = (b as {lngLat?: {source?: string}}).lngLat;
+        if (p && typeof p.source === 'string' && !(c.spec().sources?.[p.source] as {live?: unknown} | undefined)?.live) warn(5352, a, p.source);
         const v = o.occludedOpacity;
         if (v !== undefined && !(typeof v === 'number' && v >= 0 && v <= 1)) warn(14104, a, JSON.stringify(v));
     }

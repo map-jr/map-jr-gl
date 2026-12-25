@@ -117,6 +117,8 @@ export type Command =
     | {type: 'live'; source: string; data: unknown; glide: number; extrapolate?: number; /** `live.trail.positions` (#4361). */ trail?: number; /** When the page made the patch (`Date.now()`): a late delivery does not make the points lag (#4473). */ at?: number}
     /** The center of the camera follows a live point (`follow` of the description, #1870) until a drag, an ease or a jump to a center (`source: null` ends it too). */
     | {type: 'follow'; source: string | null; id?: string | number}
+    /** The live points whose places the engine reports with `places`, for the overlays that stay on them (#5352). */
+    | {type: 'pins'; pins: [string, string | number][]}
     /** The map was removed: free the memory of the GPU. */
     | {type: 'destroy'}
     /** Which requests the page wants to change (see requests.ts), and the page's answer to one question. */
@@ -152,6 +154,8 @@ export type EngineEvent =
     | {type: 'idle'; seq: number}
     /** A drag, an ease or a jump to a center ended the follow of a live point (#1870). */
     | {type: 'followEnd'; source: string; id: string | number}
+    /** Where the frame draws each point of the last command `pins`, `[lng, lat]`, or `null` for one that the data does not have (#5352). */
+    | {type: 'places'; pins: [string, string | number, [number, number] | null][]}
     /** The names of the icons of the style's sprites, with the prefix `<id>:` for a sheet that is not `default`. */
     | {type: 'icons'; names: string[]}
     /** The tiles of a source for the view are all loaded, or are no longer all loaded. */
@@ -1703,7 +1707,7 @@ export class Engine {
             case 'repaint': break;
             // (A frame that a paused engine did not draw is drawn now, once for all the changes.)
             case 'pause': this.paused = c.on; if (this.wants !== this.served) this.repaint(); return;
-            case 'animations': case 'live': case 'follow':
+            case 'animations': case 'live': case 'follow': case 'pins':
                 // (#1870: the code is a part that loads on demand, animate.ts. The commands that come while it loads
                 // wait for it in their order; once it has loaded, a command runs at once, in its order with the camera commands.)
                 if (this.anim) { this.anim.animate.call(this, c); break; }

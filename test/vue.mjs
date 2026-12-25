@@ -669,6 +669,22 @@ try {
         });
         check('browser: a trail that is sent before the map starts is drawn: in Vue while the map code loads, and with startOnVisible in Vue and Svelte (#5349)',
             trails['delayed waits'] && trails['visible waits'] && trails['svelte waits'] && trails.delayed > 1000 && trails.visible > 1000 && trails.svelte > 1000, JSON.stringify(trails));
+        // `MapOverlay` with `{source, id}` of a live point as `lngLat` stays on the point (#5352).
+        const pinned = await p.evaluate(async () => {
+            const {createApp, h, shallowRef} = await import('vue'), {MapJr, MapOverlay} = await import('/dist/vue.js'), t = window.trailOf, el = t.box(0), data = shallowRef(t.first), map = shallowRef(null), warned = [], warn = console.warn;
+            console.warn = (...a) => { warned.push(a.join(' ')); warn(...a); };
+            const app = createApp({render: () => h(MapJr, {ref: map, mapStyle: t.mapStyle, ...t.spec, data: data.value}, () => h(MapOverlay, {lngLat: {source: 'bus', id: 1}}, () => h('b', {id: 'live-pin'}, 'x')))});
+            app.mount(el);
+            const x = () => { const r = document.getElementById('live-pin')?.getBoundingClientRect(); return r && r.x + r.width / 2 - el.getBoundingClientRect().x; };
+            const on = lng => t.until(() => map.value?.state?.get().idle && Math.abs(x() - map.value.project([lng, 0]).x) < 1);
+            const first = await on(0);
+            data.value = t.next;
+            const next = await on(3);
+            console.warn = warn;
+            app.unmount(); el.remove();
+            return {first, next, warned};
+        });
+        check('browser: a MapOverlay with the source and the id of a live point is on the point, and moves with it (#5352)', pinned.first && pinned.next && !pinned.warned.length, JSON.stringify(pinned));
         await p.close();
     }
     // The attachment `{@attach mapJr(…)}` in a compiled Svelte component. Svelte runs it again for each new description:

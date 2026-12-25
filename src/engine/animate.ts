@@ -48,10 +48,11 @@ function liveAt(p: LiveState, now: number): LiveAt {
  * repeat), `animStarts` (when each one started, by its JSON), `live` (the live points by source and id) and `followed`
  * (the live point, source and id, that the center of the camera follows until the camera is moved in another way).
  */
-export function animate(this: any, c: Extract<Command, {type: 'animations' | 'live' | 'follow'}>) {
+export function animate(this: any, c: Extract<Command, {type: 'animations' | 'live' | 'follow' | 'pins'}>) {
     this.anims ??= [];
     this.live ??= new Map();
     if (c.type === 'animations') { this.anims = c.list; this.animHidden = !!c.hidden; restyle.call(this); }
+    else if (c.type === 'pins') { this.pins = c.pins; this.pinned = undefined; }
     else if (c.type === 'live') {
         // (The number of positions of the trail is known before `setLive`, which checks the layers of a source that becomes live.
         // At most 10,000: the owner's decision of 2026-12-12 in #4361.)
@@ -225,6 +226,14 @@ export function liveFrame(this: any, clockAt: number, tr: Transform, items?: Map
             items.set(source, lines);
             if (ground && !raisedTrails(this.layers, source)) drape(source, lines, boxes, ground, translated.call(this, source, this.pictureZoom || tr.zoom));
         }
+    }
+    // (The places of the overlays that stay on a live point, when one has changed: #5352.)
+    if (this.pins) {
+        const pins = (this.pins as [string, string | number][]).map(([source, id]) => {
+            const p = (this.live as Map<string, Map<string | number, LiveState>>).get(source)?.get(id), at = p && liveAt(p, clockAt);
+            return [source, id, at ? [lngFromMerc(at.x), latFromMerc(at.y)] : null] as [string, string | number, [number, number] | null];
+        }), text = JSON.stringify(pins);
+        if (text !== this.pinned) { this.pinned = text; this.emit({type: 'places', pins}); }
     }
     return [live, playing];
 }

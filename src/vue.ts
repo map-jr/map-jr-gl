@@ -107,8 +107,11 @@ function kept<T, S extends unknown[] = any[]>(sources: {[K in keyof S]: () => S[
 export const MapOverlay = defineComponent({
     name: 'MapOverlay',
     props: {
-        /** The position of the content, `[lng, lat]`. */
-        lngLat: {type: Array as unknown as PropType<Position>, required: true},
+        /**
+         * The position of the content, `[lng, lat]`, or `{source, id}` of a live point. With a live point, the content stays on the point
+         * while it moves, and it is hidden while the data does not have the point. It cannot be dragged then.
+         */
+        lngLat: {type: [Array, Object] as unknown as PropType<OverlayOptions['lngLat']>, required: true},
         /**
          * The part of the content that is at the position: `'center'`, `'bottom'`, `'top-left'` and the other sides and corners.
          * Without `anchor`, a marker takes `'center'`, and a popup chooses its anchor each time it moves: `'top'` near the top
@@ -161,7 +164,7 @@ export const MapOverlay = defineComponent({
     setup(props, {slots, emit, attrs}) {
         const host = useMapInstance(), el = shallowRef<HTMLElement | null>(null), shown = shallowRef(false), bare = inject(BARE, false);
         let overlay: Overlay | null = null;
-        const options = (): OverlayOptions => ({lngLat: [props.lngLat[0], props.lngLat[1]], anchor: props.anchor, offset: Array.isArray(props.offset) ? [props.offset[0], props.offset[1]] : props.offset, popup: props.popup, onClose: props.onClose, closeButton: props.closeButton, closeOnClick: props.closeOnClick,
+        const options = (): OverlayOptions => ({lngLat: 'source' in props.lngLat ? {source: props.lngLat.source, id: props.lngLat.id} : [props.lngLat[0], props.lngLat[1]], anchor: props.anchor, offset: Array.isArray(props.offset) ? [props.offset[0], props.offset[1]] : props.offset, popup: props.popup, onClose: props.onClose, closeButton: props.closeButton, closeOnClick: props.closeOnClick,
             draggable: props.draggable, occludedOpacity: props.occludedOpacity, onDragStart: p => emit('dragstart', p), onDrag: p => emit('drag', p), onDragEnd: p => emit('dragend', p)});
         // The map starts after this component is there, so the element is put on the map when the two exist.
         watch([host, el, options], ([map, element, o]) => {

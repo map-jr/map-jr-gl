@@ -687,10 +687,20 @@ export interface SourceState {
     loaded: boolean;
 }
 
+/** A point of a GeoJSON source with the option `live`, by the id of the source and the `id` of the feature. */
+export interface LivePointRef {
+    /** The id of the source. */
+    source: string;
+    /** The `id` of the feature in the data of the source. */
+    id: string | number;
+}
 /** Where an element of the page is on the map, for `overlay`. */
 export interface OverlayOptions {
-    /** The position of the element, `[lng, lat]`. */
-    lngLat: Position;
+    /**
+     * The position of the element, `[lng, lat]`, or `{source, id}` of a live point. With a live point, the element stays on the point
+     * while it moves, and it is hidden while the data does not have the point. It cannot be dragged then.
+     */
+    lngLat: Position | LivePointRef;
     /**
      * The part of the element that is at the position: `'center'`, `'bottom'`, `'top-left'` and the other sides and corners.
      * Without `anchor`, a marker takes `'center'`, and a popup chooses its anchor each time it moves: `'top'` near the top
@@ -749,7 +759,7 @@ export interface MapOverlay {
      * other options. `anchor`, `popup` or `draggable` set to `undefined` returns to its default. Another option set to
      * `undefined` is removed, except `lngLat`, which keeps the position. After `remove`, `patch` has no effect.
      */
-    patch(options: Partial<Omit<OverlayOptions, 'lngLat'>> & {lngLat?: Position}): void;
+    patch(options: Partial<Omit<OverlayOptions, 'lngLat'>> & {lngLat?: OverlayOptions['lngLat']}): void;
     /** Removes the element from the map. */
     remove(): void;
 }
@@ -2092,15 +2102,28 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         overlay(element, o) {
             check(1647, 'overlay()', o);
             let now = o;
+            // (An overlay on a live point, #5352: the engine reports the place that each frame draws, and before the first report it is that of the
+            // last data. `at` is the last place, or nothing while the data does not have the point: the element is then not on the page.)
+            let at: Position | null | undefined, unpin: (() => void) | undefined;
+            const live = () => { const p = now.lngLat; return p && 'source' in p ? p : undefined; };
+            const pin = () => {
+                unpin?.();
+                const p = live();
+                at = p && map._livePlace(p.source, p.id);
+                unpin = p && map._pin(p.source, p.id, place => { at = place; if (made) put(made); });
+            };
+            const put = <T extends Marker | Popup>(m: T): T => { if (live() && !at) m._hide(); else m.setLngLat(live() ? at! : now.lngLat as Position); return m; };
             const make = () => {
                 if (!now.popup) {
-                    const m = new Marker({element, anchor: now.anchor, offset: Array.isArray(now.offset) ? now.offset : undefined, draggable: now.draggable, opacityWhenCovered: now.occludedOpacity}).setLngLat(now.lngLat).addTo(map);
+                    const m = new Marker({element, anchor: now.anchor, offset: Array.isArray(now.offset) ? now.offset : undefined, draggable: now.draggable && !live(), opacityWhenCovered: now.occludedOpacity});
+                    put(m).addTo(map);
                     // (The callbacks of the latest options run, so that a framework can pass a new function each render.)
-                    const at = (): [number, number] => { const p = m.getLngLat(); return [p.lng, p.lat]; };
-                    m.on('dragstart', () => now.onDragStart?.(at())); m.on('drag', () => now.onDrag?.(at())); m.on('dragend', () => now.onDragEnd?.(at()));
+                    const where = (): [number, number] => { const p = m.getLngLat(); return [p.lng, p.lat]; };
+                    m.on('dragstart', () => now.onDragStart?.(where())); m.on('drag', () => now.onDrag?.(where())); m.on('dragend', () => now.onDragEnd?.(where()));
                     return m;
                 }
-                const p = new GlassPopup({anchor: now.anchor, offset: now.offset, closeButton: now.closeButton ?? !!now.onClose, closeOnClick: !!now.closeOnClick}).setLngLat(now.lngLat).setDOMContent(element).addTo(map);
+                const p = new GlassPopup({anchor: now.anchor, offset: now.offset, closeButton: now.closeButton ?? !!now.onClose, closeOnClick: !!now.closeOnClick});
+                put(p).setDOMContent(element).addTo(map);
                 // (`destroy()` closes the popup with the map. That is not the user's close, so `onClose` does not run.)
                 p.on('close', () => { if (alive && made === p) now.onClose?.(); });
                 // (Escape or the button then returns the focus to the element that had it, else to the map.)
@@ -2108,23 +2131,25 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
                 if (performance.now() - keyAt < 1000) { if (active && box.contains(active)) p.opener = active; p.focusFirst(); }
                 return p;
             };
+            pin();
             let made: Marker | Popup | null = make();
             const set = (next: OverlayOptions) => {
                 const again = !!next.popup !== !!now.popup || next.anchor !== now.anchor || JSON.stringify(next.offset) !== JSON.stringify(now.offset) || (next.closeButton ?? !!next.onClose) !== (now.closeButton ?? !!now.onClose) || !!next.closeOnClick !== !!now.closeOnClick;
                 // (Only a new position moves the element: a render during or after a drag that passes the same
                 // `lngLat` again leaves it where the user put it.)
-                const moved = String(next.lngLat) !== String(now.lngLat);
+                const moved = JSON.stringify(next.lngLat) !== JSON.stringify(now.lngLat);
                 now = next;
                 if (!made) return;
+                if (moved) pin();
                 if (again) { const old = made; made = null; old.remove(); made = make(); return; }
-                if (made instanceof Marker) made.setDraggable(!!next.draggable).setOpacity(undefined, next.occludedOpacity ?? 0.2);
-                if (moved) made.setLngLat(next.lngLat);
+                if (made instanceof Marker) made.setDraggable(!!next.draggable && !live()).setOpacity(undefined, next.occludedOpacity ?? 0.2);
+                if (moved) put(made);
             };
             const overlay: MapOverlay = {
                 update(next) { check(1647, 'update()', next); set(next); },
                 // (An explicit `lngLat: undefined` keeps the position: the element cannot be placed without one.)
                 patch(part) { check(1647, 'patch()', part); set({...now, ...part, lngLat: part?.lngLat ?? now.lngLat}); },
-                remove() { const old = made; made = null; old?.remove(); },
+                remove() { const old = made; made = null; unpin?.(); old?.remove(); },
             };
             return overlay;
         },

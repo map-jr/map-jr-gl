@@ -4216,6 +4216,54 @@ for (const renderer of renderers) {
             trailGround.green[0] > trailGround.red[0] * 0.8 && Math.abs(trailGround.green[2] - trailGround.red[2]) <= 2 && trailGround.green[1] >= trailGround.blue[1] && trailGround.green[1] <= trailGround.blue[2] + 2,
             JSON.stringify(trailGround));
         }
+        // An overlay whose `lngLat` is `{source, id}` of a live point (#5352): it is on the drawn point in each frame of a glide, goes off the
+        // page when the point leaves the data, and comes back with it. (On the main thread, `render` comes in the task of the frame, so
+        // the canvas and the element are read together. The reports of a worker come later: there the overlay must pass places on the way.)
+        const onLive = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:200px'}));
+            const said = [], log = console.warn;
+            console.warn = (...a) => { const m = a.join(' '); if (/E5352 /.test(m)) said.push(m); else log(...a); };
+            const van = (lng, id = 7) => ({vans: {type: 'Feature', id, properties: {}, geometry: {type: 'Point', coordinates: [lng, 0]}}});
+            const host = t.lib.createMap(el, {renderer, attribution: false, initialView: {center: [0, 0], zoom: 3}, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                sources: {vans: {type: 'geojson', live: {glide: 1500}}, still: {type: 'geojson'}}, data: {...van(-14), still: van(0).vans}, layers: [{id: 'v', type: 'circle', source: 'vans', paint: {'circle-radius': 8, 'circle-color': '#00f'}}]});
+            const mark = Object.assign(document.createElement('i'), {style: 'display:block;width:10px;height:10px'}), x = () => { const r = mark.getBoundingClientRect(); return r.x + 5; };
+            const until = async get => { for (let i = 0; i < 200 && !get(); i++) await new Promise(r => setTimeout(r, 50)); return !!get(); };
+            const overlay = host.overlay(mark, {lngLat: {source: 'vans', id: 7}, draggable: true});
+            await t.idle(host);
+            const goal = lng => host.project([lng, 0]).x, atStart = await until(() => Math.abs(x() - goal(-14)) < 0.5);
+            const c = document.createElement('canvas').getContext('2d', {willReadFrequently: true}), gaps = [], way = new Set();
+            const off = host.listen('render', () => {
+                way.add(Math.round(x()));
+                if (renderer !== 'main') return;
+                const canvas = el.querySelector('canvas');
+                Object.assign(c.canvas, {width: canvas.width, height: 1});
+                c.drawImage(canvas, 0, -Math.round(canvas.height / 2));
+                const d = c.getImageData(0, 0, canvas.width, 1).data;
+                let sum = 0, n = 0;
+                for (let i = 0; i < canvas.width; i++) if (d[i * 4] < 60 && d[i * 4 + 2] > 200) { sum += i + 0.5; n++; }
+                if (n) gaps.push(Math.abs(sum / n * 400 / canvas.width - x()));
+            });
+            host.patch({data: van(14)});
+            const atEnd = await until(() => Math.abs(x() - goal(14)) < 0.5);
+            off();
+            const between = [...way].filter(v => v > goal(-14) + 5 && v < goal(14) - 5).length;
+            host.patch({data: van(0, 8)});
+            const gone = await until(() => !mark.isConnected);
+            host.patch({data: van(5)});
+            const back = await until(() => mark.isConnected && Math.abs(x() - goal(5)) < 0.5);
+            overlay.patch({lngLat: [-5, 0]});
+            const fixed = Math.abs(x() - goal(-5)) < 0.5;
+            host.patch({data: van(9)});
+            await new Promise(r => setTimeout(r, 300));
+            const stays = Math.abs(x() - goal(-5)) < 0.5;
+            overlay.patch({lngLat: {source: 'still', id: 7}});
+            await until(() => said.length);
+            console.warn = log;
+            host.destroy(); el.remove();
+            return {atStart, atEnd, frames: gaps.length, worst: Math.max(0, ...gaps), between, gone, back, fixed, stays, said};
+        }, renderer);
+        check(`[${renderer}] an overlay on a live point stays on it while it glides, is off the page while the data does not have it, and goes to a position (#5352)`,
+            onLive.atStart && onLive.atEnd && onLive.between > 2 && (renderer !== 'main' || onLive.frames > 2 && onLive.worst < 1.5) && onLive.gone && onLive.back && onLive.fixed && onLive.stays && onLive.said.length === 1, JSON.stringify(onLive));
         // Another `trail` for a live point that the map has gives one message, and the same `trail` with each update gives none (#5350).
         const trailAgain = await page.evaluate(async renderer => {
             const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'})), said = [], log = console.warn;

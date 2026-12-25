@@ -974,7 +974,7 @@ A popup with a close button closes on the Escape key while the keyboard focus is
 <!-- ref:OverlayOptions:start -->
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `lngLat` **required** | `Position` | | The position of the element, `[lng, lat]`. |
+| `lngLat` **required** | `Position \| LivePointRef` | | The position of the element, `[lng, lat]`, or `{source, id}` of a live point. |
 | `anchor` | `Anchor` | `'center'` for a marker, and above the position for a popup that has the space | The part of the element that is at the position: `'center'`, `'bottom'`, `'top-left'` and the other sides and corners. |
 | `offset` | `PopupOffset` | | A distance in CSS pixels from the position, to the right and down. |
 | `popup` | `boolean` | `false` | Whether the element is shown in a box with a tip that points to the position (a popup). |
@@ -993,13 +993,15 @@ to one number, such as `offset: 16`. For a marker, `offset` is `[x, y]`.
 
 A click on the map does not close a popup unless you set `closeOnClick`.
 
+With `lngLat: {source: 'vans', id: 7}`, the element stays on a [live point](../guide/animation.md) while the point moves.
+
 ### `MapOverlay`
 
 <!-- ref:MapOverlay:start -->
 | Name | Type | Description |
 |---|---|---|
 | `update` | `(options: `[`OverlayOptions`](#overlayoptions)`) => void` | Replaces all options of the overlay with `options`. |
-| `patch` | `(options: Partial<Omit<`[`OverlayOptions`](#overlayoptions)`, 'lngLat'>> & {lngLat?: Position}) => void` | Changes only the options that `options` has, for example `patch({lngLat: [2.35, 48.86]})` to move a popup and keep its other options. |
+| `patch` | `(options: Partial<Omit<`[`OverlayOptions`](#overlayoptions)`, 'lngLat'>> & {lngLat?: `[`OverlayOptions`](#overlayoptions)`['lngLat']}) => void` | Changes only the options that `options` has, for example `patch({lngLat: [2.35, 48.86]})` to move a popup and keep its other options. |
 | `remove` | `() => void` | Removes the element from the map. |
 <!-- ref:MapOverlay:end -->
 

@@ -2902,6 +2902,14 @@ Map: the option glyphs was removed and has no effect; the map loads the glyph fi
 The canvas source "<id>": the canvas is <width> × <height> pixels. Give it a width and a height above 0.
 ```
 
+## E5352
+
+`Warning` `Main API` `Development build only`
+
+```text
+<call>: "lngLat" names the source "<source id>", which "sources" does not have with the option "live", so the element is not shown. Write live: {glide: 1000} on that source, or give "lngLat" as [lng, lat].
+```
+
 ## E11452
 
 `Error` `Both entries`
