@@ -1666,12 +1666,14 @@ export class Map {
         // `elevation` gives the center its height, as `setCenterElevation` does (MapLibre GL JS applies it after the jump).
         const elevation = this.heldFrom(o.elevation);
         this.eased = undefined;
-        this.post({type: 'jump', center: o.center && toLngLat(o.center), zoom: o.zoom, bearing: o.bearing, pitch: o.pitch, roll: o.roll, padding, elevation, ...this.dragging && {gesture: true}});
+        this.post({type: 'jump', center: o.center && toLngLat(o.center), zoom: o.zoom, bearing: o.bearing, pitch: o.pitch, roll: o.roll, padding, elevation, tell: this._tell || undefined, ...this.dragging && {gesture: true}});
         this.jumped = this.seq;
         // (A drag goes on from the new camera, as in MapLibre GL JS: the ground that it held before does not put the camera back, #2140.)
         this.held = null;
         return this;
     }
+    /** @internal True during `moveTo` of the main API: a jump to the view that the map has fires the events of a move too, as in MapLibre GL JS. */
+    _tell = false;
     /** True while the host applies a change of `padding` or `centerElevation` during a move, which goes on (#5339). */
     protected onward = false;
     /** The last padding that the host sent during a move: `tr.padding` goes to it with the move. */

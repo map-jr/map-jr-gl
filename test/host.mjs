@@ -14066,6 +14066,29 @@ for (const renderer of renderers) {
             return out.join();
         });
         check(`[${renderer}] a map with interactive: false is not a stop of the Tab key, in both entries, as in MapLibre GL JS (#5321)`, tab === '-1,0,-1,0,-1', tab);
+        // MapLibre GL JS fires the events of a move also for a jump that changes nothing.
+        const same = await page.evaluate(async () => {
+            const out = {}, view = {center: [10, 20], zoom: 3};
+            for (const [name, more] of [['alone', {}], ['with a plugin', {plugins: [s.compat.plugin(() => {})]}]]) {
+                const host = await s.make(more), events = [];
+                for (const type of ['movestart', 'moveend']) host.listen(type, () => events.push(type));
+                host.moveTo(view);
+                const ended = await Promise.race([host.once('moveend').then(() => true), new Promise(r => setTimeout(r, 3000, false))]);
+                await host.once('idle');
+                out[name] = {ended, events: events.join(), moving: host.state.get().moving};
+                // (A move that ends another one: `once` waits for the end of the new one.)
+                host.moveTo({zoom: 4, duration: 5000}); await new Promise(r => setTimeout(r, 200));
+                host.moveTo({...view, duration: 300}); const from = performance.now(); await host.once('moveend'); out[name].waited = performance.now() - from > 150; await host.once('idle');
+                // (A change of the description is not a call of `moveTo`.)
+                events.length = 0;
+                host.update({style: s.style, ...more, view: {...view, bearing: 0, pitch: 0}});
+                await new Promise(r => setTimeout(r, 300));
+                out[name].update = events.join();
+            }
+            return out;
+        });
+        check(`[${renderer}] moveTo() to the view that the map has fires movestart and moveend, so once('moveend') resolves (#5321)`,
+            Object.values(same).every(o => o.ended && o.events === 'movestart,moveend' && !o.moving && o.waited && !o.update), JSON.stringify(same));
     } catch (e) { check(`[${renderer}] the checks of a story map were completed (#5321)`, false, String(e.message).split('\n')[0]); }
     finally { await phone.close(); }
 }

@@ -1514,7 +1514,9 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     map._cameraSet = () => moved(state.get().moving);
     map.on('movestart', () => { early = false; fresh = true; moved(true); });
     map.on('move', () => moved(true));
-    map.on('moveend', () => { early = false; moved(false); });
+    // (With `plugins`, a jump fires its events during the call of `moveTo`: `once('moveend')` in the same task still gets its end.)
+    let justEnded: unknown;
+    map.on('moveend', e => { early = false; if (map._tell) { justEnded = e; queueMicrotask(() => { justEnded = undefined; }); } moved(false); });
     map.on('resize', () => { if (!state.get().loaded) state.set({firstViewZoom: map.firstViewZoom}); moved(state.get().moving); });
     // The first view is reported once, after `createMap` has returned, unless a move has reported a view before (#1135).
     queueMicrotask(() => {
@@ -1942,7 +1944,10 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         check(4114, name + '()', preload);
         // (A jump with `preload` is an ease of 1 ms, which the engine holds until the tiles arrive; see `easeTo` of map.ts.)
         map.preloadMs = preload === true ? 1000 : typeof preload === 'number' && preload > 0 ? preload : undefined;
+        map._tell = name === 'moveTo';
         if (fly) map.flyTo({...view, duration, ...(fly === true ? {} : fly)}); else if (duration || map.preloadMs) map.easeTo({...view, duration: duration || 0}); else map.jumpTo(view);
+        map._tell = false;
+        if (map.animating()) justEnded = undefined; // (the end of the move before)
         if (name === 'moveTo') map._ends(() => aim(target, name));
         // (An animation is sent: the state says `moving` now, and not at the report of the engine, which can be late.)
         // (A jump, or an ease that reduced motion made a jump, is sent too: the state says `idle: false` from the call until the engine reports `idle`, #4538.)
@@ -2172,6 +2177,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
                 // (A map that has not drawn its last change is not idle: that change can be new data, a feature state or a new size of the container.)
                 if (type === 'idle' && state.get().idle) { map._still(true); busy(); }
                 if (type === 'load' && state.get().loaded || type === 'idle' && state.get().idle && map._shows) return resolve({type, target: host});
+                if (type === 'moveend' && justEnded) return resolve(hostEvent(justEnded));
                 // (A hidden page draws for a call that waits for `idle`, #4915.)
                 const idle = type === 'idle' ? 1 : 0;
                 const fn = (event: any) => { map.off(type, fn); map._wait(-idle); waiting.delete(drop); resolve(hostEvent(event)); };
