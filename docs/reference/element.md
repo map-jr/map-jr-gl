@@ -8,7 +8,7 @@ frameworks that support custom elements. See [Quick start](../guide/getting-star
 <meta charset="utf-8" />
 <script
   type="module"
-  src="https://unpkg.com/@map-jr/map-jr-gl/dist/element.js"
+  src="https://unpkg.com/@map-jr/map-jr-gl@0.17.0/dist/element.js"
 ></script>
 
 <map-jr
@@ -26,6 +26,29 @@ In an app with a bundler, import the entry once:
 ```js
 import '@map-jr/map-jr-gl/element';
 ```
+
+On a page without a bundler, add an import map before the first module script. Then code that imports from
+`@map-jr/map-jr-gl`, such as the examples, also runs there:
+
+```html
+<script type="importmap">
+  {
+    "imports": {
+      "@map-jr/map-jr-gl":
+        "https://unpkg.com/@map-jr/map-jr-gl@0.17.0/dist/map-jr-gl.js",
+      "@map-jr/map-jr-gl/element":
+        "https://unpkg.com/@map-jr/map-jr-gl@0.17.0/dist/element.js",
+      "@map-jr/map-jr-gl/controls":
+        "https://unpkg.com/@map-jr/map-jr-gl@0.17.0/dist/controls.js"
+    }
+  }
+</script>
+```
+
+While you develop, load `element.dev.js` instead of `element.js` to see warnings about mistakes in the console.
+
+If a template engine writes your page, put a script that contains `{{color}}` into a file of its own, because the engine
+replaces the braces.
 
 The element is the container of the map, so set a height for it. Your CSS also applies to the controls and popups,
 because the element has no shadow root.
@@ -76,6 +99,7 @@ field.
   `globalState`.
 - **View and movement:** `initialView`, `view`, `maxBounds`, `animations`, `follow` and `transition`.
 - **Look and controls:** `terrain`, `sky`, `light`, `controls`, `plugins` and `locale`.
+- **The object form of an attribute:** `padding`, `projection`, `interactive` and `attribution`.
 - **Requests:** `transformRequest`.
 
 See [The description](description.md) for each field.
@@ -113,6 +137,9 @@ document.body.append(el);
 ```
 
 To change the data or the layers later, set a new object or list. A change inside the old object has no effect.
+
+Set `attribution`, `hash`, `renderer`, `fontFamily` and `antialias` before the import of the element. A later change has no
+effect.
 
 The element also has these properties:
 
@@ -152,7 +179,7 @@ The element also has these properties:
 ></map-jr>
 <p id="where"></p>
 <script type="module">
-  import 'https://unpkg.com/@map-jr/map-jr-gl/dist/element.js';
+  import 'https://unpkg.com/@map-jr/map-jr-gl@0.17.0/dist/element.js';
 
   const el = document.getElementById('map');
   const where = document.getElementById('where');
@@ -181,7 +208,7 @@ To place your own HTML on the map, call [`overlay`](map.md#overlay) of the map:
   style="height: 400px"
 ></map-jr>
 <script type="module">
-  import 'https://unpkg.com/@map-jr/map-jr-gl/dist/element.js';
+  import 'https://unpkg.com/@map-jr/map-jr-gl@0.17.0/dist/element.js';
 
   const element = document.getElementById('office-map');
   element.addEventListener('map-ready', event => {
