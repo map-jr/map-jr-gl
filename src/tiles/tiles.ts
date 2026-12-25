@@ -245,16 +245,11 @@ export class TileBuilder {
         const wait = this.crsWaits.get(m[1]);
         if (wait) await wait;
         // A gradient along a line needs to know how far along the whole line each piece of it is.
-<<<<<<< HEAD
-        const lines = this.bySource.get(m[1])?.filter(l => l.type === 'line') ?? [];
+        const lines = this.bySource.get(m[1])?.filter(l => l.type === 'line') ?? [], metrics = lines.some(l => l.ramp);
         // (An offset of more than 8 pixels, or one that can change with the feature or the zoom, needs a larger buffer. `layerRules` has the same test.)
         const far = lines.some(({p: {offset: o}}) => o.dd || o.zoom || Math.abs(o.eval(0)) > 8);
-        return g.sliceGeoJSON(this.geojson.get(m[1]) ?? [], +m[2], +m[3], +m[4], lines.some(l => l.ramp), far);
-=======
-        const metrics = this.bySource.get(m[1])?.some(l => l.type === 'line' && l.ramp) ?? false;
-        const data = this.geojson.get(m[1]) ?? NO_DATA, cut = () => g.sliceGeoJSON(data, +m[2], +m[3], +m[4], metrics);
-        return kept ? this.entry(url + (metrics ? '?' : ''), data, cut) : cut();
->>>>>>> origin/bundle/performance
+        const data = this.geojson.get(m[1]) ?? NO_DATA, cut = () => g.sliceGeoJSON(data, +m[2], +m[3], +m[4], metrics, far);
+        return kept ? this.entry(url + (metrics ? '?' : '') + (far ? '!' : ''), data, cut) : cut();
     }
     private fetchFn: typeof fetch;
     /** The PMTiles archives of this builder, which belongs to one map or one render. */
