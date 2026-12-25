@@ -72,7 +72,7 @@ library is compared with.
   every face of a building, as in MapLibre GL JS 6.23 ([#5280]). See [`light`](docs/reference/description.md#light).
 - Both entries, styles: `fill-extrusion-ambient-occlusion-wall-intensity` and
   `fill-extrusion-ambient-occlusion-wall-radius` darken the foot of the walls of buildings, as in MapLibre GL JS 6.23
-  ([#TODO-5192]).
+  ([#5287]).
 - Both entries, styles: the filter of a symbol layer can read `['distance-from-camera']`, as in MapLibre GL JS 6.23.
   For example, `['<=', ['distance-from-camera'], 1.5]` hides the labels that are more than 1.5 times as far from the
   camera as the center of the map ([#5281]).
@@ -196,7 +196,7 @@ library is compared with.
 [#5281]: https://github.com/map-jr/map-jr-gl/pull/5281
 [#5282]: https://github.com/map-jr/map-jr-gl/pull/5282
 [#5284]: https://github.com/map-jr/map-jr-gl/pull/5284
-[#TODO-5192]: https://github.com/map-jr/map-jr-gl/pull/TODO
+[#5287]: https://github.com/map-jr/map-jr-gl/pull/5287
 
 ## 0.16.0 (2026-12-21)
 
