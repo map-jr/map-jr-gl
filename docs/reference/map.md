@@ -730,7 +730,8 @@ To get all points of a cluster, set `limit` to `Infinity`.
 
 ## `moveTo`
 
-`moveTo` moves the camera to a center and zoom, or to a box. The map keeps each value that you leave out.
+`moveTo` moves the camera to a center and zoom, or to a box. The map keeps each value that you leave out,
+except that `bounds` turns the map to north unless you set `bearing`.
 
 <!-- ref:MapInstance.moveTo:start -->
 ```ts
