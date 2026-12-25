@@ -485,7 +485,7 @@ One difference stays: `extend()` replaces the corners of the bounds with new `Ln
 ### Events
 
 - **MapLibre GL JS:** Event classes.
-- **This library:** Simple objects with `type`, `target`, `point` and `lngLat`. `point` (and each of `points` of touch events) is a `Point`, as is the result of `project()`.
+- **This library:** Simple objects with `type`, `target`, `point` and `lngLat`. `point` (and each of `points` of touch events) is a `Point`, as is the result of `project()`. The `originalEvent` of a touch event is a `PointerEvent` with the lists `touches`, `targetTouches` and `changedTouches` of a `TouchEvent`, as arrays, and each finger that moves fires its own `touchmove`.
 
 ### `drag` events with the worker renderer
 
