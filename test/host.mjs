@@ -12210,6 +12210,46 @@ for (const renderer of renderers) for (const [name, host, meta] of [['the same o
     } catch (e) { check('the test of the overview of a failed tile was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// #5429: the tiles that failed are requested at once when the page gets the event `online`, and not at their next try, except those
+// whose server gave the time of the next try (`Retry-After`). A map without failed tiles does nothing.
+for (const renderer of renderers) {
+    const page = await browser.newPage({viewport: {width: 600, height: 400}});
+    try {
+        let mode = 'down';
+        const asked = [];
+        await page.context().route('**/online-5429/**', route => {
+            const kind = new URL(route.request().url()).pathname.split('/')[2];
+            asked.push(kind);
+            if (mode === 'down') return (kind === 'later' ? route.fulfill({status: 503, headers: {'retry-after': '600'}, body: ''}) : route.abort('connectionreset')).catch(() => {});
+            return route.fulfill({contentType: 'image/png', body: solidPNG(256, [255, 0, 0])}).catch(() => {});
+        });
+        await page.goto(`${origin}/bench`);
+        await page.evaluate(async renderer => {
+            const lib = await import('/dist/map-jr-gl.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:99'}));
+            const src = kind => ({type: 'raster', tileSize: 256, tiles: [`${location.origin}/online-5429/${kind}/{z}/{x}/{y}.png`]});
+            window.idles = 0;
+            window.host = lib.createMap(el, {style: {version: 8, sources: {soon: src('soon'), later: src('later')}, layers: [{id: 'soon', type: 'raster', source: 'soon'}, {id: 'later', type: 'raster', source: 'later', paint: {'raster-opacity': 0.01}}]}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false, onError: () => {}});
+            window.host.listen('idle', () => window.idles++);
+        }, renderer);
+        // (The quick tries of a tile end after about 3.5 s. The next one is 15 s later.)
+        for (let last = -1, still = 0; still < 25; await new Promise(r => setTimeout(r, 100))) { still = asked.length === last ? still + 1 : 0; last = asked.length; }
+        const failed = asked.splice(0);
+        mode = 'up';
+        await page.evaluate(() => window.dispatchEvent(new Event('online')));
+        const start = Date.now();
+        while (Date.now() - start < 5000 && !asked.length) await new Promise(r => setTimeout(r, 20));
+        const after = Date.now() - start;
+        await page.waitForFunction(() => window.host.state.get().sources.soon?.loaded, null, {timeout: 5000}).catch(() => {});
+        await new Promise(r => setTimeout(r, 1000));
+        const again = asked.splice(0), idles = await page.evaluate(() => window.idles);
+        await page.evaluate(async () => { window.dispatchEvent(new Event('online')); await new Promise(r => setTimeout(r, 500)); });
+        const quiet = asked.length === 0 && await page.evaluate(() => window.idles) === idles;
+        check(`[${renderer}] the event online requests the tiles that failed at once, without those with a Retry-After (#5429)`,
+            new Set(failed.filter(k => k === 'soon')).size === 1 && failed.includes('later') && after < 5000 && again.length > 0 && again.every(k => k === 'soon') && quiet, JSON.stringify({failed: failed.length, after, again, quiet}));
+        await page.evaluate(() => window.host.destroy());
+    } catch (e) { check(`[${renderer}] the test of the event online was completed (#5429)`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // A tile whose first four requests fail is requested again every 15 s in the background, while the view still needs it
 // (#686). Two pages run at the same time, so that the check waits for 15 s once.
 // - On the first, every request of the tile at the center fails, so its overview stands in for it, and the first four
