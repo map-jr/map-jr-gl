@@ -2373,7 +2373,7 @@ export class Map {
     /** Turns 3D terrain on (`{source, exaggeration}`, naming a raster-dem source) or off (`null`). */
     setTerrain(terrain: {source: string; exaggeration?: number} | null) {
         // (Without terrain the positions on this thread are flat at once, before the engine answers.)
-        if (!terrain) { this.tr.heightAt = undefined; if (!this.centreHeld) this.tr.elevation = 0; }
+        if (!terrain) { this.tr.heightAt = this.tr.groundRange = undefined; if (!this.centreHeld) this.tr.elevation = 0; }
         return this.editStyle(s => { if (terrain) s.terrain = terrain; else delete s.terrain; this.fire('terrain', {terrain}); });
     }
     /** Returns the `terrain` of the style, or `null` when the map has no 3D terrain. */

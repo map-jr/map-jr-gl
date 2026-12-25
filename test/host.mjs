@@ -4305,6 +4305,29 @@ for (const renderer of renderers) {
         const apart = (a, b) => a && b ? Math.hypot(a[0] - b[0], a[1] - b[1]) : Infinity;
         check(`[${renderer}] follow puts a point of a source with heightMode at the center on globe and vertical-perspective, and its end moves nothing (#5340)`,
             Object.values(followGlobe).every(({followed: f, after: a, said, height}) => apart(f.red, [300, 200]) < 3 && apart(a.red, f.red) < 2 && apart(a.blue, f.blue) < 2.5 && apart(f.blue, said) < 2 && f.trail?.[0] < 290 && Math.abs(height) < 1), JSON.stringify(followGlobe));
+        // The description takes 3D terrain away on the globe (#5340): project() has the ground at sea level at once, and not at the
+        // height of the last terrain: the place at the center of the view stays there.
+        const groundName = `[${renderer}] globe: project() right after the terrain goes has the ground at sea level (#5340)`;
+        if (!drawsInWorker) skip(groundName, noWorkerRender);
+        else {
+            const flattened = await page.evaluate(async renderer => {
+                const t = window.t, c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
+                g.fillStyle = 'rgb(143,160,0)'; g.fillRect(0, 0, 256, 256); // 4000 m in the terrarium encoding
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+                const host = t.lib.createMap(el, {renderer, attribution: false, initialView: {center: [10, 45], zoom: 9, pitch: 50}, projection: {type: 'globe'}, terrain: {source: 'dem'},
+                    style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [c.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 6}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
+                const y = () => +host._map.project([10, 45.1]).y.toFixed(1);
+                for (let i = 0; i < 100 && !(host._map.getCenterElevation() > 3999); i++) await new Promise(r => setTimeout(r, 100));
+                const out = {height: Math.round(host._map.getCenterElevation()), before: y()};
+                host.patch({terrain: null});
+                out.now = y();
+                await t.idle(host).catch(() => {});
+                out.idle = y();
+                host.destroy(); el.remove();
+                return out;
+            }, renderer);
+            check(groundName, flattened.height === 4000 && Math.abs(flattened.now - flattened.before) < 1 && Math.abs(flattened.idle - flattened.before) < 1, JSON.stringify(flattened));
+        }
         // The trail of a point 8 km high shows while the camera follows it at zoom 17 (#5107): the ground in the view is
         // kilometers from the point, and the trail was dropped, or drawn 1/50 as wide, because it was taken to be there. The red
         // trail goes west from the point at the center, so each column left of the center has red near the middle row.
