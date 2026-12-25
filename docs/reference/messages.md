@@ -1074,6 +1074,14 @@ setSourceTileLodParams: there is no source "<sourceId>". Add the source first, o
 The option pixelRatio is <ratio>. Give a number above 0, or leave it out to follow devicePixelRatio.
 ```
 
+## E5321
+
+`Warning` `Main API` `Development build only`
+
+```text
+<map-jr>: the element has no attribute "<attribute>", so it has no effect. Write "<right>".
+```
+
 ## E10121
 
 `Error` `Both entries`
@@ -1088,6 +1096,14 @@ The option pixelRatio is <ratio>. Give a number above 0, or leave it out to foll
 
 ```text
 The texture of the images is full, so this image and the images after it are not drawn. Use fewer or smaller images. (An SVG template is drawn one time for each different set of values.)
+```
+
+## E15321
+
+`Warning` `Main API` `Development build only`
+
+```text
+<map-jr>: the element has no property "<property>", so it has no effect. Write "<right>".
 ```
 
 ## E20121
@@ -1106,6 +1122,14 @@ The texture of the images is full, so this image and the images after it are not
 images: the image "<image name>" did not load. Give an SVG document or the URL of an image that the page can read.
 ```
 
+## E25321
+
+`Warning` `Main API` `Development build only`
+
+```text
+<map-jr>: the element has no attribute "<attribute>", so it has no effect. To turn the option off, write "<right>". The option is on without an attribute.
+```
+
 ## E30121
 
 `Error` `Both entries`
@@ -1120,6 +1144,14 @@ images: the image "<image name>" did not load. Give an SVG document or the URL o
 
 ```text
 The image "<image>" has more than <MAX_VARIANTS> different sets of values for its slots, and the others are not drawn. Give its slots values from a small set.
+```
+
+## E35321
+
+`Warning` `Main API` `Development build only`
+
+```text
+<map-jr>: the element has no attribute "<attribute>", so it has no effect. Set the property "<property>" of the element in a script.
 ```
 
 ## E40121

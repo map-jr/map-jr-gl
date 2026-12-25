@@ -331,6 +331,17 @@ try {
         await p.close();
     }
 
+    // The development build names an attribute or a property that the element does not have, when it looks like a field (#5321).
+    pages['/unknown'] = `<map-jr id="a" map-style="/plain.json" max-bounds="1,2,3,4" min-zom="3" maxzoom="9" interactive controls="navigation" data-x="1" aria-label="x" title="t" lang="en" hidden-by="y" _ngcontent-abc role="region" style="width:500px;height:300px"></map-jr><script type="module">await import('/dist/element.dev.js'); document.getElementById('a').minZom = 3; window.ready = true;</script>`;
+    {
+        const p = await open('/unknown');
+        await p.waitForFunction(() => document.getElementById('a').state?.get().loaded, null, {timeout: 60000});
+        for (let i = 0; i < 40 && p.warnings.length < 6; i++) await p.waitForTimeout(50);
+        const names = p.warnings.map(w => /E[123]?5321 .*?"([^"]+)".*?"([^"]+)"/.exec(w)?.slice(1).join('>') ?? w).sort();
+        check('browser: the development build warns about an attribute and a property that the element does not have, and not about those of HTML or a framework (#5321)', names.join() === 'controls>controls,interactive>no-interactive,max-bounds>maxBounds,maxzoom>max-zoom,min-zom>min-zoom,minZom>minZoom', JSON.stringify(names));
+        await p.close();
+    }
+
     // #3227: an SVG image of `images` or of the style comes from another party, and nothing of it runs or loads a
     // document in the page: not in the first view of renderFirstView and of renderElement, not in a document of
     // renderToSVG, and not in the map of the main API, of the element and of the compat entry. Each vector sets a

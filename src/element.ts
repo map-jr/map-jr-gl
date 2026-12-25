@@ -140,6 +140,11 @@ export class MapJrElement extends Base {
             ...FORWARDED.map(name => map.listen(name as 'move', e => this.emit(name.replace('.', ''), e))),
         ];
         this.emit('ready', map);
+        // (The fields of the class itself are own properties too: those of another element are left out.)
+        if (__DEV__) import('./page/mistakes.ts').then(m => {
+            const fields = Object.keys(document.createElement(this.localName));
+            for (const [code, a, b] of m.elementMistakes(this.getAttributeNames(), Object.keys(this).filter(k => !fields.includes(k)), MapJrElement.observedAttributes, PROPERTIES)) this.warn(code, a, b);
+        }, () => {});
     }
 
     private end() {

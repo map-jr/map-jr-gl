@@ -98,6 +98,10 @@ texts[1258] = (attribute, kind) => kind === 'o'
     : `<map-jr>: the attribute ${attribute}="false" switches the option on all the same, because an attribute that is there takes effect, whatever its value. To switch it off, remove ${attribute}.`;
 texts[10826] = () => '<map-jr>: the element has no style, so it shows no map. Write the URL of a style in the attribute "map-style", or set the property "mapStyle".';
 texts[20826] = () => '<map-jr>: the attribute "map-style" was removed and the element has no "mapStyle", so the map keeps the style that it has. To change the style, give another URL in "map-style" or set "mapStyle".';
+texts[5321] = (attribute, right) => `<map-jr>: the element has no attribute "${attribute}", so it has no effect. Write "${right}".`;
+texts[15321] = (property, right) => `<map-jr>: the element has no property "${property}", so it has no effect. Write "${right}".`;
+texts[25321] = (attribute, right) => `<map-jr>: the element has no attribute "${attribute}", so it has no effect. To turn the option off, write "${right}". The option is on without an attribute.`;
+texts[35321] = (attribute, property) => `<map-jr>: the element has no attribute "${attribute}", so it has no effect. Set the property "${property}" of the element in a script.`;
 texts[1057] = (where, reason) => `${where}: ${reason} The map draws it, but MapLibre GL JS rejects the style. Write ["zoom"] only as the input of one ["step", ["zoom"], ...] or ["interpolate", ..., ["zoom"], ...] at the top of the expression (or as the result of a top-level "let", or as one argument of a top-level "coalesce"), and put the other parts in its outputs.`;
 texts[1195] = (control, custom) => custom
     ? `controls: two custom() controls have the key "${control}", so the map adds only the first. Give each custom() control its own "key".`
@@ -530,6 +534,23 @@ function nearestOf(key: string, names: readonly string[], least: number): string
     let near = '', best = Math.max(least, Math.floor(key.length / 3)) + 1;
     for (const n of names) { const d = distance(key, n); if (d < best) { best = d; near = n; } }
     return near;
+}
+/**
+ * The warnings about the attributes and the own properties of a `<map-jr>` that look like a field of the description and are none:
+ * a field that is only a property (`max-bounds`), another form of the name (`minzoom`), or a name one letter off (`min-zom`).
+ * An attribute that looks like none of these can belong to a framework, so it gives no warning (#5321).
+ */
+export function elementMistakes(attributes: readonly string[], own: readonly string[], known: readonly string[], properties: readonly string[]): [number, string, string][] {
+    const out: [number, string, string][] = [], bare = (n: string) => n.replace(/^no-/, '').replace(/-/g, '').toLowerCase();
+    const near = (name: string, names: readonly string[]) => name.length > 4 ? names.find(n => distance(name, n) === 1) : undefined;
+    for (const a of attributes) {
+        if (known.includes(a) || ['id', 'class', 'style', 'nonce', 'start-on-visible'].includes(a)) continue;
+        const attribute = known.find(k => bare(k) === bare(a)) ?? near(a, known), property = properties.find(p => p.toLowerCase() === bare(a));
+        const off = attribute?.startsWith('no-') && !a.startsWith('no-');
+        if (off) out.push([25321, a, attribute!]); else if (attribute) out.push([5321, a, attribute]); else if (property) out.push([35321, a, property]);
+    }
+    for (const p of own) { const right = properties.find(n => n.toLowerCase() === p.toLowerCase()) ?? near(p, properties); if (right) out.push([15321, p, right]); }
+    return out;
 }
 /**
  * Calls `found` for each key of `paint` and `layout` of the layers that the style specification does not have for the
