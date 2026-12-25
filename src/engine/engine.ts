@@ -989,21 +989,19 @@ export class Engine {
      */
     private terrainCode?: typeof import('./terrain.ts');
     private terrainPart?: typeof import('./terrain.ts');
-    private terrainLoad?: Promise<void>;
     private terrainFailed = false;
     /**
      * The code of the layer types heatmap, hillshade and color-relief (layers-more.ts), which loads on demand with the
      * first style that has such a layer (#2215). Until it is there, these layers are not drawn and the map is not idle.
      */
     private layerCode?: typeof import('./layers-more.ts');
-    private layerLoad?: Promise<void>;
+    /** The parts that the style asked for: `true` while one loads and once it has loaded, and after a failure the JSON of what asked for it (see `needs`). */
+    private asks = new Map<PartName, string | true>();
     /** The code of space around the globe and above the horizon of Mercator (the part `space`, #4108, #4458), once a `sky` with space has asked for it. */
     private spaceCode?: typeof import('../geo/space.ts');
-    private spaceLoad?: Promise<void>;
     private spaceLoading = false;
     /** The code of the sky and of the fog (the part `sky`, #5190), once a style with a `sky` has asked for it. */
     private skyCode?: typeof import('./sky.ts');
-    private skyLoad?: Promise<void>;
     private skyLoading = false;
     /** Whether the last frame lacks a sky, a fog or space whose code still loads: the map is not idle then. */
     private skyWaits = false;
@@ -1048,6 +1046,8 @@ export class Engine {
     private globeWait: {stops: number[]; since: number} | null = null;
     /** The code that `tr.globe` has or waits for: `globe`, or the name of a flat projection (reproject.ts). */
     private globeName?: string;
+    /** The projection (JSON) whose code did not load. */
+    private globeFailed?: string;
     /** The parts of the tile code (see parts.ts) that the tile workers were told to load. */
     private partsSent = new Set<PartName>();
     /**
@@ -1058,6 +1058,20 @@ export class Engine {
         if (!this.partsSent.has('query')) { this.partsSent.add('query'); for (const b of this.backends) b.need(['query']); }
         return part('query');
     }
+    /**
+     * Whether the style asks for a part now, for `use` (a value of the style, or nothing). A part that failed is asked for
+     * again when its use changes, and not with each change of the style (#5254).
+     */
+    private needs(name: PartName, use: unknown) {
+        const before = this.asks.get(name);
+        if (before === true) return false;
+        if (!use) { this.asks.delete(name); return false; }
+        if (before === JSON.stringify(use)) return false;
+        this.asks.set(name, true);
+        return true;
+    }
+    /** What a part that `needs` asked for does when it fails. */
+    private partFails(name: PartName, use: unknown) { return (err: Error) => { this.asks.set(name, JSON.stringify(use)); if (!this.lost) this.emit({type: 'error', message: String(err.message)}); }; }
     /** What the tile workers last got from `setStyle` and `setContours`: they get it again only when it changes. */
     private sentRules?: string;
     private sentContours?: string;
@@ -1109,7 +1123,10 @@ export class Engine {
         // (A flat projection has its own code for the path of the globe, the part `reproject`. It takes the grid of the
         // image tiles from the part of the globe, so both load.)
         const flat = flatName(style.projection?.type), code = stops ? flat ?? 'globe' : this.globeName;
-        if (code !== this.globeName) {
+        // (Code that failed is asked for again when the projection changes, #5254.)
+        const type = JSON.stringify(style.projection);
+        if (!stops) this.globeFailed = undefined;
+        if (code !== this.globeName && type !== this.globeFailed) {
             this.globeName = code; this.tr.globe = undefined;
             Promise.all([part('globe'), flat && part('reproject')]).then(([g, r]) => {
                 if (this.globeName !== code) return;
@@ -1118,7 +1135,7 @@ export class Engine {
                 const P = flats.get(flat);
                 if (P?.pre && (r as typeof import('../geo/reproject.ts')).glslError(this.renderer.gl, P, flat!, e => this.emit(e))) { flats.delete(flat); return; }
                 this.tr.globe = r ? {...g, ...r.of(flat!, P)} : g; this.repaint();
-            }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); });
+            }, err => { if (this.globeName === code) this.globeName = undefined, this.globeFailed = type; if (!this.lost) this.emit({type: 'error', message: String(err.message)}); });
         }
         data ??= Object.fromEntries(Object.entries(style.sources).filter(([, s]) => s.type === 'geojson').map(([name, s]) => [name, s.data]));
         style = {...style, sources: Object.setPrototypeOf(Object.fromEntries(Object.entries(style.sources).map(([name, s]) => [name, s.type === 'geojson' ? {...s, data: undefined} : s])), null)};
@@ -1176,28 +1193,33 @@ export class Engine {
         if (style.glyphs !== this.atlas.glyphsURL) { this.atlas.setGlyphs(style.glyphs); this.relabel(); }
         // The layer types whose code loads on demand: it is part of the first complete picture, as the sprite is (#2215).
         // When it arrives, the pictures of the 3D terrain that were drawn without these layers are stale.
-        if (!this.layerLoad && style.layers.some(l => RARE_LAYERS.test(l.type))) {
+        const rare = style.layers.filter(l => RARE_LAYERS.test(l.type)).map(l => l.id);
+        if (this.needs('layers', rare.length && rare)) {
             this.spritePending++;
-            this.layerLoad = part('layers').then(m => { this.layerCode = m; this.styleVersion++; }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); })
+            part('layers').then(m => { this.layerCode = m; this.styleVersion++; }, this.partFails('layers', rare))
                 .finally(() => { this.spritePending--; this.invalidate(); });
         }
         // Space around the globe and above the horizon of Mercator: its code loads with the first style whose `sky` has
         // space (#4108, #4458). A map whose view shows no space is idle without it, as for the sky below (#5253). (A flat projection draws no sky.)
-        if (!this.spaceLoad && hasSpace(style.sky) && !flatName(style.projection?.type)) {
+        const skyUse = !flatName(style.projection?.type) && style.sky;
+        if (this.needs('space', hasSpace(style.sky) && skyUse)) {
             this.spaceLoading = true;
-            this.spaceLoad = part('space').then(m => { this.spaceCode = m; }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); })
+            part('space').then(m => { this.spaceCode = m; }, this.partFails('space', skyUse))
                 .finally(() => { this.spaceLoading = false; if (this.skyWaits) this.invalidate(); });
         }
         // The sky and the fog: a map whose view shows neither is idle without this code (`skyShows`), so
         // it does not count as pending here (#5190).
-        if (!this.skyLoad && style.sky && !flatName(style.projection?.type)) {
+        if (this.needs('sky', skyUse)) {
             this.skyLoading = true;
-            this.skyLoad = part('sky').then(m => { this.skyCode = m; }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); })
+            part('sky').then(m => { this.skyCode = m; }, this.partFails('sky', skyUse))
                 .finally(() => { this.skyLoading = false; if (this.skyWaits) this.invalidate(); });
         }
         // 3D terrain: its code starts to load with the style, in parallel with the first elevation tiles (#1849).
-        if (style.terrain && !this.terrainLoad) this.terrainLoad = part('dem').then(m => { if (!this.lost) { this.terrainPart = m; this.invalidate(); } },
-            err => { this.terrainFailed = true; if (!this.lost) { this.emit({type: 'error', message: String(err.message)}); this.invalidate(); } });
+        if (this.needs('dem', style.terrain)) {
+            this.terrainFailed = false;
+            const fails = this.partFails('dem', style.terrain);
+            part('dem').then(m => { if (!this.lost) { this.terrainPart = m; this.invalidate(); } }, err => { this.terrainFailed = true; fails(err); if (!this.lost) this.invalidate(); });
+        }
         if (reload) {
             // The parts of the tile code that the style needs start to load before the first tile asks for one (#79).
             const parts = partsFor(style).filter(n => !this.partsSent.has(n));

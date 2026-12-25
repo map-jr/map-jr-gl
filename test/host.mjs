@@ -8691,6 +8691,68 @@ for (const renderer of ['worker', 'main']) {
                 check(`[${renderer}] the part sky does not load: one error that names the file, and the map is idle without a sky (#5190)`,
                     missing.idle && missing.errors.length === 1 && /sky/.test(missing.errors[0]) && missing.shot.join('|') === '0,0,0|255,0,0', JSON.stringify(missing));
             } finally { await skies.close(); }
+            // A part whose file failed is asked for again when what needs it in the style changes, and not with each other change of
+            // the style (#5254): the map then draws what a new map draws. The parts sky, space, layers, globe and dem.
+            const retry = await browser.newPage({viewport: {width: 900, height: 600}});
+            try {
+                const file = {sky: /map-jr-gl-(worker-sky|sky-[\w-]+)\.js/, space: /map-jr-gl-(worker-space|space-[\w-]+)\.js/, layers: /map-jr-gl-(worker-layers|layers-more-[\w-]+)\.js/, globe: /map-jr-gl-(worker-globe|globe-[\w-]+)\.js/, dem: /map-jr-gl-(worker-dem|dem-[\w-]+)\.js/};
+                const relief = halvesPNG(256, 256, [1, 134, 160], [1, 200, 160]);
+                await retry.context().route('**/dem-5254/**', route => route.fulfill({contentType: 'image/png', body: relief}).catch(() => {}));
+                for (const name of Object.keys(file)) {
+                    let down = true, asked = 0;
+                    const fail = route => { asked++; return down ? route.fulfill({status: 404, body: ''}) : route.continue(); };
+                    await retry.context().route(file[name], fail);
+                    await retry.goto(origin + '/bench');
+                    const failed = await retry.evaluate(async ([name, renderer]) => {
+                        const lib = await import('/dist/map-jr-gl.js'), until = window.until = async (f, ms = 15000) => { for (let t = 0; t < ms && !await f(); t += 50) await new Promise(r => setTimeout(r, 50)); return !!await f(); };
+                        const dots = {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}};
+                        // (`use` 0 and 1: two values of what needs the part. `color`: another change of the style.)
+                        window.spec = (use, color = '#f00') => ({initialView: {center: [0, 0], zoom: name === 'globe' ? 1 : name === 'dem' ? 9.5 : 14, pitch: /sky|space|dem/.test(name) ? 75 : 0}, maxPitch: 85, renderer, attribution: false, style: {version: 8, sources: {dots, dem: {type: 'raster-dem', tiles: [location.origin + '/dem-5254/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 9}},
+                            layers: [{id: 'bg', type: 'background', paint: {'background-color': color}}, ...name === 'layers' ? [{id: 'heat' + use, type: 'heatmap', source: 'dots', paint: {'heatmap-radius': 60}}] : []],
+                            ...name === 'sky' && {sky: {'sky-color': ['#00f', '#0f0'][use], 'horizon-color': '#ff0', 'sky-horizon-blend': 0}},
+                            ...name === 'space' && {sky: {'sky-color': 'rgba(0,0,0,0)', 'horizon-color': 'rgba(0,0,0,0)', 'space-color': ['#00f', '#0f0'][use], 'atmosphere-blend': 0}},
+                            ...name === 'globe' && {projection: {type: use ? 'globe' : ['interpolate', ['linear'], ['zoom'], 11, 'vertical-perspective', 12, 'mercator']}},
+                            ...name === 'dem' && {terrain: {source: 'dem', exaggeration: 1 + use}}}});
+                        window.add = use => {
+                            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:150px'})), errors = [];
+                            const host = lib.createMap(el, {...window.spec(use), onError: e => errors.push(e.message)}), idle = () => until(() => { const s = host.state.get(); return s.loaded && s.idle; });
+                            const shot = async () => { const b = await createImageBitmap(await host.toBlob()), g = Object.assign(document.createElement('canvas'), {width: b.width, height: b.height}).getContext('2d'); g.drawImage(b, 0, 0); return g.getImageData(0, 0, b.width, b.height).data; };
+                            return {el, host, errors, idle, shot};
+                        };
+                        const m = window.m = window.add(0);
+                        await until(() => m.errors.length);
+                        if (name !== 'globe') await m.idle(); // (A globe without its code draws nothing.)
+                        await new Promise(r => setTimeout(r, 300));
+                        return m.errors.length;
+                    }, [name, renderer]);
+                    const before = asked;
+                    await retry.evaluate(async () => { window.m.host.update(window.spec(0, '#f01')); await new Promise(r => setTimeout(r, 700)); });
+                    const other = asked - before;
+                    down = false;
+                    const got = await retry.evaluate(async () => {
+                        const m = window.m;
+                        m.host.update(window.spec(1));
+                        await window.until(async () => m.host.state.get().renderer);
+                        const fresh = window.add(1);
+                        const idle = await fresh.idle(), want = await fresh.shot();
+                        // (The share of the pixels whose color differs.)
+                        let differ = 1;
+                        const same = await window.until(async () => {
+                            if (!m.host.state.get().idle) return false;
+                            const now = await m.shot(); let n = 0;
+                            for (let i = 0; i < now.length; i += 4) if (Math.abs(now[i] - want[i]) + Math.abs(now[i + 1] - want[i + 1]) + Math.abs(now[i + 2] - want[i + 2]) > 24) n++;
+                            return (differ = n * 4 / now.length) < 0.01;
+                        }, 5000);
+                        const colors = new Set(); for (let i = 0; i < want.length; i += 4) colors.add([want[i] >> 5, want[i + 1] >> 5, want[i + 2] >> 5].join());
+                        const out = {idle, same, differ, colors: colors.size, errors: m.errors.length, renderer: m.host.state.get().renderer};
+                        fresh.host.destroy(); m.host.destroy();
+                        return out;
+                    });
+                    check(`[${renderer}] a part that failed is asked for again when what needs it changes, and the map draws it: ${name} (#5254)`,
+                        failed >= 1 && other === 0 && got.idle && got.same && got.colors > 1, JSON.stringify({failed, other, got}));
+                    await retry.context().unroute(file[name], fail);
+                }
+            } finally { await retry.close(); }
             // Space and its stars are the part `space`, and the sky draws them (#5253). The routes hold both parts: a map whose
             // view shows no space loads and is idle without them, and one that shows space, also later, waits for both.
             const spaces = await browser.newPage({viewport: {width: 900, height: 600}});

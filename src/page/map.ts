@@ -2145,16 +2145,20 @@ export class Map {
         if (wait) return wait.then(() => { if (!this.removed && this.projectionType === type) return flatName(type) ? this.globeReady() : this.setProj(type, true); });
         // (A flat projection that the map draws from Mercator tiles has its own code, reproject.ts. The page calls only
         // the functions of the camera, which that code has: the renderer takes the rest from globe.ts.)
-        const flat = this.tr.flat, code = stops ? flat ?? 'globe' : this.globeName;
-        if (code === this.globeName) return this.globeLoad;
+        // (Code that failed is asked for again when the projection changes, #5254.)
+        const flat = this.tr.flat, code = stops ? flat ?? 'globe' : this.globeName, key = JSON.stringify(type);
+        if (!stops) this.globeFailed = undefined;
+        if (code === this.globeName || key === this.globeFailed) return this.globeLoad;
         this.globeName = code; this.tr.globe = undefined;
         return this.globeLoad = (flat ? import('../geo/reproject.ts').then(m => m.of(flat, flats.get(flat)) as unknown as typeof import('../geo/globe.ts')) : import('../geo/globe.ts'))
-            .then(m => { if (!this.removed && this.globeName === code) this.tr.globe = m; }, error => this.fire('error', {error}));
+            .then(m => { if (!this.removed && this.globeName === code) this.tr.globe = m; }, error => { if (this.globeName === code) this.globeName = undefined, this.globeFailed = key; this.fire('error', {error}); });
     }
     /** The `type` of the projection of the style, with the parameters of a conic projection (`typeOf` of geo.ts). */
     private get projectionType() { return typeOf(this.rawStyle?.projection); }
     /** The code that `tr.globe` has or waits for (`globe`, or the name of a flat projection), and its load. */
     private globeName?: string;
+    /** The type of the projection (JSON) whose code did not load. */
+    private globeFailed?: string;
     private globeLoad: Promise<unknown> = Promise.resolve();
     /**
      * Sets the projection of the camera on this thread (and keeps the camera in its world with `fit`), and moves the
