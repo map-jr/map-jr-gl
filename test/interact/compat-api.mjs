@@ -134,6 +134,8 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
                 const el = element(), map = new lib.Map({container: el, style: style(light), center: [0, 0], zoom: 2, pitch: 70, maxPitch: 85, attributionControl: false, fadeDuration: 0, ...extra});
                 map.on('error', () => {});
                 await new Promise(res => { map.once('idle', res); setTimeout(res, 15000); });
+                // (MapLibre GL JS fires the error of a refused light on its Light, which has no parent: with no listener it goes to the console.)
+                if (lib === ml) map.style.light.on('error', () => {});
                 maps.push({map, el, draw: async () => pixels(lib === compat ? await map.toBlob() : await new Promise(res => { map.once('render', () => map.getCanvas().toBlob(res)); map.triggerRepaint(); }))});
             }
             const steps = {
