@@ -13,7 +13,7 @@ import {renderToSVG} from '../../src/server.ts';
 /** A layer with one feature (2: a line, 3: a polygon) through the points, in units of a tile 4096 wide. */
 const tile = (type: 2 | 3, points: number[][]): TileLayers => ({road: {features: [{type, properties: {}, geometry(_extent: number, coords: number[], ringEnds: number[]) {
     for (const [x, y] of points) coords.push(x, y);
-    ringEnds.push(points.length);
+    ringEnds.push(coords.length / 2);
     return 1;
 }} as any]}});
 
