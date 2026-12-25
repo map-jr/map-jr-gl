@@ -1779,7 +1779,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             if (__DEV__ && before && differ(next.style, before.style)) check(4, styleFor(next.style, styledDark));
             // (A source that is replaced in place is checked against the layers that use it: its `type` can no longer fit them; #4771.)
             if (__DEV__ && before && (next.layers && differ(next.layers, before.layers) || next.sources && differ(next.sources, before.sources))) {
-                const now = map.styleNow!(), added = new Set((next.layers ?? []).map((l: {id: string}) => l?.id));
+                const now = map.styleNow ? map.styleNow() : map.getStyle() as ReturnType<NonNullable<Map['styleNow']>>, added = new Set((next.layers ?? []).map((l: {id: string}) => l?.id));
                 check(4, {sources: now?.sources, layers: now?.layers.filter((l: {id: string}) => !added.has(l.id)) ?? []}, {sources: next.sources, layers: next.layers});
             }
             for (const id of madeData) if (!Object.hasOwn(next.data ?? {}, id)) { madeData.delete(id); sent.delete(id); dropSource(id); }

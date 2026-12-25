@@ -26,3 +26,18 @@ test('the checks of the layers and the sources read no data of a GeoJSON source'
         assert.match(warnings[0], /E1139 the circle layer "a", paint property "circle-radious"/);
     } finally { console.warn = warn; }
 });
+
+// `plugin()` of the production compat entry gives the description a map without `styleNow` (review of #5437).
+test('the checks of the layers and the images work with a map that has no styleNow', () => {
+    const layers = [{id: 'a', type: 'circle', source: 's', paint: {'circle-radious': 3}}], sources = {s: {type: 'geojson', data: {type: 'FeatureCollection', features: []}}};
+    const warnings: string[] = [], warn = console.warn;
+    console.warn = (m: string) => { warnings.push(m); };
+    try {
+        const map = {getStyle: () => ({version: 8, sources, layers}), getLayer: (id: string) => layers.find(l => l.id === id), getSource: (id: string) => sources[id as 's']};
+        const spec = {style: 'x', layers, sources, images: {}}, c = {map, warned: new Set<string>(), name: 'createMap()', spec: () => spec, ready: () => true} as unknown as Checked;
+        check(c, 1);
+        check(c, 2, {...spec, images: {dot: '<svg/>'}}, spec);
+        assert.equal(warnings.length, 1, warnings.join('\n'));
+        assert.match(warnings[0], /E1139 the circle layer "a", paint property "circle-radious"/);
+    } finally { console.warn = warn; }
+});

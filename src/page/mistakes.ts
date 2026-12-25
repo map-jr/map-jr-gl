@@ -508,6 +508,8 @@ const rootValues = {
     transition: 'duration !n0, 300|delay !n0, 0',
     terrain: 'source !S "dem"|exaggeration n0, 1.5',
 };
+/** The sources, layers and projection of the style that the map has. (A map of the production compat entry, which `plugin()` gives the description, has no `styleNow`.) */
+export const styleOf = (map: Map) => map.styleNow ? map.styleNow() : map.getStyle() as ReturnType<NonNullable<Map['styleNow']>>;
 const differ = (a: unknown, b: unknown) => a !== b && JSON.stringify(a) !== JSON.stringify(b);
 /** The properties of the style specification that the map does not read (and so are not in `SPEC` of src/style/style.ts), by layer type. */
 const unread: Record<string, string> = {line: 'line-gradient', symbol: 'symbol-avoid-edges', heatmap: 'heatmap-color heatmap-geometry-mode',
@@ -630,7 +632,7 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
             else if (type !== 'geojson') warn(14875, id, layer.source);
             else if (!spec.onFeatureDrag) warn(24875, id);
         }
-        const now = map.styleNow!();
+        const now = styleOf(map);
         properties(now?.layers, now?.projection);
         // (The icons of a live source are placed without collision, whatever the layer says: #4357.)
         for (const l of now?.layers ?? []) {
@@ -644,7 +646,7 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
     } else if (kind === 2) {
         const next = a as Given, before = b as Given | undefined;
         // (A template that is replaced by one with other slots: the layers of the map give it the same parameters.)
-        if (before && differ(next.images, before.images) && c.ready()) slots(map.styleNow!()?.layers ?? [], [], next.images);
+        if (before && differ(next.images, before.images) && c.ready()) slots(styleOf(map)?.layers ?? [], [], next.images);
         if (!before && 'glyphs' in next) warn(20);
         if (!before && next.view && (next.initialView as {bounds?: unknown} | undefined)?.bounds) warn(1148, c.name);
         if (typeof next.projection === 'string') warn(4171, before ? 'update()' : c.name, next.projection);
