@@ -54,7 +54,8 @@ space bar then work too.
 
 ## Change the names for screen readers
 
-The controls, the close button of a popup and the default marker have English names. Set `locale` to translate them:
+The map, the controls, the close button of a popup and the default marker have English names. Set `locale` to translate
+them. A screen reader reads `Map.Title` as the name of the map, so set it to what your map shows:
 
 **Map Jr**
 
@@ -64,7 +65,10 @@ import {createMap} from '@map-jr/map-jr-gl';
 const map = createMap('map', {
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
   initialView: {center: [7.45, 46.95], zoom: 12},
-  locale: {'NavigationControl.ZoomIn': 'Vergrößern'},
+  locale: {
+    'Map.Title': 'Karte von Bern',
+    'NavigationControl.ZoomIn': 'Vergrößern',
+  },
 });
 ```
 
@@ -78,7 +82,10 @@ const map = new Map({
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
   center: [7.45, 46.95],
   zoom: 12,
-  locale: {'NavigationControl.ZoomIn': 'Vergrößern'},
+  locale: {
+    'Map.Title': 'Karte von Bern',
+    'NavigationControl.ZoomIn': 'Vergrößern',
+  },
 });
 ```
 
