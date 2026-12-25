@@ -552,6 +552,8 @@ export class Engine {
     private anim?: typeof import('./animate.ts');
     /** The live point that the camera follows (see animate.ts, #1870); a drag, an ease or a jump to a center ends it. */
     private followed?: unknown;
+    /** The center of this frame is the live point of `followed` (see `followLive`). */
+    private following = false;
     /**
      * The camera follows a live point, and nothing else moves it (#1870). Its moves, and the placement and the fades of
      * labels that they bring, do not keep the map from `idle`: only tiles and data that load do.
@@ -2065,6 +2067,7 @@ export class Engine {
         }
         // The camera follows a live point (see `followLive` in animate.ts, #1870). A move of the follow alone does not keep the map from `idle`.
         const follow = this.anim?.followLive.call(this, now, tr) ?? 0, other = !!(this.ease || (this.wheel && this.wheel.doneAt === undefined) || glide);
+        this.following = follow > 0;
         this.followOnly = follow > 0 && !other;
         return follow > 1 || other;
     }
@@ -2656,7 +2659,11 @@ export class Engine {
                 const e = this.ease;
                 // Whether the center has the height of the ground in this frame of a movement that sets it (#5415).
                 let onGround = false;
-                if (e && !e.around) {
+                // The center of a follow is the live point, on the ground there: it is not moved to the ground that the camera
+                // looks at, which changes the zoom (#5416).
+                const following = this.following;
+                if (following) this.placedAt = now;
+                if (e && !e.around && !following) {
                     // An animation to a stated place: the center's height eases to the ground there along with everything else.
                     if (this.easeHeights?.ease !== e) this.easeHeights = {ease: e, from: this.rawElevation};
                     if (known(e.to[0], e.to[1])) {
@@ -2666,9 +2673,9 @@ export class Engine {
                 } else if (moving) {
                     // Jumps in each frame, as in MapLibre GL JS: the center takes the height of the ground at once, from the best
                     // tile that is there, and is placed for good at rest. (A drag keeps the height that it began with.)
-                    if (this.centreGiven && !cameraAnimating && !(this.grab && now - this.grab.at < 300) && known(tr.mx, tr.my)) { tr.elevation = this.heightAt(tr.mx - Math.floor(tr.mx), tr.my); onGround = true; }
+                    if ((following || this.centreGiven && !cameraAnimating && !(this.grab && now - this.grab.at < 300)) && known(tr.mx, tr.my)) { tr.elevation = this.heightAt(tr.mx - Math.floor(tr.mx), tr.my); onGround = true; }
                 } else {
-                    if (this.centreGiven) {
+                    if (this.centreGiven || following) {
                         // The center was set outright (jumpTo, the end of an animation, terrain switched on): it stays where
                         // it was put and takes the height of the ground there, as soon as that is known.
                         // It waits for the elevation tile that the mesh reads (`demZoom`)
@@ -2697,7 +2704,7 @@ export class Engine {
                 for (let pass = 0; pass < 3 && !waits; pass++) {
                     const lift = this.terrainAboveCamera(tr);
                     if (lift <= 0) break;
-                    if (turning) { tr.elevation += lift; break; }
+                    if (turning || following) { tr.elevation += lift; break; }
                     const ppm = tr.pixelsPerMetre, d = tr.cameraDistance, p = tr.pitch * Math.PI / 180, across = d * Math.sin(p) / ppm, up = d * Math.cos(p) / ppm + lift;
                     tr.pitch = Math.atan2(across, up) * 180 / Math.PI;
                     tr.zoom = Math.max(tr.minZoom, tr.zoom + Math.log2(d / ppm / Math.hypot(across, up)));
