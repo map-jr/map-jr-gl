@@ -529,7 +529,7 @@ for (const renderer of renderers) {
         }
 
         // 2 (continued). Both of these maps move within the delay: they end at one view, that of the application (#5207).
-        const together = await page.evaluate(async renderer => {
+        const atOnce = await page.evaluate(async renderer => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), out = {};
             // (The two moves: their zooms, their durations and the time between their starts. The last case has three maps.)
             for (const [name, zooms, durations, gap, copy] of [['same', [12, 12.25], [600, 600], 0], ['later', [15, 11], [300, 900], 150, true], ['jumps', [15, 11], [0, 0], 100], ['three', [15, 11, 13.5], [500, 500, 200], 60, true]]) {
@@ -551,7 +551,7 @@ for (const renderer of renderers) {
             return out;
         }, renderer);
         check(`[${renderer}] maps that share one view, given back 400 ms later, and that move at the same time end at the view of the application (#5207)`,
-            Object.values(together).every(r => r.ended && r.one && r.moved), JSON.stringify(together));
+            Object.values(atOnce).every(r => r.ended && r.one && r.moved), JSON.stringify(atOnce));
 
         // 2 (continued). An application that gives no view back, and passes a view that it stored: a shallow copy of it moves the map, and the object itself does not and warns (#5091).
         const stored = await page.evaluate(async renderer => {
