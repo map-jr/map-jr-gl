@@ -563,7 +563,7 @@
 "icon-halo-width/default": "match",
 "icon-halo-width/function": "match",
 "icon-halo-width/literal": "match",
-"icon-halo-width/overlap": "differ",
+"icon-halo-width/overlap": "match",
 "icon-halo-width/property-function": "match",
 "icon-halo-width/with-text": "match",
 "icon-image/image-expression": "match",
