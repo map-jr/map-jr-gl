@@ -52,7 +52,7 @@ export class EngineTransform extends Transform {
      */
     projectTile(id: TileID, x: number, y: number, meters?: number, out?: [number, number, number]): [number, number, number] {
         const t = this.terms, {ws} = t, n = 2 ** id.z, s = ws / n / EXTENT;
-        meters ??= this.heightAt ? this.heightAt((id.x + x / EXTENT) / n, (id.y + y / EXTENT) / n) : this.globeness ? this.elevation : 0;
+        meters ??= this.heightAt ? this.heightAt((id.x + x / EXTENT) / n, (id.y + y / EXTENT) / n) : this.globeness ? this.ground : 0;
         const dx = (id.x + id.w * n) * ws / n - t.mx * ws + x * s, dy = id.y * ws / n - t.my * ws + y * s, up = (meters - this.elevation) * t.ppm;
         if (this.globeness) {
             const flat = this.view(dx, dy, up, undefined, t);

@@ -916,6 +916,90 @@ for (const renderer of renderers) {
             return {end, sent, moving: t.host.state.get().moving};
         });
         check(`[${renderer}] update() with padding from 0 to unset does not cancel a running fitBounds (#1351)`, padKept.sent && padKept.end > 12, JSON.stringify(padKept));
+        // 2e. A change of `padding` and then of `centerElevation` during a move (#5339): the move goes on to its target and ends with
+        // the new padding and height, also the move of a `follow` with `duration`, and a fit ends at the zoom of the new padding.
+        // Nothing jumps: the padding goes from 0 to 300 with the pitch of the move, so that in each report the rest of the one is
+        // in proportion to the rest of the other (which does not depend on the speed of the machine).
+        const padMoves = await page.evaluate(async renderer => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), out = {};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:800px;height:600px;z-index:100'}));
+            const live = {sources: {p: {type: 'geojson', live: {glide: 0}}}, data: {p: {type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [10, 45]}}}};
+            const bounds = [[5, 40], [15, 48]], duration = 2500;
+            const run = async (name, extra, start) => {
+                const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, initialView: {center: [0, 20], zoom: 2}, layers: [], ...extra});
+                await t.idle(host);
+                const tr = () => host._map.tr, seen = [], off = host.state.subscribe(s => s.view, () => seen.push([tr().pitch, tr().padding[3]]));
+                start(host);
+                for (let i = 0; i < 300 && !(tr().pitch > 4); i++) await wait(10);
+                const at = tr().pitch;
+                host.patch({padding: {left: 300}});
+                for (let i = 0; i < 300 && !(tr().pitch > at + 4); i++) await wait(10);
+                host.patch({centerElevation: 5000});
+                const during = tr().pitch, moving = host.state.get().moving;
+                for (let i = 0; i < 150 && (host.state.get().moving || !host.state.get().idle); i++) await wait(100);
+                off();
+                const {center, zoom, pitch} = host.state.get().view, rest = seen.filter(([p, left]) => left > 0 && p < 45).map(([p, left]) => (300 - left) / (50 - p));
+                out[name] = {started: at > 4 && at < 40, during: moving && during < 45, end: [...center.map(v => +v.toFixed(4)), +zoom.toFixed(4), +pitch.toFixed(4)].join(), left: tr().padding[3], height: Math.round(host._map.getCenterElevation()), reports: rest.length, spread: +((Math.max(...rest) - Math.min(...rest)) / Math.max(...rest)).toFixed(4)};
+                host.moveTo({bounds, pitch: 50});
+                await t.idle(host);
+                out[name].fit = +host.state.get().view.zoom.toFixed(4);
+                host.destroy();
+            };
+            await run('move', {}, h => h.moveTo({center: [10, 45], zoom: 7, pitch: 50, duration}));
+            await run('fly', {}, h => h.moveTo({center: [10, 45], zoom: 7, pitch: 50, duration, fly: true}));
+            await run('bounds', {}, h => h.moveTo({bounds, pitch: 50, duration}));
+            await run('follow', live, h => h.patch({follow: {source: 'p', id: 1, zoom: 7, pitch: 50, duration}}));
+            el.remove();
+            return out;
+        }, renderer);
+        check(`[${renderer}] a new padding and centerElevation during a moveTo or the move of a follow: it ends at its target with them, and nothing jumps (#5339)`,
+            ['move', 'fly', 'bounds', 'follow'].every(k => { const m = padMoves[k]; return m.started && m.during && m.left === 300 && m.height === 5000 && m.reports > 1 && m.spread < 0.01 && (k === 'bounds' ? m.end.split(',')[2] === String(m.fit) : m.end === '10,45,7,50'); }), JSON.stringify(padMoves));
+        // The engine has ended a fit and the page does not know yet (#5339): the page is busy across the end, and then the padding and
+        // the height change in one patch. The first of the two commands does not take the new zoom of the fit from the second.
+        const lateFit = await page.evaluate(async renderer => {
+            const t = window.t, bounds = [[5, 40], [15, 48]], out = [];
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:800px;height:600px;z-index:100'}));
+            for (const at of [270, 285, 295]) {
+                const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, initialView: {center: [0, 20], zoom: 2}});
+                await t.idle(host);
+                host.moveTo({bounds, duration: 300});
+                const start = performance.now();
+                await new Promise(r => setTimeout(r, at));
+                while (performance.now() < start + 330);
+                // (Without a report of the end, the page still has the move.)
+                const moving = host.state.get().moving;
+                host.patch({padding: {left: 300}, centerElevation: 5000});
+                await new Promise(r => setTimeout(r, 200));
+                await t.idle(host);
+                const zoom = +host.state.get().view.zoom.toFixed(3);
+                host.moveTo({bounds});
+                await t.idle(host);
+                out.push({moving, zoom, fit: +host.state.get().view.zoom.toFixed(3)});
+                host.destroy();
+            }
+            el.remove();
+            return out;
+        }, renderer);
+        check(`[${renderer}] a new padding and centerElevation right after the engine has ended a fit give the zoom of the new padding (#5339)`,
+            lateFit.every(r => !r.moving || r.zoom === r.fit), JSON.stringify(lateFit));
+        // A new engine after a lost WebGL context gets the `centerElevation` of the description (#5339).
+        if (renderer === 'main') {
+            const heightKept = await page.evaluate(async () => {
+                const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+                const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer: 'main', attribution: false, centerElevation: 9000, initialView: {center: [0, 20], zoom: 9}});
+                await t.idle(host);
+                const before = host._map.getCenterElevation(), restored = new Promise(r => { host.listen('webglcontextrestored', () => r(true)); setTimeout(() => r(false), 15000); });
+                host._map.getCanvas().getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
+                const back = await restored;
+                host.moveTo({zoom: 8});
+                await new Promise(r => setTimeout(r, 300));
+                await t.idle(host);
+                const out = {before, back, after: host._map.getCenterElevation()};
+                host.destroy(); el.remove();
+                return out;
+            });
+            check('[main] centerElevation stays after a lost WebGL context (#5339)', heightKept.back && heightKept.before === 9000 && heightKept.after === 9000, JSON.stringify(heightKept));
+        }
 
         // 3. A new style object: a layer is added and found by a query; with the old style again it is gone.
         const style = await page.evaluate(async () => {
@@ -4285,6 +4369,37 @@ for (const renderer of renderers) {
         check(`[${renderer}] a live source with heightMode draws its trail at the third coordinate of its positions (#4694)`,
             trailHeight.red[0] > 0 && trailHeight.green[0] > 0 && trailHeight.green[2] - trailHeight.red[2] > 30 && trailHeight.green[1] - trailHeight.red[1] > 30,
             JSON.stringify(trailHeight));
+        // The globe hides a raised line on its far side (#5338): at zoom 1 above [0, 0], a red line and a red trail at 12,000 m around
+        // the longitude 180 draw no pixel, and a green line and a green trail with the same heights on the near side draw theirs.
+        const farLines = await page.evaluate(async renderer => {
+            const t = window.t, out = {};
+            for (const [type, mode] of [['globe', 'absolute'], ['globe', 'ground'], ['vertical-perspective', 'absolute']]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+                const z = 12000, line = (from, lat) => ({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[from, lat, z], [from + 60, lat, z], [from + 120, lat, z]]}});
+                const plane = (from, lat) => ({type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [from + 60, lat, z]}, trail: [[from, lat, z], [from + 30, lat, z]]});
+                const paint = color => ({'line-width': 4, 'line-color': color}), high = {type: 'geojson', heightMode: mode}, live = {...high, live: {glide: 0, trail: {positions: 9}}};
+                const host = t.lib.createMap(el, {renderer, attribution: false, initialView: {center: [0, 0], zoom: 1}, projection: {type},
+                    style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                    sources: {far: high, near: high, farTrail: live, nearTrail: live}, data: {far: line(120, 0), near: line(-60, 0), farTrail: plane(150, 20), nearTrail: plane(-30, 20)},
+                    layers: [['far', '#f00'], ['near', '#0f0'], ['farTrail', '#f00'], ['nearTrail', '#0f0']].map(([id, color]) => ({id, type: 'line', source: id, paint: paint(color)}))});
+                let seen;
+                for (const end = performance.now() + 5000; performance.now() < end; await new Promise(r => setTimeout(r, 100))) {
+                    await t.idle(host).catch(() => {});
+                    const i = await createImageBitmap(await host.toBlob()), cx = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                    cx.drawImage(i, 0, 0);
+                    const d = cx.getImageData(0, 0, i.width, i.height).data;
+                    // (The line is on the middle row of the canvas and the trail above it.)
+                    seen = {far: 0, line: 0, trail: 0};
+                    for (let p = 0; p < d.length; p += 4) if (d[p + 2] < 128) { if (d[p] > 128) seen.far++; else if (d[p + 1] > 128) seen[p / 4 / i.width < i.height * 0.45 ? 'trail' : 'line']++; }
+                    if (seen.line && seen.trail) break;
+                }
+                out[type + ' ' + mode] = seen;
+                host.destroy(); el.remove();
+            }
+            return out;
+        }, renderer);
+        check(`[${renderer}] globe and vertical-perspective hide a line and a trail with heightMode on the far side, and show them on the near side (#5338)`,
+            Object.values(farLines).every(s => s.far === 0 && s.line > 300 && s.trail > 150), JSON.stringify(farLines));
         // The camera of `follow` puts a point of a source with heightMode at the center of the screen, and not the ground under
         // it (#4694): at pitch 60, a red circle at 400 m is within 3 px of the center while it is followed (the ground under it
         // is about 50 px lower). When the follow ends, the center goes down to the ground and nothing moves on the screen.
@@ -4317,6 +4432,67 @@ for (const renderer of renderers) {
         check(`[${renderer}] follow puts a point of a source with heightMode at the center of the screen, and its end moves nothing (#4694)`,
             !!followHigh.followed && !!followHigh.after && Math.hypot(followHigh.followed[0] - 300, followHigh.followed[1] - 200) < 3
             && Math.hypot(followHigh.after[0] - followHigh.followed[0], followHigh.after[1] - followHigh.followed[1]) < 2, JSON.stringify(followHigh));
+        // The same on the globe (#5340): at zoom 9 and pitch 59 the ground under a point at 12,000 m was in the center, and the
+        // point about 90 px above it. Also at zoom 11.5, in the mix of the globe with Mercator, and near a pole. A blue circle
+        // on the ground is where project() says while the camera follows, and does not move when the follow ends. The green trail at
+        // the height of the point goes west from it.
+        const followGlobe = await page.evaluate(async renderer => {
+            const t = window.t, out = {};
+            for (const [name, type, lat, zoom, off] of [['globe', 'globe', 45, 9, [0.05, -0.05]], ['mix', 'globe', 45, 11.5, [0.03, 0.15]], ['perspective', 'vertical-perspective', 0, 9, [0.05, -0.05]], ['pole', 'vertical-perspective', 84, 9, [0.1, 0.17]]]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+                const k = 2 ** (9 - zoom), z = 12000, ground = [10 + off[0], lat + off[1]];
+                const desc = {renderer, attribution: false, initialView: {center: [10, lat], zoom, pitch: 59}, projection: {type},
+                    style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                    sources: {high: {type: 'geojson', heightMode: 'absolute', live: {glide: 0, trail: {positions: 9}}}, low: {type: 'geojson'}},
+                    data: {high: {type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [10, lat, z]}, trail: [[10 - 0.2 * k, lat, z], [10 - 0.1 * k, lat, z]]}, low: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: ground}}},
+                    layers: [{id: 'trail', type: 'line', source: 'high', paint: {'line-width': 4, 'line-color': '#0f0'}}, {id: 'low', type: 'circle', source: 'low', paint: {'circle-radius': 6, 'circle-color': '#00f'}}, {id: 'high', type: 'circle', source: 'high', paint: {'circle-radius': 6, 'circle-color': '#f00'}}]};
+                const host = t.lib.createMap(el, {...desc, follow: {source: 'high', id: 1}});
+                const dots = async () => {
+                    await t.idle(host).catch(() => {});
+                    const i = await createImageBitmap(await host.toBlob()), cx = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                    cx.drawImage(i, 0, 0);
+                    const d = cx.getImageData(0, 0, i.width, i.height).data, sum = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+                    for (let p = 0; p < d.length; p += 4) for (const c of [0, 1, 2]) if (d[p + c] > 200 && d[p + (c + 1) % 3] < 80 && d[p + (c + 2) % 3] < 80) { sum[c][0]++; sum[c][1] += p / 4 % i.width; sum[c][2] += Math.floor(p / 4 / i.width); }
+                    const [red, trail, blue] = sum.map(([n, x, y]) => n ? [+(x / n * 600 / i.width).toFixed(1), +(y / n * 400 / i.height).toFixed(1)] : null);
+                    return {red, trail, blue};
+                };
+                // (A frame of the worker can come late: the follow and its end have come when the center has the height of the point, and of the ground.)
+                const height = async h => { for (let i = 0; i < 100 && Math.abs(host._map.getCenterElevation() - h) > 1; i++) await new Promise(r => setTimeout(r, 50)); };
+                await height(z);
+                const followed = await dots(), at = host._map.project(ground), said = [+at.x.toFixed(1), +at.y.toFixed(1)];
+                host.update(desc);
+                await height(0);
+                out[name] = {followed, said, after: await dots(), height: host._map.getCenterElevation()};
+                host.destroy(); el.remove();
+            }
+            return out;
+        }, renderer);
+        const apart = (a, b) => a && b ? Math.hypot(a[0] - b[0], a[1] - b[1]) : Infinity;
+        check(`[${renderer}] follow puts a point of a source with heightMode at the center on globe and vertical-perspective, and its end moves nothing (#5340)`,
+            Object.values(followGlobe).every(({followed: f, after: a, said, height}) => apart(f.red, [300, 200]) < 3 && apart(a.red, f.red) < 2 && apart(a.blue, f.blue) < 2.5 && apart(f.blue, said) < 2 && f.trail?.[0] < 290 && Math.abs(height) < 1), JSON.stringify(followGlobe));
+        // The description takes 3D terrain away on the globe (#5340): project() has the ground at sea level at once, and not at the
+        // height of the last terrain: the place at the center of the view stays there.
+        const groundName = `[${renderer}] globe: project() right after the terrain goes has the ground at sea level (#5340)`;
+        if (!drawsInWorker) skip(groundName, noWorkerRender);
+        else {
+            const flattened = await page.evaluate(async renderer => {
+                const t = window.t, c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
+                g.fillStyle = 'rgb(143,160,0)'; g.fillRect(0, 0, 256, 256); // 4000 m in the terrarium encoding
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+                const host = t.lib.createMap(el, {renderer, attribution: false, initialView: {center: [10, 45], zoom: 9, pitch: 50}, projection: {type: 'globe'}, terrain: {source: 'dem'},
+                    style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [c.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 6}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
+                const y = () => +host._map.project([10, 45.1]).y.toFixed(1);
+                for (let i = 0; i < 100 && !(host._map.getCenterElevation() > 3999); i++) await new Promise(r => setTimeout(r, 100));
+                const out = {height: Math.round(host._map.getCenterElevation()), before: y()};
+                host.patch({terrain: null});
+                out.now = y();
+                await t.idle(host).catch(() => {});
+                out.idle = y();
+                host.destroy(); el.remove();
+                return out;
+            }, renderer);
+            check(groundName, flattened.height === 4000 && Math.abs(flattened.now - flattened.before) < 1 && Math.abs(flattened.idle - flattened.before) < 1, JSON.stringify(flattened));
+        }
         // The trail of a point 8 km high shows while the camera follows it at zoom 17 (#5107): the ground in the view is
         // kilometers from the point, and the trail was dropped, or drawn 1/50 as wide, because it was taken to be there. The red
         // trail goes west from the point at the center, so each column left of the center has red near the middle row.

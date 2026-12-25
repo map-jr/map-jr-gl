@@ -1188,6 +1188,7 @@ export class Map extends CoreMap {
      * rotate and pitch events). A later camera call or user input replaces it; a nested call (fitBounds calls flyTo) keeps it.
      */
     jumpTo(o: CameraInput & PreloadOption, eventData?: EventData) {
+        if (this.onward) return super.jumpTo(o);
         // With `preload` (#4114), the jump is an ease of 1 ms that waits for the tiles of its view; see `preloading`.
         if (o.preload && !this.nested && !this.isMoving() && !this.gesturing?.()) return this.easeTo({...o, duration: 0}, eventData);
         // `elevation` is the height of the center, as with setCenterElevation: it lasts only after setCenterClampedToGround(false) (#1852).

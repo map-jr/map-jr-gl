@@ -1,6 +1,6 @@
 import {heightsChanged} from '../geo/geo.ts';
 import {EngineTransform as Transform} from '../geo/engine-transform.ts';
-import {aboveSeaLevel, EXTENT, MIN_TILE_SIZE, TILE_SIZE, bezier, flatName, flats, globeStops, groundHeight, clamp, demLevel, keepSize, projectionOf, type HeightGrid, type LngLatLike, type TileID} from '../geo/geo.ts';
+import {aboveSeaLevel, EXTENT, MIN_TILE_SIZE, TILE_SIZE, bezier, flatName, flats, globeStops, groundHeight, clamp, demLevel, keepSize, mercX, mercY, projectionOf, type HeightGrid, type LngLatLike, type TileID} from '../geo/geo.ts';
 import {compileFor, geo, IMAGE_OR, mergeFeatureState, parseColor, pickImage, sizeT, warnOnce, type Feature, type MapStates} from '../style/expr.ts';
 import {VARIANT, variantName} from '../style/markers.ts';
 import {layerRules} from './rules.ts';
@@ -48,7 +48,7 @@ export interface EngineOptions extends CameraOptions {
 export interface FeatureQuery { radius: number; zoom?: number; sources?: string[]; sourceLayers?: string[]; filter?: unknown; geometry?: boolean }
 export type Command =
     | {type: 'resize'; width: number; height: number; dpr: number}
-    | ({type: 'jump'; /** The vertical field of view in radians. */ fov?: number; /** The jump is a step of a gesture, which keeps the pitch and the zoom that it edits over 3D terrain. */ gesture?: boolean} & CameraOptions)
+    | ({type: 'jump'; /** The vertical field of view in radians. */ fov?: number; /** The jump is a step of a gesture, which keeps the pitch and the zoom that it edits over 3D terrain. */ gesture?: boolean; /** A change of `padding` or `centerElevation` of the description: a running move, a glide or a wheel zoom goes on (#5339). A center and a zoom are the new end of the move. */ on?: boolean} & CameraOptions)
     | ({type: 'ease'; duration: number; /** The time of the call on the page (`Date.now()`): the ease starts then and not when the engine handles the command, which a busy worker does late (#4765). Not `performance.timeOrigin` plus a time: each thread fixes its `timeOrigin` at its start (#4524). */ at?: number; around?: [number, number]; easing?: number[]; fly?: number[]; /** `preload` of the move, in milliseconds: the camera waits at the start for the tiles of the end view and the coarse tiles of the path of a flight, at most this long (#4114). */ wait?: number; /** The zoom to add to the zoom that the engine has when it starts the ease (the inertia of a pinch, #2812). It replaces `zoom`. */ zoomBy?: number; /** The live point (source and id) that the ease aims at in each frame, for `follow` with the options of `moveTo` (#4586). It does not end the follow. */ chase?: [string, string | number]; /** The ease sets no center and does not end the follow of a live point, which places the center in each frame: a zoom, a turn or a tilt while the camera follows (#4697, #4698). */ keep?: boolean} & CameraOptions)
     /** Moves the map by a screen distance. With `x`, `y` (where the pointer now is) the ground first grabbed stays under the pointer, tilt, terrain and all. */
     | {type: 'pan'; dx: number; dy: number; x?: number; y?: number}
@@ -348,7 +348,12 @@ function globeWay([lng0, lat0, dLng, dLat]: number[], t: number): [number, numbe
  * the end view (see `cover`). With `preload` of the move, the camera waits at its start until `hold` (a time of the clock)
  * while one of them loads (#4114).
  */
-type Ease = {from: number[]; to: number[]; start: number; duration: number; around?: [number, number]; anchor?: [number, number]; easing?: number[]; fly?: number[]; globe?: boolean; way?: number[]; route?: [string, TileID, string, number][]; ahead?: string[]; hold?: number; /** See `chase` of the command `ease`. */ chase?: [string, string | number]; /** See `keep` of the command `ease`. */ keep?: boolean; /** The ease started with no place to aim at, because its point had no data yet. */ bare?: boolean; /** The distance of the camera from where the ease would put it when its point came, and the progress then (see `animate`). */ lead?: number[]};
+type Ease = {from: number[]; to: number[]; start: number; duration: number; around?: [number, number]; anchor?: [number, number]; easing?: number[]; fly?: number[]; globe?: boolean; way?: number[]; route?: [string, TileID, string, number][]; ahead?: string[]; hold?: number; /** See `chase` of the command `ease`. */ chase?: [string, string | number]; /** See `keep` of the command `ease`. */ keep?: boolean; /** The ease started with no place to aim at, because its point had no data yet. */ bare?: boolean; /** The distance of the camera from where the ease would put it when its point came, and the progress then (see `animate`). */ lead?: number[]; /** The camera at the end, without `around`. */ end: Transform; /** The progress in the last frame. */ k: number;
+    /** A change of the end during the ease (see `bend`): what is added to the values of `from` and `to` (the center in degrees on the globe). It goes from `from` at the progress `k` to `to` at the end. */ bend?: {from: number[]; to: number[]; k: number};
+    /** The padding of the description, when `bend` changes it on the way: a move that ends early ends with it. */ inset?: [number, number, number, number]; /** The height of the center at the progress `k`, from which it goes to the new `centerElevation`. */ rise?: {from: number; k: number}};
+/** The part of the way from the progress `from` to the end at the progress `k`. */
+const since = (from: number, k: number) => from < 1 ? clamp((k - from) / (1 - from), 0, 1) : 1;
+const bent = ({from, to, k: at}: NonNullable<Ease['bend']>, k: number) => from.map((f, i) => f + (to[i] - f) * since(at, k));
 /** The progress of the animation `e` at the part `t` of its time (0 to 1), after its easing. */
 const eased = (e: Ease, t: number, q = e.easing, j = t * 64 | 0) => q ? q[j] + ((q[j + 1] ?? q[j]) - q[j]) * (t * 64 - j) : defaultEasing(t);
 /** Puts `tr` where the animation `e` is at the progress `k` (0 to 1, after the easing). */
@@ -364,11 +369,13 @@ function pose(tr: Transform, e: Ease, k: number) {
         v[0] = e.from[0] + (e.to[0] - e.from[0]) * u; v[1] = e.from[1] + (e.to[1] - e.from[1]) * u; part = u;
         v[2] = k < 1 ? e.from[2] - Math.log2(sign ? Math.exp(sign * rho * s) : Math.cosh(r0) / Math.cosh(r0 + rho * s)) : e.to[2];
     }
+    const b = e.bend && bent(e.bend, k);
+    if (b) for (const i in b) if (!e.way || +i > 1) v[i] += b[i];
     tr.zoom = v[2];
     tr.padding = [v[5], v[6], v[7], v[8]];
     tr.set(undefined, undefined, v[3], v[4], v[9]);
     if (e.around && e.anchor) tr.setLocationAt(e.anchor[0], e.anchor[1], e.around[0], e.around[1]);
-    else if (e.way) { [tr.lng, tr.lat] = globeWay(e.way, part); tr.constrain(); }
+    else if (e.way) { [tr.lng, tr.lat] = globeWay(e.way, part); if (b) { tr.lng += b[0]; tr.lat += b[1]; } tr.constrain(); }
     else { [tr.lng, tr.lat] = tr.toLngLat(v[0], v[1]); tr.constrain(); }
     if (e.globe) { tr.zoom = clamp(v[2] + keepSize(0, tr.scaleLat()), tr.minZoom, tr.maxZoom); tr.constrain(); }
 }
@@ -1475,7 +1482,10 @@ export class Engine {
                 if (!c.gesture && (c.center || c.zoom !== undefined || c.bearing !== undefined || c.pitch !== undefined)) this.unpreload();
                 // (During a drag the jump keeps the parts that it does not give as the drag asked for them, as in MapLibre GL JS.)
                 if (c.gesture) this.unadjust();
-                if (Object.keys(c).some(k => k !== 'type' && k !== 'seq' && k !== 'fov')) this.stop();
+                if (c.on && this.ease) { this.bend(c); break; }
+                // (The move has ended in the engine and the page did not know: a new end of it holds only while nothing else has moved the camera.)
+                if (c.on) { this.grab = null; if (!this.arrived) c.center = c.zoom = undefined; }
+                else if (Object.keys(c).some(k => k !== 'type' && k !== 'seq' && k !== 'fov')) this.stop();
                 if (c.center) this.unfollow();
                 if (c.padding) tr.padding = c.padding; if (c.fov) tr.fov = c.fov; tr.set(c.center, c.zoom, c.bearing, c.pitch, c.roll); if (c.center || c.zoom !== undefined) this.centreGiven = true;
                 // (A turn or a tilt by a call is not a gesture: over 3D terrain the camera solves the pitch and the zoom again, as in MapLibre GL JS, #1486.)
@@ -1492,11 +1502,14 @@ export class Engine {
                 // (`keep` does not keep a follow during another move, such as the move of `follow` to the point: the follow would
                 // put the center on the point at once.)
                 const w = this.wheel, busy = this.ease || this.fling || w && w.doneAt === undefined, keep = c.keep && (!this.ease || this.ease.keep);
+                // (A move that comes while the padding or the height of the center still changes takes the rest of the change with it.)
+                const inset = c.padding ? undefined : this.ease?.inset, padding = c.padding ?? inset ?? tr.padding, rise = this.ease?.rise && {from: tr.elevation, k: 0};
+                if (this.ease) this.ease.inset = undefined;
                 this.stop(); if (!c.chase && !keep) this.unfollow();
                 this.unpreload();
                 const to = new Transform();
                 // (The target is constrained as a jump is: it needs the size, the padding and the bounds of the map.)
-                Object.assign(to, tr, {padding: c.padding ?? tr.padding});
+                Object.assign(to, tr, {padding});
                 to.set(c.center, c.zoomBy !== undefined ? tr.zoom + c.zoomBy : c.zoom, c.bearing, c.pitch, c.roll);
                 const short = (d: number) => ((d + 180) % 360 + 360) % 360 - 180, db = short(to.bearing - tr.bearing);
                 // On the globe the zoom is animated as the zoom that the same size of the globe has at the equator, so
@@ -1504,10 +1517,11 @@ export class Engine {
                 const globe = !!tr.globeness && !c.around, z = (t: Transform) => globe ? t.zoom + keepSize(t.scaleLat(), 0) : t.zoom;
                 const fly = c.fly && flight(tr, to, c.fly, c.duration, globe);
                 this.ease = {
-                    from: [tr.mx, tr.my, z(tr), tr.bearing, tr.pitch, ...tr.padding, tr.roll], to: [to.mx, to.my, z(to), tr.bearing + db, to.pitch, ...(c.padding ?? tr.padding), tr.roll + short(to.roll - tr.roll)],
+                    from: [tr.mx, tr.my, z(tr), tr.bearing, tr.pitch, ...tr.padding, tr.roll], to: [to.mx, to.my, z(to), tr.bearing + db, to.pitch, ...padding, tr.roll + short(to.roll - tr.roll)],
                     start: this.frozen ?? (c.at === undefined ? performance.now() : Math.min(performance.now(), c.at - Date.now() + performance.now())), duration: Math.max(1, fly ? fly[5] : c.duration), around: c.around, easing: c.easing, fly: fly && fly[2] ? fly : undefined,
                     anchor: c.around ? tr.unproject(c.around[0], c.around[1]) : undefined, globe,
                     way: globe ? [tr.lng, tr.lat, ((to.lng - tr.lng) % 360 + 540) % 360 - 180, to.lat - tr.lat] : undefined, chase: c.chase, bare: c.chase && !c.center, keep,
+                    end: Object.assign(new Transform(), to), k: 0, inset, rise,
                 };
                 // (With `around`, the end differs from `to` in its center: the point under `around` stays there.)
                 if (c.around && this.ease.anchor) to.setLocationAt(this.ease.anchor[0], this.ease.anchor[1], c.around[0], c.around[1]);
@@ -1520,7 +1534,7 @@ export class Engine {
             }
             case 'pan': {
                 this.unadjust(); this.unfollow();
-                this.fling = null; this.ease = null; this.target = null;
+                this.fling = null; this.endEase(); this.target = null;
                 const now = performance.now();
                 if (c.x === undefined || c.y === undefined) { tr.set(tr.panned(-c.dx, -c.dy)); break; }
                 this.centreGiven = false;
@@ -1545,7 +1559,7 @@ export class Engine {
                 break;
             case 'wheel': {
                 this.centreGiven = false;
-                this.fling = null; this.ease = null; this.target = null;
+                this.fling = null; this.endEase(); this.target = null;
                 const now = this.clock(), w = this.wheel;
                 // A pause ends the gesture: later scrolling starts from the zoom actually on screen.
                 const fresh = !w || (w.doneAt !== undefined && now - w.doneAt > 200);
@@ -1553,7 +1567,7 @@ export class Engine {
                 break;
             }
             case 'rotate': {
-                this.unadjust();
+                this.unadjust(); this.arrived = false;
                 // With a point (the center of the fingers of a pinch) the turn keeps the place under that point, as MapLibre GL JS does (#2678).
                 const at = c.x === undefined ? undefined : tr.unproject(c.x, c.y!);
                 tr.set(undefined, undefined, tr.bearing + c.delta, tr.pitch + (c.pitch ?? 0), c.roll === undefined ? undefined : tr.roll + c.roll);
@@ -1706,6 +1720,7 @@ export class Engine {
             // (A frame that a paused engine did not draw is drawn now, once for all the changes.)
             case 'pause': this.paused = c.on; if (this.wants !== this.served) this.repaint(); return;
             case 'animations': case 'live': case 'follow':
+                if (c.type === 'follow') this.arrived = false;
                 // (#1870: the code is a part that loads on demand, animate.ts. The commands that come while it loads
                 // wait for it in their order; once it has loaded, a command runs at once, in its order with the camera commands.)
                 if (this.anim) { this.anim.animate.call(this, c); break; }
@@ -1813,18 +1828,51 @@ export class Engine {
         if (!this.followLift) return;
         this.followLift = undefined;
         const tr = this.tr, terrain = this.exaggeration > 0, had = tr.heightAt;
-        // (On the globe the center is on the ground or within a pixel or two of it: see the height of the center in `frame`.)
-        if (tr.globeness) { tr.elevation = terrain ? this.heightAt(tr.mx - Math.floor(tr.mx), tr.my) : 0; return; }
         // (Without terrain the ground is flat at sea level, and its range is set for the walk of `screenToGround`.)
         const range = tr.groundRange;
         tr.heightAt = terrain ? this.heightAt : () => 0;
         if (!terrain) tr.groundRange = [0, 0];
-        if (!tr.recenterOnGround()) tr.elevation = tr.heightAt(tr.mx, tr.my);
+        if (tr.globeness) {
+            const [lng, lat] = tr.unproject(tr.cx, tr.cy), [x, y] = tr.project(lng, lat);
+            // (Where the view ray misses the globe, the place is one of the horizon: the center goes down to the ground under it.
+            // In the mix with Mercator the place is up to about a pixel off.)
+            if (Math.hypot(x - tr.cx, y - tr.cy) < 5) tr.globe!.land(tr, lng, lat, tr.heightAt(mercX(lng), mercY(lat)));
+            else tr.elevation = tr.heightAt(tr.mx, tr.my);
+        } else if (!tr.recenterOnGround()) tr.elevation = tr.heightAt(tr.mx, tr.my);
         tr.heightAt = had; tr.groundRange = range;
         if (terrain) this.rawElevation = tr.elevation / this.exaggeration;
         this.lastPose = `${tr.lng},${tr.lat},${tr.zoom}`;
     }
-    private stop() { this.ease = null; this.wheel = null; this.fling = null; this.grab = null; this.target = null; }
+    /** Ends a move before its end. A padding that still changes gets its last value, and the place under the new center of the view stays there. */
+    private endEase() {
+        const inset = this.ease?.inset, tr = this.tr;
+        this.ease = null; this.arrived = false;
+        if (!inset) return;
+        const to = Object.assign(new Transform(), tr, {padding: inset}), at = tr.panned(to.cx - tr.cx, to.cy - tr.cy);
+        tr.padding = inset;
+        tr.set(at);
+    }
+    /** The last move went to its end, and no gesture, move or follow has come after it. */
+    private arrived = false;
+    /**
+     * Gives the running move a new padding, a new height of the center or a new end (#5339). The move goes on: what changes
+     * at its end grows from nothing in this frame to all of it at the end, so that the picture does not jump.
+     */
+    private bend({padding, elevation, center, zoom}: CameraOptions) {
+        const e = this.ease!, tr = this.tr, k = e.k, old = e.end;
+        if (elevation !== undefined) { this.heldElevation = elevation; e.rise = {from: tr.elevation, k}; }
+        if (!padding) return;
+        const to = Object.assign(new Transform(), tr, {padding, lng: old.lng, lat: old.lat, zoom: old.zoom, bearing: old.bearing, pitch: old.pitch, roll: old.roll});
+        to.set(center, zoom);
+        const size = (t: Transform) => t.zoom + (e.globe ? keepSize(t.scaleLat(), 0) : 0), turn = (d: number, round: number) => d - Math.round(d / round) * round;
+        // (The center of a move to a live point, and of a zoom about a point, does not depend on the padding.)
+        const still = e.chase || e.around, x = still ? 0 : e.way ? turn(to.lng - old.lng, 360) : turn(to.mx - old.mx, 1), y = still ? 0 : e.way ? to.lat - old.lat : to.my - old.my;
+        e.bend = {from: e.bend ? bent(e.bend, k) : Array(9).fill(0), to: [x, y, size(to) - size(old), 0, 0, ...padding.map((v, i) => v - e.to[5 + i])], k};
+        e.inset = padding;
+        if (!still) this.aim(to);
+        if (e.hold! > this.clock()) e.ahead = this.cover(to);
+    }
+    private stop() { this.endEase(); this.wheel = null; this.fling = null; this.grab = null; this.target = null; }
 
     /** Sets the view whose tiles are requested early. A newer movement replaces the view of an older one. */
     private aim(to: Transform) { this.target = to; }
@@ -2017,6 +2065,9 @@ export class Engine {
             // from the place that the ease then gives it, and the distance goes to 0 at the end of the ease.)
             const k = eased(e, t), found = e.chase && this.anim?.chase.call(this, e, now, tr);
             if (found && this.followLift) this.followLift.k = k;
+            e.k = k;
+            // (An easing of a plugin can end at another value than 1: the changed part ends at its end.)
+            if (t >= 1 && e.bend) e.bend.k = 1;
             if (found && e.bare) {
                 e.bare = false;
                 const lng = tr.lng, lat = tr.lat;
@@ -2025,7 +2076,7 @@ export class Engine {
             }
             pose(tr, e, k);
             if (e.lead && k < 1) { const w = (1 - k) / (1 - e.lead[2]); tr.lng += e.lead[0] * w; tr.lat += e.lead[1] * w; tr.constrain(); }
-            if (t >= 1) this.ease = null, this.target = null;
+            if (t >= 1) this.ease = null, this.target = null, this.arrived = true;
         }
         const w = this.wheel;
         if (w && w.doneAt === undefined) {
@@ -2620,14 +2671,15 @@ export class Engine {
         this.exaggeration = this.style.terrain?.exaggeration ?? 0;
         const globeness = tr.globeness;
         const terrain = this.exaggeration > 0 ? this.style.terrain : undefined, up = this.followLift;
-        // A follow of a point in the air puts the center at the height of the point (see `followLift`). On the globe the
-        // height goes to that of the ground as the globe appears, where a flight is a pixel or two above the ground: the
-        // center of the globe is on the ground, and the end of a follow there needs no landing.
+        // A follow of a point in the air puts the center at the height of the point (see `followLift`).
         let held = this.heldElevation;
         if (up) {
             const ground = terrain ? this.heightAt(tr.mx - Math.floor(tr.mx), tr.my) : 0, high = (up.ground ? ground : 0) + up.z;
-            held = up.from + (ground + (high - ground) * (1 - globeness) - up.from) * up.k;
+            held = up.from + (high - up.from) * up.k;
         }
+        // (A new `centerElevation` during a move: the height goes there, or to the ground, with the rest of the move; see `bend`.)
+        const rise = up ? undefined : this.ease?.rise, high = held !== null;
+        if (rise) held = rise.from + ((held ?? (terrain ? this.heightAt(tr.mx - Math.floor(tr.mx), tr.my) : 0)) - rise.from) * since(rise.k, this.ease!.k);
         if (terrain && globeness) {
             // On the globe the camera looks at the ground under the center (see `frame` in globe.ts), and screen positions
             // follow the ground as in Mercator (#1430). The camera does not ease or keep its height while it moves.
@@ -2637,7 +2689,8 @@ export class Engine {
             let lo = tr.elevation, hi = tr.elevation;
             for (const [key, t] of this.tiles) if (t.range && t.used >= frameNo - 2 && key.startsWith(terrain.source + '|')) { lo = Math.min(lo, t.range[0] * this.exaggeration); hi = Math.max(hi, t.range[1] * this.exaggeration); }
             tr.groundRange = [lo, hi];
-            if (held !== null) tr.elevation = held;
+            // (The center of a follow stays above the ground, as in Mercator below.)
+            if (held !== null) tr.elevation = up ? Math.max(held, tr.elevation) : held;
         } else if (terrain) {
             tr.heightAt = this.heightAt;
             // The center's height is remembered in real meters, so it shrinks and grows together with the relief.
@@ -2659,7 +2712,7 @@ export class Engine {
             // (The center of a follow in the air rises instead, so that the camera stays above the ground: a point below the
             // ground, such as a plane with a height above sea level that is lower than the terrain, does not put the camera
             // into a hill, #4710.)
-            if (held !== null) { tr.elevation = held; if (up) { const lift = this.terrainAboveCamera(tr); if (lift > 0) tr.elevation += lift; } }
+            if (held !== null) { tr.elevation = held; if (up || !high) { const lift = this.terrainAboveCamera(tr); if (lift > 0) tr.elevation += lift; } }
             else {
                 // While the map is being moved the center keeps its height: the camera goes where it is sent rather than
                 // bobbing over every ridge. At rest the center is put back on the ground the camera is looking at, with

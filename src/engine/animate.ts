@@ -550,11 +550,12 @@ function viewBox(tr: Transform, z: number, low = tr.elevation): Box {
 function inView(tr: Transform, zs?: [number, number]): Box {
     const n = 2 ** Math.max(0, Math.floor(tr.zoom));
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    if (tr.globeness) { const [w, s, e, north] = tr.globe!.bounds(tr); x0 = mercX(w); x1 = mercX(e); y0 = mercY(north); y1 = mercY(s); }
+    const ground = tr.groundRange;
+    // (With 3D terrain the heights can be above the ground, so the box goes from the lowest ground to `zs` above the highest.)
+    if (zs && ground) zs = [Math.min(ground[0], zs[0]), ground[1] + Math.max(0, zs[1])];
+    if (tr.globeness) for (const h of zs ?? [undefined]) { const [w, s, e, north] = tr.globe!.bounds(tr, undefined, h); x0 = Math.min(x0, mercX(w)); x1 = Math.max(x1, mercX(e)); y0 = Math.min(y0, mercY(north)); y1 = Math.max(y1, mercY(s)); }
     else {
-        const ground = tr.groundRange;
-        // (With 3D terrain the heights can be above the ground, so the box goes from the lowest ground to `zs` above the highest.)
-        if (zs) tr.groundRange = ground ? [Math.min(ground[0], zs[0]), ground[1] + Math.max(0, zs[1])] : zs;
+        if (zs) tr.groundRange = zs;
         for (const [x, y] of tr.footprints().flat()) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
         tr.groundRange = ground;
     }
