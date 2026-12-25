@@ -98,3 +98,24 @@ export function cleanSVG(markup: string, left = new Set<string>()): string {
     }
     return out + open.reverse().map(n => `</${n}>`).join('');
 }
+
+/**
+ * `svg` with each `style` attribute of an image as the attribute that `write` gives for its declarations (a class), for a page
+ * whose Content Security Policy blocks `style` attributes (#5242). An element that has a class keeps it. The declarations go
+ * into a style sheet of the page and can come from another party: one that could end its rule or reach past it (a brace, a
+ * `<`, an escape, a quote or a bracket that is not closed) is left out.
+ * @internal
+ */
+export function styleClasses(svg: string, write: (css: string) => string): string {
+    return svg.replace(/<[a-zA-Z][^<>]* style="[^<>]*>/g, tag => {
+        const [, css] = / style="([^"]*)"/.exec(tag)!;
+        const safe = decode(css).replace(/\/\*[\s\S]*?\*\//g, ' ').split(';').map(d => d.trim()).filter(d => {
+            const rest = d.replace(/url\(\s*(["']?)#[\w.:\u0080-\uffff-]+\1\s*\)/gi, '').replace(/"[^"<>\\{}\n\r\f]*"|'[^'<>\\{}\n\r\f]*'/g, '');
+            let depth = 0;
+            for (const c of rest) if (c === '(') depth++; else if (c === ')' && --depth < 0) return false;
+            return !depth && /^[\w-]+\s*:[\w\s#%.,+*/()!-]*$/.test(rest) && !/url\s*\(|\/\*/i.test(rest);
+        });
+        const own = safe.length ? write(safe.join(';')) : '', name = /^class="([^"]*)"$/.exec(own)?.[1], bare = tag.replace(/ style="[^"]*"/, '');
+        return name && / class="/.test(bare) ? bare.replace(/ class="[^"]*/, c => c + ' ' + name) : tag.replace(/ style="[^"]*"/, own && ' ' + own);
+    });
+}

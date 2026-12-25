@@ -19,7 +19,7 @@ layout(location=0) in vec3 a_pos; layout(location=1) in float a_height; uniform 
 #ifdef GLOBE
 uniform vec4 u_lens; out vec2 v_at;
 #endif
-void main() { vec2 p = u_part.xy + clamp(a_pos.xy, 0.0, 1.0) * u_part.z, t = a_pos.xy * ${EXTENT}.0; v_uv = vec2(p.x, 1.0 - p.y); v_side = horizonSide(t); gl_Position = toClip3D(t, a_height * u_exag - a_pos.z * u_skirt);
+void main() { vec2 p = u_part.xy + clamp(a_pos.xy, 0.0, 1.0) * u_part.z, t = a_pos.xy * ${EXTENT}.0; v_uv = vec2(p.x, 1.0 - p.y); gl_Position = toClip3D(t, a_height * u_exag - a_pos.z * u_skirt); v_side = horizonSideLast(t);
   // (The distances for the fog: along the view in Mercator, and on the globe from the camera, in the units of w. The place on the globe comes from
   // gl_Position, which has the mix of both: a second toSphere made the mesh a third slower in software WebGL. u_lens takes x, y and w to the space
   // of the camera. A flat projection has no fog.)
@@ -247,8 +247,14 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
             this.groundCache.set(tkey, made);
         }
         made.used = this.frameNo;
-        for (const k of made.keys) wanted.add(k);
         if (!made.complete) this.groundWaits = true;
+        for (const k of made.keys) {
+            wanted.add(k);
+            // A tile that is drawn from old data or is being built again: `idle` waits for it, as without terrain (#5424). (It is
+            // not part of `complete`, which also holds the picture back, and which is kept until a tile changes.)
+            const t = this.tiles.get(k);
+            if (t?.rebuilding || (t?.stale || t?.stateStale) && t.state === 'ok' && t.band !== undefined) { this.groundWaits = true; const cut = k.lastIndexOf('|'); this.renew(k.slice(0, cut), k.slice(cut + 1), t); }
+        }
         const {view, items, around, signature, labels, complete} = made;
         // The heights themselves: make sure the elevation tiles for this ground tile are on their way. They are those of
         // `demLevel` that cover the tiles that the view selects for the source (which relief shading of the same source draws),

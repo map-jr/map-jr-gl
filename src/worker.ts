@@ -103,7 +103,7 @@ const fatal = (err: Error) => scope.postMessage({type: 'fatal', message: String(
 let wait: Promise<unknown> | undefined;
 function after(style: ResolvedStyle | undefined, run: () => void) {
     const flat = style?.flat;
-    if (flat && !flats.has(flat.name)) wait = Promise.all([wait, part('reproject'), part('crs').then(p => p.handlerNow())]).then(([, r, h]) => r.flatIn(flat, h)).catch(err => { fatal(err); return new Promise(() => {}); });
+    if (flat && !flats.has(flat.name)) wait = Promise.all([wait, part('reproject'), part('crs').then(p => p.handlerNow())]).then(([, r, h]) => r.flatIn(flat, h, warnOnce)).catch(err => { fatal(err); return new Promise(() => {}); });
     if (!wait) return run();
     const w = wait = wait.then(run);
     w.then(() => { if (wait === w) wait = undefined; }, err => { if (wait === w) wait = undefined; throw err; });

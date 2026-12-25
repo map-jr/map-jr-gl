@@ -351,3 +351,24 @@ test('globe: the cells of the tiles of the background are small beside the heigh
         assert.ok(tiles.length <= 40, `lat ${lat}, zoom ${zoom}, pitch ${pitch}: ${tiles.length} tiles`);
     }
 });
+
+test('globe: a center in the air goes down to the ground and the camera stays, also near a pole and in the mix with Mercator (#5340)', () => {
+    for (const [lat, zoom, pitch, height, near] of [[45, 9, 60, 12000, 0.01], [0, 4, 60, 400000, 0.01], [-89.9, 8, 60, 12000, 0.01], [45, 9, 0, 12000, 0.01], [45, 11.5, 60, 3000, 0.5], [45, 11.8, 60, 12000, 2.5]]) {
+        const tr = make([10, lat], zoom, 40, pitch, [11, 1, 12, 0]);
+        tr.maxPitch = 85;
+        tr.elevation = height;
+        // (Places on the ground, at sea level, as the raised center shows them.)
+        const at = [[400, 300], [100, 350], [700, 500], [300, 200]].map(([x, y]) => tr.unproject(x, y)), before = at.map(p => tr.project(...p));
+        globe.land(tr, ...tr.unproject(tr.cx, tr.cy), 0);
+        assert.equal(tr.elevation, 0);
+        at.forEach((p, i) => { const [x, y] = tr.project(...p), off = Math.hypot(x - before[i][0], y - before[i][1]); assert.ok(off < near, `${lat} ${zoom}: ${off} px`); });
+    }
+    // The pitch does not go above `maxPitch` (60). A point at 12,000 m then moves by less than a pixel, and the ground under the center of the screen stays.
+    const tr = make([10, 45], 9, 40, 60), point = () => globe.toScreen(tr, mercX(10), mercY(45), 12000, [0, 0, 1]);
+    tr.elevation = 12000;
+    const [x, y] = point(), at = tr.unproject(tr.cx, tr.cy);
+    globe.land(tr, ...at, 0);
+    const [x1, y1] = point(), [cx, cy] = tr.project(...at);
+    assert.equal(tr.pitch, 60);
+    assert.ok(Math.hypot(cx - tr.cx, cy - tr.cy) < 0.01 && Math.hypot(x1 - x, y1 - y) < 1, `${cx},${cy} ${Math.hypot(x1 - x, y1 - y)} px`);
+});

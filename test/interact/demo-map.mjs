@@ -336,14 +336,15 @@ export async function hostileStylesheet({page, mode}) {
                 const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, credit = '<a href="https://example.com/">credit</a>';
                 let m;
                 if (entry === 'host') {
-                    const {createMap} = await import('/dist/map-jr-gl.js'), {navigation} = await import('/dist/controls.js');
-                    m = createMap(el, {renderer: 'main', style, initialView: {center: [0, 0], zoom: 3}, controls: [navigation()], attribution: {compact: true, customAttribution: credit}});
+                    const {createMap} = await import('/dist/map-jr-gl.js'), {navigation, scale} = await import('/dist/controls.js');
+                    m = createMap(el, {renderer: 'main', style, initialView: {center: [0, 0], zoom: 3}, controls: [navigation(), scale()], attribution: {compact: true, customAttribution: credit}});
                     m.overlay(Object.assign(document.createElement('div'), {textContent: 'Popup'}), {lngLat: [0, 0], popup: true, onClose() {}});
                 } else {
                     const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
                     m = new mod.Map({container: el, renderer: 'main', attributionControl: false, style, center: [0, 0], zoom: 3});
                     new mod.Popup().setLngLat([0, 0]).setText('Popup').addTo(m);
                     m.addControl(new mod.NavigationControl(), 'top-right');
+                    m.addControl(new mod.ScaleControl(), 'bottom-left');
                     m.addControl(new mod.AttributionControl({compact: true, customAttribution: credit}), 'bottom-right');
                 }
                 await new Promise(res => setTimeout(res, 500));
@@ -396,6 +397,12 @@ export async function hostileStylesheet({page, mode}) {
                     // Pass 2: also `img` and `*`, without the properties that follow the parent.
                     sheet.textContent = 'button{margin:0 0 8px 12px;padding:4px 10px;border:1px solid red;border-radius:0;background:red;width:99px;height:99px;display:block} a{color:red;text-decoration:underline;margin-left:5px;padding-left:5px;display:block} svg,div{width:50px;height:50px;display:block;margin-left:4px} img{width:77px;height:77px;display:block;margin:9px;border:3px solid red;padding:5px} *{margin-left:6px;padding:3px;border:2px solid red;background:red;color:red;font:italic 30px serif;display:block;position:static;opacity:.5;box-sizing:content-box;width:88px;height:88px}';
                     out[scheme].diff = diff(plain, look());
+                    // Pass 3: a reset leaves the controls, the scale and the attribution where they are, at their size (#5448).
+                    const box = () => Object.fromEntries(['group', 'scale', 'attrib'].map(n => { const r = el.querySelector('.map-jr-ctrl-' + n).getBoundingClientRect(); return [n, [r.x, r.y, r.width, r.height].map(v => +v.toFixed(2)).join()]; }));
+                    sheet.textContent = '';
+                    const boxes = box();
+                    sheet.textContent = 'div,span,a{margin:0;padding:0;border:0;font-size:100%;line-height:1}';
+                    out[scheme].reset = [boxes, box()];
                     sheet.textContent = '.page-x .map-jr-ctrl-group button{margin-left:7px;background:rgb(1,2,3)} .page-x .map-jr-ctrl-attrib a{color:rgb(4,5,6)}';
                     el.classList.add('page-x');
                     const b = el.querySelector('.map-jr-ctrl-group button'), a = el.querySelector('.map-jr-ctrl-attrib a');
@@ -410,8 +417,8 @@ export async function hostileStylesheet({page, mode}) {
                 el.remove();
                 return out;
             }, entry);
-            const same = s => r[s].diff.length === 0 && r[s].elementDiff.length === 0, two = s => r[s].two === '7px|rgb(1, 2, 3)|rgb(4, 5, 6)' && r[s].one === 'rgb(1, 1, 1)|rgb(1, 1, 1)';
-            check(`[main] ${entry === 'host' ? 'createMap' : 'maplibre-compat'}: page rules for button, a, svg, div, img and * leave every element inside the container, the compact attribution button and the popup close button unchanged, a page rule with two classes wins, and a page rule with one class on the group and the attribution wins, in light and dark (#1356)`,
+            const same = s => r[s].diff.length === 0 && r[s].elementDiff.length === 0 && JSON.stringify(r[s].reset[0]) === JSON.stringify(r[s].reset[1]), two = s => r[s].two === '7px|rgb(1, 2, 3)|rgb(4, 5, 6)' && r[s].one === 'rgb(1, 1, 1)|rgb(1, 1, 1)';
+            check(`[main] ${entry === 'host' ? 'createMap' : 'maplibre-compat'}: page rules for button, a, svg, div, img and * leave every element inside the container, the compact attribution button and the popup close button unchanged, a reset for div, span and a moves no control, a page rule with two classes wins, and a page rule with one class on the group and the attribution wins, in light and dark (#1356, #5448)`,
                 same('light') && same('dark') && two('light') && two('dark') && r.light.elements > 15 && r.light.properties > 100, JSON.stringify(r));
         }
     }

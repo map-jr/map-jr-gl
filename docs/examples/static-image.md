@@ -64,4 +64,5 @@ export default defineNuxtConfig({
 
 - [Render on the server](../guide/server-rendering.md), to create an image with another framework, or to show an image
   while the map loads
-- [`MapJrImage`](../reference/nuxt.md#static-images-mapjrimage), to change the format and the attribution
+- [`MapJrImage`](../reference/nuxt.md#static-images-mapjrimage), to change the format and the attribution, and to show
+  the image on pages that users open by a link

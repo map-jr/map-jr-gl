@@ -1,6 +1,9 @@
 // The checks of GeolocateControl, the members that wrappers read, locale, FullscreenControl. test/interact.mjs runs
 // them in each renderer, on the page of the demo (see docs/development.md).
+import {readFileSync} from 'node:fs';
 import {check} from './setup.mjs';
+
+const versionOf = file => JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8')).version;
 
 export default async function compatControls({page, mode}) {
     // #4924: the links of the attribution have no underline in the compat entry (as in MapLibre GL JS), and the main API keeps its underline.
@@ -40,6 +43,56 @@ export default async function compatControls({page, mode}) {
         await page.evaluate(() => window.end5403());
         check('[main] maplibre-compat: the icon of a plugin button from a rule with one class shows at rest and under the pointer (#5403)',
             [rest, hover, dark].every(l => l.startsWith('true,no-repeat,70%')) && rest.endsWith('rgba(0, 0, 0, 0)') && new Set([rest, hover, dark]).size === 3, JSON.stringify({rest, hover, dark}));
+    }
+    // #5447: an element with the classes of MapLibre GL JS that the app puts into a corner itself is styled and takes clicks.
+    if (mode === 'main') {
+        const own = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:9'}));
+            const m = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, style: {version: 8, sources: {}, layers: []}});
+            const d = Object.assign(document.createElement('div'), {className: 'maplibregl-ctrl maplibregl-ctrl-group', innerHTML: '<button type="button">+</button>'});
+            el.querySelector('.maplibregl-ctrl-top-right').append('text', d);
+            await new Promise(r => requestAnimationFrame(r));
+            const s = getComputedStyle(d), b = d.firstChild.getBoundingClientRect(), hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2) === d.firstChild;
+            const out = {pointer: s.pointerEvents, background: s.backgroundColor, size: [b.width, b.height].join(), hit};
+            m.remove(); el.remove();
+            return out;
+        });
+        check('[main] maplibre-compat: an element that the app puts into a corner itself has the style of a control and takes clicks (#5447)',
+            own.pointer === 'auto' && own.background === 'rgb(255, 255, 255)' && own.size === '32,32' && own.hit, JSON.stringify(own));
+    }
+    // #5455: the line height in a map of the compat entry is 20 px, as in MapLibre GL JS, also with a reset of the page. The scale, the
+    // attribution and a map of the main API with a plugin keep theirs.
+    if (mode === 'main') {
+        const lines = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), ml = await import('/ml/maplibre-gl.mjs'), {createMap} = await import('/dist/map-jr-gl.js');
+            ml.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const mlCss = document.head.appendChild(Object.assign(document.createElement('link'), {rel: 'stylesheet', href: '/ml/maplibre-gl.css'}));
+            await new Promise(r => { mlCss.onload = r; });
+            const style = {version: 8, sources: {}, layers: []}, html = 'one<br>two<br>three', out = {};
+            const box = () => document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+            const height = el => el.querySelector('.maplibregl-popup-content').offsetHeight, line = el => getComputedStyle(el).lineHeight;
+            const theirs = box(), t = new ml.Map({container: theirs, style, center: [0, 0], zoom: 2});
+            new ml.Popup().setLngLat([0, 0]).setHTML(html).addTo(t);
+            out.maplibre = height(theirs);
+            t.remove(); theirs.remove(); mlCss.remove();
+            const el = box(), m = new mod.Map({container: el, renderer: 'main', style, center: [0, 0], zoom: 2, attributionControl: {compact: false, customAttribution: 'credit'}});
+            m.addControl(new mod.ScaleControl(), 'bottom-left');
+            new mod.Popup().setLngLat([0, 0]).setHTML(html).addTo(m);
+            await new Promise(r => m.once('load', r));
+            out.ours = height(el);
+            const reset = document.head.appendChild(Object.assign(document.createElement('style'), {textContent: 'div{line-height:1}'}));
+            out.reset = line(el);
+            reset.remove();
+            out.own = [line(el.querySelector('.maplibregl-ctrl-scale')), line(el.querySelector('.maplibregl-ctrl-attrib'))].join();
+            m.remove(); el.remove();
+            const main = box(), h = createMap(main, {renderer: 'main', style, plugins: [mod.plugin(() => {})]});
+            out.main = [main.classList.contains('maplibregl-map'), line(main)].join();
+            h.destroy(); main.remove();
+            return out;
+        });
+        check('[main] maplibre-compat: a popup with three lines has the height of MapLibre GL JS, and the scale, the attribution and the main API keep their line height (#5455)',
+            lines.maplibre === 90 && lines.ours === 90 && lines.reset === '20px' && lines.own === '13px,16.8px' && lines.main === 'true,15.6px', JSON.stringify(lines));
     }
     // GeolocateControl is an event emitter, as react-map-gl 8 expects (#194), with a mocked navigator.geolocation.
     if (mode === 'main') {
@@ -295,7 +348,7 @@ export default async function compatControls({page, mode}) {
             set(el); set(null); delete document.fullscreenElement;
             const p = mod.Point.convert([3, 4]);
             const out = {sameMap: mod.MapLibreMap === mod.Map && mod.default.MapLibreMap === mod.Map && mod.default.Point === mod.Point, before: before === undefined, map: marker._map === m, lngLat: marker._lngLat.toArray().join(),
-                controls: m._controls.map(c => c.constructor.name).join(), controlFc: m._controls.includes(fc) && !m._controls.includes(nav), version: m.version === mod.getVersion(), events: events.join(),
+                controls: m._controls.map(c => c.constructor.name).join(), controlFc: m._controls.includes(fc) && !m._controls.includes(nav), version: m.version === mod.getVersion() && [m.version, mod.libraryVersion].join(), events: events.join(),
                 point: [p.mag(), p.add({x: 1, y: 1}).x, p.sub(new mod.Point(1, 1)).y, p.mult(2).x, p.div(2).y, p.dist({x: 0, y: 0}), p.equals(p.clone()), p.round().x].join()};
             m.remove(); el.remove();
             return out;
@@ -303,6 +356,9 @@ export default async function compatControls({page, mode}) {
         check('[main] maplibre-compat: Marker._map/_lngLat, Map._controls/version, FullscreenControl events, Point and MapLibreMap exist (#254)',
             r.sameMap && r.before && r.map && r.lngLat === '3,4' && r.controlFc && r.version && r.events === 'start:true,end'
             && r.point === '5,4,3,6,2,5,true,3', JSON.stringify(r));
+        // `map.version` and `getVersion()` give the version of MapLibre GL JS that the entry follows, which plugins compare, and `libraryVersion` that of this library (#5405).
+        const versions = [versionOf('../../node_modules/maplibre-gl/package.json'), versionOf('../../package.json')].join();
+        check('[main] maplibre-compat: map.version and getVersion() are the version of the installed maplibre-gl, and libraryVersion is the version of this library (#5405)', r.version === versions, `${r.version} against ${versions}`);
     }
     if (mode === 'main') {
         // #42: the option `locale` of the compat entry names the controls and the hint of cooperativeGestures with the

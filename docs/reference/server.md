@@ -635,11 +635,11 @@ Some parts look a little different in the image:
 |---|---|
 | Lines in a tilted view | In `renderFirstView`, a line has the same width near and far. |
 | Raster tiles in a tilted view | Parts of a tile can be a few pixels from their place. |
-| The sky | A gradient from `sky-color` to `horizon-color`, without fog. |
+| The fog on 3D terrain | It covers the ground up to the horizon, and not the mountains above it. |
 | Hills in front of a label or a circle | A circle is complete or hidden. The map can show a part of it. |
 | `line-gradient` | The colors change in small steps. |
 | `hillshade` | In `renderFirstView`, the shading is less sharp. |
-| The globe | The edge of the sunlight is a straight line, and there is no sky. |
+| The globe | The edge of the sunlight is a straight line, and there is no sky and no fog. |
 
 ## The `ssr` prop of `<MapJr>`
 
