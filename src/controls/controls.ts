@@ -48,30 +48,37 @@ export function adoptClasses(root: Element) {
     }
 }
 
+// The spacing of the corners, the scale and the attribution is in rules `div:where(…)`: a reset of the page such as `div{padding:0}` does not
+// change it, because the sheet of the map comes later, and a rule of the page with one class wins (#5448). A later rule that changes such a
+// property is also `div:where(…)`. A map of the compat entry has the line height of MapLibre GL JS (#5455): a control with text gives its own.
+// The colors, the backgrounds and the shadows are in rules with no specificity.
 export const CONTROL_CSS = `
 :where(.map-jr-map){position:relative;overflow:hidden;font:12px/1.3 system-ui,sans-serif}
 :where(.map-jr-interactive){cursor:grab}:where(.map-jr-interactive:active){cursor:grabbing}
-:where(.map-jr-ctrl-top-left,.map-jr-ctrl-top-right,.map-jr-ctrl-bottom-left,.map-jr-ctrl-bottom-right){position:absolute;z-index:2;pointer-events:none;display:flex;flex-direction:column;gap:10px;max-width:100%;box-sizing:border-box}
-:where(.map-jr-ctrl-top-left){top:0;left:0;align-items:flex-start;padding:10px 10px 10px max(10px,env(safe-area-inset-left))}
-:where(.map-jr-ctrl-top-right){top:0;right:0;align-items:flex-end;padding:10px max(10px,env(safe-area-inset-right)) 10px 10px}
-:where(.map-jr-ctrl-bottom-left){bottom:0;left:0;align-items:flex-start;flex-direction:column-reverse;padding:10px 10px 10px max(10px,env(safe-area-inset-left))}
-:where(.map-jr-ctrl-bottom-right){bottom:0;right:0;align-items:flex-end;flex-direction:column-reverse;padding:10px 0 0 10px}
-:where(.map-jr-fills) :where(.map-jr-ctrl-top-left,.map-jr-ctrl-top-right){padding-top:max(10px,env(safe-area-inset-top))}
-:where(.map-jr-fills) :where(.map-jr-ctrl-bottom-left){padding-bottom:max(10px,env(safe-area-inset-bottom))}
-:where(.map-jr-fills) :where(.map-jr-ctrl-bottom-right){padding-bottom:env(safe-area-inset-bottom)}
-:where(.map-jr-ctrl-bottom-right>.map-jr-ctrl:not(.map-jr-ctrl-attrib)){margin-right:max(10px,env(safe-area-inset-right))}
+:where(.maplibregl-map:not(.map-jr-glass)),div:where(.maplibregl-map:not(.map-jr-glass)){line-height:20px}
+div:where(.map-jr-ctrl-top-left,.map-jr-ctrl-top-right,.map-jr-ctrl-bottom-left,.map-jr-ctrl-bottom-right){position:absolute;z-index:2;pointer-events:none;display:flex;flex-direction:column;gap:10px;max-width:100%;box-sizing:border-box}
+div:where(.map-jr-ctrl-top-left){top:0;left:0;align-items:flex-start;padding:10px 10px 10px max(10px,env(safe-area-inset-left))}
+div:where(.map-jr-ctrl-top-right){top:0;right:0;align-items:flex-end;padding:10px max(10px,env(safe-area-inset-right)) 10px 10px}
+div:where(.map-jr-ctrl-bottom-left){bottom:0;left:0;align-items:flex-start;flex-direction:column-reverse;padding:10px 10px 10px max(10px,env(safe-area-inset-left))}
+div:where(.map-jr-ctrl-bottom-right){bottom:0;right:0;align-items:flex-end;flex-direction:column-reverse;padding:10px 0 0 10px}
+:where(.map-jr-fills) div:where(.map-jr-ctrl-top-left,.map-jr-ctrl-top-right){padding-top:max(10px,env(safe-area-inset-top))}
+:where(.map-jr-fills) div:where(.map-jr-ctrl-bottom-left){padding-bottom:max(10px,env(safe-area-inset-bottom))}
+:where(.map-jr-fills) div:where(.map-jr-ctrl-bottom-right){padding-bottom:env(safe-area-inset-bottom)}
+:where(.map-jr-ctrl-bottom-right>.map-jr-ctrl:not(.map-jr-ctrl-attrib)),div:where(.map-jr-ctrl-bottom-right>.map-jr-ctrl:not(.map-jr-ctrl-attrib)){margin-right:max(10px,env(safe-area-inset-right))}
 :where(.map-jr-unavailable){position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:1em;text-align:center;font:14px/1.4 system-ui,sans-serif;color:#555;background:#f2f2f2}
 .map-jr-pseudo-fullscreen{position:fixed!important;width:100%!important;height:100%!important;top:0!important;left:0!important;z-index:99999}
-:where(.map-jr-ctrl-attrib){background:var(--map-attribution-background,rgba(255,255,255,.75));color:var(--map-control-color,#333);font-size:12px;line-height:1.4;padding:2px 6px;padding-right:max(6px,env(safe-area-inset-right));border-top-left-radius:4px;overflow-wrap:anywhere}
+:where(.map-jr-ctrl-attrib){background:var(--map-attribution-background,rgba(255,255,255,.75));color:var(--map-control-color,#333);border-top-left-radius:4px;overflow-wrap:anywhere}
+div:where(.map-jr-ctrl-attrib){font-size:12px;line-height:1.4;padding:2px 6px;padding-right:max(6px,env(safe-area-inset-right))}
 .map-jr-ctrl-attrib a{color:inherit;text-decoration:none}.map-jr-ctrl-attrib a:hover{text-decoration:underline}
-:where(.map-jr-ctrl-attrib.map-jr-compact){display:flex;align-items:center;min-height:28px;padding:0 28px 0 0;margin:0 max(10px,env(safe-area-inset-right)) 10px 0;border-radius:14px;background:var(--map-control-background,#fff);box-shadow:0 0 0 1.5px rgba(0,0,0,.12)}
-:where(.map-jr-ctrl-attrib.map-jr-compact .map-jr-ctrl-attrib-inner){display:none;padding:2px 4px 2px 10px}
-:where(.map-jr-ctrl-attrib.map-jr-compact.map-jr-compact-show .map-jr-ctrl-attrib-inner){display:block}
+div:where(.map-jr-ctrl-attrib.map-jr-compact){display:flex;align-items:center;min-height:28px;padding:0 28px 0 0;margin:0 max(10px,env(safe-area-inset-right)) 10px 0}
+:where(.map-jr-ctrl-attrib.map-jr-compact){border-radius:14px;background:var(--map-control-background,#fff);box-shadow:0 0 0 1.5px rgba(0,0,0,.12)}
+div:where(.map-jr-ctrl-attrib.map-jr-compact .map-jr-ctrl-attrib-inner){display:none;padding:2px 4px 2px 10px}
+div:where(.map-jr-ctrl-attrib.map-jr-compact.map-jr-compact-show .map-jr-ctrl-attrib-inner){display:block}
 .map-jr-ctrl-attrib :where(.map-jr-ctrl-attrib-button){display:none;flex:none;width:28px;height:28px;border:0;border-radius:14px;background:none;color:inherit;font:0/0 a;cursor:pointer;padding:0;place-content:center}
 .map-jr-ctrl-attrib :where(.map-jr-ctrl-attrib-button)::before{content:"";width:20px;height:20px;background:currentColor;mask:url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'><path fill-rule='evenodd' d='M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14zm0 1.5a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11zM10 6.4a.95.95 0 1 0 0 1.9.95.95 0 0 0 0-1.9zM9.2 9.4h1.6v4.2H9.2z'/></svg>")}
 .map-jr-compact :where(.map-jr-ctrl-attrib-button){display:grid}
 .map-jr-ctrl-attrib.map-jr-compact{position:relative}.map-jr-compact>:where(.map-jr-ctrl-attrib-button){position:absolute;top:0;right:0;margin:0}
-@media (pointer:coarse){.map-jr-compact :where(.map-jr-ctrl-attrib-button){width:36px;height:36px;border-radius:18px;line-height:36px}:where(.map-jr-ctrl-attrib.map-jr-compact){border-radius:18px;min-height:36px;padding-right:36px}}
+@media (pointer:coarse){.map-jr-compact :where(.map-jr-ctrl-attrib-button){width:36px;height:36px;border-radius:18px;line-height:36px}:where(.map-jr-ctrl-attrib.map-jr-compact){border-radius:18px}div:where(.map-jr-ctrl-attrib.map-jr-compact){min-height:36px;padding-right:36px}}
 :where(.map-jr-ctrl){pointer-events:auto;color:var(--map-control-color,#222)}
 :where(.map-jr-ctrl-group){background:var(--map-control-background,#fff);border-radius:var(--map-control-radius,6px);box-shadow:0 0 0 1.5px rgba(0,0,0,.12),0 1px 4px rgba(0,0,0,.15);overflow:hidden}
 .map-jr-ctrl-group :where(button){-webkit-tap-highlight-color:transparent;display:flex;align-items:center;justify-content:center;width:var(--map-control-size,32px);height:var(--map-control-size,32px);margin:0;padding:0;border:0;background-color:transparent;color:inherit;cursor:pointer}
@@ -83,7 +90,8 @@ export const CONTROL_CSS = `
 :where(.map-jr-user-location-dot-stale){background:#aaa}
 :where(.map-jr-user-location-accuracy-circle){position:absolute;left:0;top:0;border-radius:50%;background:#1da1f233;pointer-events:none}
 .map-jr-ctrl-group :where(.map-jr-ctrl-geolocate-active,.map-jr-ctrl-geolocate-background,.map-jr-ctrl-globe-enabled){color:#33b5e5}.map-jr-ctrl-group :where(.map-jr-ctrl-geolocate-active-error,.map-jr-ctrl-geolocate-background-error){color:#e54e33}
-:where(.map-jr-ctrl-scale){background:rgba(255,255,255,.75);border:1.5px solid var(--map-control-color,#333);border-top:0;padding:0 5px;font-size:10px;box-sizing:border-box;white-space:nowrap}
+:where(.map-jr-ctrl-scale){background:rgba(255,255,255,.75)}
+div:where(.map-jr-ctrl-scale){border:1.5px solid var(--map-control-color,#333);border-top:0;padding:0 5px;font-size:10px;line-height:1.3;box-sizing:border-box;white-space:nowrap}
 ` +
 // The box of a popup and its close button, each then with the look of MapLibre GL JS for a popup of the compat entry: the same corners, padding, shadow
 // and font (it inherits the font of the container). Each has the specificity of one element: a rule of the page for the class wins, whenever its style sheet loads, and
@@ -104,7 +112,8 @@ button:where(.maplibregl-popup-close-button){top:0;right:0;width:auto;height:aut
 :where(.map-jr-dark) .map-jr-ctrl-group :where(button+button){border-color:rgba(255,255,255,.15)}
 @media (hover:hover){:where(.map-jr-dark) .map-jr-ctrl-group :where(button:hover){background-color:rgba(255,255,255,.1)}}
 :where(.map-jr-dark) :where(.map-jr-ctrl-attrib){background:var(--map-attribution-background,rgba(30,30,30,.75));color:var(--map-control-color,#ccc)}
-:where(.map-jr-dark) :where(.map-jr-ctrl-scale){background:rgba(30,30,30,.75);border-color:var(--map-control-color,#ccc)}
+:where(.map-jr-dark) :where(.map-jr-ctrl-scale){background:rgba(30,30,30,.75)}
+:where(.map-jr-dark) div:where(.map-jr-ctrl-scale){border-color:var(--map-control-color,#ccc)}
 :where(.map-jr-dark) :where(.map-jr-unavailable){color:#aaa;background:#1e1e1e}
 `;
 
@@ -113,7 +122,7 @@ button:where(.maplibregl-popup-close-button){top:0;right:0;width:auto;height:aut
 export const LAST_CSS =
 // Touch screens get finger-sized buttons. Kept last so it overrides the sizes above.
 `@media (pointer:coarse){.map-jr-ctrl-group :where(button){width:var(--map-control-size,44px);height:var(--map-control-size,44px)}}
-@media (forced-colors:active){:where(.map-jr-ctrl-group,.map-jr-ctrl-attrib,.map-jr-ctrl-scale){border:1px solid CanvasText}div:where(.map-jr-popup-content){border:1px solid CanvasText}.map-jr-ctrl :where(button:focus-visible){outline:2px solid Highlight}}
+@media (forced-colors:active){:where(.map-jr-ctrl-group,.map-jr-ctrl-attrib){border:1px solid CanvasText}div:where(.map-jr-ctrl-scale){border:1px solid CanvasText}div:where(.map-jr-popup-content){border:1px solid CanvasText}.map-jr-ctrl :where(button:focus-visible){outline:2px solid Highlight}}
 @media (prefers-contrast:more){:where(.map-jr-ctrl-attrib){background:var(--map-attribution-background,#fff);color:var(--map-control-color,#000)}:where(.map-jr-ctrl-group,.map-jr-ctrl-attrib.map-jr-compact){box-shadow:0 0 0 2px #000}}
 `;
 

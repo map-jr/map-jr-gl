@@ -18,7 +18,7 @@ import type {AttributionOptions, GeoJSONGeometry, Renderer} from './host.ts';
 import {acquireTileWorkers, defaults as loadDefaults, pageReferrer, partUrls, partsComing, poolStarts, prefetchParts, startWorker, workerStalled, type LoadOptions} from './loader.ts';
 import {fullTexts} from '../tiles/worker-texts.ts';
 import {fillTemplate, sizedSVG, svgSize, templateSlots, VARIANT} from '../style/markers.ts';
-import {AttributionControl, CONTROL_CSS, LAST_CSS, adoptClasses, cls, type Control, type ControlPosition} from '../controls/controls.ts';
+import {AttributionControl, CONTROL_CSS, LAST_CSS, adoptClasses, cls, maplibreNames, type Control, type ControlPosition} from '../controls/controls.ts';
 // The warnings of the engine workers, each once on the page, as each thread warns once (expr.ts, #1141).
 // The layers with `ref` of a style take the keys of the layer that they name, after `transformStyle` as in MapLibre GL JS,
 // and not only when the style is resolved: a later `setLayoutProperty` of such a layer changes its own layout (#1814).
@@ -545,6 +545,8 @@ export class Map {
             const corner = this.corners[pos] = document.createElement('div');
             corner.className = cls(this, 'ctrl-' + pos);
             c.appendChild(corner);
+            // (Compat entry: an element that the app puts into a corner itself gets the styles too, before it is painted; #5447.)
+            if (maplibreNames(this)) new MutationObserver(list => { for (const m of list) for (const n of m.addedNodes) if (n.nodeType === 1) adoptClasses(n as Element); }).observe(corner, {childList: true});
             this.cleanup.push(() => corner.remove());
         }
         // (The input listens from the start, so that a press before the first frame starts a drag: its commands wait in the queue; #4912.)
