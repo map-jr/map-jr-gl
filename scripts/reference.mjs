@@ -95,7 +95,7 @@ for (const statement of typesFile.statements) {
     if (statement.type) named.add(keyOf(checker.getTypeFromTypeNode(statement.type).getSymbol()?.declarations?.[0]));
 }
 
-const lifecycle = new Set(['connectedCallback', 'disconnectedCallback', 'connectedMoveCallback', 'adoptedCallback', 'attributeChangedCallback']);
+const lifecycle = new Set(['addEventListener', 'removeEventListener', 'connectedCallback', 'disconnectedCallback', 'connectedMoveCallback', 'adoptedCallback', 'attributeChangedCallback']);
 
 /** The members of a type of types.ts that src/ declares and that are not private, in the order of the source. */
 const memberCache = new Map();

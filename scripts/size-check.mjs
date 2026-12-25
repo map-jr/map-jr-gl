@@ -84,7 +84,7 @@ const sizes = [
     // The adapter for React (`@map-jr/map-jr-gl/react`), without the page script that it imports, which is counted above (#1266).
     ['react.js, without the page script', gz(['react.js']), 8],
     // The web component (`@map-jr/map-jr-gl/element`), without the page script that it imports, which is counted above (#826).
-    ['element.js, without the page script', gz(['element.js']), 4],
+    ['element.js, without the page script', gz(['element.js']), 5], // (5.0 KB for the markers and the popups: the owner, 2026-12-25)
     // The parts of the worker that a worker loads when the style needs one (src/engine/parts.ts, #79). They are not in the
     // download of a usual map. The part `mlt` is the decoder of MapLibre Tiles of the MLT project (`@maplibre/mlt`, 18 KB),
     // which only a map with a source with `encoding: 'mlt'` loads (#1436).

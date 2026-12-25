@@ -57,7 +57,7 @@ test('controlsOnly: true with a nonce and colorScheme auto has no rule of the pi
 test('renderElement with controlsOnly: true puts only the controls and the credits into <map-jr>', async () => {
     const {asked, fetch} = server();
     const html = await renderElement(description, {controlsOnly: true, fetch, width: 600, height: 400});
-    assert.match(html, /^<map-jr [^>]*><style data-map-jr-ssr="">.*<\/style><div data-map-jr-ssr="" class="map-jr-map[^"]*map-jr-ssr-layer">.*Roads Co.*<\/map-jr>$/s);
+    assert.match(html, /^<map-jr [^>]*><style data-map-jr-ssr="">.*<\/style><span data-map-jr-block="" data-map-jr-ssr="" class="map-jr-map[^"]*map-jr-ssr-layer">.*Roads Co.*<\/map-jr>$/s);
     assert.doesNotMatch(html, /<svg[^>]*data-map-jr-ssr/);
     assert.ok(!asked.some(u => u.includes('/tiles/')), 'no tile');
 });

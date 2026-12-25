@@ -194,37 +194,33 @@ export default function Draggable() {
 <meta charset="utf-8" />
 <title>A draggable pin</title>
 <map-jr
-  id="map"
   map-style="https://styles.map-jr.org/1/elevation-zero.json"
   center="-74.0065,40.7085"
   zoom="14"
+  attribution-compact
   style="height: 500px"
-></map-jr>
-<p id="readout"></p>
+>
+  <map-jr-marker
+    id="pin"
+    lng-lat="-74.0065,40.7085"
+    color="#d6453d"
+    draggable="true"
+  ></map-jr-marker>
+</map-jr>
+<p id="readout">Drag the pin. It is at -74.00650, 40.70850</p>
 <script type="module">
   import '@map-jr/map-jr-gl/element';
-  import {defaultPin} from '@map-jr/map-jr-gl';
 
-  const NYC = [-74.0065, 40.7085];
-  const map = document.getElementById('map');
+  const pin = document.getElementById('pin');
   const readout = document.getElementById('readout');
   const at = ([lng, lat]) => `${lng.toFixed(5)}, ${lat.toFixed(5)}`;
-  map.attribution = {compact: true};
 
-  map.addEventListener('map-ready', event => {
-    event.detail.overlay(defaultPin({color: '#d6453d'}), {
-      lngLat: NYC,
-      anchor: 'bottom',
-      draggable: true,
-      onDrag: lngLat => {
-        readout.textContent = `Moving: ${at(lngLat)}`;
-      },
-      onDragEnd: lngLat => {
-        readout.textContent = `Dropped at ${at(lngLat)}`;
-      },
-    });
+  pin.addEventListener('marker-drag', event => {
+    readout.textContent = `Moving: ${at(event.detail)}`;
   });
-  readout.textContent = `Drag the pin. It is at ${at(NYC)}`;
+  pin.addEventListener('marker-dragend', event => {
+    readout.textContent = `Dropped at ${at(event.detail)}`;
+  });
 </script>
 ```
 <!-- example:draggable:end -->
