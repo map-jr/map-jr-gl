@@ -3157,6 +3157,14 @@ renderToImage(): "quality" is <quality>. Pass a number from 0 to 100, for exampl
 sources: "live.trail.positions" of the source "<source id>" is <positions>, which is not a whole number of 0 or more. The map keeps the whole number of positions below it, and no line for a value below 1 or a value that is not a number. Write for example trail: {positions: 600}.
 ```
 
+## E5361
+
+`Warning` `Main API` `Development build only`
+
+```text
+<where>: "<operator>" is not an operator of an expression, so the map cannot read the value. Write "<operator>".
+```
+
 ## E11561
 
 Removed after 0.12.0.

@@ -115,6 +115,7 @@ texts[43814] = (layer, shape) => `${layer}: "fill-extrusion-roof-shape" is ${sha
 texts[1139] = (where, near) => `${where}: a layer of this type has no such property in the style specification, so the map ignores it. ${near ? `Write "${near}".` : 'Check the name in the style specification, or remove it.'}`;
 texts[1748] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The map draws what it can, but MapLibre GL JS rejects the style. Correct it as the style specification requires.`;
 texts[3830] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The style specification does not allow this, so the map draws what it can. Correct it as the style specification requires.`;
+texts[5361] = (where, operator) => `${where}: "${operator}" is not an operator of an expression, so the map cannot read the value. Write "${nearestOf(operator, operators.split(' '), 1)}".`;
 texts[2555] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The map draws the layer, and MapLibre GL JS writes a warning too. Write the whole filter in expression syntax.`;
 texts[11139] = (where, near) => `${where}: unknown property "${where.slice(where.lastIndexOf('.') + 1)}". The map draws the layer without it, but MapLibre GL JS rejects the style. ${near ? `Write "${near}".` : 'Check the name in the style specification, or remove it.'}`;
 texts[1683] = (where, group) => `${where}: this is a ${group} property. The map reads it here all the same, but MapLibre GL JS rejects the style. Move it to "${group}".`;
@@ -523,6 +524,12 @@ const distance = (a: string, b: string) => {
     }
     return row[b.length];
 };
+/** The name of `names` that is nearest to `key`, within a third of its length (and at least `least` letters), so that a short key does not get an unrelated name, or ''. */
+function nearestOf(key: string, names: readonly string[], least: number): string {
+    let near = '', best = Math.max(least, Math.floor(key.length / 3)) + 1;
+    for (const n of names) { const d = distance(key, n); if (d < best) { best = d; near = n; } }
+    return near;
+}
 /**
  * Calls `found` for each key of `paint` and `layout` of the layers that the style specification does not have for the
  * type of the layer, with the group, the key and the nearest property of that type ('' when none is near). A key of
@@ -539,11 +546,8 @@ export function unknownProperties(layers: unknown, found: (layer: {id: string; t
                 continue;
             }
             if (g === 'paint' && k.endsWith('-transition') && known.includes(k.slice(0, -11))) continue;
-            // (The nearest name within a third of the length of the key, so that a short key does not get an unrelated name.)
             const key = k.replace(/[A-Z_]/g, c => '-' + c.toLowerCase().replace('_', '')).replace(/-+/g, '-');
-            let near = '', best = Math.max(2, Math.floor(k.length / 3)) + 1;
-            for (const n of known) { const d = distance(key, n); if (d < best) { best = d; near = n; } }
-            found(l, g, k, near, '');
+            found(l, g, k, nearestOf(key, known, 2), '');
         }
     }
 }
@@ -746,6 +750,12 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         for (const [id, x] of Object.entries({...a.sources, ...b?.sources} as Record<string, any>)) allSources[id] = x?.type === 'geojson' && x.data == null ? {...x, data: {}} : x;
         validateStyle({sources: allSources, layers: all}, (where, why, warning) => {
             const m = /^layers\[(\d+)\]\.?/.exec(where), l = m && all[+m[1]], rest = m ? where.slice(m[0].length) : '';
+            // (A list whose first word is nearly the name of an operator is a misspelled expression, #5361. The texts of `validateStyle` are
+            // those of MapLibre GL JS, which does not name the operator. A list of strings of a property that takes one, whose fault is at
+            // an index, such as `text-variable-anchor`, is no expression.)
+            const [, g, k, at] = /^(paint|layout)\.([\w-]+)(.*)/.exec(rest) ?? [], v = g && l[g][k!];
+            const op = /^Unknown expression "([^"]+)"/.exec(why)?.[1] ?? (Array.isArray(v) && (!at || v.some(x => typeof x !== 'string')) ? v[0] : undefined);
+            if (!warning && typeof op === 'string' && !operators.split(' ').includes(op) && nearestOf(op, operators.split(' '), 1)) return warn(5361, `the layer "${l.id}", ${g ? `${g}.${k}` : rest}`, op);
             // (`volatile` of a source has its own warning, 20648.)
             if (!warning && !why.endsWith('unknown property "volatile"')) warn(3830, typeof l?.id === 'string' ? `the layer "${l.id}"${rest && ', ' + rest}` : where.replace(/^sources\.([^.]+)(\.)?/, (_, id, dot) => `the source "${id}"${dot ? ', ' : ''}`), why);
         });
