@@ -103,8 +103,8 @@ export function drawFog(this: any, s: Scene) {
     setFog.call(this, s, u);
     if (g) {
         gl.uniformMatrix3fv(u.u_rays!, false, g.rays);
-        // (The depth of `toClip3D` is 1 - 0.0005 · u_globe[3].w / w, and w is the distance along the view times the length of the last row of u_globe.)
-        this.set(u.u_halo, 0.00025 * g.m[15] / Math.hypot(g.m[3], g.m[7], g.m[11]), this.canvas.height / tr.height);
+        // (The depth of `toClip3D` is 1 - near / w, and w is the distance along the view times the length of the last row of u_globe.)
+        this.set(u.u_halo, g.near / 2 / Math.hypot(g.m[3], g.m[7], g.m[11]), this.canvas.height / tr.height);
     }
     if (this.extrusionDepth) { gl.enable(gl.DEPTH_TEST); gl.depthMask(false); }
     // (Without the back faces: during the change to the globe the ground folds over itself at the horizon.)

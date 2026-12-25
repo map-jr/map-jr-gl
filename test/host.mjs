@@ -184,6 +184,23 @@ for (const renderer of renderers) {
             } finally { await p.close(); }
         }
 
+        // 1-c2. On a globe the start sets the camera again, now without the limits of Mercator: `state.view` and `onViewChange` have that camera, with no movement (#5332).
+        {
+            const p = await browser.newPage({viewport: {width: 600, height: 460}});
+            try {
+                await p.goto(`${origin}/bench`);
+                const got = await p.evaluate(async renderer => {
+                    const lib = await import('/dist/map-jr-gl.dev.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:580px;height:440px;z-index:99'})), views = [];
+                    const h = lib.createMap(el, {renderer, style: {version: 8, projection: {type: 'globe'}, sources: {}, layers: [{id: 'b', type: 'background'}]}, initialView: {center: [10, 50], zoom: 0}, attribution: false, onViewChange: v => { views.push(v.center[1]); }});
+                    await new Promise(r => h.state.subscribe(s => s.idle && s.loaded, i => i && r()));
+                    const {center, zoom} = h.state.get().view, at = h.project([10, 50]);
+                    h.destroy(); el.remove();
+                    return {center, zoom, last: views.at(-1), off: Math.round(Math.hypot(at.x - 290, at.y - 220))};
+                }, renderer);
+                check(`[${renderer}] a globe at a low zoom: state.view and onViewChange have the view of the description after the start (#5332)`,
+                    Math.abs(got.center[1] - 50) < 1e-6 && Math.abs(got.zoom) < 1e-6 && Math.abs(got.last - 50) < 1e-6 && got.off < 2, JSON.stringify(got));
+            } finally { await p.close(); }
+        }
         // 1-d. The move to the main thread for the first overlay. After a drag that rests before its release, the camera moves of the
         // new engine still fire `move`, and the element stays on its place (#5379). The last picture of the worker stays until
         // the tiles of the new engine are there, also when a tile takes more than a second (#5380).
@@ -230,6 +247,47 @@ for (const renderer of renderers) {
                 check(`[${renderer}] the first overlay after a drag that rests before its release: camera moves fire move, and the element stays on its place (#5379)`,
                     got.was === 'worker' && got.now === 'main' && got.ended && got.moves > 1 && got.off <= 1, JSON.stringify(got));
                 check(`[${renderer}] the first overlay: the last picture of the worker stays until a slow tile of the new engine is there (#5380)`, held > 0 && got.covered > 1800 && got.covered < 9000, JSON.stringify({...got, held}));
+                // New data in each frame, while a tile of the new engine takes 9 s: the picture of the worker goes after a second, and the data shows.
+                hold = 0;
+                const live = await p.evaluate(async () => {
+                    const lib = await import('/dist/map-jr-gl.dev.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+                    h5379.destroy();
+                    const el = document.getElementById('m5379'), point = x => ({type: 'Point', coordinates: [4.9 + x, 52.37]});
+                    const h = window.h5379 = lib.createMap(el, {style: {version: 8, sources: {r: {type: 'raster', tiles: [location.origin + '/slow-5380/live/{z}/{x}/{y}.png'], tileSize: 256}}, layers: [{id: 'r', type: 'raster', source: 'r'}]},
+                        initialView: {center: [4.9, 52.37], zoom: 13}, attribution: false, data: {p: point(0)}, layers: [{id: 'p', type: 'circle', source: 'p'}]});
+                    await new Promise(r => h.state.subscribe(s => s.idle && s.loaded, i => i && r()));
+                    return h.state.get().renderer;
+                });
+                hold = 9000;
+                const shown = await p.evaluate(async () => {
+                    const h = h5379, el = document.getElementById('m5379'), before = el.querySelector('canvas'), wait = ms => new Promise(r => setTimeout(r, ms)), until = Date.now() + 15000;
+                    h.overlay(Object.assign(document.createElement('div'), {style: 'width:10px;height:10px'}), {lngLat: [4.9, 52.37]});
+                    while (el.querySelectorAll('canvas').length < 2 && Date.now() < until) await wait(20);
+                    const t0 = performance.now();
+                    for (let i = 0; before.isConnected && Date.now() < until; i++) { h.patch({data: {p: {type: 'Point', coordinates: [4.9 + i % 50 / 1e4, 52.37]}}}); await wait(16); }
+                    return {gone: !before.isConnected, ms: Math.round(performance.now() - t0)};
+                });
+                check(`[${renderer}] the first overlay on a map with new data in each frame: the last picture of the worker goes after about a second (#5380)`, live === 'worker' && shown.gone && shown.ms < 6000, JSON.stringify({live, ...shown}));
+                // One change while the map moves to the main thread, and one tile that takes 9 s: the change shows after about a second too.
+                hold = 0;
+                await p.evaluate(async () => {
+                    const lib = await import('/dist/map-jr-gl.dev.js'), el = document.getElementById('m5379');
+                    h5379.destroy();
+                    const h = window.h5379 = lib.createMap(el, {style: {version: 8, sources: {r: {type: 'raster', tiles: [location.origin + '/slow-5380/once/{z}/{x}/{y}.png'], tileSize: 256}}, layers: [{id: 'r', type: 'raster', source: 'r'}]},
+                        initialView: {center: [4.9, 52.37], zoom: 13}, attribution: false, layers: [{id: 'b', type: 'background', paint: {'background-color': '#fff'}}]});
+                    await new Promise(r => h.state.subscribe(s => s.idle && s.loaded, i => i && r()));
+                });
+                hold = 9000;
+                const one = await p.evaluate(async () => {
+                    const h = h5379, el = document.getElementById('m5379'), before = el.querySelector('canvas'), wait = ms => new Promise(r => setTimeout(r, ms)), until = Date.now() + 15000;
+                    h.overlay(Object.assign(document.createElement('div'), {style: 'width:10px;height:10px'}), {lngLat: [4.9, 52.37]});
+                    while (el.querySelectorAll('canvas').length < 2 && Date.now() < until) await wait(1);
+                    const t0 = performance.now();
+                    h.patch({layers: [{id: 'b', type: 'background', paint: {'background-color': '#f00'}}]});
+                    while (before.isConnected && Date.now() < until) await wait(20);
+                    return {gone: !before.isConnected, ms: Math.round(performance.now() - t0)};
+                });
+                check(`[${renderer}] the first overlay: a change that comes while the map moves to the main thread shows after about a second (#5380)`, one.gone && one.ms < 6000, JSON.stringify(one));
             } finally { await p.close(); }
         }
 
