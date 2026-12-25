@@ -48,7 +48,7 @@ export interface GlobeFrame {
      * horizon is scaled to give 1 on the ground below the camera, as in MapLibre GL JS: in radii that is less than a
      * millionth near the ground, which the GPU loses where it clips a triangle that goes behind the camera. `at` has the
      * sine and the cosine of the longitude of the map center, its Mercator latitude in radians and `near`, `o` its place on
-     * the sphere and the cosine of its latitude, and `x` and `y` its Mercator position. (A flat projection of reproject.ts
+     * the sphere and the cosine of its latitude, and `x` and `y` its Mercator position (all of the center rounded to a sixty-fourth of a pixel or less). (A flat projection of reproject.ts
      * has none.)
      */
     local?: {m: number[]; horizon: number[]; at: number[]; o: number[]; x: number; y: number};
@@ -78,7 +78,10 @@ export function frame(tr: Transform): GlobeFrame {
     // (From about zoom 11 the near plane is that of Mercator, a tenth of the distance to the map center (`depthRange`): a share
     // of the distance to the center of the sphere went past the map center there, and no building was drawn (#5224).)
     const near = Math.min(0.0005 * m[15], d / 5);
-    const x = mercX(tr.lng) - Math.floor(mercX(tr.lng)), y = mercY(clamp(tr.lat, -85.051129, 85.051129)), a = (x - 0.5) * 2 * PI, o = [...sphere(x, y), 1];
+    // (Rounded to a grid that is finer than the units of the tiles, so that 32 bits hold the place of each tile from here
+    // without an error. With one, two tiles put their shared edge on two places, and the page showed through (#2663).)
+    const grid = 2 ** (Math.floor(tr.zoom) + 16), round = (v: number) => Math.round(v * grid) / grid;
+    const x = round(mercX(tr.lng) - Math.floor(mercX(tr.lng))), y = round(mercY(clamp(tr.lat, -85.051129, 85.051129))), a = (x - 0.5) * 2 * PI, o = [...sphere(x, y), 1];
     const local = {
         m: [...m.slice(0, 12), ...[0, 1, 2, 3].map(i => o.reduce((v, c, k) => v + c * m[k * 4 + i], 0))],
         horizon: [...horizon.slice(0, 3), dot(o, horizon) + horizon[3]].map(v => v / Math.max(1 + horizon[3], 1e-9)),
