@@ -463,6 +463,8 @@ view = {...view, zoom: 15};
 map.update(describe());
 ```
 
+To start with the `bounds` of an area, pass `initialView`, and leave out `view` until the first call of `onViewChange`.
+
 A new `view` moves the map without an animation. To animate a move, call [`moveTo`](map.md#moveto) instead. If your app
 only reads the view, use `onViewChange` or [`map.state`](state.md) without `view`.
 

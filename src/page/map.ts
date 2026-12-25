@@ -253,6 +253,8 @@ export class Map {
     private workers: Worker[] = [];
     protected resolved!: ResolvedStyle;
     protected rawStyle: any;
+    /** @internal (Development build) The sources, the layers and the projection of the style for the checks of src/page/mistakes.ts, which only read them: no copy, because `getStyle()` also copies the data of the sources (#5382). */
+    declare styleNow?: () => {sources: Record<string, any>; layers: any[]; projection?: any} | undefined;
     /**
      * The fade of the raster tiles of each source, as MapLibre GL JS 6.20 keeps it on the tile manager of the source (#3535).
      * A style that loads gives each source the `raster-fade-duration` of its last raster layer (`rasterFade()` when the
@@ -465,6 +467,7 @@ export class Map {
     private askedWorker: boolean;
 
     constructor(private options: MapOptions) {
+        if (__DEV__) this.styleNow = () => this.rawStyle && {sources: this.rawStyle.sources, layers: this.rawStyle.layers.filter((l: any) => l && l.type !== 'custom'), projection: this.rawStyle.projection};
         this.askedWorker = (options.renderer ?? loadDefaults.renderer) === 'worker';
         const c = typeof options.container === 'string' ? document.getElementById(options.container) : options.container;
         if (!c) throw new Error('Map container not found');

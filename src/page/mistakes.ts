@@ -115,6 +115,8 @@ texts[43814] = (layer, shape) => `${layer}: "fill-extrusion-roof-shape" is ${sha
 texts[1139] = (where, near) => `${where}: a layer of this type has no such property in the style specification, so the map ignores it. ${near ? `Write "${near}".` : 'Check the name in the style specification, or remove it.'}`;
 texts[1748] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The map draws what it can, but MapLibre GL JS rejects the style. Correct it as the style specification requires.`;
 texts[3830] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The style specification does not allow this, so the map draws what it can. Correct it as the style specification requires.`;
+texts[5361] = (where, operator) => `${where}: "${operator}" is not an operator of an expression, so the map cannot read the value. Write "${nearestOf(operator, operators.split(' '), 1)}".`;
+texts[5388] = layer => `layers: the layer "${layer}" has the type "custom", which "layers" does not take, so the map does not draw it. Add it in "plugins": plugins: [plugin(map => { map.addLayer(layer); return () => map.removeLayer(layer.id); })], with plugin() of @map-jr/map-jr-gl/maplibre-compat.`;
 texts[2555] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The map draws the layer, and MapLibre GL JS writes a warning too. Write the whole filter in expression syntax.`;
 texts[11139] = (where, near) => `${where}: unknown property "${where.slice(where.lastIndexOf('.') + 1)}". The map draws the layer without it, but MapLibre GL JS rejects the style. ${near ? `Write "${near}".` : 'Check the name in the style specification, or remove it.'}`;
 texts[1683] = (where, group) => `${where}: this is a ${group} property. The map reads it here all the same, but MapLibre GL JS rejects the style. Move it to "${group}".`;
@@ -523,6 +525,12 @@ const distance = (a: string, b: string) => {
     }
     return row[b.length];
 };
+/** The name of `names` that is nearest to `key`, within a third of its length (and at least `least` letters), so that a short key does not get an unrelated name, or ''. */
+function nearestOf(key: string, names: readonly string[], least: number): string {
+    let near = '', best = Math.max(least, Math.floor(key.length / 3)) + 1;
+    for (const n of names) { const d = distance(key, n); if (d < best) { best = d; near = n; } }
+    return near;
+}
 /**
  * Calls `found` for each key of `paint` and `layout` of the layers that the style specification does not have for the
  * type of the layer, with the group, the key and the nearest property of that type ('' when none is near). A key of
@@ -539,11 +547,8 @@ export function unknownProperties(layers: unknown, found: (layer: {id: string; t
                 continue;
             }
             if (g === 'paint' && k.endsWith('-transition') && known.includes(k.slice(0, -11))) continue;
-            // (The nearest name within a third of the length of the key, so that a short key does not get an unrelated name.)
             const key = k.replace(/[A-Z_]/g, c => '-' + c.toLowerCase().replace('_', '')).replace(/-+/g, '-');
-            let near = '', best = Math.max(2, Math.floor(k.length / 3)) + 1;
-            for (const n of known) { const d = distance(key, n); if (d < best) { best = d; near = n; } }
-            found(l, g, k, near, '');
+            found(l, g, k, nearestOf(key, known, 2), '');
         }
     }
 }
@@ -623,20 +628,21 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
             else if (type !== 'geojson') warn(14875, id, layer.source);
             else if (!spec.onFeatureDrag) warn(24875, id);
         }
-        properties(map.getStyle()?.layers, map.getStyle()?.projection);
+        const now = map.styleNow!();
+        properties(now?.layers, now?.projection);
         // (The icons of a live source are placed without collision, whatever the layer says: #4357.)
-        for (const l of map.getStyle()?.layers ?? []) {
+        for (const l of now?.layers ?? []) {
             const src = (l as {source?: unknown}).source, layout = (l as {layout?: Record<string, unknown>}).layout;
             if (l.type === 'symbol' && typeof src === 'string' && layout && (spec.sources?.[src] as {live?: unknown} | undefined)?.live) for (const k of ['icon-allow-overlap', 'icon-ignore-placement', 'icon-overlap']) {
                 if (layout[k] === false || k === 'icon-overlap' && (layout[k] === 'never' || layout[k] === 'cooperative')) warn(14357, `the symbol layer "${l.id}"`, k);
             }
         }
-        seedMistakes(map.getStyle(), warn);
-        for (const l of map.getStyle()?.layers ?? []) { const src = (l as {source?: unknown}).source; if (typeof src === 'string' && !map.getSource(src) && !c.warned.has(`6 ${l.id} ${src}`)) warn(2, l.id, src); }
+        seedMistakes(now, warn);
+        for (const l of now?.layers ?? []) { const src = (l as {source?: unknown}).source; if (typeof src === 'string' && !map.getSource(src) && !c.warned.has(`6 ${l.id} ${src}`)) warn(2, l.id, src); }
     } else if (kind === 2) {
         const next = a as Given, before = b as Given | undefined;
         // (A template that is replaced by one with other slots: the layers of the map give it the same parameters.)
-        if (before && differ(next.images, before.images) && c.ready()) slots(map.getStyle()?.layers ?? [], [], next.images);
+        if (before && differ(next.images, before.images) && c.ready()) slots(map.styleNow!()?.layers ?? [], [], next.images);
         if (!before && 'glyphs' in next) warn(20);
         if (!before && next.view && (next.initialView as {bounds?: unknown} | undefined)?.bounds) warn(1148, c.name);
         if (typeof next.projection === 'string') warn(4171, before ? 'update()' : c.name, next.projection);
@@ -706,7 +712,8 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
             if (isStylePair(st)) { if (!st.light !== !st.dark) warn(46, st.light ? 'dark' : 'light', st.light ? 'light' : 'dark'); }
             else if (!('version' in st && 'layers' in st)) warn(45);
         }
-        if (before) for (const k of setupOnly) if (differ(next[k], before[k])) warn(8, k);
+        // (Leaving out `initialView` asks for nothing: an app can start with it and then control `view`, #5362.)
+        if (before) for (const k of setupOnly) if (differ(next[k], before[k]) && !(k === 'initialView' && next[k] == null)) warn(8, k);
     } else if (kind === 3) {
         const o = b as FeatureOptions;
         if (c.ready()) known(3, o.layers);
@@ -742,6 +749,7 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         properties([...a.layers, ...b?.layers ?? []], a.projection);
         // The values of the style and of `sources` and `layers` against the style specification, as the compat entry checks
         // them (#3830). (A GeoJSON source without `data` has its own warning, 1189, in kind 2. A legacy filter is not reported here.)
+        for (const l of b?.layers ?? []) if (l?.type === 'custom') warn(5388, l.id);
         const all = [...a.layers, ...b?.layers ?? []], allSources: Record<string, any> = {};
         for (const [id, x] of Object.entries({...a.sources, ...b?.sources} as Record<string, any>)) {
             // (`live` of a GeoJSON source is an option of this library that the style does not get, #5326.)
@@ -750,6 +758,12 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         }
         validateStyle({sources: allSources, layers: all}, (where, why, warning) => {
             const m = /^layers\[(\d+)\]\.?/.exec(where), l = m && all[+m[1]], rest = m ? where.slice(m[0].length) : '';
+            // (A list whose first word is nearly the name of an operator is a misspelled expression, #5361. The texts of `validateStyle` are
+            // those of MapLibre GL JS, which does not name the operator. A list of strings of a property that takes one, whose fault is at
+            // an index, such as `text-variable-anchor`, is no expression.)
+            const [, g, k, at] = /^(paint|layout)\.([\w-]+)(.*)/.exec(rest) ?? [], v = g && l[g][k!];
+            const op = /^Unknown expression "([^"]+)"/.exec(why)?.[1] ?? (Array.isArray(v) && (!at || v.some(x => typeof x !== 'string')) ? v[0] : undefined);
+            if (!warning && typeof op === 'string' && !operators.split(' ').includes(op) && nearestOf(op, operators.split(' '), 1)) return warn(5361, `the layer "${l.id}", ${g ? `${g}.${k}` : rest}`, op);
             // (`volatile` of a source has its own warning, 20648.)
             if (!warning && !why.endsWith('unknown property "volatile"')) warn(3830, typeof l?.id === 'string' ? `the layer "${l.id}"${rest && ', ' + rest}` : where.replace(/^sources\.([^.]+)(\.)?/, (_, id, dot) => `the source "${id}"${dot ? ', ' : ''}`), why);
         });
