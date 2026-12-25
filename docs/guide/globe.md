@@ -162,6 +162,151 @@ function showTokyo() {
 
 See [Move the map](view-and-camera.md#set-the-first-view) to get the `map` of a Vue or React component.
 
+## Keep the globe turning
+
+This code turns the globe by 3 degrees each second, until the user drags the map, turns the wheel or presses a key:
+
+**Map Jr**
+
+```js uses=map [Map Jr]
+let lng = 10;
+let last;
+let frame;
+
+function turn(now) {
+  lng += (3 * (now - (last ?? now))) / 1000;
+  last = now;
+  map.moveTo({center: [lng, 30]});
+  frame = requestAnimationFrame(turn);
+}
+
+if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  frame = requestAnimationFrame(turn);
+}
+
+for (const type of ['pointerdown', 'wheel', 'keydown']) {
+  document
+    .getElementById('map')
+    .addEventListener(type, () => cancelAnimationFrame(frame));
+}
+```
+
+**MapLibre**
+
+```js uses=map [MapLibre]
+let lng = 10;
+let last;
+let frame;
+
+function turn(now) {
+  lng += (3 * (now - (last ?? now))) / 1000;
+  last = now;
+  map.setCenter([lng, 30]);
+  frame = requestAnimationFrame(turn);
+}
+
+if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  frame = requestAnimationFrame(turn);
+}
+
+for (const type of ['pointerdown', 'wheel', 'keydown']) {
+  map.getContainer().addEventListener(type, () => cancelAnimationFrame(frame));
+}
+```
+
+**Vue**
+
+```vue [Vue]
+<script setup>
+import {onBeforeUnmount, useTemplateRef} from 'vue';
+import {MapJr} from '@map-jr/map-jr-gl/vue';
+
+const map = useTemplateRef('map');
+let lng = 10;
+let last;
+let frame;
+
+function turn(now) {
+  lng += (3 * (now - (last ?? now))) / 1000;
+  last = now;
+  map.value.moveTo({center: [lng, 30]});
+  frame = requestAnimationFrame(turn);
+}
+
+function start() {
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    frame = requestAnimationFrame(turn);
+  }
+}
+
+function stop() {
+  cancelAnimationFrame(frame);
+}
+
+onBeforeUnmount(stop);
+</script>
+
+<template>
+  <div style="height: 400px" @pointerdown="stop" @wheel="stop" @keydown="stop">
+    <MapJr
+      ref="map"
+      map-style="https://styles.map-jr.org/1/elevation-zero.json"
+      :initial-view="{center: [10, 30], zoom: 1.5}"
+      :projection="{type: 'globe'}"
+      @load="start"
+    />
+  </div>
+</template>
+```
+
+**React**
+
+```jsx [React]
+import {useEffect, useRef, useState} from 'react';
+import {MapJr} from '@map-jr/map-jr-gl/react';
+
+export default function TurningGlobe() {
+  const map = useRef(null);
+  const [turning, setTurning] = useState(false);
+  const stop = () => setTurning(false);
+
+  useEffect(() => {
+    if (!turning) return;
+    let lng = 10;
+    let last;
+    function turn(now) {
+      lng += (3 * (now - (last ?? now))) / 1000;
+      last = now;
+      map.current.moveTo({center: [lng, 30]});
+      frame = requestAnimationFrame(turn);
+    }
+    let frame = requestAnimationFrame(turn);
+    return () => cancelAnimationFrame(frame);
+  }, [turning]);
+
+  return (
+    <div
+      style={{height: 400}}
+      onPointerDown={stop}
+      onWheel={stop}
+      onKeyDown={stop}
+    >
+      <MapJr
+        ref={map}
+        mapStyle="https://styles.map-jr.org/1/elevation-zero.json"
+        initialView={{center: [10, 30], zoom: 1.5}}
+        projection={{type: 'globe'}}
+        onLoad={() =>
+          setTurning(!matchMedia('(prefers-reduced-motion: reduce)').matches)
+        }
+      />
+    </div>
+  );
+}
+```
+
+When reduced motion is turned on in the system, the globe stays still.
+
 ## Show the stars around the globe
 
 The space around the globe is transparent, so the background color of your page shows through. To show a sky with stars

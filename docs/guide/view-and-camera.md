@@ -153,6 +153,9 @@ function showParis() {
 }
 ```
 
+Without `duration`, a flight takes longer when the place is farther away. To set the time yourself, add a `duration`
+such as `duration: 1500`.
+
 When reduced motion is turned on in the system, the map jumps to the place without an animation.
 
 ## Show all of your data
@@ -258,6 +261,9 @@ With `hash: true`, the address of the page contains the current view, such as `#
 share a link to what they see, and the map returns to the same view after a reload. The option `hash` has the same name
 in `createMap`, in a MapLibre `Map` and in the props of a component.
 
+When the server renders an image of the map, use a query parameter instead. See
+[Share a view by link](server-rendering.md#share-a-view-by-link).
+
 ## Read the view
 
 This code logs the center and the zoom level while the map moves:
@@ -279,7 +285,7 @@ map.on('move', () => {
 });
 ```
 
-In Vue, use `v-model:view` or `useMapState`. In React, use `useMapState`. See
+In Vue, use `v-model:view`. In React, use `useMapState`. See
 [Vue and Nuxt](vue.md#keep-the-view-in-your-own-state) and [React and Next.js](react.md#show-the-zoom-or-the-position)
 to read the view in a component.
 

@@ -93,7 +93,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const src = path.resolve(import.meta.dirname, '../src'), min = +option('min', 160), top = +option('top', 30);
     for (const [name, value] of [['min', min], ['top', top]]) if (!(value >= 0)) { console.error(`repeated-code.mjs: --${name}=${option(name)} is not a number. Write a count, for example --${name}=${name === 'min' ? 160 : 30}.`); process.exit(1); }
     const walk = dir => readdirSync(dir, {withFileTypes: true}).flatMap(e => e.isDirectory() ? walk(path.join(dir, e.name)) : e.name.endsWith('.ts') ? [path.join(dir, e.name)] : []);
-    const filter = option('filter') ? new RegExp(option('filter')) : {test: f => !/^(server|nuxt)|\/(server|compat-types|mistakes|maplibre-members|style-spec-values|bright-stars|color-names)/.test(f)};
+    const filter = option('filter') ? new RegExp(option('filter')) : {test: f => !/^(server|nuxt)|\/(server|compat-types|mistakes|maplibre-members|style-spec-values|style-types|bright-stars|color-names)/.test(f)};
     const files = walk(src).map(f => [path.relative(src, f).split(path.sep).join('/'), f]).filter(([name]) => filter.test(name)).map(([name, f]) => [name, readFileSync(f, 'utf8')]);
     const text = new Map(files), groups = repeats(files, min);
     console.log(`${files.length} files of src/: ${groups.length} repeated pieces of at least ${min} characters, and ${groups.reduce((s, g) => s + g.repeated, 0)} characters of source are a second or a later copy.`);

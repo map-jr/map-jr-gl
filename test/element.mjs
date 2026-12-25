@@ -243,6 +243,17 @@ try {
     check('browser: the element takes over the markup of the server: the map removes the first view after its first frame, and nothing moves', early && !late.svg && late.canvas && late.layers === 1 && late.hover === true && late.projection?.type === 'globe' && late.after === before.after && !page.errors.length, JSON.stringify({early, late, errors: page.errors}));
     await page.close();
 
+    // Under a policy with a nonce, the element has its display and position without a `style` attribute, before its script runs (#5365).
+    {
+        const element = await renderElement({style: {version: 8, sources: {}, layers: [{id: 'b', type: 'background', paint: {'background-color': '#abc'}}]}, initialView: {center: [10, 20], zoom: 4}, nonce: 'n5365'}, {width: 600, height: 200, attributes: {id: 'a', class: 'box'}});
+        const p = await browser.newPage({viewport: {width: 900, height: 600}, javaScriptEnabled: false});
+        await p.route(origin + '/csp', r => r.fulfill({contentType: 'text/html', headers: {'content-security-policy': "style-src 'nonce-n5365'"}, body: `<!doctype html><meta charset="utf-8"><style nonce="n5365">.box{width:600px;height:200px}</style>${element}`}));
+        await p.goto(origin + '/csp');
+        const box = await p.locator('#a svg[data-map-jr-ssr]').boundingBox();
+        check('server: with a nonce, the first view of renderElement has the size of the element without scripts, and the HTML has no style attribute (#5365)', box?.width === 600 && box.height === 200 && !/ style="/.test(element), JSON.stringify({box, styles: element.match(/ style="[^"]*"/g)?.slice(0, 3)}));
+        await p.close();
+    }
+
     // #3227: an SVG image of `images` or of the style comes from another party, and nothing of it runs or loads a
     // document in the page: not in the first view of renderFirstView and of renderElement, not in a document of
     // renderToSVG, and not in the map of the main API, of the element and of the compat entry. Each vector sets a

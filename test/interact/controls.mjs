@@ -94,10 +94,14 @@ export default async function controls({page, mode}) {
             };
             const r = {plain: await run(false), styled: await run(true)};
             css.remove();
-            // A stylesheet that arrives after the control is added still replaces the icon (#770).
+            // A stylesheet that arrives after the control is added still replaces the icon (#770), also for a control that was
+            // removed and added again (#5325).
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px', className: 'icon758'}));
             const m = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
-            m.addControl(new mod.NavigationControl());
+            const nav = new mod.NavigationControl();
+            m.addControl(nav);
+            m.removeControl(nav);
+            m.addControl(nav);
             await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
             const late = document.head.appendChild(Object.assign(document.createElement('style'), {textContent: css.textContent}));
             const span = el.querySelector('.maplibregl-ctrl-zoom-in > .maplibregl-ctrl-icon');

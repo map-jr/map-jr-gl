@@ -535,4 +535,166 @@ export default function Clusters() {
 form a cluster. A cluster has the property `point_count`, so the filters of the layers use it to tell clusters and
 single points apart. `clusterExpansionZoom` returns the zoom at which a cluster divides.
 
+## Highlight a point from a list
+
+The map does not draw a point that is inside a cluster. To highlight such a point from a list beside the map, put a copy
+of the point into a second source. The layer of this source goes on top of the clusters:
+
+**Map Jr**
+
+```js uses=map [Map Jr]
+const quakes = [
+  {name: 'Idaho, magnitude 5.0', lngLat: [-111.4155, 42.5629]},
+  {name: 'Oklahoma, magnitude 4.3', lngLat: [-97.683, 36.6996]},
+];
+
+map.patch({
+  data: {highlight: {type: 'FeatureCollection', features: []}},
+  layers: [
+    ...map.description.layers,
+    {
+      id: 'highlight',
+      type: 'circle',
+      source: 'highlight',
+      paint: {'circle-radius': 10, 'circle-color': '#ffb000'},
+    },
+  ],
+});
+
+for (const quake of quakes) {
+  const button = document.createElement('button');
+  button.textContent = quake.name;
+  button.addEventListener('click', () => {
+    map.patch({data: {highlight: {type: 'Point', coordinates: quake.lngLat}}});
+  });
+  document.body.append(button);
+}
+```
+
+**MapLibre**
+
+```js uses=map [MapLibre]
+const quakes = [
+  {name: 'Idaho, magnitude 5.0', lngLat: [-111.4155, 42.5629]},
+  {name: 'Oklahoma, magnitude 4.3', lngLat: [-97.683, 36.6996]},
+];
+
+map.on('load', () => {
+  map.addSource('highlight', {
+    type: 'geojson',
+    data: {type: 'FeatureCollection', features: []},
+  });
+  map.addLayer({
+    id: 'highlight',
+    type: 'circle',
+    source: 'highlight',
+    paint: {'circle-radius': 10, 'circle-color': '#ffb000'},
+  });
+});
+
+for (const quake of quakes) {
+  const button = document.createElement('button');
+  button.textContent = quake.name;
+  button.addEventListener('click', () => {
+    map
+      .getSource('highlight')
+      .setData({type: 'Point', coordinates: quake.lngLat});
+  });
+  document.body.append(button);
+}
+```
+
+**Vue**
+
+```vue uses=style,sources,layers [Vue]
+<script setup>
+import {ref} from 'vue';
+import {MapJr} from '@map-jr/map-jr-gl/vue';
+
+const quakes = [
+  {name: 'Idaho, magnitude 5.0', lngLat: [-111.4155, 42.5629]},
+  {name: 'Oklahoma, magnitude 4.3', lngLat: [-97.683, 36.6996]},
+];
+const highlight = ref({type: 'FeatureCollection', features: []});
+const allLayers = [
+  ...layers,
+  {
+    id: 'highlight',
+    type: 'circle',
+    source: 'highlight',
+    paint: {'circle-radius': 10, 'circle-color': '#ffb000'},
+  },
+];
+</script>
+
+<template>
+  <div style="height: 400px">
+    <MapJr
+      :map-style="style"
+      :initial-view="{center: [-103.6, 40.7], zoom: 3}"
+      :sources="sources"
+      :layers="allLayers"
+      :data="{highlight}"
+    />
+  </div>
+  <button
+    v-for="quake in quakes"
+    :key="quake.name"
+    @click="highlight = {type: 'Point', coordinates: quake.lngLat}"
+  >
+    {{ quake.name }}
+  </button>
+</template>
+```
+
+**React**
+
+```jsx uses=style,sources,layers [React]
+import {useState} from 'react';
+import {MapJr} from '@map-jr/map-jr-gl/react';
+
+const quakes = [
+  {name: 'Idaho, magnitude 5.0', lngLat: [-111.4155, 42.5629]},
+  {name: 'Oklahoma, magnitude 4.3', lngLat: [-97.683, 36.6996]},
+];
+const allLayers = [
+  ...layers,
+  {
+    id: 'highlight',
+    type: 'circle',
+    source: 'highlight',
+    paint: {'circle-radius': 10, 'circle-color': '#ffb000'},
+  },
+];
+
+export default function QuakeList() {
+  const [data, setData] = useState({
+    highlight: {type: 'FeatureCollection', features: []},
+  });
+  return (
+    <>
+      <div style={{height: 400}}>
+        <MapJr
+          mapStyle={style}
+          initialView={{center: [-103.6, 40.7], zoom: 3}}
+          sources={sources}
+          layers={allLayers}
+          data={data}
+        />
+      </div>
+      {quakes.map(quake => (
+        <button
+          key={quake.name}
+          onClick={() =>
+            setData({highlight: {type: 'Point', coordinates: quake.lngLat}})
+          }
+        >
+          {quake.name}
+        </button>
+      ))}
+    </>
+  );
+}
+```
+
 See [Show your data](../guide/data.md) to draw points, lines and areas from your own data.

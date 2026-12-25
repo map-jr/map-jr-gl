@@ -53,7 +53,7 @@ prop with the same name, and `style` is `mapStyle`. The component also has these
 | `onHover` | `(event: MapPointer) => void` | | Called at each move of the pointer while features of `interactiveLayers` are under it, and when those features change, with `{point, lngLat, features}` (the top feature first). |
 | `onLoad` | `() => void` | | Called when the style and the first tiles have loaded. |
 | `onIdle` | `() => void` | | Called each time the camera is still and nothing loads. |
-| `onError` | `(error: Error, info: MapErrorInfo) => void` | | Called with each error of the map. |
+| `onError` | `(error: MapError, info: MapErrorInfo) => void` | | Called with each error of the map. |
 | [`firstView`](#firstview) | `string` | | The first view rendered on a server, as HTML: `html` of the result of `renderFirstView` from `@map-jr/map-jr-gl/server`. |
 | [`startOnVisible`](#startonvisible) | `boolean` | `false` | Whether the map starts when the element comes into the viewport, not when the component mounts. |
 | `className` | `string` | | A CSS class to add to the element, after the class `map-jr-react`. |

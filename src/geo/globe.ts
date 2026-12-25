@@ -38,7 +38,21 @@ export function sphere(mx: number, my: number): V3 {
 }
 
 /** What one frame needs: the matrix from the unit sphere to clip space, the camera (in radii), and the plane of the horizon. */
-export interface GlobeFrame { m: number[]; cam: V3; horizon: [number, number, number, number]; radius: number }
+export interface GlobeFrame {
+    m: number[]; cam: V3; horizon: [number, number, number, number]; radius: number;
+    /** The depth of buildings is `w - near` (`toClip3D`), a near plane at half of that, in pixels. */
+    near: number;
+    /**
+     * The same for the shader, for points measured from the map center on the sphere (`toOffset`): 32-bit numbers measured
+     * from the center of the globe are half a pixel apart at zoom 16 and 8 pixels at zoom 20 (#5219). The plane of the
+     * horizon is scaled to give 1 on the ground below the camera, as in MapLibre GL JS: in radii that is less than a
+     * millionth near the ground, which the GPU loses where it clips a triangle that goes behind the camera. `at` has the
+     * sine and the cosine of the longitude of the map center, its Mercator latitude in radians and `near`, `o` its place on
+     * the sphere and the cosine of its latitude, and `x` and `y` its Mercator position (all of the center rounded to a sixty-fourth of a pixel or less). (A flat projection of reproject.ts
+     * has none.)
+     */
+    local?: {m: number[]; horizon: number[]; at: number[]; o: number[]; x: number; y: number};
+}
 const frames = new WeakMap<Transform, {key: number[]; f: GlobeFrame}>();
 
 /** The globe of a transform as it is now (kept until the camera, with its field of view, or the size changes). */
@@ -60,7 +74,20 @@ export function frame(tr: Transform): GlobeFrame {
     cam = turn(rot(0, -tr.lat * RAD), cam); cam = turn(rot(1, tr.lng * RAD), cam);
     const len = Math.hypot(cam[0], cam[1], cam[2]);
     // A point p of the sphere is on the near side when dot(p, cam / |cam|) is at least 1 / |cam| (the tangent points).
-    const f: GlobeFrame = {m: mul(proj, view), cam: cam as V3, horizon: [cam[0] / len, cam[1] / len, cam[2] / len, -1 / len], radius: R};
+    const m = mul(proj, view), horizon: GlobeFrame['horizon'] = [cam[0] / len, cam[1] / len, cam[2] / len, -1 / len];
+    // (From about zoom 11 the near plane is that of Mercator, a tenth of the distance to the map center (`depthRange`): a share
+    // of the distance to the center of the sphere went past the map center there, and no building was drawn (#5224).)
+    const near = Math.min(0.0005 * m[15], d / 5);
+    // (Rounded to a grid that is finer than the units of the tiles, so that 32 bits hold the place of each tile from here
+    // without an error. With one, two tiles put their shared edge on two places, and the page showed through (#2663).)
+    const grid = 2 ** (Math.floor(tr.zoom) + 16), round = (v: number) => Math.round(v * grid) / grid;
+    const x = round(mercX(tr.lng) - Math.floor(mercX(tr.lng))), y = round(mercY(clamp(tr.lat, -85.051129, 85.051129))), a = (x - 0.5) * 2 * PI, o = [...sphere(x, y), 1];
+    const local = {
+        m: [...m.slice(0, 12), ...[0, 1, 2, 3].map(i => o.reduce((v, c, k) => v + c * m[k * 4 + i], 0))],
+        horizon: [...horizon.slice(0, 3), dot(o, horizon) + horizon[3]].map(v => v / Math.max(1 + horizon[3], 1e-9)),
+        at: [Math.sin(a), Math.cos(a), PI * (1 - 2 * y), near], o: [...o.slice(0, 3), Math.hypot(o[0], o[2])], x, y,
+    };
+    const f: GlobeFrame = {m, cam: cam as V3, horizon, radius: R, near, local};
     frames.set(tr, {key, f});
     return f;
 }
@@ -409,37 +436,54 @@ export const tileMerc = (id: TileID): [number, number, number, number] => {
  * for the globe.
  */
 export const GLOBE_GLSL: string = `#define SPHERE
-uniform mat4 u_globe; uniform vec4 u_horizon; uniform float u_globeness; uniform vec4 u_tileMerc; uniform float u_cosLat; uniform vec3 u_globeLng;
+uniform mat4 u_globe; uniform vec4 u_horizon; uniform float u_globeness; uniform vec4 u_tileMerc; uniform float u_cosLat; uniform vec4 u_globeAt; uniform vec4 u_globeCenter;
 const float GLOBE_PI = 3.141592653589793;
 bool isPole(vec2 t) { return t.y < -32767.5 || t.y > 32766.5; }
 // A pole vertex on the border of its tile (for the clip test, and for the Mercator position in the change to the globe).
 vec2 unpole(vec2 t) { return vec2(t.x, t.y < -32767.5 ? 0.0 : t.y > 32766.5 ? ${EXTENT}.0 : t.y); }
-vec3 toSphere(vec2 t) {
-  if (t.y < -32767.5) return vec3(0.0, 1.0, 0.0);
-  if (t.y > 32766.5) return vec3(0.0, -1.0, 0.0);
-  // (exp and rational arithmetic, not atan and sin: as precise near the equator as MapLibre's formula.)
-  float e = exp(GLOBE_PI - (u_tileMerc.y + u_tileMerc.w * t.y) * 2.0 * GLOBE_PI), c = 2.0 * e / (e * e + 1.0);
-  // The longitude is the angle d from the center (u_globeLng: its Mercator x, sin and cos), with cos(d) as
-  // 1 - 2 sin²(d/2), as MapLibre's projectToSphereOffset does: sin and cos of the absolute longitude are not precise
-  // on every GPU (SwiftShader moved a line at 8° E by 12 px at zoom 10), and sin of a small angle is (#3455).
-  float x = u_tileMerc.x - u_globeLng.x;
-  float d = (x - floor(x + 0.5) + u_tileMerc.z * t.x) * 2.0 * GLOBE_PI, s = sin(d), h = sin(0.5 * d), k = 1.0 - 2.0 * h * h;
-  return vec3((u_globeLng.y * k + u_globeLng.z * s) * c, (e * e - 1.0) / (e * e + 1.0), (u_globeLng.z * k - u_globeLng.y * s) * c);
+// sin(x) for k = -1 and sinh(x) for k = 1, precise for a small x too: the functions of a GPU need not be (#3455, #5219).
+float sinOf(float x, float k) {
+  if (abs(x) >= 0.5) return k < 0.0 ? sin(x) : sinh(x);
+  float q = k * x * x;
+  return x * (1.0 + q / 6.0 * (1.0 + q / 20.0 * (1.0 + q / 42.0 * (1.0 + q / 72.0))));
 }
-// f is the Mercator position in clip space, s the point on the sphere (a radius of 1 is the ground).
+float tanOf(float x) { float s = sinOf(x, -1.0); return abs(x) >= 0.5 ? tan(x) : s / sqrt(1.0 - s * s); }
+// The Mercator latitude in radians from that of the map center. The cosine of the latitude is 1 / cosh of the Mercator latitude.
+float mercFrom(vec2 t) { return -2.0 * GLOBE_PI * (u_tileMerc.y + u_tileMerc.w * t.y); }
+// The point t of the tile on the unit sphere, from the map center (u_globeCenter: see \`local\` of GlobeFrame). Each term
+// is a product with a small factor near the center, not a difference of two numbers near 1, so that its error is a share
+// of the distance from the center.
+vec3 toOffset(vec2 t) {
+  if (isPole(t)) return vec3(0.0, t.y < 0.0 ? 1.0 : -1.0, 0.0) - u_globeCenter.xyz;
+  // (s is sinh(b/2) and q is sinh(b)/2 for the change b of the Mercator latitude, and d is half the change of the longitude.
+  // The addition theorems give the rest: 3D terrain calls this for each vertex, and more functions make its frames slow.)
+  float s = sinOf(0.5 * mercFrom(t), 1.0), r = sqrt(1.0 + s * s), q = s * r, y = u_globeCenter.y;
+  float c = u_globeCenter.w / (1.0 + 2.0 * (s * s + y * q)), d = (u_tileMerc.x + u_tileMerc.z * t.x) * GLOBE_PI, h = sinOf(d, -1.0);
+  // (c is the cosine of the latitude, e the change to the east, n the change toward the axis of the globe: that of c, and that of cos(2d).)
+  float e = 2.0 * h * cos(d) * c, n = -2.0 * c * (s * (y * r + s) + h * h);
+  return vec3(u_globeAt.x * n + u_globeAt.y * e, 2.0 * c * u_globeCenter.w * q, u_globeAt.y * n - u_globeAt.x * e);
+}
+vec3 toSphere(vec2 t) { return u_globeCenter.xyz + toOffset(t); }
+// The offset o at the height h in meters.
+vec3 lifted(vec3 o, float h) { return o + (u_globeCenter.xyz + o) * (h / 6371008.8); }
+// f is the Mercator position in clip space, s the point on the sphere from the map center (toOffset).
 vec4 mixClip(vec4 f, vec3 s, bool pole) {
   vec4 g = u_globe * vec4(s, 1.0);
-  // (4e-7: the rounding of the side of the horizon in 32-bit numbers is up to about 2.3e-7, and near the ground, at zoom 20 and a
-  // high pitch, that was more than the side itself and cut the ground, #5223. It shows 2.5 m past the horizon, about 0.1 pixels.)
-  g.z = (1.0 - dot(s, u_horizon.xyz) - u_horizon.w - 4e-7) * g.w;
-  if (u_globeness >= 1.0) return g;
+  float side = dot(s, u_horizon.xyz) + u_horizon.w;
+  // The GPU cuts the ground past the horizon where z > w. w minus a share of \`side\` is linear in the position, so the cut
+  // is right in a large triangle that goes behind the camera too: with a product of \`side\` and w, as below, such a triangle
+  // of a \`fill\` lost the ground near the camera from zoom 19 at a pitch. The share is a tenth of the near plane of the
+  // buildings, so that the ground below the camera and a high point (whose \`side\` is above 1) stay behind the near plane.
+  if (u_globeness >= 1.0) { g.z = g.w - 0.1 * u_globeAt.w * side; return g; }
+  // (In the change to Mercator, the formula of globeComputeClippingZ of MapLibre GL JS.)
+  g.z = (1.0 - min(side, 0.5)) * g.w;
   vec4 r = vec4(mix(f.xy, g.xy, u_globeness), mix(0.0, g.z, clamp((u_globeness - 0.2) / 0.8, 0.0, 1.0)), mix(f.w, g.w, u_globeness));
   // The caps at the poles show only in the last 2 percent of the change to the globe.
   if (pole && u_globeness < 0.98) r.z = 2.0 * r.w;
   return r;
 }
 vec4 toClip3(vec2 t, float h) {
-  return mixClip(u_matrix * vec4(isPole(t) ? vec2(t.x, t.y < 0.0 ? 0.0 : ${EXTENT}.0) : t, h, 1.0), toSphere(t) * (1.0 + h / 6371008.8), isPole(t));
+  return mixClip(u_matrix * vec4(isPole(t) ? vec2(t.x, t.y < 0.0 ? 0.0 : ${EXTENT}.0) : t, h, 1.0), lifted(toOffset(t), h), isPole(t));
 }
 vec4 toClip(vec2 t) { return toClip3(t, 0.0); }
 // The point t moved by o tile units in the plane that touches the sphere at t, as a circle with circle-pitch-alignment
@@ -447,32 +491,37 @@ vec4 toClip(vec2 t) { return toClip3(t, 0.0); }
 // lies flat on the sphere, so that it is foreshortened toward the edge of the globe.
 vec4 toClipTurn(vec2 t, vec2 o, float h) {
   vec3 v = toSphere(t), r = normalize(vec3(v.z, 0.0, -v.x)), d = normalize(cross(r, v));
-  vec2 a = tan(o * u_tileMerc.zw * 2.0 * GLOBE_PI * u_cosLat);
-  return mixClip(u_matrix * vec4(t + o, h, 1.0), normalize(v + r * a.x + d * a.y) * (1.0 + h / 6371008.8), false);
+  vec2 a = o * u_tileMerc.zw * 2.0 * GLOBE_PI * u_cosLat;
+  // (The step from v to normalize(v + s), without the difference of two numbers near 1.)
+  vec3 s = r * tanOf(a.x) + d * tanOf(a.y); float q = dot(s, s), l = sqrt(1.0 + q);
+  return mixClip(u_matrix * vec4(t + o, h, 1.0), lifted(toOffset(t) + (s - v * q / (1.0 + l)) / l, h), false);
 }
 // Buildings get a depth, so that their walls and roofs hide each other (MapLibre's projectTileFor3D). u_globe gives
 // every point the same depth; here the depth grows with the distance w (in pixels) as in a projection with no far
-// plane, whose near plane is at 0.0005 of the distance to the center of the sphere (below zoom 12 that is nearer than
-// the ground under the camera). The far side of the globe is hidden by horizonSide3: it is below zero for a point that the sphere hides.
+// plane, whose near plane comes from \`near\` of GlobeFrame. The far side of the globe is hidden by horizonSide3: it is
+// below zero for a point that the sphere hides.
+vec3 lastOffset;
 vec4 toClip3D(vec2 t, float h) {
-  vec4 g = u_globe * vec4(toSphere(t) * (1.0 + h / 6371008.8), 1.0);
-  g.z = g.w - 0.0005 * u_globe[3].w;
+  vec4 g = u_globe * vec4(lifted(lastOffset = toOffset(t), h), 1.0);
+  g.z = g.w - u_globeAt.w;
   if (u_globeness >= 1.0) return g;
   vec4 r = mix(u_matrix * vec4(unpole(t), h, 1.0), g, u_globeness);
   // The cap of 3D terrain at a pole shows only in the last 2 percent of the change to the globe, as in mixClip.
   if (isPole(t) && u_globeness < 0.98) r.z = 2.0 * r.w;
   return r;
 }
-float horizonSide(vec2 t) { return dot(toSphere(t), u_horizon.xyz) + u_horizon.w; }
+float horizonSide(vec2 t) { return dot(toOffset(t), u_horizon.xyz) + u_horizon.w; }
+// The same for the point of the last toClip3D, which 3D terrain needs too.
+#define horizonSideLast(t) (dot(lastOffset, u_horizon.xyz) + u_horizon.w)
 // The same for the point h meters above t, which the sphere hides when it is behind the plane of the horizon and inside
 // the cone of the lines from the camera that touch the sphere: a roof can stand above the horizon while its ground is
-// behind it (MapLibre GL JS clips no buildings at the horizon). The camera is u_horizon.xyz / -u_horizon.w.
+// behind it (MapLibre GL JS clips no buildings at the horizon). The camera is n / -w.
 float horizonSide3(vec2 t, float h) {
-  vec3 p = toSphere(t) * (1.0 + h / 6371008.8);
-  return max(dot(p, u_horizon.xyz) + u_horizon.w, sqrt(1.0 - u_horizon.w * u_horizon.w) + dot(normalize(p + u_horizon.xyz / u_horizon.w), u_horizon.xyz));
+  float k = length(u_horizon.xyz); vec3 n = u_horizon.xyz / k, c = u_globeCenter.xyz, p = lifted(toOffset(t), h); float a = u_horizon.w / k, w = a - dot(c, n);
+  return max(dot(p, n) + a, sqrt(1.0 - w * w) + dot(normalize(p + (c + n / w)), n));
 }
 // A tile unit is shorter toward the poles on the sphere: lines are made wider by as much (MapLibre's projectLineThickness).
-float lineScale(vec2 t, vec2 dir) { float e = exp(GLOBE_PI - (u_tileMerc.y + u_tileMerc.w * t.y) * 2.0 * GLOBE_PI); return mix(1.0, (e * e + 1.0) / (2.0 * e) * u_cosLat, u_globeness); }
+float lineScale(vec2 t, vec2 dir) { return mix(1.0, cosh(u_globeAt.z + mercFrom(t)) * u_cosLat, u_globeness); }
 bool shown(vec4 c) { return c.z <= c.w; }
 `;
 

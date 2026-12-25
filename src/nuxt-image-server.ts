@@ -87,6 +87,8 @@ async function credits(key: string, entry: Saved): Promise<string[]> {
             const saved = await useStorage(STORAGE).getItem(key) as Saved | null;
             if (saved?.credits && stable({...saved, credits: undefined}, 'entry') === stable({...entry, credits: undefined}, 'entry')) return entry.credits = saved.credits;
             const {server, options} = await imageOptions(entry);
+            // (`renderToSVG` has no option `projection`, which does not change the credits, and warns about it: #5373.)
+            delete (options as {projection?: unknown}).projection;
             entry.credits = pageCredits(entry, (await server.renderToSVG(options)).attribution);
             await useStorage(STORAGE).setItem(key, entry);
             return entry.credits;

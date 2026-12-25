@@ -65,10 +65,10 @@ adds.
 | `setLoadingGrid` | `(grid: string \| boolean) => Map` | Only in this library: sets the faint grid where the map has no tile to draw yet (the option `loadingGrid`). |
 | `setScaleFactor` | `(scale: number) => Map` | Only in this library: enlarges the labels and icons of the map, as the option `scaleFactor`. |
 | `toBlob` | `(type?, quality?: number) => Promise<Blob>` | Only in this library: returns a promise of the map as an image. |
-| `addControl` | `(control: Control, position?: ControlPosition \| undefined) => Map` | Adds a control to a corner of the map, as in MapLibre GL JS. |
+| `addControl` | `<M = Map>(control: Control<M>, position?: ControlPosition \| undefined) => Map` | Adds a control to a corner of the map, as in MapLibre GL JS. |
 | [`addImage`](#addimage) | `(name: string, image: string \| ImageData \| StyleImageInterface \| object \| CanvasImageSource, options?: ImageOptions \| undefined) => Promise<Map>` | Adds an image for `icon-image` under `name`, and returns a promise of the map. The `object` has the members `width`, `height` and `data`. |
 | `addLayer` | `(layer: AddLayerObject, beforeId?: string \| undefined) => Map` | Adds a style layer below the layer `beforeId`, or on top when `beforeId` is left out, as in MapLibre GL JS. |
-| `addSource` | `(id: string, source: object) => Map` | Adds a source to the style, as in MapLibre GL JS. |
+| `addSource` | `(id: string, source: object) => Map` | Adds a source to the style. |
 | `addSprite` | `(id: string, url: string) => Map` | Adds a sprite sheet with an id and a URL to the style, as in MapLibre GL JS. |
 | `areTilesLoaded` | `() => boolean` | Whether the tiles of the current view have loaded. |
 | `boxZoom` (read only) | `InteractionHandler` | Shift and drag draws a box, and the map zooms to it. |
@@ -130,7 +130,7 @@ adds.
 | `getZoom` | `() => number` | Returns the zoom level. |
 | `getZoomSnap` | `() => number` | Returns the step of the zoom that the option `zoomSnap` or `setZoomSnap` set, or 0 when the zoom does not snap. |
 | `getZoomSnapOffset` | `() => number` | Returns the offset that the option `zoomSnapOffset` or `setZoomSnapOffset` set, or 0. |
-| `hasControl` | `(control: Control) => boolean` | Whether the map has this control. |
+| `hasControl` | `(control: Control<any>) => boolean` | Whether the map has this control. |
 | `hasImage` | `(name: string) => boolean` | Whether the map has an image with this name, from `addImage` or from a sprite. |
 | `isMoving` | `() => boolean` | Whether the camera moves now, by the user or by a camera method. |
 | `isPitching` | `() => boolean` | Whether the pitch changes now, by the user or by a camera method. |
@@ -169,11 +169,11 @@ adds.
 | `redraw` | `() => Map` | Draws the map again in the next frame. |
 | `refreshTiles` | `(sourceId: string) => Map` | Loads the tiles of a source again, for example after the data behind its URL changed. |
 | `remove` | `() => void` | Removes the map and its controls from the page, as in MapLibre GL JS. |
-| `removeControl` | `(control: Control) => Map` | Removes a control that `addControl` added. |
+| `removeControl` | `(control: Control<any>) => Map` | Removes a control that `addControl` added. |
 | `removeFeatureState` | `(target: {source: string; sourceLayer?: string; id?: string \| number}, key?: string \| undefined) => Map` | Removes one key of a feature's state, a feature's whole state (no `key`), or all state of a source (no `id`). |
 | `removeImage` | `(name: string) => Map` | Removes an image that `addImage` added. |
 | `removeLayer` | `(id: string) => Map` | Removes a style layer, as in MapLibre GL JS. |
-| `removeSource` | `(id: string) => Map` | Removes a source from the style, as in MapLibre GL JS. |
+| `removeSource` | `(id: string) => Map` | Removes a source from the style. |
 | `removeSprite` | `(id: string) => Map` | Removes the sprite sheet with this id from the style. |
 | `resetNorth` | `(o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Turns the map to bearing 0 with an animation of 1000 ms unless `o` sets `duration`, as in MapLibre GL JS. |
 | `resetNorthPitch` | `(o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Turns the map to bearing 0 and pitch 0 with an animation of 1000 ms unless `o` sets `duration`, as in MapLibre GL JS. |
@@ -356,7 +356,7 @@ createMap('map', {
 });
 ```
 
-The first argument is a control object, such as `MapboxOverlay` of deck.gl, or a function that receives the map. The
+The first argument is a control object, such as `MapLibreOverlay` of deck.gl, or a function that receives the map. The
 function returns another function that removes the plugin.
 
 | Option | Type | Default | Description |

@@ -778,7 +778,7 @@ The view is `center`, `zoom`, `bearing`, `pitch` and `roll`, or `bounds` with `f
 <!-- ref:MoveToOptions:start -->
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `duration` | `number` | `0` | The duration of the animation in milliseconds. |
+| `duration` | `number` | `0`, and with `fly` a time that depends on the distance | The duration of the animation in milliseconds. |
 | `fly` | `boolean \| `[`FlyOptions`](#flyoptions) | `false` | Whether the camera zooms out and back in on the way. |
 | [`preload`](#preload-of-a-move) | `number \| boolean` | `false` | The longest time that the camera waits at the start for the tiles of the end view, in milliseconds. |
 <!-- ref:MoveToOptions:end -->
@@ -966,9 +966,9 @@ A popup with a close button closes on the Escape key while the keyboard focus is
 | `closeButton` | `boolean` | true when `onClose` is set, else false | Whether the popup has a button to close it. |
 | `closeOnClick` | `boolean` | `false` | Whether a click on the map closes the popup. |
 | `draggable` | `boolean` | `false` | Whether the user can drag the element. |
-| `onDragStart` | `(lngLat: Position) => void` | | Called with the position of the element, `[lng, lat]`, when a drag starts. |
-| `onDrag` | `(lngLat: Position) => void` | | Called with the position of the element, `[lng, lat]`, at each move of a drag. |
-| `onDragEnd` | `(lngLat: Position) => void` | | Called with the position where the element was dropped, `[lng, lat]`. |
+| `onDragStart` | `(lngLat: [number, number]) => void` | | Called with the position of the element, `[lng, lat]`, when a drag starts. |
+| `onDrag` | `(lngLat: [number, number]) => void` | | Called with the position of the element, `[lng, lat]`, at each move of a drag. |
+| `onDragEnd` | `(lngLat: [number, number]) => void` | | Called with the position where the element was dropped, `[lng, lat]`. |
 | `occludedOpacity` | `number` | `0.2` | The opacity of a marker, from 0 to 1, while 3D terrain or the far side of the globe occludes its position. |
 <!-- ref:OverlayOptions:end -->
 
@@ -1060,7 +1060,7 @@ const map = createMap('map', {
 await map.once('idle');
 ```
 
-`once('load')` also works on a map that has loaded already.
+`once('load')` resolves immediately on a map that has loaded, and `once('idle')` on a map that is idle.
 
 ## `container`
 

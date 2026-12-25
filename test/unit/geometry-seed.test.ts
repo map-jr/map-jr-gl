@@ -238,7 +238,7 @@ test('the development build warns for a filter, and a layout property of a layer
     const warnings: string[] = [], warn = console.warn;
     console.warn = (m: string) => { warnings.push(m); };
     try {
-        const map = {getStyle: () => style, getSource: () => ({}), getLayer: () => ({})};
+        const map = {styleNow: () => style, getSource: () => ({}), getLayer: () => ({})};
         check({map, warned: new Set(), name: 'createMap()', spec: () => ({}), ready: () => true} as unknown as Checked, 1);
     } finally { console.warn = warn; }
     assert.deepEqual(warnings.filter(w => w.includes('E12967')).map(w => w.split(':')[0]), ['[map-jr-gl] E12967 layers.paths.layout', '[map-jr-gl] E12967 layers.some.filter']);

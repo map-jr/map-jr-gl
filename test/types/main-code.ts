@@ -10,6 +10,9 @@ const FIXED = [-74.0065, 40.7085] as const;
 const places = [[-74.0134, 40.7033], [-74.009, 40.7061]];
 const pins = points(places, {lngLat: p => p, properties: () => ({color: '#d6453d'})});
 
+// The error of a failed request has `status` and `url`, and a callback that takes an `Error` fits (#5425).
+export const failing: MapDescription[] = [{style: '', onError: e => console.log(e.status?.toFixed(), e.url?.length, e.message)}, {style: '', onError: (e: Error) => console.log(e.message)}];
+
 const description: MapDescription = {
     style: 'https://demotiles.maplibre.org/style.json',
     initialView: {center: NYC, zoom: 13.6},
@@ -179,3 +182,12 @@ const base: RenderOptionsBase = {style: 'https://example.com/style.json', width:
 void renderToSVG({...base, center: [8, 46.5], zoom: 6});
 // @ts-expect-error RenderOptionsBase alone is not a view (#1204).
 void renderToSVG(base);
+
+// The zoom at which a clicked cluster splits, as the guide writes it: a property of a feature needs no check of its type (#5330).
+createMap('map', {
+    style: 'https://styles.map-jr.org/1/elevation-zero.json', interactiveLayers: ['clusters'],
+    onClick: async ({features: [cluster]}) => {
+        if (cluster?.geometry.type !== 'Point') return;
+        map.moveTo({center: cluster.geometry.coordinates, zoom: await map.clusterExpansionZoom('stores', cluster.properties.cluster_id)});
+    },
+});

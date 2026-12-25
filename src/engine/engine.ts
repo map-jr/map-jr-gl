@@ -472,6 +472,8 @@ export class Engine {
     private wentIdle = false;
     /** Whether an `idle` has gone to the page. A first `idle` that a command of the page canceled in its task (`send` below) is owed to it (#4543). */
     private idleSent = false;
+    /** The count of the commands `jump` and `ease`. */
+    private cameraCalls = 0;
     /** When the previous frame began (performance.now()). */
     private lastFrameAt = 0;
     /** The time of `setNow` of the compat entry: the animations and transitions take it in place of `performance.now()` (#3141). It is on the scale of `performance.now()` of the engine: the engine turns the `Date.now()` time of the command into it (#4523). */
@@ -599,6 +601,8 @@ export class Engine {
 
     private sprite: Sprite | null = null;
     private spriteUrl = '';
+    // The sheets of the sprite that were asked for, by the URL of their files: a sheet that stays is not requested again (#5249).
+    private sheets = new Map<string, Promise<{sprite: Sprite; image: ImageBitmap}>>();
     private styleFonts = '';
     /** The web fonts that were given to the browser, as text (see `loadFonts`). The glyph atlas reads them as its `faces`. */
     private fontsLoaded = new Map<string, {face?: FontFace, dropped?: boolean, name: string, ranges: number[][]}>();
@@ -1157,7 +1161,7 @@ export class Engine {
             this.loadIcons(style.sprite).catch(err => this.emit({type: 'error', message: String(err.message), ...failed(err)})).finally(() => { this.spritePending--; this.invalidate(); });
         } else if (!style.sprite && this.spriteUrl) {
             // (A style without a sprite: the icons of the sprite before are not drawn any more.)
-            this.spriteUrl = ''; this.sprite = null; this.emit({type: 'icons', names: []});
+            this.spriteUrl = ''; this.sprite = null; this.sheets.clear(); this.emit({type: 'icons', names: []});
             this.iconsRev++; this.iconsAll = true; this.styleVersion++;
         }
         const faces = JSON.stringify(style.fonts ?? []);
@@ -1217,8 +1221,9 @@ export class Engine {
                 else {
                     // A tile is out of date when it was built for other rules than the present ones. (A layer that is
                     // hidden and shown again has the rules of before: its tiles are good.) A tile that is on its way
-                    // was built with the rules of some moment between: it is built again.
-                    const stale = t.state === 'loading' || !!t.rebuilding ? was[1] !== now[1] || !!t.stale : t.rules !== undefined && t.rules !== now[1];
+                    // was built with the rules of some moment between: it is built again. A tile that waits for new data or a
+                    // new feature state still waits: it was marked, and its rules are those of the last style (#5414).
+                    const stale = t.state === 'loading' || !!t.rebuilding ? was[1] !== now[1] || !!t.stale : !!t.reload || t.rules !== undefined && (t.rules !== now[1] || !!t.stale && t.rules === was[1]);
                     // A stale tile that is not on screen goes: kept, it would stand in for a tile of another zoom,
                     // drawn with the rules before until its rebuild arrives (#550).
                     if (stale && t.state === 'ok' && !t.rebuilding && t.used < this.frameNo - 1) this.dropTile(key, t);
@@ -1261,18 +1266,28 @@ export class Engine {
     private async loadIcons(spec: string) {
         const sheets: {id: string; url: string}[] = spec[0] === '[' ? JSON.parse(spec) : [{id: 'default', url: spec}];
         // (A sheet that does not load is an error, and the icons of the other sheets are drawn.)
-        const loaded = (await Promise.all(sheets.map(async ({id, url}) => {
+        const before = this.sheets, dense = this.dpr > 1, next: typeof before = this.sheets = new Map();
+        const loaded = (await Promise.all(sheets.map(({id, url}) => {
+            const key = url + (dense ? '@2x' : '');
             // (The two files of a sprite are asked for at the same time: the URL of the image does not depend on the JSON.)
-            // (An answer that the page requested before the engine started is taken once; see `early` of the options.)
-            const early = this.answered, got = (f: typeof fetch): typeof fetch => u => early?.get(String(u)) ?? f(u);
-            const dense = this.dpr > 1, [sprite, res] = await Promise.all([loadSprite(url, dense, got(withTimeout(this.fetchAs('SpriteJSON')))), got(withTimeout(this.fetchAs('SpriteImage')))(url + (dense ? '@2x.png' : '.png'))]);
-            if (!res.ok) throw httpError('sprite image', url + (dense ? '@2x.png' : '.png'), res.status);
-            return {id, sprite, image: await this.boundedImage(res, 'sprite image', url + (dense ? '@2x.png' : '.png'))};
-        }).map(p => p.catch(err => { if (spec === this.spriteUrl) this.emit({type: 'error', message: String(err.message), ...failed(err)}); })))).filter(l => !!l);
+            const sheet = before.get(key) ?? next.get(key) ?? (async () => {
+                // (An answer that the page requested before the engine started is taken once; see `early` of the options.)
+                const early = this.answered, got = (f: typeof fetch): typeof fetch => u => early?.get(String(u)) ?? f(u);
+                const [sprite, res] = await Promise.all([loadSprite(url, dense, got(withTimeout(this.fetchAs('SpriteJSON')))), got(withTimeout(this.fetchAs('SpriteImage')))(key + '.png')]);
+                if (!res.ok) throw httpError('sprite image', key + '.png', res.status);
+                return {sprite, image: await this.boundedImage(res, 'sprite image', key + '.png')};
+            })();
+            next.set(key, sheet);
+            return sheet.then(files => ({id, ...files}), err => {
+                // (The next change asks for a sheet that failed again.)
+                this.sheets.delete(key);
+                if (spec === this.spriteUrl) this.emit({type: 'error', message: String(err.message), ...failed(err)});
+            });
+        }))).filter(l => !!l);
         if (spec !== this.spriteUrl || !loaded.length) return;
         const icons: Sprite['icons'] = {}, width = Math.max(...loaded.map(l => l.image.width)), height = loaded.reduce((sum, l) => sum + l.image.height, 0);
         // (The sheets go into one texture: together they are bounded as one sheet is.)
-        try { checkImage(width, height, MAX_IMAGE_PIXELS, 'sprite image', spec, this.renderer.maxTexture); } catch (err) { for (const l of loaded) l.image.close(); this.emit({type: 'error', message: String((err as Error).message), ...failed(err)}); return; }
+        try { checkImage(width, height, MAX_IMAGE_PIXELS, 'sprite image', spec, this.renderer.maxTexture); } catch (err) { for (const l of loaded) l.image.close(); this.sheets.clear(); this.emit({type: 'error', message: String((err as Error).message), ...failed(err)}); return; }
         // (Without OffscreenCanvas the engine runs on the page, and the sheets go into a canvas element.)
         const all = loaded.length > 1 ? typeof OffscreenCanvas != 'undefined' ? new OffscreenCanvas(width, height) : Object.assign(document.createElement('canvas'), {width, height}) : null, ctx = all?.getContext('2d');
         let top = 0;
@@ -1434,6 +1449,7 @@ export class Engine {
         // about a state from before its last command.)
         const seq = (c as {seq?: number}).seq;
         if (seq) this.seq = seq;
+        if (c.type === 'jump' || c.type === 'ease') this.cameraCalls++;
         switch (c.type) {
             case 'resize':
                 if (sameSize) {
@@ -2547,6 +2563,8 @@ export class Engine {
     // A frame has one time, the time at its start, as in MapLibre GL JS: the camera of a follow and the live point that it
     // follows are placed at it (#4512). The time of `requestAnimationFrame` is earlier by the callbacks that ran before this one.
     private frame() {
+        // (With the engine on the page, a listener of an event of this frame can jump or start an ease: see `moved` below.)
+        const calls = this.cameraCalls;
         const tr = this.tr, frameNo = ++this.frameNo, began = performance.now(), now = began, skipPre = this.skipPreFrame, frozen = this.frozen, clockAt = frozen ?? began;
         if (this.terrainPart && !this.terrainCode && this.renderer.linked('terrain')) this.terrainCode = this.terrainPart;
         this.skipPreFrame = false;
@@ -3164,9 +3182,9 @@ export class Engine {
         const settling = began - this.cameraMovedAt < 200, followed = began - this.followMovedAt < 200;
         let globeScene;
         if (globeness) {
-            // (The shader of the globe takes the longitude from the center: its x as a float, with sin and cos of exactly that x.)
-            const f = tr.globe!.frame(tr), x = Math.fround(tr.mx - Math.floor(tr.mx)), a = (x - 0.5) * 2 * Math.PI;
-            globeScene = {m: Float32Array.from(f.m), horizon: f.horizon, cam: f.cam, rays: tr.globe!.rays(tr), t: globeness, cosLat: Math.cos(Math.min(Math.abs(tr.scaleLat()), 85.051129) * Math.PI / 180), lng: [x, Math.sin(a), Math.cos(a)]};
+            // (The shader of the globe takes points measured from the map center, that of a flat projection from the center of the plane.)
+            const f = tr.globe!.frame(tr), c = f.local ?? f;
+            globeScene = {m: Float32Array.from(c.m), horizon: c.horizon, cam: f.cam, rays: tr.globe!.rays(tr), t: globeness, cosLat: Math.cos(Math.min(Math.abs(tr.scaleLat()), 85.051129) * Math.PI / 180), near: f.near, center: f.local};
         }
         // (The tiles of the grid of `loadingGrid`: the tiles of the view of the source with the most tiles, see `drawGrid`.)
         let gridTiles: TileID[] = [];
@@ -3226,7 +3244,11 @@ export class Engine {
         // and a timer of 100 ms then sent `idle` about 100 ms after the frame (#3901). (Nor does it ask for an animation
         // frame: in WebKit, one that waits runs before the message of the page that came in the same frame, and about one
         // frame in six was lost while the page called `triggerRepaint()` in each of its frames; #3172.)
-        if (idle && !this.wasIdle) {
+        // (A listener has moved the camera: this frame is of the view before, and its `idle` would carry the number of the
+        // new command, so the page would take it for the new view, #5297. The first `idle` still goes, as `load` must come
+        // while the page jumps in each frame, #4477; another one follows for the new view.)
+        const moved = this.cameraCalls !== calls;
+        if (idle && !this.wasIdle && !(moved && this.idleSent)) {
             // The fallback fonts of the scripts on the map are looked up for every font of the labels, at every zoom, before a
             // zoom needs them, in tasks after `idle` and only while the map stays idle (#4532).
             setTimeout(() => {
@@ -3242,7 +3264,7 @@ export class Engine {
             // (The pictures of the ground out of view are for a movement that comes back: a map at rest for 10 s gives their memory back, #5140.)
             clearTimeout(this.restTimer);
             if (this.terrainCode) this.restTimer = setTimeout(() => { if (this.wasIdle && !this.lost) this.terrainCode!.freeUnseen.call(this.renderer); }, 10000);
-            if (typeof document !== 'undefined' && !this.inResize) { this.idleSent = this.rest = true; this.emit({type: 'idle', seq: this.seq}); }
+            if (typeof document !== 'undefined' && !this.inResize) { this.idleSent = true; this.rest = !moved; this.emit({type: 'idle', seq: this.seq}); }
             else {
                 const seq = this.seq;
                 const send = this.idleSend = () => { if (this.idleSend === send) { this.idleSend = undefined; if (this.wasIdle && seq === this.seq) { this.idleSent = this.rest = true; this.emit({type: 'idle', seq}); } } };
@@ -3263,7 +3285,7 @@ export class Engine {
         // software, each would ask for the next, and a map at rest would draw without end; #971.)
         if (began - this.lastFrameAt > 100 && !skipPre) this.extraFrame();
         this.lastFrameAt = began;
-        this.wasIdle = idle;
+        this.wasIdle = idle && !moved;
         const st = this.stats, end = performance.now();
         // (The code of the queries also starts to load after the second frame, so that the first query of a busy main thread does not wait for the three requests in a row; #2342.)
         if (++st.frames === 2 && !this.partsSent.has('query')) this.needQueries().catch(() => {});

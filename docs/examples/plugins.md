@@ -6,7 +6,7 @@ riders.
 
 ```sh
 npm install @deck.gl/core \
-  @deck.gl/layers @deck.gl/mapbox
+  @deck.gl/layers @deck.gl/maplibre
 ```
 
 <!-- example:plugins:start -->
@@ -16,7 +16,7 @@ npm install @deck.gl/core \
 // Needs <div id="map" style="height: 500px"></div> on the page.
 import {createMap} from '@map-jr/map-jr-gl';
 import {plugin} from '@map-jr/map-jr-gl/maplibre-compat';
-import {MapboxOverlay} from '@deck.gl/mapbox';
+import {MapLibreOverlay} from '@deck.gl/maplibre';
 import {ArcLayer} from '@deck.gl/layers';
 
 const office = [-74.0105, 40.7075];
@@ -27,7 +27,7 @@ const trips = [
   {from: [-73.957, 40.7143], riders: 3},
 ];
 
-const overlay = new MapboxOverlay({
+const overlay = new MapLibreOverlay({
   layers: [
     new ArcLayer({
       id: 'trips',
@@ -54,7 +54,7 @@ const map = createMap('map', {
 ```js [MapLibre]
 // Needs <div id="map" style="height: 500px"></div> on the page.
 import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
-import {MapboxOverlay} from '@deck.gl/mapbox';
+import {MapLibreOverlay} from '@deck.gl/maplibre';
 import {ArcLayer} from '@deck.gl/layers';
 
 const office = [-74.0105, 40.7075];
@@ -65,7 +65,7 @@ const trips = [
   {from: [-73.957, 40.7143], riders: 3},
 ];
 
-const overlay = new MapboxOverlay({
+const overlay = new MapLibreOverlay({
   layers: [
     new ArcLayer({
       id: 'trips',
@@ -96,7 +96,7 @@ map.addControl(overlay);
 <script setup>
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 import {plugin} from '@map-jr/map-jr-gl/maplibre-compat';
-import {MapboxOverlay} from '@deck.gl/mapbox';
+import {MapLibreOverlay} from '@deck.gl/maplibre';
 import {ArcLayer} from '@deck.gl/layers';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
@@ -108,7 +108,7 @@ const trips = [
   {from: [-73.957, 40.7143], riders: 3},
 ];
 
-const overlay = new MapboxOverlay({
+const overlay = new MapLibreOverlay({
   layers: [
     new ArcLayer({
       id: 'trips',
@@ -142,7 +142,7 @@ const plugins = [plugin(overlay)];
 import {useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 import {plugin} from '@map-jr/map-jr-gl/maplibre-compat';
-import {MapboxOverlay} from '@deck.gl/mapbox';
+import {MapLibreOverlay} from '@deck.gl/maplibre';
 import {ArcLayer} from '@deck.gl/layers';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
@@ -156,7 +156,7 @@ const trips = [
 ];
 
 function createPlugins() {
-  const overlay = new MapboxOverlay({
+  const overlay = new MapLibreOverlay({
     layers: [
       new ArcLayer({
         id: 'trips',
@@ -194,7 +194,7 @@ export default function Trips() {
 <script>
   import {mapJr} from '@map-jr/map-jr-gl/svelte';
   import {plugin} from '@map-jr/map-jr-gl/maplibre-compat';
-  import {MapboxOverlay} from '@deck.gl/mapbox';
+  import {MapLibreOverlay} from '@deck.gl/maplibre';
   import {ArcLayer} from '@deck.gl/layers';
 
   const office = [-74.0105, 40.7075];
@@ -205,7 +205,7 @@ export default function Trips() {
     {from: [-73.957, 40.7143], riders: 3},
   ];
 
-  const overlay = new MapboxOverlay({
+  const overlay = new MapLibreOverlay({
     layers: [
       new ArcLayer({
         id: 'trips',
@@ -247,7 +247,7 @@ export default function Trips() {
 <script type="module">
   import '@map-jr/map-jr-gl/element';
   import {plugin} from '@map-jr/map-jr-gl/maplibre-compat';
-  import {MapboxOverlay} from '@deck.gl/mapbox';
+  import {MapLibreOverlay} from '@deck.gl/maplibre';
   import {ArcLayer} from '@deck.gl/layers';
 
   const office = [-74.0105, 40.7075];
@@ -258,7 +258,7 @@ export default function Trips() {
     {from: [-73.957, 40.7143], riders: 3},
   ];
 
-  const overlay = new MapboxOverlay({
+  const overlay = new MapLibreOverlay({
     layers: [
       new ArcLayer({
         id: 'trips',
@@ -321,5 +321,5 @@ const buttons = plugin(new MapboxDraw(), {position: 'top-left'});
 
 ## See also
 
-- [Plugins](../ecosystem.md), to find the plugins that were tested
+- [Plugins](https://github.com/map-jr/map-jr-gl/blob/main/docs/ecosystem.md), to find the plugins that were tested
 - [`plugins`](../reference/description.md#plugins), to find the options of a plugin

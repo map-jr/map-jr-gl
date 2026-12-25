@@ -141,7 +141,8 @@ pull request.
    `pnpm test:size` before and after.
 3. Serve `/e/<number>` on the docs site as a page of its own in the HTML of the response, with the code in the
    title, what to do first, and then the cause. A code that does not exist answers 404.
-4. The worker: the page of the development build looks up the code of a worker message and prints its text.
+4. The worker: the page of the development build looks up the code of a worker message and prints its text. Done in
+   #5354: `src/tiles/worker-texts.ts`, which `build.mjs` fills with the texts for the development build only.
 5. Update `docs/development/maplibre-behavior.md` (MapLibre GL JS prints full texts) and the guide on errors.
 
 Steps 2 and 4 change what users see in production, so each needs the owner.

@@ -7,9 +7,10 @@ same texts in `dist/messages.json` (each code with its kind and its texts), so t
 The development build prints the code and the text. The production build prints the code, the address
 `https://map-jr.org/e/<number>` and the values of the placeholders in their order, each with its name, for example
 `[map-jr-gl] E1163 https://map-jr.org/e/1163 what="tile" url="https://example.com/1/2/3.pbf" reason="HTTP 404"`. A string
-prints in quotes, and a number without. The section of each code gives the names. The worker prints the same short form
-in both builds. The server renderer (`@map-jr/map-jr-gl/server`) and the standalone files print the full
-text.
+prints in quotes, and a number without. The section of each code gives the names. The server renderer
+(`@map-jr/map-jr-gl/server`) and the standalone files print the full text.
+
+E590, E3046, E4069 and E5114 can have the short form in the development build too, when a worker writes them.
 
 Each section starts with tags for the kind of the message (`Error` or `Warning`), for its entry, and for `Development build only` where the message exists only in the development build. Where the two builds print different text, the section shows the text of each build under a label, `Production build` or `Development build`.
 
@@ -201,12 +202,44 @@ server render: "allowHosts" refuses <url>, because only an http: or https: URL o
 <call>: "occludedOpacity" has an effect only on a marker, so a popup keeps its full opacity. Remove "occludedOpacity", or remove "popup: true".
 ```
 
+## E5304
+
+`Error` `Compat entry`
+
+`Production build`
+
+```text
+[map-jr-gl] E5304 https://map-jr.org/e/5304 wrong=…
+```
+
+`Development build`
+
+```text
+setLight(): "<wrong>" is not a property of the light, or does not take this value. "anchor" is "map" or "viewport", "position" is three numbers, a property that ends in "color" takes a color, and one that ends in "intensity" takes a number from 0 to 1.
+```
+
 ## E14104
 
 `Warning` `Main API` `Development build only`
 
 ```text
 <call>: "occludedOpacity" is <opacity>, which is not a number from 0 to 1. Write for example occludedOpacity: 0.2, or occludedOpacity: 1 to keep the marker fully shown.
+```
+
+## E15304
+
+`Error` `Compat entry`
+
+`Production build`
+
+```text
+[map-jr-gl] E15304 https://map-jr.org/e/15304
+```
+
+`Development build`
+
+```text
+setLight(): the light is not an object. Pass an object such as {"intensity": 0.3}.
 ```
 
 ## E5
@@ -347,6 +380,38 @@ server render: the layer "<id>" has a line-blur that differs between features, a
 
 ```text
 The projection "<projection>" cannot take the center [<center>] and the parallels [<parallels>], so it uses the center [<defaultCenter>] and the parallels [<defaultParallels>]. Give "center" as [longitude, latitude] and "parallels" as two latitudes between -90 and 90 whose sum is not 0.
+```
+
+## E5407
+
+`Error` `Compat entry`
+
+`Production build`
+
+```text
+[map-jr-gl] E5407 https://map-jr.org/e/5407 id=…
+```
+
+`Development build`
+
+```text
+addSource: the source "<id>" has no "type". Add the type, such as "geojson" or "vector".
+```
+
+## E15407
+
+`Error` `Compat entry`
+
+`Production build`
+
+```text
+[map-jr-gl] E15407 https://map-jr.org/e/15407 id=…
+```
+
+`Development build`
+
+```text
+removeSource: the style has no source with the id "<id>". Call getSource("<id>") first to check.
 ```
 
 ## E8
@@ -2686,7 +2751,7 @@ Removed after 0.12.0.
 `Warning` `Main API` `Development build only`
 
 ```text
-<where>: "<property>" has no effect, because this library does not read it, while MapLibre GL JS does. Remove the property, or see docs/reference/maplibre-differences.md.
+<where>: "<property>" has no effect, because this library does not read it, while MapLibre GL JS does. Remove the property, or see docs/migrate/maplibre-differences.md.
 ```
 
 ## E1148
@@ -3157,6 +3222,14 @@ renderToImage(): "quality" is <quality>. Pass a number from 0 to 100, for exampl
 sources: "live.trail.positions" of the source "<source id>" is <positions>, which is not a whole number of 0 or more. The map keeps the whole number of positions below it, and no line for a value below 1 or a value that is not a number. Write for example trail: {positions: 600}.
 ```
 
+## E5361
+
+`Warning` `Main API` `Development build only`
+
+```text
+<where>: "<operator>" is not an operator of an expression, so the map cannot read the value. Write "<operator>".
+```
+
 ## E11561
 
 Removed after 0.12.0.
@@ -3172,7 +3245,7 @@ Removed after 0.12.0.
 `Development build`
 
 ```text
-setNow(): only now() and isTimeFrozen() follow the frozen time. The animations of the map do not freeze. See "What is different" in docs/reference/maplibre-differences.md.
+setNow(): only now() and isTimeFrozen() follow the frozen time. The animations of the map do not freeze. See "What is different" in docs/migrate/maplibre-differences.md.
 ```
 
 ## E14361
@@ -4325,6 +4398,14 @@ data: a feature of the source "<source>" has "trail", which a source reads only 
 
 ```text
 data: the feature "<id>" of the source "<source>" has a "trail" that is not a list of positions [lng, lat], so its trail starts empty. Write for example trail: [[-74.01, 40.70], [-74.0, 40.71]].
+```
+
+## E5388
+
+`Warning` `Main API` `Development build only`
+
+```text
+layers: the layer "<layer>" has the type "custom", which "layers" does not take, so the map does not draw it. Add it in "plugins": plugins: [plugin(map => { map.addLayer(layer); return () => map.removeLayer(layer.id); })], with plugin() of @map-jr/map-jr-gl/maplibre-compat.
 ```
 
 ## E1189

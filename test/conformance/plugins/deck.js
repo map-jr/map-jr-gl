@@ -1,11 +1,11 @@
-// deck.gl: its overlay for MapLibre (MapboxOverlay) as a control, with one layer of points on its own canvas. `add` and
+// deck.gl: its overlay for MapLibre (MapLibreOverlay) as a control, with one layer of points on its own canvas. `add` and
 // `remove` are addControl and removeControl, or `plugins` of the main API (plugins.mjs --main).
-import {MapboxOverlay} from '@deck.gl/mapbox';
+import {MapLibreOverlay} from '@deck.gl/maplibre';
 import {ScatterplotLayer} from '@deck.gl/layers';
 export async function run({map, wait, add, remove}) {
     const data = [{position: [-74.0065, 40.7085]}, {position: [-74.0, 40.715]}];
     let drawn = 0;
-    const overlay = new MapboxOverlay({interleaved: false, onAfterRender: () => drawn++,
+    const overlay = new MapLibreOverlay({interleaved: false, onAfterRender: () => drawn++,
         layers: [new ScatterplotLayer({id: 'points', data, getPosition: d => d.position, getRadius: 120, getFillColor: [230, 50, 50], pickable: true})]});
     await add(overlay);
     await wait(1500);
