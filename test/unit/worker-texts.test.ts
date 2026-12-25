@@ -1,6 +1,7 @@
 // The page of the development build puts the text back into a message of the workers, whose file has only the codes (#5354).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {fullText, fullTexts} from '../../src/tiles/worker-texts.ts';
 // @ts-expect-error (a module of the build, without types)
 import {developmentTexts, productionMessages} from '../../scripts/message-codes.mjs';
@@ -35,4 +36,10 @@ test('a warning, an error event and a failed request of a worker are changed in 
     const data = {type: 'x', msg: 'a', message: 'b', error: undefined, n: 1};
     fullTexts(data); fullTexts(null);
     assert.deepEqual(data, {type: 'x', msg: 'a', message: 'b', error: undefined, n: 1});
+});
+
+test('the texts are the same for the paths of a build on Windows, which have backslashes (#5354)', () => {
+    // (E569 has a value whose name comes from the list `valueNames`, which has the name of the file.)
+    const lights = readFileSync(new URL('../../src/style/hillshade-lights.ts', import.meta.url), 'utf8');
+    assert.deepEqual(developmentTexts([['D:\\a\\src\\style\\hillshade-lights.ts', lights]]), developmentTexts([['/a/src/style/hillshade-lights.ts', lights]]));
 });
