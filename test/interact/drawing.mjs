@@ -100,6 +100,19 @@ export default async function drawing({page, mode}) {
         // The share of the pixels, in percent, that differ by more than 12 of 255 in a channel.
         const differs = (a, b, i) => [0, 1, 2].some(k => Math.abs(a[i + k] - b[i + k]) > 12);
         const apart = (a, b, counts = () => true) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (counts(i) && differs(a, b, i)) n++; return n / a.length * 400; };
+        // The share of the pixels, in percent, that have the color of the background and show no ground, or the reverse. A pixel
+        // shows ground when its line of sight meets the sphere (in pixels, from the camera, with y up and the view along -z).
+        const offGround = (pixels, {center, zoom, pitch}) => {
+            const width = 500, height = 400, rad = Math.PI / 180, far = 1.5 * height, up = Math.cos(pitch * rad); // (1.5: the field of view of 36.87°)
+            const radius = 512 * 2 ** zoom / (2 * Math.PI * Math.cos(center[1] * rad)), y0 = -radius * Math.sin(pitch * rad), z0 = -far - radius * up;
+            let n = 0;
+            for (let i = 0; i < pixels.length; i += 4) {
+                const x = i / 4 % width + 0.5 - width / 2, y = height / 2 - Math.floor(i / 4 / width) - 0.5;
+                const along = (y * y0 - far * z0) / Math.hypot(x, y, far), ground = along > 0 && along * along >= far * far + 2 * far * radius * up;
+                if (ground !== [0xcf, 0xe8, 0xc0].every((c, k) => Math.abs(pixels[i + k] - c) <= 12)) n++;
+            }
+            return n / pixels.length * 400;
+        };
         const fogs = {};
         try {
             for (const [name, view] of [['flat', {center: [0, 0], zoom: 12, pitch: 75}], ['turned', {center: [0, 40], zoom: 5, pitch: 66, bearing: 30, roll: 10}], ['globe', {center: [0, 0], zoom: 8, pitch: 70, globe: 'globe'}],
@@ -124,14 +137,16 @@ export default async function drawing({page, mode}) {
             const globe = {center: [8.5417, 47.3769], zoom: 8, pitch: 75, globe: 'vertical-perspective', wide: true};
             fogs.sphere = {off: apart(await fogShot('mjr', globe, true), await fogShot('mjr', {...globe, model: {before: 'field', at: [0, 0.01, -60, 0]}}, true))};
             // The background covers the ground at a high zoom too (#5223): the first view needs small cells of the grid, and in
-            // the last one the camera is 2 m above the ground, where rounding decided the side of the horizon.
+            // the last one the camera is 2 m above the ground, where rounding decided the side of the horizon. The reference is
+            // the sphere itself and not the picture of MapLibre GL JS, whose sky is one flat color in WebKit on Linux: its shader
+            // computes with distances of the globe in `mediump`, and in `highp` the sky is right (#5289). `ml` is only printed.
             for (const [center, zoom, pitch] of [[[8.5417, 47.3769], 16, 78], [[8.5417, 0], 18, 85], [[8.5417, 60], 20, 85]]) {
-                const view = {center, zoom, pitch, globe: 'vertical-perspective', bare: true};
-                (fogs.ground ??= []).push(apart(await fogShot('ml', view, false), await fogShot('mjr', view, false)));
+                const view = {center, zoom, pitch, globe: 'vertical-perspective', bare: true}, wrong = pixels => offGround(pixels, view);
+                (fogs.ground ??= []).push({mjr: wrong(await fogShot('mjr', view, false)), ml: wrong(await fogShot('ml', view, false))});
             }
         } catch (e) { fogs.error = String(e); }
-        check(`[${mode}] vertical-perspective: the background covers the ground at zoom 16 to 20 and a high pitch, as in MapLibre GL JS (#5223)`,
-            !fogs.error && fogs.ground.every(off => off < (browserName === 'webkit' ? 25 : 2)), JSON.stringify(fogs.error ?? fogs.ground));
+        check(`[${mode}] vertical-perspective: the background covers the ground at zoom 16 to 20 and a high pitch (#5223)`,
+            !fogs.error && fogs.ground.every(off => off.mjr < 1), JSON.stringify(fogs.error ?? fogs.ground));
         check(`[${mode}] sky: the fog without 3D terrain, flat and on the globe, is that of MapLibre GL JS (#5190)`,
             !fogs.error && ['flat', 'turned', 'globe', 'near'].every(k => fogs[k].fog > 10 && fogs[k].off < 2 && fogs[k].sky < (browserName === 'webkit' ? 25 : 2)) && fogs.setSky.off < 1 && fogs.setSky.before > 5 && fogs.model.off < 1 && fogs.modelUnderBuilding.off < 1 && fogs.sphere.off < 0.1, JSON.stringify(fogs));
     }
