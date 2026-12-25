@@ -18,6 +18,7 @@ import {followClock, isTimeFrozen, now} from './clock.ts';
 import type {SetClusterOptions, AddLayerObject, CustomLayerInterface, StyleImageInterface, GeoJSONFeature, MapGeoJSONFeature, MapEventType, MapLayerEventType, Source, MapOptions, EaseToOptions, PreloadOption, StyleSwapOptions, FitBoundsOptions, QuerySourceFeatureOptions, FeatureIdentifier, StyleSpecification, Subscription} from './compat-types.ts';
 import {templateSlots} from '../style/markers.ts';
 import type {Control, ControlPosition} from '../controls/controls.ts';
+import {operators} from '../style/style-spec-values.ts';
 
 /**
  * The level of the tile of `tileCover(0, 22, tileSize)` that holds the mercator point (mx, my) in view, without the work
@@ -134,20 +135,25 @@ const cooperativeGestures = (map: CoreMap) => {
 declare const __VERSION__: string; // the version of package.json, set by the build
 declare const __DEV__: boolean;
 // The properties of `sky`: those of the style specification, and `space-color`, `star-intensity` and `milky-way-intensity`
-// of this library. Group 1 is set for a color, and group 2 for a transition.
-const skyProperty = /^(?:(sky|horizon|fog|space)-color|(?:fog-ground|horizon-fog|sky-horizon|atmosphere)-blend|(?:star|milky-way)-intensity)(-transition)?$/;
+// of this library. Group 1 is set for a transition.
+const skyProperty = /^(?:(?:sky|horizon|fog|space)-color|(?:fog-ground|horizon-fog|sky-horizon|atmosphere)-blend|(?:star|milky-way)-intensity)(-transition)?$/;
 // Whether `v` is a color that the sky takes. It asks the browser, because `parseColor` of expr.ts would add the expression
 // compiler to the page script (9.8 KB). The keywords and the syntaxes that MapLibre GL JS does not read are refused first.
 const isColor = (v: unknown) => typeof v == 'string' && /^\s*(#[\da-f]+|[a-z]+|(rgba?|hsla?|oklab|oklch|color)\(.*\))\s*$/i.test(v)
     && !/text$|^\s*(accent|active|appworkspace|background|button|canvas|currentcolor|field|highlight|inactive|info|inherit|initial|mark|menu|revert|scrollbar|selecteditem|threed|unset|window)/i.test(v) && CSS.supports('color', v);
 // The properties of `light`. Group 1 is set for a property that has a transition, and group 2 for the transition.
 const lightProperty = /^(?:anchor|(position|color|ambient-color|intensity|(?:ambient|shadow)-intensity)(-transition)?)$/;
-// Whether the property `k` of the light takes `v`, as in MapLibre GL JS. (An expression is not checked further, except
-// the array in `["literal", …]` for the position, whose length counts.)
-const isLight = (k: string, v: any): boolean => {
-    if (Array.isArray(v) && typeof v[0] == 'string' && /^([a-z]|[-+*\/%^]$)/.test(v[0])) return k != 'position' || v[0] != 'literal' || isLight(k, v[1]);
+// Whether the operators of an expression exist and none reads a feature (#5421). `get` and `has` with an object read that object.
+// (The labels of `match` and the kind of an `interpolate` are arrays that are no expressions.)
+const known = new Set(operators.split(' '));
+const isConstant = (e: any): boolean => !Array.isArray(e) || e[0] == 'literal' || known.has(e[0]) && !/^(id|properties|geometry-type|feature-state|within|distance)$/.test(e[0])
+    && (e.length > 2 || !/^(get|has)$/.test(e[0])) && e.every((a, i) => !i || (e[0] == 'match' ? i % 2 == 0 && i < e.length - 1 : i == 1 && /^interpolate/.test(e[0])) || isConstant(a));
+// Whether the property `k` of the light or of the sky takes `v`, as in MapLibre GL JS. (The type of an expression is not
+// checked, except the array in `["literal", …]` for the position, whose length counts.)
+const takes = (k: string, v: any): boolean => {
+    if (Array.isArray(v) && typeof v[0] == 'string') return k == 'position' && v[0] == 'literal' ? takes(k, v[1]) : isConstant(v);
     // (A function of the zoom. One with a `property` would read a feature.)
-    if (v && typeof v == 'object' && !Array.isArray(v)) return v.property === undefined && Array.isArray(v.stops) && v.stops.every((stop: any) => isLight(k, stop?.[1]));
+    if (v && typeof v == 'object' && !Array.isArray(v)) return v.property === undefined && Array.isArray(v.stops) && v.stops.every((stop: any) => takes(k, stop?.[1]));
     if (k == 'anchor') return v === 'map' || v === 'viewport';
     if (k == 'position') return Array.isArray(v) && v.length == 3 && v.every(n => typeof n == 'number' && !Number.isNaN(n));
     return k.endsWith('color') ? isColor(v) : typeof v == 'number' && v >= 0 && v <= 1;
@@ -264,9 +270,9 @@ export class Map extends CoreMap {
         if (unset) return this.refused(`E5240 setLight(): "${unset}" has no value. Leave the property out, or give it a value.`);
         const wrong = keys.find(k => {
             const found = lightProperty.exec(k);
-            return !found || !(found[2] ? isTransition(light[k]) : isLight(k, light[k]));
+            return !found || !(found[2] ? isTransition(light[k]) : takes(k, light[k]));
         });
-        if (wrong !== undefined) return this.refused(`E5304 setLight(): "${wrong}" is not a property of the light, or does not take this value. "anchor" is "map" or "viewport", "position" is three numbers, a property that ends in "color" takes a color, and one that ends in "intensity" takes a number from 0 to 1.`);
+        if (wrong !== undefined) return this.refused(`E5304 setLight(): "${wrong}" is not a property of the light, or does not take this value. "anchor" is "map" or "viewport", "position" is three numbers, a property that ends in "color" takes a color, and one that ends in "intensity" takes a number from 0 to 1. An expression must not read a feature.`);
         return this.editStyle(s => { s.light = {...s.light, ...light}; });
     }
     // MapLibre GL JS draws each value of the light that a call or a new style with `diff` gave until another replaces it, also
@@ -296,15 +302,9 @@ export class Map extends CoreMap {
         if (unset) return this.refused(`E5229 setSky(): "${unset}" has no value. Leave the property out, or give it a value.`);
         if (sky != null) {
             if (typeof sky != 'object' || Array.isArray(sky)) return this.refused('E15239 setSky(): the sky is not an object. Pass an object such as {"sky-color": "#88c6fc"}, or call setSky() to remove it.');
-            // As in MapLibre GL JS, one wrong property refuses the whole call (#5239). (An object or an expression is not checked further.)
-            const wrong = Object.keys(sky).find(k => {
-                const v = sky[k], found = skyProperty.exec(k);
-                if (!found) return true;
-                if (found[2]) return typeof v != 'object' || Array.isArray(v);
-                if (typeof v == 'object') return Array.isArray(v) && typeof v[0] != 'string';
-                return found[1] ? !isColor(v) : !(typeof v == 'number' && v >= 0 && v <= 1);
-            });
-            if (wrong !== undefined) return this.refused(`E5239 setSky(): "${wrong}" is not a property of the sky, or does not take this value. A property that ends in "-color" takes a color, and one that ends in "-blend" or "-intensity" takes a number from 0 to 1.`);
+            // As in MapLibre GL JS, one wrong property refuses the whole call (#5239).
+            const wrong = Object.keys(sky).find(k => { const found = skyProperty.exec(k); return !found || !(found[1] ? isTransition(sky[k]) : takes(k, sky[k])); });
+            if (wrong !== undefined) return this.refused(`E5239 setSky(): "${wrong}" is not a property of the sky, or does not take this value. A property that ends in "-color" takes a color, and one that ends in "-blend" or "-intensity" takes a number from 0 to 1. An expression must not read a feature.`);
         }
         // As in MapLibre GL JS 6.17, removing a sky leaves `sky: null` in the style, and removing none changes nothing.
         return this.editStyle(s => { if (sky) s.sky = this.drawnSky(s.sky, sky); else if (s.sky !== undefined) { if (s.sky) this.removedSky(s.sky); s.sky = null; } });

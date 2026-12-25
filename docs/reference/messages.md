@@ -213,7 +213,7 @@ server render: "allowHosts" refuses <url>, because only an http: or https: URL o
 `Development build`
 
 ```text
-setLight(): "<wrong>" is not a property of the light, or does not take this value. "anchor" is "map" or "viewport", "position" is three numbers, a property that ends in "color" takes a color, and one that ends in "intensity" takes a number from 0 to 1.
+setLight(): "<wrong>" is not a property of the light, or does not take this value. "anchor" is "map" or "viewport", "position" is three numbers, a property that ends in "color" takes a color, and one that ends in "intensity" takes a number from 0 to 1. An expression must not read a feature.
 ```
 
 ## E14104
@@ -2211,7 +2211,7 @@ The style has no list "layers". Give a style object with "version", "sources" an
 `Development build`
 
 ```text
-setSky(): "<wrong>" is not a property of the sky, or does not take this value. A property that ends in "-color" takes a color, and one that ends in "-blend" or "-intensity" takes a number from 0 to 1.
+setSky(): "<wrong>" is not a property of the sky, or does not take this value. A property that ends in "-color" takes a color, and one that ends in "-blend" or "-intensity" takes a number from 0 to 1. An expression must not read a feature.
 ```
 
 ## E11139
