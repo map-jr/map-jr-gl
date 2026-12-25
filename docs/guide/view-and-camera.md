@@ -153,6 +153,9 @@ function showParis() {
 }
 ```
 
+Without `duration`, a flight takes longer when the place is farther away. To set the time yourself, add a `duration`
+such as `duration: 1500`.
+
 When reduced motion is turned on in the system, the map jumps to the place without an animation.
 
 ## Show all of your data

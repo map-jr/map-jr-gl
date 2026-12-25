@@ -778,7 +778,7 @@ The view is `center`, `zoom`, `bearing`, `pitch` and `roll`, or `bounds` with `f
 <!-- ref:MoveToOptions:start -->
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `duration` | `number` | `0` | The duration of the animation in milliseconds. |
+| `duration` | `number` | `0`, and with `fly` a time that depends on the distance | The duration of the animation in milliseconds. |
 | `fly` | `boolean \| `[`FlyOptions`](#flyoptions) | `false` | Whether the camera zooms out and back in on the way. |
 | [`preload`](#preload-of-a-move) | `number \| boolean` | `false` | The longest time that the camera waits at the start for the tiles of the end view, in milliseconds. |
 <!-- ref:MoveToOptions:end -->

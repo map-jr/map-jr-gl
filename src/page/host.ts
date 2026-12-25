@@ -232,8 +232,8 @@ export interface InitialView extends ViewInput {
 /** The argument of `moveTo`: a view or `bounds` as in `InitialView`, and how the camera moves there. */
 export interface MoveToOptions extends InitialView {
     /**
-     * The duration of the animation in milliseconds. `0` moves the camera with no animation. With `fly`, a missing `duration` follows from the distance.
-     * @default 0
+     * The duration of the animation in milliseconds. `0` moves the camera with no animation.
+     * @default `0`, and with `fly` a time that depends on the distance
      */
     duration?: number;
     /**
