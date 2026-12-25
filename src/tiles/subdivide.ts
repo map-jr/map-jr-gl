@@ -24,6 +24,8 @@ export const NORTH_POLE = -32768, SOUTH_POLE = 32767;
  * shows through (T-junctions). With these vertices, the gap between the two sides is below 0.03 pixel.
  */
 const BORDER = EXTENT / 128;
+/** How far the strip of a cut fill reaches past the sides of its tile, in tile units (see `cutFill`). */
+const STRIP = 8;
 /** Points of the border of the tile between two points of a piece, when both are on the same side of the border. */
 function borderPoints(ax: number, ay: number, bx: number, by: number, out: number[]) {
     const axis = ax === bx && (ax === 0 || ax === EXTENT) ? 1 : ay === by && (ay === 0 || ay === EXTENT) ? 0 : -1;
@@ -70,11 +72,14 @@ export const CUT_VERTICES = 1 << 18;
  * Cuts the polygons of a fill for the globe. `features` has for each feature its polygons as earcut takes them (the flat
  * coordinates of the rings, and the offsets of the holes). Returns the vertices and triangles of all features, with the
  * first vertex of each feature, and for a tile at a pole the triangles from the border of the tile to the pole. The
- * parts of a polygon outside the tile are left out: on a globe the buffer of a tile would lie over the next tile.
+ * parts of a polygon outside the tile are left out: on a globe the buffer of a tile would lie over the next tile. Only a
+ * strip of `over` units is kept past each side that is not at a pole. Its triangles are the last ones, after `main` indices, and
+ * the renderer draws them for an opaque fill, to cover the single pixels between tiles of two levels (#5300).
  */
-export function cutFill(features: {coords: ArrayLike<number>; holes: number[]}[][], build: GlobeBuild): {pos: number[]; idx: number[]; featStarts: number[]} {
-    let lines = gridLines(Math.max(1, build.grid));
-    const pos: number[] = [], idx: number[] = [], featStarts: number[] = [];
+export function cutFill(features: {coords: ArrayLike<number>; holes: number[]}[][], build: GlobeBuild, over = 0): {pos: number[]; idx: number[]; main: number; featStarts: number[]} {
+    const sides = (l: number[]) => over ? [-over, ...l, EXTENT + over] : l;
+    let lines = sides(gridLines(Math.max(1, build.grid)));
+    const pos: number[] = [], main: number[] = [], strip: number[] = [], featStarts: number[] = [], top = build.north ? 0 : -over, bottom = build.south ? EXTENT : EXTENT + over;
     for (const polygons of features) {
         featStarts.push(pos.length / 2);
         // The vertices of one feature are shared through this map. (Each feature has its own color.)
@@ -90,13 +95,15 @@ export function cutFill(features: {coords: ArrayLike<number>; holes: number[]}[]
             for (let t = 0; t < tris.length; t += 3) {
                 // (Past CUT_VERTICES, the triangles that are left are only clipped to the tile, and not cut into the cells: a long
                 // thin polygon of 25,600 points made 547,510 vertices in 4.7 s; #4069.)
-                if (pos.length > CUT_VERTICES * 2 && lines.length > 2) lines = [0, EXTENT];
+                if (pos.length > CUT_VERTICES * 2 && lines.length > 4) lines = sides([0, EXTENT]);
                 const tri = [tris[t], tris[t + 1], tris[t + 2]].flatMap(i => [coords[i * 2], coords[i * 2 + 1]]);
                 const xs = [tri[0], tri[2], tri[4]], ys = [tri[1], tri[3], tri[5]];
                 const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-                if (x1 <= 0 || y1 <= 0 || x0 >= EXTENT || y0 >= EXTENT) continue;
-                for (let cx = cellOf(lines, Math.max(0, x0)); cx <= cellOf(lines, Math.min(EXTENT, x1)); cx++) {
-                    for (let cy = cellOf(lines, Math.max(0, y0)); cy <= cellOf(lines, Math.min(EXTENT, y1)); cy++) {
+                if (x1 <= -over || y1 <= top || x0 >= EXTENT + over || y0 >= bottom) continue;
+                for (let cx = cellOf(lines, Math.max(-over, x0)); cx <= cellOf(lines, Math.min(EXTENT + over, x1)); cx++) {
+                    for (let cy = cellOf(lines, Math.max(top, y0)); cy <= cellOf(lines, Math.min(bottom, y1)); cy++) {
+                        if (lines[cy] >= bottom || lines[cy + 1] <= top) continue;
+                        const idx = lines[cx] >= 0 && lines[cy] >= 0 && lines[cx] < EXTENT && lines[cy] < EXTENT ? main : strip;
                         const clipped = clipConvex(tri, lines[cx], lines[cy], lines[cx + 1], lines[cy + 1]), piece: number[] = [], ids: number[] = [];
                         for (let k = 0; k < clipped.length; k += 2) {
                             const j = (k + 2) % clipped.length;
@@ -132,7 +139,7 @@ export function cutFill(features: {coords: ArrayLike<number>; holes: number[]}[]
             }
         }
     }
-    return {pos, idx, featStarts};
+    return {pos, idx: main.concat(strip), main: main.length, featStarts};
 }
 
 /**
@@ -190,7 +197,7 @@ export function globeFill(b: Batch, globe: GlobeCut): GLBatch | null {
         eachPolygon(g, f, (p0, p1, holes) => polygons.push({coords: (g.coords as Int16Array).subarray(p0 * 2, p1 * 2), holes}));
         features.push(polygons);
     }
-    const cut = globe.cutFill(features, globe);
+    const cut = globe.cutFill(features, globe, STRIP);
     const rings = b.antialias !== false || b.outline ? cutRings(g, globe, true) : undefined, base = cut.pos.length / 2;
     if (!cut.idx.length && !rings) return null;
     const pos = new Int16Array(cut.pos.length + (rings?.coords.length ?? 0));
@@ -214,5 +221,5 @@ export function globeFill(b: Batch, globe: GlobeCut): GLBatch | null {
         }
         return out;
     };
-    return {type: 'fill', pos, idx: Uint32Array.from(cut.idx), color: spread(b.color), color1: spread(b.color1), opacity: spread(b.opacity, 1), edges, edge: spread(b.edge), edge1: spread(b.edge1)};
+    return {type: 'fill', grid: cut.main, pos, idx: Uint32Array.from(cut.idx), color: spread(b.color), color1: spread(b.color1), opacity: spread(b.opacity, 1), edges, edge: spread(b.edge), edge1: spread(b.edge1)};
 }

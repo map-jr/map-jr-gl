@@ -57,4 +57,12 @@ export default async function globeDrawing({page, mode}) {
             views.push(await pair(page, mode, {center, zoom, pitch, maxZoom: 24, width: 500, height: 400, sources: {w: world(maxzoom)}, layers: field, color: green}));
         check(`[${mode}] vertical-perspective: a large fill of a source with a low maxzoom covers the ground at zoom 20 to 22 (#5305)`, views.every(r => r.ml > 100000 && r.missing < 5), JSON.stringify(views));
     }
+    // #5300: neighbor tiles of a fill meet with no pixel of the background between them, also where their levels differ.
+    {
+        const gaps = [], flat = [{id: 'bg', type: 'background', paint: {'background-color': '#f0f'}}, {id: 'field', type: 'fill', source: 'w', paint: {'fill-color': '#4a8f4a', 'fill-antialias': false}}];
+        // (In each of these views the ground fills the screen.)
+        for (const [zoom, pitch, center] of [[4, 0, [180, 80]], [7, 0, [20, 40]], [7, 50, [20, 40]], [14.3, 60, [8.5417, 47.3769]], [16.3, 60, [8.5417, 47.3769]], [20.3, 60, [8.5417, 47.3769]]])
+            gaps.push(await pair(page, mode, {center, zoom, pitch, maxZoom: 24, width: 800, height: 600, bearing: zoom * 7 % 50, only: 'mjr', sources: {w: world(14)}, layers: flat, color: green}));
+        check(`[${mode}] vertical-perspective: a fill has no gaps between its tiles from zoom 4 to 20 (#5300)`, gaps.every(r => r.mjr === 480000), JSON.stringify(gaps));
+    }
 }
