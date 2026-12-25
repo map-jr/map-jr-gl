@@ -879,7 +879,7 @@ In the compat entry, the object of each source type has the event methods `on`, 
 
 | Event on the source | Event on the map | When |
 |---|---|---|
-| `dataloading` | `sourcedataloading`, `dataloading` | `setData` or `updateData` of a GeoJSON source starts. |
+| `dataloading` | `sourcedataloading`, `dataloading` | The source starts to load: `addSource`, each new source of a style, and `setData` or `updateData` of a GeoJSON source. |
 | `data` | `sourcedata`, `data` | The source has loaded, its data has changed, or a tile of it has loaded (`tile`). The source gets one `data` for each `sourcedata` of the map with its ID. |
 | `error` | `error` | A tile, a TileJSON, a GeoJSON URL, a PMTiles archive or an image of an image source fails to load. |
 
@@ -887,7 +887,7 @@ The events differ from MapLibre GL JS in these ways:
 
 - The `target` of the event on the source is not the object that `getSource` returned. As in MapLibre GL JS, the `data` and `dataloading` events on the source have no `sourceId`, `isSourceLoaded` or `source`.
 - After `setData` or `updateData`, the map and the source fire `sourcedata` and `data` (`data` on the source) with `sourceDataType: 'metadata'` and `isSourceLoaded: true`, then with `sourceDataType: 'content'` and `isSourceLoaded: false`, and then without `sourceDataType` and with `isSourceLoaded: true`. MapLibre GL JS fires the same two events. Both libraries also fire one event with `tile` for each tile of the source that is loaded again with the new data. This library also loads the tile at zoom 0 of each source to stand in for missing tiles. That tile fires no event with `tile`, when it loads or when it loads again, until the view needs it. The events with `sourceDataType` come once the new data is drawn. A source gets no `sourceDataType` events when the style loads, and the main entry (`@map-jr/map-jr-gl`) has no `sourceDataType`.
-- The source gets no `dataloading` for each tile or for a change of the style, and no `dataabort`.
+- The source gets no `dataloading` for each tile, and no `dataabort`.
 - A video or canvas source gets no `error` of its own: the map gets it.
 - `fire` on the source calls the listeners of the source only, and the event does not reach the map.
 

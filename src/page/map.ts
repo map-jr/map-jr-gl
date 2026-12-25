@@ -626,6 +626,8 @@ export class Map {
             this.tr.set(sc.center, sc.zoom, sc.bearing, sc.pitch, sc.roll as number | undefined);
             if (sc.center || sc.zoom !== undefined) this.fitStart(sc as MapOptions);
         }
+        // (A restart loads no new source. A source that `addSource` added before the style is one of the style here.)
+        if (!this.restarting) for (const id in this.rawStyle.sources) this.sourceLoading(id);
         const restyled = this.restyled, [first] = await Promise.all([this.resolveNow(), this.globeReady()]);
         // (Values set before the style was there.)
         if (Object.keys(this.globalState).length) first.state = {...first.state, ...this.globalState};
@@ -2026,12 +2028,14 @@ export class Map {
     }
     /**
      * `reuse`: the style has not changed, and the engine needs it again (a new engine after a fall back). It is used only
-     * when no other change waits or is being resolved.
+     * when no other change waits or is being resolved. `source`: the change is a new source with this id, whose events fire
+     * in place of those of the style, as in MapLibre GL JS.
      */
-    private restyle(reload: boolean, reuse = false) {
+    private restyle(reload: boolean, reuse = false, source?: string) {
         this.reuse = reuse && this.restyled === this.restyles && (this.reuse || !this.restyleQueued);
         // As in MapLibre, the loading events come before the data events.
-        for (const type of ['styledataloading', 'dataloading']) this.fire(type, {dataType: 'style'});
+        if (source) this.sourceLoading(source);
+        else for (const type of ['styledataloading', 'dataloading']) this.fire(type, {dataType: 'style'});
         this.styleChanged();
         // Two changes to the style in quick succession are resolved at the same time, and the first can finish last.
         // Only the newest result is used. It reloads the sources if one of the changes that it replaces asked for that.
@@ -2194,10 +2198,10 @@ export class Map {
     /** The projection of the style as it was given (`undefined` when the style has none), as in MapLibre GL JS. */
     getProjection(): ProjectionSpecification | undefined { return this.rawStyle?.projection; }
     /** Runs a change to the style JSON now, or as soon as the style has been fetched. */
-    protected editStyle(fn: (style: any) => void) {
+    protected editStyle(fn: (style: any) => void, source?: string) {
         // As in MapLibre, a change that names a layer that does not exist gives an `error` event, not an exception.
         const run = () => { try { fn(this.rawStyle); return true; } catch (error) { this.fire('error', {error}); } };
-        if (!this.rawStyle) this.beforeStyle.push(run); else if (run()) this.restyle(true);
+        if (!this.rawStyle) this.beforeStyle.push(run); else if (run()) this.restyle(true, false, source);
         return this;
     }
     protected layerIndex(style: any, id: string) {
@@ -2390,12 +2394,15 @@ export class Map {
         // request, is not fetched again, as in MapLibre (#809).)
         if (options?.diff) for (const [id, src] of Object.entries<any>(next.sources ?? {})) { const old = this.rawStyle.sources?.[id]; if (old && equal(old, src) && fromApp.has(old) === fromApp.has(src as object)) next.sources[id] = old; }
         this.sourceFade = this.loadedFades(next, options?.diff ? this.rawStyle : undefined);
+        const was = this.rawStyle.sources;
         this.rawStyle = next;
         // (The parts that the new style needs reach the tile workers before they get its sources, so that each does not fetch them itself: #1856.)
         if (this.tilePool) { prefetchParts(this.options, next, false); this.tilePool.parts(); }
         this.newStyle = true;
         this.instant = !options?.diff;
         this.restyle(true);
+        // (A source that `diff` or `transformStyle` kept does not load again.)
+        for (const id in next.sources) if (next.sources[id] !== was[id]) this.sourceLoading(id);
     }
     /** Returns the style layer with this id as an object of the style specification (`id`, `type`, `paint`, `layout` and the others), or `undefined`. */
     getLayer(id: string) { return this.rawStyle?.layers.find((l: any) => l.id === id); }
@@ -2480,6 +2487,10 @@ export class Map {
     protected loadedEvents(id: string) {
         for (const type of ['sourcedata', 'data']) this.fire(type, {dataType: 'source', sourceId: id, isSourceLoaded: true, source: this.rawStyle.sources[id]});
     }
+    /** The events of a source that starts to load: `addSource`, each new source of a style, and new GeoJSON data (#5408). */
+    private sourceLoading(id: string) {
+        for (const type of ['sourcedataloading', 'dataloading']) this.fire(type, {dataType: 'source', sourceId: id, isSourceLoaded: false, source: this.rawStyle.sources[id]});
+    }
     private async setGeoJSON(id: string, data: unknown) {
         const call = (this.dataCalls.get(id) ?? 0) + 1;
         this.dataCalls.set(id, call);
@@ -2490,7 +2501,7 @@ export class Map {
         src.data = data;
         if (typeof data === 'string') fromPage(src);
         this.unloaded(id, true);
-        for (const type of ['sourcedataloading', 'dataloading']) this.fire(type, {dataType: 'source', sourceId: id, isSourceLoaded: false, source: src});
+        this.sourceLoading(id);
         // A request of an older call is no longer wanted: it is aborted.
         this.dataAborts.get(id)?.abort();
         this.dataAborts.delete(id);
@@ -2555,7 +2566,7 @@ export class Map {
     // (A source that replaces one of the same id keeps the fade of its raster layers, which stay: #4741.)
     addSource(id: string, source: object) { return this._putSource(id, source); }
     /** @internal Adds or replaces a source of the style. The main API calls it: `addSource` of the compat entry throws for an id that exists. */
-    _putSource(id: string, source: object) { return this.editStyle(s => { if (!s.sources[id]) delete this.sourceFade?.[id]; s.sources[id] = fromPage({...source}); }); }
+    _putSource(id: string, source: object) { return this.editStyle(s => { if (!s.sources[id]) delete this.sourceFade?.[id]; s.sources[id] = fromPage({...source}); }, id); }
     removeSource(id: string) { return this.editStyle(s => { delete s.sources[id]; delete this.sourceFade?.[id]; }); }
     addLayer(layer: {id: string}, beforeId?: string) {
         return this.editStyle(s => { s.layers.splice(beforeId ? this.layerIndex(s, beforeId) : s.layers.length, 0, layer); });
