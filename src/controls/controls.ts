@@ -50,10 +50,12 @@ export function adoptClasses(root: Element) {
 
 // The spacing of the corners, the scale and the attribution is in rules `div:where(…)`: a reset of the page such as `div{padding:0}` does not
 // change it, because the sheet of the map comes later, and a rule of the page with one class wins (#5448). A later rule that changes such a
-// property is also `div:where(…)`. The colors, the backgrounds and the shadows are in rules with no specificity.
+// property is also `div:where(…)`. A map of the compat entry has the line height of MapLibre GL JS (#5455): a control with text gives its own.
+// The colors, the backgrounds and the shadows are in rules with no specificity.
 export const CONTROL_CSS = `
 :where(.map-jr-map){position:relative;overflow:hidden;font:12px/1.3 system-ui,sans-serif}
 :where(.map-jr-interactive){cursor:grab}:where(.map-jr-interactive:active){cursor:grabbing}
+:where(.maplibregl-map:not(.map-jr-glass)),div:where(.maplibregl-map:not(.map-jr-glass)){line-height:20px}
 div:where(.map-jr-ctrl-top-left,.map-jr-ctrl-top-right,.map-jr-ctrl-bottom-left,.map-jr-ctrl-bottom-right){position:absolute;z-index:2;pointer-events:none;display:flex;flex-direction:column;gap:10px;max-width:100%;box-sizing:border-box}
 div:where(.map-jr-ctrl-top-left){top:0;left:0;align-items:flex-start;padding:10px 10px 10px max(10px,env(safe-area-inset-left))}
 div:where(.map-jr-ctrl-top-right){top:0;right:0;align-items:flex-end;padding:10px max(10px,env(safe-area-inset-right)) 10px 10px}

@@ -58,6 +58,39 @@ export default async function compatControls({page, mode}) {
         check('[main] maplibre-compat: an element that the app puts into a corner itself has the style of a control and takes clicks (#5447)',
             own.pointer === 'auto' && own.background === 'rgb(255, 255, 255)' && own.size === '32,32' && own.hit, JSON.stringify(own));
     }
+    // #5455: the line height in a map of the compat entry is 20 px, as in MapLibre GL JS, also with a reset of the page. The scale, the
+    // attribution and a map of the main API with a plugin keep theirs.
+    if (mode === 'main') {
+        const lines = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), ml = await import('/ml/maplibre-gl.mjs'), {createMap} = await import('/dist/map-jr-gl.js');
+            ml.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const mlCss = document.head.appendChild(Object.assign(document.createElement('link'), {rel: 'stylesheet', href: '/ml/maplibre-gl.css'}));
+            await new Promise(r => { mlCss.onload = r; });
+            const style = {version: 8, sources: {}, layers: []}, html = 'one<br>two<br>three', out = {};
+            const box = () => document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+            const height = el => el.querySelector('.maplibregl-popup-content').offsetHeight, line = el => getComputedStyle(el).lineHeight;
+            const theirs = box(), t = new ml.Map({container: theirs, style, center: [0, 0], zoom: 2});
+            new ml.Popup().setLngLat([0, 0]).setHTML(html).addTo(t);
+            out.maplibre = height(theirs);
+            t.remove(); theirs.remove(); mlCss.remove();
+            const el = box(), m = new mod.Map({container: el, renderer: 'main', style, center: [0, 0], zoom: 2, attributionControl: {compact: false, customAttribution: 'credit'}});
+            m.addControl(new mod.ScaleControl(), 'bottom-left');
+            new mod.Popup().setLngLat([0, 0]).setHTML(html).addTo(m);
+            await new Promise(r => m.once('load', r));
+            out.ours = height(el);
+            const reset = document.head.appendChild(Object.assign(document.createElement('style'), {textContent: 'div{line-height:1}'}));
+            out.reset = line(el);
+            reset.remove();
+            out.own = [line(el.querySelector('.maplibregl-ctrl-scale')), line(el.querySelector('.maplibregl-ctrl-attrib'))].join();
+            m.remove(); el.remove();
+            const main = box(), h = createMap(main, {renderer: 'main', style, plugins: [mod.plugin(() => {})]});
+            out.main = [main.classList.contains('maplibregl-map'), line(main)].join();
+            h.destroy(); main.remove();
+            return out;
+        });
+        check('[main] maplibre-compat: a popup with three lines has the height of MapLibre GL JS, and the scale, the attribution and the main API keep their line height (#5455)',
+            lines.maplibre === 90 && lines.ours === 90 && lines.reset === '20px' && lines.own === '13px,16.8px' && lines.main === 'true,15.6px', JSON.stringify(lines));
+    }
     // GeolocateControl is an event emitter, as react-map-gl 8 expects (#194), with a mocked navigator.geolocation.
     if (mode === 'main') {
         const geo = await page.evaluate(async () => {
