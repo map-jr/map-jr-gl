@@ -127,7 +127,7 @@ The browser also loads these files for a visitor who leaves the page before the 
 
 ## Static images: `MapJrImage`
 
-`MapJrImage` shows a map as an image file from your server. The page loads no map code, so use it for a map that the
+`MapJrImage` shows a map as an image file from your server, so the page needs no map code. Use it for a map that the
 user does not need to move. See [Show a static image of a map in Nuxt](../examples/static-image.md) for a complete page.
 
 ```vue nuxt
@@ -172,6 +172,10 @@ writes the images as files.
 The storage is in memory by default. If your app runs on several servers or on an edge server, mount a shared storage
 with the name `map-jr-image` in `nitro.storage`. When the server does not find an image, the browser draws the map
 instead.
+
+The server prepares an image when it renders the page. When the user opens the page by a link and the server has not
+rendered this page before, the browser also draws the map. For pages that users open by a link, create the image in
+[a server route](#images-on-the-server-map-jr-glrasteriser), and show the image with `<img>`.
 
 ### Fonts of the labels: `image.fonts`
 
