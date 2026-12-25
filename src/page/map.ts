@@ -3357,7 +3357,7 @@ export class Map {
                 this.dragPan.active = e.pointerType === 'mouse' && !rotating && this.dragPan.isEnabled();
                 suppressClick = false;
                 // A second tap landing soon after and near the first starts a double-tap (or tap-and-drag zoom).
-                tapDrag = e.pointerType === 'touch' && now - lastTap.t < 300 && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < 30 ? {x: p.x, y: p.y, zoomed: false} : null;
+                tapDrag = e.pointerType === 'touch' && now - lastTap.t < 500 && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < 30 ? {x: p.x, y: p.y, zoomed: false} : null;
             } else if (pointers.size === 2) {
                 const f = twoFingers();
                 tapDrag = null;
@@ -3399,6 +3399,8 @@ export class Map {
                 Object.assign(box.el.style, {left: Math.min(box.x, p.x) + 'px', top: Math.min(box.y, p.y) + 'px', width: Math.abs(p.x - box.x) + 'px', height: Math.abs(p.y - box.y) + 'px'});
                 return;
             }
+            // (With `touchZoomRotate` off, a second tap that moves farther than a tap can is a pan alone.)
+            if (moved > 30 && !this.touchZoomRotate.isEnabled()) tapDrag = null;
             if (gesture && (pointers.size === 2 || (pointers.size === 3 && gesture.three && this.gated))) {
                 const g = gesture, f = twoFingers();
                 g.travel += Math.abs(dx) + Math.abs(dy);
@@ -3491,8 +3493,9 @@ export class Map {
                 // Until the gesture is decided, keep measuring from where it began so no movement is lost.
                 if (g.mode !== 'undecided') { g.dist = f.dist; g.angle = f.angle; g.mid = f.mid; }
                 g.lastDist = f.dist; g.lastAngle = f.angle;
-            } else if (tapDrag && pointers.size === 1) {
-                // Second tap held and dragged: down zooms in, up zooms out, around where the taps landed.
+            } else if (tapDrag && pointers.size === 1 && this.touchZoomRotate.isEnabled()) {
+                // Second tap held and dragged: down zooms in, up zooms out, around the center of the map, as in MapLibre GL JS.
+                // (With `touchZoomRotate` off, the finger pans.)
                 // (The rate is that of MapLibre GL JS, 128 px for each zoom level. `dragging` keeps it one movement until the release,
                 // and the zoom of each frame is a sample for its inertia, as for a pinch; #5286.)
                 if (moved > 6) {
@@ -3500,7 +3503,7 @@ export class Map {
                     const delta = (tapDrag.zoomed ? dy : p.y - tapDrag.y) / 128;
                     tapDrag.zoomed = this.dragging = this.touchZoomRotate.active = true;
                     pinchZ = Math.max(this.tr.minZoom, Math.min(this.tr.maxZoom, pinchZ + delta));
-                    this.post({type: 'zoom', delta, x: tapDrag.x, y: tapDrag.y});
+                    this.post({type: 'zoom', delta, x: this.tr.cx, y: this.tr.cy});
                     const list = pinchSamples;
                     pinchFrame ||= requestAnimationFrame(() => { pinchFrame = 0; list.push({t: performance.now(), x: pinchZ, y: pinchB}); });
                 }
@@ -3629,8 +3632,8 @@ export class Map {
             if (pinchEnds) { moved = 0; afterPinch = true; }
             else if (pointers.size && !gatedPanEnds) return;
             cancelAnimationFrame(axesFrame); axesFrame = 0;
-            // (A tap and drag ends as a pinch does, around the tap, and it keeps the follow of a live point.)
-            if (tapDrag?.zoomed) { lastMid = tapDrag; lastFollow = !!this.followed; pinched = true; tapDrag = null; lastTap.t = 0; }
+            // (A tap and drag ends as a pinch does, around the center of the map, and it keeps the follow of a live point.)
+            if (tapDrag?.zoomed) { lastMid = {x: this.tr.cx, y: this.tr.cy}; lastFollow = !!this.followed; pinched = true; tapDrag = null; lastTap.t = 0; }
             const wasDragging = this.dragging, wasPinch = pinched, zs = wasPinch && !this.easedDuringDrag && this.touchZoomRotate.isEnabled() ? pinchSamples : [];
             pinchSamples = [];
             // The zoom and the rotation of a pinch go on in one ease around the center of the fingers, as in MapLibre GL JS,

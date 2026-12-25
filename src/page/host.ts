@@ -1601,10 +1601,10 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         // (The map sends no click for a press that a listener took: a release without a drag is a click of the map.)
         else if (e?.type === 'mouseup' || e?.type === 'touchend') {
             map.fire('click', {point: e.point, lngLat: e.lngLat, originalEvent: e.originalEvent, preventDefault() {}, defaultPrevented: false});
-            // (The map does not see this tap, so a second tap near it within 300 ms zooms in here, as a double tap does elsewhere.)
+            // (The map does not see this tap, so a second tap near it within 500 ms zooms in here, as a double tap does elsewhere.)
             if (e.type === 'touchend' && e.point) {
                 const t = Date.now();
-                if (tapped && t - tapped.t < 300 && Math.hypot(e.point.x - tapped.x, e.point.y - tapped.y) < 30) { tapped = undefined; if (map.doubleClickZoom.isEnabled()) map.easeTo({zoom: map.getZoom() + 1, aroundPoint: [e.point.x, e.point.y], duration: 300}); }
+                if (tapped && t - tapped.t < 500 && Math.hypot(e.point.x - tapped.x, e.point.y - tapped.y) < 30) { tapped = undefined; if (map.doubleClickZoom.isEnabled()) map.easeTo({zoom: map.getZoom() + 1, aroundPoint: [e.point.x, e.point.y], duration: 300}); }
                 else tapped = {t, x: e.point.x, y: e.point.y};
             }
         }

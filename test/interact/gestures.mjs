@@ -176,7 +176,7 @@ export default async function gestures({page, mode}) {
                 if (window.map.areTilesLoaded() && !window.map.isMoving() && (expect === undefined || Math.abs(window.cam().zoom - expect) < 0.02)) break;
             }
         };
-        // The two taps of a double tap are sent in one task: a timer between them can last longer than the 300 ms of a
+        // The two taps of a double tap are sent in one task: a timer between them can last longer than the 500 ms of a
         // double tap on a loaded runner.
         const tap = (x, y) => { window.touch('pointerdown', 11, x, y); window.touch('pointerup', 11, x, y); };
         tap(500, 350); tap(500, 350);

@@ -1212,6 +1212,39 @@ export default async function compatCamera({page, mode}) {
                 fast > 4.5 && fast < 4.8 && up < 3.5 && up > 3.2 && near(stop, 4.5) && near(snap, 5) && near(snapUp, 3) && near(snapStop, 4.5)
                 && r.every((x, i) => x.flung === (i % 3 !== 2) && x.log === 'movestart,moveend'), JSON.stringify(r));
         }
+        // #5321: a tap and drag zooms around the center of the map, starts up to 500 ms after the tap, and pans with `touchZoomRotate`
+        // off, as in MapLibre GL JS 6.23.1 (measured there with real touches of Chromium at gaps of 136, 404 and 618 ms).
+        {
+            const r = await page.evaluate(async () => {
+                const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:300px;z-index:99999'}));
+                const m = new Map({container: el, renderer: 'main', style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4, attributionControl: false}), out = {};
+                await new Promise(r => m.once('load', r));
+                const frame = () => new Promise(r => requestAnimationFrame(r));
+                const send = (type, y) => m.getCanvas().dispatchEvent(new PointerEvent(type, {pointerId: 82, pointerType: 'touch', clientX: 60, clientY: y, bubbles: true, cancelable: true}));
+                for (const [name, gap, on] of [['near', 0, true], ['late', 380, true], ['tooLate', 520, true], ['off', 0, false]]) for (let i = 0; i < 6; i++) {
+                    m.stop(); m.jumpTo({zoom: 4, center: [10, 45]});
+                    m.touchZoomRotate[on ? 'enable' : 'disable']();
+                    await new Promise(r => setTimeout(r, 600));
+                    send('pointerdown', 100); send('pointerup', 100);
+                    const up = performance.now();
+                    while (performance.now() - up < gap) await new Promise(r => setTimeout(r, 5));
+                    const waited = performance.now() - up;
+                    send('pointerdown', 100);
+                    for (let k = 1; k <= 8; k++) { await frame(); send('pointermove', 100 + 8 * k); }
+                    await new Promise(r => setTimeout(r, 300));
+                    send('pointerup', 164);
+                    await new Promise(r => setTimeout(r, 300));
+                    const c = m.getCenter();
+                    out[name] = [m.getZoom().toFixed(2), Math.abs(c.lng - 10) < 1e-6 && Math.abs(c.lat - 45) < 1e-6 ? 'stays' : 'moved'].join();
+                    if (name !== 'late' || waited < 480) break; // (a loaded machine can make the gap too long: the gesture runs again)
+                }
+                m.remove(); el.remove();
+                return out;
+            });
+            check('[main] maplibre-compat: a tap and drag zooms around the center of the map, up to 500 ms after the tap, and pans with touchZoomRotate off (#5321)',
+                r.near === '4.50,stays' && r.late === '4.50,stays' && r.tooLate === '4.00,moved' && r.off === '4.00,moved', JSON.stringify(r));
+        }
         // #4274: a press of the mouse on the canvas during a wheel zoom leaves the zoom running to its target, with `dragPan` on and
         // off and with both renderers, as in MapLibre GL JS (served at /ml/), whose press only calls `camera.stop()`.
         // (Real input of the page: the wheel steps and the press come as the browser sends them. Each step waits until the zoom has

@@ -396,7 +396,7 @@ export default async function events({page, mode, workerCan}) {
         window.touch = (type, id, x, y) => c.dispatchEvent(new PointerEvent(type, {pointerId: id, pointerType: 'touch', isPrimary: id === 11, clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true}));
     });
     // A touch double-tap: preventDefault() in a `dblclick` listener stops its zoom too, and `defaultPrevented` reads true.
-    // The two taps count as a double tap only when the second pointerdown comes less than 300 ms after the first pointerup. A page
+    // The two taps count as a double tap only when the second pointerdown comes less than 500 ms after the first pointerup. A page
     // that is slow (a loaded runner, `CPU_THROTTLE`) can delay the timer between them, and the taps are then two taps (#4716). The
     // gap is read in the page, apart from the result, and the double tap is made again, up to five times, when it was too long.
     const tap2 = async prevent => {
