@@ -247,6 +247,36 @@ export default async function labelQueries({page, mode, workerCan}) {
         }
         check('[main] compat: overlapping texts with a halo cover each other as in MapLibre GL JS, with a thin halo, a wide one and a sort key, and a thin halo takes one draw call less (#5323)',
             Object.values(overlaps).every(o => o.text > 2000 && o.off < 50) && overlaps.thin.calls === overlaps.wide.calls - 1, JSON.stringify(overlaps));
+        // The collision box of a size that depends on the zoom has the size at the zoom of the tile plus 1, as in MapLibre GL JS
+        // (#5464). Each row has two symbols, half a pixel farther apart than in the row before: `at` is the number of the first
+        // row that shows both. The labels are queried with their icons, on the ground and with a property in the size too.
+        const apart = lib => page.evaluate(async lib => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js'), out = {};
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const grow = (a, b) => ['interpolate', ['linear'], ['zoom'], 13, a, 15, b], text = {'text-field': 'Label', 'text-padding': 0};
+            for (const [name, layout, from] of [['icon', {'icon-image': 'box', 'icon-size': grow(0.5, 1), 'icon-padding': 0}, 20], ['text', {...text, 'text-size': grow(10, 20)}, 30], ['feature', {...text, 'text-size': grow(['get', 's'], 20)}, 30],
+                ['anchor', {...text, 'text-size': grow(10, 20), 'text-variable-anchor': ['left'], 'text-radial-offset': 1}, 30], ['fit', {...text, 'text-size': grow(10, 20), 'icon-image': 'box', 'icon-text-fit': 'both', 'icon-padding': 0}, 30],
+                ['fixed', {...text, 'text-size': 16}, 30]]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:900px;height:900px'})), px = 360 / 512 / 2 ** 14.6, features = [];
+                // (All in one tile, with 80 rows in 4 columns; each row is 40 pixels high.)
+                for (let i = 0; i < 80; i++) for (const k of [0, 1]) features.push({type: 'Feature', properties: {i, s: 10}, geometry: {type: 'Point', coordinates: [0.0005 + ((i / 20 | 0) * 180 + 10 + k * (from + i / 2)) * px, -0.0005 - (i % 20) * 40 * px]}});
+                const m = new mod.Map({container: el, ...lib === 'ml' ? {} : {renderer: 'main'}, center: [0.0005 + 400 * px, -0.0005 - 400 * px], zoom: 14.6, attributionControl: false, fadeDuration: 0, style: {version: 8, glyphs: location.origin + '/test-glyphs-2942/{fontstack}/{range}.pbf',
+                    sources: {p: {type: 'geojson', buffer: 512, maxzoom: 14, data: {type: 'FeatureCollection', features}}}, layers: []}});
+                const idle = () => new Promise((r, no) => { m.once('idle', r); setTimeout(() => no(new Error(`no idle of ${lib} in 30 s (${name})`)), 30000); });
+                await idle();
+                m.addImage('box', {width: 40, height: 20, data: new Uint8Array(3200).fill(255)});
+                m.addLayer({id: 't', type: 'symbol', source: 'p', layout});
+                await idle();
+                const rows = {};
+                for (const f of await m.queryRenderedFeatures([[-100, -100], [1000, 1000]], {layers: ['t']})) (rows[f.properties.i] ??= new Set()).add(Math.round(f.geometry.coordinates[0] / px));
+                out[name] = Object.keys(rows).map(Number).sort((a, b) => a - b).find(i => rows[i].size > 1) ?? -1;
+                m.remove(); el.remove();
+            }
+            return out;
+        }, lib);
+        const near = {ours: await apart('ours'), ml: await apart('ml')};
+        check('[main] compat: the collision box of a size that depends on the zoom has the size at the next zoom of the tile, as in MapLibre GL JS (#5464)',
+            Object.keys(near.ml).every(k => near.ml[k] > 0 && Math.abs(near.ml[k] - near.ours[k]) <= 1), JSON.stringify(near));
         // The filter of a symbol layer can read `["pitch"]` and `["bearing"]`, and the placement evaluates it with the camera,
         // as MapLibre GL JS does. MapLibre GL JS shows 0 and 3 of the three points flat, and 3 and 0 at pitch 50 and bearing 45. A third layer adds `within` to the pitch: it shows the two points inside its polygon at pitch 50 (#3803).
         const camera = await page.evaluate(async () => {
