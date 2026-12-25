@@ -1624,7 +1624,7 @@ for (const renderer of renderers) {
             host.destroy(); el.remove();
             return out;
         }, renderer).catch(e => ({error: String(e)}));
-        await checkDecoding(page, `[${renderer}] 3D terrain: at idle after new data for a line, the ground shows the new line and not the old one (#5424)`,
+        check(`[${renderer}] 3D terrain: at idle after new data for a line, the ground shows the new line and not the old one (#5424)`,
             drawnAtIdle.length === 4 && drawnAtIdle.every((r, i) => !!r.at && !!r.later && r.at.every((y, k) => Math.abs(y - r.later[k]) <= 1) && (r.at[0] < 200) === !(i % 2)), JSON.stringify(drawnAtIdle));
 
         // #1214: queryElevation on a style without a raster-dem source rejects with a message that says what to add.
@@ -4320,7 +4320,7 @@ for (const renderer of renderers) {
                 for (const end = Date.now() + 5000; ;) { const seen = await read(); if (seen.every(c => c === 'red') || Date.now() > end) return {seen, pitch: host.state.get().view.pitch}; await new Promise(r => setTimeout(r, 100)); }
             } finally { host.destroy(); el.remove(); }
         }, renderer).catch(e => ({error: String(e)}));
-        await checkDecoding(page, `[${renderer}] 3D terrain: the ground close in front of the camera is drawn at a high pitch (#5418)`,
+        check(`[${renderer}] 3D terrain: the ground close in front of the camera is drawn at a high pitch (#5418)`,
             nearGround.pitch === 79 && nearGround.seen.every(c => c === 'red'), JSON.stringify(nearGround));
 
         // With 3D terrain a live point stands on the ground and the terrain in front hides it, as a circle of a tile (#4359):
@@ -4789,7 +4789,7 @@ for (const renderer of renderers) {
                 return {...out, end: camera()};
             } finally { host.destroy(); el.remove(); }
         }, [renderer, slopeMap]).catch(e => ({error: String(e)}));
-        await checkDecoding(page, `[${renderer}] 3D terrain: with a moveTo in each frame up a slope, the center has the height of the ground and the camera stays above it (#5415)`,
+        check(`[${renderer}] 3D terrain: with a moveTo in each frame up a slope, the center has the height of the ground and the camera stays above it (#5415)`,
             climb.start?.height === 1800 && climb.low > 300 && Math.abs(climb.end.height - climb.end.ground) < 25 && climb.end.zoom === 13.5, JSON.stringify(climb));
 
         const followedUp = await page.evaluate(async ([renderer, make]) => {
@@ -4808,7 +4808,7 @@ for (const renderer of renderers) {
                 return out;
             } finally { host.destroy(); el.remove(); t.gpuDone(); }
         }, [renderer, slopeMap]).catch(e => ({error: String(e)}));
-        await checkDecoding(page, `[${renderer}] 3D terrain: a follow up a slope ends with the zoom and the pitch of its start, with the center on the ground and the camera above it (#5416)`,
+        check(`[${renderer}] 3D terrain: a follow up a slope ends with the zoom and the pitch of its start, with the center on the ground and the camera above it (#5416)`,
             !!followedUp.later && [followedUp.end, followedUp.later].every(c => c.lng === 0.18 && c.zoom === 13.5 && c.pitch === 75 && Math.abs(c.height - c.ground) < 25 && c.above > 300), JSON.stringify(followedUp));
 
         // A finished block of a trail with heights keeps the top of a straight climb (#4694): at zoom 9 and pitch 60, a red trail
