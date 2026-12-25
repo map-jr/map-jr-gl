@@ -5137,6 +5137,24 @@ for (const renderer of renderers) {
         check(`[${renderer}] 3D terrain: with a moveTo in each frame up a slope, the center has the height of the ground and the camera stays above it (#5415)`,
             climb.start?.height === 1800 && climb.low > 300 && Math.abs(climb.end.height - climb.end.ground) < 25 && climb.end.zoom === 13.5, JSON.stringify(climb));
 
+        // A height of 0 is a height of its own too (#5339): the reports of the worker from before it do not put the ground's height back.
+        const heldAtSea = await page.evaluate(async ([renderer, make]) => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const {host, camera} = (0, eval)(make)(t, renderer, el, {});
+            try {
+                await t.idle(host);
+                const start = camera().height, seen = new Set(), jump = i => host.moveTo({center: [0.26 - i * 0.001, 0.04]});
+                const off = host.state.subscribe(s => s, () => seen.add(host._map.getCenterElevation()));
+                for (let i = 1; i <= 5; i++) { jump(i); await new Promise(requestAnimationFrame); }
+                seen.clear();
+                host.patch({centerElevation: 0});
+                for (let i = 6; i <= 30; i++) { jump(i); await new Promise(requestAnimationFrame); seen.add(host._map.getCenterElevation()); }
+                off();
+                return {start, seen: [...seen]};
+            } finally { host.destroy(); el.remove(); }
+        }, [renderer, slopeMap]).catch(e => ({error: String(e)}));
+        check(`[${renderer}] 3D terrain: centerElevation: 0 during a moveTo in each frame stays 0 (#5339)`, heldAtSea.start === 1800 && heldAtSea.seen.join() === '0', JSON.stringify(heldAtSea));
+
         const followedUp = await page.evaluate(async ([renderer, make]) => {
             const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'})), wait = ms => new Promise(r => setTimeout(r, ms));
             const van = i => ({van: {type: 'Feature', id: 'v', properties: {}, geometry: {type: 'Point', coordinates: [0.26 - i * 0.008, 0.04]}}});
