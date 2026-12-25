@@ -13710,7 +13710,8 @@ for (const renderer of ['worker', 'main']) {
     } catch (e) { check('the frames of a map at rest with slow page frames were counted', false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }
 }
-// `setData` of a GeoJSON source draws one frame, when its tile is there (#5384). A frame that drew the old picture again came
+// New data of a GeoJSON source (`setData`, and `update()` with a new style object that differs only in the data) draws one
+// frame, when its tile is there, and loads no style (#5384). A frame that drew the old picture again came
 // before it, and where the frames came more than 100 ms apart, a repeat came after it, so a slow drag that sets data drew
 // up to four frames for each move. (WebKit keeps the repeat, #429.) The view is inside one tile. (The first
 // call can draw a second frame, and so can a slow page: the check counts the frames of 8 calls, which were 16 or more.)
@@ -13725,22 +13726,23 @@ for (const renderer of ['worker', 'main']) {
             const spec = n => ({style: {version: 8, sources: {p: {type: 'geojson', data: data(n)}}, layers: [{id: 'p', type: 'circle', source: 'p', paint: {'circle-radius': 9}}]}, initialView: {center: [11.25, 11.2], zoom: 4}, renderer, attribution: false});
             const map = lib.createMap(el, spec(0));
             await map.once('idle'); await wait(1000);
-            const renders = [], found = [];
-            let n = 0;
-            map.listen('render', () => n++);
-            for (let i = 1; i <= 8; i++) {
+            const renders = [], found = [], updated = [];
+            let n = 0, styles = 0;
+            map.listen('render', () => n++); map.listen('style.load', () => styles++);
+            for (let i = 1; i <= 16; i++) {
                 n = 0;
                 const idle = map.once('idle');
-                map._map.getSource('p').setData(data(i));
+                if (i > 8) map.update(spec(i)); else map._map.getSource('p').setData(data(i));
                 await idle;
                 await wait(150);
-                renders.push(n);
+                (i > 8 ? updated : renders).push(n);
                 found.push((await map.queryFeatures())[0]?.properties.n);
             }
             map.destroy();
-            return {renders, found};
+            return {renders, updated, styles, found};
         }, renderer);
-        check(`[${renderer}] setData of a GeoJSON source draws one frame (#5384)`, r.renders.every(n => n >= 1) && r.renders.reduce((a, b) => a + b) <= (browserName === 'webkit' ? 24 : 12) && r.found.join() === '1,2,3,4,5,6,7,8', JSON.stringify(r));
+        check(`[${renderer}] update() with new data in the GeoJSON source of the style draws one frame and loads no style (#5384)`, r.updated.every(n => n >= 1) && r.updated.reduce((a, b) => a + b) <= (browserName === 'webkit' ? 24 : 12) && r.styles === 0, JSON.stringify(r));
+        check(`[${renderer}] setData of a GeoJSON source draws one frame (#5384)`, r.renders.every(n => n >= 1) && r.renders.reduce((a, b) => a + b) <= (browserName === 'webkit' ? 24 : 12) && r.found.join() === Array.from({length: 16}, (_, i) => i + 1).join(), JSON.stringify(r));
     } catch (e) { check(`[${renderer}] the frames for new data were counted (#5384)`, false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }
 }
