@@ -247,7 +247,7 @@ uniform vec4 u_color; uniform vec4 u_clip; uniform mat3 u_screen; in vec4 v_colo
 void main() { ${FS_CLIP_SCREEN} vec4 c = v_color * u_color; float a = c.a * (1.0 - smoothstep(0.0, 1.0, length(v_px - gl_FragCoord.xy))); o = vec4(c.rgb * a, a); }`],
 
     line: [`${VS_COMMON}${TERRAIN_GLSL}
-layout(location=13) in float a_height; uniform float u_raise; uniform float u_center;
+layout(location=13) in float a_height; layout(location=15) in float a_gain; uniform float u_raise; uniform float u_center;
 // A line of a GeoJSON source with heightMode (u_raise 1: "absolute", 2: "ground") is drawn at the height of each vertex in meters.
 float hm = 0.0;
 vec4 at(vec2 t) { return u_raise > 0.0 ? toClip3D(t, hm) : toClip(t); }
@@ -285,6 +285,7 @@ void main() {
   if (sa > 15360.5 && sa < 16383.5) { float u = sa - 15872.0; k = (abs(u) - 1.0) / 510.0; c = sign(u) * (1.0 - k) * 2.0 / length(a_v.zw); }
   vec2 e = sa > 16383.5 ? vec2(cos(t), sin(t)) : a_v.zw * abs(side); float ls = lineScale(a_v.xy, sa > 16383.5 ? e : a_v.zw) / u_scale;
   vec2 o = a_v.xy + (a_v.zw * (side == 0.0 ? k : side * k) + c * vec2(a_v.w, -a_v.z)) * off * ls;
+  v_dist += a_gain * off * ls; // dashes are measured along the moved line: see \`gain\` in tile.ts
   // A vertex above the height of the center of the map (u_center) is nearer to the camera than that height under it: its
   // width in tile units scales by the ratio of the depths, so that the line is not wider in pixels. (The height of the
   // center and not the ground: the trail of a plane that the camera follows is kilometers above the ground.)
@@ -1380,6 +1381,7 @@ export class GLRenderer {
                 if (!b.thin) attr(4, b.v, 1, gl.FLOAT, false, size, 12, false, true);
                 attr(6, b.v, 1, gl.SHORT, false, size, 10, false, true);
                 if (b.h) attr(13, b.h, 1, gl.FLOAT);
+                if (b.gain) attr(15, b.gain, 1, gl.FLOAT);
                 if (b.pi) attr(14, b.pi, 1, gl.UNSIGNED_BYTE);
                 vertices = b.v.length / size;
                 colors(b);

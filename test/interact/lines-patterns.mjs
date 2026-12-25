@@ -243,6 +243,45 @@ export default async function linesPatterns({page, mode, canWorker}) {
         check('[main] compat: a square cap does not lengthen the dashes of a dashed line, as in MapLibre GL JS (#2144)',
             [1, 2].every(d => rows[d].butt > 0 && Math.abs(rows[d].square - rows[d].butt) <= rows[d].butt * 0.1), JSON.stringify(rows));
     }
+    // #5214: with line-offset, a sharp corner does not fold back, the dashes are measured along the moved line, and the ends
+    // of a polygon ring meet. The dashes of a line and of a ring have nearly the pixels of MapLibre GL JS, with an offset
+    // from the data, with an offset that setPaintProperty changes from 0 to 14 and back, and on the globe. `off` is the
+    // share of the dark pixels that differ. (Before the fix it was more than 0.5 with an offset.)
+    {
+        const run = (lib, start) => page.evaluate(async ([lib, mode, start]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+            const feature = (o, type, coordinates) => ({type: 'Feature', properties: {o}, geometry: {type, coordinates}});
+            // (All of it is in one tile, away from its edges.)
+            const features = [feature(14, 'LineString', [[1, 1.3], [2.8, 1.3], [2.2, 2.6], [4.2, 2], [4.6, 1.1]]), feature(-12, 'Polygon', [[[1.4, 3.1], [3.9, 3.1], [3.9, 4.1], [1.4, 4.1], [1.4, 3.1]]])];
+            const m = new mod.Map({container: el, renderer: mode, center: [2.8, 2.75], zoom: 6, attributionControl: false, fadeDuration: 0, pixelRatio: 1, style: {version: 8, transition: {duration: 0},
+                sources: {l: {type: 'geojson', data: {type: 'FeatureCollection', features}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                    {id: 'l', type: 'line', source: 'l', paint: {'line-color': '#000', 'line-width': 6, 'line-dasharray': [2, 1], 'line-offset': start}}]}});
+            const idle = step => new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error(`no idle of ${lib} within 30 s at "${step}" of the check of line-offset with dashes (#5214)`)), 30000); });
+            const steps = {data: null, zero: () => m.setPaintProperty('l', 'line-offset', 0), set: () => m.setPaintProperty('l', 'line-offset', 14), back: () => m.setPaintProperty('l', 'line-offset', 0),
+                globe: () => { m.setProjection({type: 'globe'}); m.setPaintProperty('l', 'line-offset', ['get', 'o']); }};
+            const out = {};
+            for (const [step, change] of start === 14 ? [['set', null]] : Object.entries(steps)) {
+                const still = idle(step); change?.(); await still;
+                const c = Object.assign(document.createElement('canvas'), {width: 400, height: 300}).getContext('2d', {willReadFrequently: true});
+                if (lib === 'ml') await new Promise(r => { m.once('render', () => { c.drawImage(m.getCanvas(), 0, 0); r(); }); m.triggerRepaint(); });
+                else c.drawImage(await createImageBitmap(await m.toBlob()), 0, 0);
+                out[step] = Array.from(c.getImageData(0, 0, 400, 300).data.filter((_, i) => i % 4 === 1));
+            }
+            m.remove(); el.remove();
+            return out;
+        }, [lib, mode, start]);
+        // (MapLibre GL JS keeps the dashes of the line without an offset when setPaintProperty changes the offset from 0, until
+        // its tiles load again. So that step is compared with a map of MapLibre GL JS that starts with the offset.)
+        const ours = await run('ours', ['get', 'o']), ml = {...await run('ml', ['get', 'o']), ...await run('ml', 14)}, r = {};
+        for (const step in ml) {
+            const dark = ml[step].filter(g => g < 128).length;
+            r[step] = {dark, off: Math.round(ml[step].filter((g, i) => Math.abs(g - ours[step][i]) > 100).length / dark * 1000) / 1000};
+        }
+        check(`[${mode}] compat: line-offset keeps sharp corners, even dashes and the ends of a ring, from the data, after setPaintProperty and on the globe, as MapLibre GL JS (#5214)`,
+            Object.values(r).every(s => s.dark > 2000 && s.off < 0.15), JSON.stringify(r));
+    }
     // #4420: a line-dasharray of more than four values draws all of them (up to 16), as in MapLibre GL JS. The middle row of
     // a line of width 2 has the share of dark pixels of the whole pattern: [4, 2, 1, 2] is 5 of 9 (0.56), and
     // [4, 2, 1, 2, 4, 8] is 9 of 21 (0.43). Before the fix the second drew only its first four values, so 0.56 too.

@@ -51,7 +51,8 @@ test('globe: a tile without globe is byte for byte what it was before the cut ex
     // unit, by #2114, which stores how line-offset moves a flipbevel in the side of its vertices, and by #2185, which
     // gives a building no wall along the edge of the buffer of the tile, and by #2287, which draws no building that lies
     // wholly in the buffer, and by #2464, which keeps a smoothing edge of a fill that touches the tile border, and by
-    // #1806, which starts the line distance of a polygon ring with its closing segment.)
+    // #1806, which starts the line distance of a polygon ring with its closing segment, and by #5214, which joins the two ends
+    // of a polygon ring and stores how line-offset moves the vertices near a sharp corner in their side.)
     // (The hash is of the batches before `cellsOf` sorts their triangles by cell and adds `cells`: test/unit/cells.test.ts
     // checks that the tile has the same triangles after that step.)
     const h = createHash('sha256'), ir = withWallVertices(buildTile(bytes, 14, layers, false)), flat = {layers: withoutDistances(Object.fromEntries(Object.entries(ir.layers).map(([id, b]) => [id, fourNumbers(tessellate(b))])))};
@@ -64,7 +65,7 @@ test('globe: a tile without globe is byte for byte what it was before the cut ex
         h.update(id + k);
         h.update(ArrayBuffer.isView(v) ? new Uint8Array(v.buffer, v.byteOffset, v.byteLength) : String(JSON.stringify(v)));
     }
-    assert.equal(h.digest('hex'), 'c261ad97a30a754805e37a6e367525cd88a1e98d92b9ad1d911f1f1379fde186');
+    assert.equal(h.digest('hex'), 'e51ac5306dce5af40c069f8fbb37e053630257e2e8fc2ba539929eee88a10da8');
 });
 
 test('globe: the fills and lines of a real tile get the vertices that were measured', () => {
@@ -75,7 +76,7 @@ test('globe: the fills and lines of a real tile get the vertices that were measu
     assert.deepEqual(g20.water, [3739, 4058]);
     assert.deepEqual(g40.water, [6290, 8390]);
     assert.deepEqual(g40.land, [1720, 1316]);
-    assert.deepEqual([flat.roads[1], g20.roads[1], g40.roads[1]], [35044, 42546, 49744]); // (corners sharper than 75 degrees get one more pair of vertices on each segment, #1706 and #2118)
+    assert.deepEqual([flat.roads[1], g20.roads[1], g40.roads[1]], [35522, 43002, 50200]); // (corners sharper than 75 degrees get one more pair of vertices on each segment, #1706 and #2118; the two ends of a polygon ring have a join, #5214)
     // Buildings: roofs and walls are cut too (#1442). An edge along the buffer of the tile has no wall (#2185),
     // and a building wholly in the buffer is not drawn (#2287).
     assert.deepEqual([flat.buildings[1], g40.buildings[1]], [39899, 64876]);
