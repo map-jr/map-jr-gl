@@ -98,22 +98,26 @@ export default async function gestures({page, mode}) {
         const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:50px;top:30px;width:300px;height:200px;z-index:99'}));
         const m = new Map({container: el, renderer: window.map.renderer, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [0, 0], zoom: 2, attributionControl: false});
         await new Promise(r => m.once('load', r));
-        const got = [], places = [], c = m.getCanvas(), at = {41: [100, 80], 42: [200, 120]};
+        const got = [], places = [], centers = [], c = m.getCanvas(), at = {41: [100, 80], 42: [200, 120]};
         for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) m.on(type, e => {
             const {touches, targetTouches, changedTouches} = e.originalEvent;
             got.push([type, touches.length, changedTouches.length, e.points.length, targetTouches.length, e.lngLats.length].join());
             places.push(changedTouches[0].identifier + ':' + [...touches].map(t => [t.identifier, t.clientX - 50, t.clientY - 30].map(Math.round).join('/')).join(' ') + '|' + e.points.map(p => Math.round(p.x) + '/' + Math.round(p.y)).join(' '));
+            const at = m.project(e.lngLat);
+            centers.push([e.point.x, e.point.y, at.x, at.y].map(Math.round).join('/'));
         });
         const send = (type, id) => c.dispatchEvent(new PointerEvent(type, {pointerId: id, pointerType: 'touch', clientX: 50 + at[id][0], clientY: 30 + at[id][1], button: 0, buttons: 1, bubbles: true}));
         send('pointerdown', 41); send('pointerdown', 42); at[42] = [210, 120]; send('pointermove', 42); send('pointerup', 42); send('pointerup', 41);
         send('pointerdown', 41); send('pointerdown', 42); send('pointercancel', 41); send('pointercancel', 42);
         await new Promise(r => setTimeout(r, 50));
         m.remove(); el.remove();
-        return {got, places};
+        return {got, places, centers};
     });
     check(`[${mode}] compat: a touch event has touches, targetTouches and changedTouches, and touchend has the point of the finger that lifted (#5445)`,
         lists.got.join(' ') === 'touchstart,1,1,1,1,1 touchstart,2,1,2,2,2 touchmove,2,1,2,2,2 touchend,1,1,1,1,1 touchend,0,1,1,0,1 touchstart,1,1,1,1,1 touchstart,2,1,2,2,2 touchcancel,1,1,1,1,1 touchcancel,0,1,0,0,0'
         && lists.places.slice(0, 5).join() === '41:41/100/80|100/80,42:41/100/80 42/200/120|100/80 200/120,42:41/100/80 42/210/120|100/80 210/120,42:41/100/80|210/120,41:|100/80', JSON.stringify(lists));
+    check(`[${mode}] compat: point and lngLat of a touch event of two fingers are the center of the fingers, as in MapLibre GL JS (#5321)`,
+        lists.centers.slice(0, 5).join(' ') === '100/80/100/80 150/100/150/100 155/100/155/100 210/120/210/120 100/80/100/80', JSON.stringify(lists.centers));
     // #5321: as in MapLibre GL JS, a key with Ctrl, Alt or Meta does not move the map, and the browser keeps its shortcut.
     const keys = await page.evaluate(async () => {
         const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
