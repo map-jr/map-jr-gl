@@ -1609,10 +1609,13 @@ export class Map extends CoreMap {
             if (!awaited && this.summary(found) !== given) this.incomplete('queryRenderedFeatures', now.length, found.length);
             // The array that the caller got at once was not the complete result. Code that reads the array asks again
             // on `idle` (and the map is idle, or will be): tell it, and the same question then has the answer at once.
+            // (Not when the engine has sent an `idle` since the answer, or will send one because of a newer command: after a
+            // jump, this `idle` would be of the view before, #5278.)
             if (this.summary(found) !== given && !this.again && !this.refired.has(key)) {
                 this.refired.add(key); // (one time for a question: a listener with many questions must not make `idle` fire for ever)
                 this.again = true;
-                setTimeout(() => { this.again = false; if (this.areTilesLoaded() && !this.isMoving()) this.fire('idle'); });
+                const at = this.idleNow();
+                setTimeout(() => { this.again = false; if (at && at === this.idleNow() && this.areTilesLoaded() && !this.isMoving()) this.fire('idle'); });
             }
             return features([...found]);
         }) : Promise.resolve([]);
