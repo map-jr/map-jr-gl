@@ -382,4 +382,34 @@ export default async function terrainQueries({page, mode}) {
         check(`[${mode}] a steep map: a circle query with a box in the sky returns no circle behind the camera or beyond the horizon, and finds the circle under the point (#670)`,
             Object.keys(r).length === 4 && Object.values(r).every(o => o.sky?.join() === ',' && o.near?.join() === '1,1'), JSON.stringify(r));
     }
+    // #5279: on steep 3D terrain, a query of the whole view finds the icons without text that MapLibre GL JS finds. (The elevation has one
+    // tile for a large area, so the ground has long slopes. An icon at the edge of the view can be in one of the two results.)
+    {
+        const r = await page.evaluate(async renderer => {
+            const c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d'), out = {};
+            for (let y = 0; y < 256; y++) { const h = 32768 + 100 * Math.min(y, 256 - y); g.fillStyle = `rgb(${h >> 8},${h & 255},0)`; g.fillRect(0, y, 256, 1); }
+            const dem = c.toDataURL('image/png');
+            for (const [name, camera] of Object.entries({north: {center: [0.044, 10.04], zoom: 12, pitch: 85}, east: {center: [0.044, 10.065], zoom: 11.5, pitch: 85, bearing: 90}})) {
+                const features = [], found = {};
+                for (let i = -15; i <= 15; i++) for (let j = -15; j <= 15; j++) features.push({type: 'Feature', properties: {n: `${i}/${j}`}, geometry: {type: 'Point', coordinates: [camera.center[0] + i * 0.0049, camera.center[1] + j * 0.0049]}});
+                for (const lib of ['ml', 'ours']) {
+                    const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                    if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:800px;height:600px'}));
+                    const m = new mod.Map({container: el, ...lib === 'ml' ? {} : {renderer}, ...camera, maxPitch: 85, attributionControl: false, fadeDuration: 0, style: {version: 8, terrain: {source: 'dem'},
+                        sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features}}, dem: {type: 'raster-dem', encoding: 'terrarium', tileSize: 512, maxzoom: 8, tiles: [dem]}}, layers: [{id: 'p', type: 'symbol', source: 'p', layout: {'icon-image': 'dot', 'icon-allow-overlap': true}}]}});
+                    m.once('style.load', () => { m.addImage('dot', {width: 12, height: 12, data: new Uint8Array(576).fill(200)}); });
+                    await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+                    found[lib] = await Promise.resolve(m.queryRenderedFeatures({layers: ['p']})).then(l => l.map(f => f.properties.n), e => [String(e)]);
+                    if (lib === 'ours') found.x = Object.fromEntries(features.map(f => [f.properties.n, Math.round(m.project(f.geometry.coordinates).x)]));
+                    m.remove(); el.remove();
+                }
+                const only = (a, b) => a.filter(n => !b.includes(n) && !(found.x[n] < 15 || found.x[n] > 785));
+                out[name] = {ml: found.ml.length, ours: found.ours.length, missing: only(found.ml, found.ours).slice(0, 5), more: only(found.ours, found.ml).slice(0, 5)};
+            }
+            return out;
+        }, mode);
+        check(`[${mode}] steep 3D terrain: queryRenderedFeatures finds the icons that MapLibre GL JS finds (#5279)`,
+            Object.values(r).every(o => o.ml > 300 && !o.missing.length && !o.more.length), JSON.stringify(r));
+    }
 }
