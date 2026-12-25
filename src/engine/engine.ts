@@ -140,7 +140,7 @@ export type Command =
     | {type: 'glImages'; id: number}
     | {type: 'bound'; id: number; fn: ((tr: Transform) => void) | null}
     /** A function that changes the camera before each frame (`setTransformCameraUpdate` of the compat entry; main thread only). With `step`, a step of a gesture comes: the function puts the camera that the gesture asked for back. */
-    | {type: 'cameraUpdate'; fn: ((tr: Transform, step?: boolean) => void) | null};
+    | {type: 'cameraUpdate'; fn: ((tr: Transform, step?: boolean, last?: boolean) => void) | null};
 export type EngineEvent =
     | {type: 'camera'; lng: number; lat: number; zoom: number; bearing: number; pitch: number; roll: number; /** Ground height at the center with 3D terrain, else 0. */ elevation: number; exaggeration: number; /** The level of the elevation tiles that the camera heights read (see `demZoom`). */ dem: number; groundRange?: [number, number]; padding: [number, number, number, number]; moving: boolean; /** The camera moves only because it follows a live point (#1870): the page keeps `idle`. */ follow?: boolean; /** Every tile of the view has loaded and the sprite and the glyphs are ready: a page that has only jumped since `idle` keeps `loaded()` true (#4431). */ tiles?: boolean;
         /** During a drag: the ground that it grabbed, and the number of the command that grabbed it (#38). */
@@ -1554,6 +1554,7 @@ export class Engine {
                 // Inertia: carry on at a fraction of the release speed and decelerate steadily.
                 const dist = Math.hypot(c.dx, c.dy), linearity = 0.3;
                 if (!dist) break;
+                this.unadjust(); this.cameraUpdate?.(tr, false, true);
                 // (Two pointer events can have the same time where the clock of the browser is coarse.)
                 const speed = Math.min(1400, dist * linearity / (Math.max(c.ms, 1) / 1000)), seconds = speed / (2500 * linearity), amount = speed * seconds / 2;
                 this.grab = null;
@@ -2541,7 +2542,7 @@ export class Engine {
 
     private stats = {since: 0, frames: 0, cpu: 0};
 
-    private cameraUpdate: ((tr: Transform, step?: boolean) => void) | null = null;
+    private cameraUpdate: ((tr: Transform, step?: boolean, last?: boolean) => void) | null = null;
     /**
      * The camera after the last call of `cameraUpdate`, or when the function was set: as in MapLibre GL JS, the function runs only when the
      * camera changed, so that a map whose function always changes the camera still goes idle (#1970), and a map at rest stays where it is (#5047).

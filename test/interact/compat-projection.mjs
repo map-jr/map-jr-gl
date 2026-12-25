@@ -590,6 +590,8 @@ export default async function compatProjection({page, mode, workerCan}) {
                 twoDrags: await run(async ({m, point, drag}) => { for (let i = 0; i < 2; i++) { const end = new Promise(r => m.once('moveend', r)); point('down', 100, 1); await drag(105, 125); await still(); point('up', 125, 0); await end; } }),
                 jumpInDrag: await run(async ({m, point, drag}) => { point('down', 100, 1); await drag(105, 125); m.jumpTo({center: [20, 0]}); await frames(); await drag(130, 150); await still(); point('up', 150, 0); }),
                 wheelPause: await met(async ({wheel}) => { const at = wheel(); await wait(350); const pause = wheel() - at; return pause < 385; }),
+                // (A throw needs a release right after the last move: a run whose movement did not go on after it is made again.)
+                thrown: await met(async ({m, point, drag}) => { point('down', 20, 1); await drag(45, 245, 25); point('up', 245, 0); await frames(); await frames(); return m.isMoving(); }),
                 wheelBlocked: await run(async ({m, wheel}) => { const moved = new Promise(r => m.once('move', r)); wheel(); await moved; for (const at = performance.now(); performance.now() - at < 400;); wheel(); }),
                 wheelFive: await met(five),
                 wheelFivePlain: await met(five, null),
@@ -620,9 +622,9 @@ export default async function compatProjection({page, mode, workerCan}) {
         }, lib).catch(e => ({error: String(e)}));
         const ownGestures = await gestures('main'), mlGestures = await gestures('ml');
         const turnsAre = (r, want) => Object.entries(want).every(([k, n]) => r[k]?.met && r[k].turns === n);
-        const each = {set: 0, dragRests: 1, twoDrags: 2, jumpInDrag: 2, wheelPause: 1, wheelBlocked: 1, wheelFive: 1, wheelFivePlain: 0};
-        check('[main] maplibre-compat: a function of setTransformCameraUpdate applies once for each gesture, also after a rest or a blocked page, as in MapLibre GL JS (#5042)',
-            turnsAre(ownGestures, {...each, pinchRests: 1, dragInInertia: 2}) && turnsAre(mlGestures, each), JSON.stringify({ownGestures, mlGestures}));
+        const each = {set: 0, dragRests: 1, twoDrags: 2, jumpInDrag: 2, wheelPause: 1, thrown: 2, wheelBlocked: 1, wheelFive: 1, wheelFivePlain: 0};
+        check('[main] maplibre-compat: a function of setTransformCameraUpdate applies once for each gesture, also after a rest or a blocked page, as in MapLibre GL JS (#5042), and once more for the inertia of a drag (#5065)',
+            turnsAre(ownGestures, {...each, pinchRests: 1, dragInInertia: 3}) && turnsAre(mlGestures, each), JSON.stringify({ownGestures, mlGestures}));
         check('[main] maplibre-compat: a wheel zoom fires one movestart and one moveend, with and without a function of setTransformCameraUpdate, and setting the function fires none, as in MapLibre GL JS (#5047)',
             [ownGestures, mlGestures].every(r => r.set?.events === '' && r.wheelFive?.events === 'movestart,moveend' && r.wheelFivePlain?.events === 'movestart,moveend'), JSON.stringify([ownGestures, mlGestures].map(r => [r.set, r.wheelFive, r.wheelFivePlain])));
         // (A mouse wheel eases its zoom over 200 ms, and the zoom ends 200 ms later: an event after a pause of 350 ms goes on with it.)

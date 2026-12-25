@@ -594,10 +594,11 @@ export class Map extends CoreMap {
      * The function that the engine calls before each frame: it applies the camera that the function of `setTransformCameraUpdate` returns.
      * The engine also calls it before each step of a gesture (`step`). As in MapLibre GL JS, the step starts from the camera that the
      * gesture asked for, and the frame applies the function to the result: a function that adds to the bearing turns the map once and not
-     * once for each step (#3255). That holds until the movement ends, however long the pointer rests (#5042).
+     * once for each step (#3255). That holds until the movement ends, however long the pointer rests (#5042). The inertia of a
+     * drag is a movement of its own, which starts from the camera that the function made of the last step (`last`, #5065).
      */
     private cameraFrame() {
-        return this.cameraUpdate ? (t: typeof this.tr, step?: boolean) => {
+        return this.cameraUpdate ? (t: typeof this.tr, step?: boolean, last?: boolean) => {
             const fn = this.cameraUpdate, pose = () => [t.lng, t.lat, t.zoom, t.bearing, t.pitch, t.roll], asked = this.asked;
             if (step) {
                 // (Something else can have set the camera since the frame, such as new limits: the gesture goes on from there.)
@@ -616,7 +617,7 @@ export class Map extends CoreMap {
             const c = r.center as LngLatLike | undefined;
             t.set(c ? toLngLat(c) : undefined, r.zoom, r.bearing, r.pitch, r.roll);
             this.drawn = this.fed[1] = [t.lng, t.lat, t.zoom, t.bearing, t.pitch];
-            if (asked) this.asked = [before, pose()];
+            if (asked && !last) this.asked = [before, pose()];
         } : null;
     }
     /**
