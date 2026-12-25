@@ -163,7 +163,7 @@ const map = new Map({
 });
 ```
 
-`onAdd` of a custom layer runs after `addLayer` returns. Put the code that needs the WebGL context into `onAdd`.
+`onAdd` of a [custom layer](../examples/three.md) runs after `addLayer` returns. Put the code that needs the WebGL context into `onAdd`.
 
 ## Show a message in a browser without WebGL2
 

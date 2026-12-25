@@ -725,10 +725,18 @@ const moved = {
   trail: undefined,
 };
 setTimeout(() => map.patch({data: {buses: moved}}), 1000);
+
+// Shows the bus at another time, with the trail of that time.
+function jumpTo(past) {
+  map.patch({data: {buses: {type: 'FeatureCollection', features: []}}});
+  map.patch({data: {buses: past}});
+}
 ```
 
 - The map collects the positions as you send them. To start with a history, add `trail` to the feature the first time
   that you send it.
+- To place the point at another time, such as on a timeline, empty the data first, as `jumpTo` does. The point then moves
+  without a glide, and the old trail disappears. In Vue, call `await nextTick()` between the two changes.
 - The line can read the properties of its point, so `'line-color': ['get', 'color']` gives each trail its own color.
 - A trail cannot use `line-gradient`.
 - A click finds the point, and not its trail.
@@ -977,8 +985,8 @@ createMap('map', {
 
 ## `plugins`
 
-Runs plugins for MapLibre GL JS, such as deck.gl, Mapbox GL Draw and Terra Draw. Wrap each plugin in
-[`plugin()`](maplibre-compat.md#plugin):
+Runs plugins for MapLibre GL JS, such as deck.gl, Mapbox GL Draw and Terra Draw. A plugin can also add a
+[custom layer](../examples/three.md). Wrap each plugin in [`plugin()`](maplibre-compat.md#plugin):
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -1069,6 +1077,13 @@ const map = createMap('map', {
   },
   globalState: {season: 'winter'},
 });
+```
+
+The `filter` of a layer can also read a value. With this filter, `map.patch({globalState: {max: 3}})` shows only the
+features with a magnitude of 3 or less:
+
+```js
+const filter = ['<=', ['get', 'magnitude'], ['global-state', 'max']];
 ```
 
 [`colorScheme`](#colorscheme-and-oncolorschemechange) sets the global state `color-scheme`.

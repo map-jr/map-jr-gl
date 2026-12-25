@@ -29,10 +29,11 @@ const entries = {
     '@map-jr/map-jr-gl/element': 'element.dev.js',
 };
 
-// The packages that an example imports beside the library (polar-map, plugins). The CDN gives each as one module. The
+// The packages that an example imports beside the library (polar-map, plugins, three). The CDN gives each as one module. The
 // packages of deck.gl come from esm.sh, because they must share one copy of @deck.gl/core.
 const packages = {
     'proj4': 'https://cdn.jsdelivr.net/npm/proj4@2.23.0/+esm',
+    'three': 'https://cdn.jsdelivr.net/npm/three@0.188.0/+esm',
     '@deck.gl/maplibre': 'https://esm.sh/@deck.gl/maplibre@10.0.0',
     '@deck.gl/layers': 'https://esm.sh/@deck.gl/layers@10.0.0',
 };

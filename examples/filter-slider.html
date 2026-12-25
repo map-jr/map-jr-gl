@@ -1,0 +1,54 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Filter points with a slider</title>
+<map-jr
+  id="map"
+  map-style="https://styles.map-jr.org/1/elevation-zero.json"
+  center="-103.6,40.7"
+  zoom="3"
+  attribution-compact
+  style="height: 500px"
+></map-jr>
+<label>Smallest magnitude <input id="slider" type="range" min="0" max="7" step="0.5" value="0"></label>
+<p id="legend"></p>
+<script type="module">
+  import '@map-jr/map-jr-gl/element';
+
+  const earthquakes = 'https://maplibre.org/maplibre-gl-js/docs/assets/earthquakes.geojson';
+
+  // The layer and the legend read the same list: each color starts at a magnitude.
+  const steps = [
+    {from: 0, color: '#f6c85f'},
+    {from: 2, color: '#ee8a3c'},
+    {from: 4, color: '#d6453d'},
+    {from: 6, color: '#7a1733'},
+  ];
+  const layer = {
+    id: 'earthquakes',
+    type: 'circle',
+    source: 'earthquakes',
+    filter: ['>=', ['get', 'mag'], ['global-state', 'minimum']],
+    paint: {
+      'circle-color': ['step', ['get', 'mag'], steps[0].color, ...steps.slice(1).flatMap(step => [step.from, step.color])],
+      'circle-radius': 5,
+      'circle-stroke-color': '#fff',
+      'circle-stroke-width': 1,
+    },
+  };
+
+  const map = document.getElementById('map');
+  const slider = document.getElementById('slider');
+  const legend = document.getElementById('legend');
+  map.data = {earthquakes};
+  map.layers = [layer];
+  map.globalState = {minimum: 0};
+
+  for (const {from, color} of steps) {
+    const dot = document.createElement('span');
+    dot.style.color = color;
+    dot.textContent = ' ● ';
+    legend.append(dot, `from ${from}`);
+  }
+
+  slider.addEventListener('input', () => { map.globalState = {minimum: Number(slider.value)}; });
+</script>
