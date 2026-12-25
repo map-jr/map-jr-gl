@@ -114,6 +114,19 @@ export default async function gestures({page, mode}) {
     check(`[${mode}] compat: a touch event has touches, targetTouches and changedTouches, and touchend has the point of the finger that lifted (#5445)`,
         lists.got.join(' ') === 'touchstart,1,1,1,1,1 touchstart,2,1,2,2,2 touchmove,2,1,2,2,2 touchend,1,1,1,1,1 touchend,0,1,1,0,1 touchstart,1,1,1,1,1 touchstart,2,1,2,2,2 touchcancel,1,1,1,1,1 touchcancel,0,1,0,0,0'
         && lists.places.slice(0, 5).join() === '41:41/100/80|100/80,42:41/100/80 42/200/120|100/80 200/120,42:41/100/80 42/210/120|100/80 210/120,42:41/100/80|210/120,41:|100/80', JSON.stringify(lists));
+    // #5321: as in MapLibre GL JS, a key with Ctrl, Alt or Meta does not move the map, and the browser keeps its shortcut.
+    const keys = await page.evaluate(async () => {
+        const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:-2000px;top:0;width:300px;height:200px'}));
+        const m = new Map({container: el, renderer: window.map.renderer, style: {version: 8, sources: {}, layers: []}, center: [0, 0], zoom: 2, attributionControl: false}), eased = [];
+        await new Promise(r => m.once('load', r));
+        m.easeTo = function () { eased.push(1); return this; };
+        const press = (key, more) => { const e = new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true, ...more}); eased.length = 0; m.getCanvas().dispatchEvent(e); return eased.length + (e.defaultPrevented ? 'p' : ''); };
+        const out = ['ArrowLeft', '='].map(k => [{}, {ctrlKey: true}, {altKey: true}, {metaKey: true}].map(o => press(k, o)).join()).join(' ');
+        m.remove(); el.remove();
+        return out;
+    });
+    check(`[${mode}] compat: a key with Ctrl, Alt or Meta does not move the map (#5321)`, keys === '1p,0,0,0 1,0,0,0', keys);
     // Touch gestures, driven with synthetic touch pointers.
     await page.evaluate(() => {
         window.map.jumpTo({center: [-74.0065, 40.7085], zoom: 14, bearing: 0, pitch: 0});

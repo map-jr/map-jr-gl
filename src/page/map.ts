@@ -3783,7 +3783,8 @@ export class Map {
         listen('focus', () => ring(this.canvas.matches(':focus-visible')));
         listen('blur', () => ring(false));
         listen('keydown', e => {
-            if (!this.keyboard.isEnabled()) return;
+            // (A key with Ctrl, Alt or Meta is a shortcut of the browser or the page, as in MapLibre GL JS.)
+            if (!this.keyboard.isEnabled() || e.ctrlKey || e.altKey || e.metaKey) return;
             const step = 100, k = e.key;
             // (As in MapLibre GL JS, Shift zooms two levels. On many keyboards, Shift with the minus key is `_`; #5285.)
             const zoom = k === '+' || k === '=' ? 1 : k === '-' || k === '_' ? -1 : 0;
