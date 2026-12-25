@@ -4,7 +4,7 @@ import {check} from './setup.mjs';
 import {readFileSync} from 'node:fs';
 import {browserName} from '../launch.mjs';
 
-export default async function labelQueries({page, mode}) {
+export default async function labelQueries({page, mode, workerCan}) {
     // The filter of a symbol layer can read `["distance-from-camera"]`: the placement evaluates it, and again when only the center, the
     // zoom or the pitch changes. A query finds the symbols that pass it (also those farther than the center, which `far` keeps),
     // and each set is that of MapLibre GL JS (#4500). The 25 points are in a column, from the bottom of the screen (0) up.
@@ -102,7 +102,7 @@ export default async function labelQueries({page, mode}) {
             return out;
         }, mode);
         check(`[${mode}] maplibre-compat: the idle after a jumpTo that follows the first answer of a query has the labels of the new view, and it comes once (#5278)`,
-            r.first === 'idle' && r.labels.length === 8 && r.labels.every(l => l === true) && Object.values(r.idles).every(n => n === 1) && (mode === 'main' || r.was === 'worker' && r.now === 'main' && r.moved.join() === 'idle,tilted'), JSON.stringify(r));
+            r.first === 'idle' && r.labels.length === 8 && r.labels.every(l => l === true) && Object.values(r.idles).every(n => n === 1) && (mode === 'main' || r.was === (workerCan ? 'worker' : 'main') && r.now === 'main' && r.moved.join() === 'idle,tilted'), JSON.stringify(r));
     }
     // `idle` comes after changed data is drawn, not before. With the engine on the main thread, a listener can read the
     // canvas in the event: it must show the new picture. A source is not loaded directly after its data changed.
