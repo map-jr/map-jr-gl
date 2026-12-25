@@ -395,7 +395,7 @@ A tile is requested again when its `Cache-Control` or `Expires` header says that
 
 ### GeoJSON sources
 
-Without the option `buffer`, a tile of a GeoJSON source keeps 128 pixels past its edges in the compat entry, as in MapLibre GL JS, and 16 pixels in the main entry (`@map-jr/map-jr-gl`).
+Without the option `buffer`, a tile of a GeoJSON source keeps 128 pixels past its edges in the compat entry, as in MapLibre GL JS, and 16 pixels in the main entry (`@map-jr/map-jr-gl`). In the main entry it keeps 128 pixels too when a line layer of the source has a `line-offset` of more than 8 pixels or one that is an expression.
 
 A geometry with `null` where a ring, a line or a position belongs (`{"type": "Polygon", "coordinates": [null]}`, a `null` position in a `LineString`, `{"type": "MultiPoint", "coordinates": [null]}`) fails the whole source in MapLibre GL JS. It fires `error` and draws none of the features of the source (maplibre-gl 6.21.0).
 

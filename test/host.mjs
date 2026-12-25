@@ -293,6 +293,27 @@ for (const renderer of renderers) {
             return out;
         }, renderer).catch(e => ({error: String(e)}));
         check(`[${renderer}] a map in a display:none container fires idle, and draws once shown (#964)`, hidden.idle && hidden.shown && hidden.width === hidden.want, JSON.stringify(hidden));
+        // A line-offset of 32 pixels on a GeoJSON polygon draws no line along the edges of the tiles that cut it, also
+        // after a patch changes the offset from 0 (#5312). The view lies inside the polygon, where four tiles meet, so it is white.
+        const bars = await page.evaluate(async renderer => {
+            const t = window.t, out = {};
+            for (const start of [32, 0]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+                const layers = offset => [{id: 'l', type: 'line', source: 'p', paint: {'line-color': '#000', 'line-width': 6, 'line-offset': offset}}];
+                const h = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 3}, renderer, attribution: false,
+                    data: {p: {type: 'Polygon', coordinates: [[[-60, -60], [60, -60], [60, 60], [-60, 60], [-60, -60]]]}}, layers: layers(start)});
+                await h.once('idle');
+                if (!start) { h.patch({layers: layers(-32)}); await h.once('idle'); h.patch({layers: layers(32)}); await h.once('idle'); }
+                const b = await createImageBitmap(await h.toBlob()), k = Object.assign(document.createElement('canvas'), {width: b.width, height: b.height}).getContext('2d');
+                k.drawImage(b, 0, 0);
+                const d = k.getImageData(0, 0, b.width, b.height).data;
+                out[start] = {pixels: d.length / 4, dark: d.filter((v, i) => i % 4 === 0 && v < 200).length};
+                h.destroy(); el.remove();
+            }
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        check(`[${renderer}] a line-offset of 32 px draws no line at the edges of the tiles of a GeoJSON polygon, also when a patch sets it (#5312)`,
+            [32, 0].every(k => bars[k]?.pixels > 0 && bars[k].dark === 0), JSON.stringify(bars));
         // A new map whose container keeps its size fires no `resize` and no event of a move, as in MapLibre GL JS, and a
         // container that gets another size before the first call of the ResizeObserver still gives the map that size (#5332).
         const started = await page.evaluate(async renderer => {

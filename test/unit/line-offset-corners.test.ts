@@ -83,11 +83,14 @@ test('line-offset: a query finds the first corner of a polygon ring where it is 
     assert.deepEqual([found(-200, 1000, 1000), found(200, 1000, 1200), found(200, 1000, 1000)], [0, 0, 0]);
 });
 
-test('line-offset: only a line with dashes needs new tiles when its offset changes from or to 0', () => {
+test('line-offset: a line with dashes needs new tiles when its offset changes from or to 0, and each line when it passes 8 pixels (#5312)', () => {
     const rules = (paint: object) => JSON.stringify(layerRules({id: 'l', type: 'line', source: 's', paint}));
     assert.equal(rules({'line-offset': 5}), rules({}));
     assert.notEqual(rules({...dashed}), rules({...dashed, 'line-offset': 0}));
     assert.equal(rules({...dashed}), rules({...dashed, 'line-offset': 20}));
+    // (The tiles of a GeoJSON source keep more around them for an offset of more than 8 pixels.)
+    assert.equal(rules({'line-offset': 20}), rules({'line-offset': -32}));
+    for (const offset of [20, -20, ['interpolate', ['linear'], ['zoom'], 5, 0, 10, 20]]) assert.notEqual(rules({'line-offset': offset}), rules({'line-offset': 5}));
 });
 
 test('line-offset: the server renderer moves the two ends of a polygon ring to one corner', async () => {

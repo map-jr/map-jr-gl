@@ -3,8 +3,9 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {renderToSVG} from '../../src/server.ts';
 
+// (The buffer is that of a large offset without `buffer`, so that a line has the same paths with and without one.)
 const svg = async (offset: unknown) => (await renderToSVG({center: [0, 0], zoom: 1, width: 600, height: 200, style: {version: 8,
-    sources: {l: {type: 'geojson', data: {type: 'FeatureCollection', features: [
+    sources: {l: {type: 'geojson', buffer: 128, data: {type: 'FeatureCollection', features: [
         {type: 'Feature', properties: {o: 20}, geometry: {type: 'LineString', coordinates: [[-90, 0], [90, 0]]}},
         {type: 'Feature', properties: {o: -20}, geometry: {type: 'LineString', coordinates: [[-90, 30], [90, 30]]}}]}}},
     layers: [{id: 'l', type: 'line', source: 'l', paint: {'line-color': '#000', 'line-width': 2, ...(offset === undefined ? {} : {'line-offset': offset})}}]}})).svg;

@@ -176,7 +176,7 @@ export function prepareSource(data: unknown, o: GeoJSONOptions = {}, sourceMaxZo
     let all = prepareGeoJSON(data, typeof o.promoteId === 'string' ? o.promoteId : o.promoteId?._geojsonTileLayer, o.generateId, P, o.heightMode === 'ground' || o.heightMode === 'absolute');
     const keep = o.filter ? compileFilter(o.filter) : null;
     if (keep) all = all.filter(f => keep({zoom: 0, f: f as any}));
-    // (Without `buffer`, tiles keep 16 pixels. The compat entry passes 128, the default of MapLibre GL JS.)
+    // (Without `buffer`, tiles keep 16 pixels, or 128 for a line that `line-offset` moves far: see `sliceGeoJSON`. The compat entry passes 128, the default of MapLibre GL JS.)
     const buffer = typeof o.buffer === 'number' && o.buffer >= 0 ? Math.min(o.buffer, 512) * EXTENT / 512 : undefined;
     // (Without `tolerance`, 0.375 as in MapLibre GL JS; 0 does not simplify.)
     const tolerance = typeof o.tolerance === 'number' && o.tolerance >= 0 ? o.tolerance : 0.375;
@@ -411,9 +411,12 @@ export function cutLayers(layers: Record<string, {features: SlicedFeature[]}>, f
     return out;
 }
 
-/** The features of one tile, clipped and in tile units. */
-export function sliceGeoJSON(source: Prepared[] | PreparedSource, z: number, x: number, y: number, metrics = false): Record<string, {features: SlicedFeature[]}> {
-    const src: PreparedSource = Array.isArray(source) ? {features: source} : source, BUFFER = src.buffer ?? DEFAULT_BUFFER;
+/**
+ * The features of one tile, clipped and in tile units. `far`: a line layer of the source has a `line-offset` that would
+ * move the cut edge of a polygon into the tile (#5312), so a source without `buffer` keeps 128 pixels around the tile.
+ */
+export function sliceGeoJSON(source: Prepared[] | PreparedSource, z: number, x: number, y: number, metrics = false, far = false): Record<string, {features: SlicedFeature[]}> {
+    const src: PreparedSource = Array.isArray(source) ? {features: source} : source, BUFFER = src.buffer ?? (far ? 8 * DEFAULT_BUFFER : DEFAULT_BUFFER);
     // (As in geojson-vt, a tile at the maxzoom of the source keeps every vertex, because it is drawn overzoomed.)
     const sqTol = z >= (src.maxzoom ?? Infinity) ? 0 : ((src.tolerance ?? 0) / 512 / 2 ** z) ** 2;
     const features = src.clusters ? [...src.features, ...(src.clusters.at(z) ?? src.points!)] : src.features;
