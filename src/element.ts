@@ -253,7 +253,7 @@ export interface MapJrElementEventMap extends HTMLElementEventMap, ForwardedEven
 let sheet: CSSStyleSheet | undefined;
 const display = (root: Document | ShadowRoot) => {
     try {
-        if (!sheet) { sheet = new CSSStyleSheet(); sheet.replaceSync(':where(map-jr,map-jr-marker){display:block}.map-jr-canvas[hidden]{display:none}.map-jr-canvas:not([hidden])~[slot=fallback],map-jr-marker:not(.map-jr-marker),map-jr-popup{display:none!important}.map-jr-popup-content>div>map-jr-popup{display:block!important}'); }
+        if (!sheet) { sheet = new CSSStyleSheet(); sheet.replaceSync(':where(map-jr){display:block}:where(map-jr-marker,map-jr-popup):not([hidden]){display:contents}.map-jr-canvas[hidden],.map-jr-canvas:not([hidden])~[slot=fallback]{display:none!important}'); }
         if (!root.adoptedStyleSheets.includes(sheet)) root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
     } catch { /* the page gives the element display: block */ }
 };
