@@ -122,12 +122,17 @@ export default async function pagesRestart() {
             await has('own', 'l:list');
             map.setSprite('/p5166/set');
             await has('set');
+            // (#5248: a URL that `transformStyle` adds is the application's, and one of the new style is the style's.)
+            map.setStyle(`${other}/p5166/style.json`, {transformStyle: (previous, style) => ({...style, sprite: [{id: 'default', url: style.sprite}, {id: 't', url: '/p5166/transform'}]})});
+            await has('own', 't:transform');
+            map.setStyle(`${other}/p5166/style.json`, {diff: false, transformStyle: (previous, style) => ({...style, sprite: '/p5166/whole'})});
+            await has('whole');
             map.remove();
             return out;
         }, other);
         const got = [...new Set(asked)].sort().join();
-        check('[main] a relative URL of setSprite and addSprite belongs to the page, and the sprite of the style to the style, when the style comes from another origin (#5166)',
-            images.join(' ') === 'own a:add,own own l:list,own set' && got === 'page:add,page:list,page:set,style:own', JSON.stringify({images, asked}));
+        check('[main] a relative URL of setSprite, addSprite and transformStyle belongs to the page, and the sprite of the style to the style, when the style comes from another origin (#5166, #5248)',
+            images.join(' ') === 'own a:add,own own l:list,own set own,t:transform whole' && got === 'page:add,page:list,page:set,page:transform,page:whole,style:own', JSON.stringify({images, asked}));
         await page.close();
     }
 

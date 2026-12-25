@@ -58,6 +58,11 @@ const ajax = (e: any) => typeof e?.status == 'number' && !(e instanceof AJAXErro
 const joined = (url: string, base: string) => { try { return /^[a-z][a-z0-9+.-]*:/i.test(url) || !url ? url : absolute(url, base); } catch { return url; } };
 const spritesFrom = <T>(sprite: T, base: string): T => (typeof sprite === 'string' ? joined(sprite, base)
     : Array.isArray(sprite) ? sprite.map(s => typeof s?.url === 'string' ? {...s, url: joined(s.url, base)} : s) : sprite) as T;
+// The `sprite` that `transformStyle` gave: a URL that was in neither style before is the application's, and it is joined to
+// the page, as with `setSprite` (#5248). `styles` are the URLs that the two styles had.
+const addedSprites = (sprite: any, styles: unknown[]) => Array.isArray(sprite) ? sprite.map(s => styles.includes(s?.url) ? s : spritesFrom([s], document.baseURI)[0])
+    : styles.includes(sprite) ? sprite : spritesFrom(sprite, document.baseURI);
+const spriteURLs = (sprite: any): unknown[] => Array.isArray(sprite) ? sprite.map(s => s?.url) : [sprite];
 
 /**
  * The types of `on`, `once`, `off` and `getSource` as in MapLibre GL JS: the event of a listener follows from the name
@@ -1108,7 +1113,12 @@ export class Map extends CoreMap {
         if (!diff) for (const name of [...this.imageInputs.keys()]) if (!this.styleImageNames.has(name)) { this.dropAnimated(name, false); super.removeImage(name); }
         return super.setStyle(style, {diff, transformStyle: (previous: any, next: any) => {
             const sky = previous?.sky, light = previous?.light;
-            next = own ? own(previous && this.givenRoots({...previous}), next) : next;
+            if (own) {
+                // (Read before the function runs, which can change the objects.)
+                const urls = [...spriteURLs(previous?.sprite), ...spriteURLs(next.sprite)];
+                next = own(previous && this.givenRoots({...previous}), next);
+                if (next?.sprite) next = {...next, sprite: addedSprites(next.sprite, urls)};
+            }
             if (!diff) { this.skyLeft = undefined; this.customs?.clear(); this.customLayers?.forget(); return next; }
             // (Before the first style, there is nothing to keep. A restyle of the main API, for a map with `plugins`,
             // replaces the whole sky and the whole light, as its fields `sky` and `light` do.)
