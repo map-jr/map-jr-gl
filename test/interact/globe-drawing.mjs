@@ -50,4 +50,11 @@ export default async function globeDrawing({page, mode}) {
             sides.push(await pair(page, mode, {center: [lng, 0.001], zoom, projection, sources: {w: world(18)}, layers: field, color: green}));
         check(`[${mode}] the globe: a fill is drawn on both sides of the antimeridian during the change to Mercator (#5306)`, sides.every(r => r.ml === 90000 && r.mjr === 90000), JSON.stringify(sides));
     }
+    // #5305: a tile of a low zoom at a high zoom of the map is much larger than the view, and its triangles go behind the camera.
+    {
+        const views = [];
+        for (const [maxzoom, zoom, pitch, center] of [[14, 22, 85, [8.5417, 47.3769]], [12, 21, 60, [8.5417, 47.3769]], [10, 20, 60, [20, 84.9]]])
+            views.push(await pair(page, mode, {center, zoom, pitch, maxZoom: 24, width: 500, height: 400, sources: {w: world(maxzoom)}, layers: field, color: green}));
+        check(`[${mode}] vertical-perspective: a large fill of a source with a low maxzoom covers the ground at zoom 20 to 22 (#5305)`, views.every(r => r.ml > 100000 && r.missing < 5), JSON.stringify(views));
+    }
 }
