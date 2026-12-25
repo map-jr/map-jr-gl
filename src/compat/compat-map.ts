@@ -393,7 +393,7 @@ export class Map extends CoreMap {
      * to this thread and for its file, the map is not idle. Starting the layers sends a numbered command, so the next
      * `idle` follows a frame that drew them (#2134).
      */
-    protected override holdIdle() { return this.customStarting; }
+    protected override holdIdle(e: EngineEvent) { if (this.wheelRest) this.idleHeld = e; return !!this.wheelRest || this.customStarting; }
     /** A glyph file that did not load is a warning, as in MapLibre GL JS, and not an `error` (the owner's decision on #2951). */
     protected override glyphsFailed(error: Error) { console.warn(error.message); }
     private customStarting = false;
@@ -567,10 +567,7 @@ export class Map extends CoreMap {
             this.recent = [];
             this.on('move', () => this.checkCameraUpdate());
             this.on('moveend', () => {
-                // (A wheel zoom ends 200 ms after its last frame, as in MapLibre GL JS: an event before that goes on with it.)
-                clearTimeout(this.wheelRest);
-                if (this.scrollZoom.isActive()) this.wheelRest = setTimeout(() => { if (!this.isMoving()) this.asked = undefined; }, 200);
-                else this.asked = undefined;
+                this.asked = undefined;
                 this.endCameraUpdate();
             });
         }
@@ -680,8 +677,24 @@ export class Map extends CoreMap {
     declare private fed?: number[][];
     /** With the main renderer, during a gesture: the camera that it asked for in the last frame and the camera that the function made of it. Empty from a step to the next frame. */
     declare private asked?: number[][];
-    /** The wait for the end of a wheel zoom. */
+    /** The wait for the end of a wheel zoom, and the `idle` of the engine that came during it. */
     declare private wheelRest?: ReturnType<typeof setTimeout>;
+    declare private idleHeld?: EngineEvent;
+    /** As in MapLibre GL JS, a wheel zoom ends 200 ms after its last frame, and an event before that goes on with it (#5064). */
+    protected override rested() { if (this.scrollZoom.isActive()) this.endWheel(200); else this.halt(); }
+    private endWheel(ms: number) {
+        clearTimeout(this.wheelRest);
+        this.wheelRest = setTimeout(() => {
+            this.wheelRest = undefined;
+            // (A drag that began meanwhile goes on with the movement and ends it.)
+            if (this.removed || this.dragging) return;
+            const idle = this.idleHeld;
+            this.scrollZoom.active = false;
+            this.halt();
+            if (idle && !this.removed) this.onEngineEvent(idle);
+        }, ms);
+    }
+    protected override halt() { clearTimeout(this.wheelRest); this.wheelRest = this.idleHeld = undefined; super.halt(); }
     declare private cameraUpdate?: (tr: CameraLike) => CameraChanges | undefined;
     /** The last cameras of the map: a controlled map's state can be a few `move` events behind, and that is no change. */
     declare private recent?: {lng: number; lat: number; zoom: number; bearing: number; pitch: number}[];
@@ -788,7 +801,7 @@ export class Map extends CoreMap {
     /** @internal As in MapLibre GL JS, the inertia of a rotate drag that ends closer to north than bearingSnap ends at bearing 0 (#1834). */
     protected override spinBearing(bearing: number) { const b = (bearing % 360 + 540) % 360 - 180; return b !== 0 && Math.abs(b) < this.bearingSnap ? 0 : bearing; }
     protected override post(c: Command, transfer?: Transferable[]) {
-        if (c.type === 'wheel') { clearTimeout(this.wheelRest); if (this.zoomSnap > 0) { c.snap = this.zoomSnap; c.from = this.zoomSnapOffset; } }
+        if (c.type === 'wheel') { if (this.wheelRest) this.endWheel(1000); /* (at the limit of the zoom, the map does not move again) */ if (this.zoomSnap > 0) { c.snap = this.zoomSnap; c.from = this.zoomSnapOffset; } }
         // (A press ends the inertia, also when the drag of that press begins before the `moveend`.)
         if (c.type === 'stop' && !this.dragging) this.asked = undefined;
         // As in MapLibre GL JS, the inertia of a pan that ends closer to north than bearingSnap ends at bearing 0 (#1834).
@@ -1245,6 +1258,7 @@ export class Map extends CoreMap {
     private hushed = 0;
     private hushedAt?: number[];
     protected override loud(e: Extract<EngineEvent, {type: 'camera'}>) {
+        if (e.moving) { clearTimeout(this.wheelRest); this.wheelRest = undefined; }
         if (!super.loud(e)) return false;
         const at = [e.lng, e.lat, e.zoom, e.bearing, e.pitch, e.roll];
         if (this.hushed <= this.jumped && e.seq! <= this.hushed || !e.moving && this.hushedAt?.every((v, i) => v === at[i])) return false;

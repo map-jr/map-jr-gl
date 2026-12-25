@@ -6764,7 +6764,7 @@ for (const renderer of renderers) {
             return {placed, defaults, failed, kept, removed, ended: log.join(), refused, other};
         }, renderer);
         check(`[${renderer}] plugins of plugin() get a map with the members of the compat entry and the defaults of the main entry, follow the description by key, and a map made without plugins refuses one (#267)`,
-            plugins.placed && JSON.stringify(plugins.defaults) === '{"hooks":3,"same":true,"glyphErrors":true,"compact":false}' && plugins.kept === 'add function,start function' && plugins.removed === 'add function,start function,remove'
+            plugins.placed && JSON.stringify(plugins.defaults) === '{"hooks":4,"same":true,"glyphErrors":true,"compact":false}' && plugins.kept === 'add function,start function' && plugins.removed === 'add function,start function,remove'
             && plugins.ended === 'add function,start function,remove,stop' && plugins.refused.startsWith('[map-jr-gl] E267 plugins:') && plugins.other === 'undefined', JSON.stringify(plugins));
 
         // A new size of the container changes `state.moving` and `state.idle` of a map with plugins as it does for a map
