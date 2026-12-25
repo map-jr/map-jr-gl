@@ -201,12 +201,44 @@ server render: "allowHosts" refuses <url>, because only an http: or https: URL o
 <call>: "occludedOpacity" has an effect only on a marker, so a popup keeps its full opacity. Remove "occludedOpacity", or remove "popup: true".
 ```
 
+## E5304
+
+`Error` `Compat entry`
+
+`Production build`
+
+```text
+[map-jr-gl] E5304 https://map-jr.org/e/5304 wrong=…
+```
+
+`Development build`
+
+```text
+setLight(): "<wrong>" is not a property of the light, or does not take this value. "anchor" is "map" or "viewport", "position" is three numbers, a property that ends in "color" takes a color, and one that ends in "intensity" takes a number from 0 to 1.
+```
+
 ## E14104
 
 `Warning` `Main API` `Development build only`
 
 ```text
 <call>: "occludedOpacity" is <opacity>, which is not a number from 0 to 1. Write for example occludedOpacity: 0.2, or occludedOpacity: 1 to keep the marker fully shown.
+```
+
+## E15304
+
+`Error` `Compat entry`
+
+`Production build`
+
+```text
+[map-jr-gl] E15304 https://map-jr.org/e/15304
+```
+
+`Development build`
+
+```text
+setLight(): the light is not an object. Pass an object such as {"intensity": 0.3}.
 ```
 
 ## E5
