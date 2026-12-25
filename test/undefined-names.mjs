@@ -15,7 +15,7 @@ export const nuxtComponents = new Set([...nuxtList(/for \(const name of \[([^\]]
 export const nuxtControls = new Set(nuxtList(/addImports\(\[([^\]]*)\]\.map\(name => \(\{name, as: name \+ 'Control'/).map(n => n + 'Control'));
 // What Nuxt imports into a page by itself: the API of Vue, the composables of Nuxt that the examples use, and the
 // composables and the controls of the module.
-const nuxtImports = new Set([...Object.keys(await import('vue')), 'useAsyncData', ...nuxtList(/addImports\(\[([^\]]*)\]\.map\(name => \(\{name, from: vue/), ...nuxtControls]);
+const nuxtImports = new Set([...Object.keys(await import('vue')), 'useAsyncData', 'useRoute', 'useRouter', ...nuxtList(/addImports\(\[([^\]]*)\]\.map\(name => \(\{name, from: vue/), ...nuxtControls]);
 
 // The names that a page has without a declaration, which are those of the browser. Node has most of them. The names
 // that only Node has are left out, and the names that only a browser has are listed.
