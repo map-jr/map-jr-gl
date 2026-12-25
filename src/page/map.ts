@@ -18,7 +18,7 @@ import type {AttributionOptions, GeoJSONGeometry, Renderer} from './host.ts';
 import {acquireTileWorkers, defaults as loadDefaults, pageReferrer, partUrls, partsComing, poolStarts, prefetchParts, startWorker, workerStalled, type LoadOptions} from './loader.ts';
 import {fullTexts} from '../tiles/worker-texts.ts';
 import {fillTemplate, sizedSVG, svgSize, templateSlots, VARIANT} from '../style/markers.ts';
-import {AttributionControl, CONTROL_CSS, LAST_CSS, adoptClasses, cls, type Control, type ControlPosition} from '../controls/controls.ts';
+import {AttributionControl, CONTROL_CSS, LAST_CSS, adoptClasses, cls, maplibreNames, type Control, type ControlPosition} from '../controls/controls.ts';
 // The warnings of the engine workers, each once on the page, as each thread warns once (expr.ts, #1141).
 // The layers with `ref` of a style take the keys of the layer that they name, after `transformStyle` as in MapLibre GL JS,
 // and not only when the style is resolved: a later `setLayoutProperty` of such a layer changes its own layout (#1814).
@@ -305,7 +305,7 @@ export class Map {
     private cleanup: (() => void)[] = [];
     private inputCleanup: (() => void)[] = [];
     /** The last `easeTo` (or `flyTo`) and when it was sent, for a fall back from the worker before it drew (#777). */
-    private eased?: {c: Command; at: number};
+    private eased?: {c: Command; at: number; view?: () => {center?: LngLatLike; zoom?: number}};
     private tilePool?: {connect(): MessagePort[]; wake(): void; parts(): void; release(): void};
     protected removed = false;
     private beforeStyle: (() => void)[] = [];
@@ -427,6 +427,10 @@ export class Map {
     private lastIdle?: {seq: number};
     /** @internal That report, if it is of the map as it is now. After a newer command, such as a jump, the engine sends another one (#5278). */
     protected idleNow() { return this.lastIdle?.seq === this.seq ? this.lastIdle : undefined; }
+    /** @internal Whether the engine has reported `idle` since the last command and no change of the style is on its way. With `fit`, the map first takes a new size of its container, which the observer of the container reports later. */
+    _still(fit?: boolean) { if (fit) this.observed(false); return !!this.idleNow() && this.restyled === this.restyles && !this.geoPending.size; }
+    /** @internal Live data or animations went to the engine after its last `idle`. They do not end `state.idle` (#1870), but `once('idle')` waits for the frame that shows them. */
+    _shows = true;
     /** The number of the last command that is not a camera jump. Until the first `load`, a report of this number or later counts as current: MapLibre GL JS fires `load` while the page jumps in each frame (#4477). */
     private nonJumpSeq = 0;
     /** The `seq` of the last jumpTo, which wrote `this.tr` in advance: an older camera report does not overwrite it (#548). */
@@ -488,8 +492,8 @@ export class Map {
         // stays centered instead of being stretched to the new shape. The box is sized in device pixels and scaled back
         // down so one frame pixel is one screen pixel.
         this.canvas.style.cssText = 'position:absolute;left:0;top:0;transform-origin:0 0;object-fit:none;object-position:center;touch-action:none;outline:none;max-width:none';
-        // A first view from the server is under the canvas until `load`: the canvas stays hidden while it draws, so it never shows half a map over the picture.
-        if (c.querySelector('[data-map-jr-ssr]')) this.canvas.style.visibility = 'hidden';
+        // A first view from the server is under the canvas until `load`: the canvas stays hidden while it draws, so it never shows half a map over the picture. (A first view with `controlsOnly` has no picture, and the canvas shows as it draws, #4927.)
+        if (c.querySelector('svg[data-map-jr-ssr]')) this.canvas.style.visibility = 'hidden';
         this.canvas.tabIndex = 0;
         // (As in MapLibre GL JS: assistive technology says that this is a map.)
         this.canvas.setAttribute('role', 'region');
@@ -545,6 +549,8 @@ export class Map {
             const corner = this.corners[pos] = document.createElement('div');
             corner.className = cls(this, 'ctrl-' + pos);
             c.appendChild(corner);
+            // (Compat entry: an element that the app puts into a corner itself gets the styles too, before it is painted; #5447.)
+            if (maplibreNames(this)) new MutationObserver(list => { for (const m of list) for (const n of m.addedNodes) if (n.nodeType === 1) adoptClasses(n as Element); }).observe(corner, {childList: true});
             this.cleanup.push(() => corner.remove());
         }
         // (The input listens from the start, so that a press before the first frame starts a drag: its commands wait in the queue; #4912.)
@@ -833,6 +839,7 @@ export class Map {
             for (const w of this.workers.splice(0)) w.terminate();
             this.tilePool?.release();
             this.tilePool = undefined; // (a `remove` during the start below must not give the same workers back again)
+            const owed = this.turnPending(); // (before the numbers start again, #5078)
             this.ready = false; this.queue = []; this.tilesLoaded = this.onlyJumps = false; this.seq = this.nonJumpSeq = 0; this.lastIdle = this.buffer = undefined; this.jumped = 0; this.beganAt = 0; this.turned = this.reported = this.inputSeq = 0;
             // (The new engine counts its commands from 0: a number kept from the old one would drop the events of its reports, #5379.)
             this.silenced = this.axesEnded = this.dragSeq = 0; this.awaitingRest = false;
@@ -847,7 +854,7 @@ export class Map {
             else old.replaceWith(fresh);
             this.canvas = fresh;
             // (The input listens again at once: a click while the new engine starts is not lost. The constructor binds it for the first start; #4721.)
-            this.moveInput();
+            this.moveInput(owed);
             this.options = {...this.options, style: this.rawStyle, center: [tr.lng, tr.lat], zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, ...(main && {renderer: 'main' as const})};
             await this.start();
             this.resend();
@@ -884,7 +891,7 @@ export class Map {
         if (this.renderer === 'worker' && (!html || this.overlays.size)) await this.restart(true, true, html);
     }
     /** The pointers that are down on the canvas (see `bindInput`). */
-    private pressed?: globalThis.Map<number, unknown>;
+    protected pressed?: globalThis.Map<number, {x: number; y: number}>;
 
     /**
      * A new engine (after a fall back or a restart) runs the last `easeTo` for the time that is left; #777, #807. An
@@ -1043,8 +1050,9 @@ export class Map {
         if (this.animations) this.sendAnimations();
         for (const source in this.livePoints) this.post({type: 'live', source, ...this.livePoints[source]});
         if (this.followed) this.post({type: 'follow', ...this.followed});
-        // (The padding of the camera, the fonts of `addFonts` and the report of the benchmark page are set by calls; #1050.)
-        if (this.tr.padding.some(Boolean)) { this.post({type: 'jump', padding: this.tr.padding}); this.jumped = this.seq; }
+        if (this.pins.size) this.sendPins();
+        // (The padding and the height of the camera, the fonts of `addFonts` and the report of the benchmark page are set by calls; #1050.)
+        if (this.centreHeld != null || this.tr.padding.some(Boolean)) { this.post({type: 'jump', padding: this.tr.padding, elevation: this.centreHeld ?? undefined}); this.jumped = this.seq; }
         if (this.fontsAdded.length) this.post({type: 'fonts', fonts: this.fontsAdded});
         if (this.tapped) this.post({type: 'tileReport', on: true});
     }
@@ -1112,6 +1120,7 @@ export class Map {
     /** @internal Sends a command to the engine. */
 
     protected post(c: Command, transfer?: Transferable[]) {
+        if (c.type === 'live' || c.type === 'animations') this._shows = false;
         if (this.asleep) this.pause();
         // (A command that changes or reads the images goes after the updates of this task. A repaint does not wait.)
         if (c.type === 'style' || c.type === 'templates' || c.type === 'removeImage' || c.type === 'snapshot' || c.type === 'image' && !c.update) this.sendUpdates();
@@ -1198,9 +1207,10 @@ export class Map {
     private firstRead() {
         if (this.renderer === 'worker' && navigator.vendor.startsWith('Apple')) try { new OffscreenCanvas(1, 1).getContext('2d')!.drawImage(this.canvas, 0, 0); } catch { /* (nothing to read yet) */ }
     }
-    /** The compat entry holds `idle` while a custom layer has not started: its first frame is not drawn yet (#2134). */
-    protected holdIdle() { return false; }
-    private onEngineEvent(e: EngineEvent) {
+    /** The compat entry holds `idle` while a custom layer has not started: its first frame is not drawn yet (#2134), and until a wheel zoom ends (#5064). */
+    protected holdIdle(_e: EngineEvent) { return false; }
+    /** @internal */
+    protected onEngineEvent(e: EngineEvent) {
         if (__DEV__ && e.type !== 'camera' && e.type !== 'heights' && e.type !== 'result') this.note('engine: ' + e.type, e.type === 'pong' ? e.n : e.type === 'idle' ? {seq: e.seq, expected: this.seq} : e.type === 'frame' ? {first: !this.drew} : e.type === 'error' ? e.message : undefined);
         // (Each message after `context` comes from an engine that has its context.)
         this.contextWait = e.type === 'context';
@@ -1215,6 +1225,9 @@ export class Map {
             // (A report from before the last jumpTo would move the camera back for a frame: the needle of the compass and
             // getBearing() stepped back during a fast drag of the compass with the worker renderer, #548.)
             if ((e.seq ?? this.jumped) >= this.jumped) Object.assign(this.tr, {lng: e.lng, lat: e.lat, zoom: e.zoom, bearing: e.bearing, pitch: e.pitch, roll: e.roll, elevation: e.elevation, padding: e.padding});
+            // (With a jump in each frame every report of the worker is older than the last jump. Its height is still nearer to the
+            // ground that is drawn than the height at the first jump, which `project` would keep, #5415.)
+            else if (e.exaggeration > 0 && !this.centreHeld) this.tr.elevation = e.elevation;
             // With 3D terrain, positions on this thread follow the ground too (clicks, project/unproject, DOM markers).
             const k = e.exaggeration;
             this.tr.groundRange = e.groundRange;
@@ -1256,7 +1269,7 @@ export class Map {
             // of its last turn, with one `moveend`, #2163.)
             if (this.easedDuringDrag && !e.moving && (e.seq ?? this.beganAt) >= this.beganAt) this.endEase();
             // (A report from before the animation that `easeTo` has sent, such as the one of a `jumpTo` just before it, does not end the movement: the animation has not started in the engine, #4327.)
-            if (this.moving && !e.moving && (e.seq ?? this.beganAt) >= this.beganAt && (e.seq ?? Infinity) >= ((this.eased?.c as {seq?: number} | undefined)?.seq ?? 0) && !this.dragging && !this.awaitingInertia && !this.dragRotate.active && !this.turnPending()) this.settle();
+            if (this.moving && !e.moving && (e.seq ?? this.beganAt) >= this.beganAt && (e.seq ?? Infinity) >= ((this.eased?.c as {seq?: number} | undefined)?.seq ?? 0) && !this.dragging && !this.awaitingInertia && !this.dragRotate.active && !this.turnPending()) this.rested();
         } else if (e.type === 'resource') {
             this.answer(e.url, e.kind).then(a => a, (err): RequestAnswer => ({error: String(err.message)})).then(a => this.post({type: 'resourceResult', id: e.id, ...a}, a.data ? [a.data] : undefined));
         } else if (e.type === 'contextlost') {
@@ -1293,6 +1306,8 @@ export class Map {
             }
         } else if (e.type === 'icons') {
             this.spriteNames = e.names;
+        } else if (e.type === 'places') {
+            for (const [source, id, at] of e.pins) for (const p of this.pins) if (p.source === source && p.id === id) p.fn(at);
         } else if (e.type === 'followEnd') {
             // (The event names the point whose follow ended. A follow that a newer one replaced was told by `_follow` already, #4364.)
             const f = this.followed;
@@ -1303,7 +1318,7 @@ export class Map {
             if (e.seq > this.reported) this.reported = e.seq;
             // (A report from before the last command: the engine sends another after that command.)
             // (While a style of `setStyle` loads, the map is not idle: its `idle` comes after that style; #1167.)
-            if (e.seq !== this.seq && (this.isLoaded || e.seq < this.nonJumpSeq) || this.restyled !== this.restyles || this.resolved?.waiting || this.styleLoading || this.holdIdle()) return;
+            if (e.seq !== this.seq && (this.isLoaded || e.seq < this.nonJumpSeq) || this.restyled !== this.restyles || this.resolved?.waiting || this.styleLoading || this.holdIdle(e)) return;
             // (Images are part of the picture. With slow frames, `idle` fired after each of them. This line holds `load` and
             // `idle`; the map does not wait for the file of an image that has a URL.)
             if (this.holdsForImages(e)) return;
@@ -1329,7 +1344,7 @@ export class Map {
                 go(); if (!done) { requestAnimationFrame(frame); setTimeout(timer, 100); }
                 return;
             }
-            this.tilesLoaded = true; this.dataSeq = 0; this.lastIdle = e; this.jumpEnd();
+            this.tilesLoaded = this._shows = true; this.dataSeq = 0; this.lastIdle = e; this.jumpEnd();
             const before = this.seq;
             // The data of each source is complete now. As in MapLibre, `sourcedata` and `data` tell listeners so, and
             // they come before the first `load`, as MapLibre fires `load` once every source has loaded (#4774).
@@ -1518,6 +1533,8 @@ export class Map {
     setCursor(cursor: string) { this.canvas.style.cursor = cursor; return this; }
     /** @internal Set by the main API: the features of `interactiveLayers` under a point, or nothing when there are none to ask for. */
     pressFeatures?: (point: {x: number; y: number}) => Promise<RenderedFeature[]> | undefined;
+    /** @internal Set by the main API: the features that the last query of `state.hover` found under a point, or nothing when it was for another point or view. */
+    hoverFeatures?: (point: {x: number; y: number}) => RenderedFeature[] | undefined;
     /**
      * Calls the listeners of the event `type` with `data` as the event, as in MapLibre GL JS. Controls and plugins use it for their own events.
      * (A subclass that sends an event later returns a promise for that moment: the default action of the map waits for it.)
@@ -1529,12 +1546,12 @@ export class Map {
         // A listener that throws does not stop the listeners after it: its error is an `error` event.
         const call = (extra?: object) => { if (list) for (const fn of [...list]) try { fn(Object.defineProperties({type, target: this}, {...Object.getOwnPropertyDescriptors(data), ...extra && Object.getOwnPropertyDescriptors(extra)})); } catch (error) { if (type === 'error') logError(error); else this.fire('error', {error}); } };
         // The main API gives a press the features under it (#4874). The query is asynchronous, so the listeners wait for it, up to 300 ms
-        // (as the compat entry does for a layer listener, #4879), and the press holds the drag until they are done. A late answer is empty.
+        // (as the compat entry does for a layer listener, #4879), and the press holds the drag until they are done. For a late answer, the features are those of `state.hover` there (#5419), or none.
         const press = this.pressFeatures;
         if (press && list?.length && data.point && (type === 'mousedown' || type === 'touchstart')) {
             const found = press(data.point as {x: number; y: number});
             if (!found) call({features: []});
-            else return Promise.race([found, new Promise<RenderedFeature[]>(r => setTimeout(r, 300, []))]).then(features => { if (!this.removed) call({features}); });
+            else return Promise.race([found, new Promise<RenderedFeature[]>(r => setTimeout(() => r(this.hoverFeatures?.(data.point as {x: number; y: number}) ?? []), 300))]).then(features => { if (!this.removed) call({features}); });
         } else call();
         // (A query that the removal of the map or the loss of the context rejects is not an error of the map.)
         if ((type === 'click' || type === 'mousemove') && this.layerListeners.length && data.point) this.dispatchLayerEvents(type, data).catch(error => this.removed || this.restarting || this.fire('error', {error}));
@@ -1638,7 +1655,9 @@ export class Map {
     jumpTo(o: CameraInput) {
         // Applied locally as well, so reads immediately after a write are correct even when the engine is in a worker.
         const padding = o.padding === undefined ? undefined : paddingOf(o.padding);
-        if (padding) this.tr.padding = padding;
+        if (this.onward) return this.goOn({padding});
+        if (padding ?? this.inset) this.tr.padding = padding ?? this.inset!;
+        this.inset = undefined;
         this.tr.set(o.center, o.zoom, o.bearing, o.pitch, o.roll);
         // `elevation` gives the center its height, as `setCenterElevation` does (MapLibre GL JS applies it after the jump).
         const elevation = this.heldFrom(o.elevation);
@@ -1647,6 +1666,25 @@ export class Map {
         this.jumped = this.seq;
         // (A drag goes on from the new camera, as in MapLibre GL JS: the ground that it held before does not put the camera back, #2140.)
         this.held = null;
+        return this;
+    }
+    /** True while the host applies a change of `padding` or `centerElevation` during a move, which goes on (#5339). */
+    protected onward = false;
+    /** The last padding that the host sent during a move: `tr.padding` goes to it with the move. */
+    private inset?: [number, number, number, number];
+    /** @internal Runs `f`, whose `jumpTo` or `setCenterElevation` keeps a movement that runs. */
+    _onward(f: () => void) { this.onward = this.moving || !!this.eased; try { f(); } finally { this.onward = false; } }
+    /** @internal `view` gives the end of the animation that was sent last: a new padding calls it again, because the zoom of a fit depends on the padding. */
+    _ends(view: () => {center?: LngLatLike; zoom?: number}) { if (this.eased) this.eased.view = view; }
+    private goOn(o: {padding?: [number, number, number, number]; elevation?: number | null}) {
+        const e = this.eased;
+        if (o.padding) this.inset = o.padding;
+        const {center, zoom} = o.padding && e?.view?.() || {}, to = {...o, ...center && {center: toLngLat(center)}, ...zoom !== undefined && {zoom}};
+        this.post({type: 'jump', ...to, on: true});
+        // (A restart of the engine runs the ease again. It sends the height on its own, see `resend`.)
+        if (e) e.c = {...e.c, ...to, elevation: undefined} as Command;
+        // (A drag, a glide or a wheel zoom has the padding at once; the reports of a move bring it.)
+        else { if (o.padding) this.tr.padding = o.padding; this.jumped = this.seq; this.held = null; }
         return this;
     }
     /**
@@ -1693,6 +1731,7 @@ export class Map {
         // the point) keeps the follow of a live point, which places the center in each frame (#4697, #4698).
         const keep = !chase && !!this.followed && !center && !around || undefined;
         const c: Command = {type: 'ease', duration, zoomBy: o.zoomBy, center: center && toLngLat(center), zoom, bearing, pitch, roll, around, padding, easing, fly: jump ? undefined : fly, wait, chase, keep};
+        if (padding) this.inset = undefined;
         this.post(c);
         this.eased = {c, at: performance.now()};
         this.easeStarted(c);
@@ -1764,11 +1803,11 @@ export class Map {
      */
     cameraForBounds(bounds: LngLatBoundsInput, o: {padding?: PaddingInput; maxZoom?: number; bearing?: number; offset?: PointLike} = {}) {
         // The map's own padding already moves the center; padding given here is on top of it.
-        const pad = sides(o.padding), own = this.tr.padding, bearing = o.bearing || 0, off = o.offset, tr = this.tr;
+        const pad = sides(o.padding), own = this.inset ?? this.tr.padding, bearing = o.bearing || 0, off = o.offset, tr = this.tr;
         const box = LngLatBounds.convert(bounds).toArray().flat(), all = pad.map((v, i) => v + own[i]), max = o.maxZoom ?? tr.maxZoom, by = off ? Array.isArray(off) ? off as [number, number] : [off.x, off.y] as [number, number] : undefined;
         const fit = fitBox(box, tr.width, tr.height, all, pad, max, bearing, by, tr.proj);
         // On the globe and in a flat projection, the part that draws it takes the fit further (`fit` of globe.ts and reproject.ts, #2776).
-        return {...tr.globe && tr.globeStops ? tr.globe.fit(tr, box, fit, all, pad, max, bearing, by) : fit, bearing};
+        return {...tr.globe && tr.globeStops ? tr.globe.fit(this.inset ? Object.assign(new Transform(), tr, {padding: own}) : tr, box, fit, all, pad, max, bearing, by) : fit, bearing};
     }
     fitBounds(bounds: Parameters<Map['cameraForBounds']>[0], o: Parameters<Map['cameraForBounds']>[1] & {duration?: number} = {}) {
         return this.easeTo({...this.cameraForBounds(bounds, o), duration: o.duration ?? 800});
@@ -1836,11 +1875,13 @@ export class Map {
         if (p > MAX_PITCH && __DEV__ && !this.pitchWarned && (this.pitchWarned = true)) console.warn(`[map-jr-gl] E893 maxPitch ${p}: the pitch stops at ${MAX_PITCH}. Pass ${MAX_PITCH} or less.`);
         return Math.min(MAX_PITCH, p);
     }
-    declare private centreHeld?: boolean;
+    /** The height that the center has of its own (`setCenterElevation`). */
+    declare private centreHeld?: number | null;
     /** The height that a camera option `elevation` gives the center (see `setCenterElevation`); `undefined` keeps it. */
     private heldFrom(meters: number | null | undefined) {
         if (meters === undefined) return undefined;
-        this.centreHeld = meters !== null;
+        this.centreHeld = meters;
+        if (this.onward && this.eased) return meters;
         if (meters !== null || !this.tr.heightAt) this.tr.elevation = meters ?? 0;
         // Without terrain a center below sea level lifts the camera now, as in the engine (#3602) and in MapLibre GL JS (#3615).
         if (meters != null && !this.tr.heightAt && !((this.rawStyle?.terrain?.exaggeration ?? (this.rawStyle?.terrain ? 1 : 0)) > 0) && !this.tr.globeness) aboveSeaLevel(this.tr);
@@ -1854,7 +1895,9 @@ export class Map {
      */
     setCenterElevation(meters: number | null) {
         if (meters !== null && !Number.isFinite(meters)) { console.warn(`[map-jr-gl] E20897 setCenterElevation(${meters}): the height is not a number. Pass a number of meters, or null to put the center on the ground.`); return this; }
-        this.post({type: 'jump', elevation: this.heldFrom(meters)});
+        const elevation = this.heldFrom(meters);
+        if (this.onward) return this.goOn({elevation});
+        this.post({type: 'jump', elevation});
         this.jumped = this.seq;
         return this;
     }
@@ -2239,6 +2282,8 @@ export class Map {
         return i;
     }
     getStyle() { return this.rawStyle ? plain(this.rawStyle) : undefined; }
+    /** @internal The ids of the layers in their order, without a copy of the style. */
+    _order(): string[] { return this.rawStyle?.layers.map((l: any) => l?.id) ?? []; }
     // ---- feature state ----
     protected featureStates: Record<string, Record<string, Record<string, unknown>>> = Object.create(null);
     private warnedTextId = false;
@@ -2302,6 +2347,14 @@ export class Map {
         const at = (data?.type === 'FeatureCollection' ? data.features ?? [] : [data]).find(f => f?.id === id)?.geometry?.coordinates;
         return Array.isArray(at) && Number.isFinite(+at[0]) && Number.isFinite(+at[1]) ? [+at[0], +at[1]] : undefined;
     }
+    private pins = new Set<{source: string; id: string | number; fn: (at: [number, number] | null) => void}>();
+    private sendPins() { this.post({type: 'pins', pins: [...this.pins].map(p => [p.source, p.id])}); }
+    /** @internal Calls `fn` with the place of a live point in each frame that moves it, and with `null` while the data does not have it (#5352). The result stops that. */
+    _pin(source: string, id: string | number, fn: (at: [number, number] | null) => void) {
+        const pin = {source, id, fn};
+        this.pins.add(pin); this.sendPins();
+        return () => { if (this.pins.delete(pin) && !this.removed) this.sendPins(); };
+    }
     /** The live point that the camera follows (`follow`, #1870), or `null`. */
     _follow(f: {source: string; id: string | number} | null, only?: {source: string; id: string | number}) {
         const was = this.followed;
@@ -2359,7 +2412,7 @@ export class Map {
     /** Turns 3D terrain on (`{source, exaggeration}`, naming a raster-dem source) or off (`null`). */
     setTerrain(terrain: {source: string; exaggeration?: number} | null) {
         // (Without terrain the positions on this thread are flat at once, before the engine answers.)
-        if (!terrain) { this.tr.heightAt = undefined; if (!this.centreHeld) this.tr.elevation = 0; }
+        if (!terrain) { this.tr.heightAt = this.tr.groundRange = undefined; if (this.centreHeld == null) this.tr.elevation = 0; }
         return this.editStyle(s => { if (terrain) s.terrain = terrain; else delete s.terrain; this.fire('terrain', {terrain}); });
     }
     /** Returns the `terrain` of the style, or `null` when the map has no 3D terrain. */
@@ -3125,6 +3178,8 @@ export class Map {
     turnPending() { return this.reported < this.turned; }
     /** @internal Ends the movement that runs now, with its end events (the compat entry's `jumpTo` stops it so, #2340). */
     protected halt() { this.awaitingInertia = false; this.easedDuringDrag = false; if (this.moving) this.settle(); }
+    /** @internal The engine has reported the end of a movement. (The compat entry ends a wheel zoom a moment later, #5064.) */
+    protected rested() { this.settle(); }
     /** Ends a movement: the end events of zoom, rotate, pitch and roll, then `moveend`. */
     private settle() {
         this.moving = false; this.easedDuringDrag = false;
@@ -3143,8 +3198,10 @@ export class Map {
     /** Called when the movement of the map ends: ends the activity of `scrollZoom` 200 ms later. */
     private wheelDone?: () => void;
     set gate(fn) { this.gated = fn; this.holdTouch?.(); }
-    /** Moves the input from the canvas that it listens on to `this.canvas` (see `bindInput`). */
-    private moveInput!: () => void;
+    /** The compat entry moves the listeners that the page added to the canvas, when `this.canvas` has replaced another one (#5443). */
+    protected canvasReplaced?(): void;
+    /** Moves the input from the canvas that it listens on to `this.canvas` (see `bindInput`). `owed`: the old engine has not reported the last turn of a rotate drag. */
+    private moveInput!: (owed?: boolean) => void;
     private bindInput() {
         /** The canvas that the input listens on, and the one before it. */
         let el = this.canvas, replaced: HTMLCanvasElement | undefined;
@@ -3436,7 +3493,17 @@ export class Map {
                 g.lastDist = f.dist; g.lastAngle = f.angle;
             } else if (tapDrag && pointers.size === 1) {
                 // Second tap held and dragged: down zooms in, up zooms out, around where the taps landed.
-                if (moved > 6) { tapDrag.zoomed = this.touchZoomRotate.active = true; this.post({type: 'zoom', delta: dy * 0.01, x: tapDrag.x, y: tapDrag.y}); }
+                // (The rate is that of MapLibre GL JS, 128 px for each zoom level. `dragging` keeps it one movement until the release,
+                // and the zoom of each frame is a sample for its inertia, as for a pinch; #5286.)
+                if (moved > 6) {
+                    if (!tapDrag.zoomed) { pinchZ = this.tr.zoom; pinchB = this.tr.bearing; pinchSamples = []; }
+                    const delta = (tapDrag.zoomed ? dy : p.y - tapDrag.y) / 128;
+                    tapDrag.zoomed = this.dragging = this.touchZoomRotate.active = true;
+                    pinchZ = Math.max(this.tr.minZoom, Math.min(this.tr.maxZoom, pinchZ + delta));
+                    this.post({type: 'zoom', delta, x: tapDrag.x, y: tapDrag.y});
+                    const list = pinchSamples;
+                    pinchFrame ||= requestAnimationFrame(() => { pinchFrame = 0; list.push({t: performance.now(), x: pinchZ, y: pinchB}); });
+                }
             } else if (rotating) { if (this.dragRotate.isEnabled()) { this.dragRotate.active = true; const b = ctrlRight ? 0 : turn(prev, p), t = performance.now(); aim = {b: aim.b + b, p: Math.max(this.tr.minPitch, Math.min(this.tr.maxPitch, aim.p - dy * 0.5))}; addTurnSample(samples, {t, x: aim.b, y: aim.p}); const c = {type: 'rotate' as const, delta: b, pitch: -dy * 0.5, ...rolls && {roll: (p.x - prev.x) * (p.y < this.tr.cy ? -.3 : .3)}}; this.post(c); this.turned = (c as {seq?: number}).seq!; } } // right- or ctrl-drag: turn and tilt
             else if (moved > 3 && pointers.size === 1 && this.dragPan.isEnabled() && !(e.pointerType === 'touch' && this.gated && (solo(e), true))) {
                 // As in MapLibre GL JS, `movestart` comes before `dragstart`, and the camera moves (`move`) before `drag`.
@@ -3503,14 +3570,15 @@ export class Map {
         // A new canvas (a fall back to this thread, a restart) can come while a pointer is down, and the gesture goes on there
         // (#4979): it keeps its state, the pointer is captured again, and the new engine starts at the camera with the moves that
         // the old one has not reported.
-        this.moveInput = () => {
+        this.moveInput = (owed = this.turnPending()) => {
             replaced = el;
             el = this.canvas;
             for (const go of moves) go();
             for (const id of pointers.keys()) if (!viaMarker.has(id)) try { el.setPointerCapture(id); } catch { /* synthetic events have no capturable pointer */ }
             catchUp(pointers.values().next().value);
             // (The turn goes as a command, so that its events fire.)
-            if (pointers.size && rotating && this.turnPending()) { const c = {type: 'rotate' as const, delta: aim.b - this.tr.bearing, pitch: aim.p - this.tr.pitch}; this.post(c); this.turned = (c as {seq?: number}).seq!; }
+            if (pointers.size && rotating && owed) { const c = {type: 'rotate' as const, delta: aim.b - this.tr.bearing, pitch: aim.p - this.tr.pitch}; this.post(c); this.turned = (c as {seq?: number}).seq!; }
+            this.canvasReplaced?.();
         };
         const up = (e: PointerEvent): void => {
             if (holding) { holding.then(() => { applyHeld(); if (!this.removed) up(e); }); return; }
@@ -3561,6 +3629,8 @@ export class Map {
             if (pinchEnds) { moved = 0; afterPinch = true; }
             else if (pointers.size && !gatedPanEnds) return;
             cancelAnimationFrame(axesFrame); axesFrame = 0;
+            // (A tap and drag ends as a pinch does, around the tap, and it keeps the follow of a live point.)
+            if (tapDrag?.zoomed) { lastMid = tapDrag; lastFollow = !!this.followed; pinched = true; tapDrag = null; lastTap.t = 0; }
             const wasDragging = this.dragging, wasPinch = pinched, zs = wasPinch && !this.easedDuringDrag && this.touchZoomRotate.isEnabled() ? pinchSamples : [];
             pinchSamples = [];
             // The zoom and the rotation of a pinch go on in one ease around the center of the fingers, as in MapLibre GL JS,
@@ -3574,13 +3644,11 @@ export class Map {
             if (this.dragMove) { const ev = this.dragMove; this.dragMove = undefined; if (this.moving) this.fire('move'); this.fire('drag', {originalEvent: ev}); }
             if (this.dragged) { this.dragged = false; this.fire('dragend', {originalEvent: e}); }
             if (tapDrag) {
-                if (!tapDrag.zoomed) {
-                    // (The zoom waits for the listeners of `dblclick`, which the compat entry calls later: see `mouseEvent`.)
-                    // (`doubleClickZoom.isActive()` is true until the next task, as in MapLibre GL JS.)
-                    if (this.doubleClickZoom.isEnabled()) { this.doubleClickZoom.active = true; setTimeout(() => { this.doubleClickZoom.active = false; }); }
-                    const {x, y} = tapDrag, zoom = () => { if (this.doubleClickZoom.isEnabled()) this.easeTo({zoom: this.stepZoom(1), aroundPoint: this.aroundTap(x, y), duration: 300}); };
-                    if (e.type === 'blur') zoom(); else mouseEvent('dblclick', e, {}, zoom);
-                }
+                // (The zoom waits for the listeners of `dblclick`, which the compat entry calls later: see `mouseEvent`.)
+                // (`doubleClickZoom.isActive()` is true until the next task, as in MapLibre GL JS.)
+                if (this.doubleClickZoom.isEnabled()) { this.doubleClickZoom.active = true; setTimeout(() => { this.doubleClickZoom.active = false; }); }
+                const {x, y} = tapDrag, zoom = () => { if (this.doubleClickZoom.isEnabled()) this.easeTo({zoom: this.stepZoom(1), aroundPoint: this.aroundTap(x, y), duration: 300}); };
+                if (e.type === 'blur') zoom(); else mouseEvent('dblclick', e, {}, zoom);
                 tapDrag = null;
                 lastTap.t = 0;
                 if (wasDragging) { this.moving = false; this.fire('moveend'); }
@@ -3717,8 +3785,9 @@ export class Map {
         listen('keydown', e => {
             if (!this.keyboard.isEnabled()) return;
             const step = 100, k = e.key;
-            if (k === '+' || k === '=') this.zoomIn();
-            else if (k === '-') this.zoomOut();
+            // (As in MapLibre GL JS, Shift zooms two levels. On many keyboards, Shift with the minus key is `_`; #5285.)
+            const zoom = k === '+' || k === '=' ? 1 : k === '-' || k === '_' ? -1 : 0;
+            if (zoom) this.easeTo({zoom: this.stepZoom(e.shiftKey ? 2 * zoom : zoom), duration: 300});
             else if (k.startsWith('Arrow')) {
                 e.preventDefault();
                 // As in MapLibre GL JS: Shift with left or right rotates by 15°, with up or down pitches by 10°.

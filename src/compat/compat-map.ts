@@ -18,6 +18,7 @@ import {followClock, isTimeFrozen, now} from './clock.ts';
 import type {SetClusterOptions, AddLayerObject, CustomLayerInterface, StyleImageInterface, GeoJSONFeature, MapGeoJSONFeature, MapEventType, MapLayerEventType, Source, MapOptions, EaseToOptions, PreloadOption, StyleSwapOptions, FitBoundsOptions, QuerySourceFeatureOptions, FeatureIdentifier, StyleSpecification, Subscription} from './compat-types.ts';
 import {templateSlots} from '../style/markers.ts';
 import type {Control, ControlPosition} from '../controls/controls.ts';
+import {operators} from '../style/style-spec-values.ts';
 
 /**
  * The level of the tile of `tileCover(0, 22, tileSize)` that holds the mercator point (mx, my) in view, without the work
@@ -131,23 +132,28 @@ const cooperativeGestures = (map: CoreMap) => {
         import('../controls/cooperative-gestures.ts').then(m => { if (on && !stop) stop = m.cooperate(map); });
     }, disable, isEnabled: () => on, isActive: () => false, isBypassed};
 };
-declare const __VERSION__: string; // the version of package.json, set by the build
+declare const __MAPLIBRE_VERSION__: string; // the version of the installed maplibre-gl, set by the build
 declare const __DEV__: boolean;
 // The properties of `sky`: those of the style specification, and `space-color`, `star-intensity` and `milky-way-intensity`
-// of this library. Group 1 is set for a color, and group 2 for a transition.
-const skyProperty = /^(?:(sky|horizon|fog|space)-color|(?:fog-ground|horizon-fog|sky-horizon|atmosphere)-blend|(?:star|milky-way)-intensity)(-transition)?$/;
+// of this library. Group 1 is set for a transition.
+const skyProperty = /^(?:(?:sky|horizon|fog|space)-color|(?:fog-ground|horizon-fog|sky-horizon|atmosphere)-blend|(?:star|milky-way)-intensity)(-transition)?$/;
 // Whether `v` is a color that the sky takes. It asks the browser, because `parseColor` of expr.ts would add the expression
 // compiler to the page script (9.8 KB). The keywords and the syntaxes that MapLibre GL JS does not read are refused first.
 const isColor = (v: unknown) => typeof v == 'string' && /^\s*(#[\da-f]+|[a-z]+|(rgba?|hsla?|oklab|oklch|color)\(.*\))\s*$/i.test(v)
     && !/text$|^\s*(accent|active|appworkspace|background|button|canvas|currentcolor|field|highlight|inactive|info|inherit|initial|mark|menu|revert|scrollbar|selecteditem|threed|unset|window)/i.test(v) && CSS.supports('color', v);
 // The properties of `light`. Group 1 is set for a property that has a transition, and group 2 for the transition.
 const lightProperty = /^(?:anchor|(position|color|ambient-color|intensity|(?:ambient|shadow)-intensity)(-transition)?)$/;
-// Whether the property `k` of the light takes `v`, as in MapLibre GL JS. (An expression is not checked further, except
-// the array in `["literal", …]` for the position, whose length counts.)
-const isLight = (k: string, v: any): boolean => {
-    if (Array.isArray(v) && typeof v[0] == 'string' && /^([a-z]|[-+*\/%^]$)/.test(v[0])) return k != 'position' || v[0] != 'literal' || isLight(k, v[1]);
+// Whether the operators of an expression exist and none reads a feature (#5421). `get` and `has` with an object read that object.
+// (The labels of `match` and the kind of an `interpolate` are arrays that are no expressions.)
+const known = new Set(operators.split(' '));
+const isConstant = (e: any): boolean => !Array.isArray(e) || e[0] == 'literal' || known.has(e[0]) && !/^(id|properties|geometry-type|feature-state|within|distance)$/.test(e[0])
+    && (e.length > 2 || !/^(get|has)$/.test(e[0])) && e.every((a, i) => !i || (e[0] == 'match' ? i % 2 == 0 && i < e.length - 1 : i == 1 && /^interpolate/.test(e[0])) || isConstant(a));
+// Whether the property `k` of the light or of the sky takes `v`, as in MapLibre GL JS. (The type of an expression is not
+// checked, except the array in `["literal", …]` for the position, whose length counts.)
+const takes = (k: string, v: any): boolean => {
+    if (Array.isArray(v) && typeof v[0] == 'string') return k == 'position' && v[0] == 'literal' ? takes(k, v[1]) : isConstant(v);
     // (A function of the zoom. One with a `property` would read a feature.)
-    if (v && typeof v == 'object' && !Array.isArray(v)) return v.property === undefined && Array.isArray(v.stops) && v.stops.every((stop: any) => isLight(k, stop?.[1]));
+    if (v && typeof v == 'object' && !Array.isArray(v)) return v.property === undefined && Array.isArray(v.stops) && v.stops.every((stop: any) => takes(k, stop?.[1]));
     if (k == 'anchor') return v === 'map' || v === 'viewport';
     if (k == 'position') return Array.isArray(v) && v.length == 3 && v.every(n => typeof n == 'number' && !Number.isNaN(n));
     return k.endsWith('color') ? isColor(v) : typeof v == 'number' && v >= 0 && v <= 1;
@@ -264,9 +270,9 @@ export class Map extends CoreMap {
         if (unset) return this.refused(`E5240 setLight(): "${unset}" has no value. Leave the property out, or give it a value.`);
         const wrong = keys.find(k => {
             const found = lightProperty.exec(k);
-            return !found || !(found[2] ? isTransition(light[k]) : isLight(k, light[k]));
+            return !found || !(found[2] ? isTransition(light[k]) : takes(k, light[k]));
         });
-        if (wrong !== undefined) return this.refused(`E5304 setLight(): "${wrong}" is not a property of the light, or does not take this value. "anchor" is "map" or "viewport", "position" is three numbers, a property that ends in "color" takes a color, and one that ends in "intensity" takes a number from 0 to 1.`);
+        if (wrong !== undefined) return this.refused(`E5304 setLight(): "${wrong}" is not a property of the light, or does not take this value. "anchor" is "map" or "viewport", "position" is three numbers, a property that ends in "color" takes a color, and one that ends in "intensity" takes a number from 0 to 1. An expression must not read a feature.`);
         return this.editStyle(s => { s.light = {...s.light, ...light}; });
     }
     // MapLibre GL JS draws each value of the light that a call or a new style with `diff` gave until another replaces it, also
@@ -296,15 +302,9 @@ export class Map extends CoreMap {
         if (unset) return this.refused(`E5229 setSky(): "${unset}" has no value. Leave the property out, or give it a value.`);
         if (sky != null) {
             if (typeof sky != 'object' || Array.isArray(sky)) return this.refused('E15239 setSky(): the sky is not an object. Pass an object such as {"sky-color": "#88c6fc"}, or call setSky() to remove it.');
-            // As in MapLibre GL JS, one wrong property refuses the whole call (#5239). (An object or an expression is not checked further.)
-            const wrong = Object.keys(sky).find(k => {
-                const v = sky[k], found = skyProperty.exec(k);
-                if (!found) return true;
-                if (found[2]) return typeof v != 'object' || Array.isArray(v);
-                if (typeof v == 'object') return Array.isArray(v) && typeof v[0] != 'string';
-                return found[1] ? !isColor(v) : !(typeof v == 'number' && v >= 0 && v <= 1);
-            });
-            if (wrong !== undefined) return this.refused(`E5239 setSky(): "${wrong}" is not a property of the sky, or does not take this value. A property that ends in "-color" takes a color, and one that ends in "-blend" or "-intensity" takes a number from 0 to 1.`);
+            // As in MapLibre GL JS, one wrong property refuses the whole call (#5239).
+            const wrong = Object.keys(sky).find(k => { const found = skyProperty.exec(k); return !found || !(found[1] ? isTransition(sky[k]) : takes(k, sky[k])); });
+            if (wrong !== undefined) return this.refused(`E5239 setSky(): "${wrong}" is not a property of the sky, or does not take this value. A property that ends in "-color" takes a color, and one that ends in "-blend" or "-intensity" takes a number from 0 to 1. An expression must not read a feature.`);
         }
         // As in MapLibre GL JS 6.17, removing a sky leaves `sky: null` in the style, and removing none changes nothing.
         return this.editStyle(s => { if (sky) s.sky = this.drawnSky(s.sky, sky); else if (s.sky !== undefined) { if (s.sky) this.removedSky(s.sky); s.sky = null; } });
@@ -349,8 +349,8 @@ export class Map extends CoreMap {
     }
     /** The last tile that loaded, for each source (see `querySourceFeatures`). */
     private lastTile = new globalThis.Map<string, {tileID: {canonical: object}}>();
-    /** The version of this library, as the member `version` of a map of MapLibre GL JS. */
-    get version() { return __VERSION__; }
+    /** The version of MapLibre GL JS that this entry follows, as `getVersion()` gives it. */
+    get version() { return __MAPLIBRE_VERSION__; }
     /** The controls on the map, in the order they were added. vue-maplibre-gl reads this private member of MapLibre GL JS. */
     get _controls() { return this.added = (this.added ?? []).filter(c => this.hasControl(c)); }
     declare private added?: Parameters<CoreMap['addControl']>[0][];
@@ -393,7 +393,7 @@ export class Map extends CoreMap {
      * to this thread and for its file, the map is not idle. Starting the layers sends a numbered command, so the next
      * `idle` follows a frame that drew them (#2134).
      */
-    protected override holdIdle() { return this.customStarting; }
+    protected override holdIdle(e: EngineEvent) { if (this.wheelRest) this.idleHeld = e; return !!this.wheelRest || this.customStarting; }
     /** A glyph file that did not load is a warning, as in MapLibre GL JS, and not an `error` (the owner's decision on #2951). */
     protected override glyphsFailed(error: Error) { console.warn(error.message); }
     private customStarting = false;
@@ -507,9 +507,10 @@ export class Map extends CoreMap {
      * while the center is clamped to the ground, the ground height replaces it in the next frame, and the call warns once.
      */
     setCenterElevation(elevation: number, eventData?: EventData) {
-        if (this.unclamped) return this.camera(eventData, () => super.setCenterElevation(+elevation));
-        if (__DEV__ && !this.warned.has('elevation')) { this.warned.add('elevation'); console.warn('[map-jr-gl] E897 setCenterElevation(): the map center is clamped to the ground, which replaces the height in the next frame, as in MapLibre GL JS. Call setCenterClampedToGround(false) first.'); }
-        return this;
+        if (__DEV__ && !this.unclamped && !this.warned.has('elevation')) { this.warned.add('elevation'); console.warn('[map-jr-gl] E897 setCenterElevation(): the map center is clamped to the ground, which replaces the height in the next frame, as in MapLibre GL JS. Call setCenterClampedToGround(false) first.'); }
+        if (this.unclamped && !Number.isFinite(+elevation)) return super.setCenterElevation(+elevation);
+        // As in MapLibre GL JS, the call is a jump: it ends a running animation and fires `movestart` and `moveend` (#5449).
+        return this.jumpTo(this.unclamped ? {elevation} : {}, eventData);
     }
     // The debug drawing of MapLibre GL JS (#3075). Its code loads on demand when one of these is first set to true.
     /**
@@ -567,10 +568,7 @@ export class Map extends CoreMap {
             this.recent = [];
             this.on('move', () => this.checkCameraUpdate());
             this.on('moveend', () => {
-                // (A wheel zoom ends 200 ms after its last frame, as in MapLibre GL JS: an event before that goes on with it.)
-                clearTimeout(this.wheelRest);
-                if (this.scrollZoom.isActive()) this.wheelRest = setTimeout(() => { if (!this.isMoving()) this.asked = undefined; }, 200);
-                else this.asked = undefined;
+                this.asked = undefined;
                 this.endCameraUpdate();
             });
         }
@@ -597,10 +595,11 @@ export class Map extends CoreMap {
      * The function that the engine calls before each frame: it applies the camera that the function of `setTransformCameraUpdate` returns.
      * The engine also calls it before each step of a gesture (`step`). As in MapLibre GL JS, the step starts from the camera that the
      * gesture asked for, and the frame applies the function to the result: a function that adds to the bearing turns the map once and not
-     * once for each step (#3255). That holds until the movement ends, however long the pointer rests (#5042).
+     * once for each step (#3255). That holds until the movement ends, however long the pointer rests (#5042). The inertia of a
+     * drag is a movement of its own, which starts from the camera that the function made of the last step (`last`, #5065).
      */
     private cameraFrame() {
-        return this.cameraUpdate ? (t: typeof this.tr, step?: boolean) => {
+        return this.cameraUpdate ? (t: typeof this.tr, step?: boolean, last?: boolean) => {
             const fn = this.cameraUpdate, pose = () => [t.lng, t.lat, t.zoom, t.bearing, t.pitch, t.roll], asked = this.asked;
             if (step) {
                 // (Something else can have set the camera since the frame, such as new limits: the gesture goes on from there.)
@@ -619,7 +618,7 @@ export class Map extends CoreMap {
             const c = r.center as LngLatLike | undefined;
             t.set(c ? toLngLat(c) : undefined, r.zoom, r.bearing, r.pitch, r.roll);
             this.drawn = this.fed[1] = [t.lng, t.lat, t.zoom, t.bearing, t.pitch];
-            if (asked) this.asked = [before, pose()];
+            if (asked && !last) this.asked = [before, pose()];
         } : null;
     }
     /**
@@ -680,8 +679,24 @@ export class Map extends CoreMap {
     declare private fed?: number[][];
     /** With the main renderer, during a gesture: the camera that it asked for in the last frame and the camera that the function made of it. Empty from a step to the next frame. */
     declare private asked?: number[][];
-    /** The wait for the end of a wheel zoom. */
+    /** The wait for the end of a wheel zoom, and the `idle` of the engine that came during it. */
     declare private wheelRest?: ReturnType<typeof setTimeout>;
+    declare private idleHeld?: EngineEvent;
+    /** As in MapLibre GL JS, a wheel zoom ends 200 ms after its last frame, and an event before that goes on with it (#5064). */
+    protected override rested() { if (this.scrollZoom.isActive()) this.endWheel(200); else this.halt(); }
+    private endWheel(ms: number) {
+        clearTimeout(this.wheelRest);
+        this.wheelRest = setTimeout(() => {
+            this.wheelRest = undefined;
+            // (A drag that began meanwhile goes on with the movement and ends it.)
+            if (this.removed || this.dragging) return;
+            const idle = this.idleHeld;
+            this.scrollZoom.active = false;
+            this.halt();
+            if (idle && !this.removed) this.onEngineEvent(idle);
+        }, ms);
+    }
+    protected override halt() { clearTimeout(this.wheelRest); this.wheelRest = this.idleHeld = undefined; super.halt(); }
     declare private cameraUpdate?: (tr: CameraLike) => CameraChanges | undefined;
     /** The last cameras of the map: a controlled map's state can be a few `move` events behind, and that is no change. */
     declare private recent?: {lng: number; lat: number; zoom: number; bearing: number; pitch: number}[];
@@ -788,7 +803,7 @@ export class Map extends CoreMap {
     /** @internal As in MapLibre GL JS, the inertia of a rotate drag that ends closer to north than bearingSnap ends at bearing 0 (#1834). */
     protected override spinBearing(bearing: number) { const b = (bearing % 360 + 540) % 360 - 180; return b !== 0 && Math.abs(b) < this.bearingSnap ? 0 : bearing; }
     protected override post(c: Command, transfer?: Transferable[]) {
-        if (c.type === 'wheel') { clearTimeout(this.wheelRest); if (this.zoomSnap > 0) { c.snap = this.zoomSnap; c.from = this.zoomSnapOffset; } }
+        if (c.type === 'wheel') { if (this.wheelRest) this.endWheel(1000); /* (at the limit of the zoom, the map does not move again) */ if (this.zoomSnap > 0) { c.snap = this.zoomSnap; c.from = this.zoomSnapOffset; } }
         // (A press ends the inertia, also when the drag of that press begins before the `moveend`.)
         if (c.type === 'stop' && !this.dragging) this.asked = undefined;
         // As in MapLibre GL JS, the inertia of a pan that ends closer to north than bearingSnap ends at bearing 0 (#1834).
@@ -815,9 +830,9 @@ export class Map extends CoreMap {
      * `nonce` of this library.
      */
     // (The first signature takes a variable of the type `MapOptions`; the second takes other options of MapLibre GL JS.)
-    constructor(options: MapOptions & {strict?: boolean});
-    constructor(options: MapOptions & {strict?: boolean; [option: string]: unknown});
-    constructor(options: MapOptions & {strict?: boolean; [option: string]: unknown}) {
+    constructor(options: MapOptions);
+    constructor(options: MapOptions & {[option: string]: unknown});
+    constructor(options: MapOptions & {[option: string]: unknown}) {
         const o = options as Record<string, any>, context = o.canvasContextAttributes;
         // The name that stylesheets for MapLibre GL JS select by, added before the core measures the container, as
         // MapLibre GL JS does: CSS on `.maplibregl-map` can give the container its size.
@@ -835,6 +850,7 @@ export class Map extends CoreMap {
         if (o.transformConstrain) { this.setTransformConstrain(o.transformConstrain); this.jumpTo({center: o.center, zoom: o.zoom}); }
         // (A canvas that replaces this one is a copy of it.)
         this.getCanvas().classList.add('maplibregl-canvas');
+        this.keepListeners();
         // As in MapLibre GL JS, the element of getCanvasContainer() has `maplibregl-touch-drag-pan` while dragPan is
         // enabled and `maplibregl-touch-zoom-rotate` while touchZoomRotate is enabled. Wrappers read them; the library does not.
         for (const [handler, name] of [[this.dragPan, 'touch-drag-pan'], [this.touchZoomRotate, 'touch-zoom-rotate']] as const) {
@@ -1069,7 +1085,7 @@ export class Map extends CoreMap {
     private warnedTypes?: Set<string>;
     /**
      * Adds a style layer below the layer `beforeId`, or on top when `beforeId` is left out, as in MapLibre GL JS.
-     * A custom layer needs the map to draw on the main thread. A map that draws in a worker starts again on the main thread at its first custom layer, with its camera, style, sources, images and state. The map draws a custom layer only while the projection is Mercator.
+     * A custom layer needs the map to draw on the main thread. A map that draws in a worker starts again on the main thread at its first custom layer, with its camera, style, sources, images and state.
      * A layer type that the library does not draw writes the warning of a loaded style, once for each type added with `addLayer`, for each map.
      */
     addLayer(layer: AddLayerObject, beforeId?: string) {
@@ -1188,6 +1204,7 @@ export class Map extends CoreMap {
      * rotate and pitch events). A later camera call or user input replaces it; a nested call (fitBounds calls flyTo) keeps it.
      */
     jumpTo(o: CameraInput & PreloadOption, eventData?: EventData) {
+        if (this.onward) return super.jumpTo(o);
         // With `preload` (#4114), the jump is an ease of 1 ms that waits for the tiles of its view; see `preloading`.
         if (o.preload && !this.nested && !this.isMoving() && !this.gesturing?.()) return this.easeTo({...o, duration: 0}, eventData);
         // `elevation` is the height of the center, as with setCenterElevation: it lasts only after setCenterClampedToGround(false) (#1852).
@@ -1245,6 +1262,7 @@ export class Map extends CoreMap {
     private hushed = 0;
     private hushedAt?: number[];
     protected override loud(e: Extract<EngineEvent, {type: 'camera'}>) {
+        if (e.moving) { clearTimeout(this.wheelRest); this.wheelRest = undefined; }
         if (!super.loud(e)) return false;
         const at = [e.lng, e.lat, e.zoom, e.bearing, e.pitch, e.roll];
         if (this.hushed <= this.jumped && e.seq! <= this.hushed || !e.moving && this.hushedAt?.every((v, i) => v === at[i])) return false;
@@ -1416,6 +1434,35 @@ export class Map extends CoreMap {
         if (!Object.hasOwn(cv, 'clientWidth')) Object.defineProperties(cv, {clientWidth: {get: () => box.clientWidth}, clientHeight: {get: () => box.clientHeight}});
         return cv;
     }
+    /** The listeners that the page has on the canvas: the arguments of each `addEventListener`. */
+    private canvasListeners: [string, EventListener, (boolean | AddEventListenerOptions)?][] = [];
+    /**
+     * MapLibre GL JS keeps one canvas, and here a new one can replace it (the first `Marker` of a map in a worker, a lost context).
+     * An app or a plugin adds listeners to `getCanvas()` once, so the map records them and adds them to the new canvas
+     * (#5443). A canvas that was replaced passes on what is added to it and removed from it. (The engine on this thread
+     * listens for `webglcontextlost` of its own canvas, which must not move.)
+     */
+    private keepListeners() {
+        const cv = this.getCanvas(), {addEventListener: add, removeEventListener: remove} = cv, all = this.canvasListeners;
+        const capture = (o?: boolean | EventListenerOptions) => !!(typeof o == 'object' ? o?.capture : o);
+        const at = (type: string, fn: unknown, o?: boolean | EventListenerOptions) => all.findIndex(l => l[0] === type && l[1] === fn && capture(l[2]) === capture(o));
+        const forget = (...l: Parameters<typeof at>) => { const i = at(...l); if (i >= 0) all.splice(i, 1); };
+        cv.addEventListener = (type: string, fn: EventListener, o?: boolean | AddEventListenerOptions) => {
+            const now = this.getCanvas();
+            if (now !== cv) return now.addEventListener(type, fn, o);
+            if (fn && type !== 'webglcontextlost' && at(type, fn, o) < 0) {
+                all.push([type, fn, o]);
+                if (typeof o == 'object' && o?.once) add.call(cv, type, () => forget(type, fn, o), o);
+            }
+            add.call(cv, type, fn, o);
+        };
+        cv.removeEventListener = (type: string, fn: EventListener, o?: boolean | EventListenerOptions) => {
+            const now = this.getCanvas();
+            remove.call(cv, type, fn, o);
+            if (now !== cv) now.removeEventListener(type, fn, o); else forget(type, fn, o);
+        };
+    }
+    protected override canvasReplaced() { this.keepListeners(); for (const l of this.canvasListeners.splice(0)) this.getCanvas().addEventListener(...l); }
     /** Returns the container of the map. MapLibre GL JS returns an element inside the container, which this library does not have. */
     getCanvasContainer() { return this.container; }
     /** Removes the map and its controls from the page, as in MapLibre GL JS. The tile workers of the page end 3 s after the last map was removed, where MapLibre GL JS ends its workers at once: a map that is created in that time uses them. */
@@ -1662,6 +1709,7 @@ export class Map extends CoreMap {
      */
     queryRenderedFeatures(geometry?: PointLike | [PointLike, PointLike] | RenderedQueryOptions, options?: RenderedQueryOptions): MapGeoJSONFeature[] & PromiseLike<MapGeoJSONFeature[]> {
         const {box, sets, features} = this.rendered(geometry, options);
+        this.noteBox(box);
         // At once: the answer of the engine to the same question before, if there is one (see `answers`).
         const key = this.questionKey(box, sets), all = this.questionKey(box), kept = this.answers.get(key);
         const wide = !kept && sets.every(s => !s.also) ? this.answers.get(all) : undefined, wanted = new Set(sets.map(s => s.layer));
@@ -1709,12 +1757,24 @@ export class Map extends CoreMap {
      * caller did not get, the map fires `idle` again.
      */
     private answers = new globalThis.Map<string, {found: QueriedFeature[]; sources: Set<string>}>();
+    /**
+     * The boxes that listeners of a click asked, as offsets from the point of the event (`x0, y0, x1, y1`), at most 4: the map
+     * then asks the engine for these boxes too, where it asks for the point (#5444). `clicked`: the point of the event that fires now.
+     */
+    private boxes: number[][] = [];
+    declare private clicked?: XY;
+    private noteBox(box: number[]) {
+        const at = this.clicked, by = at && box.map((v, i) => v - (i % 2 ? at.y : at.x));
+        // (Only a box around the point: another box, such as the whole view, has other offsets at the next click.)
+        if (by && by[0] <= 0 && by[1] <= 0 && by[2] >= 0 && by[3] >= 0 && by.some(v => v) && box.some((v, i) => v !== [0, 0, this.tr.width, this.tr.height][i])
+            && !this.boxes.some(b => b.every((v, i) => Math.abs(v - by[i]) < 1e-6))) this.boxes = [by, ...this.boxes].slice(0, 4);
+    }
     private again = false;
     private refired = new Set<string>();
     private sourceEvents = new globalThis.Map<string, Evented>();
     private questionKey(box: number[], sets?: {layer: string; also?: unknown}[]) {
         const t = this.tr;
-        return JSON.stringify([t.lng, t.lat, t.zoom, t.bearing, t.pitch, t.roll, t.width, t.height, box, sets ? sets.map(s => [s.layer, s.also]) : 0]);
+        return JSON.stringify([t.lng, t.lat, t.zoom, t.bearing, t.pitch, t.roll, t.width, t.height, box.map(v => Math.round(v * 1e3)), sets ? sets.map(s => [s.layer, s.also]) : 0]);
     }
     /** (`turn` counts the changes of data by the page. An answer to a question from before such a change is not kept.) */
     private turn = 0;
@@ -1788,6 +1848,7 @@ export class Map extends CoreMap {
             data = {...this.moveData, ...data};
             if (type === 'moveend') this.moveData = undefined;
         }
+        if (/^touch/.test(type) && (data.originalEvent as PointerEvent | undefined)?.pointerType === 'touch') this.touchLists(type, data as never);
         // As in MapLibre, `point` and `points` of mouse and touch events are a `Point`.
         // (In place: the object has a getter, `defaultPrevented`, that a copy would lose.)
         if (data.point) data.point = Point.convert(data.point as Point);
@@ -1795,13 +1856,14 @@ export class Map extends CoreMap {
         if (Array.isArray(data.points) && data.points.every((p: any) => Array.isArray(p) || (p && typeof p.x === 'number' && typeof p.y === 'number'))) data.points = data.points.map(Point.convert);
         const point = data.point as Point | undefined;
         if (!point || !this.rawStyle || data.asked) return super.fire(type, data);
-        const warm = () => {
-            const {box, sets} = this.rendered([point.x, point.y]), key = this.questionKey(box), turn = this.turn;
+        const warmAt = (b: number[]) => {
+            const {box, sets} = this.rendered([[point.x + b[0], point.y + b[1]], [point.x + b[2], point.y + b[3]]]), key = this.questionKey(box), turn = this.turn;
             if (!sets.length || this.answers.has(key)) return;
             if (!this.asking.has(key)) this.asking.set(key, this.ask<QueriedFeature[]>(id => ({type: 'queryRendered', id, box, sets, geometry: true}))
                 .then(found => this.keep(key, found, turn, sets), () => {}).finally(() => this.asking.delete(key)));
             return this.asking.get(key);
         };
+        const warm = () => { const asked = [[0, 0, 0, 0], ...this.boxes].map(warmAt).filter(a => a); return asked.length ? Promise.all(asked).then(() => {}) : undefined; };
         if (type === 'mousemove') {
             clearTimeout(this.resting); this.resting = setTimeout(warm, 50);
             const move = this.lastMove?.data === data ? this.lastMove : this.lastMove = {data};
@@ -1812,9 +1874,27 @@ export class Map extends CoreMap {
         if (!/^(click|dblclick|contextmenu)$/.test(type)) return this.fireWithLayers(type, data, type === 'mousedown' ? pressing : undefined);
         const pending = warm();
         // (The descriptors are copied, so that the getter `defaultPrevented` stays live.)
-        const send = () => this.fireWithLayers(type, Object.defineProperties({asked: true}, Object.getOwnPropertyDescriptors(data)));
+        const send = () => { this.clicked = point; try { return this.fireWithLayers(type, Object.defineProperties({asked: true}, Object.getOwnPropertyDescriptors(data))); } finally { this.clicked = undefined; } };
         if (!pending) return send();
         return Promise.race([pending, new Promise(r => setTimeout(r, 300))]).then(send);
+    }
+    /** Whether `points` and `lngLats` of `touchend` have only the finger that lifted, as in MapLibre GL JS. (A map of the main API with plugins has each finger, as without plugins.) */
+    protected liftedOnly = true;
+    /**
+     * The touch events of the map come from pointer events, and MapLibre GL JS gives a `TouchEvent`: the pointer event gets its
+     * lists `touches`, `targetTouches` and `changedTouches` (#5445). As there, `points` and `lngLats` of `touchend` have the
+     * finger that lifted, and those of `touchcancel` the fingers that stay.
+     */
+    private touchLists(type: string, data: {originalEvent: PointerEvent; points: unknown[]; lngLats: unknown[]}) {
+        const e = data.originalEvent, ids = [...this.pressed?.keys() ?? []], c = this.container, r = c.getBoundingClientRect(), sx = r.width / c.offsetWidth || 1, sy = r.height / c.offsetHeight || 1;
+        const own = (_: unknown, i: number) => ids[i] === e.pointerId, others = (_: unknown, i: number) => ids[i] !== e.pointerId, all = ids.map(identifier => {
+            const p = this.pressed!.get(identifier)!, mine = identifier === e.pointerId;
+            const clientX = mine ? e.clientX : (p.x + c.clientLeft) * sx + r.left, clientY = mine ? e.clientY : (p.y + c.clientTop) * sy + r.top;
+            return {identifier, target: mine ? e.target : this.getCanvas(), clientX, clientY, pageX: clientX + scrollX, pageY: clientY + scrollY, screenX: clientX + e.screenX - e.clientX, screenY: clientY + e.screenY - e.clientY};
+        });
+        const ends = /end|cancel/.test(type), touches = ends ? all.filter(others) : all;
+        if (!('touches' in e)) Object.defineProperties(e, {touches: {value: touches}, targetTouches: {value: touches}, changedTouches: {value: all.filter(own)}});
+        if (ends && this.liftedOnly) for (const k of ['points', 'lngLats'] as const) data[k] = data[k].filter(type === 'touchend' ? own : others);
     }
     /**
      * Fires the event, and then the listeners of `on(type, layerId, listener)` for the types that the core map does not send to
@@ -1844,10 +1924,11 @@ export class Map extends CoreMap {
     private lastMove?: {data: Record<string, unknown>; again?: boolean};
     private inMove?: {data: Record<string, unknown>; again?: boolean};
     // The map of MapLibre GL JS has a `painter`, and some code reads it to check for WebGL (#205). This map has none.
-    // In the development build only, reading it warns once per map; the value stays `undefined`.
+    // In the development build with `strict: true`, reading it warns once per map; the value stays `undefined`. (Without `strict` it does
+    // not warn: react-map-gl reads every member of the map to find its methods, #5454.)
     static {
         if (__DEV__) Object.defineProperty(this.prototype, 'painter', {configurable: true, get(this: Map) {
-            if (this.warned && !this.warned.has('painter')) this.warned.add('painter'), console.warn('[map-jr-gl] E205 map.painter does not exist in @map-jr/map-jr-gl/maplibre-compat. To check for WebGL, use supported(); a failed start fires "error" with a GPUInitializationError.');
+            if (this.strict && this.warned && !this.warned.has('painter')) this.warned.add('painter'), console.warn('[map-jr-gl] E205 map.painter does not exist in @map-jr/map-jr-gl/maplibre-compat. To check for WebGL, use supported(); a failed start fires "error" with a GPUInitializationError.');
             return undefined;
         }});
     }

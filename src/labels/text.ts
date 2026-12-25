@@ -12,7 +12,7 @@ export const BASELINE = 0.38;
 import {cssFamilies, startsGeneric, fontKey, splitFontKey} from '../style/resolve.ts';
 import {Pbf} from '../tiles/mvt.ts';
 import {pickImage, warnOnce} from '../style/expr.ts';
-import {finalFailure, httpError} from '../tiles/requests.ts';
+import {finalFailure, requestError} from '../tiles/requests.ts';
 import {part} from '../engine/parts.ts';
 
 /** How many times a glyph file whose request failed is requested again (#2951). */
@@ -1002,7 +1002,10 @@ export class GlyphAtlas extends BaseShaper {
      */
     private load(key: string, url: string, tries: number, had?: GlyphFile) {
         const ranges = this.ranges;
-        this.fetchGlyphs!(url).then(res => { if (!res.ok) throw httpError('glyphs', url, res.status); return res.arrayBuffer(); })
+        // E1163: The request for the resource failed. When a file of `glyphs` gives HTTP 404, the server often does not have
+        // the font that the message names. A layer with no `text-font` asks for "Open Sans Regular" and "Arial Unicode MS
+        // Regular", which many servers do not have: set `text-font` to a font that the other layers of the style use.
+        this.fetchGlyphs!(url).then(res => { if (!res.ok) throw requestError('glyphs', url, `HTTP ${res.status}${res.status == 404 ? `. If the server does not have the font "${key.slice(0, key.lastIndexOf('|'))}", set "text-font" of the layer to a font that it has` : ''}`, undefined, res.status); return res.arrayBuffer(); })
             .then((bytes): GlyphFile => ({glyphs: readGlyphs(new Uint8Array(bytes)), asked: had?.asked ?? new Set(), bytes: bytes.byteLength, read: performance.now()}), err => {
                 if (ranges !== this.ranges) return null;
                 if (!tries) this.onGlyphsError?.(err);

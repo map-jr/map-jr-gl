@@ -34,7 +34,7 @@ sections:
       - title: Markers
         pages: [many-markers.md, clusters.md, draggable-marker.md, drag-feature.md]
       - title: Interaction
-        pages: [query.md, hover.md, back.md]
+        pages: [query.md, hover.md, filter-slider.md, back.md]
       - title: Animation
         pages: [moving-point.md]
       - title: Lines and routes
@@ -42,7 +42,7 @@ sections:
       - title: Styles
         pages: [styles.md, sky.md, shields.md]
       - title: Data and plugins
-        pages: [pmtiles.md, plugins.md]
+        pages: [pmtiles.md, plugins.md, three.md]
       - title: Projections
         pages: [equal-earth.md, polar-map.md]
       - title: Server

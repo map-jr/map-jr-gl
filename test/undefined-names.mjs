@@ -23,7 +23,7 @@ const globals = new Set([
     ...Object.getOwnPropertyNames(globalThis).filter(n => !['process', 'Buffer', 'global', 'setImmediate', 'clearImmediate'].includes(n)),
     'window', 'document', 'location', 'history', 'localStorage', 'sessionStorage', 'customElements', 'HTMLElement', 'Element', 'Node',
     'requestAnimationFrame', 'cancelAnimationFrame', 'matchMedia', 'getComputedStyle', 'alert', 'innerWidth', 'innerHeight',
-    'devicePixelRatio', 'Image', 'Option', 'Audio', 'ResizeObserver', 'IntersectionObserver', 'MutationObserver', 'HTMLCanvasElement', 'OffscreenCanvas', 'Worker',
+    'devicePixelRatio', 'Image', 'Option', 'Audio', 'ResizeObserver', 'IntersectionObserver', 'MutationObserver', 'DOMParser', 'HTMLCanvasElement', 'OffscreenCanvas', 'Worker',
 ]);
 
 /** The names that a module uses and neither declares nor imports, and that are not in `known`. */
@@ -37,7 +37,9 @@ const freeNames = (code, known) => {
         else if (/^(Function|Class)Declaration$/.test(s.type) && s.id) declared.add(s.id.name);
     }
     // (walkIdentifiers fails on a module with no statement, such as a fence of TypeScript that declares only a type.)
-    if (ast.program.body.length) walkIdentifiers(ast.program, id => { if (!declared.has(id.name) && !known.has(id.name)) names.add(id.name); });
+    // (It also does not know the name of a function or class expression, which is defined inside that expression only; #5422.)
+    const ownName = (name, parents) => parents.some(p => /^(Function|Class)Expression$/.test(p.type) && p.id?.name === name);
+    if (ast.program.body.length) walkIdentifiers(ast.program, (id, _, parents) => { if (!declared.has(id.name) && !known.has(id.name) && !ownName(id.name, parents)) names.add(id.name); });
     return [...names];
 };
 const templateNames = (js, known) => [...new Set([...js.matchAll(/\b_ctx\.(\w+)/g)].map(m => m[1]))].filter(n => !known.has(n))

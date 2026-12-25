@@ -4,6 +4,9 @@ import {Map, Marker, Popup, type MapOptions, type PopupOptions, type MarkerOptio
 
 const options: MapOptions = {container: 'map', fadeDuration: 0, pitchWithRotate: false, cooperativeGestures: false};
 const map = new Map(options);
+// `strict`, which the migration steps use, in options that have the type (#5451).
+const strictOptions: MapOptions = {container: 'map', strict: true};
+console.log(strictOptions);
 
 // `getLngLat()` returns a `LngLat`, as in MapLibre GL JS.
 const marker = new Marker({opacityWhenCovered: '0.2'}).setLngLat([0, 0]).addTo(map);

@@ -254,6 +254,40 @@ try {
         await p.close();
     }
 
+    // The canvas is hidden until `load` only while the first view has a picture: over a first view of the controls it shows the
+    // first frame, although a tile has not come yet (#4927). (The tiles of the map answer when the check has read the canvas.)
+    {
+        const slow = {version: 8, sources: {t: {type: 'raster', tiles: [origin + '/slow/{z}/{x}/{y}.png'], tileSize: 512}}, layers: [{id: 'b', type: 'background', paint: {'background-color': '#abc'}}, {id: 't', type: 'raster', source: 't'}]};
+        const tile = PNG.sync.write(Object.assign(new PNG({width: 1, height: 1}), {data: Buffer.from([0, 128, 0, 255])})), seen = {};
+        for (const controlsOnly of [true, false]) {
+            const view = {center: [10, 20], zoom: 4}, {html} = await renderFirstView({style: slow, ...view, controls: [navigation()], width: 600, height: 200, controlsOnly, fetch: async () => new Response(tile, {headers: {'content-type': 'image/png'}})});
+            const p = await browser.newPage({viewport: {width: 900, height: 600}});
+            let answer;
+            const held = new Promise(resolve => { answer = resolve; });
+            await p.route(origin + '/slow/**', async r => { await held; await r.fulfill({contentType: 'image/png', body: tile}).catch(() => {}); });
+            await p.route(origin + '/hidden', r => r.fulfill({contentType: 'text/html', body: `<!doctype html><meta charset="utf-8"><div id="a" style="position:relative;width:600px;height:200px">${html}</div><script type="module">
+                import {createMap} from '/dist/map-jr-gl.js'; import {navigation} from '/dist/controls.js';
+                window.loads = 0;
+                const map = createMap(document.getElementById('a'), {style: ${JSON.stringify(slow)}, initialView: ${JSON.stringify(view)}, controls: [navigation()]});
+                map._map.on('load', () => window.loads++); map._map.on('render', () => { window.drawn = true; });</script>`}));
+            // (The picture links the tiles, so the page itself is not loaded yet.)
+            await p.goto(origin + '/hidden', {waitUntil: 'domcontentloaded'});
+            await p.waitForFunction(() => window.drawn, null, {timeout: 60000});
+            const read = () => p.evaluate(() => ({canvas: getComputedStyle(document.querySelector('#a > canvas')).visibility, loads: window.loads}));
+            const before = await read();
+            // (The browser shows the frame a moment after `render`: up to 5 s for the color of the background, which the picture never has.)
+            let color;
+            for (const end = Date.now() + (controlsOnly ? 5000 : 0); ;) { color = hex(pixels(await p.screenshot()).at(300, 100)); if (color === 'aabbcc' || Date.now() >= end) break; await p.waitForTimeout(50); }
+            answer();
+            await p.waitForFunction(() => window.loads, null, {timeout: 60000});
+            seen[controlsOnly ? 'controls' : 'picture'] = {before, color, after: await read()};
+            await p.close();
+        }
+        const {controls: c, picture: v} = seen;
+        check('browser: over a first view of the controls only, the canvas shows its first frame before load, and over a picture it stays hidden until load (#4927)',
+            c.before.canvas === 'visible' && !c.before.loads && c.color === 'aabbcc' && v.before.canvas === 'hidden' && !v.before.loads && v.after.canvas === 'visible', JSON.stringify(seen));
+    }
+
     // #3227: an SVG image of `images` or of the style comes from another party, and nothing of it runs or loads a
     // document in the page: not in the first view of renderFirstView and of renderElement, not in a document of
     // renderToSVG, and not in the map of the main API, of the element and of the compat entry. Each vector sets a
@@ -817,6 +851,43 @@ try {
     const started = await page.evaluate(() => !!document.querySelector('map-jr canvas'));
     check('browser: an element with start-on-visible makes its map when it is in the viewport and not before, and the property startOnVisible reads the attribute (#4743)',
         !waiting.map && !waiting.canvas && waiting.ready === 0 && waiting.property === true && started, JSON.stringify({waiting, started}));
+    await page.close();
+    // A live point whose first data has its past positions (`trail`), and an update without them before the map starts: the map draws
+    // the trail through all positions (#5349). `red` counts the pixels of the trail: about 1,200 with it, and 0 without.
+    const trailCode = `window.trailOf = (() => {
+        const bus = (lng, trail) => ({bus: {type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [lng, 0]}, ...trail && {trail}}});
+        const spec = {sources: {bus: {type: 'geojson', live: {glide: 0, trail: {positions: 20}}}}, layers: [{id: 'trail', type: 'line', source: 'bus', paint: {'line-color': '#f00', 'line-width': 6}}], initialView: {center: [0, 0], zoom: 4}, attribution: false};
+        const mapStyle = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]};
+        const red = async map => {
+            for (let i = 0, n = 0; ; i++) {
+                const img = await createImageBitmap(await map.toBlob()), c = Object.assign(document.createElement('canvas'), {width: img.width, height: img.height}).getContext('2d');
+                c.drawImage(img, 0, 0);
+                const d = c.getImageData(0, 0, img.width, img.height).data;
+                n = 0;
+                for (let j = 0; j < d.length; j += 4) if (d[j] > 200 && d[j + 1] < 60) n++;
+                if (n > 1000 || i > 30) return n;
+                await new Promise(r => setTimeout(r, 100));
+            }
+        };
+        const box = top => document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;width:400px;height:200px;top:' + top + 'px'}));
+        const until = async get => { for (let i = 0; i < 200 && !get(); i++) await new Promise(r => setTimeout(r, 50)); return get(); };
+        return {first: bus(0, [[-6, 0], [-3, 0]]), next: bus(3), spec, mapStyle, red, box, until, wait: ms => new Promise(r => setTimeout(r, ms))};
+    })();`;
+    page = await open('/lazy');
+    await page.evaluate(trailCode);
+    const trails = await page.evaluate(async () => {
+        const t = window.trailOf, el = document.getElementById('a');
+        for (const name of ['map-style', 'center', 'zoom']) el.removeAttribute(name);
+        Object.assign(el, {mapStyle: t.mapStyle, ...t.spec, data: t.first});
+        await t.wait(200);
+        el.data = t.next;
+        await t.wait(200);
+        const waits = !el.map;
+        el.scrollIntoView();
+        await t.until(() => el.map?.state.get().idle);
+        return {waits, red: await t.red(el.map)};
+    });
+    check('browser: a trail that is sent before an element with start-on-visible starts is drawn (#5349)', trails.waits && trails.red > 1000, JSON.stringify(trails));
     await page.close();
     page = await open('/two');
     await page.waitForFunction(() => window.seen.filter(e => e.name === 'map-load').length === 2, null, {timeout: 60000});

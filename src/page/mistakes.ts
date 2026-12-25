@@ -49,7 +49,7 @@ texts[3395] = () => '<MapJrImage>: the image has no "alt". Write what the map sh
 texts[13395] = () => '<MapJrImage>: the server render has no registry of images, so the image has no route and no attribution. Add the module to nuxt.config.ts: modules: [\'@map-jr/map-jr-gl/nuxt\'].';
 // The methods of the map (`MapInstance`): a template ref of the Vue component has them before the map has loaded.
 type Method = {[K in keyof MapInstance]: MapInstance[K] extends Function ? K : never}[keyof MapInstance];
-const methods = {update: 1, patch: 1, getResolvedDescription: 1, destroy: 1, queryFeatures: 1, querySource: 1, watchFeatures: 1, watchSource: 1, setFeatureState: 1, removeFeatureState: 1, queryElevation: 1, preload: 1, toBlob: 1, clusterExpansionZoom: 1, clusterChildren: 1, clusterLeaves: 1, moveTo: 1, fitBounds: 1, project: 1, unproject: 1, overlay: 1, listen: 1, once: 1} satisfies Record<Method, 1>;
+const methods = {update: 1, patch: 1, getResolvedDescription: 1, destroy: 1, queryFeatures: 1, querySource: 1, watchFeatures: 1, watchSource: 1, setFeatureState: 1, removeFeatureState: 1, queryElevation: 1, preload: 1, toBlob: 1, getAttributions: 1, clusterExpansionZoom: 1, clusterChildren: 1, clusterLeaves: 1, moveTo: 1, fitBounds: 1, project: 1, unproject: 1, overlay: 1, listen: 1, once: 1} satisfies Record<Method, 1>;
 const roofShapes = /fill-extrusion-roof-shape e([^|]*)/.exec(layoutValues)![1].split(','), shapeNames = roofShapes.join(', ');
 export const earlyMethod = (k: PropertyKey) => Object.hasOwn(methods, k);
 texts[4171] = (call, projection) => `${call}: "projection" is the string "${projection}", so the map does not read it and draws the projection of the style. Write {type: '${projection}'}.`;
@@ -115,7 +115,10 @@ texts[43814] = (layer, shape) => `${layer}: "fill-extrusion-roof-shape" is ${sha
 texts[1139] = (where, near) => `${where}: a layer of this type has no such property in the style specification, so the map ignores it. ${near ? `Write "${near}".` : 'Check the name in the style specification, or remove it.'}`;
 texts[1748] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The map draws what it can, but MapLibre GL JS rejects the style. Correct it as the style specification requires.`;
 texts[3830] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The style specification does not allow this, so the map draws what it can. Correct it as the style specification requires.`;
-texts[5361] = (where, operator) => `${where}: "${operator}" is not an operator of an expression, so the map cannot read the value. Write "${nearestOf(operator, operators.split(' '), 1)}".`;
+texts[5361] = (where, operator) => `${where}: "${operator}" is not an operator of an expression, so the map cannot read the value. Write "${nearestOperator(operator)}".`;
+texts[5352] = (call, sourceId) => `${call}: "lngLat" names the source "${sourceId}", which "sources" does not have with the option "live", so the element is not shown. Write live: {glide: 1000} on that source, or give "lngLat" as [lng, lat].`;
+texts[5350] = (sourceId, id) => `data: the feature "${id}" of the live source "${sourceId}" has another "trail", but the map reads "trail" only when it gets a point for the first time. Send the new position without "trail": the map adds it to the line. To replace the line, remove the point with one update and add it again with the next.`;
+texts[5410] = (layer, before) => `layers: the layer "${layer}" has before: ${before}, but the style has no layer of that type, so the layer goes on top. Write {type: "symbol"} with the type of a layer of the style, or the id of a layer.`;
 texts[5388] = layer => `layers: the layer "${layer}" has the type "custom", which "layers" does not take, so the map does not draw it. Add it in "plugins": plugins: [plugin(map => { map.addLayer(layer); return () => map.removeLayer(layer.id); })], with plugin() of @map-jr/map-jr-gl/maplibre-compat.`;
 texts[2555] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The map draws the layer, and MapLibre GL JS writes a warning too. Write the whole filter in expression syntax.`;
 texts[11139] = (where, near) => `${where}: unknown property "${where.slice(where.lastIndexOf('.') + 1)}". The map draws the layer without it, but MapLibre GL JS rejects the style. ${near ? `Write "${near}".` : 'Check the name in the style specification, or remove it.'}`;
@@ -508,6 +511,8 @@ const rootValues = {
     transition: 'duration !n0, 300|delay !n0, 0',
     terrain: 'source !S "dem"|exaggeration n0, 1.5',
 };
+/** The sources, layers and projection of the style that the map has. (A map of the production compat entry, which `plugin()` gives the description, has no `styleNow`.) */
+export const styleOf = (map: Map) => map.styleNow ? map.styleNow() : map.getStyle() as ReturnType<NonNullable<Map['styleNow']>>;
 const differ = (a: unknown, b: unknown) => a !== b && JSON.stringify(a) !== JSON.stringify(b);
 /** The properties of the style specification that the map does not read (and so are not in `SPEC` of src/style/style.ts), by layer type. */
 const unread: Record<string, string> = {line: 'line-gradient', symbol: 'symbol-avoid-edges', heatmap: 'heatmap-color heatmap-geometry-mode',
@@ -531,6 +536,8 @@ function nearestOf(key: string, names: readonly string[], least: number): string
     for (const n of names) { const d = distance(key, n); if (d < best) { best = d; near = n; } }
     return near;
 }
+/** The operator that a misspelled one means, or ''. (`=` is as near to `!=` and to `e` as to `==`.) */
+const nearestOperator = (op: string) => op === '=' ? '==' : nearestOf(op, operators.split(' '), 1);
 /**
  * Calls `found` for each key of `paint` and `layout` of the layers that the style specification does not have for the
  * type of the layer, with the group, the key and the nearest property of that type ('' when none is near). A key of
@@ -628,7 +635,7 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
             else if (type !== 'geojson') warn(14875, id, layer.source);
             else if (!spec.onFeatureDrag) warn(24875, id);
         }
-        const now = map.styleNow!();
+        const now = styleOf(map);
         properties(now?.layers, now?.projection);
         // (The icons of a live source are placed without collision, whatever the layer says: #4357.)
         for (const l of now?.layers ?? []) {
@@ -642,7 +649,7 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
     } else if (kind === 2) {
         const next = a as Given, before = b as Given | undefined;
         // (A template that is replaced by one with other slots: the layers of the map give it the same parameters.)
-        if (before && differ(next.images, before.images) && c.ready()) slots(map.styleNow!()?.layers ?? [], [], next.images);
+        if (before && differ(next.images, before.images) && c.ready()) slots(styleOf(map)?.layers ?? [], [], next.images);
         if (!before && 'glyphs' in next) warn(20);
         if (!before && next.view && (next.initialView as {bounds?: unknown} | undefined)?.bounds) warn(1148, c.name);
         if (typeof next.projection === 'string') warn(4171, before ? 'update()' : c.name, next.projection);
@@ -652,6 +659,14 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
             if (trail && trail !== (before?.sources?.[id] as typeof x)?.live?.trail && !(Number.isInteger(n) && (n as number) >= 0)) warn(4361, id, JSON.stringify(n));
         }
         for (const k in next) if (k !== 'glyphs' && !descriptionFields.has(k)) k === 'extend' ? warn(10524) : warn(524, k);
+        // (The member `trail` of a live point is read when the point comes, #4587: another trail for a point that the map has changes nothing, #5350.)
+        for (const id in next.data) {
+            const now = next.data[id], was = before?.data?.[id], trailed = (d: Given) => (d.sources?.[id] as {live?: {trail?: unknown} | null} | null | undefined)?.live?.trail;
+            if (now === was || !was || !trailed(next) || !trailed(before!)) continue;
+            const list = (d: unknown) => ((d as {features?: unknown[]}).features ?? [d]) as {id?: unknown; trail?: unknown}[], old = new globalThis.Map(list(was).map(f => [f?.id, f]));
+            const bad = list(now).find(f => f?.trail && old.has(f.id) && differ(f.trail, old.get(f.id)!.trail));
+            if (bad) warn(5350, id, String(bad.id));
+        }
         // (The option `extrapolate` of a live source, and the features of its data that it cannot move on: #4363. A speed of 0 needs
         // no heading, as GeolocationCoordinates gives none then.)
         for (const id in next.sources) {
@@ -734,6 +749,8 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         const o = b as {popup?: boolean; offset?: unknown; occludedOpacity?: number};
         if (a !== 'patch()' && !o.popup && o.offset !== undefined && !Array.isArray(o.offset) && !c.warned.has('214')) { c.warned.add('214'); console.warn(mistake(214, a)); }
         if (a !== 'patch()' && o.popup && o.occludedOpacity !== undefined && !c.warned.has('4104')) { c.warned.add('4104'); console.warn(mistake(4104, a)); }
+        const p = (b as {lngLat?: {source?: string}}).lngLat;
+        if (p && typeof p.source === 'string' && !(c.spec().sources?.[p.source] as {live?: unknown} | undefined)?.live) warn(5352, a, p.source);
         const v = o.occludedOpacity;
         if (v !== undefined && !(typeof v === 'number' && v >= 0 && v <= 1)) warn(14104, a, JSON.stringify(v));
     }
@@ -744,6 +761,9 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
     else if (kind === 1147) { for (const k of ['padding', 'maxZoom']) if (k in b) warn(a === 'follow()' ? 21147 : 1147, a, k); }
     else if (kind === 4114) { if (b !== undefined && typeof b !== 'boolean' && !(typeof b === 'number' && b >= 0)) warn(4114, a, JSON.stringify(b)); }
     else {
+        // (A layer of the description takes the place of the layer of the style with its id, #5367. `styleLayers` keeps the replaced ones: `before` can name them by type.)
+        const styleLayers: any[] = a.layers, taken = new Set(b?.layers?.map((l: any) => l?.id));
+        if (taken.size) a = {...a, layers: styleLayers.filter(l => !taken.has(l?.id))};
         slots(a.layers, b?.layers);
         for (const l of [...a.layers, ...b?.layers ?? []]) for (const g of ['paint', 'layout'] as const) for (const k in l[g]) { const why = zoomCurveError(l[g][k]); if (why) warn(1057, `the layer "${l.id}", ${g} property "${k}"`, why); }
         properties([...a.layers, ...b?.layers ?? []], a.projection);
@@ -763,7 +783,7 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
             // an index, such as `text-variable-anchor`, is no expression.)
             const [, g, k, at] = /^(paint|layout)\.([\w-]+)(.*)/.exec(rest) ?? [], v = g && l[g][k!];
             const op = /^Unknown expression "([^"]+)"/.exec(why)?.[1] ?? (Array.isArray(v) && (!at || v.some(x => typeof x !== 'string')) ? v[0] : undefined);
-            if (!warning && typeof op === 'string' && !operators.split(' ').includes(op) && nearestOf(op, operators.split(' '), 1)) return warn(5361, `the layer "${l.id}", ${g ? `${g}.${k}` : rest}`, op);
+            if (!warning && typeof op === 'string' && !operators.split(' ').includes(op) && nearestOperator(op)) return warn(5361, `${typeof l.id === 'string' ? `the layer "${l.id}"` : m![0].replace(/\.$/, '')}, ${g ? `${g}.${k}` : rest}`, op);
             // (`volatile` of a source has its own warning, 20648.)
             if (!warning && !why.endsWith('unknown property "volatile"')) warn(3830, typeof l?.id === 'string' ? `the layer "${l.id}"${rest && ', ' + rest}` : where.replace(/^sources\.([^.]+)(\.)?/, (_, id, dot) => `the source "${id}"${dot ? ', ' : ''}`), why);
         });
@@ -772,9 +792,9 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         // (`volatile` of a source is read neither here nor by MapLibre GL JS 6.17: #648.)
         for (const [id, x] of Object.entries({...a.sources, ...b?.sources} as Record<string, {volatile?: unknown} | null>)) if (x?.volatile) warn(20648, `the source "${id}"`);
         if (!b) return;
-        const extend = b as Pick<MapDescription, 'sources' | 'layers'>, sources = {...a.sources, ...extend.sources}, ids = new Set<string>(a.layers.map((l: {id: string}) => l.id));
-        for (const {id, before, source} of (extend.layers ?? []) as {id: string; before?: string; source?: string}[]) {
-            if (before && !ids.has(before)) warn(5, id, before);
+        const extend = b as Pick<MapDescription, 'sources' | 'layers'>, sources = {...a.sources, ...extend.sources}, ids = new Set<string>(styleLayers.map(l => l.id));
+        for (const {id, before, source} of (extend.layers ?? []) as {id: string; before?: string | {type: string}; source?: string}[]) {
+            if (typeof before === 'string' ? before && !ids.has(before) : before && !styleLayers.some(l => l.type === before.type)) typeof before === 'string' ? warn(5, id, before) : warn(5410, id, JSON.stringify(before));
             if (source && !sources[source] && !Object.hasOwn(c.spec().data ?? {}, source)) warn(6, id, source);
             ids.add(id);
         }

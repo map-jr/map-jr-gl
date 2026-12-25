@@ -24,7 +24,7 @@ const CSS = `.map-jr-styles{position:relative}
 .map-jr-dark .map-jr-styles-list{background:var(--map-control-background,#2b2b2b)}
 .map-jr-styles-list[hidden]{display:none}
 .map-jr-styles-list button{display:flex;flex-direction:column;align-items:center;gap:3px;width:${S}px;padding:0;border:0;background:none;color:inherit;font:inherit;font-weight:600;text-align:center;cursor:pointer;-webkit-tap-highlight-color:transparent}
-.map-jr-styles-list button>span+span{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.map-jr-styles-list .map-jr-styles-pic+span{max-width:100%;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 .map-jr-styles-list button[aria-pressed=true] .map-jr-styles-pic::after{content:"";position:absolute;inset:0;z-index:1;border-radius:inherit;box-shadow:inset 0 0 0 2px var(--map-control-focus,#2f7fd1)}
 .map-jr-styles-list button:focus-visible{outline:none}
 .map-jr-styles-list button:focus-visible .map-jr-styles-pic{outline:2px solid var(--map-control-focus,#2f7fd1);outline-offset:1px}

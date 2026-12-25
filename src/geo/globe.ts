@@ -131,12 +131,13 @@ export const hidden = (tr: Transform, mx: number, my: number, slack = 0, lift = 
  * edges of the screen (a point off the globe gives the nearest point of the horizon, so the visible edge of the globe
  * is in), measured from the center; a pole in view makes the bounds reach it, with all longitudes. With `box` (left,
  * top, right, bottom in pixels) the bounds are those of that rectangle of the screen, for the tiles of a query (#2446).
+ * `metres` is the height of what is seen there.
  */
-export function bounds(tr: Transform, [x0, y0, x1, y1] = [0, 0, tr.width, tr.height]): [number, number, number, number] {
+export function bounds(tr: Transform, [x0, y0, x1, y1] = [0, 0, tr.width, tr.height], metres?: number): [number, number, number, number] {
     const f = frame(tr), w = tr.width, h = tr.height, N = 16;
     let west = Infinity, east = -Infinity, south = 90, north = -90;
     for (let i = 0; i <= N; i++) for (const [px, py] of [[x0 + (x1 - x0) * i / N, y0], [x0 + (x1 - x0) * i / N, y1], [x0, y0 + (y1 - y0) * i / N], [x1, y0 + (y1 - y0) * i / N]]) {
-        const [mx, my] = toMerc(tr, px, py), lat = latFromMerc(my), d = ((lngFromMerc(mx) - tr.lng) % 360 + 540) % 360 - 180;
+        const [mx, my] = toMerc(tr, px, py, metres), lat = latFromMerc(my), d = ((lngFromMerc(mx) - tr.lng) % 360 + 540) % 360 - 180;
         west = Math.min(west, d); east = Math.max(east, d); south = Math.min(south, lat); north = Math.max(north, lat);
     }
     for (const pole of [1, -1]) {
@@ -162,6 +163,29 @@ function ray(tr: Transform, px: number, py: number): V3 {
     return [v[0] / l, v[1] / l, v[2] / l];
 }
 
+/**
+ * Puts the center of a view whose center is in the air on the place `lng`, `lat` of the ground, `height` meters high, which
+ * is under the center of the view on the screen, and leaves the camera where it is. The camera is farther from that place, so the
+ * zoom changes, and the vertical there is another one, so the pitch and the bearing change too. While the globe mixes
+ * with Mercator, each value is mixed as the positions are. The plane of a flat projection has one vertical.
+ */
+export function land(tr: Transform, lng: number, lat: number, height: number) {
+    const f = frame(tr), t = tr.globeness, s = Math.sin(lat * RAD), c = Math.cos(lat * RAD), a = lng * RAD, up = [Math.sin(a) * c, s, Math.cos(a) * c];
+    const v = ray(tr, tr.cx, tr.cy), top = view(tr, [0, 1, 0]), ahead = v.map((x, i) => x + top[i]), cos = (l: number) => Math.cos(Math.min(Math.abs(l), 85.051129) * RAD);
+    // (The distances from the camera, in distances to the center before.)
+    const flat = 1 + (tr.elevation - height) * tr.pixelsPerMetre / Math.cos(tr.pitch * RAD) / tr.cameraDistance;
+    const far = Math.hypot(...up.map((x, i) => x * (1 + height / EARTH) - f.cam[i])) * f.radius / tr.cameraDistance;
+    tr.zoom = clamp(tr.zoom + Math.log2(cos(tr.scaleLat(lat)) / cos(tr.scaleLat()) / (tr.flat ? flat : flat + (far - flat) * t)), tr.minZoom, tr.maxZoom);
+    if (!tr.flat) {
+        // (The new zoom can draw more of the globe.)
+        const now = tr.globeness, bearing = Math.atan2(ahead[0] * Math.cos(a) - ahead[2] * Math.sin(a), ahead[1] * c - (ahead[0] * Math.sin(a) + ahead[2] * Math.cos(a)) * s) / RAD;
+        // (Not above `maxPitch`: the next turn or move would limit it. The place stays at the center, and the picture turns about it by the rest.)
+        tr.pitch = Math.min(tr.maxPitch, tr.pitch + (Math.acos(clamp(-dot(v, up), -1, 1)) / RAD - tr.pitch) * now);
+        tr.bearing += turnOf(tr.bearing, bearing) * now;
+    }
+    tr.lng = lng; tr.lat = lat; tr.elevation = height;
+}
+
 /** The rays of the screen as a 3×3 matrix (columns): the ray through screen pixels x, y is `rays · (x, y, 1)`, not of unit length. */
 export function rays(tr: Transform): number[] {
     const d = tr.cameraDistance;
@@ -169,13 +193,13 @@ export function rays(tr: Transform): number[] {
 }
 
 /** Screen pixels to the Mercator position of the globe there; off the globe, the nearest point of the horizon (as in MapLibre). */
-export function toMerc(tr: Transform, px: number, py: number, metres = tr.elevation): [number, number] {
+export function toMerc(tr: Transform, px: number, py: number, metres = tr.ground): [number, number] {
     const [lng, lat] = toLngLat(tr, px, py, metres);
     return [mercX(lng), mercY(clamp(lat, -85.051129, 85.051129))];
 }
 
 /** Screen pixels to the position on the globe there, with the latitude up to ±90° (as MapLibre's unprojectScreenPoint). */
-export function toLngLat(tr: Transform, px: number, py: number, metres = tr.elevation): [number, number] {
+export function toLngLat(tr: Transform, px: number, py: number, metres = tr.ground): [number, number] {
     const p = surface(tr, px, py, 1 + metres / 6371008.8);
     // (A globe has one world: the longitude is between -180 and 180, as in MapLibre GL JS.)
     return [Math.atan2(p[0], p[2]) / RAD, Math.asin(clamp(p[1], -1, 1)) / RAD];
@@ -352,15 +376,15 @@ export function covering(tr: Transform, minzoom: number, maxzoom: number, tileSi
     // The camera distance in radii, at which the tile of the zoom of the map is wanted.
     const unit = tr.cameraDistance / f.radius, margin = 0.15, edge = [1 + 120 / tr.width, 1 + 120 / tr.height];
     // The lowest and highest ground in view, in meters (the sphere of `frame` is at sea level).
-    const [lo, hi] = tr.groundRange ?? [tr.elevation, tr.elevation], heights = [...new Set([lo, tr.elevation, hi])];
+    const [lo, hi] = tr.groundRange ?? [0, 0], heights = [...new Set([lo, tr.ground, hi])];
     // The point of the sphere under the camera, in Mercator units: the nearest point of a tile is its point nearest to this one.
     const cl = Math.hypot(...f.cam), under = [mercX(Math.atan2(f.cam[0], f.cam[2]) / RAD), mercY(clamp(Math.asin(f.cam[1] / cl) / RAD, -85.051129, 85.051129))];
     // The places under nine points of the screen: a tile that has one of them is in view, however large it is.
     const seen: number[][] = [];
     for (const sx of [0, 0.5, 1]) for (const sy of [0, 0.5, 1]) seen.push(toMerc(tr, sx * tr.width, sy * tr.height));
     // The part of the globe in view is where each of these planes is 0 or more: the horizon and the four edges of the
-    // screen, for points of the unit sphere (the ground is at the height of the center, as in `toMerc`).
-    const up = 1 + tr.elevation / EARTH, rim = [...f.horizon.slice(0, 3), f.horizon[3] * up], planes = [rim, ...[0, 1, 4, 5].map(k => {
+    // screen, for points of the unit sphere (the ground is at the height of `Transform.ground`, as in `toMerc`).
+    const up = 1 + tr.ground / EARTH, rim = [...f.horizon.slice(0, 3), f.horizon[3] * up], planes = [rim, ...[0, 1, 4, 5].map(k => {
         const v = [0, 1, 2, 3].map(i => (f.m[i * 4 + 3] + (k & 4 ? -1 : 1) * f.m[i * 4 + (k & 1)]) * (i < 3 ? up : 1)), l = Math.hypot(v[0], v[1], v[2]);
         return v.map(c => c / l);
     })];

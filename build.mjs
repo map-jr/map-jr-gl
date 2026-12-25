@@ -46,6 +46,8 @@ const maplibreMembers = (() => {
 }
 const privates = shortenPrivateNames();
 const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
+// The version of MapLibre GL JS that the entry maplibre-compat follows: the one that the conformance tools compare with (#5405).
+const maplibreVersion = JSON.parse(readFileSync('node_modules/maplibre-gl/package.json', 'utf8')).version;
 // (COMPILE_HINTS: see where the built files get the hint, after the builds.)
 if (process.env.COMPILE_HINTS && process.env.COMPILE_HINTS !== 'page') throw new Error(`[map-jr-gl] build.mjs: COMPILE_HINTS="${process.env.COMPILE_HINTS}" is not known. Write COMPILE_HINTS=page, or leave it unset.`);
 /** The result of a plugin that changed `code` through `edited`, with the source map of the change. */
@@ -267,7 +269,7 @@ const hoistImports = {
  * tools are open.
  */
 const run = (options, define = {__WORKER_SRC__: '""'}, plugins = []) => build({
-    configFile: false, logLevel: 'warn', define: {__DEV__: 'false', __VERSION__: JSON.stringify(pkg.version), ...define}, plugins: [errorCodes, specNamesPlugin, shaders, glConstants, privates, noPreload, keepEnv, hoistImports, ...plugins],
+    configFile: false, logLevel: 'warn', define: {__DEV__: 'false', __VERSION__: JSON.stringify(pkg.version), __MAPLIBRE_VERSION__: JSON.stringify(maplibreVersion), ...define}, plugins: [errorCodes, specNamesPlugin, shaders, glConstants, privates, noPreload, keepEnv, hoistImports, ...plugins],
     build: {target: 'es2022', minify: true, sourcemap: true, emptyOutDir: false, outDir: 'dist', copyPublicDir: false, reportCompressedSize: false, modulePreload: false, ...options},
 });
 
@@ -462,7 +464,7 @@ const contourOnly = {
 // with a default), and it has no browser that could decode an image or an `ImageBitmap` to decode.
 const serverDrops = {
     'geo.ts': {Transform: ['perspectiveAt', 'mercToScreen', 'screenToGround', 'project', 'unproject', 'setLocationAt']},
-    'engine-transform.ts': {EngineTransform: ['fogRange', 'panned', 'unprojectFlat', 'recenterOnGround']},
+    'engine-transform.ts': {EngineTransform: ['panned', 'unprojectFlat', 'recenterOnGround']},
     'tiles.ts': {TileBuilder: ['loadImage', 'find', 'query']},
     'geojson.ts': {ClusterIndex: ['expansionZoom']},
 };
@@ -571,7 +573,7 @@ if (process.argv.includes('--sizes')) {
     // What an application's own bundler ends up with when it imports only part of the library.
     const only = async (label, code) => {
         const virtual = {name: 'virtual-entry', resolveId: id => id === 'virtual:entry' ? '\0entry.ts' : null, load: id => id === '\0entry.ts' ? code : null};
-        const out = await build({configFile: false, logLevel: 'silent', define: {__WORKER_SRC__: '""', __DEV__: 'false', __VERSION__: JSON.stringify(pkg.version)}, plugins: [virtual],
+        const out = await build({configFile: false, logLevel: 'silent', define: {__WORKER_SRC__: '""', __DEV__: 'false', __VERSION__: JSON.stringify(pkg.version), __MAPLIBRE_VERSION__: JSON.stringify(maplibreVersion)}, plugins: [virtual],
             build: {write: false, target: 'es2022', minify: true, modulePreload: false, rollupOptions: {input: {entry: 'virtual:entry'}, preserveEntrySignatures: 'strict', output: {format: 'es', entryFileNames: '[name].js', chunkFileNames: '[name]-[hash].js'}}}});
         const text = Object.fromEntries((Array.isArray(out) ? out[0] : out).output.filter(o => o.type === 'chunk').map(o => [o.fileName, o.code]));
         report(label, Buffer.from([...withStaticImports('entry.js', n => text[n])].map(n => text[n]).join('')));

@@ -10,8 +10,6 @@ The development build prints the code and the text. The production build prints 
 prints in quotes, and a number without. The section of each code gives the names. The server renderer
 (`@map-jr/map-jr-gl/server`) and the standalone files print the full text.
 
-E590, E3046, E4069 and E5114 can have the short form in the development build too, when a worker writes them.
-
 Each section starts with tags for the kind of the message (`Error` or `Warning`), for its entry, and for `Development build only` where the message exists only in the development build. Where the two builds print different text, the section shows the text of each build under a label, `Production build` or `Development build`.
 
 An error of the library that has a code in its message also carries the code in its field `code`, such as
@@ -215,7 +213,7 @@ server render: "allowHosts" refuses <url>, because only an http: or https: URL o
 `Development build`
 
 ```text
-setLight(): "<wrong>" is not a property of the light, or does not take this value. "anchor" is "map" or "viewport", "position" is three numbers, a property that ends in "color" takes a color, and one that ends in "intensity" takes a number from 0 to 1.
+setLight(): "<wrong>" is not a property of the light, or does not take this value. "anchor" is "map" or "viewport", "position" is three numbers, a property that ends in "color" takes a color, and one that ends in "intensity" takes a number from 0 to 1. An expression must not read a feature.
 ```
 
 ## E14104
@@ -320,7 +318,7 @@ layers: the layer "<layer id>" uses the source "<source id>", which the style do
 
 ## E2106
 
-`Warning` `Both entries`
+`Error` `Both entries`
 
 `Production build`
 
@@ -544,6 +542,14 @@ The WebGL context was lost again. Call remove() and create the map again later.
 
 ```text
 setTransformCameraUpdate: the function changed the camera of a movement. This library draws that camera only when the movement ends (react-map-gl: onMove did not set viewState to e.viewState). To keep the map in a region, use the option maxBounds.
+```
+
+## E5410
+
+`Warning` `Main API` `Development build only`
+
+```text
+layers: the layer "<layer>" has before: <before>, but the style has no layer of that type, so the layer goes on top. Write {type: "symbol"} with the type of a layer of the style, or the id of a layer.
 ```
 
 ## E11510
@@ -774,7 +780,7 @@ Removed after 0.12.0.
 
 ## E5114
 
-`Error` `Both entries`
+`Warning` `Both entries`
 
 `Production build`
 
@@ -2213,7 +2219,7 @@ The style has no list "layers". Give a style object with "version", "sources" an
 `Development build`
 
 ```text
-setSky(): "<wrong>" is not a property of the sky, or does not take this value. A property that ends in "-color" takes a color, and one that ends in "-blend" or "-intensity" takes a number from 0 to 1.
+setSky(): "<wrong>" is not a property of the sky, or does not take this value. A property that ends in "-color" takes a color, and one that ends in "-blend" or "-intensity" takes a number from 0 to 1. An expression must not read a feature.
 ```
 
 ## E11139
@@ -2425,7 +2431,7 @@ The map could not copy data to its workers (<message>). Pass plain objects (toRa
 `Development build`
 
 ```text
-GeolocateControl: the code of trackUserLocation could not be loaded. Check that the files of the library are served.
+GeolocateControl: the code of the control could not be loaded. Check that the files of the library are served.
 ```
 
 ## E3243
@@ -2854,6 +2860,14 @@ Workers are unavailable (<message>); running on the main thread. If the worker f
 <method>: the result was used without `await` and was not complete (<had> of <has> features). Tile data is in a worker. Change const features = map.<method>(...); to const features = await map.<method>(...); (this also works in MapLibre GL JS). See "Query features" in docs/migrate/maplibre-differences.md.
 ```
 
+## E5350
+
+`Warning` `Main API` `Development build only`
+
+```text
+data: the feature "<id>" of the live source "<source id>" has another "trail", but the map reads "trail" only when it gets a point for the first time. Send the new position without "trail": the map adds it to the line. To replace the line, remove the point with one update and add it again with the next.
+```
+
 ## E1151
 
 `Warning` `Main API` `Development build only`
@@ -2884,6 +2898,14 @@ Map: the option glyphs was removed and has no effect; the map loads the glyph fi
 
 ```text
 The canvas source "<id>": the canvas is <width> × <height> pixels. Give it a width and a height above 0.
+```
+
+## E5352
+
+`Warning` `Main API` `Development build only`
+
+```text
+<call>: "lngLat" names the source "<source id>", which "sources" does not have with the option "live", so the element is not shown. Write live: {glide: 1000} on that source, or give "lngLat" as [lng, lat].
 ```
 
 ## E11452
@@ -3309,6 +3331,8 @@ new Map(): the option projection has no effect, as in MapLibre GL JS 6.17. Put "
 ## E1163
 
 `Error` `Both entries`
+
+The request for the resource failed. When a file of `glyphs` gives HTTP 404, the server often does not have the font that the message names. A layer with no `text-font` asks for "Open Sans Regular" and "Arial Unicode MS Regular", which many servers do not have: set `text-font` to a font that the other layers of the style use.
 
 `Production build`
 
