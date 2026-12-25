@@ -427,6 +427,10 @@ export class Map {
     private lastIdle?: {seq: number};
     /** @internal That report, if it is of the map as it is now. After a newer command, such as a jump, the engine sends another one (#5278). */
     protected idleNow() { return this.lastIdle?.seq === this.seq ? this.lastIdle : undefined; }
+    /** @internal Whether the engine has reported `idle` since the last command and no change of the style is on its way. With `fit`, the map first takes a new size of its container, which the observer of the container reports later. */
+    _still(fit?: boolean) { if (fit) this.observed(false); return !!this.idleNow() && this.restyled === this.restyles && !this.geoPending.size; }
+    /** @internal Live data or animations went to the engine after its last `idle`. They do not end `state.idle` (#1870), but `once('idle')` waits for the frame that shows them. */
+    _shows = true;
     /** The number of the last command that is not a camera jump. Until the first `load`, a report of this number or later counts as current: MapLibre GL JS fires `load` while the page jumps in each frame (#4477). */
     private nonJumpSeq = 0;
     /** The `seq` of the last jumpTo, which wrote `this.tr` in advance: an older camera report does not overwrite it (#548). */
@@ -1108,6 +1112,7 @@ export class Map {
     /** @internal Sends a command to the engine. */
 
     protected post(c: Command, transfer?: Transferable[]) {
+        if (c.type === 'live' || c.type === 'animations') this._shows = false;
         if (this.asleep) this.pause();
         // (A command that changes or reads the images goes after the updates of this task. A repaint does not wait.)
         if (c.type === 'style' || c.type === 'templates' || c.type === 'removeImage' || c.type === 'snapshot' || c.type === 'image' && !c.update) this.sendUpdates();
@@ -1325,7 +1330,7 @@ export class Map {
                 go(); if (!done) { requestAnimationFrame(frame); setTimeout(timer, 100); }
                 return;
             }
-            this.tilesLoaded = true; this.dataSeq = 0; this.lastIdle = e; this.jumpEnd();
+            this.tilesLoaded = this._shows = true; this.dataSeq = 0; this.lastIdle = e; this.jumpEnd();
             const before = this.seq;
             // The data of each source is complete now. As in MapLibre, `sourcedata` and `data` tell listeners so, and
             // they come before the first `load`, as MapLibre fires `load` once every source has loaded (#4774).

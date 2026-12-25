@@ -1311,6 +1311,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // does not keep the page busy before the first tiles are requested (#628). `styleCode` is the load of the code.
     let fromStyle: Record<string, ImageInput> = {}, wantedImages = spec.images, styleTurn = 0, asked = new Set<string>(), styleCode: Promise<unknown> | undefined;
     const adding = new globalThis.Map<string, Promise<unknown>>();
+    let drawing = 0; // the images that are loaded or drawn now
     const absolute = (faces: FontFaces | undefined) => { const out: FontFaces = {}; for (const f of fontFaces(faces, document.baseURI)) ((out[f.name!] ??= []) as {url: string; 'unicode-range'?: string[]}[]).push({url: f.src, ...(f.unicodeRange ? {'unicode-range': f.unicodeRange.split(', ')} : {})}); return out; };
     const typeError = (id: string, type: string) => setTimeout(() => { if (alive) map.fire('error', {error: dataTypeError(id, type)}); });
     // `style: {light, dark}`: the scheme of the style that the map has (`colorScheme` resolved), and the last description.
@@ -1738,10 +1739,11 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             images.set(name, key);
             const spec = v && typeof v === 'object' && 'image' in v ? v : null;
             // (An image that does not load is an error of the map, and the map goes on without it.)
-            const p = map.addImage(name, spec ? spec.image : v as ImageSource, spec ?? {}).then(busy, (e: unknown) => {
+            drawing++;
+            const p = map.addImage(name, spec ? spec.image : v as ImageSource, spec ?? {}).catch((e: unknown) => {
                 // (The message of a mistake in the pixels, E2233, names the image and the sizes, so it goes on as it is.)
                 if (alive && images.get(name) === key) map.fire('error', {error: (e as Error)?.message?.startsWith('[map-jr-gl] E2233') ? e as Error : new Error(Object.hasOwn(wantedImages ?? {}, name) ? `[map-jr-gl] E20121 images: the image "${name}" did not load. Give an SVG document or the URL of an image that the page can read.` : `[map-jr-gl] E50121 the style: the image "${name}" did not load. Give an SVG document or the URL of an image that the page can read.`)});
-            });
+            }).finally(() => { drawing--; busy(); if (alive && !drawing && !state.get().idle && map._still()) map.triggerRepaint(); }); // (an image that failed sent no command: this one brings the `idle`)
             adding.set(name, p);
         }
         return only && adding.get(only);
@@ -1749,7 +1751,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // (The map asks for an image that a layer names and that it does not have. The answer waits for the code of the images.)
     map.setMissingStyleImageResolver(name => { asked.add(name); return Promise.resolve(styleCode).then(() => putImages(name)) as Promise<void>; });
     // A change that gave the engine work makes the map not idle until the engine reports idle again (#411).
-    const busy = () => { if (alive && state.get().idle && !map.areTilesLoaded()) state.set({idle: false}); };
+    // (An image of the description that loads or is drawn (`drawing`) is such a change too.)
+    const busy = () => { if (alive && state.get().idle && (drawing || !map._still())) state.set({idle: false}); };
     const apply = (input: MapDescription, before?: Given) => {
         const next = unset(input);
         // (A description that is made again each time, as in a template of a framework, has new objects with the same
@@ -2009,8 +2012,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         destroy,
         state,
         queryFeatures,
-        setFeatureState(target, value) { if (alive) map.setFeatureState(target, value); },
-        removeFeatureState(target, key) { if (alive) map.removeFeatureState(target, key); },
+        setFeatureState(target, value) { if (alive) { map.setFeatureState(target, value); busy(); } },
+        removeFeatureState(target, key) { if (alive) { map.removeFeatureState(target, key); busy(); } },
         clusterExpansionZoom: (id, clusterId) => cluster('clusterExpansionZoom', id, s => s.getClusterExpansionZoom(clusterId)),
         clusterChildren: (id, clusterId) => cluster('clusterChildren', id, s => s.getClusterChildren(clusterId)),
         clusterLeaves: (id, clusterId, options) => cluster('clusterLeaves', id, s => {
@@ -2109,7 +2112,9 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             return new Promise<any>((resolve, reject) => {
                 const removed = () => new Error(`[map-jr-gl] E484 once("${type}"): the map was removed.`);
                 if (!alive) return reject(removed());
-                if (type === 'load' && state.get().loaded || type === 'idle' && state.get().idle) return resolve({type, target: host});
+                // (A map that has not drawn its last change is not idle: that change can be new data, a feature state or a new size of the container.)
+                if (type === 'idle' && state.get().idle) { map._still(true); busy(); }
+                if (type === 'load' && state.get().loaded || type === 'idle' && state.get().idle && map._shows) return resolve({type, target: host});
                 // (A hidden page draws for a call that waits for `idle`, #4915.)
                 const idle = type === 'idle' ? 1 : 0;
                 const fn = (event: any) => { map.off(type, fn); map._wait(-idle); waiting.delete(drop); resolve(hostEvent(event)); };
