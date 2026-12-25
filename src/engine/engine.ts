@@ -1549,7 +1549,7 @@ export class Engine {
                 const w = this.wheel, busy = this.ease || this.fling || w && w.doneAt === undefined, keep = c.keep && (!this.ease || this.ease.keep);
                 // (A move that comes while the padding or the height of the center still changes takes the rest of the change with it.)
                 const inset = c.padding ? undefined : this.ease?.inset, padding = c.padding ?? inset ?? tr.padding, rise = this.ease?.rise && {from: tr.elevation, k: 0};
-                if (this.ease) this.ease.inset = undefined;
+                if (this.ease) this.ease.inset = this.ease.rise = undefined;
                 this.stop(); if (!c.chase && !keep) this.unfollow();
                 this.unpreload();
                 const to = new Transform();
@@ -1882,14 +1882,14 @@ export class Engine {
      * The end of a follow of a point in the air: the center goes down to the ground under the middle of the screen, and the
      * camera stays where it is, so that nothing moves on the screen.
      */
-    private land() {
-        if (!this.followLift) return;
-        this.followLift = undefined;
-        const tr = this.tr, terrain = this.exaggeration > 0, had = tr.heightAt;
+    private land() { if (this.followLift) { this.followLift = undefined; this.settleHeight(null); } }
+    /** Puts the center at the height `held`, or on the ground, on the line of sight of the camera, which stays where it is. A camera that cannot see that height goes there with the center. */
+    private settleHeight(held: number | null) {
+        const tr = this.tr, terrain = held === null && this.exaggeration > 0, had = tr.heightAt;
         // (Without terrain the ground is flat at sea level, and its range is set for the walk of `screenToGround`.)
         const range = tr.groundRange;
-        tr.heightAt = terrain ? this.heightAt : () => 0;
-        if (!terrain) tr.groundRange = [0, 0];
+        tr.heightAt = terrain ? this.heightAt : () => held ?? 0;
+        if (!terrain) tr.groundRange = [held ?? 0, held ?? 0];
         if (tr.globeness) {
             const [lng, lat] = tr.unproject(tr.cx, tr.cy), [x, y] = tr.project(lng, lat);
             // (Where the view ray misses the globe, the place is one of the horizon: the center goes down to the ground under it.
@@ -1901,15 +1901,16 @@ export class Engine {
         if (terrain) this.rawElevation = tr.elevation / this.exaggeration;
         this.lastPose = `${tr.lng},${tr.lat},${tr.zoom}`;
     }
-    /** Ends a move before its end. A padding that still changes gets its last value, and the place under the new center of the view stays there. */
+    /** Ends a move before its end. A padding that still changes gets its last value, and the place under the new center of the view stays there. A height of the center that still changes gets its last value too. */
     private endEase() {
-        const inset = this.ease?.inset, tr = this.tr;
+        const {inset, rise} = this.ease ?? {}, tr = this.tr;
         this.ease = null; this.arrived = false;
         if (inset) {
             const to = Object.assign(new Transform(), tr, {padding: inset}), at = tr.globeness ? tr.panned(to.cx - tr.cx, to.cy - tr.cy) : tr.unproject(to.cx, to.cy);
             tr.padding = inset;
             if (tr.globeness) tr.set(at); else tr.setLocationAt(at[0], at[1], tr.cx, tr.cy);
         }
+        if (rise && !this.followLift) this.settleHeight(this.heldElevation);
     }
     /** The last move went to its end, and no gesture, move or follow has come after it. */
     private arrived = false;
