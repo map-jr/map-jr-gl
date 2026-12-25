@@ -84,7 +84,7 @@ export class MapJrElement extends Base {
     /** The state of the map as a store (`map.state`), or `null` while there is no map. */
     get state(): MapInstance['state'] | null { return this.made?.state ?? null; }
 
-    connectedCallback() { this.changed(); }
+    connectedCallback() { display(this.getRootNode() as Document | ShadowRoot); this.changed(); }
     // (Removed and put back in one task, as a move with `insertBefore` does, the element keeps its map: the map goes
     // only when the element is still out of the page in the microtask after.)
     disconnectedCallback() { this.changed(); }
@@ -197,11 +197,20 @@ export class MapJrElement extends Base {
 }
 export interface MapJrElement extends Properties {}
 
+// A custom element is inline, so a height in CSS has no effect on it. This rule has no specificity: a rule of the page
+// wins. (A constructed style sheet is not subject to `style-src`. A shadow root does not take the sheets of its document,
+// so the element adds this one to the root that it is in, #5321.)
+let sheet: CSSStyleSheet | undefined;
+const display = (root: Document | ShadowRoot) => {
+    try {
+        if (!sheet) { sheet = new CSSStyleSheet(); sheet.replaceSync(':where(map-jr){display:block}'); }
+        if (!root.adoptedStyleSheets.includes(sheet)) root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
+    } catch { /* the page gives the element display: block */ }
+};
+
 if (globalThis.customElements && !customElements.get('map-jr')) {
+    display(document);
     customElements.define('map-jr', MapJrElement);
-    // A custom element is inline, so a height in CSS has no effect on it. This rule has no specificity: a rule of the
-    // page wins. (A constructed style sheet is not subject to `style-src`.)
-    try { const sheet = new CSSStyleSheet(); sheet.replaceSync(':where(map-jr){display:block}'); document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; } catch { /* the page gives the element display: block */ }
 }
 
 declare global { interface HTMLElementTagNameMap { 'map-jr': MapJrElement } }

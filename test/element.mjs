@@ -38,6 +38,8 @@ const style = makeStyle(tiles, 'Example tiles');
 const point = {type: 'FeatureCollection', features: [{type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [-74.0065, 40.7085]}}]};
 const dot = [{id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': 30, 'circle-color': '#123456'}}];
 
+/** A style with no request, for a check that needs no tile. */
+const plainStyle = {version: 8, sources: {}, layers: [{id: 'b', type: 'background', paint: {'background-color': '#abc'}}]};
 /** The pages of the test, by path. `ssr` is set when the server has rendered the element. */
 const pages = {
     // Attributes only, with a listener on the document for each event (they bubble), before the element is defined.
@@ -195,6 +197,7 @@ const server = http.createServer((req, res) => {
   await import('/dist/element.js');
   window.ready = true;
 </script>`, 'text/html');
+        if (url.pathname === '/plain.json') return send(JSON.stringify(plainStyle), 'application/json');
         if (pages[url.pathname]) return send(`<!doctype html><meta charset="utf-8"><body style="margin:0">${pages[url.pathname]}`, 'text/html');
         send(readFileSync(path.join(root, url.pathname)), types[path.extname(url.pathname)] ?? 'application/octet-stream');
     } catch { res.writeHead(404); res.end(); }
@@ -251,6 +254,22 @@ try {
         await p.goto(origin + '/csp');
         const box = await p.locator('#a svg[data-map-jr-ssr]').boundingBox();
         check('server: with a nonce, the first view of renderElement has the size of the element without scripts, and the HTML has no style attribute (#5365)', box?.width === 600 && box.height === 200 && !/ style="/.test(element), JSON.stringify({box, styles: element.match(/ style="[^"]*"/g)?.slice(0, 3)}));
+        await p.close();
+    }
+
+    // In a shadow root, the element has `display: block` as in the document, so its height in CSS counts (#5321).
+    pages['/shadow'] = `<div id="h"></div><script type="module">
+  const root = document.getElementById('h').attachShadow({mode: 'open'});
+  root.innerHTML = '<map-jr map-style="/plain.json" center="10,20" zoom="4" style="width:500px;height:300px"></map-jr>';
+  window.a = root.firstChild;
+  await import('/dist/element.js');
+  window.ready = true;
+</script>`;
+    {
+        const p = await open('/shadow');
+        await p.waitForFunction(() => window.a.state?.get().loaded, null, {timeout: 60000});
+        const seen = await p.evaluate(() => { const c = window.a.querySelector('canvas').getBoundingClientRect(); return {display: getComputedStyle(window.a).display, canvas: Math.round(c.width) + 'x' + Math.round(c.height)}; });
+        check('browser: an element in a shadow root is a block with its height (#5321)', seen.display === 'block' && seen.canvas === '500x300', JSON.stringify(seen));
         await p.close();
     }
 
