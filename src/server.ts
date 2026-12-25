@@ -1617,7 +1617,11 @@ export async function renderElement(description: MapDescription, options: Elemen
         // (The options come from the description; the center, the zoom and the bounds are those that this function worked out above.)
         const inner = {...firstViewOptions(d, {...rest, width, height, attribution}), center: (view.center as LngLatLike) ?? [0, 0], zoom: (view.zoom as number) ?? 0, bounds: fit ? fit as LngLatBoundsInput : undefined};
         checkedOptions.add(inner);
-        first = (await renderFirstView(inner)).html;
+        // (In a paragraph, the parser of HTML ends the paragraph at a `<div>`, and the first view would leave the element and cover the
+        // page. A `<span>` stays. The rule gives it the display of a `<div>`, with no specificity,
+        // and the rules of the controls, whose root is `div:where(…)`, get the root `span:where(…)`, #5321.)
+        first = (await renderFirstView(inner)).html.replace(/<style[^]*?<\/style>|<(\/?)div(?=[\s>])/g, (all, end) => end === undefined ? all.replace(/\bdiv:where\(/g, 'span:where(') : end ? '</span' : '<span data-map-jr-block=""');
+        first = `<style data-map-jr-ssr=""${d.nonce ? ` nonce="${quote(d.nonce)}"` : ''}>:where([data-map-jr-block]){display:block}</style>${first}`;
     } catch (cause) {
         console.error(`[map-jr-gl] E40826 renderElement(): the server render failed, and the element has no first view. The map draws in the browser. The cause: ${(cause as Error)?.message ?? cause}`);
     }

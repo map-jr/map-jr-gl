@@ -36,7 +36,10 @@ test('renderFirstView(firstViewOptions(description)) renders what renderElement 
     const first = (await renderFirstView(firstViewOptions(description, {width: 100, height: 80}))).html;
     assert.match(first, /map-jr-ctrl-zoom-in/);
     const element = await renderElement(description, {width: 100, height: 80});
-    assert.ok(element.endsWith(`${first}</map-jr>`), 'the element holds the same first view');
+    // (The element has a `<span>` for each `<div>`, so that it can be in a paragraph, #5321. Everything else is the same.)
+    const tags = (html: string) => html.replace(/ data-map-jr-block=""/g, '').replace(/\b(?:div|span)\b/g, 'box');
+    assert.ok(tags(element).endsWith(tags(`${first}</map-jr>`)), 'the element holds the same first view');
+    assert.doesNotMatch(element, /<\/?div/);
 });
 
 test('a missing or non-object description throws a message that says what to pass (#2358)', () => {

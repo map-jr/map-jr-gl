@@ -221,7 +221,7 @@ try {
     const open_ = ssrPage.slice(0, ssrPage.indexOf('>'));
     check('server: renderElement writes the attributes of the description, escaped, and leaves out objects and false booleans',
         open_ === `<map-jr map-style="${origin}/style.json" center="-74.0065,40.7085" zoom="14" interactive-layers="dot water" projection="globe" hover-state no-attribution id="a" data-x="a&quot;b" style="display:block;position:relative;overflow:hidden;width:600px;height:400px"`, open_);
-    check('server: the first view is the children of the element, with the layers and the data of the description', /<map-jr[^>]*><style data-map-jr-ssr="">[\s\S]*?<\/style><div data-map-jr-ssr=""[^>]*><svg[^>]*data-map-jr-ssr/.test(ssrPage) && ssrPage.includes('#123456') && ssrPage.endsWith('</map-jr>'), `${(ssrPage.length / 1024).toFixed(0)} KB`);
+    check('server: the first view is the children of the element, with the layers and the data of the description', /<map-jr[^>]*><style data-map-jr-ssr="">[\s\S]*?<\/style><span [^>]*data-map-jr-ssr=""[^>]*><svg[^>]*data-map-jr-ssr/.test(ssrPage) && ssrPage.includes('#123456') && ssrPage.endsWith('</map-jr>'), `${(ssrPage.length / 1024).toFixed(0)} KB`);
     let thrown = '';
     try { await renderElement(description, {attributes: {'on click': 'x'}}); } catch (e) { thrown = e.message; }
     check('server: an attribute name that is not one throws a message', thrown.startsWith('[map-jr-gl] E50826 renderElement(): "on click"'), thrown);
@@ -270,6 +270,19 @@ try {
         await p.waitForFunction(() => window.a.state?.get().loaded, null, {timeout: 60000});
         const seen = await p.evaluate(() => { const c = window.a.querySelector('canvas').getBoundingClientRect(); return {display: getComputedStyle(window.a).display, canvas: Math.round(c.width) + 'x' + Math.round(c.height)}; });
         check('browser: an element in a shadow root is a block with its height (#5321)', seen.display === 'block' && seen.canvas === '500x300', JSON.stringify(seen));
+        await p.close();
+    }
+
+    // A first view in a paragraph, as a template of Markdown writes it, stays inside the element, and the map removes it (#5321).
+    {
+        const inside = await renderElement({style: origin + '/plain.json', initialView: {center: [10, 20], zoom: 4}, controls: [navigation(), scale()]}, {width: 600, height: 300, attribution: '<a href="/x">Credits</a>', attributes: {id: 'a', style: 'width:600px;height:300px'}});
+        pages['/paragraph'] = `<p id="p">Before ${inside} after</p><p>Next</p><script type="module">window.go = async () => { const {navigation, scale} = await import('/dist/controls.js'); document.getElementById('a').controls = [navigation(), scale()]; await import('/dist/element.js'); }; window.ready = true;</script>`;
+        const p = await open('/paragraph'), look = () => p.evaluate(() => { const a = document.getElementById('a'), all = [...document.querySelectorAll('[data-map-jr-ssr]')], r = document.querySelector('svg[data-map-jr-ssr]')?.getBoundingClientRect(), b = a.getBoundingClientRect(); return {parent: a.parentElement.id, first: all.length, out: all.filter(e => !a.contains(e)).length, fits: r && Math.round(r.width) === 600 && Math.round(r.height) === 300 && Math.round(r.x - b.x) === 0, zoom: (e => e && [e.x - b.x, e.y - b.y, e.width, e.height].map(Math.round).join())(a.querySelector('.map-jr-ctrl-zoom-in')?.getBoundingClientRect())}; });
+        const before = await look();
+        await p.evaluate(() => window.go());
+        await p.waitForFunction(() => document.getElementById('a').state?.get().idle, null, {timeout: 60000});
+        const after = await look();
+        check('browser: the first view of renderElement in a paragraph stays in the element, with its controls in place, and the map removes it (#5321)', before.parent === 'p' && before.out === 0 && before.fits && !!before.zoom && before.zoom === after.zoom && after.first === 0, JSON.stringify({before, after}));
         await p.close();
     }
 

@@ -7,7 +7,7 @@ import {renderFirstView, renderElement} from '../../src/server.ts';
 
 const base = (o: Partial<FirstViewControls> = {}): FirstViewControls => ({controls: [], lat: 0, zoom: 10, bearing: 0, colorScheme: 'light', credits: false, ...o});
 /** The markup without the style sheet, whose rules name the classes too. */
-const layer = (html: string) => html.slice(html.indexOf('</style>'));
+const layer = (html: string) => html.slice(html.lastIndexOf('</style>'));
 const corner = (html: string, name: string) => html.match(new RegExp(`<div class="map-jr-ctrl-${name}">.*?(?=<div class="map-jr-ctrl-(top|bottom)|</div>$)`, 's'))?.[0] ?? '';
 
 test('each built-in control has its markup in its corner, with the classes of the browser controls', () => {
@@ -140,7 +140,7 @@ test('renderFirstView and renderElement put the controls into the first view; wi
     const element = await renderElement({style, initialView: {center: [0, 0], zoom: 4}, controls: [navigation()], nonce: 'n1', locale: {'NavigationControl.ZoomOut': 'Dezoomer'}}, {width: 600, height: 400, attribution: 'Credits'});
     assert.match(element, /<style data-map-jr-ssr="" nonce="n1">/);
     assert.match(element, /title="Dezoomer"/);
-    assert.match(element, />Credits<\/div><\/div><\/div><\/div><\/map-jr>$/);
+    assert.match(element, />Credits<\/span><\/span><\/span><\/span><\/map-jr>$/);
     const none = await renderElement({style, initialView: {zoom: 4}, attribution: false}, {width: 600, height: 400});
     assert.doesNotMatch(layer(none), /ctrl-attrib/);
 });
