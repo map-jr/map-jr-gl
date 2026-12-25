@@ -2672,6 +2672,8 @@ export class Engine {
                 const turning = moving || now - this.tiltedAt < 150;
                 const known = (mx: number, my: number) => !!this.demTile(mx - Math.floor(mx), my, 30);
                 const e = this.ease;
+                // Whether the center has the height of the ground in this frame of a movement that sets it (#5415).
+                let onGround = false;
                 if (e && !e.around) {
                     // An animation to a stated place: the center's height eases to the ground there along with everything else.
                     if (this.easeHeights?.ease !== e) this.easeHeights = {ease: e, from: this.rawElevation};
@@ -2679,7 +2681,11 @@ export class Engine {
                         const k = defaultEasing(clamp((now - e.start) / e.duration, 0, 1));
                         tr.elevation = (this.easeHeights.from + (this.rawHeightAt(e.to[0], e.to[1]) - this.easeHeights.from) * k) * this.exaggeration;
                     }
-                } else if (!moving) {
+                } else if (moving) {
+                    // Jumps in each frame, as in MapLibre GL JS: the center takes the height of the ground at once, from the best
+                    // tile that is there, and is placed for good at rest. (A drag keeps the height that it began with.)
+                    if (this.centreGiven && !cameraAnimating && !(this.grab && now - this.grab.at < 300) && known(tr.mx, tr.my)) { tr.elevation = this.heightAt(tr.mx - Math.floor(tr.mx), tr.my); onGround = true; }
+                } else {
                     if (this.centreGiven) {
                         // The center was set outright (jumpTo, the end of an animation, terrain switched on): it stays where
                         // it was put and takes the height of the ground there, as soon as that is known.
@@ -2704,8 +2710,9 @@ export class Engine {
                 // center: the pitch and the zoom are solved again. Not while the center waits for its own height.
                 // While the center waits for its height the ground is not known yet, and the camera stays above sea level,
                 // as MapLibre GL JS keeps it above the terrain of height 0 where it has no elevation data.
-                if (this.centreGiven) aboveSeaLevel(tr);
-                for (let pass = 0; pass < 3 && !this.centreGiven; pass++) {
+                const waits = this.centreGiven && !onGround;
+                if (waits) aboveSeaLevel(tr);
+                for (let pass = 0; pass < 3 && !waits; pass++) {
                     const lift = this.terrainAboveCamera(tr);
                     if (lift <= 0) break;
                     if (turning) { tr.elevation += lift; break; }

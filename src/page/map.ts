@@ -1211,6 +1211,9 @@ export class Map {
             // (A report from before the last jumpTo would move the camera back for a frame: the needle of the compass and
             // getBearing() stepped back during a fast drag of the compass with the worker renderer, #548.)
             if ((e.seq ?? this.jumped) >= this.jumped) Object.assign(this.tr, {lng: e.lng, lat: e.lat, zoom: e.zoom, bearing: e.bearing, pitch: e.pitch, roll: e.roll, elevation: e.elevation, padding: e.padding});
+            // (With a jump in each frame every report of the worker is older than the last jump. Its height is still nearer to the
+            // ground that is drawn than the height at the first jump, which `project` would keep, #5415.)
+            else if (e.exaggeration > 0 && !this.centreHeld) this.tr.elevation = e.elevation;
             // With 3D terrain, positions on this thread follow the ground too (clicks, project/unproject, DOM markers).
             const k = e.exaggeration;
             this.tr.groundRange = e.groundRange;
