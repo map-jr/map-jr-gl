@@ -3007,12 +3007,14 @@ export class Map {
         // The buildings of all the fill-extrusion layers come from the nearest to the farthest, as in MapLibre GL JS: one that
         // stands behind a building of a lower layer comes after it.
         const features = (all: FoundFeature[]): RenderedFeature[] => {
-            const found = all.filter(f => this.getLayer(f.layer!)), at = new globalThis.Map(found.map(f => [f, order.get(f.layer!)!])), tall = found.filter(f => f.depth).sort((a, b) => a.depth! - b.depth!);
+            // (Each layer is looked up one time: a rectangle can find thousands of features.)
+            const now = new globalThis.Map([...new Set(all.map(f => f.layer!))].map(id => [id, this.getLayer(id)]));
+            const found = all.filter(f => now.get(f.layer!)), tall = found.filter(f => f.depth).sort((a, b) => a.depth! - b.depth!), moved = new globalThis.Map<FoundFeature, number>(), at = (f: FoundFeature) => moved.get(f) ?? order.get(f.layer!)!;
             let low = Infinity;
-            for (const f of tall) at.set(f, low = Math.min(low, at.get(f)!));
-            return [...tall, ...found.filter(f => !f.depth).reverse()].sort((a, b) => at.get(b)! - at.get(a)!).map(f => ({
+            for (const f of tall) moved.set(f, low = Math.min(low, at(f)));
+            return [...tall, ...found.filter(f => !f.depth).reverse()].sort((a, b) => at(b) - at(a)).map(f => ({
                 type: 'Feature', id: f.id, geometry: f.geometry!, properties: f.properties, source: f.source, sourceLayer: f.sourceLayer || undefined,
-                layer: this.getLayer(f.layer!), state: f.id === undefined ? {} : this.getFeatureState({source: f.source, sourceLayer: f.sourceLayer || undefined, id: f.id}),
+                layer: now.get(f.layer!), state: f.id === undefined ? {} : this.getFeatureState({source: f.source, sourceLayer: f.sourceLayer || undefined, id: f.id}),
             }));
         };
         return {box, sets, features};

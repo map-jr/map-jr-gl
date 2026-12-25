@@ -226,6 +226,8 @@ export class TileBuilder {
         // (The filter and the clusterProperties are compiled after the awaits, when another map or render can have set its global state: #4376.)
         compileFor(this.states);
         this.geojson.set(source, g.prepareSource(data, options, maxzoom));
+        // (The tiles that queries cut from the old data are not used again.)
+        for (const key of this.asked.keys()) if (key.startsWith(GEOJSON_PREFIX + source + '/')) this.asked.delete(key);
     }
     private crsWaits = new Map<string, Promise<unknown>>();
 
@@ -233,13 +235,17 @@ export class TileBuilder {
     need(names: PartName[]) { for (const n of names) part(n); }
 
     /** GeoJSON tiles are addressed as geojson://source/z/x/y and built from memory, not fetched. */
-    private async slice(url: string) {
+    private async slice(url: string): Promise<TileLayers>;
+    /** With `kept`: the entry of `asked` with the tile, which a later query of the same data takes again (#5383). */
+    private async slice(url: string, kept: true): Promise<Asked>;
+    private async slice(url: string, kept?: boolean): Promise<TileLayers | Asked> {
         const m = /^geojson:\/\/(.*)\/(\d+)\/(\d+)\/(\d+)$/.exec(url)!, g = await part('geojson');
         const wait = this.crsWaits.get(m[1]);
         if (wait) await wait;
         // A gradient along a line needs to know how far along the whole line each piece of it is.
         const metrics = this.bySource.get(m[1])?.some(l => l.type === 'line' && l.ramp) ?? false;
-        return g.sliceGeoJSON(this.geojson.get(m[1]) ?? [], +m[2], +m[3], +m[4], metrics);
+        const data = this.geojson.get(m[1]) ?? NO_DATA, cut = () => g.sliceGeoJSON(data, +m[2], +m[3], +m[4], metrics);
+        return kept ? this.entry(url + (metrics ? '?' : ''), data, cut) : cut();
     }
     private fetchFn: typeof fetch;
     /** The PMTiles archives of this builder, which belongs to one map or one render. */
@@ -402,14 +408,14 @@ export class TileBuilder {
      * milliseconds. A build for feature state reads them too. An entry is that of the bytes that the worker has for the tile and of the ids of the source, so a
      * tile that was loaded again, or a source with another `promoteId`, is decoded again.
      */
-    private asked = new Map<string, {bytes: Uint8Array; layers: TileLayers; boxes: TileBoxes; /** The gather of the outlines of its buildings (see `layersOf`). */ near?: Promise<void>}>();
+    private asked = new Map<string, Asked>();
     async query(url: string, q: TileQuery): Promise<QueriedFeature[]> {
         // The code of the queries is a part that loads on demand (parts.ts): it loads while the tile is read.
         const code = part('query');
         // (A filter of the question can use them where the style does not.)
         if (!this.geo && /"(within|distance)"/.test(JSON.stringify(q.filter ?? null))) this.geo = this.loadGeo();
         if (this.geo) await this.geo;
-        if (url.startsWith(GEOJSON_PREFIX)) return this.find(await code, await this.slice(url), q);
+        if (url.startsWith(GEOJSON_PREFIX)) { const m = await code, t = await this.slice(url, true); const boxes = t.again ? t.boxes : undefined; t.again = true; return this.find(m, t.layers, q, boxes); }
         if (url.startsWith('contour://')) return this.find(await code, (await this.contour(url)).layers, q);
         const key = q.source + '|' + url, n = this.forgotten;
         let bytes = this.recent.get(key);
@@ -453,10 +459,13 @@ export class TileBuilder {
      * source (`decoderFor`).
      */
     private decoded(key: string, bytes: Uint8Array, source: string, decode: Decoder) {
+        // (An entry is for the bytes that were fetched last, and for the `promoteId` of the sources: `setContours` drops all.)
+        return this.entry(key, bytes, () => { try { return decode(bytes, this.ids[source]); } catch (e) { throw final(e); } });
+    }
+    private entry(key: string, of: object, read: () => TileLayers): Asked {
         let entry = this.asked.get(key);
         this.asked.delete(key);
-        // (An entry is for the bytes that were fetched last, and for the `promoteId` of the sources: `setContours` drops all.)
-        if (entry?.bytes !== bytes) { let layers; try { layers = decode(bytes, this.ids[source]); } catch (e) { throw final(e); } entry = {bytes, layers, boxes: Object.create(null)}; }
+        if (entry?.of !== of) entry = {of, layers: read(), boxes: Object.create(null)};
         // (The entry that was asked last is the last of the map; the one asked longest ago goes.)
         this.asked.set(key, entry);
         if (this.asked.size > ASKED_TILES) this.asked.delete(this.asked.keys().next().value!);
@@ -464,6 +473,10 @@ export class TileBuilder {
     }
 }
 
+/** A tile that a query read (see `TileBuilder.asked`): `of` is the bytes or the data of the source that it was read from. */
+type Asked = {of: object; layers: TileLayers; boxes: TileBoxes; /** The gather of the outlines of its buildings (see `layersOf`). */ near?: Promise<void>; /** A tile of a GeoJSON source gets its boxes at the second question: they cost more than one question saves. */ again?: boolean};
+/** The data of a GeoJSON source that has none yet. */
+const NO_DATA: [] = [];
 type Decoder = (bytes: Uint8Array, promoteId?: string | Record<string, string>) => TileLayers;
 
 /** Marks the error of a decode or a build as final: the same bytes would fail again (#4069). The engine reports it for each tile (`built`). */
