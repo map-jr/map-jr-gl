@@ -217,6 +217,36 @@ export default async function labelQueries({page, mode, workerCan}) {
         });
         check('[main] queryRenderedFeatures finds text on a line along all of its glyphs and not on the rest of the line, and does not find a label that is not shown (#1735)',
             onLine.runs.length === 2 && onLine.runs.every(n => n >= 15 && n <= 21) && onLine.found < onLine.points - 2 && onLine.hidden === '', JSON.stringify(onLine));
+        // Texts with a halo that overlap look as in MapLibre GL JS (#5323): with a halo of at most a pixel, each glyph is drawn with its
+        // halo at once, and with a wider one the halos come before the texts, for each `symbol-sort-key` by itself. `off` is the
+        // number of pixels that differ by more than 60 of 255, and `calls` the draw calls of the last frame. (The page routes the
+        // glyphs, so that both libraries have the same.)
+        const overlaps = {};
+        for (const [name, width, key] of [['thin', 1, false], ['wide', 2, false], ['keyed', 2, true]]) {
+            const run = lib => page.evaluate(async ([lib, width, key]) => {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+                // (All in one tile: MapLibre GL JS draws the texts of each tile by themselves.)
+                const features = Array.from({length: 8}, (_, i) => ({type: 'Feature', properties: {t: 'Label ' + 'ABCDEFGH'[i], k: i * 3 % 8}, geometry: {type: 'Point', coordinates: [28.8 + i * 0.35, 29.6 + i % 4 * 0.25]}}));
+                const m = new mod.Map({container: el, ...lib === 'ml' ? {} : {renderer: 'main'}, center: [30, 30], zoom: 5, attributionControl: false, fadeDuration: 0, pixelRatio: 1, style: {version: 8, glyphs: location.origin + '/test-glyphs-2942/{fontstack}/{range}.pbf',
+                    sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                        {id: 't', type: 'symbol', source: 'p', layout: {'text-field': ['get', 't'], 'text-size': 28, 'text-allow-overlap': true, 'text-ignore-placement': true, ...key && {'symbol-sort-key': ['get', 'k']}}, paint: {'text-color': '#c00', 'text-halo-color': '#00f', 'text-halo-width': width}}]}});
+                await new Promise((r, no) => { m.once('idle', r); setTimeout(() => no(new Error(`no idle of ${lib} in 30 s`)), 30000); });
+                const c = Object.assign(document.createElement('canvas'), {width: 400, height: 300}).getContext('2d', {willReadFrequently: true}), P = WebGL2RenderingContext.prototype, draw = P.drawArrays;
+                let calls = 0;
+                P.drawArrays = function (...a) { if (this.canvas === m.getCanvas()) calls++; return draw.apply(this, a); };
+                try { await new Promise(r => { m.once('render', () => { c.drawImage(m.getCanvas(), 0, 0); r(); }); m.triggerRepaint(); }); } finally { P.drawArrays = draw; }
+                m.remove(); el.remove();
+                return {calls, data: Array.from(c.getImageData(0, 0, 400, 300).data)};
+            }, [lib, width, key]);
+            const ours = await run('ours'), ml = await run('ml');
+            let off = 0, text = 0;
+            for (let i = 0; i < ml.data.length; i += 4) { if (ml.data[i + 1] < 128) text++; if ([0, 1, 2].some(k => Math.abs(ml.data[i + k] - ours.data[i + k]) > 60)) off++; }
+            overlaps[name] = {off, text, calls: ours.calls};
+        }
+        check('[main] compat: overlapping texts with a halo cover each other as in MapLibre GL JS, with a thin halo, a wide one and a sort key, and a thin halo takes one draw call less (#5323)',
+            Object.values(overlaps).every(o => o.text > 2000 && o.off < 50) && overlaps.thin.calls === overlaps.wide.calls - 1, JSON.stringify(overlaps));
         // The filter of a symbol layer can read `["pitch"]` and `["bearing"]`, and the placement evaluates it with the camera,
         // as MapLibre GL JS does. MapLibre GL JS shows 0 and 3 of the three points flat, and 3 and 0 at pitch 50 and bearing 45. A third layer adds `within` to the pitch: it shows the two points inside its polygon at pitch 50 (#3803).
         const camera = await page.evaluate(async () => {
