@@ -665,7 +665,9 @@ export default async function compatCamera({page, mode}) {
                 await page.evaluate(async ([lib, part]) => {
                     const mod = window.m3513lib = lib === 'ml' ? await import('/ml/maplibre-gl.mjs') : await import('/dist/map-jr-gl-maplibre-compat.js');
                     if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
-                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:100px;height:80px;z-index:99999'}));
+                    // (The container is black: in Firefox the canvas of the worker renderer can show after `idle`, and until then the
+                    // light demo map behind it was taken for the tile (a first red of 249 or 251 in each failure on CI); #4987.)
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:100px;height:80px;z-index:99999;background:#000'}));
                     const m = window.m3513 = new mod.Map({container: el, ...lib !== 'ml' && {renderer: lib}, attributionControl: false, center: [0, 0], zoom: 1,
                         style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#000'}}]}});
                     if (!await new Promise(r => { m.once('idle', () => r(true)); setTimeout(() => r(false), 20000); })) throw new Error('no first idle within 20 s');
