@@ -94,3 +94,11 @@ In TypeScript code for a wrapper, import types such as `MapLayerMouseEvent` from
 The wrapper expects the types of `maplibre-gl`, and the alias does not change them. If TypeScript rejects Map Jr. GL as
 the option `maplibregl` of a plugin, add
 `"paths": {"maplibre-gl": ["./node_modules/@map-jr/map-jr-gl/dist/types/maplibre-compat.d.ts"]}` to `tsconfig.json`.
+
+These types do not know the options that only Map Jr. GL has, such as `strict` and `renderer`. Put the options into an
+object of the type `object`, and spread the object into the props:
+
+```tsx
+const options: object = {strict: true, renderer: 'main'};
+const map = <Map {...options} mapStyle={style} />;
+```
