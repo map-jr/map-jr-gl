@@ -7926,6 +7926,24 @@ for (const renderer of renderers) {
             forms.names === 'Plain,Pair, Light,Pair, Dark,Reads, Light,Reads, Dark' && forms.shown === 'Plain,Pair,Pair,Reads,Reads' && forms.colors === 'white,red,blue,green,blue' && forms.dark === 'true/dark/dark'
             && forms.pressed === 'false,false,true,false,false' && forms.light === 'true/light' && forms.calls === 'Pair/dark,light'
             && forms.live === 'false,false,true,false,false' && forms.auto === 'auto/0/dark/dark/auto', JSON.stringify(forms));
+        // A name of two words shows completely, in the column and in the row (#5357). A longer one ends in the second line.
+        const names = await page.evaluate(async renderer => {
+            const t = window.t, {styles} = await import('/dist/controls.js'), out = [];
+            for (const height of [600, 160]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:fixed;left:0;top:0;width:700px;height:${height}px;z-index:100`}));
+                const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]};
+                const host = t.lib.createMap(el, {style, renderer, attribution: false, controls: [styles({entries: ['Red', 'MapLibre demo', 'Satellite hybrid', 'A name of a style that is much longer than the picture'].map(label => ({label, style}))})]});
+                for (const end = Date.now() + 30000; !el.querySelector('.map-jr-ctrl-styles') && Date.now() < end;) await new Promise(r => setTimeout(r, 30));
+                el.querySelector('.map-jr-ctrl-styles').click();
+                const list = el.querySelector('.map-jr-styles-list'), labels = [...list.querySelectorAll('button')].map(b => b.lastElementChild);
+                const line = labels[0].getBoundingClientRect().height, cut = e => e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight + 1;
+                out.push([list.classList.contains('map-jr-styles-row') ? 'row' : 'column', labels.map(e => cut(e) ? 'cut' : 'whole').join(), labels.map(e => Math.round(e.getBoundingClientRect().height / line)).join(), labels.every(e => e.getBoundingClientRect().width <= 80)].join(' '));
+                host.destroy(); el.remove();
+            }
+            return out;
+        }, renderer);
+        check(`[${renderer}] the control styles() shows a name of two words completely, on two lines at most, in the column and in the row (#5357)`,
+            names.join(' | ') === 'column whole,whole,whole,cut 1,2,2,2 true | row whole,whole,whole,cut 1,2,2,2 true', JSON.stringify(names));
         // The same with 'auto' and the system in dark: the dark form keeps 'auto', the light form sets 'light', and the
         // dark form then sets 'auto' again.
         await page.emulateMedia({colorScheme: 'dark'});
