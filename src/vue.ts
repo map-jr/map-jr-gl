@@ -498,6 +498,11 @@ const MapJrComponent = defineComponent({
     },
     setup(props, {emit, slots, expose}) {
         const el = shallowRef<HTMLElement | null>(null);
+        // The styles of the element of the component and of the container of the map. A Content Security Policy blocks the
+        // `style` attributes of a page from a server, and hydration does not set them: new objects make Vue set them by
+        // script, which a policy allows (#5365).
+        const sizes = () => [{position: 'relative', width: '100%', height: '100%'}, {position: 'absolute', inset: '0'}] as const, styles = shallowRef(sizes());
+        onMounted(() => { if (!el.value!.style.position) styles.value = sizes(); });
         // Each part of the description is found on its own, so that a change of one prop does not make the other parts
         // again. Objects from Vue can be changed in place: the view, the layers, a reactive style. (Not the data of a
         // source: give a new object.)
@@ -624,10 +629,10 @@ const MapJrComponent = defineComponent({
                 if (listensForError) emit('error', error, {});
             }
         });
-        return () => h('div', {class: 'map-jr-vue', style: 'position:relative;width:100%;height:100%'}, [
+        return () => h('div', {class: 'map-jr-vue', style: styles.value[0]}, [
             // (The prop is left out when there is no first view: a page whose Trusted Types policy names do not include `vue`
             // blocks even `innerHTML = ''`, and the mount would fail (#2896). Hydration does not assign it.)
-            h('div', {ref: el, style: 'position:absolute;inset:0', ...first.value ? {innerHTML: first.value} : {}}),
+            h('div', {ref: el, style: styles.value[1], ...first.value ? {innerHTML: first.value} : {}}),
             // (`state` is read when the slot reads it: a slot that does not read it does not render again at each move of the
             // pointer, which changes `state.pointer`.)
             slots.default?.({map: host.value, get state() { return state.value; }}),

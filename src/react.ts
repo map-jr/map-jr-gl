@@ -116,6 +116,9 @@ export const MapJr = forwardRef<MapInstance | null, MapJrProps>(function MapJr(p
     for (const k in spec) if ((spec as any)[k] === undefined || events.includes(k)) delete (spec as any)[k];
     const current = useRef(spec);
     current.current = spec;
+    // A Content Security Policy blocks the `style` attributes of a page from a server, and hydration does not set them. The
+    // text of a blocked attribute is still there, and a policy allows a script to set it (#5365).
+    useEffect(() => { for (const e of [el.current!.parentElement!, el.current!]) if (!e.style.length) e.style.cssText = e.getAttribute('style') ?? ''; }, []);
     useEffect(() => {
         if (!host) return;
         const stops = events.map(k => host.listen((k === 'onStyleload' ? 'style.load' : k.slice(2).toLowerCase()) as 'move', e => (last.current as any)[k]?.(e)));
