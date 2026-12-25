@@ -13,7 +13,7 @@
  * Neither needs the Svelte package.
  * `mapState(map)` gives the state of the map as a Svelte store (`const live = mapState(map)`, then `$live.view.zoom`).
  */
-import {whenVisible} from './page/visible.ts';
+import {trailKeeper, whenVisible} from './page/visible.ts';
 import {makeMap, type MapInstance, type MapDescription, type MapState} from './page/host.ts';
 
 /** The options of `mapJr`. */
@@ -28,11 +28,11 @@ export interface MapAction {
 
 function action(node: HTMLElement, options: MapAction, name: string) {
     let map: MapInstance | undefined, latest = options;
-    const start = () => { map = makeMap(node, latest.description, name); latest.ready?.(map); };
-    const stopWaiting = options.startOnVisible ? whenVisible(node, start) : (start(), () => {});
+    const keep = trailKeeper(), start = () => { map = makeMap(node, keep(latest.description), name); latest.ready?.(map); };
+    const stopWaiting = options.startOnVisible ? (keep(options.description), whenVisible(node, start)) : (start(), () => {});
     return {
         // (Before the map starts, the new description is kept for the start.)
-        update(next: MapAction) { latest = next; map?.update(next.description); },
+        update(next: MapAction) { latest = next; if (map) map.update(next.description); else keep(next.description); },
         destroy() { stopWaiting(); map?.destroy(); },
     };
 }

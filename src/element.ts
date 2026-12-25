@@ -12,7 +12,7 @@
  * event of the Vue component, for example `map-click`. Each one bubbles, and the element dispatches it whenever the
  * map fires it, so a listener on the document receives it too, whenever it was added.
  */
-import {whenVisible} from './page/visible.ts';
+import {trailKeeper, whenVisible} from './page/visible.ts';
 import {makeMap, watchHover, type MapDescription, type MapInstance} from './page/host.ts';
 import {logError} from './page/map.ts';
 import {ATTRIBUTES, VIEW_FIELDS, attributeOf, readAttribute, type AttributeKind} from './page/element-attributes.ts';
@@ -59,6 +59,7 @@ export class MapJrElement extends Base {
     private warned = new Set<string>();
     private waiting: (() => void) | undefined;
     private seen = false;
+    private keep = trailKeeper();
 
     static {
         // (`startOnVisible` is the attribute `start-on-visible`.)
@@ -105,8 +106,8 @@ export class MapJrElement extends Base {
 
     private flush() {
         if (!this.isConnected) { this.end(); return; }
-        const spec = this.description();
         const map = this.made;
+        const spec = map ? this.description() : this.keep(this.description());
         if (!spec.style) {
             // (A page script can set `mapStyle` a moment later. A map that exists keeps the style that it has.)
             if (__DEV__) map ? this.warn(20826) : setTimeout(() => { if (this.isConnected && !this.made && !this.description().style) this.warn(10826); }, 1000);
@@ -144,6 +145,7 @@ export class MapJrElement extends Base {
         this.waiting?.();
         this.waiting = undefined;
         this.seen = false;
+        this.keep = trailKeeper();
         // (The map is destroyed first, so that a listener of `map-remove` gets the event.)
         this.made?.destroy();
         for (const stop of this.stops) stop();

@@ -132,7 +132,7 @@ const cooperativeGestures = (map: CoreMap) => {
         import('../controls/cooperative-gestures.ts').then(m => { if (on && !stop) stop = m.cooperate(map); });
     }, disable, isEnabled: () => on, isActive: () => false, isBypassed};
 };
-declare const __VERSION__: string; // the version of package.json, set by the build
+declare const __MAPLIBRE_VERSION__: string; // the version of the installed maplibre-gl, set by the build
 declare const __DEV__: boolean;
 // The properties of `sky`: those of the style specification, and `space-color`, `star-intensity` and `milky-way-intensity`
 // of this library. Group 1 is set for a transition.
@@ -349,8 +349,8 @@ export class Map extends CoreMap {
     }
     /** The last tile that loaded, for each source (see `querySourceFeatures`). */
     private lastTile = new globalThis.Map<string, {tileID: {canonical: object}}>();
-    /** The version of this library, as the member `version` of a map of MapLibre GL JS. */
-    get version() { return __VERSION__; }
+    /** The version of MapLibre GL JS that this entry follows, as `getVersion()` gives it. */
+    get version() { return __MAPLIBRE_VERSION__; }
     /** The controls on the map, in the order they were added. vue-maplibre-gl reads this private member of MapLibre GL JS. */
     get _controls() { return this.added = (this.added ?? []).filter(c => this.hasControl(c)); }
     declare private added?: Parameters<CoreMap['addControl']>[0][];

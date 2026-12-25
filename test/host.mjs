@@ -1051,6 +1051,22 @@ for (const renderer of renderers) {
             check('[main] centerElevation stays after a lost WebGL context (#5339)', heightKept.back && heightKept.before === 9000 && heightKept.after === 9000, JSON.stringify(heightKept));
         }
 
+        // `getAttributions()` gives the strings that the attribution control shows (#5358): the credits of the sources that a visible layer
+        // draws, and `customAttribution`, with their links and no other HTML.
+        const creditText = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const source = attribution => ({type: 'geojson', attribution, data: {type: 'FeatureCollection', features: []}}), layer = (source, visibility = 'visible') => ({id: source, type: 'line', source, layout: {visibility}});
+            const host = t.lib.createMap(el, {renderer, attribution: {customAttribution: 'Own &amp; Co'}, layers: [layer('c', 'none')], style: {version: 8, sources: {
+                a: source('<a href="https://example.com" onclick="x()">&copy; Example <b>tiles</b></a><img src="x" onerror="window.creditRan = 1">'), b: source('© Example tiles'), c: source('Hidden')}, layers: [layer('a'), layer('b'), layer('c')]}});
+            await t.idle(host);
+            const first = host.getAttributions(), shown = el.querySelector('.map-jr-ctrl-attrib-inner').innerHTML;
+            host.patch({layers: []});
+            const out = {first, shown: shown === first.join(' | '), then: host.getAttributions(), ran: window.creditRan};
+            host.destroy(); el.remove();
+            return out;
+        }, renderer);
+        check(`[${renderer}] getAttributions gives the credits that the attribution control shows, with their links and no other HTML (#5358)`,
+            creditText.shown && creditText.ran === undefined && creditText.first.length === 3 && ['Own &amp; Co', '© Example tiles', '<a href="https://example.com" target="_blank" rel="noopener noreferrer">© Example tiles</a>'].every(c => creditText.first.includes(c)) && creditText.then.includes('Hidden'), JSON.stringify(creditText));
         // 3. A new style object: a layer is added and found by a query; with the old style again it is gone.
         const style = await page.evaluate(async () => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms));
@@ -1119,6 +1135,74 @@ for (const renderer of renderers) {
         check(`[${renderer}] update with a new order of layers, and with a new layer before one that stays: the map draws the new order and loads no style (#859)`,
             order.first.order === 'o-a,o-b' && order.first.top === 'o-b' && order.swapped.order === 'o-b,o-a' && order.swapped.top === 'o-a'
             && order.inserted.order === 'o-c,o-b,o-a' && order.inserted.top === 'o-a' && order.loads === 0 && order.gone === '', JSON.stringify(order));
+        // A layer of `layers` with the id of a layer of the style replaces it in its place, follows each later change, and gives it
+        // back when it goes, also after a change of the style; none of the edits loads a style (#5367).
+        const replaced = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:200px'}));
+            const area = {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-9, -9], [9, -9], [9, 9], [-9, 9], [-9, -9]]]}}};
+            const b = (color, more = {}) => ({id: 'b', type: 'fill', source: 'area', paint: {'fill-color': color}, ...more}), hidden = {layout: {visibility: 'none'}}, shown = {layout: {visibility: 'visible'}};
+            const styleOf = (color, more = {}) => ({version: 8, transition: {duration: 0}, sources: {area}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, b(color), {id: 'top', type: 'line', source: 'area'}], ...more});
+            const host = t.lib.createMap(el, {style: styleOf('#808080'), initialView: {center: [0, 0], zoom: 5}, renderer, attribution: false, layers: [b('#f00', hidden)]}), map = host._map;
+            const read = async want => {
+                let seen;
+                for (let i = 0; i < 50; i++) {
+                    await t.idle(host);
+                    const img = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d');
+                    c.drawImage(img, -Math.round(img.width / 2), -Math.round(img.height / 2));
+                    seen = [...c.getImageData(0, 0, 1, 1).data].slice(0, 3).join();
+                    if (seen === want) break;
+                    await new Promise(r => setTimeout(r, 100));
+                }
+                return `${seen} ${map.getStyle().layers.map(l => l.id)}`;
+            };
+            const out = [await read('255,255,255')], step = async (part, want) => { host.patch(part); out.push(await read(want)); };
+            let loads = 0;
+            map.on('style.load', () => loads++);
+            await step({layers: [b('#f00', shown)]}, '255,0,0');
+            await step({layers: [b('#00f', shown)]}, '0,0,255');
+            await step({layers: []}, '128,128,128');
+            await step({layers: [b('#f00')]}, '255,0,0');
+            await step({style: styleOf('#0f0')}, '255,0,0'); // (the style changes the layer that is replaced)
+            await step({layers: [b('#00f')]}, '0,0,255');
+            await step({layers: []}, '0,255,0');
+            await step({layers: [{id: 'b', type: 'background', paint: {'background-color': '#ff0'}}]}, '255,255,0');
+            await step({layers: [b('#f00', {before: 'bg'})]}, '255,255,255'); // (`before` moves it; the changed type loads the style again)
+            await step({layers: [b('#f00')]}, '255,0,0');
+            const edits = loads;
+            await step({style: styleOf('#0ff', {name: 'new'})}, '255,0,0');
+            await step({layers: [b('#00f')]}, '0,0,255');
+            await step({layers: []}, '0,255,255');
+            host.destroy(); el.remove();
+            return {out, edits};
+        }, renderer);
+        const inPlaceOrder = ['255,255,255', '255,0,0', '0,0,255', '128,128,128', '255,0,0', '255,0,0', '0,0,255', '0,255,0', '255,255,0', null, '255,0,0', '255,0,0', '0,0,255', '0,255,255'].map(c => c ? c + ' bg,b,top' : '255,255,255 b,bg,top');
+        check(`[${renderer}] a layer of layers with the id of a style layer replaces it in place, follows later changes, and gives it back when it goes (#5367)`,
+            replaced.out.join('|') === inPlaceOrder.join('|') && replaced.edits <= 1, JSON.stringify(replaced));
+        // `before: {type: 'symbol'}` puts a layer below the first symbol layer of the style, also when the style goes from one URL to another (#5410).
+        const beforeType = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:200px'}));
+            const url = (...ids) => URL.createObjectURL(new Blob([JSON.stringify({version: 8, sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: []}}}, layers: ids.map(id => ({id, type: id.startsWith('s') ? 'symbol' : 'line', source: 'p'}))})], {type: 'application/json'}));
+            const line = id => ({id, type: 'line', source: 'p', before: {type: 'symbol'}}), warned = [], warn = console.warn;
+            console.warn = (...a) => { const m = a.join(' '); if (/E5410 /.test(m)) warned.push(m); else warn(...a); };
+            const host = t.lib.createMap(el, {style: url('l1', 's1', 'l2', 's2'), renderer, attribution: false, layers: [line('a'), line('b')]}), ids = () => host._map.getStyle().layers.map(l => l.id).join();
+            await t.idle(host);
+            const out = [ids()], loaded = new Promise(r => host._map.on('style.load', r));
+            host.patch({style: url('l1', 'l2', 'l3', 's3', 's4')});
+            await loaded;
+            out.push(ids()); // (at the first moment of the new style)
+            host.patch({layers: [line('b')]});
+            out.push(ids());
+            await t.idle(host);
+            const quiet = warned.length;
+            host.patch({layers: [{...line('b'), before: {type: 'heatmap'}}]});
+            out.push(ids());
+            for (let i = 0; i < 50 && !warned.length; i++) await new Promise(r => setTimeout(r, 100));
+            console.warn = warn;
+            host.destroy(); el.remove();
+            return {out, quiet, warned};
+        }, renderer);
+        check(`[${renderer}] before: {type: 'symbol'} puts layers below the first symbol layer of each style, and a type that the style does not have warns (#5410)`,
+            beforeType.out.join('|') === 'l1,a,b,s1,l2,s2|l1,l2,l3,a,b,s3,s4|l1,l2,l3,b,s3,s4|l1,l2,l3,s3,s4,b' && beforeType.quiet === 0 && beforeType.warned.length === 1, JSON.stringify(beforeType));
         // A new order of the layers of the style object changes only the draw order: no tile is built or loaded again (#961).
         const reorder = await page.evaluate(async renderer => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), style = t.style;
@@ -4408,6 +4492,78 @@ for (const renderer of renderers) {
             trailGround.green[0] > trailGround.red[0] * 0.8 && Math.abs(trailGround.green[2] - trailGround.red[2]) <= 2 && trailGround.green[1] >= trailGround.blue[1] && trailGround.green[1] <= trailGround.blue[2] + 2,
             JSON.stringify(trailGround));
         }
+        // An overlay whose `lngLat` is `{source, id}` of a live point (#5352): it is on the drawn point in each frame of a glide, goes off the
+        // page when the point leaves the data, and comes back with it. (On the main thread, `render` comes in the task of the frame, so
+        // the canvas and the element are read together. The reports of a worker come later: there the overlay must pass places on the way.)
+        const onLive = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:200px'}));
+            const said = [], log = console.warn;
+            console.warn = (...a) => { const m = a.join(' '); if (/E5352 /.test(m)) said.push(m); else log(...a); };
+            const van = (lng, id = 7) => ({vans: {type: 'Feature', id, properties: {}, geometry: {type: 'Point', coordinates: [lng, 0]}}});
+            const host = t.lib.createMap(el, {renderer, attribution: false, initialView: {center: [0, 0], zoom: 3}, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                sources: {vans: {type: 'geojson', live: {glide: 1500}}, still: {type: 'geojson'}}, data: {...van(-14), still: van(0).vans}, layers: [{id: 'v', type: 'circle', source: 'vans', paint: {'circle-radius': 8, 'circle-color': '#00f'}}]});
+            const mark = Object.assign(document.createElement('i'), {style: 'display:block;width:10px;height:10px'}), x = () => { const r = mark.getBoundingClientRect(); return r.x + 5; };
+            const until = async get => { for (let i = 0; i < 200 && !get(); i++) await new Promise(r => setTimeout(r, 50)); return !!get(); };
+            const overlay = host.overlay(mark, {lngLat: {source: 'vans', id: 7}, draggable: true});
+            await t.idle(host);
+            const goal = lng => host.project([lng, 0]).x, atStart = await until(() => Math.abs(x() - goal(-14)) < 0.5);
+            const c = document.createElement('canvas').getContext('2d', {willReadFrequently: true}), gaps = [], way = new Set();
+            const off = host.listen('render', () => {
+                way.add(Math.round(x()));
+                if (renderer !== 'main') return;
+                const canvas = el.querySelector('canvas');
+                Object.assign(c.canvas, {width: canvas.width, height: 1});
+                c.drawImage(canvas, 0, -Math.round(canvas.height / 2));
+                const d = c.getImageData(0, 0, canvas.width, 1).data;
+                let sum = 0, n = 0;
+                for (let i = 0; i < canvas.width; i++) if (d[i * 4] < 60 && d[i * 4 + 2] > 200) { sum += i + 0.5; n++; }
+                if (n) gaps.push(Math.abs(sum / n * 400 / canvas.width - x()));
+            });
+            host.patch({data: van(14)});
+            const atEnd = await until(() => Math.abs(x() - goal(14)) < 0.5);
+            off();
+            const between = [...way].filter(v => v > goal(-14) + 5 && v < goal(14) - 5).length;
+            host.patch({data: van(0, 8)});
+            const gone = await until(() => !mark.isConnected);
+            host.patch({data: van(5)});
+            const back = await until(() => mark.isConnected && Math.abs(x() - goal(5)) < 0.5);
+            overlay.patch({lngLat: [-5, 0]});
+            const fixed = Math.abs(x() - goal(-5)) < 0.5;
+            host.patch({data: van(9)});
+            await new Promise(r => setTimeout(r, 300));
+            const stays = Math.abs(x() - goal(-5)) < 0.5;
+            overlay.patch({lngLat: {source: 'still', id: 7}});
+            await until(() => said.length);
+            console.warn = log;
+            host.destroy(); el.remove();
+            return {atStart, atEnd, frames: gaps.length, worst: Math.max(0, ...gaps), between, gone, back, fixed, stays, said};
+        }, renderer);
+        check(`[${renderer}] an overlay on a live point stays on it while it glides, is off the page while the data does not have it, and goes to a position (#5352)`,
+            onLive.atStart && onLive.atEnd && onLive.between > 2 && (renderer !== 'main' || onLive.frames > 2 && onLive.worst < 1.5) && onLive.gone && onLive.back && onLive.fixed && onLive.stays && onLive.said.length === 1, JSON.stringify(onLive));
+        // Another `trail` for a live point that the map has gives one message, and the same `trail` with each update gives none (#5350).
+        const trailAgain = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'})), said = [], log = console.warn;
+            console.warn = (...a) => { const m = a.join(' '); if (/E5350 /.test(m)) said.push(m); else log(...a); };
+            const bus = (lng, trail) => ({bus: {type: 'FeatureCollection', features: [{type: 'Feature', id: 7, properties: {}, geometry: {type: 'Point', coordinates: [lng, 0]}, ...trail && {trail}}]}});
+            const host = t.lib.createMap(el, {renderer, attribution: false, style: {version: 8, sources: {}, layers: []}, sources: {bus: {type: 'geojson', live: {glide: 0, trail: {positions: 9}}}}, layers: [{id: 'l', type: 'line', source: 'bus'}], data: bus(0, [[-3, 0]])});
+            // (Each update is checked when the file of the checks has loaded: a mistake with a message of its own comes after the check of the updates before it.)
+            const checked = async n => { host.patch({['wrong' + n]: 1}); for (let i = 0; i < 100 && !window.trailSeen.has('wrong' + n); i++) await new Promise(r => setTimeout(r, 50)); };
+            window.trailSeen = new Set();
+            const mine = console.warn;
+            console.warn = (...a) => { const m = /"(wrong\d)"/.exec(a.join(' ')); if (m) window.trailSeen.add(m[1]); else mine(...a); };
+            await t.idle(host);
+            host.patch({data: bus(1, [[-3, 0]])}); host.patch({data: bus(2)}); host.patch({data: bus(3)});
+            await checked(1);
+            const same = said.length;
+            host.patch({data: bus(4, [[-5, 0]])}); host.patch({data: bus(5, [[-6, 0]])});
+            await checked(2);
+            const seen = window.trailSeen.size;
+            console.warn = log;
+            host.destroy(); el.remove();
+            return {same, said, seen};
+        }, renderer);
+        check(`[${renderer}] another trail for a live point that the map has gives one message, and the same trail none (#5350)`,
+            trailAgain.same === 0 && trailAgain.said.length === 1 && trailAgain.said[0].includes('the feature "7" of the live source "bus"') && trailAgain.seen === 2, JSON.stringify(trailAgain));
         // A live source with `heightMode: 'absolute'` draws its trail at the third coordinate of each position (#4694): at pitch
         // 60, a red trail at 400 m and a green trail with the same positions in a source without heightMode start at the
         // same latitude, and the rows of the red one are far above those of the green one, from the past positions of the

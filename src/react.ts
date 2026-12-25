@@ -8,7 +8,7 @@
 import {createContext, createElement as h, forwardRef, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 declare const __DEV__: boolean;
-import {sizeSheet, whenVisible} from './page/visible.ts';
+import {sizeSheet, trailKeeper, whenVisible} from './page/visible.ts';
 import {makeMap, watchHover, defaultPin, type MapEvents, type MapInstance, type MapOverlay as Overlay, type MapPointer, type MapDescription, type MapError, type MapErrorInfo, type MapState, type OverlayOptions, type View} from './page/host.ts';
 
 type Undotted<K extends string> = K extends `${infer A}.${infer B}` ? `${A}${B}` : K;
@@ -117,7 +117,7 @@ export const MapJr = forwardRef<MapInstance | null, MapJrProps>(function MapJr(p
     // The props for the events of the map are no part of the description. Each one is a listener of its event.
     const events = Object.keys(rest).filter(k => /^on[A-Z]/.test(k) && !OWN.has(k));
     for (const k in spec) if ((spec as any)[k] === undefined || events.includes(k)) delete (spec as any)[k];
-    const current = useRef(spec);
+    const current = useRef(spec), [keep] = useState(trailKeeper);
     current.current = spec;
     // A Content Security Policy blocks the `style` attributes of a page from a server, and hydration does not set them. The
     // text of a blocked attribute is still there, and a policy allows a script to set it (#5365).
@@ -132,7 +132,7 @@ export const MapJr = forwardRef<MapInstance | null, MapJrProps>(function MapJr(p
         let stops: (() => void)[] = [];
         // (The description of the last render, because with `startOnVisible` the map starts after the mount.)
         const start = () => {
-            const map = made.current = makeMap(el.current!, current.current, '<MapJr>');
+            const map = made.current = makeMap(el.current!, keep(current.current), '<MapJr>');
             sent.current = undefined;
             setHost(map);
             stops = [
@@ -148,7 +148,7 @@ export const MapJr = forwardRef<MapInstance | null, MapJrProps>(function MapJr(p
     // same URL requests it again (#2949), and a render must not repeat the request. The description of the last `update()` is
     // kept as text, so that a change made in place shows. A function member other than the three wrappers is compared by identity.
     useEffect(() => {
-        if (!made.current) return;
+        if (!made.current) { keep(spec); return; }
         const text = JSON.stringify(spec), fns = Object.keys(spec).filter(k => typeof (spec as any)[k] === 'function' && k !== 'onViewChange' && k !== 'onClick' && k !== 'onFeatureDrag' && k !== 'onError' && k !== 'onFollowEnd').flatMap(k => [k, (spec as any)[k]]);
         if (sent.current && sent.current[0] === text && sent.current[1].length === fns.length && fns.every((f, i) => f === sent.current![1][i])) return;
         sent.current = [text, fns];
