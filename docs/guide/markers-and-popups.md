@@ -340,6 +340,70 @@ const names = {
 Keep `icon-allow-overlap` and `icon-ignore-placement` in the layer of the pins, as in the section above. Without these
 options, a name hides its own pin.
 
+## Keep HTML markers from overlapping
+
+Markers that are HTML elements, such as buttons with a price, can cover each other. To show only the markers that have
+space, add a layer with an invisible label for each marker. The map hides a label that would overlap another one:
+
+```js
+const slots = {
+  id: 'slots',
+  type: 'symbol',
+  source: 'places',
+  layout: {
+    'text-field': ['concat', '$', ['get', 'price']],
+    'text-font': ['Noto Sans Regular'],
+    'text-size': 14,
+    'text-padding': 12,
+  },
+  paint: {'text-opacity': 0},
+};
+```
+
+Add `slots` to the `layers` of the map. This component then shows a button for each label that the map has
+space for:
+
+**Vue**
+
+```vue [Vue]
+<script setup>
+import {MapOverlay, useMapFeatures} from '@map-jr/map-jr-gl/vue';
+
+const places = useMapFeatures(undefined, {layers: ['slots']});
+</script>
+
+<template>
+  <MapOverlay
+    v-for="place in places"
+    :key="place.id"
+    :lng-lat="place.geometry.coordinates"
+  >
+    <button>${{ place.properties.price }}</button>
+  </MapOverlay>
+</template>
+```
+
+**React**
+
+```jsx [React]
+import {useEffect, useState} from 'react';
+import {MapOverlay, useMap} from '@map-jr/map-jr-gl/react';
+
+export default function PriceButtons() {
+  const map = useMap();
+  const [places, setPlaces] = useState([]);
+  useEffect(() => map?.watchFeatures({layers: ['slots']}, setPlaces), [map]);
+  return places.map(place => (
+    <MapOverlay key={place.id} lngLat={place.geometry.coordinates}>
+      <button>${place.properties.price}</button>
+    </MapOverlay>
+  ));
+}
+```
+
+Put the component inside `MapJr`, and give each place an `id`. `text-padding` is the space around the label in pixels, so
+increase it for a button that is larger than its label. On a map with a high pitch, a few buttons can still overlap.
+
 ## Open a popup on click
 
 The click handler receives the markers that were clicked, with the top one first. List the layers that people can click
