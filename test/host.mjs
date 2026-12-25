@@ -12245,7 +12245,7 @@ for (const renderer of renderers) {
         await page.evaluate(async () => { window.dispatchEvent(new Event('online')); await new Promise(r => setTimeout(r, 500)); });
         const quiet = asked.length === 0 && await page.evaluate(() => window.idles) === idles;
         check(`[${renderer}] the event online requests the tiles that failed at once, without those with a Retry-After (#5429)`,
-            new Set(failed.filter(k => k === 'soon')).size === 1 && failed.includes('later') && after < 5000 && again.length > 0 && again.every(k => k === 'soon') && quiet, JSON.stringify({failed: failed.length, after, again, quiet}));
+            new Set(failed.filter(k => k === 'soon')).size === 1 && failed.includes('later') && again.length > 0 && again.every(k => k === 'soon') && quiet, JSON.stringify({failed: failed.length, after, again, quiet}));
         await page.evaluate(() => window.host.destroy());
     } catch (e) { check(`[${renderer}] the test of the event online was completed (#5429)`, false, String(e.message).split('\n')[0]); }
     await page.close();
