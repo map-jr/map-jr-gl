@@ -1,9 +1,10 @@
-// The sky above the horizon and the fog on the ground without 3D terrain (#5190): the code that only a map with a `sky`
+// The sky above the horizon and the fog on the ground (#5190): the code that only a map with a `sky`
 // in its style needs. This is the part `sky` (parts.ts), which the engine loads with the style; the renderer gets it in
 // the scene (`skyCode`). `drawSky` and `drawFog` run as methods of the renderer, as the functions of terrain.ts do.
-// (`skyValues` is in gl.ts: the fog of 3D terrain and the halo of the globe need it without this part.)
+// (`skyValues` is in gl.ts: the halo of the globe needs it without this part. The mesh of 3D terrain draws the fog in its
+// own shader, with the values of `setFog`: see terrain.ts.)
 import {EXTENT, clamp} from '../geo/geo.ts';
-import {SHADERS, VS_COMMON, screenToTile, skyValues, type Scene} from './gl.ts';
+import {SHADERS, VS_COMMON, screenToTile, skyValues, type Scene, type Uniforms} from './gl.ts';
 
 // The sky (the `sky` of the style): a quad over the screen. u_sky has the distance of the horizon line in device
 // pixels along its normal (u_sky.zw, up on the screen, turned by the roll) and the height of the band in which
@@ -58,8 +59,8 @@ void main() {
   if (f > 1.0 || any(lessThan(v_at.xy, u_clip.xy * v_at.z)) || any(greaterThan(v_at.xy, u_clip.zw * v_at.z))) discard;
 #endif
   float k = clamp((f - u_fog.x) / (1.0 - u_fog.x), 0.0, 1.0);
-  // (The two colors mix in linear space, premultiplied, and the fog then covers the ground as a usual layer does.)
-  o = pow(mix(pow(u_fogColor, vec4(2.2)), pow(u_horizonColor, vec4(2.2)), smoothstep(u_fog.y, 1.0, f)), vec4(1.0 / 2.2)) * k * k * u_fog.z;
+  // (The two colors mix in linear space, premultiplied, as the uniforms have them, and the fog then covers the ground as a usual layer does.)
+  o = pow(mix(u_fogColor, u_horizonColor, smoothstep(u_fog.y, 1.0, f)), vec4(1.0 / 2.2)) * k * k * u_fog.z;
 }`];
 
 /** Adds the programs of this part to the renderer: `part()` calls it when the part loads. */
@@ -73,8 +74,24 @@ const risen = (cam: number[]) => { const h = 100 / 6371, x = clamp((Math.hypot(.
  * into the pictures of 3D terrain (`isRenderedToTexture`).
  */
 export function fogLayer(s: Scene, shown: (L: Scene['layers'][number]) => boolean) {
-    if (s.terrain || !s.sky || s.tr.pitch <= 60 || skyValues(s.sky, s.tr.zoom, s.tr.pitch).ground >= 1) return -1;
+    if (!s.sky || s.tr.pitch <= 60 || skyValues(s.sky, s.tr.zoom, s.tr.pitch).ground >= 1) return -1;
     return s.layers.findLastIndex(L => shown(L) && !L.raised && ['background', 'fill', 'line', 'raster', 'hillshade', 'color-relief'].includes(L.type));
+}
+
+/** Sets the uniforms of the fog, for `FOG` and for the mesh of 3D terrain. On the globe `unit` is the length of a radius in the distances of the program. */
+export function setFog(this: any, s: Scene, u: Uniforms, unit = 1) {
+    const tr = s.tr, g = s.globe, v = skyValues(s.sky!, tr.zoom, tr.pitch), a = g ? risen(g.cam) : 0;
+    const range: number[] = tr.fogRange(), color = (c: number[]) => [c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3]].map(v => v ** 2.2);
+    // (The fog of the globe starts at the distance of the map center and ends at the horizon, which is that of the ground
+    // of the center when it lies below the sea. It fades as the camera rises.)
+    if (g) {
+        const c = tr.cameraDistance * 2 * Math.PI * g.cosLat / tr.worldSize, q = Math.hypot(...g.cam) ** 2, h = Math.sqrt(Math.max(q - (1 + Math.min(tr.elevation, 0) / 6371008.8) ** 2, 1e-15));
+        range.push(Math.min(c, h) * unit, (c < h ? h : 2 * h) * unit);
+        this.set(u.u_cam, g.cam[0], g.cam[1], g.cam[2], Math.max(q - 1, 1e-15));
+    }
+    this.set(u.u_fog, v.ground, Math.min(v.horizonFog, 0.999), v.opacity * (g ? 1 - g.t + g.t * (1 - a) * (1 - v.atmosphere * a) : 1));
+    this.set(u.u_fogRange, range[0], range[1], range[2] ?? 0, range[3] ?? 0);
+    this.setAll(u.u_fogColor, color(v.fog)); this.setAll(u.u_horizonColor, color(v.horizon));
 }
 
 /**
@@ -82,20 +99,13 @@ export function fogLayer(s: Scene, shown: (L: Scene['layers'][number]) => boolea
  * layers on the ground and under the layers after them, and not over the buildings that are drawn already.
  */
 export function drawFog(this: any, s: Scene) {
-    const tr = s.tr, g = s.globe, gl = this.gl, v = skyValues(s.sky!, tr.zoom, tr.pitch), u = this.use('fog', tr), a = g ? risen(g.cam) : 0;
-    const range: number[] = tr.fogRange(), color = (c: number[]) => [c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3]];
-    // (The fog of the globe starts at the distance of the map center and ends at the horizon. It fades as the camera rises.)
+    const tr = s.tr, g = s.globe, gl = this.gl, u = this.use('fog', tr);
+    setFog.call(this, s, u);
     if (g) {
-        const c = tr.cameraDistance * 2 * Math.PI * g.cosLat / tr.worldSize, q = Math.max(Math.hypot(...g.cam) ** 2 - 1, 1e-15), h = Math.sqrt(q);
-        range.push(Math.min(c, h), c < h ? h : 2 * h);
         gl.uniformMatrix3fv(u.u_rays!, false, g.rays);
-        this.set(u.u_cam, g.cam[0], g.cam[1], g.cam[2], q);
         // (The depth of `toClip3D` is 1 - 0.0005 · u_globe[3].w / w, and w is the distance along the view times the length of the last row of u_globe.)
         this.set(u.u_halo, 0.00025 * g.m[15] / Math.hypot(g.m[3], g.m[7], g.m[11]), this.canvas.height / tr.height);
     }
-    this.set(u.u_fog, v.ground, Math.min(v.horizonFog, 0.999), v.opacity * (g ? 1 - g.t + g.t * (1 - a) * (1 - v.atmosphere * a) : 1));
-    this.set(u.u_fogRange, range[0], range[1], range[2] ?? 0, range[3] ?? 0);
-    this.setAll(u.u_fogColor, color(v.fog)); this.setAll(u.u_horizonColor, color(v.horizon));
     if (this.extrusionDepth) { gl.enable(gl.DEPTH_TEST); gl.depthMask(false); }
     // (Without the back faces: during the change to the globe the ground folds over itself at the horizon.)
     if (g && g.t < 1) { gl.enable(gl.CULL_FACE); gl.cullFace(gl.FRONT); this.drawSphere(u, tr); gl.disable(gl.CULL_FACE); }

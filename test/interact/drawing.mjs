@@ -47,23 +47,35 @@ export default async function drawing({page, mode}) {
     // The fog of the `sky` over the ground without 3D terrain, flat and on the globe, as MapLibre GL JS 6.23 draws it: under the
     // buildings, over the other layers (#5190). Each library draws the same views on the page, and the pictures are compared.
     {
-        const fogShot = async (lib, view, fog) => {
-            let drawn, png;
+        // With `then` (values for `setSky`) the result is two pictures, before and after that call on the same map.
+        const fogShot = async (lib, view, fog, then) => {
+            const [width, height] = view.hills ? [250, 200] : [500, 400], pictures = [];
+            let drawn;
+            const shoot = async () => { pictures.push(PNG.sync.read(await page.screenshot({clip: {x: 0, y: 0, width, height}})).data); };
             try {
-            drawn = await page.evaluate(async ({lib, view, fog, renderer}) => {
+            drawn = await page.evaluate(async ({lib, view, fog, renderer, width, height}) => {
                 const ml = lib === 'ml', mod = await import(ml ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
                 if (ml) mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
-                const el = window.fog5190El = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:400px;z-index:1000;background:#fff'}));
-                const {globe, wide, bare, model, later, ...camera} = view, [lng, lat] = camera.center, u = 90 / 2 ** camera.zoom;
+                const el = window.fog5190El = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:fixed;left:0;top:0;width:${width}px;height:${height}px;z-index:1000;background:#fff`}));
+                const {globe, wide, bare, model, later, hills, turnOn, ...camera} = view, [lng, lat] = camera.center, u = 90 / 2 ** camera.zoom;
                 const square = (x, y, w) => ({type: 'geojson', data: {type: 'Polygon', coordinates: [[[x, y], [x + w, y], [x + w, y + w], [x, y + w], [x, y]]]}});
                 const style = {version: 8, ...globe && {projection: {type: globe}}, sky: {'sky-color': '#199ef3', 'horizon-color': '#f0f8ff', 'fog-color': '#ff8800', 'fog-ground-blend': fog ? 0.2 : 1, 'horizon-fog-blend': 0.6},
                     sources: {tower: square(lng - u / 2, lat + u, u / 2), field: wide ? square(lng - 80 * u, lat - 80 * u, 160 * u) : square(lng + u / 2, lat, u)}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#cfe8c0'}},
                         {id: 'tower', type: 'fill-extrusion', source: 'tower', paint: {'fill-extrusion-color': '#8844cc', 'fill-extrusion-height': u * 111000}}, {id: 'field', type: 'fill', source: 'field', paint: {'fill-color': '#4a8f4a'}}].slice(0, bare ? 1 : 3)};
+                // (3D terrain: hills of `hills` meters, the same picture for each elevation tile.)
+                if (hills) {
+                    const c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), x = c.getContext('2d'), image = x.createImageData(256, 256);
+                    for (let i = 0; i < 65536; i++) { const h = Math.round(hills / 2 * (1 + Math.sin(i % 256 / 128 * Math.PI) * Math.sin((i >> 8) / 128 * Math.PI))); image.data.set([128 + (h >> 8), h & 255, 0, 255], i * 4); }
+                    x.putImageData(image, 0, 0);
+                    style.sources.dem = {type: 'raster-dem', tiles: [c.toDataURL()], encoding: 'terrarium', tileSize: 256, maxzoom: Math.floor(camera.zoom)};
+                    if (!turnOn) style.terrain = {source: 'dem'};
+                }
                 const map = window.fog5190 = new mod.Map({container: el, style, attributionControl: false, maxPitch: 85, ...ml ? {} : {renderer}, ...camera});
                 const settled = () => new Promise(r => { map.once('idle', () => r(true)); setTimeout(() => r(false), 30000); });
                 let idle = await settled();
                 // (A `setSky` with one property: the fog keeps the other ones, #5229.)
                 if (later && idle) { map.setSky(later); idle = await settled(); }
+                if (turnOn && idle) { map.setTerrain({source: 'dem'}); idle = await settled(); }
                 // (A '3d' custom layer before the layer `model.before`: a wall at `model.at` that draws with the prelude of each library.)
                 if (model && idle) {
                     const x = l => (180 + l) / 360, y = l => (180 - 180 / Math.PI * Math.log(Math.tan(Math.PI / 4 + l * Math.PI / 360))) / 360;
@@ -91,11 +103,21 @@ export default async function drawing({page, mode}) {
                 }
                 await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
                 return idle;
-            }, {lib, view, fog, renderer: mode});
-            png = PNG.sync.read(await page.screenshot({clip: {x: 0, y: 0, width: 500, height: 400}}));
+            }, {lib, view, fog, renderer: mode, width, height});
+            await shoot();
+            if (then && drawn) {
+                drawn = await page.evaluate(async sky => {
+                    const idle = new Promise(r => { window.fog5190.once('idle', () => r(true)); setTimeout(() => r(false), 30000); });
+                    window.fog5190.setSky(sky);
+                    const done = await idle;
+                    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+                    return done;
+                }, then);
+                await shoot();
+            }
             } finally { await page.evaluate(() => { window.fog5190?.remove(); window.fog5190El?.remove(); window.fog5190 = window.fog5190El = undefined; }); }
             if (!drawn) throw new Error(`the map of ${lib} was not idle in 30 s`);
-            return png.data;
+            return then ? pictures : pictures[0];
         };
         // The share of the pixels, in percent, that differ by more than 12 of 255 in a channel.
         const differs = (a, b, i) => [0, 1, 2].some(k => Math.abs(a[i + k] - b[i + k]) > 12);
@@ -149,6 +171,17 @@ export default async function drawing({page, mode}) {
             !fogs.error && fogs.ground.every(off => off.mjr < 1), JSON.stringify(fogs.error ?? fogs.ground));
         check(`[${mode}] sky: the fog without 3D terrain, flat and on the globe, is that of MapLibre GL JS (#5190)`,
             !fogs.error && ['flat', 'turned', 'globe', 'near'].every(k => fogs[k].fog > 10 && fogs[k].off < 2 && fogs[k].sky < (browserName === 'webkit' ? 25 : 2)) && fogs.setSky.off < 1 && fogs.setSky.before > 5 && fogs.model.off < 1 && fogs.modelUnderBuilding.off < 1 && fogs.sphere.off < 0.1, JSON.stringify(fogs));
+        // The same with 3D terrain, whose mesh draws the fog. (`off` leaves out the pixels that differ without fog too, as above.)
+        // Each library uses one map for the pictures with and without fog. `turnOn`: this library's map gets its 3D terrain after
+        // the first frames with fog, because that fog must not get into the pictures of the ground.
+        for (const [name, issue, view] of [['3D terrain', 5209, {center: [0.01, 0.01], zoom: 12, pitch: 75, hills: 600}], ['3D terrain on the globe', 5210, {center: [0, 0.01], zoom: 8, pitch: 70, globe: 'globe', hills: 6000}]]) {
+            let got;
+            try {
+                const noFog = {'fog-ground-blend': 1}, [ml, clear] = await fogShot('ml', view, true, noFog), [foggy, ours] = await fogShot('mjr', {...view, turnOn: true}, true, noFog);
+                got = {off: apart(ml, foggy, i => !differs(clear, ours, i)), fog: apart(ml, clear), sky: apart(clear, ours)};
+            } catch (e) { got = {error: String(e)}; }
+            check(`[${mode}] sky: the fog on ${name} is that of MapLibre GL JS (#${issue})`, got.fog > 10 && got.off < 1 && got.sky < (browserName === 'webkit' ? 25 : 2), JSON.stringify(got));
+        }
     }
     // #3945: the compat entry draws no grid on the tiles that have not arrived (the tiles of `v` never answer), unless
     // `setLoadingGrid(true)` or the option `loadingGrid` turns it on. The map is never idle, so `toBlob` would wait: the map
