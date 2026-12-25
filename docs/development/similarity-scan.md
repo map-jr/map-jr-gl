@@ -62,7 +62,7 @@ add it.
 
 ## Result of 2026-12-25
 
-The scan ran for the release 0.17.0 on `main` at the commit `TODO-COMMIT`, with 44,696 lines of TypeScript in `src/` and
+The scan ran for the release 0.17.0 on `main` at the commit `8f1cdbf9`, with 44,696 lines of TypeScript in `src/` and
 78,913 lines in the source of MapLibre GL JS 6.23.1 (test files and `.d.ts` files left out). The other projects were
 supercluster 9.1.0, kdbush 4.1.0, maplibre-contour 0.2.0 and geojson-vt 5.0.4, each the latest version. The draft
 maplibre/maplibre-gl-js#9213 was not compared, because the session that ran the scan could not read that repository
