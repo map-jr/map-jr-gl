@@ -4204,6 +4204,37 @@ for (const renderer of renderers) {
         check(`[${renderer}] a live source with heightMode draws its trail at the third coordinate of its positions (#4694)`,
             trailHeight.red[0] > 0 && trailHeight.green[0] > 0 && trailHeight.green[2] - trailHeight.red[2] > 30 && trailHeight.green[1] - trailHeight.red[1] > 30,
             JSON.stringify(trailHeight));
+        // The globe hides a raised line on its far side (#5338): at zoom 1 above [0, 0], a red line and a red trail at 12,000 m around
+        // the longitude 180 draw no pixel, and a green line and a green trail with the same heights on the near side draw theirs.
+        const farLines = await page.evaluate(async renderer => {
+            const t = window.t, out = {};
+            for (const [type, mode] of [['globe', 'absolute'], ['globe', 'ground'], ['vertical-perspective', 'absolute']]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+                const z = 12000, line = (from, lat) => ({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[from, lat, z], [from + 60, lat, z], [from + 120, lat, z]]}});
+                const plane = (from, lat) => ({type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [from + 60, lat, z]}, trail: [[from, lat, z], [from + 30, lat, z]]});
+                const paint = color => ({'line-width': 4, 'line-color': color}), high = {type: 'geojson', heightMode: mode}, live = {...high, live: {glide: 0, trail: {positions: 9}}};
+                const host = t.lib.createMap(el, {renderer, attribution: false, initialView: {center: [0, 0], zoom: 1}, projection: {type},
+                    style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                    sources: {far: high, near: high, farTrail: live, nearTrail: live}, data: {far: line(120, 0), near: line(-60, 0), farTrail: plane(150, 20), nearTrail: plane(-30, 20)},
+                    layers: [['far', '#f00'], ['near', '#0f0'], ['farTrail', '#f00'], ['nearTrail', '#0f0']].map(([id, color]) => ({id, type: 'line', source: id, paint: paint(color)}))});
+                let seen;
+                for (const end = performance.now() + 5000; performance.now() < end; await new Promise(r => setTimeout(r, 100))) {
+                    await t.idle(host).catch(() => {});
+                    const i = await createImageBitmap(await host.toBlob()), cx = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                    cx.drawImage(i, 0, 0);
+                    const d = cx.getImageData(0, 0, i.width, i.height).data;
+                    // (The line is on the middle row of the canvas and the trail above it.)
+                    seen = {far: 0, line: 0, trail: 0};
+                    for (let p = 0; p < d.length; p += 4) if (d[p + 2] < 128) { if (d[p] > 128) seen.far++; else if (d[p + 1] > 128) seen[p / 4 / i.width < i.height * 0.45 ? 'trail' : 'line']++; }
+                    if (seen.line && seen.trail) break;
+                }
+                out[type + ' ' + mode] = seen;
+                host.destroy(); el.remove();
+            }
+            return out;
+        }, renderer);
+        check(`[${renderer}] globe and vertical-perspective hide a line and a trail with heightMode on the far side, and show them on the near side (#5338)`,
+            Object.values(farLines).every(s => s.far === 0 && s.line > 300 && s.trail > 150), JSON.stringify(farLines));
         // The camera of `follow` puts a point of a source with heightMode at the center of the screen, and not the ground under
         // it (#4694): at pitch 60, a red circle at 400 m is within 3 px of the center while it is followed (the ground under it
         // is about 50 px lower). When the follow ends, the center goes down to the ground and nothing moves on the screen.

@@ -255,7 +255,7 @@ layout(location=0) in vec4 a_packed; layout(location=1) in vec4 a_color; layout(
 layout(location=9) in float a_offset1; layout(location=10) in float a_blur1; layout(location=11) in float a_gap1; layout(location=12) in vec4 a_color1; uniform vec2 u_ct;
 uniform float u_width; uniform float u_scale; uniform float u_gap; uniform float u_offset; uniform vec4 u_zt; uniform float u_floorWidth;
 uniform float u_dpr;
-out vec4 v_color; out vec2 v_tile; out float v_d; out float v_hw; out float v_w; out float v_dist; out float v_persp; out float v_fw; out float v_blur; out float v_gap; out float v_aa;
+out vec4 v_color; out vec2 v_tile; out float v_d; out float v_hw; out float v_w; out float v_dist; out float v_persp; out float v_fw; out float v_blur; out float v_gap; out float v_aa; out float v_far;
 #ifdef PATTERN
 ${PAT_VS}
 #endif
@@ -291,6 +291,7 @@ void main() {
   // center and not the ground: the trail of a plane that the camera follows is kilometers above the ground.)
   if (u_raise > 0.0) { hm = a_height + (u_raise > 1.5 ? ground(a_v.xy / ${EXTENT}.0) : 0.0); float w0 = toClip3D(o, u_center).w, w1 = toClip3D(o, hm).w; ls *= w0 > 0.0 && w1 > 0.0 ? min(w1 / w0, 1.0) : 1.0; }
   v_tile = o + e * v_hw * ls;
+  v_far = u_raise > 0.0 ? horizonSide3(v_tile, hm) : 1.0; // (toClip hides the far side of the globe, and toClip3D does not, #5338)
   gl_Position = at(v_tile);
   // As v_gamma_scale of MapLibre GL JS: the pixels of the width that one pixel of the screen spans across the line here,
   // so that the soft edge stays one screen pixel wide where a tilted view draws the line thinner (far, or seen edge on)
@@ -299,7 +300,7 @@ void main() {
   v_persp = length(e) / length((q.xy - at(o).xy) / q.w * u_view * 0.5);
 }`, `
 uniform vec4 u_color; uniform vec4 u_clip; uniform float u_dash[16]; uniform int u_dashN; uniform float u_dashScale; uniform float u_dashOffset; uniform float u_blur; uniform mat3 u_screen;
-in float v_blur; in float v_gap; in float v_aa;
+in float v_blur; in float v_gap; in float v_aa; in float v_far;
 uniform sampler2D u_img; uniform vec2 u_patSize;
 #ifdef STEPS
 uniform highp sampler2D u_stops;
@@ -314,6 +315,7 @@ vec4 wrapTexel(vec2 k) { ivec2 t = ivec2(v_rect.xy + mod(k, v_rect.zw)); return 
 #endif
 in vec4 v_color; in vec2 v_tile; in float v_d; in float v_hw; in float v_w; in float v_dist; in float v_persp; in float v_fw; out vec4 o;
 void main() {
+  if (v_far < 0.0) discard;
   ${FS_CLIP_SCREEN}
   vec4 c = v_color * u_color;
   if (u_patSize.x != 0.0) c = vec4(1.0, 1.0, 1.0, c.a);
