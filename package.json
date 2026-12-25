@@ -1,6 +1,6 @@
 {
   "name": "@map-jr/map-jr-gl",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "description": "A small, fast map library for the web. It supports MapLibre styles and works with Vue, React and Svelte.",
   "scripts": {
     "test": "pnpm test:unit && pnpm test:expressions && pnpm test:api && pnpm test:spec && pnpm test:size && pnpm test:examples && pnpm test:consistency",

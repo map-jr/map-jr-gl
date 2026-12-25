@@ -7,7 +7,7 @@ number, and its entry starts with a section "Breaking changes". See
 `#12` is a link to pull request 12. A change without a number comes from before 2026-11-11, when the repository had
 no pull requests.
 
-## 0.17.0 (TODO: date)
+## 0.17.0 (2026-12-25)
 
 This entry covers the changes after 0.16.0 (the tag `v0.16.0`). MapLibre GL JS 6.23.1 is now the version that the
 library is compared with.
