@@ -171,7 +171,7 @@ export interface FollowInput extends Omit<MoveToOptions, 'center' | 'bounds' | '
  * A layer of the field `layers` of `MapDescription`: a style layer of one of the types that the library draws, with
  * `before`. TypeScript checks `type`, and the names and the values in `paint` and `layout`.
  */
-export type LayerInput = LayerSpecification & {before?: string};
+export type LayerInput = LayerSpecification & {before?: string | {type: LayerSpecification['type']}};
 /** A cluster or a point that the cluster methods of `MapInstance` return, as GeoJSON in longitude and latitude. */
 export interface ClusterFeature {
     /** Always `'Feature'`. */
@@ -389,7 +389,8 @@ export interface MapDescription extends MapSetup {
     sources?: Record<string, SourceInput> | null;
     /**
      * Layers to add to the style, in order. A layer with the id of a layer of the style replaces that layer. A layer with
-     * `before` is inserted below the style layer with that id. A new layer without `before` is drawn on top.
+     * `before` is inserted below the style layer with that id, or with `{type: 'symbol'}` below the first layer of that
+     * type in the style. A new layer without `before` is drawn on top.
      */
     layers?: LayerInput[] | null;
     /**

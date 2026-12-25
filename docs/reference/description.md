@@ -333,6 +333,9 @@ createMap('map', {
 });
 ```
 
+If your app changes the style, use `before: {type: 'symbol'}`. It places the layer below the first symbol layer of each
+style, so the labels stay on top.
+
 ### Hide or change a layer of the style
 
 A layer with the id of a style layer replaces that layer. To hide the 3D buildings of a style, for example, copy

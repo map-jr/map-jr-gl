@@ -970,6 +970,31 @@ for (const renderer of renderers) {
         const inPlaceOrder = ['255,255,255', '255,0,0', '0,0,255', '128,128,128', '255,0,0', '255,0,0', '0,0,255', '0,255,0', '255,255,0', null, '255,0,0', '255,0,0', '0,0,255', '0,255,255'].map(c => c ? c + ' bg,b,top' : '255,255,255 b,bg,top');
         check(`[${renderer}] a layer of layers with the id of a style layer replaces it in place, follows later changes, and gives it back when it goes (#5367)`,
             replaced.out.join('|') === inPlaceOrder.join('|') && replaced.edits <= 1, JSON.stringify(replaced));
+        // `before: {type: 'symbol'}` puts a layer below the first symbol layer of the style, also when the style goes from one URL to another (#5410).
+        const beforeType = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:200px'}));
+            const url = (...ids) => URL.createObjectURL(new Blob([JSON.stringify({version: 8, sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: []}}}, layers: ids.map(id => ({id, type: id.startsWith('s') ? 'symbol' : 'line', source: 'p'}))})], {type: 'application/json'}));
+            const line = id => ({id, type: 'line', source: 'p', before: {type: 'symbol'}}), warned = [], warn = console.warn;
+            console.warn = (...a) => { const m = a.join(' '); if (/E5410 /.test(m)) warned.push(m); else warn(...a); };
+            const host = t.lib.createMap(el, {style: url('l1', 's1', 'l2', 's2'), renderer, attribution: false, layers: [line('a'), line('b')]}), ids = () => host._map.getStyle().layers.map(l => l.id).join();
+            await t.idle(host);
+            const out = [ids()], loaded = new Promise(r => host._map.on('style.load', r));
+            host.patch({style: url('l1', 'l2', 'l3', 's3', 's4')});
+            await loaded;
+            out.push(ids()); // (at the first moment of the new style)
+            host.patch({layers: [line('b')]});
+            out.push(ids());
+            await t.idle(host);
+            const quiet = warned.length;
+            host.patch({layers: [{...line('b'), before: {type: 'heatmap'}}]});
+            out.push(ids());
+            for (let i = 0; i < 50 && !warned.length; i++) await new Promise(r => setTimeout(r, 100));
+            console.warn = warn;
+            host.destroy(); el.remove();
+            return {out, quiet, warned};
+        }, renderer);
+        check(`[${renderer}] before: {type: 'symbol'} puts layers below the first symbol layer of each style, and a type that the style does not have warns (#5410)`,
+            beforeType.out.join('|') === 'l1,a,b,s1,l2,s2|l1,l2,l3,a,b,s3,s4|l1,l2,l3,b,s3,s4|l1,l2,l3,s3,s4,b' && beforeType.quiet === 0 && beforeType.warned.length === 1, JSON.stringify(beforeType));
         // A new order of the layers of the style object changes only the draw order: no tile is built or loaded again (#961).
         const reorder = await page.evaluate(async renderer => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), style = t.style;

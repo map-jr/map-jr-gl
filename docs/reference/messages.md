@@ -546,6 +546,14 @@ The WebGL context was lost again. Call remove() and create the map again later.
 setTransformCameraUpdate: the function changed the camera of a movement. This library draws that camera only when the movement ends (react-map-gl: onMove did not set viewState to e.viewState). To keep the map in a region, use the option maxBounds.
 ```
 
+## E5410
+
+`Warning` `Main API` `Development build only`
+
+```text
+layers: the layer "<layer>" has before: <before>, but the style has no layer of that type, so the layer goes on top. Write {type: "symbol"} with the type of a layer of the style, or the id of a layer.
+```
+
 ## E11510
 
 `Warning` `Compat entry` `Development build only`

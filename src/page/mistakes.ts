@@ -117,6 +117,7 @@ texts[1748] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} T
 texts[3830] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The style specification does not allow this, so the map draws what it can. Correct it as the style specification requires.`;
 texts[5361] = (where, operator) => `${where}: "${operator}" is not an operator of an expression, so the map cannot read the value. Write "${nearestOf(operator, operators.split(' '), 1)}".`;
 texts[5350] = (sourceId, id) => `data: the feature "${id}" of the live source "${sourceId}" has another "trail", but the map reads "trail" only when it gets a point for the first time. Send the new position without "trail": the map adds it to the line. To replace the line, remove the point with one update and add it again with the next.`;
+texts[5410] = (layer, before) => `layers: the layer "${layer}" has before: ${before}, but the style has no layer of that type, so the layer goes on top. Write {type: "symbol"} with the type of a layer of the style, or the id of a layer.`;
 texts[5388] = layer => `layers: the layer "${layer}" has the type "custom", which "layers" does not take, so the map does not draw it. Add it in "plugins": plugins: [plugin(map => { map.addLayer(layer); return () => map.removeLayer(layer.id); })], with plugin() of @map-jr/map-jr-gl/maplibre-compat.`;
 texts[2555] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The map draws the layer, and MapLibre GL JS writes a warning too. Write the whole filter in expression syntax.`;
 texts[11139] = (where, near) => `${where}: unknown property "${where.slice(where.lastIndexOf('.') + 1)}". The map draws the layer without it, but MapLibre GL JS rejects the style. ${near ? `Write "${near}".` : 'Check the name in the style specification, or remove it.'}`;
@@ -753,7 +754,7 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
     else if (kind === 1147) { for (const k of ['padding', 'maxZoom']) if (k in b) warn(a === 'follow()' ? 21147 : 1147, a, k); }
     else if (kind === 4114) { if (b !== undefined && typeof b !== 'boolean' && !(typeof b === 'number' && b >= 0)) warn(4114, a, JSON.stringify(b)); }
     else {
-        // (A layer of the description takes the place of the layer of the style with its id, #5367. `styleLayers` keeps the replaced ones, which `before` can name.)
+        // (A layer of the description takes the place of the layer of the style with its id, #5367. `styleLayers` keeps the replaced ones: `before` can name them by type.)
         const styleLayers: any[] = a.layers, taken = new Set(b?.layers?.map((l: any) => l?.id));
         if (taken.size) a = {...a, layers: styleLayers.filter(l => !taken.has(l?.id))};
         slots(a.layers, b?.layers);
@@ -785,8 +786,8 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         for (const [id, x] of Object.entries({...a.sources, ...b?.sources} as Record<string, {volatile?: unknown} | null>)) if (x?.volatile) warn(20648, `the source "${id}"`);
         if (!b) return;
         const extend = b as Pick<MapDescription, 'sources' | 'layers'>, sources = {...a.sources, ...extend.sources}, ids = new Set<string>(styleLayers.map(l => l.id));
-        for (const {id, before, source} of (extend.layers ?? []) as {id: string; before?: string; source?: string}[]) {
-            if (before && !ids.has(before)) warn(5, id, before);
+        for (const {id, before, source} of (extend.layers ?? []) as {id: string; before?: string | {type: string}; source?: string}[]) {
+            if (typeof before === 'string' ? before && !ids.has(before) : before && !styleLayers.some(l => l.type === before.type)) typeof before === 'string' ? warn(5, id, before) : warn(5410, id, JSON.stringify(before));
             if (source && !sources[source] && !Object.hasOwn(c.spec().data ?? {}, source)) warn(6, id, source);
             ids.add(id);
         }
