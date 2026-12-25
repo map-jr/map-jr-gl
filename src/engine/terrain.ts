@@ -16,7 +16,7 @@ import type {CompiledLayer} from '../style/style.ts';
 // On the globe the mesh is put on the sphere as buildings are (toClip3D), and the far side is hidden by horizonSide.
 export const TERRAIN_SHADERS: [string, string] = [`${VS_COMMON} uniform float u_skirt; uniform float u_exag;
 layout(location=0) in vec3 a_pos; layout(location=1) in float a_height; uniform vec3 u_part; uniform vec2 u_fogRange; out vec2 v_uv; out float v_fog; out float v_side;
-void main() { vec2 p = u_part.xy + clamp(a_pos.xy, 0.0, 1.0) * u_part.z, t = a_pos.xy * ${EXTENT}.0; v_uv = vec2(p.x, 1.0 - p.y); v_side = horizonSide(t); gl_Position = toClip3D(t, a_height * u_exag - a_pos.z * u_skirt);
+void main() { vec2 p = u_part.xy + clamp(a_pos.xy, 0.0, 1.0) * u_part.z, t = a_pos.xy * ${EXTENT}.0; v_uv = vec2(p.x, 1.0 - p.y); gl_Position = toClip3D(t, a_height * u_exag - a_pos.z * u_skirt); v_side = horizonSideLast(t);
   float w = gl_Position.w; v_fog = clamp(u_fogRange.y * (w - u_fogRange.x) / ((u_fogRange.y - u_fogRange.x) * w), 0.0, 1.0); }`, `
 uniform sampler2D u_drape; in vec2 v_uv; in float v_side; out vec4 o;
 // Fog (the sky of the style, as in MapLibre GL JS): v_fog is the depth of MapLibre's fog matrix, 0 at its near and 1 at its far plane. u_fog has

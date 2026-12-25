@@ -452,10 +452,13 @@ float mercFrom(vec2 t) { return -2.0 * GLOBE_PI * (u_tileMerc.y + u_tileMerc.w *
 // of the distance from the center.
 vec3 toOffset(vec2 t) {
   if (isPole(t)) return vec3(0.0, t.y < 0.0 ? 1.0 : -1.0, 0.0) - u_globeCenter.xyz;
-  float a = u_globeAt.z, b = mercFrom(t), c = 1.0 / cosh(a + b), k = c * u_globeCenter.w, d = (u_tileMerc.x + u_tileMerc.z * t.x) * 2.0 * GLOBE_PI, h = sinOf(0.5 * d, -1.0);
-  // (e is the change to the east; n is the change toward the axis of the globe: that of the cosine of the latitude, and that of cos(d).)
-  float e = sinOf(d, -1.0) * c, n = -2.0 * (k * sinOf(a + 0.5 * b, 1.0) * sinOf(0.5 * b, 1.0) + c * h * h);
-  return vec3(u_globeAt.x * n + u_globeAt.y * e, k * sinOf(b, 1.0), u_globeAt.y * n - u_globeAt.x * e);
+  // (s is sinh(b/2) and q is sinh(b)/2 for the change b of the Mercator latitude, and d is half the change of the longitude.
+  // The addition theorems give the rest: 3D terrain calls this for each vertex, and more functions make its frames slow.)
+  float s = sinOf(0.5 * mercFrom(t), 1.0), r = sqrt(1.0 + s * s), q = s * r, y = u_globeCenter.y;
+  float c = u_globeCenter.w / (1.0 + 2.0 * (s * s + y * q)), d = (u_tileMerc.x + u_tileMerc.z * t.x) * GLOBE_PI, h = sinOf(d, -1.0);
+  // (c is the cosine of the latitude, e the change to the east, n the change toward the axis of the globe: that of c, and that of cos(2d).)
+  float e = 2.0 * h * cos(d) * c, n = -2.0 * c * (s * (y * r + s) + h * h);
+  return vec3(u_globeAt.x * n + u_globeAt.y * e, 2.0 * c * u_globeCenter.w * q, u_globeAt.y * n - u_globeAt.x * e);
 }
 vec3 toSphere(vec2 t) { return u_globeCenter.xyz + toOffset(t); }
 // The offset o at the height h in meters.
@@ -463,9 +466,14 @@ vec3 lifted(vec3 o, float h) { return o + (u_globeCenter.xyz + o) * (h / 6371008
 // f is the Mercator position in clip space, s the point on the sphere from the map center (toOffset).
 vec4 mixClip(vec4 f, vec3 s, bool pole) {
   vec4 g = u_globe * vec4(s, 1.0);
-  // (1.5: a high point stays behind the near plane. The ground has 1 at most, below the camera.)
-  g.z = (1.0 - min(dot(s, u_horizon.xyz) + u_horizon.w, 1.5)) * g.w;
-  if (u_globeness >= 1.0) return g;
+  float side = dot(s, u_horizon.xyz) + u_horizon.w;
+  // The GPU cuts the ground past the horizon where z > w. w minus a share of \`side\` is linear in the position, so the cut
+  // is right in a large triangle that goes behind the camera too: with a product of \`side\` and w, as below, such a triangle
+  // of a \`fill\` lost the ground near the camera from zoom 19 at a pitch. The share is a tenth of the near plane of the
+  // buildings, so that the ground below the camera and a high point (whose \`side\` is above 1) stay behind the near plane.
+  if (u_globeness >= 1.0) { g.z = g.w - 0.1 * u_globeAt.w * side; return g; }
+  // (In the change to Mercator, the formula of globeComputeClippingZ of MapLibre GL JS.)
+  g.z = (1.0 - min(side, 0.5)) * g.w;
   vec4 r = vec4(mix(f.xy, g.xy, u_globeness), mix(0.0, g.z, clamp((u_globeness - 0.2) / 0.8, 0.0, 1.0)), mix(f.w, g.w, u_globeness));
   // The caps at the poles show only in the last 2 percent of the change to the globe.
   if (pole && u_globeness < 0.98) r.z = 2.0 * r.w;
@@ -489,8 +497,9 @@ vec4 toClipTurn(vec2 t, vec2 o, float h) {
 // every point the same depth; here the depth grows with the distance w (in pixels) as in a projection with no far
 // plane, whose near plane comes from \`near\` of GlobeFrame. The far side of the globe is hidden by horizonSide3: it is
 // below zero for a point that the sphere hides.
+vec3 lastOffset;
 vec4 toClip3D(vec2 t, float h) {
-  vec4 g = u_globe * vec4(lifted(toOffset(t), h), 1.0);
+  vec4 g = u_globe * vec4(lifted(lastOffset = toOffset(t), h), 1.0);
   g.z = g.w - u_globeAt.w;
   if (u_globeness >= 1.0) return g;
   vec4 r = mix(u_matrix * vec4(unpole(t), h, 1.0), g, u_globeness);
@@ -499,6 +508,8 @@ vec4 toClip3D(vec2 t, float h) {
   return r;
 }
 float horizonSide(vec2 t) { return dot(toOffset(t), u_horizon.xyz) + u_horizon.w; }
+// The same for the point of the last toClip3D, which 3D terrain needs too.
+#define horizonSideLast(t) (dot(lastOffset, u_horizon.xyz) + u_horizon.w)
 // The same for the point h meters above t, which the sphere hides when it is behind the plane of the horizon and inside
 // the cone of the lines from the camera that touch the sphere: a roof can stand above the horizon while its ground is
 // behind it (MapLibre GL JS clips no buildings at the horizon). The camera is n / -w.

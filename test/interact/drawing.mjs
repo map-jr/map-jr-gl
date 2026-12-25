@@ -54,10 +54,10 @@ export default async function drawing({page, mode}) {
                 const ml = lib === 'ml', mod = await import(ml ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
                 if (ml) mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
                 const el = window.fog5190El = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:400px;z-index:1000;background:#fff'}));
-                const {globe, wide, bare, model, later, ...camera} = view, [lng, lat] = camera.center, u = 90 / 2 ** camera.zoom;
+                const {globe, wide, bare, model, later, world, ...camera} = view, [lng, lat] = camera.center, u = 90 / 2 ** camera.zoom;
                 const square = (x, y, w) => ({type: 'geojson', data: {type: 'Polygon', coordinates: [[[x, y], [x + w, y], [x + w, y + w], [x, y + w], [x, y]]]}});
                 const style = {version: 8, ...globe && {projection: {type: globe}}, sky: {'sky-color': '#199ef3', 'horizon-color': '#f0f8ff', 'fog-color': '#ff8800', 'fog-ground-blend': fog ? 0.2 : 1, 'horizon-fog-blend': 0.6},
-                    sources: {tower: square(lng - u / 2, lat + u, u / 2), field: wide ? square(lng - 80 * u, lat - 80 * u, 160 * u) : square(lng + u / 2, lat, u)}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#cfe8c0'}},
+                    sources: {tower: square(lng - u / 2, lat + u, u / 2), field: wide ? square(lng - 80 * u, lat - 80 * u, 160 * u) : world ? {type: 'geojson', maxzoom: 14, data: {type: 'Polygon', coordinates: [[[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]]]}} : square(lng + u / 2, lat, u)}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#cfe8c0'}},
                         {id: 'tower', type: 'fill-extrusion', source: 'tower', paint: {'fill-extrusion-color': '#8844cc', 'fill-extrusion-height': u * 111000}}, {id: 'field', type: 'fill', source: 'field', paint: {'fill-color': '#4a8f4a'}}].slice(0, bare ? 1 : 3)};
                 const map = window.fog5190 = new mod.Map({container: el, style, attributionControl: false, maxPitch: 85, ...ml ? {} : {renderer}, ...camera});
                 const settled = () => new Promise(r => { map.once('idle', () => r(true)); setTimeout(() => r(false), 30000); });
@@ -150,9 +150,17 @@ export default async function drawing({page, mode}) {
                 const view = {center: [8.5417, 47.3769], zoom, pitch, globe: 'vertical-perspective'}, ours = await fogShot('mjr', view, false), ml = await fogShot('ml', view, false);
                 (fogs.high ??= []).push({zoom, pitch, mjr: building(ours), ml: building(ml), off: apart(ours, ml)});
             }
+            // A `fill` of the world covers the ground near the camera, in triangles much larger than the view that go behind the camera.
+            const filled = pixels => { let n = 0; for (let i = 0; i < pixels.length; i += 4) if (pixels[i] < 90 && pixels[i + 1] > 120 && pixels[i + 2] < 90) n++; return n; };
+            for (const [zoom, pitch] of [[20, 85], [22, 60], [22, 85]]) {
+                const view = {center: [8.5417, 47.3769], zoom, pitch, globe: 'vertical-perspective', world: true};
+                (fogs.large ??= []).push({zoom, pitch, mjr: filled(await fogShot('mjr', view, false)), ml: filled(await fogShot('ml', view, false))});
+            }
         } catch (e) { fogs.error = String(e); }
         check(`[${mode}] vertical-perspective: buildings and fills at zoom 16 to 20 are drawn as in MapLibre GL JS (#5224, #5219)`,
             !fogs.error && fogs.high.every(v => v.ml > 500 && Math.abs(v.mjr - v.ml) < v.ml * 0.02 && v.off < 0.5), JSON.stringify(fogs.error ?? fogs.high));
+        check(`[${mode}] vertical-perspective: a large fill covers the ground at zoom 20 and 22 and a high pitch (#5219)`,
+            !fogs.error && fogs.large.every(v => v.ml > 100000 && Math.abs(v.mjr - v.ml) < v.ml * 0.01), JSON.stringify(fogs.error ?? fogs.large));
         check(`[${mode}] vertical-perspective: the background covers the ground at zoom 16 to 20 and a high pitch (#5223)`,
             !fogs.error && fogs.ground.every(off => off.mjr < 1), JSON.stringify(fogs.error ?? fogs.ground));
         check(`[${mode}] sky: the fog without 3D terrain, flat and on the globe, is that of MapLibre GL JS (#5190)`,
