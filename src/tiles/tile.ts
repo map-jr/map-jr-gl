@@ -93,11 +93,8 @@ export interface Batch {
     sharp?: number;
     /** Lines with dashes, a gradient or an image: the vertices keep their distance along the line (see `LINE_THIN`). */
     dist?: boolean;
-    /**
-     * Lines with a `line-offset`, whose vertices need more than those of other lines: 1 when a feature is a polygon (the two
-     * ends of a ring then have the join of its first corner), 2 when the line has dashes (see `gain` of the vertices).
-     */
-    moved?: number;
+    /** Lines with dashes and a `line-offset`: each vertex has its `gain`. */
+    moved?: boolean;
     /** Lines of a tile that is shown deeper than its zoom: into how many tiles a side MapLibre GL JS cuts it (see `slices`). */
     slices?: number;
     /**
@@ -688,7 +685,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             if (stroke1?.some((c, i) => c !== stroke[i])) batch.stroke1 = Uint8Array.from(stroke1);
             interleaveFeat(batch, feats);
             if (extrude) { batch.height = Float32Array.from(heights); batch.base = Float32Array.from(bases); batch.lift = lift || undefined; if (ddRoof) batch.roof = Uint8Array.from(roofColors); if (shaped) { batch.shape = Uint8Array.from(shapes); batch.dir = Float32Array.from(dirs); batch.rh = Float32Array.from(rhs); batch.upm = roofs.code!.units(1, geo.tile!); batch.hulls = outlines; } if (round > 0) batch.smooth = true; if (names || p.pattern.zoom || p.pattern.eval(zs)) batch.ed = true; }
-            if (line) { batch.cap = p.cap.eval(zs); batch.join = p.join.eval(zs); batch.miterLimit = p.miterLimit.eval(zs); batch.roundLimit = p.roundLimit.eval(zs); batch.sharp = ov > 16 ? 0 : 15 * EXTENT / 512 / ov; if (slices > 1) batch.slices = slices; const dashed = (L.paint['line-dasharray'] ?? 'null') !== 'null', image = names || p.pattern.zoom || p.pattern.eval(zs); if (dashed || ramp || image) batch.dist = true; if (JSON.parse(L.paint['line-offset'] ?? '0')) batch.moved = dashed && !image ? 2 : batch.closed && 1; }
+            if (line) { batch.cap = p.cap.eval(zs); batch.join = p.join.eval(zs); batch.miterLimit = p.miterLimit.eval(zs); batch.roundLimit = p.roundLimit.eval(zs); batch.sharp = ov > 16 ? 0 : 15 * EXTENT / 512 / ov; if (slices > 1) batch.slices = slices; const dashed = (L.paint['line-dasharray'] ?? 'null') !== 'null', image = names || p.pattern.zoom || p.pattern.eval(zs); if (dashed || ramp || image) batch.dist = true; if (dashed && !image && JSON.parse(L.paint['line-offset'] ?? '0')) batch.moved = true; }
             if (ddEdge) batch.edge = Uint8Array.from(edge);
             if (edge1?.some((c, i) => c !== edge[i])) batch.edge1 = Uint8Array.from(edge1);
             if (L.type === 'fill') { batch.outline = p.outline.dd || !!L.outlined && p.outline.eval(zs)[3] > 0; batch.antialias = p.antialias.eval(zs) !== false; }
@@ -1426,19 +1423,10 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
     // (A line with heights: the height of the point that `walk` is at, and the height of each vertex.)
     const heights = b.geom.heights;
     let h = 0, hv = new Float32Array(heights ? feats.length : 0);
-    // (`gain`: the number of `gains` at the pair that `walk` makes, in an array so that a change makes no new object.)
-    const gain = b.moved === 2 ? new Float64Array(1) : undefined, wide = !!(heights || gain);
-    let gains = new Float32Array(gain ? feats.length : 0);
-    const extras = () => {
-        if (heights) { if (count === hv.length) { const more = new Float32Array(hv.length * 2); more.set(hv); hv = more; } hv[count] = h; }
-        if (gain) {
-            if (count === gains.length) { const more = new Float32Array(gains.length * 2); more.set(gains); gains = more; }
-            // (A line with a gradient is measured in parts of the whole line, so its gain is too.)
-            gains[count] = gain[0] * (b.progress ? (b.progress[f * 2 + 1] - b.progress[f * 2]) * 16383.5 / ringLength : 1);
-        }
-    };
+    // (For `gainsOf`: the first vertex of each line, and the units of its distances in a tile unit.)
+    const lines: number[] = [];
     const vert = (x: number, y: number, nx: number, ny: number, side: number, dist: number) => {
-        if (wide) extras();
+        if (heights) { if (count === hv.length) { const more = new Float32Array(hv.length * 2); more.set(hv); hv = more; } hv[count] = h; }
         if (b.progress) {
             // The place along the whole line goes in the color's red, green and blue bytes, as one 24-bit number, so that
             // the steps of a `step` gradient a millionth of the line apart stay apart (#1808).
@@ -1538,16 +1526,15 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
     /** Tessellates the line through the `n` points of (xs, ys), whose distance starts at `d0`, with the cap `capA` at its start and `capB` at its end. */
     const walk = (xs: ArrayLike<number>, ys: ArrayLike<number>, n: number, d0: number, capA?: string, capB?: string, hs?: ArrayLike<number>) => {
         if (b.progress) { ringLength = 0; for (let i = 0; i < n - 1; i++) ringLength += hypot(xs[i + 1] - xs[i], ys[i + 1] - ys[i]) / 2; }
+        // (A line with a gradient is measured in parts of the whole line.)
+        if (b.moved) lines.push(count, b.progress ? (b.progress[f * 2 + 1] - b.progress[f * 2]) * 16383.5 / ringLength : 1);
         // As in MapLibre GL JS, the dashes of a polygon ring start with the length of its closing segment counted.
         last = -1; mid1 = mid2 = -1;
         let dist = closed ? hypot(xs[n - 1] - xs[n - 2], ys[n - 1] - ys[n - 2]) / 2 : d0, pdx = 0, pdy = 0, plen = 0;
-        // A ring that `line-offset` moves has the join of its first corner at its start and at its end, as in MapLibre GL
-        // JS: its two ends would otherwise move apart. The segment before the start is the last, and after the end the first.
-        const ring = closed && !!b.moved;
-        // (`xs[n]` is the point after the end.)
-        if (ring) { plen = dist; pdx = (xs[n - 1] - xs[n - 2]) / plen / 2; pdy = (ys[n - 1] - ys[n - 2]) / plen / 2; }
-        if (gain) gain[0] = 0;
-        for (let i = 0, end = ring ? n : n - 1; i < end; i++) {
+        // As in MapLibre GL JS, a ring has the join of its first corner at its start and at its end. The segment before the
+        // start is the last, and the one after the end is the first (`xs[n]` is its other point).
+        if (closed) { plen = dist; pdx = (xs[n - 1] - xs[n - 2]) / plen / 2; pdy = (ys[n - 1] - ys[n - 2]) / plen / 2; }
+        for (let i = 0, end = closed ? n : n - 1; i < end; i++) {
             // (A group of `cellsOf`: the triangles of LINE_GROUP segments, whose vertices are at the points from
             // the one before the first segment to the one after the last, or on the segments between them.)
             if (groups && i % LINE_GROUP === 0) {
@@ -1559,7 +1546,7 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
             if (hs) h = hs[i];
             const x = xs[i], y = ys[i], ex = xs[i + 1] - x, ey = ys[i + 1] - y, len2 = hypot(ex, ey), len = len2 / 2;
             const dx = ex / len2, dy = ey / len2, nx = -dy, ny = dx;
-            if (i === 0 && !ring) {
+            if (i === 0 && !closed) {
                 const square = capA === 'square';
                 pair(dist, x, y, nx, ny, square ? -dx : 0, square ? -dy : 0);
                 if (capA === 'round') fan(x, y, Math.atan2(ny, nx), Math.PI, dist, nx, ny, mid1 = vert(x, y, nx, ny, 0, dist), last, last + 1);
@@ -1570,21 +1557,13 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
                 // segment, 15 pixels from the corner, so that the join bends the dashes only near the corner.
                 // (MapLibre rounds the step to whole units of its tiles, which are the halves of a unit here.)
                 const sharp = cos < COS_SHARP && b.sharp ? b.sharp : 0;
-                // (`along`: how far the offset moves the corner along the segment before it, and back along the one after
-                // it, for each unit; `c`: the same for the pairs near it. A miter from 3 to 8 eases both to 0.)
-                let along = 0, c = 0, ease = 0;
-                if (sharp || gain) {
-                    along = ml ? (nx * pdx + ny * pdy) / ml * Math.min(1 / cos, 2) : 0;
-                    ease = Math.min(1, Math.max(0, (1 / cos - 3) / 5));
-                    c = Math.max(-SQRT3, Math.min(SQRT3, along)) * (1 - ease);
-                    if (cos < minCos && cos < 0.5) along *= 1 - ease;
+                // (`c`: how far the offset moves the corner along the segment before it, and back along the one after it, for
+                // each unit of the offset. The pairs near the corner move as far. A miter from 3 to 8 eases that to 0.)
+                let c = 0;
+                if (sharp) {
+                    if (cos > 0.125) c = Math.max(-SQRT3, Math.min(SQRT3, (nx * pdx + ny * pdy) / ml / cos)) * Math.min(1, (8 - 1 / cos) / 5);
+                    if (i && plen > 2 * sharp) near(dist - sharp, x - Math.round(pdx * sharp * 2), y - Math.round(pdy * sharp * 2), pnx, pny, c);
                 }
-                if (sharp && i && plen > 2 * sharp) {
-                    dist -= sharp; if (gain) gain[0] += c;
-                    near(dist, x - Math.round(pdx * sharp * 2), y - Math.round(pdy * sharp * 2), pnx, pny, c);
-                    dist += sharp; if (gain) gain[0] -= c;
-                }
-                if (gain && i) gain[0] += along;
                 if (cos >= minCos) pair(dist, x, y, mx / (ml * cos), my / (ml * cos));
                 else if (!round && cos < 0.5) {
                     // A miter or bevel join that turns more than 120 degrees is a "flipbevel", as in MapLibre GL JS:
@@ -1595,10 +1574,8 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
                     // eases that to the normal of each pair (offsetFallback of MapLibre). The side stores the ease
                     // e as 15872 ± (1 + 510 e), its sign saying which way the bisector lies: see the shader of src/engine/gl.ts.
                     const e = Math.min(1, Math.max(0, (1 / cos - 3) / 5)), k = 1 + Math.round(e * 510);
-                    if (gain && i) gain[0] += e * (fx * pdx + fy * pdy);
                     flip(dist, x, y, fx, fy, mx, my, k);
                     flip(dist, x, y, -fx, -fy, mx, my, k);
-                    if (gain) gain[0] += e * (fx * dx + fy * dy);
                 } else {
                     // Two pairs at the corner give a bevel; a fan on the outer side rounds it off. As in MapLibre GL
                     // JS, a corner of up to 120 degrees moves the inner vertices to where the inner edges meet, so
@@ -1622,16 +1599,11 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
                     if (blunt) movedPair(dist, x, y, nx, ny, o2x, o2y); else pair(dist, x, y, nx, ny, dx * back, dy * back, -outer, -back);
                 }
                 if (i === n - 1) break;
-                if (gain) gain[0] += along;
-                if (sharp && len > 2 * sharp) {
-                    dist += sharp; if (gain) gain[0] -= c;
-                    near(dist, x + Math.round(dx * sharp * 2), y + Math.round(dy * sharp * 2), nx, ny, -c);
-                    dist -= sharp; if (gain) gain[0] += c;
-                }
+                if (sharp && len > 2 * sharp) near(dist + sharp, x + Math.round(dx * sharp * 2), y + Math.round(dy * sharp * 2), nx, ny, -c);
             }
             dist += len;
             pdx = dx; pdy = dy; plen = len;
-            if (i === n - 2 && !ring) {
+            if (i === n - 2 && !closed) {
                 if (hs) h = hs[n - 1];
                 const px = xs[n - 1], py = ys[n - 1], square = capB === 'square';
                 const centre = capB === 'round' ? mid2 = vert(px, py, nx, ny, 0, dist) : -1;
@@ -1666,7 +1638,28 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
     }
     if (!used) return null;
     const vf = feats.subarray(0, count), each = <T extends Uint8Array | Float32Array>(a?: T) => perVertex(a, vf, featEnds.length);
-    return {type: 'line', v: new Uint8Array(packed.slice(0, count * LINE_VERTEX)), idx: idx.slice(0, used), h: heights ? hv.slice(0, count) : undefined, gain: gain && gains.slice(0, count), color: b.progress ? color.slice(0, count * 4) : each(b.color), color1: b.progress ? b.color1 && color1.slice(0, count * 4) : each(b.color1), width: each(b.width), width1: each(b.width1), feat: each(b.feat), featMask: b.featMask, most: b.most, pi: each(b.pi)};
+    return {type: 'line', v: new Uint8Array(packed.slice(0, count * LINE_VERTEX)), idx: idx.slice(0, used), h: heights ? hv.slice(0, count) : undefined, gain: b.moved ? gainsOf(view, count, lines) : undefined, color: b.progress ? color.slice(0, count * 4) : each(b.color), color1: b.progress ? b.color1 && color1.slice(0, count * 4) : each(b.color1), width: each(b.width), width1: each(b.width1), feat: each(b.feat), featMask: b.featMask, most: b.most, pi: each(b.pi)};
+}
+
+/**
+ * `gain` of the `count` vertices of `v`; `lines` has the first vertex of each line and the units of its distances in a tile
+ * unit. A segment gets longer by how much further the offset moves its end along it than its start. The vectors are read back
+ * from the vertices, as MapLibre GL JS does (`addOffsetDistances`), so that other lines do no work for them.
+ */
+function gainsOf(v: DataView, count: number, lines: number[]) {
+    const out = new Float32Array(count);
+    for (let i = 0, l = 0, g = 0, scale = 1, x = 0, y = 0, ox = 0, oy = 0; i < count; i++) {
+        const o = i * LINE_VERTEX, at = (j: number) => v.getInt16(o + j * 2, true), px = at(0), py = at(1), nx = at(2) / LINE_NORMAL, ny = at(3) / LINE_NORMAL, side = at(4), s = Math.abs(side);
+        // (`k` and `c` as in the shader of a line, src/engine/gl.ts.)
+        let k = 2 / Math.max(hypot(nx, ny), 2), c = 0;
+        if (s > 15360 && s < 16384) { const u = s - 15872; k = (Math.abs(u) - 1) / 510; c = Math.sign(u) * (1 - k) * 2 / hypot(nx, ny); } else if (s > 1 && s < 16384) c = (s - 2) / 4096 - 2;
+        if (side < 0) k = -k;
+        const qx = nx * k + ny * c, qy = ny * k - nx * c, dx = px - x, dy = py - y;
+        if (i === lines[l]) { g = 0; scale = lines[l + 1]; l += 2; } else if (dx || dy) g += ((qx - ox) * dx + (qy - oy) * dy) / hypot(dx, dy);
+        out[i] = g * scale;
+        x = px; y = py; ox = qx; oy = qy;
+    }
+    return out;
 }
 
 /** The floats of one cell of `GLBatch.cells`, and the floats before the first cell. */

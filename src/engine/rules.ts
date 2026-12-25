@@ -14,8 +14,8 @@ export function layerRules(l: any, keep: boolean = l.keep): unknown[] {
             : /^icon-halo-(width|color)$/.test(k) ? [[k, !!v]]
             // (Only the vertices of a line with dashes have the distance along the line. Which dashes they are is for the shader. `buildTile` has the same test.)
             : k === 'line-dasharray' ? v != null ? [[k, 1]] : []
-            // (A ring or a dashed line that has an offset has other vertices than one without: `Batch.moved`. The offset itself is for the shader.)
-            : k === 'line-offset' ? v ? [[k, 1]] : []
+            // (Only the vertices of a line with dashes and an offset have `Batch.moved`. The offset itself is for the shader.)
+            : k === 'line-offset' ? v && l.paint['line-dasharray'] != null ? [[k, 1]] : []
             // (The shader scales a roof height above 0, as `_handleOverridablePaintPropertyUpdate` of the draft of MapLibre GL JS
             // does: a change from or to 0, or between set and unset, builds the tiles again.)
             : k === 'fill-extrusion-roof-height' ? [[k, typeof v !== 'number' || v > 0]] : []);
