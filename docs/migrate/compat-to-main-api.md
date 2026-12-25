@@ -199,4 +199,5 @@ Keep the compat entry for a map that needs one of these:
 - a wrapper that imports `maplibre-gl`
 
 Plugins for MapLibre GL JS also work with the main API, and a plugin can add a layer with `type: 'custom'`. See
-[Use deck.gl and other plugins](../examples/plugins.md) to add one.
+[Use deck.gl and other plugins](../examples/plugins.md) and
+[Show a 3D model with three.js](../examples/three.md) to add one.

@@ -1,6 +1,9 @@
 // The checks of GeolocateControl, the members that wrappers read, locale, FullscreenControl. test/interact.mjs runs
 // them in each renderer, on the page of the demo (see docs/development.md).
+import {readFileSync} from 'node:fs';
 import {check} from './setup.mjs';
+
+const versionOf = file => JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8')).version;
 
 export default async function compatControls({page, mode}) {
     // #4924: the links of the attribution have no underline in the compat entry (as in MapLibre GL JS), and the main API keeps its underline.
@@ -40,6 +43,56 @@ export default async function compatControls({page, mode}) {
         await page.evaluate(() => window.end5403());
         check('[main] maplibre-compat: the icon of a plugin button from a rule with one class shows at rest and under the pointer (#5403)',
             [rest, hover, dark].every(l => l.startsWith('true,no-repeat,70%')) && rest.endsWith('rgba(0, 0, 0, 0)') && new Set([rest, hover, dark]).size === 3, JSON.stringify({rest, hover, dark}));
+    }
+    // #5447: an element with the classes of MapLibre GL JS that the app puts into a corner itself is styled and takes clicks.
+    if (mode === 'main') {
+        const own = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:9'}));
+            const m = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, style: {version: 8, sources: {}, layers: []}});
+            const d = Object.assign(document.createElement('div'), {className: 'maplibregl-ctrl maplibregl-ctrl-group', innerHTML: '<button type="button">+</button>'});
+            el.querySelector('.maplibregl-ctrl-top-right').append('text', d);
+            await new Promise(r => requestAnimationFrame(r));
+            const s = getComputedStyle(d), b = d.firstChild.getBoundingClientRect(), hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2) === d.firstChild;
+            const out = {pointer: s.pointerEvents, background: s.backgroundColor, size: [b.width, b.height].join(), hit};
+            m.remove(); el.remove();
+            return out;
+        });
+        check('[main] maplibre-compat: an element that the app puts into a corner itself has the style of a control and takes clicks (#5447)',
+            own.pointer === 'auto' && own.background === 'rgb(255, 255, 255)' && own.size === '32,32' && own.hit, JSON.stringify(own));
+    }
+    // #5455: the line height in a map of the compat entry is 20 px, as in MapLibre GL JS, also with a reset of the page. The scale, the
+    // attribution and a map of the main API with a plugin keep theirs.
+    if (mode === 'main') {
+        const lines = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), ml = await import('/ml/maplibre-gl.mjs'), {createMap} = await import('/dist/map-jr-gl.js');
+            ml.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const mlCss = document.head.appendChild(Object.assign(document.createElement('link'), {rel: 'stylesheet', href: '/ml/maplibre-gl.css'}));
+            await new Promise(r => { mlCss.onload = r; });
+            const style = {version: 8, sources: {}, layers: []}, html = 'one<br>two<br>three', out = {};
+            const box = () => document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+            const height = el => el.querySelector('.maplibregl-popup-content').offsetHeight, line = el => getComputedStyle(el).lineHeight;
+            const theirs = box(), t = new ml.Map({container: theirs, style, center: [0, 0], zoom: 2});
+            new ml.Popup().setLngLat([0, 0]).setHTML(html).addTo(t);
+            out.maplibre = height(theirs);
+            t.remove(); theirs.remove(); mlCss.remove();
+            const el = box(), m = new mod.Map({container: el, renderer: 'main', style, center: [0, 0], zoom: 2, attributionControl: {compact: false, customAttribution: 'credit'}});
+            m.addControl(new mod.ScaleControl(), 'bottom-left');
+            new mod.Popup().setLngLat([0, 0]).setHTML(html).addTo(m);
+            await new Promise(r => m.once('load', r));
+            out.ours = height(el);
+            const reset = document.head.appendChild(Object.assign(document.createElement('style'), {textContent: 'div{line-height:1}'}));
+            out.reset = line(el);
+            reset.remove();
+            out.own = [line(el.querySelector('.maplibregl-ctrl-scale')), line(el.querySelector('.maplibregl-ctrl-attrib'))].join();
+            m.remove(); el.remove();
+            const main = box(), h = createMap(main, {renderer: 'main', style, plugins: [mod.plugin(() => {})]});
+            out.main = [main.classList.contains('maplibregl-map'), line(main)].join();
+            h.destroy(); main.remove();
+            return out;
+        });
+        check('[main] maplibre-compat: a popup with three lines has the height of MapLibre GL JS, and the scale, the attribution and the main API keep their line height (#5455)',
+            lines.maplibre === 90 && lines.ours === 90 && lines.reset === '20px' && lines.own === '13px,16.8px' && lines.main === 'true,15.6px', JSON.stringify(lines));
     }
     // GeolocateControl is an event emitter, as react-map-gl 8 expects (#194), with a mocked navigator.geolocation.
     if (mode === 'main') {
@@ -82,9 +135,66 @@ export default async function compatControls({page, mode}) {
             if (real) delete navigator.geolocation;
             return {notAdded, triggered, events, onMap, warnings};
         });
-        check('[main] maplibre-compat: GeolocateControl has on/once/trigger() and fires geolocate, error and outofmaxbounds on itself, and does not warn for showAccuracyCircle (#1721)',
-            geo.notAdded === false && geo.triggered === true && geo.events.join() === 'geolocate:true,error:true,outofmaxbounds:true,geolocate:true,off,geolocate:true' && geo.onMap.join() === 'geolocate,error,geolocate,geolocate'
+        check('[main] maplibre-compat: GeolocateControl has on/once/trigger() and fires geolocate, error and outofmaxbounds on itself, fires no error on the map (#5456), and does not warn for showAccuracyCircle (#1721)',
+            geo.notAdded === false && geo.triggered === true && geo.events.join() === 'geolocate:true,error:true,outofmaxbounds:true,geolocate:true,off,geolocate:true' && geo.onMap.join() === 'geolocate,geolocate,geolocate'
             && geo.warnings.length === 0, JSON.stringify(geo));
+        // `onError` of the main API gets a denied location, which the compat entry fires on the control only (#5456).
+        const denied = await page.evaluate(async () => {
+            const {createMap} = await import('/dist/map-jr-gl.js'), {geolocate} = await import('/dist/controls.js');
+            const real = Object.getOwnPropertyDescriptor(Navigator.prototype, 'geolocation'), errors = [];
+            Object.defineProperty(navigator, 'geolocation', {configurable: true, value: {getCurrentPosition: (ok, fail) => setTimeout(() => fail(errors.length ? {code: 2, message: ''} : {code: 1, message: 'denied'}), 0)}});
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const map = createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, renderer: 'main', attribution: false, controls: [geolocate()], onError: e => errors.push([e.message, e.cause?.code])});
+            for (let i = 0; i < 100 && !el.querySelector('.map-jr-ctrl-geolocate'); i++) await new Promise(r => setTimeout(r, 50));
+            // (The second click: no position, and a browser that gives no message for it, #5321.)
+            for (const n of [1, 2]) {
+                el.querySelector('.map-jr-ctrl-geolocate')?.click();
+                for (let i = 0; i < 100 && errors.length < n; i++) await new Promise(r => setTimeout(r, 20));
+            }
+            map.destroy(); el.remove();
+            if (real) delete navigator.geolocation;
+            return errors;
+        });
+        check('[main] geolocate() of the main API: a denied location goes to onError (#5456), with the error of the browser as its cause, and never with an empty message (#5321)',
+            denied.length === 2 && denied[0].join() === 'denied,1' && /^\[map-jr-gl\] E95321 /.test(denied[1][0]) && denied[1][1] === 2, JSON.stringify(denied));
+        // Without `trackUserLocation`, the position of a click shows the dot and the accuracy circle, as in MapLibre GL JS (#5446).
+        const once = {};
+        for (const lib of ['ml', 'jr']) once[lib] = await page.evaluate(async lib => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const real = Object.getOwnPropertyDescriptor(Navigator.prototype, 'geolocation'), out = {};
+            let answer = ok => ok({coords: {longitude: 3, latitude: 50, accuracy: 300}, timestamp: 1});
+            Object.defineProperty(navigator, 'geolocation', {configurable: true, value: {getCurrentPosition: (ok, fail) => setTimeout(() => answer(ok, fail), 0)}});
+            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]};
+            for (const [name, options] of [['default', {}], ['no circle', {showAccuracyCircle: false}], ['no dot', {showUserLocation: false}]]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+                const m = new mod.Map({container: el, ...(lib === 'jr' ? {renderer: 'main'} : {}), center: [0, 0], zoom: 2, style}), count = () => ['dot', 'accuracy-circle'].map(k => el.querySelectorAll('.maplibregl-user-location-' + k).length).join();
+                const gc = new mod.GeolocateControl({...options, fitBoundsOptions: {maxZoom: 15, duration: 0}});
+                m.addControl(gc);
+                await new Promise(r => m.once('load', r));
+                const wait = async want => { for (let i = 0; i < 40 && count() !== want; i++) await new Promise(r => setTimeout(r, 25)); return count(); };
+                answer = ok => ok({coords: {longitude: 3, latitude: 50, accuracy: 300}, timestamp: 1});
+                gc.trigger();
+                out[name] = [await wait(name === 'default' ? '1,1' : name === 'no circle' ? '1,0' : 'none')];
+                if (name === 'default') {
+                    const c = m.getCanvasContainer().getBoundingClientRect(), d = el.querySelector('.maplibregl-user-location-dot').getBoundingClientRect();
+                    out.middle = [d.left + d.width / 2 - c.left, d.top + d.height / 2 - c.top].map(Math.round).join();
+                    answer = (ok, fail) => fail({code: 2, message: 'unavailable'});
+                    gc.trigger(); await new Promise(r => setTimeout(r, 200));
+                    out.stale = !!el.querySelector('.maplibregl-user-location-dot-stale');
+                    m.setMaxBounds([[-5, -5], [5, 5]]); answer = ok => ok({coords: {longitude: 50, latitude: 50, accuracy: 300}, timestamp: 2});
+                    gc.trigger(); out[name].push(await wait('0,0'));
+                }
+                m.removeControl(gc); await new Promise(r => setTimeout(r, 50)); out[name].push(count());
+                m.remove(); el.remove();
+            }
+            if (real) delete navigator.geolocation;
+            return out;
+        }, lib);
+        check('[main] maplibre-compat: GeolocateControl without trackUserLocation shows the dot and the accuracy circle at the position, as MapLibre GL JS does (#5446)',
+            // (MapLibre GL JS keeps an element with no size for a circle that is off, so only the default options are compared.)
+            once.jr.default.join(' ') === '1,1 0,0 0,0' && once.ml.default.join(' ') === once.jr.default.join(' ') && once.jr.stale && once.ml.stale && once.jr.middle === '150,100'
+            && once.jr['no circle'].join(' ') === '1,0 0,0' && once.jr['no dot'].join(' ') === '0,0 0,0', JSON.stringify(once));
         // Without `zoom`, the control fits the position with fitBounds and all of fitBoundsOptions: maxZoom and padding (#677, #1722).
         const fit = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
@@ -242,7 +352,7 @@ export default async function compatControls({page, mode}) {
             set(el); set(null); delete document.fullscreenElement;
             const p = mod.Point.convert([3, 4]);
             const out = {sameMap: mod.MapLibreMap === mod.Map && mod.default.MapLibreMap === mod.Map && mod.default.Point === mod.Point, before: before === undefined, map: marker._map === m, lngLat: marker._lngLat.toArray().join(),
-                controls: m._controls.map(c => c.constructor.name).join(), controlFc: m._controls.includes(fc) && !m._controls.includes(nav), version: m.version === mod.getVersion(), events: events.join(),
+                controls: m._controls.map(c => c.constructor.name).join(), controlFc: m._controls.includes(fc) && !m._controls.includes(nav), version: m.version === mod.getVersion() && [m.version, mod.libraryVersion].join(), events: events.join(),
                 point: [p.mag(), p.add({x: 1, y: 1}).x, p.sub(new mod.Point(1, 1)).y, p.mult(2).x, p.div(2).y, p.dist({x: 0, y: 0}), p.equals(p.clone()), p.round().x].join()};
             m.remove(); el.remove();
             return out;
@@ -250,6 +360,9 @@ export default async function compatControls({page, mode}) {
         check('[main] maplibre-compat: Marker._map/_lngLat, Map._controls/version, FullscreenControl events, Point and MapLibreMap exist (#254)',
             r.sameMap && r.before && r.map && r.lngLat === '3,4' && r.controlFc && r.version && r.events === 'start:true,end'
             && r.point === '5,4,3,6,2,5,true,3', JSON.stringify(r));
+        // `map.version` and `getVersion()` give the version of MapLibre GL JS that the entry follows, which plugins compare, and `libraryVersion` that of this library (#5405).
+        const versions = [versionOf('../../node_modules/maplibre-gl/package.json'), versionOf('../../package.json')].join();
+        check('[main] maplibre-compat: map.version and getVersion() are the version of the installed maplibre-gl, and libraryVersion is the version of this library (#5405)', r.version === versions, `${r.version} against ${versions}`);
     }
     if (mode === 'main') {
         // #42: the option `locale` of the compat entry names the controls and the hint of cooperativeGestures with the

@@ -12,7 +12,7 @@ export const BASELINE = 0.38;
 import {cssFamilies, startsGeneric, fontKey, splitFontKey} from '../style/resolve.ts';
 import {Pbf} from '../tiles/mvt.ts';
 import {pickImage, warnOnce} from '../style/expr.ts';
-import {finalFailure, httpError} from '../tiles/requests.ts';
+import {finalFailure, requestError} from '../tiles/requests.ts';
 import {part} from '../engine/parts.ts';
 
 /** How many times a glyph file whose request failed is requested again (#2951). */
@@ -872,7 +872,7 @@ export class GlyphAtlas extends BaseShaper {
         // With glyph files, the file of the first 256 characters of each font stack is requested now, before the tiles
         // arrive: nearly every label needs it, and otherwise its request would wait for the first placement (#371).
         // (A font stack whose face of `font-faces` covers all of 0-255 needs no such file; #4139.)
-        if (this.glyphsURL) { for (const names of fonts) { const stack = Array.isArray(names) ? names.join(',') : String(names); this.face(stack, 0, 255) ?? this.file(stack, 0); } return; }
+        if (this.glyphsURL) { for (const names of fonts) { const stack = Array.isArray(names) ? names.join(',') : String(names); this.face(stack, 0, 255) ?? this.file(stack, 0, true); } return; }
         const todo = [...new Set(fonts.map(names => this.css(fontKey(names), CANVAS_SCALE)))];
         const next = () => {
             const css = todo.shift();
@@ -960,15 +960,19 @@ export class GlyphAtlas extends BaseShaper {
         for (const name of stack.split(',')) for (const f of this.faces.values()) if (!f.dropped && f.name === name.trim() && f.ranges.some(([a, b]) => code >= a && last <= b)) return !!f.face || 0;
     }
     /** Gives the atlas another URL for the glyph files: the files of the URL before are forgotten. */
-    setGlyphs(url?: string) { this.glyphsURL = url; this.ranges = new Map(); this.clear(); }
+    setGlyphs(url?: string) { this.glyphsURL = url; this.ranges = new Map(); this.early.clear(); this.clear(); }
     fetchGlyphs?: (url: string) => Promise<Response>;
-    /** Called when the request of a glyph file fails: once for each file, at its first failure. */
+    /** Called when the request of a glyph file fails: once for each file, at its first failure, or when a label first needs it (see `early`). */
     onGlyphsError?: (err: Error) => void;
     /** By font stack and range: a glyph file, 0 while it is on its way, null when there is none. */
     private ranges = new Map<string, GlyphFile | 0 | null>();
+    /** The files that `warm` requested and no label needed yet, each with its error when it failed: MapLibre GL JS requests no such file, so its failure is reported when a label needs it (#5465). */
+    private early = new Map<string, Error | null>();
     /** The glyph file of a font stack and range: requested when it is not known yet (0 while it is on its way). */
-    private file(stack: string, code: number) {
-        const range = code >> 8, key = stack + '|' + range, had = this.ranges.get(key);
+    private file(stack: string, code: number, early?: boolean) {
+        const range = code >> 8, key = stack + '|' + range, had = this.ranges.get(key), err = !early && this.early.get(key);
+        if (!early) this.early.delete(key); else if (had === undefined) this.early.set(key, null);
+        if (err) this.onGlyphsError?.(err);
         // (A file that keeps only the glyphs that were used is requested again for another one. The browser often has it in its cache.)
         if (had !== undefined && !(had && had.part && !had.asked.has(code))) return had;
         // (A stack that starts with a generic family has no file: the canvas draws it, as after a file that failed; #5098.)
@@ -1002,10 +1006,13 @@ export class GlyphAtlas extends BaseShaper {
      */
     private load(key: string, url: string, tries: number, had?: GlyphFile) {
         const ranges = this.ranges;
-        this.fetchGlyphs!(url).then(res => { if (!res.ok) throw httpError('glyphs', url, res.status); return res.arrayBuffer(); })
+        // E1163: The request for the resource failed. When a file of `glyphs` gives HTTP 404, the server often does not have
+        // the font that the message names. A layer with no `text-font` asks for "Open Sans Regular" and "Arial Unicode MS
+        // Regular", which many servers do not have: set `text-font` to a font that the other layers of the style use.
+        this.fetchGlyphs!(url).then(res => { if (!res.ok) throw requestError('glyphs', url, `HTTP ${res.status}${res.status == 404 ? `. If the server does not have the font "${key.slice(0, key.lastIndexOf('|'))}", set "text-font" of the layer to a font that it has` : ''}`, undefined, res.status); return res.arrayBuffer(); })
             .then((bytes): GlyphFile => ({glyphs: readGlyphs(new Uint8Array(bytes)), asked: had?.asked ?? new Set(), bytes: bytes.byteLength, read: performance.now()}), err => {
                 if (ranges !== this.ranges) return null;
-                if (!tries) this.onGlyphsError?.(err);
+                if (!tries) if (this.early.has(key)) this.early.set(key, err); else this.onGlyphsError?.(err);
                 if (tries < GLYPH_RETRIES && !finalFailure(err)) setTimeout(() => ranges === this.ranges && this.load(key, url, tries + 1, had), tries < 3 ? 500 * 2 ** tries : 15000);
                 return null;
             }).catch(() => null)

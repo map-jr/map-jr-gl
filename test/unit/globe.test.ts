@@ -161,23 +161,38 @@ test('globe: with 3D terrain, a tile is kept while its ground is on the screen (
     assert.ok(tr.tileCover(0, 22, 512).some(t => t.key === '11/1524/839'));
 });
 
-test('globe: each place of the ground in view has a tile, in wide and tall views at any camera (#5265)', () => {
-    // The pixels of a grid over the screen whose place on the ground has no tile in the cover.
-    const holes = (tr: ReturnType<typeof make>, tileSize = 512, N = 16) => {
-        const keys = new Set(tr.tileCover(0, 14, tileSize).map(t => t.key)), {cam} = globe.frame(tr), m = globe.rays(tr), r = 1 + tr.elevation / 6371008.8, out: string[] = [];
-        for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) {
-            // The ray through the pixel, and whether it meets the ground (off the globe, toMerc gives a point of the horizon).
-            const x = tr.width * i / N, y = tr.height * j / N, d = [0, 1, 2].map(k => m[k] * x + m[3 + k] * y + m[6 + k]);
-            const a = Math.hypot(...d) ** 2, b = d[0] * cam[0] + d[1] * cam[1] + d[2] * cam[2];
-            if (b >= 0 || b * b <= a * (Math.hypot(...cam) ** 2 - r * r)) continue;
-            // (The tiles at the edge of the world go on to the poles.)
-            const place = globe.toMerc(tr, x, y).map(v => Math.min(1 - 1e-9, Math.max(0, v)));
-            let z = 0;
-            while (z <= 14 && !keys.has(`${z}/${place.map(v => Math.floor(v * 2 ** z)).join('/')}`)) z++;
-            if (z > 14) out.push(`${x},${y}`);
-        }
-        return out;
-    };
+/** The pixels of a grid over the screen whose place on the ground, `metres` high, has no tile in the cover. */
+const holes = (tr: ReturnType<typeof make>, tileSize = 512, N = 16, metres = tr.elevation) => {
+    const keys = new Set(tr.tileCover(0, 14, tileSize).map(t => t.key)), {cam} = globe.frame(tr), m = globe.rays(tr), r = 1 + metres / 6371008.8, out: string[] = [];
+    if (Math.hypot(...cam) <= r) return out; // (The camera is under that ground.)
+    for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) {
+        // The ray through the pixel, and whether it meets the ground (off the globe, toMerc gives a point of the horizon).
+        const x = tr.width * i / N, y = tr.height * j / N, d = [0, 1, 2].map(k => m[k] * x + m[3 + k] * y + m[6 + k]);
+        const a = Math.hypot(...d) ** 2, b = d[0] * cam[0] + d[1] * cam[1] + d[2] * cam[2];
+        if (b >= 0 || b * b <= a * (Math.hypot(...cam) ** 2 - r * r)) continue;
+        // (The tiles at the edge of the world go on to the poles.)
+        const place = globe.toMerc(tr, x, y, metres).map(v => Math.min(1 - 1e-9, Math.max(0, v)));
+        let z = 0;
+        while (z <= 14 && !keys.has(`${z}/${place.map(v => Math.floor(v * 2 ** z)).join('/')}`)) z++;
+        if (z > 14) out.push(`${x},${y}`);
+    }
+    return out;
+};
+
+test('globe: the ground in view of a very large map has tiles, of a lower zoom far away, and their count is bounded (#5266)', () => {
+    for (const [w, h, zoom, pitch] of [[3840, 2160, 5.5, 45], [3840, 2160, 9.3, 60], [3840, 2160, 11, 85], [1440, 900, 11.5, 85]]) {
+        const tr = make([10, 47], 0);
+        tr.width = w; tr.height = h; tr.maxPitch = 85;
+        tr.set([10, 47], zoom, 20, pitch);
+        const tiles = tr.tileCover(0, 14, 256, true), deepest = Math.max(...tiles.map(t => t.z));
+        assert.deepEqual(holes(tr, 256, 50), [], `${w}x${h} zoom ${zoom}`);
+        assert.ok(tiles.length <= Math.max(160, 3 * w * h / 256 ** 2), `${tiles.length} tiles`);
+        // The nearest tiles keep the level of the camera.
+        assert.ok(tiles[0].z >= Math.min(14, Math.round(zoom + 1)) && tiles[0].z >= deepest - 1, `${tiles[0].key} of ${deepest}`);
+    }
+});
+
+test('globe: each place of the ground in view has a tile, in wide and tall views at any camera (#5265), also with ground far below or above the center (#5267)', () => {
     // The view of the issue: the tile 3/4/2 was missing.
     const wide = make([38.6, 37.6], 4.98, 309);
     wide.width = 900; wide.height = 100;
@@ -186,16 +201,43 @@ test('globe: each place of the ground in view has a tile, in wide and tall views
     let seed = 1;
     const random = (lo: number, hi: number) => lo + (hi - lo) * (seed = (seed * 1664525 + 1013904223) % 2 ** 32) / 2 ** 32;
     const sizes = [[900, 100], [100, 900], [2560, 200], [160, 1600], [1200, 300], [390, 844], [1440, 900]], bad: string[] = [];
+    let between = 0;
     for (let i = 0; i < 1400; i++) {
         const [w, h] = sizes[i % sizes.length], tr = make([0, 0], 0);
         tr.width = w; tr.height = h; tr.maxPitch = 85;
         if (i % 2) tr.padding = [random(0, h * 0.6), random(0, w * 0.4), random(0, h * 0.3), random(0, w * 0.3)];
         if (i % 4 > 1) { tr.elevation = 3000; tr.groundRange = [3000, 3000]; }
         tr.set([random(-180, 180), random(-85, 85)], random(0, 11.5), random(0, 360), i % 3 ? random(0, 85) : 0, i % 5 > 2 ? random(-180, 180) : 0);
-        const at = holes(tr, i % 8 > 3 ? 256 : 512);
+        const size = i % 8 > 3 ? 256 : 512, at = holes(tr, size);
+        tr.groundRange = [tr.elevation - 2000, tr.elevation + 1500];
+        for (const h of tr.groundRange) at.push(...holes(tr, size, 16, h));
+        if ([-700, 600].some(h => holes(tr, size, 16, tr.elevation + h).length)) between++;
         if (at.length) bad.push(`${w}x${h} ${tr.lng},${tr.lat} zoom ${tr.zoom} bearing ${tr.bearing} pitch ${tr.pitch} roll ${tr.roll} padding ${tr.padding} elevation ${tr.elevation}: ${at.length} pixels, the first at ${at[0]}`);
     }
     assert.deepEqual(bad, []);
+    // (Ground at a height between those can still show a corner of one more tile.)
+    assert.ok(between <= 2, `${between} views`);
+});
+
+test('globe: a center with a height of its own moves neither the ground in the cover nor the horizon (#5340, #5267, #5301)', () => {
+    // (Without 3D terrain the ground is at sea level. With it, the ground is where the elevation data has it.)
+    for (const [elevation, ground] of [[12000, undefined], [-400, undefined], [12000, [-430, -400]], [9000, [200, 900]]] as [number, [number, number]?][]) for (const [zoom, pitch] of [[6, 60], [9, 60], [10.5, 30]]) {
+        const tr = make([35.5, 31.5], 0);
+        tr.elevation = elevation;
+        if (ground) { tr.heightAt = () => ground[0]; tr.groundRange = ground; }
+        tr.set([35.5, 31.5], zoom, 30, pitch);
+        const name = `center ${elevation} m, ground ${ground}, zoom ${zoom}, pitch ${pitch}`, near = ground ? ground[1] : 0;
+        assert.equal(tr.ground, near, name);
+        for (const h of ground ?? [0]) assert.deepEqual(holes(tr, 512, 16, h), [], name);
+        const f = globe.frame(tr);
+        assert.ok(Math.abs(f.horizon[3] + (1 + Math.min(near, 0) / 6371008.8) ** 2 / Math.hypot(...f.cam)) < 1e-15, name);
+    }
+    // The same camera over other ground has another horizon (the frame is kept for a camera).
+    const tr = make([35.5, 31.5], 9);
+    tr.elevation = -400;
+    const before = globe.frame(tr).horizon[3];
+    tr.heightAt = () => -400;
+    assert.ok(globe.frame(tr).horizon[3] > before);
 });
 
 test('globe: a drag turns the globe so that the place stays under the pointer, and keeps the size of the planet', () => {
@@ -350,4 +392,25 @@ test('globe: the cells of the tiles of the background are small beside the heigh
         assert.ok(under < height * 0.05, `lat ${lat}, zoom ${zoom}, pitch ${pitch}: a cell lies ${under / height} of the height of the camera under the sphere`);
         assert.ok(tiles.length <= 40, `lat ${lat}, zoom ${zoom}, pitch ${pitch}: ${tiles.length} tiles`);
     }
+});
+
+test('globe: a center in the air goes down to the ground and the camera stays, also near a pole and in the mix with Mercator (#5340)', () => {
+    for (const [lat, zoom, pitch, height, near] of [[45, 9, 60, 12000, 0.01], [0, 4, 60, 400000, 0.01], [-89.9, 8, 60, 12000, 0.01], [45, 9, 0, 12000, 0.01], [45, 11.5, 60, 3000, 0.5], [45, 11.8, 60, 12000, 2.5]]) {
+        const tr = make([10, lat], zoom, 40, pitch, [11, 1, 12, 0]);
+        tr.maxPitch = 85;
+        tr.elevation = height;
+        // (Places on the ground, at sea level, as the raised center shows them.)
+        const at = [[400, 300], [100, 350], [700, 500], [300, 200]].map(([x, y]) => tr.unproject(x, y)), before = at.map(p => tr.project(...p));
+        globe.land(tr, ...tr.unproject(tr.cx, tr.cy), 0);
+        assert.equal(tr.elevation, 0);
+        at.forEach((p, i) => { const [x, y] = tr.project(...p), off = Math.hypot(x - before[i][0], y - before[i][1]); assert.ok(off < near, `${lat} ${zoom}: ${off} px`); });
+    }
+    // The pitch does not go above `maxPitch` (60). A point at 12,000 m then moves by less than a pixel, and the ground under the center of the screen stays.
+    const tr = make([10, 45], 9, 40, 60), point = () => globe.toScreen(tr, mercX(10), mercY(45), 12000, [0, 0, 1]);
+    tr.elevation = 12000;
+    const [x, y] = point(), at = tr.unproject(tr.cx, tr.cy);
+    globe.land(tr, ...at, 0);
+    const [x1, y1] = point(), [cx, cy] = tr.project(...at);
+    assert.equal(tr.pitch, 60);
+    assert.ok(Math.hypot(cx - tr.cx, cy - tr.cy) < 0.01 && Math.hypot(x1 - x, y1 - y) < 1, `${cx},${cy} ${Math.hypot(x1 - x, y1 - y)} px`);
 });

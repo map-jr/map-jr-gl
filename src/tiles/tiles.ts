@@ -10,7 +10,7 @@ import {fetchTile, newPMCache, PM_PREFIX, type TileFetchState} from './tile-fetc
 import type {GeoJSONOptions, PreparedSource} from './geojson.ts';
 import {decodeVectorTile} from './mvt.ts';
 import type {ContourConfig, DEM} from './contour.ts';
-import {browserDecodes, decodePixels, type ImageDecoder} from './exact-pixels.ts';
+import {browserDecodes, decodePixels, type ImageDecoder, type Pixels} from './exact-pixels.ts';
 import {checkEncoded, checkImage, MAX_TILE_PIXELS} from './bounds.ts';
 import {part, type PartName, type Parts} from '../engine/parts.ts';
 import {fullTexts} from './worker-texts.ts';
@@ -49,7 +49,7 @@ export interface ElevationTile { width: number; height: number; pixels: Uint8Arr
 export interface ImageRequest { id: number; url: string }
 export interface ImageTile extends TileFetchState { image: ImageBitmap | null }
 /** `overscaled`: for a tile of the deepest level of its source, the zoom of the map that the tile is built for. */
-export interface TileRequest { id: number; source: string; url: string; z: number; overscaled: number | false; /** See `buildTile`. */ shown?: number; /** The tile: zoom, x and y, for `within` and `distance`. */ at?: [number, number, number]; /** `url` is that of this ancestor (zoom, x and y) of the tile `at`, whose features are cut to the tile (see `standIn` in engine.ts). */ cut?: [number, number, number]; /** Built again after a change of the style: the bytes that the builder has are good. */ again?: boolean; /** The `ETag` of the built tile that an expired tile is fetched again for: a response with the same `ETag` is not parsed or built again (see `TileIR.unchanged`). */ etag?: string; /** The map draws icons from buffers of the tile (see `IconBatch`). */ direct?: boolean; /** For a vector source, the `maxZoom` of the map: an over-zoomed tile cuts its lines where MapLibre GL JS cuts the tile (see `slices` in tile.ts). */ maxZoom?: number;
+export interface TileRequest { id: number; source: string; url: string; z: number; overscaled: number | false; /** See `buildTile`. */ high?: number; shown?: number; /** The tile: zoom, x and y, for `within` and `distance`. */ at?: [number, number, number]; /** `url` is that of this ancestor (zoom, x and y) of the tile `at`, whose features are cut to the tile (see `standIn` in engine.ts). */ cut?: [number, number, number]; /** Built again after a change of the style: the bytes that the builder has are good. */ again?: boolean; /** The `ETag` of the built tile that an expired tile is fetched again for: a response with the same `ETag` is not parsed or built again (see `TileIR.unchanged`). */ etag?: string; /** The map draws icons from buffers of the tile (see `IconBatch`). */ direct?: boolean; /** For a vector source, the `maxZoom` of the map: an over-zoomed tile cuts its lines where MapLibre GL JS cuts the tile (see `slices` in tile.ts). */ maxZoom?: number;
     /** For a vector source with roof shapes: the URLs of the tiles around the tile of `url`, by cell (see `gather` in roof-shapes.ts), null outside the world. */ near?: (string | null)[];
     /** The map can show the globe: fills and lines are cut along a grid (see subdivide.ts). */ globe?: GlobeBuild;
     /**
@@ -84,12 +84,16 @@ export class TileBuilder {
     decodeImage?: ImageDecoder;
     /**
      * The decoder of elevation tiles: `decodeImage`, or the decoder of PNG and lossless WebP of the server renderer where
-     * the browser cannot decode them, as in a tile worker without `OffscreenCanvas` (WebKit on Windows, #4982). MapLibre
-     * GL JS reads those pixels on the page instead.
+     * the browser cannot decode them, as in a tile worker without `OffscreenCanvas` (WebKit on Windows, #4982). The page
+     * decodes the formats that it does not read, such as JPEG and lossy WebP (`onPage`, #4994), as MapLibre GL JS does.
      */
     private async decoder(): Promise<ImageDecoder | undefined> {
-        return this.decodeImage ?? (browserDecodes() ? undefined : (await part('webp')).decodeImage);
+        if (this.decodeImage || browserDecodes()) return this.decodeImage;
+        const m = await part('webp');
+        return async bytes => { try { return await m.decodeImage(bytes); } catch (e) { if (!this.onPage) throw e; return this.onPage(bytes); } };
     }
+    /** Where tile workers are (`serveTiles`): asks the thread of the engine for the pixels of an image. */
+    onPage?: ImageDecoder;
     /** Tells the builder how each contour source derives its lines. */
     /** `ids`: the `promoteId` of each vector source that has one. `mlt`: the vector sources of MapLibre Tiles (`encoding: 'mlt'`). `seeds`: the property of `geometrySeed` of each vector source that has one. */
     setContours(sources: Record<string, ContourConfig>, ids: Record<string, string | Record<string, string>> = {}, mlt: string[] = [], seeds: Record<string, string> = {}) { this.contours = new Map(Object.entries(sources)); this.ids = Object.setPrototypeOf(ids, null); this.mlt = new Set(mlt); this.seeds = Object.setPrototypeOf(seeds, null); this.asked.clear(); }
@@ -140,8 +144,6 @@ export class TileBuilder {
             const decoder = await this.decoder();
             const px = await decodePixels(bytes, decoder).catch((e: Error) => {
                 if (e.message?.startsWith('Elevation tiles need')) throw e;
-                // (The fallback decoder of a worker without `OffscreenCanvas` reads PNG and lossless WebP only. Its failure is the same for each tile of a source, so it has one message, which the engine reports once, #3784.)
-                if (!this.decodeImage && decoder && !e.message?.startsWith('[map-jr-gl]')) throw Object.assign(new Error('Elevation tiles need PNG or lossless WebP in a worker without OffscreenCanvas. Use those formats or pass decodeImage'), {final: true});
                 // (A limit of the server render, E4079, names itself and stays as it is.)
                 if (e.message?.startsWith('[map-jr-gl]')) throw Object.assign(e, {final: true});
                 throw Object.assign(requestError('tile', req.url, __DEV__ ? 'the response is not an image that the browser can decode. Check that the tile URLs of the source give PNG or WebP images.' : 'undecodable image', e), {final: true});
@@ -226,6 +228,8 @@ export class TileBuilder {
         // (The filter and the clusterProperties are compiled after the awaits, when another map or render can have set its global state: #4376.)
         compileFor(this.states);
         this.geojson.set(source, g.prepareSource(data, options, maxzoom));
+        // (The tiles that queries cut from the old data are not used again.)
+        for (const key of this.asked.keys()) if (key.startsWith(GEOJSON_PREFIX + source + '/')) this.asked.delete(key);
     }
     private crsWaits = new Map<string, Promise<unknown>>();
 
@@ -233,13 +237,19 @@ export class TileBuilder {
     need(names: PartName[]) { for (const n of names) part(n); }
 
     /** GeoJSON tiles are addressed as geojson://source/z/x/y and built from memory, not fetched. */
-    private async slice(url: string) {
+    private async slice(url: string): Promise<TileLayers>;
+    /** With `kept`: the entry of `asked` with the tile, which a later query of the same data takes again (#5383). */
+    private async slice(url: string, kept: true): Promise<Asked>;
+    private async slice(url: string, kept?: boolean): Promise<TileLayers | Asked> {
         const m = /^geojson:\/\/(.*)\/(\d+)\/(\d+)\/(\d+)$/.exec(url)!, g = await part('geojson');
         const wait = this.crsWaits.get(m[1]);
         if (wait) await wait;
         // A gradient along a line needs to know how far along the whole line each piece of it is.
-        const metrics = this.bySource.get(m[1])?.some(l => l.type === 'line' && l.ramp) ?? false;
-        return g.sliceGeoJSON(this.geojson.get(m[1]) ?? [], +m[2], +m[3], +m[4], metrics);
+        const lines = this.bySource.get(m[1])?.filter(l => l.type === 'line') ?? [], metrics = lines.some(l => l.ramp);
+        // (An offset of more than 8 pixels, or one that can change with the feature or the zoom, needs a larger buffer. `layerRules` has the same test.)
+        const far = lines.some(({p: {offset: o}}) => o.dd || o.zoom || Math.abs(o.eval(0)) > 8);
+        const data = this.geojson.get(m[1]) ?? NO_DATA, cut = () => g.sliceGeoJSON(data, +m[2], +m[3], +m[4], metrics, far);
+        return kept ? this.entry(url + (metrics ? '?' : '') + (far ? '!' : ''), data, cut) : cut();
     }
     private fetchFn: typeof fetch;
     /** The PMTiles archives of this builder, which belongs to one map or one render. */
@@ -298,7 +308,7 @@ export class TileBuilder {
             if (changed && !layers.some(L => Object.hasOwn(data, L.sourceLayer ?? GEOJSON_LAYER) && data[L.sourceLayer ?? GEOJSON_LAYER]?.features.some(f => changed.has(`${L.sourceLayer ?? ''}|${f.id}`)))) return {layers: {}, labels: Object.create(null), same: true};
         }
         const seed = this.seeds[req.source];
-        return buildTile(data, req.z, layers, req.overscaled, this.states.f, this.templates, req.direct, req.maxZoom, seed && req.at ? {name: seed, at: req.at} : undefined, req.shown);
+        return buildTile(data, req.z, layers, req.overscaled, this.states.f, this.templates, req.direct, req.maxZoom, seed && req.at ? {name: seed, at: req.at} : undefined, req.high, req.shown);
     }
     async loadIR(req: TileRequest): Promise<TileIR> {
         if (this.geo) await this.geo;
@@ -402,14 +412,14 @@ export class TileBuilder {
      * milliseconds. A build for feature state reads them too. An entry is that of the bytes that the worker has for the tile and of the ids of the source, so a
      * tile that was loaded again, or a source with another `promoteId`, is decoded again.
      */
-    private asked = new Map<string, {bytes: Uint8Array; layers: TileLayers; boxes: TileBoxes; /** The gather of the outlines of its buildings (see `layersOf`). */ near?: Promise<void>}>();
+    private asked = new Map<string, Asked>();
     async query(url: string, q: TileQuery): Promise<QueriedFeature[]> {
         // The code of the queries is a part that loads on demand (parts.ts): it loads while the tile is read.
         const code = part('query');
         // (A filter of the question can use them where the style does not.)
         if (!this.geo && /"(within|distance)"/.test(JSON.stringify(q.filter ?? null))) this.geo = this.loadGeo();
         if (this.geo) await this.geo;
-        if (url.startsWith(GEOJSON_PREFIX)) return this.find(await code, await this.slice(url), q);
+        if (url.startsWith(GEOJSON_PREFIX)) { const m = await code, t = await this.slice(url, true); const boxes = t.again ? t.boxes : undefined; t.again = true; return this.find(m, t.layers, q, boxes); }
         if (url.startsWith('contour://')) return this.find(await code, (await this.contour(url)).layers, q);
         const key = q.source + '|' + url, n = this.forgotten;
         let bytes = this.recent.get(key);
@@ -453,10 +463,13 @@ export class TileBuilder {
      * source (`decoderFor`).
      */
     private decoded(key: string, bytes: Uint8Array, source: string, decode: Decoder) {
+        // (An entry is for the bytes that were fetched last, and for the `promoteId` of the sources: `setContours` drops all.)
+        return this.entry(key, bytes, () => { try { return decode(bytes, this.ids[source]); } catch (e) { throw final(e); } });
+    }
+    private entry(key: string, of: object, read: () => TileLayers): Asked {
         let entry = this.asked.get(key);
         this.asked.delete(key);
-        // (An entry is for the bytes that were fetched last, and for the `promoteId` of the sources: `setContours` drops all.)
-        if (entry?.bytes !== bytes) { let layers; try { layers = decode(bytes, this.ids[source]); } catch (e) { throw final(e); } entry = {bytes, layers, boxes: Object.create(null)}; }
+        if (entry?.of !== of) entry = {of, layers: read(), boxes: Object.create(null)};
         // (The entry that was asked last is the last of the map; the one asked longest ago goes.)
         this.asked.set(key, entry);
         if (this.asked.size > ASKED_TILES) this.asked.delete(this.asked.keys().next().value!);
@@ -464,6 +477,10 @@ export class TileBuilder {
     }
 }
 
+/** A tile that a query read (see `TileBuilder.asked`): `of` is the bytes or the data of the source that it was read from. */
+type Asked = {of: object; layers: TileLayers; boxes: TileBoxes; /** The gather of the outlines of its buildings (see `layersOf`). */ near?: Promise<void>; /** A tile of a GeoJSON source gets its boxes at the second question: they cost more than one question saves. */ again?: boolean};
+/** The data of a GeoJSON source that has none yet. */
+const NO_DATA: [] = [];
 type Decoder = (bytes: Uint8Array, promoteId?: string | Record<string, string>) => TileLayers;
 
 /** Marks the error of a decode or a build as final: the same bytes would fail again (#4069). The engine reports it for each tile (`built`). */
@@ -568,6 +585,11 @@ export class PortBackend implements TileBackend {
                 (got?.p ?? Promise.resolve(null)).then(bytes => port.postMessage({type: 'resourceResult', id: e.data.id, bytes}));
                 return;
             }
+            // A worker without `OffscreenCanvas` asks for the pixels of an image (#4994). The engine is then on the page, which has a canvas.
+            if (e.data.type === 'pixels') {
+                part('webp').then(m => m.pagePixels(e.data.bytes)).then(pixels => ({pixels}), (err): object => ({error: String(err.message)})).then(a => port.postMessage({...a, type: 'resourceResult', id: e.data.id}));
+                return;
+            }
             if (e.data.type === 'resource') {
                 this.ask?.(e.data.url, e.data.kind).then(a => a, (err): RequestAnswer => ({error: String(err.message)})).then(a => port.postMessage({...a, type: 'resourceResult', id: e.data.id}, a.data ? [a.data] : []));
                 return;
@@ -634,6 +656,7 @@ export function serveTiles(port: Port) {
     const asked = new Map<number, (a: RequestAnswer) => void>();
     const builder = new TileBuilder(fetchWith(() => rules, (url, kind) => new Promise(done => { asked.set(++nextAsk, done); port.postMessage({type: 'resource', id: nextAsk, url, kind}); })));
     builder.share = key => new Promise(done => { asked.set(++nextAsk, a => done((a as {bytes?: Uint8Array | null}).bytes ?? null)); port.postMessage({type: 'near', id: nextAsk, key}); });
+    builder.onPage = bytes => new Promise((done, fail) => { asked.set(++nextAsk, a => { const {pixels, error} = a as {pixels?: Pixels; error?: string}; if (pixels) done(pixels); else fail(new Error(error)); }); port.postMessage({type: 'pixels', id: nextAsk, bytes}); });
     builder.post = (key, bytes) => port.postMessage({type: 'bytes', key, bytes});
     port.onmessage = async e => {
         const m = e.data;

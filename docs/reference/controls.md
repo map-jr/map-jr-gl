@@ -76,7 +76,7 @@ With `trackUserLocation: true`, the map shows the position as a blue dot and fol
 the map stops following, and the dot keeps moving. A click on the button follows the position again.
 
 The map fires `geolocate` for each position. When the user denies the permission, `onError` of the description receives
-the error:
+an error whose `cause` has the `code` 1:
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -390,6 +390,7 @@ Set [`locale`](description.md#locale) to change or translate these texts:
 | `Popup.Close` | `Close popup` |
 | `Marker.Title` | `Map marker` |
 | `Map.Title` | `Map` |
+| `Map.Unavailable` | `This browser cannot show the map.` |
 | `CooperativeGesturesHandler.WindowsHelpText` | `Use Ctrl + scroll to zoom the map` |
 | `CooperativeGesturesHandler.MacHelpText` | `Use ⌘ + scroll to zoom the map` |
 | `CooperativeGesturesHandler.MobileHelpText` | `Use two fingers to move the map` |

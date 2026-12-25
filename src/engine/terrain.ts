@@ -81,7 +81,7 @@ export function fillMesh(this: any, data: Float32Array, id: TileID, tz = id.z) {
     // A ground tile whose terrain tile (`tz`, see `terrainLevel`) is of a level below the source's minzoom has no elevation
     // tile: it lies flat at 0 m, as in MapLibre GL JS (`_getSourceZoom`), and not at the height of the center (#3893).
     if (tz < src.minzoom) { data.fill(0); return; }
-    let grid: HeightGrid | undefined, gz = top;
+    let grid: HeightGrid | undefined, gz = Math.min(top, id.z);
     for (; gz >= src.minzoom && !grid; gz--) grid = this.heights.get(`${gz}/${id.x >> (id.z - gz)}/${id.y >> (id.z - gz)}`);
     gz++;
     // The grid found is the deepest that is loaded at or above `demLevel`, which is also what the general
@@ -247,8 +247,14 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
             this.groundCache.set(tkey, made);
         }
         made.used = this.frameNo;
-        for (const k of made.keys) wanted.add(k);
         if (!made.complete) this.groundWaits = true;
+        for (const k of made.keys) {
+            wanted.add(k);
+            // A tile that is drawn from old data or is being built again: `idle` waits for it, as without terrain (#5424). (It is
+            // not part of `complete`, which also holds the picture back, and which is kept until a tile changes.)
+            const t = this.tiles.get(k);
+            if (t?.rebuilding || (t?.stale || t?.stateStale) && t.state === 'ok' && t.band !== undefined) { this.groundWaits = true; const cut = k.lastIndexOf('|'); this.renew(k.slice(0, cut), k.slice(cut + 1), t); }
+        }
         const {view, items, around, signature, labels, complete} = made;
         // The heights themselves: make sure the elevation tiles for this ground tile are on their way. They are those of
         // `demLevel` that cover the tiles that the view selects for the source (which relief shading of the same source draws),

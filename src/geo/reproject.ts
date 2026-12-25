@@ -104,9 +104,9 @@ export function conic(type: string): Flat {
 /**
  * Makes in an engine worker the projection `flat` of the style that the page sent (see `flatOf`) with the projection
  * handler of the workers (projection-handler.ts). It throws when it cannot: the engine then moves to the main thread
- * (worker.ts).
+ * (worker.ts). `warnOnce` is that of expr.ts, which the page does not load with this file.
  */
-export function flatIn({name, pre, glsl, d}: NonNullable<ResolvedStyle['flat']>, handler: ((definition: string) => ProjectionConverter) | null) {
+export function flatIn({name, pre, glsl, d}: NonNullable<ResolvedStyle['flat']>, handler: ((definition: string) => ProjectionConverter) | null, warnOnce: (msg: string) => void) {
     if (!handler) throw new Error(`the projection "${name}" has a "definition", but the workers have no projection handler. Call importScriptInWorkers() with a script that calls self.setProjectionHandler()`);
     let converter;
     try { converter = handler(d!); } catch (err) { throw new Error(`the projection handler of the workers failed for the projection "${name}" (${(err as Error)?.message})`); }
@@ -115,7 +115,7 @@ export function flatIn({name, pre, glsl, d}: NonNullable<ResolvedStyle['flat']>,
     const at = badPoint(converter);
     if (at) {
         const [longitude, latitude] = at, projection = JSON.stringify(name);
-        console.error(`[map-jr-gl] E5114 addProjection(): forward() of the converter that the projection handler of the workers made for the projection ${projection} does not give two finite numbers at the longitude ${longitude} and the latitude ${latitude}. Check the script of importScriptInWorkers() that calls self.setProjectionHandler(). The map draws on the main thread.`);
+        warnOnce(`E5114 addProjection(): forward() of the converter that the projection handler of the workers made for the projection ${projection} does not give two finite numbers at the longitude ${longitude} and the latitude ${latitude}. Check the script of importScriptInWorkers() that calls self.setProjectionHandler(). The map draws on the main thread.`);
         throw new Error(`the projection handler of the workers gives no finite numbers for the projection "${name}"`);
     }
     flats.set(name, {...flatOf({name, projection: converter, glsl: '', definition: d}), pre, glsl});
@@ -292,7 +292,7 @@ export function of(name: string, P = PROJECTIONS[name] ?? conic(name)) {
     }
 
     /** Screen pixels to the place there: degrees of longitude from the central meridian, and the latitude. */
-    function place(tr: Transform, px: number, py: number, meters = tr.elevation): V2 {
+    function place(tr: Transform, px: number, py: number, meters = tr.ground): V2 {
         const m = frame(tr).m, z = meters / EARTH, nx = px / tr.width * 2 - 1, ny = 1 - py / tr.height * 2;
         // The point of the plane under the pixel: clip x = nx · w and clip y = ny · w, two linear equations in x and y.
         const c = [0, 1, 3].map(r => m[8 + r] * z + m[12 + r]), a0 = m[0] - nx * m[3], b0 = m[4] - nx * m[7], a1 = m[1] - ny * m[3], b1 = m[5] - ny * m[7];
@@ -323,7 +323,7 @@ export function of(name: string, P = PROJECTIONS[name] ?? conic(name)) {
      */
     function screenOf(tr: Transform, lng: number, lat: number): number[] {
         if (tr.globeness < 1) return tr.mercToScreen(mercX(tr.lng + wrap(lng - tr.lng)), mercY(clamp(lat, -MAX_LAT, MAX_LAT)));
-        const c = clipOf(frame(tr), wrap(lng - cm(tr)), lat, tr.elevation / EARTH);
+        const c = clipOf(frame(tr), wrap(lng - cm(tr)), lat, tr.ground / EARTH);
         return [(c[0] / c[2] + 1) / 2 * tr.width, (1 - c[1] / c[2]) / 2 * tr.height];
     }
     function toLngLat(tr: Transform, px: number, py: number, meters?: number): V2 {
@@ -391,11 +391,11 @@ export function of(name: string, P = PROJECTIONS[name] ?? conic(name)) {
      * counts as a point of the cut. A pole of a conic projection in view makes the bounds reach it, with all longitudes,
      * as on the globe: the edges of the screen do not pass the apex of the fan.
      */
-    function bounds(tr: Transform, [x0, y0, x1, y1] = [0, 0, tr.width, tr.height]): [number, number, number, number] {
+    function bounds(tr: Transform, [x0, y0, x1, y1] = [0, 0, tr.width, tr.height], meters?: number): [number, number, number, number] {
         const N = 16, cut = cutAt(tr.globeness) / RAD;
         let west = Infinity, east = -Infinity, south = 90, north = -90;
         for (let i = 0; i <= N; i++) for (const [px, py] of [[x0 + (x1 - x0) * i / N, y0], [x0 + (x1 - x0) * i / N, y1], [x0, y0 + (y1 - y0) * i / N], [x1, y0 + (y1 - y0) * i / N]]) {
-            let [d, lat] = place(tr, px, py);
+            let [d, lat] = place(tr, px, py, meters);
             if (P.cut) lat = P.cut * Math.max(P.cut * lat, cut);
             west = Math.min(west, d); east = Math.max(east, d); south = Math.min(south, lat); north = Math.max(north, lat);
         }
@@ -415,7 +415,7 @@ export function of(name: string, P = PROJECTIONS[name] ?? conic(name)) {
      * points of the screen. The level of a tile comes from its area on the screen: a tile is drawn when a square of that
      * area has a side of `tileSize` pixels or less.
      */
-    function covering(tr: Transform, minzoom: number, maxzoom: number, tileSize: number, round: boolean, cap = 160): TileID[] {
+    function covering(tr: Transform, minzoom: number, maxzoom: number, tileSize: number, round: boolean, cap = Math.max(160, 3 * tr.width * tr.height / tileSize ** 2)): TileID[] {
         const f = frame(tr), W = tr.width, H = tr.height, margin = 0.15, out: (TileID & {near: number})[] = [], seen: V2[] = [], cut = cutAt(tr.globeness);
         for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) seen.push(place(tr, i / 4 * W, j / 4 * H));
         const visit = (z: number, x: number, y: number, w: number) => {
@@ -437,11 +437,13 @@ export function of(name: string, P = PROJECTIONS[name] ?? conic(name)) {
             }
             const side = Math.sqrt(sum * W * H / 8 * 360 / n / (b - a));
             // (A tile with a point behind the camera takes the level of the zoom of the map.)
-            const wanted = Math.min(maxzoom, (round ? Math.round : Math.floor)(pts.every(c => c[2] > 0) ? z + Math.log2(side / tileSize) : tr.zoom + Math.log2(512 / tileSize)));
+            const level = (round ? Math.round : Math.floor)(pts.every(c => c[2] > 0) ? z + Math.log2(side / tileSize) : tr.zoom + Math.log2(512 / tileSize)), wanted = Math.min(maxzoom, Math.max(level - less, Math.min(minzoom, level)));
             if (z >= maxzoom || z >= wanted) { if (z >= minzoom) out.push({z, x, y, w, key: `${z}/${x}/${y}`, near: Math.hypot(pts[12][0], pts[12][1])}); return; }
             for (let i = 0; i < 4; i++) visit(z + 1, x * 2 + (i & 1), y * 2 + (i >> 1), w);
         };
-        for (const w of [0, -1, 1]) visit(0, 0, 0, w);
+        // (A view that needs more than `cap` tiles takes lower levels, as on the globe, and leaves no ground without a tile, #5266.)
+        let less = 0;
+        do { out.length = 0; for (const w of [0, -1, 1]) visit(0, 0, 0, w); } while (out.length > cap && less++ < 8);
         return out.sort((a, b) => a.near - b.near).slice(0, cap).map(({near: _, ...t}) => t);
     }
 

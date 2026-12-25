@@ -134,12 +134,12 @@ test('meets() finds the rectangles that a convex hull touches', () => {
 });
 
 /** An engine with one GeoJSON source `s` that answers `queryRendered`; `asked` gets the question for each tile. The tiles were built for the zoom `band`. */
-const engine = (tr: Transform, features: object[], layers: object[], asked: TileQuery[], band?: number, maxzoom = 18) => {
+const engine = (tr: Transform, features: object[], layers: object[], asked: TileQuery[], band?: number) => {
     const data = prepareSource({type: 'FeatureCollection', features}, {}, 18), compiled = layers.map(l => compileLayer(l as never)!);
     return {
         tr, layers: compiled, tiles: {get: () => band && {band}, values: () => []}, backends: [{query: async (_: string, q: TileQuery) => { asked.push(q); return queryTile(sliceGeoJSON(data, q.z, q.x, q.y), q); }}],
         nextBackend: 0, geoHome: () => 0, buildZoom: (_: string, t: {z: number}) => t.z, dpr: 1, lod: {}, most: new WeakMap(), states: {f: {}}, labels: new Map(),
-        style: {sources: {s: {type: 'geojson', minzoom: 0, maxzoom, tileSize: 512, tiles: ['geojson://s/{z}/{x}/{y}']}}},
+        style: {sources: {s: {type: 'geojson', minzoom: 0, maxzoom: 18, tileSize: 512, tiles: ['geojson://s/{z}/{x}/{y}']}}},
     };
 };
 const extrusion = (id: string, height: unknown) => ({id, type: 'fill-extrusion', source: 's', paint: {'fill-extrusion-height': height}});
@@ -165,15 +165,16 @@ test('at a high pitch a rectangle that reaches the horizon finds each low buildi
     }
 });
 
-test('a height that depends on the zoom and the feature is that of the tile, as it is drawn', async () => {
+test('a height that depends on the zoom and the feature is that of the zoom of the map, and in an awaited query that of the tile as it is drawn (#5259)', async () => {
     const height = ['interpolate', ['linear'], ['zoom'], 15, 0, 16, ['get', 'height']], layers = [extrusion('b', height)], tr = camera(60, 0, 15.9), tower = house('tower', 0, 0, 100), size = {a: height, b: 0, zoom: 15.9};
     const roof = on(tr, 0, 0, 90), ground = on(tr, 0, 0, 0);
-    assert.deepEqual(ask(tr, [tower], roof, {size}), []);
+    assert.deepEqual(ask(tr, [tower], roof, {size}), ['tower']);
     assert.deepEqual(ask(tr, [tower], ground, {size}), ['tower']);
+    // (A tile that is not built for the new zoom yet.)
     assert.deepEqual(await askEngine(engine(tr, [tower], layers, [], 15), roof, layers), []);
     assert.deepEqual(await askEngine(engine(tr, [tower], layers, [], 15), ground, layers), ['b:tower']);
-    // (A tile of the deepest level of its source is built for the zoom of the map.)
-    assert.deepEqual(await askEngine(engine(tr, [tower], layers, [], 15.9, 15), roof, layers), ['b:tower']);
+    // (A tile that is built for the zoom of the map, as each is once the zoom has been still for a moment.)
+    assert.deepEqual(await askEngine(engine(tr, [tower], layers, [], 15.9), roof, layers), ['b:tower']);
     // (The shader reads a height that is the same for each feature at the zoom of the map.)
     const same = [extrusion('b', ['interpolate', ['linear'], ['zoom'], 15, 0, 16, 100])];
     assert.deepEqual(await askEngine(engine(tr, [tower], same, [], 15), roof, same), ['b:tower']);

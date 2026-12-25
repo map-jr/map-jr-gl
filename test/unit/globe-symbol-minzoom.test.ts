@@ -9,7 +9,7 @@ const point = {type: 1, properties: {}, geometry: (_: number, xy: number[], ends
 const names = (shown: number | undefined, overscaled: number | false = false) => {
     const layers = [...[1, 2, 2.5, 3, 6].map(minzoom => ({id: `s${minzoom}`, type: 'symbol', source: 's', 'source-layer': 'l', minzoom, layout: {'text-field': 'a'}})),
         {id: 'circle', type: 'circle', source: 's', 'source-layer': 'l', minzoom: 2}].map(l => compileLayer(l as never)!);
-    const {labels, layers: batches} = buildTile({l: {features: [point]}} as never, 1, layers, overscaled, undefined, undefined, undefined, undefined, undefined, shown);
+    const {labels, layers: batches} = buildTile({l: {features: [point]}} as never, 1, layers, overscaled, undefined, undefined, undefined, undefined, undefined, undefined, shown);
     return [...Object.keys(labels).filter(id => labels[id].length), ...Object.keys(batches)].sort().join();
 };
 

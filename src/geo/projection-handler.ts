@@ -31,6 +31,14 @@ const scriptURL = (url: string) => {
     return (policy?.createScriptURL(url) ?? url) as string;
 };
 /**
+ * `import()` of a URL. The call is in a script that is made at run time, and not in this file: the development server of
+ * Vite adds an import statement to each file that has an `import()`, and this file, a classic script, then does not run.
+ */
+const importModule = (url: string) => {
+    const scope = self as unknown as {importScripts(u: string): void; MapJrImport?: Promise<unknown>}, blob = URL.createObjectURL(new Blob([`self.MapJrImport=import(${JSON.stringify(url)})`], {type: 'text/javascript'}));
+    try { scope.importScripts(scriptURL(blob)); return scope.MapJrImport; } finally { URL.revokeObjectURL(blob); scope.MapJrImport = undefined; }
+};
+/**
  * Runs a script of `importScriptInWorkers` once, as MapLibre GL JS 6 does: a module (a file `.mjs`, or one with a line
  * that starts with `import` or `export`) with `import()`, and a classic script with `importScripts`.
  */
@@ -38,11 +46,11 @@ export function run(url: string) {
     let p = scripts.get(url);
     if (!p) {
         scripts.set(url, p = (async () => {
-            if (/\.mjs([?#]|$)/.test(url)) return import(/* @vite-ignore */ url);
+            if (/\.mjs([?#]|$)/.test(url)) return importModule(url);
             const res = await fetch(url);
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const code = await res.text(), blob = URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
-            try { if (/^[ \t]*(import|export)\s/m.test(code)) await import(/* @vite-ignore */ blob); else (self as unknown as {importScripts(u: string): void}).importScripts(scriptURL(blob)); } finally { URL.revokeObjectURL(blob); }
+            try { if (/^[ \t]*(import|export)\s/m.test(code)) await importModule(blob); else (self as unknown as {importScripts(u: string): void}).importScripts(scriptURL(blob)); } finally { URL.revokeObjectURL(blob); }
         })());
         p.catch(() => scripts.delete(url));
         scriptsLoading = Promise.all([scriptsLoading, p.catch(() => {})]);

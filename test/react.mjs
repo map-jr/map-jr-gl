@@ -110,7 +110,7 @@ const pins = ${JSON.stringify(pins)}, images = {disc: ${JSON.stringify(disc)}}, 
 // (A map whose scheme is a state of React: the button of the map must reach the state.)
 function Scheme() { const [scheme, setScheme] = useState('light'); return h('div', null, h('p', {id: 'scheme'}, scheme), h('div', {style: {height: 200}}, h(MapJr, {mapStyle: style, attribution: false, colorScheme: scheme, controls: [colorScheme()], onColorSchemeChange: setScheme}))); }
 t.mountScheme = el => { const root = createRoot(el); root.render(h(Scheme)); return root; };
-t.mountLazy = (el, props) => { const root = createRoot(el); root.render(h(MapJr, {mapStyle: style, attribution: false, ...props})); return root; };
+t.mountLazy = (el, props) => { const root = createRoot(el); root.again = more => root.render(h(MapJr, {mapStyle: style, attribution: false, ...props, ...more})); root.again(); return root; };
 function Zoom() { const zoom = useMapState(s => s.view.zoom); return h('p', {id: 'zoom'}, zoom === undefined ? '' : zoom.toFixed(1)); }
 // (A selector that returns a new object at each call: one render for each change of the zoom, #1263.)
 const ZoomObject = memo(function ZoomObject() { const part = useMapState(s => ({z: s.view.zoom})); t.objectRenders++; if (part) t.objectZooms.add(part.z); return h('i', {id: 'zoom-object'}, part ? part.z.toFixed(1) : ''); });
@@ -345,6 +345,54 @@ try {
     });
     check('browser: the prop startOnVisible starts no map until the element is in the viewport, then starts it, and an unmounted component starts none (#4743)',
         !lazy.before && lazy.after && !lazy.late, JSON.stringify(lazy));
+    // A live point whose first data has its past positions (`trail`), and an update without them before the map starts: the map draws
+    // the trail through all positions (#5349). `red` counts the pixels of the trail: about 1,200 with it, and 0 without.
+    const trailCode = `window.trailOf = (() => {
+        const bus = (lng, trail) => ({bus: {type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [lng, 0]}, ...trail && {trail}}});
+        const spec = {sources: {bus: {type: 'geojson', live: {glide: 0, trail: {positions: 20}}}}, layers: [{id: 'trail', type: 'line', source: 'bus', paint: {'line-color': '#f00', 'line-width': 6}}], initialView: {center: [0, 0], zoom: 4}, attribution: false};
+        const mapStyle = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]};
+        const red = async map => {
+            for (let i = 0, n = 0; ; i++) {
+                const img = await createImageBitmap(await map.toBlob()), c = Object.assign(document.createElement('canvas'), {width: img.width, height: img.height}).getContext('2d');
+                c.drawImage(img, 0, 0);
+                const d = c.getImageData(0, 0, img.width, img.height).data;
+                n = 0;
+                for (let j = 0; j < d.length; j += 4) if (d[j] > 200 && d[j + 1] < 60) n++;
+                if (n > 1000 || i > 30) return n;
+                await new Promise(r => setTimeout(r, 100));
+            }
+        };
+        const box = top => document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;width:400px;height:200px;top:' + top + 'px'}));
+        const until = async get => { for (let i = 0; i < 200 && !get(); i++) await new Promise(r => setTimeout(r, 50)); return get(); };
+        return {first: bus(0, [[-6, 0], [-3, 0]]), next: bus(3), spec, mapStyle, red, box, until, wait: ms => new Promise(r => setTimeout(r, ms))};
+    })();`;
+    await page.evaluate(trailCode);
+    const trails = await page.evaluate(async () => {
+        const t = window.trailOf, el = t.box(3000), map = {current: null}, root = window.t.mountLazy(el, {ref: map, mapStyle: t.mapStyle, ...t.spec, data: t.first, startOnVisible: true});
+        await t.wait(200);
+        root.again({data: t.next});
+        await t.wait(200);
+        const waits = !map.current;
+        el.scrollIntoView();
+        await t.until(() => map.current?.state.get().idle);
+        const red = await t.red(map.current);
+        root.unmount(); el.remove(); window.scrollTo(0, 0);
+        return {waits, red};
+    });
+    check('browser: a trail that is sent before a map with startOnVisible starts is drawn (#5349)', trails.waits && trails.red > 1000, JSON.stringify(trails));
+    // `MapOverlay` with `{source, id}` of a live point as `lngLat` stays on the point (#5352).
+    const pinned = await page.evaluate(async () => {
+        const {createElement: h} = await import('react'), {MapOverlay} = await import('/dist/react.js'), t = window.trailOf, el = t.box(0), map = {current: null};
+        const root = window.t.mountLazy(el, {ref: map, mapStyle: t.mapStyle, ...t.spec, data: t.first, children: h(MapOverlay, {lngLat: {source: 'bus', id: 1}}, h('b', {id: 'live-pin'}, 'x'))});
+        const x = () => { const r = document.getElementById('live-pin')?.getBoundingClientRect(); return r && r.x + r.width / 2 - el.getBoundingClientRect().x; };
+        const on = lng => t.until(() => map.current?.state.get().idle && Math.abs(x() - map.current.project([lng, 0]).x) < 1);
+        const first = await on(0);
+        root.again({data: t.next});
+        const next = await on(3);
+        root.unmount(); el.remove();
+        return {first, next};
+    });
+    check('browser: a MapOverlay with the source and the id of a live point is on the point, and moves with it (#5352)', pinned.first && pinned.next, JSON.stringify(pinned));
     // An image as a child component: the SVG of its content is a template of the map, and it follows the component.
     const child = await page.evaluate(async () => {
         const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), map = t.map.current._map, add = map.addImage, given = [];

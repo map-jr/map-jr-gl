@@ -52,7 +52,8 @@ function importIn(w: Worker, url: string, parts?: Record<string, string>) {
             if (e.data?.imported !== id) return;
             w.removeEventListener('message', answer);
             if (__DEV__) fullTexts(e.data);
-            if (e.data.error) reject(new Error(`[map-jr-gl] E71729 importScriptInWorkers(): the tile workers could not run ${url} (${e.data.error}). Check that the URL answers with a script that runs without an error in a worker. A worker has no window or document, so the script can use only what a worker has, such as self.setProjectionHandler().`)); else resolve();
+            // (An error with the prefix is of the library: its own file for projections did not load, and the script did not run.)
+            if (e.data.error) reject(new Error(/^\[map-jr-gl\]/.test(e.data.error) ? e.data.error : `[map-jr-gl] E71729 importScriptInWorkers(): the tile workers could not run ${url} (${e.data.error}). Check that the URL answers with a script that runs without an error in a worker. A worker has no window or document, so the script can use only what a worker has, such as self.setProjectionHandler().`)); else resolve();
         };
         w.addEventListener('message', answer);
         w.postMessage({role: 'import', url, id, parts});

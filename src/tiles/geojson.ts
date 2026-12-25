@@ -176,7 +176,7 @@ export function prepareSource(data: unknown, o: GeoJSONOptions = {}, sourceMaxZo
     let all = prepareGeoJSON(data, typeof o.promoteId === 'string' ? o.promoteId : o.promoteId?._geojsonTileLayer, o.generateId, P, o.heightMode === 'ground' || o.heightMode === 'absolute');
     const keep = o.filter ? compileFilter(o.filter) : null;
     if (keep) all = all.filter(f => keep({zoom: 0, f: f as any}));
-    // (Without `buffer`, tiles keep 16 pixels. The compat entry passes 128, the default of MapLibre GL JS.)
+    // (Without `buffer`, tiles keep 16 pixels, or 128 for a line that `line-offset` moves far: see `sliceGeoJSON`. The compat entry passes 128, the default of MapLibre GL JS.)
     const buffer = typeof o.buffer === 'number' && o.buffer >= 0 ? Math.min(o.buffer, 512) * EXTENT / 512 : undefined;
     // (Without `tolerance`, 0.375 as in MapLibre GL JS; 0 does not simplify.)
     const tolerance = typeof o.tolerance === 'number' && o.tolerance >= 0 ? o.tolerance : 0.375;
@@ -320,18 +320,21 @@ function lengths(r: Float64Array): Float64Array {
     return out;
 }
 
-/** Clips a polygon ring to a rectangle (Sutherland-Hodgman). */
+/**
+ * Clips a polygon ring to a rectangle (Sutherland-Hodgman). The ring still starts at its first point, or at the first one
+ * after it that is left, as in geojson-vt: the dashes of a line and the image on the walls of a building start there (#5274).
+ */
 function clipRing(pts: number[], lo: number, hi: number): number[] {
     for (const [axis, bound, keepBelow] of [[0, lo, false], [0, hi, true], [1, lo, false], [1, hi, true]] as const) {
         const out: number[] = [], n = pts.length / 2;
         const inside = (i: number) => keepBelow ? pts[i * 2 + axis] <= bound : pts[i * 2 + axis] >= bound;
-        for (let i = 0, j = n - 1; i < n; j = i++) {
-            const a = inside(j), b = inside(i);
-            if (a !== b) {
+        for (let j = 0; j < n; j++) {
+            const i = (j + 1) % n, a = inside(j);
+            if (a) out.push(pts[j * 2], pts[j * 2 + 1]);
+            if (a !== inside(i)) {
                 const t = (bound - pts[j * 2 + axis]) / (pts[i * 2 + axis] - pts[j * 2 + axis]);
                 out.push(pts[j * 2] + (pts[i * 2] - pts[j * 2]) * t, pts[j * 2 + 1] + (pts[i * 2 + 1] - pts[j * 2 + 1]) * t);
             }
-            if (b) out.push(pts[i * 2], pts[i * 2 + 1]);
         }
         pts = out;
         if (!pts.length) break;
@@ -411,9 +414,12 @@ export function cutLayers(layers: Record<string, {features: SlicedFeature[]}>, f
     return out;
 }
 
-/** The features of one tile, clipped and in tile units. */
-export function sliceGeoJSON(source: Prepared[] | PreparedSource, z: number, x: number, y: number, metrics = false): Record<string, {features: SlicedFeature[]}> {
-    const src: PreparedSource = Array.isArray(source) ? {features: source} : source, BUFFER = src.buffer ?? DEFAULT_BUFFER;
+/**
+ * The features of one tile, clipped and in tile units. `far`: a line layer of the source has a `line-offset` that would
+ * move the cut edge of a polygon into the tile (#5312), so a source without `buffer` keeps 128 pixels around the tile.
+ */
+export function sliceGeoJSON(source: Prepared[] | PreparedSource, z: number, x: number, y: number, metrics = false, far = false): Record<string, {features: SlicedFeature[]}> {
+    const src: PreparedSource = Array.isArray(source) ? {features: source} : source, BUFFER = src.buffer ?? (far ? 8 * DEFAULT_BUFFER : DEFAULT_BUFFER);
     // (As in geojson-vt, a tile at the maxzoom of the source keeps every vertex, because it is drawn overzoomed.)
     const sqTol = z >= (src.maxzoom ?? Infinity) ? 0 : ((src.tolerance ?? 0) / 512 / 2 ** z) ** 2;
     const features = src.clusters ? [...src.features, ...(src.clusters.at(z) ?? src.points!)] : src.features;

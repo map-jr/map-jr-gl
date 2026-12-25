@@ -217,6 +217,66 @@ export default async function labelQueries({page, mode, workerCan}) {
         });
         check('[main] queryRenderedFeatures finds text on a line along all of its glyphs and not on the rest of the line, and does not find a label that is not shown (#1735)',
             onLine.runs.length === 2 && onLine.runs.every(n => n >= 15 && n <= 21) && onLine.found < onLine.points - 2 && onLine.hidden === '', JSON.stringify(onLine));
+        // Texts with a halo that overlap look as in MapLibre GL JS (#5323): with a halo of at most a pixel, each glyph is drawn with its
+        // halo at once, and with a wider one the halos come before the texts, for each `symbol-sort-key` by itself. `off` is the
+        // number of pixels that differ by more than 60 of 255, and `calls` the draw calls of the last frame. (The page routes the
+        // glyphs, so that both libraries have the same.)
+        const overlaps = {};
+        for (const [name, width, key] of [['thin', 1, false], ['wide', 2, false], ['keyed', 2, true]]) {
+            const run = lib => page.evaluate(async ([lib, width, key]) => {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+                // (All in one tile: MapLibre GL JS draws the texts of each tile by themselves.)
+                const features = Array.from({length: 8}, (_, i) => ({type: 'Feature', properties: {t: 'Label ' + 'ABCDEFGH'[i], k: i * 3 % 8}, geometry: {type: 'Point', coordinates: [28.8 + i * 0.35, 29.6 + i % 4 * 0.25]}}));
+                const m = new mod.Map({container: el, ...lib === 'ml' ? {} : {renderer: 'main'}, center: [30, 30], zoom: 5, attributionControl: false, fadeDuration: 0, pixelRatio: 1, style: {version: 8, glyphs: location.origin + '/test-glyphs-2942/{fontstack}/{range}.pbf',
+                    sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                        {id: 't', type: 'symbol', source: 'p', layout: {'text-field': ['get', 't'], 'text-size': 28, 'text-allow-overlap': true, 'text-ignore-placement': true, ...key && {'symbol-sort-key': ['get', 'k']}}, paint: {'text-color': '#c00', 'text-halo-color': '#00f', 'text-halo-width': width}}]}});
+                await new Promise((r, no) => { m.once('idle', r); setTimeout(() => no(new Error(`no idle of ${lib} in 30 s`)), 30000); });
+                const c = Object.assign(document.createElement('canvas'), {width: 400, height: 300}).getContext('2d', {willReadFrequently: true}), P = WebGL2RenderingContext.prototype, draw = P.drawArrays;
+                let calls = 0;
+                P.drawArrays = function (...a) { if (this.canvas === m.getCanvas()) calls++; return draw.apply(this, a); };
+                try { await new Promise(r => { m.once('render', () => { c.drawImage(m.getCanvas(), 0, 0); r(); }); m.triggerRepaint(); }); } finally { P.drawArrays = draw; }
+                m.remove(); el.remove();
+                return {calls, data: Array.from(c.getImageData(0, 0, 400, 300).data)};
+            }, [lib, width, key]);
+            const ours = await run('ours'), ml = await run('ml');
+            let off = 0, text = 0;
+            for (let i = 0; i < ml.data.length; i += 4) { if (ml.data[i + 1] < 128) text++; if ([0, 1, 2].some(k => Math.abs(ml.data[i + k] - ours.data[i + k]) > 60)) off++; }
+            overlaps[name] = {off, text, calls: ours.calls};
+        }
+        check('[main] compat: overlapping texts with a halo cover each other as in MapLibre GL JS, with a thin halo, a wide one and a sort key, and a thin halo takes one draw call less (#5323)',
+            Object.values(overlaps).every(o => o.text > 2000 && o.off < 50) && overlaps.thin.calls === overlaps.wide.calls - 1, JSON.stringify(overlaps));
+        // The collision box of a size that depends on the zoom has the size at the zoom of the tile plus 1, as in MapLibre GL JS
+        // (#5464). Each row has two symbols, half a pixel farther apart than in the row before: `at` is the number of the first
+        // row that shows both. The labels are queried with their icons, on the ground and with a property in the size too.
+        const apart = lib => page.evaluate(async lib => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js'), out = {};
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const grow = (a, b) => ['interpolate', ['linear'], ['zoom'], 13, a, 15, b], text = {'text-field': 'Label', 'text-padding': 0};
+            for (const [name, layout, from] of [['icon', {'icon-image': 'box', 'icon-size': grow(0.5, 1), 'icon-padding': 0}, 20], ['text', {...text, 'text-size': grow(10, 20)}, 30], ['feature', {...text, 'text-size': grow(['get', 's'], 20)}, 30],
+                ['anchor', {...text, 'text-size': grow(10, 20), 'text-variable-anchor': ['left'], 'text-radial-offset': 1}, 30], ['fit', {...text, 'text-size': grow(10, 20), 'icon-image': 'box', 'icon-text-fit': 'both', 'icon-padding': 0}, 30],
+                ['fixed', {...text, 'text-size': 16}, 30]]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:900px;height:900px'})), px = 360 / 512 / 2 ** 14.6, features = [];
+                // (All in one tile, with 80 rows in 4 columns; each row is 40 pixels high.)
+                for (let i = 0; i < 80; i++) for (const k of [0, 1]) features.push({type: 'Feature', properties: {i, s: 10}, geometry: {type: 'Point', coordinates: [0.0005 + ((i / 20 | 0) * 180 + 10 + k * (from + i / 2)) * px, -0.0005 - (i % 20) * 40 * px]}});
+                const m = new mod.Map({container: el, ...lib === 'ml' ? {} : {renderer: 'main'}, center: [0.0005 + 400 * px, -0.0005 - 400 * px], zoom: 14.6, attributionControl: false, fadeDuration: 0, style: {version: 8, glyphs: location.origin + '/test-glyphs-2942/{fontstack}/{range}.pbf',
+                    sources: {p: {type: 'geojson', buffer: 512, maxzoom: 14, data: {type: 'FeatureCollection', features}}}, layers: []}});
+                const idle = () => new Promise((r, no) => { m.once('idle', r); setTimeout(() => no(new Error(`no idle of ${lib} in 30 s (${name})`)), 30000); });
+                await idle();
+                m.addImage('box', {width: 40, height: 20, data: new Uint8Array(3200).fill(255)});
+                m.addLayer({id: 't', type: 'symbol', source: 'p', layout});
+                await idle();
+                const rows = {};
+                for (const f of await m.queryRenderedFeatures([[-100, -100], [1000, 1000]], {layers: ['t']})) (rows[f.properties.i] ??= new Set()).add(Math.round(f.geometry.coordinates[0] / px));
+                out[name] = Object.keys(rows).map(Number).sort((a, b) => a - b).find(i => rows[i].size > 1) ?? -1;
+                m.remove(); el.remove();
+            }
+            return out;
+        }, lib);
+        const near = {ours: await apart('ours'), ml: await apart('ml')};
+        check('[main] compat: the collision box of a size that depends on the zoom has the size at the next zoom of the tile, as in MapLibre GL JS (#5464)',
+            Object.keys(near.ml).every(k => near.ml[k] > 0 && Math.abs(near.ml[k] - near.ours[k]) <= 1), JSON.stringify(near));
         // The filter of a symbol layer can read `["pitch"]` and `["bearing"]`, and the placement evaluates it with the camera,
         // as MapLibre GL JS does. MapLibre GL JS shows 0 and 3 of the three points flat, and 3 and 0 at pitch 50 and bearing 45. A third layer adds `within` to the pitch: it shows the two points inside its polygon at pitch 50 (#3803).
         const camera = await page.evaluate(async () => {
@@ -1280,14 +1340,15 @@ export default async function labelQueries({page, mode, workerCan}) {
             // (A worker URL of its own gives this map its own tile workers: the other maps of the page keep theirs.)
             const m = new mod.Map({container: el, renderer: 'main', tileWorkers: 4, workerUrl: '/dist/map-jr-gl-worker.js?fresh', center: [0, 0], zoom: 1, attributionControl: false,
                 style: {version: 8, sources: {v: {type: 'vector', tiles: ['fresh://{z}/{x}/{y}'], minzoom: 0, maxzoom: 0}}, layers: [{id: 'a', type: 'circle', source: 'v', 'source-layer': 'a'}]}});
-            await new Promise(r => { m.once('idle', r); setTimeout(r, 2000); });
+            const idle = when => new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error(`no idle within 30 s ${when} in the check "with four tile workers, queries after refreshTiles see the new tile"`)), 30000); });
+            await idle('after the start');
             const counts = async () => { const out = []; for (let i = 0; i < 8; i++) out.push((await m.querySource('v', [0, 0], {radius: 5})).length, (await m.queryRenderedFeatures({layers: ['a']})).length); return out; };
             const before = await counts(), requestsBefore = requests;
             points = 1;
             m.refreshTiles('v');
             // Asked at once, while the new tile loads, and again when it is on the map.
             const during = await counts();
-            if (!m.areTilesLoaded()) await new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "with four tile workers, queries after refreshTiles see the new tile"')), 30000); });
+            if (!m.areTilesLoaded()) await idle('after refreshTiles');
             const requestsLoaded = requests, after = await counts();
             m.remove(); el.remove(); mod.removeProtocol('fresh');
             return {before, during, after, requestsBefore, requestsForQueries: requests - requestsLoaded};

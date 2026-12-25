@@ -607,6 +607,86 @@ try {
     });
     check('browser: the option startOnVisible of the Svelte action mapJr makes the map when the element is in the viewport and not before (#4743)',
         action.before.ready === 0 && !action.before.canvas && action.after.ready === 1 && action.after.canvas, JSON.stringify(action));
+    // A live point whose first data has its past positions (`trail`), and an update without them before the map starts: the map draws
+    // the trail through all positions (#5349). `red` counts the pixels of the trail: about 1,200 with it, and 0 without.
+    const trailCode = `window.trailOf = (() => {
+        const bus = (lng, trail) => ({bus: {type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [lng, 0]}, ...trail && {trail}}});
+        const spec = {sources: {bus: {type: 'geojson', live: {glide: 0, trail: {positions: 20}}}}, layers: [{id: 'trail', type: 'line', source: 'bus', paint: {'line-color': '#f00', 'line-width': 6}}], initialView: {center: [0, 0], zoom: 4}, attribution: false};
+        const mapStyle = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]};
+        const red = async map => {
+            for (let i = 0, n = 0; ; i++) {
+                const img = await createImageBitmap(await map.toBlob()), c = Object.assign(document.createElement('canvas'), {width: img.width, height: img.height}).getContext('2d');
+                c.drawImage(img, 0, 0);
+                const d = c.getImageData(0, 0, img.width, img.height).data;
+                n = 0;
+                for (let j = 0; j < d.length; j += 4) if (d[j] > 200 && d[j + 1] < 60) n++;
+                if (n > 1000 || i > 30) return n;
+                await new Promise(r => setTimeout(r, 100));
+            }
+        };
+        const box = top => document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;width:400px;height:200px;top:' + top + 'px'}));
+        const until = async get => { for (let i = 0; i < 200 && !get(); i++) await new Promise(r => setTimeout(r, 50)); return get(); };
+        return {first: bus(0, [[-6, 0], [-3, 0]]), next: bus(3), spec, mapStyle, red, box, until, wait: ms => new Promise(r => setTimeout(r, ms))};
+    })();`;
+    {
+        const p = await browser.newPage({viewport: {width: 900, height: 600}});
+        await p.route(origin + '/trail', r => r.fulfill({contentType: 'text/html', body: '<!doctype html><script type="importmap">{"imports": {"vue": "/vue.js"}}</script>'}));
+        // (The map code comes when the second update has been made.)
+        let go;
+        const held = new Promise(r => { go = r; });
+        await p.exposeFunction('letGo', () => go());
+        await p.route(/vue-host/, async r => { await held; await r.continue(); });
+        await p.goto(origin + '/trail');
+        await p.evaluate(trailCode);
+        const trails = await p.evaluate(async () => {
+            const {createApp, h, shallowRef, nextTick} = await import('vue'), {MapJr} = await import('/dist/vue.js'), {mapJr} = await import('/dist/svelte.js'), t = window.trailOf, out = {};
+            const run = async (name, startOnVisible) => {
+                const el = t.box(startOnVisible ? 3000 : 0), data = shallowRef(t.first), map = shallowRef(null);
+                const app = createApp({render: () => h(MapJr, {ref: map, mapStyle: t.mapStyle, ...t.spec, data: data.value, startOnVisible})});
+                app.mount(el);
+                await t.wait(200);
+                data.value = t.next;
+                await nextTick();
+                out[name + ' waits'] = !el.querySelector('canvas');
+                if (startOnVisible) el.scrollIntoView(); else window.letGo();
+                await t.until(() => map.value?.state?.get().idle);
+                out[name] = await t.red(map.value);
+                app.unmount(); el.remove(); window.scrollTo(0, 0);
+            };
+            await run('delayed', false);
+            await run('visible', true);
+            const el = t.box(3000);
+            let map;
+            const handle = mapJr(el, {description: {style: t.mapStyle, ...t.spec, data: t.first}, ready: m => { map = m; }, startOnVisible: true});
+            await t.wait(200);
+            handle.update({description: {style: t.mapStyle, ...t.spec, data: t.next}, ready: m => { map = m; }});
+            out['svelte waits'] = !map;
+            el.scrollIntoView();
+            await t.until(() => map?.state.get().idle);
+            out.svelte = await t.red(map);
+            handle.destroy(); el.remove();
+            return out;
+        });
+        check('browser: a trail that is sent before the map starts is drawn: in Vue while the map code loads, and with startOnVisible in Vue and Svelte (#5349)',
+            trails['delayed waits'] && trails['visible waits'] && trails['svelte waits'] && trails.delayed > 1000 && trails.visible > 1000 && trails.svelte > 1000, JSON.stringify(trails));
+        // `MapOverlay` with `{source, id}` of a live point as `lngLat` stays on the point (#5352).
+        const pinned = await p.evaluate(async () => {
+            const {createApp, h, shallowRef} = await import('vue'), {MapJr, MapOverlay} = await import('/dist/vue.js'), t = window.trailOf, el = t.box(0), data = shallowRef(t.first), map = shallowRef(null), warned = [], warn = console.warn;
+            console.warn = (...a) => { warned.push(a.join(' ')); warn(...a); };
+            const app = createApp({render: () => h(MapJr, {ref: map, mapStyle: t.mapStyle, ...t.spec, data: data.value}, () => h(MapOverlay, {lngLat: {source: 'bus', id: 1}}, () => h('b', {id: 'live-pin'}, 'x')))});
+            app.mount(el);
+            const x = () => { const r = document.getElementById('live-pin')?.getBoundingClientRect(); return r && r.x + r.width / 2 - el.getBoundingClientRect().x; };
+            const on = lng => t.until(() => map.value?.state?.get().idle && Math.abs(x() - map.value.project([lng, 0]).x) < 1);
+            const first = await on(0);
+            data.value = t.next;
+            const next = await on(3);
+            console.warn = warn;
+            app.unmount(); el.remove();
+            return {first, next, warned};
+        });
+        check('browser: a MapOverlay with the source and the id of a live point is on the point, and moves with it (#5352)', pinned.first && pinned.next && !pinned.warned.length, JSON.stringify(pinned));
+        await p.close();
+    }
     // The attachment `{@attach mapJr(…)}` in a compiled Svelte component. Svelte runs it again for each new description:
     // the map stays, gets `update`, and goes only with the element (#5090).
     const {build} = await import('esbuild'), {compile} = await import('svelte/compiler');

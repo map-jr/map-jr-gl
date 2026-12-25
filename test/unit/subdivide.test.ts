@@ -73,9 +73,9 @@ test('globe: the fills and lines of a real tile get the vertices that were measu
     const flat = counts(tile()), g20 = counts(tile({grid: 20})), g40 = counts(tile({grid: 40}));
     // [vertices, triangles] (the vertices of a fill include those of its smoothing edges).
     assert.deepEqual(flat.water, [647, 565]);
-    assert.deepEqual(g20.water, [3739, 4058]);
-    assert.deepEqual(g40.water, [6290, 8390]);
-    assert.deepEqual(g40.land, [1720, 1316]);
+    assert.deepEqual(g20.water, [4007, 5150]); // (with the strip past the sides of the tile, #5300: 268 vertices and 1,092 triangles)
+    assert.deepEqual(g40.water, [6738, 9823]);
+    assert.deepEqual(g40.land, [1770, 1422]);
     assert.deepEqual([flat.roads[1], g20.roads[1], g40.roads[1]], [35522, 43002, 50200]); // (corners sharper than 75 degrees get one more pair of vertices on each segment, #1706 and #2118; the two ends of a polygon ring have a join, #5214)
     // Buildings: roofs and walls are cut too (#1442). An edge along the buffer of the tile has no wall (#2185),
     // and a building wholly in the buffer is not drawn (#2287).
@@ -111,11 +111,16 @@ test('globe: a cut fill keeps its area, has no edge longer than a cell, and no c
 test('globe: a fill is cut at the border of the tile, and a tile at the edge of the world reaches the pole', () => {
     // A fill that goes into the buffer of the tile: on a globe the buffer would lie over the next tile.
     const wide = tessellate(square(-200, -100, 4300, 300), {grid: 4, north: true}) as any, pole = (i: number) => wide.pos[i * 2 + 1] === NORTH_POLE;
-    assert.equal(area(wide.pos, wide.idx, pole), 4096 * 300);
-    assert.ok(Array.from(wide.pos as Int16Array).every((v, i) => i % 2 ? v === NORTH_POLE || (v >= 0 && v <= 4096) : v >= 0 && v <= 4096));
+    // (The indices after `grid` are those of the strip of 8 units past the east and the west side, which only an opaque fill
+    // draws, #5300. The tile is at the pole, so there is none past the north side.)
+    const main = wide.idx.subarray(0, wide.grid), strip = wide.idx.subarray(wide.grid), xs = [...strip].map(i => wide.pos[i * 2]);
+    assert.equal(area(wide.pos, main, pole), 4096 * 300);
+    assert.ok([...main].every(i => pole(i) || wide.pos[i * 2] >= 0 && wide.pos[i * 2] <= 4096 && wide.pos[i * 2 + 1] >= 0 && wide.pos[i * 2 + 1] <= 4096));
+    assert.equal(area(wide.pos, strip, pole), 2 * 8 * 300);
+    assert.deepEqual([Math.min(...xs), Math.max(...xs)], [-8, 4104]);
     // The triangles to the pole span the whole top border, once.
     let span = 0;
-    for (let i = 0; i < wide.idx.length; i += 3) {
+    for (let i = 0; i < main.length; i += 3) {
         const t = [wide.idx[i], wide.idx[i + 1], wide.idx[i + 2]];
         if (t.filter(pole).length === 2) span += Math.max(...t.map(k => wide.pos[k * 2])) - Math.min(...t.map(k => wide.pos[k * 2]));
     }

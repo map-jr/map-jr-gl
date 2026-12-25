@@ -293,6 +293,7 @@ const contourLayers = [
       'text-field': ['concat', ['get', 'ele'], ' m'],
       'text-font': ['Noto Sans Regular'],
       'text-size': 10,
+      'text-pitch-alignment': 'viewport',
     },
   },
 ];

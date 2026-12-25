@@ -1,14 +1,20 @@
 # Failures of the behavior tests that are known, for the workflow "Browsers" (scripts/browsers-check.mjs, #704).
-# A failure in a browser whose name starts with one of these prefixes does not fail the job. Any other failure does.
-# Format: browser | start of the name of the check (without "[main]" or "[worker]" and without the values after "{") | reason
+# A failure whose browser, system and renderer fit a line and whose name starts with its prefix does not fail the job. Any other failure does.
+# Format: browser[@system][ [renderer]] | start of the name of the check (without "[main]" or "[worker]" and without the values after "{") | issue
+# The system is linux, darwin or win32, and the renderer is [main] or [worker]. Give both when the check fails only there.
 # Each line names an open issue.
-# Remove a line when its check passes in all three systems. Do not add a line to hide a new fault: file the issue first.
-chromium|a pinch released while it turns goes on turning in its direction, arou | #4929
-chromium|a pinch released while its center moves goes on moving in its directio | #4929
-chromium|maplibre-compat: the inertia of a fast and of a slow pan goes as far a | #4929
-firefox|a color and an opacity that read the zoom and the feature blend each a | #3009
-firefox|compat: on a pitched map a line across a tile edge has each pixel draw | #4923
-firefox|compat: on a pitched map the soft edge of a line is as wide on the scr | #4923
-firefox|maplibre-compat and createMap: renderWorldCopies: false keeps the view | #3009
-firefox|maplibre-compat: a custom layer between two style layers draws in its | #4923
-firefox|the globe: a line north of 85.05° N or south of 85.05° S has the width | #4923
+# Remove a line when its check passes where the line says. Do not add a line to hide a new fault: file the issue first.
+chromium@darwin [worker] | follow: the keys + and - and Shift with an arrow, a drag of the compas | #4930
+chromium@darwin [worker] | with a light render listener, a frame whose report goes after the next | #4930
+chromium@darwin | maplibre-compat (worker): while the page repaints in each frame, the w | #4930
+firefox@darwin [main] | on the globe a large icon on the ground far from the center is drawn on | #4923
+firefox@darwin | a circle behind the centre of a pitched map is smaller, and circle-pit | #4923
+firefox@darwin | a color and an opacity that read the zoom and the feature blend each a | #3009
+firefox@darwin | a raster tile whose reload answers 404 loses its old image, and a tile | #4923
+firefox@darwin | circle-pitch-alignment: map draws the circle on the map, with either c | #4923
+firefox@darwin | compat: on a pitched map a line across a tile edge has each pixel draw | #4923
+firefox@darwin | compat: on a pitched map the soft edge of a line is as wide on the scr | #4923
+firefox@darwin | maplibre-compat and createMap: renderWorldCopies: false keeps the view | #3009
+firefox@darwin | maplibre-compat: a custom layer between two style layers draws in its | #4923
+firefox@darwin | sky: space-color reaches under the edge of the globe, and no pixel alo | #4923
+firefox@darwin | the globe: a line north of 85.05° N or south of 85.05° S has the width | #4923

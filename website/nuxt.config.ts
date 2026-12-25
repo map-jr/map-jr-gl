@@ -1,12 +1,13 @@
-import {existsSync, readFileSync} from 'node:fs';
-import {resolve} from 'node:path';
+import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {dirname, resolve} from 'node:path';
 import {callouts} from './build/callouts';
 import {formatFences, liveExamples, transformPage, repositoryUrl} from './build/markdown';
 import {sortMessageSections} from './build/messages';
 import {libraryFolder} from './build/library';
 import {navFile, readNav, routeOf, sourceDirOf} from './build/nav';
+import {rawOfVariant} from './build/raw';
 import {writeStylePages} from './build/styles';
-import {variantHeadScript} from './build/variants';
+import {variantHeadScript, variants} from './build/variants';
 import {serveSandbox} from './scripts/serve.mjs';
 
 const nav = readNav();
@@ -113,6 +114,7 @@ export default defineNuxtConfig({
         // /llms-full.txt has the text of every page. Each page is also at /raw/<page>.md.
         full: {title: 'Complete documentation', description: 'The text of every page of this site in one file.'},
         notes: [
+            `To read a page with the code of one framework only, write its name before ".md", as in https://map-jr.org/raw/guide/data.react.md. The names are ${variants.map(({slug}) => slug).join(', ')}: "main" is the main API in JavaScript, "compat" the MapLibre compat entry and "element" <map-jr>.`,
             'To move a project from MapLibre GL JS, give an agent the prompt of the section "Migrate with a coding agent" at https://map-jr.org/raw/migrate/from-maplibre.md.',
             'The package has the same pages as markdown in node_modules/@map-jr/map-jr-gl/docs/, and AGENTS.md for agents.',
         ],
@@ -141,12 +143,19 @@ export default defineNuxtConfig({
         publicAssets: [{dir: libraryFolder(), baseURL: '/lib', maxAge: 0}],
         hooks: {
             // /raw/<page>.md serves the markdown of the page for agents (Nuxt Content writes it from the parsed page,
-            // with the changes of build/markdown.ts). The site writes the source file in its place, unchanged.
-            'prerender:generate'(route) {
+            // with the changes of build/markdown.ts). The site writes the source file in its place, unchanged. Beside it, the
+            // site writes /raw/<page>.<variant>.md for each variant of the code (build/raw.ts).
+            'prerender:generate'(route, nitro) {
                 const match = /^\/raw\/(.+)\.md$/.exec(route.route);
                 if (!match || route.error) return;
                 const file = [match[1] + '.md', match[1] + '/index.md'].find(candidate => routeOf(candidate, nav) && existsSync(resolve(sourceDirOf(candidate, nav), candidate)));
-                if (file) route.contents = readFileSync(resolve(sourceDirOf(file, nav), file), 'utf8');
+                if (!file) return;
+                const markdown = route.contents = readFileSync(resolve(sourceDirOf(file, nav), file), 'utf8');
+                for (const {slug} of variants) {
+                    const target = resolve(nitro.options.output.publicDir, `raw/${match[1]}.${slug}.md`);
+                    mkdirSync(dirname(target), {recursive: true});
+                    writeFileSync(target, rawOfVariant(markdown, slug));
+                }
             },
         },
         prerender: {

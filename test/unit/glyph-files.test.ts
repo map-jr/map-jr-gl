@@ -4,7 +4,7 @@ import {test, mock} from 'node:test';
 import assert from 'node:assert/strict';
 
 (globalThis as any).OffscreenCanvas ??= class { getContext() { return {}; } };
-const {GlyphAtlas} = await import('../../src/labels/text.ts');
+const {GlyphAtlas} = await import('../../src/labels/text.ts'), {finalFailure} = await import('../../src/tiles/requests.ts');
 
 const FONT = '400|x|0|Noto Sans Regular', SIDE = 26;
 const varint = (n: number) => { const out: number[] = []; do { out.push(n & 127 | (n > 127 ? 128 : 0)); n >>>= 7; } while (n); return out; };
@@ -119,6 +119,18 @@ test('glyph files: without a network, the glyphs that were used stay and the can
         atlas.clear();
         assert.equal(pixel(await draw(code(0x50, 1))), code(0x50, 1) % 251, 'the used glyph is still that of the file');
     } finally { clock.mock.restore(); timers.mock.restore(); }
+});
+
+test('glyph files: the error of a file that answers 404 names the font and text-font (#5343)', async () => {
+    const {atlas, arrived} = setup(), errors: (Error & {status?: number})[] = [];
+    atlas.fetchGlyphs = async () => new Response('', {status: 404});
+    atlas.onGlyphsError = (e: Error) => errors.push(e);
+    atlas.glyph('A', '400|x|Noto Sans Regular');
+    await arrived();
+    assert.equal(errors.length, 1);
+    assert.match(errors[0].message, /^\[map-jr-gl\] E1163 the request for the glyphs \S+ failed: HTTP 404\. .*the font "Noto Sans Regular", set "text-font" of the layer/);
+    assert.equal(errors[0].status, 404);
+    assert.ok(finalFailure(errors[0]), 'no further request');
 });
 
 // A stack that starts with a generic CSS family is drawn by the browser (#5098).

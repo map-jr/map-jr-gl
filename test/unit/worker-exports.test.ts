@@ -2,8 +2,9 @@
 // short names, and each part reads the same short names.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readdirSync, readFileSync} from 'node:fs';
 import vm from 'node:vm';
+import {parseAst} from 'vite';
 import {partImportEdits, shortenWorkerExports, workerExportNames} from '../../scripts/worker-exports.mjs';
 
 const apply = (code: string, edits: [number, number, string][]) => edits.reduceRight((out, [start, end, text]) => out.slice(0, start) + text + out.slice(end), code);
@@ -25,6 +26,18 @@ test('the worker exports the short names, and a part imports them under its own 
     assert.throws(() => partImportEdits("import * as x from '../x.ts';", 'part.ts', external, names), /imports \.\.\/x\.ts as a whole/);
     assert.throws(() => partImportEdits("export {b} from '../x.ts';", 'part.ts', external, names), /exports from \.\.\/x\.ts/);
     assert.throws(() => workerExportNames('export const a = 1;'), /exports something other than/);
+});
+
+test('no worker file has an import(): the development server of Vite adds an import statement to such a file, which then does not run as a classic script (#5321)', () => {
+    const files = readdirSync(new URL('../../dist/', import.meta.url)).filter(f => /^map-jr-gl-worker.*\.js$/.test(f));
+    assert.ok(files.includes('map-jr-gl-worker-crs.js'));
+    for (const f of files) {
+        // (The text `import(` of a script that the worker makes at run time is inside a string.)
+        const found: string[] = [];
+        const visit = (n: unknown): void => { if (Array.isArray(n)) n.forEach(visit); else if (n && typeof n === 'object') { if ((n as {type?: string}).type === 'ImportExpression') found.push(f); Object.values(n).forEach(visit); } };
+        visit(parseAst(readFileSync(new URL(`../../dist/${f}`, import.meta.url), 'utf8')).body);
+        assert.deepEqual(found, []);
+    }
 });
 
 test('the built worker file sets the short names on MapJrWorker, and no long name', () => {

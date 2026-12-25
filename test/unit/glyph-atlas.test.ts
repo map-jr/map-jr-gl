@@ -394,6 +394,28 @@ test('warm() requests the first glyph file of each font stack once, when the sty
     assert.equal(urls.length, 2, 'a file is requested once');
 });
 
+test('a glyph file that only warm() requested reports its failure when a label needs it, once (#5465)', async () => {
+    const wait = () => new Promise(r => setTimeout(r, 0));
+    // (`before`: the label asks while the request is on its way.)
+    for (const before of [false, true]) {
+        const atlas = new GlyphAtlas('sans-serif') as any, errors: string[] = [];
+        atlas.setGlyphs('https://example.com/{fontstack}/{range}.pbf');
+        atlas.onGlyphsError = (e: Error) => errors.push(e.message);
+        atlas.fetchGlyphs = () => Promise.resolve(new Response(null, {status: 404}));
+        atlas.warm(['Noto Sans Regular']);
+        if (before) atlas.fromFile('a', 'Noto Sans Regular');
+        await wait();
+        assert.equal(errors.length, before ? 1 : 0, 'no label needs the file yet');
+        atlas.fromFile('a', 'Noto Sans Regular'); atlas.fromFile('b', 'Noto Sans Regular');
+        assert.equal(errors.length, 1);
+        assert.match(errors[0], /404/);
+        // (A file that warm() did not request reports at once.)
+        atlas.fromFile('Ā', 'Noto Sans Regular');
+        await wait();
+        assert.equal(errors.length, 2);
+    }
+});
+
 // A face of `font-faces` that covers only some of 0-255 leaves the other characters to the glyph file, so warm() still requests
 // the file 0-255; a face that covers all of 0-255 makes it unnecessary (#4139).
 test('warm() skips the first glyph file only for a stack whose face covers all of 0-255 (#4139)', () => {

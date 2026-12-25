@@ -1,6 +1,7 @@
 // Builds a small Next.js application (test/next-fixture/, the React adapter) and a small SvelteKit application
 // (test/sveltekit-fixture/, the Svelte attachment), renders the page of each on the server and loads the map in a browser (#701).
-//   node test/frameworks.mjs [next] [sveltekit]   (after pnpm build; needs the network for npm)
+// The page of test/vite-fixture/ runs in the development server of Vite, which changes the files that it serves (#5321).
+//   node test/frameworks.mjs [next] [sveltekit] [vite]   (after pnpm build; needs the network for npm)
 // Like test/nuxt.mjs, it installs the package from the tarball that `pnpm pack` writes, and it builds the application in a
 // folder outside the repository, so that the application finds only the packages that it installs.
 // The packages of Next.js, Svelte and their tools are installed in that folder only. They are no dependency of the package.
@@ -31,6 +32,11 @@ const apps = {
         // The action runs in the browser only, so the server renders the element and the text "waiting".
         server: {className: 'id="frame"', name: '{@attach mapJr} in SvelteKit'},
     },
+    vite: {
+        packages: ['vite@^8.4'],
+        start: port => ['npx', ['vite', '--port', String(port), '--strictPort', '--host', '127.0.0.1']],
+        name: 'addProjection() in the development server of Vite',
+    },
 };
 
 run('pnpm', ['pack', '--pack-destination', work], root);
@@ -40,17 +46,17 @@ try {
     browser = await launch();
     for (const key of process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(apps)) {
         const def = apps[key];
-        if (!def) throw new Error(`frameworks.mjs: unknown application "${key}". Use next or sveltekit.`);
+        if (!def) throw new Error(`frameworks.mjs: unknown application "${key}". Use next, sveltekit or vite.`);
         const app = path.join(work, key);
         cpSync(path.join(root, `test/${key}-fixture`), app, {recursive: true});
         writeFileSync(path.join(app, '.npmrc'), 'fund=false\naudit=false\n');
         run('npm', ['install', '--no-package-lock', ...def.packages, tarball], app);
-        run(def.build[0], def.build[1], app);
+        if (def.build) run(def.build[0], def.build[1], app);
         const port = await freePort(), [cmd, args, env] = def.start(port);
         const child = spawn(cmd, args, {cwd: app, env: {...process.env, ...env}, stdio: ['ignore', 'pipe', 'pipe']});
         let log = '';
         for (const s of [child.stdout, child.stderr]) s.on('data', d => { log += d; });
-        const origin = `http://127.0.0.1:${port}`;
+        const origin = `http://127.0.0.1:${port}`, name = def.server?.name ?? def.name;
         try {
             let text = '';
             for (let i = 0; i < 120; i++) {
@@ -58,17 +64,17 @@ try {
                 if (text) break;
                 await new Promise(r => setTimeout(r, 500));
             }
-            check(`${def.server.name}: the server render has the element and the text "waiting"`, text.includes(def.server.className) && text.includes('waiting'), text.slice(0, 200) || log.slice(-500));
+            if (def.server) check(`${def.server.name}: the server render has the element and the text "waiting"`, text.includes(def.server.className) && text.includes('waiting'), text.slice(0, 200) || log.slice(-500));
             const page = await browser.newPage(), errors = [];
             page.on('pageerror', e => errors.push(e.message));
             page.on('console', m => { if (/hydrat|mismatch/i.test(m.text()) && /warn|error/.test(m.type())) errors.push(m.text().split('\n')[0]); });
             await page.goto(origin + '/');
             await page.waitForFunction(() => document.getElementById('state')?.textContent === 'loaded', null, {timeout: 60000}).catch(() => {});
-            const seen = await page.evaluate(() => ({loaded: document.getElementById('state')?.textContent, canvas: !!document.querySelector('#frame canvas')}));
-            check(`${def.server.name}: the map loads and draws a canvas`, seen.loaded === 'loaded' && seen.canvas, JSON.stringify(seen));
+            const seen = await page.evaluate(() => ({loaded: document.getElementById('state')?.textContent, canvas: !!document.querySelector('#frame canvas, #map canvas')}));
+            check(`${name}: the map loads and draws a canvas`, seen.loaded === 'loaded' && seen.canvas, JSON.stringify(seen));
             const drawn = await page.waitForFunction(() => document.getElementById('dots')?.textContent === '1', null, {timeout: 20000}).then(() => true, () => false);
-            check(`${def.server.name}: the map draws the point of data (#5089)`, drawn);
-            check(`${def.server.name}: no error and no hydration warning`, errors.length === 0, errors.join(' | '));
+            check(`${name}: the map draws the point of data (#5089, #5321)`, drawn);
+            check(`${name}: no error and no hydration warning`, errors.length === 0, errors.join(' | '));
             await page.close();
         } finally { child.kill(); }
     }

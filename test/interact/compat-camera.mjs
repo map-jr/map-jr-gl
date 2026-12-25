@@ -650,7 +650,9 @@ export default async function compatCamera({page, mode}) {
         // ends there. A tile that fades in when setNow freezes the time keeps its opacity until the time moves, and then
         // fades by the step of the time. (The second part runs in this library only. A layer added with addLayer fades only
         // after setPaintProperty gives its source a new raster-fade-duration, as in MapLibre GL JS: see #3535.) The map and the tile of zoom 0 are black, the tiles of zoom 1 red, and the
-        // red of the middle of the map at zoom 1 is read.
+        // red of the middle of the map at zoom 1 is read. (Each read waits for what it needs, and not a fixed time, because a
+        // tile or a frame can take longer than 400 ms on a loaded machine: `seen` is the first red that shows, which is all of it
+        // for a tile that does not fade; #5243.)
         await page.route(/\/t3513\//, route => route.fulfill({contentType: 'image/png', body: solidPNG(256, /\/t3513\/0\//.test(route.request().url()) ? [0, 0, 0] : [255, 0, 0])}));
         const m3513 = {};
         for (const [lib, part] of [['ml', 'new'], ['main', 'new'], ['worker', 'new'], ['main', 'fading'], ['worker', 'fading']]) {
@@ -658,11 +660,14 @@ export default async function compatCamera({page, mode}) {
             // (A step sets the time, waits 400 ms of the browser and reads the red of the map.)
             const step = async ms => { await page.evaluate(async ms => { if (ms !== null) window.m3513lib.setNow(window.m3513t + ms); window.m3513.triggerRepaint(); await new Promise(r => setTimeout(r, 400)); }, ms); return red(); };
             const out = m3513[lib + ' ' + part] = {};
+            const seen = async () => { for (const end = Date.now() + 30000; (out.seen = await red()) <= 20 && Date.now() < end;) await page.waitForTimeout(25); };
             try {
                 await page.evaluate(async ([lib, part]) => {
                     const mod = window.m3513lib = lib === 'ml' ? await import('/ml/maplibre-gl.mjs') : await import('/dist/map-jr-gl-maplibre-compat.js');
                     if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
-                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:100px;height:80px;z-index:99999'}));
+                    // (The container is black: in Firefox the canvas of the worker renderer can show after `idle`, and until then the
+                    // light demo map behind it was taken for the tile (a first red of 249 or 251 in each failure on CI); #4987.)
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:100px;height:80px;z-index:99999;background:#000'}));
                     const m = window.m3513 = new mod.Map({container: el, ...lib !== 'ml' && {renderer: lib}, attributionControl: false, center: [0, 0], zoom: 1,
                         style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#000'}}]}});
                     if (!await new Promise(r => { m.once('idle', () => r(true)); setTimeout(() => r(false), 20000); })) throw new Error('no first idle within 20 s');
@@ -673,18 +678,21 @@ export default async function compatCamera({page, mode}) {
                 }, [lib, part]);
                 if (part === 'fading') {
                     // (The time is frozen once the tile has begun to show: over 10 s, it is far from the end.)
-                    for (let i = 0; i < 400 && (out.seen = await red()) <= 20; i++) await page.waitForTimeout(25);
+                    await seen();
                     await page.evaluate(() => window.m3513lib.setNow(window.m3513t = performance.now()));
-                }
+                } else await seen();
+                // (A frame from before the time was frozen can still arrive: the read is right when the next one is the same. A
+                // fade that goes on has no two equal reads before its end.)
                 out.frozen = await step(null);
-                out.still = await step(null);
+                for (let i = 0; i < 25 && Math.abs((out.still = await step(null)) - out.frozen) > 2; i++) out.frozen = out.still;
                 out.later = await step(500);
+                for (let i = 0; i < 25 && part === 'fading' && out.later <= out.still + 5; i++) out.later = await step(null);
                 out.stillLater = await step(null);
             } catch (e) { out.error = String(e); }
             await page.evaluate(() => { window.m3513lib?.restoreNow(); const m = window.m3513; if (m) { const el = m.getContainer(); m.remove(); el.remove(); } window.m3513 = undefined; }).catch(() => {});
         }
         check('[main] maplibre-compat: while setNow freezes the time, a raster tile that arrives shows at once as in MapLibre GL JS, and a tile that fades in keeps its opacity until the time moves, on both renderers (#3513)',
-            ['ml new', 'main new', 'worker new'].every(k => { const r = m3513[k]; return [r.frozen, r.still, r.later, r.stillLater].every(v => v === m3513['ml new'].frozen) && r.frozen === 255; })
+            ['ml new', 'main new', 'worker new'].every(k => { const r = m3513[k]; return [r.seen, r.frozen, r.still, r.later, r.stillLater].every(v => v === 255); })
             && ['main fading', 'worker fading'].every(k => { const r = m3513[k]; return r.frozen > 10 && r.frozen < 245 && Math.abs(r.still - r.frozen) <= 2 && r.later > r.still + 5 && Math.abs(r.stillLater - r.later) <= 2; }), JSON.stringify(m3513));
         // #3535: as in MapLibre GL JS 6.20, the fade of raster tiles belongs to the source. A source that addSource adds has
         // none, so the tiles of a layer that addLayer adds show at once: the first tiles, and the tiles of the next zoom
@@ -1144,6 +1152,99 @@ export default async function compatCamera({page, mode}) {
                     && Math.abs(doubleTap - ml.out[13]) < 1e-6 && Math.abs(twoFingers - ml.out[14]) < 1e-6
                     && flungIn && flungOut && on5194(zoomedIn, snap, offset) && on5194(zoomedOut, snap, offset) && zoomedIn > 5.6 && zoomedOut < 3;
             }), JSON.stringify(m5194));
+        // #5285: with Shift, the plus and the minus key zoom two levels, as in MapLibre GL JS 6.23 (served at /ml/), also the keys of the number pad.
+        const run5285 = async lib => {
+            await page.evaluate(async lib => {
+                if (lib === 'ml') (await import('/ml/maplibre-gl.mjs')).setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'm5285', style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:99999'}));
+                const m = window.m5285 = new mod.Map({container: el, renderer: 'main', style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4, attributionControl: false});
+                await new Promise(r => m.loaded?.() ? r() : m.once('load', r));
+            }, lib);
+            const out = [];
+            for (const key of ['Shift+Equal', 'Shift+Minus', 'Equal', 'Minus', 'Shift+NumpadAdd', 'Shift+NumpadSubtract']) {
+                await page.evaluate(() => { const m = window.m5285; m.jumpTo({zoom: 4}); m.getCanvas().focus(); window.end5285 = new Promise(r => { m.once('moveend', () => r(true)); setTimeout(() => r(false), 3000); }); });
+                await page.keyboard.press(key);
+                out.push(await page.evaluate(async () => await window.end5285 && +window.m5285.getZoom().toFixed(6)));
+            }
+            await page.evaluate(() => { window.m5285.remove(); document.getElementById('m5285').remove(); });
+            return out.join();
+        };
+        const m5285 = {ml: await run5285('ml'), ours: await run5285('ours')};
+        check('[main] maplibre-compat: Shift with the plus and the minus key zooms two levels, as in MapLibre GL JS (#5285)', m5285.ours === '6,2,5,3,6,2' && m5285.ml === m5285.ours, JSON.stringify(m5285));
+        // #5286: a tap and drag has the rate (128 px for a level) and the inertia of MapLibre GL JS 6.23, one `movestart` and one `moveend`,
+        // and with a zoomSnap its inertia ends on a step. (Measured with real touches of Chromium, both libraries end a drag of 96 px
+        // from zoom 4 within 0.02 levels of each other, and with a zoomSnap of 1 at 5, 3 (up) and 4.75 (after a stop).)
+        for (const renderer of ['main', 'worker']) {
+            const r = await page.evaluate(async renderer => {
+                const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:300px;z-index:99999'}));
+                const m = new Map({container: el, renderer, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4, attributionControl: false}), log = [];
+                await new Promise(r => m.once('load', r));
+                for (const t of ['movestart', 'moveend']) m.on(t, () => log.push(t));
+                const frame = () => new Promise(r => requestAnimationFrame(r)), out = [];
+                const send = (type, y) => m.getCanvas().dispatchEvent(new PointerEvent(type, {pointerId: 81, pointerType: 'touch', clientX: 150, clientY: y, bubbles: true, cancelable: true}));
+                for (const [snap, dy, stop] of [[0, 64], [0, -64], [0, 64, true], [1, 64], [1, -64], [1, 64, true]]) {
+                    // (A loaded machine can release so late that the drag has no inertia, or the test sees no movement: it runs again.)
+                    let flung;
+                    for (let i = 0; i < 6 && !flung; i++) {
+                        m.setZoomSnap(0); m.jumpTo({zoom: 4, center: [10, 45]}); m.setZoomSnap(snap);
+                        await new Promise(r => setTimeout(r, 400));
+                        log.length = 0;
+                        const easeTo = m.easeTo, end = new Promise(r => m.once('moveend', r));
+                        m.easeTo = function (o, data) { flung ||= !!o.zoomBy; return easeTo.call(this, o, data); };
+                        send('pointerdown', 150); send('pointerup', 150); send('pointerdown', 150);
+                        for (let i = 1; i <= 8; i++) { await frame(); send('pointermove', 150 + dy * i / 8); }
+                        if (stop) await new Promise(r => setTimeout(r, 500));
+                        send('pointerup', 150 + dy);
+                        await Promise.race([end, new Promise(r => setTimeout(r, 5000))]);
+                        await frame(); await frame();
+                        m.easeTo = easeTo;
+                        if (stop) break;
+                    }
+                    out.push({zoom: m.getZoom(), flung: !!flung, log: log.join()});
+                }
+                m.remove(); el.remove();
+                return out;
+            }, renderer);
+            const [fast, up, stop, snap, snapUp, snapStop] = r.map(x => x.zoom), near = (a, b) => Math.abs(a - b) < 1e-6;
+            check(`[${renderer}] maplibre-compat: a tap and drag ends with inertia, on a step of zoomSnap, and with one movestart and one moveend, as in MapLibre GL JS (#5286)`,
+                fast > 4.5 && fast < 4.8 && up < 3.5 && up > 3.2 && near(stop, 4.5) && near(snap, 5) && near(snapUp, 3) && near(snapStop, 4.5)
+                && r.every((x, i) => x.flung === (i % 3 !== 2) && x.log === 'movestart,moveend'), JSON.stringify(r));
+        }
+        // #5321: a tap and drag zooms around the center of the map, starts up to 500 ms after the tap, and pans with `touchZoomRotate`
+        // off, as in MapLibre GL JS 6.23.1 (measured there with real touches of Chromium at gaps of 136, 404 and 618 ms).
+        {
+            const r = await page.evaluate(async () => {
+                const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:300px;z-index:99999'}));
+                const m = new Map({container: el, renderer: 'main', style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4, attributionControl: false}), out = {};
+                await new Promise(r => m.once('load', r));
+                const frame = () => new Promise(r => requestAnimationFrame(r));
+                const send = (type, y) => m.getCanvas().dispatchEvent(new PointerEvent(type, {pointerId: 82, pointerType: 'touch', clientX: 60, clientY: y, bubbles: true, cancelable: true}));
+                for (const [name, gap, on] of [['near', 0, true], ['late', 380, true], ['tooLate', 520, true], ['off', 0, false]]) for (let i = 0; i < 6; i++) {
+                    m.stop(); m.jumpTo({zoom: 4, center: [10, 45]});
+                    m.touchZoomRotate[on ? 'enable' : 'disable']();
+                    await new Promise(r => setTimeout(r, 600));
+                    send('pointerdown', 100); send('pointerup', 100);
+                    const up = performance.now();
+                    while (performance.now() - up < gap) await new Promise(r => setTimeout(r, 5));
+                    const waited = performance.now() - up;
+                    send('pointerdown', 100);
+                    for (let k = 1; k <= 8; k++) { await frame(); send('pointermove', 100 + 8 * k); }
+                    await new Promise(r => setTimeout(r, 300));
+                    send('pointerup', 164);
+                    await new Promise(r => setTimeout(r, 300));
+                    const c = m.getCenter();
+                    out[name] = [m.getZoom().toFixed(2), Math.abs(c.lng - 10) < 1e-6 && Math.abs(c.lat - 45) < 1e-6 ? 'stays' : 'moved'].join();
+                    if (name !== 'late' || waited < 480) break; // (a loaded machine can make the gap too long: the gesture runs again)
+                }
+                m.remove(); el.remove();
+                return out;
+            });
+            check('[main] maplibre-compat: a tap and drag zooms around the center of the map, up to 500 ms after the tap, and pans with touchZoomRotate off (#5321)',
+                r.near === '4.50,stays' && r.late === '4.50,stays' && r.tooLate === '4.00,moved' && r.off === '4.00,moved', JSON.stringify(r));
+        }
         // #4274: a press of the mouse on the canvas during a wheel zoom leaves the zoom running to its target, with `dragPan` on and
         // off and with both renderers, as in MapLibre GL JS (served at /ml/), whose press only calls `camera.stop()`.
         // (Real input of the page: the wheel steps and the press come as the browser sends them. Each step waits until the zoom has
@@ -1465,22 +1566,28 @@ export default async function compatCamera({page, mode}) {
         // each 70 ms. The release comes with the last move. Before #479 the slow one had no inertia, and before #2151 the
         // worker renderer glided from a camera a frame or two behind the drag, which adds a move of 800 px.
         const m479 = {}, glide = 1400 ** 2 / (2 * 2500 * 0.3);
-        for (const gap of [16, 70]) {
-            m479[gap] = await page.evaluate(async ([renderer, gap]) => {
+        // (`span`: the time from the sample of the last move but one to the frame after the release. Samples older than 160 ms do
+        // not count, as in MapLibre GL JS, so a drag with a longer span has no inertia. Such a drag is made again, up to four
+        // times, and when each one is too slow the check prints SKIP. That depends on the times of the page only; #4929.)
+        const span479 = {};
+        for (const gap of [16, 70]) for (let k = 0; k < 4 && !(span479[gap] <= 150); k++) {
+            [m479[gap], span479[gap]] = await page.evaluate(async ([renderer, gap]) => {
                 const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
                 const m = new mod.Map({container: el, renderer, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 6});
                 await new Promise(r => m.loaded() ? r() : m.once('load', r));
                 await new Promise(r => setTimeout(r, 300));
-                let at;
+                let at, sample;
                 m.once('dragend', () => { at = m.project([10, 45]).x; });
                 const c = m.getCanvas(), send = (type, x) => c.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, clientX: x, clientY: 150, pointerId: 1, pointerType: 'mouse', button: 0, buttons: type === 'pointerup' ? 0 : 1, isPrimary: true}));
                 send('pointerdown', 20);
                 for (let i = 1; i <= 8; i++) {
                     await (gap === 16 ? new Promise(r => requestAnimationFrame(r)) : new Promise(r => setTimeout(r, gap)));
                     send('pointermove', 20 + i * 800);
+                    if (i === 7) requestAnimationFrame(() => { sample = performance.now(); });
                 }
                 send('pointerup', 20 + 8 * 800);
+                const span = await new Promise(r => requestAnimationFrame(() => r(Math.round(performance.now() - sample))));
                 // (The glide lasts 1.9 s. It has ended when the camera has not changed for 300 ms.)
                 let seen, quiet = performance.now();
                 for (const until = performance.now() + 10000; performance.now() < until && (m.isMoving() || performance.now() - quiet < 300); ) {
@@ -1490,11 +1597,12 @@ export default async function compatCamera({page, mode}) {
                 }
                 const d = at === undefined ? null : Math.round(m.project([10, 45]).x - at);
                 m.remove(); el.remove();
-                return d;
+                return [d, span];
             }, [mode, gap]);
         }
-        check(`[${mode}] maplibre-compat: the inertia of a fast and of a slow pan goes as far as in MapLibre GL JS (#479, #2151)`,
-            [16, 70].every(g => Math.abs(m479[g] - glide) < 3), JSON.stringify({...m479, glide: Math.round(glide)}));
+        const name479 = `[${mode}] maplibre-compat: the inertia of a fast and of a slow pan goes as far as in MapLibre GL JS (#479, #2151)`;
+        if (Object.values(span479).some(s => s > 150)) skip(name479, `the events of this runner are too far apart for inertia: ${JSON.stringify(span479)} ms from the last move but one to the frame after the release, and at most 160 ms count (#4929)`);
+        else check(name479, [16, 70].every(g => Math.abs(m479[g] - glide) < 3), JSON.stringify({...m479, glide: Math.round(glide), span: span479}));
         // #3010: WebKit gives the last move and the release in one frame. At `dragend` the camera has that move, as in
         // MapLibre GL JS: with the main renderer it lacked it, and the inertia measured from there went 40 px further.
         const last3010 = await page.evaluate(async renderer => {

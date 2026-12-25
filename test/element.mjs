@@ -38,6 +38,8 @@ const style = makeStyle(tiles, 'Example tiles');
 const point = {type: 'FeatureCollection', features: [{type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [-74.0065, 40.7085]}}]};
 const dot = [{id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': 30, 'circle-color': '#123456'}}];
 
+/** A style with no request, for a check that needs no tile. */
+const plainStyle = {version: 8, sources: {}, layers: [{id: 'b', type: 'background', paint: {'background-color': '#abc'}}]};
 /** The pages of the test, by path. `ssr` is set when the server has rendered the element. */
 const pages = {
     // Attributes only, with a listener on the document for each event (they bubble), before the element is defined.
@@ -195,6 +197,7 @@ const server = http.createServer((req, res) => {
   await import('/dist/element.js');
   window.ready = true;
 </script>`, 'text/html');
+        if (url.pathname === '/plain.json') return send(JSON.stringify(plainStyle), 'application/json');
         if (pages[url.pathname]) return send(`<!doctype html><meta charset="utf-8"><body style="margin:0">${pages[url.pathname]}`, 'text/html');
         send(readFileSync(path.join(root, url.pathname)), types[path.extname(url.pathname)] ?? 'application/octet-stream');
     } catch { res.writeHead(404); res.end(); }
@@ -218,7 +221,7 @@ try {
     const open_ = ssrPage.slice(0, ssrPage.indexOf('>'));
     check('server: renderElement writes the attributes of the description, escaped, and leaves out objects and false booleans',
         open_ === `<map-jr map-style="${origin}/style.json" center="-74.0065,40.7085" zoom="14" interactive-layers="dot water" projection="globe" hover-state no-attribution id="a" data-x="a&quot;b" style="display:block;position:relative;overflow:hidden;width:600px;height:400px"`, open_);
-    check('server: the first view is the children of the element, with the layers and the data of the description', /<map-jr[^>]*><style data-map-jr-ssr="">[\s\S]*?<\/style><div data-map-jr-ssr=""[^>]*><svg[^>]*data-map-jr-ssr/.test(ssrPage) && ssrPage.includes('#123456') && ssrPage.endsWith('</map-jr>'), `${(ssrPage.length / 1024).toFixed(0)} KB`);
+    check('server: the first view is the children of the element, with the layers and the data of the description', /<map-jr[^>]*><style data-map-jr-ssr="">[\s\S]*?<\/style><span [^>]*data-map-jr-ssr=""[^>]*><svg[^>]*data-map-jr-ssr/.test(ssrPage) && ssrPage.includes('#123456') && ssrPage.endsWith('</map-jr>'), `${(ssrPage.length / 1024).toFixed(0)} KB`);
     let thrown = '';
     try { await renderElement(description, {attributes: {'on click': 'x'}}); } catch (e) { thrown = e.message; }
     check('server: an attribute name that is not one throws a message', thrown.startsWith('[map-jr-gl] E50826 renderElement(): "on click"'), thrown);
@@ -252,6 +255,262 @@ try {
         const box = await p.locator('#a svg[data-map-jr-ssr]').boundingBox();
         check('server: with a nonce, the first view of renderElement has the size of the element without scripts, and the HTML has no style attribute (#5365)', box?.width === 600 && box.height === 200 && !/ style="/.test(element), JSON.stringify({box, styles: element.match(/ style="[^"]*"/g)?.slice(0, 3)}));
         await p.close();
+    }
+
+    // In a shadow root, the element has `display: block` as in the document, so its height in CSS counts (#5321).
+    pages['/shadow'] = `<div id="h"></div><script type="module">
+  const root = document.getElementById('h').attachShadow({mode: 'open'});
+  root.innerHTML = '<map-jr map-style="/plain.json" center="10,20" zoom="4" style="width:500px;height:300px"></map-jr>';
+  window.a = root.firstChild;
+  await import('/dist/element.js');
+  window.ready = true;
+</script>`;
+    {
+        const p = await open('/shadow');
+        await p.waitForFunction(() => window.a.state?.get().loaded, null, {timeout: 60000});
+        const seen = await p.evaluate(() => { const c = window.a.querySelector('canvas').getBoundingClientRect(); return {display: getComputedStyle(window.a).display, canvas: Math.round(c.width) + 'x' + Math.round(c.height)}; });
+        check('browser: an element in a shadow root is a block with its height (#5321)', seen.display === 'block' && seen.canvas === '500x300', JSON.stringify(seen));
+        await p.close();
+    }
+
+    // A first view in a paragraph, as a template of Markdown writes it, stays inside the element, and the map removes it (#5321).
+    {
+        const inside = await renderElement({style: origin + '/plain.json', initialView: {center: [10, 20], zoom: 4}, controls: [navigation(), scale()]}, {width: 600, height: 300, attribution: '<a href="/x">Credits</a>', attributes: {id: 'a', style: 'width:600px;height:300px'}});
+        pages['/paragraph'] = `<p id="p">Before ${inside} after</p><p>Next</p><script type="module">window.go = async () => { const {navigation, scale} = await import('/dist/controls.js'); document.getElementById('a').controls = [navigation(), scale()]; await import('/dist/element.js'); }; window.ready = true;</script>`;
+        const p = await open('/paragraph'), look = () => p.evaluate(() => { const a = document.getElementById('a'), all = [...document.querySelectorAll('[data-map-jr-ssr]')], r = document.querySelector('svg[data-map-jr-ssr]')?.getBoundingClientRect(), b = a.getBoundingClientRect(); return {parent: a.parentElement.id, first: all.length, out: all.filter(e => !a.contains(e)).length, fits: r && Math.round(r.width) === 600 && Math.round(r.height) === 300 && Math.round(r.x - b.x) === 0, zoom: (e => e && [e.x - b.x, e.y - b.y, e.width, e.height].map(Math.round).join())(a.querySelector('.map-jr-ctrl-zoom-in')?.getBoundingClientRect())}; });
+        const before = await look();
+        await p.evaluate(() => window.go());
+        await p.waitForFunction(() => document.getElementById('a').state?.get().idle, null, {timeout: 60000});
+        const after = await look();
+        check('browser: the first view of renderElement in a paragraph stays in the element, with its controls in place, and the map removes it (#5321)', before.parent === 'p' && before.out === 0 && before.fits && !!before.zoom && before.zoom === after.zoom && after.first === 0, JSON.stringify({before, after}));
+        await p.close();
+    }
+
+    // `setAttribute` with the value that a view attribute has moves the map back there after the user moved it (#5321).
+    pages['/again'] = `<map-jr id="a" map-style="/plain.json" center="10,20" zoom="4" style="width:500px;height:300px"></map-jr><script type="module">await import('/dist/element.js'); window.ready = true;</script>`;
+    {
+        const p = await open('/again');
+        await p.waitForFunction(() => document.getElementById('a').state?.get().loaded, null, {timeout: 60000});
+        const views = await p.evaluate(async () => {
+            const a = document.getElementById('a'), out = [], view = () => { const v = a.state.get().view; out.push([...v.center, v.zoom].map(n => +n.toFixed(3)).join()); }, until = async z => { for (let i = 0; i < 100 && a.state.get().view.zoom !== z; i++) await new Promise(r => setTimeout(r, 50)); view(); };
+            a.map.moveTo({center: [50, 50], zoom: 7}); await until(7);
+            a.setAttribute('cursor', 'help'); await new Promise(r => setTimeout(r, 200)); view();
+            a.setAttribute('center', '10,20'); a.setAttribute('zoom', '4'); await until(4);
+            return out;
+        });
+        check('browser: setAttribute with the center and the zoom that the attributes have moves the map back, and another attribute does not (#5321)', views.join(' ') === '50,50,7 50,50,7 10,20,4', JSON.stringify(views));
+        await p.close();
+    }
+
+    // `dark-mode-selector` finds a class on the host of a shadow root and above it, and follows its changes (#5321).
+    pages['/dark-shadow'] = `<section class="dark"><div id="h"></div></section><script type="module">
+  const root = document.getElementById('h').attachShadow({mode: 'open'});
+  root.innerHTML = '<map-jr map-style="/plain.json" color-scheme="auto" dark-mode-selector=".dark" style="width:500px;height:300px"></map-jr>';
+  window.a = root.firstChild;
+  await import('/dist/element.js');
+  window.ready = true;
+</script>`;
+    {
+        const p = await open('/dark-shadow');
+        await p.waitForFunction(() => window.a.state?.get().loaded, null, {timeout: 60000});
+        const schemes = await p.evaluate(async () => {
+            const out = [], host = document.getElementById('h'), section = host.parentElement, see = async want => { for (let i = 0; i < 40 && window.a.state.get().colorScheme !== want; i++) await new Promise(r => setTimeout(r, 50)); out.push(window.a.state.get().colorScheme); };
+            await see('dark'); section.className = ''; await see('light'); host.className = 'dark'; await see('dark'); host.className = ''; await see('light');
+            return out;
+        });
+        check('browser: dark-mode-selector finds the host of a shadow root and its ancestors, and follows their classes (#5321)', schemes.join() === 'dark,light,dark,light', schemes.join());
+        await p.close();
+    }
+
+    // The events cross the border of a shadow root, as `click` of the browser does (#5321).
+    {
+        const p = await open('/shadow');
+        await p.waitForFunction(() => window.a.state?.get().loaded, null, {timeout: 60000});
+        const heard = await p.evaluate(async () => { const seen = []; document.addEventListener('map-moveend', e => seen.push(e.target.id + ' ' + e.detail.type)); window.a.map.moveTo({zoom: 6}); for (let i = 0; i < 100 && !seen.length; i++) await new Promise(r => setTimeout(r, 50)); return seen; });
+        check('browser: a listener on the document hears the events of an element in a shadow root (#5321)', heard[0] === 'h moveend', JSON.stringify(heard));
+        await p.close();
+    }
+
+    // The development build names an attribute or a property that the element does not have, when it looks like a field (#5321).
+    pages['/unknown'] = `<map-jr id="a" map-style="/plain.json" max-bounds="1,2,3,4" min-zom="3" maxzoom="9" interactive controls="navigation" data-x="1" aria-label="x" title="t" lang="en" hidden-by="y" _ngcontent-abc role="region" style="width:500px;height:300px"></map-jr><script type="module">await import('/dist/element.dev.js'); document.getElementById('a').minZom = 3; window.ready = true;</script>`;
+    {
+        const p = await open('/unknown');
+        await p.waitForFunction(() => document.getElementById('a').state?.get().loaded, null, {timeout: 60000});
+        for (let i = 0; i < 40 && p.warnings.length < 6; i++) await p.waitForTimeout(50);
+        const names = p.warnings.map(w => /E[123]?5321 .*?"([^"]+)".*?"([^"]+)"/.exec(w)?.slice(1).join('>') ?? w).sort();
+        check('browser: the development build warns about an attribute and a property that the element does not have, and not about those of HTML or a framework (#5321)', names.join() === 'controls>controls,interactive>no-interactive,max-bounds>maxBounds,maxzoom>max-zoom,min-zom>min-zoom,minZom>minZoom', JSON.stringify(names));
+        await p.close();
+    }
+
+    // The message of a browser without WebGL2 is a text of `locale` (#5321).
+    pages['/no-webgl'] = `<script>HTMLCanvasElement.prototype.getContext = () => null; delete self.OffscreenCanvas;</script><map-jr id="a" map-style="/plain.json" style="width:500px;height:300px"></map-jr><script type="module">document.getElementById('a').locale = {'Map.Unavailable': 'Keine Karte'}; await import('/dist/element.js'); window.ready = true;</script>`;
+    {
+        const p = await open('/no-webgl');
+        const text = await p.waitForSelector('.map-jr-unavailable', {timeout: 30000}).then(e => e.textContent(), () => null);
+        check('browser: without WebGL2, the message is the text Map.Unavailable of locale (#5321)', text === 'Keine Karte', JSON.stringify(text));
+        await p.close();
+    }
+
+    // `<map-jr-marker>` and `<map-jr-popup>`, and the fallback of the element (#5321). The map is 600 by 400 at the zoom 4 around [10, 20].
+    pages['/marks'] = `<style>map-jr{width:600px;height:400px}.tag{width:60px;height:20px;background:#fff}map-jr-marker:not(:defined),map-jr-popup:not(:defined){display:none}</style><map-jr id="a" map-style="/plain.json" center="10,20" zoom="4">
+  <map-jr-marker id="pin" lng-lat="10,20"><map-jr-popup id="inpin"><a href="#x" id="link">Text of the pin</a></map-jr-popup></map-jr-marker>
+  <map-jr-marker id="own" lng-lat="5,20" anchor="bottom"><div class="tag">Own</div></map-jr-marker>
+  <map-jr-popup id="free" lng-lat="15,15" anchor="top">Free</map-jr-popup>
+  <p id="back" slot="fallback">No map here: <a id="call" href="#call">call us</a></p>
+  <div id="legend" style="position:absolute;left:10px;top:50px;z-index:1">Legend</div>
+</map-jr><script type="module">
+  window.wait = async f => { for (let i = 0; i < 100 && !f(); i++) await new Promise(r => setTimeout(r, 30)); return !!f(); };
+  window.$ = id => document.getElementById(id);
+  // (The box of an element from the corner of the map, and whether it shows.)
+  window.box = e => { const m = $('a').getBoundingClientRect(), r = e?.getBoundingClientRect(); return r?.width ? [r.x - m.x, r.y - m.y, r.width, r.height].map(Math.round) : null; };
+  window.log = [];
+  for (const n of ['marker-dragstart', 'marker-drag', 'marker-dragend', 'popup-close']) document.addEventListener(n, e => window.log.push(n + ':' + e.target.id + (e.detail ? ':' + e.detail.map(v => +v.toFixed(1)) : '')));
+  window.go = async () => { await import('/dist/element.dev.js'); await wait(() => $('a').state?.get().loaded); };
+  window.ready = true;
+</script>`;
+    {
+        const p = await open('/marks');
+        const before = await p.evaluate(() => ['pin', 'own', 'free', 'back'].map(id => !!box($(id))).join());
+        await p.evaluate(() => window.go());
+        const placed = await p.evaluate(async () => {
+            await wait(() => $('free').parentElement.id !== 'a' && box($('free')));
+            const pin = $('pin').shadowRoot.querySelector('svg'), at = $('a').map.project([10, 20]), own = $('a').map.project([5, 20]);
+            return {at: [at.x, at.y].map(Math.round), pin: box(pin), own: box($('own').firstElementChild), ownAt: [own.x, own.y].map(Math.round), free: box($('free')), hidden: [box($('inpin')), box($('back'))], text: $('a').innerText.replace(/\s+/g, ' ').trim(), parents: ['pin', 'own', 'inpin'].map(id => $(id).parentElement.id).join()};
+        });
+        const {at, pin, own, ownAt} = placed;
+        check('browser: a marker without content is a pin with its tip at lng-lat, a marker with content has its anchor there, a popup of the map is open, a child with slot="fallback" is hidden, and another child stays (#5321)',
+            before === 'false,false,false,true' && Math.abs(pin[0] + pin[2] / 2 - at[0]) <= 1 && Math.abs(pin[1] + pin[3] - at[1]) <= 1 && Math.abs(own[0] + 30 - ownAt[0]) <= 1 && Math.abs(own[1] + 20 - ownAt[1]) <= 1
+            && !!placed.free && placed.hidden.every(b => b === null) && !/No map|Text of/.test(placed.text) && /Legend/.test(placed.text) && placed.parents === 'a,a,pin', JSON.stringify({before, ...placed}));
+
+        // The popup of a marker: a click opens it above the pin and closes it, the keyboard too, and the focus comes back.
+        const role = () => p.evaluate(() => ({role: $('pin').getAttribute('role'), name: $('pin').getAttribute('aria-label'), tab: $('pin').tabIndex, expanded: $('pin').getAttribute('aria-expanded'), open: $('inpin').open, box: box($('inpin')), home: $('inpin').parentElement?.id, focus: document.activeElement.id || document.activeElement.className}));
+        const closed = await role();
+        await p.mouse.click(at[0] + 8, at[1] - 28 + 8);
+        await p.waitForTimeout(300);
+        const clicked = await role();
+        await p.mouse.click(at[0] + 8, at[1] - 28 + 8);
+        await p.waitForTimeout(300);
+        const again = await role();
+        await p.focus('#pin'); await p.keyboard.press('Enter'); await p.waitForTimeout(300);
+        const keyed = await role();
+        await p.keyboard.press('Escape'); await p.waitForTimeout(500);
+        const escaped = await role(), log = await p.evaluate(() => window.log.splice(0));
+        check('browser: a click or Enter on a marker opens its popup above it, and a click or Escape closes it; the marker is a button with its state, and gets the focus back (#5321)',
+            closed.role === 'button' && closed.name === 'Map marker' && closed.tab === 0 && closed.expanded === 'false' && !closed.box && clicked.open && clicked.expanded === 'true' && clicked.box && clicked.box[1] + clicked.box[3] <= at[1] - 41 && !again.open && again.home === 'pin' && !again.box
+            && keyed.open && keyed.focus === 'link' && !escaped.open && escaped.expanded === 'false' && escaped.focus === 'pin' && escaped.home === 'pin' && log.join() === 'popup-close:inpin', JSON.stringify({closed, clicked, again, keyed, escaped, log}));
+
+        // Attributes that change, elements that come and go, and a drag.
+        const live = await p.evaluate(async () => {
+            const a = $('a'), out = {}, next = () => new Promise(r => setTimeout(r, 60)), pinAt = e => { const b = box(e.shadowRoot.querySelector('svg')); return b && [b[0] + b[2] / 2, b[1] + b[3]].map(Math.round); }, want = l => { const q = a.map.project(l); return [q.x, q.y].map(Math.round); }, near = (x, y) => !!x && Math.hypot(x[0] - y[0], x[1] - y[1]) <= 2;
+            $('pin').setAttribute('lng-lat', '12,22'); $('pin').setAttribute('color', 'rgb(1, 2, 3)'); await next();
+            out.moved = near(pinAt($('pin')), want([12, 22])); out.color = $('pin').shadowRoot.querySelector('path').getAttribute('fill');
+            const late = document.createElement('map-jr-marker'); late.id = 'late'; late.lngLat = [8, 18]; a.append(late); await next();
+            out.late = near(pinAt(late), want([8, 18])) && late.getAttribute('lng-lat') === '8,18';
+            late.append('Text'); await next(); out.content = pinAt(late); late.textContent = ''; await next(); out.pinAgain = near(pinAt(late), want([8, 18]));
+            late.setAttribute('anchor', 'top'); await next(); out.anchor = Math.abs(box(late.shadowRoot.querySelector('svg'))[1] - want([8, 18])[1]) <= 1;
+            const pop = document.createElement('map-jr-popup'); pop.textContent = 'Late'; late.append(pop); pop.open = true; await next(); out.pop = !!box(pop); late.remove(); await new Promise(r => setTimeout(r, 500));
+            out.gone = !late.isConnected && !pop.isConnected && pop.parentNode === late && !a.innerText.includes('Late'); a.append(late); await next(); out.back = !!pinAt(late) && !!box(pop); late.remove();
+            $('free').remove(); await new Promise(r => setTimeout(r, 500)); out.free = !$('free') && !a.querySelector('.map-jr-popup');
+            return out;
+        });
+        check('browser: markers and popups follow their attributes and their content, and come and go with the element (#5321)', live.moved && live.color === 'rgb(1, 2, 3)' && live.late && live.content === null && live.pinAgain && live.anchor && live.pop && live.gone && live.back && live.free, JSON.stringify(live));
+
+        await p.evaluate(async () => { $('own').setAttribute('draggable', 'true'); await new Promise(r => setTimeout(r, 100)); });
+        const from = await p.evaluate(() => { const r = $('own').getBoundingClientRect(); return [r.x + 30, r.y + 10]; });
+        await p.mouse.move(...from); await p.mouse.down(); await p.mouse.move(from[0] + 20, from[1] + 20, {steps: 4}); await p.mouse.move(from[0] + 50, from[1] + 40, {steps: 4}); await p.mouse.up();
+        const drag = await p.evaluate(async () => {
+            await new Promise(r => setTimeout(r, 100));
+            const own = $('own'), q = $('a').map.project(own.lngLat), log = window.log.splice(0), dropped = own.lngLat.map(v => +v.toFixed(1)).join();
+            own.setAttribute('anchor', 'top'); await new Promise(r => setTimeout(r, 100)); const kept = own.lngLat.map(v => +v.toFixed(1)).join() === dropped && Math.abs(box(own)[1] - q.y) <= 1;
+            own.setAttribute('lng-lat', '5,20'); await new Promise(r => setTimeout(r, 100));
+            return {first: log[0], last: log.at(-1), dropped, kept, back: own.lngLat.join()};
+        });
+        check('browser: a draggable marker fires marker-dragstart, marker-drag and marker-dragend, lngLat is where it was dropped, and lng-lat moves it back (#5321)', /^marker-dragstart:own/.test(drag.first) && drag.last === 'marker-dragend:own:' + drag.dropped && drag.dropped !== '5,20' && drag.kept && drag.back === '5,20', JSON.stringify(drag));
+
+        // The element leaves the page and comes back: a new map gets the same markers.
+        const returned = await p.evaluate(async () => { const a = $('a'), parent = a.parentNode; a.remove(); await new Promise(r => setTimeout(r, 300)); const kept = a.querySelectorAll('map-jr-marker').length; parent.prepend(a); await wait(() => a.state?.get().loaded); await new Promise(r => setTimeout(r, 200)); return {kept, pin: !!box($('pin').shadowRoot.querySelector('svg')), own: !!box($('own')), back: box($('back'))}; });
+        check('browser: an element that leaves the page and comes back places its markers on the new map (#5321)', returned.kept === 2 && returned.pin && returned.own && returned.back === null, JSON.stringify(returned));
+
+        p.warnings.length = 0;
+        await p.evaluate(async () => { const m = (l, id) => { const e = document.createElement('map-jr-marker'); if (l) e.setAttribute('lng-lat', l); e.id = id; $('a').append(e); }; m('52.52;13.4', 'bad'); m('13.4,152', 'far'); m('', 'none'); const o = document.createElement('map-jr-marker'); o.setAttribute('lng-lat', '1,2'); document.body.append(o); });
+        for (let i = 0; i < 40 && p.warnings.length < 4; i++) await p.waitForTimeout(50);
+        const shown = await p.evaluate(() => ['bad', 'far', 'none'].map(id => !!box($(id))).join());
+        check('browser: a marker with a lng-lat that cannot be read, with none, or outside of a map does not show, and the development build says so (#5321)', shown === 'false,false,false' && p.warnings.filter(w => w.includes('E45321')).length === 2 && p.warnings.filter(w => w.includes('E55321')).length === 2 && p.warnings.some(w => w.includes('52.52;13.4')) && !p.errors.length, JSON.stringify({shown, warnings: p.warnings.map(w => w.slice(0, 160)), errors: p.errors}));
+        await p.close();
+    }
+    // In a shadow root.
+    pages['/marks-shadow'] = `<div id="h"></div><script type="module">
+  const root = document.getElementById('h').attachShadow({mode: 'open'});
+  root.innerHTML = '<map-jr map-style="/plain.json" center="10,20" zoom="4" style="width:500px;height:300px"><map-jr-marker lng-lat="10,20"><map-jr-popup>In the shadow</map-jr-popup></map-jr-marker><p slot="fallback">Other</p></map-jr>';
+  window.a = root.firstChild; await import('/dist/element.js'); window.ready = true;
+</script>`;
+    {
+        const p = await open('/marks-shadow');
+        await p.waitForFunction(() => window.a.state?.get().loaded, null, {timeout: 60000});
+        const seen = await p.evaluate(async () => {
+            const a = window.a, m = a.querySelector('map-jr-marker'), pop = a.querySelector('map-jr-popup'), shows = e => e.getClientRects().length > 0, first = [shows(m), shows(pop), shows(a.querySelector('p'))];
+            let heard = 0; document.addEventListener('popup-close', () => heard++);
+            m.click(); await new Promise(r => setTimeout(r, 300)); const open = shows(pop); a.querySelector('.map-jr-popup-close-button').click(); await new Promise(r => setTimeout(r, 400));
+            return {first, open, closed: !shows(pop) && pop.parentNode === m, heard};
+        });
+        check('browser: a marker with a popup and the fallback work in a shadow root (#5321)', seen.first.join() === 'true,false,false' && seen.open && seen.closed && seen.heard === 1, JSON.stringify(seen));
+        await p.close();
+    }
+    // The first view from the server, with a marker that the page puts into the element: it does not show before the script runs.
+    {
+        const element = await renderElement({style: plainStyle, initialView: {center: [10, 20], zoom: 4}}, {width: 600, height: 400, attributes: {id: 'a', style: 'width:600px;height:400px'}});
+        pages['/marks-server'] = `${element.replace('</map-jr>', '<map-jr-marker id="m" lng-lat="10,20">Content</map-jr-marker></map-jr>')}<script type="module">document.getElementById('a').mapStyle = '/plain.json'; window.go = () => import('/dist/element.js'); window.ready = true;</script>`;
+        const p = await open('/marks-server'), shows = () => p.evaluate(() => document.getElementById('m').getClientRects().length > 0);
+        const early = await shows();
+        await p.evaluate(() => window.go());
+        await p.waitForFunction(() => document.getElementById('a').state?.get().loaded, null, {timeout: 60000});
+        check('browser: a marker in the markup of renderElement does not show until the map places it (#5321)', !early && await shows(), JSON.stringify({early}));
+        await p.close();
+    }
+    // Without WebGL2, the other content shows in place of the message, its link can be clicked, and no marker shows.
+    pages['/marks-none'] = pages['/marks'].replace('<style>', `<script>HTMLCanvasElement.prototype.getContext = () => null; delete self.OffscreenCanvas;</script><style>`);
+    {
+        const p = await open('/marks-none');
+        p.evaluate(() => window.go()).catch(() => {});
+        await p.waitForFunction(() => document.getElementById('a').map, null, {timeout: 30000});
+        await p.waitForTimeout(1500);
+        const seen = await p.evaluate(() => { const r = $('call').getBoundingClientRect(); return {text: $('a').innerText.replace(/\s+/g, ' ').trim(), hit: document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.id, message: !!document.querySelector('.map-jr-unavailable'), marks: [box($('pin')), box($('own')), box($('free'))]}; });
+        check('browser: without WebGL2, the child with slot="fallback" shows in place of the message, and no marker (#5321)', seen.text === 'No map here: call us Legend' && seen.hit === 'call' && !seen.message && seen.marks.every(b => b === null), JSON.stringify(seen));
+        await p.close();
+    }
+
+    // The canvas is hidden until `load` only while the first view has a picture: over a first view of the controls it shows the
+    // first frame, although a tile has not come yet (#4927). (The tiles of the map answer when the check has read the canvas.)
+    {
+        const slow = {version: 8, sources: {t: {type: 'raster', tiles: [origin + '/slow/{z}/{x}/{y}.png'], tileSize: 512}}, layers: [{id: 'b', type: 'background', paint: {'background-color': '#abc'}}, {id: 't', type: 'raster', source: 't'}]};
+        const tile = PNG.sync.write(Object.assign(new PNG({width: 1, height: 1}), {data: Buffer.from([0, 128, 0, 255])})), seen = {};
+        for (const controlsOnly of [true, false]) {
+            const view = {center: [10, 20], zoom: 4}, {html} = await renderFirstView({style: slow, ...view, controls: [navigation()], width: 600, height: 200, controlsOnly, fetch: async () => new Response(tile, {headers: {'content-type': 'image/png'}})});
+            const p = await browser.newPage({viewport: {width: 900, height: 600}});
+            let answer;
+            const held = new Promise(resolve => { answer = resolve; });
+            await p.route(origin + '/slow/**', async r => { await held; await r.fulfill({contentType: 'image/png', body: tile}).catch(() => {}); });
+            await p.route(origin + '/hidden', r => r.fulfill({contentType: 'text/html', body: `<!doctype html><meta charset="utf-8"><div id="a" style="position:relative;width:600px;height:200px">${html}</div><script type="module">
+                import {createMap} from '/dist/map-jr-gl.js'; import {navigation} from '/dist/controls.js';
+                window.loads = 0;
+                const map = createMap(document.getElementById('a'), {style: ${JSON.stringify(slow)}, initialView: ${JSON.stringify(view)}, controls: [navigation()]});
+                map._map.on('load', () => window.loads++); map._map.on('render', () => { window.drawn = true; });</script>`}));
+            // (The picture links the tiles, so the page itself is not loaded yet.)
+            await p.goto(origin + '/hidden', {waitUntil: 'domcontentloaded'});
+            await p.waitForFunction(() => window.drawn, null, {timeout: 60000});
+            const read = () => p.evaluate(() => ({canvas: getComputedStyle(document.querySelector('#a > canvas')).visibility, loads: window.loads}));
+            const before = await read();
+            // (The browser shows the frame a moment after `render`: up to 5 s for the color of the background, which the picture never has.)
+            let color;
+            for (const end = Date.now() + (controlsOnly ? 5000 : 0); ;) { color = hex(pixels(await p.screenshot()).at(300, 100)); if (color === 'aabbcc' || Date.now() >= end) break; await p.waitForTimeout(50); }
+            answer();
+            await p.waitForFunction(() => window.loads, null, {timeout: 60000});
+            seen[controlsOnly ? 'controls' : 'picture'] = {before, color, after: await read()};
+            await p.close();
+        }
+        const {controls: c, picture: v} = seen;
+        check('browser: over a first view of the controls only, the canvas shows its first frame before load, and over a picture it stays hidden until load (#4927)',
+            c.before.canvas === 'visible' && !c.before.loads && c.color === 'aabbcc' && v.before.canvas === 'hidden' && !v.before.loads && v.after.canvas === 'visible', JSON.stringify(seen));
     }
 
     // #3227: an SVG image of `images` or of the style comes from another party, and nothing of it runs or loads a
@@ -817,6 +1076,43 @@ try {
     const started = await page.evaluate(() => !!document.querySelector('map-jr canvas'));
     check('browser: an element with start-on-visible makes its map when it is in the viewport and not before, and the property startOnVisible reads the attribute (#4743)',
         !waiting.map && !waiting.canvas && waiting.ready === 0 && waiting.property === true && started, JSON.stringify({waiting, started}));
+    await page.close();
+    // A live point whose first data has its past positions (`trail`), and an update without them before the map starts: the map draws
+    // the trail through all positions (#5349). `red` counts the pixels of the trail: about 1,200 with it, and 0 without.
+    const trailCode = `window.trailOf = (() => {
+        const bus = (lng, trail) => ({bus: {type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [lng, 0]}, ...trail && {trail}}});
+        const spec = {sources: {bus: {type: 'geojson', live: {glide: 0, trail: {positions: 20}}}}, layers: [{id: 'trail', type: 'line', source: 'bus', paint: {'line-color': '#f00', 'line-width': 6}}], initialView: {center: [0, 0], zoom: 4}, attribution: false};
+        const mapStyle = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]};
+        const red = async map => {
+            for (let i = 0, n = 0; ; i++) {
+                const img = await createImageBitmap(await map.toBlob()), c = Object.assign(document.createElement('canvas'), {width: img.width, height: img.height}).getContext('2d');
+                c.drawImage(img, 0, 0);
+                const d = c.getImageData(0, 0, img.width, img.height).data;
+                n = 0;
+                for (let j = 0; j < d.length; j += 4) if (d[j] > 200 && d[j + 1] < 60) n++;
+                if (n > 1000 || i > 30) return n;
+                await new Promise(r => setTimeout(r, 100));
+            }
+        };
+        const box = top => document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;width:400px;height:200px;top:' + top + 'px'}));
+        const until = async get => { for (let i = 0; i < 200 && !get(); i++) await new Promise(r => setTimeout(r, 50)); return get(); };
+        return {first: bus(0, [[-6, 0], [-3, 0]]), next: bus(3), spec, mapStyle, red, box, until, wait: ms => new Promise(r => setTimeout(r, ms))};
+    })();`;
+    page = await open('/lazy');
+    await page.evaluate(trailCode);
+    const trails = await page.evaluate(async () => {
+        const t = window.trailOf, el = document.getElementById('a');
+        for (const name of ['map-style', 'center', 'zoom']) el.removeAttribute(name);
+        Object.assign(el, {mapStyle: t.mapStyle, ...t.spec, data: t.first});
+        await t.wait(200);
+        el.data = t.next;
+        await t.wait(200);
+        const waits = !el.map;
+        el.scrollIntoView();
+        await t.until(() => el.map?.state.get().idle);
+        return {waits, red: await t.red(el.map)};
+    });
+    check('browser: a trail that is sent before an element with start-on-visible starts is drawn (#5349)', trails.waits && trails.red > 1000, JSON.stringify(trails));
     await page.close();
     page = await open('/two');
     await page.waitForFunction(() => window.seen.filter(e => e.name === 'map-load').length === 2, null, {timeout: 60000});

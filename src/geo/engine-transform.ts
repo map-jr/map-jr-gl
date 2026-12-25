@@ -23,7 +23,8 @@ export class EngineTransform extends Transform {
      */
     coverLevel(mx: number, my: number, tileSize = TILE_SIZE): number {
         const zoom = this.zoom - this.sunk() + Math.log2(TILE_SIZE / (Math.max(MIN_TILE_SIZE, tileSize) || TILE_SIZE)), z = Math.max(0, Math.floor(zoom));
-        if (this.globeness || this.pitch <= 0.5) return Math.min(z, 22);
+        // (On the globe too, from level 5 as in MapLibre GL JS: the ground near a tilted camera reads a deeper level (#5220).)
+        if (this.globeness && z < 5 || this.pitch <= 0.5) return Math.min(z, 22);
         const ml = this.mlRule(), maxZ = ml ? 22 : Math.min(z, 22), d = this.cameraDistance, ws = this.worldSize, cam = this.cameraPosition();
         const zoomAt = ml ? lodZoom([9.314, 3], zoom, Math.abs(Math.cos(this.pitch * Math.PI / 180) * d) / ws, d / ws, this.fov) : null;
         // (The same descent as `visit` of coveringPitched, along the tiles that hold the point.)
@@ -38,11 +39,12 @@ export class EngineTransform extends Transform {
      * With 3D terrain: the level of the terrain tile of MapLibre GL JS that holds the ground tile `id` (a tile of
      * `tileCover(0, 22)`), and so the level whose elevation tiles its mesh reads (`demLevel`). MapLibre GL JS covers the
      * ground with tiles of twice the `tileSize` of the elevation source, so with a `tileSize` of 512 that tile is mostly
-     * one level above the ground tile, and of its level where the cover is finer near the camera (#4856).
+     * one level above the ground tile, and of its level where the cover is finer near the camera (#4856). On the globe a
+     * ground tile near the camera can be one level above that tile, because `covering` has a rule of its own (#5220).
      */
     terrainLevel(id: {z: number; x: number; y: number; w?: number}, tileSize: number): number {
         const n = 2 ** id.z;
-        return Math.min(id.z, this.coverLevel((id.x + 0.5) / n + (id.w ?? 0), (id.y + 0.5) / n, tileSize * 2));
+        return Math.min(id.z + (this.globeness ? 1 : 0), this.coverLevel((id.x + 0.5) / n + (id.w ?? 0), (id.y + 0.5) / n, tileSize * 2));
     }
 
     /** A point in a tile (tile units, optional height in meters) to screen pixels. */
@@ -52,7 +54,7 @@ export class EngineTransform extends Transform {
      */
     projectTile(id: TileID, x: number, y: number, meters?: number, out?: [number, number, number]): [number, number, number] {
         const t = this.terms, {ws} = t, n = 2 ** id.z, s = ws / n / EXTENT;
-        meters ??= this.heightAt ? this.heightAt((id.x + x / EXTENT) / n, (id.y + y / EXTENT) / n) : this.globeness ? this.elevation : 0;
+        meters ??= this.heightAt ? this.heightAt((id.x + x / EXTENT) / n, (id.y + y / EXTENT) / n) : this.globeness ? this.ground : 0;
         const dx = (id.x + id.w * n) * ws / n - t.mx * ws + x * s, dy = id.y * ws / n - t.my * ws + y * s, up = (meters - this.elevation) * t.ppm;
         if (this.globeness) {
             const flat = this.view(dx, dy, up, undefined, t);
@@ -92,7 +94,9 @@ export class EngineTransform extends Transform {
         const far = Math.min(100 * d, Math.max(4 * d, reach * 1.01) * (1 + drop / (d * Math.max(cp, 1e-3))));
         // At least MapLibre GL JS's far plane (`farZ`, for a plane 100 m below the camera), so the tiles reach as far as
         // its ground does at a high pitch (#2211).
-        return [d / 10, this.globeness ? far : Math.max(far, this.farZ())];
+        // With 3D terrain the camera can be close above the ground: the near plane is that of MapLibre GL JS and of
+        // `terrainAboveCamera`, or the ground in front of the camera is cut off (#5418).
+        return [this.groundRange && !this.globeness ? this.height / 50 : d / 10, this.globeness ? far : Math.max(far, this.farZ())];
     }
 
     /** The pixels from the map center up to the farthest corner of the screen, along the up of the camera (`cy` without a roll). */

@@ -329,15 +329,17 @@ export class LogoControl implements Control {
     getDefaultPosition(): ControlPosition { return 'bottom-left'; }
 }
 
+/** Whether `map` is one of the main API, whose container has the class `map-jr-glass` of host.ts: the control then draws the position as a live point (#4364). */
+const isMain = (map: Map) => map.getContainer().classList.contains('map-jr-glass');
 /**
  * Moves the map to the user's position (after the browser's permission prompt). It fires `geolocate`, `error` or
- * `outofmaxbounds` on itself, as MapLibre GL JS does, and `geolocate` and `error` also on the map.
+ * `outofmaxbounds` on itself, as MapLibre GL JS does, `geolocate` also on the map, and `error` also on a map of the main API.
  *
  * With `trackUserLocation`, the button turns tracking on and off, as in MapLibre GL JS 6.17. The control follows the
  * position (`watchPosition`) and keeps the map on it until the map moves for another reason, which fires
  * `trackuserlocationend` and `userlocationlostfocus`. A click then returns to the position and fires
- * `trackuserlocationstart` and `userlocationfocus`. `showUserLocation` (default `true`) shows a dot at the position while
- * tracking is on, and `showAccuracyCircle` (default `true`) a circle around it whose radius is `coords.accuracy` in meters at
+ * `trackuserlocationstart` and `userlocationfocus`. `showUserLocation` (default `true`) shows a dot at the position (in the
+ * main API only while tracking is on), and `showAccuracyCircle` (default `true`) a circle around it whose radius is `coords.accuracy` in meters at
  * the current zoom and latitude, as MapLibre GL JS draws it (the element has the class
  * `map-jr-user-location-accuracy-circle`). As in MapLibre GL JS, the circle is never shown when `showUserLocation` is
  * `false`. With `zoom`, the map zooms in to it. Without it, the map fits the accuracy circle with `fitBounds`
@@ -351,7 +353,7 @@ export class GeolocateControl extends Evented implements Control {
     private el?: HTMLElement;
     private map?: Map;
     private b?: HTMLButtonElement;
-    private t?: Promise<{click(): void; remove(): void}>;
+    private t?: Promise<{click(): void; once(p?: GeolocationPosition | null): void; remove(): void}>;
     constructor(private options: {zoom?: number; positionOptions?: PositionOptions; trackUserLocation?: boolean; showUserLocation?: boolean; showAccuracyCircle?: boolean; zoomToUserAccuracy?: boolean; fitBoundsOptions?: Parameters<Map['fitBounds']>[1] & Record<string, unknown>} = {}) {
         super();
     }
@@ -370,20 +372,21 @@ export class GeolocateControl extends Evented implements Control {
     trigger() {
         const map = this.map, b = this.b, o = this.options;
         if (!map || !b || !('geolocation' in navigator)) return false;
-        if (o.trackUserLocation) {
-            // (A map of the main API, whose container has the class `map-jr-glass` of host.ts, draws the position as a live point, #4364.)
+        const live = isMain(map), track = (run: (t: Awaited<NonNullable<typeof this.t>>) => void) => {
             const host = {
                 fire: (type: string) => this.fire(type),
                 found: (p: GeolocationPosition) => this.found(map, p, false),
                 failed: (e: {code: number; message: string}) => this.failed(map, e),
                 follow: (p: GeolocationPosition) => this.follow(map, p),
             };
-            (this.t ??= import('./geolocate-track.ts').then(m => m.tracker(host, map, b, o.positionOptions, o.showUserLocation !== false, o.showAccuracyCircle !== false, map.getContainer().classList.contains('map-jr-glass'))))
-                .then(t => { if (this.map === map) t.click(); }, e => console.error('[map-jr-gl] E10042 GeolocateControl: the code of trackUserLocation could not be loaded. Check that the files of the library are served.', e));
-            return true;
-        }
+            (this.t ??= import('./geolocate-track.ts').then(m => m.tracker(host, map, b, o.positionOptions, o.showUserLocation !== false, o.showAccuracyCircle !== false, live)))
+                .then(t => { if (this.map === map) run(t); }, e => console.error('[map-jr-gl] E10042 GeolocateControl: the code of the control could not be loaded. Check that the files of the library are served.', e));
+        };
+        if (o.trackUserLocation) { track(t => t.click()); return true; }
+        // (As in MapLibre GL JS, the compat entry shows the dot and the circle at this position too, #5446. `geolocate()` of the main API shows them while it tracks the position.)
+        const show = (p?: GeolocationPosition | null) => { if (!live && o.showUserLocation !== false && (p || this.t)) track(t => t.once(p)); };
         b.disabled = true;
-        navigator.geolocation.getCurrentPosition(p => { b.disabled = false; this.found(map, p, true); }, e => { b.disabled = false; this.failed(map, e); }, o.positionOptions);
+        navigator.geolocation.getCurrentPosition(p => { b.disabled = false; show(this.found(map, p, true) ? p : null); }, e => { b.disabled = false; if (e.code !== 1) show(); this.failed(map, e); }, o.positionOptions);
         return true;
     }
     private found(map: Map, p: GeolocationPosition, move: boolean) {
@@ -398,7 +401,10 @@ export class GeolocateControl extends Evented implements Control {
     private failed(map: Map, err: {code: number; message: string}) {
         if (this.map !== map) return;
         this.fire('error', {code: err.code, message: err.message});
-        map.fire('error', {error: new Error(err.message)});
+        // (`onError` of the main API gets it. MapLibre GL JS fires it on the control only, #5456. A browser can leave the message empty.)
+        if (!isMain(map)) return;
+        const error = err.message ? new Error(err.message) : new Error(`[map-jr-gl] E95321 geolocate(): the browser gave no position (code ${err.code}). Check that the location service of the device is on, and try again.`);
+        map.fire('error', {error: Object.assign(error, {cause: err})});
     }
     private follow(map: Map, p: GeolocationPosition) {
         const {longitude: x, latitude: y, accuracy} = p.coords, o = this.options;

@@ -18,7 +18,7 @@ function engine() {
     const tr = {proj: {name: 'mercator', x: (lng: number) => (lng + 180) / 360, y: () => 0.4}, zoom: 3, project: () => [0, 0]};
     const e: any = Object.assign(Object.create(Engine.prototype), {
         backends, tr, tiles: new Map(), nextBackend: 0, nextReq: 1, tilesVersion: 0, frameNo: 1, dpr: 1, seq: 0,
-        geoHomes: new Map(), stateLog: new Map(), sourceSigs: new Map(), zoomBuilt: new Set(),
+        geoHomes: new Map(), stateLog: new Map(), sourceSigs: new Map(), zoomBuilt: new Set(), highBuilt: new Set(),
         style: {sources: {
             v: {type: 'vector', tiles: ['https://tiles.test/{z}/{x}/{y}.pbf'], minzoom: 0, maxzoom: 14},
             a: {type: 'geojson', tiles: ['geojson://a/{z}/{x}/{y}'], minzoom: 0, maxzoom: 18},

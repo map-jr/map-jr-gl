@@ -123,7 +123,11 @@ export const badSelector = (selector: unknown): boolean => typeof selector !== '
 export function autoDark(el: Element, selector: unknown): boolean {
     // (A selector that `badSelector` refuses or that the browser cannot read matches nothing, as in the rule `:is(…)` of the
     // first view of the server, so the map is light: #3232. The development build reports it.)
-    if (selector != null) try { return !badSelector(selector) && !!el.closest(selector as string); } catch { return false; }
+    // (`closest` stops at a shadow root: the host of the root and its ancestors count too, #5321.)
+    if (selector != null) try {
+        if (!badSelector(selector)) for (let e: Element | undefined = el; e; e = (e.getRootNode() as ShadowRoot).host) if (e.closest(selector as string)) return true;
+        return false;
+    } catch { return false; }
     return !!globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches;
 }
 export const dataTypeError = (id: string, type: string) => new Error(`[map-jr-gl] E487 data: the source "${id}" has the type "${type}", and only a GeoJSON source takes data. Use another key in "data", or another id for the source.`);
@@ -131,12 +135,16 @@ export const dataTypeError = (id: string, type: string) => new Error(`[map-jr-gl
 /**
  * A style with the `sources`, `layers`, `terrain` and `sprite` of the description. A `terrain` of `null` removes that of
  * the style (a flat map), and no `terrain` keeps it. Each sprite of the description is added to the sprites of the style, in place of a sprite with the same id (#495).
+ * A layer with the id of a layer of the style replaces it in its place, or goes below `before` when it has one (#5367).
+ * `before: {type}` is the first layer of the style of that type (#5410).
  */
-export function extended(style: any, extend?: {sources?: Record<string, object>; layers?: ({id: string; before?: string} & Record<string, unknown>)[]; terrain?: object | null; sprite?: SpriteInput[] | null}) {
+export function extended(style: any, extend?: {sources?: Record<string, object>; layers?: ({id: string; before?: string | {type: string}} & Record<string, unknown>)[]; terrain?: object | null; sprite?: SpriteInput[] | null}) {
     if (!extend) return style;
     const layers = [...style.layers];
     for (const {before, ...layer} of extend.layers ?? []) {
-        const at = before ? layers.findIndex(l => l.id === before) : -1;
+        const had = layers.findIndex(l => l.id === layer.id);
+        if (had >= 0) layers.splice(had, 1);
+        const at = !before ? had : layers.findIndex(l => typeof before === 'string' ? l.id === before : style.layers.some((x: {id: string; type: string}) => x.id === l.id && x.type === before.type));
         layers.splice(at < 0 ? layers.length : at, 0, layer);
     }
     const add = Array.isArray(extend.sprite) ? extend.sprite : [], own = typeof style.sprite === 'string' ? [{id: 'default', url: style.sprite}] : Array.isArray(style.sprite) ? style.sprite : [];

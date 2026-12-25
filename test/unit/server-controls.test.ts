@@ -7,7 +7,7 @@ import {renderFirstView, renderElement} from '../../src/server.ts';
 
 const base = (o: Partial<FirstViewControls> = {}): FirstViewControls => ({controls: [], lat: 0, zoom: 10, bearing: 0, colorScheme: 'light', credits: false, ...o});
 /** The markup without the style sheet, whose rules name the classes too. */
-const layer = (html: string) => html.slice(html.indexOf('</style>'));
+const layer = (html: string) => html.slice(html.lastIndexOf('</style>'));
 const corner = (html: string, name: string) => html.match(new RegExp(`<div class="map-jr-ctrl-${name}">.*?(?=<div class="map-jr-ctrl-(top|bottom)|</div>$)`, 's'))?.[0] ?? '';
 
 test('each built-in control has its markup in its corner, with the classes of the browser controls', () => {
@@ -140,7 +140,7 @@ test('renderFirstView and renderElement put the controls into the first view; wi
     const element = await renderElement({style, initialView: {center: [0, 0], zoom: 4}, controls: [navigation()], nonce: 'n1', locale: {'NavigationControl.ZoomOut': 'Dezoomer'}}, {width: 600, height: 400, attribution: 'Credits'});
     assert.match(element, /<style data-map-jr-ssr="" nonce="n1">/);
     assert.match(element, /title="Dezoomer"/);
-    assert.match(element, />Credits<\/div><\/div><\/div><\/div><\/map-jr>$/);
+    assert.match(element, />Credits<\/span><\/span><\/span><\/span><\/map-jr>$/);
     const none = await renderElement({style, initialView: {zoom: 4}, attribution: false}, {width: 600, height: 400});
     assert.doesNotMatch(layer(none), /ctrl-attrib/);
 });
@@ -168,6 +168,28 @@ test('renderFirstView with a nonce has no style attribute, so that style-src \'n
                 assert.equal(html.split(`{${rule}}`).length, 2, `${projection}: ${rule}`);
         }
     } finally { globalThis.fetch = fetched; }
+    // An icon and a pattern whose SVG has a `style` or classes keep their colors, as classes too (#5242).
+    const icon = (body: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">${body}</svg>`;
+    const images = {
+        i: icon('<style>.a{fill:#00f;stroke:lime}</style><path class="a b" d="M0 0h8v8z"/><path style="fill:red" d="M8 8h8v8z"/><path class="a" style="font-family:\'A b\';fill:url(#g)" d="M0 8h8v8z"/><linearGradient id="g"><stop style="stop-color:#123456"/></linearGradient>'),
+        p: icon('<rect width="8" height="8" style="fill:rgb(1, 2, 3)"/>'),
+        // (A value that would end the rule or go on past it is left out, and the others stay.)
+        bad: icon('<path style="fill:red}body{display:none;stroke:blue" d="M0 0h1v1z"/><path style="fill:rgb(1;stroke:\'x;opacity:.5" d="M0 0h1v1z"/><path style=\'fill:url(#a"b)c"();stroke:"&lt;/style>";opacity:.6\' d="M0 0h1v1z"/>'),
+    };
+    const drawn = {version: 8, sources: {s: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}}, layers: [{id: 'bg', type: 'background', paint: {'background-pattern': 'p'}},
+        ...['i', 'bad'].map(name => ({id: name, type: 'symbol', source: 's', layout: {'icon-image': name, 'icon-overlap': 'always'}}))]};
+    for (const colorScheme of ['light', 'auto'] as const) {
+        const {html, css} = await renderFirstView({...view, colorScheme, style: drawn as any, images});
+        assert.doesNotMatch(html, /\sstyle=/);
+        const rule = (tag: RegExp) => { const names = html.match(tag)![1].split(' ').filter(n => n.startsWith('map-jr-ssr-')); assert.equal(names.length, 1); return css.split(`.${names[0]}{`)[1].split('}')[0]; };
+        assert.equal(rule(/<path class="a b ([^"]*)" d="M0 0h8v8z"/), 'fill:#00f;stroke:lime');
+        assert.equal(rule(/<path d="M8 8h8v8z" class="([^"]*)"/), 'fill:red');
+        assert.match(rule(/<path class="a ([^"]*)" d="M0 8h8v8z"/), /^fill:#00f;stroke:lime;font-family:'A b';fill:url\(#m\w\wi\d-g\)$/);
+        assert.equal(rule(/<stop class="([^"]*)"/), 'stop-color:#123456');
+        assert.equal(rule(/<rect width="8" height="8" class="([^"]*)"/), 'fill:rgb(1, 2, 3)');
+        assert.doesNotMatch(css, /display:none;stroke|body|rgb\(1;|'x|a"b|&lt;|<\/style/);
+        for (const kept of ['{stroke:blue}', '{opacity:.5}', '{opacity:.6}']) assert.ok(css.includes(kept), kept);
+    }
     // A colorScheme that is not one of the three is not written into the markup.
     const odd = (await renderFirstView({...view, colorScheme: 'x"><img src=x onerror=alert(1)>' as any})).html;
     assert.doesNotMatch(odd, /<img/);

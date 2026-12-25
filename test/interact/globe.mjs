@@ -53,7 +53,8 @@ export default async function globe({page, mode, workerCan}) {
     }
     // #5393: the globe draws tiles of a lower level than the zoom of the map (level 1 at zoom 2 to 3). They also have the
     // symbol layers that start between the two: at each zoom the layer of minzoom 2 has the labels of the layer of minzoom 1,
-    // in the first view and after a zoom in. (Labels that go through the placement: a query finds those that are drawn.)
+    // in the first view and after a zoom in. The source `high` also has a building height that reads the zoom and a property, for
+    // which its tiles are built at each zoom (#5259). (Labels that go through the placement: a query finds those that are drawn.)
     {
         const got = await page.evaluate(async mode => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
@@ -64,26 +65,27 @@ export default async function globe({page, mode, workerCan}) {
             for (const lat of [0, 52]) {
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:400px;z-index:50'}));
                 const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, lat], zoom: 1.5, style: {version: 8, projection: {type: 'globe'},
-                    sources: Object.fromEntries(['one', 'two', 'short'].map(id => [id, {type: 'geojson', data: {type: 'FeatureCollection', features}}])),
-                    layers: [layer('one', 'one', {minzoom: 1}), layer('two', 'two', {minzoom: 2}), layer('short', 'short', {minzoom: 2, maxzoom: 2.3})]}});
+                    sources: Object.fromEntries(['one', 'two', 'short', 'high'].map(id => [id, {type: 'geojson', data: {type: 'FeatureCollection', features}}])),
+                    layers: [layer('one', 'one', {minzoom: 1}), layer('two', 'two', {minzoom: 2}), layer('short', 'short', {minzoom: 2, maxzoom: 2.3}), layer('high', 'high', {minzoom: 2}),
+                        {id: 'tall', type: 'fill-extrusion', source: 'high', paint: {'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 1, 0, 5, ['to-number', ['get', 'h']]]}}]}});
                 m.addImage('dot', {width: 2, height: 2, data: new Uint8Array(16).fill(255)});
                 const idle = () => new Promise(r => { m.once('idle', () => r(true)); m.triggerRepaint(); setTimeout(() => r(false), 20000); });
                 // (The placement leaves out what overlaps, so that each layer is counted alone.)
                 const count = async (id, zoom) => {
-                    for (const l of ['one', 'two', 'short']) m.setLayoutProperty(l, 'visibility', l === id ? 'visible' : 'none');
+                    for (const l of ['one', 'two', 'short', 'high']) m.setLayoutProperty(l, 'visibility', l === id ? 'visible' : 'none');
                     m.jumpTo({zoom});
                     let n = -1;
                     for (let i = 0; i < 40; i++) { if (!await idle()) return 'no idle'; const now = (await m.queryRenderedFeatures({layers: [id]})).length; if (now === n && now) break; n = now; if (i > 6 && !n) break; await new Promise(r => setTimeout(r, 100)); }
                     return n;
                 };
                 await idle();
-                for (const zoom of [2.05, 2.5, 3]) out[`${lat} ${zoom}`] = [await count('one', zoom), await count('two', zoom), await count('short', zoom)];
+                for (const zoom of [2.05, 2.5, 3]) out[`${lat} ${zoom}`] = [await count('one', zoom), await count('two', zoom), await count('short', zoom), await count('high', zoom)];
                 m.remove(); el.remove();
             }
             return out;
         }, mode);
         check(`[${mode}] the globe: a symbol layer of minzoom 2 has its labels at zoom 2.05, 2.5 and 3, at latitude 0 and 52, and none past its maxzoom (#5393)`,
-            Object.entries(got).every(([at, [one, two, short]]) => one > 5 && two === one && short === (at.endsWith('2.05') ? one : 0)), JSON.stringify(got));
+            Object.entries(got).every(([at, [one, two, short, high]]) => one > 5 && two === one && high === one && short === (at.endsWith('2.05') ? one : 0)), JSON.stringify(got));
     }
     // The globe (#463): a map with the projection globe draws a sphere (the corners of the canvas stay empty), places
     // a point where `project` says, turns under a drag as in MapLibre GL JS, and turns into Mercator at zoom 12.
@@ -284,6 +286,25 @@ export default async function globe({page, mode, workerCan}) {
         }, mode);
         check(`[${mode}] fill-extrusion-opacity for each feature: the building of 0.2 is light and not dark, the one of 1 is solid (#2760)`,
             ddOpacity.faint[0] > 200 && ddOpacity.faint[1] > 130 && ddOpacity.faint[1] < 240 && ddOpacity.solid[0] > 150 && ddOpacity.solid[1] < 60, JSON.stringify(ddOpacity));
+        // #5279: on a tilted globe, a query of the whole view finds the icons without text that MapLibre GL JS finds, and none behind the horizon.
+        const beyond = await page.evaluate(async renderer => {
+            const ids = async lib => {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:800px;height:600px'})), features = [];
+                for (let lng = -90; lng <= 90; lng += 6) for (let lat = -46; lat <= 84; lat += 5) features.push({type: 'Feature', properties: {n: `${lng}/${lat}`}, geometry: {type: 'Point', coordinates: [lng, lat]}});
+                const m = new mod.Map({container: el, ...lib === 'ml' ? {} : {renderer}, center: [0, 20], zoom: 2, pitch: 60, attributionControl: false, fadeDuration: 0, style: {version: 8, projection: {type: 'globe'},
+                    sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features}}}, layers: [{id: 'p', type: 'symbol', source: 'p', layout: {'icon-image': 'dot', 'icon-allow-overlap': true}}]}});
+                m.once('style.load', () => { m.addImage('dot', {width: 12, height: 12, data: new Uint8Array(576).fill(200)}); });
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+                const found = (await m.queryRenderedFeatures({layers: ['p']})).map(f => f.properties.n).sort();
+                m.remove(); el.remove();
+                return found;
+            };
+            const ml = await ids('ml'), ours = await ids('ours');
+            return {ml: ml.length, ours: ours.length, same: ml.join() === ours.join(), more: ours.filter(n => !ml.includes(n)).length};
+        }, mode);
+        check(`[${mode}] a tilted globe: queryRenderedFeatures finds the icons that MapLibre GL JS finds, and none behind the horizon (#5279)`, beyond.ml > 50 && beyond.same, JSON.stringify(beyond));
         // On the globe at a pitch, queryRenderedFeatures finds an icon moved by `icon-translate` where it is drawn: the point
         // moved in tile units, as in MapLibre GL JS (#1822). The place of a move in screen pixels is 27 pixels further down.
         // An icon on the ground (`icon-pitch-alignment: map`) is drawn at the same moved anchor; it stayed at the anchor (#4653).
@@ -757,6 +778,24 @@ export default async function globe({page, mode, workerCan}) {
             await own.close();
             check(`[${mode}] importScriptInWorkers runs its script in tile workers that started before the code of projections loaded and have no map yet (#5156)`,
                 late.started === late.all && late.imported === 1 && late.script === 'ran', JSON.stringify(late));
+        }
+        // When the library's own file for projections does not load, importScriptInWorkers rejects with the message about that
+        // file, and does not blame the script of the user, which has not run (#5321).
+        {
+            const own = await browser.newPage({viewport: {width: 600, height: 400}});
+            await own.route('**/blank-5321.html', r => r.fulfill({contentType: 'text/html', body: '<!doctype html><div id="map" style="width:400px;height:300px"></div>'}));
+            await own.route('**/map-jr-gl-worker-crs*.js*', r => r.fulfill({status: 404, body: ''}));
+            await own.goto(`${origin}/blank-5321.html`);
+            const said = await own.evaluate(async mode => {
+                const {createMap, importScriptInWorkers} = await import('/dist/map-jr-gl.dev.js');
+                const map = createMap('map', {renderer: mode, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                await new Promise(r => map.state.subscribe(s => s.loaded, v => v && r()));
+                const run = code => importScriptInWorkers(URL.createObjectURL(new Blob([code], {type: 'text/javascript'}))).then(() => 'ran', e => String(e.message));
+                return run('self.setProjectionHandler(() => null);');
+            }, mode).catch(e => String(e));
+            await own.close();
+            check(`[${mode}] importScriptInWorkers names the file of the library that did not load, and not the script of the user (#5321)`,
+                said.startsWith('[map-jr-gl] E31846 ') && said.includes('worker-crs') && !said.includes('E71729'), said);
         }
         // A projection of addProjection without a tile grid (#2825), Mollweide in meters with the radius of proj4, on a page
         // of its own (the registry is per page). The map renders in the mode that it asks for: in a worker, the handler of a

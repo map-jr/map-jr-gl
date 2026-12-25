@@ -32,6 +32,7 @@ map.moveTo({zoom: 15, duration: 500});
 | [`removeFeatureState`](#removefeaturestate) | `(target: {source: string; sourceLayer?: string; id?: number \| string}, key?: string) => void` | Removes one key of a feature's state, or its whole state when `key` is left out. |
 | [`queryElevation`](#queryelevation) | `(at: Position \| {x: number; y: number}, options?: {source?: string; zoom?: number}) => Promise<number \| null>` | Returns the height of the ground at a position (`[lng, lat]`) or a point of the screen, from the style's `raster-dem` source. |
 | [`toBlob`](#toblob) | `(type?: string, quality?: number) => Promise<Blob>` | Returns the map as an image once the map is idle, in the size of the canvas in device pixels. |
+| [`getAttributions`](#getattributions) | `() => string[]` | Returns the credits of the map as HTML, to show them outside the map. |
 | [`clusterExpansionZoom`](#clusterexpansionzoom) | `(sourceId: string, clusterId: number) => Promise<number>` | Returns the zoom level at which a cluster of a GeoJSON source with `cluster: true` divides. |
 | [`clusterChildren`](#clusterchildren) | `(sourceId: string, clusterId: number) => Promise<`[`ClusterFeature`](types.md#clusterfeature)`[]>` | Returns the clusters and points that a cluster divides into at the next zoom level. |
 | [`clusterLeaves`](#clusterleaves) | `(sourceId: string, clusterId: number, options?: {limit?: number; offset?: number}) => Promise<`[`ClusterFeature`](types.md#clusterfeature)`[]>` | Returns the points of a cluster. |
@@ -605,7 +606,8 @@ To read heights without a map, call [`queryElevation`](exports.md#queryelevation
 ## `toBlob`
 
 `toBlob` returns the map as an image file, for a download or a print. The image does not contain markers, popups,
-controls or the attribution, because they are HTML elements. Show the attribution next to the image.
+controls or the attribution, because they are HTML elements. Show the credits of
+[`getAttributions`](#getattributions) next to the image.
 
 <!-- ref:MapInstance.toBlob:start -->
 ```ts
@@ -626,11 +628,29 @@ import {createMap} from '@map-jr/map-jr-gl';
 const map = createMap('map', {
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
 });
+const text = html =>
+  new DOMParser().parseFromString(html, 'text/html').body.textContent;
+
+await map.once('idle');
 const url = URL.createObjectURL(await map.toBlob());
 document.body.append(
   Object.assign(document.createElement('img'), {src: url, alt: 'Map'}),
+  map.getAttributions().map(text).join(' | '),
 );
 ```
+
+## `getAttributions`
+
+`getAttributions` returns the credits that the attribution control shows, as HTML with their links. Use it to show the
+credits in another place on the page. The example of [`toBlob`](#toblob) takes the plain text.
+
+<!-- ref:MapInstance.getAttributions:start -->
+```ts
+getAttributions(): string[]
+```
+
+**Returns:** `string[]`. The credits of the sources that the map draws at this zoom, and `customAttribution` of the description. Each one has only text and links.
+<!-- ref:MapInstance.getAttributions:end -->
 
 ## `clusterExpansionZoom`
 
@@ -730,7 +750,8 @@ To get all points of a cluster, set `limit` to `Infinity`.
 
 ## `moveTo`
 
-`moveTo` moves the camera to a center and zoom, or to a box. The map keeps each value that you leave out.
+`moveTo` moves the camera to a center and zoom, or to a box. The map keeps each value that you leave out,
+except that `bounds` turns the map to north unless you set `bearing`.
 
 <!-- ref:MapInstance.moveTo:start -->
 ```ts
@@ -958,7 +979,7 @@ A popup with a close button closes on the Escape key while the keyboard focus is
 <!-- ref:OverlayOptions:start -->
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `lngLat` **required** | `Position` | | The position of the element, `[lng, lat]`. |
+| `lngLat` **required** | `Position \| LivePointRef` | | The position of the element, `[lng, lat]`, or `{source, id}` of a live point. |
 | `anchor` | `Anchor` | `'center'` for a marker, and above the position for a popup that has the space | The part of the element that is at the position: `'center'`, `'bottom'`, `'top-left'` and the other sides and corners. |
 | `offset` | `PopupOffset` | | A distance in CSS pixels from the position, to the right and down. |
 | `popup` | `boolean` | `false` | Whether the element is shown in a box with a tip that points to the position (a popup). |
@@ -977,13 +998,15 @@ to one number, such as `offset: 16`. For a marker, `offset` is `[x, y]`.
 
 A click on the map does not close a popup unless you set `closeOnClick`.
 
+With `lngLat: {source: 'vans', id: 7}`, the element stays on a [live point](../guide/animation.md) while the point moves.
+
 ### `MapOverlay`
 
 <!-- ref:MapOverlay:start -->
 | Name | Type | Description |
 |---|---|---|
 | `update` | `(options: `[`OverlayOptions`](#overlayoptions)`) => void` | Replaces all options of the overlay with `options`. |
-| `patch` | `(options: Partial<Omit<`[`OverlayOptions`](#overlayoptions)`, 'lngLat'>> & {lngLat?: Position}) => void` | Changes only the options that `options` has, for example `patch({lngLat: [2.35, 48.86]})` to move a popup and keep its other options. |
+| `patch` | `(options: Partial<Omit<`[`OverlayOptions`](#overlayoptions)`, 'lngLat'>> & {lngLat?: `[`OverlayOptions`](#overlayoptions)`['lngLat']}) => void` | Changes only the options that `options` has, for example `patch({lngLat: [2.35, 48.86]})` to move a popup and keep its other options. |
 | `remove` | `() => void` | Removes the element from the map. |
 <!-- ref:MapOverlay:end -->
 

@@ -11,11 +11,12 @@ import type {TileImage, TileIR} from './tiles/tile.ts';
 import {CollisionGrid, LineLists, moveLabel, placeLabels, renderItems, seenOf, type RenderItem} from './labels/placement.ts';
 import {codeRanges, DEFAULT_FONT, EstimateShaper, loadColumns, readGlyphs, UPRIGHT} from './labels/text.ts';
 import {badSelector, dataTypeError, escapeXML, extended, isStylePair, styleFor, fillTemplate, svgSize, templateSlots, withData, VARIANT} from './style/markers.ts';
+import {styleClasses} from './server/clean-svg.ts';
 import {type SVGParts, type SVGScene, HILLSHADE, svgParts, joinSVG, cleanCredits, scopeIds} from './server/svg.ts';
 import type {DemEncoding} from './tiles/elevation.ts';
 import {type Shared, mergeSchemes, sharedFetch} from './server/schemes.ts';
 import {fontFaceRules} from './server/font-face.ts';
-import {fontFaces, splitFontKey, startsGeneric, type FontFaces, type FontSource} from './style/resolve.ts';
+import {derefLayers, fontFaces, splitFontKey, startsGeneric, type FontFaces, type FontSource} from './style/resolve.ts';
 import {imageCredits} from './server/image-credits.ts';
 import {controlsParts, darkScope, textKey} from './server/server-controls.ts';
 import {ATTRIBUTES, VIEW_FIELDS, attributeOf, readAttribute} from './page/element-attributes.ts';
@@ -613,7 +614,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     }
     // The same check and text as the map (E654, as E539 of the map); without it a style with no list "layers" fails with a TypeError.
     if (!Array.isArray((given as any)?.layers)) throw new Error('[map-jr-gl] E654 The style has no list "layers". Give a style object with "version", "sources" and "layers", or its URL.');
-    let full: any = withData(adds ? extended(given, o) : given, o.data, true, (id, type) => { throw dataTypeError(id, type); });
+    let full: any = withData(adds ? extended({...given as any, layers: derefLayers((given as any).layers)}, o) : given, o.data, true, (id, type) => { throw dataTypeError(id, type); });
     // The projection of the description (`renderFirstView`) takes the place of that of the style, for the cut of the GeoJSON too, as in the map.
     const overProjection = (o as FirstViewOptionsBase).projection;
     if (overProjection?.type != null) full = {...full, projection: overProjection};
@@ -814,7 +815,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             try { tiles = tr.tileCover(0, 22, TILE_SIZE).slice(0, 96); } finally { tr.maxTiles = most; }
             const fresh = [...tiles.map(g => ({g, z: demLevel({z: tr.terrainLevel(g, dem.tileSize)}, dem)})), {g: {z: zc, x: Math.floor(cx * n), y: Math.floor(tr.my * n)}, z: top}].flatMap(({g, z}) => {
                 const x = g.x >> g.z - z, y = g.y >> g.z - z;
-                return z < dem.minzoom || tried.has(`${z}/${x}/${y}`) || outside(dem, z, x, y) ? [] : [{z, x, y}];
+                return z < dem.minzoom || z > g.z || tried.has(`${z}/${x}/${y}`) || outside(dem, z, x, y) ? [] : [{z, x, y}];
             });
             // Where a tile fails or is empty, the level above stands in, down to the "minzoom" of the source, as in the map.
             await Promise.all(fresh.map(async ({z, x, y}) => {
@@ -1485,6 +1486,8 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
     }
     // The blends and the pixelated images of the SVG become classes too (#5101). A rule is written once.
     if (o.nonce) made.svg = made.svg.replace(/ style="(mix-blend-mode|isolation|image-rendering):([a-z-]+)"/g, (_, name, value) => ' ' + st(value, `${name}:${value}`));
+    // And so do the `style` attributes of the images of the style and of `images` (#5242).
+    if (o.nonce) made.svg = styleClasses(made.svg, css => st(textKey(css), css));
     // `html` is one `<style>` element with every rule, and then the markup. (Without a `nonce` the sheet is empty, and the positions are `style` attributes.)
     const result = (markup: string, more = ''): FirstViewResult => {
         const css = [...new Set(sheet)].join('') + rule + more;
@@ -1617,7 +1620,11 @@ export async function renderElement(description: MapDescription, options: Elemen
         // (The options come from the description; the center, the zoom and the bounds are those that this function worked out above.)
         const inner = {...firstViewOptions(d, {...rest, width, height, attribution}), center: (view.center as LngLatLike) ?? [0, 0], zoom: (view.zoom as number) ?? 0, bounds: fit ? fit as LngLatBoundsInput : undefined};
         checkedOptions.add(inner);
-        first = (await renderFirstView(inner)).html;
+        // (In a paragraph, the parser of HTML ends the paragraph at a `<div>`, and the first view would leave the element and cover the
+        // page. A `<span>` stays. The rule gives it the display of a `<div>`, with no specificity,
+        // and the rules of the controls, whose root is `div:where(…)`, get the root `span:where(…)`, #5321.)
+        first = (await renderFirstView(inner)).html.replace(/<style[^]*?<\/style>|<(\/?)div(?=[\s>])/g, (all, end) => end === undefined ? all.replace(/\bdiv:where\(/g, 'span:where(') : end ? '</span' : '<span data-map-jr-block=""');
+        first = `<style data-map-jr-ssr=""${d.nonce ? ` nonce="${quote(d.nonce)}"` : ''}>:where([data-map-jr-block]){display:block}map-jr-marker:not(:defined),map-jr-popup:not(:defined){display:none}</style>${first}`;
     } catch (cause) {
         console.error(`[map-jr-gl] E40826 renderElement(): the server render failed, and the element has no first view. The map draws in the browser. The cause: ${(cause as Error)?.message ?? cause}`);
     }

@@ -31,7 +31,7 @@ test('etag: the engine keeps the built tile of an unchanged reload, and builds a
     const backend = {load: async (r: TileRequest) => (asked.push(r.etag), answer), cancel() {}};
     const e = Object.assign(Object.create(Engine.prototype), {
         renderer, backends: [backend], tiles: new Map(), uploads: [], most: new WeakMap(), nextBackend: 0, nextReq: 0, tilesVersion: 0, freshTiles: new Map(),
-        frameNo: 1, frameTime: 0, zoomMovedAt: -1e9, sourceSigs: new Map(), stateLog: new Map(), zoomBuilt: new Set(), tap: false, tellLoads: true,
+        frameNo: 1, frameTime: 0, zoomMovedAt: -1e9, sourceSigs: new Map(), stateLog: new Map(), zoomBuilt: new Set(), highBuilt: new Set(), tap: false, tellLoads: true,
         style: {sources: {s: {type: 'vector', tiles: ['https://tiles.test/{z}/{x}/{y}.pbf'], maxzoom: 14}}},
         outdated: () => false, repaint() {}, invalidate() {}, emit() {}, ground() {}, sized: (_: unknown, g: unknown) => g,
     });
@@ -61,7 +61,7 @@ test('etag: a rebuild that fetches the tile again keeps the ETag of its response
     const backend = {load: async (r: TileRequest) => (asked.push(r.etag), answer), cancel() {}};
     const e = Object.assign(Object.create(Engine.prototype), {
         renderer: {createTile: () => ({labels: {}, batches: {}, real: true}), destroyTile() {}}, backends: [backend], tiles: new Map(), uploads: [], most: new WeakMap(), nextBackend: 0, nextReq: 0, tilesVersion: 0, freshTiles: new Map(),
-        frameNo: 1, frameTime: 0, zoomMovedAt: -1e9, sourceSigs: new Map(), stateLog: new Map(), zoomBuilt: new Set(), tap: false, tellLoads: true,
+        frameNo: 1, frameTime: 0, zoomMovedAt: -1e9, sourceSigs: new Map(), stateLog: new Map(), zoomBuilt: new Set(), highBuilt: new Set(), tap: false, tellLoads: true,
         style: {sources: {s: {type: 'vector', tiles: ['https://tiles.test/{z}/{x}/{y}.pbf'], maxzoom: 14}}},
         outdated: () => false, repaint() {}, invalidate() {}, emit() {}, ground() {}, sized: (_: unknown, g: unknown) => g,
     });
@@ -88,7 +88,7 @@ test('etag: a tile that was built for another zoom than the map has now is built
     const backend = {load: async (r: TileRequest) => (asked.push(r.etag), {layers: {}, labels: {}, etag: '"a"', unchanged: asked.length > 1 && !!r.etag || undefined}), cancel() {}};
     const e = Object.assign(Object.create(Engine.prototype), {
         renderer: {createTile: () => ({labels: {}, batches: {}, real: true}), destroyTile() {}}, backends: [backend], tiles: new Map(), uploads: [], most: new WeakMap(), nextBackend: 0, nextReq: 0, tilesVersion: 0, freshTiles: new Map(),
-        frameNo: 1, frameTime: 0, zoomMovedAt: -1e9, sourceSigs: new Map(), stateLog: new Map(), zoomBuilt: new Set(), tap: false, tellLoads: true, tr: {zoom: 15.2, proj: {}},
+        frameNo: 1, frameTime: 0, zoomMovedAt: -1e9, sourceSigs: new Map(), stateLog: new Map(), zoomBuilt: new Set(), highBuilt: new Set(), tap: false, tellLoads: true, tr: {zoom: 15.2, proj: {}},
         style: {sources: {s: {type: 'vector', tiles: ['https://tiles.test/{z}/{x}/{y}.pbf'], maxzoom: 14}}},
         outdated: () => false, repaint() {}, invalidate() {}, emit() {}, ground() {}, sized: (_: unknown, g: unknown) => g,
     });

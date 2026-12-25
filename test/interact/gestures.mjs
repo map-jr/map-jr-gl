@@ -91,6 +91,46 @@ export default async function gestures({page, mode}) {
         return got;
     });
     check(`[${mode}] project() and the point of mouse and touch events are a Point with methods`, points.mouse && points.touch && points.project, JSON.stringify(points));
+    // `originalEvent` of a touch event has the lists of a `TouchEvent`, and `points` of `touchend` has the finger that lifted, as in
+    // MapLibre GL JS (#5445): the numbers of `touches`, `changedTouches` and `points` for two fingers down and up are those of 6.23.1.
+    const lists = await page.evaluate(async () => {
+        const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:50px;top:30px;width:300px;height:200px;z-index:99'}));
+        const m = new Map({container: el, renderer: window.map.renderer, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [0, 0], zoom: 2, attributionControl: false});
+        await new Promise(r => m.once('load', r));
+        const got = [], places = [], centers = [], c = m.getCanvas(), at = {41: [100, 80], 42: [200, 120]};
+        for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) m.on(type, e => {
+            const {touches, targetTouches, changedTouches} = e.originalEvent;
+            got.push([type, touches.length, changedTouches.length, e.points.length, targetTouches.length, e.lngLats.length].join());
+            places.push(changedTouches[0].identifier + ':' + [...touches].map(t => [t.identifier, t.clientX - 50, t.clientY - 30].map(Math.round).join('/')).join(' ') + '|' + e.points.map(p => Math.round(p.x) + '/' + Math.round(p.y)).join(' '));
+            const at = m.project(e.lngLat);
+            centers.push([e.point.x, e.point.y, at.x, at.y].map(Math.round).join('/'));
+        });
+        const send = (type, id) => c.dispatchEvent(new PointerEvent(type, {pointerId: id, pointerType: 'touch', clientX: 50 + at[id][0], clientY: 30 + at[id][1], button: 0, buttons: 1, bubbles: true}));
+        send('pointerdown', 41); send('pointerdown', 42); at[42] = [210, 120]; send('pointermove', 42); send('pointerup', 42); send('pointerup', 41);
+        send('pointerdown', 41); send('pointerdown', 42); send('pointercancel', 41); send('pointercancel', 42);
+        await new Promise(r => setTimeout(r, 50));
+        m.remove(); el.remove();
+        return {got, places, centers};
+    });
+    check(`[${mode}] compat: a touch event has touches, targetTouches and changedTouches, and touchend has the point of the finger that lifted (#5445)`,
+        lists.got.join(' ') === 'touchstart,1,1,1,1,1 touchstart,2,1,2,2,2 touchmove,2,1,2,2,2 touchend,1,1,1,1,1 touchend,0,1,1,0,1 touchstart,1,1,1,1,1 touchstart,2,1,2,2,2 touchcancel,1,1,1,1,1 touchcancel,0,1,0,0,0'
+        && lists.places.slice(0, 5).join() === '41:41/100/80|100/80,42:41/100/80 42/200/120|100/80 200/120,42:41/100/80 42/210/120|100/80 210/120,42:41/100/80|210/120,41:|100/80', JSON.stringify(lists));
+    check(`[${mode}] compat: point and lngLat of a touch event of two fingers are the center of the fingers, as in MapLibre GL JS (#5321)`,
+        lists.centers.slice(0, 5).join(' ') === '100/80/100/80 150/100/150/100 155/100/155/100 210/120/210/120 100/80/100/80', JSON.stringify(lists.centers));
+    // #5321: as in MapLibre GL JS, a key with Ctrl, Alt or Meta does not move the map, and the browser keeps its shortcut.
+    const keys = await page.evaluate(async () => {
+        const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:-2000px;top:0;width:300px;height:200px'}));
+        const m = new Map({container: el, renderer: window.map.renderer, style: {version: 8, sources: {}, layers: []}, center: [0, 0], zoom: 2, attributionControl: false}), eased = [];
+        await new Promise(r => m.once('load', r));
+        m.easeTo = function () { eased.push(1); return this; };
+        const press = (key, more) => { const e = new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true, ...more}); eased.length = 0; m.getCanvas().dispatchEvent(e); return eased.length + (e.defaultPrevented ? 'p' : ''); };
+        const out = ['ArrowLeft', '='].map(k => [{}, {ctrlKey: true}, {altKey: true}, {metaKey: true}].map(o => press(k, o)).join()).join(' ');
+        m.remove(); el.remove();
+        return out;
+    });
+    check(`[${mode}] compat: a key with Ctrl, Alt or Meta does not move the map (#5321)`, keys === '1p,0,0,0 1,0,0,0', keys);
     // Touch gestures, driven with synthetic touch pointers.
     await page.evaluate(() => {
         window.map.jumpTo({center: [-74.0065, 40.7085], zoom: 14, bearing: 0, pitch: 0});
@@ -136,7 +176,7 @@ export default async function gestures({page, mode}) {
                 if (window.map.areTilesLoaded() && !window.map.isMoving() && (expect === undefined || Math.abs(window.cam().zoom - expect) < 0.02)) break;
             }
         };
-        // The two taps of a double tap are sent in one task: a timer between them can last longer than the 300 ms of a
+        // The two taps of a double tap are sent in one task: a timer between them can last longer than the 500 ms of a
         // double tap on a loaded runner.
         const tap = (x, y) => { window.touch('pointerdown', 11, x, y); window.touch('pointerup', 11, x, y); };
         tap(500, 350); tap(500, 350);
