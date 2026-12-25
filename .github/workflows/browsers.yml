@@ -123,10 +123,10 @@ jobs:
         # limit of 45 minutes (#2991). Two parts run at the same time, each with its own limit.
         part: [interact, rest]
     runs-on: ${{ (matrix.os == 'ubuntu-latest' && vars.LINUX_RUNNER) || (matrix.os == 'macos-latest' && vars.MACOS_RUNNER) || (matrix.os == 'windows-latest' && vars.WINDOWS_RUNNER) || matrix.os }}
-    # The slowest jobs take 40 to 48 minutes, and limits of 45 cut off runs with no failure (#4301, #4550, #4675, #4782, #4933, #5032).
-    # The macOS Firefox rest job takes 55 to 59 minutes and was cancelled at 60 (#4958), so it has 75.
-    # The Chromium jobs run the most checks, and 8 of 24 were cut off at 60 on the three systems (#5291), so they have 90.
-    timeout-minutes: ${{ matrix.browser == 'chromium' && 90 || (matrix.os == 'macos-latest' && matrix.browser == 'firefox') && 75 || 60 }}
+    # One limit for all of these jobs: limits near the usual time cut off runs with no failure (#4301, #4550, #4675, #4782, #4933,
+    # #4958, #5032, #5291). In the 15 complete runs on main of 2026-12-24 and 2026-12-25 the slowest job took 66 minutes (macOS
+    # Firefox, rest). A check that hangs is ended by the watchdog of the suites after 120 s, not by this limit.
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
