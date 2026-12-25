@@ -85,6 +85,37 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
             r.out.length === 0, JSON.stringify(r.out));
         check(`${mode}: the sky of the main API with plugins replaces the whole sky (#5229)`, r.states === JSON.stringify([{'sky-color': '#ff00ff'}, {'sky-color': '#00ffff'}]), r.states);
     }
+    // #5466: the sources and the layers of a style object are there when setStyle returns, as in MapLibre GL JS with `diff`.
+    {
+        const run = renderer => page.evaluate(async renderer => {
+            const isML = renderer === 'ml', mod = await import(isML ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (isML) mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const src = () => ({type: 'geojson', data: {type: 'FeatureCollection', features: []}}), style = (...ids) => ({version: 8, sources: Object.fromEntries(ids.map(id => [id, src()])), layers: [{id: 'l-' + ids[0], type: 'circle', source: ids[0]}]});
+            const map = new mod.Map({container: el, style: style('a', 'old'), attributionControl: false, ...isML ? {} : {renderer}}), out = [];
+            map.on('error', e => out.push(e.error.message));
+            await new Promise(r => map.once('load', r));
+            const state = () => { const s = map.getStyle(); return Object.keys(s.sources).sort().join() + ' ' + s.layers.map(l => l.id).join(); };
+            const attempt = fn => { try { fn(); } catch (e) { out.push('threw ' + e.message); } };
+            map.setStyle(style('b', 'new'));
+            attempt(() => map.addSource('old', src()));
+            attempt(() => map.removeSource('new'));
+            attempt(() => map.addLayer({id: 'mine', type: 'line', source: 'old'}));
+            out.push(state());
+            await new Promise(r => setTimeout(r, 500));
+            out.push(state());
+            // (Two styles in one task: the last one wins.)
+            map.setStyle(style('c')); map.setStyle(style('d'));
+            out.push(state());
+            await new Promise(r => setTimeout(r, 500));
+            out.push(state());
+            map.remove(); el.remove();
+            return out.join('|');
+        }, renderer);
+        const [ml, ours] = await Promise.all([run('ml'), run(mode)]);
+        check(`${mode}: maplibre-compat setStyle with an object replaces the sources and the layers at once, as MapLibre GL JS does (#5466)`,
+            ml === 'b,old l-b,mine|b,old l-b,mine|d l-d|d l-d' && ours === ml, JSON.stringify({ml, ours}));
+    }
     // #5239: a setSky call with a wrong value or an unknown property fires `error` and changes nothing, as in MapLibre GL JS.
     {
         const r = await page.evaluate(async renderer => {

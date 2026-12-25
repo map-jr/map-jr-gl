@@ -2175,8 +2175,10 @@ export class Map {
             const [bytes, buffers] = this.renderer === 'worker' ? geoBytes(data) : [];
             this.post({type: 'style', style: {...style, sources, ...this.fades(), preload, flat: flatSpec(style.projection?.type)}, reload, versions, data, bytes, instant: this.newStyle && this.instant, turn}, buffers);
             this.sendGeo();
-            this.styleEvents(this.newStyle);
+            // (Reset first: a listener of `style.load` can set another style.)
+            const whole = this.newStyle;
             this.newStyle = false;
+            this.styleEvents(whole);
         }, err => { this.fire('error', {error: err}); if (turn === this.restyles) { this.reloadPending = false; this.restyled = turn; this.sendGeo(); this.post({type: 'repaint'}); } });
     }
     /** The style resolved for the engine. A projection of `addProjection` comes first: its code loads on demand (projection-stubs.ts). */
@@ -2425,23 +2427,25 @@ export class Map {
      * The JSON of a style: a copy of an object, or the answer of a URL. A style comes from another party: one without a
      * list of layers is an error here, before the map and the engine read the layers (#539).
      */
-    private async loadStyle(style: unknown) {
-        let made: any;
-        if (typeof style !== 'string') {
-            made = plain(style);
-            // (A restart gives the style as an object: the copies of its sources keep their mark.)
-            for (const id in made?.sources) if (fromApp.has((style as any).sources[id])) fromPage(made.sources[id]);
-        }
-        else {
-            const res = await this.fetchAs('Style')(style);
-            // E63: The map reads the style from the URL that the option `style` (or `setStyle()`) gives, and the server answered with a
-            // status that is not 2xx. The error has the fields `status` and `url`. A request that gets no answer at all (for example
-            // a timeout, which is E415) has another code.
-            if (!res.ok) throw Object.assign(new Error(`[map-jr-gl] E63 Style ${style}: HTTP ${res.status}`), {status: res.status, url: style});
-            made = await readJSON(res, MAX_JSON_BYTES, 'style', style);
-        }
+    /** A copy of a style that is not a URL. */
+    private ownStyle(style: unknown) {
+        const made: any = plain(style);
+        // (A restart gives the style as an object: the copies of its sources keep their mark.)
+        for (const id in made?.sources) if (fromApp.has((style as any).sources[id])) fromPage(made.sources[id]);
+        return this.checkedStyle(made);
+    }
+    private checkedStyle(made: any) {
         if (!Array.isArray(made?.layers)) throw new Error('[map-jr-gl] E539 The style has no list "layers". Give a style object with "version", "sources" and "layers", or its URL.');
         return made;
+    }
+    private async loadStyle(style: unknown) {
+        if (typeof style !== 'string') return this.ownStyle(style);
+        const res = await this.fetchAs('Style')(style);
+        // E63: The map reads the style from the URL that the option `style` (or `setStyle()`) gives, and the server answered with a
+        // status that is not 2xx. The error has the fields `status` and `url`. A request that gets no answer at all (for example
+        // a timeout, which is E415) has another code.
+        if (!res.ok) throw Object.assign(new Error(`[map-jr-gl] E63 Style ${style}: HTTP ${res.status}`), {status: res.status, url: style});
+        return this.checkedStyle(await readJSON(res, MAX_JSON_BYTES, 'style', style));
     }
     /** @internal The base of the relative URLs of a source. */
     sourceBase(id: string) { return baseOf(this.rawStyle?.sources[id], this.styleBase); }
@@ -2453,8 +2457,11 @@ export class Map {
         for (const id in made.sources) if (!own.has(id) && made.sources[id] !== before?.sources[id]) fromPage(made.sources[id]);
         return made;
     }
-    /** `transformStyle` gets the style before and the new style, and returns the style to use (as in MapLibre). */
-    async setStyle(style: unknown, options?: {transformStyle?: StyleChange, diff?: boolean}) {
+    /**
+     * `transformStyle` gets the style before and the new style, and returns the style to use (as in MapLibre). With `now`, a style
+     * object is the style of the map when the call returns.
+     */
+    async setStyle(style: unknown, options?: {transformStyle?: StyleChange, diff?: boolean, now?: boolean}) {
         const turn = ++this.styleTurn;
         this.styleFailed = false;
         // Before the first style has come, the new style takes its place.
@@ -2462,7 +2469,7 @@ export class Map {
         // (A style that cannot be loaded is an `error` event, as a failure of the first style is. The map keeps its style.)
         let next: any;
         this.styleLoading = true;
-        try { next = await this.loadStyle(style); } catch (error) { if (turn === this.styleTurn) { this.styleLoading = false; this.styleFailed = true; this.fire('error', {error}); this.post({type: 'repaint'}); } return; }
+        try { next = options?.now && typeof style !== 'string' ? this.ownStyle(style) : await this.loadStyle(style); } catch (error) { if (turn === this.styleTurn) { this.styleLoading = false; this.styleFailed = true; this.fire('error', {error}); this.post({type: 'repaint'}); } return; }
         // (A style that was asked for later has replaced this one.)
         if (turn !== this.styleTurn) return;
         // (An `idle` of the engine was dropped while the style loaded, and a style that changes nothing below sends no command: a repaint brings `idle` again.)

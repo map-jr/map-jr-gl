@@ -1151,7 +1151,9 @@ export class Map extends CoreMap {
         // As in MapLibre GL JS 6.17, a new style without `diff` has an image manager of its own: the images that `addImage` added are
         // gone, with no `onRemove()` and no more `render()`, and a layer that uses one fires `styleimagemissing` (#2309).
         if (!diff) for (const name of [...this.imageInputs.keys()]) if (!this.styleImageNames.has(name)) { this.dropAnimated(name, false); super.removeImage(name); }
-        return super.setStyle(style, {diff, transformStyle: (previous: any, next: any) => {
+        // (As in MapLibre GL JS, with `diff` the next line of the page sees the sources and the layers of a style object; #5466. A restyle of
+        // the main API waits, as in a map without plugins.)
+        return super.setStyle(style, {diff, now: diff && !(options as {wholeSky?: boolean}).wholeSky, transformStyle: (previous: any, next: any) => {
             const sky = previous?.sky, light = previous?.light;
             if (own) {
                 // (Read before the function runs, which can change the objects.)
