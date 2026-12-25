@@ -42,6 +42,8 @@ export interface EngineOptions extends CameraOptions {
     bySource?: boolean;
     /** Terrain tiles have no skirts (`terrainSkirtLength: "none"` of the compat entry). */
     noSkirt?: boolean;
+    /** The height of the center in an engine before this one, for 3D terrain: a drag that goes on keeps it. */
+    centerHeight?: number;
     /** The data of GeoJSON sources of `style` as the bytes of its JSON, from a page whose engine is in a worker (#2891). */
     bytes?: Record<string, Uint8Array>;
 }
@@ -652,6 +654,7 @@ export class Engine {
         this.noExpiry = o.noExpiry;
         this.bySource = o.bySource;
         this.noSkirt = o.noSkirt;
+        this.rawElevation = (o.centerHeight ?? 0) / (o.style.terrain?.exaggeration || 1);
         this.renderer = new GLRenderer(canvas, o.antialias);
         this.renderer.iconOf = this.icon;
         this.renderer.onWait = on => this.waiting?.(on);
