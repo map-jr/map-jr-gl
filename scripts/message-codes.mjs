@@ -255,7 +255,8 @@ export function developmentTexts(files) {
     const texts = {};
     for (const [id, code] of files) {
         const found = [];
-        if (/E\d+ /.test(code)) shortenMessages(code, id, found, true);
+        // (On Windows the paths of the build have backslashes.)
+        if (/E\d+ /.test(code)) shortenMessages(code, id.replaceAll('\\', '/'), found, true);
         for (const [number, names, text] of found) texts[number] = [text, ...names];
     }
     return texts;
