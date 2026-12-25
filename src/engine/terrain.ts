@@ -19,7 +19,7 @@ layout(location=0) in vec3 a_pos; layout(location=1) in float a_height; uniform 
 #ifdef GLOBE
 uniform vec4 u_lens; out vec2 v_at;
 #endif
-void main() { vec2 p = u_part.xy + clamp(a_pos.xy, 0.0, 1.0) * u_part.z, t = a_pos.xy * ${EXTENT}.0; v_uv = vec2(p.x, 1.0 - p.y); v_side = horizonSide(t); gl_Position = toClip3D(t, a_height * u_exag - a_pos.z * u_skirt);
+void main() { vec2 p = u_part.xy + clamp(a_pos.xy, 0.0, 1.0) * u_part.z, t = a_pos.xy * ${EXTENT}.0; v_uv = vec2(p.x, 1.0 - p.y); gl_Position = toClip3D(t, a_height * u_exag - a_pos.z * u_skirt); v_side = horizonSideLast(t);
   // (The distances for the fog: along the view in Mercator, and on the globe from the camera, in the units of w. The place on the globe comes from
   // gl_Position, which has the mix of both: a second toSphere made the mesh a third slower in software WebGL. u_lens takes x, y and w to the space
   // of the camera. A flat projection has no fog.)
