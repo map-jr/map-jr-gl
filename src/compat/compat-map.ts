@@ -17,7 +17,7 @@ import {LngLat, LngLatBounds, lngLat, boundsOf, type LngLatBoundsInput} from '..
 import {followClock, isTimeFrozen, now} from './clock.ts';
 import type {SetClusterOptions, AddLayerObject, CustomLayerInterface, StyleImageInterface, GeoJSONFeature, MapGeoJSONFeature, MapEventType, MapLayerEventType, Source, MapOptions, EaseToOptions, PreloadOption, StyleSwapOptions, FitBoundsOptions, QuerySourceFeatureOptions, FeatureIdentifier, StyleSpecification, Subscription} from './compat-types.ts';
 import {templateSlots} from '../style/markers.ts';
-import type {Control} from '../controls/controls.ts';
+import type {Control, ControlPosition} from '../controls/controls.ts';
 
 /**
  * The level of the tile of `tileCover(0, 22, tileSize)` that holds the mercator point (mx, my) in view, without the work
@@ -284,7 +284,7 @@ export class Map extends CoreMap {
     /** Returns the `sky` of the last `setSky` call or of the style, `undefined` when there is none, and `null` after `setSky(null)` removed it. */
     getSky(): Record<string, unknown> | null | undefined { const sky: any = this.rawStyle?.sky; return sky && sky === this.skyDrawn ? this.skyGiven : sky; }
     /** Whether the map has this control. */
-    hasControl(control: Control) { return this.controls.has(control); }
+    hasControl(control: Control<any>) { return this.controls.has(control); }
     _getUIString(key: string): string | undefined {
         const text = this.uiLocale?.[key];
         return typeof text == 'string' ? text : undefined;
@@ -1034,9 +1034,9 @@ export class Map extends CoreMap {
      * Adds a control to a corner of the map, as in MapLibre GL JS.
      * @param position `'top-left'`, `'top-right'`, `'bottom-left'` or `'bottom-right'`. When it is left out, the corner that `getDefaultPosition()` of the control returns, or else `'top-right'`.
      */
-    addControl(control: Parameters<CoreMap['addControl']>[0], position?: Parameters<CoreMap['addControl']>[1]) {
+    addControl<M = Map>(control: Control<M>, position?: ControlPosition) {
         // (The core adds the attribution in its constructor, before the fields of this class exist: hence `??=`.)
-        return (control as {onAdd?: unknown} | undefined)?.onAdd ? ((this.added ??= []).push(control), super.addControl(control, position)) : this.refused('E259 addControl(): the argument is not a control. Pass an object with onAdd and onRemove methods.');
+        return (control as {onAdd?: unknown} | undefined)?.onAdd ? ((this.added ??= []).push(control as Control<any>), super.addControl(control as Control<any>, position)) : this.refused('E259 addControl(): the argument is not a control. Pass an object with onAdd and onRemove methods.');
     }
     private warnedTypes?: Set<string>;
     /**

@@ -1,7 +1,7 @@
 // Values typed with the types of maplibre-gl, passed to `@map-jr/map-jr-gl/maplibre-compat` (issue #208). A project
 // that keeps `maplibre-gl` for its type imports, as react-map-gl projects do, needs these to compile. They are not run.
 import type * as M from 'maplibre-gl';
-import {Map, type DataDrivenPropertyValueSpecification, type VisibilitySpecification, type ColorSpecification, type GeoJSONSourceSpecification, type VectorSourceSpecification, type RasterSourceSpecification, type RasterDEMSourceSpecification, type ImageSourceSpecification, type VideoSourceSpecification, type SpriteSpecification, type PromoteIdSpecification, type StyleSpecification, type LightSpecification, type LayerSpecification, type SourceSpecification, type TerrainSpecification, type ProjectionSpecification, type FillLayerSpecification, type SymbolLayerSpecification, type FilterSpecification, type ExpressionSpecification, type AddLayerObject} from '@map-jr/map-jr-gl/maplibre-compat';
+import {Map, plugin, type IControl, type DataDrivenPropertyValueSpecification, type VisibilitySpecification, type ColorSpecification, type GeoJSONSourceSpecification, type VectorSourceSpecification, type RasterSourceSpecification, type RasterDEMSourceSpecification, type ImageSourceSpecification, type VideoSourceSpecification, type SpriteSpecification, type PromoteIdSpecification, type StyleSpecification, type LightSpecification, type LayerSpecification, type SourceSpecification, type TerrainSpecification, type ProjectionSpecification, type FillLayerSpecification, type SymbolLayerSpecification, type FilterSpecification, type ExpressionSpecification, type AddLayerObject} from '@map-jr/map-jr-gl/maplibre-compat';
 declare const ms: M.StyleSpecification; const a: StyleSpecification = ms;
 declare const ml: M.LightSpecification; const b: LightSpecification = ml;
 declare const mly: M.LayerSpecification; const c: LayerSpecification = mly;
@@ -29,6 +29,19 @@ declare const s9: M.VisibilitySpecification; const t9: VisibilitySpecification =
 declare const s10: M.DataDrivenPropertyValueSpecification<M.ColorSpecification>; const t10: DataDrivenPropertyValueSpecification<ColorSpecification> = s10;
 const sources: SourceSpecification[] = [t1, t2, t3, t4, t5, t6];
 console.log(sources, t7, t8, t9, t10);
+
+// A control that is typed for maplibre-gl, such as MapLibreOverlay of deck.gl, and one that uses the `Map` of this library (#5389).
+declare class Overlay implements M.IControl { constructor(options: {layers: unknown[]}); onAdd(map: M.Map): HTMLElement; onRemove(map: M.Map): void; getDefaultPosition(): M.ControlPosition }
+const overlay = new Overlay({layers: []});
+map.addControl(overlay).addControl(overlay, 'top-left').removeControl(overlay);
+plugin(overlay, {key: 'overlay'});
+class Zoom implements IControl { onAdd(m: Map) { return m.getContainer(); } onRemove(m: Map) { m.triggerRepaint(); } }
+map.addControl(new Zoom());
+plugin(new Zoom());
+// (The parameter of a control that is written in the call has the type of the map.)
+map.addControl({onAdd(m) { const zoom: number = m.getZoom(); return Object.assign(document.createElement('div'), {title: String(zoom)}); }, onRemove() {}});
+// @ts-expect-error the map has no method with this name
+map.addControl({onAdd(m) { m.getZooom(); return document.body; }, onRemove() {}});
 
 // `source` of a layer after a check (#5406), and mistakes in addLayer.
 for (const l of map.getStyle().layers) {

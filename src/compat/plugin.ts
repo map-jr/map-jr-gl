@@ -27,13 +27,13 @@ class PluginMap extends Map {
 }
 
 /** A plugin that `plugin()` takes as an object: a control of MapLibre GL JS, as deck.gl `MapboxOverlay` and mapbox-gl-draw are. */
-export interface PluginControl {
+export interface PluginControl<M = Map> {
     /** Called when the map adds the plugin. The element that it returns goes into the corner of `position`. */
-    onAdd(map: Map): HTMLElement;
+    onAdd(map: M): HTMLElement;
     /** The corner when `plugin()` has no `position`. */
     getDefaultPosition?(): ControlPosition;
     /** Called when the map removes the plugin. */
-    onRemove(map: Map): void;
+    onRemove(map: M): void;
 }
 /** The options of `plugin()`. */
 export interface PluginOptions {
@@ -60,7 +60,7 @@ let count = 0;
  * @param options `key` and `position`.
  * @returns An item for `plugins`.
  */
-export function plugin(target: PluginControl | ((map: Map) => (() => void) | void), options: PluginOptions = {}): PluginSpec {
+export function plugin<M = Map>(target: PluginControl<M> | ((map: Map) => (() => void) | void), options: PluginOptions = {}): PluginSpec {
     if (typeof target !== 'function' && typeof target?.onAdd !== 'function') throw new Error('[map-jr-gl] E10267 plugin(): the argument is not a plugin. Pass an object with onAdd and onRemove methods, or a function that receives the map, as plugin(map => { … return () => { … }; }).');
     const key = options.key ?? target;
     return {
