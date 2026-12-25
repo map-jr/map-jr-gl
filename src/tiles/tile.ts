@@ -628,7 +628,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 if (ddColor) { featureColor(color, zs); if (color1) featureColor(color1, z1); }
                 if (ddRoof) { const c = p.roof.eval(zs, f); pushColor(roofColors, [c[0] * c[3], c[1] * c[3], c[2] * c[3], 1], 1); }
                 if (names) { let j = pats.indexOf(names[n]); if (j < 0) j = pats.push(names[n]) - 1; pi.push(j); }
-                if (ddOpacity) opacity.push(Math.round((p.opacity.dd ? p.opacity.eval(zs, f) : 1) * 255));
+                if (ddOpacity) opacity.push(Math.round((p.opacity.dd ? Math.min(1, Math.max(0, p.opacity.eval(zs, f))) : 1) * 255));
                 if (ddEdge) for (const [out, at] of edge1 ? [[edge, zs], [edge1, z1]] as const : [[edge, zs]] as const) pushColor(out, p.outline.eval(at, f), p.opacity.dd ? p.opacity.eval(at, f) : 1);
                 if (scalarProp?.dd) {
                     const now = scalarProp.eval(zs, f), then = scalarProp.eval(z1, f);
