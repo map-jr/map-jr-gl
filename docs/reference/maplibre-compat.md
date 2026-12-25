@@ -118,7 +118,7 @@ adds.
 | `getProjection` | `() => ProjectionSpecification \| undefined` | The projection of the style as it was given (`undefined` when the style has none), as in MapLibre GL JS. |
 | `getRenderWorldCopies` | `() => boolean` | Returns whether copies of the world are drawn beside it. |
 | `getRoll` | `() => number` | Returns the roll in degrees: the turn of the camera about its line of sight. |
-| `getSky` | `() => Record<string, unknown> \| null \| undefined` | The `sky` of the style: `undefined` when the style has none, and `null` after `setSky(null)` removed it. |
+| `getSky` | `() => Record<string, unknown> \| null \| undefined` | Returns the `sky` of the last `setSky` call or of the style, `undefined` when there is none, and `null` after `setSky(null)` removed it. |
 | `getSource` | `<T extends Source = Source>(id: string) => T \| undefined` | Returns the specification of the source with this id and the methods of its type, or `undefined` when the style has no such source. |
 | `getSprite` | `() => `[`SpriteInput`](description.md#spriteinput)`[]` | Returns the sprites of the style as `{id, url}` objects. |
 | `getStyle` | `() => StyleSpecification` | The style, as in MapLibre GL JS. |

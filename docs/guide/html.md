@@ -77,8 +77,8 @@ Set the properties `data` and `layers` of the element from a script. The map the
 </script>
 ```
 
-A value of `data` can also be the complete URL of a GeoJSON file, such as `https://example.com/stores.geojson`. To
-change the data later, set `data` to a new object. A change inside the old object does not update the map.
+A value of `data` can also be the URL of a GeoJSON file, such as `https://example.com/stores.geojson`. To change
+the data later, set `data` to a new object. A change inside the old object does not update the map.
 
 ## Respond to clicks
 

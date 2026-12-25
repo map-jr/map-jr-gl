@@ -177,12 +177,8 @@ map.patch({sky: {'space-color': '#010b19', 'star-intensity': 0.6}});
 
 ```js uses=map [MapLibre]
 map.on('style.load', () => {
-  // Keep the other values of the sky of the style.
-  map.setSky({
-    ...map.getSky(),
-    'space-color': '#010b19',
-    'star-intensity': 0.6,
-  });
+  // setSky keeps the other values of the sky of the style.
+  map.setSky({'space-color': '#010b19', 'star-intensity': 0.6});
 });
 ```
 
@@ -284,11 +280,7 @@ map.addControl(new NavigationControl());
 map.addControl(new GlobeControl());
 map.on('style.load', () => {
   map.setProjection({type: 'globe'});
-  map.setSky({
-    ...map.getSky(),
-    'space-color': '#010b19',
-    'star-intensity': 0.6,
-  });
+  map.setSky({'space-color': '#010b19', 'star-intensity': 0.6});
 });
 
 const buttons = cities.map(city => {
