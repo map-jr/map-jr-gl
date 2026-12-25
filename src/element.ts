@@ -13,10 +13,10 @@
  * map fires it, so a listener on the document receives it too, whenever it was added.
  */
 import {whenVisible} from './page/visible.ts';
-import {makeMap, watchHover, type MapDescription, type MapInstance} from './page/host.ts';
+import {makeMap, watchHover, type FeatureDrag, type MapDescription, type MapEvents, type MapInstance, type MapPointer, type View} from './page/host.ts';
 import {logError} from './page/map.ts';
 import {ATTRIBUTES, VIEW_FIELDS, attributeOf, readAttribute, type AttributeKind} from './page/element-attributes.ts';
-import {FORWARDED} from './page/map-events.ts';
+import {FORWARDED, type Forwarded} from './page/map-events.ts';
 declare const __DEV__: boolean;
 
 /**
@@ -153,8 +153,8 @@ export class MapJrElement extends Base {
         this.made = null;
     }
 
-    /** Dispatches `map-` and the name. Returns `false` when a listener called `preventDefault()` (only `map-error` can be canceled). */
-    private emit(name: string, detail?: unknown) { return this.dispatchEvent(new CustomEvent('map-' + name, {detail, bubbles: true, cancelable: name === 'error'})); }
+    /** Dispatches `map-` and the name, also to listeners outside of a shadow root, as `click` of the browser is (#5321). Returns `false` when a listener called `preventDefault()` (only `map-error` can be canceled). */
+    private emit(name: string, detail?: unknown) { return this.dispatchEvent(new CustomEvent('map-' + name, {detail, bubbles: true, composed: true, cancelable: name === 'error'})); }
 
     /** The fields of the view attributes that can be read. */
     private viewOfAttributes(): Record<string, unknown> {
@@ -197,7 +197,27 @@ export class MapJrElement extends Base {
         import('./page/mistakes.ts').then(m => console.warn(m.mistake(code, a, b)), () => {});
     }
 }
-export interface MapJrElement extends Properties {}
+export interface MapJrElement extends Properties {
+    addEventListener<K extends keyof MapJrElementEventMap>(type: K, listener: (this: MapJrElement, event: MapJrElementEventMap[K]) => unknown, options?: boolean | AddEventListenerOptions): void;
+    addEventListener(type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions): void;
+    removeEventListener<K extends keyof MapJrElementEventMap>(type: K, listener: (this: MapJrElement, event: MapJrElementEventMap[K]) => unknown, options?: boolean | EventListenerOptions): void;
+    removeEventListener(type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions): void;
+}
+/** The events that the element passes on from the map as they are: `map-` and the name of the event, without its dot. */
+type ForwardedEvents = {[K in Forwarded as `map-${K extends 'style.load' ? 'styleload' : K}`]: CustomEvent<MapEvents[K]>};
+/** The events of the element `<map-jr>`, by name, with the type of `detail`. */
+export interface MapJrElementEventMap extends HTMLElementEventMap, ForwardedEvents {
+    'map-ready': CustomEvent<MapInstance>;
+    'map-load': CustomEvent<MapInstance>;
+    'map-idle': CustomEvent<null>;
+    'map-click': CustomEvent<MapPointer>;
+    'map-hover': CustomEvent<MapPointer>;
+    'map-featuredrag': CustomEvent<FeatureDrag>;
+    'map-viewchange': CustomEvent<View>;
+    'map-colorschemechange': CustomEvent<'light' | 'dark' | 'auto'>;
+    'map-followend': CustomEvent<null>;
+    'map-error': CustomEvent<Error & {sourceId?: string}>;
+}
 
 // A custom element is inline, so a height in CSS has no effect on it. This rule has no specificity: a rule of the page
 // wins. (A constructed style sheet is not subject to `style-src`. A shadow root does not take the sheets of its document,

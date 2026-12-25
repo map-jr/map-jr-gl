@@ -322,6 +322,15 @@ try {
         await p.close();
     }
 
+    // The events cross the border of a shadow root, as `click` of the browser does (#5321).
+    {
+        const p = await open('/shadow');
+        await p.waitForFunction(() => window.a.state?.get().loaded, null, {timeout: 60000});
+        const heard = await p.evaluate(async () => { const seen = []; document.addEventListener('map-moveend', e => seen.push(e.target.id + ' ' + e.detail.type)); window.a.map.moveTo({zoom: 6}); for (let i = 0; i < 100 && !seen.length; i++) await new Promise(r => setTimeout(r, 50)); return seen; });
+        check('browser: a listener on the document hears the events of an element in a shadow root (#5321)', heard[0] === 'h moveend', JSON.stringify(heard));
+        await p.close();
+    }
+
     // #3227: an SVG image of `images` or of the style comes from another party, and nothing of it runs or loads a
     // document in the page: not in the first view of renderFirstView and of renderElement, not in a document of
     // renderToSVG, and not in the map of the main API, of the element and of the compat entry. Each vector sets a
