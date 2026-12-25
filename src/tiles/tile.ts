@@ -234,6 +234,8 @@ export interface IconBatch {
     rotate?: Float32Array; size?: Float32Array; alpha?: Float32Array;
     /** Labels keep away from these icons (`icon-ignore-placement` is not set): the map gives each one its space when it places the labels. */
     avoid?: boolean;
+    /** Present when a feature has several icons (a MultiPoint): for each icon, the index of the icon that takes its place when the icons of each feature are in reverse order (see `indexIcons`). */
+    mirror?: Uint32Array;
 }
 /**
  * `z`: the zoom that the sizes of the tile were found at, when it is not the zoom of the tile (see `buildTile`).
@@ -278,6 +280,17 @@ export const corners: {code?: typeof import('./round-corners.ts')} = {};
 /** The code of fill-extrusion-roof-shape, a part that the tile builder loads when a style uses it (see `setStyle` in tiles.ts). */
 export const roofs: {code?: typeof import('./roof-shapes.ts')} = {};
 
+/** For each place in `at` (sorted numbers), the place at the same distance from the other end of its run of equal numbers, or undefined when each run has one. */
+function mirrorRuns(at: number[]): Uint32Array | undefined {
+    const out = new Uint32Array(at.length);
+    let several = false;
+    for (let i = 0, end = 0; i < at.length; i = end) {
+        while (at[end] === at[i]) end++;
+        if (end > i + 1) several = true;
+        for (let k = i; k < end; k++) out[k] = i + end - 1 - k;
+    }
+    return several ? out : undefined;
+}
 /**
  * Whether the map draws the icons of a symbol layer at zoom `zs` from the buffers of the tile (`IconBatch`), as far as
  * the layer decides: its icons have one anchor, offset, alignment and color, and no order. `batchedIcon` decides for each icon.
@@ -385,7 +398,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             const liftAbs = p.liftFrom.eval(zl) === 'absolute' || undefined, lifts = liftAbs || p.lift.dd || !!p.lift.eval(zl);
             // (The icons of a layer whose filter reads the camera go through the placement, which evaluates it.)
             const plain = direct && !L.camera && batchedLayer(p, zl);
-            const iconNames = new Map<string, number>(), iconName: number[] = [], iconPos: number[] = [], iconRotate: number[] = [], iconSize: number[] = [], iconAlpha: number[] = [];
+            const iconNames = new Map<string, number>(), iconName: number[] = [], iconPos: number[] = [], iconRotate: number[] = [], iconSize: number[] = [], iconAlpha: number[] = [], iconAt: number[] = [];
             let iconAvoid: boolean | undefined;
             const all = vl.features, some = L.only && all.length > 32 ? places(byValue, vl, L.only) : null;
             // (A layer whose layout or paint reads the seed makes the labels of each part of a feature: see `seedParts`.)
@@ -461,7 +474,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                     if (plain && ic && batchedIcon(ic, text, !!along) && (iconAvoid ??= !ic.ignore) === !ic.ignore) {
                         let n = iconNames.get(ic.name);
                         if (n === undefined) iconNames.set(ic.name, n = iconNames.size);
-                        iconName.push(n); iconPos.push(a[0], a[1]); iconRotate.push(ic.rotate * Math.PI / 180); iconSize.push(ic.size, ic.size1); iconAlpha.push(ic.opacity);
+                        iconName.push(n); iconPos.push(a[0], a[1]); iconRotate.push(ic.rotate * Math.PI / 180); iconSize.push(ic.size, ic.size1); iconAlpha.push(ic.opacity); iconAt.push(base.at);
                         continue;
                     }
                     const label: LabelSrc = Object.assign(Object.create(behind), {x: a[0], y: a[1], angle: along ? a[2] : null, len: a[3]});
@@ -472,7 +485,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             }
             // symbol-sort-key: lower keys are placed first, so they win when labels compete for space.
             if (iconName.length) (out.icons ??= Object.create(null))[L.id] = {names: [...iconNames.keys()], name: Uint32Array.from(iconName), pos: Float32Array.from(iconPos),
-                rotate: p.iconRotate.dd ? Float32Array.from(iconRotate) : undefined, size: p.iconSize.dd ? Float32Array.from(iconSize) : undefined, alpha: p.iconOpacity.dd ? Float32Array.from(iconAlpha) : undefined, avoid: iconAvoid};
+                rotate: p.iconRotate.dd ? Float32Array.from(iconRotate) : undefined, size: p.iconSize.dd ? Float32Array.from(iconSize) : undefined, alpha: p.iconOpacity.dd ? Float32Array.from(iconAlpha) : undefined, avoid: iconAvoid, mirror: mirrorRuns(iconAt)};
             if (sorted) { const order = labels.map((_, i) => i).sort((a, b) => keys[a] - keys[b] || a - b); out.labels[L.id] = order.map(i => labels[i]); continue; }
             if (labels.length) out.labels[L.id] = labels;
             continue;

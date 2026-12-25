@@ -1465,17 +1465,18 @@ export class GLRenderer {
     /**
      * Writes the indices of the icons: in the order of the source, or (for a number `angle`, the angle of the map in
      * radians) from the top of the screen down, so that a lower icon covers a higher one, as `symbol-z-order` asks
-     * (as in MapLibre GL JS, by the turned y in the tile; equal ones with the later feature first).
+     * (as in MapLibre GL JS, by the turned y in the tile; equal ones with the later feature first, and the
+     * icons of one feature in their order: `mirror` turns its icons round, so that the backward order turns them back; #5215).
      */
     private indexIcons(b: IconBuffers, angle: number) {
-        const gl = this.gl, {pos} = b.src, group = b.group!, n = group.length, idx = new Uint32Array(n * 6);
+        const gl = this.gl, {pos, mirror} = b.src, group = b.group!, n = group.length, idx = new Uint32Array(n * 6);
         let order = Uint32Array.from({length: n}, (_, i) => i);
         if (!Number.isNaN(angle)) {
             // (One number for each icon, its turned y and then its index backwards, sorts fast: the map turns 100,000 icons.)
             const sin = Math.sin(angle), cos = Math.cos(angle), keys = new Float64Array(n);
-            for (let i = 0; i < n; i++) keys[i] = Math.round(sin * pos[i * 2] + cos * pos[i * 2 + 1]) * 2 ** 21 + (2 ** 21 - 1 - i);
+            for (let i = 0; i < n; i++) keys[i] = Math.round(sin * pos[i * 2] + cos * pos[i * 2 + 1]) * 2 ** 21 + (2 ** 21 - 1 - (mirror ? mirror[i] : i));
             keys.sort();
-            order = Uint32Array.from(keys, k => 2 ** 21 - 1 - (k - Math.floor(k / 2 ** 21) * 2 ** 21));
+            order = Uint32Array.from(keys, k => { const i = 2 ** 21 - 1 - (k - Math.floor(k / 2 ** 21) * 2 ** 21); return mirror ? mirror[i] : i; });
         }
         let count = 0;
         b.counts = [0, 0];
