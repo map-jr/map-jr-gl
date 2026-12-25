@@ -765,6 +765,44 @@ for (const renderer of renderers) {
             return {end, sent, moving: t.host.state.get().moving};
         });
         check(`[${renderer}] update() with padding from 0 to unset does not cancel a running fitBounds (#1351)`, padKept.sent && padKept.end > 12, JSON.stringify(padKept));
+        // 2e. A change of `padding` and then of `centerElevation` during a move (#5339): the move goes on to its target and ends with
+        // the new padding and height, also the move of a `follow` with `duration`, and a fit ends at the zoom of the new padding.
+        // Nothing jumps: the padding goes from 0 to 300 with the pitch of the move, so that in each report the rest of the one is
+        // in proportion to the rest of the other (which does not depend on the speed of the machine).
+        const padMoves = await page.evaluate(async renderer => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), out = {};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:800px;height:600px;z-index:100'}));
+            const live = {sources: {p: {type: 'geojson', live: {glide: 0}}}, data: {p: {type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [10, 45]}}}};
+            const bounds = [[5, 40], [15, 48]], duration = 2500;
+            const run = async (name, extra, start) => {
+                const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, initialView: {center: [0, 20], zoom: 2}, layers: [], ...extra});
+                await t.idle(host);
+                const tr = () => host._map.tr, seen = [], off = host.state.subscribe(s => s.view, () => seen.push([tr().pitch, tr().padding[3]]));
+                start(host);
+                for (let i = 0; i < 300 && !(tr().pitch > 4); i++) await wait(10);
+                const at = tr().pitch;
+                host.patch({padding: {left: 300}});
+                for (let i = 0; i < 300 && !(tr().pitch > at + 4); i++) await wait(10);
+                host.patch({centerElevation: 5000});
+                const during = tr().pitch, moving = host.state.get().moving;
+                for (let i = 0; i < 150 && (host.state.get().moving || !host.state.get().idle); i++) await wait(100);
+                off();
+                const {center, zoom, pitch} = host.state.get().view, rest = seen.filter(([p, left]) => left > 0 && p < 45).map(([p, left]) => (300 - left) / (50 - p));
+                out[name] = {started: at > 4 && at < 40, during: moving && during < 45, end: [...center.map(v => +v.toFixed(4)), +zoom.toFixed(4), +pitch.toFixed(4)].join(), left: tr().padding[3], height: Math.round(host._map.getCenterElevation()), reports: rest.length, spread: +((Math.max(...rest) - Math.min(...rest)) / Math.max(...rest)).toFixed(4)};
+                host.moveTo({bounds, pitch: 50});
+                await t.idle(host);
+                out[name].fit = +host.state.get().view.zoom.toFixed(4);
+                host.destroy();
+            };
+            await run('move', {}, h => h.moveTo({center: [10, 45], zoom: 7, pitch: 50, duration}));
+            await run('fly', {}, h => h.moveTo({center: [10, 45], zoom: 7, pitch: 50, duration, fly: true}));
+            await run('bounds', {}, h => h.moveTo({bounds, pitch: 50, duration}));
+            await run('follow', live, h => h.patch({follow: {source: 'p', id: 1, zoom: 7, pitch: 50, duration}}));
+            el.remove();
+            return out;
+        }, renderer);
+        check(`[${renderer}] a new padding and centerElevation during a moveTo or the move of a follow: it ends at its target with them, and nothing jumps (#5339)`,
+            ['move', 'fly', 'bounds', 'follow'].every(k => { const m = padMoves[k]; return m.started && m.during && m.left === 300 && m.height === 5000 && m.reports > 1 && m.spread < 0.01 && (k === 'bounds' ? m.end.split(',')[2] === String(m.fit) : m.end === '10,45,7,50'); }), JSON.stringify(padMoves));
 
         // 3. A new style object: a layer is added and found by a query; with the old style again it is gone.
         const style = await page.evaluate(async () => {
