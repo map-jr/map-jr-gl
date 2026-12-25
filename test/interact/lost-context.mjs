@@ -4,6 +4,42 @@ import {check, skip} from './setup.mjs';
 import {noWorkerRender} from '../launch.mjs';
 
 export default async function lostContext({page, mode, workerCan}) {
+    // After a drag that rests before its release, a restart (a lost context, or the move to the main thread for the first
+    // marker) starts the count of the commands again: the next camera move fires `move` and `zoom` (#5379).
+    if (mode === 'worker' && !workerCan) skip(`[${mode}] a restart after a drag that rests before its release: easeTo fires move and zoom (#5379)`, noWorkerRender);
+    else {
+        await page.evaluate(async mode => {
+            const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = Object.assign(document.createElement('div'), {id: 'map5379'});
+            el.style.cssText = 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99999';
+            document.body.appendChild(el);
+            window.m5379 = new Map({container: el, ...(mode === 'main' && {renderer: 'main'}), attributionControl: false, center: [4.9, 52.37], zoom: 13, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(r => m5379.once('load', r));
+        }, mode);
+        await page.mouse.move(300, 150);
+        await page.mouse.down();
+        for (let i = 1; i <= 30; i++) { await page.mouse.move(300 - i * 4, 150); await page.waitForTimeout(10); }
+        await page.waitForTimeout(400);
+        await page.mouse.up();
+        await page.waitForTimeout(500);
+        const after = await page.evaluate(async mode => {
+            const {Marker} = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const m = m5379, canvas = m.getCanvas(), was = m.renderer, wait = ms => new Promise(r => setTimeout(r, ms)), at = m.getCenter(), until = Date.now() + 15000;
+            const idle = new Promise(r => m.once('idle', r));
+            if (mode === 'main') canvas.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext(); else new Marker().setLngLat(at).addTo(m);
+            while (m.getCanvas() === canvas && Date.now() < until) await wait(20);
+            await Promise.race([idle, wait(15000)]);
+            await wait(300);
+            const n = {move: 0, zoom: 0}, end = new Promise(r => m.once('moveend', () => r(true)));
+            for (const type of ['move', 'zoom']) m.on(type, () => n[type]++);
+            m.easeTo({center: [at.lng + 0.004, at.lat], zoom: 13.5, duration: 400});
+            const ended = await Promise.race([end, wait(5000).then(() => false)]);
+            const out = {was, now: m.renderer, fresh: m.getCanvas() !== canvas, ended, ...n};
+            m.remove(); document.getElementById('map5379').remove();
+            return out;
+        }, mode);
+        check(`[${mode}] a restart after a drag that rests before its release: easeTo fires move and zoom (#5379)`, after.was === mode && after.now === 'main' && after.fresh && after.ended && after.move > 1 && after.zoom > 1, JSON.stringify(after));
+    }
     // A lost WebGL context (phones take it away to save memory): the map starts again with the same view and data,
     // and a camera at rest stays at rest. The map of the demo page is a compat map, so resize() before webglcontextrestored fires
     // movestart and moveend once (#3159); the new engine's own report of the camera adds none (#3012).

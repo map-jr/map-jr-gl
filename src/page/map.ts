@@ -818,6 +818,8 @@ export class Map {
             this.tilePool = undefined; // (a `remove` during the start below must not give the same workers back again)
             this.ready = false; this.queue = []; this.tilesLoaded = this.onlyJumps = false; this.seq = this.nonJumpSeq = 0; this.lastIdle = this.buffer = undefined; this.jumped = 0; this.beganAt = 0; this.turned = this.reported = this.inputSeq = 0;
             this.loadedSources.clear(); this._sourcesChanged?.(); this.engineImages.clear(); // (the new engine has no tiles and no images)
+            // (The new engine counts its commands from 0: a number kept from the old one would drop the events of its reports, #5379.)
+            this.silenced = this.axesEnded = this.dragSeq = 0; this.awaitingRest = false;
             const old = this.canvas, fresh = old.cloneNode() as HTMLCanvasElement, tr = this.tr;
             this.uncover();
             // (A move keeps the last picture of the worker over the new canvas until the new engine has the tiles of its
