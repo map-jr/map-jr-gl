@@ -13,7 +13,7 @@ import {minifyControlCss} from './scripts/minify-css.mjs';
 import {inlineGlConstants} from './scripts/gl-constants.mjs';
 import {removedReads} from './scripts/server-reads.mjs';
 import {aliasGlobals, globalsModule, GLOBALS_MODULE} from './scripts/global-names.mjs';
-import {messageCodes, workerMessageCodes, errorCodes} from './scripts/message-codes.mjs';
+import {messageCodes, workerMessageCodes, errorCodes, developmentTexts} from './scripts/message-codes.mjs';
 import {srcBase, srcPath} from './scripts/src-files.mjs';
 import {compactAll, propertyNames, shaderWords} from './scripts/compact.mjs';
 import {partImportEdits, shortenWorkerExports, workerExportNames} from './scripts/worker-exports.mjs';
@@ -396,7 +396,17 @@ compactLater([...new Set(['map-jr-gl.js', 'map-jr-gl-maplibre-compat.js'].flatMa
     const words = chunks.filter(f => f !== engine[0]).map(f => shaderWords(production[f]));
     compactLater(engine, () => ({foreign: Object.fromEntries(['all', 'props'].map(k => [k, new Set(words.flatMap(w => [...w[k]]))]))}));
 }
-await run(esm(entries, {entryFileNames: '[name].dev.js'}), {__WORKER_SRC__: '""', __DEV__: 'true'}, [controlCss, noColorsOnPage]);
+// (The page of the development build puts the text back into the messages of the worker file, which has only their codes: src/tiles/worker-texts.ts, #5354.)
+const workerTexts = {name: 'worker-texts', enforce: 'pre', transform(code, id) {
+    if (srcBase(id) !== 'worker-texts.ts') return null;
+    const line = 'const texts: Record<string, string[]> = {};', at = code.indexOf(line);
+    if (at < 0) throw new Error(`build.mjs: src/tiles/worker-texts.ts has no line "${line}".`);
+    // (The source maps name the files of src/ that the worker file and its parts contain.)
+    const maps = readdirSync('dist').filter(f => /^map-jr-gl-worker.*\.js\.map$/.test(f)), sources = new Set(maps.flatMap(f => JSON.parse(readFileSync('dist/' + f, 'utf8')).sources));
+    const files = [...sources].filter(f => f.startsWith('../src/')).map(f => [path.resolve('dist', f), readFileSync(path.resolve('dist', f), 'utf8')]);
+    return withMap(new MagicString(code).overwrite(at + line.length - 3, at + line.length - 1, JSON.stringify(developmentTexts(files))), id);
+}};
+await run(esm(entries, {entryFileNames: '[name].dev.js'}), {__WORKER_SRC__: '""', __DEV__: 'true'}, [controlCss, noColorsOnPage, workerTexts]);
 for (const f in production) if (readFileSync('dist/' + f, 'utf8') !== production[f]) throw new Error(`The development build changed dist/${f}, a file of the production build.`);
 for (const {names, done} of compacting) (await done).forEach((r, i) => { writeFileSync('dist/' + names[i], r.code); if (r.map) writeFileSync(`dist/${names[i]}.map`, JSON.stringify(r.map)); });
 

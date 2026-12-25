@@ -163,6 +163,16 @@ function shortenMessages(code, file, found = [], shared = false) {
         if (choice(n)) return [];
         return [n];
     };
+    /** The message as its text has it, with \0<index in `list`>\0 for each value, for `developmentTexts`. A `? :` of two texts gives its first text. */
+    const template = (n, list) => {
+        if (n.type === 'Literal' && typeof n.value === 'string') return n.value;
+        if (n.type === 'TemplateLiteral') return n.quasis.map((q, i) => q.value.cooked + (i < n.expressions.length ? template(n.expressions[i], list) : '')).join('');
+        if (n.type === 'BinaryExpression' && n.operator === '+') return template(n.left, list) + template(n.right, list);
+        if (n.type === 'ParenthesizedExpression') return template(n.expression, list);
+        if (choice(n)) return template(n.consequent, list);
+        const at = list.findIndex(v => src(v) === src(n));
+        return at < 0 ? String(n.value ?? src(n)) : `\0${at}\0`;
+    };
     /** The text at the right end of a message: of its last piece, when that piece is text. */
     const lastText = n => n.type === 'Literal' && typeof n.value === 'string' ? n.value : n.type === 'TemplateLiteral' ? n.quasis.at(-1).value.cooked ?? ''
         : n.type === 'BinaryExpression' && n.operator === '+' ? lastText(n.right) : '';
@@ -190,7 +200,7 @@ function shortenMessages(code, file, found = [], shared = false) {
         // writes the number of the code once.)
         const head = shared ? `${prefix}\${${HEAD}(${number})}` : `${prefix}E${number} ${LINK}${number}`, list = values(top).filter((v, i, all) => all.findIndex(w => src(w) === src(v)) === i), space = /\s$/.test(lastText(top)) ? ' ' : '';
         const names = list.map(v => valueName(v, src, file, number));
-        if (!special.some(x => x[3]?.[0] === +number)) found.push([+number, names]);
+        if (!special.some(x => x[3]?.[0] === +number)) found.push([+number, names, template(top, list).replace(CODED, '')]);
         edits.push([top.start, top.end, list.length || shared ? '`' + head + list.map((v, i) => ` ${names[i]}=\${${QUOTE}(${src(v)})}`).join('') + space + '`' : JSON.stringify(head + space)]);
     });
     // The texts that `complete(spec, method, fix)` and `reject(code, value, short)` of src/page/host.ts get go: the code is added by those functions.
@@ -233,7 +243,22 @@ export function productionNames(code, id) {
     id = id.replaceAll('\\', '/');
     // (server.js keeps the full texts.)
     if (/E\d+ /.test(code) && srcName(id) !== 'server.ts') shortenMessages(code, id, found);
-    return found;
+    return found.map(([code, names]) => [code, names]);
+}
+
+/**
+ * The texts of the messages of the worker file and its parts, by code, for the development build (#5354): the text, with
+ * \0<index>\0 for each value, and the names of the values in the order in which the worker prints them.
+ * `files`: the path and the source of each file of src/ that can be in the worker.
+ */
+export function developmentTexts(files) {
+    const texts = {};
+    for (const [id, code] of files) {
+        const found = [];
+        if (/E\d+ /.test(code)) shortenMessages(code, id, found, true);
+        for (const [number, names, text] of found) texts[number] = [text, ...names];
+    }
+    return texts;
 }
 
 /** The plugin of build.mjs. */

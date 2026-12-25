@@ -10230,6 +10230,44 @@ for (const [build, file] of [['the development build, and the file of the checks
     await page.close();
 }
 
+// The worker file is the same in both builds and sends the code and the values of a message. The page of the development
+// build puts the text back, for a warning and for an error, once for all workers and maps (#5354).
+for (const [name, file, short] of [['the development build', 'map-jr-gl.dev.js'], ['the development build of the compat entry', 'map-jr-gl-maplibre-compat.dev.js'], ['the standalone file', 'map-jr-gl-standalone.js'], ['the production build', 'map-jr-gl.js', true]]) for (const renderer of ['worker', 'main']) {
+    const page = await browser.newPage({viewport: {width: 600, height: 400}}), warned = [];
+    page.on('console', m => { if (/ E(2148|14587) /.test(m.text())) warned.push(m.text()); });
+    await page.route(/\/gone\//, route => route.fulfill({status: 403, body: ''}));
+    try {
+        await page.goto(`${origin}/style.json`);
+        // (The compat entry also reports the misspelled operator as an error of the page, E1748.)
+        const errors = (await page.evaluate(async ([file, renderer]) => {
+            const lib = await import('/dist/' + file), errors = [], maps = [];
+            const point = i => ({type: 'Feature', id: i, properties: {n: i}, geometry: {type: 'Point', coordinates: [i, 0]}});
+            const style = {version: 8, sources: {
+                p: {type: 'geojson', data: {type: 'FeatureCollection', features: [...Array(50).keys()].map(point)}},
+                gone: {type: 'vector', tiles: [location.origin + '/gone/{z}/{x}/{y}.pbf'], maxzoom: 4},
+            }, layers: [
+                {id: 'c', type: 'circle', source: 'p', paint: {'circle-radius': ['interpolat', ['linear'], ['get', 'n'], 0, 1, 50, 9]}},
+                {id: 'g', type: 'line', source: 'gone', 'source-layer': 'x'},
+            ]};
+            for (let i = 0; i < 2; i++) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:fixed;inset:0;left:${i * 50}%;width:50%;z-index:99`}));
+                if (lib.createMap) maps.push(lib.createMap(el, {style, renderer, initialView: {center: [0, 0], zoom: 3}, attribution: false, onError: e => errors.push(e.message)}));
+                else { const map = new lib.Map({container: el, style, renderer, center: [0, 0], zoom: 3, attributionControl: false}); map.on('error', e => errors.push(e.error.message)); maps.push(map); }
+            }
+            for (const end = performance.now() + 30000; performance.now() < end && errors.filter(m => m.includes('/gone/')).length < 2;) await new Promise(r => setTimeout(r, 100));
+            await new Promise(r => setTimeout(r, 500));
+            for (const m of maps) (m.destroy ?? m.remove).call(m);
+            return errors;
+        }, [file, renderer])).filter(m => !m.includes(' E1748 '));
+        const op = short ? '[map-jr-gl] E2148 https://map-jr.org/e/2148 op="interpolat"' : '[map-jr-gl] E2148 Unsupported expression "interpolat"';
+        const tile = short ? /^\[map-jr-gl\] E2106 https:\/\/map-jr\.org\/e\/2106 source="gone" E1163 https:\/\/map-jr\.org\/e\/1163 what="tile" url="http[^"]+\.pbf" reason="HTTP 403"/
+            : /^\[map-jr-gl\] E2106 The source "gone": E1163 the request for the tile http\S+\.pbf failed: HTTP 403/;
+        check(`${name}, renderer "${renderer}": a warning and an error of a worker print ${short ? 'the code, the link and the values' : 'their text with the values'}, and the warning prints once for two maps (#5354)`,
+            warned.length === 1 && warned[0] === op && errors.length > 0 && errors.every(m => tile.test(m)), JSON.stringify({warned, errors: errors.slice(0, 3)}));
+    } catch (e) { check(`${name}, renderer "${renderer}": the messages of a worker: the test run was completed`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
 // `supported()` releases its probe context once it has the answer (#825), keeps the answer, and a map starts after it.
 {
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
