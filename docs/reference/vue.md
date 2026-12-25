@@ -322,7 +322,7 @@ const popupOpen = ref(true);
 <!-- ref:VueMapOverlayProps:start -->
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `lngLat` **required** | `[number, number]` | | The position of the content, `[lng, lat]`. |
+| `lngLat` **required** | `Position` | | The position of the content, `[lng, lat]`. |
 | `anchor` | `Anchor` | `'center'` for a marker, and above the position for a popup that has the space | The part of the content that is at the position: `'center'`, `'bottom'`, `'top-left'` and the other sides and corners. |
 | `offset` | `PopupOffset` | | A distance in CSS pixels from the position, to the right and down. |
 | `popup` | `boolean` | `false` | Whether the content is shown in a box with a tip that points to the position (a popup). |

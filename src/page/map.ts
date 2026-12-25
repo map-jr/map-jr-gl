@@ -201,7 +201,7 @@ export interface RenderedFeature {
     /** The geometry as GeoJSON, in longitude and latitude. Narrow it by `type` before you read `coordinates`. It is never a `GeometryCollection`. */
     geometry: Exclude<GeoJSONGeometry, {type: 'GeometryCollection'}>;
     /** The properties of the feature. */
-    properties: Record<string, unknown>;
+    properties: Record<string, any>;
     /** The id of the source. */
     source: string;
     /** The layer of the vector tile, for a vector source. */
