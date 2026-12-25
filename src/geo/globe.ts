@@ -152,7 +152,8 @@ export function land(tr: Transform, lng: number, lat: number, height: number) {
     if (!tr.flat) {
         // (The new zoom can draw more of the globe.)
         const now = tr.globeness, bearing = Math.atan2(ahead[0] * Math.cos(a) - ahead[2] * Math.sin(a), ahead[1] * c - (ahead[0] * Math.sin(a) + ahead[2] * Math.cos(a)) * s) / RAD;
-        tr.pitch += (Math.acos(clamp(-dot(v, up), -1, 1)) / RAD - tr.pitch) * now;
+        // (Not above `maxPitch`: the next turn or move would limit it. The place stays at the center, and the picture turns about it by the rest.)
+        tr.pitch = Math.min(tr.maxPitch, tr.pitch + (Math.acos(clamp(-dot(v, up), -1, 1)) / RAD - tr.pitch) * now);
         tr.bearing += turnOf(tr.bearing, bearing) * now;
     }
     tr.lng = lng; tr.lat = lat; tr.elevation = height;
