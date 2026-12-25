@@ -140,7 +140,7 @@ const bare = await renderToString(createSSRApp({render: () => h('div', {id: 'fra
 // Pages with a Content Security Policy that blocks `style` attributes, without and with a nonce (#5365). The CSS of the page sizes
 // the box, and the application gives the second map a `style` of its own.
 const cspStyle = {version: 8, sources: {}, layers: [{id: 'b', type: 'background', paint: {'background-color': '#abc'}}]}, CSP = {'/csp': "style-src 'self'", '/csp-nonce': "style-src 'self' 'nonce-n5365'"};
-const cspApp = `const app = nonce => ({render: () => ['a', 'b'].map(id => h('div', {id, class: 'box'}, [h(MapJr, {mapStyle: ${JSON.stringify(cspStyle)}, initialView: {center: [10, 20], zoom: 4}, attribution: false, nonce, ssr: {width: 600, height: 200}, onLoad: () => globalThis.loads++, ...(id === 'b' && {startOnVisible: true, style: {width: '50%'}})}, id === 'a' ? {default: () => h(MapOverlay, {lngLat: [10, 20], class: 'csp-overlay'}, () => 'here')} : undefined)]))})`;
+const cspApp = `const app = nonce => ({render: () => ['a', 'b'].map(id => h('div', {id, class: 'box'}, [h(MapJr, {mapStyle: ${JSON.stringify(cspStyle)}, initialView: {center: [10, 20], zoom: 4}, attribution: false, nonce, ssr: {width: 600, height: 200}, onLoad: () => globalThis.loads++, ...(id === 'b' && {startOnVisible: true, style: {width: '50%'}})}, id === 'a' ? {default: () => [h(MapOverlay, {lngLat: [10, 20], class: 'csp-overlay'}, () => 'here'), h('div', {class: 'legend'}, 'Legend')]} : undefined)]))})`;
 const cspPages = {};
 for (const path of Object.keys(CSP)) cspPages[path] = await renderToString(createSSRApp(new Function('h', 'MapJr', 'MapOverlay', `${cspApp}; return app;`)(h, MapJr, MapOverlay)(path === '/csp' ? undefined : 'n5365')));
 
@@ -175,7 +175,7 @@ const server = http.createServer((req, res) => {
             res.writeHead(200, {'content-type': 'text/html', 'content-security-policy': CSP[url.pathname]});
             return res.end(`<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/box.css"><script type="importmap">{"imports": {"vue": "/vue.js"}}</script><div id="app">${cspPages[url.pathname]}</div><script type="module">import {createSSRApp, h} from 'vue'; import {MapJr, MapOverlay} from '/dist/vue.js'; window.loads = 0; ${cspApp}; createSSRApp(app(${url.pathname === '/csp' ? '' : "'n5365'"})).mount('#app');</script>`);
         }
-        if (url.pathname === '/box.css') return send('.box{width:600px;height:200px}', 'text/css');
+        if (url.pathname === '/box.css') return send('.box{width:600px;height:200px}.legend{position:absolute;left:250px;top:50px;width:100px;height:100px;background:#fff}', 'text/css');
         if (url.pathname === '/client.js') return send(client, 'text/javascript');
         if (url.pathname === '/style.json') return send(JSON.stringify(style), 'application/json');
         if (url.pathname === '/vue.js') return send(readFileSync(path.join(root, 'node_modules/vue/dist/vue.esm-browser.js')), 'text/javascript'); // (the build with warnings)
@@ -215,6 +215,9 @@ try {
         await p.goto(origin + path);
         await p.waitForFunction(() => window.loads === 2, null, {timeout: 60000}).catch(() => problems.push('not every map loaded'));
         const sizes = await p.evaluate(() => ['a', 'b'].map(id => { const c = document.querySelector(`#${id} canvas`)?.getBoundingClientRect(); return c && [c.width, c.height].map(Math.round).join('x'); }));
+        // The content that the application puts over the map is on top of a marker at the same place (#5374).
+        const top = await p.evaluate(() => { const m = document.querySelector('.csp-overlay')?.getBoundingClientRect(), at = m && document.elementFromPoint(m.x + m.width / 2, m.y + m.height / 2); return {marker: m && [m.x, m.y, m.width, m.height].map(Math.round), at: at?.className}; });
+        check(`browser: the content over the map covers a marker (${path}, #5374)`, top.marker?.[2] > 0 && top.at === 'legend', JSON.stringify(top));
         if (!await p.locator('.csp-overlay').isVisible()) problems.push('the overlay does not show');
         check(`browser: a server-rendered map has the size of its box under the policy ${CSP[path]} (#5365)`, sizes.join() === '600x200,300x200' && !problems.length, JSON.stringify({sizes, problems: problems.slice(0, 3)}));
         await p.close();

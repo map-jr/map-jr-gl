@@ -105,7 +105,7 @@ export const MapJr = forwardRef<MapInstance | null, MapJrProps>(function MapJr(p
     // With a nonce, the server writes the sizes of the two elements as a style sheet and no `style` attribute, so that the first
     // view has its size before the script runs (#5365). The styles come with the second render, before the map starts.
     const [sized, setSized] = useState(!rest.nonce);
-    const [html] = useState(() => ({__html: (rest.nonce && typeof document === 'undefined' ? sizeSheet(rest.nonce, '.map-jr-react{position:relative;width:100%;height:100%}.map-jr-react>div:first-child{position:absolute;inset:0}') : '') + (firstView ?? '')}));
+    const [html] = useState(() => ({__html: (rest.nonce && typeof document === 'undefined' ? sizeSheet(rest.nonce, '.map-jr-react{position:relative;width:100%;height:100%}.map-jr-react>div:first-child{position:absolute;inset:0;isolation:isolate}') : '') + (firstView ?? '')}));
     const give = useCallback((owner: object, image: GivenImage | null) => {
         if (JSON.stringify(owners.current.get(owner) ?? null) === JSON.stringify(image)) return;
         if (image) owners.current.set(owner, image); else owners.current.delete(owner);
@@ -156,8 +156,9 @@ export const MapJr = forwardRef<MapInstance | null, MapJrProps>(function MapJr(p
     });
     useImperativeHandle(ref, () => host as MapInstance, [host]);
     return h('div', {className: 'map-jr-react' + (className ? ' ' + className : ''), style: sized ? {position: 'relative', width: '100%', height: '100%', ...style} : style},
+        // (`isolation` keeps the `z-index` of markers and controls inside the map, so that the children are on top of them, #5374.)
         // (The HTML of the server stays in this element until the map removes it: React does not look at its content.)
-        h('div', {ref: el, style: sized ? {position: 'absolute', inset: 0} : undefined, suppressHydrationWarning: true, dangerouslySetInnerHTML: html}),
+        h('div', {ref: el, style: sized ? {position: 'absolute', inset: 0, isolation: 'isolate'} : undefined, suppressHydrationWarning: true, dangerouslySetInnerHTML: html}),
         h(Images.Provider, {value: give}, h(Host.Provider, {value: host}, children)));
 });
 
