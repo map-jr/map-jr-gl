@@ -258,6 +258,9 @@ With `hash: true`, the address of the page contains the current view, such as `#
 share a link to what they see, and the map returns to the same view after a reload. The option `hash` has the same name
 in `createMap`, in a MapLibre `Map` and in the props of a component.
 
+When the server renders an image of the map, use a query parameter instead. See
+[Share a view by link](server-rendering.md#share-a-view-by-link).
+
 ## Read the view
 
 This code logs the center and the zoom level while the map moves:

@@ -125,6 +125,51 @@ image, so the map starts at a higher zoom level. To keep your zoom level, set th
 A map with `view` starts at your zoom level instead. To start at the zoom level of the enlarged image, set the `zoom` of
 `view` to [`state.firstViewZoom`](../reference/state.md#mapstate) before the map has loaded.
 
+## Share a view by link
+
+A browser does not send the part of a URL after `#` to the server, so the image cannot show the view of the option
+`hash`. Keep the view in a query parameter instead. This page writes the view to `?map=` after each movement, and the
+server reads the parameter for the image:
+
+**Nuxt**
+
+```vue [Nuxt]
+<script setup>
+const route = useRoute();
+const router = useRouter();
+
+const [zoom, lat, lng] = String(route.query.map).split('/').map(Number);
+const view = ref(
+  Number.isFinite(zoom + lat + lng)
+    ? {center: [lng, lat], zoom}
+    : {center: [-73.995, 40.72], zoom: 11.5},
+);
+
+function save() {
+  const {center, zoom} = view.value;
+  const map = [zoom.toFixed(2), center[1].toFixed(5), center[0].toFixed(5)];
+  router.replace({query: {...route.query, map: map.join('/')}});
+}
+</script>
+
+<template>
+  <div class="map">
+    <MapJr
+      v-model:view="view"
+      ssr
+      map-style="https://styles.map-jr.org/1/elevation-zero.json"
+      @moveend="save"
+    />
+  </div>
+</template>
+
+<style>
+.map {
+  height: 400px;
+}
+</style>
+```
+
 ## Show controls and dark mode in the image
 
 The image shows the controls of the description, in the places that they have on the map. With `colorScheme: 'auto'`,

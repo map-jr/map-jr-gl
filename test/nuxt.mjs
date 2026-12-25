@@ -251,6 +251,24 @@ try {
         check('LazyMapJr next to MapOverlay: no error and no hydration warning', errors.length === 0, errors.join(' | '));
     }
     {
+        // The view in a query parameter, as the guide "Render on the server" shows it (#5333): the server reads it, a movement writes
+        // it, and two reloads keep it, in a box that is larger than the image.
+        const page = await browser.newPage({viewport: {width: 1300, height: 900}}), errors = [], seen = [];
+        page.on('pageerror', e => errors.push(e.message));
+        page.on('console', m => { if (/hydrat|mismatch|map-jr-gl/i.test(m.text()) && /warn|error/.test(m.type())) errors.push(m.text().split('\n')[0]); });
+        const ready = async () => { await page.waitForFunction(() => document.querySelector('.map-jr-vue canvas') && !document.querySelector('[data-map-jr-ssr]'), null, {timeout: 60000}); seen.push(await page.locator('#view').textContent()); };
+        const served = await fetch(origin + '/share?map=5.00/48.85000/2.35000').then(r => r.text());
+        await page.goto(origin + '/share?map=5.00/48.85000/2.35000');
+        await ready();
+        await page.click('#go');
+        const written = await page.waitForFunction(() => new URLSearchParams(location.search).get('map') === '6.25/52.50000/13.40000', null, {timeout: 15000}).then(() => true, () => false);
+        for (let i = 0; i < 2; i++) { await page.reload(); await ready(); }
+        seen.push(new URL(page.url()).searchParams.get('map'));
+        check('MapJr ssr: a view in a query parameter reaches the server, follows a movement and stays the same over two reloads (#5333)',
+            served.includes('<p id="view">5/48.85/2.35</p>') && served.includes('data-map-jr-ssr') && written && seen.join() === '5/48.85/2.35,6.25/52.5/13.4,6.25/52.5/13.4,6.25/52.50000/13.40000' && !errors.length, JSON.stringify({written, seen, errors: errors.slice(0, 3)}));
+        await page.close();
+    }
+    {
         // A page that imports `createMap` itself (#5133).
         const links = [...(await fetch(origin + '/create-map').then(r => r.text())).matchAll(/<link[^>]*>/g)].map(m => m[0]);
         check('a page that imports createMap: links for its own chunks, and none for the worker file and its parts', links.some(l => /modulepreload/.test(l)) && !links.some(l => /map-jr-gl-worker/.test(l)), links.join(' ').slice(0, 600));
