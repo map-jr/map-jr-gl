@@ -128,6 +128,13 @@ const cooperativeGestures = (map: CoreMap) => {
 };
 declare const __VERSION__: string; // the version of package.json, set by the build
 declare const __DEV__: boolean;
+// The properties of `sky`: those of the style specification, and `space-color`, `star-intensity` and `milky-way-intensity`
+// of this library. Group 1 is set for a color, and group 2 for a transition.
+const skyProperty = /^(?:(sky|horizon|fog|space)-color|(?:fog-ground|horizon-fog|sky-horizon|atmosphere)-blend|(?:star|milky-way)-intensity)(-transition)?$/;
+// Whether `v` is a color that the sky takes. It asks the browser, because `parseColor` of expr.ts would add the expression
+// compiler to the page script (9.8 KB). The keywords and the syntaxes that MapLibre GL JS does not read are refused first.
+const isColor = (v: unknown) => typeof v == 'string' && /^\s*(#[\da-f]+|[a-z]+|(rgba?|hsla?|oklab|oklch|color)\(.*\))\s*$/i.test(v)
+    && !/text$|^\s*(accent|active|appworkspace|background|button|canvas|currentcolor|field|highlight|inactive|info|inherit|initial|mark|menu|revert|scrollbar|selecteditem|threed|unset|window)/i.test(v) && CSS.supports('color', v);
 /** The fields that a camera method copies onto the events of its move, as `eventData` in MapLibre GL JS. */
 type EventData = Record<string, unknown>;
 type XY = {x: number; y: number};
@@ -251,6 +258,18 @@ export class Map extends CoreMap {
     setSky(sky?: Record<string, unknown> | null) {
         const unset = sky && Object.keys(sky).find(k => sky[k] == null);
         if (unset) return this.refused(`E5229 setSky(): "${unset}" has no value. Leave the property out, or give it a value.`);
+        if (sky != null) {
+            if (typeof sky != 'object' || Array.isArray(sky)) return this.refused('E15239 setSky(): the sky is not an object. Pass an object such as {"sky-color": "#88c6fc"}, or call setSky() to remove it.');
+            // As in MapLibre GL JS, one wrong property refuses the whole call (#5239). (An object or an expression is not checked further.)
+            const wrong = Object.keys(sky).find(k => {
+                const v = sky[k], found = skyProperty.exec(k);
+                if (!found) return true;
+                if (found[2]) return typeof v != 'object' || Array.isArray(v);
+                if (typeof v == 'object') return Array.isArray(v) && typeof v[0] != 'string';
+                return found[1] ? !isColor(v) : !(typeof v == 'number' && v >= 0 && v <= 1);
+            });
+            if (wrong !== undefined) return this.refused(`E5239 setSky(): "${wrong}" is not a property of the sky, or does not take this value. A property that ends in "-color" takes a color, and one that ends in "-blend" or "-intensity" takes a number from 0 to 1.`);
+        }
         // As in MapLibre GL JS 6.17, removing a sky leaves `sky: null` in the style, and removing none changes nothing.
         return this.editStyle(s => { if (sky) s.sky = this.drawnSky(s.sky, sky); else if (s.sky !== undefined) { if (s.sky) this.removedSky(s.sky); s.sky = null; } });
     }
