@@ -25,7 +25,7 @@ import type {Control, ControlPosition} from '../controls/controls.ts';
  */
 function coverLevel(tr: Transform, mx: number, my: number, tileSize = TILE_SIZE): number {
     const zoom = tr.zoom + Math.log2(TILE_SIZE / (Math.max(MIN_TILE_SIZE, tileSize) || TILE_SIZE)), z = Math.max(0, Math.floor(zoom));
-    if (tr.globeness || tr.pitch <= 0.5) return Math.min(z, 22);
+    if (tr.globeness && z < 5 || tr.pitch <= 0.5) return Math.min(z, 22);
     const ml = tr.mlRule(), maxZ = ml ? 22 : Math.min(z, 22), d = tr.cameraDistance, ws = tr.worldSize, cam = tr.cameraPosition();
     const zoomAt = ml ? lodZoom([9.314, 3], zoom, Math.abs(Math.cos(tr.pitch * Math.PI / 180) * d) / ws, d / ws, tr.fov) : null;
     // (The same descent as `visit` of coveringPitched, along the tiles that hold the point.)

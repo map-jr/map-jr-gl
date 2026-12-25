@@ -1019,7 +1019,7 @@ export class Engine {
         // level, which the mesh does not read (#2952).
         for (const g of this.tr.tileCover(0, 22, TILE_SIZE).slice(0, Math.min(count, 96))) {
             const z = demLevel({z: this.tr.terrainLevel(g, src.tileSize)}, src);
-            if (z < src.minzoom) continue;
+            if (z < src.minzoom || z > g.z) continue;
             const x = g.x >> g.z - z, y = g.y >> g.z - z, t = {z, x, y, w: 0, key: `${z}/${x}/${y}`}, key = source + '|' + t.key, have = this.tiles.get(key);
             wanted.add(key);
             if (!have) this.request(source, t, key); else if ((have.used = this.frameNo, have.state === 'ok')) this.refresh(source, t, key, have);

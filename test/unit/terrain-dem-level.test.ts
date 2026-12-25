@@ -66,3 +66,26 @@ test('circles, symbols and extrusions on the terrain read the elevation tile of 
     Object.assign(e, {terrainCode: await import('../../src/engine/terrain.ts'), tiles: new Map([['dem|9/94/201', tile('9')], ['dem|10/189/402', tile('10')]])});
     assert.equal(e.demUnder({z: 10, x: 189, y: 402, w: 0, key: '10/189/402'}).tex, '9');
 });
+
+test('on the globe, ground near a tilted camera reads the elevation level of MapLibre GL JS, as in Mercator (#5220)', async () => {
+    const {EngineTransform} = await import('../../src/geo/engine-transform.ts'), globe = await import('../../src/geo/globe.ts');
+    // The view of the render test projection/globe/terrain/vertical-perspective. (The level at the center was 8: the zoom of the map.)
+    const view = (zoom: number, sphere: boolean) => {
+        const tr = Object.assign(new EngineTransform(), {width: 256, height: 256, maxPitch: 85, heightAt: () => 4497, elevation: 4497, ...sphere && {globe, globeStops: [0, 1]}});
+        tr.set([11.3, 47.3], zoom, -20, 70);
+        return tr;
+    };
+    const tr = view(8.9, true), at = (t: typeof tr) => t.coverLevel(t.mx, t.my, 512);
+    assert.deepEqual([at(tr), at(view(8.9, false))], [10, 10]);
+    // The ground tile at the center is of level 9 on the globe, and its mesh reads level 9 too (one level above 10).
+    const center = tr.tileCover(0, 22).find(t => t.key === '9/272/179')!;
+    assert.equal(tr.terrainLevel(center, 256), 10);
+    // Below level 5 the levels do not vary, as in MapLibre GL JS.
+    assert.equal(at(view(4.9, true)), 4);
+    // The one level more can be the minzoom of the source: then the ground tile has no elevation tile of its own level, and its points read those under it.
+    const e = engine(), data = new Float32Array(129 * 129).fill(NaN);
+    e.style.sources.dem.minzoom = 10;
+    e.heights = new Map([[0, 0], [1, 0], [0, 1], [1, 1]].map(([x, y]) => [`10/${188 + x}/${402 + y}`, grid(600)]));
+    fillMesh.call(e, data, {z: 9, x: 94, y: 201, w: 0, key: '9/94/201'}, 10);
+    assert.equal(data[64 * 129 + 65], 600);
+});

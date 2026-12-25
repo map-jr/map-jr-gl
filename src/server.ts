@@ -814,7 +814,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             try { tiles = tr.tileCover(0, 22, TILE_SIZE).slice(0, 96); } finally { tr.maxTiles = most; }
             const fresh = [...tiles.map(g => ({g, z: demLevel({z: tr.terrainLevel(g, dem.tileSize)}, dem)})), {g: {z: zc, x: Math.floor(cx * n), y: Math.floor(tr.my * n)}, z: top}].flatMap(({g, z}) => {
                 const x = g.x >> g.z - z, y = g.y >> g.z - z;
-                return z < dem.minzoom || tried.has(`${z}/${x}/${y}`) || outside(dem, z, x, y) ? [] : [{z, x, y}];
+                return z < dem.minzoom || z > g.z || tried.has(`${z}/${x}/${y}`) || outside(dem, z, x, y) ? [] : [{z, x, y}];
             });
             // Where a tile fails or is empty, the level above stands in, down to the "minzoom" of the source, as in the map.
             await Promise.all(fresh.map(async ({z, x, y}) => {
