@@ -4,7 +4,7 @@ import {aboveSeaLevel, EXTENT, MIN_TILE_SIZE, TILE_SIZE, bezier, flatName, flats
 import {compileFor, geo, IMAGE_OR, mergeFeatureState, parseColor, pickImage, sizeT, warnOnce, type Feature, type MapStates} from '../style/expr.ts';
 import {VARIANT, variantName} from '../style/markers.ts';
 import {layerRules} from './rules.ts';
-import {compileLayer, transition, type LayerAnimation, isGeometrySource, screenTranslate, mapTranslate, loadSprite, tileURL, promoteIds, geometrySeeds, mltSources, type CompiledLayer, type FontSource, type ResolvedStyle, type Sprite, type SpriteIcon} from '../style/style.ts';
+import {compileLayer, compileLight, lightNow, lightTransition, transition, type LayerAnimation, isGeometrySource, screenTranslate, mapTranslate, loadSprite, tileURL, promoteIds, geometrySeeds, mltSources, type CompiledLayer, type FontSource, type ResolvedStyle, type Sprite, type SpriteIcon} from '../style/style.ts';
 import {AtlasSpace} from './atlas-space.ts';
 import {GLRenderer, SPRITE_ATLAS, emptyTile, type DemRef, type GLTile, type Scene, type TerrainTile} from './gl.ts';
 import {boxAround, CollisionGrid, flatSize, FULL_CLIP, groundCorners, liftOf, LineLists, moveLabel, padBy, perspective, placeLabels, placing, quadBox, waits, tooFar, renderItems, seenOf, type Placed, type Rejected, type RenderItem} from '../labels/placement.ts';
@@ -563,6 +563,8 @@ export class Engine {
     private drawnAt = 0;
     /** When the last paint transition ends (#960): the map draws until then and is not idle. */
     private transitionEnd = 0;
+    /** The light of the style, with its transitions (#5272). */
+    private light = compileLight(null);
     /** The answers that the page requested before the engine started, while the first style is set. */
     private answered?: Map<string, Promise<Response>>;
     private lastPlace = -Infinity;
@@ -1133,7 +1135,8 @@ export class Engine {
         this.styleVersion++;
         this.states.g = style.state ?? {};
         compileFor(this.states);
-        const olds = new Map(this.layers.map(l => [l.id, l])), at = this.clock();
+        const olds = new Map(this.layers.map(l => [l.id, l])), lit = this.light, at = this.clock();
+        this.light = compileLight(style.light);
         // (`rasterFade`: the `raster-fade-duration` of a raster layer that gives none, 300 ms in the compat entry and 0 in the main entry.)
         this.layers = style.layers.map(l => compileLayer(style.rasterFade && l.type === 'raster' && l.paint?.['raster-fade-duration'] === undefined ? {...l, paint: {...l.paint, 'raster-fade-duration': style.rasterFade}} : l)).filter((l): l is CompiledLayer => !!l);
         for (const l of this.layers) { const mode = l.type === 'line' || l.type === 'circle' ? (style.sources[l.source!] as {options?: {heightMode?: string}} | undefined)?.options?.heightMode : undefined; if (mode === 'ground' || mode === 'absolute') {
@@ -1150,6 +1153,7 @@ export class Engine {
         if (before && !instant) {
             const json = new Map(style.layers.map(l => [l.id, l]));
             for (const l of this.layers) { const was = olds.get(l.id); if (was) this.transitionEnd = Math.max(this.transitionEnd, transition(l, json.get(l.id)!, was, style.transition, at, this.clockFn)); }
+            this.transitionEnd = Math.max(this.transitionEnd, lightTransition(this.light, style.light, lit, style.transition, at, this.clockFn));
         }
         this.anim?.restyle.call(this);
         const built = (of: (p: CompiledLayer['p']) => any[]) => new Set(this.layers.filter(l => l.type === 'fill-extrusion' && of(l.p).some(p => p?.dd && p.zoom)).map(l => l.source));
@@ -2240,11 +2244,11 @@ export class Engine {
         return !!P && (x + 1 <= P.x(b[0], b[3]) * n || x >= P.x(b[2], b[1]) * n || y + 1 <= P.y(b[0], b[3]) * n || y >= P.y(b[2], b[1]) * n);
     }
     private zoomBuilt = new Set<string | undefined>();
+    private highBuilt = new Set<string | undefined>();
     /**
      * A vector tile of a `sparse` source that the server does not have is built from its nearest ancestor that the server
      * has, cut to the area of the tile, at the zoom of the tile, as MapLibre GL JS cuts it (`_loadFromNearestAncestor`).
      * Its filters, lines, labels and queries are then those of its own zoom. The ancestor is drawn in its place meanwhile.
-    private highBuilt = new Set<string | undefined>();
      */
     private standIn(source: string, id: TileID, key: string, t: TileState, from: [number, number, number], backend?: number, expires?: number) {
         if (t.band === undefined || t.rebuilding || t.from?.join() === from.join()) return t.rebuilding;
@@ -2572,7 +2576,7 @@ export class Engine {
         this.served = this.wants;
         // (After the last paint transition the layers get their new values back, and a frame does no work for them, #960.)
         this.drawnAt = clockAt;
-        if (this.transitionEnd && clockAt >= this.transitionEnd) { this.transitionEnd = 0; for (const l of this.layers) for (const k in l.p) l.p[k] = (l.p[k] as any).to ?? l.p[k]; }
+        if (this.transitionEnd && clockAt >= this.transitionEnd) { this.transitionEnd = 0; for (const l of [...this.layers, this.light]) for (const k in l.p) l.p[k] = (l.p[k] as any).to ?? l.p[k]; }
         compileFor(this.states); // (the light of the style is compiled when it is drawn)
         if (this.lost || (tr.globeStops && !tr.globe)) return;
         // A map of size 0 (a container with `display: none`) needs no tiles and draws nothing. As in MapLibre GL JS, it is
@@ -3203,7 +3207,7 @@ export class Engine {
             this.skyWaits = this.skyLoading && (shows || low && tr.pitch > 60) || this.spaceLoading && space && shows;
         } else this.skyWaits = false;
         if (!hold) this.fenceUp();
-        const behind = hold || this.renderer.render({live, anim: this.anim, tr, layers: this.layers, items, labels, gridTiles, atlas: this.atlas, clock: clockAt, icon: this.pattern, light: this.style.light, sky, moving: settling, glide: settling || followed, globe: globeScene, layerCode: this.layerCode, spaceCode: this.spaceCode, skyCode: this.skyCode, skyWaits: this.skyWaits && this.skyLoading,
+        const behind = hold || this.renderer.render({live, anim: this.anim, tr, layers: this.layers, items, labels, gridTiles, atlas: this.atlas, clock: clockAt, icon: this.pattern, light: this.transitionEnd ? lightNow(this.style.light, this.light, tr.zoom) : this.style.light, sky, moving: settling, glide: settling || followed, globe: globeScene, layerCode: this.layerCode, spaceCode: this.spaceCode, skyCode: this.skyCode, skyWaits: this.skyWaits && this.skyLoading,
             // (Past the time limit and still unplaced: draw the ground flat, with its draped layers, rather than raise
             // terrain around a camera in the wrong place; #2589.)
             terrain: ground ? {exaggeration: unplaced ? 0 : this.exaggeration, tiles: ground, dem: this.demRef, code: this.terrainCode!, noSkirt: this.noSkirt} : undefined});
