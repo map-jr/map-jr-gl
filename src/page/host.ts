@@ -924,8 +924,8 @@ export interface MapEvents {
     projectiontransition: MapEventBase<'projectiontransition'> & {newProjection: string};
     /** The geolocate control of `@map-jr/map-jr-gl/controls` received a position. */
     geolocate: MapEventBase<'geolocate'> & {coords: GeolocationCoordinates};
-    /** An error of the map. `error` is the value that failed, which can be other than an `Error`; `onError` of the description receives it as an `Error`. `sourceId` names the source of a tile, TileJSON, GeoJSON URL, PMTiles archive or image that failed to load. The `error` of a request that failed with an HTTP status (0 for no response) has the fields `status` and `url`. */
-    error: MapEventBase<'error'> & {error: unknown; sourceId?: string};
+    /** An error of the map. `error` is what `onError` of the description receives. `sourceId` names the source of a tile, TileJSON, GeoJSON URL, PMTiles archive or image that failed to load. The `error` of a failed request has the fields `status` (0 when no answer came) and `url`. */
+    error: MapEventBase<'error'> & {error: MapError; sourceId?: string};
 }
 
 /** The options of `MapInstance.queryElevation` for a route or a list of positions: those of the standalone `queryElevation` that the map does not set, and `source`. */
@@ -1473,8 +1473,9 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // `isMoving()` of MapLibre GL JS does after `easeTo()`), and the next report of the engine, or the end of the move, replaces it.
     let early = false;
     const unearly = () => { if (early) { early = false; if (alive && state.get().moving && !map.isMoving()) state.set({moving: false}); } };
+    const asError = (error: unknown): MapError => error instanceof Error ? error : new Error(String(error));
     map.on('error', e => {
-        const error = e.error instanceof Error ? e.error : new Error(String(e.error));
+        const error = asError(e.error);
         // (This listener takes the place of the report of the map itself: an error must not be lost in silence.)
         if (now.onError) now.onError(error, typeof e.sourceId === 'string' ? {sourceId: e.sourceId} : {}); else logError(error);
     });
@@ -1972,6 +1973,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     const hostEvent = (e: any) => {
         const out = Object.defineProperties({} as any, Object.getOwnPropertyDescriptors(e));
         out.target = host;
+        if (e.type === 'error') out.error = asError(e.error); // (a function of the page, such as `transformRequest`, can throw any value)
         if (e.lngLat) out.lngLat = pair(e.lngLat);
         if (e.lngLats) out.lngLats = e.lngLats.map(pair);
         if (e.boxZoomBounds) out.boxZoomBounds = e.boxZoomBounds.toArray();
