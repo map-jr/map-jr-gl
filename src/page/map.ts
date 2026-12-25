@@ -125,7 +125,9 @@ export class InteractionHandler {
     /** @internal Called by `enable()`: a map made with `interactive: false` takes touch gestures from the page then. */
     wake?: () => void;
     enable(_options?: unknown) { this.on = true; this.wake?.(); }
-    disable() { this.on = this.active = false; }
+    disable() { this.on = this.active = false; this.off?.(); }
+    /** @internal Called by `disable()`: `dragPan` ends the drag that runs. */
+    off?: () => void;
     isEnabled() { return this.on; }
     /** @internal Set by the map while the gesture of this handler is in progress. */
     active = false;
@@ -3199,6 +3201,24 @@ export class Map {
             if (!pan || this.removed) return;
             this.post(pan);
         };
+        /** `dragPan.disable()` ran while a pointer was down: no drag pans until the next press, and `at` is where the pointer was (#5395). */
+        let panOff: {at: {x: number; y: number}; ended?: boolean} | null = null, panEvent: PointerEvent | undefined;
+        /** Ends the drag that `dragPan.disable()` stopped, with no inertia, as MapLibre GL JS does in the next frame. */
+        const endPan = () => {
+            if (!panOff || panOff.ended) return;
+            panOff.ended = true;
+            if (this.removed || !this.dragging || gesture || rotating) return;
+            flushPan();
+            catchUp(panOff.at);
+            cancelAnimationFrame(panFrame); panFrame = 0; pendingPan = null; samples = [];
+            this.dragging = false;
+            if (this.dragMove) { const ev = this.dragMove; this.dragMove = undefined; if (this.moving) this.fire('move'); this.fire('drag', {originalEvent: ev}); }
+            if (this.dragged) { this.dragged = false; this.fire('dragend', {originalEvent: panEvent}); }
+            if (this.moving) this.released();
+        };
+        // (In the next frame: `disable()` can run in a listener of the move that starts the drag.)
+        this.dragPan.off = () => { if (panOff || !pointers.size) return; panOff = {at: {...pointers.values().next().value!}}; requestAnimationFrame(endPan); };
+        this.inputCleanup.push(() => { this.dragPan.off = undefined; });
         let panFrame = 0, pinchFrame = 0, pinchFrom: {x: number; y: number} | undefined, pinchMoved = new Set<number>(), pendingPan: {x: number; y: number} | null = null, rotating = false, rolls = false, ctrlRight = false, moved = 0, samples: {t: number; x: number; y: number; w?: number}[] = [], aim = {b: 0, p: 0}, pinch: {dist: number; angle: number} | null = null, pinchZ = 0, pinchB = 0, pinchSamples: {t: number; x: number; y: number}[] = [];
         // Wheel events do not say what produced them. As MapLibre does, tell mouse wheels from trackpads by their
         // deltas and timing, because the two need different handling to feel right.
@@ -3257,6 +3277,7 @@ export class Map {
         this.inputCleanup.push(() => aside.clear());
         listen('pointerdown', e => { if (e.pointerType === 'touch') join(); down(e); });
         const down = (e: PointerEvent, capture = true) => {
+            endPan();
             this.flushRelease();
             try { if (capture) el.setPointerCapture(e.pointerId); } catch { /* synthetic events have no capturable pointer */ }
             const p = pos(e), now = performance.now();
@@ -3264,7 +3285,7 @@ export class Map {
             pointers.set(e.pointerId, p);
             if (e.pointerType === 'touch') fingers.add(e.pointerId);
             afterPinch = false;
-            if (pointers.size === 1) touches = {two: false, t: now};
+            if (pointers.size === 1) { touches = {two: false, t: now}; panOff = null; }
             else touches.two = true;
             rotating = e.button === 2 || (e.ctrlKey && this.dragRotate.isEnabled()); // as in MapLibre GL JS, Ctrl + drag pans when rotation is off
             ctrlRight = e.button === 2 && e.ctrlKey; // MapLibre GL JS: the rotate handler skips this drag, so it only tilts (#3882), or rolls and tilts with `rollEnabled`
@@ -3425,7 +3446,7 @@ export class Map {
                 // Second tap held and dragged: down zooms in, up zooms out, around where the taps landed.
                 if (moved > 6) { tapDrag.zoomed = this.touchZoomRotate.active = true; this.post({type: 'zoom', delta: dy * 0.01, x: tapDrag.x, y: tapDrag.y}); }
             } else if (rotating) { if (this.dragRotate.isEnabled()) { this.dragRotate.active = true; const b = ctrlRight ? 0 : turn(prev, p), t = performance.now(); aim = {b: aim.b + b, p: Math.max(this.tr.minPitch, Math.min(this.tr.maxPitch, aim.p - dy * 0.5))}; addTurnSample(samples, {t, x: aim.b, y: aim.p}); const c = {type: 'rotate' as const, delta: b, pitch: -dy * 0.5, ...rolls && {roll: (p.x - prev.x) * (p.y < this.tr.cy ? -.3 : .3)}}; this.post(c); this.turned = (c as {seq?: number}).seq!; } } // right- or ctrl-drag: turn and tilt
-            else if (moved > 3 && pointers.size === 1 && this.dragPan.isEnabled() && !(e.pointerType === 'touch' && this.gated && (solo(e), true))) {
+            else if (moved > 3 && pointers.size === 1 && !panOff && this.dragPan.isEnabled() && !(e.pointerType === 'touch' && this.gated && (solo(e), true))) {
                 // As in MapLibre GL JS, `movestart` comes before `dragstart`, and the camera moves (`move`) before `drag`.
                 if (!this.dragging) {
                     if (!this.moving) { this.moving = true; this.fire('movestart', {originalEvent: e}); }
@@ -3448,7 +3469,7 @@ export class Map {
                     seq = (pan as {seq?: number}).seq;
                 }
                 // (`drag` follows the `move` of the camera that this move gives: see `dragMove`.)
-                this.dragMove = e;
+                this.dragMove = panEvent = e;
                 this.dragSeq = seq ?? 0;
                 // (Not on the globe: there each move turns the globe from the last pointer, and the page waits for the engine's camera.)
                 // (The main renderer keeps `held` too, for the release: its engine reports a move in the next frame, see `up`.)
@@ -3495,7 +3516,7 @@ export class Map {
             el = this.canvas;
             for (const go of moves) go();
             for (const id of pointers.keys()) if (!viaMarker.has(id)) try { el.setPointerCapture(id); } catch { /* synthetic events have no capturable pointer */ }
-            catchUp(pointers.values().next().value);
+            catchUp(panOff?.at ?? pointers.values().next().value);
             // (The turn goes as a command, so that its events fire.)
             if (pointers.size && rotating && this.turnPending()) { const c = {type: 'rotate' as const, delta: aim.b - this.tr.bearing, pitch: aim.p - this.tr.pitch}; this.post(c); this.turned = (c as {seq?: number}).seq!; }
         };
@@ -3503,6 +3524,7 @@ export class Map {
             if (holding) { holding.then(() => { applyHeld(); if (!this.removed) up(e); }); return; }
             if (!pointers.has(e.pointerId)) return;
             // (The pan of the moves of this frame comes before the end of the drag, as in MapLibre GL JS.)
+            endPan();
             flushPan();
             // With the worker renderer the camera of the page is a frame or two behind the drag, and with the main renderer
             // it lacks the moves of this frame, which the engine reports in its next frame (WebKit gives a move and the
