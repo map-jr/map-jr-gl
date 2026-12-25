@@ -1533,22 +1533,28 @@ export default async function compatCamera({page, mode}) {
         // each 70 ms. The release comes with the last move. Before #479 the slow one had no inertia, and before #2151 the
         // worker renderer glided from a camera a frame or two behind the drag, which adds a move of 800 px.
         const m479 = {}, glide = 1400 ** 2 / (2 * 2500 * 0.3);
-        for (const gap of [16, 70]) {
-            m479[gap] = await page.evaluate(async ([renderer, gap]) => {
+        // (`span`: the time from the sample of the last move but one to the frame after the release. Samples older than 160 ms do
+        // not count, as in MapLibre GL JS, so a drag with a longer span has no inertia. Such a drag is made again, up to four
+        // times, and when each one is too slow the check prints SKIP. That depends on the times of the page only; #4929.)
+        const span479 = {};
+        for (const gap of [16, 70]) for (let k = 0; k < 4 && !(span479[gap] <= 150); k++) {
+            [m479[gap], span479[gap]] = await page.evaluate(async ([renderer, gap]) => {
                 const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
                 const m = new mod.Map({container: el, renderer, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 6});
                 await new Promise(r => m.loaded() ? r() : m.once('load', r));
                 await new Promise(r => setTimeout(r, 300));
-                let at;
+                let at, sample;
                 m.once('dragend', () => { at = m.project([10, 45]).x; });
                 const c = m.getCanvas(), send = (type, x) => c.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, clientX: x, clientY: 150, pointerId: 1, pointerType: 'mouse', button: 0, buttons: type === 'pointerup' ? 0 : 1, isPrimary: true}));
                 send('pointerdown', 20);
                 for (let i = 1; i <= 8; i++) {
                     await (gap === 16 ? new Promise(r => requestAnimationFrame(r)) : new Promise(r => setTimeout(r, gap)));
                     send('pointermove', 20 + i * 800);
+                    if (i === 7) requestAnimationFrame(() => { sample = performance.now(); });
                 }
                 send('pointerup', 20 + 8 * 800);
+                const span = await new Promise(r => requestAnimationFrame(() => r(Math.round(performance.now() - sample))));
                 // (The glide lasts 1.9 s. It has ended when the camera has not changed for 300 ms.)
                 let seen, quiet = performance.now();
                 for (const until = performance.now() + 10000; performance.now() < until && (m.isMoving() || performance.now() - quiet < 300); ) {
@@ -1558,11 +1564,12 @@ export default async function compatCamera({page, mode}) {
                 }
                 const d = at === undefined ? null : Math.round(m.project([10, 45]).x - at);
                 m.remove(); el.remove();
-                return d;
+                return [d, span];
             }, [mode, gap]);
         }
-        check(`[${mode}] maplibre-compat: the inertia of a fast and of a slow pan goes as far as in MapLibre GL JS (#479, #2151)`,
-            [16, 70].every(g => Math.abs(m479[g] - glide) < 3), JSON.stringify({...m479, glide: Math.round(glide)}));
+        const name479 = `[${mode}] maplibre-compat: the inertia of a fast and of a slow pan goes as far as in MapLibre GL JS (#479, #2151)`;
+        if (Object.values(span479).some(s => s > 150)) skip(name479, `the events of this runner are too far apart for inertia: ${JSON.stringify(span479)} ms from the last move but one to the frame after the release, and at most 160 ms count (#4929)`);
+        else check(name479, [16, 70].every(g => Math.abs(m479[g] - glide) < 3), JSON.stringify({...m479, glide: Math.round(glide), span: span479}));
         // #3010: WebKit gives the last move and the release in one frame. At `dragend` the camera has that move, as in
         // MapLibre GL JS: with the main renderer it lacked it, and the inertia measured from there went 40 px further.
         const last3010 = await page.evaluate(async renderer => {

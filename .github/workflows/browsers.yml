@@ -188,7 +188,7 @@ jobs:
           timed() { s=$SECONDS; eval "$1"; echo "TIMING $1: $((SECONDS - s)) s" >&2; }
           if [ "${{ matrix.part }}" = interact ]; then suites="timed '$run node test/interact.mjs results/shots'"; else suites="timed '$run node test/host.mjs'; timed '$run node test/vue.mjs'; timed '$run node test/element.mjs'; timed '$run node test/react.mjs'"; fi
           # A PASS line is cut at 600 characters and a FAIL line at 4,000, so that the detail of a failing check stays whole (#4195).
-          ((eval "$suites") 2>&1 | grep -E "^(PASS|FAIL|TIMING)" | awk '{ print substr($0, 1, ($0 ~ /^FAIL/ ? 4000 : 600)) }' | tee "results/$name-tests.txt" | grep -E "^TIMING" ) || true
+          ((eval "$suites") 2>&1 | grep -E "^(PASS|FAIL|SKIP|TIMING)" | awk '{ print substr($0, 1, ($0 ~ /^FAIL/ ? 4000 : 600)) }' | tee "results/$name-tests.txt" | grep -E "^TIMING" ) || true
           # The line "DONE" says that the suites ran to their end: a job that is cancelled at its limit does not reach it, and
           # the README then shows the job as not complete (#4550).
           echo DONE >> "results/$name-tests.txt"
