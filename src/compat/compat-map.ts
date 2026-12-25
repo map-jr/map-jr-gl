@@ -227,8 +227,8 @@ export class Map extends CoreMap {
         if (!this.rawStyle?.sources[id]) { this.fire('error', {error: new Error(`There is no source with ID "${id}"`)}); return undefined!; }
         return !!this.resolved?.sources[id] && (this.tilesLoaded || this.loadedSources.has(id));
     }
-    /** Sets the light on buildings: its anchor, position (distance, azimuth, polar angle), color and intensity. */
-    setLight(light: {anchor?: 'map' | 'viewport'; position?: [number, number, number]; color?: string; intensity?: number}) {
+    /** Sets the light on buildings: its anchor, position (distance, azimuth, polar angle), color and intensity, and the color and intensity of the ambient light. */
+    setLight(light: {anchor?: 'map' | 'viewport'; position?: [number, number, number]; color?: string; intensity?: number; 'ambient-color'?: string; 'ambient-intensity'?: number}) {
         return this.editStyle(s => { s.light = {...s.light, ...light}; });
     }
     // MapLibre GL JS draws each value of the sky that a call or a new style with `diff` gave until another replaces it, and
@@ -1369,7 +1369,7 @@ export class Map extends CoreMap {
     _render() { this.triggerRepaint(); }
     _update() { this.triggerRepaint(); }
     /** Returns the fields of the light that the style sets, or `{}` when the style has no light. */
-    getLight(): {anchor?: string; position?: number[]; color?: string; intensity?: number} { return {...this.rawStyle?.light}; }
+    getLight(): {anchor?: string; position?: number[]; color?: string; intensity?: number; 'ambient-color'?: string; 'ambient-intensity'?: number} { return {...this.rawStyle?.light}; }
     /** The style, as in MapLibre GL JS: without its custom layers. */
     getStyle() {
         const style: any = super.getStyle();

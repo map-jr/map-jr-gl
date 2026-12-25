@@ -4365,6 +4365,8 @@ update(): "view" is a view that the map reported earlier, so the map does not mo
 
 ## E5191
 
+Removed after 0.16.0.
+
 `Warning` `Main API` `Development build only`
 
 ```text

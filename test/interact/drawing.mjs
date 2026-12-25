@@ -479,6 +479,33 @@ export default async function drawing({page, mode}) {
         layerTransitions.start?.max < 60 && layerTransitions.middle?.max > 80 && layerTransitions.middle.max < 235 && layerTransitions.end.max > 240
         && layerTransitions.middle.n > layerTransitions.start.n + 100 && layerTransitions.end.n > layerTransitions.middle.n + 100, JSON.stringify(layerTransitions));
 
+    // `ambient-color` and `ambient-intensity` of the light color each face of a building, also a face that the light with a
+    // direction does not reach, and take away the lower bound of the color (#5191). The colors of the roof and of the wall
+    // at the front are those of MapLibre GL JS 6.23.1 for the same map.
+    const ambient = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:300px;z-index:99999'}));
+        const square = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-8, -8], [8, -8], [8, 8], [-8, 8], [-8, -8]]]}};
+        const m = new mod.Map({container: el, renderer, center: [0, -6], zoom: 3, pitch: 60, attributionControl: false, style: {version: 8, transition: {duration: 0}, sources: {s: {type: 'geojson', data: square}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                {id: 'x', type: 'fill-extrusion', source: 's', paint: {'fill-extrusion-color': '#808080', 'fill-extrusion-height': 800000, 'fill-extrusion-vertical-gradient': false}}]}});
+        const idle = () => new Promise((r, no) => { m.once('idle', r); setTimeout(() => no(new Error('no idle in 20 s')), 20000); m.triggerRepaint(); });
+        const read = async () => {
+            await idle();
+            const bmp = await createImageBitmap(await m.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d'), k = bmp.width / 300;
+            c.drawImage(bmp, 0, 0);
+            return [50, 100].map(y => [...c.getImageData(150 * k, y * k, 1, 1).data.slice(0, 3)]);
+        };
+        try {
+            const out = {none: await read()};
+            m.setLight({'ambient-color': '#0000ff', 'ambient-intensity': 0.9, intensity: 0.3}); out.both = await read();
+            return out;
+        } finally { m.remove(); el.remove(); }
+    }, mode).catch(e => ({error: String(e)}));
+    const nearColors = (a, b) => a?.flat().every((v, i) => Math.abs(v - b.flat()[i]) <= 2);
+    check(`[${mode}] light: ambient-color and ambient-intensity color the roof and the walls of a building as in MapLibre GL JS (#5191)`,
+        nearColors(ambient.none, [[135, 135, 135], [102, 102, 102]]) && nearColors(ambient.both, [[41, 41, 163], [20, 20, 142]]), JSON.stringify(ambient));
+
     // A transition of `text-translate` and of `icon-translate` moves the text and the icon of a label in each frame, with no
     // camera move, as MapLibre GL JS draws them (#2478): before, both stayed where the last placement had put them. The text
     // is white and the icon green; each is found by the mean row of its pixels, and a sample between start and end must exist.

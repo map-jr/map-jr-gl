@@ -380,6 +380,8 @@ Sets the light on 3D buildings and the direction of the sun around the globe. Th
 | `position` | `[number, number, number]` | `[1.15, 210, 30]` | The distance, the direction in degrees, and the angle from straight above in degrees. |
 | `color` | color | `'#ffffff'` | The color of the light. |
 | `intensity` | `number`, 0 to 1 | `0.5` | The strength of the light. |
+| `ambient-color` | color | the value of `color` | The color of the ambient light, which reaches every face of a building, including the faces that the light from `position` does not reach. |
+| `ambient-intensity` | `number`, 0 to 1 | 1 minus the value of `intensity` | The strength of the ambient light. |
 
 ## `transition`
 

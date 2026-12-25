@@ -105,7 +105,7 @@ adds.
 | `getLayer` | `(id: string) => any` | Returns the style layer with this id as an object of the style specification (`id`, `type`, `paint`, `layout` and the others), or `undefined`. |
 | `getLayersOrder` | `() => string[]` | Returns the ids of the style layers, from the bottom layer up. |
 | `getLayoutProperty` | `(layerId: string, name: string) => unknown` | Returns the value of a layout property as the style sets it, or `undefined` when the style does not set it. |
-| `getLight` | `() => {anchor?: string; position?: number[]; color?: string; intensity?: number}` | Returns the fields of the light that the style sets, or `{}` when the style has no light. |
+| `getLight` | `() => {anchor?: string; position?: number[]; color?: string; intensity?: number; 'ambient-color'?: string; 'ambient-intensity'?: number}` | Returns the fields of the light that the style sets, or `{}` when the style has no light. |
 | `getMaxBounds` | `() => LngLatBounds \| null` | The box that the center stays in, as a `LngLatBounds`, or `null`. |
 | `getMaxPitch` | `() => number` | Returns the largest pitch that the user can reach, in degrees. |
 | `getMaxZoom` | `() => number` | Returns the largest zoom level that the user can reach. |
@@ -192,7 +192,7 @@ adds.
 | `setGlyphs` | `(url: string \| null) => Map` | Sets the `glyphs` URL of the style. |
 | `setLayerZoomRange` | `(id: string, minzoom?: number \| null \| undefined, maxzoom?: number \| null \| undefined) => Map` | Changes the zooms at which a layer is drawn, without a new style. |
 | `setLayoutProperty` | `(layerId: string, name: string, value: unknown) => Map` | Sets a layout property of a layer. |
-| `setLight` | `(light: {anchor?: 'map' \| 'viewport'; position?: [number, number, number]; color?: string; intensity?: number}) => Map` | Sets the light on buildings: its anchor, position (distance, azimuth, polar angle), color and intensity. |
+| `setLight` | `(light: {anchor?: 'map' \| 'viewport'; position?: [number, number, number]; color?: string; intensity?: number; 'ambient-color'?: string; 'ambient-intensity'?: number}) => Map` | Sets the light on buildings: its anchor, position (distance, azimuth, polar angle), color and intensity, and the color and intensity of the ambient light. |
 | `setMaxBounds` | `(bounds?: LngLatBoundsInput \| null \| undefined) => Map` | Keeps the map center inside a box (`[[west, south], [east, north]]`), or lifts the restriction with `null`. |
 | `setMaxPitch` | `(p?: number \| null \| undefined) => Map` | Sets the largest pitch that the user can reach, in degrees. |
 | `setMaxZoom` | `(z?: number \| null \| undefined) => Map` | Sets the largest zoom level that the user can reach. |

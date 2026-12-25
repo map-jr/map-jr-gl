@@ -504,7 +504,7 @@ const float PAT = 1.0;
 #else
 const float PAT = 0.0;
 #endif
-uniform vec4 u_roof; uniform float u_rh; uniform vec3 u_hb; uniform vec4 u_color; uniform vec3 u_lightPos; uniform vec3 u_lightGlobe; uniform vec3 u_lightColor; uniform float u_lightIntensity; uniform float u_gradient;
+uniform vec4 u_roof; uniform float u_rh; uniform vec3 u_hb; uniform vec4 u_color; uniform vec3 u_lightPos; uniform vec3 u_lightGlobe; uniform vec3 u_lightColor; uniform vec3 u_lightAmbient; uniform vec3 u_lightMin; uniform float u_lightIntensity; uniform float u_gradient;
 void main() {
 #ifdef WALLS
   // (Four vertices a wall, with no attribute: the wall is two texels of u_walls, see WALL in tile.ts.)
@@ -559,9 +559,10 @@ void main() {
   vec3 sv = toSphere(a_v.xy), sr = normalize(vec3(sv.z, 0.0, -sv.x));
   if (PAT < 0.5) lit = mix(lit, clamp(dot(sv * normal.z - sr * normal.x - cross(sr, sv) * normal.y, u_lightGlobe), 0.0, 1.0), u_globeness);
 #endif
-  lit = mix(1.0 - u_lightIntensity, max(1.0 - value + u_lightIntensity, 1.0), lit);
-  if (!roof) lit *= (1.0 - u_gradient) + u_gradient * clamp((t + base) * sqrt(height / 150.0), mix(0.7, 0.98, 1.0 - u_lightIntensity), 1.0);
-  v_color = vec4(clamp(rgb * lit * u_lightColor, mix(vec3(0.0), vec3(0.3), 1.0 - u_lightColor), vec3(1.0)), c.a);
+  // The ambient light reaches every face, and the light with a direction adds to it.
+  float gradient = roof ? 1.0 : (1.0 - u_gradient) + u_gradient * clamp((t + base) * sqrt(height / 150.0), mix(0.7, 0.98, 1.0 - u_lightIntensity), 1.0);
+  vec3 direct = lit * (max(1.0 - value + u_lightIntensity, 1.0) - 1.0 + u_lightIntensity) * gradient * u_lightColor;
+  v_color = vec4(clamp(rgb * (u_lightAmbient * gradient + direct), u_lightMin, vec3(1.0)), c.a);
   // On 3D terrain the whole polygon stands on the ground at its centroid, and a base of 0 reaches 10 m lower, so that
   // the walls go into a slope (as in MapLibre GL JS). On the globe the sphere hides a point behind it (horizonSide3).
   float h = z + ground(a_centroid / ${EXTENT}.0) - (u_exag != 0.0 && !roof && t < 0.5 && z <= 0.0 ? 10.0 : 0.0);
@@ -2114,7 +2115,13 @@ export class GLRenderer {
                             this.set(u.u_lightGlobe, -lx * cl - ly * sl * sp + lz * sl * cp, ly * cp + lz * sp, lx * sl - ly * cl * sp + lz * cl * cp);
                         }
                         this.set(u.u_lightColor, lc[0], lc[1], lc[2]);
-                        this.set(u.u_lightIntensity, at(light.intensity, 'number', 0.5) as number);
+                        // Without ambient-color and ambient-intensity, the color of the light and 1 - intensity stand in, and a
+                        // face keeps a lower bound of its color, as in MapLibre GL JS.
+                        const strength = at(light.intensity, 'number', 0.5) as number, ac = light['ambient-color'] == null ? undefined : at(light['ambient-color'], 'color', lc) as number[], ai = at(light['ambient-intensity'], 'number', NaN) as number;
+                        const amb = ai >= 0 ? ai : 1 - strength, ambient = (i: number) => (ac ? ac[i] * ac[3] : lc[i]) * amb, low = (i: number) => ac || ai >= 0 ? 0 : 0.3 * (1 - lc[i]);
+                        this.set(u.u_lightAmbient, ambient(0), ambient(1), ambient(2));
+                        this.set(u.u_lightMin, low(0), low(1), low(2));
+                        this.set(u.u_lightIntensity, strength);
                         this.set(u.u_gradient, L.p.gradient.eval(zoom) === false ? 0 : 1);
                         const base = L.p.color.dd ? [1, 1, 1, 1] : L.p.color.eval(zoom);
                         this.set(u.u_color, base[0] * base[3], base[1] * base[3], base[2] * base[3], L.p.opacity.eval(zoom));
