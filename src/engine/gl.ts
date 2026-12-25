@@ -993,9 +993,9 @@ export interface Scene {
     /**
      * The globe (#463), when the projection draws one at this zoom: the matrix from the unit sphere to clip space, the
      * plane of the horizon, how much of a globe (1) or of Mercator (0) is drawn, the cosine of the latitude of the
-     * center, and the Mercator x of the center with the sine and cosine of its longitude.
+     * center, and `near` and `local` of `GlobeFrame` (globe.ts). With `center`, `m` and `horizon` are those of `local`.
      */
-    globe?: {m: Float32Array; horizon: number[]; cam: number[]; rays: number[]; t: number; cosLat: number; lng: number[]};
+    globe?: {m: Float32Array; horizon: number[]; cam: number[]; rays: number[]; t: number; cosLat: number; near: number; center?: {at: number[]; x: number; y: number}};
 }
 
 /**
@@ -2348,17 +2348,20 @@ export class GLRenderer {
             this.setAll(p.u.u_horizon, g.horizon);
             this.set(p.u.u_globeness, g.t);
             if (p.u.u_cosLat) this.set(p.u.u_cosLat, g.cosLat);
-            if (p.u.u_globeLng) this.setAll(p.u.u_globeLng, g.lng);
+            if (g.center) this.setAll(p.u.u_globeAt, g.center.at);
         }
         return p.u;
     }
 
-    /** The matrix of a tile, and with the globe the place of the tile on the sphere, moved by `shift` tile units (`*-translate`). */
+    /**
+     * The matrix of a tile, and with the globe the place of the tile on the sphere, moved by `shift` tile units
+     * (`*-translate`): from the map center, on the copy of the world whose middle of the tile is nearest to it.
+     */
     private placeTile(u: Uniforms, id: TileID, m: Float32Array | number[], shift?: number[]) {
         this.gl.uniformMatrix4fv(u.u_matrix!, false, m);
         if (this.globe && u.u_tileMerc) {
-            const n = 2 ** id.z, d = 1 / n / EXTENT;
-            this.set(u.u_tileMerc, id.x / n + id.w + (shift?.[0] ?? 0) * d, id.y / n + (shift?.[1] ?? 0) * d, d, d);
+            const n = 2 ** id.z, d = 1 / n / EXTENT, c = this.globe.center, x = id.x / n + id.w - (c?.x ?? 0);
+            this.set(u.u_tileMerc, x - (c ? Math.round(x + 0.5 / n) : 0) + (shift?.[0] ?? 0) * d, id.y / n - (c?.y ?? 0) + (shift?.[1] ?? 0) * d, d, d);
         }
     }
 

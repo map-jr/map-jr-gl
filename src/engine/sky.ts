@@ -90,8 +90,8 @@ export function drawFog(this: any, s: Scene) {
         range.push(Math.min(c, h), c < h ? h : 2 * h);
         gl.uniformMatrix3fv(u.u_rays!, false, g.rays);
         this.set(u.u_cam, g.cam[0], g.cam[1], g.cam[2], q);
-        // (The depth of `toClip3D` is 1 - 0.0005 · u_globe[3].w / w, and w is the distance along the view times the length of the last row of u_globe.)
-        this.set(u.u_halo, 0.00025 * g.m[15] / Math.hypot(g.m[3], g.m[7], g.m[11]), this.canvas.height / tr.height);
+        // (The depth of `toClip3D` is 1 - near / w, and w is the distance along the view times the length of the last row of u_globe.)
+        this.set(u.u_halo, g.near / 2 / Math.hypot(g.m[3], g.m[7], g.m[11]), this.canvas.height / tr.height);
     }
     this.set(u.u_fog, v.ground, Math.min(v.horizonFog, 0.999), v.opacity * (g ? 1 - g.t + g.t * (1 - a) * (1 - v.atmosphere * a) : 1));
     this.set(u.u_fogRange, range[0], range[1], range[2] ?? 0, range[3] ?? 0);

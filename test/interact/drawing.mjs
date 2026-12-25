@@ -144,7 +144,15 @@ export default async function drawing({page, mode}) {
                 const view = {center, zoom, pitch, globe: 'vertical-perspective', bare: true}, wrong = pixels => offGround(pixels, view);
                 (fogs.ground ??= []).push({mjr: wrong(await fogShot('mjr', view, false)), ml: wrong(await fogShot('ml', view, false))});
             }
+            // A building stays in front of the near plane (#5224), and it and a fill are at the place where MapLibre GL JS draws them (#5219).
+            const building = pixels => { let n = 0; for (let i = 0; i < pixels.length; i += 4) if (pixels[i + 2] > pixels[i + 1] + 40) n++; return n; };
+            for (const [zoom, pitch] of [[16, 60], [17, 0], [20, 60]]) {
+                const view = {center: [8.5417, 47.3769], zoom, pitch, globe: 'vertical-perspective'}, ours = await fogShot('mjr', view, false), ml = await fogShot('ml', view, false);
+                (fogs.high ??= []).push({zoom, pitch, mjr: building(ours), ml: building(ml), off: apart(ours, ml)});
+            }
         } catch (e) { fogs.error = String(e); }
+        check(`[${mode}] vertical-perspective: buildings and fills at zoom 16 to 20 are drawn as in MapLibre GL JS (#5224, #5219)`,
+            !fogs.error && fogs.high.every(v => v.ml > 1000 && Math.abs(v.mjr - v.ml) < v.ml * 0.02 && v.off < 0.5), JSON.stringify(fogs.error ?? fogs.high));
         check(`[${mode}] vertical-perspective: the background covers the ground at zoom 16 to 20 and a high pitch (#5223)`,
             !fogs.error && fogs.ground.every(off => off.mjr < 1), JSON.stringify(fogs.error ?? fogs.ground));
         check(`[${mode}] sky: the fog without 3D terrain, flat and on the globe, is that of MapLibre GL JS (#5190)`,

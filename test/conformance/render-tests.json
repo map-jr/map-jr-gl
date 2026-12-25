@@ -1029,7 +1029,7 @@
 "projection/globe/vertical-perspective-circle-translate/around-the-world": "near",
 "projection/globe/vertical-perspective-clipping-mask": "match",
 "projection/globe/vertical-perspective-overscaled": "match",
-"projection/globe/vertical-perspective-zoom-20": "differ",
+"projection/globe/vertical-perspective-zoom-20": "match",
 "projection/globe/zoom-transition": "match",
 "projection/identity/bounds": "match",
 "projection/identity/geojson": "match",

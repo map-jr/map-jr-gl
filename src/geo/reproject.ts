@@ -214,7 +214,7 @@ bool shown(vec4 c) { return abs(c.z) <= c.w; }
 `;
 
 /** What one frame needs: see `GlobeFrame` of globe.ts. `horizon` has the central meridian in radians and the near plane of buildings in pixels. */
-interface Frame { m: number[]; cam: [number, number, number]; horizon: [number, number, number, number]; radius: number }
+interface Frame { m: number[]; cam: [number, number, number]; horizon: [number, number, number, number]; radius: number; near: number }
 
 /** A camera of a fit: the center and the zoom. */
 type Fit = {center: {lng: number; lat: number}; zoom: number};
@@ -266,7 +266,7 @@ export function of(name: string, P = PROJECTIONS[name] ?? conic(name)) {
         const R = tr.worldSize / (2 * PI * Math.cos(Math.min(Math.abs(tr.scaleLat()), MAX_LAT) * RAD)), d = tr.cameraDistance, w = tr.width, h = tr.height, c = P.f(wrap(tr.lng - cm(tr)) * RAD, tr.lat * RAD);
         const proj = [2 * d / w, 0, 0, 0, 0, 2 * d / h, 0, 0, -(tr.cx - w / 2) * 2 / w, (tr.cy - h / 2) * 2 / h, -1, -1, 0, 0, 0, 0];
         const view = [[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -d, 1], rot(2, tr.roll * RAD), rot(0, -tr.pitch * RAD), rot(2, tr.bearing * RAD), [R, 0, 0, 0, 0, R, 0, 0, 0, 0, R, 0, -R * c[0], -R * c[1], -R * tr.elevation / EARTH, 1]].reduce(mul);
-        const f: Frame = {m: mul(proj, view), cam: [0, 0, 0], horizon: [cm(tr) * RAD, d / 100, 0, 0], radius: R};
+        const f: Frame = {m: mul(proj, view), cam: [0, 0, 0], horizon: [cm(tr) * RAD, d / 100, 0, 0], radius: R, near: d / 100};
         frames.set(tr, {key, f});
         return f;
     }
