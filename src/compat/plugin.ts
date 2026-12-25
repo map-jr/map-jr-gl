@@ -23,7 +23,7 @@ class PluginMap extends Map {
     // (A new size of the container does not fire `movestart` and `moveend`, so `state.moving` and `state.idle` do not change; the plugin still hears `resize`, which the engine report fires.)
     protected override fireResize = false;
     override resize() { return Object.getPrototypeOf(Map.prototype).resize.call(this); }
-    protected override observed(_first: boolean) { this.resize(); }
+    protected override observed(first: boolean) { Object.getPrototypeOf(Map.prototype).observed.call(this, first); }
 }
 
 /** A plugin that `plugin()` takes as an object: a control of MapLibre GL JS, as deck.gl `MapboxOverlay` and mapbox-gl-draw are. */

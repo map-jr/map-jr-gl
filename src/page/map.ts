@@ -1877,8 +1877,15 @@ export class Map {
     /** Draws the map again in the next frame. */
     triggerRepaint() { this.post({type: 'repaint'}); }
 
-    /** @internal The container observer calls this; `first` is true for the first call of each observer. The compat entry skips it when the size has not changed, as MapLibre GL JS does. */
-    protected observed(_first: boolean) { this.resize(); }
+    /**
+     * @internal The container observer calls this; `first` is true for the first call of each observer. That call is for the
+     * size that the map has, so it does nothing unless the size or the pixel ratio has changed since the start (#5332).
+     */
+    protected observed(first: boolean) {
+        const {width, height} = this.tr, dpr = this.dpr;
+        if (first) this.measure();
+        if (!first || width !== this.tr.width || height !== this.tr.height || dpr !== this.dpr) this.resize();
+    }
     /** @internal Whether an animation that `easeTo` sent runs now, also before the engine reports its first frame. */
     protected easing() { return this.animating(); }
     /** @internal Whether an animation that `easeTo` sent has not ended in time (the host shows `moving` from the call, before the engine reports). */
