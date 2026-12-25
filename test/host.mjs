@@ -3,7 +3,7 @@ import {launch, browserName, noWorkerWebGLOn, patchWorkersOn, workerRenders, inW
 import {watchdog} from './watchdog.mjs';
 import {guard} from './suite-guard.mjs';
 import {trackMoves} from './worker-moves.mjs';
-import {readdirSync, existsSync} from 'node:fs';
+import {readdirSync, readFileSync, existsSync} from 'node:fs';
 import {PNG} from 'pngjs';
 import pixelmatch from 'pixelmatch';
 import {halvesPNG, rgbaPNG, sdfSheetPNG, solidPNG} from './png.mjs';
@@ -12395,6 +12395,36 @@ for (const form of ['core', 'compat', 'react', 'vue', 'svelte', 'element']) {
         const most = await reach(7), legend = await page.locator('body').textContent();
         check(`examples, harness page: the slider of filter-slider in the ${form} form filters the points, and the legend has each step (#5359)`, all && strong && most && [0, 2, 4, 6].every(n => legend.includes(`from ${n}`)), JSON.stringify({all, strong, most, last: await drawn()}));
     } catch (e) { check(`examples, harness page (#5359): the test run of the ${form} form was completed`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+// The examples story, national-grid and print do what their pages say, in each form that runs (#5321).
+for (const form of ['core', 'compat', 'react', 'vue', 'svelte', 'element']) {
+    const page = await browser.newPage({viewport: {width: 1000, height: 700}, acceptDownloads: true}), errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    const open = async id => {
+        await page.goto(`${origin}/site/examples/run.html?id=${id}&form=${form}`);
+        await page.waitForFunction(id => { const map = window.maps?.[id]; return window.exampleError || (map?.state ? map.state.get().loaded : map?.loaded()); }, id, {timeout: 40000});
+    };
+    try {
+        await page.addInitScript(() => { window.printed = 0; window.print = () => { window.printed++; }; });
+        await open('story');
+        // (Past three paragraphs in one scroll: the map goes to the last place, Hook of Holland.)
+        await page.evaluate(() => [...document.querySelectorAll('p')].at(-1).scrollIntoView());
+        const last = await page.waitForFunction(() => { const map = window.maps.story, [lng, lat] = map.state?.get().view.center ?? map.getCenter().toArray(); return Math.abs(lng - 4.11) < 0.001 && Math.abs(lat - 51.98) < 0.001; }, null, {timeout: 10000}).then(() => true, () => false);
+        check(`examples, harness page: the ${form} form of story moves the map to the last place after a fast scroll (#5321)`, last && !errors.length, errors.join(' | '));
+        await open('national-grid');
+        // The Westertoren: its published position and its published place in the grid, in meters.
+        const at = await page.evaluate(() => { const map = window.maps['national-grid'], {x, y} = map.project([4.88352559, 52.37453253]), box = document.querySelector('canvas').getBoundingClientRect(); return [box.x + x, box.y + y]; });
+        await page.mouse.click(...at);
+        const read = await page.waitForFunction(() => document.body.textContent.match(/x (\d+), y (\d+)/)?.slice(1).map(Number), null, {timeout: 5000}).then(h => h.jsonValue(), () => []);
+        check(`examples, harness page: the ${form} form of national-grid reads the published place of the Westertoren (#5321)`, Math.hypot(read[0] - 120700.723, read[1] - 487525.501) < 15 && !errors.length, `${read} ${errors.join(' | ')}`);
+        await open('print');
+        await page.getByText('Print', {exact: true}).click();
+        const [file] = await Promise.all([page.waitForEvent('download', {timeout: 10000}), page.getByText('Save as an image').click()]);
+        const {width, height, data} = PNG.sync.read(readFileSync(await file.path())), colors = new Set();
+        for (let i = 0; i < data.length; i += 404) colors.add(data.readUInt32BE(i));
+        check(`examples, harness page: the ${form} form of print opens the print dialog and saves the picture of the map (#5321)`, await page.evaluate(() => window.printed) === 1 && file.suggestedFilename() === 'map.png' && width > 0 && height > 0 && colors.size > 20 && !errors.length, `${width}x${height}, ${colors.size} colors ${errors.join(' | ')}`);
+    } catch (e) { check(`examples, harness page (#5321): the test run of the ${form} form was completed`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }
 // The example three draws its model on the map, in each form that runs (#5386). The tower is red, and no part of the style is.
