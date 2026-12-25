@@ -776,6 +776,10 @@ export class Map {
     /** The old canvas of a move to this thread, which shows the last picture of the worker until the new engine has its tiles (see `restart`). */
     private cover?: HTMLCanvasElement;
     private uncover = () => { this.cover?.remove(); this.cover = undefined; this.off('movestart', this.uncover); };
+    /** When `cover` was put there. */
+    private covered = 0;
+    /** New data, a new style or a new feature state shows a second after the move at most: with data in each frame the tiles are never all there, and the old picture would stay (#5380). */
+    private uncoverSoon() { if (this.cover && !this.restarting) setTimeout(this.uncover, this.covered + 1000 - performance.now()); }
     /** A restart for a lost context ran: the next loss before a first frame is an error. A move for a custom layer does not count (#1993). */
     private retried = false;
     private restarting = false;
@@ -834,8 +838,8 @@ export class Map {
             this.uncover();
             // (A move keeps the last picture of the worker over the new canvas until the new engine has the tiles of its
             // view, else the map is blank for about 200 ms; #4960. The picture goes when the camera moves, and after 10 s
-            // at most, for a tile that never comes. With much data the tiles take more than a second, #5380.)
-            if (quiet) { old.before(fresh); old.style.pointerEvents = 'none'; old.removeAttribute('tabindex'); old.ariaHidden = 'true'; this.cover = old; this.on('movestart', this.uncover); setTimeout(this.uncover, 10000); }
+            // at most, for a tile that never comes. With much data the tiles take more than a second, #5380. See `uncoverSoon`.)
+            if (quiet) { old.before(fresh); old.style.pointerEvents = 'none'; old.removeAttribute('tabindex'); old.ariaHidden = 'true'; this.cover = old; this.covered = performance.now(); this.on('movestart', this.uncover); setTimeout(this.uncover, 10000); }
             else old.replaceWith(fresh);
             this.canvas = fresh;
             // (The input listens again at once: a click while the new engine starts is not lost. The constructor binds it for the first start; #4721.)
@@ -2053,6 +2057,7 @@ export class Map {
      */
     private restyle(reload: boolean, reuse = false, source?: string) {
         this.reuse = reuse && this.restyled === this.restyles && (this.reuse || !this.restyleQueued);
+        this.uncoverSoon();
         // As in MapLibre, the loading events come before the data events.
         if (source) this.sourceLoading(source);
         else for (const type of ['styledataloading', 'dataloading']) this.fire(type, {dataType: 'style'});
@@ -2237,6 +2242,7 @@ export class Map {
     private sendFeatureState(source: string, keys: string[]) {
         const states = this.featureStates[source], diff: Record<string, Record<string, unknown> | null> = {};
         for (const k of keys) diff[k] = states[k] ?? null;
+        this.uncoverSoon();
         if (keys.length) this.post({type: 'featureState', source, states: diff});
         return this;
     }
@@ -2278,6 +2284,7 @@ export class Map {
         const keep = Math.max(0, Math.floor(+trail!) || 0), cut = (f: any) => Array.isArray(f?.trail) && f.trail.length > keep ? {...f, trail: keep ? f.trail.slice(-keep) : []} : f;
         if (data && typeof data == 'object') data = (data as any).type === 'FeatureCollection' && Array.isArray((data as any).features) ? {...data, features: (data as any).features.map(cut)} : cut(data);
         if (data == null) delete this.livePoints[source]; else this.livePoints[source] = {data, glide, extrapolate, trail, at};
+        this.uncoverSoon();
         this.post({type: 'live', source, data, glide, extrapolate, trail, at});
     }
     /** @internal The live point that the next animation of `easeTo` aims at in each frame (`follow` with the options of `moveTo`, #4586). */
@@ -2514,6 +2521,7 @@ export class Map {
     private async setGeoJSON(id: string, data: unknown) {
         const call = (this.dataCalls.get(id) ?? 0) + 1;
         this.dataCalls.set(id, call);
+        this.uncoverSoon();
         // (A copy: the source object can be the application's own, from the description, and the map does not change it (#857).)
         // (Copied once: later calls write into the map's copy, so that requests keyed by the source object stay valid.)
         let src = this.rawStyle.sources[id];

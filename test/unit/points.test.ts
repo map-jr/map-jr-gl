@@ -31,6 +31,8 @@ test('a record without a position of two finite numbers is left out, and one war
     try {
         assert.equal(points(records, {lngLat: r => [r.lng as number, r.lat]}).features.length, 2);
         assert.equal(points([null, {}], {lngLat: (r: any) => r?.p}).features.length, 0);
+        // (The text loads on demand, which can take longer than 50 ms on a loaded machine. The time after it is for a second warning.)
+        for (const end = Date.now() + 5000; !warnings.length && Date.now() < end;) await new Promise(r => setTimeout(r, 10));
         await new Promise(r => setTimeout(r, 50));
         assert.deepEqual(warnings, ['[map-jr-gl] E21 points(): the record 1 has no position of two finite numbers, so it is left out. Make "lngLat" return [lng, lat] for each record.']);
     } finally { console.warn = warn; }
