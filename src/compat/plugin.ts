@@ -24,6 +24,8 @@ class PluginMap extends Map {
     protected override fireResize = false;
     override resize() { return Object.getPrototypeOf(Map.prototype).resize.call(this); }
     protected override rested() { this.halt(); }
+    // (`centerElevation` of the description, which needs no `setCenterClampedToGround(false)`.)
+    override setCenterElevation(meters: number | null) { return Object.getPrototypeOf(Map.prototype).setCenterElevation.call(this, meters); }
     protected override observed(first: boolean) { Object.getPrototypeOf(Map.prototype).observed.call(this, first); }
 }
 

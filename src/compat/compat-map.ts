@@ -507,9 +507,10 @@ export class Map extends CoreMap {
      * while the center is clamped to the ground, the ground height replaces it in the next frame, and the call warns once.
      */
     setCenterElevation(elevation: number, eventData?: EventData) {
-        if (this.unclamped) return this.camera(eventData, () => super.setCenterElevation(+elevation));
-        if (__DEV__ && !this.warned.has('elevation')) { this.warned.add('elevation'); console.warn('[map-jr-gl] E897 setCenterElevation(): the map center is clamped to the ground, which replaces the height in the next frame, as in MapLibre GL JS. Call setCenterClampedToGround(false) first.'); }
-        return this;
+        if (__DEV__ && !this.unclamped && !this.warned.has('elevation')) { this.warned.add('elevation'); console.warn('[map-jr-gl] E897 setCenterElevation(): the map center is clamped to the ground, which replaces the height in the next frame, as in MapLibre GL JS. Call setCenterClampedToGround(false) first.'); }
+        if (this.unclamped && !Number.isFinite(+elevation)) return super.setCenterElevation(+elevation);
+        // As in MapLibre GL JS, the call is a jump: it ends a running animation and fires `movestart` and `moveend` (#5449).
+        return this.jumpTo(this.unclamped ? {elevation} : {}, eventData);
     }
     // The debug drawing of MapLibre GL JS (#3075). Its code loads on demand when one of these is first set to true.
     /**

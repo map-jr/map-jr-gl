@@ -100,6 +100,46 @@ export default async function elevationAndHash({page, mode, workerCan}) {
     });
     check('compat: setCenterElevation lasts after setCenterClampedToGround(false), and warns once while the center is clamped',
         JSON.stringify(elevated) === JSON.stringify({clamped: [true, 0, 1], held: [false, 10000, 95], back: [true, 0]}), JSON.stringify(elevated));
+    // As in MapLibre GL JS (served at /ml/), setCenterElevation is a jump: it ends a running easeTo at the zoom of the moment, with
+    // its events, also while the center is clamped to the ground (#5449).
+    const interrupted = await page.evaluate(async mode => {
+        const ml = await import('/ml/maplibre-gl.mjs'), compat = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
+        ml.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+        await Promise.all([['ml', ml, true], ['ml', ml, false], ['compat', compat, true], ['compat', compat, false]].map(async ([name, lib, clamped]) => {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+            const m = new lib.Map({container: el, renderer: mode, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [7, 46], zoom: 3, attributionControl: false}), events = [];
+            await new Promise(r => m.once('load', r));
+            m.setCenterClampedToGround(clamped);
+            await new Promise(r => setTimeout(r, 300));
+            for (const type of ['movestart', 'moveend']) m.on(type, () => events.push(type));
+            m.easeTo({zoom: 9, duration: 3000, easing: t => t});
+            for (const end = performance.now() + 2500; m.getZoom() < 4 && performance.now() < end;) await new Promise(r => setTimeout(r, 10));
+            m.setCenterElevation(100);
+            const at = m.getZoom();
+            await new Promise(r => setTimeout(r, 3300));
+            // (The engine in a worker can be some frames ahead of the camera that the page has at the call.)
+            const end = m.getZoom(), near = name === 'compat' && mode === 'worker' ? end < 8.9 : Math.abs(end - at) < 0.01;
+            out[`${name} ${clamped ? 'clamped' : 'free'}`] = `${events.join()} ${at > 3 && at < 8.9 && near} ${Math.round(m.getCenterElevation())}`;
+            m.remove(); el.remove();
+        }));
+        return out;
+    }, mode);
+    check(`[${mode}] compat: setCenterElevation ends an easeTo at the zoom of the moment, with the center clamped and not, as MapLibre GL JS does (#5449)`,
+        ['clamped', 'free'].every(k => interrupted['compat ' + k] === interrupted['ml ' + k] && interrupted['ml ' + k].startsWith('movestart,moveend,movestart,moveend true')), JSON.stringify(interrupted));
+    // `centerElevation` of the main API also works on a map with `plugins`, whose map is one of the compat entry (#5449).
+    const pluginHeights = await page.evaluate(async renderer => {
+        const {createMap} = await import('/dist/map-jr-gl.js'), {plugin} = await import('/dist/map-jr-gl-maplibre-compat.js');
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+        const host = createMap(el, {renderer, attribution: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, plugins: [plugin(() => () => {})], initialView: {center: [7, 46], zoom: 3}, centerElevation: 2000});
+        const idle = () => new Promise(r => { const off = host.state.subscribe(s => s.idle, v => { if (v) { off(); r(); } }); setTimeout(r, 10000); });
+        await idle();
+        const out = [host._map.getCenterElevation()];
+        host.patch({centerElevation: 500}); await new Promise(r => setTimeout(r, 500));
+        out.push(host._map.getCenterElevation());
+        host.destroy(); el.remove();
+        return out.join();
+    }, mode);
+    check(`[${mode}] centerElevation of the main API gives the center its height on a map with plugins (#5449)`, pluginHeights === '2000,500', pluginHeights);
     // Without terrain the camera does not go below sea level: a pitch above 90 at a center height of 0, or a center below
     // 0, gives a smaller pitch and another zoom with the camera over the same point, as in MapLibre GL JS (#1851).
     const seaLevel = {};
