@@ -353,31 +353,37 @@ export function covering(tr: Transform, minzoom: number, maxzoom: number, tileSi
     // The camera distance in radii, at which the tile of the zoom of the map is wanted.
     const unit = tr.cameraDistance / f.radius, margin = 0.15, edge = [1 + 120 / tr.width, 1 + 120 / tr.height];
     // The lowest and highest ground in view, in meters (the sphere of `frame` is at sea level).
-    const [lo, hi] = tr.groundRange ?? [tr.elevation, tr.elevation], heights = [...new Set([lo, tr.elevation, hi])];
+    const [lo, hi] = tr.groundRange ?? [tr.elevation, tr.elevation], cl = Math.hypot(...f.cam);
+    // (Ground above the camera has no place under the screen, so the highest one here is at most 0.7 of the way up to it.)
+    const heights = [...new Set([lo, tr.elevation, Math.min(hi, Math.max(tr.elevation, tr.elevation * 0.3 + (cl - 1) * EARTH * 0.7))])];
     // The point of the sphere under the camera, in Mercator units: the nearest point of a tile is its point nearest to this one.
-    const cl = Math.hypot(...f.cam), under = [mercX(Math.atan2(f.cam[0], f.cam[2]) / RAD), mercY(clamp(Math.asin(f.cam[1] / cl) / RAD, -85.051129, 85.051129))];
+    const under = [mercX(Math.atan2(f.cam[0], f.cam[2]) / RAD), mercY(clamp(Math.asin(f.cam[1] / cl) / RAD, -85.051129, 85.051129))];
     // The places under nine points of the screen: a tile that has one of them is in view, however large it is.
     const seen: number[][] = [];
-    for (const sx of [0, 0.5, 1]) for (const sy of [0, 0.5, 1]) seen.push(toMerc(tr, sx * tr.width, sy * tr.height));
+    for (const sx of [0, 0.5, 1]) for (const sy of [0, 0.5, 1]) for (const h of heights) seen.push(toMerc(tr, sx * tr.width, sy * tr.height, h));
     // The part of the globe in view is where each of these planes is 0 or more: the horizon and the four edges of the
-    // screen, for points of the unit sphere (the ground is at the height of the center, as in `toMerc`).
-    const up = 1 + tr.elevation / EARTH, rim = [...f.horizon.slice(0, 3), f.horizon[3] * up], planes = [rim, ...[0, 1, 4, 5].map(k => {
-        const v = [0, 1, 2, 3].map(i => (f.m[i * 4 + 3] + (k & 4 ? -1 : 1) * f.m[i * 4 + (k & 1)]) * (i < 3 ? up : 1)), l = Math.hypot(v[0], v[1], v[2]);
-        return v.map(c => c / l);
-    })];
-    /** The places in view where two planes (with normals of length 1) and the sphere meet, in Mercator units. */
-    const meet = (a: number[], b: number[]) => {
+    // screen, for points of the unit sphere, with the ground at each of `heights`: with 3D terrain, ground far below or above
+    // the center is in view at another place than ground at the height of the center (#5267).
+    const cuts = heights.map(h => {
+        const up = 1 + h / EARTH;
+        return [[...f.horizon.slice(0, 3), f.horizon[3] * up], ...[0, 1, 4, 5].map(k => {
+            const v = [0, 1, 2, 3].map(i => (f.m[i * 4 + 3] + (k & 4 ? -1 : 1) * f.m[i * 4 + (k & 1)]) * (i < 3 ? up : 1)), l = Math.hypot(v[0], v[1], v[2]);
+            return v.map(c => c / l);
+        })];
+    });
+    /** The places in view (of one of `cuts`) where two planes (with normals of length 1) and the sphere meet, in Mercator units. */
+    const meet = (planes: number[][], a: number[], b: number[]) => {
         const c = dot(a, b), k = 1 - c * c, u = (b[3] * c - a[3]) / k, v = (a[3] * c - b[3]) / k, p = [0, 1, 2].map(i => a[i] * u + b[i] * v), t = Math.sqrt((1 - dot(p, p)) / k);
         // (`t` is not a number when the line of the two planes misses the sphere.)
         return !(t < Infinity) ? [] : [t, -t].map(t => p.map((v, i) => v + t * (a[(i + 1) % 3] * b[(i + 2) % 3] - a[(i + 2) % 3] * b[(i + 1) % 3])))
             .filter(p => planes.every(e => dot(p, e) + e[3] > -1e-9)).map(p => [mercX(Math.atan2(p[0], p[2]) / RAD), clamp(mercY(Math.asin(clamp(p[1], -1, 1)) / RAD), 0, 1)]);
     };
-    for (const e of planes.slice(1)) seen.push(...meet(e, rim));
+    for (const planes of cuts) for (const e of planes.slice(1)) seen.push(...meet(planes, e, planes[0]));
     // Whether a side of the tile crosses the edge of the part in view. (A side at the edge of the world is no side: the tile goes on to the pole.)
     const crosses = (x: number, y: number, n: number) => [0, 1, 2, 3].some(k => {
         if (k > 1 && (y + k - 2) % n === 0) return false;
         const a = ((x + k) / n - 0.5) * 2 * PI, side = k > 1 ? [0, 1, 0, -sphere(0, (y + k - 2) / n)[1]] : [Math.cos(a), 0, -Math.sin(a), 0];
-        return planes.some(e => meet(side, e).some(([px, py]) => Math.abs((px - (x + 0.5) / n + 1.5) % 1 - 0.5) * n < 0.5 + 1e-6 && Math.abs(py * n - y - 0.5) < 0.5 + 1e-6));
+        return cuts.some(planes => planes.some(e => meet(planes, side, e).some(([px, py]) => Math.abs((px - (x + 0.5) / n + 1.5) % 1 - 0.5) * n < 0.5 + 1e-6 && Math.abs(py * n - y - 0.5) < 0.5 + 1e-6)));
     });
     const has = (x: number, y: number, n: number, p: number[]) => { const px = (p[0] - Math.floor(p[0])) * n, py = p[1] * n; return px >= x && px <= x + 1 && py >= y && py <= y + 1; };
     const visit = (z: number, x: number, y: number) => {

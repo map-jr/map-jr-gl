@@ -192,7 +192,7 @@ test('globe: the ground in view of a very large map has tiles, of a lower zoom f
     }
 });
 
-test('globe: each place of the ground in view has a tile, in wide and tall views at any camera (#5265)', () => {
+test('globe: each place of the ground in view has a tile, in wide and tall views at any camera (#5265), also with ground far below or above the center (#5267)', () => {
     // The view of the issue: the tile 3/4/2 was missing.
     const wide = make([38.6, 37.6], 4.98, 309);
     wide.width = 900; wide.height = 100;
@@ -207,7 +207,9 @@ test('globe: each place of the ground in view has a tile, in wide and tall views
         if (i % 2) tr.padding = [random(0, h * 0.6), random(0, w * 0.4), random(0, h * 0.3), random(0, w * 0.3)];
         if (i % 4 > 1) { tr.elevation = 3000; tr.groundRange = [3000, 3000]; }
         tr.set([random(-180, 180), random(-85, 85)], random(0, 11.5), random(0, 360), i % 3 ? random(0, 85) : 0, i % 5 > 2 ? random(-180, 180) : 0);
-        const at = holes(tr, i % 8 > 3 ? 256 : 512);
+        const size = i % 8 > 3 ? 256 : 512, at = holes(tr, size);
+        tr.groundRange = [tr.elevation - 2000, tr.elevation + 1500];
+        for (const h of [...tr.groundRange, tr.elevation - 700, tr.elevation + 600]) at.push(...holes(tr, size, 16, h));
         if (at.length) bad.push(`${w}x${h} ${tr.lng},${tr.lat} zoom ${tr.zoom} bearing ${tr.bearing} pitch ${tr.pitch} roll ${tr.roll} padding ${tr.padding} elevation ${tr.elevation}: ${at.length} pixels, the first at ${at[0]}`);
     }
     assert.deepEqual(bad, []);
