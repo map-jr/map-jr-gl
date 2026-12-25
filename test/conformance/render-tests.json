@@ -442,7 +442,7 @@
 "fill-translate/function": "match",
 "fill-translate/literal": "match",
 "filter/bearing": "match",
-"filter/distance-from-camera": "near",
+"filter/distance-from-camera": "match",
 "filter/equality": "match",
 "filter/global-state": "match",
 "filter/in": "match",

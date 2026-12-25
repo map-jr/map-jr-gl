@@ -142,12 +142,12 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
                 if (asked.has(key)) continue;
                 const [z, x, y] = key.split('/').map(Number);
                 jobs.push(askTile.call(this, src, {
-                    source: name, proj: this.tr.proj.c ? 'world' : this.tr.proj.name, z, zoom: Math.max(z, Math.floor(this.tr.zoom)), pitch: this.tr.pitch, bearing: this.tr.bearing, x, y, px: 0, py: 0, radius: 0, box: [-1e6, -1e6, -1e6 + 1, -1e6 + 1], geometry: true,
+                    source: name, proj: this.tr.proj.c ? 'world' : this.tr.proj.name, z, zoom: Math.max(z, Math.floor(this.tr.zoom)), x, y, px: 0, py: 0, radius: 0, box: [-1e6, -1e6, -1e6 + 1, -1e6 + 1], geometry: true,
                     sets: [{at, layer: s.layer, sourceLayer: s.sourceLayer, filter: s.filter, also: s.also, radius: 0, ring: s.ring, kind: s.kind}],
                 }));
             }
             for (const t of tiles) jobs.push(askTile.call(this, src, {
-                source: name, proj: this.tr.proj.c ? 'world' : this.tr.proj.name, z: t.z, zoom: Math.max(t.z, Math.floor(this.tr.zoom)), pitch: this.tr.pitch, bearing: this.tr.bearing, x: t.x, y: t.y, px: 0, py: 0, radius: 0, box: shiftBox(t.box, move, t.scale), geometry: c.geometry || exact,
+                source: name, proj: this.tr.proj.c ? 'world' : this.tr.proj.name, z: t.z, zoom: Math.max(t.z, Math.floor(this.tr.zoom)), x: t.x, y: t.y, px: 0, py: 0, radius: 0, box: shiftBox(t.box, move, t.scale), geometry: c.geometry || exact,
                 sets: sets.map(s => ({at: wants.get(s.layer)?.get(`${t.z}/${t.x}/${t.y}`) ?? (wants.has(s.layer) ? [] : undefined), layer: s.layer, sourceLayer: s.sourceLayer, filter: s.filter, also: s.also, radius: s.radius * t.scale, ring: s.ring, kind: s.kind, size: s.size && (s.radius || s.size.scale) ? {...s.size, scale: t.scale * (s.size.scale ?? 1)} : undefined})),
             }));
         }
@@ -187,7 +187,7 @@ function buildings(this: any, src: SourceInfo, c: Extract<Command, {type: 'query
         // (The tiles get the present value of a height in a transition, which they do not know.)
         const q = inTile(asked, t, a => ({a: a.height.dd ? a.s.size!.a : a.height.eval(at(a)), b: a.base.dd ? a.s.size!.b : a.base.eval(at(a)), zoom: at(a)}));
         if (q) jobs.push(askTile.call(this, src, {
-            source, proj: tr.proj.c ? 'world' : tr.proj.name, z: t.z, zoom: t.z < src.maxzoom ? t.z : Math.max(t.z, Math.floor(zoom)), pitch: tr.pitch, bearing: tr.bearing, x: t.x, y: t.y, px: 0, py: 0, radius: 0, ...q, geometry: true,
+            source, proj: tr.proj.c ? 'world' : tr.proj.name, z: t.z, zoom: t.z < src.maxzoom ? t.z : Math.max(t.z, Math.floor(zoom)), x: t.x, y: t.y, px: 0, py: 0, radius: 0, ...q, geometry: true,
         }).then((found: QueriedFeature[]) => (found as FoundFeature[]).filter(f => {
             const g = typed(f, this.states.f[source]), a = asked.find(a => a.s.layer === f.layer)!;
             f.depth = buildingDepth(tr, a.s, f, a.height.eval(at(a), g), a.base.eval(at(a), g), c.box, t);
