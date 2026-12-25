@@ -448,6 +448,8 @@ export class Map {
     protected loadedSources = new Set<string>();
     /** @internal Set by the host: called when what `_sourcesLoaded()` returns can have changed, before the events of the sources. */
     _sourcesChanged?: () => void;
+    /** @internal The host reads the camera when the start has set it again for the projection of the style, which fires no event (#5332). */
+    _cameraSet?: () => void;
     /** @internal Whether each source of the style has loaded its tiles for the view, or its data. */
     _sourcesLoaded(): Record<string, boolean> { return Object.fromEntries(Object.keys(this.rawStyle?.sources ?? {}).map(id => [id, this.loadedSources.has(id)])); }
     private sourceRules = new globalThis.Map<string, {text: string; data: unknown; v: number}>();
@@ -653,6 +655,7 @@ export class Map {
         // (A marker that was added before the style has its place in Mercator: the projection of the style moves it.)
         if (this.tr.proj !== MERCATOR) for (const place of this.overlays) place();
         if (this.removed) { giveBack(); return; }
+        if (!this.restarting) this._cameraSet?.();
         // (A container that was hidden can have a size now. The engine starts with it: at no size it is done at once, and the first view goes before the observer reports the size, #5179.)
         if (this.kept && !this.tr.width && this.container.clientWidth) this.resize();
         // (A change of the style during that step has its own result, which is newer. The engine gets it after its start.)
@@ -778,8 +781,8 @@ export class Map {
     private uncover = () => { this.cover?.remove(); this.cover = undefined; this.off('movestart', this.uncover); };
     /** When `cover` was put there. */
     private covered = 0;
-    /** New data, a new style or a new feature state shows a second after the move at most: with data in each frame the tiles are never all there, and the old picture would stay (#5380). */
-    private uncoverSoon() { if (this.cover && !this.restarting) setTimeout(this.uncover, this.covered + 1000 - performance.now()); }
+    /** A change by the page (data, style, images, feature state) shows a second after the move at most: with data in each frame the tiles are never all there, and the old picture would stay (#5380). */
+    protected uncoverSoon() { if (this.cover) setTimeout(this.uncover, this.covered + 1000 - performance.now()); }
     /** A restart for a lost context ran: the next loss before a first frame is an error. A move for a custom layer does not count (#1993). */
     private retried = false;
     private restarting = false;
@@ -810,7 +813,7 @@ export class Map {
      * Starts the engine again on a new canvas, with the camera, style, images, markers and state that the map has now.
      * This is how the map recovers when the browser takes the WebGL context away, which phones do to save memory.
      */
-    private async restart(main?: boolean, quiet?: boolean) {
+    private async restart(main?: boolean, quiet?: boolean, html?: boolean) {
         if (this.restarting || this.removed) return;
         this.restarting = this.restarted = true;
         if (!quiet) this.retried = true;
@@ -838,8 +841,9 @@ export class Map {
             this.uncover();
             // (A move keeps the last picture of the worker over the new canvas until the new engine has the tiles of its
             // view, else the map is blank for about 200 ms; #4960. The picture goes when the camera moves, and after 10 s
-            // at most, for a tile that never comes. With much data the tiles take more than a second, #5380. See `uncoverSoon`.)
-            if (quiet) { old.before(fresh); old.style.pointerEvents = 'none'; old.removeAttribute('tabindex'); old.ariaHidden = 'true'; this.cover = old; this.covered = performance.now(); this.on('movestart', this.uncover); setTimeout(this.uncover, 10000); }
+            // at most, for a tile that never comes. With much data the tiles take more than a second, #5380. See `uncoverSoon`.
+            // A custom layer, for which the map moves without `html`, shows after a second at most.)
+            if (quiet) { old.before(fresh); old.style.pointerEvents = 'none'; old.removeAttribute('tabindex'); old.ariaHidden = 'true'; this.cover = old; this.covered = performance.now(); this.on('movestart', this.uncover); setTimeout(this.uncover, html ? 10000 : 1000); }
             else old.replaceWith(fresh);
             this.canvas = fresh;
             // (The input listens again at once: a click while the new engine starts is not lost. The constructor binds it for the first start; #4721.)
@@ -849,7 +853,7 @@ export class Map {
             this.resend();
             // The engine got the style without what `restyle` adds: the number of each source (without it the page does not
             // accept the report that a source is loaded), the layers that the page has hidden, and the global state.
-            this.restyle(true);
+            this.restyle(true, false, undefined, true);
             this.atRest = this.eased ? undefined : this.seq;
             this.resumeEase();
             await this.imagesAgain();
@@ -877,7 +881,7 @@ export class Map {
         // task of the caller are in the copy.)
         const until = performance.now() + 10000;
         do await new Promise(r => setTimeout(r, 50)); while (!this.removed && (!this.ready || this.restarting || this.pressed?.size || html && (this.moving || this.reported < this.inputSeq) && performance.now() < until));
-        if (this.renderer === 'worker' && (!html || this.overlays.size)) await this.restart(true, true);
+        if (this.renderer === 'worker' && (!html || this.overlays.size)) await this.restart(true, true, html);
     }
     /** The pointers that are down on the canvas (see `bindInput`). */
     private pressed?: globalThis.Map<number, unknown>;
@@ -1987,7 +1991,7 @@ export class Map {
         import('./video.ts').then(m => {
             if (this.removed) return;
             (this.videos = new m.Videos(() => this.removed ? {} : this.rawStyle?.sources ?? {}, spec => baseOf(spec, this.styleBase)!,
-                (source, image) => this.ready ? this.post({type: 'frame', source, image}, [image]) : image.close(),
+                (source, image) => { this.uncoverSoon(); if (this.ready) this.post({type: 'frame', source, image}, [image]); else image.close(); },
                 error => this.fire('error', {error}), fn => this.editStyle(fn))).sync();
         }, error => this.fire('error', {error}));
     }
@@ -2053,11 +2057,11 @@ export class Map {
     /**
      * `reuse`: the style has not changed, and the engine needs it again (a new engine after a fall back). It is used only
      * when no other change waits or is being resolved. `source`: the change is a new source with this id, whose events fire
-     * in place of those of the style, as in MapLibre GL JS.
+     * in place of those of the style, as in MapLibre GL JS. `again`: `restart` sends the style that the map has.
      */
-    private restyle(reload: boolean, reuse = false, source?: string) {
+    private restyle(reload: boolean, reuse = false, source?: string, again?: boolean) {
         this.reuse = reuse && this.restyled === this.restyles && (this.reuse || !this.restyleQueued);
-        this.uncoverSoon();
+        if (!again) this.uncoverSoon();
         // As in MapLibre, the loading events come before the data events.
         if (source) this.sourceLoading(source);
         else for (const type of ['styledataloading', 'dataloading']) this.fire(type, {dataType: 'style'});
@@ -2833,6 +2837,7 @@ export class Map {
         // Stretch ranges and the content box are given in the source image's pixels; the stored copy may be another size.
         const k = sourceWidth ? w / sourceWidth : 1, scale = (v?: number[]) => v?.map(n => n * k);
         if (added) { this.imageNames.add(name); this.imageInputs.set(name, [source, options]); }
+        if (!this.restarting) this.uncoverSoon();
         this.post({type: 'image', name, w, h, width, height, data, stretchX: options.stretchX?.map(r => scale(r) as [number, number]), stretchY: options.stretchY?.map(r => scale(r) as [number, number]),
             content: scale(options.content) as [number, number, number, number] | undefined, textFitWidth: options.textFitWidth, textFitHeight: options.textFitHeight, sdf: options.sdf, update, fromRender: this.fromRender || undefined}, [data.buffer]);
         return this;

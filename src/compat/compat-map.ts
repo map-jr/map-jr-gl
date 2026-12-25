@@ -1734,7 +1734,7 @@ export class Map extends CoreMap {
         for (const [key, a] of this.sourceAnswers) if (a.sourceId === sourceId) this.sourceAnswers.delete(key);
     }
     /** Loads the tiles of a source again, for example after the data behind its URL changed. */
-    refreshTiles(sourceId: string) { this.forget(sourceId); this.forgetSource(sourceId); this.unloaded(sourceId); this.post({type: 'refresh', source: sourceId}); return this; }
+    refreshTiles(sourceId: string) { this.uncoverSoon(); this.forget(sourceId); this.forgetSource(sourceId); this.unloaded(sourceId); this.post({type: 'refresh', source: sourceId}); return this; }
     private keep(key: string, found: QueriedFeature[], turn: number, sets: {source?: string}[]) {
         if (turn !== this.turn) return;
         this.answers.delete(key);

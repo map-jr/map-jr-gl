@@ -1490,6 +1490,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         state.set({view, moving, idle});
         now.onViewChange?.(copy);
     };
+    map._cameraSet = () => moved(state.get().moving);
     map.on('movestart', () => { early = false; fresh = true; moved(true); });
     map.on('move', () => moved(true));
     map.on('moveend', () => { early = false; moved(false); });
