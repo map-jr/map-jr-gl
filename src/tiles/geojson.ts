@@ -320,18 +320,21 @@ function lengths(r: Float64Array): Float64Array {
     return out;
 }
 
-/** Clips a polygon ring to a rectangle (Sutherland-Hodgman). */
+/**
+ * Clips a polygon ring to a rectangle (Sutherland-Hodgman). The ring still starts at its first point, or at the first one
+ * after it that is left, as in geojson-vt: the dashes of a line and the image on the walls of a building start there (#5274).
+ */
 function clipRing(pts: number[], lo: number, hi: number): number[] {
     for (const [axis, bound, keepBelow] of [[0, lo, false], [0, hi, true], [1, lo, false], [1, hi, true]] as const) {
         const out: number[] = [], n = pts.length / 2;
         const inside = (i: number) => keepBelow ? pts[i * 2 + axis] <= bound : pts[i * 2 + axis] >= bound;
-        for (let i = 0, j = n - 1; i < n; j = i++) {
-            const a = inside(j), b = inside(i);
-            if (a !== b) {
+        for (let j = 0; j < n; j++) {
+            const i = (j + 1) % n, a = inside(j);
+            if (a) out.push(pts[j * 2], pts[j * 2 + 1]);
+            if (a !== inside(i)) {
                 const t = (bound - pts[j * 2 + axis]) / (pts[i * 2 + axis] - pts[j * 2 + axis]);
                 out.push(pts[j * 2] + (pts[i * 2] - pts[j * 2]) * t, pts[j * 2 + 1] + (pts[i * 2 + 1] - pts[j * 2 + 1]) * t);
             }
-            if (b) out.push(pts[i * 2], pts[i * 2 + 1]);
         }
         pts = out;
         if (!pts.length) break;

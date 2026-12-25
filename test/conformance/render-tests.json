@@ -692,7 +692,7 @@
 "is-supported-script/filter": "near",
 "is-supported-script/layout": "near",
 "light/ambient-color/literal": "match",
-"light/ambient-color/pattern": "differ",
+"light/ambient-color/pattern": "match",
 "light/anchor/default": "match",
 "light/anchor/function": "match",
 "light/anchor/global-state": "match",
