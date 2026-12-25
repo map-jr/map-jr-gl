@@ -14012,6 +14012,40 @@ for (const renderer of renderers) {
     } catch (e) { check(`[${renderer}] the text-font stack was checked`, false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }
 }
+// A builder made a story map (#5321): printing, a finger on a map without `dragPan`, the Tab key, and a move to the same view.
+for (const renderer of renderers) {
+    const phone = await browser.newContext({viewport: {width: 390, height: 700}, ...cdpTouch && {hasTouch: true}}), page = await phone.newPage();
+    try {
+        await page.route('**/story.html', r => r.fulfill({contentType: 'text/html', body: '<!doctype html><body style="margin:0;height:3000px"></body>'}));
+        await page.goto(`${origin}/story.html`);
+        await page.evaluate(async renderer => {
+            const lib = await import('/dist/map-jr-gl.js'), controls = await import('/dist/controls.js'), compat = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#00aa00'}}]};
+            window.s = {lib, controls, compat, style, async make(more = {}) {
+                s.host?.destroy();
+                document.body.replaceChildren();
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:relative;width:390px;height:400px'}));
+                s.host = lib.createMap(el, {style, renderer, initialView: {center: [10, 20], zoom: 3}, ...more});
+                await s.host.once('idle');
+                return s.host;
+            }};
+        }, renderer);
+        // The browser clears the drawing buffer after a frame, and some print that buffer. The map draws in the task of `beforeprint`.
+        if (renderer === 'main') {
+            const print = await page.evaluate(async () => {
+                const host = await s.make(), canvas = host._map.getCanvas();
+                const pixel = () => { const c = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d'); c.drawImage(canvas, 9, 9, 1, 1, 0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data].join(); };
+                await new Promise(r => setTimeout(r, 500));
+                const before = pixel();
+                await new Promise(r => setTimeout(r, 100));
+                dispatchEvent(new Event('beforeprint'));
+                return {before, printed: pixel()};
+            });
+            check('[main] a map draws its frame again in the task that prints the page (#5321)', print.printed === '0,170,0,255', JSON.stringify(print));
+        }
+    } catch (e) { check(`[${renderer}] the checks of a story map were completed (#5321)`, false, String(e.message).split('\n')[0]); }
+    finally { await phone.close(); }
+}
 // (Chromium on 2026-11-19 printed 158 results with RENDERER=main and 94 with RENDERER=worker.)
 tally((renderers.includes('main') ? 150 : 0) + (renderers.includes('worker') ? 89 : 0));
 await browser.close();

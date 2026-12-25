@@ -1085,7 +1085,11 @@ export class Map {
         try { engine = new Engine(canvas, options, backends, e => this.onEngineEvent(e)); } catch (cause) { throw this.cannotShow(cause as Error); }
         this.send = c => engine.command(c);
         this.renderer = 'main';
+        addEventListener('beforeprint', this.print);
+        this.cleanup.push(() => removeEventListener('beforeprint', this.print));
     }
+    /** The browser clears the drawing buffer of this thread after each frame, and can print that buffer: a frame is drawn in the task that prints. */
+    private print = () => { if (this.renderer === 'main' && this.drew) this.post({type: 'repaint', now: true}); };
 
     private unavailable?: HTMLElement;
     /**

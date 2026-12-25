@@ -96,7 +96,7 @@ export type Command =
     /** Features that style layers draw, in a rectangle of the screen. Each set is one style layer (its radius is in pixels). */
     | {type: 'queryRendered'; id: number; box: [number, number, number, number]; sets: (QuerySet & {source: string})[]; geometry?: boolean}
     | {type: 'elevation'; id: number; lng: number; lat: number; source?: string; zoom?: number}
-    | {type: 'repaint'}
+    | {type: 'repaint'; /** Draws in this task, for a print of the page. */ now?: boolean}
     /**
      * The page is hidden and waits for nothing (`on`): an engine that has reported `idle` since the last change of its camera or
      * its style draws no frame for new data (see `rest`). Without `on`, it draws its latest state (#4915).
@@ -1713,7 +1713,9 @@ export class Engine {
                 // (The code is in the part of the queries, which the tile workers do not need for it.)
                 part('query').then(m => m.queryElevation.call(this, c)).then(value => this.emit({type: 'result', id: c.id, value}), err => this.emit({type: 'result', id: c.id, error: String(err.message)}));
                 return;
-            case 'repaint': break;
+            case 'repaint':
+                if (c.now) { this.inResize = true; try { this.frame(); } finally { this.inResize = false; } }
+                break;
             // (A frame that a paused engine did not draw is drawn now, once for all the changes.)
             case 'pause': this.paused = c.on; if (this.wants !== this.served) this.repaint(); return;
             case 'animations': case 'live': case 'follow': case 'pins':
