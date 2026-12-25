@@ -152,3 +152,22 @@ test('line-offset: the server renderer moves each segment of a ring with a sharp
         }
     }
 });
+
+test('line-offset: a query finds each part of a star, whose corners turn up to 160 degrees, where it is drawn (#5319)', () => {
+    // A star with 8 points in a tile of zoom 14, 8 tile units to a pixel, with a line of 6 pixels.
+    const star = Array.from({length: 17}, (_, i) => [i % 16 * Math.PI / 8, i % 2 ? 550 : 1700]).map(([a, r]) => [Math.round(2048 + Math.cos(a) * r), Math.round(2048 + Math.sin(a) * r)]);
+    // (An offset of 30 pixels too, which moves the corners past the pairs near them.)
+    for (const type of [2, 3] as const) for (const offset of [14, -14, 30, -30]) {
+        const d = offset * 8, find = (px: number, py: number, zoom = 14) => queryTile(tile(type, star), {source: 's', z: 14, zoom, x: 0, y: 0, px, py, radius: 0,
+            sets: [{layer: 'l', sourceLayer: 'road', radius: 0, ring: true, size: {line: true, a: 6, b: 0, o: offset, zoom, scale: 8}}]}).length;
+        const drawn = pairs(type, star, {'line-offset': 10}).map(v => [v.x + v.ox * d, v.y + v.oy * d]);
+        let missed = 0, parts = 0;
+        for (let i = 0; i + 3 < drawn.length; i += 2) for (let t = 0.1; t < 1; t += 0.2) {
+            const [a, b] = [i, i + 2].map(j => [(drawn[j][0] + drawn[j + 1][0]) / 2, (drawn[j][1] + drawn[j + 1][1]) / 2]);
+            parts++;
+            if (!find(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)) missed++;
+        }
+        assert.ok(parts > 100 && !missed, `type ${type}, offset ${offset}: ${missed} of ${parts} places of the line are not found`);
+        assert.equal(find(2048, 2048), 0, `type ${type}, offset ${offset}: the middle of the star has no line`);
+    }
+});
