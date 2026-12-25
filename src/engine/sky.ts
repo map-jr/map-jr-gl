@@ -4,6 +4,7 @@
 // (`skyValues` is in gl.ts: the halo of the globe needs it without this part. The mesh of 3D terrain draws the fog in its
 // own shader, with the values of `setFog`: see terrain.ts.)
 import {EXTENT, clamp} from '../geo/geo.ts';
+import {skyHorizon} from '../geo/sky-horizon.ts';
 import {SHADERS, VS_COMMON, screenToTile, skyValues, type Scene, type Uniforms} from './gl.ts';
 
 // The sky (the `sky` of the style): a quad over the screen. u_sky has the distance of the horizon line in device
@@ -128,11 +129,8 @@ export function drawSky(this: any, s: Scene) {
     const tr = s.tr, g = s.globe;
     if (!s.sky) return;
     const v = skyValues(s.sky, tr.zoom, tr.pitch), gl = this.gl, k = this.canvas.height / tr.height;
-    // (The horizon is above the map center along the up of the camera, which the roll turns: `horizon()`, or in Mercator a pixel under
-    // the line where the ground meets the far plane, when that is higher, as `getMercatorSkyHorizon` of MapLibre GL JS has it: #5211.)
-    const r = tr.roll * Math.PI / 180, nx = -Math.sin(r), ny = Math.cos(r), p = tr.pitch * Math.PI / 180, d = tr.cameraDistance;
-    const up = d * Math.cos(p) + (tr.elevation - Math.min(0, tr.elevation, tr.lowUnder ?? 0)) * tr.pixelsPerMetre;
-    const hz = Math.max(tr.horizon(), !g && Math.sin(p) > 1e-6 && up > 0 ? d * (Math.cos(p) - up / tr.farZ()) / Math.sin(p) - 1 : -Infinity);
+    // (The line is above the map center along the up of the camera, which the roll turns.)
+    const r = tr.roll * Math.PI / 180, nx = -Math.sin(r), ny = Math.cos(r), hz = g ? tr.horizon() : skyHorizon(tr);
     const line = [((tr.cx + hz * nx) * nx + (tr.height - tr.cy + hz * ny) * ny) * k, nx, ny];
     // (Space and its stars are behind the sky: the sky is drawn over them. In Mercator they are above the line, #4458.)
     s.spaceCode?.drawSpace.call(this, s, v, line);
