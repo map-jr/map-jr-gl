@@ -1060,7 +1060,7 @@ const map = createMap('map', {
 await map.once('idle');
 ```
 
-`once('load')` also works on a map that has loaded already.
+`once('load')` resolves immediately on a map that has loaded, and `once('idle')` on a map that is idle.
 
 ## `container`
 
