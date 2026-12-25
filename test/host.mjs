@@ -14059,6 +14059,13 @@ for (const renderer of renderers) {
             check(`[${renderer}] with dragPan off, one finger scrolls the page and two fingers zoom the map; with it on, one finger moves the map (#5321)`,
                 out.off.one.scroll > 50 && Math.abs(out.off.one.lat - 20) < 0.01 && out.off.two.zoom > 4 && out.on.one.scroll === 0 && out.on.one.lat < 15 && out.on.two.zoom > 4, JSON.stringify(out));
         } else skip(`[${renderer}] with dragPan off, one finger scrolls the page (#5321)`, noCDP);
+        const tab = await page.evaluate(async () => {
+            const out = [], host = await s.make({interactive: false}), stop = () => out.push(host._map.getCanvas().tabIndex);
+            stop(); host.update({style: s.style, interactive: true}); stop(); host.update({style: s.style, interactive: false}); stop();
+            for (const interactive of [true, false]) { const el = document.body.appendChild(document.createElement('div')), m = new s.compat.Map({container: el, style: s.style, interactive}); out.push(m.getCanvas().tabIndex); m.remove(); el.remove(); }
+            return out.join();
+        });
+        check(`[${renderer}] a map with interactive: false is not a stop of the Tab key, in both entries, as in MapLibre GL JS (#5321)`, tab === '-1,0,-1,0,-1', tab);
     } catch (e) { check(`[${renderer}] the checks of a story map were completed (#5321)`, false, String(e.message).split('\n')[0]); }
     finally { await phone.close(); }
 }

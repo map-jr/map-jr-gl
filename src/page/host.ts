@@ -1289,6 +1289,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         let on = false;
         for (const k of GESTURES) { const x = flags[k] !== false; on ||= x; map[k][x ? 'enable' : 'disable'](); }
         for (const c of cls(map, 'interactive').split(' ')) canvas.classList.toggle(c, on);
+        canvas.tabIndex = on ? 0 : -1;
     };
     const cooperate = (on: boolean) => {
         cooperating = on;
