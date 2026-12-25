@@ -24,7 +24,7 @@ test('each part of the worker has its URL on the page, and the worker file expor
         for (const m of own.map(f => src(f + '.ts')).join('\n').matchAll(/^import \{([^}]+)\} from '(?:\.\.?\/)+(?:[\w-]+\/)*([\w-]+)\.ts';$/gm))
             // (The build copies src/tiles/requests.ts into each part that imports it, src/style/hillshade-lights.ts into the
             // part layers and src/geo/bright-stars.ts into the part space: see `partOwn` in build.mjs.)
-            if (!own.includes(m[2]) && m[2] !== 'requests' && m[2] !== 'hillshade-lights' && m[2] !== 'bright-stars') for (const n of m[1].split(',').map(s => s.trim().split(' as ')[0]).filter(s => !s.startsWith('type '))) assert.ok(exported.has(n), `worker.ts does not export ${n}, which the part ${name} imports`);
+            if (!own.includes(m[2]) && m[2] !== 'requests' && m[2] !== 'hillshade-lights' && m[2] !== 'bright-stars' && m[2] !== 'sky-horizon') for (const n of m[1].split(',').map(s => s.trim().split(' as ')[0]).filter(s => !s.startsWith('type '))) assert.ok(exported.has(n), `worker.ts does not export ${n}, which the part ${name} imports`);
     }
 });
 

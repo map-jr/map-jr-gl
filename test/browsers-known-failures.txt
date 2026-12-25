@@ -6,7 +6,6 @@
 # Remove a line when its check passes where the line says. Do not add a line to hide a new fault: file the issue first.
 chromium@darwin [worker] | follow: the keys + and - and Shift with an arrow, a drag of the compas | #4930
 chromium@darwin [worker] | with a light render listener, a frame whose report goes after the next | #4930
-chromium@darwin | follow with duration and zoom eases from 200 km to a moving point with | #4930
 chromium@darwin | maplibre-compat (worker): while the page repaints in each frame, the w | #4930
 firefox@darwin [main] | on the globe a large icon on the ground far from the center is drawn on | #4923
 firefox@darwin | a circle behind the centre of a pitched map is smaller, and circle-pit | #4923
