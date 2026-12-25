@@ -407,7 +407,10 @@ export function covering(tr: Transform, minzoom: number, maxzoom: number, tileSi
         for (let i = 0; i < 4; i++) visit(z + 1, x * 2 + (i & 1), y * 2 + (i >> 1));
     };
     visit(0, 0, 0);
-    return out.sort((a, b) => a.near - b.near).slice(0, cap).map(({near: _, ...t}) => t);
+    // (In the change to Mercator a tile is on the copy of the world nearest to the center, because the shader mixes in its
+    // place on the flat map: next to the antimeridian the tiles of the other side were a world away, #5306.)
+    const copy = (t: TileID) => tr.globeness < 1 ? Math.round(tr.mx - (t.x + 0.5) / 2 ** t.z) : 0;
+    return out.sort((a, b) => a.near - b.near).slice(0, cap).map(({near: _, ...t}) => ({...t, w: copy(t)}));
 }
 
 /**

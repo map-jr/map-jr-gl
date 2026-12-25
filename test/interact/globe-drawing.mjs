@@ -40,4 +40,14 @@ export default async function globeDrawing({page, mode}) {
         for (const pitch of [0, 60]) roofs.push(await pair(page, mode, {center, zoom: 15, pitch, bearing: 20, sources: {s: squareAt(center, 0.5)}, layers: building, color: [186, 156, 127]}));
         check(`[${mode}] the globe: a building has the color of MapLibre GL JS (#5311)`, roofs.every(r => r.ml > 80000 && r.off === 0), JSON.stringify(roofs));
     }
+    // A `fill` of the world covers the ground.
+    const world = maxzoom => ({type: 'geojson', maxzoom, data: {type: 'Polygon', coordinates: [[[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]]]}});
+    const field = [{id: 'bg', type: 'background', paint: {'background-color': '#f0f'}}, {id: 'field', type: 'fill', source: 'w', paint: {'fill-color': '#4a8f4a'}}], green = [0x4a, 0x8f, 0x4a];
+    // #5306: next to the antimeridian, both sides are drawn while the projection changes to Mercator.
+    {
+        const mixed = ['interpolate', ['linear'], ['zoom'], 0, 'mercator', 30, 'vertical-perspective'], sides = [];
+        for (const [zoom, lng, projection] of [[14, -179.9999, mixed], [11.5, 179.9999, 'globe']])
+            sides.push(await pair(page, mode, {center: [lng, 0.001], zoom, projection, sources: {w: world(18)}, layers: field, color: green}));
+        check(`[${mode}] the globe: a fill is drawn on both sides of the antimeridian during the change to Mercator (#5306)`, sides.every(r => r.ml === 90000 && r.mjr === 90000), JSON.stringify(sides));
+    }
 }
