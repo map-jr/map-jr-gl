@@ -279,6 +279,15 @@ try {
         await page.close();
     }
     {
+        // A policy that blocks `style` attributes: the image of 256 px fits a window of 200 px (#5365).
+        const page = await browser.newPage({viewport: {width: 200, height: 400}});
+        await page.route(origin + '/image', async r => { const res = await r.fetch(); await r.fulfill({response: res, headers: {...res.headers(), 'content-security-policy': "style-src 'self'"}}); });
+        await page.goto(origin + '/image');
+        const box = await page.locator('figure.map-jr-image img').boundingBox();
+        check('MapJrImage browser: the image fits its box under the policy style-src \'self\' (#5365)', !!box && box.width <= 200 && box.width > 150 && Math.abs(box.width - box.height) < 1, JSON.stringify(box));
+        await page.close();
+    }
+    {
         // The page of the server render reaches a server whose storage does not have its image: another instance, or the same server
         // after a restart with the storage in memory (#3458). The page comes from the server of the render, and a second server, whose
         // storage is empty, answers the requests of /_map-jr/. The <img> of hydration fails, and the component draws the map in its place.

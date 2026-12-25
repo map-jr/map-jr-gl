@@ -187,6 +187,13 @@ try {
         const sizes = await p.evaluate(() => ['a', 'b'].map(id => { const c = document.querySelector(`#${id} canvas`)?.getBoundingClientRect(); return c && [c.width, c.height].map(Math.round).join('x'); }));
         check(`browser: a server-rendered map has the size of its box under the policy ${CSP[path]} (#5365)`, sizes.join() === '600x200,300x200' && !problems.length, JSON.stringify({sizes, problems: problems.slice(0, 3)}));
         await p.close();
+        if (path !== '/csp-nonce') continue;
+        // With the nonce, the server HTML has no `style` attribute of its own, and the first view has its size with no script.
+        const still = await browser.newPage({viewport: {width: 900, height: 600}, javaScriptEnabled: false});
+        await still.goto(origin + path);
+        const box = await still.locator('#a svg[data-map-jr-ssr]').boundingBox(), html = await still.locator('#a').innerHTML();
+        check('server: with a nonce, the first view has the size of its box before the script runs, and the HTML has no style attribute (#5365)', box?.width === 600 && box.height === 200 && !/ style="/.test(html), JSON.stringify({box, styles: html.match(/ style="[^"]*"/g)?.slice(0, 3)}));
+        await still.close();
     }
 
     page = await browser.newPage({viewport: {width: 900, height: 600}});
