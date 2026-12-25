@@ -12625,8 +12625,8 @@ for (const mode of renderers) {
     } catch (e) { check('the heights with a noisy canvas were compared', false, String(e.message).split('\n')[0]); }
 }
 // A change after a pause reaches the screen (#429). WebKit did not show the one frame that a map drew after a pause, so
-// the engine draws one more frame then. Two maps are on the page, as in the report. The count of renders checks this in
-// every browser, and the picture checks it in WebKit.
+// the engine draws one more frame then in WebKit (#5384). Two maps are on the page, as in the report. The count of renders
+// checks this in WebKit, and the picture checks it in every browser.
 for (const renderer of ['worker', 'main']) {
     const page = await browser.newPage({viewport: {width: 400, height: 300}});
     try {
@@ -12652,7 +12652,7 @@ for (const renderer of ['worker', 'main']) {
             px = await page.evaluate(async b64 => { const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode(); const c = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(1, 1) : Object.assign(document.createElement('canvas'), {width: 1, height: 1})).getContext('2d'); c.drawImage(img, 0, 0); return [...c.getImageData(0, 0, 1, 1).data]; }, b64);
             if (!(px[1] > 200 && px[0] < 50)) await new Promise(r => setTimeout(r, 250));
         }
-        check(`[${renderer}] a change of the style after a pause reaches the screen, with two maps on the page (#429)`, renders >= 2 && px[1] > 200 && px[0] < 50, JSON.stringify({renders, px}));
+        check(`[${renderer}] a change of the style after a pause reaches the screen, with two maps on the page (#429)`, renders >= (browserName === 'webkit' ? 2 : 1) && px[1] > 200 && px[0] < 50, JSON.stringify({renders, px}));
     } catch (e) { check(`[${renderer}] the change after a pause was checked`, false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }
 }
@@ -12683,6 +12683,40 @@ for (const renderer of ['worker', 'main']) {
         });
         check('a map at rest stops drawing when the frames of the page come more than 100 ms apart (#971)', renders <= 1, JSON.stringify({renders}));
     } catch (e) { check('the frames of a map at rest with slow page frames were counted', false, String(e.message).split('\n')[0]); }
+    finally { await page.close(); }
+}
+// `setData` of a GeoJSON source draws one frame, when its tile is there (#5384). A frame that drew the old picture again came
+// before it, and where the frames came more than 100 ms apart, a repeat came after it, so a slow drag that sets data drew
+// up to four frames for each move. (WebKit keeps the repeat, #429.) The view is inside one tile. (The first
+// call can draw a second frame, and so can a slow page: the check counts the frames of 8 calls, which were 16 or more.)
+for (const renderer of ['worker', 'main']) {
+    const page = await browser.newPage({viewport: {width: 400, height: 300}});
+    try {
+        await page.goto(`${origin}/bench`);
+        const r = await page.evaluate(async renderer => {
+            const lib = await import('/dist/map-jr-gl.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px'}));
+            const data = n => ({type: 'FeatureCollection', features: [{type: 'Feature', properties: {n}, geometry: {type: 'Point', coordinates: [11 + n / 10, 11]}}]});
+            const spec = n => ({style: {version: 8, sources: {p: {type: 'geojson', data: data(n)}}, layers: [{id: 'p', type: 'circle', source: 'p', paint: {'circle-radius': 9}}]}, initialView: {center: [11.25, 11.2], zoom: 4}, renderer, attribution: false});
+            const map = lib.createMap(el, spec(0));
+            await map.once('idle'); await wait(1000);
+            const renders = [], found = [];
+            let n = 0;
+            map.listen('render', () => n++);
+            for (let i = 1; i <= 8; i++) {
+                n = 0;
+                const idle = map.once('idle');
+                map._map.getSource('p').setData(data(i));
+                await idle;
+                await wait(150);
+                renders.push(n);
+                found.push((await map.queryFeatures())[0]?.properties.n);
+            }
+            map.destroy();
+            return {renders, found};
+        }, renderer);
+        check(`[${renderer}] setData of a GeoJSON source draws one frame (#5384)`, r.renders.every(n => n >= 1) && r.renders.reduce((a, b) => a + b) <= (browserName === 'webkit' ? 24 : 12) && r.found.join() === '1,2,3,4,5,6,7,8', JSON.stringify(r));
+    } catch (e) { check(`[${renderer}] the frames for new data were counted (#5384)`, false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }
 }
 // The worker renderer asks its engine each second for 5 s after the start whether it still draws (`ping`, for Safari;

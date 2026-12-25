@@ -250,6 +250,8 @@ const raf: (cb: () => void) => unknown = globalThis.requestAnimationFrame
 /** The commands that give the map new data or pixels, and `many`, whose commands come one by one: they wake no engine that rests on a hidden page (see `rest`). */
 const DATA = /^(geojson|live|animations|featureState|image|frame|repaint|resourceResult|many)$/;
 const MAX_TILES = 160;
+/** Whether a frame after a pause is drawn twice (WebKit; see `lastFrameAt` in `frame`). */
+const REPEATS = !/(Chrome|Firefox)\//.test(globalThis.navigator?.userAgent ?? '');
 /** The keys of feature state whose change a source remembers, for the tiles that are built for them later (see `rebuildState`). */
 const STATE_LOG = 256;
 /** How long the zoom must be still before new contour tiles are made, in milliseconds. */
@@ -1259,6 +1261,16 @@ export class Engine {
         }
     }
 
+    /** Starts to build the tiles of a source that the last frame drew from its new data. Returns whether one is being built, which asks for a frame at its end. */
+    private buildNow(source: string) {
+        let some = false;
+        for (const [key, t] of this.tiles) if (key.startsWith(source + '|') && t.state === 'ok' && t.used >= this.frameNo - 1) { this.renew(source, key.slice(source.length + 1), t); some ||= !!t.rebuilding; }
+        // (The page hears that the source loads, as from a frame, so that the frame with the new tiles tells it that the source has loaded.)
+        const v = some && (this.versions[source] ?? 0);
+        if (v !== false && this.sourceLoaded.get(source) !== v * 2) { this.sourceLoaded.set(source, v * 2); this.emit({type: 'source', source, loaded: false, v}); }
+        return some;
+    }
+
     /**
      * Loads the sprite of the style: one sheet (a URL), or several sheets with ids (a list, as text). The icons of a
      * sheet with an id other than `default` have the names `id:name`. Several sheets are put into one image.
@@ -1669,6 +1681,8 @@ export class Engine {
                 const bytes = c.bytes, packed = bytes ? () => bytes : packGeoJSON(c.data);
                 Promise.resolve(this.backends[this.geoHome(c.source)].setGeoJSON(c.source, c.data, this.style.sources[c.source]?.options, this.style.sources[c.source]?.maxzoom, packed)).then(done, done);
                 this.newData(c.source);
+                // (The tiles in view are built now, and the frame comes when one of them is there: a frame now would draw the old picture again, #5384.)
+                if (this.buildNow(c.source)) return;
                 break;
             }
             case 'featureState':
@@ -3281,7 +3295,8 @@ export class Engine {
         // with no error and no lost context. A frame that comes after a pause is therefore followed by one more frame.
         // (That one more frame asks for no other: where frames come more than 100 ms apart, a slow device or WebGL in
         // software, each would ask for the next, and a map at rest would draw without end; #971.)
-        if (began - this.lastFrameAt > 100 && !skipPre) this.extraFrame();
+        // (Chromium and Firefox show each frame: there the second one doubled the frames of a slow drag that sets data, #5384.)
+        if (REPEATS && began - this.lastFrameAt > 100 && !skipPre) this.extraFrame();
         this.lastFrameAt = began;
         this.wasIdle = idle && !moved;
         const st = this.stats, end = performance.now();
