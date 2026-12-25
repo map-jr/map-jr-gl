@@ -10,6 +10,9 @@ const FIXED = [-74.0065, 40.7085] as const;
 const places = [[-74.0134, 40.7033], [-74.009, 40.7061]];
 const pins = points(places, {lngLat: p => p, properties: () => ({color: '#d6453d'})});
 
+// The error of a failed request has `status` and `url`, and a callback that takes an `Error` fits (#5425).
+export const failing: MapDescription[] = [{style: '', onError: e => console.log(e.status?.toFixed(), e.url?.length, e.message)}, {style: '', onError: (e: Error) => console.log(e.message)}];
+
 const description: MapDescription = {
     style: 'https://demotiles.maplibre.org/style.json',
     initialView: {center: NYC, zoom: 13.6},

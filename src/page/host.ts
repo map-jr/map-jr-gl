@@ -512,7 +512,7 @@ export interface MapDescription extends MapSetup {
      * The second argument is an object: its `sourceId` names the source when the error belongs to a source (a tile, TileJSON,
      * GeoJSON URL, PMTiles archive or image that failed to load), and it has no `sourceId` otherwise.
      */
-    onError?: ((error: Error, info: MapErrorInfo) => void) | null;
+    onError?: ((error: MapError, info: MapErrorInfo) => void) | null;
     /**
      * The smallest zoom level of the map. It limits gestures, `view` and `moveTo`.
      * @default -2
@@ -785,6 +785,13 @@ export interface MapTouchEvent<T extends string = string> extends MapPointerEven
 export interface MapPressFeatures {
     /** The features of `interactiveLayers` under the press, the top one first, as `onClick` has them. The map waits for them for up to 300 ms before it starts a drag, and the list is empty when they take longer. */
     features: RenderedFeature[];
+}
+/** The error that `onError` receives. */
+export interface MapError extends Error {
+    /** For a failed request: the HTTP status, or 0 when no answer came, for example without a network. */
+    status?: number;
+    /** For a failed request: its URL. */
+    url?: string;
 }
 /** The second argument of `onError`: `sourceId` names the source when the error belongs to a source, and is absent otherwise. */
 export interface MapErrorInfo {

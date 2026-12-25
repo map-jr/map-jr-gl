@@ -229,7 +229,7 @@ With `startOnVisible`, the map loads its code and starts when the user scrolls t
 | `load` | [`MapInstance`](map.md#mapinstance) | The style and the first tiles have loaded. |
 | `idle` | none | The camera is still and nothing loads. |
 | `followend` | none | The map stops following a point. Set `follow` to `null`. |
-| `error` | `Error`, [`MapErrorInfo`](events.md#maperrorinfo) | A request or the style fails. |
+| `error` | `MapError`, [`MapErrorInfo`](events.md#maperrorinfo) | A request or the style fails. |
 | `tiles` | `string[]`, [`FirstViewResource[]`](server.md#firstviewresource) | On the server, after `ssr` has rendered. See [Preload the first view](nuxt.md#preload-the-first-view). |
 
 The component also emits every other [event](events.md#mapevents) of the map, such as `@moveend` and `@sourcedata`. The

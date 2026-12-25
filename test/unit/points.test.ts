@@ -21,6 +21,10 @@ test('without "id" a feature has no id, and "properties" replaces the record', (
     assert.deepEqual(c.features[0].properties, {n: 7});
 });
 
+test('a record that is an array gives a feature with empty properties (#5427)', () => {
+    assert.deepEqual(points([[7.71, 45.99]], {lngLat: p => p}).features[0], {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [7.71, 45.99]}});
+});
+
 test('a record without a position of two finite numbers is left out, and one warning names the first index', async () => {
     const warnings: string[] = [], warn = console.warn;
     console.warn = (m: string) => { warnings.push(m); };

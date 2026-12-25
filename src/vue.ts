@@ -8,7 +8,7 @@
 import {Comment, computed, defineComponent, Fragment, getCurrentInstance, h, inject, mergeProps, provide, isProxy, isReactive, onBeforeUnmount, onMounted, onServerPrefetch, shallowRef, Teleport, toRaw, toValue, watch, type AllowedComponentProps, type ComponentCustomProps, type SetupContext, type SlotsType, type VNode, type VNodeProps, type MaybeRefOrGetter, type PropType, type ShallowRef} from 'vue';
 declare const __DEV__: boolean;
 import {earlyMethod, mistake} from './page/mistakes.ts';
-import type {AttributionOptions, ColorScheme, Renderer, SpriteInput, ControlSpec, PluginSpec, FeatureOptions, FeaturePlace, SourceOptions, MapInstance, MapOverlay as Overlay, OverlayOptions, Position, MapEvents, MapPointer, FeatureDrag, MapDescription, Gestures, MapErrorInfo, MapState, View, ViewInput, InitialView} from './page/host.ts';
+import type {AttributionOptions, ColorScheme, Renderer, SpriteInput, ControlSpec, PluginSpec, FeatureOptions, FeaturePlace, SourceOptions, MapInstance, MapOverlay as Overlay, OverlayOptions, Position, MapEvents, MapPointer, FeatureDrag, MapDescription, Gestures, MapError, MapErrorInfo, MapState, View, ViewInput, InitialView} from './page/host.ts';
 import {FORWARDED, type Forwarded} from './page/map-events.ts';
 import type {FirstViewOverrides} from './style/style.ts';
 import type {ImageDecoder} from './tiles/exact-pixels.ts';
@@ -496,7 +496,7 @@ const MapJrComponent = defineComponent({
         followend: () => true,
         /** Emitted on the server only, after the render of `ssr`, with the URLs of the tiles of the first view and its other files (`tiles` and `resources` of `renderFirstView`). */
         tiles: (_urls: string[], _resources: import('./server.ts').FirstViewResource[]) => true,
-        error: (_error: Error, _info: MapErrorInfo) => true,
+        error: (_error: MapError, _info: MapErrorInfo) => true,
         ...forwarded,
     },
     setup(props, {emit, slots, expose}) {

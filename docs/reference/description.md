@@ -48,7 +48,7 @@ To change the map, pass the fields that change to [`patch`](map.md#patch), or a 
 | [`hoverState`](#hoverstate) | `boolean \| null` | `false` | Whether the top feature of `interactiveLayers` under the pointer has the feature state `hover: true`, for `feature-state` expressions. |
 | [`onClick`](#onclick) | `((event: MapPointer) => void) \| null` | | Called for each click on the map, with the point, the position and the features of `interactiveLayers` at the point. |
 | [`onFeatureDrag`](#onfeaturedrag) | `((event: `[`FeatureDrag`](#onfeaturedrag)`) => void) \| null` | | Called while the user drags a feature of a draggable layer, with the `phase` `'start'`, `'move'` or `'end'`. |
-| `onError` | `((error: Error, info: MapErrorInfo) => void) \| null` | | Called with each error, such as a tile that does not load. |
+| `onError` | `((error: MapError, info: MapErrorInfo) => void) \| null` | | Called with each error, such as a tile that does not load. |
 | `minZoom` | `number \| null` | `-2` | The smallest zoom level of the map. |
 | `maxZoom` | `number \| null` | `22` | The largest zoom level of the map. |
 | `maxPitch` | `number \| null` | `60` | The largest pitch of the map in degrees, at most 180, where a pitch above 90 looks up. |
