@@ -1695,6 +1695,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             });
         }
         const stay = new Set(run.map(i => was[i].id));
+        // (The layer of an application or a plugin that is directly above one that goes: the layer that takes its place goes below it again, #5367.)
+        const live = map._order(), above = new globalThis.Map(live.map((id, i) => [id, live[i + 1]]));
         for (const w of was) if (!stay.has(w.id) && map.getLayer(w.id)) map.removeLayer(w.id);
         return () => {
             let anchor: string | undefined;
@@ -1702,8 +1704,10 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
                 const w = was[old.get(l.id)!], out = beyond(next, l.id);
                 if (!stay.has(l.id)) {
                     // (A last layer of the style goes below the layers that the application added after the style.)
-                    if (!anchor && !out && base.some(b => b.id === l.id)) { const live = (map.getStyle()!.layers as StyleLayer[]).map(x => x.id); anchor = live[live.findLastIndex(id => ids.has(id)) + 1]; }
-                    map.addLayer(copy(l), out ?? anchor);
+                    if (!anchor && !out && base.some(b => b.id === l.id)) { const live = map._order(); anchor = live[live.findLastIndex(id => ids.has(id)) + 1]; }
+                    // (Only when no other layer of the description comes between the two: a new order moves the layer.)
+                    const near = above.get(l.id), order = map._order(), i = near && !ids.has(near) ? order.indexOf(near) : -1;
+                    map.addLayer(copy(l), out ?? (i >= 0 && order.slice(i).find(id => id === anchor || ids.has(id)) === anchor ? near : anchor));
                 } else if (l !== w) {
                     for (const g of ['paint', 'layout'] as const) {
                         const x = l[g] ?? {}, y = w[g] ?? {};

@@ -2282,6 +2282,8 @@ export class Map {
         return i;
     }
     getStyle() { return this.rawStyle ? plain(this.rawStyle) : undefined; }
+    /** @internal The ids of the layers in their order, without a copy of the style. */
+    _order(): string[] { return this.rawStyle?.layers.map((l: any) => l?.id) ?? []; }
     // ---- feature state ----
     protected featureStates: Record<string, Record<string, Record<string, unknown>>> = Object.create(null);
     private warnedTextId = false;
