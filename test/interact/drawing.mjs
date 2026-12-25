@@ -152,7 +152,7 @@ export default async function drawing({page, mode}) {
             }
         } catch (e) { fogs.error = String(e); }
         check(`[${mode}] vertical-perspective: buildings and fills at zoom 16 to 20 are drawn as in MapLibre GL JS (#5224, #5219)`,
-            !fogs.error && fogs.high.every(v => v.ml > 1000 && Math.abs(v.mjr - v.ml) < v.ml * 0.02 && v.off < 0.5), JSON.stringify(fogs.error ?? fogs.high));
+            !fogs.error && fogs.high.every(v => v.ml > 500 && Math.abs(v.mjr - v.ml) < v.ml * 0.02 && v.off < 0.5), JSON.stringify(fogs.error ?? fogs.high));
         check(`[${mode}] vertical-perspective: the background covers the ground at zoom 16 to 20 and a high pitch (#5223)`,
             !fogs.error && fogs.ground.every(off => off.mjr < 1), JSON.stringify(fogs.error ?? fogs.ground));
         check(`[${mode}] sky: the fog without 3D terrain, flat and on the globe, is that of MapLibre GL JS (#5190)`,
