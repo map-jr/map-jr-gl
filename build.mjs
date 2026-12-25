@@ -463,7 +463,7 @@ const contourOnly = {
 // Of src/tiles/exact-pixels.ts, the server renderer needs only `decodePixels` with a decoder: it always has one (`decodeImage`,
 // with a default), and it has no browser that could decode an image or an `ImageBitmap` to decode.
 const serverDrops = {
-    'geo.ts': {Transform: ['perspectiveAt', 'mercToScreen', 'screenToGround', 'project', 'unproject', 'setLocationAt']},
+    'geo.ts': {Transform: ['perspectiveAt', 'screenToGround', 'project', 'unproject', 'setLocationAt']},
     'engine-transform.ts': {EngineTransform: ['panned', 'unprojectFlat', 'recenterOnGround']},
     'tiles.ts': {TileBuilder: ['loadImage', 'find', 'query']},
     'geojson.ts': {ClusterIndex: ['expansionZoom']},

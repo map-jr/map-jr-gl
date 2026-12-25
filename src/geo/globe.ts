@@ -204,9 +204,34 @@ export function toMerc(tr: Transform, px: number, py: number, metres = tr.ground
 
 /** Screen pixels to the position on the globe there, with the latitude up to ±90° (as MapLibre's unprojectScreenPoint). */
 export function toLngLat(tr: Transform, px: number, py: number, metres = tr.ground): [number, number] {
-    const p = surface(tr, px, py, 1 + metres / 6371008.8);
+    const p = surface(tr, px, py, 1 + metres / 6371008.8), at: [number, number] = [Math.atan2(p[0], p[2]) / RAD, Math.asin(clamp(p[1], -1, 1)) / RAD];
     // (A globe has one world: the longitude is between -180 and 180, as in MapLibre GL JS.)
-    return [Math.atan2(p[0], p[2]) / RAD, Math.asin(clamp(p[1], -1, 1)) / RAD];
+    return tr.globeness < 1 ? unmix(tr, px, py, metres, at) : at;
+}
+
+/**
+ * The position under a screen point while the map mixes the globe with Mercator. `toScreen` mixes the two places of a position, and a style
+ * can hold the mix over many zooms, where the place on the sphere (`start`) is far from the one that is drawn. Newton's method finds it,
+ * with a step halved until it brings the point nearer, as `place` of reproject.ts does. A point off the map gives a place at its edge.
+ */
+function unmix(tr: Transform, px: number, py: number, metres: number, start: [number, number]): [number, number] {
+    const t: Transform = Object.create(tr), cx = tr.mx, h = 1e-7;
+    t.heightAt = () => metres;
+    const off = (x: number, y: number) => { const s = t.mercToScreen(x, y); return [px - s[0], py - s[1]]; };
+    let x = mercX(start[0]), y = mercY(clamp(start[1], -85.051129, 85.051129));
+    x += Math.round(cx - x);
+    for (let i = 0; i < 30; i++) {
+        const e = off(x, y), l = Math.hypot(e[0], e[1]);
+        if (l < 1e-4) break;
+        const g = y > 0.5 ? -h : h, a = off(x + h, y), b = off(x, y + g), j00 = (e[0] - a[0]) / h, j10 = (e[1] - a[1]) / h, j01 = (e[0] - b[0]) / g, j11 = (e[1] - b[1]) / g, d = j00 * j11 - j01 * j10;
+        let dx = (e[0] * j11 - e[1] * j01) / d, dy = (e[1] * j00 - e[0] * j10) / d, k = 0;
+        for (; k < 12; k++, dx /= 2, dy /= 2) {
+            const u = clamp(x + dx, cx - 0.5, cx + 0.5), v = clamp(y + dy, 0, 1);
+            if (Math.hypot(...off(u, v)) < l) { x = u; y = v; break; }
+        }
+        if (k > 11) break;
+    }
+    return [(lngFromMerc(x) % 360 + 540) % 360 - 180, latFromMerc(y)];
 }
 
 /** Screen pixels to the point of the sphere of radius `r` there, scaled to the unit sphere, also past 85.05° (off the globe, the nearest point of the horizon). */
