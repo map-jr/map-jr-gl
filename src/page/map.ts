@@ -3183,6 +3183,8 @@ export class Map {
         };
         // A listener that prevents the default of the event that starts a gesture takes the whole gesture for itself.
         let inert = false;
+        /** Where the first pointer went down, and whether it has been 3 pixels or more away from there. */
+        let pressAt = {x: 0, y: 0}, strayed = false;
         /** True after the first finger of a pinch has lifted, until the last one has. */
         let pinched = false, lastMid = {x: 0, y: 0}, lastFollow = false;
         /** True after a pinch has ended at the lift of its first finger, while the other finger stays down (#2651). */
@@ -3285,7 +3287,8 @@ export class Map {
             pointers.set(e.pointerId, p);
             if (e.pointerType === 'touch') fingers.add(e.pointerId);
             afterPinch = false;
-            if (pointers.size === 1) { touches = {two: false, t: now}; panOff = null; }
+            suppressClick = pointers.size > 1;
+            if (pointers.size === 1) { touches = {two: false, t: now}; pressAt = p; strayed = false; panOff = null; }
             else touches.two = true;
             rotating = e.button === 2 || (e.ctrlKey && this.dragRotate.isEnabled()); // as in MapLibre GL JS, Ctrl + drag pans when rotation is off
             ctrlRight = e.button === 2 && e.ctrlKey; // MapLibre GL JS: the rotate handler skips this drag, so it only tilts (#3882), or rolls and tilts with `rollEnabled`
@@ -3306,7 +3309,6 @@ export class Map {
             if (pointers.size === 1) {
                 // (As in MapLibre, a mouse button that is down makes `dragPan` active before the pointer moves.)
                 this.dragPan.active = e.pointerType === 'mouse' && !rotating && this.dragPan.isEnabled();
-                suppressClick = false;
                 // A second tap landing soon after and near the first starts a double-tap (or tap-and-drag zoom).
                 tapDrag = e.pointerType === 'touch' && now - lastTap.t < 300 && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < 30 ? {x: p.x, y: p.y, zoomed: false} : null;
             } else if (pointers.size === 2) {
@@ -3335,6 +3337,7 @@ export class Map {
             // release, which waits too, is not a part of the drag.)
             if (holding) { if (e.pointerType !== 'mouse' || e.buttons) heldMoves.set(e.pointerId, e); pointerEvent('move', e); return; }
             pointers.set(e.pointerId, p);
+            strayed ||= Math.hypot(p.x - pressAt.x, p.y - pressAt.y) >= 3;
             const dx = p.x - prev.x, dy = p.y - prev.y;
             moved += Math.abs(dx) + Math.abs(dy);
             pointerEvent('move', e);
@@ -3534,7 +3537,13 @@ export class Map {
             rest();
             if (e.type !== 'blur') pointerEvent(e.type === 'pointerup' ? 'end' : 'cancel', e);
             pointers.delete(e.pointerId); fingers.delete(e.pointerId);
-            if (inert) { if (!pointers.size) inert = false; return; }
+            if (inert) {
+                if (pointers.size) return;
+                inert = false;
+                // (As in MapLibre GL JS, a listener that prevents the press stops the pan and not the click, #5396.)
+                if (!strayed && e.type === 'pointerup' && e.button === 0 && !suppressClick) mouseEvent('click', e);
+                return;
+            }
             if (box) {
                 const b = box, at = e.type === 'blur' ? b : pos(e);
                 box = null;

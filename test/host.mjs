@@ -413,9 +413,15 @@ for (const renderer of renderers) {
             for (let i = 0, last = ''; i < 100; i++) { const s = t.host.state.get(), now = s.view.center.join(); if (!s.moving && now === last) break; last = now; await new Promise(r => setTimeout(r, 100)); }
             t.before = t.host.state.get().view.center;
             t.stops = [t.host.listen('mousedown', e => e.preventDefault())]; });
+        // (A press without a drag is still a click, as in MapLibre GL JS, #5396.)
+        await page.evaluate(() => { const t = window.t; t.taken = 0; t.stops.push(t.host.listen('click', () => t.taken++)); });
+        await page.mouse.click(450, 300); await page.waitForTimeout(100);
+        const clicked = await page.evaluate(() => window.t.taken);
         await page.mouse.move(450, 300); await page.mouse.down(); await page.mouse.move(600, 400, {steps: 8}); await page.mouse.up(); await page.waitForTimeout(300);
         const held = await page.evaluate(() => { const t = window.t; t.stops.forEach(f => f()); const now = t.host.state.get().view.center; return {before: t.before, now}; });
         check(`[${renderer}] listen: preventDefault() of a mousedown stops the drag`, held.before[0] === held.now[0] && held.before[1] === held.now[1], JSON.stringify(held));
+        const taken = await page.evaluate(() => window.t.taken);
+        check(`[${renderer}] listen: preventDefault() of a mousedown keeps the click, and a drag gives none (#5396)`, clicked === 1 && taken === 1, JSON.stringify({clicked, taken}));
 
         // 2. The view: the map reports each change; an echo is not applied again; another view moves the map.
         const view = await page.evaluate(async () => {

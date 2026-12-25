@@ -347,7 +347,7 @@ export default async function events({page, mode, workerCan}) {
             ours.first.loading === 'a,source,false b,source,false' && ours.addSource.loading === 'c,source,false' && !ours.addSource.style && Object.values(ours).every(s => s.first) && ['first', 'addSource', 'setStyle'].every(k => ours[k].loading === ml[k].loading), JSON.stringify({ours, maplibre: ml}));
     }
 
-    // A map of its own for the check below, with a mouse of the browser and a finger of synthetic pointer events.
+    // A map of its own for the two checks below, with a mouse of the browser and a finger of synthetic pointer events.
     await page.evaluate(async mode => {
         const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
         const el = Object.assign(document.createElement('div'), {id: 'map5395'});
@@ -393,7 +393,24 @@ export default async function events({page, mode, workerCan}) {
         check(`[${mode}] dragPan.disable() during a drag (${kind}) ends it: dragend and moveend fire, and enable() and the release move nothing (#5395)`,
             Math.abs(off.lng - 4.395) < 0.01 && off.log === 'dragend,moveend' && !off.moving && on.lng === off.lng && on.log === '' && end.lng === off.lng && end.log === '' && Math.abs(next.lng - 8.789) < 0.01 && next.log === 'dragend,moveend', JSON.stringify({off, on, end, next}));
     }
+    // A listener that prevents the press stops the pan and not the click, as in MapLibre GL JS (#5396).
+    const prevented = {};
+    await page.evaluate(() => { m5395.jumpTo({center: [0, 0]}); s5395.prevent = true; s5395.log.length = 0; });
+    for (const kind of ['mouse', 'touch']) {
+        const hand = hand5395[kind];
+        await hand.to(300); await hand.down(); await hand.up(); await page.waitForTimeout(400);
+        prevented[kind] = (await now5395()).log;
+        await hand.to(300); await hand.down(); await hand.to(302); await hand.up(); await page.waitForTimeout(400);
+        prevented[kind + ' 2 px'] = (await now5395()).log;
+        await hand.to(300); await hand.down(); for (let i = 1; i <= 8; i++) await hand.to(300 + i * 5); await hand.up(); await page.waitForTimeout(400);
+        const far = await now5395();
+        prevented[kind + ' 40 px'] = far.log + (far.lng === 0 ? '' : ' moved');
+    }
+    await page.mouse.dblclick(300, 200); await page.waitForTimeout(400);
+    prevented.double = (await now5395()).log.split(',').filter(t => t !== 'moveend').join();
     await page.evaluate(() => { m5395.remove(); document.getElementById('map5395').remove(); });
+    check(`[${mode}] preventDefault() on mousedown or touchstart keeps the click of a click and a tap, two of a double click, and none after a drag (#5396)`,
+        prevented.mouse === 'click' && prevented['mouse 2 px'] === 'click' && prevented['mouse 40 px'] === '' && prevented.touch === 'click' && prevented['touch 2 px'] === 'click' && prevented['touch 40 px'] === '' && prevented.double === 'click,click,dblclick', JSON.stringify(prevented));
 
     // #765: as in MapLibre, `data` fires with `dataType: 'source'` and `e.tile` for each tile that loads.
     const tileEvents = await page.evaluate(async () => {
