@@ -1037,7 +1037,8 @@ const stop = map.listen('moveend', () =>
 
 ## `once`
 
-`once` waits for the next event of a type. Use `await map.once('idle')` to wait until the map is complete.
+`once` waits for the next event of a type. Use `await map.once('idle')` to wait until the map is complete. On a map that
+is complete, `once('idle')` resolves immediately.
 
 <!-- ref:MapInstance.once:start -->
 ```ts

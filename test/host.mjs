@@ -209,6 +209,26 @@ for (const renderer of renderers) {
             return {load, moved, zoom};
         });
         check(`[${renderer}] once: resolves with the next event, and once('load') on a loaded map resolves at once`, once.load === 'load' && once.moved === 'moveend' && once.zoom === 14.5, JSON.stringify(once));
+        // `once('idle')` resolves at once on an idle map. After a change it waits for the `idle` event of that change (#5341).
+        const settled = await page.evaluate(async renderer => {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const style = color => ({version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': color}}]});
+            const dot = lng => ({type: 'Point', coordinates: [lng, 0]}), layer = radius => ({id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': radius}});
+            const h = window.t.lib.createMap(el, {style: style('#fff'), initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false, data: {dot: dot(0)}, layers: [layer(5)]});
+            const within = (p, ms) => Promise.race([p.then(e => e.type === 'idle' && e.target === h), new Promise(r => setTimeout(() => r('not settled'), ms))]);
+            const out = {first: await within(h.once('idle'), 20000), again: await within(h.once('idle'), 200)};
+            let events = 0;
+            h.listen('idle', () => { events++; });
+            for (const [name, change] of [['data', () => h.patch({data: {dot: dot(1)}})], ['layers', () => h.patch({layers: [layer(9)]})], ['style', () => h.patch({style: style('#eee')})], ['moveTo', () => h.moveTo({center: [3, 0], duration: 100})]]) {
+                events = 0;
+                change();
+                out[name] = await within(h.once('idle'), 20000) === true && events > 0;
+            }
+            h.destroy(); el.remove();
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        check(`[${renderer}] once('idle') resolves at once on an idle map, and after a change of data, layers, style or view with the next idle event (#5341)`,
+            ['first', 'again', 'data', 'layers', 'style', 'moveTo'].every(k => settled[k] === true), JSON.stringify(settled));
 
         // 1b2. A map in a `display: none` container fires `load` and `idle`, as in MapLibre GL JS, and `display: block`
         // later draws it and fires `idle` again (#964).
@@ -217,8 +237,9 @@ for (const renderer of renderers) {
             const h = t.lib.createMap(el, {style: t.style, initialView: {center: [-74.0065, 40.7085], zoom: 14.3}, renderer, attribution: false});
             const within = (p, ms) => Promise.race([p.then(() => true), new Promise(r => setTimeout(() => r(false), ms))]);
             const idle = await within(h.once('idle'), 10000);
+            const next = new Promise(r => { h.listen('idle', r); });
             el.style.display = 'block';
-            const shown = await within(h.once('idle'), 10000), c = el.querySelector('canvas'), out = {idle, shown, width: c.width, want: Math.round(300 * devicePixelRatio)};
+            const shown = await within(next, 10000), c = el.querySelector('canvas'), out = {idle, shown, width: c.width, want: Math.round(300 * devicePixelRatio)};
             h.destroy(); el.remove();
             return out;
         }, renderer).catch(e => ({error: String(e)}));
@@ -283,7 +304,7 @@ for (const renderer of renderers) {
                     if ((r > 10 && r < 245) || (g > 10 && g < 245)) fading++;
                 });
                 const out = {};
-                const phase = async (name, next) => { fading = drawn = frames = 0; const done = idle(); if (next) h.update(spec = next); out[name + 'Idle'] = await done; out[name] = fading; out[name + 'Drawn'] = drawn; out[name + 'Frames'] = frames; };
+                const phase = async (name, next) => { fading = drawn = frames = 0; if (next) h.update(spec = next); const done = idle(); out[name + 'Idle'] = await done; out[name] = fading; out[name + 'Drawn'] = drawn; out[name + 'Frames'] = frames; };
                 // (In the first part, the first tiles come with the map, before the first phase.)
                 if (part === 'style') { fading = drawn = frames = 0; out.firstIdle = await idle(); out.first = fading; out.firstDrawn = drawn; out.firstFrames = frames; }
                 // (The other parts add the source once the map has loaded the style: before that, an update loads the style again.)
@@ -3088,10 +3109,10 @@ for (const renderer of renderers) {
             let frames = 0, idles = 0, rebuilds = 0;
             const start = async (node, spec) => { const host = t.lib.createMap(node, spec); host.listen('render', () => { frames++; }); host.listen('idle', () => { idles++; }); await host.once('idle'); return host; };
             let host = await start(el, {...at(0), ...loop});
-            const answer = host.once('idle').then(() => 'idle');
             set(true);
+            host.update({...at(1), ...loop});
+            const answer = host.once('idle').then(() => 'idle');
             const waited = await Promise.race([answer, wait(10000).then(() => 'no answer')]);
-            host.once('idle').catch(() => {}); // (one more call that can wait for as long as the page is hidden)
             await wait(500);
             const f0 = frames; await wait(1500);
             const looped = frames - f0;
@@ -11476,12 +11497,12 @@ for (const renderer of ['main', 'worker']) {
             await h.once('idle');
             // (The preloaded tiles come after the first `idle`: wait until no request has started for 1 s.)
             for (let n; n !== await window.asked4862(); ) { n = await window.asked4862(); await new Promise(r => setTimeout(r, 1000)); }
-            const before = await window.asked4862(), t0 = performance.now(), idle = h.once('idle');
+            const before = await window.asked4862(), t0 = performance.now();
             h.update(desc('visible'));
-            await Promise.race([idle, new Promise(r => setTimeout(r, 15000))]);
+            await Promise.race([h.once('idle'), new Promise(r => setTimeout(r, 15000))]);
             const shown = Math.round(performance.now() - t0), after = (await window.asked4862()).slice(before.length), drawn = (await h.queryFeatures(undefined, {layers: ['pv']})).length;
             h.update(desc('visible', false));
-            await Promise.race([h.once('idle'), new Promise(r => setTimeout(r, 5000))]);
+            await new Promise(r => setTimeout(r, 2000)); // (a change of preload can leave the map idle, so the check waits for a time)
             return {before, shown, after, drawn, changed: (await window.asked4862()).slice(before.length + after.length)};
         }, [from, renderer]).catch(e => ({error: String(e.message).split('\n')[0]}));
         check(`source preload (${renderer}): a source with preload loads its tiles while its layers are hidden, a layer shown later draws with no request, and a change of preload loads nothing (#4862)`, r.before?.includes('v') && r.before.includes('r') && r.after === '' && r.drawn > 0 && r.changed === '', JSON.stringify({...r, before: r.before && {v: r.before.split('v').length - 1, r: r.before.split('r').length - 1}}));

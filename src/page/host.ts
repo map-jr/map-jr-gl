@@ -1129,7 +1129,7 @@ export interface MapInstance {
      */
     listen<K extends keyof MapEvents>(type: K, fn: (event: MapEvents[K]) => void): () => void;
     /**
-     * Waits for the next event of a type of `MapEvents`. On a map that has loaded, `once('load')` resolves immediately.
+     * Waits for the next event of a type of `MapEvents`. On a map that has loaded, `once('load')` resolves immediately, as `once('idle')` does on a map that is idle.
      * @param type The name of an event of `MapEvents`, such as `'moveend'`.
      * @returns A promise of the event. It rejects when the map is destroyed first.
      */
@@ -2094,7 +2094,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             return new Promise<any>((resolve, reject) => {
                 const removed = () => new Error(`[map-jr-gl] E484 once("${type}"): the map was removed.`);
                 if (!alive) return reject(removed());
-                if (type === 'load' && state.get().loaded) return resolve({type, target: host});
+                if (type === 'load' && state.get().loaded || type === 'idle' && state.get().idle) return resolve({type, target: host});
                 // (A hidden page draws for a call that waits for `idle`, #4915.)
                 const idle = type === 'idle' ? 1 : 0;
                 const fn = (event: any) => { map.off(type, fn); map._wait(-idle); waiting.delete(drop); resolve(hostEvent(event)); };
