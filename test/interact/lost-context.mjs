@@ -321,4 +321,33 @@ export default async function lostContext({page, mode, workerCan}) {
         check(names[2], eight.idles.length > 0 && eight.idles.every(([drawn]) => drawn === 7) && eight.loads === 1 && changing.loads === 1, JSON.stringify(eight));
         check(names[3], changing.idles.length > 0 && changing.idles[0][1] >= 0 && changing.idles[0][1] < 5000, JSON.stringify(changing.idles));
     }
+
+    // #5075: an image that never finishes loading does not hold the restart after a lost WebGL context: `webglcontextrestored`
+    // fires, the map draws the image that loads, and a query is answered.
+    {
+        const name = `[${mode}] a lost WebGL context: an image that never finishes loading does not keep webglcontextrestored from firing (#5075)`;
+        if (mode === 'worker' && !workerCan) skip(name, noWorkerRender);
+        else {
+            const out = await page.evaluate(async mode => {
+                const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js'), decode = HTMLImageElement.prototype.decode, workers = [];
+                const svg = name => `<svg viewBox="0 0 8 8"><rect width="8" height="8" fill="#f00" data-test="hang-5075 ${name}"/></svg>`;
+                const patched = URL.createObjectURL(new Blob([`const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { const gl = get.call(this, kind, ...rest); if (gl && /webgl/.test(kind)) self.addEventListener('message', e => { if (e.data === 'lose-5075') gl.getExtension('WEBGL_lose_context').loseContext(); }); return gl; }; importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`], {type: 'text/javascript'}));
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:99999'}));
+                const m = new Map({container: el, renderer: mode, center: [0, 0], zoom: 3, attributionControl: false, ...mode === 'worker' && {createWorker: () => { const w = new Worker(patched); workers.push(w); return w; }},
+                    style: {version: 8, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}}, layers: [{id: 'p', type: 'symbol', source: 'p', layout: {'icon-image': 'good'}}]}});
+                try {
+                    await Promise.all(['good', 'hangs'].map(n => m.addImage(n, svg(n))));
+                    await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+                    HTMLImageElement.prototype.decode = function () { return decodeURIComponent(this.src).includes('hang-5075 hangs') ? new Promise(() => {}) : decode.call(this); };
+                    const start = performance.now(), after = type => new Promise(r => { m.once(type, () => r(Math.round(performance.now() - start))); setTimeout(r, 15000, null); });
+                    const lost = after('webglcontextlost'), back = after('webglcontextrestored');
+                    if (mode === 'main') m.getCanvas().getContext('webgl2').getExtension('WEBGL_lose_context').loseContext(); else for (const w of workers) w.postMessage('lose-5075');
+                    const out = {lost: await lost !== null, restored: await back};
+                    out.found = (await m.queryRenderedFeatures([150, 100])).length;
+                    return out;
+                } finally { HTMLImageElement.prototype.decode = decode; m.remove(); el.remove(); }
+            }, mode);
+            check(name, out.lost && out.restored !== null && out.found === 1, JSON.stringify(out));
+        }
+    }
 }

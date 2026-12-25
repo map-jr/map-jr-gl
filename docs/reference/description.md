@@ -304,7 +304,6 @@ flight track or a power line. See [Draw a flight track in the air](../examples/f
 
 - Symbols and fills stay on the ground. To raise a symbol, put its height in a property `h`. Then set
   `'symbol-height-offset': ['get', 'h']` and `'symbol-height-anchor': 'absolute'` on its layer.
-- A click finds a raised line at its place on the ground, and not where the map draws it.
 - Server rendering draws a raised line on the ground.
 
 ## `layers`

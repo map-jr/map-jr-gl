@@ -10,7 +10,7 @@ import {fetchTile, newPMCache, PM_PREFIX, type TileFetchState} from './tile-fetc
 import type {GeoJSONOptions, PreparedSource} from './geojson.ts';
 import {decodeVectorTile} from './mvt.ts';
 import type {ContourConfig, DEM} from './contour.ts';
-import {browserDecodes, decodePixels, type ImageDecoder} from './exact-pixels.ts';
+import {browserDecodes, decodePixels, type ImageDecoder, type Pixels} from './exact-pixels.ts';
 import {checkEncoded, checkImage, MAX_TILE_PIXELS} from './bounds.ts';
 import {part, type PartName, type Parts} from '../engine/parts.ts';
 import {fullTexts} from './worker-texts.ts';
@@ -84,12 +84,16 @@ export class TileBuilder {
     decodeImage?: ImageDecoder;
     /**
      * The decoder of elevation tiles: `decodeImage`, or the decoder of PNG and lossless WebP of the server renderer where
-     * the browser cannot decode them, as in a tile worker without `OffscreenCanvas` (WebKit on Windows, #4982). MapLibre
-     * GL JS reads those pixels on the page instead.
+     * the browser cannot decode them, as in a tile worker without `OffscreenCanvas` (WebKit on Windows, #4982). The page
+     * decodes the formats that it does not read, such as JPEG and lossy WebP (`onPage`, #4994), as MapLibre GL JS does.
      */
     private async decoder(): Promise<ImageDecoder | undefined> {
-        return this.decodeImage ?? (browserDecodes() ? undefined : (await part('webp')).decodeImage);
+        if (this.decodeImage || browserDecodes()) return this.decodeImage;
+        const m = await part('webp');
+        return async bytes => { try { return await m.decodeImage(bytes); } catch (e) { if (!this.onPage) throw e; return this.onPage(bytes); } };
     }
+    /** Where tile workers are (`serveTiles`): asks the thread of the engine for the pixels of an image. */
+    onPage?: ImageDecoder;
     /** Tells the builder how each contour source derives its lines. */
     /** `ids`: the `promoteId` of each vector source that has one. `mlt`: the vector sources of MapLibre Tiles (`encoding: 'mlt'`). `seeds`: the property of `geometrySeed` of each vector source that has one. */
     setContours(sources: Record<string, ContourConfig>, ids: Record<string, string | Record<string, string>> = {}, mlt: string[] = [], seeds: Record<string, string> = {}) { this.contours = new Map(Object.entries(sources)); this.ids = Object.setPrototypeOf(ids, null); this.mlt = new Set(mlt); this.seeds = Object.setPrototypeOf(seeds, null); this.asked.clear(); }
@@ -140,8 +144,6 @@ export class TileBuilder {
             const decoder = await this.decoder();
             const px = await decodePixels(bytes, decoder).catch((e: Error) => {
                 if (e.message?.startsWith('Elevation tiles need')) throw e;
-                // (The fallback decoder of a worker without `OffscreenCanvas` reads PNG and lossless WebP only. Its failure is the same for each tile of a source, so it has one message, which the engine reports once, #3784.)
-                if (!this.decodeImage && decoder && !e.message?.startsWith('[map-jr-gl]')) throw Object.assign(new Error('Elevation tiles need PNG or lossless WebP in a worker without OffscreenCanvas. Use those formats or pass decodeImage'), {final: true});
                 // (A limit of the server render, E4079, names itself and stays as it is.)
                 if (e.message?.startsWith('[map-jr-gl]')) throw Object.assign(e, {final: true});
                 throw Object.assign(requestError('tile', req.url, __DEV__ ? 'the response is not an image that the browser can decode. Check that the tile URLs of the source give PNG or WebP images.' : 'undecodable image', e), {final: true});
@@ -568,6 +570,11 @@ export class PortBackend implements TileBackend {
                 (got?.p ?? Promise.resolve(null)).then(bytes => port.postMessage({type: 'resourceResult', id: e.data.id, bytes}));
                 return;
             }
+            // A worker without `OffscreenCanvas` asks for the pixels of an image (#4994). The engine is then on the page, which has a canvas.
+            if (e.data.type === 'pixels') {
+                part('webp').then(m => m.pagePixels(e.data.bytes)).then(pixels => ({pixels}), (err): object => ({error: String(err.message)})).then(a => port.postMessage({...a, type: 'resourceResult', id: e.data.id}));
+                return;
+            }
             if (e.data.type === 'resource') {
                 this.ask?.(e.data.url, e.data.kind).then(a => a, (err): RequestAnswer => ({error: String(err.message)})).then(a => port.postMessage({...a, type: 'resourceResult', id: e.data.id}, a.data ? [a.data] : []));
                 return;
@@ -634,6 +641,7 @@ export function serveTiles(port: Port) {
     const asked = new Map<number, (a: RequestAnswer) => void>();
     const builder = new TileBuilder(fetchWith(() => rules, (url, kind) => new Promise(done => { asked.set(++nextAsk, done); port.postMessage({type: 'resource', id: nextAsk, url, kind}); })));
     builder.share = key => new Promise(done => { asked.set(++nextAsk, a => done((a as {bytes?: Uint8Array | null}).bytes ?? null)); port.postMessage({type: 'near', id: nextAsk, key}); });
+    builder.onPage = bytes => new Promise((done, fail) => { asked.set(++nextAsk, a => { const {pixels, error} = a as {pixels?: Pixels; error?: string}; if (pixels) done(pixels); else fail(new Error(error)); }); port.postMessage({type: 'pixels', id: nextAsk, bytes}); });
     builder.post = (key, bytes) => port.postMessage({type: 'bytes', key, bytes});
     port.onmessage = async e => {
         const m = e.data;

@@ -30,3 +30,20 @@ test('iconReach: the padding of an icon grows by 4 on a pitched map, as its size
     assert.equal(flat.reach[2], 20 / 2 + 10);
     assert.equal(tilted.reach[2], 20 * 4 / 2 + 40);
 });
+
+// #5268: the reach is kept while the view stays, and on a pitched map a move by `icon-translate` at the bottom of the view depends
+// on the field of view, the size and the padding too.
+test('iconReach: a change of the field of view, the size or the padding finds the reach again', () => {
+    for (const change of [{fov: 0.2}, {width: 1200}, {height: 300}, {padding: [0, 0, 200, 0]}]) {
+        let move = 0;
+        const tr = {zoom: 10, bearing: 0, pitch: 55, roll: 0, globeness: 0, symbolScale: 1, fov: 0.6, width: 800, height: 600, padding: [0, 0, 0, 0], screenToMerc: () => [0, 0]};
+        const ctx = {tr, tilesVersion: 1, styleVersion: 1, iconsRev: 1, reaches: new Map(), tiles: new Map([['s|0/0/0', {gl: {icons: {poi: {src: {names: ['dot']}}}, labels: {}}}]]),
+            images: new Map([['dot', {width: 20, height: 20, pixelRatio: 1}]]), iconMove: () => [move, 0],
+            iconBox: (_L: unknown, w: number, h: number, size: number, _turn: number, pad: number, _f: unknown, m: number[]) => [m[0] - (w * size / 2 + pad), -(h * size / 2 + pad), m[0] + w * size / 2 + pad, h * size / 2 + pad]};
+        const before = iconReach.call(ctx, layer(0))![2];
+        move = 500;
+        assert.equal(iconReach.call(ctx, layer(0))![2], before, 'the reach is kept for the same view');
+        Object.assign(tr, change);
+        assert.equal(iconReach.call(ctx, layer(0))![2], before + 500, JSON.stringify(change));
+    }
+});

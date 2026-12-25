@@ -410,8 +410,10 @@ export class Map {
     private onlyJumps = false;
     /** From a jump to the next frame of the page, as in MapLibre GL JS, where `_update` marks the sources dirty until the next render (#4431). The timer ends it in a hidden page. */
     private jumpDirty = false;
-    /** The `seq` of the jump that set `jumpDirty`, and whether the next frame of the page has come: the flag ends when both the frame and the engine's report of that jump are in, as MapLibre GL JS ends it at the render that draws the jump. */
-    private jumpSeq = 0;
+    /**
+     * Whether the next frame of the page has come: the flag then ends with the next report of the engine, or in that frame. It does not wait for the
+     * report of the jump itself: the report of a worker takes more than a frame, and a page that jumps in each frame would see a map that is not loaded in about 4 of 10 frames (#5298).
+     */
     private jumpFrame = false;
     private jumpEnd(force?: boolean) {
         if (!this.jumpDirty || !force && !this.jumpFrame) return;
@@ -543,6 +545,9 @@ export class Map {
         this.cleanup.push(() => c.classList.remove(...mapClass));
         document.addEventListener('visibilitychange', this.visibility);
         this.cleanup.push(() => document.removeEventListener('visibilitychange', this.visibility));
+        const online = () => this.post({type: 'online'});
+        window.addEventListener('online', online);
+        this.cleanup.push(() => window.removeEventListener('online', online));
         // As in MapLibre GL JS, the four corners of the controls exist from the start: apps query them before they add a control.
         this.styles();
         for (const pos of ['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const) {
@@ -863,7 +868,8 @@ export class Map {
             this.restyle(true, false, undefined, true);
             this.atRest = this.eased ? undefined : this.seq;
             this.resumeEase();
-            await this.imagesAgain();
+            // (An image that does not finish loading ends the wait after 5 s, and it is stored if it loads later, #5075.)
+            await Promise.race([this.imagesAgain(), new Promise(r => setTimeout(r, 5000))]);
             for (const p of asked) if (p.sent && [...this.pending.values()].includes(p)) this.post(p.sent);
             if (!quiet) this.contextRestored();
             if (__DEV__) this.note('restart() ended', {renderer: this.renderer, drew: this.drew});
@@ -1124,7 +1130,7 @@ export class Map {
         if (this.asleep) this.pause();
         // (A command that changes or reads the images goes after the updates of this task. A repaint does not wait.)
         if (c.type === 'style' || c.type === 'templates' || c.type === 'removeImage' || c.type === 'snapshot' || c.type === 'image' && !c.update) this.sendUpdates();
-        if (c.type !== 'query' && c.type !== 'elevation' && c.type !== 'queryRendered' && c.type !== 'frames' && c.type !== 'beforeFrames' && c.type !== 'snapshot' && c.type !== 'tileReport' && c.type !== 'tileLoads' && c.type !== 'live' && c.type !== 'animations' && c.type !== 'pause') { this.flushRelease(); if (c.type !== 'stop') this.awaitingRest = false; if (c.type === 'jump' && !this.jumpDirty) { this.jumpDirty = true; this.jumpFrame = false; this.jumpSeq = this.seq + 1; requestAnimationFrame(() => { this.jumpFrame = true; this.jumpEnd(); }); setTimeout(() => this.jumpEnd(true), 250); }
+        if (c.type !== 'query' && c.type !== 'elevation' && c.type !== 'queryRendered' && c.type !== 'frames' && c.type !== 'beforeFrames' && c.type !== 'snapshot' && c.type !== 'tileReport' && c.type !== 'tileLoads' && c.type !== 'live' && c.type !== 'animations' && c.type !== 'pause' && c.type !== 'online') { this.flushRelease(); if (c.type !== 'stop') this.awaitingRest = false; if (c.type === 'jump' && !this.jumpDirty) { this.jumpDirty = true; this.jumpFrame = false; requestAnimationFrame(() => { this.jumpFrame = true; this.jumpEnd(); }); setTimeout(() => this.jumpEnd(true), 250); }
         if ((c.type === 'jump' || c.type === 'geojson') && (this.tilesLoaded || this.onlyJumps)) { this.onlyJumps = true; if (c.type === 'geojson') { this.tilesLoaded = false; this.dataSeq = this.seq + 1; } } else this.tilesLoaded = this.onlyJumps = false; (c as {seq?: number}).seq = ++this.seq; if (c.type !== 'jump') this.nonJumpSeq = this.seq; if (c.type === 'wheel' || c.type === 'pan' || c.type === 'fling' || c.type === 'zoom' || c.type === 'rotate') this.inputSeq = this.seq; }
         if (c.type === 'query' || c.type === 'queryRendered') this.tilePool?.wake(); // (#824)
         if (!this.ready) this.queue.push([c, transfer]); else if (this.batched) this.batched.push(c); else this.deliver(c, transfer);
@@ -2197,16 +2203,20 @@ export class Map {
         if (wait) return wait.then(() => { if (!this.removed && this.projectionType === type) return flatName(type) ? this.globeReady() : this.setProj(type, true); });
         // (A flat projection that the map draws from Mercator tiles has its own code, reproject.ts. The page calls only
         // the functions of the camera, which that code has: the renderer takes the rest from globe.ts.)
-        const flat = this.tr.flat, code = stops ? flat ?? 'globe' : this.globeName;
-        if (code === this.globeName) return this.globeLoad;
+        // (Code that failed is asked for again when the projection changes, #5254.)
+        const flat = this.tr.flat, code = stops ? flat ?? 'globe' : this.globeName, key = JSON.stringify(type);
+        if (!stops) this.globeFailed = undefined;
+        if (code === this.globeName || key === this.globeFailed) return this.globeLoad;
         this.globeName = code; this.tr.globe = undefined;
         return this.globeLoad = (flat ? import('../geo/reproject.ts').then(m => m.of(flat, flats.get(flat)) as unknown as typeof import('../geo/globe.ts')) : import('../geo/globe.ts'))
-            .then(m => { if (!this.removed && this.globeName === code) this.tr.globe = m; }, error => this.fire('error', {error}));
+            .then(m => { if (!this.removed && this.globeName === code) this.tr.globe = m; }, error => { if (this.globeName === code) this.globeName = undefined, this.globeFailed = key; this.fire('error', {error}); });
     }
     /** The `type` of the projection of the style, with the parameters of a conic projection (`typeOf` of geo.ts). */
     private get projectionType() { return typeOf(this.rawStyle?.projection); }
     /** The code that `tr.globe` has or waits for (`globe`, or the name of a flat projection), and its load. */
     private globeName?: string;
+    /** The type of the projection (JSON) whose code did not load. */
+    private globeFailed?: string;
     private globeLoad: Promise<unknown> = Promise.resolve();
     /**
      * Sets the projection of the camera on this thread (and keeps the camera in its world with `fit`), and moves the
@@ -2496,7 +2506,7 @@ export class Map {
         // An image source can get another image or other corners, as in MapLibre.
         // (A video or canvas source has its methods once the code of these sources has loaded.)
         if ((spec?.type === 'video' || spec?.type === 'canvas') && this.videos) return this.videos.source(id, spec);
-        if (spec?.type === 'image') return {...spec, id, updateImage: (o: {url?: string; coordinates?: unknown}) => this.editStyle(() => { Object.assign(spec, o); if (o.url != null) fromPage(spec); }), setCoordinates: (coordinates: unknown) => this.editStyle(() => { spec.coordinates = coordinates; })};
+        if (spec?.type === 'image') return {...spec, id, updateImage: (o: {url?: string; coordinates?: unknown}) => this.editStyle(() => { Object.assign(spec, o, !o.coordinates && {coordinates: spec.coordinates}); if (o.url != null) fromPage(spec); }), setCoordinates: (coordinates: unknown) => this.editStyle(() => { spec.coordinates = coordinates; })};
         if (!spec || spec.type !== 'geojson') return spec;
         const clusters = async () => {
             const index = (await this.clusterIndex(id)).clusters;
