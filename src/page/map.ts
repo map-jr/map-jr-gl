@@ -550,6 +550,7 @@ export class Map {
     private measure() {
         // The layout size, as MapLibre reads it: a bounding box would include the CSS transforms of the ancestors.
         const r = {width: this.container.clientWidth, height: this.container.clientHeight};
+        if (this.cover && (r.width !== this.tr.width || r.height !== this.tr.height)) this.uncover(); // (the old picture has the old size)
         this.tr.width = r.width; this.tr.height = r.height;
         // Space for the browser's bars at the top and bottom of the screen is only for a map that fills the screen. On a
         // map in a page, that space changes while the page scrolls (Safari hides its toolbar), and the controls would move.
@@ -817,13 +818,15 @@ export class Map {
             this.tilePool?.release();
             this.tilePool = undefined; // (a `remove` during the start below must not give the same workers back again)
             this.ready = false; this.queue = []; this.tilesLoaded = this.onlyJumps = false; this.seq = this.nonJumpSeq = 0; this.lastIdle = this.buffer = undefined; this.jumped = 0; this.beganAt = 0; this.turned = this.reported = this.inputSeq = 0;
+            // (The new engine counts its commands from 0: a number kept from the old one would drop the events of its reports, #5379.)
+            this.silenced = this.axesEnded = this.dragSeq = 0; this.awaitingRest = false;
             this.loadedSources.clear(); this._sourcesChanged?.(); this.engineImages.clear(); // (the new engine has no tiles and no images)
             const old = this.canvas, fresh = old.cloneNode() as HTMLCanvasElement, tr = this.tr;
             this.uncover();
             // (A move keeps the last picture of the worker over the new canvas until the new engine has the tiles of its
-            // view, else the map is blank for about 200 ms; #4960. The picture goes when the camera moves, and after 1 s
-            // at most, so that a slow tile does not hold a picture that no longer matches the camera.)
-            if (quiet) { old.before(fresh); old.style.pointerEvents = 'none'; old.removeAttribute('tabindex'); old.ariaHidden = 'true'; this.cover = old; this.on('movestart', this.uncover); setTimeout(this.uncover, 1000); }
+            // view, else the map is blank for about 200 ms; #4960. The picture goes when the camera moves, and after 10 s
+            // at most, for a tile that never comes. With much data the tiles take more than a second, #5380.)
+            if (quiet) { old.before(fresh); old.style.pointerEvents = 'none'; old.removeAttribute('tabindex'); old.ariaHidden = 'true'; this.cover = old; this.on('movestart', this.uncover); setTimeout(this.uncover, 10000); }
             else old.replaceWith(fresh);
             this.canvas = fresh;
             // (The input listens again at once: a click while the new engine starts is not lost. The constructor binds it for the first start; #4721.)
