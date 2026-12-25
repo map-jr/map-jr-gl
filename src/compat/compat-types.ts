@@ -71,6 +71,8 @@ export type MapLayerEventType = Each<'click' | 'dblclick' | 'contextmenu' | 'mou
  * accepted with no effect (see docs/migrate/maplibre-differences.md).
  */
 export type MapOptions = Omit<CoreMapOptions, 'dragPan' | 'dragRotate' | 'padding'> & {
+    /** `true`: the map throws an error for an option or a method of MapLibre GL JS that has no effect here. The default is `false`. */
+    strict?: boolean;
     /** Not an option of MapLibre GL JS, and the constructor does not read it: call `setPadding` or `jumpTo({padding})` after the map exists. */
     padding?: never;
     /** Whether a drag pans the map. An object is accepted as `true` and warns once: its options have no effect. */
