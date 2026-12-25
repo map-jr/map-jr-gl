@@ -13,7 +13,7 @@ import {overlaps} from '../tiles/tile.ts';
 import {isGeometrySource, screenTranslate, tileURL, type CompiledLayer, type SourceInfo} from '../style/style.ts';
 import {VARIANT} from '../style/markers.ts';
 import {boxAround, flatSize, groundSteps, liftOf, padBy, stretchAt} from '../labels/placement.ts';
-import {circleCenters, circleRadius, circleTouches, featureKey, fromWorld, moveReach, movedCenter, pitchedCircles, setReach, shiftBox, tileShift, tilesUnderBox, typed, type FoundFeature, type QueriedFeature, type TileQuery} from '../tiles/query.ts';
+import {boxOf, circleCenters, circleRadius, circleTouches, featureKey, fromWorld, moveReach, movedCenter, pitchedCircles, setReach, shiftBox, sizeOf, sizesOf, tileShift, tilesUnderBox, touches as touchesBox, typed, type FoundFeature, type QueriedFeature, type QuerySet, type TileQuery} from '../tiles/query.ts';
 import {buildingDepth, groundBehind, inTile} from '../tiles/query-buildings.ts';
 import type {Command} from './engine.ts';
 import type {LiveShown} from './animate.ts';
@@ -63,13 +63,14 @@ function liveFound(this: any, source: string, box: number[], sets: {layer: strin
             }
             continue;
         }
-        for (const {x, y, f, ends} of this.anim.livePoints.call(this, source)) {
+        for (const {x, y, z, f, ends} of this.anim.livePoints.call(this, source)) {
             const now = ends?.[1] ?? f;
             ctx.f = f;
             if (L?.filter && !L.filter(ctx) || test && !test({zoom, f: now})) continue;
             // (The size is that of `drawLive`: the radius and the stroke at the zoom of the map, for this point.)
             const r = L ? L.p.radius.eval(zoom, f) + L.p.strokeWidth.eval(zoom, f) : 0;
-            if (!circleTouches(this.tr, ...movedCenter(this.tr, s as any, x, y), box, r, s.pitch ?? [false, true])) continue;
+            if (L?.raised ? !raisedTouches.call(this, L, s as any, [[[this.tr.proj.x(lngFromMerc(x), latFromMerc(y)), this.tr.proj.y(lngFromMerc(x), latFromMerc(y))]]], [z], box, r)
+                : !circleTouches(this.tr, ...movedCenter(this.tr, s as any, x, y), box, r, s.pitch ?? [false, true])) continue;
             out.push({source, sourceLayer: '', id: f.id, type: 'Point', layer: s.layer || undefined, properties: now.properties!, ...geometry ? {geometry: {type: 'Point', coordinates: [lngFromMerc(x), latFromMerc(y)]}} : {}} as QueriedFeature);
         }
     }
@@ -89,8 +90,10 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
     const radii = new Map<string, number>(), shown = new Map<string, Shown[]>();
     // (The places in their tiles of the features whose labels are in the rectangle: see `QuerySet.at`.)
     const wants = new Map<string, Map<string, number[]>>();
+    // (The circle and line layers of the sources with `heightMode`: see `raised`.)
+    const up = new Set(c.sets.filter(s => /^(circle|line)$/.test(this.layers.find((l: CompiledLayer) => l.id === s.layer && l.raised)?.type)));
     // (The circle layers of a tilted map, whose features are tested on the screen with `circleTouches`.)
-    const pitched = pitchedCircles(this.tr, c.box, c.sets), circles = new Map([...pitched?.circles ?? []].map(s => [s.layer, s]));
+    const pitched = pitchedCircles(this.tr, c.box, c.sets.filter(s => !up.has(s))), circles = new Map([...pitched?.circles ?? []].map(s => [s.layer, s]));
     const live: QueriedFeature[] = [];
     for (const [name, src] of Object.entries<SourceInfo>(this.style.sources)) {
         const mine = c.sets.filter(s => s.source === name && this.layers.find((l: CompiledLayer) => l.id === s.layer)?.visible !== false);
@@ -102,9 +105,10 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
         // comes back is then tested with its own icon (`underIcon`). Sets with the same rectangle are asked together.
         const tall = mine.filter(s => s.kind === 'fill-extrusion' && this.layers.some((l: CompiledLayer) => l.id === s.layer));
         if (tall.length) jobs.push(...buildings.call(this, src, c, tall));
+        for (const s of mine) if (up.has(s)) jobs.push(...raised.call(this, src, c, s));
         const boxes = new Map<string, {box: number[]; pad: number; move?: number[]; sets: typeof mine; exact: boolean}>();
         for (const s of mine) {
-            if (s.kind === 'fill-extrusion') continue;
+            if (s.kind === 'fill-extrusion' || up.has(s)) continue;
             const L = this.layers.find((l: CompiledLayer) => l.id === s.layer), r = s.radius;
             let reach: [number, number, number, number] | null = L?.type === 'symbol' ? iconReach.call(this, L) : null;
             // (The text of a label can reach farther than its icon: the reach covers both. Text along a line is not
@@ -197,6 +201,76 @@ function buildings(this: any, src: SourceInfo, c: Extract<Command, {type: 'query
         })));
     }
     return jobs;
+}
+
+/**
+ * The features of a circle or line layer `s` of a source with `heightMode` that are drawn in the rectangle of a question (#5345).
+ * A point in the air covers the ground behind it, so its place on the ground is between the ground under the pointer and the
+ * ground under the camera, as for a building. The tiles of the view give the features near that ground with their heights, and `raisedTouches` tests them.
+ */
+function raised(this: any, src: SourceInfo, c: Extract<Command, {type: 'queryRendered'}>, s: Extract<Command, {type: 'queryRendered'}>['sets'][number]): Promise<QueriedFeature[]>[] {
+    const tr = this.tr, L: CompiledLayer = this.layers.find((l: CompiledLayer) => l.id === s.layer), jobs: Promise<QueriedFeature[]>[] = [];
+    // (The rectangle grows by the reach of a circle that is four times as near as the center of the map. The box of the ground grows by a
+    // quarter of its size, for a point below the ground.)
+    const r = Math.min(4 * setReach(s), Math.max(tr.width, tr.height)), b = boxOf(groundBehind(tr, [c.box[0] - r, c.box[1] - r, c.box[2] + r, c.box[3] + r], s).flatMap(p => [p[0], p[1]])), gx = (b[2] - b[0]) / 4, gy = (b[3] - b[1]) / 4;
+    for (const t of tr.tileCover(src.minzoom, src.maxzoom, src.tileSize, false, this.lod[s.source]) as TileID[]) {
+        const n = 2 ** t.z, box = [((b[0] - gx - t.w) * n - t.x) * EXTENT, ((b[1] - gy) * n - t.y) * EXTENT, ((b[2] + gx - t.w) * n - t.x) * EXTENT, ((b[3] + gy) * n - t.y) * EXTENT] as [number, number, number, number];
+        if (box[0] > EXTENT || box[1] > EXTENT || box[2] < 0 || box[3] < 0) continue;
+        jobs.push(askTile.call(this, src, {
+            source: s.source, proj: tr.proj.c ? 'world' : tr.proj.name, z: t.z, zoom: Math.max(t.z, Math.floor(tr.zoom)), x: t.x, y: t.y, px: 0, py: 0, radius: 0, box, geometry: true,
+            sets: [{layer: s.layer, sourceLayer: s.sourceLayer, filter: s.filter, also: s.also, radius: 0, ring: s.ring, kind: s.kind, raised: true}],
+        }).then((found: QueriedFeature[]) => (found as FoundFeature[]).filter(f => {
+            const g = f.geometry as {type: string; coordinates: any}, z = s.size;
+            const parts: number[][][] = g.type === 'Point' ? [[g.coordinates]] : /^(MultiPoint|LineString)$/.test(g.type) ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates.flat() : g.coordinates;
+            let size = s.radius, offset = 0;
+            if (L.type === 'circle') size = circleRadius(s, f, this.states.f[f.source]);
+            else if (z) { const {r, w, o, g} = sizesOf(s, f, this.states.f[f.source]); size = sizeOf(true, r.eval(z.zoom, g), w.eval(z.zoom, g)); offset = o.eval(z.zoom, g); }
+            const hit = raisedTouches.call(this, L, s, tr.proj.c ? parts : parts.map(p => p.map(([lng, lat]) => [tr.proj.x(lng, lat), tr.proj.y(lng, lat)])), f.heights, c.box, size, offset, t);
+            delete f.heights;
+            if (!c.geometry) delete f.geometry;
+            return hit;
+        })));
+    }
+    return jobs;
+}
+
+/**
+ * Whether a circle or a line of a source with `heightMode` is drawn in the rectangle `box` of the screen, as the shaders `circle` and `line`
+ * of gl.ts draw it. `parts`: its points in Mercator units (0 to 1), with the height of each in `heights`. `r`: the radius of the circle
+ * with its stroke, or half of the width of the line, in pixels. `t`: the tile of the feature (without it, a live point).
+ */
+function raisedTouches(this: any, L: CompiledLayer, s: QuerySet, parts: number[][][], heights: number[] | undefined, box: number[], r: number, offset = 0, t?: TileID): boolean {
+    const tr = this.tr, ws = tr.worldSize, m = tileShift(tr, s) ?? [0, 0], d = tr.cameraDistance, near = d / 100;
+    const at = (x: number, y: number, h: number): [number, number, number] => tr.projectTile({z: 0, x: 0, y: 0, w: 0, key: ''}, x * EXTENT, y * EXTENT, h);
+    const inside = (points: number[][]) => touchesBox(3, points.flatMap(p => [p[0], p[1]]), [points.length], 0, 0, 0, box);
+    let i = 0;
+    return parts.some(part => {
+        const points = part.map(([x, y]) => {
+            const h = (heights?.[i++] ?? 0) + (L.raised === 'ground' && tr.heightAt ? tr.heightAt(x, y, undefined, t?.z) : 0);
+            x += (t?.w ?? (tr.copies ? Math.round(tr.mx - x) : 0)) + m[0] / ws; y += m[1] / ws;
+            return [x, y, h, tr.globeness && tr.globe!.hidden(tr, x, y, 0, h) ? 0 : at(x, y, h)[2]];
+        });
+        if (L.type === 'circle') return points.some(([x, y, h, depth]) => {
+            if (depth < near) return false;
+            const [px, py] = at(x, y, h), k = d / depth, [onMap, scaled] = s.pitch ?? [false, true], R = scaled ? r * k : r;
+            if (!onMap) return Math.hypot(Math.max(box[0] - px, 0, px - box[2]), Math.max(box[1] - py, 0, py - box[3])) <= R;
+            return inside(Array.from({length: 24}, (_, j) => { const a = j * Math.PI / 12, l = R / k / ws; return at(x + Math.cos(a) * l, y + Math.sin(a) * l, h); }));
+        });
+        return points.some((b, j) => {
+            let a = points[j - 1];
+            if (!a || a[3] < near && b[3] < near || a[0] === b[0] && a[1] === b[1]) return false;
+            // (The part of the segment in front of the camera. The numbers are linear along it, but not on the globe, where an end can be hidden.)
+            if (a[3] < near || b[3] < near) {
+                if (tr.globeness) return false;
+                const cut = a.map((v, k) => v + (b[k] - v) * (near - a[3]) / (b[3] - a[3]));
+                if (a[3] < near) a = cut; else b = cut;
+            }
+            // The line lies level at its height, with the width in pixels that it has at the height of the center of the map (see `u_center`).
+            const l = Math.hypot(b[0] - a[0], b[1] - a[1]), nx = (a[1] - b[1]) / l, ny = (b[0] - a[0]) / l;
+            const side = (p: number[], w: number) => { const k = Math.min(p[3] / at(p[0], p[1], tr.elevation)[2] || 1, 1) / ws * w; return at(p[0] + nx * k, p[1] + ny * k, p[2]); };
+            return inside([side(a, offset - r), side(b, offset - r), side(b, offset + r), side(a, offset + r)]);
+        });
+    });
 }
 
 /** The tile of zoom `z` at a position, and the position in it (0 to 1). */

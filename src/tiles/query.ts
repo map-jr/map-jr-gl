@@ -44,7 +44,8 @@ export interface TileQuery {
 }
 /** A feature of a GeoJSON source as a tile gives it for a rectangle: `index` is its place in the data of the source. The engine removes it. */
 /** (`near`: the polygons of a building that `QuerySet.sweep` touches, see `nearRings`. `depth`: how far a found building is from the camera, see query-buildings.ts. The page orders the buildings by it.) */
-export type FoundFeature = QueriedFeature & {index?: number; at?: string; depth?: number; near?: number[][][]};
+/** (`heights`: for a set with `raised`, the height in meters of each point of the geometry, in its order.) */
+export type FoundFeature = QueriedFeature & {index?: number; at?: string; depth?: number; near?: number[][][]; heights?: number[]};
 /**
  * A key for a feature that several tiles hold, so that a query gives the feature one time: for a GeoJSON feature its
  * place in the data, and for another feature its id. Two GeoJSON features with the same id are two results, as in
@@ -74,6 +75,8 @@ export interface QuerySet {
     kind?: 'circle' | 'fill' | 'fill-extrusion';
     /** A fill-extrusion layer: the ground that its buildings can hide from the camera at the question (see `groundBehind` of query-buildings.ts), in tile units (a third number is a height, see `under`). A feature with a polygon whose box touches it is found, and `buildingDepth` tests it afterwards. */
     sweep?: number[][];
+    /** A circle or line layer of a source with `heightMode`: the features come with the heights of their points, and the engine tests them on the screen (see `raised` in engine-query.ts). */
+    raised?: boolean;
     /** A circle layer: the first value is true when `circle-pitch-alignment` is `map`, the second when `circle-pitch-scale` is `map`. */
     pitch?: [boolean, boolean];
     /**
@@ -418,6 +421,7 @@ export function queryTile(data: Uint8Array | TileLayers, q: TileQuery, states?: 
                 if (set.layer !== undefined) feature.layer = set.layer;
                 if (q.box && f.index !== undefined) feature.index = f.index;
                 if (near) feature.near = near;
+                if ('raised' in set && set.raised) feature.heights = f.heights;
                 if (set.at) feature.at = `${q.z}/${q.x}/${q.y}/${i}`;
                 if (q.geometry) {
                     if (!geometry) {
@@ -492,11 +496,11 @@ export function movedCenter(tr: Transform, s: QuerySet, mx: number, my: number):
     return m ? [mx + m[0] / tr.worldSize, my + m[1] / tr.worldSize] : [mx, my];
 }
 
-const sizes = new WeakMap<QuerySet, {r: ReturnType<typeof compileProp>; w: ReturnType<typeof compileProp>}>();
-/** The two sizes of a set (`QuerySet.size`), and the found feature `f` as they are evaluated with, with its state in `states`. */
+const sizes = new WeakMap<QuerySet, {r: ReturnType<typeof compileProp>; w: ReturnType<typeof compileProp>; o: ReturnType<typeof compileProp>}>();
+/** The two sizes and the offset of a set (`QuerySet.size`), and the found feature `f` as they are evaluated with, with its state in `states`. */
 export function sizesOf(s: QuerySet, f: QueriedFeature, states?: MapStates['f'][string]) {
     let size = sizes.get(s);
-    if (!size) sizes.set(s, size = {r: compileProp(s.size!.a, 'number', 5), w: compileProp(s.size!.b, 'number', 0)});
+    if (!size) sizes.set(s, size = {r: compileProp(s.size!.a, 'number', s.size!.line ? 1 : 5), w: compileProp(s.size!.b, 'number', 0), o: compileProp(s.size!.o, 'number', 0)});
     return {...size, g: typed(f, states)};
 }
 /** A found feature as the expressions of a style read it, with its state in `states`. */

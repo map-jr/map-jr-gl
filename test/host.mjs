@@ -4502,6 +4502,42 @@ for (const renderer of renderers) {
             liftAndCompat.lift.red[0] > 0 && liftAndCompat.lift.green[0] > 0 && liftAndCompat.lift.green[1] - liftAndCompat.lift.red[1] > 30, JSON.stringify(liftAndCompat.lift));
         check(`[${renderer}] addSource of the compat entry with heightMode draws the line at its third coordinate (#4694)`,
             liftAndCompat.compat.red[0] > 0 && liftAndCompat.compat.green[0] > 0 && liftAndCompat.compat.green[2] - liftAndCompat.compat.red[2] > 30, JSON.stringify(liftAndCompat.compat));
+        // #5345: queryFeatures finds a raised circle, a raised live circle and a raised line where they are drawn, and not on the ground
+        // under them. The rows of the screen where the image has the color of the layer are the rows where the query finds it.
+        const raisedQuery = await page.evaluate(async renderer => {
+            const t = window.t, out = {};
+            const feature = (type, coordinates) => ({type: 'Feature', id: 1, properties: {w: 12}, geometry: {type, coordinates}});
+            const views = {pitched: {center: [0, 0], zoom: 9, pitch: 60}, turned: {center: [0, 0], zoom: 9, pitch: 50, bearing: 70}, flat: {center: [0.3, -0.2], zoom: 9, pitch: 0}};
+            const kinds = {circle: ['circle', feature('Point', [0, 0, 12000]), {'circle-radius': 10, 'circle-color': '#f00'}], ground: ['circle', feature('Point', [0, 0, 12000]), {'circle-radius': ['get', 'w'], 'circle-color': '#f00', 'circle-pitch-alignment': 'map'}],
+                live: ['circle', feature('Point', [0, 0, 12000]), {'circle-radius': 10, 'circle-color': '#f00'}], line: ['line', feature('LineString', [[-0.8, 0, 12000], [0.8, 0, 12000]]), {'line-width': 16, 'line-color': '#f00'}],
+                climb: ['line', feature('LineString', [[-0.5, -0.5, 0], [0.5, 0.5, 16000]]), {'line-width': ['get', 'w'], 'line-color': '#f00', 'line-offset': 9}]};
+            for (const [kind, [type, data, paint]] of Object.entries(kinds)) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+                const host = t.lib.createMap(el, {renderer, attribution: false, initialView: views.pitched, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                    sources: {up: {type: 'geojson', heightMode: 'absolute', ...kind === 'live' && {live: {glide: 0}}}}, data: {up: data}, layers: [{id: 'up', type, source: 'up', paint}]});
+                await t.idle(host);
+                for (const view in views) {
+                    host.moveTo({bearing: 0, ...views[view], duration: 0}); await new Promise(r => setTimeout(r, 200)); await t.idle(host);
+                    const b = await createImageBitmap(await host.toBlob()), g = Object.assign(document.createElement('canvas'), {width: 600, height: 400}).getContext('2d'); g.drawImage(b, 0, 0, 600, 400);
+                    const px = g.getImageData(0, 0, 600, 400).data, red = (x, y) => px[(y * 600 + x) * 4 + 1];
+                    // (The columns with the most of the layer, and their neighbors.)
+                    let best = 0, column = 0; for (let x = 10; x < 590; x += 5) { let n = 0; for (let y = 0; y < 400; y++) if (red(x, y) < 40) n++; if (n > best) best = n, column = x; }
+                    let drawn = 0, wrong = 0, first; const asks = [];
+                    for (let y = 3; y < 398; y += 3) asks.push(host.queryFeatures({x: column, y}, {layers: ['up']}).then(l => {
+                        // (A pixel at the soft edge of the layer, or beside it, can be either.)
+                        const near = [y - 2, y - 1, y, y + 1, y + 2].map(v => red(column, v)), want = near.every(v => v < 40) ? 1 : near.every(v => v > 215) ? 0 : l.length;
+                        if (want) drawn++; if (l.length !== want) { wrong++; first ??= [column, y, want, l.length]; }
+                    }));
+                    await Promise.all(asks);
+                    const all = (await host.queryFeatures([[column - 4, 0], [column + 4, 400]], {layers: ['up']})).map(f => [f.id, JSON.stringify(f.geometry).includes('12000')].join());
+                    out[`${kind} ${view}`] = {drawn, wrong, first, all: all.join('|')};
+                }
+                host.destroy(); el.remove();
+            }
+            return out;
+        }, renderer);
+        check(`[${renderer}] queryFeatures finds a circle, a live circle and a line of a source with heightMode where they are drawn, and not on the ground under them (#5345)`,
+            Object.values(raisedQuery).every(r => r.drawn > 0 && !r.wrong && r.all === '1,false'), JSON.stringify(raisedQuery));
         // A line of a source with heightMode is drawn on 3D terrain when the source has no circle layer (#5111): on a plateau at
         // 1000 m, a red line 300 m above the ground is far above a green line on the ground with the same latitude, in both modes.
         const raisedTerrainName = `[${renderer}] a line of a source with heightMode and no circle layer is drawn at its height on 3D terrain (#5111)`;
