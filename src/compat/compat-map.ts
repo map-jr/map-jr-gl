@@ -815,9 +815,9 @@ export class Map extends CoreMap {
      * `nonce` of this library.
      */
     // (The first signature takes a variable of the type `MapOptions`; the second takes other options of MapLibre GL JS.)
-    constructor(options: MapOptions & {strict?: boolean});
-    constructor(options: MapOptions & {strict?: boolean; [option: string]: unknown});
-    constructor(options: MapOptions & {strict?: boolean; [option: string]: unknown}) {
+    constructor(options: MapOptions);
+    constructor(options: MapOptions & {[option: string]: unknown});
+    constructor(options: MapOptions & {[option: string]: unknown}) {
         const o = options as Record<string, any>, context = o.canvasContextAttributes;
         // The name that stylesheets for MapLibre GL JS select by, added before the core measures the container, as
         // MapLibre GL JS does: CSS on `.maplibregl-map` can give the container its size.
