@@ -24,6 +24,7 @@ vec4 toClip(vec2 t) { return u_matrix * vec4(t, 0.0, 1.0); }
 #define toClipTurn(t, o, h) (u_matrix * vec4((t) + (o), h, 1.0))
 #define horizonSide(t) 1.0
 #define horizonSide3(t, h) 1.0
+#define horizonSideLast(t) 1.0
 #define lineScale(t, e) 1.0
 #define unpole(t) (t)
 #define shown(c) true
@@ -247,7 +248,7 @@ uniform vec4 u_color; uniform vec4 u_clip; uniform mat3 u_screen; in vec4 v_colo
 void main() { ${FS_CLIP_SCREEN} vec4 c = v_color * u_color; float a = c.a * (1.0 - smoothstep(0.0, 1.0, length(v_px - gl_FragCoord.xy))); o = vec4(c.rgb * a, a); }`],
 
     line: [`${VS_COMMON}${TERRAIN_GLSL}
-layout(location=13) in float a_height; uniform float u_raise; uniform float u_center;
+layout(location=13) in float a_height; layout(location=15) in float a_gain; uniform float u_raise; uniform float u_center;
 // A line of a GeoJSON source with heightMode (u_raise 1: "absolute", 2: "ground") is drawn at the height of each vertex in meters.
 float hm = 0.0;
 vec4 at(vec2 t) { return u_raise > 0.0 ? toClip3D(t, hm) : toClip(t); }
@@ -285,6 +286,7 @@ void main() {
   if (sa > 15360.5 && sa < 16383.5) { float u = sa - 15872.0; k = (abs(u) - 1.0) / 510.0; c = sign(u) * (1.0 - k) * 2.0 / length(a_v.zw); }
   vec2 e = sa > 16383.5 ? vec2(cos(t), sin(t)) : a_v.zw * abs(side); float ls = lineScale(a_v.xy, sa > 16383.5 ? e : a_v.zw) / u_scale;
   vec2 o = a_v.xy + (a_v.zw * (side == 0.0 ? k : side * k) + c * vec2(a_v.w, -a_v.z)) * off * ls;
+  v_dist += a_gain * off * ls; // dashes are measured along the moved line: see \`gain\` in tile.ts
   // A vertex above the height of the center of the map (u_center) is nearer to the camera than that height under it: its
   // width in tile units scales by the ratio of the depths, so that the line is not wider in pixels. (The height of the
   // center and not the ground: the trail of a plane that the camera follows is kilometers above the ground.)
@@ -995,9 +997,9 @@ export interface Scene {
     /**
      * The globe (#463), when the projection draws one at this zoom: the matrix from the unit sphere to clip space, the
      * plane of the horizon, how much of a globe (1) or of Mercator (0) is drawn, the cosine of the latitude of the
-     * center, and the Mercator x of the center with the sine and cosine of its longitude.
+     * center, and `near` and `local` of `GlobeFrame` (globe.ts). With `center`, `m` and `horizon` are those of `local`.
      */
-    globe?: {m: Float32Array; horizon: number[]; cam: number[]; rays: number[]; t: number; cosLat: number; lng: number[]};
+    globe?: {m: Float32Array; horizon: number[]; cam: number[]; rays: number[]; t: number; cosLat: number; near: number; center?: {at: number[]; o: number[]; x: number; y: number}};
 }
 
 /**
@@ -1380,6 +1382,7 @@ export class GLRenderer {
                 if (!b.thin) attr(4, b.v, 1, gl.FLOAT, false, size, 12, false, true);
                 attr(6, b.v, 1, gl.SHORT, false, size, 10, false, true);
                 if (b.h) attr(13, b.h, 1, gl.FLOAT);
+                if (b.gain) attr(15, b.gain, 1, gl.FLOAT);
                 if (b.pi) attr(14, b.pi, 1, gl.UNSIGNED_BYTE);
                 vertices = b.v.length / size;
                 colors(b);
@@ -1462,17 +1465,18 @@ export class GLRenderer {
     /**
      * Writes the indices of the icons: in the order of the source, or (for a number `angle`, the angle of the map in
      * radians) from the top of the screen down, so that a lower icon covers a higher one, as `symbol-z-order` asks
-     * (as in MapLibre GL JS, by the turned y in the tile; equal ones with the later feature first).
+     * (as in MapLibre GL JS, by the turned y in the tile; equal ones with the later feature first, and the
+     * icons of one feature in their order: `mirror` turns its icons round, so that the backward order turns them back; #5215).
      */
     private indexIcons(b: IconBuffers, angle: number) {
-        const gl = this.gl, {pos} = b.src, group = b.group!, n = group.length, idx = new Uint32Array(n * 6);
+        const gl = this.gl, {pos, mirror} = b.src, group = b.group!, n = group.length, idx = new Uint32Array(n * 6);
         let order = Uint32Array.from({length: n}, (_, i) => i);
         if (!Number.isNaN(angle)) {
             // (One number for each icon, its turned y and then its index backwards, sorts fast: the map turns 100,000 icons.)
             const sin = Math.sin(angle), cos = Math.cos(angle), keys = new Float64Array(n);
-            for (let i = 0; i < n; i++) keys[i] = Math.round(sin * pos[i * 2] + cos * pos[i * 2 + 1]) * 2 ** 21 + (2 ** 21 - 1 - i);
+            for (let i = 0; i < n; i++) keys[i] = Math.round(sin * pos[i * 2] + cos * pos[i * 2 + 1]) * 2 ** 21 + (2 ** 21 - 1 - (mirror ? mirror[i] : i));
             keys.sort();
-            order = Uint32Array.from(keys, k => 2 ** 21 - 1 - (k - Math.floor(k / 2 ** 21) * 2 ** 21));
+            order = Uint32Array.from(keys, k => { const i = 2 ** 21 - 1 - (k - Math.floor(k / 2 ** 21) * 2 ** 21); return mirror ? mirror[i] : i; });
         }
         let count = 0;
         b.counts = [0, 0];
@@ -1855,13 +1859,15 @@ export class GLRenderer {
         // a function made in the loop of the layers, or of the batches, kept the values of each layer and each batch in an
         // object that was made in each frame, #3380.)
         let screen: Float32Array | number[] | undefined, screenOf: unknown;
+        // (`e` lets two neighbor tiles overlap by so many units on the globe, only for an opaque fill. From zoom 12 its tiles
+        // are not cut at their edges, and both dropped a row of pixels whose v_tile was a unit off, #5224.)
         // (A raised line clips by its tile units, as on the globe: a pixel of it is not above the tile of the ground under it.)
-        const clipTo = (u: Uniforms, it: RenderItem<GLTile>, first: RenderItem<GLTile>, dx: number, dy: number, air?: boolean) => {
+        const clipTo = (u: Uniforms, it: RenderItem<GLTile>, first: RenderItem<GLTile>, dx: number, dy: number, air?: boolean, e = 0) => {
             if (!air && screenOf !== first) { screenOf = first; screen = this.globe ? NO_SCREEN : screenToTile(first.matrix4, target); }
             this.setScreen(u.u_screen, air ? NO_SCREEN : screen!);
             const c = this.clip;
             if (air && !this.globe) c.set(it.clip);
-            else if (this.globe) { const [x0, y0, x1, y1] = it.clip, {y, z} = it.id; c[0] = x0; c[1] = y || y0 ? y0 : -1e6; c[2] = x1; c[3] = y < 2 ** z - 1 || y1 < EXTENT ? y1 : 1e6; }
+            else if (this.globe) { const [x0, y0, x1, y1] = it.clip, {y, z} = it.id; c[0] = x0 - e; c[1] = y || y0 ? y0 - e : -1e6; c[2] = x1 + e; c[3] = y < 2 ** z - 1 || y1 < EXTENT ? y1 + e : 1e6; }
             else clipIn(first.id, it.id, it.clip, c, dx / first.scale, dy / first.scale);
             this.setAll(u.u_clip, c);
         };
@@ -2122,7 +2128,8 @@ export class GLRenderer {
                 const pat = (b.type === 'line' || extrude) && !b.thin && !!(L.p.pattern.dd || L.p.pattern.eval(zoom));
                 const building = b.wall ? 'extrusionWalls' : pat ? 'extrusionPattern' : 'extrusion';
                 const program: ProgramName = b.type === 'extrusion' ? ao ? `${building}Ao` : building : b.type !== 'line' ? b.type : pat ? 'linePattern' : L.steps ? 'lineStep' : 'line', u = use(program);
-                if (extrude || b.type === 'circle' && s.terrain || raised === 'ground') this.bindDem(u, s.terrain ? s.terrain.dem(it.id) : null, s.terrain?.exaggeration ?? 0, s.terrain ? s.tr.elevation : 0);
+                // (Also without terrain: the program keeps the heights of the last frame that had some, #5417.)
+                if (extrude || b.type === 'circle' || raised === 'ground') this.bindDem(u, s.terrain ? s.terrain.dem(it.id) : null, s.terrain?.exaggeration ?? 0, s.terrain ? s.tr.elevation : 0);
                 if (b.wall ? second : first || u !== ready) {
                     if (b.wall) { second = false; this.setInt(u.u_walls, 5); } else { first = false; ready = u; }
                     this.setAll(u.u_color, color(L));
@@ -2221,7 +2228,7 @@ export class GLRenderer {
                 // The dasharray of a batch of a line-dasharray with a value for each feature (#1807).
                 if (b.dash) setDash(u, b.dash); else if (dashes) setDash(u, b.thin ? null : dashes);
                 this.placeTile(u, it.id, m, sh);
-                if (b.type === 'fill' || b.type === 'line') clipTo(u, it, items[0], clipX, clipY, !!raised); else this.setAll(u.u_clip, it.clip);
+                if (b.type === 'fill' || b.type === 'line') clipTo(u, it, items[0], clipX, clipY, !!raised, this.globe && program === 'fill' && !b.color && color(L)[3] === 1 ? 8 : 0); else this.setAll(u.u_clip, it.clip);
                 gl.bindVertexArray(b.vao);
                 if (u !== lastU) { lastU = u; zt = NaN; }
                 // Attributes without a buffer read these constants, so shaders need no variants.
@@ -2347,17 +2354,20 @@ export class GLRenderer {
             this.setAll(p.u.u_horizon, g.horizon);
             this.set(p.u.u_globeness, g.t);
             if (p.u.u_cosLat) this.set(p.u.u_cosLat, g.cosLat);
-            if (p.u.u_globeLng) this.setAll(p.u.u_globeLng, g.lng);
+            if (g.center) { this.setAll(p.u.u_globeAt, g.center.at); this.setAll(p.u.u_globeCenter, g.center.o); }
         }
         return p.u;
     }
 
-    /** The matrix of a tile, and with the globe the place of the tile on the sphere, moved by `shift` tile units (`*-translate`). */
+    /**
+     * The matrix of a tile, and with the globe the place of the tile on the sphere, moved by `shift` tile units
+     * (`*-translate`): from the map center, on the copy of the world whose middle of the tile is nearest to it.
+     */
     private placeTile(u: Uniforms, id: TileID, m: Float32Array | number[], shift?: number[]) {
         this.gl.uniformMatrix4fv(u.u_matrix!, false, m);
         if (this.globe && u.u_tileMerc) {
-            const n = 2 ** id.z, d = 1 / n / EXTENT;
-            this.set(u.u_tileMerc, id.x / n + id.w + (shift?.[0] ?? 0) * d, id.y / n + (shift?.[1] ?? 0) * d, d, d);
+            const n = 2 ** id.z, d = 1 / n / EXTENT, c = this.globe.center, x = id.x / n + id.w - (c?.x ?? 0);
+            this.set(u.u_tileMerc, x - (c ? Math.round(x + 0.5 / n) : 0) + (shift?.[0] ?? 0) * d, id.y / n - (c?.y ?? 0) + (shift?.[1] ?? 0) * d, d, d);
         }
     }
 

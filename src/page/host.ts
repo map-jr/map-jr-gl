@@ -20,7 +20,7 @@ import type {Checked} from './mistakes.ts';
 import {absolute as joinURL, fromPage, derefLayers, fontFaces, type FontFaces} from '../style/resolve.ts';
 import type {LngLatBoundsInput} from '../geo/lnglat.ts';
 import type {PaddingInput} from '../geo/geo.ts';
-import type {BackgroundLayerSpecification, CircleLayerSpecification, ColorReliefLayerSpecification, FillExtrusionLayerSpecification, FillLayerSpecification, HeatmapLayerSpecification, HillshadeLayerSpecification, LineLayerSpecification, LightSpecification, ProjectionSpecification, RasterLayerSpecification, SkySpecification, SourceSpecification, StyleSpecification, SymbolLayerSpecification, TerrainSpecification, TransitionSpecification} from '../compat/compat-types.ts';
+import type {LayerSpecification, LightSpecification, ProjectionSpecification, SkySpecification, SourceSpecification, StyleInput, StyleSpecification, TerrainSpecification, TransitionSpecification} from '../compat/compat-types.ts';
 import {unset, type Given} from './unset.ts';
 import {withCode} from '../tiles/requests.ts';
 import {queryElevation as elevationOf} from './tile-query-load.ts';
@@ -114,7 +114,7 @@ export type GeoJSON = {type: 'FeatureCollection'; features: readonly GeoJSONFeat
  * A source of the field `sources` of `MapDescription`: a source of the style specification, except that a GeoJSON source
  * needs no `data` when its id is a key of `data` of the description.
  */
-export type SourceInput = SourceSpecification | (Omit<Extract<SourceSpecification, {type: 'geojson'}>, 'data'> & {data?: Extract<SourceSpecification, {type: 'geojson'}>['data']; live?: LiveOptions | null});
+export type SourceInput = SourceSpecification & {live?: LiveOptions | null};
 
 /**
  * The option `live` of a GeoJSON source of `sources`: the source holds points that move, which the map draws itself at
@@ -169,9 +169,9 @@ export interface FollowInput extends Omit<MoveToOptions, 'center' | 'bounds' | '
 }
 /**
  * A layer of the field `layers` of `MapDescription`: a style layer of one of the types that the library draws, with
- * `before`. TypeScript checks `type` and the prefix of each name in `paint` and `layout`.
+ * `before`. TypeScript checks `type`, and the names and the values in `paint` and `layout`.
  */
-export type LayerInput = (BackgroundLayerSpecification | FillLayerSpecification | FillExtrusionLayerSpecification | LineLayerSpecification | CircleLayerSpecification | HeatmapLayerSpecification | RasterLayerSpecification | HillshadeLayerSpecification | ColorReliefLayerSpecification | SymbolLayerSpecification) & {before?: string};
+export type LayerInput = LayerSpecification & {before?: string};
 /** A cluster or a point that the cluster methods of `MapInstance` return, as GeoJSON in longitude and latitude. */
 export interface ClusterFeature {
     /** Always `'Feature'`. */
@@ -232,8 +232,8 @@ export interface InitialView extends ViewInput {
 /** The argument of `moveTo`: a view or `bounds` as in `InitialView`, and how the camera moves there. */
 export interface MoveToOptions extends InitialView {
     /**
-     * The duration of the animation in milliseconds. `0` moves the camera with no animation. With `fly`, a missing `duration` follows from the distance.
-     * @default 0
+     * The duration of the animation in milliseconds. `0` moves the camera with no animation.
+     * @default `0`, and with `fly` a time that depends on the distance
      */
     duration?: number;
     /**
@@ -354,9 +354,9 @@ export type Renderer = 'auto' | 'worker' | 'main';
 /** One style for the light color scheme and one for the dark, the pair form of `style` in `MapDescription`. Each is a style object or the URL of a style. */
 export interface StylePair {
     /** The style for the light color scheme: a style object or the URL of a style. */
-    light: string | StyleSpecification;
+    light: string | StyleInput;
     /** The style for the dark color scheme: a style object or the URL of a style. */
-    dark: string | StyleSpecification;
+    dark: string | StyleInput;
 }
 
 /** A sprite of the field `sprite` of `MapDescription`: its `id`, which a layer writes before the image name (`id:name`), and the URL of the sprite without its extension. */
@@ -377,7 +377,7 @@ export interface MapDescription extends MapSetup {
      * The style: a style object, the URL of a style, or `{light, dark}` with one style for the light and one for the dark color scheme.
      * With `{light, dark}`, the map uses the style of the resolved `colorScheme`, and loads the other style when the scheme changes.
      */
-    style: string | StyleSpecification | StylePair;
+    style: string | StyleInput | StylePair;
     /**
      * Sources to add to the style, by id. A source here overrides the source of the style that has the same id. A GeoJSON source
      * whose id is a key of `data` needs no `data` of its own: it sets the options of the source, and `data` sets the features.
@@ -468,7 +468,7 @@ export interface MapDescription extends MapSetup {
     controls?: ControlSpec[] | null;
     /**
      * Plugins for MapLibre GL JS, each made with `plugin()` of `@map-jr/map-jr-gl/maplibre-compat`, for example
-     * `[plugin(new MapboxOverlay({layers}))]`. Each plugin receives a map with the members of a map of MapLibre GL JS.
+     * `[plugin(new MapLibreOverlay({layers}))]`. Each plugin receives a map with the members of a map of MapLibre GL JS.
      * The map removes a plugin when a later description does not have it. Only a map whose first description has a
      * plugin can take plugins: a plugin in a later description is not added, and the development build reports an error.
      */
@@ -512,7 +512,7 @@ export interface MapDescription extends MapSetup {
      * The second argument is an object: its `sourceId` names the source when the error belongs to a source (a tile, TileJSON,
      * GeoJSON URL, PMTiles archive or image that failed to load), and it has no `sourceId` otherwise.
      */
-    onError?: ((error: Error, info: MapErrorInfo) => void) | null;
+    onError?: ((error: MapError, info: MapErrorInfo) => void) | null;
     /**
      * The smallest zoom level of the map. It limits gestures, `view` and `moveTo`.
      * @default -2
@@ -666,6 +666,10 @@ export interface MapState {
     pointer: PointerPosition | null;
     /** The thread that renders the map, or `undefined` until `loaded` is `true`. It changes from `'worker'` to `'main'` at the next `idle` when the map moves to the main thread after `load` (after a lost WebGL context, or when the worker stops drawing). */
     renderer: 'worker' | 'main' | undefined;
+    /**
+     * The zoom level at which a map with `view` matches the image from the server. It is `undefined` without an image, and with `initialView`, where the map starts at this zoom level.
+     */
+    firstViewZoom: number | undefined;
     /** The color scheme of the controls: `colorScheme` of the description, with `'auto'` resolved. */
     colorScheme: 'light' | 'dark';
     /** One entry for each source of the style and of `sources`, by id. */
@@ -719,11 +723,11 @@ export interface OverlayOptions {
      */
     draggable?: boolean;
     /** Called with the position of the element, `[lng, lat]`, when a drag starts. */
-    onDragStart?: (lngLat: Position) => void;
+    onDragStart?: (lngLat: [number, number]) => void;
     /** Called with the position of the element, `[lng, lat]`, at each move of a drag. */
-    onDrag?: (lngLat: Position) => void;
+    onDrag?: (lngLat: [number, number]) => void;
     /** Called with the position where the element was dropped, `[lng, lat]`. */
-    onDragEnd?: (lngLat: Position) => void;
+    onDragEnd?: (lngLat: [number, number]) => void;
     /**
      * The opacity of a marker, from 0 to 1, while 3D terrain or the far side of the globe occludes its position. `1` keeps
      * it fully shown. A popup keeps its full opacity.
@@ -781,6 +785,13 @@ export interface MapTouchEvent<T extends string = string> extends MapPointerEven
 export interface MapPressFeatures {
     /** The features of `interactiveLayers` under the press, the top one first, as `onClick` has them. The map waits for them for up to 300 ms before it starts a drag, and the list is empty when they take longer. */
     features: RenderedFeature[];
+}
+/** The error that `onError` receives. */
+export interface MapError extends Error {
+    /** For a failed request: the HTTP status, or 0 when no answer came, for example without a network. */
+    status?: number;
+    /** For a failed request: its URL. */
+    url?: string;
 }
 /** The second argument of `onError`: `sourceId` names the source when the error belongs to a source, and is absent otherwise. */
 export interface MapErrorInfo {
@@ -1129,7 +1140,7 @@ export interface MapInstance {
      */
     listen<K extends keyof MapEvents>(type: K, fn: (event: MapEvents[K]) => void): () => void;
     /**
-     * Waits for the next event of a type of `MapEvents`. On a map that has loaded, `once('load')` resolves immediately.
+     * Waits for the next event of a type of `MapEvents`. On a map that has loaded, `once('load')` resolves immediately, as `once('idle')` does on a map that is idle.
      * @param type The name of an event of `MapEvents`, such as `'moveend'`.
      * @returns A promise of the event. It rejects when the map is destroyed first.
      */
@@ -1212,7 +1223,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     const options: MapOptions = {
         container, style: spec.style, center: first.center, zoom: first.zoom, bearing: first.bearing, pitch: first.pitch, roll: first.roll,
         // (A `view` from the state has `bounds` too: it is a view, and only `initialView` gives a box to fit.)
-        startPadding: spec.padding as PaddingInput | undefined, bounds: spec.view ? undefined : bounds as LngLatBoundsInput, fitBoundsOptions: {padding: fitPadding, maxZoom: fitMaxZoom}, renderer: spec.renderer, fontFamily: spec.fontFamily, interactive: spec.interactive !== false, ...gestureFlags(spec.interactive), antialias: spec.antialias, hash: spec.hash, nonce: spec.nonce, css: GLASS_CSS + LAST_CSS,
+        startPadding: spec.padding as PaddingInput | undefined, exactView: !!spec.view || undefined, bounds: spec.view ? undefined : bounds as LngLatBoundsInput, fitBoundsOptions: {padding: fitPadding, maxZoom: fitMaxZoom}, renderer: spec.renderer, fontFamily: spec.fontFamily, interactive: spec.interactive !== false, ...gestureFlags(spec.interactive), antialias: spec.antialias, hash: spec.hash, nonce: spec.nonce, css: GLASS_CSS + LAST_CSS,
         attributionControl: spec.attribution, minZoom: spec.minZoom, maxZoom: spec.maxZoom, maxPitch: spec.maxPitch, renderWorldCopies: spec.renderWorldCopies, loadingGrid: spec.loadingGrid ?? true, scaleFactor: spec.scaleFactor ?? undefined,
     };
     for (const k in options) if ((options as any)[k] === undefined) delete (options as any)[k];
@@ -1289,6 +1300,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     let styleProjection: ProjectionSpecification | undefined, wantedProjection = spec.projection;
     // The ids of the GeoJSON sources that keys of `data` made, because the style and `sources` have no source of that id (#487).
     const madeData = new Set<string>();
+    // (A plugin can have removed the source, and `removeSource` of a map with plugins throws for a source that is not there.)
+    const dropSource = (id: string) => { if (map.getSource(id)) map.removeSource(id); };
     // (The `data` of the last description: keys can change while the style loads.)
     let wantedData = spec.data;
     // (The `fonts` of the last description, with URLs that are relative to the page made absolute: the style has its own base.)
@@ -1343,7 +1356,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // (The height of the container is read after a second, so that a container which gets its height a moment later gives no warning.)
     setTimeout(() => check(0, name), 1000);
     const viewOf = (): View => { const c = map.getCenter(), b = map.getBounds().toArray() as View['bounds']; return {center: [c.lng, c.lat], zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch(), roll: map.getRoll(), bounds: b}; };
-    const state = createStore<MapState>({loaded: false, idle: false, moving: false, view: viewOf(), hover: [], pointer: null, renderer: undefined, colorScheme: 'light', sources: {}});
+    const state = createStore<MapState>({loaded: false, idle: false, moving: false, view: viewOf(), hover: [], pointer: null, renderer: undefined, firstViewZoom: map.firstViewZoom, colorScheme: 'light', sources: {}});
     // `state.sources`: a source keeps its object while its `loaded` stays the same.
     map._sourcesChanged = () => {
         const was = state.get().sources, is: Record<string, SourceState> = {};
@@ -1453,7 +1466,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // `hoverState`: the feature that has the state `hover` from the map.
     let lit: {source: string; sourceLayer?: string; id: number | string} | undefined;
 
-    map.on('load', () => state.set({loaded: true, renderer: map.renderer}));
+    map.on('load', () => state.set({loaded: true, renderer: map.renderer, firstViewZoom: map.firstViewZoom}));
     // (The map can move from the worker to the main thread after `load`: the new engine reports `idle`; #1840.)
     map.on('idle', () => { early = false; state.set({idle: true, ...(state.get().moving && !map.isMoving() && {moving: false}), ...(state.get().loaded && {renderer: map.renderer})}); });
     // `early`: `moveTo` has sent an animation that the engine has not reported yet. The state says `moving` from the call (as
@@ -1477,10 +1490,11 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         state.set({view, moving, idle});
         now.onViewChange?.(copy);
     };
+    map._cameraSet = () => moved(state.get().moving);
     map.on('movestart', () => { early = false; fresh = true; moved(true); });
     map.on('move', () => moved(true));
     map.on('moveend', () => { early = false; moved(false); });
-    map.on('resize', () => moved(state.get().moving));
+    map.on('resize', () => { if (!state.get().loaded) state.set({firstViewZoom: map.firstViewZoom}); moved(state.get().moving); });
     // The first view is reported once, after `createMap` has returned, unless a move has reported a view before (#1135).
     queueMicrotask(() => {
         if (!alive || reported.length) return;
@@ -1645,13 +1659,13 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         for (const id in {...ns, ...os}) if (Object.hasOwn(baseSources, id)) return false;
         for (const l of kept) { const w = was.find(x => x.id === l.id)!; if (Object.keys({...l, ...w}).some(k => !keys.includes(k) && differ((l as Record<string, unknown>)[k], (w as Record<string, unknown>)[k]))) return false; }
         for (const w of was) if (!kept.some(l => l.id === w.id)) map.removeLayer(w.id);
-        for (const id in os) if (!Object.hasOwn(ns, id)) { sent.delete(id); map.removeSource(id); }
+        for (const id in os) if (!Object.hasOwn(ns, id)) { sent.delete(id); dropSource(id); }
         for (const id in ns) {
             const n = ns[id] as {type?: string; data?: unknown}, o = os[id] as typeof n | undefined, only = o && n.type === 'geojson' && o.type === 'geojson' && !differ({...n, data: 0}, {...o, data: 0});
             if (o && !differ(n, o)) continue;
             // (A source whose data comes from `data` of the description keeps that data: `giveData` sends it.)
             if (only && n.data != null) { if (!wantedData || !Object.hasOwn(wantedData, id)) (map.getSource(id) as {setData(d: unknown): void}).setData(n.data); }
-            else { sent.delete(id); map.addSource(id, n.type === 'geojson' && n.data == null && wantedData && Object.hasOwn(wantedData, id) ? {...n, data: {type: 'FeatureCollection', features: []}} : n); }
+            else { sent.delete(id); map._putSource(id, n.type === 'geojson' && n.data == null && wantedData && Object.hasOwn(wantedData, id) ? {...n, data: {type: 'FeatureCollection', features: []}} : n); }
         }
         if (moved) for (const l of kept) map.removeLayer(l.id);
         else for (const l of kept) {
@@ -1748,7 +1762,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         // (A new key of `data` makes its source before the edits of `sources` and `layers`, which can add a layer that names it.)
         if (styled && before) for (const id in next.data) {
             const s = map.getSource(id) as {type?: string} | undefined;
-            if (!s) { madeData.add(id); map.addSource(id, {type: 'geojson', data: {type: 'FeatureCollection', features: []}}); }
+            if (!s) { madeData.add(id); map._putSource(id, {type: 'geojson', data: {type: 'FeatureCollection', features: []}}); }
             else if (!Object.hasOwn(before.data ?? {}, id) && s.type !== 'geojson') typeError(id, s.type!);
         }
         // (After a new style the data waits for the `styledata` event: the engine must have the new style first.)
@@ -1765,10 +1779,10 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             if (__DEV__ && before && differ(next.style, before.style)) check(4, styleFor(next.style, styledDark));
             // (A source that is replaced in place is checked against the layers that use it: its `type` can no longer fit them; #4771.)
             if (__DEV__ && before && (next.layers && differ(next.layers, before.layers) || next.sources && differ(next.sources, before.sources))) {
-                const now = map.getStyle(), added = new Set((next.layers ?? []).map((l: {id: string}) => l?.id));
+                const now = map.styleNow!(), added = new Set((next.layers ?? []).map((l: {id: string}) => l?.id));
                 check(4, {sources: now?.sources, layers: now?.layers.filter((l: {id: string}) => !added.has(l.id)) ?? []}, {sources: next.sources, layers: next.layers});
             }
-            for (const id of madeData) if (!Object.hasOwn(next.data ?? {}, id)) { madeData.delete(id); sent.delete(id); map.removeSource(id); }
+            for (const id of madeData) if (!Object.hasOwn(next.data ?? {}, id)) { madeData.delete(id); sent.delete(id); dropSource(id); }
         }
         // (A font of a name that is new or changed is loaded; the new style of a restyle has the fonts already. A font
         // that is removed stays with the browser, and the labels keep it until the page is loaded again.)
@@ -2057,7 +2071,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
                 if (!now.popup) {
                     const m = new Marker({element, anchor: now.anchor, offset: Array.isArray(now.offset) ? now.offset : undefined, draggable: now.draggable, opacityWhenCovered: now.occludedOpacity}).setLngLat(now.lngLat).addTo(map);
                     // (The callbacks of the latest options run, so that a framework can pass a new function each render.)
-                    const at = (): Position => { const p = m.getLngLat(); return [p.lng, p.lat]; };
+                    const at = (): [number, number] => { const p = m.getLngLat(); return [p.lng, p.lat]; };
                     m.on('dragstart', () => now.onDragStart?.(at())); m.on('drag', () => now.onDrag?.(at())); m.on('dragend', () => now.onDragEnd?.(at()));
                     return m;
                 }
@@ -2094,7 +2108,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             return new Promise<any>((resolve, reject) => {
                 const removed = () => new Error(`[map-jr-gl] E484 once("${type}"): the map was removed.`);
                 if (!alive) return reject(removed());
-                if (type === 'load' && state.get().loaded) return resolve({type, target: host});
+                if (type === 'load' && state.get().loaded || type === 'idle' && state.get().idle) return resolve({type, target: host});
                 // (A hidden page draws for a call that waits for `idle`, #4915.)
                 const idle = type === 'idle' ? 1 : 0;
                 const fn = (event: any) => { map.off(type, fn); map._wait(-idle); waiting.delete(drop); resolve(hostEvent(event)); };

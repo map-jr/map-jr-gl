@@ -2,7 +2,7 @@
 // MapLibre GL JS), and the images that draw themselves with WebGL (`StyleImageWebGLData`). The compat map loads this
 // file with its first custom layer or such image, after it has moved to the main-thread renderer, because the code of
 // the user draws into the WebGL context of the map.
-import {mercX, mercY, EARTH_CIRCUMFERENCE as EARTH, type TileID} from '../geo/geo.ts';
+import {clamp, mercX, mercY, EARTH_CIRCUMFERENCE as EARTH, type TileID} from '../geo/geo.ts';
 import {type EngineTransform as Transform} from '../geo/engine-transform.ts';
 import type {GLRenderer, Scene} from '../engine/gl.ts';
 import type {Map} from './compat-map.ts';
@@ -20,13 +20,17 @@ const PRELUDE = 'const float PI = 3.141592653589793;\n' +
     'vec4 projectTileFor3D(vec2 p, float elevation) { return projectTileWithElevation(p, elevation); }\n' +
     'vec4 projectTile(vec2 p) { return projectTileWithElevation(p, 0.0); }\n' +
     'vec4 projectTile(vec2 p, vec2 rawPos) { return projectTileWithElevation(p, 0.0); }\n';
-// The prelude for the globe: the functions and uniforms of `_projection_globe.vertex.glsl` of MapLibre GL JS 6.17
+// The prelude for the globe: the functions and uniforms of `_projection_globe.vertex.glsl` of MapLibre GL JS 6.23
 // (BSD-3-Clause), translated closely and shortened (no antimeridian varying, no animation of the poles).
+// `u_projection_tile_origin` (see `tileRelative`) makes the positions relative to a point of the tile: sin and exp of the
+// absolute coordinates in 32 bits are many pixels off from zoom 10 (#5314). It is zero when a layer does not set it.
 const GLOBE = 'const float PI = 3.141592653589793;\n' +
     'uniform mat4 u_projection_matrix;\n' +
     '#define GLOBE_RADIUS 6371008.8\n' +
     'uniform highp vec4 u_projection_tile_mercator_coords;\n' +
     'uniform highp vec4 u_projection_clipping_plane;\n' +
+    'uniform highp vec4 u_projection_tile_origin;\n' +
+    'uniform highp vec2 u_projection_tile_origin_position;\n' +
     'uniform highp float u_projection_transition;\n' +
     'uniform mat4 u_projection_fallback_matrix;\n' +
     'float circumferenceRatioAtTileY(float tileY) { float e = exp(PI - (u_projection_tile_mercator_coords.y + u_projection_tile_mercator_coords.w * tileY) * 2.0 * PI); return 2.0 * e / (e * e + 1.0); }\n' +
@@ -39,9 +43,28 @@ const GLOBE = 'const float PI = 3.141592653589793;\n' +
     '  return vec3(sin(a) * c, (e * e - 1.0) / (e * e + 1.0), cos(a) * c);\n' +
     '}\n' +
     'vec3 projectToSphere(vec2 p) { return projectToSphere(p, vec2(0.0)); }\n' +
-    'float globeComputeClippingZ(vec3 s) { return 1.0 - (dot(s, u_projection_clipping_plane.xyz) + u_projection_clipping_plane.w); }\n' +
+    // (Series for small angles, because sin and exp of a GPU are not precise enough.)
+    'float globeSinSmall(float x) { float q = x * x; return x * (1.0 - q / 6.0 * (1.0 - q / 20.0 * (1.0 - q / 42.0 * (1.0 - q / 72.0 * (1.0 - q / 110.0 * (1.0 - q / 156.0)))))); }\n' +
+    'float globeExpm1Small(float x) { return abs(x) >= 0.5 ? exp(x) - 1.0 : x * (1.0 + x / 2.0 * (1.0 + x / 3.0 * (1.0 + x / 4.0 * (1.0 + x / 5.0 * (1.0 + x / 6.0 * (1.0 + x / 7.0 * (1.0 + x / 8.0))))))); }\n' +
+    'vec3 globeTileOrigin() {\n' +
+    '  vec4 o = u_projection_tile_origin;\n' +
+    '  return o.w < 0.5 ? vec3(0.0) : vec3(o.x * 2.0 * o.z, o.z * o.z - 1.0, o.y * 2.0 * o.z) / (o.z * o.z + 1.0);\n' +
+    '}\n' +
+    // The point on the sphere from the origin of the tile. Each term has a small factor near the origin.
+    'vec3 projectToSphereOffset(vec2 p, vec2 rawPos) {\n' +
+    '  vec4 o = u_projection_tile_origin;\n' +
+    '  vec2 a = u_projection_tile_mercator_coords.zw * (p - u_projection_tile_origin_position) * (PI * 2.0);\n' +
+    '  if (o.w < 0.5 || max(abs(a.x), abs(a.y)) > PI * 0.5 || rawPos.y < -32767.5 || rawPos.y > 32766.5) return projectToSphere(p, rawPos) - globeTileOrigin();\n' +
+    '  float e = globeExpm1Small(-a.y), t = o.z + o.z * e, k = o.z * o.z + 1.0, d = (t * t + 1.0) * k;\n' +
+    '  float dc = 2.0 * o.z * e * (1.0 - t * o.z) / d, c = 2.0 * o.z / k + dc;\n' +
+    '  float s = globeSinSmall(a.x), h = globeSinSmall(a.x * 0.5), n = -2.0 * h * h;\n' +
+    '  return vec3(o.x * dc + (o.x * n + o.y * s) * c, 2.0 * o.z * o.z * e * (2.0 + e) / d, o.y * dc + (o.y * n - o.x * s) * c);\n' +
+    '}\n' +
+    'vec3 projectToSphereOffset(vec2 p) { return projectToSphereOffset(p, vec2(0.0)); }\n' +
+    'float globeComputeClippingZ(vec3 s) { return 1.0 - min(dot(s, u_projection_clipping_plane.xyz) + u_projection_clipping_plane.w, 0.5); }\n' +
+    'vec3 globeElevated(vec3 s, float elevation) { return s * (1.0 + elevation / GLOBE_RADIUS) + globeTileOrigin() * (elevation / GLOBE_RADIUS); }\n' +
     'vec4 interpolateProjection(vec2 p, vec3 s, float elevation) {\n' +
-    '  vec3 e = s * (1.0 + elevation / GLOBE_RADIUS);\n' +
+    '  vec3 e = globeElevated(s, elevation);\n' +
     '  vec4 g = u_projection_matrix * vec4(e, 1.0);\n' +
     '  g.z = globeComputeClippingZ(e) * g.w;\n' +
     '  if (u_projection_transition > 0.999) return g;\n' +
@@ -51,14 +74,14 @@ const GLOBE = 'const float PI = 3.141592653589793;\n' +
     '  return r;\n' +
     '}\n' +
     'vec4 interpolateProjectionFor3D(vec2 p, vec3 s, float elevation) {\n' +
-    '  vec4 g = u_projection_matrix * vec4(s * (1.0 + elevation / GLOBE_RADIUS), 1.0);\n' +
+    '  vec4 g = u_projection_matrix * vec4(globeElevated(s, elevation), 1.0);\n' +
     '  if (u_projection_transition > 0.999) return g;\n' +
     '  return mix(u_projection_fallback_matrix * vec4(p, elevation, 1.0), g, u_projection_transition);\n' +
     '}\n' +
-    'vec4 projectTile(vec2 p) { return interpolateProjection(p, projectToSphere(p), 0.0); }\n' +
-    'vec4 projectTile(vec2 p, vec2 rawPos) { return interpolateProjection(p, projectToSphere(p, rawPos), 0.0); }\n' +
-    'vec4 projectTileWithElevation(vec2 p, float elevation) { return interpolateProjection(p, projectToSphere(p), elevation); }\n' +
-    'vec4 projectTileFor3D(vec2 p, float elevation) { return interpolateProjectionFor3D(p, projectToSphere(p, p), elevation); }\n';
+    'vec4 projectTile(vec2 p) { return interpolateProjection(p, projectToSphereOffset(p), 0.0); }\n' +
+    'vec4 projectTile(vec2 p, vec2 rawPos) { return interpolateProjection(p, projectToSphereOffset(p, rawPos), 0.0); }\n' +
+    'vec4 projectTileWithElevation(vec2 p, float elevation) { return interpolateProjection(p, projectToSphereOffset(p), elevation); }\n' +
+    'vec4 projectTileFor3D(vec2 p, float elevation) { return interpolateProjectionFor3D(p, projectToSphereOffset(p, p), elevation); }\n';
 
 // The prelude for a flat projection (`equal-earth`, `equirectangular`, `addProjection` with `glsl`): the same names and
 // uniforms as the globe prelude, on the plane. `projectToSphere` gives the point of the plane (x and y in radii of the
@@ -102,8 +125,27 @@ function multiply(a: ArrayLike<number>, b: ArrayLike<number>) {
     return m;
 }
 const scale = (x: number, y: number, z: number) => [x, 0, 0, 0, 0, y, 0, 0, 0, 0, z, 0, 0, 0, 0, 1];
+/** The origin of a matrix that starts from the center of the globe, and of the Mercator matrices (new arrays: the layer can write into them). */
+const fromCenter = (): Pick<ProjectionData, 'tileOrigin' | 'tileOriginPosition'> => ({tileOrigin: [0, 0, 0, 0], tileOriginPosition: [0, 0]});
 const projection = (mainMatrix: Float32Array | Float64Array, tileMercatorCoords: ProjectionData['tileMercatorCoords']): ProjectionData =>
-    ({mainMatrix, fallbackMatrix: mainMatrix, tileMercatorCoords, clippingPlane: [0, 0, 0, 0], projectionTransition: 0, clipAntimeridian: false});
+    ({mainMatrix, fallbackMatrix: mainMatrix, tileMercatorCoords, clippingPlane: [0, 0, 0, 0], ...fromCenter(), projectionTransition: 0, clipAntimeridian: false});
+
+/**
+ * The matrix `m` and the plane of the horizon of the globe, moved in 64 bits to the point of the tile `c` that is nearest
+ * to the map center, on a whole tile unit, as `getTileRelativeMatrix` of MapLibre GL JS 6.23 does. `tileOrigin` has the
+ * sine and the cosine of the longitude of that point, tan(45° + half its latitude) and 1. The plane is scaled to give 1 on
+ * the ground below the camera: in radii it is less than a millionth there at a high zoom, which 32 bits lose.
+ */
+function tileRelative(tr: Transform, m: Float64Array, plane: number[], c: {z: number; x: number; y: number}): Partial<ProjectionData> {
+    const n = 2 ** c.z, dx = mercX(tr.lng) * n - c.x, place = (v: number) => Math.round(clamp(v, 0, 1) * 8192);
+    const x = place(dx - n * Math.round((dx - 0.5) / n)), y = place(mercY(tr.lat) * n - c.y);
+    const o = tr.globe!.sphere((c.x + x / 8192) / n, (c.y + y / 8192) / n), cos = Math.hypot(o[0], o[2]), below = 1 + plane[3];
+    return {
+        mainMatrix: Float32Array.from(multiply(m, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ...o, 1])),
+        clippingPlane: [plane[0] / below, plane[1] / below, plane[2] / below, (plane[3] + plane[0] * o[0] + plane[1] * o[1] + plane[2] * o[2]) / below],
+        tileOrigin: [o[0] / cos, o[2] / cos, (1 + o[1]) / cos, 1], tileOriginPosition: [x, y],
+    };
+}
 
 /**
  * What `render` gets, from the transform of the frame. `mainMatrix` is the matrix of the tile under the map center at
@@ -127,20 +169,24 @@ function inputs(tr: Transform, globeness: number): CustomRenderMethodInput {
         // On the globe (also while it turns into Mercator) MapLibre GL JS gives the matrix from the unit sphere to clip
         // space, the plane of the horizon, and the globeness; the Mercator matrices are the fallback. The depth is that
         // of the fill-extrusion layers on the globe (toClip3D in gl.ts), so that a '3d' layer and the buildings below it
-        // hide each other: z = w - 0.0005 · (the distance from the camera to the center of the sphere). That is a
-        // projection with no far plane whose near plane is half that distance (#1431).
-        const g = tr.globe.frame(tr), m = Float64Array.from(g.m), k = 0.0005 * g.m[15], gNear = k / 2, gFar = Infinity;
+        // hide each other: z = w - `near` of GlobeFrame. That is a projection with no far plane whose near plane is half
+        // that distance (#1431).
+        const g = tr.globe.frame(tr), m = Float64Array.from(g.m), k = g.near, gNear = k / 2, gFar = Infinity;
         for (let c = 0; c < 4; c++) m[c * 4 + 2] = m[c * 4 + 3] - (c === 3 ? k : 0);
         // (In a flat projection `clippingPlane` has the central meridian in radians, and the prelude is that of the plane.)
         const flatCode = tr.flat ? tr.globe.FLAT_GLSL : undefined;
         const m32 = Float32Array.from(m), plane = (flatCode ? [g.horizon[0], 0, 0, 0] : [...g.horizon]) as ProjectionData['clippingPlane'];
         const data = (fallbackMatrix: Float32Array | Float64Array, tileMercatorCoords: ProjectionData['tileMercatorCoords'], projectionTransition: number, clipAntimeridian: boolean): ProjectionData =>
-            ({mainMatrix: m32, fallbackMatrix, tileMercatorCoords, clippingPlane: plane, projectionTransition, clipAntimeridian});
+            ({mainMatrix: m32, fallbackMatrix, tileMercatorCoords, clippingPlane: plane, ...fromCenter(), projectionTransition, clipAntimeridian});
         return {
             nearZ: gNear, farZ: gFar, fov: tr.fov, modelViewProjectionMatrix: m, projectionMatrix: perspective(gNear, gFar),
             shaderData: {variantName: 'globe', vertexShaderPrelude: flatCode ? flatPrelude(flatCode) : GLOBE, define: '#define GLOBE'},
             defaultProjectionData: data(main, [0, 0, 1, 1], globeness, true),
-            getProjectionData: ({tileID: {canonical: c, wrap}, applyGlobeMatrix}) => data(tileMatrix(c, wrap), mercatorCoords(c), applyGlobeMatrix ? globeness : 0, c.z === 0),
+            getProjectionData: ({tileID: {canonical: c, wrap}, applyGlobeMatrix}) => ({
+                ...data(tileMatrix(c, wrap), mercatorCoords(c), applyGlobeMatrix ? globeness : 0, c.z === 0),
+                // (As in MapLibre GL JS: not on the `globe`, which turns into Mercator at zoom 12, and not in `defaultProjectionData`.)
+                ...applyGlobeMatrix && !flatCode && tr.zoom >= 10 && !(tr.globeStops!.length > 2) && tileRelative(tr, m, plane, c),
+            }),
         };
     }
     return {

@@ -27,7 +27,8 @@ const specDir = path.join(realpathSync(path.join(root, 'node_modules/maplibre-gl
 const specVersion = JSON.parse(readFileSync(path.join(specDir, 'package.json'), 'utf8')).version;
 const ref = JSON.parse(readFileSync(path.join(specDir, 'src/reference/v8.json'), 'utf8'));
 // (Each file of src/ and of its subfolders, by its file name, #104.)
-const src = Object.fromEntries(srcFiles(path.join(root, 'src')).map(f => [path.posix.basename(f), readFileSync(path.join(root, 'src', f), 'utf8')]));
+// (src/style/style-types.ts has the name of every layer property of the specification, also of those that the library does not read.)
+const src = Object.fromEntries(srcFiles(path.join(root, 'src')).filter(f => path.posix.basename(f) !== 'style-types.ts').map(f => [path.posix.basename(f), readFileSync(path.join(root, 'src', f), 'utf8')]));
 
 const ALL = ['zoom', 'feature', 'feature-state', 'global-state'];
 // The supported properties of each layer type, as src/style/style.ts lists them: name -> [kind, default as written].

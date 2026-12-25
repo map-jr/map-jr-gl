@@ -1185,13 +1185,13 @@ export function* placing(
         const placeByY = zOrder === 'viewport-y';
         const drawByY = (placeByY || zOrder === 'auto' && !L.p.sortKey.dd)
             && runs.some(r => r.labels.some(l => l.overlap || l.ignore || l.icon?.overlap || l.icon?.ignore));
-        // (For each label: the number of its tile, its turned y, and its index in the tile; equal ones: the later feature on top.)
-        const order = new Map<LabelSrc, [number, number, number]>();
+        // (For each label: the number of its tile, its turned y, its feature and its index in the tile. At an equal y a later feature is drawn first, and the labels of one feature (the points of a MultiPoint) keep their order, as in `getSortedSymbolIndexes` of MapLibre GL JS; #5215.)
+        const order = new Map<LabelSrc, [number, number, number, number]>();
         if (drawByY || placeByY) {
             const sin = Math.sin(north), cos = Math.cos(north);
-            for (const r of runs) r.labels.forEach((l, i) => order.set(l, [r.no, Math.round(sin * l.x + cos * l.y), i]));
+            for (const r of runs) r.labels.forEach((l, i) => order.set(l, [r.no, Math.round(sin * l.x + cos * l.y), l.at, i]));
         }
-        const byY = (a: LabelSrc, b: LabelSrc) => { const p = order.get(a)!, q = order.get(b)!; return p[0] - q[0] || p[1] - q[1] || q[2] - p[2]; };
+        const byY = (a: LabelSrc, b: LabelSrc) => { const p = order.get(a)!, q = order.get(b)!; return p[0] - q[0] || p[1] - q[1] || q[2] - p[2] || p[3] - q[3]; };
         if (placeByY) {
             const all: typeof runs = [];
             for (const r of runs) for (const l of r.labels) all.push({it: r.it, labels: [l], no: r.no});

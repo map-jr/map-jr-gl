@@ -1,6 +1,6 @@
 // `plugin()` of the compat entry (#267): the item names its plugin by `key`, or by the object or the function, and its
 // JSON names the plugin without the object, because the React adapter compares descriptions as JSON and a plugin object
-// such as deck.gl `MapboxOverlay` refers to itself.
+// such as deck.gl `MapLibreOverlay` refers to itself.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 

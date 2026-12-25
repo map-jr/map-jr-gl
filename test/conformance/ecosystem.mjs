@@ -23,7 +23,7 @@ const EXTRA = {
         ['@mapbox/mapbox-gl-language', 'changes the language of the labels; many MapLibre pages use it'],
     ],
     'Data and layers': [
-        ['@deck.gl/mapbox', 'the module of deck.gl that calls the map; the catalog lists deck.gl as a whole'],
+        ['@deck.gl/maplibre', 'the module of deck.gl that calls the map; the catalog lists deck.gl as a whole'],
         ['maplibre-gl-vector-text-protocol', 'a protocol for CSV, KML and GPX files'],
         ['@americana/maplibre-shield-generator', 'draws the route shields of OSM Americana with addImage'],
     ],

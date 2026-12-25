@@ -174,7 +174,7 @@ export const MapJrImage = defineComponent({
             if (fallback && fallback.missing.value === k && fallback.map.value) {
                 const d = e.description;
                 // (The attribution is the map's own. `interactive: false` makes the map a picture that takes no gesture.)
-                return h('figure', {class: 'map-jr-image', style: 'margin:0'}, [
+                return h('figure', {class: 'map-jr-image'}, [
                     h('div', {role: 'img', 'aria-label': props.alt, style: box + ';position:relative'}, [
                         h(fallback.map.value as any, {mapStyle: d.style, view: d.view, initialView: d.initialView, sources: d.sources, layers: d.layers, terrain: d.terrain, sky: d.sky, light: d.light, projection: d.projection, images: d.images, sprite: d.sprite, data: d.data,
                             fonts: d.fonts, fontFamily: d.fontFamily, colorScheme: d.colorScheme, globalState: d.globalState, maxPitch: d.maxPitch, padding: d.padding, renderWorldCopies: d.renderWorldCopies,
@@ -184,12 +184,13 @@ export const MapJrImage = defineComponent({
             }
             // (Before the route has answered, the browser shows an empty box of the size of the image, and no `<img>`.)
             const shown = !fallback || fallback.ready.value === k;
-            return h('figure', {class: 'map-jr-image', style: 'margin:0'}, [
+            // (The styles of the server HTML are in the CSS file that the module adds, `IMAGE_CSS` in nuxt.ts: a Content Security Policy blocks `style` attributes, #5365.)
+            return h('figure', {class: 'map-jr-image'}, [
                 shown
-                    ? h('img', {src: url(e.pixelRatios[0] ?? 1), srcset: e.pixelRatios.map(r => `${url(r)} ${r}x`).join(', '), width: e.width, height: e.height, alt: props.alt, decoding: 'async', style: 'display:block;max-width:100%;height:auto', onError: retry && (() => retry!(k))})
+                    ? h('img', {src: url(e.pixelRatios[0] ?? 1), srcset: e.pixelRatios.map(r => `${url(r)} ${r}x`).join(', '), width: e.width, height: e.height, alt: props.alt, decoding: 'async', onError: retry && (() => retry!(k))})
                     : h('div', {style: box}),
                 // (The HTML comes from the Nitro plugin, which keeps only text and links of http and https; src/server/credits.ts.)
-                credits.value && shown ? h('figcaption', {class: 'map-jr-image-attribution', style: 'font:11px/1.4 sans-serif;color:#555;padding:2px 0', innerHTML: credits.value}) : null,
+                credits.value && shown ? h('figcaption', {class: 'map-jr-image-attribution', innerHTML: credits.value}) : null,
             ]);
         };
     },

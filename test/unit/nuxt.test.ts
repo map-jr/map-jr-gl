@@ -26,6 +26,13 @@ test('components and composables are registered by package specifier, and MapJr 
     assert.ok(calls.imports.some((i: any) => i.as === 'navigationControl' && i.from === '@map-jr/map-jr-gl/controls'));
 });
 
+test('the styles of MapJrImage are a CSS file of the application, before its own files (#5365)', () => {
+    const options: any = {css: ['own.css']};
+    mod.setup({}, {options, hook});
+    assert.deepEqual(options.css, ['/build/map-jr-image.css', 'own.css']);
+    assert.match(calls.templates.at(-1).getContents(), /\.map-jr-image>img\{[^}]*max-width:100%;height:auto/);
+});
+
 test('the worker file and its parts get no preload link and no prefetch link, and other files keep theirs (#5133)', () => {
     const dist = '../node_modules/@map-jr/map-jr-gl/dist/', entry = (file: string, src?: string) => ({file, ...src && {src: dist + src}, preload: true, prefetch: true});
     // (As Nuxt writes it: an entry by the source and an entry by the file, which has no `src`. The application can name the files as it likes.)

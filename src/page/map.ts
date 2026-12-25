@@ -16,6 +16,7 @@ import type {ProjectionSpecification, ResourceType} from '../compat/compat-types
 import type {TileBackend} from '../tiles/tiles.ts';
 import type {AttributionOptions, GeoJSONGeometry, Renderer} from './host.ts';
 import {acquireTileWorkers, defaults as loadDefaults, pageReferrer, partUrls, partsComing, poolStarts, prefetchParts, startWorker, workerStalled, type LoadOptions} from './loader.ts';
+import {fullTexts} from '../tiles/worker-texts.ts';
 import {fillTemplate, sizedSVG, svgSize, templateSlots, VARIANT} from '../style/markers.ts';
 import {AttributionControl, CONTROL_CSS, LAST_CSS, adoptClasses, cls, type Control, type ControlPosition} from '../controls/controls.ts';
 // The warnings of the engine workers, each once on the page, as each thread warns once (expr.ts, #1141).
@@ -49,6 +50,8 @@ export interface MapOptions extends CameraOptions, LoadOptions {
     bounds?: LngLatBoundsInput;
     /** The padding of the map at the start, in place for the first fit of `bounds`. Only the main API sets it. */
     startPadding?: PaddingInput;
+    /** @internal The main API: the camera is the `view` of the application, so a first view from the server does not change it (#5328). */
+    exactView?: boolean;
     /** A second style sheet after that of the controls: the look of the main API (src/controls/glass-css.ts). Only the main API sets it. */
     css?: string;
     fitBoundsOptions?: {padding?: number | Partial<Record<'top' | 'right' | 'bottom' | 'left', number>>; maxZoom?: number};
@@ -201,7 +204,7 @@ export interface RenderedFeature {
     /** The geometry as GeoJSON, in longitude and latitude. Narrow it by `type` before you read `coordinates`. It is never a `GeometryCollection`. */
     geometry: Exclude<GeoJSONGeometry, {type: 'GeometryCollection'}>;
     /** The properties of the feature. */
-    properties: Record<string, unknown>;
+    properties: Record<string, any>;
     /** The id of the source. */
     source: string;
     /** The layer of the vector tile, for a vector source. */
@@ -250,6 +253,8 @@ export class Map {
     private workers: Worker[] = [];
     protected resolved!: ResolvedStyle;
     protected rawStyle: any;
+    /** @internal (Development build) The sources, the layers and the projection of the style for the checks of src/page/mistakes.ts, which only read them: no copy, because `getStyle()` also copies the data of the sources (#5382). */
+    declare styleNow?: () => {sources: Record<string, any>; layers: any[]; projection?: any} | undefined;
     /**
      * The fade of the raster tiles of each source, as MapLibre GL JS 6.20 keeps it on the tile manager of the source (#3535).
      * A style that loads gives each source the `raster-fade-duration` of its last raster layer (`rasterFade()` when the
@@ -443,6 +448,8 @@ export class Map {
     protected loadedSources = new Set<string>();
     /** @internal Set by the host: called when what `_sourcesLoaded()` returns can have changed, before the events of the sources. */
     _sourcesChanged?: () => void;
+    /** @internal The host reads the camera when the start has set it again for the projection of the style, which fires no event (#5332). */
+    _cameraSet?: () => void;
     /** @internal Whether each source of the style has loaded its tiles for the view, or its data. */
     _sourcesLoaded(): Record<string, boolean> { return Object.fromEntries(Object.keys(this.rawStyle?.sources ?? {}).map(id => [id, this.loadedSources.has(id)])); }
     private sourceRules = new globalThis.Map<string, {text: string; data: unknown; v: number}>();
@@ -462,6 +469,7 @@ export class Map {
     private askedWorker: boolean;
 
     constructor(private options: MapOptions) {
+        if (__DEV__) this.styleNow = () => this.rawStyle && {sources: this.rawStyle.sources, layers: this.rawStyle.layers.filter((l: any) => l && l.type !== 'custom'), projection: this.rawStyle.projection};
         this.askedWorker = (options.renderer ?? loadDefaults.renderer) === 'worker';
         const c = typeof options.container === 'string' ? document.getElementById(options.container) : options.container;
         if (!c) throw new Error('Map container not found');
@@ -550,6 +558,7 @@ export class Map {
     private measure() {
         // The layout size, as MapLibre reads it: a bounding box would include the CSS transforms of the ancestors.
         const r = {width: this.container.clientWidth, height: this.container.clientHeight};
+        if (this.cover && (r.width !== this.tr.width || r.height !== this.tr.height)) this.uncover(); // (the old picture has the old size)
         this.tr.width = r.width; this.tr.height = r.height;
         // Space for the browser's bars at the top and bottom of the screen is only for a map that fills the screen. On a
         // map in a page, that space changes while the page scrolls (Safari hides its toolbar), and the controls would move.
@@ -626,6 +635,8 @@ export class Map {
             this.tr.set(sc.center, sc.zoom, sc.bearing, sc.pitch, sc.roll as number | undefined);
             if (sc.center || sc.zoom !== undefined) this.fitStart(sc as MapOptions);
         }
+        // (A restart loads no new source. A source that `addSource` added before the style is one of the style here.)
+        if (!this.restarting) for (const id in this.rawStyle.sources) this.sourceLoading(id);
         const restyled = this.restyled, [first] = await Promise.all([this.resolveNow(), this.globeReady()]);
         // (Values set before the style was there.)
         if (Object.keys(this.globalState).length) first.state = {...first.state, ...this.globalState};
@@ -644,6 +655,7 @@ export class Map {
         // (A marker that was added before the style has its place in Mercator: the projection of the style moves it.)
         if (this.tr.proj !== MERCATOR) for (const place of this.overlays) place();
         if (this.removed) { giveBack(); return; }
+        if (!this.restarting) this._cameraSet?.();
         // (A container that was hidden can have a size now. The engine starts with it: at no size it is done at once, and the first view goes before the observer reports the size, #5179.)
         if (this.kept && !this.tr.width && this.container.clientWidth) this.resize();
         // (A change of the style during that step has its own result, which is newer. The engine gets it after its start.)
@@ -686,6 +698,7 @@ export class Map {
             poolStarts.f?.([w], partUrls(o));
             this.workers.push(w);
             w.onmessage = e => {
+                if (__DEV__) fullTexts(e.data);
                 if (e.data.type === 'warn') return pageWarn(e.data.msg);
                 if (e.data.type !== 'fatal') return this.onEngineEvent(e.data);
                 // The worker could not create a WebGL2 context. A transferred canvas cannot be taken back, so swap in a new one.
@@ -766,6 +779,10 @@ export class Map {
     /** The old canvas of a move to this thread, which shows the last picture of the worker until the new engine has its tiles (see `restart`). */
     private cover?: HTMLCanvasElement;
     private uncover = () => { this.cover?.remove(); this.cover = undefined; this.off('movestart', this.uncover); };
+    /** When `cover` was put there. */
+    private covered = 0;
+    /** A change by the page (data, style, images, feature state) shows a second after the move at most: with data in each frame the tiles are never all there, and the old picture would stay (#5380). */
+    protected uncoverSoon() { if (this.cover) setTimeout(this.uncover, this.covered + 1000 - performance.now()); }
     /** A restart for a lost context ran: the next loss before a first frame is an error. A move for a custom layer does not count (#1993). */
     private retried = false;
     private restarting = false;
@@ -796,7 +813,7 @@ export class Map {
      * Starts the engine again on a new canvas, with the camera, style, images, markers and state that the map has now.
      * This is how the map recovers when the browser takes the WebGL context away, which phones do to save memory.
      */
-    private async restart(main?: boolean, quiet?: boolean) {
+    private async restart(main?: boolean, quiet?: boolean, html?: boolean) {
         if (this.restarting || this.removed) return;
         this.restarting = this.restarted = true;
         if (!quiet) this.retried = true;
@@ -817,13 +834,16 @@ export class Map {
             this.tilePool?.release();
             this.tilePool = undefined; // (a `remove` during the start below must not give the same workers back again)
             this.ready = false; this.queue = []; this.tilesLoaded = this.onlyJumps = false; this.seq = this.nonJumpSeq = 0; this.lastIdle = this.buffer = undefined; this.jumped = 0; this.beganAt = 0; this.turned = this.reported = this.inputSeq = 0;
+            // (The new engine counts its commands from 0: a number kept from the old one would drop the events of its reports, #5379.)
+            this.silenced = this.axesEnded = this.dragSeq = 0; this.awaitingRest = false;
             this.loadedSources.clear(); this._sourcesChanged?.(); this.engineImages.clear(); // (the new engine has no tiles and no images)
             const old = this.canvas, fresh = old.cloneNode() as HTMLCanvasElement, tr = this.tr;
             this.uncover();
             // (A move keeps the last picture of the worker over the new canvas until the new engine has the tiles of its
-            // view, else the map is blank for about 200 ms; #4960. The picture goes when the camera moves, and after 1 s
-            // at most, so that a slow tile does not hold a picture that no longer matches the camera.)
-            if (quiet) { old.before(fresh); old.style.pointerEvents = 'none'; old.removeAttribute('tabindex'); old.ariaHidden = 'true'; this.cover = old; this.on('movestart', this.uncover); setTimeout(this.uncover, 1000); }
+            // view, else the map is blank for about 200 ms; #4960. The picture goes when the camera moves, and after 10 s
+            // at most, for a tile that never comes. With much data the tiles take more than a second, #5380. See `uncoverSoon`.
+            // A custom layer, for which the map moves without `html`, shows after a second at most.)
+            if (quiet) { old.before(fresh); old.style.pointerEvents = 'none'; old.removeAttribute('tabindex'); old.ariaHidden = 'true'; this.cover = old; this.covered = performance.now(); this.on('movestart', this.uncover); setTimeout(this.uncover, html ? 10000 : 1000); }
             else old.replaceWith(fresh);
             this.canvas = fresh;
             // (The input listens again at once: a click while the new engine starts is not lost. The constructor binds it for the first start; #4721.)
@@ -833,7 +853,7 @@ export class Map {
             this.resend();
             // The engine got the style without what `restyle` adds: the number of each source (without it the page does not
             // accept the report that a source is loaded), the layers that the page has hidden, and the global state.
-            this.restyle(true);
+            this.restyle(true, false, undefined, true);
             this.atRest = this.eased ? undefined : this.seq;
             this.resumeEase();
             await this.imagesAgain();
@@ -861,7 +881,7 @@ export class Map {
         // task of the caller are in the copy.)
         const until = performance.now() + 10000;
         do await new Promise(r => setTimeout(r, 50)); while (!this.removed && (!this.ready || this.restarting || this.pressed?.size || html && (this.moving || this.reported < this.inputSeq) && performance.now() < until));
-        if (this.renderer === 'worker' && (!html || this.overlays.size)) await this.restart(true, true);
+        if (this.renderer === 'worker' && (!html || this.overlays.size)) await this.restart(true, true, html);
     }
     /** The pointers that are down on the canvas (see `bindInput`). */
     private pressed?: globalThis.Map<number, unknown>;
@@ -1874,8 +1894,15 @@ export class Map {
     /** Draws the map again in the next frame. */
     triggerRepaint() { this.post({type: 'repaint'}); }
 
-    /** @internal The container observer calls this; `first` is true for the first call of each observer. The compat entry skips it when the size has not changed, as MapLibre GL JS does. */
-    protected observed(_first: boolean) { this.resize(); }
+    /**
+     * @internal The container observer calls this; `first` is true for the first call of each observer. That call is for the
+     * size that the map has, so it does nothing unless the size or the pixel ratio has changed since the start (#5332).
+     */
+    protected observed(first: boolean) {
+        const {width, height} = this.tr, dpr = this.dpr;
+        if (first) this.measure();
+        if (!first || width !== this.tr.width || height !== this.tr.height || dpr !== this.dpr) this.resize();
+    }
     /** @internal Whether an animation that `easeTo` sent runs now, also before the engine reports its first frame. */
     protected easing() { return this.animating(); }
     /** @internal Whether an animation that `easeTo` sent has not ended in time (the host shows `moving` from the call, before the engine reports). */
@@ -1909,6 +1936,8 @@ export class Map {
     private kept?: number[];
     /** The camera or the `bounds` that `kept` was made from. (A restart writes the camera of the map into the options.) */
     private keptFrom?: MapOptions;
+    /** @internal With `exactView`: the zoom at which the map shows what the first view from the server shows (`state.firstViewZoom`). */
+    firstViewZoom?: number;
     /** The camera at the start is that of the URL, which the first view from the server does not show. */
     private fromHash?: boolean;
     /**
@@ -1940,7 +1969,8 @@ export class Map {
         const x = box.width / 2 + (tr.cx - box.width / 2) / s, y = box.height / 2 + (tr.cy - box.height / 2) / s;
         const at = x === tr.cx && y === tr.cy ? [tr.lng, tr.lat] as [number, number] : tr.unproject(x, y);
         tr.width = w; tr.height = h;
-        tr.set(at, zoom);
+        // (The `view` of the main API is the camera that the application owns: the map starts at exactly that view, #5328.)
+        if (this.options.exactView) { this.firstViewZoom = zoom; fit(); } else tr.set(at, zoom);
         this.kept = [w, h, tr.lng, tr.lat, tr.zoom];
     }
 
@@ -1961,7 +1991,7 @@ export class Map {
         import('./video.ts').then(m => {
             if (this.removed) return;
             (this.videos = new m.Videos(() => this.removed ? {} : this.rawStyle?.sources ?? {}, spec => baseOf(spec, this.styleBase)!,
-                (source, image) => this.ready ? this.post({type: 'frame', source, image}, [image]) : image.close(),
+                (source, image) => { this.uncoverSoon(); if (this.ready) this.post({type: 'frame', source, image}, [image]); else image.close(); },
                 error => this.fire('error', {error}), fn => this.editStyle(fn))).sync();
         }, error => this.fire('error', {error}));
     }
@@ -2026,12 +2056,15 @@ export class Map {
     }
     /**
      * `reuse`: the style has not changed, and the engine needs it again (a new engine after a fall back). It is used only
-     * when no other change waits or is being resolved.
+     * when no other change waits or is being resolved. `source`: the change is a new source with this id, whose events fire
+     * in place of those of the style, as in MapLibre GL JS. `again`: `restart` sends the style that the map has.
      */
-    private restyle(reload: boolean, reuse = false) {
+    private restyle(reload: boolean, reuse = false, source?: string, again?: boolean) {
         this.reuse = reuse && this.restyled === this.restyles && (this.reuse || !this.restyleQueued);
+        if (!again) this.uncoverSoon();
         // As in MapLibre, the loading events come before the data events.
-        for (const type of ['styledataloading', 'dataloading']) this.fire(type, {dataType: 'style'});
+        if (source) this.sourceLoading(source);
+        else for (const type of ['styledataloading', 'dataloading']) this.fire(type, {dataType: 'style'});
         this.styleChanged();
         // Two changes to the style in quick succession are resolved at the same time, and the first can finish last.
         // Only the newest result is used. It reloads the sources if one of the changes that it replaces asked for that.
@@ -2194,10 +2227,10 @@ export class Map {
     /** The projection of the style as it was given (`undefined` when the style has none), as in MapLibre GL JS. */
     getProjection(): ProjectionSpecification | undefined { return this.rawStyle?.projection; }
     /** Runs a change to the style JSON now, or as soon as the style has been fetched. */
-    protected editStyle(fn: (style: any) => void) {
+    protected editStyle(fn: (style: any) => void, source?: string) {
         // As in MapLibre, a change that names a layer that does not exist gives an `error` event, not an exception.
         const run = () => { try { fn(this.rawStyle); return true; } catch (error) { this.fire('error', {error}); } };
-        if (!this.rawStyle) this.beforeStyle.push(run); else if (run()) this.restyle(true);
+        if (!this.rawStyle) this.beforeStyle.push(run); else if (run()) this.restyle(true, false, source);
         return this;
     }
     protected layerIndex(style: any, id: string) {
@@ -2213,6 +2246,7 @@ export class Map {
     private sendFeatureState(source: string, keys: string[]) {
         const states = this.featureStates[source], diff: Record<string, Record<string, unknown> | null> = {};
         for (const k of keys) diff[k] = states[k] ?? null;
+        this.uncoverSoon();
         if (keys.length) this.post({type: 'featureState', source, states: diff});
         return this;
     }
@@ -2254,6 +2288,7 @@ export class Map {
         const keep = Math.max(0, Math.floor(+trail!) || 0), cut = (f: any) => Array.isArray(f?.trail) && f.trail.length > keep ? {...f, trail: keep ? f.trail.slice(-keep) : []} : f;
         if (data && typeof data == 'object') data = (data as any).type === 'FeatureCollection' && Array.isArray((data as any).features) ? {...data, features: (data as any).features.map(cut)} : cut(data);
         if (data == null) delete this.livePoints[source]; else this.livePoints[source] = {data, glide, extrapolate, trail, at};
+        this.uncoverSoon();
         this.post({type: 'live', source, data, glide, extrapolate, trail, at});
     }
     /** @internal The live point that the next animation of `easeTo` aims at in each frame (`follow` with the options of `moveTo`, #4586). */
@@ -2390,12 +2425,15 @@ export class Map {
         // request, is not fetched again, as in MapLibre (#809).)
         if (options?.diff) for (const [id, src] of Object.entries<any>(next.sources ?? {})) { const old = this.rawStyle.sources?.[id]; if (old && equal(old, src) && fromApp.has(old) === fromApp.has(src as object)) next.sources[id] = old; }
         this.sourceFade = this.loadedFades(next, options?.diff ? this.rawStyle : undefined);
+        const was = this.rawStyle.sources;
         this.rawStyle = next;
         // (The parts that the new style needs reach the tile workers before they get its sources, so that each does not fetch them itself: #1856.)
         if (this.tilePool) { prefetchParts(this.options, next, false); this.tilePool.parts(); }
         this.newStyle = true;
         this.instant = !options?.diff;
         this.restyle(true);
+        // (A source that `diff` or `transformStyle` kept does not load again.)
+        for (const id in next.sources) if (next.sources[id] !== was[id]) this.sourceLoading(id);
     }
     /** Returns the style layer with this id as an object of the style specification (`id`, `type`, `paint`, `layout` and the others), or `undefined`. */
     getLayer(id: string) { return this.rawStyle?.layers.find((l: any) => l.id === id); }
@@ -2480,9 +2518,14 @@ export class Map {
     protected loadedEvents(id: string) {
         for (const type of ['sourcedata', 'data']) this.fire(type, {dataType: 'source', sourceId: id, isSourceLoaded: true, source: this.rawStyle.sources[id]});
     }
+    /** The events of a source that starts to load: `addSource`, each new source of a style, and new GeoJSON data (#5408). */
+    private sourceLoading(id: string) {
+        for (const type of ['sourcedataloading', 'dataloading']) this.fire(type, {dataType: 'source', sourceId: id, isSourceLoaded: false, source: this.rawStyle.sources[id]});
+    }
     private async setGeoJSON(id: string, data: unknown) {
         const call = (this.dataCalls.get(id) ?? 0) + 1;
         this.dataCalls.set(id, call);
+        this.uncoverSoon();
         // (A copy: the source object can be the application's own, from the description, and the map does not change it (#857).)
         // (Copied once: later calls write into the map's copy, so that requests keyed by the source object stay valid.)
         let src = this.rawStyle.sources[id];
@@ -2490,7 +2533,7 @@ export class Map {
         src.data = data;
         if (typeof data === 'string') fromPage(src);
         this.unloaded(id, true);
-        for (const type of ['sourcedataloading', 'dataloading']) this.fire(type, {dataType: 'source', sourceId: id, isSourceLoaded: false, source: src});
+        this.sourceLoading(id);
         // A request of an older call is no longer wanted: it is aborted.
         this.dataAborts.get(id)?.abort();
         this.dataAborts.delete(id);
@@ -2553,7 +2596,9 @@ export class Map {
     // (A copy of the description: the map keeps the network result of a source by this object, and another map that is
     // given the same object must have its own. The data of a GeoJSON source is not copied.)
     // (A source that replaces one of the same id keeps the fade of its raster layers, which stay: #4741.)
-    addSource(id: string, source: object) { return this.editStyle(s => { if (!s.sources[id]) delete this.sourceFade?.[id]; s.sources[id] = fromPage({...source}); }); }
+    addSource(id: string, source: object) { return this._putSource(id, source); }
+    /** @internal Adds or replaces a source of the style. The main API calls it: `addSource` of the compat entry throws for an id that exists. */
+    _putSource(id: string, source: object) { return this.editStyle(s => { if (!s.sources[id]) delete this.sourceFade?.[id]; s.sources[id] = fromPage({...source}); }, id); }
     removeSource(id: string) { return this.editStyle(s => { delete s.sources[id]; delete this.sourceFade?.[id]; }); }
     addLayer(layer: {id: string}, beforeId?: string) {
         return this.editStyle(s => { s.layers.splice(beforeId ? this.layerIndex(s, beforeId) : s.layers.length, 0, layer); });
@@ -2651,7 +2696,7 @@ export class Map {
         return this;
     }
     /** Removes a control that `addControl` added. */
-    removeControl(control: Control) {
+    removeControl(control: Control<any>) {
         if (this.controls.delete(control)) control.onRemove(this);
         return this;
     }
@@ -2792,6 +2837,7 @@ export class Map {
         // Stretch ranges and the content box are given in the source image's pixels; the stored copy may be another size.
         const k = sourceWidth ? w / sourceWidth : 1, scale = (v?: number[]) => v?.map(n => n * k);
         if (added) { this.imageNames.add(name); this.imageInputs.set(name, [source, options]); }
+        if (!this.restarting) this.uncoverSoon();
         this.post({type: 'image', name, w, h, width, height, data, stretchX: options.stretchX?.map(r => scale(r) as [number, number]), stretchY: options.stretchY?.map(r => scale(r) as [number, number]),
             content: scale(options.content) as [number, number, number, number] | undefined, textFitWidth: options.textFitWidth, textFitHeight: options.textFitHeight, sdf: options.sdf, update, fromRender: this.fromRender || undefined}, [data.buffer]);
         return this;

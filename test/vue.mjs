@@ -7,7 +7,7 @@ import {createSSRApp, h} from 'vue';
 import {renderToString} from 'vue/server-renderer';
 import {launch} from './launch.mjs';
 import makeStyle from '../demo/style.mjs';
-import {MapJr} from '../dist/vue.js';
+import {MapJr, MapOverlay} from '../dist/vue.js';
 import {navigation, scale} from '../dist/controls.js';
 import {survive} from '../scripts/undici-assert.mjs';
 
@@ -137,6 +137,13 @@ check('server: another string in the prop ssr gives one message and no first vie
 const controlsPage = await renderToString(createSSRApp({render: () => h('div', {id: 'frame', style: 'width:800px;height:500px'}, [h(MapJr, {mapStyle: style, initialView: view, images: {disc}, ...pins, controls: [navigation(), scale({position: 'bottom-left'})], ssr: 'controls'})])}));
 const bare = await renderToString(createSSRApp({render: () => h('div', {id: 'frame', style: 'width:800px;height:500px'}, [h(MapJr, {mapStyle: style, initialView: view, images: {disc}, ...pins, attribution: false})])}));
 
+// Pages with a Content Security Policy that blocks `style` attributes, without and with a nonce (#5365). The CSS of the page sizes
+// the box, and the application gives the second map a `style` of its own.
+const cspStyle = {version: 8, sources: {}, layers: [{id: 'b', type: 'background', paint: {'background-color': '#abc'}}]}, CSP = {'/csp': "style-src 'self'", '/csp-nonce': "style-src 'self' 'nonce-n5365'"};
+const cspApp = `const app = nonce => ({render: () => ['a', 'b'].map(id => h('div', {id, class: 'box'}, [h(MapJr, {mapStyle: ${JSON.stringify(cspStyle)}, initialView: {center: [10, 20], zoom: 4}, attribution: false, nonce, ssr: {width: 600, height: 200}, onLoad: () => globalThis.loads++, ...(id === 'b' && {startOnVisible: true, style: {width: '50%'}})}, id === 'a' ? {default: () => [h(MapOverlay, {lngLat: [10, 20], class: 'csp-overlay'}, () => 'here'), h('div', {class: 'legend'}, 'Legend')]} : undefined)]))})`;
+const cspPages = {};
+for (const path of Object.keys(CSP)) cspPages[path] = await renderToString(createSSRApp(new Function('h', 'MapJr', 'MapOverlay', `${cspApp}; return app;`)(h, MapJr, MapOverlay)(path === '/csp' ? undefined : 'n5365')));
+
 // 2. In a browser: the page from the server, then Vue and the map.
 const types = {'.js': 'text/javascript', '.json': 'application/json'};
 const client = `import {createSSRApp, createApp, h, ref} from 'vue';
@@ -164,6 +171,11 @@ const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://x'), send = (body, type) => { res.writeHead(200, {'content-type': type, ...url.search === '?tt' && type === 'text/html' ? {'content-security-policy': "require-trusted-types-for 'script'; trusted-types map-jr-gl"} : {}}); res.end(body); };
     try {
         if (url.pathname === '/') return send(`<!doctype html><meta charset="utf-8"><body style="margin:0"><script type="importmap">{"imports": {"vue": "/vue.js"}}</script><script>window.shifts = []; try { new PerformanceObserver(list => { for (const e of list.getEntries()) if (!e.hadRecentInput) window.shifts.push(+e.value.toFixed(4)); }).observe({type: 'layout-shift', buffered: true}); } catch { window.shifts = null; }</script><div id="app">${url.search === '?ssr' ? html : url.search === '?bare' ? bare : url.search === '?controls' ? controlsPage : ''}</div>${url.search === '?controls' ? SEEN : ''}<p id="after">Text after the map</p><script type="module" src="/client.js${url.search}"></script>`, 'text/html');
+        if (CSP[url.pathname]) {
+            res.writeHead(200, {'content-type': 'text/html', 'content-security-policy': CSP[url.pathname]});
+            return res.end(`<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/box.css"><script type="importmap">{"imports": {"vue": "/vue.js"}}</script><div id="app">${cspPages[url.pathname]}</div><script type="module">import {createSSRApp, h} from 'vue'; import {MapJr, MapOverlay} from '/dist/vue.js'; window.loads = 0; ${cspApp}; createSSRApp(app(${url.pathname === '/csp' ? '' : "'n5365'"})).mount('#app');</script>`);
+        }
+        if (url.pathname === '/box.css') return send('.box{width:600px;height:200px}.legend{position:absolute;left:250px;top:50px;width:100px;height:100px;background:#fff}', 'text/css');
         if (url.pathname === '/client.js') return send(client, 'text/javascript');
         if (url.pathname === '/style.json') return send(JSON.stringify(style), 'application/json');
         if (url.pathname === '/vue.js') return send(readFileSync(path.join(root, 'node_modules/vue/dist/vue.esm-browser.js')), 'text/javascript'); // (the build with warnings)
@@ -195,6 +207,28 @@ try {
     check('browser: Vue takes over the HTML of the server without a difference, and the map takes over the SVG', early.svg && !late.svg && late.canvas && late.loaded && !warnings.length && !errors.length, JSON.stringify({early, late, warnings: warnings.slice(0, 2), errors: errors.slice(0, 2)}));
     const controlsWithSsr = await page.evaluate(() => document.querySelectorAll('#frame .map-jr-ctrl-group, #frame .map-jr-ctrl-scale').length);
     await page.close();
+    // A server-rendered map has the size of its box under a policy that blocks `style` attributes, and the `style` of the application wins (#5365).
+    for (const path of Object.keys(CSP)) {
+        const p = await browser.newPage({viewport: {width: 900, height: 600}}), problems = [];
+        p.on('console', m => { if (/warn|error/.test(m.type()) && /hydrat|did not match|mismatch/i.test(m.text())) problems.push(m.text().split('\n')[0]); });
+        p.on('pageerror', e => problems.push(e.message));
+        await p.goto(origin + path);
+        await p.waitForFunction(() => window.loads === 2, null, {timeout: 60000}).catch(() => problems.push('not every map loaded'));
+        const sizes = await p.evaluate(() => ['a', 'b'].map(id => { const c = document.querySelector(`#${id} canvas`)?.getBoundingClientRect(); return c && [c.width, c.height].map(Math.round).join('x'); }));
+        // The content that the application puts over the map is on top of a marker at the same place (#5374).
+        const top = await p.evaluate(() => { const m = document.querySelector('.csp-overlay')?.getBoundingClientRect(), at = m && document.elementFromPoint(m.x + m.width / 2, m.y + m.height / 2); return {marker: m && [m.x, m.y, m.width, m.height].map(Math.round), at: at?.className}; });
+        check(`browser: the content over the map covers a marker (${path}, #5374)`, top.marker?.[2] > 0 && top.at === 'legend', JSON.stringify(top));
+        if (!await p.locator('.csp-overlay').isVisible()) problems.push('the overlay does not show');
+        check(`browser: a server-rendered map has the size of its box under the policy ${CSP[path]} (#5365)`, sizes.join() === '600x200,300x200' && !problems.length, JSON.stringify({sizes, problems: problems.slice(0, 3)}));
+        await p.close();
+        if (path !== '/csp-nonce') continue;
+        // With the nonce, the server HTML has no `style` attribute of its own, and the first view has its size with no script.
+        const still = await browser.newPage({viewport: {width: 900, height: 600}, javaScriptEnabled: false});
+        await still.goto(origin + path);
+        const box = await still.locator('#a svg[data-map-jr-ssr]').boundingBox(), overlay = await still.locator('#a .csp-overlay').isVisible(), html = await still.locator('#a').innerHTML();
+        check('server: with a nonce, the first view has the size of its box before the script runs, and the HTML has no style attribute (#5365)', box?.width === 600 && box.height === 200 && !/ style="/.test(html) && !overlay, JSON.stringify({box, overlay, styles: html.match(/ style="[^"]*"/g)?.slice(0, 3)}));
+        await still.close();
+    }
     // The page from a server without the ssr prop: an empty element from the server, then the map with its controls.
     page = await browser.newPage({viewport: {width: 900, height: 600}});
     page.on('console', m => { if (/warn|error/.test(m.type()) && /hydrat|mismatch/i.test(m.text())) warnings.push(m.text().split('\n')[0]); });

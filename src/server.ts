@@ -21,6 +21,7 @@ import {controlsParts, darkScope, textKey} from './server/server-controls.ts';
 import {ATTRIBUTES, VIEW_FIELDS, attributeOf, readAttribute} from './page/element-attributes.ts';
 import type {AttributionOptions, ColorScheme, ControlSpec, MapDescription, SpriteInput} from './page/host.ts';
 import {unset, type Given} from './page/unset.ts';
+import {sizeSheet} from './page/visible.ts';
 import {compileFor, pickImage, useColorNames, IMAGE_IN_TEXT, IMAGE_OR} from './style/expr.ts';
 import {NAMED} from './style/color-names.ts';
 import {styleImages, STYLE_IMAGES} from './style/style-images.ts';
@@ -1608,7 +1609,9 @@ export async function renderElement(description: MapDescription, options: Elemen
         if (lower === 'style') extra += ';' + attributes[name]; else if (!attrs.some(a => a.split(/[=\s]/, 1)[0].toLowerCase() === lower)) attrs.push(`${name}="${quote(attributes[name])}"`);
         else if (!warnedAttributes.has(lower)) { warnedAttributes.add(lower); console.warn(`[map-jr-gl] E2404 renderElement(): attributes.${attribute} is dropped, because the element already has the attribute "${lower}" from the description or from an earlier entry. Remove it from attributes or change the description.`); }
     }
-    attrs.push(`style="${quote('display:block;position:relative;overflow:hidden' + extra)}"`);
+    // (A policy with the nonce blocks a `style` attribute: only one that the caller gives is written then, #5365.)
+    const box = 'display:block;position:relative;overflow:hidden', css = d.nonce ? extra.slice(1) : box + extra;
+    if (css) attrs.push(`style="${quote(css)}"`);
     let first = '';
     try {
         // (The options come from the description; the center, the zoom and the bounds are those that this function worked out above.)
@@ -1618,7 +1621,7 @@ export async function renderElement(description: MapDescription, options: Elemen
     } catch (cause) {
         console.error(`[map-jr-gl] E40826 renderElement(): the server render failed, and the element has no first view. The map draws in the browser. The cause: ${(cause as Error)?.message ?? cause}`);
     }
-    return `<map-jr ${attrs.join(' ')}>${first}</map-jr>`;
+    return `<map-jr ${attrs.join(' ')}>${d.nonce ? sizeSheet(d.nonce, `map-jr{${box}}`) : ''}${first}</map-jr>`;
 }
 
 /**

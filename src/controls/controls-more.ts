@@ -23,19 +23,26 @@ export function button(group: HTMLElement, name: string, label: string, icon: st
     s.className = cls(group, 'ctrl-icon');
     s.innerHTML = trustedHTML(icon);
     // The page's CSS can arrive after the control (a bundler injects a <style>, a <link> loads later): check again when the
-    // head gains a stylesheet or one loads, and stop when the button leaves the page (#770).
+    // head gains a stylesheet or one loads (#770). `removeButtons` ends this when the control leaves the map (#5325).
     const check = () => {
-        if (!b.isConnected && seen) { mo.disconnect(); document.removeEventListener('load', check, true); return; }
-        seen ||= b.isConnected;
-        s.style.color = getComputedStyle(s).backgroundImage != 'none' ? 'transparent' : '';
+        // (An element out of the page has no computed style.)
+        if (b.isConnected) s.style.color = getComputedStyle(s).backgroundImage != 'none' ? 'transparent' : '';
     };
-    let seen = false;
     const mo = new MutationObserver(() => requestAnimationFrame(check));
     mo.observe(document.head, {childList: true, subtree: true, characterData: true});
     document.addEventListener('load', check, true);
+    stops.set(b, () => { mo.disconnect(); document.removeEventListener('load', check, true); });
     requestAnimationFrame(check);
     b.addEventListener('click', onClick);
     return group.appendChild(b);
+}
+
+const stops = new WeakMap<Element, () => void>();
+
+/** Removes the element of a control, and what each of its buttons added to the document. */
+export function removeButtons(el?: HTMLElement) {
+    el?.querySelectorAll('button').forEach(b => stops.get(b)?.());
+    el?.remove();
 }
 
 export function group(map: unknown, extraClass = ''): HTMLElement {
@@ -139,7 +146,7 @@ export class NavigationControl implements Control {
         this.update();
         return el;
     }
-    onRemove(map: Map) { map.off('move', this.update); this.el?.remove(); }
+    onRemove(map: Map) { map.off('move', this.update); removeButtons(this.el); }
 }
 
 const units: Record<string, string> = {Meters: 'm', Kilometers: 'km', Feet: 'ft', Miles: 'mi', NauticalMiles: 'nm'};
@@ -247,7 +254,7 @@ export class FullscreenControl implements Control {
     }
     private change = () => {};
     private cleanup = () => {};
-    onRemove() { this.el?.remove(); document.removeEventListener('fullscreenchange', this.change); this.cleanup(); }
+    onRemove() { removeButtons(this.el); document.removeEventListener('fullscreenchange', this.change); this.cleanup(); }
 }
 
 /** A button that turns 3D terrain on and off. The options are those of `setTerrain`, as in MapLibre. */
@@ -266,7 +273,7 @@ export class TerrainControl implements Control {
         return el;
     }
     private off = () => {};
-    onRemove() { this.off(); this.el?.remove(); }
+    onRemove() { this.off(); removeButtons(this.el); }
 }
 
 /**
@@ -291,7 +298,7 @@ export class GlobeControl implements Control {
     onRemove() {
         this.map?.off('styledata', this.show);
         this.map?.off('projectiontransition', this.show);
-        this.el?.remove();
+        removeButtons(this.el);
         this.map = undefined;
     }
     getDefaultPosition(): ControlPosition { return 'top-right'; }
@@ -411,7 +418,7 @@ export class GeolocateControl extends Evented implements Control {
     onRemove() {
         this.t?.then(t => t.remove(), () => {});
         this.t = undefined;
-        this.el?.remove(); this.map = undefined;
+        removeButtons(this.el); this.map = undefined;
     }
 }
 declare const __DEV__: boolean;

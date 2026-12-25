@@ -9,7 +9,7 @@
  * `colorSchemeControl()`, `stylesControl()`, `customControl()`.
  */
 // @ts-ignore: the kit of Nuxt comes with the application, it is not a dependency of this library
-import {addComponent, addImports, addPluginTemplate, defineNuxtModule} from '@nuxt/kit';
+import {addComponent, addImports, addPluginTemplate, addTemplate, defineNuxtModule} from '@nuxt/kit';
 // (The module runs in Node.js, and the types of Node.js are not in the tsconfig of the library.)
 // @ts-ignore
 import {createRequire} from 'node:module';
@@ -109,6 +109,9 @@ function rasteriserForPreset(nitro: any) {
     };
 }
 
+/** The styles of `<MapJrImage>`. A Content Security Policy allows a file of the application, and it blocks `style` attributes (#5365). */
+const IMAGE_CSS = '.map-jr-image{margin:0}.map-jr-image>img{display:block;max-width:100%;height:auto}.map-jr-image-attribution{font:11px/1.4 sans-serif;color:#555;padding:2px 0}';
+
 /**
  * Adds `<MapJrImage>`, the Nitro plugin that keeps the registry of its images, and the route `/_map-jr/**` that renders them
  * (src/nuxt-image.ts, src/nuxt-image-server.ts, src/nuxt-image-route.ts).
@@ -117,6 +120,8 @@ function addImage(nuxt: any) {
     const file = '@map-jr/map-jr-gl/nuxt-image';
     addComponent({name: 'MapJrImage', export: 'MapJrImage', filePath: file});
     nuxt.options.vite.optimizeDeps.exclude.push(file);
+    // (First, so that the CSS of the application comes after it.)
+    (nuxt.options.css ||= []).unshift(addTemplate({filename: 'map-jr-image.css', write: true, getContents: () => IMAGE_CSS}).dst);
     nuxt.hook('nitro:config', (config: any) => {
         (config.plugins ||= []).push(join(here, 'nuxt-image-server.js'));
         (config.handlers ||= []).push({route: '/_map-jr/**', handler: join(here, 'nuxt-image-route.js')});

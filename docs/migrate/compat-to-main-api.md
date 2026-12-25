@@ -195,9 +195,8 @@ A position is always an array, `[lng, lat]`, and so is `lngLat` of an event.
 
 Keep the compat entry for a map that needs one of these:
 
-- a layer with `type: 'custom'`
 - a change to one property of a layer that belongs to the style, without loading the style yourself
 - a wrapper that imports `maplibre-gl`
 
-Plugins for MapLibre GL JS also work with the main API. See [Use deck.gl and other plugins](../examples/plugins.md) to
-add one.
+Plugins for MapLibre GL JS also work with the main API, and a plugin can add a layer with `type: 'custom'`. See
+[Use deck.gl and other plugins](../examples/plugins.md) to add one.

@@ -33,7 +33,7 @@ prop with the same name, and `style` is `mapStyle`.
 <!-- ref:VueMapJrProps:start -->
 | Name | Type | Default | Description |
 |---|---|---|---|
-| [`mapStyle`](#mapstyle) **required** | `string \| StylePair \| StyleSpecification` | | The style: a style object, the URL of a style, or `{light, dark}` with one style for each `colorScheme`. |
+| [`mapStyle`](#mapstyle) **required** | `string \| StyleInput \| StylePair` | | The style: a style object, the URL of a style, or `{light, dark}` with one style for each `colorScheme`. |
 | [`view`](#view) | [`ViewInput`](types.md#viewinput)` \| null` | | The view that your app controls, for `v-model:view`. |
 | `initialView` | [`InitialView`](types.md#initialview)` \| null` | | The view when the map is created: a center, zoom, bearing, pitch and roll, or `bounds` to fit. |
 | `sources` | `Record<string, SourceInput> \| null` | | Sources to add to the style, by id. |
@@ -229,7 +229,7 @@ With `startOnVisible`, the map loads its code and starts when the user scrolls t
 | `load` | [`MapInstance`](map.md#mapinstance) | The style and the first tiles have loaded. |
 | `idle` | none | The camera is still and nothing loads. |
 | `followend` | none | The map stops following a point. Set `follow` to `null`. |
-| `error` | `Error`, [`MapErrorInfo`](events.md#maperrorinfo) | A request or the style fails. |
+| `error` | `MapError`, [`MapErrorInfo`](events.md#maperrorinfo) | A request or the style fails. |
 | `tiles` | `string[]`, [`FirstViewResource[]`](server.md#firstviewresource) | On the server, after `ssr` has rendered. See [Preload the first view](nuxt.md#preload-the-first-view). |
 
 The component also emits every other [event](events.md#mapevents) of the map, such as `@moveend` and `@sourcedata`. The
@@ -270,7 +270,8 @@ import {MapJr} from '@map-jr/map-jr-gl/vue';
 
 A template ref on `MapJr` holds the [map](map.md), for methods such as `moveTo` and `queryFeatures`. Use the ref in an
 event handler or in `@load`, because the map does not exist yet in `onMounted`. With TypeScript, write
-`useTemplateRef<InstanceType<typeof MapJr>>('mapRef')`.
+`useTemplateRef<InstanceType<typeof MapJr>>('mapRef')`. In Nuxt, this type needs
+`import {MapJr} from '#components'`.
 
 ## `MapOverlay`
 
@@ -322,7 +323,7 @@ const popupOpen = ref(true);
 <!-- ref:VueMapOverlayProps:start -->
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `lngLat` **required** | `[number, number]` | | The position of the content, `[lng, lat]`. |
+| `lngLat` **required** | `Position` | | The position of the content, `[lng, lat]`. |
 | `anchor` | `Anchor` | `'center'` for a marker, and above the position for a popup that has the space | The part of the content that is at the position: `'center'`, `'bottom'`, `'top-left'` and the other sides and corners. |
 | `offset` | `PopupOffset` | | A distance in CSS pixels from the position, to the right and down. |
 | `popup` | `boolean` | `false` | Whether the content is shown in a box with a tip that points to the position (a popup). |

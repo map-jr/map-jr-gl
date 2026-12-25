@@ -46,3 +46,10 @@ export const ssr: MapJrSSROptions = {
     layerFilter: id => id !== 'building',
     highDensity: true,
 };
+
+// `lngLat` of `MapOverlay` takes a position as `OverlayOptions.lngLat` does: a `number[]`, and the coordinates of a clicked point (#5329).
+import {MapOverlay} from '@map-jr/map-jr-gl/vue';
+import type {Position} from '@map-jr/map-jr-gl';
+type OverlayProps = InstanceType<typeof MapOverlay>['$props'];
+export const fromRef = (position: number[]): OverlayProps => ({lngLat: position});
+export const fromPoint = (position: Position): OverlayProps => ({lngLat: position});

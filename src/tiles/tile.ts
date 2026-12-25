@@ -1,5 +1,6 @@
-import earcut from 'earcut';
 import * as earcutModule from 'earcut';
+// (The type is written out: the declarations of the package would otherwise import earcut, which an app does not have, #5347.)
+const earcut: (data: ArrayLike<number>, holes?: ArrayLike<number> | null, dimensions?: number) => number[] = earcutModule.default;
 // The steps that the last call of the patched earcut left over (patches/earcut.patch); the types of earcut do not have it.
 const stepsLeft = (earcutModule as unknown as {stepsLeft: () => number}).stepsLeft;
 
@@ -93,6 +94,8 @@ export interface Batch {
     sharp?: number;
     /** Lines with dashes, a gradient or an image: the vertices keep their distance along the line (see `LINE_THIN`). */
     dist?: boolean;
+    /** Lines with dashes and a `line-offset`: each vertex has its `gain`. */
+    moved?: boolean;
     /** Lines of a tile that is shown deeper than its zoom: into how many tiles a side MapLibre GL JS cuts it (see `slices`). */
     slices?: number;
     /**
@@ -234,6 +237,8 @@ export interface IconBatch {
     rotate?: Float32Array; size?: Float32Array; alpha?: Float32Array;
     /** Labels keep away from these icons (`icon-ignore-placement` is not set): the map gives each one its space when it places the labels. */
     avoid?: boolean;
+    /** Present when a feature has several icons (a MultiPoint): for each icon, the index of the icon that takes its place when the icons of each feature are in reverse order (see `indexIcons`). */
+    mirror?: Uint32Array;
 }
 /**
  * `z`: the zoom that the sizes of the tile were found at, when it is not the zoom of the tile (see `buildTile`).
@@ -245,7 +250,11 @@ export interface TileIR { layers: Record<string, Batch>; labels: Record<string, 
 export type GLBatch = {/** See `Batch.pats` and `Batch.dash`. */ pats?: string[]; /** See `Batch.pi`, for each vertex (fills, lines and extrusions). */ pi?: Uint8Array; dash?: number[]; /** See `cellsOf`. */ cells?: Float32Array; /** See `Batch.color1`, for each vertex. */ color1?: Uint8Array} & (
     | {type: 'fill'; /** Whole tile units, or floats where a GeoJSON polygon has halves of a unit. */ pos: Int16Array | Float32Array; idx: Uint32Array; color?: Uint8Array; /** See `Batch.opacity`, for each vertex. */ opacity?: Uint8Array; /** Polygon edges as vertex index pairs, drawn as one-pixel antialiased lines. */ edges?: Uint32Array; /** See `Batch.edge` and `Batch.edge1`: for each vertex. */ edge?: Uint8Array; edge1?: Uint8Array}
     | {type: 'extrusion'; /** Whole tile units, or floats (see the end of `tessellateExtrusion`). */ pos: Int16Array | Float32Array; /** Two numbers a vertex: its height in meters, and what it is (see `WALL_OTHER`). */ v: Float32Array; /** The walls, which `toGL` makes a batch of their own. */ walls?: {batch: GLBatch; groups?: Groups}; /** A batch of walls: how many it has, and their numbers (see `WALL`). */ n?: number; w?: Int16Array; idx: Uint32Array; /** fill-extrusion-roof-shape, four numbers a vertex: the part of the roof height at the vertex (0 at the eaves, 1 at the top; below 0 where the vertex keeps its height), the roof height (see `tessellateExtrusion`), and the normal of a roof face at a roof height of 1 m (see `RoofMesh` of roof-shapes.ts). */ rs?: Float32Array; color?: Uint8Array; /** Distance along the ring per vertex, for a pattern. */ ed?: Float32Array; /** See `Batch.lift`. */ lift?: boolean; /** See `Batch.roof`, for each vertex (the walls ignore it). */ roof?: Uint8Array; /** The centroid of each vertex's polygon, in tile units: on 3D terrain the ground under it lifts the polygon. */ c: Int16Array}
-    | {type: 'line'; /** Packed vertices, LINE_VERTEX bytes each: see tessellateLine. */ v: Uint8Array; /** The vertices are LINE_THIN bytes each. */ thin?: boolean; idx: Uint32Array; /** See `Geom.heights`, for each vertex. */ h?: Float32Array; color?: Uint8Array; width?: Float32Array; width1?: Float32Array; /** See `Batch.feat`, for each vertex. */ feat?: Float32Array; featMask?: number; /** See `Batch.most`. */ most?: number[]}
+    | {type: 'line'; /** Packed vertices, LINE_VERTEX bytes each: see tessellateLine. */ v: Uint8Array; /** The vertices are LINE_THIN bytes each. */ thin?: boolean; idx: Uint32Array; /**
+     * Lines with dashes and a `line-offset`: how much longer the moved line is than the line itself up to each vertex, for each
+     * unit of the offset, as `a_offset_distance` of MapLibre GL JS. The moved line is shorter on the inside of a corner and
+     * longer on the outside, and its dashes are measured along it (#5214).
+     */ gain?: Float32Array; /** See `Geom.heights`, for each vertex. */ h?: Float32Array; color?: Uint8Array; width?: Float32Array; width1?: Float32Array; /** See `Batch.feat`, for each vertex. */ feat?: Float32Array; featMask?: number; /** See `Batch.most`. */ most?: number[]}
     | {type: 'circle'; /** x, y, cornerX, cornerY per vertex: floats where a GeoJSON point has halves of a tile unit. */ pos: Int16Array | Float32Array; idx: Uint32Array; /** See `Geom.heights`, for each vertex. */ h?: Float32Array; color?: Uint8Array; radius?: Float32Array; radius1?: Float32Array; /** Each point is a grid of 4 × 4 corners, in sevenths (see `tessellate`). */ grid?: boolean; /** See `Batch.stroke`, `Batch.sb`, `Batch.feat` and `Batch.stroke1`, for each vertex. */ stroke?: Uint8Array; sb?: Float32Array; feat?: Float32Array; featMask?: number; stroke1?: Uint8Array});
 export interface TileGL { layers: Record<string, GLBatch>; labels: Record<string, LabelSrc[]>; icons?: Record<string, IconBatch>; z?: number; expires?: number; etag?: string; /** See `TileIR.unchanged`. */ unchanged?: true; /** See `TileIR.empty`. */ empty?: true; /** See `TileIR.same`. */ same?: boolean; /** See `TileIR.cut`. */ cut?: true;
     /** A part that the tile could not use (the cut for the globe): the message of its failure. */ fault?: string }
@@ -278,6 +287,17 @@ export const corners: {code?: typeof import('./round-corners.ts')} = {};
 /** The code of fill-extrusion-roof-shape, a part that the tile builder loads when a style uses it (see `setStyle` in tiles.ts). */
 export const roofs: {code?: typeof import('./roof-shapes.ts')} = {};
 
+/** For each place in `at` (sorted numbers), the place at the same distance from the other end of its run of equal numbers, or undefined when each run has one. */
+function mirrorRuns(at: number[]): Uint32Array | undefined {
+    const out = new Uint32Array(at.length);
+    let several = false;
+    for (let i = 0, end = 0; i < at.length; i = end) {
+        while (at[end] === at[i]) end++;
+        if (end > i + 1) several = true;
+        for (let k = i; k < end; k++) out[k] = i + end - 1 - k;
+    }
+    return several ? out : undefined;
+}
 /**
  * Whether the map draws the icons of a symbol layer at zoom `zs` from the buffers of the tile (`IconBatch`), as far as
  * the layer decides: its icons have one anchor, offset, alignment and color, and no order. `batchedIcon` decides for each icon.
@@ -385,7 +405,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             const liftAbs = p.liftFrom.eval(zl) === 'absolute' || undefined, lifts = liftAbs || p.lift.dd || !!p.lift.eval(zl);
             // (The icons of a layer whose filter reads the camera go through the placement, which evaluates it.)
             const plain = direct && !L.camera && batchedLayer(p, zl);
-            const iconNames = new Map<string, number>(), iconName: number[] = [], iconPos: number[] = [], iconRotate: number[] = [], iconSize: number[] = [], iconAlpha: number[] = [];
+            const iconNames = new Map<string, number>(), iconName: number[] = [], iconPos: number[] = [], iconRotate: number[] = [], iconSize: number[] = [], iconAlpha: number[] = [], iconAt: number[] = [];
             let iconAvoid: boolean | undefined;
             const all = vl.features, some = L.only && all.length > 32 ? places(byValue, vl, L.only) : null;
             // (A layer whose layout or paint reads the seed makes the labels of each part of a feature: see `seedParts`.)
@@ -461,7 +481,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                     if (plain && ic && batchedIcon(ic, text, !!along) && (iconAvoid ??= !ic.ignore) === !ic.ignore) {
                         let n = iconNames.get(ic.name);
                         if (n === undefined) iconNames.set(ic.name, n = iconNames.size);
-                        iconName.push(n); iconPos.push(a[0], a[1]); iconRotate.push(ic.rotate * Math.PI / 180); iconSize.push(ic.size, ic.size1); iconAlpha.push(ic.opacity);
+                        iconName.push(n); iconPos.push(a[0], a[1]); iconRotate.push(ic.rotate * Math.PI / 180); iconSize.push(ic.size, ic.size1); iconAlpha.push(ic.opacity); iconAt.push(base.at);
                         continue;
                     }
                     const label: LabelSrc = Object.assign(Object.create(behind), {x: a[0], y: a[1], angle: along ? a[2] : null, len: a[3]});
@@ -472,7 +492,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             }
             // symbol-sort-key: lower keys are placed first, so they win when labels compete for space.
             if (iconName.length) (out.icons ??= Object.create(null))[L.id] = {names: [...iconNames.keys()], name: Uint32Array.from(iconName), pos: Float32Array.from(iconPos),
-                rotate: p.iconRotate.dd ? Float32Array.from(iconRotate) : undefined, size: p.iconSize.dd ? Float32Array.from(iconSize) : undefined, alpha: p.iconOpacity.dd ? Float32Array.from(iconAlpha) : undefined, avoid: iconAvoid};
+                rotate: p.iconRotate.dd ? Float32Array.from(iconRotate) : undefined, size: p.iconSize.dd ? Float32Array.from(iconSize) : undefined, alpha: p.iconOpacity.dd ? Float32Array.from(iconAlpha) : undefined, avoid: iconAvoid, mirror: mirrorRuns(iconAt)};
             if (sorted) { const order = labels.map((_, i) => i).sort((a, b) => keys[a] - keys[b] || a - b); out.labels[L.id] = order.map(i => labels[i]); continue; }
             if (labels.length) out.labels[L.id] = labels;
             continue;
@@ -680,7 +700,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             if (stroke1?.some((c, i) => c !== stroke[i])) batch.stroke1 = Uint8Array.from(stroke1);
             interleaveFeat(batch, feats);
             if (extrude) { batch.height = Float32Array.from(heights); batch.base = Float32Array.from(bases); batch.lift = lift || undefined; if (ddRoof) batch.roof = Uint8Array.from(roofColors); if (shaped) { batch.shape = Uint8Array.from(shapes); batch.dir = Float32Array.from(dirs); batch.rh = Float32Array.from(rhs); batch.upm = roofs.code!.units(1, geo.tile!); batch.hulls = outlines; } if (round > 0) batch.smooth = true; if (names || p.pattern.zoom || p.pattern.eval(zs)) batch.ed = true; }
-            if (line) { batch.cap = p.cap.eval(zs); batch.join = p.join.eval(zs); batch.miterLimit = p.miterLimit.eval(zs); batch.roundLimit = p.roundLimit.eval(zs); batch.sharp = ov > 16 ? 0 : 15 * EXTENT / 512 / ov; if (slices > 1) batch.slices = slices; if ((L.paint['line-dasharray'] ?? 'null') !== 'null' || ramp || names || p.pattern.zoom || p.pattern.eval(zs)) batch.dist = true; }
+            if (line) { batch.cap = p.cap.eval(zs); batch.join = p.join.eval(zs); batch.miterLimit = p.miterLimit.eval(zs); batch.roundLimit = p.roundLimit.eval(zs); batch.sharp = ov > 16 ? 0 : 15 * EXTENT / 512 / ov; if (slices > 1) batch.slices = slices; const dashed = (L.paint['line-dasharray'] ?? 'null') !== 'null', image = names || p.pattern.zoom || p.pattern.eval(zs); if (dashed || ramp || image) batch.dist = true; if (dashed && !image && JSON.parse(L.paint['line-offset'] ?? '0')) batch.moved = true; }
             if (ddEdge) batch.edge = Uint8Array.from(edge);
             if (edge1?.some((c, i) => c !== edge[i])) batch.edge1 = Uint8Array.from(edge1);
             if (L.type === 'fill') { batch.outline = p.outline.dd || !!L.outlined && p.outline.eval(zs)[3] > 0; batch.antialias = p.antialias.eval(zs) !== false; }
@@ -1334,7 +1354,7 @@ function perVertex<T extends Uint8Array | Float32Array>(a: T | undefined, feats:
 }
 
 /** The cosine of half the turn above which a corner is sharp: a turn of 75 degrees, as in MapLibre GL JS. */
-const COS_SHARP = Math.cos(75 / 2 * Math.PI / 180);
+const COS_SHARP = Math.cos(75 / 2 * Math.PI / 180), SQRT3 = Math.sqrt(3);
 
 /** The values of `line-cap`, in the order of `Batch.caps`. */
 export const LINE_CAPS = ['butt', 'round', 'square'];
@@ -1419,6 +1439,8 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
     // (A line with heights: the height of the point that `walk` is at, and the height of each vertex.)
     const heights = b.geom.heights;
     let h = 0, hv = new Float32Array(heights ? feats.length : 0);
+    // (For `gainsOf`: the first vertex of each line, and the units of its distances in a tile unit.)
+    const lines: number[] = [];
     const vert = (x: number, y: number, nx: number, ny: number, side: number, dist: number) => {
         if (heights) { if (count === hv.length) { const more = new Float32Array(hv.length * 2); more.set(hv); hv = more; } hv[count] = h; }
         if (b.progress) {
@@ -1500,6 +1522,16 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
         quad(a);
         last = a;
     };
+    /**
+     * The pair on a segment near a sharp corner. `line-offset` moves it along the segment too, by c times the offset, as it
+     * moves the corner: a corner that moves past the pair would fold the line back (`offsetNormalNearJoin` of MapLibre GL JS).
+     */
+    const near = (dist: number, x: number, y: number, nx: number, ny: number, c: number) => {
+        const a = vert(x, y, nx, ny, 2 + Math.round((2 + c) * 4096), dist);
+        vert(x, y, -nx, -ny, -2 - Math.round((2 - c) * 4096), dist);
+        quad(a);
+        last = a;
+    };
     /** The flipbevel of a corner at (x, y): a pair across (jx, jy); see `walk`. */
     const flip = (dist: number, x: number, y: number, jx: number, jy: number, mx: number, my: number, k: number) => {
         const q = jy * mx - jx * my < 0 ? -1 : 1, a = vert(x, y, jx, jy, 15872 + q * k, dist);
@@ -1510,10 +1542,15 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
     /** Tessellates the line through the `n` points of (xs, ys), whose distance starts at `d0`, with the cap `capA` at its start and `capB` at its end. */
     const walk = (xs: ArrayLike<number>, ys: ArrayLike<number>, n: number, d0: number, capA?: string, capB?: string, hs?: ArrayLike<number>) => {
         if (b.progress) { ringLength = 0; for (let i = 0; i < n - 1; i++) ringLength += hypot(xs[i + 1] - xs[i], ys[i + 1] - ys[i]) / 2; }
+        // (A line with a gradient is measured in parts of the whole line.)
+        if (b.moved) lines.push(count, b.progress ? (b.progress[f * 2 + 1] - b.progress[f * 2]) * 16383.5 / ringLength : 1);
         // As in MapLibre GL JS, the dashes of a polygon ring start with the length of its closing segment counted.
         last = -1; mid1 = mid2 = -1;
         let dist = closed ? hypot(xs[n - 1] - xs[n - 2], ys[n - 1] - ys[n - 2]) / 2 : d0, pdx = 0, pdy = 0, plen = 0;
-        for (let i = 0; i < n - 1; i++) {
+        // As in MapLibre GL JS, a ring has the join of its first corner at its start and at its end. The segment before the
+        // start is the last, and the one after the end is the first (`xs[n]` is its other point).
+        if (closed) { plen = dist; pdx = (xs[n - 1] - xs[n - 2]) / plen / 2; pdy = (ys[n - 1] - ys[n - 2]) / plen / 2; }
+        for (let i = 0, end = closed ? n : n - 1; i < end; i++) {
             // (A group of `cellsOf`: the triangles of LINE_GROUP segments, whose vertices are at the points from
             // the one before the first segment to the one after the last, or on the segments between them.)
             if (groups && i % LINE_GROUP === 0) {
@@ -1525,7 +1562,7 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
             if (hs) h = hs[i];
             const x = xs[i], y = ys[i], ex = xs[i + 1] - x, ey = ys[i + 1] - y, len2 = hypot(ex, ey), len = len2 / 2;
             const dx = ex / len2, dy = ey / len2, nx = -dy, ny = dx;
-            if (i === 0) {
+            if (i === 0 && !closed) {
                 const square = capA === 'square';
                 pair(dist, x, y, nx, ny, square ? -dx : 0, square ? -dy : 0);
                 if (capA === 'round') fan(x, y, Math.atan2(ny, nx), Math.PI, dist, nx, ny, mid1 = vert(x, y, nx, ny, 0, dist), last, last + 1);
@@ -1536,7 +1573,13 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
                 // segment, 15 pixels from the corner, so that the join bends the dashes only near the corner.
                 // (MapLibre rounds the step to whole units of its tiles, which are the halves of a unit here.)
                 const sharp = cos < COS_SHARP && b.sharp ? b.sharp : 0;
-                if (sharp && plen > 2 * sharp) { dist -= sharp; pair(dist, x - Math.round(pdx * sharp * 2), y - Math.round(pdy * sharp * 2), pnx, pny); dist += sharp; }
+                // (`c`: how far the offset moves the corner along the segment before it, and back along the one after it, for
+                // each unit of the offset. The pairs near the corner move as far. A miter from 3 to 8 eases that to 0.)
+                let c = 0;
+                if (sharp) {
+                    if (cos > 0.125) c = Math.max(-SQRT3, Math.min(SQRT3, (nx * pdx + ny * pdy) / ml / cos)) * Math.min(1, (8 - 1 / cos) / 5);
+                    if (i && plen > 2 * sharp) near(dist - sharp, x - Math.round(pdx * sharp * 2), y - Math.round(pdy * sharp * 2), pnx, pny, c);
+                }
                 if (cos >= minCos) pair(dist, x, y, mx / (ml * cos), my / (ml * cos));
                 else if (!round && cos < 0.5) {
                     // A miter or bevel join that turns more than 120 degrees is a "flipbevel", as in MapLibre GL JS:
@@ -1571,11 +1614,12 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
                     }
                     if (blunt) movedPair(dist, x, y, nx, ny, o2x, o2y); else pair(dist, x, y, nx, ny, dx * back, dy * back, -outer, -back);
                 }
-                if (sharp && len > 2 * sharp) { dist += sharp; pair(dist, x + Math.round(dx * sharp * 2), y + Math.round(dy * sharp * 2), nx, ny); dist -= sharp; }
+                if (i === n - 1) break;
+                if (sharp && len > 2 * sharp) near(dist + sharp, x + Math.round(dx * sharp * 2), y + Math.round(dy * sharp * 2), nx, ny, -c);
             }
             dist += len;
             pdx = dx; pdy = dy; plen = len;
-            if (i === n - 2) {
+            if (i === n - 2 && !closed) {
                 if (hs) h = hs[n - 1];
                 const px = xs[n - 1], py = ys[n - 1], square = capB === 'square';
                 const centre = capB === 'round' ? mid2 = vert(px, py, nx, ny, 0, dist) : -1;
@@ -1590,7 +1634,7 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
         for (; r < featEnds[f]; r++) {
             // Drop repeated points, then walk the segments.
             const start = r ? ringEnds[r - 1] : 0;
-            if (ringEnds[r] - start > xs.length) { const size = Math.max(xs.length * 2, ringEnds[r] - start); xs = new Float64Array(size); ys = new Float64Array(size); if (heights) zs = new Float64Array(size); }
+            if (ringEnds[r] - start >= xs.length) { const size = Math.max(xs.length * 2, ringEnds[r] - start + 1); xs = new Float64Array(size); ys = new Float64Array(size); if (heights) zs = new Float64Array(size); }
             let n = 0;
             for (let i = start; i < ringEnds[r]; i++) {
                 const x = coords[i * 2] * k, y = coords[i * 2 + 1] * k;
@@ -1603,13 +1647,35 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
             // A tile that is shown deeper than its zoom is cut into the tiles of a deeper zoom in MapLibre GL JS, and the
             // distance of a dash starts again in each of them (see `slices`).
             // (A line with heights is a GeoJSON line, whose tile is not cut into slices.)
+            if (closed) { xs[n] = xs[1]; ys[n] = ys[1]; }
             if (b.slices && !closed && !b.progress && !heights) for (const s of slices(xs, ys, n, b.slices)) walk(s.xs, s.ys, s.xs.length, s.d0, s.cutA ? 'butt' : cap, s.cutB ? 'butt' : cap);
             else walk(xs, ys, n, b.trail?.[f * 3] ?? 0, b.trail?.[f * 3 + 1] ? 'butt' : cap, b.trail?.[f * 3 + 2] ? 'butt' : cap, heights ? zs : undefined);
         }
     }
     if (!used) return null;
     const vf = feats.subarray(0, count), each = <T extends Uint8Array | Float32Array>(a?: T) => perVertex(a, vf, featEnds.length);
-    return {type: 'line', v: new Uint8Array(packed.slice(0, count * LINE_VERTEX)), idx: idx.slice(0, used), h: heights ? hv.slice(0, count) : undefined, color: b.progress ? color.slice(0, count * 4) : each(b.color), color1: b.progress ? b.color1 && color1.slice(0, count * 4) : each(b.color1), width: each(b.width), width1: each(b.width1), feat: each(b.feat), featMask: b.featMask, most: b.most, pi: each(b.pi)};
+    return {type: 'line', v: new Uint8Array(packed.slice(0, count * LINE_VERTEX)), idx: idx.slice(0, used), h: heights ? hv.slice(0, count) : undefined, gain: b.moved ? gainsOf(view, count, lines) : undefined, color: b.progress ? color.slice(0, count * 4) : each(b.color), color1: b.progress ? b.color1 && color1.slice(0, count * 4) : each(b.color1), width: each(b.width), width1: each(b.width1), feat: each(b.feat), featMask: b.featMask, most: b.most, pi: each(b.pi)};
+}
+
+/**
+ * `gain` of the `count` vertices of `v`; `lines` has the first vertex of each line and the units of its distances in a tile
+ * unit. A segment gets longer by how much further the offset moves its end along it than its start. The vectors are read back
+ * from the vertices, as MapLibre GL JS does (`addOffsetDistances`), so that other lines do no work for them.
+ */
+function gainsOf(v: DataView, count: number, lines: number[]) {
+    const out = new Float32Array(count);
+    for (let i = 0, l = 0, g = 0, scale = 1, x = 0, y = 0, ox = 0, oy = 0; i < count; i++) {
+        const o = i * LINE_VERTEX, at = (j: number) => v.getInt16(o + j * 2, true), px = at(0), py = at(1), nx = at(2) / LINE_NORMAL, ny = at(3) / LINE_NORMAL, side = at(4), s = Math.abs(side);
+        // (`k` and `c` as in the shader of a line, src/engine/gl.ts.)
+        let k = 2 / Math.max(hypot(nx, ny), 2), c = 0;
+        if (s > 15360 && s < 16384) { const u = s - 15872; k = (Math.abs(u) - 1) / 510; c = Math.sign(u) * (1 - k) * 2 / hypot(nx, ny); } else if (s > 1 && s < 16384) c = (s - 2) / 4096 - 2;
+        if (side < 0) k = -k;
+        const qx = nx * k + ny * c, qy = ny * k - nx * c, dx = px - x, dy = py - y;
+        if (i === lines[l]) { g = 0; scale = lines[l + 1]; l += 2; } else if (dx || dy) g += ((qx - ox) * dx + (qy - oy) * dy) / hypot(dx, dy);
+        out[i] = g * scale;
+        x = px; y = py; ox = qx; oy = qy;
+    }
+    return out;
 }
 
 /** The floats of one cell of `GLBatch.cells`, and the floats before the first cell. */

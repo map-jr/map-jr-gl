@@ -58,6 +58,13 @@ const theirValues = new Set([
 const surface = compatSurface(root), absent = [...theirValues].filter(n => !surface.values.has(n)).sort();
 const typeOnly = absent.filter(n => surface.types.has(n)), none = absent.filter(n => !surface.types.has(n));
 console.log(`Exports of maplibre-gl that the entry lacks: ${absent.length} (${typeOnly.length} of them are types here)`);
+// The types that `maplibre-gl` exports and the entry does not (#5353).
+const theirTypes = new Set([
+    ...[...dtsText.matchAll(/^export (?:declare )?(?:type|interface) (\w+)/gm)].map(m => m[1]),
+    ...[...exportList.matchAll(/[{,]\s*type (?:[\w$]+ as )?(\w+)(?=\s*[,}])/g)].map(m => m[1]),
+]);
+const absentTypes = [...theirTypes].filter(n => !surface.types.has(n) && !surface.values.has(n)).sort();
+console.log(`Types of maplibre-gl that the entry lacks: ${absentTypes.length} of ${theirTypes.size} (${absentTypes.join(', ')})`);
 if (process.argv.includes('--write')) {
     const file = path.join(root, 'docs/reference/maplibre-compat.md'), doc = readFileSync(file, 'utf8');
     const list = names => names.map(n => '`' + n + '`').join(', ');

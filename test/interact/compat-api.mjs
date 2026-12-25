@@ -174,6 +174,65 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
             r.out.length === 0, JSON.stringify(r.out));
         check(`${mode}: the light of the main API with plugins replaces the whole light (#5240)`, r.replaced === JSON.stringify({color: '#0000ff'}), r.replaced);
     }
+    // #5304: a setLight call with a wrong value or an unknown property fires `error` and changes nothing, as in MapLibre GL JS.
+    {
+        const r = await page.evaluate(async renderer => {
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.js'), ml = await import('/ml/maplibre-gl.mjs');
+            const light = {anchor: 'map', color: '#ff0000', intensity: 0.8, position: [1.5, 90, 40]};
+            const sources = {s: {type: 'geojson', data: {type: 'Polygon', coordinates: [[[-10, -10], [10, -10], [10, 10], [-10, 10], [-10, -10]]]}}};
+            const style = {version: 8, sources, light, transition: {duration: 0}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                {id: 'x', type: 'fill-extrusion', source: 's', paint: {'fill-extrusion-color': '#808080', 'fill-extrusion-height': 800000, 'fill-extrusion-vertical-gradient': false}}]};
+            // Calls that are refused, or that change nothing.
+            const wrong = [{anchor: 'screen'}, {position: [1, 2]}, {position: [1, 2, 3, 4]}, {position: ['1', '2', '3']}, {position: [NaN, 2, 3]}, {position: 'up'}, {position: ['literal', [1, 2]]},
+                {color: 'nope'}, {color: 'currentcolor'}, {color: 5}, {intensity: 5}, {intensity: -0.1}, {intensity: '0.5'}, {intensity: NaN}, {intensity: []}, {intensity: {}}, {intensity: {stops: [[0, 5]]}}, {intensity: {property: 'x', stops: [[0, 0.5]]}},
+                {'ambient-color': 'nope'}, {'ambient-intensity': 2}, {'shadow-intensity': 2}, {'color-transition': 5}, {'color-transition': {duration: -1}}, {'color-transition': {foo: 1}}, {'anchor-transition': {duration: 0}},
+                {colour: 'red'}, {intensity: 0.2, colour: 'red'}, {intensity: 0.2, color: undefined}, {anchor: 'map', colour: undefined}, 'blue', [1],
+                {colour: undefined}, {'ambient-color': undefined}, {'color-transition': undefined}, {anchor: 'map', intensity: 0.8}, {}, '', 5, null, undefined];
+            const right = [{anchor: 'viewport'}, {position: [1.5, 200, 60]}, {color: 'RebeccaPurple'}, {color: ['rgb', 0, 0, 255]}, {intensity: ['interpolate', ['linear'], ['zoom'], 0, 0.2, 9, 0.4]},
+                {position: ['literal', [1.5, 90, 40]]}, {intensity: {stops: [[0, 0.3]]}}, {'ambient-color': 'white', 'ambient-intensity': 0.2}, {'shadow-intensity': 0.3},
+                {'color-transition': {duration: 0, delay: undefined}}];
+            // The roof and a wall of the building.
+            const pixels = async blob => {
+                const img = await createImageBitmap(blob), x = Object.assign(document.createElement('canvas'), {width: img.width, height: img.height}).getContext('2d');
+                x.drawImage(img, 0, 0);
+                return [60, 100].map(y => [...x.getImageData(img.width / 2, y * img.height / 200, 1, 1).data].slice(0, 3).join(',')).join(' ');
+            };
+            const same = (a, b) => { const [p, q] = [a, b].map(s => s.split(/[ ,]/).map(Number)); return p.every((v, i) => Math.abs(v - q[i]) <= 3); };
+            const maps = [];
+            for (const [lib, extra] of [[ml, {canvasContextAttributes: {preserveDrawingBuffer: true}}], [compat, {renderer}]]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+                const map = new lib.Map({container: el, style, center: [0, 0], zoom: 2, pitch: 70, maxPitch: 85, attributionControl: false, fadeDuration: 0, ...extra});
+                const m = {map, el, errors: 0, draw: async () => pixels(lib === compat ? await map.toBlob() : await new Promise(res => { map.once('render', () => map.getCanvas().toBlob(res)); map.triggerRepaint(); }))};
+                map.on('error', () => m.errors++);
+                await new Promise(res => { map.once('idle', res); setTimeout(res, 15000); });
+                // (MapLibre GL JS fires the error of a refused light on its Light, which has no parent.)
+                if (lib === ml) map.style.light.on('error', () => m.errors++);
+                maps.push(m);
+            }
+            const out = [];
+            const call = value => maps.map(m => {
+                m.errors = 0;
+                m.map.setLight(value);
+                return JSON.stringify([!!m.errors, Object.entries(m.map.getLight()).sort()]);
+            });
+            const picture = async name => {
+                await new Promise(res => setTimeout(res, 300));
+                const want = await maps[0].draw();
+                let have;
+                for (const end = Date.now() + 10000; !same(have = await maps[1].draw(), want) && Date.now() < end;) await new Promise(res => setTimeout(res, 100));
+                if (!same(have, want)) out.push({name, want, have});
+            };
+            for (const [i, value] of [...wrong, ...right].entries()) {
+                const [want, have] = call(value);
+                if (want !== have) out.push({value: String(JSON.stringify(value)), ml: want, compat: have});
+                // (The picture after all the calls that change nothing, and after each of the others.)
+                if (i >= wrong.length - 1) await picture(JSON.stringify(value));
+            }
+            for (const {map, el} of maps) { map.remove(); el.remove(); }
+            return out;
+        }, mode);
+        check(`${mode}: maplibre-compat setLight refuses a wrong value or an unknown property with an error and changes nothing, as MapLibre GL JS does (#5304)`, r.length === 0, JSON.stringify(r).slice(0, 2000));
+    }
     // #4062: getCanvas().clientWidth and clientHeight are the size of the container at a pixel ratio of 2, as in MapLibre GL JS.
     {
         const pg = await browser.newPage({viewport: {width: 400, height: 300}, deviceScaleFactor: 2});

@@ -120,7 +120,7 @@ A feature that [`queryFeatures`](map.md#queryfeatures), `state.hover` and `onCli
 | `type` **required** | `'Feature'` | | Always `'Feature'`. |
 | `id` | `number \| string` | | The id of the feature in its source, if it has one. |
 | `geometry` **required** | `Exclude<GeoJSONGeometry, {type: 'GeometryCollection'}>` | | The geometry as GeoJSON, in longitude and latitude. |
-| `properties` **required** | `Record<string, unknown>` | | The properties of the feature. |
+| `properties` **required** | `Record<string, any>` | | The properties of the feature. |
 | `source` **required** | `string` | | The id of the source. |
 | `sourceLayer` | `string` | | The layer of the vector tile, for a vector source. |
 | `layer` **required** | [`StyleLayer`](#stylelayer) | | The style layer that draws the feature. |
@@ -177,7 +177,20 @@ return.
 ## The style types
 
 The types for a style use the names of MapLibre GL JS, such as `StyleSpecification`, `SourceSpecification` and
-`ExpressionSpecification`. Each kind of layer has its own type, such as `FillLayerSpecification`.
+`ExpressionSpecification`. Each kind of layer has its own type, such as `FillLayerSpecification`. `StyleInput` is a style
+object for [`style`](description.md#style), which can also be an imported JSON file.
+
+When your code builds an expression in steps, declare it as `ExpressionSpecification`:
+
+```ts
+import type {ExpressionSpecification} from '@map-jr/map-jr-gl';
+
+const colors = {bus: '#d6453d', tram: '#2e6fbb'};
+
+const color: ExpressionSpecification = ['match', ['get', 'kind']];
+for (const [kind, value] of Object.entries(colors)) color.push(kind, value);
+color.push('#888888');
+```
 
 ## Types for the methods of the map
 

@@ -211,9 +211,16 @@ export async function load() {
   const {data} = $props();
 </script>
 
-<div {@attach mapJr({description})} style="position: relative; height: 400px">
+<div {@attach mapJr({description})} class="map">
   {@html data.firstView}
 </div>
+
+<style>
+  .map {
+    position: relative;
+    height: 400px;
+  }
+</style>
 ```
 
 The image needs an element with `position: relative`. The `catch` keeps the page working when the server cannot load the
