@@ -428,12 +428,14 @@ export function updateDrapes(this: any, s: Scene) {
         // would make every picture again, which phones cannot keep up with.
         const sharpen = !!d && !s.moving && (!!d.rough || d.size !== full || d.light !== t.light || d.shift !== t.shift);
         if (d && (d.rough || d.size !== full || d.light !== t.light || d.shift !== t.shift) && s.moving) behind = true; // more frames must come, to make this picture sharp after the movement
-        if (d && d.signature === t.signature + custom && !sharpen) { d.used = this.frame; continue; }
+        // (The grid of `loadingGrid` in the picture starts or fades in: the picture is made again, #4297.)
+        const grid = d?.grid! <= now;
+        if (d && d.signature === t.signature + custom && !sharpen && !grid) { d.used = this.frame; if (d.grid) this.gridNext = Math.min(this.gridNext, d.grid); continue; }
         // A picture whose data is not complete is made again as more of its data arrives, but at most two times in a
         // second: the ground fills in step by step (the map, then the relief, then the contour lines), and a tile
         // does not wait for its slowest part. (On a slow device the contour lines can take seconds.)
         // (Except when a tile of a source with labels has come: its labels show at once, and its fills and lines with them, #4300.)
-        if (d && !t.complete && now - d.at! < 500 && !sharpen && d.labels === t.labels) { d.used = this.frame; behind = true; continue; }
+        if (d && !t.complete && now - d.at! < 500 && !sharpen && !grid && d.labels === t.labels) { d.used = this.frame; behind = true; continue; }
         const rough = !!s.moving && !quick && (!d || !!d.rough) , size = rough ? 512 : full;
         if (d && budget-- <= 0) { d.used = this.frame; behind = true; continue; }
         if (!d && !t.complete && fresh < Infinity) {
@@ -473,7 +475,11 @@ export function updateDrapes(this: any, s: Scene) {
         gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT);
         this.around = t.around; this.groundTile = t.id;
+        const next = this.gridNext;
+        this.gridNext = Infinity;
         this.drawLayers(s, t.view, t.items, [size, size], 'ground');
+        d.grid = this.gridNext < Infinity ? this.gridNext : undefined;
+        this.gridNext = Math.min(next, this.gridNext);
         this.around = this.groundTile = undefined;
         gl.bindTexture(gl.TEXTURE_2D, d.tex);
         gl.generateMipmap(gl.TEXTURE_2D);

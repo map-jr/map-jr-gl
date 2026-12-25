@@ -2424,6 +2424,34 @@ for (const renderer of renderers) {
             JSON.stringify(grid3945) === JSON.stringify({light: true, off: 0, red: true, dark: true, tiles: 0, none: 0}), JSON.stringify(grid3945));
         check(`[${renderer}] loadingGrid: a hillshade tile covers no slot while the map has another source, and a map whose only source is the elevation source draws no grid once its tile is there (#4102)`,
             hillshade === true && hillOnly === 0, JSON.stringify({hillshade, hillOnly, ...loadingGrid.error && {error: loadingGrid.error}}));
+        // A slot that is blank at rest gets the grid 250 ms after it became blank, and one that becomes blank while the view
+        // moves gets it at once (#4297). The tiles never answer. A `jumpTo` to another place makes every slot new: the grid is in
+        // each frame after it. The canvas of the main renderer is read in `render`, where the first frame gives the start of the
+        // wait. The reports of a worker come late on a slow page, so the time is not checked there.
+        await page.route(/\/t4297\//, () => {});
+        const gridWait = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:160px;z-index:200'}));
+            const ctx = Object.assign(document.createElement('canvas'), {width: 200, height: 160}).getContext('2d', {willReadFrequently: true}), frame = () => new Promise(r => requestAnimationFrame(r));
+            const lines = () => { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 200, 160); ctx.drawImage(el.querySelector('canvas'), 0, 0, 200, 160); const d = ctx.getImageData(0, 0, 200, 160).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] < 250) n++; return n; };
+            const style = {version: 8, sources: {v: {type: 'vector', tiles: [location.origin + '/t4297/{z}/{x}/{y}.pbf']}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'f', type: 'fill', source: 'v', 'source-layer': 'water'}]};
+            const map = t.lib.createMap(el, {style, initialView: {center: [0, 0], zoom: 5}, renderer, attribution: false, loadingGrid: '#000'}), after = [];
+            let first = 0, at = 0, full = 0, moved = false, on = true;
+            const read = () => { const n = lines(), now = performance.now(); first ||= now; full = n; if (n > 100) at ||= now; if (moved) after.push(n); };
+            const off = map.listen('render', () => { if (renderer === 'main') read(); });
+            if (renderer === 'worker') (async () => { while (on) { await frame(); if (el.querySelector('canvas')) read(); } })();
+            const until = async ok => { for (const end = performance.now() + 8000; !ok() && performance.now() < end;) await frame(); };
+            await until(() => at && performance.now() - at > 600);
+            const shown = full;
+            // (The camera of the worker comes with its frame: the frames before it have the old view, which has the grid too.)
+            moved = true;
+            map._map.jumpTo({center: [100, 40]});
+            await until(() => after.length > 5);
+            on = false; off(); map.destroy(); el.remove();
+            return {wait: at && Math.round(at - first), full: shown, least: Math.min(...after)};
+        }, renderer);
+        await page.unroute(/\/t4297\//);
+        check(`[${renderer}] loadingGrid: the grid shows 250 ms after a slot became blank at rest, and at once on slots that become blank while the view moves (#4297)`,
+            (renderer === 'worker' || gridWait.wait >= 200) && gridWait.full > 100 && gridWait.least > 100, JSON.stringify(gridWait));
         // #1085: in the main entry, a GeoJSON source without `buffer` keeps 16 pixels past the edges of a tile (the compat
         // entry keeps 128). A line 40 pixels right of a tile edge, 120 pixels wide, is cut at that edge: the tile to the
         // left does not have it. With buffer 128 the tile to the left draws its part.
