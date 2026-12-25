@@ -584,14 +584,16 @@ export function svgParts(s: SVGScene): SVGParts {
     // past one edge of the view by more than 2 px. (A point behind the camera is on the other side of the screen, so each side is
     // taken times the distance, which is the test of a plane of the view in clip space.)
     const near = tr.cameraDistance / 10, off = (q: number[][]) => q.every(e => e[2] < near) || [0, 1].some(k => q.every(e => (e[k] + 2) * e[2] < 0) || q.every(e => (e[k] - (k ? tr.height : tr.width) - 2) * e[2] > 0));
-    // The sky above the horizon line (#3207): the sky starts `skyHorizon()` pixels above the center along the up of the camera, and the
+    // The sky above the horizon line (#3207): `hz` is the pixels from the center to the line, along the up of the camera, and the
     // map blends sky-color into horizon-color over sky-horizon-blend times half the height, with the square of the distance (drawSky).
+    // (The line is a pixel under `skyHorizon`, and not under the horizon: the fog of the map gives that row of the ground nearly the
+    // horizon-color, and the server draws no fog.)
     let above = '', horizonPoly = '';
     // (On the globe the server draws the atmosphere and no sky: the sky of the map there starts at the edge of the sphere
     // and is drawn only where a ray passes through the atmosphere, see `halo` of horizon.ts and server.md.)
     if (s.sky && tr.pitch > 0 && !tr.globeness) {
         const at = (k: string, kind: 'number' | 'color', def: unknown) => compileProp(s.sky![k], kind, def).eval(zoom) as any;
-        const r = tr.roll * Math.PI / 180, nx = -Math.sin(r), ny = Math.cos(r), hz = skyHorizon(tr), px = tr.cx + hz * nx, py = tr.cy - hz * ny;
+        const r = tr.roll * Math.PI / 180, nx = -Math.sin(r), ny = Math.cos(r), hz = Math.max(tr.horizon(), skyHorizon(tr) - 1), px = tr.cx + hz * nx, py = tr.cy - hz * ny;
         const b = (x: number, y: number) => (x - tr.cx) * nx - (y - tr.cy) * ny - hz;
         const band = Math.max(at('sky-horizon-blend', 'number', 0.8), 1e-6) * tr.height / 2, sky = at('sky-color', 'color', '#88c6fc') as RGBA, hor = at('horizon-color', 'color', '#ffffff') as RGBA;
         if ([[0, 0], [tr.width, 0], [tr.width, tr.height], [0, tr.height]].some(([x, y]) => b(x, y) > 0)) {
