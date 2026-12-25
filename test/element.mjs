@@ -286,6 +286,22 @@ try {
         await p.close();
     }
 
+    // `setAttribute` with the value that a view attribute has moves the map back there after the user moved it (#5321).
+    pages['/again'] = `<map-jr id="a" map-style="/plain.json" center="10,20" zoom="4" style="width:500px;height:300px"></map-jr><script type="module">await import('/dist/element.js'); window.ready = true;</script>`;
+    {
+        const p = await open('/again');
+        await p.waitForFunction(() => document.getElementById('a').state?.get().loaded, null, {timeout: 60000});
+        const views = await p.evaluate(async () => {
+            const a = document.getElementById('a'), out = [], view = () => { const v = a.state.get().view; out.push([...v.center, v.zoom].map(n => +n.toFixed(3)).join()); }, until = async z => { for (let i = 0; i < 100 && a.state.get().view.zoom !== z; i++) await new Promise(r => setTimeout(r, 50)); view(); };
+            a.map.moveTo({center: [50, 50], zoom: 7}); await until(7);
+            a.setAttribute('cursor', 'help'); await new Promise(r => setTimeout(r, 200)); view();
+            a.setAttribute('center', '10,20'); a.setAttribute('zoom', '4'); await until(4);
+            return out;
+        });
+        check('browser: setAttribute with the center and the zoom that the attributes have moves the map back, and another attribute does not (#5321)', views.join(' ') === '50,50,7 50,50,7 10,20,4', JSON.stringify(views));
+        await p.close();
+    }
+
     // #3227: an SVG image of `images` or of the style comes from another party, and nothing of it runs or loads a
     // document in the page: not in the first view of renderFirstView and of renderElement, not in a document of
     // renderToSVG, and not in the map of the main API, of the element and of the compat entry. Each vector sets a

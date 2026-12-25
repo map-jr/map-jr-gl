@@ -91,8 +91,10 @@ export class MapJrElement extends Base {
     // (A move with `moveBefore` keeps the map, and calls neither of the two above.)
     connectedMoveCallback() {}
     attributeChangedCallback(name: string, before: string | null, after: string | null) {
-        if (before === after) return;
-        if (this.made && VIEW_FIELDS.includes(name)) this.moved.add(name);
+        // (A view attribute that gets the value that it has moves the map back there: the attributes do not follow the user, #5321.)
+        const view = VIEW_FIELDS.includes(name);
+        if (before === after && !view) return;
+        if (this.made && view) this.moved.add(name);
         this.changed();
     }
 
