@@ -380,12 +380,18 @@ for (const renderer of renderers) {
             h.patch({images: {gone: '/no-such-image.png'}});
             out.failed = await within(h.once('idle'), 20000);
             await new Promise(r => setTimeout(r, 300));
+            // (Without a new frame: no `idle` event comes, also when the call itself reads the size of the container.)
+            let events = 0;
+            const off = h.listen('idle', () => { events++; });
             out.again = await within(h.once('idle'), 50) && h.state.get().idle;
+            await new Promise(r => setTimeout(r, 300));
+            off();
+            out.quiet = events === 0 || events;
             h.destroy(); el.remove();
             return out;
         }, renderer).catch(e => ({error: String(e)}));
         check(`[${renderer}] once('idle') after a feature state, an image, a global state, live data or a new size of the container resolves when the canvas shows it (review of #5438)`,
-            ['first', 'setFeatureState', 'removeFeatureState', 'images', 'globalState', 'live', 'resize', 'failed', 'again'].every(k => shown[k] === true), JSON.stringify(shown));
+            ['first', 'setFeatureState', 'removeFeatureState', 'images', 'globalState', 'live', 'resize', 'failed', 'again', 'quiet'].every(k => shown[k] === true), JSON.stringify(shown));
 
         // 1b2. A map in a `display: none` container fires `load` and `idle`, as in MapLibre GL JS, and `display: block`
         // later draws it and fires `idle` again (#964).
@@ -7580,7 +7586,7 @@ for (const renderer of renderers) {
             await h.once('idle');
             try {
                 h.patch({layers: [{id: 'd', type: 'circle', source: 'd'}]});
-                h.patch({images: {dot: '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"></svg>'}});
+                h.patch({images: {dot: '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9"/></svg>'}});
                 await h.once('idle');
             } catch (e) { thrown = e.message; }
             const out = {styleNow: typeof m.styleNow, layers: m.getStyle().layers.map(l => l.id).join(), thrown, errors};

@@ -432,7 +432,7 @@ export class Map {
     /** @internal That report, if it is of the map as it is now. After a newer command, such as a jump, the engine sends another one (#5278). */
     protected idleNow() { return this.lastIdle?.seq === this.seq ? this.lastIdle : undefined; }
     /** @internal Whether the engine has reported `idle` since the last command and no change of the style is on its way. With `fit`, the map first takes a new size of its container, which the observer of the container reports later. */
-    _still(fit?: boolean) { if (fit) this.observed(false); return !!this.idleNow() && this.restyled === this.restyles && !this.geoPending.size; }
+    _still(fit?: boolean) { if (fit) this.observed(true); return !!this.idleNow() && this.restyled === this.restyles && !this.geoPending.size; }
     /** @internal Live data or animations went to the engine after its last `idle`. They do not end `state.idle` (#1870), but `once('idle')` waits for the frame that shows them. */
     _shows = true;
     /** The number of the last command that is not a camera jump. Until the first `load`, a report of this number or later counts as current: MapLibre GL JS fires `load` while the page jumps in each frame (#4477). */
