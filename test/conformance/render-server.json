@@ -843,7 +843,7 @@
 "regressions/mapbox-gl-js#4551": 0,
 "regressions/mapbox-gl-js#4564": 0.2,
 "regressions/mapbox-gl-js#4573": 0,
-"regressions/mapbox-gl-js#4579": 1.2,
+"regressions/mapbox-gl-js#4579": 0.1,
 "regressions/mapbox-gl-js#4605": 1.8,
 "regressions/mapbox-gl-js#4617": 2.2,
 "regressions/mapbox-gl-js#4651": 0.9,
