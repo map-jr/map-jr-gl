@@ -1692,6 +1692,7 @@ export class Map extends CoreMap {
      */
     queryRenderedFeatures(geometry?: PointLike | [PointLike, PointLike] | RenderedQueryOptions, options?: RenderedQueryOptions): MapGeoJSONFeature[] & PromiseLike<MapGeoJSONFeature[]> {
         const {box, sets, features} = this.rendered(geometry, options);
+        this.noteBox(box);
         // At once: the answer of the engine to the same question before, if there is one (see `answers`).
         const key = this.questionKey(box, sets), all = this.questionKey(box), kept = this.answers.get(key);
         const wide = !kept && sets.every(s => !s.also) ? this.answers.get(all) : undefined, wanted = new Set(sets.map(s => s.layer));
@@ -1739,12 +1740,24 @@ export class Map extends CoreMap {
      * caller did not get, the map fires `idle` again.
      */
     private answers = new globalThis.Map<string, {found: QueriedFeature[]; sources: Set<string>}>();
+    /**
+     * The boxes that listeners of a click asked, as offsets from the point of the event (`x0, y0, x1, y1`), at most 4: the map
+     * then asks the engine for these boxes too, where it asks for the point (#5444). `clicked`: the point of the event that fires now.
+     */
+    private boxes: number[][] = [];
+    declare private clicked?: XY;
+    private noteBox(box: number[]) {
+        const at = this.clicked, by = at && box.map((v, i) => v - (i % 2 ? at.y : at.x));
+        // (Only a box around the point: another box, such as the whole view, has other offsets at the next click.)
+        if (by && by[0] <= 0 && by[1] <= 0 && by[2] >= 0 && by[3] >= 0 && by.some(v => v) && box.some((v, i) => v !== [0, 0, this.tr.width, this.tr.height][i])
+            && !this.boxes.some(b => b.every((v, i) => Math.abs(v - by[i]) < 1e-6))) this.boxes = [by, ...this.boxes].slice(0, 4);
+    }
     private again = false;
     private refired = new Set<string>();
     private sourceEvents = new globalThis.Map<string, Evented>();
     private questionKey(box: number[], sets?: {layer: string; also?: unknown}[]) {
         const t = this.tr;
-        return JSON.stringify([t.lng, t.lat, t.zoom, t.bearing, t.pitch, t.roll, t.width, t.height, box, sets ? sets.map(s => [s.layer, s.also]) : 0]);
+        return JSON.stringify([t.lng, t.lat, t.zoom, t.bearing, t.pitch, t.roll, t.width, t.height, box.map(v => Math.round(v * 1e3)), sets ? sets.map(s => [s.layer, s.also]) : 0]);
     }
     /** (`turn` counts the changes of data by the page. An answer to a question from before such a change is not kept.) */
     private turn = 0;
@@ -1826,13 +1839,14 @@ export class Map extends CoreMap {
         if (Array.isArray(data.points) && data.points.every((p: any) => Array.isArray(p) || (p && typeof p.x === 'number' && typeof p.y === 'number'))) data.points = data.points.map(Point.convert);
         const point = data.point as Point | undefined;
         if (!point || !this.rawStyle || data.asked) return super.fire(type, data);
-        const warm = () => {
-            const {box, sets} = this.rendered([point.x, point.y]), key = this.questionKey(box), turn = this.turn;
+        const warmAt = (b: number[]) => {
+            const {box, sets} = this.rendered([[point.x + b[0], point.y + b[1]], [point.x + b[2], point.y + b[3]]]), key = this.questionKey(box), turn = this.turn;
             if (!sets.length || this.answers.has(key)) return;
             if (!this.asking.has(key)) this.asking.set(key, this.ask<QueriedFeature[]>(id => ({type: 'queryRendered', id, box, sets, geometry: true}))
                 .then(found => this.keep(key, found, turn, sets), () => {}).finally(() => this.asking.delete(key)));
             return this.asking.get(key);
         };
+        const warm = () => { const asked = [[0, 0, 0, 0], ...this.boxes].map(warmAt).filter(a => a); return asked.length ? Promise.all(asked).then(() => {}) : undefined; };
         if (type === 'mousemove') {
             clearTimeout(this.resting); this.resting = setTimeout(warm, 50);
             const move = this.lastMove?.data === data ? this.lastMove : this.lastMove = {data};
@@ -1843,7 +1857,7 @@ export class Map extends CoreMap {
         if (!/^(click|dblclick|contextmenu)$/.test(type)) return this.fireWithLayers(type, data, type === 'mousedown' ? pressing : undefined);
         const pending = warm();
         // (The descriptors are copied, so that the getter `defaultPrevented` stays live.)
-        const send = () => this.fireWithLayers(type, Object.defineProperties({asked: true}, Object.getOwnPropertyDescriptors(data)));
+        const send = () => { this.clicked = point; try { return this.fireWithLayers(type, Object.defineProperties({asked: true}, Object.getOwnPropertyDescriptors(data))); } finally { this.clicked = undefined; } };
         if (!pending) return send();
         return Promise.race([pending, new Promise(r => setTimeout(r, 300))]).then(send);
     }

@@ -85,7 +85,7 @@ What each scenario found:
 4. the second map is at 10.00, 50.00, zoom 6.00
 5. a layer of a pmtiles:// source draws 92 features; the library read the archive itself (the protocol of the plugin was called 0 times)
 6. the control is in the page: true; fill-opacity after the slider: 0.7
-7. the inspect view is on; the style has 49 layers
+7. the inspect view is on; the style has 49 layers; the popup of the second click is open
 8. the control is in the page (an export of an image is not tested)
 9. events: move, load; layer from <Layer>: true; marker: true; control: true; popup: true; zoom after jumpTo: 13.00
 10. default renderer: drag followed by the state: true; state change from outside: true; onMove that limits the latitude: true (after the drag: map 40.72000, limit 40.72000; during the drag the map went 0.01676° past the limit); warnings about setTransformCameraUpdate: 0 before the limit, 0 after it. renderer 'main': drag followed by the state: true; state change from outside: true; onMove that limits the latitude: true (after the drag: map 40.72000, limit 40.72000; during the drag the map went 0.00000° past the limit); warnings about setTransformCameraUpdate: 0 before the limit, 0 after it
