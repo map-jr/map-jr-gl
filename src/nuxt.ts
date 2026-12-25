@@ -83,6 +83,12 @@ function addRasteriser(nuxt: any) {
         const paths = (((config.typescript ||= {}).tsConfig ||= {}).compilerOptions ||= {}).paths ||= {};
         paths[RASTERISER] = [join(here, 'types/nuxt-rasteriser-node.d.ts')];
     });
+    // The app project (`.nuxt/tsconfig.json`) checks the routes of `server/` too, and it has no path of the server
+    // tsconfig, so `nuxt typecheck` fails with TS2307 (#5370).
+    nuxt.hook('prepare:types', ({tsConfig}: any) => {
+        const paths = (tsConfig.compilerOptions ||= {}).paths ||= {};
+        paths[RASTERISER] = [join(here, 'types/nuxt-rasteriser-node.d.ts')];
+    });
 }
 
 /**

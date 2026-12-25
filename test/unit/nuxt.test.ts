@@ -168,6 +168,15 @@ test('#map-jr-gl/rasteriser takes @takumi-rs/core on a Node.js preset and @takum
     assert.equal(edge.wasm, true);
 });
 
+test('the rasteriser types reach the app project as well as the server (#5370)', () => {
+    const hooks: Record<string, Function[]> = {};
+    mod.setup({}, {options: {}, hook: (name: string, fn: Function) => { (hooks[name] ||= []).push(fn); }});
+    // (Nuxt calls `prepare:types` with the tsconfig of the app project, and the module adds the same path to it.)
+    const tsConfig: any = {compilerOptions: {}};
+    for (const fn of hooks['prepare:types'] || []) fn({tsConfig, references: [], declarations: [], nodeTsConfig: {}});
+    assert.match(tsConfig.compilerOptions.paths['#map-jr-gl/rasteriser'][0], /types\/nuxt-rasteriser-node\.d\.ts$/);
+});
+
 test('<MapJrImage> adds its Nitro plugin, the route /_map-jr/** and a rasterizer that rejects at run time when Takumi is missing (#3395)', async () => {
     const config = nitroConfig();
     assert.ok(config.plugins.some((p: string) => /nuxt-image-server\.js$/.test(p)));
