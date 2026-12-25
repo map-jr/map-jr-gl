@@ -72,8 +72,7 @@ texts[30] = (layerId, sourceType) => `hoverState: a feature of the layer "${laye
 texts[2412] = (gesture, wrongValue) => `interactive: ${wrongValue ? `the value of "${gesture}" is not true or false, so the gesture stays on. Write true or false.` : `"${gesture}" is not a gesture, so it has no effect. Write one of dragPan, scrollZoom, dragRotate, doubleClickZoom, touchZoomRotate, touchPitch, keyboard or boxZoom.`}`;
 texts[3244] = (field, why) => `${field}: ${why}`;
 texts[14357] = (layer, property) => `${layer}: "${property}" has no effect, because the layer draws a source with the option "live", whose icons are drawn without collision. Remove "${property}" from the layer, or use a source without "live" for this layer if its icons must avoid other symbols.`;
-texts[4498] = (layer, property) => `${layer}: "${property}" has no effect: the map does not draw ambient occlusion yet (#4498). Remove the property.`;
-texts[5191] = property => `light: "${property}" has no effect: the map does not draw a separate ambient light yet (#5191). Remove the property.`;
+texts[4498] = (layer, property) => `${layer}: "${property}" has no effect: the map draws ambient occlusion on walls only (#4498). Remove the property.`;
 texts[5193] = layer => `${layer}: "heatmap-geometry-mode" has no effect: the map draws each vertex as a point (#5193). Remove the property.`;
 texts[4499] = () => 'light: "shadow-intensity" has no effect: the map does not draw shadows yet (#4499). Remove the property.';
 texts[1692] = layer => `${layer}: "symbol-avoid-edges" has no effect, as in MapLibre GL JS, which does not read it. Remove the property.`;
@@ -176,7 +175,7 @@ const setupOnly = ['renderer', 'fontFamily', 'antialias', 'attribution', 'hash',
 const gestureNames = ['dragPan', 'scrollZoom', 'doubleClickZoom', 'dragRotate', 'touchZoomRotate', 'touchPitch', 'keyboard', 'boxZoom'];
 const descriptionFields = new Set(['renderer', 'fontFamily', 'interactive', 'antialias', 'attribution', 'hash', 'nonce', 'style', 'sources', 'layers', 'terrain', 'sky', 'light', 'transition', 'fonts', 'initialView', 'view', 'onViewChange', 'data', 'images', 'sprite', 'controls', 'plugins', 'projection', 'globalState', 'interactiveLayers', 'hoverState', 'animations', 'follow', 'onFollowEnd', 'onClick', 'onFeatureDrag', 'onError', 'minZoom', 'maxZoom', 'maxPitch', 'renderWorldCopies', 'loadingGrid', 'scaleFactor', 'centerElevation', 'maxBounds', 'cursor', 'cooperativeGestures', 'colorScheme', 'darkModeSelector', 'onColorSchemeChange', 'padding', 'transformRequest', 'locale']);
 /** The options of the compat `new Map()`: those of MapLibre GL JS 6.17 (`MapOptions`) and those of this library. A name that is close to one of them warns (#2272); other names do not, because a wrapper passes its own props. */
-const mapOptions = 'hash interactive container bearingSnap zoomSnap attributionControl maplibreLogo logoPosition canvasContextAttributes refreshExpiredTiles maxBounds scrollZoom minZoom maxZoom minPitch maxPitch anisotropicFilterPitch boxZoom dragRotate dragPan keyboard doubleClickZoom touchZoomRotate touchPitch cooperativeGestures trackResize center elevation zoom bearing pitch roll renderWorldCopies maxTileCacheSize maxTileCacheZoomLevels transformRequest transformCameraUpdate transformConstrain locale fadeDuration crossSourceCollisions collectResourceTiming clickTolerance bounds fitBoundsOptions localIdeographFontFamily style pitchWithRotate rollEnabled rotateSpeed pitchSpeed reduceMotion pixelRatio validateStyle globalState transformStyle maxCanvasSize cancelPendingTileRequestsWhileZooming centerClampedToGround terrainSkirtLength zoomLevelsToOverscale aroundCenter projection glyphs renderer fontFamily fonts antialias loadingGrid scaleFactor nonce startPadding wake workerUrl createWorker tileWorkers strict'.split(' ');
+const mapOptions = 'hash interactive container bearingSnap zoomSnap zoomSnapOffset attributionControl maplibreLogo logoPosition canvasContextAttributes refreshExpiredTiles maxBounds scrollZoom minZoom maxZoom minPitch maxPitch anisotropicFilterPitch boxZoom dragRotate dragPan keyboard doubleClickZoom touchZoomRotate touchPitch cooperativeGestures trackResize center elevation zoom bearing pitch roll renderWorldCopies maxTileCacheSize maxTileCacheZoomLevels transformRequest transformCameraUpdate transformConstrain locale fadeDuration crossSourceCollisions collectResourceTiming clickTolerance bounds fitBoundsOptions localIdeographFontFamily style pitchWithRotate rollEnabled rotateSpeed pitchSpeed reduceMotion pixelRatio validateStyle globalState transformStyle maxCanvasSize cancelPendingTileRequestsWhileZooming centerClampedToGround terrainSkirtLength zoomLevelsToOverscale aroundCenter projection glyphs renderer fontFamily fonts antialias loadingGrid scaleFactor nonce startPadding wake workerUrl createWorker tileWorkers strict'.split(' ');
 /** The warning for the option `name` of `new Map()` when it is not a known option but differs by few letters from one, or ''. Other names give no warning (react-map-gl and other wrappers pass their own props). */
 export const unknownMapOption = (name: string): string => {
     if (mapOptions.includes(name)) return '';
@@ -503,14 +502,14 @@ function checkValue(where: string, v: any, c: string, found: (where: string, why
 /** The properties of `sky`, `light`, `transition` and `terrain` of the style specification, each with its code for `checkValue`. */
 const rootValues = {
     sky: 'sky-color c "#88c6fc"|horizon-color c "#ffffff"|fog-color c "#ffffff"|fog-ground-blend n0,1 0.5|horizon-fog-blend n0,1 0.8|sky-horizon-blend n0,1 0.5|atmosphere-blend n0,1 0.8|space-color c "rgba(0,0,0,0)"|star-intensity n0,1 0|milky-way-intensity n0,1 0',
-    light: 'anchor emap,viewport "map"|position a3 [1.5,90,80]|color c "#ffffff"|intensity n0,1 0.5',
+    light: 'anchor emap,viewport "map"|position a3 [1.5,90,80]|color c "#ffffff"|intensity n0,1 0.5|ambient-color c "#334466"|ambient-intensity n0,1 0.5',
     transition: 'duration !n0, 300|delay !n0, 0',
     terrain: 'source !S "dem"|exaggeration n0, 1.5',
 };
 const differ = (a: unknown, b: unknown) => a !== b && JSON.stringify(a) !== JSON.stringify(b);
 /** The properties of the style specification that the map does not read (and so are not in `SPEC` of src/style/style.ts), by layer type. */
 const unread: Record<string, string> = {line: 'line-gradient', symbol: 'symbol-avoid-edges', heatmap: 'heatmap-color heatmap-geometry-mode',
-    'color-relief': 'color-relief-color', 'fill-extrusion': 'fill-extrusion-ambient-occlusion-wall-intensity fill-extrusion-ambient-occlusion-wall-radius fill-extrusion-ambient-occlusion-ground-intensity fill-extrusion-ambient-occlusion-ground-radius'};
+    'color-relief': 'color-relief-color', 'fill-extrusion': 'fill-extrusion-ambient-occlusion-ground-intensity fill-extrusion-ambient-occlusion-ground-radius'};
 /** The paint and layout properties of the style specification for the layer type `type` (with line-dash-offset of this library, #4362), or undefined for a type that the map does not know or that has none. */
 export const layerProperties = (type: string) => Object.hasOwn(SPEC, type) && type !== 'custom'
     ? [...Object.values(SPEC[type]).map(p => p[0]).filter(n => n !== 'heatmap-no-such-property'), 'visibility', ...unread[type]?.split(' ') ?? []] : undefined;
@@ -593,8 +592,8 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         for (const l of Array.isArray(layers) ? layers : []) if (l?.type === 'symbol' && l.layout?.['symbol-avoid-edges'] != null) warn(1692, `the symbol layer "${l.id}"`);
         // (The value `point` is the default, which the map draws: #5193.)
         for (const l of Array.isArray(layers) ? layers : []) if (l?.type === 'heatmap' && (l.layout?.['heatmap-geometry-mode'] ?? 'point') !== 'point') warn(5193, `the heatmap layer "${l.id}"`);
-        // (The ambient occlusion of 27.3.0 is accepted and not drawn: #4498.)
-        for (const l of Array.isArray(layers) ? layers : []) if (l?.type === 'fill-extrusion') for (const k in l.paint) if (k.startsWith('fill-extrusion-ambient-occlusion-') && !k.endsWith('-transition') && l.paint[k] != null) warn(4498, `the fill-extrusion layer "${l.id}"`, k);
+        // (The ambient occlusion on the ground of 27.3.0 is accepted and not drawn: #4498.)
+        for (const l of Array.isArray(layers) ? layers : []) if (l?.type === 'fill-extrusion') for (const k in l.paint) if (k.startsWith('fill-extrusion-ambient-occlusion-ground-') && !k.endsWith('-transition') && l.paint[k] != null) warn(4498, `the fill-extrusion layer "${l.id}"`, k);
         // (Vertical text stays horizontal on the ground of a tilted map: #1009.)
         for (const l of Array.isArray(layers) ? layers : []) {
             const modes = l?.layout?.['text-writing-mode'];
@@ -684,7 +683,6 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
             for (const k in v) {
                 const [, code, example] = spec.find(e => e[0] === k) ?? [];
                 if (f === 'light' && k === 'shadow-intensity') { warn(4499); continue; }
-                if (f === 'light' && k.startsWith('ambient-')) { warn(5191, k); continue; }
                 if (!code) warn(3244, f, `"${k}" is not a property of "${f}". The map keeps it in its style as written and does not read it. Write one of ${names}.`);
                 else checkValue(k, v[k], code, (_, why) => warn(3244, f, `"${k}": ${why}. The map keeps the value in its style as written. Write for example {"${k}": ${example}}.`));
             }

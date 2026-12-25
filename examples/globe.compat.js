@@ -18,7 +18,7 @@ map.addControl(new NavigationControl());
 map.addControl(new GlobeControl());
 map.on('style.load', () => {
   map.setProjection({type: 'globe'});
-  map.setSky({...map.getSky(), 'space-color': '#010b19', 'star-intensity': 0.6});
+  map.setSky({'space-color': '#010b19', 'star-intensity': 0.6});
 });
 
 const buttons = cities.map(city => {

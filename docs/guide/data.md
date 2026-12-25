@@ -297,7 +297,7 @@ positions.
 
 ## Load the data from a file
 
-The data can also be the complete URL of a GeoJSON file:
+The data can also be the URL of a GeoJSON file:
 
 ```js
 const data = {

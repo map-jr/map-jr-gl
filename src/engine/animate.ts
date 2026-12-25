@@ -340,7 +340,8 @@ export function liveLabels(this: any, tr: Transform, live: Map<string, LiveAt[]>
     const items = new Map<string, RenderItem<{labels: Record<string, LabelSrc[]>; z: number}>>();
     for (const L of layers) for (const a of live.get(L.source!)!) {
         ctx.f = a.f;
-        if (L.filter && !L.filter(ctx)) continue;
+        // (A filter that reads the camera is evaluated by the placement below: see `CompiledLayer.camera`.)
+        if (L.filter && !L.camera && !L.filter(ctx)) continue;
         // (The place of the point in the world of the map's projection, as in `drawLive`, in the copy of the world that is nearest to the center.)
         const lng = lngFromMerc(a.x), lat = latFromMerc(a.y), px = tr.proj.x(lng, lat), x = px * n, y = tr.proj.y(lng, lat) * n, w = Math.round(tr.mx - px), tx = Math.floor(x), ty = Math.floor(y), key = `${z}/${tx}/${ty}`;
         const id = {z, x: tx, y: ty, w, key}, at: Pick<LabelSrc, 'x' | 'y' | 'lift' | 'liftAbs'> = {x: (x - tx) * EXTENT, y: (y - ty) * EXTENT};
@@ -364,7 +365,7 @@ export function liveLabels(this: any, tr: Transform, live: Map<string, LiveAt[]>
         if (!it) {
             items.set(key + '/' + w, it = {id, matrix: tr.tileMatrix(id), matrix4: tr.tileMatrix4(id), scale: tr.tileScale(z), clip: FULL_CLIP, tile: {labels: {}, z}});
         }
-        (it.tile.labels[L.id] ??= []).push({...l, ...at, at: of.push({L, a}) - 1, angle: null, len: 0});
+        (it.tile.labels[L.id] ??= []).push({...l, ...at, at: of.push({L, a}) - 1, angle: null, len: 0, feat: L.camera ? a.f : undefined});
     }
     const placed = placeLabels(tr, [...items.values()], layers, this.atlas, new CollisionGrid(), this.icon);
     if (!placed.length) return;

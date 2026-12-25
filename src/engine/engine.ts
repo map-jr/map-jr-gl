@@ -53,7 +53,7 @@ export type Command =
     /** Moves the map by a screen distance. With `x`, `y` (where the pointer now is) the ground first grabbed stays under the pointer, tilt, terrain and all. */
     | {type: 'pan'; dx: number; dy: number; x?: number; y?: number}
     | {type: 'zoom'; delta: number; x: number; y: number}
-    | {type: 'wheel'; delta: number; x: number; y: number; kind: 'wheel' | 'trackpad'; snap?: number}
+    | {type: 'wheel'; delta: number; x: number; y: number; kind: 'wheel' | 'trackpad'; snap?: number; from?: number}
     | {type: 'rotate'; delta: number; pitch?: number; roll?: number; x?: number; y?: number}
     | {type: 'fling'; dx: number; dy: number; ms: number; bearing?: number}
     | {type: 'stop'}
@@ -415,15 +415,19 @@ const tileMessage = (source: string, err: Error, m = String(err.message)) => isP
 const gridColor = (g?: boolean | string) => typeof g == 'string' ? parseColor(g) ?? true : !!g;
 
 /**
- * Whether the sky or the fog of the style can show in the view: a pitch above 60 (the fog), or a corner of the screen farther
- * from the center than the horizon of Mercator or, while the camera is in the atmosphere (100 to 1000 km, see `drawSky`),
- * than the edge of the globe. It can be true a few degrees of pitch too early, never too late.
+ * Whether the sky, or space, shows in the view (see `drawSky` and `drawSpace`): a corner of the screen is above the line of the
+ * horizon of Mercator, or its ray passes the globe. The ground ends at a line or at a cone, so a view with no such corner
+ * shows neither. During the change to the globe either is enough. The edge is 1 pixel (Mercator) and 4 pixels (the globe) inside
+ * the drawn one, because space reaches 2 pixels under the globe: the answer can be true too early, and never too late.
  */
-const skyShows = (tr: Transform, g: Scene['globe']) => {
-    const d = g ? Math.hypot(...g.cam) : 9;
-    return tr.pitch > 60 || Math.hypot(Math.max(tr.cx, tr.width - tr.cx), Math.max(tr.cy, tr.height - tr.cy)) > Math.min(
-        !g || g.t < 1 ? tr.horizon() : 1e9, d < 1.16 ? tr.cameraDistance * Math.tan(Math.asin(1 / d) - tr.pitch * Math.PI / 180) : 1e9);
-};
+export const skyShows = (tr: Transform, g: Scene['globe']) => [0, 1, 2, 3].some(i => {
+    const x = i & 1 && tr.width, y = i & 2 && tr.height, r = tr.roll * Math.PI / 180;
+    if ((!g || g.t < 1) && (tr.cx - x) * Math.sin(r) + (tr.cy - y) * Math.cos(r) > tr.horizon() - 1) return true;
+    if (!g) return false;
+    const q = [0, 1, 2].map(k => g.rays[k] * x + g.rays[k + 3] * y + g.rays[k + 6]), d = Math.hypot(...g.cam);
+    // (The angle of the ray from the center of the globe, less that of the edge. NaN, from a rounded cosine, counts as shown.)
+    return !(Math.acos(-(q[0] * g.cam[0] + q[1] * g.cam[1] + q[2] * g.cam[2]) / d / Math.hypot(...q)) - Math.asin(Math.min(1 / d, 1)) < -4 / tr.cameraDistance);
+});
 
 export class Engine {
     tr = new Transform();
@@ -495,7 +499,7 @@ export class Engine {
 
     private ease: Ease | null = null;
     private wheel: {
-        delta: number; kind: 'wheel' | 'trackpad'; x: number; y: number; lastEvent: number; snap?: number;
+        delta: number; kind: 'wheel' | 'trackpad'; x: number; y: number; lastEvent: number; snap?: number; from?: number;
         target?: number; start?: number; easing?: (t: number) => number; doneAt?: number;
     } | null = null;
     private prevWheelEase: {start: number; easing: (t: number) => number} | null = null;
@@ -992,11 +996,12 @@ export class Engine {
     /** The code of space around the globe and above the horizon of Mercator (the part `space`, #4108, #4458), once a `sky` with space has asked for it. */
     private spaceCode?: typeof import('../geo/space.ts');
     private spaceLoad?: Promise<void>;
+    private spaceLoading = false;
     /** The code of the sky and of the fog without 3D terrain (the part `sky`, #5190), once a style with a `sky` has asked for it. */
     private skyCode?: typeof import('./sky.ts');
     private skyLoad?: Promise<void>;
     private skyLoading = false;
-    /** Whether the last frame lacks a sky or a fog whose code still loads: the map is not idle then. */
+    /** Whether the last frame lacks a sky, a fog or space whose code still loads: the map is not idle then. */
     private skyWaits = false;
     /**
      * 3D terrain while its code loads: the elevation tiles of the view are requested now, in parallel with the code. The
@@ -1173,11 +1178,11 @@ export class Engine {
                 .finally(() => { this.spritePending--; this.invalidate(); });
         }
         // Space around the globe and above the horizon of Mercator: its code loads with the first style whose `sky` has
-        // space, and it is part of the first complete picture, as the sprite is (#4108, #4458). (A flat projection draws no sky.)
+        // space (#4108, #4458). A map whose view shows no space is idle without it, as for the sky below (#5253). (A flat projection draws no sky.)
         if (!this.spaceLoad && hasSpace(style.sky) && !flatName(style.projection?.type)) {
-            this.spritePending++;
+            this.spaceLoading = true;
             this.spaceLoad = part('space').then(m => { this.spaceCode = m; }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); })
-                .finally(() => { this.spritePending--; this.invalidate(); });
+                .finally(() => { this.spaceLoading = false; if (this.skyWaits) this.invalidate(); });
         }
         // The sky and the fog without 3D terrain: a map whose view shows neither is idle without this code (`skyShows`), so
         // it does not count as pending here (#5190).
@@ -1526,7 +1531,7 @@ export class Engine {
                 const now = this.clock(), w = this.wheel;
                 // A pause ends the gesture: later scrolling starts from the zoom actually on screen.
                 const fresh = !w || (w.doneAt !== undefined && now - w.doneAt > 200);
-                this.wheel = {...(fresh ? {} : w), delta: (fresh ? 0 : w!.delta) + c.delta, kind: c.kind, x: c.x, y: c.y, snap: c.snap, lastEvent: now, doneAt: undefined};
+                this.wheel = {...(fresh ? {} : w), delta: (fresh ? 0 : w!.delta) + c.delta, kind: c.kind, x: c.x, y: c.y, snap: c.snap, from: c.from, lastEvent: now, doneAt: undefined};
                 break;
             }
             case 'rotate': {
@@ -2015,10 +2020,11 @@ export class Engine {
                 if (w.delta < 0) scale = 1 / scale;
                 let target = clamp((w.target ?? tr.zoom) + Math.log2(scale), tr.zoomFloor, tr.maxZoom);
                 // The option zoomSnap of the compat entry: as in MapLibre GL JS, a mouse wheel goes to the next multiple in
-                // the direction of the turn, measured from the zoom on screen rounded to a multiple.
+                // the direction of the turn, measured from the zoom on screen rounded to a multiple. The multiples count from
+                // `from`, the option zoomSnapOffset.
                 if (w.kind === 'wheel' && w.snap) {
-                    const inv = 1 / w.snap, d = target - Math.round(tr.zoom * inv) / inv;
-                    if (Math.abs(d) >= 1e-10) target = clamp((d > 0 ? Math.ceil(target * inv - 1e-9) : Math.floor(target * inv + 1e-10)) / inv, tr.zoomFloor, tr.maxZoom);
+                    const inv = 1 / w.snap, o = w.from!, z = (target - o) * inv, d = z - Math.round((tr.zoom - o) * inv);
+                    if (Math.abs(d) >= 1e-10) target = clamp((d > 0 ? Math.ceil(z - 1e-9) : Math.floor(z + 1e-10)) / inv + o, tr.zoomFloor, tr.maxZoom);
                 }
                 w.target = target;
                 if (w.kind === 'wheel') {
@@ -3169,10 +3175,14 @@ export class Engine {
         // (The icons and the text of the symbol layers of live sources join the labels: see `liveLabels`, #4357.)
         if (live) this.anim!.liveLabels.call(this, tr, live, labels);
         const sky = globeScene && this.globeName !== 'globe' ? undefined : this.style.sky;
-        // (`drawSky` also draws space, which can show at any pitch.)
-        this.skyWaits = this.skyLoading && !!sky && (hasSpace(sky) || skyShows(tr, globeScene));
+        // The parts `sky` and `space` that this view needs and that still load. The camera of a globe sees the sky and the fog only
+        // below 1000 km (1.157 radii from the center), and the fog needs a pitch above 60.
+        if (sky && (this.skyLoading || this.spaceLoading)) {
+            const low = !globeScene || globeScene.t < 1 || Math.hypot(...globeScene.cam) < 1.16, space = hasSpace(sky), shows = (low || space) && skyShows(tr, globeScene);
+            this.skyWaits = this.skyLoading && (shows || low && tr.pitch > 60) || this.spaceLoading && space && shows;
+        } else this.skyWaits = false;
         if (!hold) this.fenceUp();
-        const behind = hold || this.renderer.render({live, anim: this.anim, tr, layers: this.layers, items, labels, gridTiles, atlas: this.atlas, clock: clockAt, icon: this.pattern, light: this.style.light, sky, moving: settling, glide: settling || followed, globe: globeScene, layerCode: this.layerCode, spaceCode: this.spaceCode, skyCode: this.skyCode, skyWaits: this.skyWaits,
+        const behind = hold || this.renderer.render({live, anim: this.anim, tr, layers: this.layers, items, labels, gridTiles, atlas: this.atlas, clock: clockAt, icon: this.pattern, light: this.style.light, sky, moving: settling, glide: settling || followed, globe: globeScene, layerCode: this.layerCode, spaceCode: this.spaceCode, skyCode: this.skyCode, skyWaits: this.skyWaits && this.skyLoading,
             // (Past the time limit and still unplaced: draw the ground flat, with its draped layers, rather than raise
             // terrain around a camera in the wrong place; #2589.)
             terrain: ground ? {exaggeration: unplaced ? 0 : this.exaggeration, tiles: ground, dem: this.demRef, code: this.terrainCode!, noSkirt: this.noSkirt} : undefined});

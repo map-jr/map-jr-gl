@@ -18,6 +18,7 @@ const times = {
     sky: {
       'sky-color': '#5ea4f0',
       'horizon-color': '#d8ecff',
+      'fog-color': '#d8ecff',
       'sky-horizon-blend': 0.6,
     },
     light: {
@@ -31,6 +32,7 @@ const times = {
     sky: {
       'sky-color': '#2b2d5c',
       'horizon-color': '#f59a5b',
+      'fog-color': '#f59a5b',
       'sky-horizon-blend': 0.8,
     },
     light: {
@@ -45,6 +47,7 @@ const times = {
     sky: {
       'sky-color': 'rgba(0, 0, 0, 0)',
       'horizon-color': '#26335c',
+      'fog-color': '#26335c',
       'sky-horizon-blend': 0.5,
       'space-color': '#070b1c',
       'star-intensity': 0.8,
@@ -93,6 +96,7 @@ const times = {
     sky: {
       'sky-color': '#5ea4f0',
       'horizon-color': '#d8ecff',
+      'fog-color': '#d8ecff',
       'sky-horizon-blend': 0.6,
     },
     light: {
@@ -106,6 +110,7 @@ const times = {
     sky: {
       'sky-color': '#2b2d5c',
       'horizon-color': '#f59a5b',
+      'fog-color': '#f59a5b',
       'sky-horizon-blend': 0.8,
     },
     light: {
@@ -120,6 +125,7 @@ const times = {
     sky: {
       'sky-color': 'rgba(0, 0, 0, 0)',
       'horizon-color': '#26335c',
+      'fog-color': '#26335c',
       'sky-horizon-blend': 0.5,
       'space-color': '#070b1c',
       'star-intensity': 0.8,
@@ -178,6 +184,7 @@ const times = {
     sky: {
       'sky-color': '#5ea4f0',
       'horizon-color': '#d8ecff',
+      'fog-color': '#d8ecff',
       'sky-horizon-blend': 0.6,
     },
     light: {
@@ -191,6 +198,7 @@ const times = {
     sky: {
       'sky-color': '#2b2d5c',
       'horizon-color': '#f59a5b',
+      'fog-color': '#f59a5b',
       'sky-horizon-blend': 0.8,
     },
     light: {
@@ -205,6 +213,7 @@ const times = {
     sky: {
       'sky-color': 'rgba(0, 0, 0, 0)',
       'horizon-color': '#26335c',
+      'fog-color': '#26335c',
       'sky-horizon-blend': 0.5,
       'space-color': '#070b1c',
       'star-intensity': 0.8,
@@ -257,6 +266,7 @@ const times = {
     sky: {
       'sky-color': '#5ea4f0',
       'horizon-color': '#d8ecff',
+      'fog-color': '#d8ecff',
       'sky-horizon-blend': 0.6,
     },
     light: {
@@ -270,6 +280,7 @@ const times = {
     sky: {
       'sky-color': '#2b2d5c',
       'horizon-color': '#f59a5b',
+      'fog-color': '#f59a5b',
       'sky-horizon-blend': 0.8,
     },
     light: {
@@ -284,6 +295,7 @@ const times = {
     sky: {
       'sky-color': 'rgba(0, 0, 0, 0)',
       'horizon-color': '#26335c',
+      'fog-color': '#26335c',
       'sky-horizon-blend': 0.5,
       'space-color': '#070b1c',
       'star-intensity': 0.8,
@@ -336,6 +348,7 @@ const times = {
     sky: {
       'sky-color': '#5ea4f0',
       'horizon-color': '#d8ecff',
+      'fog-color': '#d8ecff',
       'sky-horizon-blend': 0.6,
     },
     light: {
@@ -349,6 +362,7 @@ const times = {
     sky: {
       'sky-color': '#2b2d5c',
       'horizon-color': '#f59a5b',
+      'fog-color': '#f59a5b',
       'sky-horizon-blend': 0.8,
     },
     light: {
@@ -363,6 +377,7 @@ const times = {
     sky: {
       'sky-color': 'rgba(0, 0, 0, 0)',
       'horizon-color': '#26335c',
+      'fog-color': '#26335c',
       'sky-horizon-blend': 0.5,
       'space-color': '#070b1c',
       'star-intensity': 0.8,
@@ -425,6 +440,7 @@ export default function Sky() {
       sky: {
         'sky-color': '#5ea4f0',
         'horizon-color': '#d8ecff',
+        'fog-color': '#d8ecff',
         'sky-horizon-blend': 0.6,
       },
       light: {
@@ -438,6 +454,7 @@ export default function Sky() {
       sky: {
         'sky-color': '#2b2d5c',
         'horizon-color': '#f59a5b',
+        'fog-color': '#f59a5b',
         'sky-horizon-blend': 0.8,
       },
       light: {
@@ -452,6 +469,7 @@ export default function Sky() {
       sky: {
         'sky-color': 'rgba(0, 0, 0, 0)',
         'horizon-color': '#26335c',
+        'fog-color': '#26335c',
         'sky-horizon-blend': 0.5,
         'space-color': '#070b1c',
         'star-intensity': 0.8,
@@ -522,6 +540,7 @@ export default function Sky() {
       sky: {
         'sky-color': '#5ea4f0',
         'horizon-color': '#d8ecff',
+        'fog-color': '#d8ecff',
         'sky-horizon-blend': 0.6,
       },
       light: {
@@ -535,6 +554,7 @@ export default function Sky() {
       sky: {
         'sky-color': '#2b2d5c',
         'horizon-color': '#f59a5b',
+        'fog-color': '#f59a5b',
         'sky-horizon-blend': 0.8,
       },
       light: {
@@ -550,6 +570,7 @@ export default function Sky() {
       sky: {
         'sky-color': 'rgba(0, 0, 0, 0)',
         'horizon-color': '#26335c',
+        'fog-color': '#26335c',
         'sky-horizon-blend': 0.5,
         'space-color': '#070b1c',
         'star-intensity': 0.8,
@@ -580,5 +601,8 @@ export default function Sky() {
 `sky` and `light` replace the sky and the light of the style. `anchor: 'map'` keeps the light in the same compass
 direction when the user rotates the map. The example sets `maxPitch` to 85, because the default limit of 60 degrees
 hides most of the sky.
+
+Above a pitch of 60 degrees, the map draws fog on the ground near the horizon. The fog is white by default, so the
+example gives `fog-color` the same color as the horizon. To remove the fog, set `fog-ground-blend` to 1.
 
 See [Globe](../guide/globe.md) to show the stars around a globe.

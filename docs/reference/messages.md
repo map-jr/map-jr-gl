@@ -4365,6 +4365,8 @@ update(): "view" is a view that the map reported earlier, so the map does not mo
 
 ## E5191
 
+Removed after 0.16.0.
+
 `Warning` `Main API` `Development build only`
 
 ```text
@@ -4878,7 +4880,7 @@ Worker rendering unavailable, using the main thread: <why>
 `Warning` `Main API` `Development build only`
 
 ```text
-<layer>: "<property>" has no effect: the map does not draw ambient occlusion yet (#4498). Remove the property.
+<layer>: "<property>" has no effect: the map draws ambient occlusion on walls only (#4498). Remove the property.
 ```
 
 ## E4499

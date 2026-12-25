@@ -227,8 +227,8 @@ export class Map extends CoreMap {
         if (!this.rawStyle?.sources[id]) { this.fire('error', {error: new Error(`There is no source with ID "${id}"`)}); return undefined!; }
         return !!this.resolved?.sources[id] && (this.tilesLoaded || this.loadedSources.has(id));
     }
-    /** Sets the light on buildings: its anchor, position (distance, azimuth, polar angle), color and intensity. */
-    setLight(light: {anchor?: 'map' | 'viewport'; position?: [number, number, number]; color?: string; intensity?: number}) {
+    /** Sets the light on buildings: its anchor, position (distance, azimuth, polar angle), color and intensity, and the color and intensity of the ambient light. */
+    setLight(light: {anchor?: 'map' | 'viewport'; position?: [number, number, number]; color?: string; intensity?: number; 'ambient-color'?: string; 'ambient-intensity'?: number}) {
         return this.editStyle(s => { s.light = {...s.light, ...light}; });
     }
     // MapLibre GL JS draws each value of the sky that a call or a new style with `diff` gave until another replaces it, and
@@ -254,7 +254,7 @@ export class Map extends CoreMap {
         // As in MapLibre GL JS 6.17, removing a sky leaves `sky: null` in the style, and removing none changes nothing.
         return this.editStyle(s => { if (sky) s.sky = this.drawnSky(s.sky, sky); else if (s.sky !== undefined) { if (s.sky) this.removedSky(s.sky); s.sky = null; } });
     }
-    /** The `sky` of the style: `undefined` when the style has none, and `null` after `setSky(null)` removed it. */
+    /** Returns the `sky` of the last `setSky` call or of the style, `undefined` when there is none, and `null` after `setSky(null)` removed it. */
     getSky(): Record<string, unknown> | null | undefined { const sky: any = this.rawStyle?.sky; return sky && sky === this.skyDrawn ? this.skyGiven : sky; }
     /** Whether the map has this control. */
     hasControl(control: Control) { return this.controls.has(control); }
@@ -697,33 +697,43 @@ export class Map extends CoreMap {
         return this;
     }
 
-    // ---- zoomSnap and setEventedParent, as in MapLibre GL JS ----
+    // ---- zoomSnap, zoomSnapOffset and setEventedParent, as in MapLibre GL JS ----
     /**
-     * Sets the step of the zoom, as in MapLibre GL JS: above 0, a camera method ends at the nearest multiple of it.
-     * `cameraForBounds` and `fitBounds` end at the multiple below.
+     * Sets the step of the zoom, as in MapLibre GL JS. Above 0, a camera method ends at a multiple of it, moved by
+     * `setZoomSnapOffset`. `cameraForBounds` and `fitBounds` take the one below. The zoom buttons, keys, double click and
+     * double tap move by a step above 1.
      */
     setZoomSnap(snap: number) { this.zoomSnap = snap; return this; }
     /** Returns the step of the zoom that the option `zoomSnap` or `setZoomSnap` set, or 0 when the zoom does not snap. */
     getZoomSnap() { return this.zoomSnap; }
     private zoomSnap = 0;
+    /** Sets where the steps of `zoomSnap` start, as in MapLibre GL JS. A step of 1 and an offset of 0.25 give 0.25, 1.25 and so on. */
+    setZoomSnapOffset(offset: number) { this.zoomSnapOffset = offset; return this; }
+    /** Returns the offset that the option `zoomSnapOffset` or `setZoomSnapOffset` set, or 0. */
+    getZoomSnapOffset() { return this.zoomSnapOffset; }
+    private zoomSnapOffset = 0;
     /**
      * @internal The longitude of the copy of the world that `project` draws at, which `getLngLat()` of a `Marker` and a
      * `Popup` gives, as MapLibre's `smartWrap` does: the copy nearest the center, or -180..180 without copies of the world
      * and on the globe (#4311).
      */
     shownLng(lng: number) { return this.tr.copies && !this.tr.globeness ? lng + 360 * Math.round((this.tr.lng - lng) / 360) : Math.abs(lng) > 180 ? new LngLat(lng, 0).wrap().lng : lng; }
-    private snapped<T extends {zoom?: number}>(o: T, down?: boolean): T {
+    /** The options with the zoom on a step of `zoomSnap`: the nearest one, the one above for `dir` > 0, the one below for `dir` < 0. */
+    private snapped<T extends {zoom?: number}>(o: T, dir = 0): T {
         const s = this.zoomSnap;
-        return o.zoom === undefined || !(s > 0) ? o : {...o, zoom: (down ? Math.floor(o.zoom / s + 1e-10) : Math.round(o.zoom / s)) * s};
+        if (o.zoom === undefined || !(s > 0)) return o;
+        const inv = 1 / s, from = this.zoomSnapOffset, z = (o.zoom - from) * inv;
+        return {...o, zoom: (dir > 0 ? Math.ceil(z - 1e-9) : dir < 0 ? Math.floor(z + 1e-10) : Math.round(z)) / inv + from};
     }
-    cameraForBounds(...args: Parameters<CoreMap['cameraForBounds']>) { const r = this.snapped(super.cameraForBounds(...args), true); return {...r, center: lngLat(r.center.lng, r.center.lat)}; }
+    protected override stepZoom(d: number) { return this.tr.zoom + d * Math.max(1, this.zoomSnap); }
+    cameraForBounds(...args: Parameters<CoreMap['cameraForBounds']>) { const r = this.snapped(super.cameraForBounds(...args), -1); return {...r, center: lngLat(r.center.lng, r.center.lat)}; }
     /** The box that the center stays in, as a `LngLatBounds`, or `null`. */
     override getMaxBounds() { const b = this.tr.maxBounds; return b ? boundsOf(b) : null; }
     /** @internal (A turn of a mouse wheel ends at a multiple of zoomSnap, as in MapLibre GL JS.) */
     /** @internal As in MapLibre GL JS, the inertia of a rotate drag that ends closer to north than bearingSnap ends at bearing 0 (#1834). */
     protected override spinBearing(bearing: number) { const b = (bearing % 360 + 540) % 360 - 180; return b !== 0 && Math.abs(b) < this.bearingSnap ? 0 : bearing; }
     protected override post(c: Command, transfer?: Transferable[]) {
-        if (c.type === 'wheel') { clearTimeout(this.wheelRest); if (this.zoomSnap > 0) c.snap = this.zoomSnap; }
+        if (c.type === 'wheel') { clearTimeout(this.wheelRest); if (this.zoomSnap > 0) { c.snap = this.zoomSnap; c.from = this.zoomSnapOffset; } }
         // (A press ends the inertia, also when the drag of that press begins before the `moveend`.)
         if (c.type === 'stop' && !this.dragging) this.asked = undefined;
         // As in MapLibre GL JS, the inertia of a pan that ends closer to north than bearingSnap ends at bearing 0 (#1834).
@@ -842,7 +852,13 @@ export class Map extends CoreMap {
         dragOptions('new Map(): the option rotateSpeed', o.rotateSpeed !== undefined && o.rotateSpeed !== 0.8, __DEV__ ? 'Remove it; the speed is fixed at 0.8' : '');
         dragOptions('new Map(): the option pitchSpeed', o.pitchSpeed !== undefined && o.pitchSpeed !== -0.5, __DEV__ ? 'Remove it; the speed is fixed at -0.5' : '');
         dragOptions('new Map(): the option aroundCenter: false', o.aroundCenter === false, __DEV__ ? 'Remove it; the map always rotates around the center' : '');
-        if (o.zoomSnap) { this.zoomSnap = o.zoomSnap; this.jumpTo({zoom: this.tr.zoom}); }
+        if (o.zoomSnap) {
+            // (A start that fits `bounds` takes the step below, as `fitBounds` does.)
+            const fit = o.bounds && this.cameraForBounds(o.bounds, {bearing: o.bearing, ...o.fitBoundsOptions});
+            this.zoomSnap = o.zoomSnap;
+            this.zoomSnapOffset = o.zoomSnapOffset || 0;
+            this.jumpTo(this.snapped({zoom: this.tr.zoom}, fit && Math.abs(fit.zoom - this.tr.zoom) < 1e-9 ? -1 : 0));
+        }
         if (typeof o.bearingSnap == 'number') this.bearingSnap = o.bearingSnap;
         // As in MapLibre GL JS, a gesture (a drag, a wheel zoom, a pinch, a rotate or a tilt) that ends with the map
         // closer to north than bearingSnap turns the map north. The inertia of a pan or of a rotate drag ends at north (see
@@ -1180,6 +1196,9 @@ export class Map extends CoreMap {
     }
     easeTo(o: EaseToOptions, eventData?: EventData) {
         this.preloading(o, 'easeTo');
+        // (Only the inertia of a pinch has `zoomBy`: with a `zoomSnap` it ends at the next step in its direction, as in MapLibre GL JS.)
+        const {zoomBy} = o as {zoomBy?: number};
+        if (zoomBy && this.zoomSnap > 0) o = {...this.snapped(o, zoomBy), zoomBy: undefined} as EaseToOptions;
         return this.interrupting(() => this.camera(eventData, () => super.easeTo(this.snapped(this.anchored(o)))));
     }
     /**
@@ -1296,10 +1315,10 @@ export class Map extends CoreMap {
     }
     /** Changes the zoom level with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. */
     zoomTo(zoom: number, o: {duration?: number} & PreloadOption = {}, eventData?: EventData) { return this.easeTo({zoom, ...o}, eventData); }
-    /** Increases the zoom level by 1 with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. */
-    zoomIn(o: {duration?: number} & PreloadOption = {}, eventData?: EventData) { return this.easeTo({zoom: this.tr.zoom + 1, ...o}, eventData); }
-    /** Decreases the zoom level by 1 with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. */
-    zoomOut(o: {duration?: number} & PreloadOption = {}, eventData?: EventData) { return this.easeTo({zoom: this.tr.zoom - 1, ...o}, eventData); }
+    /** Increases the zoom level by 1, or by `zoomSnap` above 1, with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. */
+    zoomIn(o: {duration?: number} & PreloadOption = {}, eventData?: EventData) { return this.easeTo({zoom: this.stepZoom(1), ...o}, eventData); }
+    /** Decreases the zoom level by 1, or by `zoomSnap` above 1, with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. */
+    zoomOut(o: {duration?: number} & PreloadOption = {}, eventData?: EventData) { return this.easeTo({zoom: this.stepZoom(-1), ...o}, eventData); }
     /** Changes the bearing in degrees with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. */
     rotateTo(bearing: number, o: {duration?: number} & PreloadOption = {}, eventData?: EventData) { return this.easeTo({bearing, ...o}, eventData); }
     /** The option `bearingSnap` in degrees: a gesture that ends closer to north than this turns the map north. */
@@ -1369,7 +1388,7 @@ export class Map extends CoreMap {
     _render() { this.triggerRepaint(); }
     _update() { this.triggerRepaint(); }
     /** Returns the fields of the light that the style sets, or `{}` when the style has no light. */
-    getLight(): {anchor?: string; position?: number[]; color?: string; intensity?: number} { return {...this.rawStyle?.light}; }
+    getLight(): {anchor?: string; position?: number[]; color?: string; intensity?: number; 'ambient-color'?: string; 'ambient-intensity'?: number} { return {...this.rawStyle?.light}; }
     /** The style, as in MapLibre GL JS: without its custom layers. */
     getStyle() {
         const style: any = super.getStyle();

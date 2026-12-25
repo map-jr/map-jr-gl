@@ -69,6 +69,8 @@ export const SPEC: Record<string, Record<string, [string, PropKind, any, string[
         roofShape: ['fill-extrusion-roof-shape', 'string', 'flat'],
         roofDirection: ['fill-extrusion-roof-direction', 'number', -1],
         roofHeight: ['fill-extrusion-roof-height', 'number', -1],
+        occlusion: ['fill-extrusion-ambient-occlusion-wall-intensity', 'number', 0],
+        occlusionRadius: ['fill-extrusion-ambient-occlusion-wall-radius', 'number', 3],
     },
     circle: {
         color: ['circle-color', 'color', '#000'],
@@ -250,7 +252,7 @@ export interface CompiledLayer {
     id: string; type: string; source?: string; sourceLayer?: string; minzoom: number; maxzoom: number;
     visible: boolean; /** Built also while it is not visible. */ keep?: boolean; filter: Fn | null; /** A property and the values of it that a feature must have to pass the filter (see `filterOnly`). */ only?: {key: string; values: (string | number | boolean)[]}; p: Record<string, Prop>;
     /**
-     * Symbol layers: the filter reads `["pitch"]` or `["bearing"]`. As in MapLibre GL JS, the build of a tile keeps every
+     * Symbol layers: the filter reads `["pitch"]`, `["bearing"]` or `["distance-from-camera"]`. As in MapLibre GL JS, the build of a tile keeps every
      * feature, each label keeps its feature (`LabelSrc.feat`), and the placement evaluates the filter with the camera (#3803).
      */
     camera?: boolean;

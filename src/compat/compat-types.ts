@@ -85,6 +85,10 @@ export type MapOptions = Omit<CoreMapOptions, 'dragPan' | 'dragRotate' | 'paddin
     validateStyle?: boolean;
     /** The angle in degrees from north within which `snapToNorth` and the end of a gesture turn the map north. The default is 7, and 0 turns the snap off. */
     bearingSnap?: number;
+    /** Above 0, the zoom goes in steps of this size, as with `setZoomSnap`. The default is 0. */
+    zoomSnap?: number;
+    /** Where the steps of `zoomSnap` start, as with `setZoomSnapOffset`. The default is 0. */
+    zoomSnapOffset?: number;
     /** No effect: ideographs use the font list of the style. */
     localIdeographFontFamily?: string | false;
     /** The skirts at the edges of terrain tiles: `"auto"` (the default) hangs them a fifth of a tile at the zoom of the view, and `"none"` draws none. A number has no effect and warns. */
@@ -250,7 +254,7 @@ export type ProjectionSpecification = {
 };
 export type SourceSpecification = {type: string; [key: string]: unknown};
 export type TerrainSpecification = {source: string; exaggeration?: number};
-export type LightSpecification = {anchor?: PropertyValueSpecification<'map' | 'viewport'>; position?: PropertyValueSpecification<[number, number, number]>; color?: PropertyValueSpecification<string>; intensity?: PropertyValueSpecification<number>};
+export type LightSpecification = {anchor?: PropertyValueSpecification<'map' | 'viewport'>; position?: PropertyValueSpecification<[number, number, number]>; color?: PropertyValueSpecification<string>; intensity?: PropertyValueSpecification<number>; 'ambient-color'?: PropertyValueSpecification<string>; 'ambient-intensity'?: PropertyValueSpecification<number>};
 /**
  * The sky of a style: the gradient above the horizon, the fog on the ground and the atmosphere of the globe, as in the
  * style specification, and `space-color`, `star-intensity` and `milky-way-intensity` for space and the stars around the

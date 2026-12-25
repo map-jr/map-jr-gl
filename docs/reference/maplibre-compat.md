@@ -1,6 +1,6 @@
 # MapLibre compat entry
 
-`@map-jr/map-jr-gl/maplibre-compat` uses the same API as MapLibre GL JS 6.21. Change the import, and your code and
+`@map-jr/map-jr-gl/maplibre-compat` uses the same API as MapLibre GL JS 6.23. Change the import, and your code and
 plugins run with Map Jr. See [Move from MapLibre GL JS](../migrate/from-maplibre.md) for the steps.
 
 ```js
@@ -105,7 +105,7 @@ adds.
 | `getLayer` | `(id: string) => any` | Returns the style layer with this id as an object of the style specification (`id`, `type`, `paint`, `layout` and the others), or `undefined`. |
 | `getLayersOrder` | `() => string[]` | Returns the ids of the style layers, from the bottom layer up. |
 | `getLayoutProperty` | `(layerId: string, name: string) => unknown` | Returns the value of a layout property as the style sets it, or `undefined` when the style does not set it. |
-| `getLight` | `() => {anchor?: string; position?: number[]; color?: string; intensity?: number}` | Returns the fields of the light that the style sets, or `{}` when the style has no light. |
+| `getLight` | `() => {anchor?: string; position?: number[]; color?: string; intensity?: number; 'ambient-color'?: string; 'ambient-intensity'?: number}` | Returns the fields of the light that the style sets, or `{}` when the style has no light. |
 | `getMaxBounds` | `() => LngLatBounds \| null` | The box that the center stays in, as a `LngLatBounds`, or `null`. |
 | `getMaxPitch` | `() => number` | Returns the largest pitch that the user can reach, in degrees. |
 | `getMaxZoom` | `() => number` | Returns the largest zoom level that the user can reach. |
@@ -118,7 +118,7 @@ adds.
 | `getProjection` | `() => ProjectionSpecification \| undefined` | The projection of the style as it was given (`undefined` when the style has none), as in MapLibre GL JS. |
 | `getRenderWorldCopies` | `() => boolean` | Returns whether copies of the world are drawn beside it. |
 | `getRoll` | `() => number` | Returns the roll in degrees: the turn of the camera about its line of sight. |
-| `getSky` | `() => Record<string, unknown> \| null \| undefined` | The `sky` of the style: `undefined` when the style has none, and `null` after `setSky(null)` removed it. |
+| `getSky` | `() => Record<string, unknown> \| null \| undefined` | Returns the `sky` of the last `setSky` call or of the style, `undefined` when there is none, and `null` after `setSky(null)` removed it. |
 | `getSource` | `<T extends Source = Source>(id: string) => T \| undefined` | Returns the specification of the source with this id and the methods of its type, or `undefined` when the style has no such source. |
 | `getSprite` | `() => `[`SpriteInput`](description.md#spriteinput)`[]` | Returns the sprites of the style as `{id, url}` objects. |
 | `getStyle` | `() => StyleSpecification` | The style, as in MapLibre GL JS. |
@@ -129,6 +129,7 @@ adds.
 | `getVerticalFieldOfView` | `() => number` | Returns the vertical field of view of the camera in degrees (36.87 by default). |
 | `getZoom` | `() => number` | Returns the zoom level. |
 | `getZoomSnap` | `() => number` | Returns the step of the zoom that the option `zoomSnap` or `setZoomSnap` set, or 0 when the zoom does not snap. |
+| `getZoomSnapOffset` | `() => number` | Returns the offset that the option `zoomSnapOffset` or `setZoomSnapOffset` set, or 0. |
 | `hasControl` | `(control: Control) => boolean` | Whether the map has this control. |
 | `hasImage` | `(name: string) => boolean` | Whether the map has an image with this name, from `addImage` or from a sprite. |
 | `isMoving` | `() => boolean` | Whether the camera moves now, by the user or by a camera method. |
@@ -192,7 +193,7 @@ adds.
 | `setGlyphs` | `(url: string \| null) => Map` | Sets the `glyphs` URL of the style. |
 | `setLayerZoomRange` | `(id: string, minzoom?: number \| null \| undefined, maxzoom?: number \| null \| undefined) => Map` | Changes the zooms at which a layer is drawn, without a new style. |
 | `setLayoutProperty` | `(layerId: string, name: string, value: unknown) => Map` | Sets a layout property of a layer. |
-| `setLight` | `(light: {anchor?: 'map' \| 'viewport'; position?: [number, number, number]; color?: string; intensity?: number}) => Map` | Sets the light on buildings: its anchor, position (distance, azimuth, polar angle), color and intensity. |
+| `setLight` | `(light: {anchor?: 'map' \| 'viewport'; position?: [number, number, number]; color?: string; intensity?: number; 'ambient-color'?: string; 'ambient-intensity'?: number}) => Map` | Sets the light on buildings: its anchor, position (distance, azimuth, polar angle), color and intensity, and the color and intensity of the ambient light. |
 | `setMaxBounds` | `(bounds?: LngLatBoundsInput \| null \| undefined) => Map` | Keeps the map center inside a box (`[[west, south], [east, north]]`), or lifts the restriction with `null`. |
 | `setMaxPitch` | `(p?: number \| null \| undefined) => Map` | Sets the largest pitch that the user can reach, in degrees. |
 | `setMaxZoom` | `(z?: number \| null \| undefined) => Map` | Sets the largest zoom level that the user can reach. |
@@ -216,7 +217,8 @@ adds.
 | `setTransformRequest` | `(fn: RequestTransform \| null) => Map` | Sets or removes the function that changes each request (for example, to add a header). |
 | `setVerticalFieldOfView` | `(fov: number, eventData?: EventData \| undefined) => Map` | Sets the camera's vertical field of view in degrees, from 0.1 to 150. |
 | `setZoom` | `(zoom: number, eventData?: EventData \| undefined) => Map` | Sets the zoom level without an animation, as in MapLibre GL JS. |
-| `setZoomSnap` | `(snap: number) => Map` | Sets the step of the zoom, as in MapLibre GL JS: above 0, a camera method ends at the nearest multiple of it. |
+| `setZoomSnap` | `(snap: number) => Map` | Sets the step of the zoom, as in MapLibre GL JS. |
+| `setZoomSnapOffset` | `(offset: number) => Map` | Sets where the steps of `zoomSnap` start, as in MapLibre GL JS. |
 | `showCollisionBoxes` | `boolean` | Draws the collision box of each label and icon: blue where it is shown, and red where another one hides it. |
 | `showOverdrawInspector` | `boolean` | Shows how often each pixel is drawn, from black to white. |
 | `showPadding` | `boolean` | Draws the padding of the camera and the center of the map, to debug a layout. |
@@ -231,8 +233,8 @@ adds.
 | `unproject` | `(point: {x: number; y: number} \| [number, number]) => LngLat` | Converts a point of the screen, in CSS pixels from the top left corner of the map, to a position. |
 | `updateImage` | `(name: string, image: string \| ImageData \| StyleImageInterface \| object \| CanvasImageSource) => Promise<Map>` | Replaces the pixels of an image added earlier and keeps its options. The `object` has the members `width`, `height` and `data`. |
 | `version` (read only) | `string` | The version of this library, as the member `version` of a map of MapLibre GL JS. |
-| `zoomIn` | `(o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Increases the zoom level by 1 with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
-| `zoomOut` | `(o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Decreases the zoom level by 1 with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
+| `zoomIn` | `(o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Increases the zoom level by 1, or by `zoomSnap` above 1, with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
+| `zoomOut` | `(o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Decreases the zoom level by 1, or by `zoomSnap` above 1, with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
 | `zoomTo` | `(zoom: number, o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Changes the zoom level with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
 <!-- ref:CompatMap:end -->
 

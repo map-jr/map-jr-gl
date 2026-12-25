@@ -1067,6 +1067,83 @@ export default async function compatCamera({page, mode}) {
         });
         check('[main] maplibre-compat: with zoomSnap, the mouse wheel ends at a multiple of it and a trackpad does not snap, as in MapLibre (#1040)',
             m1040.ml.length === m1040.compat.length && m1040.ml.every((v, i) => Math.abs(v - m1040.compat[i]) < 1e-6) && m1040.compat.slice(1, 4).every(z => Math.abs(z * 2 - Math.round(z * 2)) < 1e-9), JSON.stringify(m1040));
+        // #5194: with zoomSnapOffset, the zoom after each kind of step is that of MapLibre GL JS 6.23 (served at /ml/), for a
+        // snap below and above 1. (A double tap and a pinch are touch events in MapLibre GL JS and pointer events here: a double
+        // tap moves as a double click does, and the inertia of a pinch ends on a step in its direction.)
+        const run5194 = async (lib, snap, offset) => {
+            await page.evaluate(async ([lib, snap, offset]) => {
+                if (lib === 'ml') (await import('/ml/maplibre-gl.mjs')).setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                const add = (id, top) => document.body.appendChild(Object.assign(document.createElement('div'), {id, style: `position:fixed;left:0;top:${top}px;width:300px;height:200px;z-index:99999`}));
+                const options = {renderer: 'main', style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, zoomSnap: snap, zoomSnapOffset: offset, fadeDuration: 0, attributionControl: false};
+                const b = new mod.Map({container: add('b5194', 200), bounds: [[0, 0], [10, 10]], ...options});
+                const m = window.m5194 = new mod.Map({container: add('m5194', 0), center: [10, 45], zoom: 4.3, ...options});
+                await Promise.all([b, m].map(x => new Promise(r => x.loaded?.() ? r() : x.once('load', r))));
+                window.bounds5194 = b.getZoom(); b.remove(); document.getElementById('b5194').remove();
+                m.addControl(new mod.NavigationControl());
+            }, [lib, snap, offset]);
+            const out = await page.evaluate(() => [window.m5194.getZoomSnapOffset?.(), window.m5194.getZoom(), window.bounds5194]);
+            const step = async act => {
+                await page.evaluate(snap => { const m = window.m5194; m.stop(); m.setZoomSnap(0); m.jumpTo({zoom: 4.3, center: [10, 45]}); m.setZoomSnap(snap); window.z5194 = undefined; }, snap);
+                await act();
+                await page.waitForFunction(() => {
+                    const z = window.m5194.getZoom(), now = performance.now();
+                    if (z !== window.z5194 || window.m5194.isMoving()) { window.z5194 = z; window.at5194 = now; }
+                    return now - window.at5194 > 500;
+                }, null, {polling: 50});
+                return page.evaluate(() => window.m5194.getZoom());
+            };
+            const call = (f, arg) => () => page.evaluate(`(${f})(window.m5194, ${JSON.stringify(arg)})`);
+            const key = k => async () => { await page.evaluate(() => window.m5194.getCanvas().focus()); await page.keyboard.press(k); };
+            const shift = act => async () => { await page.keyboard.down('Shift'); await act(); await page.keyboard.up('Shift'); };
+            const wheel = deltaY => call((m, deltaY) => m.getCanvas().dispatchEvent(new WheelEvent('wheel', {deltaY, clientX: 150, clientY: 100, bubbles: true, cancelable: true})), deltaY);
+            const drag = async () => { await page.mouse.move(80, 60); await page.mouse.down(); await page.mouse.move(200, 140, {steps: 5}); await page.mouse.up(); };
+            for (const act of [
+                call(m => m.jumpTo({zoom: 3.3})), call(m => m.easeTo({zoom: 5.74, duration: 100})), call(m => m.flyTo({zoom: 5.74, duration: 100})),
+                call(m => m.fitBounds([[0, 0], [10, 10]], {duration: 100})), call(m => m.zoomIn({duration: 100})), call(m => m.zoomOut({duration: 100})),
+                call(() => document.querySelector('#m5194 .maplibregl-ctrl-zoom-in').click()), call(() => document.querySelector('#m5194 .maplibregl-ctrl-zoom-out').click()),
+                key('Equal'), key('Minus'), () => page.mouse.dblclick(150, 100), shift(() => page.mouse.dblclick(150, 100)), shift(drag),
+                wheel(-4.000244140625 * 10), wheel(4.000244140625 * 25),
+            ]) out.push(await step(act));
+            const touch = [];
+            if (lib === 'ours') {
+                // (A double tap, and a tap of two fingers.)
+                const tap = ids => call((m, ids) => { for (const type of ['pointerdown', 'pointerup']) for (const id of ids) m.getCanvas().dispatchEvent(new PointerEvent(type, {pointerId: id, pointerType: 'touch', clientX: 130 + id % 2 * 40, clientY: 100, bubbles: true, cancelable: true})); }, ids);
+                touch.push(await step(async () => { await tap([61])(); await page.waitForTimeout(80); await tap([63])(); }), await step(tap([65, 66])));
+                // (The pinch has inertia only when its moves are recent at the release, which a loaded machine can miss: it runs again.)
+                for (const [from, to] of [[40, 100], [100, 40]]) {
+                    let z, flung = false;
+                    for (let i = 0; i < 5 && !flung; i++) z = await step(async () => {
+                        flung = await page.evaluate(async ([from, to]) => {
+                            const m = window.m5194, c = m.getCanvas(), easeTo = m.easeTo;
+                            let flung = false;
+                            m.easeTo = function (o, data) { flung ||= !!o.zoomBy; return easeTo.call(this, o, data); };
+                            const send = (type, id, x) => c.dispatchEvent(new PointerEvent(type, {pointerId: id, pointerType: 'touch', clientX: x, clientY: 100, bubbles: true, cancelable: true}));
+                            send('pointerdown', 71, 150 - from); send('pointerdown', 72, 150 + from);
+                            for (let i = 1; i <= 8; i++) { await new Promise(r => setTimeout(r, 20)); const d = from + (to - from) * i / 8; send('pointermove', 71, 150 - d); send('pointermove', 72, 150 + d); }
+                            send('pointerup', 71, 150 - to); send('pointerup', 72, 150 + to);
+                            await new Promise(r => setTimeout(r, 50));
+                            m.easeTo = easeTo;
+                            return flung;
+                        }, [from, to]);
+                    });
+                    touch.push(z, flung);
+                }
+            }
+            await page.evaluate(() => { window.m5194.remove(); document.getElementById('m5194').remove(); });
+            return {out, touch};
+        };
+        const m5194 = [];
+        for (const [snap, offset] of [[0.25, -0.3], [2, 0.25]]) m5194.push({snap, offset, ml: await run5194('ml', snap, offset), ours: await run5194('ours', snap, offset)});
+        const on5194 = (z, snap, offset) => Math.abs((z - offset) / snap - Math.round((z - offset) / snap)) < 1e-6;
+        check('[main] maplibre-compat: with zoomSnapOffset, the zoom after each kind of step is that of MapLibre GL JS, with a snap below and above 1 (#5194)',
+            m5194.every(({snap, offset, ml, ours}) => {
+                // (The double clicks of `ml` are its values 13 and 14: after the three of the start come 15 steps.)
+                const [doubleTap, twoFingers, zoomedIn, flungIn, zoomedOut, flungOut] = ours.touch;
+                return ml.out.length === ours.out.length && ml.out.every((v, i) => Math.abs(v - ours.out[i]) < 1e-6)
+                    && Math.abs(doubleTap - ml.out[13]) < 1e-6 && Math.abs(twoFingers - ml.out[14]) < 1e-6
+                    && flungIn && flungOut && on5194(zoomedIn, snap, offset) && on5194(zoomedOut, snap, offset) && zoomedIn > 5.6 && zoomedOut < 3;
+            }), JSON.stringify(m5194));
         // #4274: a press of the mouse on the canvas during a wheel zoom leaves the zoom running to its target, with `dragPan` on and
         // off and with both renderers, as in MapLibre GL JS (served at /ml/), whose press only calls `camera.stop()`.
         // (Real input of the page: the wheel steps and the press come as the browser sends them. Each step waits until the zoom has
