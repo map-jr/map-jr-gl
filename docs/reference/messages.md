@@ -2135,6 +2135,22 @@ The style has no list "layers". Give a style object with "version", "sources" an
 <where>: a layer of this type has no such property in the style specification, so the map ignores it. Check the name in the style specification, or remove it.
 ```
 
+## E5239
+
+`Error` `Compat entry`
+
+`Production build`
+
+```text
+[map-jr-gl] E5239 https://map-jr.org/e/5239 wrong=…
+```
+
+`Development build`
+
+```text
+setSky(): "<wrong>" is not a property of the sky, or does not take this value. A property that ends in "-color" takes a color, and one that ends in "-blend" or "-intensity" takes a number from 0 to 1.
+```
+
 ## E11139
 
 `Error` `Compat entry` `Development build only`
@@ -2145,6 +2161,22 @@ The style has no list "layers". Give a style object with "version", "sources" an
 
 ```text
 <where>: unknown property "<property>". The map draws the layer without it, but MapLibre GL JS rejects the style. Check the name in the style specification, or remove it.
+```
+
+## E15239
+
+`Error` `Compat entry`
+
+`Production build`
+
+```text
+[map-jr-gl] E15239 https://map-jr.org/e/15239
+```
+
+`Development build`
+
+```text
+setSky(): the sky is not an object. Pass an object such as {"sky-color": "#88c6fc"}, or call setSky() to remove it.
 ```
 
 ## E40
@@ -2185,6 +2217,22 @@ layer "<id>": in the order of "<type>-sort-key", the features of a tile form mor
 
 ```text
 renderToImage(): "attribution" is <own>. Pass true for the attribution of the sources, or a string or a list of strings with your own.
+```
+
+## E5240
+
+`Error` `Compat entry`
+
+`Production build`
+
+```text
+[map-jr-gl] E5240 https://map-jr.org/e/5240 unset=…
+```
+
+`Development build`
+
+```text
+setLight(): "<unset>" has no value. Leave the property out, or give it a value.
 ```
 
 ## E11640

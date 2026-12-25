@@ -79,6 +79,19 @@ test('walls: a ring without an area has its walls, also when no building of the 
     assert.ok(layers.b.cells.length >= CELL_HEAD + CELL);
 });
 
+test('walls: a base above the height keeps its walls, and the box of their cell reaches up to the base (#5257)', () => {
+    // (One building, and a batch of so many that each gets a group of its own for the cells.)
+    for (const n of [1, 1000]) {
+        const all = (value: number) => new Float32Array(n).fill(value), ends = (k: number) => Uint32Array.from({length: n}, (_, i) => (i + 1) * k), one = square(0).geom.coords;
+        const batch = () => square(0, false, {geom: {coords: Int16Array.from({length: n * 8}, (_, i) => one[i % 8]), half: true, ringEnds: ends(4), featEnds: ends(1)}, height: all(5), base: all(30)});
+        const {layers} = toGL({layers: {b: batch()}, labels: {}} as any).tile as any, walls = ofTexture(layers['b\0' + 1]);
+        assert.equal(walls.length, n * 4);
+        assert.ok(walls.every(w => w.base === 30 && w.top === 5));
+        assert.deepEqual(walls, ofVertices(tessellate(wallVertices({b: batch()}).b)));
+        for (const b of [layers.b, layers['b\0' + 1]]) for (let i = CELL_HEAD; i < b.cells.length; i += CELL) assert.equal(b.cells[i + CELL - 1], 30, `${n} buildings`);
+    }
+});
+
 test('walls: a pattern, a building without height and a corner past 16 bits do not go into the texture', () => {
     assert.deepEqual(Object.keys(toGL(build({'fill-extrusion-pattern': 'bricks'})).tile.layers), ['b']);
     assert.equal((tessellate(square(0, false, {height: Float32Array.from([5])})) as any).walls, undefined);
