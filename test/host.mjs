@@ -3497,6 +3497,29 @@ for (const renderer of renderers) {
         check(`[${renderer}] follow with duration and zoom eases from 200 km to a moving point with no jump and then holds it at that zoom (#4586)`,
             followMove.start > 190 && followMove.frames >= 5 && followMove.longest < followMove.start / 4 && followMove.held >= 5 && followMove.most < 50 && Math.abs(followMove.zoom - 8) < 1e-6 && followMove.ended === 0
             && followMove.flown.way > 190 && followMove.flown.longest < followMove.flown.way / 4 && followMove.flown.end < 50, JSON.stringify(followMove));
+        // #5346: during a glide from a heading of 350 to one of 10, a query gives the properties of the newest data, and no heading
+        // between the two (the drawn icon turns the short way). The size of the circle, a paint value, still glides.
+        const glideQuery = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:200px'}));
+            const at = (heading, size) => ({p: {type: 'FeatureCollection', features: [{type: 'Feature', id: 1, properties: {heading, size}, geometry: {type: 'Point', coordinates: [0, 0]}}]}});
+            const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: []}, renderer, attribution: false, initialView: {center: [0, 0], zoom: 4}, images: {red: '<svg viewBox="0 0 12 12"><rect width="12" height="12" fill="#f00"/></svg>'},
+                sources: {p: {type: 'geojson', live: {glide: 1500}}}, data: at(350, 4), layers: [{id: 'dot', type: 'circle', source: 'p', paint: {'circle-radius': ['get', 'size']}},
+                    {id: 'icon', type: 'symbol', source: 'p', layout: {'icon-image': 'red', 'icon-rotate': ['get', 'heading'], 'icon-allow-overlap': true}}]});
+            await t.idle(host);
+            const ask = async (x, layer, options) => (await host.queryFeatures({x, y: 100}, {layers: [layer], ...options})).map(f => f.properties.heading);
+            for (let i = 0; i < 100 && !(await ask(100, 'dot')).length; i++) await new Promise(r => setTimeout(r, 50));
+            const out = {before: await ask(100, 'dot'), dot: [], icon: [], filtered: 0, wide: []};
+            host.patch({data: at(10, 80)});
+            for (const end = performance.now() + 1200; performance.now() < end; await new Promise(r => setTimeout(r, 60))) {
+                out.dot.push(...await ask(100, 'dot')); out.icon.push(...await ask(100, 'icon'));
+                out.filtered += (await ask(100, 'dot', {filter: ['==', ['get', 'heading'], 10]})).length;
+                out.wide.push((await ask(170, 'dot')).length);
+            }
+            host.destroy(); el.remove();
+            return out;
+        }, renderer);
+        check(`[${renderer}] queryFeatures gives a live point that glides the properties of its newest data, and finds it at its drawn size (#5346)`,
+            glideQuery.before.join() === '350' && [glideQuery.dot, glideQuery.icon].every(l => l.length > 3 && l.every(h => h === 350 || h === 10) && l.at(-1) === 10) && glideQuery.filtered > 3 && glideQuery.wide[0] === 0 && glideQuery.wide.at(-1) === 0, JSON.stringify(glideQuery));
         // A follow with `duration` of a point that has no data yet starts a move with no place to aim at. When the point comes
         // into the data during the move, the camera does not jump by the part of the way that the move has made, and it holds
         // the point at the end (#4586). Each frame puts the camera where the time of the frame puts it, as MapLibre GL JS does,

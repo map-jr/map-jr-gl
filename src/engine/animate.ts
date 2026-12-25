@@ -148,7 +148,7 @@ function setLive(this: any, source: string, points: LivePoint[] | null, duration
     if (had !== live.has(source)) restyle.call(this);
 }
 
-/** A live symbol of the last frame for the queries: its layer, its point and where its icon and its text are on the screen (`Placed.iconBox`, `Placed.boxes`). */
+/** A live symbol of the last frame for the queries: its layer, its point with the properties of the newest data, and where its icon and its text are on the screen (`Placed.iconBox`, `Placed.boxes`). */
 export type LiveShown = {layer: string; f: Feature; x: number; y: number; boxes: number[][]};
 
 /** The live points of a source where they are drawn now, for the queries of engine-query.ts. */
@@ -369,7 +369,7 @@ export function liveLabels(this: any, tr: Transform, live: Map<string, LiveAt[]>
     }
     const placed = placeLabels(tr, [...items.values()], layers, this.atlas, new CollisionGrid(), this.icon);
     if (!placed.length) return;
-    this.liveShown = placed.map(p => ({layer: p.layer, f: of[p.src.at].a.f, x: of[p.src.at].a.x, y: of[p.src.at].a.y, boxes: [...p.boxes ?? [], ...p.iconBox ? [p.iconBox] : []]}));
+    this.liveShown = placed.map(p => ({layer: p.layer, f: of[p.src.at].a.ends?.[1] ?? of[p.src.at].a.f, x: of[p.src.at].a.x, y: of[p.src.at].a.y, boxes: [...p.boxes ?? [], ...p.iconBox ? [p.iconBox] : []]}));
     labels.push(...placed);
     const index = new Map((this.layers as CompiledLayer[]).map((L, i) => [L.id, i]));
     labels.sort((a, b) => (index.get(a.layer) ?? -1) - (index.get(b.layer) ?? -1));

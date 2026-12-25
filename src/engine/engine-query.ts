@@ -44,8 +44,9 @@ function askTile(this: any, src: SourceInfo, q: TileQuery) {
 
 /**
  * The points of a live source (animate.ts) that the sets of a query touch in a rectangle of the screen. They are in no tile,
- * so they are tested here, where the map draws them now, with the properties that they have now. A set that names no layer
- * (`querySource`) takes the point itself.
+ * so they are tested here, where the map draws them now. A point on its way has the properties of its newest data, and not
+ * numbers between the old and the new ones: the map does not know which number is an angle (#5346). A set that names no
+ * layer (`querySource`) takes the point itself.
  */
 function liveFound(this: any, source: string, box: number[], sets: {layer: string; also?: unknown; pitch?: [boolean, boolean]}[], geometry?: boolean): QueriedFeature[] {
     const out: QueriedFeature[] = [], zoom = this.tr.zoom;
@@ -62,13 +63,14 @@ function liveFound(this: any, source: string, box: number[], sets: {layer: strin
             }
             continue;
         }
-        for (const {x, y, f} of this.anim.livePoints.call(this, source)) {
+        for (const {x, y, f, ends} of this.anim.livePoints.call(this, source)) {
+            const now = ends?.[1] ?? f;
             ctx.f = f;
-            if ((L?.filter && !L.filter(ctx)) || (test && !test(ctx))) continue;
+            if (L?.filter && !L.filter(ctx) || test && !test({zoom, f: now})) continue;
             // (The size is that of `drawLive`: the radius and the stroke at the zoom of the map, for this point.)
             const r = L ? L.p.radius.eval(zoom, f) + L.p.strokeWidth.eval(zoom, f) : 0;
             if (!circleTouches(this.tr, ...movedCenter(this.tr, s as any, x, y), box, r, s.pitch ?? [false, true])) continue;
-            out.push({source, sourceLayer: '', id: f.id, type: 'Point', layer: s.layer || undefined, properties: f.properties!, ...geometry ? {geometry: {type: 'Point', coordinates: [lngFromMerc(x), latFromMerc(y)]}} : {}} as QueriedFeature);
+            out.push({source, sourceLayer: '', id: f.id, type: 'Point', layer: s.layer || undefined, properties: now.properties!, ...geometry ? {geometry: {type: 'Point', coordinates: [lngFromMerc(x), latFromMerc(y)]}} : {}} as QueriedFeature);
         }
     }
     return out;
