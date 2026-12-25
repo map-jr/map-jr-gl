@@ -1280,14 +1280,15 @@ export default async function labelQueries({page, mode, workerCan}) {
             // (A worker URL of its own gives this map its own tile workers: the other maps of the page keep theirs.)
             const m = new mod.Map({container: el, renderer: 'main', tileWorkers: 4, workerUrl: '/dist/map-jr-gl-worker.js?fresh', center: [0, 0], zoom: 1, attributionControl: false,
                 style: {version: 8, sources: {v: {type: 'vector', tiles: ['fresh://{z}/{x}/{y}'], minzoom: 0, maxzoom: 0}}, layers: [{id: 'a', type: 'circle', source: 'v', 'source-layer': 'a'}]}});
-            await new Promise(r => { m.once('idle', r); setTimeout(r, 2000); });
+            const idle = when => new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error(`no idle within 30 s ${when} in the check "with four tile workers, queries after refreshTiles see the new tile"`)), 30000); });
+            await idle('after the start');
             const counts = async () => { const out = []; for (let i = 0; i < 8; i++) out.push((await m.querySource('v', [0, 0], {radius: 5})).length, (await m.queryRenderedFeatures({layers: ['a']})).length); return out; };
             const before = await counts(), requestsBefore = requests;
             points = 1;
             m.refreshTiles('v');
             // Asked at once, while the new tile loads, and again when it is on the map.
             const during = await counts();
-            if (!m.areTilesLoaded()) await new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "with four tile workers, queries after refreshTiles see the new tile"')), 30000); });
+            if (!m.areTilesLoaded()) await idle('after refreshTiles');
             const requestsLoaded = requests, after = await counts();
             m.remove(); el.remove(); mod.removeProtocol('fresh');
             return {before, during, after, requestsBefore, requestsForQueries: requests - requestsLoaded};

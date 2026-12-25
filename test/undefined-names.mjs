@@ -37,7 +37,9 @@ const freeNames = (code, known) => {
         else if (/^(Function|Class)Declaration$/.test(s.type) && s.id) declared.add(s.id.name);
     }
     // (walkIdentifiers fails on a module with no statement, such as a fence of TypeScript that declares only a type.)
-    if (ast.program.body.length) walkIdentifiers(ast.program, id => { if (!declared.has(id.name) && !known.has(id.name)) names.add(id.name); });
+    // (It also does not know the name of a function or class expression, which is defined inside that expression only; #5422.)
+    const ownName = (name, parents) => parents.some(p => /^(Function|Class)Expression$/.test(p.type) && p.id?.name === name);
+    if (ast.program.body.length) walkIdentifiers(ast.program, (id, _, parents) => { if (!declared.has(id.name) && !known.has(id.name) && !ownName(id.name, parents)) names.add(id.name); });
     return [...names];
 };
 const templateNames = (js, known) => [...new Set([...js.matchAll(/\b_ctx\.(\w+)/g)].map(m => m[1]))].filter(n => !known.has(n))

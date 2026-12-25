@@ -650,7 +650,9 @@ export default async function compatCamera({page, mode}) {
         // ends there. A tile that fades in when setNow freezes the time keeps its opacity until the time moves, and then
         // fades by the step of the time. (The second part runs in this library only. A layer added with addLayer fades only
         // after setPaintProperty gives its source a new raster-fade-duration, as in MapLibre GL JS: see #3535.) The map and the tile of zoom 0 are black, the tiles of zoom 1 red, and the
-        // red of the middle of the map at zoom 1 is read.
+        // red of the middle of the map at zoom 1 is read. (Each read waits for what it needs, and not a fixed time, because a
+        // tile or a frame can take longer than 400 ms on a loaded machine: `seen` is the first red that shows, which is all of it
+        // for a tile that does not fade; #5243.)
         await page.route(/\/t3513\//, route => route.fulfill({contentType: 'image/png', body: solidPNG(256, /\/t3513\/0\//.test(route.request().url()) ? [0, 0, 0] : [255, 0, 0])}));
         const m3513 = {};
         for (const [lib, part] of [['ml', 'new'], ['main', 'new'], ['worker', 'new'], ['main', 'fading'], ['worker', 'fading']]) {
@@ -658,11 +660,14 @@ export default async function compatCamera({page, mode}) {
             // (A step sets the time, waits 400 ms of the browser and reads the red of the map.)
             const step = async ms => { await page.evaluate(async ms => { if (ms !== null) window.m3513lib.setNow(window.m3513t + ms); window.m3513.triggerRepaint(); await new Promise(r => setTimeout(r, 400)); }, ms); return red(); };
             const out = m3513[lib + ' ' + part] = {};
+            const seen = async () => { for (const end = Date.now() + 30000; (out.seen = await red()) <= 20 && Date.now() < end;) await page.waitForTimeout(25); };
             try {
                 await page.evaluate(async ([lib, part]) => {
                     const mod = window.m3513lib = lib === 'ml' ? await import('/ml/maplibre-gl.mjs') : await import('/dist/map-jr-gl-maplibre-compat.js');
                     if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
-                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:100px;height:80px;z-index:99999'}));
+                    // (The container is black: in Firefox the canvas of the worker renderer can show after `idle`, and until then the
+                    // light demo map behind it was taken for the tile (a first red of 249 or 251 in each failure on CI); #4987.)
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:100px;height:80px;z-index:99999;background:#000'}));
                     const m = window.m3513 = new mod.Map({container: el, ...lib !== 'ml' && {renderer: lib}, attributionControl: false, center: [0, 0], zoom: 1,
                         style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#000'}}]}});
                     if (!await new Promise(r => { m.once('idle', () => r(true)); setTimeout(() => r(false), 20000); })) throw new Error('no first idle within 20 s');
@@ -673,18 +678,21 @@ export default async function compatCamera({page, mode}) {
                 }, [lib, part]);
                 if (part === 'fading') {
                     // (The time is frozen once the tile has begun to show: over 10 s, it is far from the end.)
-                    for (let i = 0; i < 400 && (out.seen = await red()) <= 20; i++) await page.waitForTimeout(25);
+                    await seen();
                     await page.evaluate(() => window.m3513lib.setNow(window.m3513t = performance.now()));
-                }
+                } else await seen();
+                // (A frame from before the time was frozen can still arrive: the read is right when the next one is the same. A
+                // fade that goes on has no two equal reads before its end.)
                 out.frozen = await step(null);
-                out.still = await step(null);
+                for (let i = 0; i < 25 && Math.abs((out.still = await step(null)) - out.frozen) > 2; i++) out.frozen = out.still;
                 out.later = await step(500);
+                for (let i = 0; i < 25 && part === 'fading' && out.later <= out.still + 5; i++) out.later = await step(null);
                 out.stillLater = await step(null);
             } catch (e) { out.error = String(e); }
             await page.evaluate(() => { window.m3513lib?.restoreNow(); const m = window.m3513; if (m) { const el = m.getContainer(); m.remove(); el.remove(); } window.m3513 = undefined; }).catch(() => {});
         }
         check('[main] maplibre-compat: while setNow freezes the time, a raster tile that arrives shows at once as in MapLibre GL JS, and a tile that fades in keeps its opacity until the time moves, on both renderers (#3513)',
-            ['ml new', 'main new', 'worker new'].every(k => { const r = m3513[k]; return [r.frozen, r.still, r.later, r.stillLater].every(v => v === m3513['ml new'].frozen) && r.frozen === 255; })
+            ['ml new', 'main new', 'worker new'].every(k => { const r = m3513[k]; return [r.seen, r.frozen, r.still, r.later, r.stillLater].every(v => v === 255); })
             && ['main fading', 'worker fading'].every(k => { const r = m3513[k]; return r.frozen > 10 && r.frozen < 245 && Math.abs(r.still - r.frozen) <= 2 && r.later > r.still + 5 && Math.abs(r.stillLater - r.later) <= 2; }), JSON.stringify(m3513));
         // #3535: as in MapLibre GL JS 6.20, the fade of raster tiles belongs to the source. A source that addSource adds has
         // none, so the tiles of a layer that addLayer adds show at once: the first tiles, and the tiles of the next zoom

@@ -167,7 +167,9 @@ export default async function elevationAndHash({page, mode, workerCan}) {
     // the center takes its height from the elevation tile that this ground tile reads, as in MapLibre GL JS (#4849). Each
     // elevation tile is the same ramp from 0 to 255 m, so another level gives another height at the center. The hillshade
     // layer loads the elevation tiles of the zoom of the map too, as a usual style does. (Each view is a map of its own:
-    // after a jumpTo the center can keep the height of a coarser tile, which is another fault.)
+    // after a jumpTo the center can keep the height of a coarser tile, which is another fault. The maps are small, because with
+    // WebGL in software `remove()` of a map of MapLibre GL JS with 3D terrain blocks the page for up to 35 s at 512 px on a
+    // loaded machine: the four maps of one check then passed the 120 s of the watchdog, which ended the area; #5244.)
     if (mode === 'main') {
         const tilted = {};
         for (const lib of ['ml', 'jr']) {
@@ -178,7 +180,7 @@ export default async function elevationAndHash({page, mode, workerCan}) {
                 for (let x = 0; x < 256; x++) { d.fillStyle = `rgb(128,${x},0)`; d.fillRect(x, 0, 1, 256); } // x meters in the terrarium encoding
                 const out = [];
                 for (const pitch of [75, 0]) {
-                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:512px;height:512px'}));
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:200px'}));
                     const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, center: [11.52517, 47.34487], zoom: 13, pitch, maxPitch: 85,
                         style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [dem.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 14}},
                             terrain: {source: 'dem'}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'relief', type: 'hillshade', source: 'dem'}]}});
@@ -205,7 +207,7 @@ export default async function elevationAndHash({page, mode, workerCan}) {
                 for (let x = 0; x < 512; x++) { d.fillStyle = `rgb(128,${x >> 1},${(x & 1) * 128})`; d.fillRect(x, 0, 1, 512); } // x / 2 meters in the terrarium encoding
                 const out = [];
                 for (const pitch of [0, 75]) {
-                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:512px;height:512px'}));
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:200px'}));
                     const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, center: [11.52517, 47.34487], zoom: 13, pitch, maxPitch: 85,
                         style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [dem.toDataURL('image/png')], encoding: 'terrarium', tileSize: 512, maxzoom: 14}},
                             terrain: {source: 'dem'}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'relief', type: 'hillshade', source: 'dem'}]}});
