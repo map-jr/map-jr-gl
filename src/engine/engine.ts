@@ -1715,7 +1715,9 @@ export class Engine {
             case 'queryRendered':
             case 'query':
                 // (The code of the queries is a part that loads on demand: engine-query.ts. A map that was removed while it loaded asks nothing.)
-                this.needQueries().then(m => this.removed ? [] : c.type === 'query' ? m.queryFeatures.call(this, c) : m.queryRendered.call(this, c))
+                // (The question is about the camera of now: a jump in the same task, or before the tiles answer, does not change the answer, #5258.)
+                const at = Object.create(this, {tr: {value: Object.assign(Object.create(Object.getPrototypeOf(tr)), tr)}});
+                this.needQueries().then(m => this.removed ? [] : c.type === 'query' ? m.queryFeatures.call(at, c) : m.queryRendered.call(at, c))
                     .then(value => this.emit({type: 'result', id: c.id, value}), err => this.emit({type: 'result', id: c.id, error: String(err.message)}));
                 return; // (no frame: a question on `idle` must not make the map idle again)
             case 'elevation':

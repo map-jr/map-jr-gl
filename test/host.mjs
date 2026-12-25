@@ -2801,6 +2801,30 @@ for (const renderer of renderers) {
             && textId.digits === 'true' && textId.digitsRemoved === 'none', JSON.stringify(textId));
         check(`[${renderer}] queryFeatures: radius widens a query for drawn features, its default 0 finds a line and a circle where they are drawn (#4745), and querySource of the view gives geometry only with geometry: true (#1150)`,
             radius.on === 1 && radius.edge === 1 && radius.near === 0 && radius.wide === 1 && radius.dot === 1 && radius.pastDot === 0 && radius.nearZero === 0 && radius.viewGeometry === 'false' && radius.viewGeometryOn === 'LineString' && radius.small === 0 && radius.point === 1 && radius.position === 1 && radius.data === 1 && radius.dataDefault === 0 && radius.layer === 'own-line', JSON.stringify(radius));
+        // 3c-b. A question and a jump of the camera in one task (#5258): the answer is that of the camera of the question, on both
+        // renderers, for circles and icons of a pitched map, which are tested on the screen when the tiles answer, and for `querySource`.
+        const jumped = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+            const features = []; for (let i = -6; i <= 6; i++) for (let j = -6; j <= 6; j++) features.push({type: 'Feature', properties: {n: `${i}/${j}`}, geometry: {type: 'Point', coordinates: [i, j]}});
+            const from = {center: [0, 0], zoom: 6, pitch: 50}, to = {center: [0.37, 0.21], zoom: 6.6, pitch: 20};
+            const host = t.lib.createMap(el, {style: {version: 8, sources: {dots: {type: 'geojson', data: {type: 'FeatureCollection', features}}}, layers: [{id: 'dots', type: 'circle', source: 'dots', paint: {'circle-radius': 12}},
+                {id: 'icons', type: 'symbol', source: 'dots', layout: {'icon-image': 'red', 'icon-allow-overlap': true, 'icon-offset': [20, 0]}}]}, images: {red: '<svg viewBox="0 0 24 24"><rect width="24" height="24" fill="#f00"/></svg>'}, renderer, attribution: false, initialView: from});
+            await t.idle(host);
+            const ask = (p, layer) => host.queryFeatures(p, {layers: [layer]}).then(l => l.map(f => f.properties.n).sort().join()), out = {asked: 0, found: 0, other: 0, wrong: []};
+            await ask({x: 200, y: 150}, 'dots'); // (the code of the queries has loaded)
+            for (const layer of ['dots', 'icons']) for (let x = 60; x < 360; x += 50) for (let y = 110; y < 280; y += 40) {
+                host.moveTo({...from, duration: 0}); await t.idle(host);
+                const want = await ask({x, y}, layer), got = ask({x, y}, layer);
+                host.moveTo({...to, duration: 0});
+                const now = await got;
+                out.asked++; if (want) out.found++; if (now !== want) out.wrong.push([layer, x, y, want, now]);
+                if (await ask({x, y}, layer) !== want) out.other++;
+            }
+            host.destroy(); el.remove();
+            return {...out, wrong: out.wrong.length, first: out.wrong[0]};
+        }, renderer);
+        check(`[${renderer}] queryFeatures and a jump of the camera in one task: the answer is that of the camera before the jump (#5258)`,
+            jumped.found > 5 && jumped.other > 5 && !jumped.wrong, JSON.stringify(jumped));
         // 3d. A heatmap layer finds a feature within its `heatmap-radius`, here from a property, for queryFeatures and for state.hover (#4770).
         await page.evaluate(async renderer => {
             const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'heat', style: 'position:fixed;left:0;top:0;width:200px;height:150px;z-index:99'}));

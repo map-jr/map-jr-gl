@@ -172,11 +172,10 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
 /**
  * The buildings of the fill-extrusion layers `sets` of a source that are drawn in the rectangle of a question, each with its
  * distance from the camera (see `buildingDepth`). A building can stand in another tile than the ground under the pointer, so the
- * tiles are those of the view that the line of sight passes over. The camera is the one that the map has when this
- * function runs, also when the map moves before the tiles answer.
+ * tiles are those of the view that the line of sight passes over.
  */
 function buildings(this: any, src: SourceInfo, c: Extract<Command, {type: 'queryRendered'}>, sets: Extract<Command, {type: 'queryRendered'}>['sets']): Promise<QueriedFeature[]>[] {
-    const tr = Object.assign(Object.create(Object.getPrototypeOf(this.tr)), this.tr), zoom = tr.zoom, jobs: Promise<QueriedFeature[]>[] = [], source = sets[0].source;
+    const tr = this.tr, zoom = tr.zoom, jobs: Promise<QueriedFeature[]>[] = [], source = sets[0].source;
     const asked = sets.map(s => {
         const {height, base, roofShape} = this.layers.find((l: CompiledLayer) => l.id === s.layer).p;
         // (Whether the tiles have the heights, found at the zoom that they were built for. The shader reads others at the zoom of the map: see `Batch.lift`.)
