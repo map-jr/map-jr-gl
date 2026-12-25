@@ -14525,10 +14525,13 @@ for (const renderer of renderers) {
         const tab = await page.evaluate(async () => {
             const out = [], host = await s.make({interactive: false}), stop = () => out.push(host._map.getCanvas().tabIndex);
             stop(); host.update({style: s.style, interactive: true}); stop(); host.update({style: s.style, interactive: false}); stop();
+            // (The object form with every gesture off is the same as `false`, from the start and after an update.)
+            const none = Object.fromEntries(['dragPan', 'scrollZoom', 'doubleClickZoom', 'dragRotate', 'touchZoomRotate', 'touchPitch', 'keyboard', 'boxZoom'].map(k => [k, false]));
+            await s.make({interactive: none}); out.push(s.host._map.getCanvas().tabIndex); s.host.update({style: s.style, interactive: {...none, keyboard: true}}); out.push(s.host._map.getCanvas().tabIndex);
             for (const interactive of [true, false]) { const el = document.body.appendChild(document.createElement('div')), m = new s.compat.Map({container: el, style: s.style, interactive}); out.push(m.getCanvas().tabIndex); m.remove(); el.remove(); }
             return out.join();
         });
-        check(`[${renderer}] a map with interactive: false is not a stop of the Tab key, in both entries, as in MapLibre GL JS (#5321)`, tab === '-1,0,-1,0,-1', tab);
+        check(`[${renderer}] a map with interactive: false is not a stop of the Tab key, in both entries, as in MapLibre GL JS (#5321)`, tab === '-1,0,-1,-1,0,0,-1', tab);
         // MapLibre GL JS fires the events of a move also for a jump that changes nothing.
         const same = await page.evaluate(async () => {
             const out = {}, view = {center: [10, 20], zoom: 3};
