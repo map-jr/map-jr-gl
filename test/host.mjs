@@ -10446,6 +10446,50 @@ for (const entry of ['main API', 'maplibre-compat']) {
     await page.close();
 }
 
+// A map with `view` starts at exactly that view, also in an element larger than the image from the server, so an application that
+// saves the view and renders the next page from it does not zoom in at each load. `state.imageZoom` is the zoom that shows what the
+// image shows, and a map that gets it as its `view` before `load` takes over with no move (#5328). `initialView` is as before.
+{
+    const page = await browser.newPage({viewport: {width: 1500, height: 800}});
+    try {
+        await page.goto(`${origin}/bench`);
+        const {renderFirstView} = await import('../dist/server.js'), center = [10, 20], dot = [11, 20.5], more = Math.log2(1.75), out = {};
+        const style = {version: 8, sources: {dot: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: dot}}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#eeeeee'}}, {id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': 6, 'circle-color': '#123456'}}]};
+        const run = async (zoom, how, given = style) => {
+            const {html} = await renderFirstView({style: given, center, zoom, width: 800, height: 400});
+            return page.evaluate(async ([html, zoom, how, style, center, dot]) => {
+                const el = document.createElement('div');
+                document.body.replaceChildren(el);
+                el.style.cssText = 'position:relative;width:1400px;height:700px' + (how === 'hidden' ? ';display:none' : '');
+                el.innerHTML = html;
+                const lib = await import('/dist/map-jr-gl.js'), views = [], view = {center, zoom};
+                let description = {style, [how === 'initialView' ? 'initialView' : 'view']: view, attribution: false, onViewChange: v => { views.push(v.zoom); }};
+                const map = lib.createMap(el, description), start = map.state.get().view.zoom, early = map.state.get().imageZoom;
+                el.style.display = '';
+                if (how === 'cover') map.update(description = {...description, view: {center, zoom: early}});
+                const box = el.getBoundingClientRect(), r = el.querySelector('svg[data-map-jr-ssr] [fill="#123456"]').getBoundingClientRect();
+                for (let i = 0; i < 300 && !map.state.get().loaded; i++) await new Promise(r => setTimeout(r, 50));
+                const s = map.state.get(), p = map.project(dot);
+                map.destroy();
+                return {loaded: s.loaded, start, early, zoom: s.view.zoom, imageZoom: s.imageZoom, views, off: Math.hypot(r.x + r.width / 2 - box.x - p.x, r.y + r.height / 2 - box.y - p.y)};
+            }, [html, zoom, how, given, center, dot]);
+        };
+        out.loads = [];
+        for (let i = 0, zoom = 5; i < 4; i++) { const o = await run(zoom, 'view'); out.loads.push(o); zoom = o.views.at(-1); }
+        out.hidden = await run(5, 'hidden');
+        out.globe = await run(5, 'view', {...style, projection: {type: 'globe'}});
+        out.cover = await run(5, 'cover');
+        out.initialView = await run(5, 'initialView');
+        const near = (a, b) => Math.abs(a - b) < 1e-6, exact = o => o.loaded && o.start === 5 && o.zoom === 5 && o.views.length > 0 && o.views.every(z => z === 5) && near(o.imageZoom, 5 + more);
+        check('ssr with view: the map starts at exactly the view of the application, also after four loads that give the zoom back, and state.imageZoom is the zoom of the image (#5328)',
+            out.loads.length === 4 && out.loads.every(o => exact(o) && near(o.early, 5 + more)) && exact(out.hidden) && exact(out.globe), JSON.stringify(out));
+        check('ssr with view: a map that gets state.imageZoom before load shows what the image shows, and initialView starts there as before (#5328)',
+            out.cover.loaded && near(out.cover.zoom, 5 + more) && out.cover.off <= 2 && out.initialView.loaded && near(out.initialView.start, 5 + more) && near(out.initialView.zoom, 5 + more) && out.initialView.off <= 2 && out.initialView.imageZoom === undefined, JSON.stringify({cover: out.cover, initialView: out.initialView}));
+    } catch (e) { check('ssr with view: the test run was completed (#5328)', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
 // The first view from the server draws an SDF icon in its icon-color and every icon with its icon-opacity, as the
 // browser shows the SVG (#3186). (The disc of `dot` has a radius of 16 pixels with icon-size 2; `box` is blue.)
 {
