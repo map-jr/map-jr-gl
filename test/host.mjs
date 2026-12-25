@@ -1421,6 +1421,41 @@ for (const renderer of renderers) {
             terrainButton === `${tOn1} > ${tOff} > ${tOff} > ${tOn2} > ${tOn2} > undefined/null/Enable terrain calls null,{"source":"dem","exaggeration":2} loads 0 style requests 0`, terrainButton);
         }
 
+        // #5424: on 3D terrain, `idle` after new data comes when the ground shows the new line, as it does without terrain. The
+        // image at `idle` is compared with the image 1 s later: a map that is idle too early changes in that second.
+        const drawnAtIdle = await page.evaluate(async renderer => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms));
+            const c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
+            g.fillStyle = 'rgb(131,232,0)'; g.fillRect(0, 0, 256, 256); // 1000 m in the terrarium encoding
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px'}));
+            const line = y => ({ln: {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-0.05, y], [0.05, y]]}}});
+            const host = t.lib.createMap(el, {style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [c.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 6}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                terrain: {source: 'dem'}, initialView: {center: [0, 0], zoom: 12.6, pitch: 60}, renderer, attribution: false, loadingGrid: false, data: line(0), layers: [{id: 'ln', type: 'line', source: 'ln', paint: {'line-color': '#f00', 'line-width': 6}}]});
+            // The first and the last red row of the center column.
+            const rows = async () => {
+                const b = await createImageBitmap(await host.toBlob()), k = Object.assign(document.createElement('canvas'), {width: b.width, height: b.height}).getContext('2d', {willReadFrequently: true});
+                k.drawImage(b, 0, 0);
+                const d = k.getImageData(b.width >> 1, 0, 1, b.height).data, ys = [];
+                for (let y = 0; y < b.height; y++) if (d[y * 4] > 200 && d[y * 4 + 1] < 120) ys.push(y);
+                return ys.length ? [ys[0], ys.at(-1)] : null;
+            };
+            await t.idle(host); await wait(1000);
+            const out = [];
+            for (let i = 0; i < 4; i++) {
+                // (`once('idle')` resolves at once on a map that is idle, so the check listens for the next one.)
+                const idle = new Promise(r => { const off = host.listen('idle', () => { off(); r(); }); });
+                host.patch({data: line(i % 2 ? -0.012 : 0.012)});
+                await idle;
+                const at = await rows();
+                await wait(1000);
+                out.push({at, later: await rows()});
+            }
+            host.destroy(); el.remove();
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        await checkDecoding(page, `[${renderer}] 3D terrain: at idle after new data for a line, the ground shows the new line and not the old one (#5424)`,
+            drawnAtIdle.length === 4 && drawnAtIdle.every((r, i) => !!r.at && !!r.later && r.at.every((y, k) => Math.abs(y - r.later[k]) <= 1) && (r.at[0] < 200) === !(i % 2)), JSON.stringify(drawnAtIdle));
+
         // #1214: queryElevation on a style without a raster-dem source rejects with a message that says what to add.
         const noDemName = `[${renderer}] queryElevation without a raster-dem source rejects with a [map-jr-gl] message that says to add one (#1214)`;
         if (!drawsInWorker) skip(noDemName, noWorkerRender);
