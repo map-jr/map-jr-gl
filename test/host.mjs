@@ -4100,6 +4100,32 @@ for (const renderer of renderers) {
             check(`[${renderer}] the mistakes of a draggable entry of interactiveLayers warn once each (#4875)`,
                 out.length === expected.length && expected.every(e => out.filter(w => w.startsWith('[map-jr-gl] ' + e)).length === 1), JSON.stringify(out));
         }
+        // #5418: with 3D terrain, the ground close in front of the camera is drawn at a high pitch. The camera looks down a slope of
+        // 10 degrees from 29 m above it, and the ground within 670 m of the camera is red: the lower part of the image is red.
+        await page.route(/\/t5418\//, route => {
+            const x = +route.request().url().match(/\/(\d+)\/\d+$/)[1];
+            return route.fulfill({contentType: 'image/png', body: rgbaPNG(256, 256, i => { const v = Math.max(0, Math.min(6000, (0.35 - ((x + (i + 0.5) / 256) / 4096 * 360 - 180)) * 20000)) + 32768; return [v >> 8, v & 255, Math.floor(v % 1 * 256), 255]; })});
+        });
+        const nearGround = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const zoom = 13.5, pitch = 79, center = [0.25, 0.04], far = 200 / 2 / Math.tan(36.87 * Math.PI / 360) * 40075016.686 / 512 / 2 ** zoom * Math.sin(pitch * Math.PI / 180) / 111320, x = center[0] - far, r = 0.006;
+            const near = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[x - r, 0.034], [x + r, 0.034], [x + r, 0.046], [x - r, 0.046], [x - r, 0.034]]]}};
+            const host = t.lib.createMap(el, {style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [location.origin + '/t5418/{z}/{x}/{y}'], encoding: 'terrarium', tileSize: 256, minzoom: 12, maxzoom: 12}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#00f'}}]},
+                terrain: {source: 'dem'}, initialView: {center, zoom, pitch, bearing: 90}, maxPitch: 85, renderer, attribution: false, loadingGrid: false, data: {near}, layers: [{id: 'near', type: 'fill', source: 'near', paint: {'fill-color': '#f00', 'fill-antialias': false}}]});
+            // The colors of the center column, from the middle of the image down: read until all are red, up to 5 s.
+            const read = async () => {
+                const b = await createImageBitmap(await host.toBlob()), k = Object.assign(document.createElement('canvas'), {width: b.width, height: b.height}).getContext('2d', {willReadFrequently: true});
+                k.drawImage(b, 0, 0);
+                return [120, 140, 160, 180, 195].map(y => { const [red, , blue] = k.getImageData(b.width >> 1, Math.round(y * b.height / 200), 1, 1).data; return red > 200 && blue < 50 ? 'red' : blue > 200 ? 'blue' : 'other'; });
+            };
+            try {
+                await t.idle(host);
+                for (const end = Date.now() + 5000; ;) { const seen = await read(); if (seen.every(c => c === 'red') || Date.now() > end) return {seen, pitch: host.state.get().view.pitch}; await new Promise(r => setTimeout(r, 100)); }
+            } finally { host.destroy(); el.remove(); }
+        }, renderer).catch(e => ({error: String(e)}));
+        await checkDecoding(page, `[${renderer}] 3D terrain: the ground close in front of the camera is drawn at a high pitch (#5418)`,
+            nearGround.pitch === 79 && nearGround.seen.every(c => c === 'red'), JSON.stringify(nearGround));
+
         // With 3D terrain a live point stands on the ground and the terrain in front hides it, as a circle of a tile (#4359):
         // a red tiled circle and a green live one at the same distance from the camera have the same row on the screen. The
         // terrain is 1792 m everywhere ("flat"), or 0 m in the first two columns of the elevation tile east of 0 degrees and
