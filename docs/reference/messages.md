@@ -544,6 +544,14 @@ The WebGL context was lost again. Call remove() and create the map again later.
 setTransformCameraUpdate: the function changed the camera of a movement. This library draws that camera only when the movement ends (react-map-gl: onMove did not set viewState to e.viewState). To keep the map in a region, use the option maxBounds.
 ```
 
+## E5410
+
+`Warning` `Main API` `Development build only`
+
+```text
+layers: the layer "<layer>" has before: <before>, but the style has no layer of that type, so the layer goes on top. Write {type: "symbol"} with the type of a layer of the style, or the id of a layer.
+```
+
 ## E11510
 
 `Warning` `Compat entry` `Development build only`
@@ -2912,6 +2920,14 @@ Workers are unavailable (<message>); running on the main thread. If the worker f
 <method>: the result was used without `await` and was not complete (<had> of <has> features). Tile data is in a worker. Change const features = map.<method>(...); to const features = await map.<method>(...); (this also works in MapLibre GL JS). See "Query features" in docs/migrate/maplibre-differences.md.
 ```
 
+## E5350
+
+`Warning` `Main API` `Development build only`
+
+```text
+data: the feature "<id>" of the live source "<source id>" has another "trail", but the map reads "trail" only when it gets a point for the first time. Send the new position without "trail": the map adds it to the line. To replace the line, remove the point with one update and add it again with the next.
+```
+
 ## E1151
 
 `Warning` `Main API` `Development build only`
@@ -2942,6 +2958,14 @@ Map: the option glyphs was removed and has no effect; the map loads the glyph fi
 
 ```text
 The canvas source "<id>": the canvas is <width> × <height> pixels. Give it a width and a height above 0.
+```
+
+## E5352
+
+`Warning` `Main API` `Development build only`
+
+```text
+<call>: "lngLat" names the source "<source id>", which "sources" does not have with the option "live", so the element is not shown. Write live: {glide: 1000} on that source, or give "lngLat" as [lng, lat].
 ```
 
 ## E11452

@@ -160,6 +160,13 @@ export function orderCredits(credits: string[]): string[] {
 }
 
 /**
+ * The credits that the attribution control shows, before `sanitizeAttribution`: those of the drawn sources and `customAttribution`.
+ * One longer than MAX_ATTRIBUTION characters is left out (#4068), because it comes from a style or a TileJSON file, and `long` gets it.
+ */
+export const shownCredits = (map: Map, o?: AttributionOptions, long?: (credit: string) => void) =>
+    orderCredits([...map.getAttributions(), ...[o?.customAttribution ?? []].flat().map(a => a.trim()).filter(Boolean)]).filter(a => a.length <= MAX_ATTRIBUTION || long?.(a));
+
+/**
  * Credits for the map's data. On narrow maps (phones) it collapses to a small "i" button that expands on tap, so the
  * credits stay available without covering the map; `compact` forces either form.
  */
@@ -181,10 +188,10 @@ export class AttributionControl implements Control {
         let shown: string | undefined;
         const collapse = () => { interacted = true; toggleClass(el, 'compact-show', false); toggle.setAttribute('aria-expanded', 'false'); };
         this.update = () => {
-            const all = orderCredits([...map.getAttributions(), ...[this.options.customAttribution ?? []].flat().map(a => a.trim()).filter(Boolean)]);
-            // An attribution longer than MAX_ATTRIBUTION characters is left out (#4068): it comes from a style or a TileJSON file.
-            const long = all.find(a => a.length > MAX_ATTRIBUTION), html = all.filter(a => a.length <= MAX_ATTRIBUTION).join(' | ');
-            if (long && !this.warned) { this.warned = true; console.warn(`[map-jr-gl] E14068 An attribution of ${long.length} characters is left out, because it is longer than ${MAX_ATTRIBUTION}. Give the source a shorter "attribution".`); }
+            const html = shownCredits(map, this.options, long => {
+                if (this.warned) return;
+                this.warned = true; console.warn(`[map-jr-gl] E14068 An attribution of ${long.length} characters is left out, because it is longer than ${MAX_ATTRIBUTION}. Give the source a shorter "attribution".`);
+            }).join(' | ');
             // (The update runs on each `idle` and `resize`: the same text is not parsed again.)
             if (html !== shown) { shown = html; inner.replaceChildren(); sanitizeAttribution(html, inner); }
             el.style.display = html ? '' : 'none';

@@ -17,6 +17,29 @@ test('layers are added, sources are merged by key, a terrain of null removes tha
     assert.deepEqual(extended(style, {terrain: {source: 'b'}}).terrain, {source: 'b'});
 });
 
+test('a layer with the id of a style layer replaces it in its place, or goes below its "before" (#5367)', () => {
+    const ids = (layers: any[]) => extended({...style, layers: [{id: 'a', type: 'line'}, {id: 'b', type: 'fill'}, {id: 's', type: 'symbol'}, {id: 't', type: 'symbol'}]}, {layers}).layers.map((l: {id: string; type: string}) => l.id + ':' + l.type).join();
+    assert.equal(ids([{id: 'b', type: 'circle'}]), 'a:line,b:circle,s:symbol,t:symbol');
+    assert.equal(ids([{id: 'b', type: 'circle', before: 'a'}]), 'b:circle,a:line,s:symbol,t:symbol');
+    assert.equal(ids([{id: 'b', type: 'circle', before: 'none'}]), 'a:line,s:symbol,t:symbol,b:circle');
+});
+
+test('before: {type} is the first layer of the style of that type, on the server too (#5410)', async () => {
+    const layers = [{id: 'a', type: 'line'}, {id: 's', type: 'symbol'}, {id: 't', type: 'symbol'}];
+    const ids = (own: any[]) => extended({...style, layers}, {layers: own}).layers.map((l: {id: string}) => l.id).join();
+    const own = (id: string, type = 'symbol') => ({id, type: 'line', before: {type}});
+    assert.equal(ids([own('x'), own('y')]), 'a,x,y,s,t');
+    assert.equal(ids([own('x', 'heatmap')]), 'a,s,t,x');
+    // (A symbol layer of the description is no layer of the style, and one that replaces a layer of the style is.)
+    assert.equal(ids([{id: 'mine', type: 'symbol', before: 'a'}, {id: 's', type: 'circle'}, own('x')]), 'mine,a,x,s,t');
+    const area = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-10, -10], [10, -10], [10, 10], [-10, 10], [-10, -10]]]}};
+    const fill = (id: string, color: string) => ({id, type: 'fill', source: 'a', paint: {'fill-color': color}});
+    const {svg} = await renderToSVG({style: {version: 8, sources: {a: {type: 'geojson', data: area}}, layers: [fill('one', '#111111'), {id: 'c', ref: 'one', paint: {'fill-color': '#222222'}}, {id: 'two', type: 'line', source: 'a', paint: {'line-color': '#333333'}}]},
+        center: [0, 0], zoom: 2, width: 100, height: 100, attribution: false, layers: [{...fill('mine', '#444444'), before: {type: 'line'}}, {id: 'one', type: 'background', paint: {'background-color': '#555555'}}]} as any);
+    const at = ['#555555', '#222222', '#444444', '#333333'].map(c => svg.indexOf(c));
+    assert.ok(at.every((x, i) => x >= 0 && (!i || x > at[i - 1])) && !svg.includes('#111111'), at.join() + svg.slice(0, 500));
+});
+
 test('the server renders the root fields sources and layers', async () => {
     const square = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-10, -10], [10, -10], [10, 10], [-10, 10], [-10, -10]]]}};
     const {svg} = await renderToSVG({style: {version: 8, sources: {}, layers: []}, center: [0, 0], zoom: 2, width: 100, height: 100, attribution: false,

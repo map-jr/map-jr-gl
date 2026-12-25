@@ -1,6 +1,9 @@
 // The checks of GeolocateControl, the members that wrappers read, locale, FullscreenControl. test/interact.mjs runs
 // them in each renderer, on the page of the demo (see docs/development.md).
+import {readFileSync} from 'node:fs';
 import {check} from './setup.mjs';
+
+const versionOf = file => JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8')).version;
 
 export default async function compatControls({page, mode}) {
     // #4924: the links of the attribution have no underline in the compat entry (as in MapLibre GL JS), and the main API keeps its underline.
@@ -345,7 +348,7 @@ export default async function compatControls({page, mode}) {
             set(el); set(null); delete document.fullscreenElement;
             const p = mod.Point.convert([3, 4]);
             const out = {sameMap: mod.MapLibreMap === mod.Map && mod.default.MapLibreMap === mod.Map && mod.default.Point === mod.Point, before: before === undefined, map: marker._map === m, lngLat: marker._lngLat.toArray().join(),
-                controls: m._controls.map(c => c.constructor.name).join(), controlFc: m._controls.includes(fc) && !m._controls.includes(nav), version: m.version === mod.getVersion(), events: events.join(),
+                controls: m._controls.map(c => c.constructor.name).join(), controlFc: m._controls.includes(fc) && !m._controls.includes(nav), version: m.version === mod.getVersion() && [m.version, mod.libraryVersion].join(), events: events.join(),
                 point: [p.mag(), p.add({x: 1, y: 1}).x, p.sub(new mod.Point(1, 1)).y, p.mult(2).x, p.div(2).y, p.dist({x: 0, y: 0}), p.equals(p.clone()), p.round().x].join()};
             m.remove(); el.remove();
             return out;
@@ -353,6 +356,9 @@ export default async function compatControls({page, mode}) {
         check('[main] maplibre-compat: Marker._map/_lngLat, Map._controls/version, FullscreenControl events, Point and MapLibreMap exist (#254)',
             r.sameMap && r.before && r.map && r.lngLat === '3,4' && r.controlFc && r.version && r.events === 'start:true,end'
             && r.point === '5,4,3,6,2,5,true,3', JSON.stringify(r));
+        // `map.version` and `getVersion()` give the version of MapLibre GL JS that the entry follows, which plugins compare, and `libraryVersion` that of this library (#5405).
+        const versions = [versionOf('../../node_modules/maplibre-gl/package.json'), versionOf('../../package.json')].join();
+        check('[main] maplibre-compat: map.version and getVersion() are the version of the installed maplibre-gl, and libraryVersion is the version of this library (#5405)', r.version === versions, `${r.version} against ${versions}`);
     }
     if (mode === 'main') {
         // #42: the option `locale` of the compat entry names the controls and the hint of cooperativeGestures with the

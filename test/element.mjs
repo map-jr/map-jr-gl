@@ -1074,6 +1074,43 @@ try {
     check('browser: an element with start-on-visible makes its map when it is in the viewport and not before, and the property startOnVisible reads the attribute (#4743)',
         !waiting.map && !waiting.canvas && waiting.ready === 0 && waiting.property === true && started, JSON.stringify({waiting, started}));
     await page.close();
+    // A live point whose first data has its past positions (`trail`), and an update without them before the map starts: the map draws
+    // the trail through all positions (#5349). `red` counts the pixels of the trail: about 1,200 with it, and 0 without.
+    const trailCode = `window.trailOf = (() => {
+        const bus = (lng, trail) => ({bus: {type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [lng, 0]}, ...trail && {trail}}});
+        const spec = {sources: {bus: {type: 'geojson', live: {glide: 0, trail: {positions: 20}}}}, layers: [{id: 'trail', type: 'line', source: 'bus', paint: {'line-color': '#f00', 'line-width': 6}}], initialView: {center: [0, 0], zoom: 4}, attribution: false};
+        const mapStyle = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]};
+        const red = async map => {
+            for (let i = 0, n = 0; ; i++) {
+                const img = await createImageBitmap(await map.toBlob()), c = Object.assign(document.createElement('canvas'), {width: img.width, height: img.height}).getContext('2d');
+                c.drawImage(img, 0, 0);
+                const d = c.getImageData(0, 0, img.width, img.height).data;
+                n = 0;
+                for (let j = 0; j < d.length; j += 4) if (d[j] > 200 && d[j + 1] < 60) n++;
+                if (n > 1000 || i > 30) return n;
+                await new Promise(r => setTimeout(r, 100));
+            }
+        };
+        const box = top => document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;width:400px;height:200px;top:' + top + 'px'}));
+        const until = async get => { for (let i = 0; i < 200 && !get(); i++) await new Promise(r => setTimeout(r, 50)); return get(); };
+        return {first: bus(0, [[-6, 0], [-3, 0]]), next: bus(3), spec, mapStyle, red, box, until, wait: ms => new Promise(r => setTimeout(r, ms))};
+    })();`;
+    page = await open('/lazy');
+    await page.evaluate(trailCode);
+    const trails = await page.evaluate(async () => {
+        const t = window.trailOf, el = document.getElementById('a');
+        for (const name of ['map-style', 'center', 'zoom']) el.removeAttribute(name);
+        Object.assign(el, {mapStyle: t.mapStyle, ...t.spec, data: t.first});
+        await t.wait(200);
+        el.data = t.next;
+        await t.wait(200);
+        const waits = !el.map;
+        el.scrollIntoView();
+        await t.until(() => el.map?.state.get().idle);
+        return {waits, red: await t.red(el.map)};
+    });
+    check('browser: a trail that is sent before an element with start-on-visible starts is drawn (#5349)', trails.waits && trails.red > 1000, JSON.stringify(trails));
+    await page.close();
     page = await open('/two');
     await page.waitForFunction(() => window.seen.filter(e => e.name === 'map-load').length === 2, null, {timeout: 60000});
     const firstViews = await page.evaluate(() => window.seen.filter(e => e.name === 'map-viewchange').map(e => e.on).join());

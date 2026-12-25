@@ -1050,6 +1050,7 @@ export class Map {
         if (this.animations) this.sendAnimations();
         for (const source in this.livePoints) this.post({type: 'live', source, ...this.livePoints[source]});
         if (this.followed) this.post({type: 'follow', ...this.followed});
+        if (this.pins.size) this.sendPins();
         // (The padding and the height of the camera, the fonts of `addFonts` and the report of the benchmark page are set by calls; #1050.)
         if (this.centreHeld != null || this.tr.padding.some(Boolean)) { this.post({type: 'jump', padding: this.tr.padding, elevation: this.centreHeld ?? undefined}); this.jumped = this.seq; }
         if (this.fontsAdded.length) this.post({type: 'fonts', fonts: this.fontsAdded});
@@ -1305,6 +1306,8 @@ export class Map {
             }
         } else if (e.type === 'icons') {
             this.spriteNames = e.names;
+        } else if (e.type === 'places') {
+            for (const [source, id, at] of e.pins) for (const p of this.pins) if (p.source === source && p.id === id) p.fn(at);
         } else if (e.type === 'followEnd') {
             // (The event names the point whose follow ended. A follow that a newer one replaced was told by `_follow` already, #4364.)
             const f = this.followed;
@@ -2341,6 +2344,14 @@ export class Map {
         const data = this.livePoints[source]?.data as F | undefined;
         const at = (data?.type === 'FeatureCollection' ? data.features ?? [] : [data]).find(f => f?.id === id)?.geometry?.coordinates;
         return Array.isArray(at) && Number.isFinite(+at[0]) && Number.isFinite(+at[1]) ? [+at[0], +at[1]] : undefined;
+    }
+    private pins = new Set<{source: string; id: string | number; fn: (at: [number, number] | null) => void}>();
+    private sendPins() { this.post({type: 'pins', pins: [...this.pins].map(p => [p.source, p.id])}); }
+    /** @internal Calls `fn` with the place of a live point in each frame that moves it, and with `null` while the data does not have it (#5352). The result stops that. */
+    _pin(source: string, id: string | number, fn: (at: [number, number] | null) => void) {
+        const pin = {source, id, fn};
+        this.pins.add(pin); this.sendPins();
+        return () => { if (this.pins.delete(pin) && !this.removed) this.sendPins(); };
     }
     /** The live point that the camera follows (`follow`, #1870), or `null`. */
     _follow(f: {source: string; id: string | number} | null, only?: {source: string; id: string | number}) {

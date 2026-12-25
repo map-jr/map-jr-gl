@@ -232,7 +232,7 @@ adds.
 | `triggerRepaint` | `() => void` | Draws the map again in the next frame. |
 | `unproject` | `(point: {x: number; y: number} \| [number, number]) => LngLat` | Converts a point of the screen, in CSS pixels from the top left corner of the map, to a position. |
 | `updateImage` | `(name: string, image: string \| ImageData \| StyleImageInterface \| object \| CanvasImageSource) => Promise<Map>` | Replaces the pixels of an image added earlier and keeps its options. The `object` has the members `width`, `height` and `data`. |
-| `version` (read only) | `string` | The version of this library, as the member `version` of a map of MapLibre GL JS. |
+| `version` (read only) | `string` | The version of MapLibre GL JS that this entry follows, as `getVersion()` gives it. |
 | `zoomIn` | `(o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Increases the zoom level by 1, or by `zoomSnap` above 1, with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
 | `zoomOut` | `(o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Decreases the zoom level by 1, or by `zoomSnap` above 1, with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
 | `zoomTo` | `(zoom: number, o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Changes the zoom level with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
@@ -382,7 +382,7 @@ These exports work as in MapLibre GL JS:
 | `createTileMesh`, `EXTENT` | Help a custom layer to cover a tile. |
 | `Evented`, `AJAXError`, `GeolocateEvent`, `GPUInitializationError` | Classes for events and errors. |
 | `GeoJSONSource`, `VectorTileSource`, `RasterTileSource`, `RasterDEMTileSource`, `ImageSource`, `VideoSource`, `CanvasSource` | The types of sources. They work with `instanceof`. |
-| `getVersion`, `MapLibreMap` | The version, and another name of `Map`. |
+| `getVersion`, `MapLibreMap` | The version of MapLibre GL JS that the entry follows, and another name of `Map`. |
 | `prewarm`, `clearPrewarmedResources`, `setMaxParallelImageRequests`, `getMaxParallelImageRequests`, `setRTLTextPlugin`, `getRTLTextPluginStatus` | No effect. Map Jr. does not need them. |
 
 ## Exports only in Map Jr.
@@ -395,6 +395,7 @@ MapLibre GL JS does not have these exports:
 | `configure` | Sets [how the library loads](exports.md#configure). |
 | `plugin` | [Adds a plugin to a map of the main API](#plugin). |
 | `InteractionHandler` | The class of `map.dragPan` and the other gestures. |
+| `libraryVersion` | The version of Map Jr. |
 
 The default export is an object with all of these names. The entry also exports the types of MapLibre GL JS, such as
 `MapOptions`, `StyleSpecification` and `MapMouseEvent`.

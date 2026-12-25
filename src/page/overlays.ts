@@ -51,6 +51,8 @@ abstract class Overlay extends Evented {
     protected rotationAlignment = 'auto';
     protected pitchAlignment = 'auto';
     setLngLat(lngLat: LngLatLike) { this.lngLat = toLngLat(lngLat); this.update(); return this; }
+    /** @internal Takes the element off the page until the next `setLngLat` (a live point that left the data, #5352). */
+    _hide() { this.lngLat = undefined; this.el.remove(); }
     /** The map position. Before `setLngLat`, it is `undefined`, although the type says `LngLat`, as in MapLibre GL JS. */
     getLngLat(): LngLat { return (this.lngLat ? lngLat(this.lngLat[0], this.lngLat[1]) : undefined) as LngLat; }
     /** Applies the map's `locale` to the labels that the overlay made itself (the elements exist before the map does). */

@@ -16,7 +16,7 @@ import {type SVGParts, type SVGScene, HILLSHADE, svgParts, joinSVG, cleanCredits
 import type {DemEncoding} from './tiles/elevation.ts';
 import {type Shared, mergeSchemes, sharedFetch} from './server/schemes.ts';
 import {fontFaceRules} from './server/font-face.ts';
-import {fontFaces, splitFontKey, startsGeneric, type FontFaces, type FontSource} from './style/resolve.ts';
+import {derefLayers, fontFaces, splitFontKey, startsGeneric, type FontFaces, type FontSource} from './style/resolve.ts';
 import {imageCredits} from './server/image-credits.ts';
 import {controlsParts, darkScope, textKey} from './server/server-controls.ts';
 import {ATTRIBUTES, VIEW_FIELDS, attributeOf, readAttribute} from './page/element-attributes.ts';
@@ -614,7 +614,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     }
     // The same check and text as the map (E654, as E539 of the map); without it a style with no list "layers" fails with a TypeError.
     if (!Array.isArray((given as any)?.layers)) throw new Error('[map-jr-gl] E654 The style has no list "layers". Give a style object with "version", "sources" and "layers", or its URL.');
-    let full: any = withData(adds ? extended(given, o) : given, o.data, true, (id, type) => { throw dataTypeError(id, type); });
+    let full: any = withData(adds ? extended({...given as any, layers: derefLayers((given as any).layers)}, o) : given, o.data, true, (id, type) => { throw dataTypeError(id, type); });
     // The projection of the description (`renderFirstView`) takes the place of that of the style, for the cut of the GeoJSON too, as in the map.
     const overProjection = (o as FirstViewOptionsBase).projection;
     if (overProjection?.type != null) full = {...full, projection: overProjection};
