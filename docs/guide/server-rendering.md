@@ -122,8 +122,8 @@ The map starts with the view that the image shows. With `bounds` in `initialView
 container. With `center` and `zoom`, a smaller container shows the middle of the image. A larger container enlarges the
 image, so the map starts at a higher zoom level. To keep your zoom level, set the size of the largest container.
 
-A map with `view` always starts at your zoom level. The zoom level of the enlarged image is
-[`state.firstViewZoom`](../reference/state.md#mapstate).
+A map with `view` starts at your zoom level instead. To start at the zoom level of the enlarged image, set the `zoom` of
+`view` to [`state.firstViewZoom`](../reference/state.md#mapstate) before the map has loaded.
 
 ## Show controls and dark mode in the image
 

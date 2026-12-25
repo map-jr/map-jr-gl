@@ -667,7 +667,7 @@ export interface MapState {
     /** The thread that renders the map, or `undefined` until `loaded` is `true`. It changes from `'worker'` to `'main'` at the next `idle` when the map moves to the main thread after `load` (after a lost WebGL context, or when the worker stops drawing). */
     renderer: 'worker' | 'main' | undefined;
     /**
-     * The zoom level at which the map shows the same as the image from the server, for a map with `view`. It is `undefined` without an image, and with `initialView`, where the map starts at this zoom level.
+     * The zoom level at which a map with `view` matches the image from the server. It is `undefined` without an image, and with `initialView`, where the map starts at this zoom level.
      */
     firstViewZoom: number | undefined;
     /** The color scheme of the controls: `colorScheme` of the description, with `'auto'` resolved. */
