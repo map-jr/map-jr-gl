@@ -848,7 +848,8 @@ export class Map {
             this.restyle(true);
             this.atRest = this.eased ? undefined : this.seq;
             this.resumeEase();
-            await this.imagesAgain();
+            // (An image that does not finish loading ends the wait after 5 s, and it is stored if it loads later, #5075.)
+            await Promise.race([this.imagesAgain(), new Promise(r => setTimeout(r, 5000))]);
             for (const p of asked) if (p.sent && [...this.pending.values()].includes(p)) this.post(p.sent);
             if (!quiet) this.contextRestored();
             if (__DEV__) this.note('restart() ended', {renderer: this.renderer, drew: this.drew});
