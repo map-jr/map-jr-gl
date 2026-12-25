@@ -691,8 +691,13 @@ export class Map {
         // reprojects Mercator tiles and has a `definition`, from which the engine worker makes the converter.)
         const own = this.mainOnly();
         if (!ports.length || own) { engineWorker?.terminate(); engineWorker = null; if (typeof own == 'string' && ports.length) this.fellBack(own); }
+        let off!: OffscreenCanvas;
+        if (engineWorker) try {
+            off = this.canvas.transferControlToOffscreen();
+            this.canvas.getContext = () => { throw new Error(`[map-jr-gl] E5392 getContext(): the map draws in a worker, so its canvas has no context for this page. Pass renderer: 'main' to the map.`); };
+        } catch { engineWorker.terminate(); engineWorker = null; } // (A plugin has the context of the canvas already: the engine draws here, with that context, #5392.)
         if (engineWorker) {
-            const off = this.canvas.transferControlToOffscreen(), w = engineWorker;
+            const w = engineWorker;
             // (The scripts of `importScriptInWorkers` run in the engine worker too, before the style: they set the projection handler.)
             poolStarts.f?.([w], partUrls(o));
             this.workers.push(w);

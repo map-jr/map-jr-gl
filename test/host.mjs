@@ -6747,6 +6747,34 @@ for (const renderer of renderers) {
             plugins.placed && JSON.stringify(plugins.defaults) === '{"hooks":3,"same":true,"glyphErrors":true,"compact":false}' && plugins.kept === 'add function,start function' && plugins.removed === 'add function,start function,remove'
             && plugins.ended === 'add function,start function,remove,stop' && plugins.refused.startsWith('[map-jr-gl] E267 plugins:') && plugins.other === 'undefined', JSON.stringify(plugins));
 
+        // A plugin that asks the canvas for its WebGL context, as deck.gl does with `interleaved: true` (#5392). In the main API it
+        // has the context before the engine starts, and the map draws with that context on this thread. On a map that draws in a
+        // worker, the error names `renderer: 'main'`.
+        if (renderer === 'worker') {
+            const context = await page.evaluate(async () => {
+                const lib = await import('/dist/map-jr-gl.dev.js'), {Map, plugin} = await import('/dist/map-jr-gl-maplibre-compat.dev.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+                const div = () => document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+                const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#0a0'}}]}, a = div(), b = div(), errors = [];
+                let gl;
+                const ctrl = {onAdd(m) { gl = m.getCanvas().getContext('webgl2'); return document.createElement('div'); }, onRemove() {}};
+                const host = lib.createMap(a, {style, attribution: false, onError: e => errors.push(e.message), plugins: [plugin(ctrl)]});
+                await Promise.race([host.once('load'), wait(8000)]);
+                const main = {loaded: host.state.get().loaded, renderer: host.state.get().renderer, same: !!gl && host._map.getCanvas().getContext('webgl2') === gl, errors};
+                host.destroy(); a.remove();
+                const m = new Map({container: b, style, attributionControl: false});
+                await new Promise(r => m.once('load', r));
+                let said = '';
+                try { m.addControl(ctrl); } catch (e) { said = e.message; }
+                const compat = {renderer: m.renderer, said};
+                m.remove(); b.remove();
+                return {main, compat};
+            });
+            check(`[${renderer}] a plugin that takes the WebGL context of the canvas: the main API draws on the main thread with it (#5392)`,
+                context.main.loaded && context.main.renderer === 'main' && context.main.same && context.main.errors.length === 0, JSON.stringify(context.main));
+            check(`[${renderer}] getContext() of the canvas of a map in a worker throws an error that names renderer: 'main' (#5392)`,
+                context.compat.renderer !== 'worker' || context.compat.said.startsWith('[map-jr-gl] E5392 ') && context.compat.said.includes("renderer: 'main'"), JSON.stringify(context.compat));
+        }
+
         // A new size of the container changes `state.moving` and `state.idle` of a map with plugins as it does for a map
         // without plugins (no `movestart` and `moveend` of the compat entry), and the plugin still hears `resize` (#267).
         // (Only a `resize` after the new width counts: the first size of the container also fires one, before or after the
