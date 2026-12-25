@@ -354,7 +354,7 @@ export class Transform {
      */
     elevation = 0;
     /** The height of the ground near the map center in meters: `elevation`, unless the center has a height of its own. */
-    get ground() { const r = this.groundRange; return !this.heightAt ? 0 : r ? clamp(this.elevation, r[0], r[1]) : this.elevation; }
+    get ground() { const r = this.groundRange; return r ? clamp(this.elevation, r[0], r[1]) : this.heightAt ? this.elevation : 0; }
     /**
      * The height of the ground above the map center in pixels without 3D terrain: 0, or below the center when the
      * center has a height of its own (`setCenterElevation`), since the ground is then at sea level.
@@ -578,7 +578,7 @@ export class Transform {
     mercToScreen(mx: number, my: number): [number, number] {
         const z = this.heightAt ? (this.heightAt(mx, my) - this.elevation) * this.pixelsPerMetre : this.flatZ;
         const ws = this.worldSize, flat = this.view((mx - this.mx) * ws, (my - this.my) * ws, z);
-        if (this.globeness) { const [x, y] = this.globe!.toScreen(this, mx, my, this.heightAt ? this.heightAt(mx, my) : 0, flat); return [x, y]; }
+        if (this.globeness) { const [x, y] = this.globe!.toScreen(this, mx, my, this.heightAt ? this.heightAt(mx, my) : this.ground, flat); return [x, y]; }
         return [flat[0], flat[1]];
     }
 
@@ -701,7 +701,7 @@ export class Transform {
     unproject(px: number, py: number, exact = false): [number, number] {
         // On the globe the latitude comes from the sphere, so that a point of a polar cap is past 85.05° (#703).
         // With 3D terrain, the point is on the ground at its height (as MapLibre's screenTerrainPointToMercatorCoordinate).
-        if (this.globeness) return this.globe!.toLngLat(this, px, py, this.heightAt ? this.groundHeight(px, py) : 0);
+        if (this.globeness) return this.globe!.toLngLat(this, px, py, this.heightAt ? this.groundHeight(px, py) : this.ground);
         const flat = exact && !this.globeness && (!this.heightAt || (this.pitch <= 90 && this.rolled(px - this.cx, py - this.cy, true)[1] < -this.horizon()));
         const [mx, my] = flat ? this.screenToMerc(px, py, this.flatZ, true) : this.screenToGround(px, py);
         return this.toLngLat(mx, flat ? my : clamp(my, 0, 1));
