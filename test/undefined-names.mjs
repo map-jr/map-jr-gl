@@ -23,7 +23,7 @@ const globals = new Set([
     ...Object.getOwnPropertyNames(globalThis).filter(n => !['process', 'Buffer', 'global', 'setImmediate', 'clearImmediate'].includes(n)),
     'window', 'document', 'location', 'history', 'localStorage', 'sessionStorage', 'customElements', 'HTMLElement', 'Element', 'Node',
     'requestAnimationFrame', 'cancelAnimationFrame', 'matchMedia', 'getComputedStyle', 'alert', 'innerWidth', 'innerHeight',
-    'devicePixelRatio', 'Image', 'Option', 'Audio', 'ResizeObserver', 'IntersectionObserver', 'MutationObserver', 'HTMLCanvasElement', 'OffscreenCanvas', 'Worker',
+    'devicePixelRatio', 'Image', 'Option', 'Audio', 'ResizeObserver', 'IntersectionObserver', 'MutationObserver', 'DOMParser', 'HTMLCanvasElement', 'OffscreenCanvas', 'Worker',
 ]);
 
 /** The names that a module uses and neither declares nor imports, and that are not in `known`. */
