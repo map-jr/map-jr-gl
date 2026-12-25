@@ -14089,6 +14089,20 @@ for (const renderer of renderers) {
         });
         check(`[${renderer}] moveTo() to the view that the map has fires movestart and moveend, so once('moveend') resolves (#5321)`,
             Object.values(same).every(o => o.ended && o.events === 'movestart,moveend' && !o.moving && o.waited && !o.update), JSON.stringify(same));
+        const eased = await page.evaluate(async () => {
+            const out = {}, easing = t => t < 1 ? 0 : 1;
+            for (const [name, more] of [['ease', {}], ['fly', {fly: true}]]) {
+                const host = await s.make();
+                host.moveTo({center: [30, 20], zoom: 5, duration: 2500, easing, ...more});
+                await new Promise(r => setTimeout(r, 350));
+                const during = host.state.get().view.center[0], moving = host.state.get().moving;
+                await host.once('moveend');
+                out[name] = {during, moving, after: host.state.get().view.center[0]};
+            }
+            return out;
+        });
+        check(`[${renderer}] moveTo() takes an easing function, also with fly (#5321)`,
+            Object.values(eased).every(o => o.moving && Math.abs(o.during - 10) < 0.01 && Math.abs(o.after - 30) < 0.01), JSON.stringify(eased));
         const credits = await page.evaluate(async () => {
             const text = 'OpenFreeMap © OpenMapTiles Data from OpenStreetMap and more partners of the data', out = {};
             await s.make({attribution: {compact: true, customAttribution: text}, controls: [s.controls.navigation({position: 'bottom-left'})]});

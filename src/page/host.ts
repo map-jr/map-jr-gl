@@ -161,7 +161,7 @@ import type {LayerAnimation} from '../style/style.ts';
  * animation: the camera moves as `moveTo` would, aims in each frame at the place where the point is drawn, and then holds
  * the point. Without `duration` and `fly` the camera jumps to the point.
  */
-export interface FollowInput extends Omit<MoveToOptions, 'center' | 'bounds' | 'fitPadding' | 'fitMaxZoom'> {
+export interface FollowInput extends Omit<MoveToOptions, 'center' | 'bounds' | 'fitPadding' | 'fitMaxZoom' | 'easing'> {
     /** The id of a GeoJSON source with the option `live`. */
     source: string;
     /** The `id` of the feature in the data of the source. */
@@ -248,6 +248,11 @@ export interface MoveToOptions extends InitialView {
      * @default false
      */
     preload?: number | boolean;
+    /**
+     * How the speed changes during the animation: a function from the time (0 to 1) to the progress (0 to 1).
+     * @default starts and ends slowly
+     */
+    easing?: (time: number) => number;
 }
 /** Where the pointer is over the map: `point` in CSS pixels from the top left corner of the map, `lngLat` as `[lng, lat]`. */
 export interface PointerPosition {
