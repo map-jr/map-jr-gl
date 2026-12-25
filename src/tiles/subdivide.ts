@@ -95,7 +95,7 @@ export function cutFill(features: {coords: ArrayLike<number>; holes: number[]}[]
             for (let t = 0; t < tris.length; t += 3) {
                 // (Past CUT_VERTICES, the triangles that are left are only clipped to the tile, and not cut into the cells: a long
                 // thin polygon of 25,600 points made 547,510 vertices in 4.7 s; #4069.)
-                if (pos.length > CUT_VERTICES * 2 && lines.length > 4) lines = sides([0, EXTENT]);
+                if (pos.length > CUT_VERTICES * 2 && lines.length > (over ? 4 : 2)) lines = sides([0, EXTENT]);
                 const tri = [tris[t], tris[t + 1], tris[t + 2]].flatMap(i => [coords[i * 2], coords[i * 2 + 1]]);
                 const xs = [tri[0], tri[2], tri[4]], ys = [tri[1], tri[3], tri[5]];
                 const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
