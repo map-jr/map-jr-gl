@@ -12097,40 +12097,48 @@ for (const status of [404, 403, 503]) {
     } catch (e) { check('the test of a raster-dem tile that cannot be decoded was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
-// A tile worker without OffscreenCanvas (WebKit on Windows) decodes PNG and lossless WebP elevation tiles itself (#4992), so
-// PNG tiles give no error there. A JPEG tile still cannot be decoded there (#4994): every tile fails with one message, which
-// the map reports once for the source (#3784, #5004), and each tile is requested once (#2109). Only a browser without OffscreenCanvas shows it (`NO_OFFSCREENCANVAS=1`).
+// A tile worker without OffscreenCanvas (WebKit on Windows) decodes PNG and lossless WebP elevation tiles itself (#4992), and asks
+// the page for the pixels of the other formats, such as JPEG and lossy WebP (#4994): the tiles draw with no error, and each is
+// requested once. A color-relief layer paints the height of the tiles, 640 m, in red, and heights that are far from it in blue.
+// Only a browser without OffscreenCanvas shows it (`NO_OFFSCREENCANVAS=1`).
 {
-    const JPEG_1X1 = '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=';
-    const names = ['a tile worker without OffscreenCanvas decodes PNG elevation tiles with no error (#4992)', 'a tile worker without OffscreenCanvas gives one E2106 for all the JPEG elevation tiles of a source, each requested once (#3784, #5004)'];
+    const types = ['png', 'jpeg', 'webp'], name = type => `a tile worker without OffscreenCanvas draws elevation tiles in ${type === 'webp' ? 'lossy WebP' : type.toUpperCase()} with no error, each requested once (#4992, #4994)`;
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
     try {
         await page.goto(`${origin}/bench`);
         const noDecoding = !await inWorker(page, 'typeof OffscreenCanvas !== "undefined" && typeof createImageBitmap !== "undefined"');
-        if (noDecoding) {
-            for (const [i, jpeg] of [false, true].entries()) {
-                const seen = new Map(), prefix = `/dem-3784-${i}/`;
-                await page.route(`**${prefix}**`, route => {
-                    const u = route.request().url();
-                    seen.set(u, (seen.get(u) ?? 0) + 1);
-                    return route.fulfill(jpeg ? {status: 200, contentType: 'image/jpeg', body: Buffer.from(JPEG_1X1, 'base64')} : {status: 200, contentType: 'image/png', body: solidPNG(256, [1, 134, 160])});
-                });
-                const errors = await page.evaluate(async prefix => {
-                    const lib = await import('/dist/map-jr-gl.js'), errors = [];
-                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:800px;height:500px'}));
-                    const m = lib.createMap(el, {style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [`${location.origin}${prefix}{z}/{x}/{y}.png`], tileSize: 256}}, layers: [{id: 'h', type: 'hillshade', source: 'dem'}]},
-                        view: {center: [0, 0], zoom: 4}, attribution: false, onError: (e, info) => errors.push({source: info.sourceId, message: e.message})});
-                    await new Promise(r => setTimeout(r, 4000));
-                    m.destroy();
-                    document.body.removeChild(el);
-                    return errors;
-                }, prefix);
-                const most = seen.size ? Math.max(...seen.values()) : 0;
-                check(names[i], jpeg
-                    ? seen.size > 1 && most === 1 && errors.length === 1 && errors[0].source === 'dem' && errors[0].message.startsWith('[map-jr-gl] E2106 https://map-jr.org/e/2106 source="dem"')
-                    : seen.size > 1 && errors.length === 0, JSON.stringify({tiles: seen.size, most, errors: errors.slice(0, 2)}));
-            }
-        } else for (const name of names) skip(name, 'OffscreenCanvas exists in workers');
+        for (const type of types) {
+            if (!noDecoding) { skip(name(type), 'OffscreenCanvas exists in workers'); continue; }
+            const [made, body] = await page.evaluate(type => {
+                const c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
+                g.fillStyle = 'rgb(130,128,128)'; g.fillRect(0, 0, 256, 256);
+                const url = c.toDataURL('image/' + type, 0.7);
+                return [url.slice(5, url.indexOf(';')), url.slice(url.indexOf(',') + 1)];
+            }, type);
+            if (made !== 'image/' + type) { skip(name(type), `the canvas of ${browserName} writes no ${type}`); continue; }
+            const seen = new Map(), prefix = `/dem-4994-${type}/`;
+            await page.route(`**${prefix}**`, route => {
+                const u = route.request().url();
+                seen.set(u, (seen.get(u) ?? 0) + 1);
+                return route.fulfill({status: 200, contentType: made, body: Buffer.from(body, 'base64')});
+            });
+            const got = await page.evaluate(async prefix => {
+                const lib = await import('/dist/map-jr-gl.js'), errors = [];
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:800px;height:500px'}));
+                const m = lib.createMap(el, {style: {version: 8, sources: {dem: {type: 'raster-dem', encoding: 'terrarium', tiles: [`${location.origin}${prefix}{z}/{x}/{y}`], tileSize: 256}},
+                    layers: [{id: 'h', type: 'color-relief', source: 'dem', paint: {'color-relief-color': ['interpolate', ['linear'], ['elevation'], -9000, '#00f', -3000, '#f00', 3000, '#f00', 9000, '#00f']}}]},
+                    view: {center: [0, 0], zoom: 4}, attribution: false, onError: (e, info) => errors.push({source: info.sourceId, message: e.message})});
+                for (const end = Date.now() + 15000; Date.now() < end && !(m.state.get().loaded && m.state.get().idle);) await new Promise(r => setTimeout(r, 50));
+                const b = await createImageBitmap(await m.toBlob()), g = Object.assign(document.createElement('canvas'), {width: b.width, height: b.height}).getContext('2d');
+                g.drawImage(b, 0, 0);
+                const color = [...g.getImageData(b.width / 2 + 9, b.height / 2 + 9, 1, 1).data].join();
+                await new Promise(r => setTimeout(r, 1500));
+                m.destroy(); el.remove();
+                return {errors, color};
+            }, prefix);
+            const most = seen.size ? Math.max(...seen.values()) : 0;
+            check(name(type), seen.size > 1 && most === 1 && !got.errors.length && got.color === '255,0,0,255', JSON.stringify({tiles: seen.size, most, color: got.color, errors: got.errors.slice(0, 2)}));
+        }
     } catch (e) { check('the test of the elevation tiles of a worker without OffscreenCanvas was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }

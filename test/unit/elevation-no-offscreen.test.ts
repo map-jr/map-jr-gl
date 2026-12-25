@@ -51,3 +51,16 @@ test('elevation tile without OffscreenCanvas: an image that cannot be decoded gi
     assert.ok(e instanceof Error, 'no error');
     assert.ok(finalFailure(e), 'the engine would request the tile again');
 }));
+
+test('elevation tile without OffscreenCanvas: the page gives the pixels of a format that the worker cannot read (#4994)', () => withoutOffscreenCanvas(async () => {
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0]), asked: Uint8Array[] = [];
+    const b = new TileBuilder(answer(jpeg));
+    b.onPage = (bytes: Uint8Array) => { asked.push(bytes); return Promise.resolve({width: 2, height: 2, data: new Uint8Array(Array.from({length: 4}, () => [128, 144, 128, 255]).flat())}); };
+    const t = await b.loadElevation({id: 1, url: 'https://x.test/0/0/0.jpg', encoding: 'terrarium'});
+    assert.ok(t, 'no tile');
+    assert.deepEqual([t.lo, t.hi, asked.length], [144.5, 144.5, 1]);
+    assert.deepEqual([...asked[0]], [...jpeg]);
+    b.onPage = () => Promise.reject(new Error('not an image'));
+    const e = await b.loadElevation({id: 2, url: 'https://x.test/0/0/1.jpg', encoding: 'terrarium'}).catch((e: Error) => e);
+    assert.ok(finalFailure(e as Error), 'the engine would request the tile again');
+}));
