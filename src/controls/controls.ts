@@ -68,7 +68,7 @@ div:where(.map-jr-ctrl-bottom-right){bottom:0;right:0;align-items:flex-end;flex-
 :where(.map-jr-unavailable){position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:1em;text-align:center;font:14px/1.4 system-ui,sans-serif;color:#555;background:#f2f2f2}
 .map-jr-pseudo-fullscreen{position:fixed!important;width:100%!important;height:100%!important;top:0!important;left:0!important;z-index:99999}
 :where(.map-jr-ctrl-attrib){background:var(--map-attribution-background,rgba(255,255,255,.75));color:var(--map-control-color,#333);border-top-left-radius:4px;overflow-wrap:anywhere}
-div:where(.map-jr-ctrl-attrib){font-size:12px;line-height:1.4;padding:2px 6px;padding-right:max(6px,env(safe-area-inset-right))}
+div:where(.map-jr-ctrl-attrib){box-sizing:border-box;font-size:12px;line-height:1.4;padding:2px 6px;padding-right:max(6px,env(safe-area-inset-right))}
 .map-jr-ctrl-attrib a{color:inherit;text-decoration:none}.map-jr-ctrl-attrib a:hover{text-decoration:underline}
 div:where(.map-jr-ctrl-attrib.map-jr-compact){display:flex;align-items:center;min-height:28px;padding:0 28px 0 0;margin:0 max(10px,env(safe-area-inset-right)) 10px 0}
 :where(.map-jr-ctrl-attrib.map-jr-compact){border-radius:14px;background:var(--map-control-background,#fff);box-shadow:0 0 0 1.5px rgba(0,0,0,.12)}

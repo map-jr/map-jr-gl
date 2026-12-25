@@ -14089,6 +14089,16 @@ for (const renderer of renderers) {
         });
         check(`[${renderer}] moveTo() to the view that the map has fires movestart and moveend, so once('moveend') resolves (#5321)`,
             Object.values(same).every(o => o.ended && o.events === 'movestart,moveend' && !o.moving && o.waited && !o.update), JSON.stringify(same));
+        const credits = await page.evaluate(async () => {
+            const text = 'OpenFreeMap © OpenMapTiles Data from OpenStreetMap and more partners of the data', out = {};
+            await s.make({attribution: {compact: true, customAttribution: text}, controls: [s.controls.navigation({position: 'bottom-left'})]});
+            await new Promise(r => setTimeout(r, 200));
+            const el = s.host.container, credit = el.querySelector('.map-jr-ctrl-attrib'), compass = [...el.querySelectorAll('.map-jr-ctrl-bottom-left button')].map(b => b.getBoundingClientRect()).sort((a, b) => b.bottom - a.bottom)[0];
+            if (!credit.classList.contains('map-jr-compact-show')) credit.querySelector('button').click();
+            const box = credit.getBoundingClientRect();
+            return {open: credit.classList.contains('map-jr-compact-show'), left: box.left, right: compass.right, text: credit.innerText.includes('partners')};
+        });
+        check(`[${renderer}] the open credits of a narrow map end beside the controls of the bottom left corner (#5321)`, credits.open && credits.text && credits.left >= credits.right, JSON.stringify(credits));
     } catch (e) { check(`[${renderer}] the checks of a story map were completed (#5321)`, false, String(e.message).split('\n')[0]); }
     finally { await phone.close(); }
 }
