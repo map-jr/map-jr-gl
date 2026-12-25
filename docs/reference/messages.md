@@ -1080,14 +1080,14 @@ setSourceTileLodParams: there is no source "<sourceId>". Add the source first, o
 The option pixelRatio is <ratio>. Give a number above 0, or leave it out to follow devicePixelRatio.
 ```
 
-## E5321
+## E45321
 
 `Error` `Both entries`
 
 `Production build`
 
 ```text
-[map-jr-gl] E5321 https://map-jr.org/e/5321 code=…
+[map-jr-gl] E45321 https://map-jr.org/e/5321 code=…
 ```
 
 `Development build`
