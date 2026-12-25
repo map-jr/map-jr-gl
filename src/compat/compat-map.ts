@@ -135,6 +135,20 @@ const skyProperty = /^(?:(sky|horizon|fog|space)-color|(?:fog-ground|horizon-fog
 // compiler to the page script (9.8 KB). The keywords and the syntaxes that MapLibre GL JS does not read are refused first.
 const isColor = (v: unknown) => typeof v == 'string' && /^\s*(#[\da-f]+|[a-z]+|(rgba?|hsla?|oklab|oklch|color)\(.*\))\s*$/i.test(v)
     && !/text$|^\s*(accent|active|appworkspace|background|button|canvas|currentcolor|field|highlight|inactive|info|inherit|initial|mark|menu|revert|scrollbar|selecteditem|threed|unset|window)/i.test(v) && CSS.supports('color', v);
+// The properties of `light`. Group 1 is set for a property that has a transition, and group 2 for the transition.
+const lightProperty = /^(?:anchor|(position|color|ambient-color|intensity|(?:ambient|shadow)-intensity)(-transition)?)$/;
+// Whether the property `k` of the light takes `v`, as in MapLibre GL JS. (An expression is not checked further, except
+// the array in `["literal", …]` for the position, whose length counts.)
+const isLight = (k: string, v: any): boolean => {
+    if (Array.isArray(v) && typeof v[0] == 'string' && /^([a-z]|[-+*\/%^]$)/.test(v[0])) return k != 'position' || v[0] != 'literal' || isLight(k, v[1]);
+    // (A function of the zoom. One with a `property` would read a feature.)
+    if (v && typeof v == 'object' && !Array.isArray(v)) return v.property === undefined && Array.isArray(v.stops) && v.stops.every((stop: any) => isLight(k, stop?.[1]));
+    if (k == 'anchor') return v === 'map' || v === 'viewport';
+    if (k == 'position') return Array.isArray(v) && v.length == 3 && v.every(n => typeof n == 'number' && !Number.isNaN(n));
+    return k.endsWith('color') ? isColor(v) : typeof v == 'number' && v >= 0 && v <= 1;
+};
+const isTransition = (v: unknown) => !!v && typeof v == 'object' && !Array.isArray(v)
+    && Object.entries(v).every(([k, n]) => (k == 'duration' || k == 'delay') && (n === undefined || typeof n == 'number' && n >= 0));
 /** The fields that a camera method copies onto the events of its move, as `eventData` in MapLibre GL JS. */
 type EventData = Record<string, unknown>;
 type XY = {x: number; y: number};
@@ -236,9 +250,18 @@ export class Map extends CoreMap {
     }
     /** Sets the light on buildings: its anchor, position (distance, azimuth, polar angle), color and intensity, and the color and intensity of the ambient light. */
     setLight(light: {anchor?: 'map' | 'viewport'; position?: [number, number, number]; color?: string; intensity?: number; 'ambient-color'?: string; 'ambient-intensity'?: number}) {
-        // As in MapLibre GL JS, one property without a value refuses the whole call (#5240).
-        const unset = light && (Object.keys(light) as (keyof typeof light)[]).find(k => light[k] == null);
+        // As in MapLibre GL JS, a call that only repeats values of the light changes nothing and is not checked.
+        const drawn: Record<string, unknown> = this.getLight(), keys = Object.keys(light || {}) as (keyof typeof light)[];
+        if (keys.every(k => JSON.stringify(light[k]) === JSON.stringify(drawn[k]))) return this;
+        if (typeof light != 'object' || Array.isArray(light)) return this.refused('E15304 setLight(): the light is not an object. Pass an object such as {"intensity": 0.3}.');
+        // As in MapLibre GL JS, one property without a value (#5240) or with a wrong one (#5304) refuses the whole call.
+        const unset = keys.find(k => light[k] == null);
         if (unset) return this.refused(`E5240 setLight(): "${unset}" has no value. Leave the property out, or give it a value.`);
+        const wrong = keys.find(k => {
+            const found = lightProperty.exec(k);
+            return !found || !(found[2] ? isTransition(light[k]) : isLight(k, light[k]));
+        });
+        if (wrong !== undefined) return this.refused(`E5304 setLight(): "${wrong}" is not a property of the light, or does not take this value. "anchor" is "map" or "viewport", "position" is three numbers, a property that ends in "color" takes a color, and one that ends in "intensity" takes a number from 0 to 1.`);
         return this.editStyle(s => { s.light = {...s.light, ...light}; });
     }
     // MapLibre GL JS draws each value of the light that a call or a new style with `diff` gave until another replaces it, also
