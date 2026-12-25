@@ -2360,7 +2360,7 @@ The map could not copy data to its workers (<message>). Pass plain objects (toRa
 `Development build`
 
 ```text
-GeolocateControl: the code of trackUserLocation could not be loaded. Check that the files of the library are served.
+GeolocateControl: the code of the control could not be loaded. Check that the files of the library are served.
 ```
 
 ## E3243
