@@ -156,7 +156,7 @@ export default async function compatControls({page, mode}) {
             return errors;
         });
         check('[main] geolocate() of the main API: a denied location goes to onError (#5456), with the error of the browser as its cause, and never with an empty message (#5321)',
-            denied.length === 2 && denied[0].join() === 'denied,1' && /^\[map-jr-gl\] E45321 /.test(denied[1][0]) && denied[1][1] === 2, JSON.stringify(denied));
+            denied.length === 2 && denied[0].join() === 'denied,1' && /^\[map-jr-gl\] E55321 /.test(denied[1][0]) && denied[1][1] === 2, JSON.stringify(denied));
         // Without `trackUserLocation`, the position of a click shows the dot and the accuracy circle, as in MapLibre GL JS (#5446).
         const once = {};
         for (const lib of ['ml', 'jr']) once[lib] = await page.evaluate(async lib => {
