@@ -8,3 +8,9 @@ test('browser constructors are defined and an unknown name is not', () => {
     assert.deepEqual(undefinedNames('a.js', 'const o = new Option("a", "b"); new Image(); new Audio();'), []);
     assert.deepEqual(undefinedNames('a.js', 'new Optoin();'), ['Optoin is not defined']);
 });
+
+test('the name of a function or class expression is defined inside it, and not outside (#5422)', () => {
+    assert.deepEqual(undefinedNames('a.js', 'const f = function turn() { requestAnimationFrame(turn); }; f();'), []);
+    assert.deepEqual(undefinedNames('a.js', 'const c = class Pin { copy() { return new Pin(); } }; new c();'), []);
+    assert.deepEqual(undefinedNames('a.js', 'const f = function turn() {}; f(); turn();'), ['turn is not defined']);
+});
