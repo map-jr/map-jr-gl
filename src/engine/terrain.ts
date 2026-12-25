@@ -6,7 +6,7 @@
 // every file (scripts/private-names.mjs).
 import {EXTENT, TILE_SIZE, clamp, demLevel, latFromMerc, lngFromMerc, touches, type HeightGrid, type TileID} from '../geo/geo.ts';
 import {EngineTransform as Transform} from '../geo/engine-transform.ts';
-import {SHADERS, VS_COMMON, opaque, skyValues, type GLTile, type Scene, type TerrainTile} from './gl.ts';
+import {SHADERS, VS_COMMON, type GLTile, type Scene, type TerrainTile} from './gl.ts';
 import {renderItems, type RenderItem} from '../labels/placement.ts';
 import type {CompiledLayer} from '../style/style.ts';
 
@@ -15,24 +15,42 @@ import type {CompiledLayer} from '../style/style.ts';
 // `u_part` picks the part of the picture to show: all of it, or the tile's share of an ancestor's while its own is drawn.
 // On the globe the mesh is put on the sphere as buildings are (toClip3D), and the far side is hidden by horizonSide.
 export const TERRAIN_SHADERS: [string, string] = [`${VS_COMMON} uniform float u_skirt; uniform float u_exag;
-layout(location=0) in vec3 a_pos; layout(location=1) in float a_height; uniform vec3 u_part; uniform vec2 u_fogRange; out vec2 v_uv; out float v_fog; out float v_side;
+layout(location=0) in vec3 a_pos; layout(location=1) in float a_height; uniform vec3 u_part; out vec2 v_uv; out float v_side;
+#ifdef GLOBE
+uniform vec4 u_cam; out vec2 v_at;
+#endif
 void main() { vec2 p = u_part.xy + clamp(a_pos.xy, 0.0, 1.0) * u_part.z, t = a_pos.xy * ${EXTENT}.0; v_uv = vec2(p.x, 1.0 - p.y); v_side = horizonSide(t); gl_Position = toClip3D(t, a_height * u_exag - a_pos.z * u_skirt);
-  float w = gl_Position.w; v_fog = clamp(u_fogRange.y * (w - u_fogRange.x) / ((u_fogRange.y - u_fogRange.x) * w), 0.0, 1.0); }`, `
+  // (The distances for the fog: along the view in Mercator, and on the globe from the camera, in radii. A flat projection has no fog.)
+#ifdef SPHERE
+  v_at = vec2((u_matrix * vec4(unpole(t), a_height * u_exag, 1.0)).w, distance(toSphere(t) * (1.0 + a_height * u_exag / 6371008.8), u_cam.xyz));
+#elif defined(GLOBE)
+  v_at = vec2(1.0);
+#endif
+}`, `
 uniform sampler2D u_drape; in vec2 v_uv; in float v_side; out vec4 o;
-// Fog (the sky of the style, as in MapLibre GL JS): v_fog is the depth of MapLibre's fog matrix, 0 at its near and 1 at its far plane. u_fog has
-// fog-ground-blend, horizon-fog-blend and the opacity of the fog (from the pitch); u_fogColor and u_horizonColor are opaque.
-uniform vec3 u_fog; uniform vec4 u_fogColor; uniform vec4 u_horizonColor; in float v_fog;
+// The fog of the sky of the style, with the uniforms and the formula of FOG in sky.ts. The mesh draws it with the ground, in one pass.
+uniform vec3 u_fog; uniform vec4 u_fogRange; uniform vec4 u_fogColor; uniform vec4 u_horizonColor;
+#ifdef GLOBE
+uniform float u_globeness; in vec2 v_at;
+#endif
+float at(vec2 r, float i) { return r.y / (r.y - r.x) * (1.0 - r.x * i); }
 void main() {
 #ifdef GLOBE
   if (v_side < 0.0) discard;
 #endif
   o = texture(u_drape, v_uv);
-  float f = max(v_fog - u_fog.x, 0.0) / (1.0 - u_fog.x), k = f * f * u_fog.z;
+  if (u_fog.z <= 0.0) return;
+#ifdef GLOBE
+  float f = at(u_fogRange.zw, 1.0 / v_at.y);
+  if (u_globeness < 1.0) f = mix(at(u_fogRange.xy, 1.0 / v_at.x), f, u_globeness);
+#else
+  float f = at(u_fogRange.xy, gl_FragCoord.w);
+#endif
+  float k = clamp((f - u_fog.x) / (1.0 - u_fog.x), 0.0, 1.0);
   if (k <= 0.0) return;
-  vec3 c = mix(u_fogColor.rgb, u_horizonColor.rgb, smoothstep(0.0, 1.0, (v_fog - u_fog.y) / (1.0 - u_fog.y)));
-  // The mix is in linear space (gamma 2.2), on all four channels of the premultiplied color, as in MapLibre GL JS:
-  // fog covers ground whose picture is transparent too.
-  o = pow(mix(pow(o, vec4(2.2)), pow(vec4(c, 1.0), vec4(2.2)), k), vec4(1.0 / 2.2));
+  // (Only the two colors of the fog mix in linear space. The fog covers the ground as a layer does, also ground whose picture is transparent.)
+  vec4 c = pow(mix(pow(u_fogColor, vec4(2.2)), pow(u_horizonColor, vec4(2.2)), smoothstep(u_fog.y, 1.0, f)), vec4(1.0 / 2.2)) * k * k * u_fog.z;
+  o = c + o * (1.0 - c.a);
 }`];
 
 /** Adds the program `terrain` to `SHADERS` (see `part()`; #3284). */
@@ -476,11 +494,8 @@ export function drawTerrain(this: any, s: Scene) {
     gl.enableVertexAttribArray(1);
     this.setInt(u.u_drape, 0);
     this.set(u.u_exag, s.terrain!.exaggeration);
-    // Fog only where the style has a sky, and not on the globe.
-    const fog = s.sky && !this.globe ? skyValues(s.sky, s.tr.zoom, s.tr.pitch) : undefined;
-    this.set(u.u_fogRange, ...s.tr.fogRange());
-    this.set(u.u_fog, Math.min(fog?.ground ?? 0, 0.999), Math.min(fog?.horizonFog ?? 0, 0.999), fog?.opacity ?? 0);
-    if (fog) { this.setAll(u.u_fogColor, opaque(fog.fog)); this.setAll(u.u_horizonColor, opaque(fog.horizon)); }
+    // (The fog comes with the part `sky`, as the fog without 3D terrain does.)
+    if (this.fogAt >= 0) s.skyCode!.setFog.call(this, s, u); else this.set(u.u_fog, 0, 0, 0);
     // The order of MapLibre GL JS (its coveringTiles): by the distance from the center, with the tile coordinates of
     // each tile's own level against the center at the level of the view, so that the tiles of other levels come after.
     // The order shows where the ground is transparent: a skirt drawn before the nearer tile shows through it (#3073).
