@@ -3423,7 +3423,17 @@ export class Map {
                 g.lastDist = f.dist; g.lastAngle = f.angle;
             } else if (tapDrag && pointers.size === 1) {
                 // Second tap held and dragged: down zooms in, up zooms out, around where the taps landed.
-                if (moved > 6) { tapDrag.zoomed = this.touchZoomRotate.active = true; this.post({type: 'zoom', delta: dy * 0.01, x: tapDrag.x, y: tapDrag.y}); }
+                // (The rate is that of MapLibre GL JS, 128 px for each zoom level. `dragging` keeps it one movement until the release,
+                // and the zoom of each frame is a sample for its inertia, as for a pinch; #5286.)
+                if (moved > 6) {
+                    if (!tapDrag.zoomed) { pinchZ = this.tr.zoom; pinchB = this.tr.bearing; pinchSamples = []; }
+                    const delta = (tapDrag.zoomed ? dy : p.y - tapDrag.y) / 128;
+                    tapDrag.zoomed = this.dragging = this.touchZoomRotate.active = true;
+                    pinchZ = Math.max(this.tr.minZoom, Math.min(this.tr.maxZoom, pinchZ + delta));
+                    this.post({type: 'zoom', delta, x: tapDrag.x, y: tapDrag.y});
+                    const list = pinchSamples;
+                    pinchFrame ||= requestAnimationFrame(() => { pinchFrame = 0; list.push({t: performance.now(), x: pinchZ, y: pinchB}); });
+                }
             } else if (rotating) { if (this.dragRotate.isEnabled()) { this.dragRotate.active = true; const b = ctrlRight ? 0 : turn(prev, p), t = performance.now(); aim = {b: aim.b + b, p: Math.max(this.tr.minPitch, Math.min(this.tr.maxPitch, aim.p - dy * 0.5))}; addTurnSample(samples, {t, x: aim.b, y: aim.p}); const c = {type: 'rotate' as const, delta: b, pitch: -dy * 0.5, ...rolls && {roll: (p.x - prev.x) * (p.y < this.tr.cy ? -.3 : .3)}}; this.post(c); this.turned = (c as {seq?: number}).seq!; } } // right- or ctrl-drag: turn and tilt
             else if (moved > 3 && pointers.size === 1 && this.dragPan.isEnabled() && !(e.pointerType === 'touch' && this.gated && (solo(e), true))) {
                 // As in MapLibre GL JS, `movestart` comes before `dragstart`, and the camera moves (`move`) before `drag`.
@@ -3561,13 +3571,11 @@ export class Map {
             if (this.dragMove) { const ev = this.dragMove; this.dragMove = undefined; if (this.moving) this.fire('move'); this.fire('drag', {originalEvent: ev}); }
             if (this.dragged) { this.dragged = false; this.fire('dragend', {originalEvent: e}); }
             if (tapDrag) {
-                if (!tapDrag.zoomed) {
-                    // (The zoom waits for the listeners of `dblclick`, which the compat entry calls later: see `mouseEvent`.)
-                    // (`doubleClickZoom.isActive()` is true until the next task, as in MapLibre GL JS.)
-                    if (this.doubleClickZoom.isEnabled()) { this.doubleClickZoom.active = true; setTimeout(() => { this.doubleClickZoom.active = false; }); }
-                    const {x, y} = tapDrag, zoom = () => { if (this.doubleClickZoom.isEnabled()) this.easeTo({zoom: this.stepZoom(1), aroundPoint: this.aroundTap(x, y), duration: 300}); };
-                    if (e.type === 'blur') zoom(); else mouseEvent('dblclick', e, {}, zoom);
-                }
+                // (The zoom waits for the listeners of `dblclick`, which the compat entry calls later: see `mouseEvent`.)
+                // (`doubleClickZoom.isActive()` is true until the next task, as in MapLibre GL JS.)
+                if (this.doubleClickZoom.isEnabled()) { this.doubleClickZoom.active = true; setTimeout(() => { this.doubleClickZoom.active = false; }); }
+                const {x, y} = tapDrag, zoom = () => { if (this.doubleClickZoom.isEnabled()) this.easeTo({zoom: this.stepZoom(1), aroundPoint: this.aroundTap(x, y), duration: 300}); };
+                if (e.type === 'blur') zoom(); else mouseEvent('dblclick', e, {}, zoom);
                 tapDrag = null;
                 lastTap.t = 0;
                 if (wasDragging) { this.moving = false; this.fire('moveend'); }
