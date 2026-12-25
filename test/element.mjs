@@ -473,6 +473,38 @@ try {
         check('browser: an open popup stays in its place in the page: insertBefore and removeChild of a framework work, new content shows, and the map frees a popup that goes (#5321)', JSON.stringify(seen) === JSON.stringify(want) && !p.errors.length, JSON.stringify({seen, errors: p.errors}));
         await p.close();
     }
+    // The review of the third bundle (#5321): content that is replaced while its popup is open, `close-on-click` in a marker, `hidden`,
+    // `"false"` for an attribute that switches something on, and the order of a marker that loses its position and gets it again.
+    pages['/marks-review'] = `<map-jr id="a" map-style="/plain.json" center="10,20" zoom="4" style="width:600px;height:400px">
+  <map-jr-marker id="m" lng-lat="6,17"><map-jr-popup>One</map-jr-popup></map-jr-marker><map-jr-marker id="c" lng-lat="10,20"><map-jr-popup id="cp" close-on-click>Close</map-jr-popup></map-jr-marker>
+  <map-jr-marker id="h" hidden lng-lat="14,20">Hidden</map-jr-marker><map-jr-popup id="hp" hidden lng-lat="14,15">Hidden</map-jr-popup>
+  <map-jr-marker id="f" lng-lat="2,24" draggable="false"><map-jr-popup id="fp" open="false">Off</map-jr-popup></map-jr-marker><map-jr-popup id="sp" lng-lat="18,24" open="false" no-close-button="false">Alone</map-jr-popup>
+</map-jr><map-jr id="b" hidden map-style="/plain.json" style="height:100px"></map-jr><script type="module">
+  window.wait = async f => { for (let i = 0; i < 100 && !f(); i++) await new Promise(r => setTimeout(r, 30)); return !!f(); };
+  window.part = e => e.shadowRoot.querySelector('.map-jr-marker,.map-jr-popup-content');
+  await import('/dist/element.js'); await wait(() => a.state?.get().loaded && part(c)); window.ready = true;
+</script>`;
+    {
+        const p = await open('/marks-review'), middle = id => p.evaluate(id => { const r = part(document.getElementById(id)).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }, id), out = {};
+        out.off = await p.evaluate(() => [fp.open, !!part(fp), sp.open, !!part(sp), part(f).style.cursor].join());
+        out.hidden = await p.evaluate(() => [h, hp, b].map(e => getComputedStyle(e).display).join());
+        out.on = await p.evaluate(async () => { sp.open = true; h.hidden = false; await wait(() => part(sp)); return [!!part(sp)?.querySelector('.map-jr-popup-close-button'), part(h).getClientRects().length].join(); });
+        await p.evaluate(async () => { sp.open = false; await wait(() => !part(sp)); }); // (the box fades out)
+        await p.mouse.click(...await middle('m'));
+        out.one = await p.evaluate(async () => { await wait(() => part(m.firstElementChild)); const with1 = a.map._map.overlays.size; m.innerHTML = '<map-jr-popup>Two</map-jr-popup>'; await wait(() => a.map._map.overlays.size < with1); return [with1 - a.map._map.overlays.size, a.innerText.includes('One')].join(); });
+        await p.mouse.click(...await middle('m'));
+        out.two = await p.evaluate(async () => { await wait(() => part(m.firstElementChild)); return [a.innerText.includes('One'), a.innerText.includes('Two')].join(); });
+        await p.mouse.click(...await middle('c'));
+        out.opened = await p.evaluate(async () => wait(() => part(cp)));
+        await p.waitForTimeout(100);
+        await p.mouse.click(...await middle('c'));
+        await p.waitForTimeout(600);
+        out.closed = await p.evaluate(() => [cp.open, !!part(cp)].join());
+        out.order = await p.evaluate(async () => { m.removeAttribute('lng-lat'); await wait(() => !part(m)); m.setAttribute('lng-lat', '6,17'); await wait(() => part(m)); return [...a.querySelectorAll('map-jr-marker')].map(e => e.id).join(); });
+        const want = {off: 'false,false,false,false,', hidden: 'none,none,none', on: 'true,1', one: '1,false', two: 'false,true', opened: true, closed: 'false,false', order: 'm,c,h,f'};
+        check('browser: a marker whose popup is replaced shows only the new one, a second click closes a popup with close-on-click, hidden hides, "false" is off, and a marker keeps its place (#5321)', JSON.stringify(out) === JSON.stringify(want) && !p.errors.length, JSON.stringify({out, errors: p.errors}));
+        await p.close();
+    }
     // In a shadow root.
     pages['/marks-shadow'] = `<div id="h"></div><script type="module">
   const root = document.getElementById('h').attachShadow({mode: 'open'});
