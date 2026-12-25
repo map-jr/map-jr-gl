@@ -33,7 +33,7 @@ prop with the same name, and `style` is `mapStyle`.
 <!-- ref:VueMapJrProps:start -->
 | Name | Type | Default | Description |
 |---|---|---|---|
-| [`mapStyle`](#mapstyle) **required** | `string \| StylePair \| StyleSpecification` | | The style: a style object, the URL of a style, or `{light, dark}` with one style for each `colorScheme`. |
+| [`mapStyle`](#mapstyle) **required** | `string \| StyleInput \| StylePair` | | The style: a style object, the URL of a style, or `{light, dark}` with one style for each `colorScheme`. |
 | [`view`](#view) | [`ViewInput`](types.md#viewinput)` \| null` | | The view that your app controls, for `v-model:view`. |
 | `initialView` | [`InitialView`](types.md#initialview)` \| null` | | The view when the map is created: a center, zoom, bearing, pitch and roll, or `bounds` to fit. |
 | `sources` | `Record<string, SourceInput> \| null` | | Sources to add to the style, by id. |

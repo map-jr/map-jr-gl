@@ -11,7 +11,9 @@ import type {AttributionControl} from '../controls/controls.ts';
 import type {NavigationControl, ScaleControl, FullscreenControl, GeolocateControl, ScaleUnit} from '../controls/controls-more.ts';
 import type {Anchor} from '../style/markers.ts';
 import type {PopupOffset} from '../page/overlays.ts';
+import type {GeoJSON} from '../page/host.ts';
 import type {ProtocolFunction} from '../page/protocols.ts';
+import type * as S from '../style/style-types.ts';
 import type {FullscreenControl as CompatFullscreenControl, Marker, Popup} from '../maplibre-compat.ts';
 
 /** An event of the map. Its `target` is the map of this entry. */
@@ -28,7 +30,7 @@ export type Geometry =
 /** A feature from `querySourceFeatures`. It has no style layer. */
 export type GeoJSONFeature = Omit<RenderedFeature, 'geometry' | 'properties' | 'layer'> & {geometry: Geometry; properties: Record<string, any>};
 /** A feature from `queryRenderedFeatures` or from an event of one layer, with the style layer that draws it. */
-export type MapGeoJSONFeature = GeoJSONFeature & {layer: LayerSpecification};
+export type MapGeoJSONFeature = GeoJSONFeature & {layer: {id: string; type: string; source?: string; 'source-layer'?: string; minzoom?: number; maxzoom?: number; filter?: any; paint?: Record<string, any>; layout?: Record<string, any>; metadata?: unknown}};
 export type MapMouseEvent = Pointed<MouseEvent>;
 export type MapLayerMouseEvent = MapMouseEvent & {features?: MapGeoJSONFeature[]};
 export type MapTouchEvent = Pointed<TouchEvent> & {points: {x: number; y: number}[]; lngLats: LngLat[]};
@@ -118,11 +120,13 @@ export type RequestParameters = NonNullable<ReturnType<RequestTransform>>;
 export type QueryRenderedFeaturesOptions = RenderedQueryOptions;
 export type {GeoJSONDiff as GeoJSONSourceDiff} from '../page/map.ts';
 export type QuerySourceFeatureOptions = {sourceLayer?: string; filter?: unknown; validate?: boolean};
+/** `Omit` of each type of a union. */
+type Without<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 /**
  * What `map.addLayer` accepts: a layer of the style, or a custom layer. The `source` of a style layer can be the
  * description of a source, as in MapLibre GL JS.
  */
-export type AddLayerObject = (Omit<LayerSpecification, 'source'> & {source?: string | SourceSpecification}) | CustomLayerInterface;
+export type AddLayerObject = (Without<LayerSpecification, 'source'> & {source?: string | SourceSpecification}) | CustomLayerInterface | WideLayer;
 /**
  * The projection of a tile or of the world for a shader, as in MapLibre GL JS. In Mercator, `clippingPlane` is
  * `[0, 0, 0, 0]`, `projectionTransition` is 0, and `fallbackMatrix` is `mainMatrix`. On the globe, `mainMatrix` maps
@@ -218,40 +222,49 @@ export type FeatureIdentifier = {source: string; sourceLayer?: string; id?: stri
 export type CameraForBoundsOptions = NonNullable<Parameters<Map['cameraForBounds']>[1]>;
 export type CenterZoomBearing = Pick<CoreCameraOptions, 'center' | 'zoom' | 'bearing'>;
 
-/** Style JSON. The library reads the style as MapLibre does; these types do not check each property. */
-export type ExpressionSpecification = [string, ...unknown[]];
-export type FilterSpecification = ExpressionSpecification | boolean;
-/** A value of a style property: the value, an expression, or a function of the legacy form (`{type, stops}`). */
-export type PropertyValueSpecification<T> = T | ExpressionSpecification | {type?: string; property?: string; stops: unknown[]; [key: string]: unknown};
-/** A layer of the style. The names of `paint` and `layout` are not checked here; the types of one layer type below check their prefix. */
-export type LayerSpecification = {
-    id: string; type: string; source?: string | SourceSpecification; 'source-layer'?: string; minzoom?: number; maxzoom?: number;
-    filter?: any; paint?: Record<string, any>; layout?: Record<string, any>; metadata?: unknown;
-};
 /**
- * A layer of one type. TypeScript checks the prefix of each name in `paint` and `layout`: a name must start with the
- * type of the layer (for example `fill-` for a fill layer), and `layout` also accepts `visibility`. The rest of the
- * name and the values are not checked.
+ * An expression: a list that starts with the name of an operator, for example `['get', 'name']`. TypeScript checks the
+ * operator, and not the arguments. For an expression that the code builds at run time, declare the list with this type:
+ * `const color: ExpressionSpecification = ['match', ['get', 'kind']]`, and then add to it with `color.push(…)`.
  */
-type LayerOf<T extends string, P extends string = T, L extends string = P> = Omit<LayerSpecification, 'type' | 'source' | 'paint' | 'layout'> & {
-    type: T; source?: string; paint?: {[K in `${P}-${string}`]?: any}; layout?: {[K in `${L}-${string}` | 'visibility']?: any};
+export type ExpressionSpecification = [S.ExpressionOperator, ...unknown[]];
+/** A filter: an expression, `true` or `false`, or a filter of the legacy form, such as `['!in', 'class', 'path']`. */
+export type FilterSpecification = [S.ExpressionOperator | '!has' | '!in' | 'none', ...unknown[]] | boolean;
+/** A function of the legacy form, for example `{stops: [[10, 1], [15, 4]]}`. */
+type StyleFunction<T> = {type: 'identity'; property: string; default?: T; colorSpace?: string}
+    | {type?: 'exponential' | 'interval' | 'categorical'; property?: string; base?: number; colorSpace?: string; default?: T; stops: readonly (readonly [string | number | boolean | {zoom: number; value: string | number | boolean}, T])[]};
+/** A value of a style property: the value, an expression, or a function of the legacy form (`{type, stops}`). */
+export type PropertyValueSpecification<T> = T | ExpressionSpecification | StyleFunction<T>;
+/** An `any[]`, such as an expression of untyped code: a list with a type of its own does not fit. */
+type AnyList = readonly symbol[];
+/** The value of a property of a layer: as `PropertyValueSpecification`, and also an expression that is `as const` or an `any[]`. */
+export type Value<T> = PropertyValueSpecification<T> | Readonly<ExpressionSpecification> | AnyList;
+/** A layer of one type, with the properties of its type in `paint` and `layout`. */
+type LayerOf<T extends string, P, L> = {
+    id: string; type: T; 'source-layer'?: string; minzoom?: number; maxzoom?: number;
+    filter?: FilterSpecification | Readonly<Exclude<FilterSpecification, boolean>> | AnyList; paint?: P; layout?: L; metadata?: unknown;
 };
-export type BackgroundLayerSpecification = LayerOf<'background'>;
-export type FillLayerSpecification = LayerOf<'fill'>;
-export type FillExtrusionLayerSpecification = LayerOf<'fill-extrusion'>;
-export type LineLayerSpecification = LayerOf<'line'>;
-export type CircleLayerSpecification = LayerOf<'circle'>;
-export type HeatmapLayerSpecification = LayerOf<'heatmap'>;
-export type RasterLayerSpecification = LayerOf<'raster'>;
-export type HillshadeLayerSpecification = LayerOf<'hillshade'>;
-export type ColorReliefLayerSpecification = LayerOf<'color-relief'>;
-export type SymbolLayerSpecification = LayerOf<'symbol', 'text' | 'icon', 'text' | 'icon' | 'symbol'>;
+/** A layer that draws a source. */
+type SourceLayerOf<T extends string, P, L> = LayerOf<T, P, L> & {source: string};
+export type BackgroundLayerSpecification = LayerOf<'background', S.BackgroundPaint, S.BackgroundLayout>;
+export type FillLayerSpecification = SourceLayerOf<'fill', S.FillPaint, S.FillLayout>;
+export type FillExtrusionLayerSpecification = SourceLayerOf<'fill-extrusion', S.FillExtrusionPaint, S.FillExtrusionLayout>;
+export type LineLayerSpecification = SourceLayerOf<'line', S.LinePaint, S.LineLayout>;
+export type CircleLayerSpecification = SourceLayerOf<'circle', S.CirclePaint, S.CircleLayout>;
+export type HeatmapLayerSpecification = SourceLayerOf<'heatmap', S.HeatmapPaint, S.HeatmapLayout>;
+export type RasterLayerSpecification = SourceLayerOf<'raster', S.RasterPaint, S.RasterLayout>;
+export type HillshadeLayerSpecification = SourceLayerOf<'hillshade', S.HillshadePaint, S.HillshadeLayout>;
+export type ColorReliefLayerSpecification = SourceLayerOf<'color-relief', S.ColorReliefPaint, S.ColorReliefLayout>;
+export type SymbolLayerSpecification = SourceLayerOf<'symbol', S.SymbolPaint, S.SymbolLayout>;
+/** A layer of the style. `type` selects the properties that `paint` and `layout` can have. */
+export type LayerSpecification = BackgroundLayerSpecification | FillLayerSpecification | FillExtrusionLayerSpecification | LineLayerSpecification
+    | CircleLayerSpecification | HeatmapLayerSpecification | RasterLayerSpecification | HillshadeLayerSpecification | ColorReliefLayerSpecification | SymbolLayerSpecification;
 /**
  * The projection of a style: `{type: 'mercator'}`, `{type: 'globe'}`, `{type: 'vertical-perspective'}`, or an expression
  * of these names (see `projection` in docs/reference/description.md for what the globe draws).
  */
 export type ProjectionSpecification = {
-    type?: PropertyValueSpecification<string>;
+    type?: PropertyValueSpecification<string | [string, string, number]> | {stops: readonly unknown[]};
     /**
      * For `albers` and `lambert-conformal-conic`: [longitude, latitude] of the origin, in degrees. The longitude is the
      * central meridian, where north is up. Default: [-96, 37.5] in `albers` and [0, 30] in `lambert-conformal-conic`.
@@ -260,7 +273,32 @@ export type ProjectionSpecification = {
     /** For `albers` and `lambert-conformal-conic`: the two standard parallels, in degrees. Default: [29.5, 45.5] in `albers` and [30, 30] in `lambert-conformal-conic`. */
     parallels?: [number, number];
 };
-export type SourceSpecification = {type: string; [key: string]: unknown};
+/** One of `T`, or a `string`: a source that is declared apart from the call has the type `string` for `type` and for each of these options. */
+type Name<T extends string> = T | (string & {});
+/**
+ * A source of the style, with the options of every source type. TypeScript checks the names of the options and the types of
+ * their values, and not whether an option belongs to the source type.
+ */
+export type SourceSpecification = {
+    type: Name<'vector' | 'raster' | 'raster-dem' | 'geojson' | 'image' | 'video' | 'canvas' | 'contour'>;
+    url?: string; tiles?: readonly string[]; bounds?: readonly number[]; minzoom?: number; maxzoom?: number; attribution?: string; volatile?: boolean;
+    scheme?: Name<'xyz' | 'tms'>; tileSize?: number; encoding?: Name<'mvt' | 'mlt' | 'terrarium' | 'mapbox' | 'custom'>; promoteId?: string | Record<string, string>;
+    redFactor?: number; greenFactor?: number; blueFactor?: number; baseShift?: number;
+    data?: unknown; buffer?: number; tolerance?: number; filter?: unknown; lineMetrics?: boolean; generateId?: boolean; heightMode?: Name<'none' | 'ground' | 'absolute'>;
+    cluster?: boolean; clusterRadius?: number; clusterMaxZoom?: number; clusterMinPoints?: number; clusterProperties?: unknown;
+    urls?: readonly string[]; coordinates?: readonly (readonly number[])[]; canvas?: string | HTMLCanvasElement; animate?: boolean;
+    /** For a vector source: whether the map fills the place of a tile that the server does not have with a tile of a lower zoom level. */
+    sparse?: boolean;
+    /** Loads the tiles of the source while its layers are hidden. */
+    preload?: boolean;
+    /** For a vector source: a number of its own for each shape of a feature, as the property `$seed` or the property of this name. */
+    geometrySeed?: boolean | string;
+    /** For a contour source: the id of the `raster-dem` source. */
+    source?: string;
+    /** For a contour source: the distance between two lines and between two major lines, by zoom level. */
+    thresholds?: Record<string, number | readonly number[]>;
+    multiplier?: number; overzoom?: number; contourLayer?: string; elevationKey?: string; levelKey?: string;
+};
 export type TerrainSpecification = {source: string; exaggeration?: number};
 export type LightSpecification = {anchor?: PropertyValueSpecification<'map' | 'viewport'>; position?: PropertyValueSpecification<[number, number, number]>; color?: PropertyValueSpecification<string>; intensity?: PropertyValueSpecification<number>; 'ambient-color'?: PropertyValueSpecification<string>; 'ambient-intensity'?: PropertyValueSpecification<number>};
 /**
@@ -274,6 +312,37 @@ export type SkySpecification = {
     'atmosphere-blend'?: PropertyValueSpecification<number>; 'space-color'?: PropertyValueSpecification<string>; 'star-intensity'?: PropertyValueSpecification<number>;
     'milky-way-intensity'?: PropertyValueSpecification<number>;
 };
+/**
+ * A layer whose `type` is a `string`: TypeScript gives this type to a layer that is declared apart from the call, or that is in
+ * an imported JSON file, and it does not check its properties. A layer that is written in the call has properties that this
+ * type does not name, so it is checked as a layer of its type.
+ */
+type WideLayer = {id: string; type: string};
+/** The fields of `T` with the values that an imported JSON file has: a `string` in place of one of its names, and a list in place of an expression. */
+type Wide<T> = {[K in keyof T]: T[K] | readonly unknown[] | {stops: unknown} | (Extract<T[K], string> extends never ? never : string)};
+/**
+ * A style object, as `style` of the description accepts it: a style that the code writes, whose layers and sources TypeScript
+ * checks, or an imported JSON file, whose layers it does not check.
+ */
+export type StyleInput = {
+    version: number; name?: string; sources: Record<string, SourceSpecification>; layers: (LayerSpecification | WideLayer)[];
+    sprite?: string | {id: string; url: string}[]; glyphs?: string; terrain?: TerrainSpecification; light?: Wide<LightSpecification>; sky?: Wide<SkySpecification>; transition?: TransitionSpecification; projection?: Wide<ProjectionSpecification>;
+    center?: readonly number[]; zoom?: number; bearing?: number; pitch?: number; metadata?: unknown; [key: string]: unknown;
+};
+/** The options that a source with tiles has. */
+type Tiled = Pick<SourceSpecification, 'url' | 'tiles' | 'bounds' | 'minzoom' | 'maxzoom' | 'attribution' | 'volatile' | 'preload'>;
+export type VectorSourceSpecification = {type: 'vector'; scheme?: 'xyz' | 'tms'; encoding?: 'mvt' | 'mlt'} & Tiled & Pick<SourceSpecification, 'promoteId' | 'sparse' | 'geometrySeed'>;
+export type RasterSourceSpecification = {type: 'raster'; scheme?: 'xyz' | 'tms'} & Tiled & Pick<SourceSpecification, 'tileSize'>;
+export type RasterDEMSourceSpecification = {type: 'raster-dem'; encoding?: 'terrarium' | 'mapbox' | 'custom'} & Tiled & Pick<SourceSpecification, 'tileSize' | 'redFactor' | 'greenFactor' | 'blueFactor' | 'baseShift'>;
+export type GeoJSONSourceSpecification = {type: 'geojson'; data: GeoJSON | string; heightMode?: 'none' | 'ground' | 'absolute'} & Pick<SourceSpecification, 'maxzoom' | 'attribution' | 'buffer' | 'tolerance' | 'filter' | 'lineMetrics' | 'generateId' | 'promoteId' | 'cluster' | 'clusterRadius' | 'clusterMaxZoom' | 'clusterMinPoints' | 'clusterProperties' | 'preload'>;
+export type ImageSourceSpecification = {type: 'image'; url?: string; coordinates: Coordinates};
+export type VideoSourceSpecification = {type: 'video'; urls: string[]; coordinates: Coordinates};
+export type PromoteIdSpecification = Record<string, string> | string;
+export type SpriteSpecification = string | {id: string; url: string}[];
+export type ColorSpecification = string;
+export type VisibilitySpecification = 'visible' | 'none' | ExpressionSpecification;
+/** The same type as `PropertyValueSpecification`, whose functions can also read a property of the feature. */
+export type DataDrivenPropertyValueSpecification<T> = PropertyValueSpecification<T>;
 /** The transition of a style: how long a changed paint value takes to move to its new value, and how long it waits first, in milliseconds. */
 export type TransitionSpecification = {duration?: number; delay?: number};
 export type StyleSpecification = {

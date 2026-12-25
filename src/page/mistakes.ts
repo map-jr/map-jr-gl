@@ -759,9 +759,9 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         for (const [id, x] of Object.entries({...a.sources, ...b?.sources} as Record<string, {volatile?: unknown} | null>)) if (x?.volatile) warn(20648, `the source "${id}"`);
         if (!b) return;
         const extend = b as Pick<MapDescription, 'sources' | 'layers'>, sources = {...a.sources, ...extend.sources}, ids = new Set<string>(a.layers.map((l: {id: string}) => l.id));
-        for (const {id, before, source} of extend.layers ?? []) {
+        for (const {id, before, source} of (extend.layers ?? []) as {id: string; before?: string; source?: string}[]) {
             if (before && !ids.has(before)) warn(5, id, before);
-            if (source && !sources[source as string] && !Object.hasOwn(c.spec().data ?? {}, source as string)) warn(6, id, source as string);
+            if (source && !sources[source] && !Object.hasOwn(c.spec().data ?? {}, source)) warn(6, id, source);
             ids.add(id);
         }
     }

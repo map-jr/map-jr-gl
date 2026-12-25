@@ -7,9 +7,10 @@ import {trustedHTML} from '../page/trusted.ts';
  * so controls written for MapLibre can be passed to `map.addControl` unchanged. Styling is injected once and themed
  * with CSS custom properties (`--map-control-*`); there is no separate stylesheet to load.
  */
-export interface Control {
-    onAdd(map: Map): HTMLElement;
-    onRemove(map: Map): void;
+/** A control. `M` is the class of the map in its types, for a control that is typed for `maplibre-gl`. */
+export interface Control<M = Map> {
+    onAdd(map: M): HTMLElement;
+    onRemove(map: M): void;
     getDefaultPosition?(): ControlPosition;
 }
 export type ControlPosition = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';

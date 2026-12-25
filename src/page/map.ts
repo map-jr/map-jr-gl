@@ -2666,7 +2666,7 @@ export class Map {
         return this;
     }
     /** Removes a control that `addControl` added. */
-    removeControl(control: Control) {
+    removeControl(control: Control<any>) {
         if (this.controls.delete(control)) control.onRemove(this);
         return this;
     }

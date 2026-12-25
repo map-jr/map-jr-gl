@@ -966,9 +966,9 @@ A popup with a close button closes on the Escape key while the keyboard focus is
 | `closeButton` | `boolean` | true when `onClose` is set, else false | Whether the popup has a button to close it. |
 | `closeOnClick` | `boolean` | `false` | Whether a click on the map closes the popup. |
 | `draggable` | `boolean` | `false` | Whether the user can drag the element. |
-| `onDragStart` | `(lngLat: Position) => void` | | Called with the position of the element, `[lng, lat]`, when a drag starts. |
-| `onDrag` | `(lngLat: Position) => void` | | Called with the position of the element, `[lng, lat]`, at each move of a drag. |
-| `onDragEnd` | `(lngLat: Position) => void` | | Called with the position where the element was dropped, `[lng, lat]`. |
+| `onDragStart` | `(lngLat: [number, number]) => void` | | Called with the position of the element, `[lng, lat]`, when a drag starts. |
+| `onDrag` | `(lngLat: [number, number]) => void` | | Called with the position of the element, `[lng, lat]`, at each move of a drag. |
+| `onDragEnd` | `(lngLat: [number, number]) => void` | | Called with the position where the element was dropped, `[lng, lat]`. |
 | `occludedOpacity` | `number` | `0.2` | The opacity of a marker, from 0 to 1, while 3D terrain or the far side of the globe occludes its position. |
 <!-- ref:OverlayOptions:end -->
 
