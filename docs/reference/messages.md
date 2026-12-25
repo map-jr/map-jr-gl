@@ -4570,6 +4570,22 @@ Server code imports `#map-jr-gl/rasteriser`, and the build of Takumi for the Nit
 #map-jr-gl/rasteriser: the Nitro preset "<preset>" needs the package <takumiPackage>, and it is not installed. Install it: npm install <takumiPackage>
 ```
 
+## E5392
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E5392 https://map-jr.org/e/5392
+```
+
+`Development build`
+
+```text
+getContext(): the map draws in a worker, so its canvas has no context for this page. Pass renderer: 'main' to the map.
+```
+
 ## E893
 
 `Warning` `Both entries` `Development build only`

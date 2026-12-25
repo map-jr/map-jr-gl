@@ -7,6 +7,45 @@ import {readFileSync} from 'node:fs';
 import {PNG} from 'pngjs';
 
 export default async function drawing({page, mode}) {
+    // A custom layer that leaves a depth texture with a compare mode on the texture units of the engine, as a shadow map of
+    // three.js does, changes nothing in the layers after it: the lines and the buildings are drawn (#5390).
+    if (mode === 'main') {
+        const left = await page.evaluate(async () => {
+            const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js'), box = [[[-.002, -.002], [.002, -.002], [.002, .002], [-.002, .002], [-.002, -.002]]], out = {};
+            for (const units of [0, 6]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99999'}));
+                const m = new Map({container: el, renderer: 'main', attributionControl: false, center: [0, 0], zoom: 15, pitch: 45, style: {version: 8,
+                    sources: {b: {type: 'geojson', data: {type: 'Polygon', coordinates: box}}, l: {type: 'geojson', data: {type: 'LineString', coordinates: [[-.01, -.0026], [.01, -.0026]]}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'l', type: 'line', source: 'l', paint: {'line-color': '#f00', 'line-width': 10}},
+                        {id: 'b', type: 'fill-extrusion', source: 'b', paint: {'fill-extrusion-color': '#00f', 'fill-extrusion-height': 40}}]}});
+                await new Promise(r => m.once('load', r));
+                let runs = 0;
+                m.addLayer({id: 'c', type: 'custom', renderingMode: '3d', render(gl) {
+                    runs++;
+                    for (let i = 0; i < units; i++) {
+                        gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+                        gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, 4, 4, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+                        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
+                        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+                    }
+                }}, 'l');
+                for (let i = 0; i < 100 && !runs; i++) await new Promise(r => setTimeout(r, 50));
+                const n = {line: 0, building: 0};
+                await new Promise(r => { m.once('render', () => {
+                    const gl = m.getCanvas().getContext('webgl2'), w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, px = new Uint8Array(w * h * 4);
+                    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+                    for (let i = 0; i < px.length; i += 4) if (px[i] > 200 && px[i + 1] < 60 && px[i + 2] < 60) n.line++; else if (px[i] < 60 && px[i + 1] < 60 && px[i + 2] > 60) n.building++;
+                    r();
+                }); m.triggerRepaint(); });
+                out[units] = {...n, runs: runs > 0};
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[main] a custom layer that leaves a depth texture with a compare mode bound: the line and the building after it are drawn (#5390)',
+            left[0].line > 500 && left[0].building > 1000 && left[6].runs && left[6].line === left[0].line && left[6].building === left[0].building, JSON.stringify(left));
+    }
+
     // A map in a `display: none` container fires `load` and `idle`, as in MapLibre GL JS 6.17, and after `display: block`
     // the map draws at its new size and fires `idle` again (#964).
     const hidden = await page.evaluate(async renderer => {

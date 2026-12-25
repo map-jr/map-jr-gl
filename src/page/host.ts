@@ -1603,15 +1603,11 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         if (d.started) send('end');
         drag = undefined;
         if (d.started) { if (!now.cursor) map.setCursor(''); hover(); }
-        // (The map sends no click for a press that a listener took: a release without a drag is a click of the map.)
-        else if (e?.type === 'mouseup' || e?.type === 'touchend') {
-            map.fire('click', {point: e.point, lngLat: e.lngLat, originalEvent: e.originalEvent, preventDefault() {}, defaultPrevented: false});
-            // (The map does not see this tap, so a second tap near it within 300 ms zooms in here, as a double tap does elsewhere.)
-            if (e.type === 'touchend' && e.point) {
-                const t = Date.now();
-                if (tapped && t - tapped.t < 300 && Math.hypot(e.point.x - tapped.x, e.point.y - tapped.y) < 30) { tapped = undefined; if (map.doubleClickZoom.isEnabled()) map.easeTo({zoom: map.getZoom() + 1, aroundPoint: [e.point.x, e.point.y], duration: 300}); }
-                else tapped = {t, x: e.point.x, y: e.point.y};
-            }
+        // (The map fires the click of this tap and takes no double tap from it, so a second tap near it within 300 ms zooms in here, as a double tap does elsewhere.)
+        else if (e?.type === 'touchend' && e.point) {
+            const t = Date.now();
+            if (tapped && t - tapped.t < 300 && Math.hypot(e.point.x - tapped.x, e.point.y - tapped.y) < 30) { tapped = undefined; if (map.doubleClickZoom.isEnabled()) map.easeTo({zoom: map.getZoom() + 1, aroundPoint: [e.point.x, e.point.y], duration: 300}); }
+            else tapped = {t, x: e.point.x, y: e.point.y};
         }
     };
     const pressed = (e: any) => {
