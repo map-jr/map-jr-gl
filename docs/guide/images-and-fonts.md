@@ -228,8 +228,8 @@ const layout = {
 ```
 
 The name can end with a weight and a style, such as `Semibold`, `Bold` or `Bold Italic`. The Elevation styles also use
-the fonts of the browser. Many other MapLibre styles load font files from a server, and the map looks for the name on
-that server first.
+the fonts of the browser. Many other MapLibre styles load font files from a server, and the map looks for all other font
+names on that server first.
 
 To use a web font, connect a name to a font file with `fonts`, and use the name in `text-font`:
 
