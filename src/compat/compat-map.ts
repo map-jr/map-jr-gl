@@ -254,7 +254,7 @@ export class Map extends CoreMap {
         // As in MapLibre GL JS 6.17, removing a sky leaves `sky: null` in the style, and removing none changes nothing.
         return this.editStyle(s => { if (sky) s.sky = this.drawnSky(s.sky, sky); else if (s.sky !== undefined) { if (s.sky) this.removedSky(s.sky); s.sky = null; } });
     }
-    /** The `sky` of the style: `undefined` when the style has none, and `null` after `setSky(null)` removed it. */
+    /** Returns the `sky` of the last `setSky` call or of the style, `undefined` when there is none, and `null` after `setSky(null)` removed it. */
     getSky(): Record<string, unknown> | null | undefined { const sky: any = this.rawStyle?.sky; return sky && sky === this.skyDrawn ? this.skyGiven : sky; }
     /** Whether the map has this control. */
     hasControl(control: Control) { return this.controls.has(control); }
