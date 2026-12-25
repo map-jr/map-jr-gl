@@ -20,6 +20,12 @@ const PACKAGES = {draw: '@mapbox/mapbox-gl-draw', 'terra-draw': 'terra-draw terr
     contour: 'maplibre-contour', dates: '@openhistoricalmap/maplibre-gl-dates', diplomat: '@americana/diplomat', legend: '@watergis/maplibre-gl-legend', 'layer-control': 'maplibre-gl-layer-control',
     measures: 'maplibre-gl-measures', 'terradraw-control': '@watergis/maplibre-gl-terradraw', spiderfy: '@nazka/map-gl-js-spiderfy', mask: 'maplibre-gl-mask-plugin', 'svg-export': '@versatiles/maplibre-svg-export',
     transition: 'maplibre-transition', geogrid: 'geogrid-maplibre-gl', 'maptiler-sdk': '@maptiler/sdk'};
+// The style sheet of a plugin that draws the icons of its buttons. The scenario checks them with `icons(selector)` (#5403).
+const CSS = {draw: '@mapbox/mapbox-gl-draw/dist/mapbox-gl-draw.css', inspect: '@maplibre/maplibre-gl-inspect/dist/maplibre-gl-inspect.css', export: '@watergis/maplibre-gl-export/dist/maplibre-gl-export.css',
+    legend: '@watergis/maplibre-gl-legend/dist/maplibre-gl-legend.css', 'terradraw-control': '@watergis/maplibre-gl-terradraw/dist/maplibre-gl-terradraw.css'};
+const sheet = n => CSS[n] ? `<link rel="stylesheet" href="/css/${n}.css">` : '';
+// The number of the buttons that `selector` finds and that have a background image, as text, and whether all of them do.
+const ICONS = `const icons = selector => { const all = [...document.querySelectorAll(selector)], drawn = all.filter(b => getComputedStyle(b).backgroundImage !== 'none').length; return {ok: drawn > 0 && drawn === all.length, text: drawn + ' of ' + all.length + ' buttons have their icon'}; };`;
 // The plugins of the catalog of Make with MapLibre (catalog.mjs) that no scenario runs, with the reason.
 // `--uncovered` prints the plugins of the catalog that are in neither list.
 const NOT_RUN = {
@@ -82,7 +88,7 @@ for (const n of names) {
 const STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 // The scenario gets `add` and `remove`: addControl and removeControl for an object, and for a function a call that returns
 // its cleanup. The pages of --main (`form` 'createMap' or 'MapJr') pass them as `plugins` of the description instead.
-const page = (n, form) => form ? mainPage(n, form) : `<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><style>html,body{margin:0;height:100%}#stage{position:absolute;inset:0}#map{position:absolute;inset:0}</style>
+const page = (n, form) => form ? mainPage(n, form) : `<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><style>html,body{margin:0;height:100%}#stage{position:absolute;inset:0}#map{position:absolute;inset:0}</style>${sheet(n)}
 <script type="importmap">{"imports": {"maplibre-gl": "/dist/map-jr-gl-maplibre-compat.js"}}</script>
 <div id="stage"><div id="map"></div></div>
 <script type="module">
@@ -95,13 +101,14 @@ map.on('error', e => window.errors.push('map: ' + (e.error?.message ?? '')));
 await new Promise(r => map.once('load', r));
 const {run} = await import('/scenario/${n}.js');
 const wait = ms => new Promise(r => setTimeout(r, ms));
+${ICONS}
 const offs = new Map(), add = p => { if (typeof p === 'function') offs.set(p, p(map)); else map.addControl(p); }, remove = p => { if (typeof p === 'function') offs.get(p)?.(); else map.removeControl(p); };
-try { window.result = await run({lib, map, wait, add, remove, style: ${JSON.stringify(STYLE)}, mouse: {click: window.mouseClick, drag: window.mouseDrag}}); }
+try { window.result = await run({lib, map, wait, icons, add, remove, style: ${JSON.stringify(STYLE)}, mouse: {click: window.mouseClick, drag: window.mouseDrag}}); }
 catch (e) { window.result = {ok: false, detail: 'threw: ' + e.message}; }
 </script>`;
 // A map of the main API whose first description has a plugin that hands over the map, so that the scenario gets the map
 // that each plugin receives. `add` and `remove` change `plugins` of the description, by `update` (createMap) or by the prop.
-const mainPage = (n, form) => `<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><style>html,body{margin:0;height:100%}#map,#map>div{position:absolute;inset:0}</style>
+const mainPage = (n, form) => `<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><style>html,body{margin:0;height:100%}#map,#map>div{position:absolute;inset:0}</style>${sheet(n)}
 <script type="importmap">{"imports": {"maplibre-gl": "/dist/map-jr-gl-maplibre-compat.js", "vue": "/vue/vue.esm-browser.prod.js"}}</script>
 <div id="map"></div>
 <script type="module">
@@ -128,7 +135,8 @@ if (!map.loaded()) await new Promise(r => map.once('load', r));
 const add = p => { list = [...list, lib.plugin(p)]; return set(); }, remove = p => { list = list.filter(i => i.key !== p); return set(); };
 const {run} = await import('/scenario/${n}.js');
 const wait = ms => new Promise(r => setTimeout(r, ms));
-try { window.result = await run({lib, map, wait, add, remove, style: ${JSON.stringify(STYLE)}, mouse: {click: window.mouseClick, drag: window.mouseDrag}}); }
+${ICONS}
+try { window.result = await run({lib, map, wait, icons, add, remove, style: ${JSON.stringify(STYLE)}, mouse: {click: window.mouseClick, drag: window.mouseDrag}}); }
 catch (e) { window.result = {ok: false, detail: 'threw: ' + e.message}; }
 </script>`;
 
@@ -136,6 +144,7 @@ const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://x'), send = (type, body) => { res.writeHead(200, {'content-type': type}); res.end(body); };
     if (url.pathname.startsWith('/run/')) return send('text/html', page(url.pathname.slice(5), url.searchParams.get('form')));
     if (url.pathname === '/vue/vue.esm-browser.prod.js') return send('text/javascript', readFileSync(path.join(dir, 'node_modules/vue/dist/vue.esm-browser.prod.js')));
+    if (url.pathname.startsWith('/css/')) return send('text/css', readFileSync(path.join(dir, 'node_modules', CSS[url.pathname.slice(5, -4)])));
     if (url.pathname.startsWith('/scenario/')) return send('text/javascript', bundles[url.pathname.slice(10, -3)]);
     if (url.pathname.startsWith('/dist/') && readdirSync(path.join(root, 'dist')).includes(url.pathname.slice(6))) return send('text/javascript', readFileSync(path.join(root, url.pathname)));
     res.writeHead(404); res.end();

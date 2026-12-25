@@ -20,6 +20,27 @@ export default async function compatControls({page, mode}) {
         });
         check('[main] maplibre-compat: the links of the attribution have no underline, and the main API keeps its underline (#4924)', u.compat === 'none' && u.main === 'underline', JSON.stringify(u));
     }
+    // #5403: the icon of a plugin's button, from a rule with one class, stays at rest and under the pointer, also in a dark map.
+    if (mode === 'main') {
+        await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'icon-5403', style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:9'}));
+            const css = document.head.appendChild(Object.assign(document.createElement('style'), {textContent: `.plugin-5403{background:url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>") center/70% no-repeat}`}));
+            const m = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, style: {version: 8, sources: {}, layers: []}});
+            m.addControl({onAdd() { const d = document.createElement('div'); d.className = 'maplibregl-ctrl maplibregl-ctrl-group'; d.innerHTML = '<button type="button" class="plugin-5403"></button>'; return d; }, onRemove() {}}, 'top-left');
+            window.end5403 = () => { m.remove(); el.remove(); css.remove(); };
+        });
+        const look = () => page.evaluate(() => { const s = getComputedStyle(document.querySelector('.plugin-5403')); return [s.backgroundImage.startsWith('url('), s.backgroundRepeat, s.backgroundSize, s.backgroundColor].join(); });
+        await page.mouse.move(600, 600);
+        const rest = await look();
+        await page.hover('.plugin-5403');
+        const hover = await look();
+        await page.evaluate(() => document.querySelector('#icon-5403').classList.add('map-jr-dark'));
+        const dark = await look();
+        await page.evaluate(() => window.end5403());
+        check('[main] maplibre-compat: the icon of a plugin button from a rule with one class shows at rest and under the pointer (#5403)',
+            [rest, hover, dark].every(l => l.startsWith('true,no-repeat,70%')) && rest.endsWith('rgba(0, 0, 0, 0)') && new Set([rest, hover, dark]).size === 3, JSON.stringify({rest, hover, dark}));
+    }
     // GeolocateControl is an event emitter, as react-map-gl 8 expects (#194), with a mocked navigator.geolocation.
     if (mode === 'main') {
         const geo = await page.evaluate(async () => {

@@ -73,9 +73,9 @@ export const CONTROL_CSS = `
 @media (pointer:coarse){.map-jr-compact :where(.map-jr-ctrl-attrib-button){width:36px;height:36px;border-radius:18px;line-height:36px}:where(.map-jr-ctrl-attrib.map-jr-compact){border-radius:18px;min-height:36px;padding-right:36px}}
 :where(.map-jr-ctrl){pointer-events:auto;color:var(--map-control-color,#222)}
 :where(.map-jr-ctrl-group){background:var(--map-control-background,#fff);border-radius:var(--map-control-radius,6px);box-shadow:0 0 0 1.5px rgba(0,0,0,.12),0 1px 4px rgba(0,0,0,.15);overflow:hidden}
-.map-jr-ctrl-group :where(button){-webkit-tap-highlight-color:transparent;display:flex;align-items:center;justify-content:center;width:var(--map-control-size,32px);height:var(--map-control-size,32px);margin:0;padding:0;border:0;background:none;color:inherit;cursor:pointer}
+.map-jr-ctrl-group :where(button){-webkit-tap-highlight-color:transparent;display:flex;align-items:center;justify-content:center;width:var(--map-control-size,32px);height:var(--map-control-size,32px);margin:0;padding:0;border:0;background-color:transparent;color:inherit;cursor:pointer}
 .map-jr-ctrl-group :where(button+button){border-top:1px solid rgba(0,0,0,.1)}
-@media (hover:hover){.map-jr-ctrl-group :where(button:hover){background:rgba(0,0,0,.06)}}
+@media (hover:hover){.map-jr-ctrl-group :where(button:hover){background-color:rgba(0,0,0,.06)}}
 :where(.map-jr-ctrl-icon){display:flex;align-items:center;justify-content:center;width:100%;height:100%;background:center no-repeat}.map-jr-ctrl-group :where(button:disabled){opacity:.35;cursor:default}
 .map-jr-ctrl-group :where(button:focus-visible){outline:2px solid var(--map-control-focus,#2f7fd1);outline-offset:-2px}
 :where(.map-jr-user-location-dot){position:absolute;left:0;top:0;width:15px;height:15px;border-radius:50%;background:#1da1f2;box-shadow:0 0 0 2px #fff,0 0 3px 2px rgba(0,0,0,.35);pointer-events:none;z-index:1}
@@ -101,7 +101,7 @@ button:where(.maplibregl-popup-close-button){top:0;right:0;width:auto;height:aut
 :where(.map-jr-dark) :where(.map-jr-ctrl){color:var(--map-control-color,#e6e6e6)}
 :where(.map-jr-dark) :where(.map-jr-ctrl-group,.map-jr-ctrl-attrib.map-jr-compact){background:var(--map-control-background,#2b2b2b);box-shadow:0 0 0 1.5px rgba(255,255,255,.15)}
 :where(.map-jr-dark) .map-jr-ctrl-group :where(button+button){border-color:rgba(255,255,255,.15)}
-@media (hover:hover){:where(.map-jr-dark) .map-jr-ctrl-group :where(button:hover){background:rgba(255,255,255,.1)}}
+@media (hover:hover){:where(.map-jr-dark) .map-jr-ctrl-group :where(button:hover){background-color:rgba(255,255,255,.1)}}
 :where(.map-jr-dark) :where(.map-jr-ctrl-attrib){background:var(--map-attribution-background,rgba(30,30,30,.75));color:var(--map-control-color,#ccc)}
 :where(.map-jr-dark) :where(.map-jr-ctrl-scale){background:rgba(30,30,30,.75);border-color:var(--map-control-color,#ccc)}
 :where(.map-jr-dark) :where(.map-jr-unavailable){color:#aaa;background:#1e1e1e}
