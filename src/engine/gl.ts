@@ -2122,7 +2122,8 @@ export class GLRenderer {
                 const pat = (b.type === 'line' || extrude) && !b.thin && !!(L.p.pattern.dd || L.p.pattern.eval(zoom));
                 const building = b.wall ? 'extrusionWalls' : pat ? 'extrusionPattern' : 'extrusion';
                 const program: ProgramName = b.type === 'extrusion' ? ao ? `${building}Ao` : building : b.type !== 'line' ? b.type : pat ? 'linePattern' : L.steps ? 'lineStep' : 'line', u = use(program);
-                if (extrude || b.type === 'circle' && s.terrain || raised === 'ground') this.bindDem(u, s.terrain ? s.terrain.dem(it.id) : null, s.terrain?.exaggeration ?? 0, s.terrain ? s.tr.elevation : 0);
+                // (Also without terrain: the program keeps the heights of the last frame that had some, #5417.)
+                if (extrude || b.type === 'circle' || raised === 'ground') this.bindDem(u, s.terrain ? s.terrain.dem(it.id) : null, s.terrain?.exaggeration ?? 0, s.terrain ? s.tr.elevation : 0);
                 if (b.wall ? second : first || u !== ready) {
                     if (b.wall) { second = false; this.setInt(u.u_walls, 5); } else { first = false; ready = u; }
                     this.setAll(u.u_color, color(L));

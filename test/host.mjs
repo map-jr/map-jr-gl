@@ -1173,6 +1173,43 @@ for (const renderer of renderers) {
         const flatWant = ['null', '{"source":"dem","exaggeration":2}', 'null', '{"source":"dem","exaggeration":1.5}', '{"source":"dem","exaggeration":2}', '{"source":"dem","exaggeration":2}'];
         check(`[${renderer}] terrain: null gives a flat map with a style that has terrain, and no field or undefined gives the terrain of the style (#1104)`, JSON.stringify(flat) === JSON.stringify(flatWant), JSON.stringify(flat));
 
+        // #5417: circles are where project() puts them after the terrain is removed, also after a move and new data. The map
+        // center is on the low half of an elevation tile, and the circle on its high half (800 m, about 70 px higher up).
+        const landed = await page.evaluate(async renderer => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), place = [0.052, 0.044];
+            const c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
+            for (const [x, height] of [[0, 0], [128, 800]]) { const v = height + 32768; g.fillStyle = `rgb(${v >> 8},${v & 255},0)`; g.fillRect(x, 0, 128, 256); }
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px'}));
+            const point = (n = 0) => ({type: 'Feature', properties: {n}, geometry: {type: 'Point', coordinates: place}});
+            const style = {version: 8, sources: {dem: {type: 'raster-dem', tiles: [c.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, minzoom: 12, maxzoom: 12}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]};
+            const host = t.lib.createMap(el, {style, initialView: {center: [0.036, 0.044], zoom: 13, pitch: 60}, renderer, attribution: false, loadingGrid: false, terrain: {source: 'dem'},
+                data: {p: point()}, layers: [{id: 'p', type: 'circle', source: 'p', paint: {'circle-radius': 6, 'circle-color': '#f00'}}]});
+            // The distance in pixels from project() to the middle of the red pixels: read until it is under 3, up to 5 s.
+            const off = async () => {
+                let last = null;
+                for (const end = Date.now() + 5000; ;) {
+                    const b = await createImageBitmap(await host.toBlob()), k = Object.assign(document.createElement('canvas'), {width: b.width, height: b.height}).getContext('2d', {willReadFrequently: true});
+                    k.drawImage(b, 0, 0);
+                    const d = k.getImageData(0, 0, b.width, b.height).data, dpr = b.width / 600, at = host.project(place);
+                    let n = 0, x = 0, y = 0;
+                    for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] < 60) { n++; x += i / 4 % b.width; y += Math.floor(i / 4 / b.width); }
+                    last = n ? +Math.hypot(x / n / dpr - at.x, y / n / dpr - at.y).toFixed(1) : null;
+                    if (last !== null && last < 3 || Date.now() > end) return last;
+                    await wait(100);
+                }
+            };
+            await t.idle(host);
+            const out = {before: await off(), raised: host.project(place).y};
+            host.patch({terrain: null}); await wait(100); await t.idle(host);
+            out.removed = await off(); out.flat = host.project(place).y;
+            host.moveTo({zoom: 13.2}); host.patch({data: {p: point(1)}}); await wait(100); await t.idle(host);
+            out.moved = await off();
+            host.destroy(); el.remove();
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        await checkDecoding(page, `[${renderer}] a circle is where project() puts it after the terrain is removed, and after a move and new data (#5417)`,
+            [landed.before, landed.removed, landed.moved].every(v => typeof v == 'number' && v < 3) && landed.flat - landed.raised > 20, JSON.stringify(landed));
+
         // A change of `terrain` alone goes to the map as an edit (#1143): no `style.load` and no new request for the style,
         // and the map shows the terrain of each step (no field gives that of the style back).
         const terrainEdit = await page.evaluate(async renderer => {
