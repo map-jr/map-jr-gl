@@ -220,19 +220,33 @@ export function touches(type: number, c: number[], ends: number[], px: number, p
  */
 export const sizeOf = (line: boolean | undefined, a: number, b: number) => line ? (b > 0 ? b + 2 * a : a) / 2 : a + b;
 
-/** The lines of `c` (rings that end at `ends`) moved by `d` to the right of their direction, as `offsetLine` of MapLibre GL JS does. `closed`: each is a ring that ends at its first point, whose corner there moves as it is drawn (see `tessellateLine`). */
+/**
+ * The lines of `c` (rings that end at `ends`) moved by `d` to the right of their direction, as `offsetLine` of MapLibre GL JS does.
+ * `closed`: each is a ring that ends at its first point, whose corner there is moved as it is drawn (see `tessellateLine`).
+ * Where that corner turns more than 120 degrees, the ring gets more points, and `ends` changes.
+ */
 function offsetLine(c: number[], ends: number[], d: number, closed: boolean) {
-    const out = c.slice(), unit = (x: number, y: number) => { const l = Math.hypot(x, y); return l ? [x / l, y / l] : [0, 0]; };
+    const out: number[] = [], unit = (x: number, y: number) => { const l = Math.hypot(x, y); return l ? [x / l, y / l] : [0, 0]; };
     let start = 0;
-    for (const end of ends) {
+    for (let r = 0; r < ends.length; r++) {
+        const end = ends[r];
         for (let i = start; i < end; i++) {
-            const x = c[i * 2], y = c[i * 2 + 1], a = i > start ? i - 1 : closed ? end - 2 : i, b = i < end - 1 ? i + 1 : closed ? start + 1 : i;
+            const x = c[i * 2], y = c[i * 2 + 1], first = i === start, a = !first ? i - 1 : closed ? end - 2 : i, b = i < end - 1 ? i + 1 : closed ? start + 1 : i;
             // (The normal of a segment of zero length is zero, so a repeated point takes the normal of the other segment.)
             const ab = unit(x - c[a * 2], y - c[a * 2 + 1]), bc = unit(c[b * 2] - x, c[b * 2 + 1] - y);
             const n1 = [-ab[1], ab[0]], n2 = [-bc[1], bc[0]], [bx, by] = unit(n1[0] + n2[0], n1[1] + n2[1]), cos = bx * n2[0] + by * n2[1];
-            out[i * 2] = x + bx * d / (cos || 1);
-            out[i * 2 + 1] = y + by * d / (cos || 1);
+            if (closed && cos < 0.5 && a === end - 2) {
+                // The first corner of a ring is a flipbevel or a round join here: it moves twice the offset along the
+                // bisector, eased to the normal of each segment for a miter from 3 to 8. The line goes on to its moved
+                // segment half an offset further, as it is drawn past its pair near the corner.
+                const e = Math.min(1, Math.max(0, .2 / cos - .6)), g = d * e, k = 2 * (d - g), [wx, wy] = first ? bc : ab;
+                const m = k * (bx * wx + by * wy) + Math.abs(d) * (first ? .5 : -.5);
+                const u = x + m * wx - wy * d, v = y + m * wy + wx * d;
+                // (From that point to the corner and back: the same code then does both ends of the ring.)
+                out.push(u, v, x + k * bx - wy * d * e, y + k * by + wx * d * e, u, v);
+            } else out.push(x + bx * d / (cos || 1), y + by * d / (cos || 1));
         }
+        ends[r] = out.length / 2;
         start = end;
     }
     return out;
@@ -388,7 +402,12 @@ export function queryTile(data: Uint8Array | TileLayers, q: TileQuery, states?: 
                 const ring = set.ring && f.type === 3;
                 if (ring) {
                     tc = []; te = [];
-                    for (let i = 0, s = 0; i < ends.length; s = ends[i++]) tc.push(...c.slice(s * 2, ends[i] * 2), c[s * 2], c[s * 2 + 1]), te.push(tc.length / 2);
+                    // (A ring may or may not end with its first point: it is closed one time, so that the corner there is found.)
+                    for (let i = 0, s = 0; i < ends.length; s = ends[i++]) {
+                        tc.push(...c.slice(s * 2, ends[i] * 2));
+                        if (tc.at(-2) !== c[s * 2] || tc.at(-1) !== c[s * 2 + 1]) tc.push(c[s * 2], c[s * 2 + 1]);
+                        te.push(tc.length / 2);
+                    }
                 }
                 // A circle layer draws a circle at each vertex of a line or a polygon, and finds the feature there only.
                 if (set.kind === 'circle' && f.type !== 1) { te = []; for (let k = 1; k <= c.length / 2; k++) te.push(k); }

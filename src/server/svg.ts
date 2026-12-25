@@ -415,7 +415,7 @@ function overlaps(b: Batch): Uint32Array {
 /**
  * `line-offset`: the points of a line moved by `off` (tile units after `k`; positive is to the right of the direction of
  * the line). A corner moves along its miter, which is shortened to the normal of the first segment where it would grow too long.
- * `ring`: the line is a ring of a polygon, whose two ends are moved to the same corner when they are at one point, as in the map.
+ * `ring`: the line is a ring of a polygon, whose two ends at one point are moved to the same miter, as in the map.
  * The result is indexed like `coords` (only from `start` to `end` is set).
  */
 function offsetLine(coords: ArrayLike<number>, start: number, end: number, k: number, off: number, ring: boolean): number[] {
@@ -432,6 +432,8 @@ function offsetLine(coords: ArrayLike<number>, start: number, end: number, k: nu
         if (a !== c) {
             const d = 1 + nx[a] * nx[c] + ny[a] * ny[c];
             if (d > 0.25) { ox = (nx[a] + nx[c]) / d; oy = (ny[a] + ny[c]) / d; }
+            // (Without a miter, each end of a ring takes the normal of its own segment.)
+            else if (ring && !i) { ox = nx[c]; oy = ny[c]; }
         }
         const j = (start + i) * 2;
         out[j] = (coords[j] * k + ox * off) / k; out[j + 1] = (coords[j + 1] * k + oy * off) / k;

@@ -97,3 +97,58 @@ test('line-offset: the server renderer moves the two ends of a polygon ring to o
     // (Up, right, down and left: as far down as up, and as far left as right.)
     assert.match(svg, / d="M\S+ \S+v-(\d+)h(\d+)v\1h-\2"/);
 });
+
+/** Two rings whose first corner turns more than 120 degrees: 152 and 166 degrees. */
+const sharpRings = [[[1000, 2048], [3000, 2548], [3000, 1548], [1000, 2048]], [[1000, 2048], [2500, 2236], [2500, 1860], [1000, 2048]]];
+
+test('line-offset: a query finds a polygon ring with a sharp first corner where it is drawn', () => {
+    // A tile of zoom 14 with 8 tile units a pixel, a line of 6 pixels and an offset of 14 pixels to each side.
+    for (const closed of sharpRings) for (const points of [closed, closed.slice(0, -1)]) for (const offset of [14, -14]) {
+        const d = offset * 8, found = (px: number, py: number) => queryTile(tile(3, points), {source: 's', z: 14, x: 0, y: 0, px, py, radius: 0,
+            sets: [{layer: 'l', sourceLayer: 'road', radius: 0, ring: true, size: {line: true, a: 6, b: 0, o: offset, zoom: 14, scale: 8}}]}).length;
+        const drawn = pairs(3, closed, {'line-offset': 10}).map(v => [v.x + v.ox * d, v.y + v.oy * d]);
+        // Each part of the drawn outline: the middle of the two vertices of a pair to that of the next. (The first two pairs
+        // and the last two are the join, whose triangles have no area between them.)
+        for (let i = 2; i + 5 < drawn.length; i += 2) for (let t = 0.1; t < 1; t += 0.2) {
+            const [a, b] = [i, i + 2].map(j => [(drawn[j][0] + drawn[j + 1][0]) / 2, (drawn[j][1] + drawn[j + 1][1]) / 2]);
+            const x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t;
+            assert.equal(found(x, y), 1, `offset ${offset}, ${points.length} points: nothing at ${Math.round(x)}, ${Math.round(y)}`);
+        }
+    }
+});
+
+test('line-offset: the server renderer moves each segment of a ring with a sharp first corner to its side', async () => {
+    const path = async (ring: number[][], offset: number) => {
+        const {svg} = await renderToSVG({center: [2.8, 2.75], zoom: 6, width: 400, height: 300, style: {version: 8,
+            sources: {p: {type: 'geojson', data: {type: 'Polygon', coordinates: [ring]}}},
+            layers: [{id: 'l', type: 'line', source: 'p', paint: {'line-color': '#000', 'line-width': 6, 'line-offset': offset}}]}});
+        const points: number[][] = [];
+        let x = 0, y = 0;
+        for (const [, c, args] of svg.match(/ d="(M[^"]*)"/)![1].matchAll(/([Mlhv])([^Mlhvz]*)/g)) {
+            const n = args.match(/-?(\d+\.?\d*|\.\d+)/g)!.map(Number);
+            for (let i = 0; i < n.length; i += c === 'h' || c === 'v' ? 1 : 2) {
+                if (c === 'M') [x, y] = [n[i], n[i + 1]]; else if (c === 'h') x += n[i]; else if (c === 'v') y += n[i]; else { x += n[i]; y += n[i + 1]; }
+                points.push([x, y]);
+            }
+        }
+        return points;
+    };
+    // (Turns of 152 and 166 degrees at the first corner.)
+    for (const shape of [[[-2, 0], [2, 1], [2, -1], [-2, 0]], [[-2, 0], [1, 0.25], [1, -0.25], [-2, 0]]]) {
+        const ring = shape.map(([x, y]) => [x * 0.6 + 2.8, y * 0.6 + 2.75]), base = await path(ring, 0);
+        // (The units of the path in a pixel: the first segment of the ring is this many degrees of longitude long.)
+        const px = 512 * 2 ** 6 / 360, units = Math.hypot(base[1][0] - base[0][0], base[1][1] - base[0][1]) / Math.hypot((ring[1][0] - ring[0][0]) * px, (ring[1][1] - ring[0][1]) * px);
+        for (const offset of [14, -14]) {
+            const moved = await path(ring, offset);
+            assert.equal(moved.length, base.length);
+            for (let i = 0; i < base.length - 1; i++) {
+                const dx = base[i + 1][0] - base[i][0], dy = base[i + 1][1] - base[i][1], l = Math.hypot(dx, dy);
+                for (const [x, y] of [moved[i], moved[i + 1]]) {
+                    const side = ((y - base[i][1]) * dx - (x - base[i][0]) * dy) / l / units;
+                    // (The tiler may turn the ring around, which changes the side.)
+                    assert.ok(Math.abs(Math.abs(side) - 14) < 0.5, `offset ${offset}, segment ${i}: an end is ${side} pixels from the line`);
+                }
+            }
+        }
+    }
+});
