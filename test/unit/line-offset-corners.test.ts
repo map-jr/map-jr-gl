@@ -87,11 +87,14 @@ test('line-offset: a query finds the first corner of a polygon ring where it is 
     assert.deepEqual([found(-200, 1000, 1000), found(200, 1000, 1200), found(200, 1000, 1000)], [0, 0, 0]);
 });
 
-test('line-offset: only a line with dashes needs new tiles when its offset changes from or to 0', () => {
+test('line-offset: a line with dashes needs new tiles when its offset changes from or to 0, and each line when it passes 8 pixels (#5312)', () => {
     const rules = (paint: object) => JSON.stringify(layerRules({id: 'l', type: 'line', source: 's', paint}));
     assert.equal(rules({'line-offset': 5}), rules({}));
     assert.notEqual(rules({...dashed}), rules({...dashed, 'line-offset': 0}));
     assert.equal(rules({...dashed}), rules({...dashed, 'line-offset': 20}));
+    // (The tiles of a GeoJSON source keep more around them for an offset of more than 8 pixels.)
+    assert.equal(rules({'line-offset': 20}), rules({'line-offset': -32}));
+    for (const offset of [20, -20, ['interpolate', ['linear'], ['zoom'], 5, 0, 10, 20]]) assert.notEqual(rules({'line-offset': offset}), rules({'line-offset': 5}));
 });
 
 test('line-offset: the server renderer moves the two ends of a polygon ring to one corner', async () => {
@@ -152,5 +155,24 @@ test('line-offset: the path of the server renderer follows the line of the map a
         }));
         // (`simplify` moves the path by up to 0.6 pixels.)
         for (const [points, line] of [[drawn, path], [path, drawn]]) for (const p of points) assert.ok(away(p, line) < 3, `${name}, ${type}, ${join}, offset ${offset}: the line of ${line === path ? 'the server' : 'the map'} is ${away(p, line) / 4} pixels from ${p}`);
+    }
+});
+
+test('line-offset: a query finds each part of a star, whose corners turn up to 160 degrees, where it is drawn (#5319)', () => {
+    // A star with 8 points in a tile of zoom 14, 8 tile units to a pixel, with a line of 6 pixels.
+    const star = Array.from({length: 17}, (_, i) => [i % 16 * Math.PI / 8, i % 2 ? 550 : 1700]).map(([a, r]) => [Math.round(2048 + Math.cos(a) * r), Math.round(2048 + Math.sin(a) * r)]);
+    // (An offset of 30 pixels too, which moves the corners past the pairs near them.)
+    for (const type of [2, 3] as const) for (const offset of [14, -14, 30, -30]) {
+        const d = offset * 8, find = (px: number, py: number, zoom = 14) => queryTile(tile(type, star), {source: 's', z: 14, zoom, x: 0, y: 0, px, py, radius: 0,
+            sets: [{layer: 'l', sourceLayer: 'road', radius: 0, ring: true, size: {line: true, a: 6, b: 0, o: offset, zoom, scale: 8}}]}).length;
+        const drawn = pairs(type, star, {'line-offset': 10}).map(v => [v.x + v.ox * d, v.y + v.oy * d]);
+        let missed = 0, parts = 0;
+        for (let i = 0; i + 3 < drawn.length; i += 2) for (let t = 0.1; t < 1; t += 0.2) {
+            const [a, b] = [i, i + 2].map(j => [(drawn[j][0] + drawn[j + 1][0]) / 2, (drawn[j][1] + drawn[j + 1][1]) / 2]);
+            parts++;
+            if (!find(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)) missed++;
+        }
+        assert.ok(parts > 100 && !missed, `type ${type}, offset ${offset}: ${missed} of ${parts} places of the line are not found`);
+        assert.equal(find(2048, 2048), 0, `type ${type}, offset ${offset}: the middle of the star has no line`);
     }
 });

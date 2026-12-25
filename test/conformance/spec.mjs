@@ -59,7 +59,7 @@ const OTHER = [
     // (`globeStops` takes a name or an `interpolate` on zoom.)
     ['projection', 'type', ['zoom'], 'geo.ts', /type\[0\] === 'interpolate' && type\[2\]\?\.\[0\] === 'zoom'/],
     // (The lines of a GeoJSON source are measured when a line-gradient layer uses it, whatever `lineMetrics` says, #1698.)
-    ['source geojson', 'lineMetrics', [], 'tiles.ts', /l\.type === 'line' && l\.ramp/],
+    ['source geojson', 'lineMetrics', [], 'tiles.ts', /lines\.some\(l => l\.ramp\)/],
     ['transition', 'duration', [], 'style.ts', /duration: 300/],
     ['transition', 'delay', [], 'style.ts', /delay: 0/],
     // (Not read here, as in MapLibre GL JS 6.17, which declares it and does not read it: the development build says so, #1692.)

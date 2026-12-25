@@ -16,9 +16,9 @@ const id = {z, x: tx, y: ty, w: 0, key: `${z}/${tx}/${ty}`};
 // A level line across the tile at the height `v` (a part of the tile; a tile is 512 pixels at this zoom).
 const lineAt = (v: number, k: number) => ({type: 'Feature', properties: {k}, geometry: {type: 'LineString', coordinates: [[lngOf(tx + 0.1), latOf(ty + v)], [lngOf(tx + 0.9), latOf(ty + v)]]}});
 
-function place(lines: number[], offsets: number[], pitchAlignment: string, pitch: number) {
+function place(lines: number[], offsets: number[], pitchAlignment: string, pitch: number, size: unknown = 16) {
     const layers = offsets.map((o, i) => compileLayer({id: `r${i}`, type: 'symbol', source: 'g', filter: ['==', ['get', 'k'], i], layout: {
-        'symbol-placement': 'line-center', 'text-field': 'Main Street', 'text-size': 16, 'text-offset': [0, o], 'text-pitch-alignment': pitchAlignment,
+        'symbol-placement': 'line-center', 'text-field': 'Main Street', 'text-size': size, 'text-offset': [0, o], 'text-pitch-alignment': pitchAlignment,
     }} as any)!);
     const fc = {type: 'FeatureCollection', features: lines.map(lineAt)};
     const labels = buildTile(sliceGeoJSON(prepareGeoJSON(fc as any), z, tx, ty), z, layers, false).labels;
@@ -51,3 +51,9 @@ for (const [align, pitch] of [['viewport', 0], ['map', 0], ['map', 40]] as const
         assert.equal(place([0.5, 0.5 + 8 / 512], [0.25, -0.25], align, pitch).length, 1);
     });
 }
+
+test('the circles of a line label have the text size at the zoom of the tile plus 1, as in MapLibre GL JS (#5464)', () => {
+    const circle = (size: unknown) => { const [x0, , x1, , r] = place([0.5], [0], 'viewport', 0, size)[0].boxes[0]; return [x1 - x0, r].map(v => Math.round(v * 10) / 10); };
+    assert.deepEqual(circle(['interpolate', ['linear'], ['zoom'], 14, 10, 15, 20]), circle(20));
+    assert.notDeepEqual(circle(10), circle(20));
+});

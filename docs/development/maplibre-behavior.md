@@ -269,7 +269,7 @@ A heatmap is drawn over an opaque fill or background layer above it, as in MapLi
 ### Queries of buildings
 
 - **MapLibre GL JS:** A query of a `fill-extrusion` layer with `fill-extrusion-translate` moves the point along the ground, so a tall building on a pitched map is found beside the place where it is drawn. The order of buildings that are parts of one `MultiPolygon` follows the first part. A rectangle that reaches above the horizon, such as the whole map at a pitch of 72, can find few of its buildings or none.
-- **This library:** A building is found where it is drawn, and the order follows the part under the point. A rectangle finds the buildings in it at each pitch. A height that depends on the zoom and on the feature is the one that the tile draws, which can be that of the zoom of the tile. The array that a query returns at once takes the whole zoom of the map for it, so on a map with a high pitch, where tiles have several zooms, only the awaited result is exact. For other points and buildings, the features and their order are those of MapLibre GL JS: the nearest building first.
+- **This library:** A building is found where it is drawn, and the order follows the part under the point. A rectangle finds the buildings in it at each pitch. A height that depends on the zoom and on the feature is that of the zoom of the map, as in MapLibre GL JS. While the zoom changes, a building keeps its height until the zoom has been still for a moment, and the awaited result finds it with that height. For other points and buildings, the features and their order are those of MapLibre GL JS: the nearest building first.
 
 ### Queries on a `GeometryCollection`
 
@@ -395,7 +395,7 @@ A tile is requested again when its `Cache-Control` or `Expires` header says that
 
 ### GeoJSON sources
 
-Without the option `buffer`, a tile of a GeoJSON source keeps 128 pixels past its edges in the compat entry, as in MapLibre GL JS, and 16 pixels in the main entry (`@map-jr/map-jr-gl`).
+Without the option `buffer`, a tile of a GeoJSON source keeps 128 pixels past its edges in the compat entry, as in MapLibre GL JS, and 16 pixels in the main entry (`@map-jr/map-jr-gl`). In the main entry it keeps 128 pixels too when a line layer of the source has a `line-offset` of more than 8 pixels or one that is an expression.
 
 A geometry with `null` where a ring, a line or a position belongs (`{"type": "Polygon", "coordinates": [null]}`, a `null` position in a `LineString`, `{"type": "MultiPoint", "coordinates": [null]}`) fails the whole source in MapLibre GL JS. It fires `error` and draws none of the features of the source (maplibre-gl 6.21.0).
 

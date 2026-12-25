@@ -15,7 +15,8 @@ export function layerRules(l: any, keep: boolean = l.keep): unknown[] {
             // (Only the vertices of a line with dashes have the distance along the line. Which dashes they are is for the shader. `buildTile` has the same test.)
             : k === 'line-dasharray' ? v != null ? [[k, 1]] : []
             // (Only the vertices of a line with dashes and an offset have `Batch.moved`. The offset itself is for the shader.)
-            : k === 'line-offset' ? v && l.paint['line-dasharray'] != null ? [[k, 1]] : []
+            // (And an offset of more than 8 pixels makes the tiles of a GeoJSON source larger: see `slice` in tiles.ts, which has the same test.)
+            : k === 'line-offset' ? [[k, !!v && l.paint['line-dasharray'] != null, typeof v === 'number' ? Math.abs(v) > 8 : v != null]].filter(r => r[1] || r[2])
             // (The shader scales a roof height above 0, as `_handleOverridablePaintPropertyUpdate` of the draft of MapLibre GL JS
             // does: a change from or to 0, or between set and unset, builds the tiles again.)
             : k === 'fill-extrusion-roof-height' ? [[k, typeof v !== 'number' || v > 0]] : []);

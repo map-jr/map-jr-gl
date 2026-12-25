@@ -165,14 +165,15 @@ test('at a high pitch a rectangle that reaches the horizon finds each low buildi
     }
 });
 
-test('a height that depends on the zoom and the feature is that of the tile, as it is drawn', async () => {
+test('a height that depends on the zoom and the feature is that of the zoom of the map, and in an awaited query that of the tile as it is drawn (#5259)', async () => {
     const height = ['interpolate', ['linear'], ['zoom'], 15, 0, 16, ['get', 'height']], layers = [extrusion('b', height)], tr = camera(60, 0, 15.9), tower = house('tower', 0, 0, 100), size = {a: height, b: 0, zoom: 15.9};
     const roof = on(tr, 0, 0, 90), ground = on(tr, 0, 0, 0);
-    assert.deepEqual(ask(tr, [tower], roof, {size}), []);
+    assert.deepEqual(ask(tr, [tower], roof, {size}), ['tower']);
     assert.deepEqual(ask(tr, [tower], ground, {size}), ['tower']);
+    // (A tile that is not built for the new zoom yet.)
     assert.deepEqual(await askEngine(engine(tr, [tower], layers, [], 15), roof, layers), []);
     assert.deepEqual(await askEngine(engine(tr, [tower], layers, [], 15), ground, layers), ['b:tower']);
-    // (A tile of the deepest level of its source is built for the zoom of the map.)
+    // (A tile that is built for the zoom of the map, as each is once the zoom has been still for a moment.)
     assert.deepEqual(await askEngine(engine(tr, [tower], layers, [], 15.9), roof, layers), ['b:tower']);
     // (The shader reads a height that is the same for each feature at the zoom of the map.)
     const same = [extrusion('b', ['interpolate', ['linear'], ['zoom'], 15, 0, 16, 100])];

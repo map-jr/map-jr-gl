@@ -631,6 +631,51 @@ export default async function drawing({page, mode}) {
     check(`[${mode}] fill-extrusion-ambient-occlusion-wall-*: the foot of a wall is darker, and its top and the roof are not, as in MapLibre GL JS (#5192)`,
         nearColors(ambient.foot, [[41, 41, 163], [20, 20, 142], [20, 20, 91], [20, 20, 51]], 5), JSON.stringify(ambient.foot ?? ambient));
 
+    // The two libraries draw the same picture in three cases: a change of the light in the middle of its transition (#5272), a
+    // building whose height depends on the zoom and on a property between two zoom levels (#5259; a query finds it there too),
+    // and the gradient of the sky at a high zoom and pitch (#5211). `off` is the share of the pixels that differ by more than 4
+    // of 255, and `was` the share by which the picture of MapLibre GL JS differs from one that must look different.
+    {
+        const run = (lib, name) => page.evaluate(async ([lib, renderer, name]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:240px;z-index:99999'}));
+            const box = (x, h) => ({type: 'Feature', properties: {h}, geometry: {type: 'Polygon', coordinates: [[[x - 0.0003, -0.0003], [x + 0.0003, -0.0003], [x + 0.0003, 0.0003], [x - 0.0003, 0.0003], [x - 0.0003, -0.0003]]]}});
+            const building = height => ({id: 'x', type: 'fill-extrusion', source: 's', paint: {'fill-extrusion-color': '#888', 'fill-extrusion-height': height}});
+            const [zoom, pitch, layers, sky] = {light: [16, 50, [building(['get', 'h'])]], height: [15.5, 60, [building(['interpolate', ['linear'], ['zoom'], 15, 0, 16, ['get', 'h']])]],
+                sky: [17, 80, [], {'sky-color': '#0000ff', 'horizon-color': '#ff0000', 'fog-ground-blend': 1}]}[name];
+            const m = new mod.Map({container: el, renderer, center: [0, 0], zoom, pitch, maxPitch: 85, attributionControl: false, fadeDuration: 0, pixelRatio: 1, style: {version: 8, transition: {duration: 1000, delay: 0}, ...sky && {sky},
+                sources: {s: {type: 'geojson', data: {type: 'FeatureCollection', features: [box(-0.0005, 60), box(0.0005, 120)]}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, ...layers]}});
+            const idle = () => new Promise((r, no) => { m.once('idle', r); setTimeout(() => no(new Error(`no idle of ${lib} in 30 s (${name})`)), 30000); });
+            window.look5272 = {m, el, mod, t: performance.now(), idle};
+            await idle();
+            if (name === 'light') { mod.setNow(window.look5272.t); m.setLight({intensity: 0.05, color: '#ff8800', position: [1.5, 20, 70]}); }
+        }, [lib, mode, name]).then(async () => {
+            const pictures = [];
+            for (const ms of name === 'light' ? [0, 400, 700, 1100] : [0]) {
+                await page.evaluate(async ([ms, light]) => {
+                    const {m, mod, t} = window.look5272;
+                    if (light) mod.setNow(t + ms);
+                    for (let i = 0; i < 3; i++) await new Promise(r => { m.once('render', r); m.triggerRepaint(); setTimeout(r, 2000); });
+                    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+                }, [ms, name === 'light']);
+                pictures.push(PNG.sync.read(await page.screenshot({clip: {x: 0, y: 0, width: 300, height: 240}})).data);
+            }
+            const found = name === 'height' && await page.evaluate(() => { const {m} = window.look5272, at = []; for (let y = 60; y < 160; y += 4) at.push(+(m.queryRenderedFeatures([190, y], {layers: ['x']}).length > 0)); return at.join(''); });
+            return {pictures, found};
+        }).finally(() => page.evaluate(() => { const {m, el, mod} = window.look5272 ?? {}; mod?.restoreNow(); m?.remove(); el?.remove(); window.look5272 = undefined; }));
+        const apart = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if ([0, 1, 2].some(k => Math.abs(a[i + k] - b[i + k]) > 4)) n++; return Math.round(n / a.length * 40000) / 100; };
+        const shots = {};
+        try { for (const name of ['light', 'height', 'sky']) shots[name] = {ml: await run('ml', name), ours: await run('ours', name)}; } catch (e) { shots.error = String(e.message).split('\n')[0]; }
+        const off = name => shots[name]?.ml && shots[name].ours?.pictures.map((p, i) => apart(p, shots[name].ml.pictures[i])), light = shots.light?.ml.pictures;
+        check(`[${mode}] a change of the light goes over the transition of the style, as in MapLibre GL JS (#5272)`,
+            !shots.error && off('light').every(v => v < 1) && apart(light[1], light[0]) > 5 && apart(light[1], light[3]) > 5, JSON.stringify({error: shots.error, off: off('light'), was: light && [apart(light[1], light[0]), apart(light[1], light[3])]}));
+        check(`[${mode}] a building height from the zoom and a property is that of the zoom of the map between two levels, also for a query (#5259)`,
+            !shots.error && off('height')[0] < 1 && shots.height.ours.found === shots.height.ml.found && /01+/.test(shots.height.ml.found), JSON.stringify({error: shots.error, off: off('height'), found: [shots.height?.ours?.found, shots.height?.ml.found]}));
+        check(`[${mode}] the gradient of the sky at zoom 17 and pitch 80 starts where it does in MapLibre GL JS (#5211)`,
+            !shots.error && off('sky')[0] < 1, JSON.stringify({error: shots.error, off: off('sky')}));
+    }
+
     // A transition of `text-translate` and of `icon-translate` moves the text and the icon of a label in each frame, with no
     // camera move, as MapLibre GL JS draws them (#2478): before, both stayed where the last placement had put them. The text
     // is white and the icon green; each is found by the mean row of its pixels, and a sample between start and end must exist.
