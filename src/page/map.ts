@@ -826,6 +826,7 @@ export class Map {
             for (const w of this.workers.splice(0)) w.terminate();
             this.tilePool?.release();
             this.tilePool = undefined; // (a `remove` during the start below must not give the same workers back again)
+            const owed = this.turnPending(); // (before the numbers start again, #5078)
             this.ready = false; this.queue = []; this.tilesLoaded = this.onlyJumps = false; this.seq = this.nonJumpSeq = 0; this.lastIdle = this.buffer = undefined; this.jumped = 0; this.beganAt = 0; this.turned = this.reported = this.inputSeq = 0;
             // (The new engine counts its commands from 0: a number kept from the old one would drop the events of its reports, #5379.)
             this.silenced = this.axesEnded = this.dragSeq = 0; this.awaitingRest = false;
@@ -839,7 +840,7 @@ export class Map {
             else old.replaceWith(fresh);
             this.canvas = fresh;
             // (The input listens again at once: a click while the new engine starts is not lost. The constructor binds it for the first start; #4721.)
-            this.moveInput();
+            this.moveInput(owed);
             this.options = {...this.options, style: this.rawStyle, center: [tr.lng, tr.lat], zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, ...(main && {renderer: 'main' as const})};
             await this.start();
             this.resend();
@@ -3130,8 +3131,8 @@ export class Map {
     /** Called when the movement of the map ends: ends the activity of `scrollZoom` 200 ms later. */
     private wheelDone?: () => void;
     set gate(fn) { this.gated = fn; this.holdTouch?.(); }
-    /** Moves the input from the canvas that it listens on to `this.canvas` (see `bindInput`). */
-    private moveInput!: () => void;
+    /** Moves the input from the canvas that it listens on to `this.canvas` (see `bindInput`). `owed`: the old engine has not reported the last turn of a rotate drag. */
+    private moveInput!: (owed?: boolean) => void;
     private bindInput() {
         /** The canvas that the input listens on, and the one before it. */
         let el = this.canvas, replaced: HTMLCanvasElement | undefined;
@@ -3500,14 +3501,14 @@ export class Map {
         // A new canvas (a fall back to this thread, a restart) can come while a pointer is down, and the gesture goes on there
         // (#4979): it keeps its state, the pointer is captured again, and the new engine starts at the camera with the moves that
         // the old one has not reported.
-        this.moveInput = () => {
+        this.moveInput = (owed = this.turnPending()) => {
             replaced = el;
             el = this.canvas;
             for (const go of moves) go();
             for (const id of pointers.keys()) if (!viaMarker.has(id)) try { el.setPointerCapture(id); } catch { /* synthetic events have no capturable pointer */ }
             catchUp(pointers.values().next().value);
             // (The turn goes as a command, so that its events fire.)
-            if (pointers.size && rotating && this.turnPending()) { const c = {type: 'rotate' as const, delta: aim.b - this.tr.bearing, pitch: aim.p - this.tr.pitch}; this.post(c); this.turned = (c as {seq?: number}).seq!; }
+            if (pointers.size && rotating && owed) { const c = {type: 'rotate' as const, delta: aim.b - this.tr.bearing, pitch: aim.p - this.tr.pitch}; this.post(c); this.turned = (c as {seq?: number}).seq!; }
         };
         const up = (e: PointerEvent): void => {
             if (holding) { holding.then(() => { applyHeld(); if (!this.removed) up(e); }); return; }
@@ -3558,6 +3559,8 @@ export class Map {
             if (pinchEnds) { moved = 0; afterPinch = true; }
             else if (pointers.size && !gatedPanEnds) return;
             cancelAnimationFrame(axesFrame); axesFrame = 0;
+            // (A tap and drag ends as a pinch does, around the tap, and it keeps the follow of a live point.)
+            if (tapDrag?.zoomed) { lastMid = tapDrag; lastFollow = !!this.followed; pinched = true; tapDrag = null; lastTap.t = 0; }
             const wasDragging = this.dragging, wasPinch = pinched, zs = wasPinch && !this.easedDuringDrag && this.touchZoomRotate.isEnabled() ? pinchSamples : [];
             pinchSamples = [];
             // The zoom and the rotation of a pinch go on in one ease around the center of the fingers, as in MapLibre GL JS,
