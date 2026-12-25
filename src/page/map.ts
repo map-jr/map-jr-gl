@@ -410,8 +410,10 @@ export class Map {
     private onlyJumps = false;
     /** From a jump to the next frame of the page, as in MapLibre GL JS, where `_update` marks the sources dirty until the next render (#4431). The timer ends it in a hidden page. */
     private jumpDirty = false;
-    /** The `seq` of the jump that set `jumpDirty`, and whether the next frame of the page has come: the flag ends when both the frame and the engine's report of that jump are in, as MapLibre GL JS ends it at the render that draws the jump. */
-    private jumpSeq = 0;
+    /**
+     * Whether the next frame of the page has come: the flag then ends with the next report of the engine, or in that frame. It does not wait for the
+     * report of the jump itself: the report of a worker takes more than a frame, and a page that jumps in each frame would see a map that is not loaded in about 4 of 10 frames (#5298).
+     */
     private jumpFrame = false;
     private jumpEnd(force?: boolean) {
         if (!this.jumpDirty || !force && !this.jumpFrame) return;
