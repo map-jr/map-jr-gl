@@ -628,20 +628,21 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
             else if (type !== 'geojson') warn(14875, id, layer.source);
             else if (!spec.onFeatureDrag) warn(24875, id);
         }
-        properties(map.getStyle()?.layers, map.getStyle()?.projection);
+        const now = map.styleNow!();
+        properties(now?.layers, now?.projection);
         // (The icons of a live source are placed without collision, whatever the layer says: #4357.)
-        for (const l of map.getStyle()?.layers ?? []) {
+        for (const l of now?.layers ?? []) {
             const src = (l as {source?: unknown}).source, layout = (l as {layout?: Record<string, unknown>}).layout;
             if (l.type === 'symbol' && typeof src === 'string' && layout && (spec.sources?.[src] as {live?: unknown} | undefined)?.live) for (const k of ['icon-allow-overlap', 'icon-ignore-placement', 'icon-overlap']) {
                 if (layout[k] === false || k === 'icon-overlap' && (layout[k] === 'never' || layout[k] === 'cooperative')) warn(14357, `the symbol layer "${l.id}"`, k);
             }
         }
-        seedMistakes(map.getStyle(), warn);
-        for (const l of map.getStyle()?.layers ?? []) { const src = (l as {source?: unknown}).source; if (typeof src === 'string' && !map.getSource(src) && !c.warned.has(`6 ${l.id} ${src}`)) warn(2, l.id, src); }
+        seedMistakes(now, warn);
+        for (const l of now?.layers ?? []) { const src = (l as {source?: unknown}).source; if (typeof src === 'string' && !map.getSource(src) && !c.warned.has(`6 ${l.id} ${src}`)) warn(2, l.id, src); }
     } else if (kind === 2) {
         const next = a as Given, before = b as Given | undefined;
         // (A template that is replaced by one with other slots: the layers of the map give it the same parameters.)
-        if (before && differ(next.images, before.images) && c.ready()) slots(map.getStyle()?.layers ?? [], [], next.images);
+        if (before && differ(next.images, before.images) && c.ready()) slots(map.styleNow!()?.layers ?? [], [], next.images);
         if (!before && 'glyphs' in next) warn(20);
         if (!before && next.view && (next.initialView as {bounds?: unknown} | undefined)?.bounds) warn(1148, c.name);
         if (typeof next.projection === 'string') warn(4171, before ? 'update()' : c.name, next.projection);
