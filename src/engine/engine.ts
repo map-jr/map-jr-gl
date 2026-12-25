@@ -599,6 +599,8 @@ export class Engine {
 
     private sprite: Sprite | null = null;
     private spriteUrl = '';
+    // The sheets of the sprite that were asked for, by the URL of their files: a sheet that stays is not requested again (#5249).
+    private sheets = new Map<string, Promise<{sprite: Sprite; image: ImageBitmap}>>();
     private styleFonts = '';
     /** The web fonts that were given to the browser, as text (see `loadFonts`). The glyph atlas reads them as its `faces`. */
     private fontsLoaded = new Map<string, {face?: FontFace, dropped?: boolean, name: string, ranges: number[][]}>();
@@ -1157,7 +1159,7 @@ export class Engine {
             this.loadIcons(style.sprite).catch(err => this.emit({type: 'error', message: String(err.message), ...failed(err)})).finally(() => { this.spritePending--; this.invalidate(); });
         } else if (!style.sprite && this.spriteUrl) {
             // (A style without a sprite: the icons of the sprite before are not drawn any more.)
-            this.spriteUrl = ''; this.sprite = null; this.emit({type: 'icons', names: []});
+            this.spriteUrl = ''; this.sprite = null; this.sheets.clear(); this.emit({type: 'icons', names: []});
             this.iconsRev++; this.iconsAll = true; this.styleVersion++;
         }
         const faces = JSON.stringify(style.fonts ?? []);
@@ -1261,18 +1263,28 @@ export class Engine {
     private async loadIcons(spec: string) {
         const sheets: {id: string; url: string}[] = spec[0] === '[' ? JSON.parse(spec) : [{id: 'default', url: spec}];
         // (A sheet that does not load is an error, and the icons of the other sheets are drawn.)
-        const loaded = (await Promise.all(sheets.map(async ({id, url}) => {
+        const before = this.sheets, dense = this.dpr > 1, next: typeof before = this.sheets = new Map();
+        const loaded = (await Promise.all(sheets.map(({id, url}) => {
+            const key = url + (dense ? '@2x' : '');
             // (The two files of a sprite are asked for at the same time: the URL of the image does not depend on the JSON.)
-            // (An answer that the page requested before the engine started is taken once; see `early` of the options.)
-            const early = this.answered, got = (f: typeof fetch): typeof fetch => u => early?.get(String(u)) ?? f(u);
-            const dense = this.dpr > 1, [sprite, res] = await Promise.all([loadSprite(url, dense, got(withTimeout(this.fetchAs('SpriteJSON')))), got(withTimeout(this.fetchAs('SpriteImage')))(url + (dense ? '@2x.png' : '.png'))]);
-            if (!res.ok) throw httpError('sprite image', url + (dense ? '@2x.png' : '.png'), res.status);
-            return {id, sprite, image: await this.boundedImage(res, 'sprite image', url + (dense ? '@2x.png' : '.png'))};
-        }).map(p => p.catch(err => { if (spec === this.spriteUrl) this.emit({type: 'error', message: String(err.message), ...failed(err)}); })))).filter(l => !!l);
+            const sheet = before.get(key) ?? next.get(key) ?? (async () => {
+                // (An answer that the page requested before the engine started is taken once; see `early` of the options.)
+                const early = this.answered, got = (f: typeof fetch): typeof fetch => u => early?.get(String(u)) ?? f(u);
+                const [sprite, res] = await Promise.all([loadSprite(url, dense, got(withTimeout(this.fetchAs('SpriteJSON')))), got(withTimeout(this.fetchAs('SpriteImage')))(key + '.png')]);
+                if (!res.ok) throw httpError('sprite image', key + '.png', res.status);
+                return {sprite, image: await this.boundedImage(res, 'sprite image', key + '.png')};
+            })();
+            next.set(key, sheet);
+            return sheet.then(files => ({id, ...files}), err => {
+                // (The next change asks for a sheet that failed again.)
+                this.sheets.delete(key);
+                if (spec === this.spriteUrl) this.emit({type: 'error', message: String(err.message), ...failed(err)});
+            });
+        }))).filter(l => !!l);
         if (spec !== this.spriteUrl || !loaded.length) return;
         const icons: Sprite['icons'] = {}, width = Math.max(...loaded.map(l => l.image.width)), height = loaded.reduce((sum, l) => sum + l.image.height, 0);
         // (The sheets go into one texture: together they are bounded as one sheet is.)
-        try { checkImage(width, height, MAX_IMAGE_PIXELS, 'sprite image', spec, this.renderer.maxTexture); } catch (err) { for (const l of loaded) l.image.close(); this.emit({type: 'error', message: String((err as Error).message), ...failed(err)}); return; }
+        try { checkImage(width, height, MAX_IMAGE_PIXELS, 'sprite image', spec, this.renderer.maxTexture); } catch (err) { for (const l of loaded) l.image.close(); this.sheets.clear(); this.emit({type: 'error', message: String((err as Error).message), ...failed(err)}); return; }
         // (Without OffscreenCanvas the engine runs on the page, and the sheets go into a canvas element.)
         const all = loaded.length > 1 ? typeof OffscreenCanvas != 'undefined' ? new OffscreenCanvas(width, height) : Object.assign(document.createElement('canvas'), {width, height}) : null, ctx = all?.getContext('2d');
         let top = 0;
