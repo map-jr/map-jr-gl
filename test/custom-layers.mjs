@@ -36,6 +36,14 @@ export async function checkCustomLayers(page, check, label = '[main]', {workerCa
     const f = r.flatProjection;
     check(`${label} maplibre-compat: in Equal Earth a custom layer that projects with the prelude of shaderData lands within 2 px of project(), and calculateCameraOptionsFromTo gives a camera that looks at its target, from any zoom of the map (#2777)`,
         f.points.every(p => p.found && p.d <= 2) && f.variant === 'globe' && f.plane && f.camera.every(c => c.d <= 2 && c.pitch > 0 && c.pitch < 90 && c.zoom > 0) && f.sameCamera, JSON.stringify(f));
+    // (With the matrix from the center of the globe, the layer was up to 35 px off at zoom 12, or not drawn. #5314)
+    const places = await page.evaluate(preludePlaces);
+    check(`${label} maplibre-compat: a custom layer that projects a tile with the prelude of shaderData is on the pixels of MapLibre GL JS from zoom 2 to 18, with vertical-perspective, on the globe and in Mercator (#5314)`,
+        places.every(p => !p.error && p.ml > 1000 && p.off <= p.ml * 0.03), JSON.stringify(places));
+    // (A layer that sets every uniform of MapLibre GL JS spreads both fields, so they are arrays in every view.)
+    check(`${label} maplibre-compat: tileOrigin and tileOriginPosition of getProjectionData and defaultProjectionData have the values of MapLibre GL JS, with vertical-perspective, on the globe and in Mercator (#5314)`,
+        places.every(p => p.origins.mjr?.length === 12 && p.origins.ml?.length === 12 && p.origins.ml.every((v, i) => near(p.origins.mjr[i], v)))
+        && places.some(p => p.origins.ml[3] === 1) && places.some(p => p.origins.ml[3] === 0), JSON.stringify(places.map(p => ({view: p.view, ...p.origins}))));
     // (The walls of buildings come from a texture on unit 5. A sampler that filters makes a texture of integers read as 0.)
     check(`${label} maplibre-compat: a building without a roof draws its walls, also over a custom layer that leaves samplers on the texture units (#5038)`,
         r.walls.plain !== 'white' && r.walls.plain !== 'no idle' && r.walls.samplers === r.walls.plain && r.walls.rendered > 0, JSON.stringify(r.walls));
@@ -43,6 +51,88 @@ export async function checkCustomLayers(page, check, label = '[main]', {workerCa
     check(`${label} maplibre-compat: MercatorCoordinate gives the values of MapLibre GL JS`,
         near(m.origin[0], 0.5) && near(m.origin[1], 0.5) && m.origin[2] === 0 && near(m.ny[0], 0.29444444444444445) && near(m.ny[1], 0.3760277015186852) && near(m.ny[2], 3.295078460614361e-6)
         && near(m.altitude, 100) && near(m.back[0], -74) && near(m.back[1], 40.7) && near(m.meter, 3.295078460614361e-8), JSON.stringify(m));
+}
+
+/**
+ * In the page. A square on the ground or an upright wall, about 60 px wide, in the units of the tile at the center, which
+ * a custom layer draws with the prelude and `getProjectionData` here and in MapLibre GL JS. The answer has the pixels of
+ * MapLibre GL JS, the number of pixels that differ, and the origins of the projection data of both.
+ */
+async function preludePlaces() {
+    const libs = {mjr: await import('/dist/map-jr-gl-maplibre-compat.js'), ml: await import('/ml/maplibre-gl.mjs')}, W = 300, H = 200;
+    libs.ml.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+    const city = [8.5, 47.4], edge = [179.9999, 10], north = [20, 80];
+    const views = [['vertical-perspective', city, 2, 'projectTile'], ['vertical-perspective', city, 6, 'projectTileFor3D'],
+        ['vertical-perspective', city, 10, 'projectTileFor3D'], ['vertical-perspective', city, 12, 'projectTileFor3D'], ['vertical-perspective', edge, 14, 'projectTileFor3D'],
+        ['vertical-perspective', city, 10, 'projectTile'], ['vertical-perspective', edge, 12, 'projectTile'], ['vertical-perspective', north, 14, 'projectTile'],
+        ['vertical-perspective', city, 14, 'projectTileWithElevation'], ['vertical-perspective', edge, 18, 'projectTileWithElevation'], ['vertical-perspective', north, 18, 'projectTileWithElevation'],
+        ['globe', city, 6, 'projectTileFor3D'], ['globe', edge, 11.5, 'projectTile'], ['globe', city, 14, 'projectTileFor3D']]
+        .map(([type, at, zoom, fn]) => ({type, at, zoom, fn}));
+    const masks = {mjr: [], ml: []};
+    for (const lib in libs) {
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:absolute;left:0;top:0;width:${W}px;height:${H}px`}));
+        const map = new libs[lib].Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, attributionControl: false,
+            style: {version: 8, projection: {type: views[0].type}, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
+        let view, buffer, draws = 0, mask, origins, type = views[0].type, error;
+        const programs = {};
+        const layer = {id: 'c', type: 'custom', onAdd(_, gl) { buffer = gl.createBuffer(); }, render(gl, args) {
+            const {vertexShaderPrelude, define, variantName} = args.shaderData, flat = view.fn === 'projectTile';
+            const program = programs[variantName + view.fn] ??= (() => {
+                const p = gl.createProgram();
+                for (const [kind, text] of [[gl.VERTEX_SHADER, `#version 300 es\n${vertexShaderPrelude}\n${define}\nin vec3 a_pos; void main() { gl_Position = ${view.fn}(a_pos.xy${flat ? '' : ', a_pos.z'}); }`],
+                    [gl.FRAGMENT_SHADER, '#version 300 es\nprecision highp float; out vec4 c; void main() { c = vec4(1.0, 0.0, 0.0, 1.0); }']]) {
+                    const s = gl.createShader(kind);
+                    gl.shaderSource(s, text); gl.compileShader(s); gl.attachShader(p, s);
+                    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) error = gl.getShaderInfoLog(s);
+                }
+                gl.bindAttribLocation(p, 0, 'a_pos'); gl.linkProgram(p);
+                return p;
+            })();
+            const n = 2 ** Math.floor(view.zoom), lat = view.at[1] * Math.PI / 180, x = (view.at[0] / 360 + 0.5) * n, y = (0.5 - Math.asinh(Math.tan(lat)) / 2 / Math.PI) * n;
+            const canonical = {z: Math.floor(view.zoom), x: Math.floor(x), y: Math.floor(y)}, half = 30 / 512 * 8192 * n / 2 ** view.zoom, top = 40075017 * Math.cos(lat) * 45 / 512 / 2 ** view.zoom;
+            const d = args.getProjectionData({tileID: {canonical, wrap: 0}, applyGlobeMatrix: true}), at = name => gl.getUniformLocation(program, name);
+            origins = [d, args.defaultProjectionData].flatMap(p => [...p.tileOrigin ?? [], ...p.tileOriginPosition ?? []]);
+            const cx = (x - canonical.x) * 8192, cy = (y - canonical.y) * 8192;
+            gl.useProgram(program);
+            gl.uniformMatrix4fv(at('u_projection_matrix'), false, d.mainMatrix);
+            gl.uniformMatrix4fv(at('u_projection_fallback_matrix'), false, d.fallbackMatrix);
+            gl.uniform4f(at('u_projection_tile_mercator_coords'), ...d.tileMercatorCoords);
+            gl.uniform4f(at('u_projection_clipping_plane'), ...d.clippingPlane);
+            gl.uniform4f(at('u_projection_tile_origin'), ...d.tileOrigin ?? [0, 0, 0, 0]);
+            gl.uniform2f(at('u_projection_tile_origin_position'), ...d.tileOriginPosition ?? [0, 0]);
+            gl.uniform1f(at('u_projection_transition'), d.projectionTransition);
+            gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, 1].flatMap(j => [-1, 1].flatMap(i => [cx + i * half, flat ? cy + j * half : cy, !flat && j > 0 ? top : 0]))), gl.STATIC_DRAW);
+            gl.enableVertexAttribArray(0);
+            gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+            const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, px = new Uint8Array(w * h * 4);
+            gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+            mask = Array.from({length: w * h}, (_, i) => px[i * 4] > 200 && px[i * 4 + 1] < 60);
+            draws++;
+        }};
+        await new Promise(r => map.once('load', r));
+        for (const [i, v] of views.entries()) {
+            view = v;
+            if (v.type !== type) map.setProjection({type: type = v.type});
+            map.jumpTo({center: v.at, zoom: v.zoom, pitch: v.fn === 'projectTile' ? 0 : 50});
+            if (!i) map.addLayer(layer);
+            // (The frames after the jump have the new camera. A new projection can need a file.)
+            if (map.isStyleLoaded() === false) await new Promise(r => map.once('idle', r));
+            const until = performance.now() + 30000;
+            for (const from = draws; draws < from + 2;) {
+                if (performance.now() > until) { error = `no frame within 30 s in ${lib}, view ${i}`; break; }
+                map.triggerRepaint();
+                await new Promise(r => setTimeout(r, 20));
+            }
+            masks[lib][i] = {mask, origins, error};
+        }
+        map.remove(); el.remove();
+    }
+    return views.map((v, i) => {
+        const a = masks.mjr[i], b = masks.ml[i];
+        return {view: `${v.type} ${v.at} ${v.zoom} ${v.fn}`, ml: b.mask?.filter(Boolean).length, off: b.mask?.filter((on, k) => on !== a.mask?.[k]).length, origins: {mjr: a.origins, ml: b.origins}, error: a.error ?? b.error};
+    });
 }
 
 /** In the page. A white background, the custom layer with a red square, and a blue fill over the east part of the square. */
