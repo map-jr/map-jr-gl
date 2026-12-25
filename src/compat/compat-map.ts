@@ -941,7 +941,10 @@ export class Map extends CoreMap {
         const held = this.gesturing = () => handlers.some(h => h.isActive());
         this.on('move', () => { this.byHand ||= held(); });
         const wheel = () => { this.byHand ||= this.scrollZoom.isEnabled(); };
-        this.getCanvasContainer().addEventListener('wheel', wheel, {passive: true});
+        const box = this.getCanvasContainer();
+        box.addEventListener('wheel', wheel, {passive: true});
+        // (The container of the application can stay in the page, and it must not keep a removed map; #5467.)
+        this.once('remove', () => box.removeEventListener('wheel', wheel));
         // (A pause during a gesture also ends a move: the snap waits until the pointers of the gesture lift.)
         const end = () => {
             if (!this.byHand || held() || this.isMoving() || this.turnPending()) return;
