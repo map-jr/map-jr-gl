@@ -376,6 +376,45 @@ export default async function events({page, mode, workerCan}) {
             ours.first.loading === 'a,source,false b,source,false' && ours.addSource.loading === 'c,source,false' && !ours.addSource.style && Object.values(ours).every(s => s.first) && ['first', 'addSource', 'setStyle'].every(k => ours[k].loading === ml[k].loading), JSON.stringify({ours, maplibre: ml}));
     }
 
+    // dragRotate.disable() during a rotation ends it, as in MapLibre GL JS: enable() and the release turn nothing, and `idle` comes after the `moveend` (#5321).
+    {
+        const run = lib => page.evaluate(async ([lib, mode]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js'), {Map} = mod, wait = ms => new Promise(r => setTimeout(r, ms));
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99999'}));
+            const m = new Map({container: el, ...lib === 'ours' && {renderer: mode}, center: [0, 0], zoom: 3, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}}), log = [];
+            await new Promise(r => m.once('idle', r));
+            for (const t of ['rotatestart', 'rotateend', 'pitchend', 'moveend', 'idle']) m.on(t, () => { if (t !== 'idle' || log.at(-1) === 'moveend') log.push(t); });
+            // (MapLibre GL JS reads mouse events, and this library pointer events.)
+            const send = (type, x) => {
+                const o = {bubbles: true, cancelable: true, view: window, button: type === 'move' ? -1 : 2, buttons: type === 'up' ? 0 : 2, clientX: x, clientY: 250};
+                m.getCanvas().dispatchEvent(lib === 'ours' ? new PointerEvent('pointer' + type, {...o, pointerId: 54, pointerType: 'mouse'}) : new MouseEvent('mouse' + type, {...o, button: type === 'move' ? 0 : 2}));
+            };
+            const moves = async (from, to) => { for (let x = from; x <= to; x += 10) { send('move', x); await wait(16); } await wait(200); };
+            send('down', 200); await moves(210, 250);
+            const turned = m.getBearing();
+            m.dragRotate.disable();
+            await moves(260, 280);
+            for (let i = 0; i < 100 && !log.includes('idle'); i++) await wait(20);
+            const off = {still: m.getBearing() === turned, moving: m.isMoving(), log: log.splice(0).join()};
+            m.dragRotate.enable();
+            await moves(290, 320); send('up', 320); await wait(500);
+            const on = {still: m.getBearing() === turned, log: log.splice(0).join()};
+            send('down', 200); await moves(210, 250); send('up', 250);
+            for (let i = 0; i < 100 && !log.includes('idle'); i++) await wait(20);
+            const next = {turned: Math.abs(m.getBearing() - turned) > 10, log: log.join()};
+            // (An animation that starts after disable() in the same drag reaches its end, also over the release. MapLibre GL JS stops it.)
+            send('down', 200); await moves(210, 250); m.dragRotate.disable(); m.easeTo({center: [20, 0], duration: 600}); await wait(100); send('up', 250);
+            await Promise.race([new Promise(r => m.once('moveend', r)), wait(3000)]);
+            const eased = {lng: +m.getCenter().lng.toFixed(3)};
+            m.remove(); el.remove();
+            return {turned: Math.abs(turned) > 10, off, on, next, eased};
+        }, [lib, mode]);
+        const ours = await run('ours'), ml = await run('ml').catch(e => String(e));
+        check(`[${mode}] compat: dragRotate.disable() during a rotation ends it, and enable() in the same drag does not turn the map again, as in MapLibre GL JS (#5321)`,
+            ours.turned && ours.off.still && !ours.off.moving && ours.off.log === 'rotatestart,rotateend,moveend,idle' && ours.on.still && ours.on.log === '' && ours.next.turned && ours.next.log === 'rotatestart,rotateend,moveend,idle' && ours.eased.lng === 20 && JSON.stringify({...ours, eased: 0}) === JSON.stringify({...ml, eased: 0}), JSON.stringify({ours, maplibre: ml}));
+    }
+
     // A map of its own for the two checks below, with a mouse of the browser and a finger of synthetic pointer events.
     await page.evaluate(async mode => {
         const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
