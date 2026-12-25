@@ -61,6 +61,10 @@ library is compared with.
   `clickTolerance`, `reduceMotion`, `maxTileCacheSize` and `transformCameraUpdate` when the value asks for something
   that the map does not do. Without `strict` it warns once. Remove the option, and use `setTransformCameraUpdate()` in
   place of `transformCameraUpdate` ([#5177]).
+- `@map-jr/map-jr-gl/maplibre-compat`: with a `zoomSnap` above 1, the zoom buttons, the keys, a double click, a double
+  tap, `zoomIn` and `zoomOut` move by `zoomSnap`, where they moved by 1. With any `zoomSnap`, the inertia of a pinch
+  ends on a step, and `new Map({bounds})` starts at the step below, so that the bounds fit. This is as in MapLibre GL
+  JS. To move by another amount, call `easeTo` with a `zoom` ([#5284]).
 
 ### New
 
@@ -74,8 +78,8 @@ library is compared with.
   camera as the center of the map ([#5281]).
 - `@map-jr/map-jr-gl/maplibre-compat`: the option `zoomSnapOffset` and the methods `getZoomSnapOffset` and
   `setZoomSnapOffset` move the grid that `zoomSnap` snaps to, as in MapLibre GL JS 6.23. A snap of 1 with an offset of
-  0.25 gives the zooms 0.25, 1.25 and so on. With a `zoomSnap` above 1, the zoom buttons, the keys, a double click and
-  a double tap move by `zoomSnap` ([#TODO-5194]).
+  0.25 gives the zooms 0.25, 1.25 and so on. The entry now has all 141 public methods of the class `Map` of MapLibre
+  GL JS 6.23 ([#5284]).
 - `@map-jr/map-jr-gl/server`: `renderToImage` draws the attribution into the image with `attribution: true`, or your
   own text with a string or a list of strings. Use it for an image that is shown alone, such as a preview in a social
   network ([#5185]). See [`renderToImage`](docs/reference/server.md#rendertoimage).
@@ -191,8 +195,8 @@ library is compared with.
 [#5280]: https://github.com/map-jr/map-jr-gl/pull/5280
 [#5281]: https://github.com/map-jr/map-jr-gl/pull/5281
 [#5282]: https://github.com/map-jr/map-jr-gl/pull/5282
+[#5284]: https://github.com/map-jr/map-jr-gl/pull/5284
 [#TODO-5192]: https://github.com/map-jr/map-jr-gl/pull/TODO
-[#TODO-5194]: https://github.com/map-jr/map-jr-gl/pull/TODO
 
 ## 0.16.0 (2026-12-21)
 
