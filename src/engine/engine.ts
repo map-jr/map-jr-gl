@@ -1,6 +1,6 @@
 import {heightsChanged} from '../geo/geo.ts';
 import {EngineTransform as Transform} from '../geo/engine-transform.ts';
-import {aboveSeaLevel, EXTENT, MIN_TILE_SIZE, TILE_SIZE, bezier, flatName, flats, globeStops, groundHeight, clamp, demLevel, keepSize, projectionOf, type HeightGrid, type LngLatLike, type TileID} from '../geo/geo.ts';
+import {aboveSeaLevel, EXTENT, MIN_TILE_SIZE, TILE_SIZE, bezier, flatName, flats, globeStops, groundHeight, clamp, demLevel, keepSize, mercX, mercY, projectionOf, type HeightGrid, type LngLatLike, type TileID} from '../geo/geo.ts';
 import {compileFor, geo, IMAGE_OR, mergeFeatureState, parseColor, pickImage, sizeT, warnOnce, type Feature, type MapStates} from '../style/expr.ts';
 import {VARIANT, variantName} from '../style/markers.ts';
 import {layerRules} from './rules.ts';
@@ -1825,13 +1825,17 @@ export class Engine {
         if (!this.followLift) return;
         this.followLift = undefined;
         const tr = this.tr, terrain = this.exaggeration > 0, had = tr.heightAt;
-        // (On the globe the center is on the ground or within a pixel or two of it: see the height of the center in `frame`.)
-        if (tr.globeness) { tr.elevation = terrain ? this.heightAt(tr.mx - Math.floor(tr.mx), tr.my) : 0; return; }
         // (Without terrain the ground is flat at sea level, and its range is set for the walk of `screenToGround`.)
         const range = tr.groundRange;
         tr.heightAt = terrain ? this.heightAt : () => 0;
         if (!terrain) tr.groundRange = [0, 0];
-        if (!tr.recenterOnGround()) tr.elevation = tr.heightAt(tr.mx, tr.my);
+        if (tr.globeness) {
+            const [lng, lat] = tr.unproject(tr.cx, tr.cy), [x, y] = tr.project(lng, lat);
+            // (Where the view ray misses the globe, the place is one of the horizon: the center goes down to the ground under it.
+            // In the mix with Mercator the place is up to about a pixel off.)
+            if (Math.hypot(x - tr.cx, y - tr.cy) < 5) tr.globe!.land(tr, lng, lat, tr.heightAt(mercX(lng), mercY(lat)));
+            else tr.elevation = tr.heightAt(tr.mx, tr.my);
+        } else if (!tr.recenterOnGround()) tr.elevation = tr.heightAt(tr.mx, tr.my);
         tr.heightAt = had; tr.groundRange = range;
         if (terrain) this.rawElevation = tr.elevation / this.exaggeration;
         this.lastPose = `${tr.lng},${tr.lat},${tr.zoom}`;
@@ -2663,13 +2667,11 @@ export class Engine {
         this.exaggeration = this.style.terrain?.exaggeration ?? 0;
         const globeness = tr.globeness;
         const terrain = this.exaggeration > 0 ? this.style.terrain : undefined, up = this.followLift;
-        // A follow of a point in the air puts the center at the height of the point (see `followLift`). On the globe the
-        // height goes to that of the ground as the globe appears, where a flight is a pixel or two above the ground: the
-        // center of the globe is on the ground, and the end of a follow there needs no landing.
+        // A follow of a point in the air puts the center at the height of the point (see `followLift`).
         let held = this.heldElevation;
         if (up) {
             const ground = terrain ? this.heightAt(tr.mx - Math.floor(tr.mx), tr.my) : 0, high = (up.ground ? ground : 0) + up.z;
-            held = up.from + (ground + (high - ground) * (1 - globeness) - up.from) * up.k;
+            held = up.from + (high - up.from) * up.k;
         }
         // (A new `centerElevation` during a move: the height goes there, or to the ground, with the rest of the move; see `bend`.)
         const rise = up ? undefined : this.ease?.rise, high = held !== null;
@@ -2683,7 +2685,8 @@ export class Engine {
             let lo = tr.elevation, hi = tr.elevation;
             for (const [key, t] of this.tiles) if (t.range && t.used >= frameNo - 2 && key.startsWith(terrain.source + '|')) { lo = Math.min(lo, t.range[0] * this.exaggeration); hi = Math.max(hi, t.range[1] * this.exaggeration); }
             tr.groundRange = [lo, hi];
-            if (held !== null) tr.elevation = held;
+            // (The center of a follow stays above the ground, as in Mercator below.)
+            if (held !== null) tr.elevation = up ? Math.max(held, tr.elevation) : held;
         } else if (terrain) {
             tr.heightAt = this.heightAt;
             // The center's height is remembered in real meters, so it shrinks and grows together with the relief.
