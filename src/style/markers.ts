@@ -123,7 +123,11 @@ export const badSelector = (selector: unknown): boolean => typeof selector !== '
 export function autoDark(el: Element, selector: unknown): boolean {
     // (A selector that `badSelector` refuses or that the browser cannot read matches nothing, as in the rule `:is(…)` of the
     // first view of the server, so the map is light: #3232. The development build reports it.)
-    if (selector != null) try { return !badSelector(selector) && !!el.closest(selector as string); } catch { return false; }
+    // (`closest` stops at a shadow root: the host of the root and its ancestors count too, #5321.)
+    if (selector != null) try {
+        if (!badSelector(selector)) for (let e: Element | undefined = el; e; e = (e.getRootNode() as ShadowRoot).host) if (e.closest(selector as string)) return true;
+        return false;
+    } catch { return false; }
     return !!globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches;
 }
 export const dataTypeError = (id: string, type: string) => new Error(`[map-jr-gl] E487 data: the source "${id}" has the type "${type}", and only a GeoJSON source takes data. Use another key in "data", or another id for the source.`);

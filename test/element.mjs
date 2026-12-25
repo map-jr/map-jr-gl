@@ -302,6 +302,26 @@ try {
         await p.close();
     }
 
+    // `dark-mode-selector` finds a class on the host of a shadow root and above it, and follows its changes (#5321).
+    pages['/dark-shadow'] = `<section class="dark"><div id="h"></div></section><script type="module">
+  const root = document.getElementById('h').attachShadow({mode: 'open'});
+  root.innerHTML = '<map-jr map-style="/plain.json" color-scheme="auto" dark-mode-selector=".dark" style="width:500px;height:300px"></map-jr>';
+  window.a = root.firstChild;
+  await import('/dist/element.js');
+  window.ready = true;
+</script>`;
+    {
+        const p = await open('/dark-shadow');
+        await p.waitForFunction(() => window.a.state?.get().loaded, null, {timeout: 60000});
+        const schemes = await p.evaluate(async () => {
+            const out = [], host = document.getElementById('h'), section = host.parentElement, see = async want => { for (let i = 0; i < 40 && window.a.state.get().colorScheme !== want; i++) await new Promise(r => setTimeout(r, 50)); out.push(window.a.state.get().colorScheme); };
+            await see('dark'); section.className = ''; await see('light'); host.className = 'dark'; await see('dark'); host.className = ''; await see('light');
+            return out;
+        });
+        check('browser: dark-mode-selector finds the host of a shadow root and its ancestors, and follows their classes (#5321)', schemes.join() === 'dark,light,dark,light', schemes.join());
+        await p.close();
+    }
+
     // #3227: an SVG image of `images` or of the style comes from another party, and nothing of it runs or loads a
     // document in the page: not in the first view of renderFirstView and of renderElement, not in a document of
     // renderToSVG, and not in the map of the main API, of the element and of the compat entry. Each vector sets a

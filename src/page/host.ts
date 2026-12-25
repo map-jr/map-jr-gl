@@ -1391,10 +1391,13 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     const watchPage = () => {
         watcher ??= new MutationObserver(records => { if (records.some(r => r.type === 'childList')) watchPage(); paint(); });
         watcher.disconnect();
-        for (let e: Element | null = box; e; e = e.parentElement) watcher.observe(e, {attributes: true, childList: e !== box});
-        // (The chain of parents stops at a shadow root or a fragment, whose children are watched too.)
-        const root = box.getRootNode();
-        if (root.nodeType === 11) watcher.observe(root, {childList: true});
+        // (The chain of parents stops at a shadow root or a fragment, whose children are watched too. It goes on at the host of a shadow root, #5321.)
+        for (let e: Element | null | undefined = box; e;) {
+            watcher.observe(e, {attributes: true, childList: e !== box});
+            const up: ParentNode | null = e.parentNode;
+            if (up?.nodeType === 11) watcher.observe(up, {childList: true});
+            e = e.parentElement ?? (up as ShadowRoot | null)?.host;
+        }
         if (!box.isConnected) watcher.observe(box.ownerDocument, {childList: true, subtree: true});
     };
     const scheme = (d: Given) => {
