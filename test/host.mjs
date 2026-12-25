@@ -11456,6 +11456,20 @@ for (const form of ['core', 'compat', 'react', 'vue', 'svelte', 'element']) {
     } catch (e) { check(`examples, harness page (#5359): the test run of the ${form} form was completed`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// The example three draws its model on the map, in each form that runs (#5386). The tower is red, and no part of the style is.
+for (const form of ['core', 'compat', 'react', 'vue', 'svelte', 'element']) {
+    const page = await browser.newPage({viewport: {width: 1200, height: 800}}), errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    try {
+        await page.goto(`${origin}/site/examples/run.html?id=three&form=${form}`);
+        await page.waitForFunction(() => window.exampleError || window.maps?.three, null, {timeout: 40000});
+        const red = async () => { const {data} = PNG.sync.read(await page.screenshot()); let n = 0; for (let i = 0; i < data.length; i += 4) if (data[i] > 150 && data[i + 1] < 90 && data[i + 2] < 90) n++; return n; };
+        let n = 0;
+        for (const end = Date.now() + 40000; n < 1500 && Date.now() < end; await page.waitForTimeout(300)) n = await red();
+        check(`examples, harness page: the ${form} form of three draws the model on the map (#5386)`, n >= 1500 && !errors.length, `${n} red pixels ${errors.join(' | ')}`);
+    } catch (e) { check(`examples, harness page (#5386): the test run of the ${form} form was completed`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // The slider of the example trim-route works in each framework form on the harness page (#4413). The harness moves the
 // controls of a form into `.actions`, and a React form listens for events at its root element, so a control that left
 // that element did nothing. Moving the slider must change the stop of the step of the line gradient.

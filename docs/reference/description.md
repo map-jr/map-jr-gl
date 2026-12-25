@@ -985,8 +985,8 @@ createMap('map', {
 
 ## `plugins`
 
-Runs plugins for MapLibre GL JS, such as deck.gl, Mapbox GL Draw and Terra Draw. Wrap each plugin in
-[`plugin()`](maplibre-compat.md#plugin):
+Runs plugins for MapLibre GL JS, such as deck.gl, Mapbox GL Draw and Terra Draw. A plugin can also add a
+[custom layer](../examples/three.md). Wrap each plugin in [`plugin()`](maplibre-compat.md#plugin):
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';

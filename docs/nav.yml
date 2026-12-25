@@ -42,7 +42,7 @@ sections:
       - title: Styles
         pages: [styles.md, sky.md, shields.md]
       - title: Data and plugins
-        pages: [pmtiles.md, plugins.md]
+        pages: [pmtiles.md, plugins.md, three.md]
       - title: Projections
         pages: [equal-earth.md, polar-map.md]
       - title: Server

@@ -366,5 +366,6 @@ const buttons = plugin(new MapboxDraw(), {position: 'top-left'});
 
 ## See also
 
+- [Show a 3D model with three.js](three.md), to draw into the map with a library for 3D
 - [Plugins](https://github.com/map-jr/map-jr-gl/blob/main/docs/ecosystem.md), to find the plugins that were tested
 - [`plugins`](../reference/description.md#plugins), to find the options of a plugin
