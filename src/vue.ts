@@ -504,10 +504,11 @@ const MapJrComponent = defineComponent({
         // The styles of the element of the component and of the container of the map. A Content Security Policy blocks the
         // `style` attributes of a page from a server, and hydration does not set them: new objects make Vue set them by
         // script, which a policy allows (#5365).
+        // (`isolation` keeps the `z-index` of markers and controls inside the map, so that the content of the slot is on top of them, #5374.)
         // With a nonce, the server writes them as a style sheet and no `style` attribute, so that the map has its size before the
         // script runs. (In the browser, the element of the server says so: an application can have the nonce on the server only.)
         const rendered = getCurrentInstance()?.vnode.el as HTMLElement | null | undefined, bare = rendered ? rendered.firstElementChild?.hasAttribute('style') === false : typeof document === 'undefined' && !!props.nonce;
-        const sizes = () => [{position: 'relative', width: '100%', height: '100%'}, {position: 'absolute', inset: '0'}] as const, styles = shallowRef<ReturnType<typeof sizes> | []>(bare ? [] : sizes());
+        const sizes = () => [{position: 'relative', width: '100%', height: '100%'}, {position: 'absolute', inset: '0', isolation: 'isolate'}] as const, styles = shallowRef<ReturnType<typeof sizes> | []>(bare ? [] : sizes());
         provide(BARE, bare);
         // (Vue writes `style=""` for a style that is undefined.)
         const styled = (i: 0 | 1) => styles.value[i] && {style: styles.value[i]};
@@ -596,7 +597,7 @@ const MapJrComponent = defineComponent({
         // The first view from the server: the SVG and the credits. On the server they are made here. In the browser,
         // when the page came from the server, they are read from the element that is there already: the component then
         // renders the same content, and Vue finds no difference. The map removes them when it has drawn its first frame.
-        const sheet = !rendered && bare ? sizeSheet(props.nonce!, '.map-jr-vue{position:relative;width:100%;height:100%}.map-jr-vue>div:first-child{position:absolute;inset:0}.map-jr-vue [hidden]{display:none!important}') : '';
+        const sheet = !rendered && bare ? sizeSheet(props.nonce!, '.map-jr-vue{position:relative;width:100%;height:100%}.map-jr-vue>div:first-child{position:absolute;inset:0;isolation:isolate}.map-jr-vue [hidden]{display:none!important}') : '';
         const first = shallowRef(rendered?.firstElementChild?.innerHTML ?? sheet);
         // (Vite writes `false` for `import.meta.env.SSR` in a client build, which then drops this code and does not emit
         // the server renderer as a file. Without Vite, `import.meta.env` is undefined and the server render runs.)

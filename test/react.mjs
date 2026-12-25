@@ -8,7 +8,7 @@ import {createElement as h} from 'react';
 import {renderToString} from 'react-dom/server';
 import {launch} from './launch.mjs';
 import makeStyle from '../demo/style.mjs';
-import {MapJr} from '../dist/react.js';
+import {MapJr, MapOverlay} from '../dist/react.js';
 import {renderFirstView, firstViewOptions} from '../dist/server.js';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -62,11 +62,11 @@ check('server: the component renders the first view, with the marker from its im
 // Pages with a Content Security Policy that blocks `style` attributes, without and with a nonce (#5365). The CSS of the page sizes
 // the box, and the application gives the second map a `style` of its own.
 const cspStyle = {version: 8, sources: {}, layers: [{id: 'b', type: 'background', paint: {'background-color': '#abc'}}]}, CSP = {'/csp': "style-src 'self'", '/csp-nonce': "style-src 'self' 'nonce-n5365'"};
-const cspApp = `const app = (nonce, firstView) => ['a', 'b'].map(id => h('div', {id, key: id, className: 'box'}, h(MapJr, {mapStyle: ${JSON.stringify(cspStyle)}, initialView: {center: [10, 20], zoom: 4}, attribution: false, nonce, firstView, onLoad: () => globalThis.loads++, ...(id === 'b' && {startOnVisible: true, style: {width: 300}})})))`;
+const cspApp = `const app = (nonce, firstView) => ['a', 'b'].map(id => h('div', {id, key: id, className: 'box'}, h(MapJr, {mapStyle: ${JSON.stringify(cspStyle)}, initialView: {center: [10, 20], zoom: 4}, attribution: false, nonce, firstView, onLoad: () => globalThis.loads++, ...(id === 'b' && {startOnVisible: true, style: {width: 300}})}, id === 'a' ? [h(MapOverlay, {key: 1, lngLat: [10, 20]}, h('b', {className: 'csp-overlay'}, 'here')), h('div', {key: 2, className: 'legend'}, 'Legend')] : null)))`;
 const cspPages = {};
 for (const path of Object.keys(CSP)) {
     const nonce = path === '/csp' ? undefined : 'n5365', first = nonce && (await renderFirstView({style: cspStyle, center: [10, 20], zoom: 4, width: 600, height: 200, attribution: false, nonce})).html;
-    cspPages[path] = {nonce, first, html: renderToString(new Function('h', 'MapJr', `${cspApp}; return app;`)(h, MapJr)(nonce, first))};
+    cspPages[path] = {nonce, first, html: renderToString(new Function('h', 'MapJr', 'MapOverlay', `${cspApp}; return app;`)(h, MapJr, MapOverlay)(nonce, first))};
 }
 
 // 2. In a browser. React for the browser is made into module files one time (the package has no such files).
@@ -149,9 +149,9 @@ const server = http.createServer((req, res) => {
         if (CSP[url.pathname]) {
             const {nonce, first, html} = cspPages[url.pathname], text = v => JSON.stringify(v ?? null).replace(/</g, '\\u003c');
             res.writeHead(200, {'content-type': 'text/html', 'content-security-policy': CSP[url.pathname]});
-            return res.end(`<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/box.css"><script type="importmap">{"imports": {"react": "/esm/react.js", "react-dom": "/esm/react-dom.js", "react-dom/client": "/esm/react-dom-client.js"}}</script><div id="app">${html}</div><script type="module">import {createElement as h} from 'react'; import {hydrateRoot} from 'react-dom/client'; import {MapJr} from '/dist/react.js'; window.loads = 0; ${cspApp}; hydrateRoot(document.getElementById('app'), app(${text(nonce)} ?? undefined, ${text(first)} ?? undefined));</script>`);
+            return res.end(`<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/box.css"><script type="importmap">{"imports": {"react": "/esm/react.js", "react-dom": "/esm/react-dom.js", "react-dom/client": "/esm/react-dom-client.js"}}</script><div id="app">${html}</div><script type="module">import {createElement as h} from 'react'; import {hydrateRoot} from 'react-dom/client'; import {MapJr, MapOverlay} from '/dist/react.js'; window.loads = 0; ${cspApp}; hydrateRoot(document.getElementById('app'), app(${text(nonce)} ?? undefined, ${text(first)} ?? undefined));</script>`);
         }
-        if (url.pathname === '/box.css') return send('.box{width:600px;height:200px}', 'text/css');
+        if (url.pathname === '/box.css') return send('.box{width:600px;height:200px}.legend{position:absolute;left:250px;top:50px;width:100px;height:100px;background:#fff}', 'text/css');
         if (url.pathname === '/next14') return send(`<!doctype html><meta charset="utf-8"><body style="margin:0"><script type="importmap">{"imports": {"react": "/esm14/react.js", "react-dom": "/esm14/react-dom.js", "react-dom/client": "/esm14/react-dom-client.js"}}</script><div id="app"></div><script type="module" src="/client14.js"></script>`, 'text/html');
         if (url.pathname === '/client14.js') return send(client14, 'text/javascript');
         if (url.pathname.startsWith('/esm14/')) return send(readFileSync(path.join(esm14, url.pathname.slice(7))), 'text/javascript');
@@ -185,6 +185,9 @@ try {
         await p.goto(origin + path);
         await p.waitForFunction(() => window.loads === 2, null, {timeout: 60000}).catch(() => problems.push('not every map loaded'));
         const sizes = await p.evaluate(() => ['a', 'b'].map(id => { const c = document.querySelector(`#${id} canvas`)?.getBoundingClientRect(); return c && [c.width, c.height].map(Math.round).join('x'); }));
+        // The content that the application puts over the map is on top of a marker at the same place (#5374).
+        const top = await p.evaluate(() => { const m = document.querySelector('.csp-overlay')?.getBoundingClientRect(), at = m && document.elementFromPoint(m.x + m.width / 2, m.y + m.height / 2); return {marker: m && [m.x, m.y, m.width, m.height].map(Math.round), at: at?.className}; });
+        check(`browser: the content over the map covers a marker (${path}, #5374)`, top.marker?.[2] > 0 && top.at === 'legend', JSON.stringify(top));
         check(`browser: a server-rendered map has the size of its box under the policy ${CSP[path]} (#5365)`, sizes.join() === '600x200,300x200' && !problems.length, JSON.stringify({sizes, problems: problems.slice(0, 3)}));
         await p.close();
         if (path !== '/csp-nonce') continue;
