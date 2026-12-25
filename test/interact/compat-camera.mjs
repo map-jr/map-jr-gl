@@ -1172,6 +1172,27 @@ export default async function compatCamera({page, mode}) {
         };
         const m5285 = {ml: await run5285('ml'), ours: await run5285('ours')};
         check('[main] maplibre-compat: Shift with the plus and the minus key zooms two levels, as in MapLibre GL JS (#5285)', m5285.ours === '6,2,5,3,6,2' && m5285.ml === m5285.ours, JSON.stringify(m5285));
+        // panBy() with a center in the air moves on the plane of the center, as in MapLibre GL JS, and not to the ground behind it (#5339).
+        const panned = await page.evaluate(async () => {
+            const out = {};
+            for (const lib of ['ml', 'main', 'worker']) {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99999'}));
+                const m = new mod.Map({container: el, ...lib !== 'ml' && {renderer: lib}, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 12, pitch: 60, attributionControl: false, centerClampedToGround: false, elevation: 3000});
+                await new Promise(r => m.once('load', r));
+                m.setCenterElevation(3000);
+                out[lib] = [];
+                for (const by of [[100, 0], [-50, 0]]) {
+                    await new Promise(r => { m.once('moveend', r); m.panBy(by, {duration: 50}); });
+                    out[lib].push([m.getCenter().lng, m.getCenter().lat, m.getCenterElevation()]);
+                }
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        for (const renderer of ['main', 'worker']) check(`[${renderer}] maplibre-compat: panBy() with a center in the air moves as in MapLibre GL JS (#5339)`,
+            panned.ml[0][0] > 10.01 && panned[renderer].every((r, i) => r.every((v, j) => Math.abs(v - panned.ml[i][j]) < 1e-6)), JSON.stringify(panned));
         // #5286: a tap and drag has the rate (128 px for a level) and the inertia of MapLibre GL JS 6.23, one `movestart` and one `moveend`,
         // and with a zoomSnap its inertia ends on a step. (Measured with real touches of Chromium, both libraries end a drag of 96 px
         // from zoom 4 within 0.02 levels of each other, and with a zoomSnap of 1 at 5, 3 (up) and 4.75 (after a stop).)

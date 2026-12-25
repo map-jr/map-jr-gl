@@ -1414,7 +1414,7 @@ export class Map extends CoreMap {
     panTo(center: LngLatLike, o: {duration?: number} & PreloadOption = {}, eventData?: EventData) { return this.easeTo({center, ...o}, eventData); }
     /** Moves the map by `offset` in CSS pixels with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. */
     panBy(offset: [number, number], o: {duration?: number} & PreloadOption = {}, eventData?: EventData) {
-        return this.easeTo({center: this.unproject([this.tr.cx + offset[0], this.tr.cy + offset[1]]), ...o}, eventData);
+        return this.easeTo({center: this.beside(offset[0], offset[1]), ...o}, eventData);
     }
     /** Changes the zoom level with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. */
     zoomTo(zoom: number, o: {duration?: number} & PreloadOption = {}, eventData?: EventData) { return this.easeTo({zoom, ...o}, eventData); }

@@ -1664,6 +1664,13 @@ export class Map {
         const [lng, lat] = this.tr.unproject(x, y, true);
         return lngLat(lng, lat);
     }
+    /** @internal The center after a pan by (x, y) pixels: on the plane of the center, as in MapLibre GL JS, and not on the ground behind a center in the air (#5339). */
+    protected beside(x: number, y: number) {
+        const tr = this.tr;
+        if (tr.globeness) return this.unproject([tr.cx + x, tr.cy + y]);
+        const [lng, lat] = tr.toLngLat(...tr.screenToMerc(tr.cx + x, tr.cy + y, 0, true));
+        return lngLat(lng, lat);
+    }
     /**
      * Only in this library: whether 3D terrain or the far side of the globe hides a position. It is `false` on a Mercator map without
      * 3D terrain, and for a position whose elevation tile has not arrived.
@@ -3875,7 +3882,7 @@ export class Map {
                 e.preventDefault();
                 // As in MapLibre GL JS: Shift with left or right rotates by 15°, with up or down pitches by 10°.
                 if (e.shiftKey) { this.easeTo(k === 'ArrowLeft' || k === 'ArrowRight' ? {bearing: this.getBearing() + (k === 'ArrowLeft' ? -15 : 15), duration: 300} : {pitch: this.getPitch() + (k === 'ArrowUp' ? 10 : -10), duration: 300}); return; }
-                const c = this.unproject({x: this.tr.cx + (k === 'ArrowLeft' ? -step : k === 'ArrowRight' ? step : 0), y: this.tr.cy + (k === 'ArrowUp' ? -step : k === 'ArrowDown' ? step : 0)});
+                const c = this.beside(k === 'ArrowLeft' ? -step : k === 'ArrowRight' ? step : 0, k === 'ArrowUp' ? -step : k === 'ArrowDown' ? step : 0);
                 // (With the zoom given, as MapLibre GL JS does: on the globe the arrows keep the zoom, and the size of the globe changes.)
                 this.easeTo({center: c, zoom: this.tr.zoom, duration: 200});
             }

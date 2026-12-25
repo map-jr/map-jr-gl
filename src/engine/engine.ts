@@ -1905,10 +1905,11 @@ export class Engine {
     private endEase() {
         const inset = this.ease?.inset, tr = this.tr;
         this.ease = null; this.arrived = false;
-        if (!inset) return;
-        const to = Object.assign(new Transform(), tr, {padding: inset}), at = tr.panned(to.cx - tr.cx, to.cy - tr.cy);
-        tr.padding = inset;
-        tr.set(at);
+        if (inset) {
+            const to = Object.assign(new Transform(), tr, {padding: inset}), at = tr.globeness ? tr.panned(to.cx - tr.cx, to.cy - tr.cy) : tr.unproject(to.cx, to.cy);
+            tr.padding = inset;
+            if (tr.globeness) tr.set(at); else tr.setLocationAt(at[0], at[1], tr.cx, tr.cy);
+        }
     }
     /** The last move went to its end, and no gesture, move or follow has come after it. */
     private arrived = false;

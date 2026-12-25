@@ -27,7 +27,7 @@ const {parseAst} = await import(pathToFileURL(createRequire(createRequire(import
 const src = path.resolve(import.meta.dirname, '../src');
 const INTERNAL = ['heightAt', 'cameraDistance', 'pixelsPerMetre', 'worldSize', 'screenToMerc', 'screenToGround', 'tileCover', 'customConstrain', 'projectTile', 'mercToScreen',
     'createImageTile', 'createTile', 'destroyTile', 'setLocationAt', 'tileMatrix4', 'tileMatrix',
-    'tileScale', 'cameraPosition', 'unprojectFlat', 'recenterOnGround', 'uploadSprite', 'setIcons', 'zoomFloor',
+    'tileScale', 'cameraPosition', 'recenterOnGround', 'uploadSprite', 'setIcons', 'zoomFloor',
     'varint', 'svarint', 'skip', 'constrain', 'occluded', 'loadIR', 'onReset', 'resets', 'expansionZoom', 'setFetch', 'dirty', 'hits', 'command', 'leaves',
     'globeness', 'flatZ', 'perspectiveAt', 'glyphsURL', 'iconsBehind', 'underside', 'drawnSent', 'fetchGlyphs', 'canvasRows', 'panned', 'refreshIcons', 'moveSprites',
     'insertBox', 'hitsBox', 'insert', 'rolled', 'lowUnder', 'groundTop', 'fogRange', 'onGlyphs', 'onGlyphsError', 'onPartError', 'noColumns', 'warm', 'toLine', 'linkGlobe', 'globeLinked',

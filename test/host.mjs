@@ -1062,6 +1062,48 @@ for (const renderer of renderers) {
         }, renderer);
         check(`[${renderer}] a new padding and centerElevation during a moveTo or the move of a follow: it ends at its target with them, and nothing jumps (#5339)`,
             ['move', 'fly', 'bounds', 'follow'].every(k => { const m = padMoves[k]; return m.started && m.during && m.left === 300 && m.height === 5000 && m.reports > 1 && m.spread < 0.01 && (k === 'bounds' ? m.end.split(',')[2] === String(m.fit) : m.end === '10,45,7,50'); }), JSON.stringify(padMoves));
+        // A gesture or a jump that ends such a move (#5339). A new padding: the center, which is 3000 m high, moves east and not north
+        // to the ground behind it, and an arrow key moves it east alone too.
+        const cutMoves = await page.evaluate(async renderer => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), out = {};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:800px;height:600px;z-index:100'}));
+            const ends = {
+                stop: h => h._map.stop(), jump: h => h.moveTo({bearing: 0}),
+                // (A press and a move of 4 px to the left, which a drag needs.)
+                drag: h => { const c = h._map.getCanvas(); for (const [type, x] of [['down', 400], ['move', 396], ['move', 392]]) c.dispatchEvent(new PointerEvent('pointer' + type, {pointerId: 1, pointerType: 'mouse', button: type === 'down' ? 0 : -1, buttons: 1, clientX: x, clientY: 300, bubbles: true, cancelable: true})); },
+            };
+            for (const what of ['padding']) for (const end in ends) {
+                const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, centerElevation: what === 'height' ? 0 : 3000, initialView: {center: [10, 45], zoom: 12, pitch: 60}});
+                await t.idle(host);
+                const tr = () => host._map.tr, seen = () => [...tr().unproject(500, 300), ...tr().unproject(300, 500)];
+                host.moveTo({center: [10.0001, 45], duration: 60000});
+                await wait(100);
+                host.patch(what === 'height' ? {centerElevation: 3000} : {padding: {left: 200}});
+                for (let i = 0; i < 300 && !(what === 'height' ? tr().elevation > 100 : tr().padding[3] > 5); i++) await wait(20);
+                // (The last report of the camera before the end, in the same task.)
+                const before = {places: seen(), height: tr().elevation, left: tr().padding[3]};
+                let last = before;
+                const off = host.state.subscribe(s => s.view, () => { if (tr().elevation < 2999 || tr().padding[3] < 199 && what === 'padding') last = {places: seen(), height: tr().elevation, left: tr().padding[3]}; });
+                ends[end](host);
+                for (let i = 0; i < 300 && !(tr().elevation === 3000 && (what === 'height' || tr().padding[3] === 200)); i++) await wait(20);
+                off();
+                const places = seen(), shift = end === 'drag' ? 0.002 : 0.0002;
+                out[what + ' ' + end] = {during: last.height < 2900 || last.left < 190, height: tr().elevation, left: tr().padding[3], lat: +tr().lat.toFixed(5), moved: +Math.max(...places.map((v, i) => Math.abs(v - last.places[i]))).toFixed(5), limit: shift};
+                if (end === 'drag') host._map.getCanvas().dispatchEvent(new PointerEvent('pointerup', {pointerId: 1, pointerType: 'mouse', button: 0, buttons: 0, clientX: 392, clientY: 300, bubbles: true}));
+                if (what === 'padding' && end === 'stop') {
+                    await t.idle(host);
+                    const lng = tr().lng;
+                    host._map.getCanvas().dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true, cancelable: true}));
+                    for (let i = 0; i < 300 && !(tr().lng > lng + 0.01 && !host.state.get().moving); i++) await wait(20);
+                    out.key = {east: tr().lng > lng + 0.01, lat: +tr().lat.toFixed(5)};
+                }
+                host.destroy();
+            }
+            el.remove();
+            return out;
+        }, renderer);
+        check(`[${renderer}] a gesture or a jump ends a move with a new padding, or an arrow key: a center in the air goes east, and not north to the ground behind it (#5339)`,
+            ['stop', 'jump', 'drag'].every(k => { const m = cutMoves['padding ' + k]; return m.during && m.left === 200 && m.height === 3000 && Math.abs(m.lat - 45) < 1e-4; }) && cutMoves.key.east && Math.abs(cutMoves.key.lat - 45) < 1e-4, JSON.stringify(cutMoves));
         // The engine has ended a fit and the page does not know yet (#5339): the page is busy across the end, and then the padding and
         // the height change in one patch. The first of the two commands does not take the new zoom of the fit from the second.
         const lateFit = await page.evaluate(async renderer => {
