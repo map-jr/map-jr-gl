@@ -68,7 +68,7 @@ adds.
 | `addControl` | `(control: Control, position?: ControlPosition \| undefined) => Map` | Adds a control to a corner of the map, as in MapLibre GL JS. |
 | [`addImage`](#addimage) | `(name: string, image: string \| ImageData \| StyleImageInterface \| object \| CanvasImageSource, options?: ImageOptions \| undefined) => Promise<Map>` | Adds an image for `icon-image` under `name`, and returns a promise of the map. The `object` has the members `width`, `height` and `data`. |
 | `addLayer` | `(layer: AddLayerObject, beforeId?: string \| undefined) => Map` | Adds a style layer below the layer `beforeId`, or on top when `beforeId` is left out, as in MapLibre GL JS. |
-| `addSource` | `(id: string, source: object) => Map` | Adds a source to the style, as in MapLibre GL JS. |
+| `addSource` | `(id: string, source: object) => Map` | Adds a source to the style. |
 | `addSprite` | `(id: string, url: string) => Map` | Adds a sprite sheet with an id and a URL to the style, as in MapLibre GL JS. |
 | `areTilesLoaded` | `() => boolean` | Whether the tiles of the current view have loaded. |
 | `boxZoom` (read only) | `InteractionHandler` | Shift and drag draws a box, and the map zooms to it. |
@@ -173,7 +173,7 @@ adds.
 | `removeFeatureState` | `(target: {source: string; sourceLayer?: string; id?: string \| number}, key?: string \| undefined) => Map` | Removes one key of a feature's state, a feature's whole state (no `key`), or all state of a source (no `id`). |
 | `removeImage` | `(name: string) => Map` | Removes an image that `addImage` added. |
 | `removeLayer` | `(id: string) => Map` | Removes a style layer, as in MapLibre GL JS. |
-| `removeSource` | `(id: string) => Map` | Removes a source from the style, as in MapLibre GL JS. |
+| `removeSource` | `(id: string) => Map` | Removes a source from the style. |
 | `removeSprite` | `(id: string) => Map` | Removes the sprite sheet with this id from the style. |
 | `resetNorth` | `(o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Turns the map to bearing 0 with an animation of 1000 ms unless `o` sets `duration`, as in MapLibre GL JS. |
 | `resetNorthPitch` | `(o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Turns the map to bearing 0 and pitch 0 with an animation of 1000 ms unless `o` sets `duration`, as in MapLibre GL JS. |

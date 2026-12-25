@@ -1289,6 +1289,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     let styleProjection: ProjectionSpecification | undefined, wantedProjection = spec.projection;
     // The ids of the GeoJSON sources that keys of `data` made, because the style and `sources` have no source of that id (#487).
     const madeData = new Set<string>();
+    // (A plugin can have removed the source, and `removeSource` of a map with plugins throws for a source that is not there.)
+    const dropSource = (id: string) => { if (map.getSource(id)) map.removeSource(id); };
     // (The `data` of the last description: keys can change while the style loads.)
     let wantedData = spec.data;
     // (The `fonts` of the last description, with URLs that are relative to the page made absolute: the style has its own base.)
@@ -1645,13 +1647,13 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         for (const id in {...ns, ...os}) if (Object.hasOwn(baseSources, id)) return false;
         for (const l of kept) { const w = was.find(x => x.id === l.id)!; if (Object.keys({...l, ...w}).some(k => !keys.includes(k) && differ((l as Record<string, unknown>)[k], (w as Record<string, unknown>)[k]))) return false; }
         for (const w of was) if (!kept.some(l => l.id === w.id)) map.removeLayer(w.id);
-        for (const id in os) if (!Object.hasOwn(ns, id)) { sent.delete(id); map.removeSource(id); }
+        for (const id in os) if (!Object.hasOwn(ns, id)) { sent.delete(id); dropSource(id); }
         for (const id in ns) {
             const n = ns[id] as {type?: string; data?: unknown}, o = os[id] as typeof n | undefined, only = o && n.type === 'geojson' && o.type === 'geojson' && !differ({...n, data: 0}, {...o, data: 0});
             if (o && !differ(n, o)) continue;
             // (A source whose data comes from `data` of the description keeps that data: `giveData` sends it.)
             if (only && n.data != null) { if (!wantedData || !Object.hasOwn(wantedData, id)) (map.getSource(id) as {setData(d: unknown): void}).setData(n.data); }
-            else { sent.delete(id); map.addSource(id, n.type === 'geojson' && n.data == null && wantedData && Object.hasOwn(wantedData, id) ? {...n, data: {type: 'FeatureCollection', features: []}} : n); }
+            else { sent.delete(id); map._putSource(id, n.type === 'geojson' && n.data == null && wantedData && Object.hasOwn(wantedData, id) ? {...n, data: {type: 'FeatureCollection', features: []}} : n); }
         }
         if (moved) for (const l of kept) map.removeLayer(l.id);
         else for (const l of kept) {
@@ -1748,7 +1750,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         // (A new key of `data` makes its source before the edits of `sources` and `layers`, which can add a layer that names it.)
         if (styled && before) for (const id in next.data) {
             const s = map.getSource(id) as {type?: string} | undefined;
-            if (!s) { madeData.add(id); map.addSource(id, {type: 'geojson', data: {type: 'FeatureCollection', features: []}}); }
+            if (!s) { madeData.add(id); map._putSource(id, {type: 'geojson', data: {type: 'FeatureCollection', features: []}}); }
             else if (!Object.hasOwn(before.data ?? {}, id) && s.type !== 'geojson') typeError(id, s.type!);
         }
         // (After a new style the data waits for the `styledata` event: the engine must have the new style first.)
@@ -1768,7 +1770,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
                 const now = map.getStyle(), added = new Set((next.layers ?? []).map((l: {id: string}) => l?.id));
                 check(4, {sources: now?.sources, layers: now?.layers.filter((l: {id: string}) => !added.has(l.id)) ?? []}, {sources: next.sources, layers: next.layers});
             }
-            for (const id of madeData) if (!Object.hasOwn(next.data ?? {}, id)) { madeData.delete(id); sent.delete(id); map.removeSource(id); }
+            for (const id of madeData) if (!Object.hasOwn(next.data ?? {}, id)) { madeData.delete(id); sent.delete(id); dropSource(id); }
         }
         // (A font of a name that is new or changed is loaded; the new style of a restyle has the fonts already. A font
         // that is removed stays with the browser, and the labels keep it until the page is loaded again.)
