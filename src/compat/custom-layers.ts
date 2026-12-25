@@ -169,9 +169,9 @@ function inputs(tr: Transform, globeness: number): CustomRenderMethodInput {
         // On the globe (also while it turns into Mercator) MapLibre GL JS gives the matrix from the unit sphere to clip
         // space, the plane of the horizon, and the globeness; the Mercator matrices are the fallback. The depth is that
         // of the fill-extrusion layers on the globe (toClip3D in gl.ts), so that a '3d' layer and the buildings below it
-        // hide each other: z = w - 0.0005 · (the distance from the camera to the center of the sphere). That is a
-        // projection with no far plane whose near plane is half that distance (#1431).
-        const g = tr.globe.frame(tr), m = Float64Array.from(g.m), k = 0.0005 * g.m[15], gNear = k / 2, gFar = Infinity;
+        // hide each other: z = w - `near` of GlobeFrame. That is a projection with no far plane whose near plane is half
+        // that distance (#1431).
+        const g = tr.globe.frame(tr), m = Float64Array.from(g.m), k = g.near, gNear = k / 2, gFar = Infinity;
         for (let c = 0; c < 4; c++) m[c * 4 + 2] = m[c * 4 + 3] - (c === 3 ? k : 0);
         // (In a flat projection `clippingPlane` has the central meridian in radians, and the prelude is that of the plane.)
         const flatCode = tr.flat ? tr.globe.FLAT_GLSL : undefined;
