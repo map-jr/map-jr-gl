@@ -181,6 +181,11 @@ try {
         const first = await fetch(`${origin}/_map-jr/${key}.jpg`).then(r => r.arrayBuffer()), second = await fetch(`${origin}/_map-jr/${key}.jpg`).then(r => r.arrayBuffer());
         check('MapJrImage: a second request gives the image of the storage', Buffer.from(first).equals(Buffer.from(second)));
     }
+    {
+        // The render of an image writes nothing to the log of the server, with and without a projection (#5373).
+        const text = await fetch(origin + '/image-projection').then(r => r.text()), globe = /src="(\/_map-jr\/[0-9a-f]{32}\.jpg)"/.exec(text)?.[1], res = await fetch(origin + globe), log = server.output().match(/\[map-jr-gl\].*/g) ?? [];
+        check('MapJrImage: the server log has no message of the library, with and without a projection (#5373)', res.status === 200 && !log.length, `${res.status} ${log.slice(0, 3).join(' | ')}`);
+    }
     for (const url of ['/_map-jr/0123456789abcdef0123456789abcdef.jpg', `/_map-jr/${key}-3x.jpg`, `/_map-jr/${key}.png`, '/_map-jr/x.jpg']) {
         const res = await fetch(origin + url);
         check(`MapJrImage: the route answers 404 for ${url.replace(key, '<hash>')}`, res.status === 404, String(res.status));
