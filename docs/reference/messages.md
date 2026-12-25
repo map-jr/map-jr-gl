@@ -382,6 +382,38 @@ server render: the layer "<id>" has a line-blur that differs between features, a
 The projection "<projection>" cannot take the center [<center>] and the parallels [<parallels>], so it uses the center [<defaultCenter>] and the parallels [<defaultParallels>]. Give "center" as [longitude, latitude] and "parallels" as two latitudes between -90 and 90 whose sum is not 0.
 ```
 
+## E5407
+
+`Error` `Compat entry`
+
+`Production build`
+
+```text
+[map-jr-gl] E5407 https://map-jr.org/e/5407 id=…
+```
+
+`Development build`
+
+```text
+addSource: the source "<id>" has no "type". Add the type, such as "geojson" or "vector".
+```
+
+## E15407
+
+`Error` `Compat entry`
+
+`Production build`
+
+```text
+[map-jr-gl] E15407 https://map-jr.org/e/15407 id=…
+```
+
+`Development build`
+
+```text
+removeSource: the style has no source with the id "<id>". Call getSource("<id>") first to check.
+```
+
 ## E8
 
 `Warning` `Main API` `Development build only`

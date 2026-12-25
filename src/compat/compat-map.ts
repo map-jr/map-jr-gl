@@ -1096,8 +1096,8 @@ export class Map extends CoreMap {
         if (one !== layer) (this.customs ??= new globalThis.Map()).set(id, layer as CustomLayerInterface);
         // As in MapLibre GL JS, a source object in the layer becomes a source with the id of the layer.
         if (source && typeof source === 'object') {
-            if (this.rawStyle?.sources[id]) return this.refused(`E469 addLayer: the layer "${id}" has a source object, and the style has a source with the id "${id}" already. Remove that source first, or pass source: "${id}".`);
-            super.addSource(id, source);
+            if (this.rawStyle?.sources[id]) throw withCode(new Error(`[map-jr-gl] E469 addLayer: the layer "${id}" has a source object, and the style has a source with the id "${id}" already. Remove that source first, or pass source: "${id}".`));
+            this.addSource(id, source);
             one = {...one, source: id};
         }
         return super.addLayer(one, beforeId);
@@ -1167,12 +1167,15 @@ export class Map extends CoreMap {
     }
     private initialState?: Record<string, unknown>;
     private applyState(state?: Record<string, unknown>) { for (const name in state) this.setGlobalStateProperty(name, state[name]); }
-    /** Adds a source to the style, as in MapLibre GL JS. */
+    /** Adds a source to the style. As in MapLibre GL JS, an `id` that the style has and a source without a `type` throw. */
     addSource(id: string, source: object) {
-        return this.rawStyle?.sources[id] ? this.refused(`E20070 addSource: the style has a source with the id "${id}" already. Remove that source first, or use another id.`) : super.addSource(id, source);
+        if (this.rawStyle?.sources[id]) throw withCode(new Error(`[map-jr-gl] E20070 addSource: the style has a source with the id "${id}" already. Remove that source first, or use another id.`));
+        if (!(source as {type?: string} | undefined)?.type) throw withCode(new Error(`[map-jr-gl] E5407 addSource: the source "${id}" has no "type". Add the type, such as "geojson" or "vector".`));
+        return super.addSource(id, source);
     }
-    /** Removes a source from the style, as in MapLibre GL JS. */
+    /** Removes a source from the style. As in MapLibre GL JS, an `id` that the style does not have throws. */
     removeSource(id: string) {
+        if (this.rawStyle && !this.rawStyle.sources[id]) throw withCode(new Error(`[map-jr-gl] E15407 removeSource: the style has no source with the id "${id}". Call getSource("${id}") first to check.`));
         const user = this.rawStyle?.layers.find((l: any) => l?.source === id);
         return user ? this.refused(`E2004 removeSource: the layer "${user.id}" uses the source "${id}". Remove the layer first.`) : (this.forgetSource(id), this.sourceEvents.delete(id), this.dataPending.delete(id), delete this.lods[id], this.post({type: 'lod', sources: [id], lod: []}), super.removeSource(id));
     }

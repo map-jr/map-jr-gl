@@ -91,4 +91,6 @@ and for more plugins.
 ## Import the types
 
 In TypeScript code for a wrapper, import types such as `MapLayerMouseEvent` from `maplibre-gl`, and not from Map Jr. GL.
-The wrapper expects the types of `maplibre-gl`, and the alias does not change them.
+The wrapper expects the types of `maplibre-gl`, and the alias does not change them. If TypeScript rejects Map Jr. GL as
+the option `maplibregl` of a plugin, add
+`"paths": {"maplibre-gl": ["./node_modules/@map-jr/map-jr-gl/dist/types/maplibre-compat.d.ts"]}` to `tsconfig.json`.

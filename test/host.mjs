@@ -6785,6 +6785,24 @@ for (const renderer of renderers) {
         }, renderer);
         check(`[${renderer}] a plugin that throws in the first description leaves no map in the container, and the error goes on (#267)`, pluginThrown.error === 'boom' && pluginThrown.children === 0 && pluginThrown.className === '', JSON.stringify(pluginThrown));
 
+        // With a plugin, whose map throws in `addSource` for an id that exists and in `removeSource` for one that is gone, the
+        // description still replaces a source, and still drops one that the plugin has removed (#5407).
+        const pluginSources = await page.evaluate(async renderer => {
+            const t = window.t, {plugin} = await import('/dist/map-jr-gl-maplibre-compat.dev.js'), errors = [];
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:300px'}));
+            const src = more => ({type: 'geojson', data: {type: 'FeatureCollection', features: []}, ...more}), empty = {type: 'FeatureCollection', features: []};
+            let m, thrown = '';
+            const spec = {style: {version: 8, sources: {}, layers: []}, renderer, sources: {a: src(), b: src()}, data: {d: empty}, onError: e => errors.push(e.message), plugins: [plugin(x => { m = x; }, {key: 'p'})]};
+            const h = t.lib.createMap(el, spec);
+            await new Promise(r => { const wait = () => m.getSource('d') ? r() : setTimeout(wait, 20); wait(); });
+            for (const id of ['b', 'd']) m.removeSource(id);
+            try { h.update({...spec, sources: {a: src({maxzoom: 5})}, data: {}}); } catch (e) { thrown = e.message; }
+            const out = {maxzoom: m.getStyle().sources.a?.maxzoom, left: Object.keys(m.getStyle().sources).join(), thrown, errors};
+            h.destroy(); el.remove();
+            return out;
+        }, renderer);
+        check(`[${renderer}] with a plugin, the description replaces a source and drops one that the plugin has removed (#5407)`, pluginSources.maxzoom === 5 && pluginSources.left === 'a' && !pluginSources.thrown && !pluginSources.errors.length, JSON.stringify(pluginSources));
+
         // 4b. An SVG image without a viewBox has the size of its width and height attributes (#175): a 9×9 image that
         // replaces a 40×40 one under the same name is drawn at 9×9 centred on its anchor, and the 40×40 one is not cropped.
         // (The blue box of each picture is read from a picture of the page; the anchor is at the centre of the container,
