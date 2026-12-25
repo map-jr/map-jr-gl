@@ -132,6 +132,14 @@ export type AddLayerObject = (Omit<LayerSpecification, 'source'> & {source?: str
 export type ProjectionData = {
     mainMatrix: Float32Array | Float64Array; tileMercatorCoords: [number, number, number, number]; clippingPlane: [number, number, number, number];
     projectionTransition: number; fallbackMatrix: Float32Array | Float64Array; clipAntimeridian: boolean;
+    /**
+     * The point of the unit sphere that `mainMatrix` starts from: the sine and the cosine of its longitude,
+     * tan(45° + half its latitude), and 1. All are 0 when `mainMatrix` starts from the center of the globe.
+     * The uniform is `u_projection_tile_origin`.
+     */
+    tileOrigin: [number, number, number, number];
+    /** The place of `tileOrigin` in the tile, in tile units. The uniform is `u_projection_tile_origin_position`. */
+    tileOriginPosition: [number, number];
 };
 /** The tile of `getProjectionData`. */
 export type CustomLayerProjectionDataParams = {tileID: {canonical: {x: number; y: number; z: number}; wrap?: number}; aligned?: boolean; applyTerrainMatrix?: boolean; applyGlobeMatrix?: boolean};
