@@ -835,6 +835,7 @@ export class Map extends CoreMap {
         if (o.transformConstrain) { this.setTransformConstrain(o.transformConstrain); this.jumpTo({center: o.center, zoom: o.zoom}); }
         // (A canvas that replaces this one is a copy of it.)
         this.getCanvas().classList.add('maplibregl-canvas');
+        this.keepListeners();
         // As in MapLibre GL JS, the element of getCanvasContainer() has `maplibregl-touch-drag-pan` while dragPan is
         // enabled and `maplibregl-touch-zoom-rotate` while touchZoomRotate is enabled. Wrappers read them; the library does not.
         for (const [handler, name] of [[this.dragPan, 'touch-drag-pan'], [this.touchZoomRotate, 'touch-zoom-rotate']] as const) {
@@ -1416,6 +1417,35 @@ export class Map extends CoreMap {
         if (!Object.hasOwn(cv, 'clientWidth')) Object.defineProperties(cv, {clientWidth: {get: () => box.clientWidth}, clientHeight: {get: () => box.clientHeight}});
         return cv;
     }
+    /** The listeners that the page has on the canvas: the arguments of each `addEventListener`. */
+    private canvasListeners: [string, EventListener, (boolean | AddEventListenerOptions)?][] = [];
+    /**
+     * MapLibre GL JS keeps one canvas, and here a new one can replace it (the first `Marker` of a map in a worker, a lost context).
+     * An app or a plugin adds listeners to `getCanvas()` once, so the map records them and adds them to the new canvas
+     * (#5443). A canvas that was replaced passes on what is added to it and removed from it. (The engine on this thread
+     * listens for `webglcontextlost` of its own canvas, which must not move.)
+     */
+    private keepListeners() {
+        const cv = this.getCanvas(), {addEventListener: add, removeEventListener: remove} = cv, all = this.canvasListeners;
+        const capture = (o?: boolean | EventListenerOptions) => !!(typeof o == 'object' ? o?.capture : o);
+        const at = (type: string, fn: unknown, o?: boolean | EventListenerOptions) => all.findIndex(l => l[0] === type && l[1] === fn && capture(l[2]) === capture(o));
+        const forget = (...l: Parameters<typeof at>) => { const i = at(...l); if (i >= 0) all.splice(i, 1); };
+        cv.addEventListener = (type: string, fn: EventListener, o?: boolean | AddEventListenerOptions) => {
+            const now = this.getCanvas();
+            if (now !== cv) return now.addEventListener(type, fn, o);
+            if (fn && type !== 'webglcontextlost' && at(type, fn, o) < 0) {
+                all.push([type, fn, o]);
+                if (typeof o == 'object' && o?.once) add.call(cv, type, () => forget(type, fn, o), o);
+            }
+            add.call(cv, type, fn, o);
+        };
+        cv.removeEventListener = (type: string, fn: EventListener, o?: boolean | EventListenerOptions) => {
+            const now = this.getCanvas();
+            remove.call(cv, type, fn, o);
+            if (now !== cv) now.removeEventListener(type, fn, o); else forget(type, fn, o);
+        };
+    }
+    protected override canvasReplaced() { this.keepListeners(); for (const l of this.canvasListeners.splice(0)) this.getCanvas().addEventListener(...l); }
     /** Returns the container of the map. MapLibre GL JS returns an element inside the container, which this library does not have. */
     getCanvasContainer() { return this.container; }
     /** Removes the map and its controls from the page, as in MapLibre GL JS. The tile workers of the page end 3 s after the last map was removed, where MapLibre GL JS ends its workers at once: a map that is created in that time uses them. */

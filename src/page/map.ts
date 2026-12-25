@@ -3130,6 +3130,8 @@ export class Map {
     /** Called when the movement of the map ends: ends the activity of `scrollZoom` 200 ms later. */
     private wheelDone?: () => void;
     set gate(fn) { this.gated = fn; this.holdTouch?.(); }
+    /** The compat entry moves the listeners that the page added to the canvas, when `this.canvas` has replaced another one (#5443). */
+    protected canvasReplaced?(): void;
     /** Moves the input from the canvas that it listens on to `this.canvas` (see `bindInput`). */
     private moveInput!: () => void;
     private bindInput() {
@@ -3498,6 +3500,7 @@ export class Map {
             catchUp(pointers.values().next().value);
             // (The turn goes as a command, so that its events fire.)
             if (pointers.size && rotating && this.turnPending()) { const c = {type: 'rotate' as const, delta: aim.b - this.tr.bearing, pitch: aim.p - this.tr.pitch}; this.post(c); this.turned = (c as {seq?: number}).seq!; }
+            this.canvasReplaced?.();
         };
         const up = (e: PointerEvent): void => {
             if (holding) { holding.then(() => { applyHeld(); if (!this.removed) up(e); }); return; }

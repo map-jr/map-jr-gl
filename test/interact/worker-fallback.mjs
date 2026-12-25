@@ -106,6 +106,31 @@ export default async function workerFallback({page, mode, workerCan}) {
         await done();
         check(`[worker] compat: ${htmlNames[2]}`, after.atLoad === 'worker' && after.renderer === 'main' && after.canvases === 1 && after.lost === 0 && after.blank === 0 && after.clicks === 1, JSON.stringify(after));
 
+        // An app or a plugin adds its listeners to `getCanvas()` once, and MapLibre GL JS keeps one canvas (#5443).
+        const listened = {atLoad: await make('kept')};
+        Object.assign(listened, await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), m = window.htmlMap, old = m.getCanvas(), got = {}, on = name => got[name] = Object.assign(() => { got[name].n++; }, {n: 0});
+            old.addEventListener('probe', on('kept')); old.addEventListener('probe', got.kept);
+            old.addEventListener('probe', on('capture'), true); old.addEventListener('probe', on('gone')); old.removeEventListener('probe', got.gone);
+            old.addEventListener('probe', on('oncePast'), {once: true}); old.dispatchEvent(new Event('probe'));
+            old.addEventListener('probe', on('once'), {once: true}); old.addEventListener('probe', on('offOld')); old.addEventListener('probe', on('offNew'));
+            old.addEventListener('probe', {handleEvent: on('object')});
+            new mod.Marker().setLngLat([0, 0]).addTo(m);
+            for (let i = 0; i < 160 && m.renderer !== 'main'; i++) await new Promise(r => setTimeout(r, 50));
+            const cv = m.getCanvas();
+            old.removeEventListener('probe', got.offOld); cv.removeEventListener('probe', got.offNew);
+            old.addEventListener('probe', on('addedToOld'));
+            for (const k in got) got[k].before = got[k].n;
+            for (let i = 0; i < 2; i++) cv.dispatchEvent(new Event('probe'));
+            const calls = Object.fromEntries(Object.entries(got).map(([k, f]) => [k, f.n - f.before]));
+            old.removeEventListener('probe', got.kept); cv.removeEventListener('probe', got.capture, true);
+            cv.dispatchEvent(new Event('probe'));
+            return {replaced: cv !== old, connected: old.isConnected, calls, after: [got.kept.n - got.kept.before, got.capture.n - got.capture.before]};
+        }));
+        await done();
+        check('[worker] compat: the listeners of the page on getCanvas() stay on the canvas of the map after the first marker, and removeEventListener on either canvas ends them (#5443)',
+            listened.atLoad === 'worker' && listened.replaced && JSON.stringify(listened.calls) === JSON.stringify({kept: 2, capture: 2, gone: 0, oncePast: 0, once: 1, offOld: 0, offNew: 0, object: 2, addedToOld: 2}) && listened.after.join() === '2,2', JSON.stringify(listened));
+
         const popup = {atLoad: await make('popup'), ...await settleOn()};
         await done();
         check(`[worker] compat: ${htmlNames[3]}`, popup.atLoad === 'worker' && popup.renderer === 'main' && popup.canvases === 1, JSON.stringify(popup));
