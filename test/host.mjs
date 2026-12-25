@@ -13156,6 +13156,60 @@ for (const renderer of ['worker', 'main']) {
     } catch (e) { check('the test of the standalone files under a Trusted Types policy was completed (#5255)', false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }
 }
+// #5463: an image source with a new URL draws its old picture, at its old corners, until the new one has loaded, as in MapLibre GL JS,
+// and keeps it when the new one fails. In both entries and on both renderers. An older picture that arrives late does not replace a newer one.
+for (const renderer of renderers) for (const entry of ['main', 'compat']) {
+    const page = await browser.newPage({viewport: {width: 600, height: 400}}), held = {};
+    try {
+        const colors = {red: [255, 0, 0], green: [0, 255, 0], blue: [0, 0, 255]};
+        await page.context().route('**/pic-5463/**', async route => {
+            const name = new URL(route.request().url()).pathname.split('/').pop();
+            if (name === 'none') return route.fulfill({status: 404, body: ''});
+            if (name !== 'red') await new Promise(r => held[name] = r);
+            await route.fulfill({contentType: 'image/png', body: solidPNG(16, colors[name])}).catch(() => {});
+        });
+        await page.goto(`${origin}/bench`);
+        await page.evaluate(async ([renderer, entry]) => {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:99'}));
+            const box = [[-60, 40], [0, 40], [0, -40], [-60, -40]], url = name => `${location.origin}/pic-5463/${name}`;
+            const style = (name, coordinates = box) => ({version: 8, sources: {pic: {type: 'image', url: url(name), coordinates}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'pic', type: 'raster', source: 'pic', paint: {'raster-fade-duration': 0}}]});
+            window.failures = 0;
+            const view = {center: [0, 0], zoom: 1};
+            if (entry === 'main') {
+                const lib = await import('/dist/map-jr-gl.js'), spec = (...a) => ({style: style(...a), initialView: view, renderer, attribution: false, onError: () => window.failures++});
+                const host = lib.createMap(el, spec('red'));
+                window.canvas = () => el.querySelector('canvas'); window.change = (...a) => host.update(spec(...a)); window.end = () => host.destroy();
+            } else {
+                const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js'), map = new Map({container: el, style: style('red'), ...view, renderer, attributionControl: false});
+                map.on('error', () => window.failures++);
+                window.canvas = () => map.getCanvas(); window.change = (name, coordinates) => map.getSource('pic').updateImage({url: url(name), coordinates}); window.end = () => map.remove();
+            }
+        }, [renderer, entry]);
+        // (The colors in the left and in the right half of the map, from a screenshot: the picture that is on the screen now.)
+        const look = async () => {
+            const png = PNG.sync.read(await page.screenshot({clip: {x: 0, y: 0, width: 300, height: 200}}));
+            return [130, 170].map(x => { const i = (100 * png.width + x) * 4, [r, g, b] = png.data.subarray(i, i + 3); return r > 200 && g > 200 ? 'white' : r > 200 ? 'red' : g > 200 ? 'green' : b > 200 ? 'blue' : 'other'; }).join();
+        };
+        const until = async f => { for (const end = Date.now() + 15000; Date.now() < end && !await f();) await new Promise(r => setTimeout(r, 50)); return !!await f(); };
+        const shows = async want => { await until(async () => await look() === want); return look(); };
+        // (Every look of about half a second: a blank frame in any of them fails.)
+        const stays = async () => { const seen = new Set(); for (const end = Date.now() + 500; Date.now() < end;) seen.add(await look()); return [...seen].join('|'); };
+        const out = {first: await shows('red,white')}, right = [[0, 40], [60, 40], [60, -40], [0, -40]];
+        await page.evaluate(right => window.change('green', right), right); await until(() => held.green);
+        out.held = await stays();
+        await page.evaluate(right => window.change('blue', right), right); await until(() => held.blue);
+        out.both = await stays();
+        held.blue(); out.blue = await shows('white,blue');
+        held.green(); out.late = await stays();
+        await page.evaluate(() => window.change('none')); await until(() => page.evaluate(() => window.failures > 0));
+        out.failed = await stays();
+        await page.evaluate(() => window.end());
+        check(`[${renderer}] an image source keeps its picture until the one of its new URL has loaded, ${entry} entry (#5463)`,
+            JSON.stringify(out) === JSON.stringify({first: 'red,white', held: 'red,white', both: 'red,white', blue: 'white,blue', late: 'white,blue', failed: 'white,blue'}), JSON.stringify(out));
+    } catch (e) { check(`[${renderer}] the test of the new URL of an image source was completed, ${entry} entry (#5463)`, false, String(e.message).split('\n')[0]); }
+    for (const free of Object.values(held)) free();
+    await page.close();
+}
 // #828: a map in an open shadow root. The focus moves into a popup that opens and returns to the map after Escape, from
 // the close button and from a button in the content (#832), and the fullscreen control shows its state.
 {

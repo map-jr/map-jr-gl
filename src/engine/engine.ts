@@ -912,14 +912,17 @@ export class Engine {
         if (this.uploads.length) this.repaint();
     }
 
-    private pictures = new Map<string, {url?: string; gl?: GLTile; /** The picture is on its way: the map is not idle (as in MapLibre GL JS, a picture that fails to load no longer holds it). */ loading?: boolean}>();
-    /** The picture of an image, video or canvas source, made again when its URL changes. */
+    private pictures = new Map<string, {url?: string; gl?: GLTile; /** The picture is on its way: the map is not idle (as in MapLibre GL JS, a picture that fails to load no longer holds it). */ loading?: boolean; /** Until the picture of a new URL has loaded: the corners of the one that is drawn, and the corners (as text) that came with the new URL. */ kept?: [[number, number][], string]; /** The corners that it was drawn at last. */ at?: [number, number][]}>();
+    /**
+     * The picture of an image, video or canvas source. When the URL of an image changes, the old picture stays, at its corners, until the
+     * new one has loaded, as in MapLibre GL JS (`updateImage`, #5463).
+     */
     private picture(source: string) {
         const url = this.style.sources[source].url;
         let st = this.pictures.get(source);
-        if (!st || st.url !== url) {
+        if (!st || st.url !== url && !(st.url && url)) {
             if (st?.gl) this.renderer.destroyTile(st.gl);
-            this.pictures.set(source, st = {url});
+            this.pictures.set(source, st = {});
         }
         return st;
     }
@@ -929,25 +932,28 @@ export class Engine {
      * A video or canvas source has no URL: its pictures are the frames that the page sends (`frame`).
      */
     private pictureItems(source: string, tr: Transform): RenderItem<GLTile>[] {
-        const src = this.style.sources[source], had = this.pictures.get(source);
-        const st = this.picture(source);
-        if (st !== had && src.url) {
-            const state = st;
-            state.loading = true;
-            withTimeout(this.fetchAs('Image'))(src.url!).then(async res => {
-                if (!res.ok) throw httpError('image', src.url!, res.status);
-                const image = await this.boundedImage(res, 'image', src.url!);
-                if (this.pictures.get(source) === state) { state.gl = this.renderer.createImageTile(image, undefined, {z: 0, x: 0, y: 0, w: 0, key: '0/0/0'}); this.styleVersion++; this.invalidate(); }
+        const src = this.style.sources[source], url = src.url, st = this.picture(source);
+        if (st.url !== url) {
+            if (st.gl) st.kept = [st.at!, String(src.coordinates)];
+            st.url = url;
+            st.loading = true;
+            withTimeout(this.fetchAs('Image'))(url!).then(async res => {
+                if (!res.ok) throw httpError('image', url!, res.status);
+                const image = await this.boundedImage(res, 'image', url!);
+                if (this.pictures.get(source) === st && st.url === url) { if (st.gl) this.renderer.destroyTile(st.gl); st.kept = undefined; st.gl = this.renderer.createImageTile(image, undefined, {z: 0, x: 0, y: 0, w: 0, key: '0/0/0'}); this.styleVersion++; this.invalidate(); }
                 image.close();
-            }).catch(err => this.emit({type: 'error', message: String(err.message), source, ...failed(err)})).finally(() => { state.loading = false; this.invalidate(); });
+            }).catch(err => this.emit({type: 'error', message: String(err.message), source, ...failed(err)})).finally(() => { if (st.url === url) st.loading = false; this.invalidate(); });
         }
         if (!st.gl) return [];
+        // (New corners that come after the new URL count at once.)
+        if (st.kept?.[1] !== String(src.coordinates)) st.kept = undefined;
+        const at = st.at = st.kept?.[0] ?? src.coordinates!;
         const P = tr.proj, z = clamp(Math.floor(tr.zoom), 0, 22), n = 2 ** z, cx = tr.mx * n, w = Math.floor(cx / n);
         const id: TileID = {z, x: Math.floor(cx) - w * n, y: clamp(Math.floor(tr.my * n), 0, n - 1), w, key: ''};
-        const corners = src.coordinates!.flatMap(([lng, lat]) => [(P.x(lng, lat) * n - (id.x + w * n)) * EXTENT, (P.y(lng, lat) * n - id.y) * EXTENT]);
-        const item = (shift: number): RenderItem<GLTile> => ({id, corners: corners.map((v, i) => i % 2 ? v : v + shift * n * EXTENT), matrix: tr.tileMatrix(id), matrix4: tr.tileMatrix4(id), scale: tr.worldSize / n / EXTENT, clip: [-1e9, -1e9, 1e9, 1e9], tile: st!.gl!});
+        const corners = at.flatMap(([lng, lat]) => [(P.x(lng, lat) * n - (id.x + w * n)) * EXTENT, (P.y(lng, lat) * n - id.y) * EXTENT]);
+        const item = (shift: number): RenderItem<GLTile> => ({id, corners: corners.map((v, i) => i % 2 ? v : v + shift * n * EXTENT), matrix: tr.tileMatrix(id), matrix4: tr.tileMatrix4(id), scale: tr.worldSize / n / EXTENT, clip: [-1e9, -1e9, 1e9, 1e9], tile: st.gl!});
         // The picture is in each copy of the world: the view can show two copies at the 180 degree meridian.
-        const lngs = src.coordinates!.map(c => c[0]), west = Math.min(...lngs), east = Math.max(...lngs), reach = 360 * Math.max(tr.width, tr.height) / tr.worldSize;
+        const lngs = at.map(c => c[0]), west = Math.min(...lngs), east = Math.max(...lngs), reach = 360 * Math.max(tr.width, tr.height) / tr.worldSize;
         return (tr.copies ? [-1, 0, 1] : [0]).filter(k => east + k * 360 > tr.lng - reach && west + k * 360 < tr.lng + reach).map(item);
     }
 
