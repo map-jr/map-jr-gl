@@ -66,6 +66,8 @@ abstract class MapPart extends Base {
         this.on = map;
         this.overlay = (map.overlay as (element: HTMLElement, options: OverlayOptions, into: Node) => MapOverlay)(part, options, into);
     }
+    /** Whether an attribute that switches something on is there. `"false"` is off, as for the attribute `draggable` of HTML. */
+    protected has(name: string) { return (this.getAttribute(name) ?? 'false') !== 'false'; }
     /** The value of an attribute, or `undefined` without one or when it cannot be read, which the development build reports. */
     protected read<T>(name: string, value: (text: string) => T | undefined): T | undefined {
         const text = this.getAttribute(name);
@@ -133,7 +135,6 @@ export class MapJrMarkerElement extends MapPart {
     get placed() { return this.overlay ? mapOf(this.parentElement) : null; }
     /** Whether the element has no content of its own, so that it shows the pin. */
     private get blank() { return ![...this.childNodes].some(n => n.nodeType === 1 ? !(n instanceof MapJrPopupElement) : n.nodeType === 3 && n.textContent!.trim()); }
-    private get drags() { return this.hasAttribute('draggable') && this.getAttribute('draggable') !== 'false'; }
     /** Moves the focus to the marker. */
     focus(options?: FocusOptions) { this.body.focus(options); }
 
@@ -145,7 +146,7 @@ export class MapJrMarkerElement extends MapPart {
         const blank = this.blank, color = this.getAttribute('color');
         if (!blank) { this.pin.replaceChildren(); this.pinColor = undefined; } else if (this.pinColor !== color) { this.pinColor = color; this.pin.replaceChildren(defaultPin(color ? {color} : {})); }
         const moved = (name: string) => (p: [number, number]) => { this.at = p; this.popup?.changed(); send(this, name, p); };
-        this.place(map, this.body, this.into, {lngLat: this.at, anchor: this.anchor() ?? (blank ? 'bottom' : 'center'), offset: this.offset(), draggable: this.drags,
+        this.place(map, this.body, this.into, {lngLat: this.at, anchor: this.anchor() ?? (blank ? 'bottom' : 'center'), offset: this.offset(), draggable: this.has('draggable'),
             occludedOpacity: this.read('occluded-opacity', t => readAttribute('n', t) as number | undefined),
             onDragStart: moved('marker-dragstart'), onDrag: moved('marker-drag'), onDragEnd: moved('marker-dragend')});
         // (Below the popups, which have 1: a popup is in the order of the page, before the markers that follow its own.)
@@ -164,7 +165,7 @@ export class MapJrMarkerElement extends MapPart {
         set('aria-expanded', button ? String(popup!.open) : null);
         set('aria-label', name);
         // (A marker that can be dragged has its place in the tab order from the map.)
-        if (button) set('tabindex', '0'); else if (!this.drags) set('tabindex', null);
+        if (button) set('tabindex', '0'); else if (!this.has('draggable')) set('tabindex', null);
     }
 
     /** @internal The distances of a popup from the position, for each side, that keep it clear of the marker. */
@@ -194,8 +195,8 @@ export class MapJrPopupElement extends MapPart {
     }
 
     /** Whether the popup is open. The attribute `open` sets it. */
-    get open() { return this.hasAttribute('open'); }
-    set open(on: boolean) { this.toggleAttribute('open', !!on); }
+    get open() { return this.has('open'); }
+    set open(on: boolean) { if (on) this.setAttribute('open', ''); else this.removeAttribute('open'); }
     /** @internal For the marker. `keyed`: with the keyboard, so that the focus goes into the popup. */
     toggle(keyed = false) { this.keyed = keyed; this.open = !this.open; }
 
@@ -204,12 +205,12 @@ export class MapJrPopupElement extends MapPart {
         if (marker) this.slot = 'popup';
         if (__DEV__ && home && !marker && !this.hasAttribute('lng-lat')) this.warn(55321, 'it has no attribute "lng-lat"');
         // (A popup that is not in a marker is open from the start.)
-        if (map && at && !marker && !this.shown) { this.shown = true; this.open = true; }
+        if (map && at && !marker && !this.shown) { this.shown = true; if (!this.hasAttribute('open')) this.open = true; }
         if (!map || !at || !this.open) this.leave();
         else {
             const fresh = !this.overlay, skin = () => { this.skin.className = [...map.container.classList].filter(c => c.startsWith('map-jr-')).join(' '); };
             if (fresh) skin();
-            this.place(map, this.content, this.skin, {popup: true, lngLat: at, anchor: this.anchor(), offset: this.offset() ?? (this.at ? undefined : marker?.clear()), closeButton: !this.hasAttribute('no-close-button'), closeOnClick: this.hasAttribute('close-on-click'),
+            this.place(map, this.content, this.skin, {popup: true, lngLat: at, anchor: this.anchor(), offset: this.offset() ?? (this.at ? undefined : marker?.clear()), closeButton: !this.has('no-close-button'), closeOnClick: this.has('close-on-click'),
                 onClose: () => { this.open = false; this.leave(); send(this, 'popup-close'); }});
             this.content.closest('.map-jr-popup-content')!.setAttribute('part', 'content');
             if (fresh) {
