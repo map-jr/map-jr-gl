@@ -12973,6 +12973,33 @@ for (const renderer of ['worker', 'main']) {
     } catch (e) { check("the maps of a page with require-trusted-types-for 'script' were checked (#2763)", false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }
 }
+// #5255: a policy that forbids the name of the library's own Trusted Types policy keeps the library from starting a worker. The
+// standalone files, whose worker is inside the file, then draw on the main thread, as the usual files do.
+{
+    const page = await browser.newPage({viewport: {width: 600, height: 400}});
+    try {
+        await page.route(`${origin}/tt-other`, r => r.fulfill({contentType: 'text/html', headers: {'Content-Security-Policy': "require-trusted-types-for 'script'; trusted-types other"}, body: '<!doctype html><title>tt</title><body></body>'}));
+        for (const file of ['map-jr-gl-maplibre-compat-standalone.js', 'map-jr-gl-standalone.js']) {
+            await page.goto(`${origin}/tt-other`);
+            const out = await page.evaluate(async file => {
+                if (!window.trustedTypes) return {skip: true};
+                const lib = await import('/dist/' + file), errors = [], el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
+                const spec = {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f00'}}]}, renderer: 'worker'};
+                const map = lib.Map && new lib.Map({container: el, center: [0, 0], zoom: 1, ...spec}), host = map ? undefined : lib.createMap(el, {...spec, initialView: {center: [0, 0], zoom: 1}, onError: e => errors.push(e.message)});
+                map?.on('error', e => errors.push(e.error.message));
+                let idle = false;
+                map?.once('idle', () => idle = true);
+                for (const end = Date.now() + 15000; !(idle ||= !!host?.state.get().idle) && !errors.length && Date.now() < end;) await new Promise(r => setTimeout(r, 50));
+                const out = {idle, renderer: map ? map.renderer : host.state.get().renderer, errors};
+                if (map) map.remove(); else host.destroy();
+                return out;
+            }, file);
+            const name = `${file} draws on the main thread when the page forbids the Trusted Types policy of the library (#5255)`;
+            if (out.skip) skip(name, `${browserName} has no Trusted Types`); else check(name, out.idle && out.renderer === 'main' && !out.errors.length, JSON.stringify(out));
+        }
+    } catch (e) { check('the test of the standalone files under a Trusted Types policy was completed (#5255)', false, String(e.message).split('\n')[0]); }
+    finally { await page.close(); }
+}
 // #828: a map in an open shadow root. The focus moves into a popup that opens and returns to the map after Escape, from
 // the close button and from a button in the content (#832), and the fullscreen control shows its state.
 {

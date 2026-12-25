@@ -207,7 +207,8 @@ const noBlob = new Set<string>();
 export function startWorker(o: LoadOptions = {}): Promise<Worker> {
     // A worker from its URL has its download inside the timer (the page cannot see when the script arrives), so it gets
     // the longer time (#689). A worker with no download (`createWorker`, the standalone build) keeps the short one.
-    const href = workerHref(o), plain = () => workerReady(createWorker(o), href ? urlStartTimeout : undefined);
+    // (`async`: `new Worker` throws under a policy of the page, such as Trusted Types, and the map then falls back, #5255.)
+    const href = workerHref(o), plain = async () => workerReady(createWorker(o), href ? urlStartTimeout : undefined);
     if (!href || !/^https?:/.test(href) || noBlob.has(href)) return plain();
     let e = fetched.get(href);
     if (!e) {
