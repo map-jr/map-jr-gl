@@ -1,6 +1,6 @@
 # Differences from MapLibre GL JS
 
-The MapLibre compat entry uses the same API as MapLibre GL JS 6.21 and reads the same styles. A few methods return a
+The MapLibre compat entry uses the same API as MapLibre GL JS 6.23 and reads the same styles. A few methods return a
 promise or need another option, and some details of the map look different. See
 [Move from MapLibre GL JS](from-maplibre.md) for the steps.
 

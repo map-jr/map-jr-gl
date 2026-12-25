@@ -1865,6 +1865,8 @@ export class Map {
     areTilesLoaded() { return this.tilesLoaded && !this.jumpDirty; }
     zoomIn() { return this.easeTo({zoom: this.tr.zoom + 1, duration: 300}); }
     zoomOut() { return this.easeTo({zoom: this.tr.zoom - 1, duration: 300}); }
+    /** @internal The zoom one step in (1) or out (-1) from the zoom now. The compat entry steps by its `zoomSnap`. */
+    protected stepZoom(d: number) { return this.tr.zoom + d; }
     /** Draws the map again in the next frame. */
     triggerRepaint() { this.post({type: 'repaint'}); }
 
@@ -3495,7 +3497,7 @@ export class Map {
             if (gesture && gesture.mode !== 'undecided' && pointers.size === 1 && this.dragged) axesFrame = requestAnimationFrame(() => { axesFrame = 0; if (pointers.size === 1 && this.dragging && !this.removed) this.endAxes(); });
             if (gesture) {
                 // Two fingers down and up again quickly, without moving: zoom out.
-                if (gesture.mode === 'undecided' && !gesture.three && now - gesture.t0 < 300 && gesture.travel < 12 && this.touchZoomRotate.isEnabled()) this.easeTo({zoom: this.tr.zoom - 1, aroundPoint: this.aroundTap(gesture.mid.x, gesture.mid.y), duration: 300});
+                if (gesture.mode === 'undecided' && !gesture.three && now - gesture.t0 < 300 && gesture.travel < 12 && this.touchZoomRotate.isEnabled()) this.easeTo({zoom: this.stepZoom(-1), aroundPoint: this.aroundTap(gesture.mid.x, gesture.mid.y), duration: 300});
                 lastMid = gesture.mid; lastFollow = !!gesture.follow;
                 gesture = null;
                 pinched = true;
@@ -3515,7 +3517,7 @@ export class Map {
             // whose `around` then leaves out the pan inertia: a pinch without them goes on with the pan inertia of a drag.
             // (The zoom goes on from the zoom that the engine has when the ease starts, not from the sum of the page, which differs on
             // the globe and in a flat projection, and which the engine may not have reached yet, #2812.)
-            const mid = lastMid, endB = pinchB, keep = wasPinch && lastFollow, inertiaAt = (t: number) => { const flung = pinchInertia(zs, samples, t); return flung && (() => { this.inertial = true; try { this.easeTo({zoom: flung.zoom ? this.tr.zoom + flung.zoom : undefined, zoomBy: flung.zoom || undefined, bearing: flung.bearing ? this.spinBearing(endB + flung.bearing) : undefined, aroundPoint: keep ? undefined : [mid.x, mid.y], duration: flung.duration, easing: flung.easing ?? bezier(0, 0, 0.3, 1)}); } finally { this.inertial = false; } }); };
+            const mid = lastMid, endB = pinchB, keep = wasPinch && lastFollow, inertiaAt = (t: number) => { const flung = pinchInertia(zs, samples, t); return flung && (() => { this.inertial = true; try { this.easeTo({zoom: flung.zoom ? pinchZ + flung.zoom : undefined, zoomBy: flung.zoom || undefined, bearing: flung.bearing ? this.spinBearing(endB + flung.bearing) : undefined, aroundPoint: keep ? undefined : [mid.x, mid.y], duration: flung.duration, easing: flung.easing ?? bezier(0, 0, 0.3, 1)}); } finally { this.inertial = false; } }); };
             pinched = false;
             this.dragging = false;
             // (A move that the engine has not reported yet gets its `move` here, so that `drag` follows a `move`, #2157.)
@@ -3526,7 +3528,7 @@ export class Map {
                     // (The zoom waits for the listeners of `dblclick`, which the compat entry calls later: see `mouseEvent`.)
                     // (`doubleClickZoom.isActive()` is true until the next task, as in MapLibre GL JS.)
                     if (this.doubleClickZoom.isEnabled()) { this.doubleClickZoom.active = true; setTimeout(() => { this.doubleClickZoom.active = false; }); }
-                    const {x, y} = tapDrag, zoom = () => { if (this.doubleClickZoom.isEnabled()) this.easeTo({zoom: this.tr.zoom + 1, aroundPoint: this.aroundTap(x, y), duration: 300}); };
+                    const {x, y} = tapDrag, zoom = () => { if (this.doubleClickZoom.isEnabled()) this.easeTo({zoom: this.stepZoom(1), aroundPoint: this.aroundTap(x, y), duration: 300}); };
                     if (e.type === 'blur') zoom(); else mouseEvent('dblclick', e, {}, zoom);
                 }
                 tapDrag = null;
@@ -3626,7 +3628,7 @@ export class Map {
             if (e.shiftKey) value /= 4;
             if (wheelKind && value) send(value);
         }, {passive: false});
-        listen('dblclick', e => { if (lastPointerType === 'touch') return; /* touch double-taps are handled above, uniformly across browsers */ const p = pos(e); mouseEvent('dblclick', e, {}, () => { if (this.doubleClickZoom.isEnabled()) this.easeTo({zoom: this.tr.zoom + (e.shiftKey ? -1 : 1), aroundPoint: this.aroundTap(p.x, p.y), duration: 300}); }); });
+        listen('dblclick', e => { if (lastPointerType === 'touch') return; /* touch double-taps are handled above, uniformly across browsers */ const p = pos(e); mouseEvent('dblclick', e, {}, () => { if (this.doubleClickZoom.isEnabled()) this.easeTo({zoom: this.stepZoom(e.shiftKey ? -1 : 1), aroundPoint: this.aroundTap(p.x, p.y), duration: 300}); }); });
         listen('contextmenu', e => { e.preventDefault(); mouseEvent('contextmenu', e); });
         // A marker: it lies in the container above the canvas, so a gesture that starts on it reaches these handlers here,
         // as in MapLibre GL JS, where the handlers listen on the canvas container (#4310). A draggable marker stops its own

@@ -1,6 +1,6 @@
 # MapLibre compat entry
 
-`@map-jr/map-jr-gl/maplibre-compat` uses the same API as MapLibre GL JS 6.21. Change the import, and your code and
+`@map-jr/map-jr-gl/maplibre-compat` uses the same API as MapLibre GL JS 6.23. Change the import, and your code and
 plugins run with Map Jr. See [Move from MapLibre GL JS](../migrate/from-maplibre.md) for the steps.
 
 ```js
@@ -129,6 +129,7 @@ adds.
 | `getVerticalFieldOfView` | `() => number` | Returns the vertical field of view of the camera in degrees (36.87 by default). |
 | `getZoom` | `() => number` | Returns the zoom level. |
 | `getZoomSnap` | `() => number` | Returns the step of the zoom that the option `zoomSnap` or `setZoomSnap` set, or 0 when the zoom does not snap. |
+| `getZoomSnapOffset` | `() => number` | Returns the offset that the option `zoomSnapOffset` or `setZoomSnapOffset` set, or 0. |
 | `hasControl` | `(control: Control) => boolean` | Whether the map has this control. |
 | `hasImage` | `(name: string) => boolean` | Whether the map has an image with this name, from `addImage` or from a sprite. |
 | `isMoving` | `() => boolean` | Whether the camera moves now, by the user or by a camera method. |
@@ -216,7 +217,8 @@ adds.
 | `setTransformRequest` | `(fn: RequestTransform \| null) => Map` | Sets or removes the function that changes each request (for example, to add a header). |
 | `setVerticalFieldOfView` | `(fov: number, eventData?: EventData \| undefined) => Map` | Sets the camera's vertical field of view in degrees, from 0.1 to 150. |
 | `setZoom` | `(zoom: number, eventData?: EventData \| undefined) => Map` | Sets the zoom level without an animation, as in MapLibre GL JS. |
-| `setZoomSnap` | `(snap: number) => Map` | Sets the step of the zoom, as in MapLibre GL JS: above 0, a camera method ends at the nearest multiple of it. |
+| `setZoomSnap` | `(snap: number) => Map` | Sets the step of the zoom, as in MapLibre GL JS. |
+| `setZoomSnapOffset` | `(offset: number) => Map` | Sets where the steps of `zoomSnap` start, as in MapLibre GL JS. |
 | `showCollisionBoxes` | `boolean` | Draws the collision box of each label and icon: blue where it is shown, and red where another one hides it. |
 | `showOverdrawInspector` | `boolean` | Shows how often each pixel is drawn, from black to white. |
 | `showPadding` | `boolean` | Draws the padding of the camera and the center of the map, to debug a layout. |
@@ -231,8 +233,8 @@ adds.
 | `unproject` | `(point: {x: number; y: number} \| [number, number]) => LngLat` | Converts a point of the screen, in CSS pixels from the top left corner of the map, to a position. |
 | `updateImage` | `(name: string, image: string \| ImageData \| StyleImageInterface \| object \| CanvasImageSource) => Promise<Map>` | Replaces the pixels of an image added earlier and keeps its options. The `object` has the members `width`, `height` and `data`. |
 | `version` (read only) | `string` | The version of this library, as the member `version` of a map of MapLibre GL JS. |
-| `zoomIn` | `(o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Increases the zoom level by 1 with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
-| `zoomOut` | `(o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Decreases the zoom level by 1 with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
+| `zoomIn` | `(o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Increases the zoom level by 1, or by `zoomSnap` above 1, with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
+| `zoomOut` | `(o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Decreases the zoom level by 1, or by `zoomSnap` above 1, with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
 | `zoomTo` | `(zoom: number, o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Changes the zoom level with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
 <!-- ref:CompatMap:end -->
 
