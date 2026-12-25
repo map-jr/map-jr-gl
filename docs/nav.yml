@@ -34,7 +34,7 @@ sections:
       - title: Markers
         pages: [many-markers.md, clusters.md, draggable-marker.md, drag-feature.md]
       - title: Interaction
-        pages: [query.md, hover.md, back.md]
+        pages: [query.md, hover.md, filter-slider.md, back.md]
       - title: Animation
         pages: [moving-point.md]
       - title: Lines and routes

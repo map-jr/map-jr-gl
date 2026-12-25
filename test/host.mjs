@@ -11437,6 +11437,25 @@ for (const code of ['core', 'compat', 'svelte', 'element']) {
     } catch (e) { check('examples, harness page (#1114): the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// The slider of the example filter-slider changes the number of points that the map draws, in each form that runs (#5359).
+for (const form of ['core', 'compat', 'react', 'vue', 'svelte', 'element']) {
+    const page = await browser.newPage({viewport: {width: 1200, height: 800}});
+    try {
+        // (Eight points take the place of the file of earthquakes: two for each color of the legend.)
+        const features = [0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7].map((mag, i) => ({type: 'Feature', properties: {mag}, geometry: {type: 'Point', coordinates: [-110 + i * 2, 40]}}));
+        await page.route('**/earthquakes.geojson', r => r.fulfill({contentType: 'application/json', headers: {'access-control-allow-origin': '*'}, body: JSON.stringify({type: 'FeatureCollection', features})}));
+        await page.goto(`${origin}/site/examples/run.html?id=filter-slider&form=${form}`);
+        const drawn = () => page.evaluate(async () => { const map = window.maps?.['filter-slider']; return map ? (await map.queryFeatures?.({layers: ['earthquakes']}) ?? await map.queryRenderedFeatures({layers: ['earthquakes']})).length : -1; }).catch(() => -1);
+        const reach = async want => { for (const end = Date.now() + 40000; Date.now() < end; await page.waitForTimeout(100)) if (await drawn() === want) return true; return false; };
+        const all = await reach(8);
+        await page.locator('.actions input').fill('4');
+        const strong = await reach(4);
+        await page.locator('.actions input').fill('1');
+        const most = await reach(7), legend = await page.locator('body').textContent();
+        check(`examples, harness page: the slider of filter-slider in the ${form} form filters the points, and the legend has each step (#5359)`, all && strong && most && [0, 2, 4, 6].every(n => legend.includes(`from ${n}`)), JSON.stringify({all, strong, most, last: await drawn()}));
+    } catch (e) { check(`examples, harness page (#5359): the test run of the ${form} form was completed`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // The slider of the example trim-route works in each framework form on the harness page (#4413). The harness moves the
 // controls of a form into `.actions`, and a React form listens for events at its root element, so a control that left
 // that element did nothing. Moving the slider must change the stop of the step of the line gradient.
