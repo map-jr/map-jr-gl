@@ -24,6 +24,7 @@ vec4 toClip(vec2 t) { return u_matrix * vec4(t, 0.0, 1.0); }
 #define toClipTurn(t, o, h) (u_matrix * vec4((t) + (o), h, 1.0))
 #define horizonSide(t) 1.0
 #define horizonSide3(t, h) 1.0
+#define horizonSideLast(t) 1.0
 #define lineScale(t, e) 1.0
 #define unpole(t) (t)
 #define shown(c) true
@@ -995,9 +996,9 @@ export interface Scene {
     /**
      * The globe (#463), when the projection draws one at this zoom: the matrix from the unit sphere to clip space, the
      * plane of the horizon, how much of a globe (1) or of Mercator (0) is drawn, the cosine of the latitude of the
-     * center, and the Mercator x of the center with the sine and cosine of its longitude.
+     * center, and `near` and `local` of `GlobeFrame` (globe.ts). With `center`, `m` and `horizon` are those of `local`.
      */
-    globe?: {m: Float32Array; horizon: number[]; cam: number[]; rays: number[]; t: number; cosLat: number; lng: number[]};
+    globe?: {m: Float32Array; horizon: number[]; cam: number[]; rays: number[]; t: number; cosLat: number; near: number; center?: {at: number[]; o: number[]; x: number; y: number}};
 }
 
 /**
@@ -1855,13 +1856,15 @@ export class GLRenderer {
         // a function made in the loop of the layers, or of the batches, kept the values of each layer and each batch in an
         // object that was made in each frame, #3380.)
         let screen: Float32Array | number[] | undefined, screenOf: unknown;
+        // (`e` lets two neighbor tiles overlap by so many units on the globe, only for an opaque fill. From zoom 12 its tiles
+        // are not cut at their edges, and both dropped a row of pixels whose v_tile was a unit off, #5224.)
         // (A raised line clips by its tile units, as on the globe: a pixel of it is not above the tile of the ground under it.)
-        const clipTo = (u: Uniforms, it: RenderItem<GLTile>, first: RenderItem<GLTile>, dx: number, dy: number, air?: boolean) => {
+        const clipTo = (u: Uniforms, it: RenderItem<GLTile>, first: RenderItem<GLTile>, dx: number, dy: number, air?: boolean, e = 0) => {
             if (!air && screenOf !== first) { screenOf = first; screen = this.globe ? NO_SCREEN : screenToTile(first.matrix4, target); }
             this.setScreen(u.u_screen, air ? NO_SCREEN : screen!);
             const c = this.clip;
             if (air && !this.globe) c.set(it.clip);
-            else if (this.globe) { const [x0, y0, x1, y1] = it.clip, {y, z} = it.id; c[0] = x0; c[1] = y || y0 ? y0 : -1e6; c[2] = x1; c[3] = y < 2 ** z - 1 || y1 < EXTENT ? y1 : 1e6; }
+            else if (this.globe) { const [x0, y0, x1, y1] = it.clip, {y, z} = it.id; c[0] = x0 - e; c[1] = y || y0 ? y0 - e : -1e6; c[2] = x1 + e; c[3] = y < 2 ** z - 1 || y1 < EXTENT ? y1 + e : 1e6; }
             else clipIn(first.id, it.id, it.clip, c, dx / first.scale, dy / first.scale);
             this.setAll(u.u_clip, c);
         };
@@ -2221,7 +2224,7 @@ export class GLRenderer {
                 // The dasharray of a batch of a line-dasharray with a value for each feature (#1807).
                 if (b.dash) setDash(u, b.dash); else if (dashes) setDash(u, b.thin ? null : dashes);
                 this.placeTile(u, it.id, m, sh);
-                if (b.type === 'fill' || b.type === 'line') clipTo(u, it, items[0], clipX, clipY, !!raised); else this.setAll(u.u_clip, it.clip);
+                if (b.type === 'fill' || b.type === 'line') clipTo(u, it, items[0], clipX, clipY, !!raised, this.globe && program === 'fill' && !b.color && color(L)[3] === 1 ? 8 : 0); else this.setAll(u.u_clip, it.clip);
                 gl.bindVertexArray(b.vao);
                 if (u !== lastU) { lastU = u; zt = NaN; }
                 // Attributes without a buffer read these constants, so shaders need no variants.
@@ -2347,17 +2350,20 @@ export class GLRenderer {
             this.setAll(p.u.u_horizon, g.horizon);
             this.set(p.u.u_globeness, g.t);
             if (p.u.u_cosLat) this.set(p.u.u_cosLat, g.cosLat);
-            if (p.u.u_globeLng) this.setAll(p.u.u_globeLng, g.lng);
+            if (g.center) { this.setAll(p.u.u_globeAt, g.center.at); this.setAll(p.u.u_globeCenter, g.center.o); }
         }
         return p.u;
     }
 
-    /** The matrix of a tile, and with the globe the place of the tile on the sphere, moved by `shift` tile units (`*-translate`). */
+    /**
+     * The matrix of a tile, and with the globe the place of the tile on the sphere, moved by `shift` tile units
+     * (`*-translate`): from the map center, on the copy of the world whose middle of the tile is nearest to it.
+     */
     private placeTile(u: Uniforms, id: TileID, m: Float32Array | number[], shift?: number[]) {
         this.gl.uniformMatrix4fv(u.u_matrix!, false, m);
         if (this.globe && u.u_tileMerc) {
-            const n = 2 ** id.z, d = 1 / n / EXTENT;
-            this.set(u.u_tileMerc, id.x / n + id.w + (shift?.[0] ?? 0) * d, id.y / n + (shift?.[1] ?? 0) * d, d, d);
+            const n = 2 ** id.z, d = 1 / n / EXTENT, c = this.globe.center, x = id.x / n + id.w - (c?.x ?? 0);
+            this.set(u.u_tileMerc, x - (c ? Math.round(x + 0.5 / n) : 0) + (shift?.[0] ?? 0) * d, id.y / n - (c?.y ?? 0) + (shift?.[1] ?? 0) * d, d, d);
         }
     }
 
