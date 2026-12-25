@@ -40,6 +40,10 @@ export async function checkCustomLayers(page, check, label = '[main]', {workerCa
     const places = await page.evaluate(preludePlaces);
     check(`${label} maplibre-compat: a custom layer that projects a tile with the prelude of shaderData is on the pixels of MapLibre GL JS from zoom 2 to 18, with vertical-perspective, on the globe and in Mercator (#5314)`,
         places.every(p => !p.error && p.ml > 1000 && p.off <= p.ml * 0.03), JSON.stringify(places));
+    // (A layer that sets every uniform of MapLibre GL JS spreads both fields, so they are arrays in every view.)
+    check(`${label} maplibre-compat: tileOrigin and tileOriginPosition of getProjectionData and defaultProjectionData have the values of MapLibre GL JS, with vertical-perspective, on the globe and in Mercator (#5314)`,
+        places.every(p => p.origins.mjr?.length === 12 && p.origins.ml?.length === 12 && p.origins.ml.every((v, i) => near(p.origins.mjr[i], v)))
+        && places.some(p => p.origins.ml[3] === 1) && places.some(p => p.origins.ml[3] === 0), JSON.stringify(places.map(p => ({view: p.view, ...p.origins}))));
     // (The walls of buildings come from a texture on unit 5. A sampler that filters makes a texture of integers read as 0.)
     check(`${label} maplibre-compat: a building without a roof draws its walls, also over a custom layer that leaves samplers on the texture units (#5038)`,
         r.walls.plain !== 'white' && r.walls.plain !== 'no idle' && r.walls.samplers === r.walls.plain && r.walls.rendered > 0, JSON.stringify(r.walls));
@@ -52,7 +56,7 @@ export async function checkCustomLayers(page, check, label = '[main]', {workerCa
 /**
  * In the page. A square on the ground or an upright wall, about 60 px wide, in the units of the tile at the center, which
  * a custom layer draws with the prelude and `getProjectionData` here and in MapLibre GL JS. The answer has the pixels of
- * MapLibre GL JS and the number of pixels that differ.
+ * MapLibre GL JS, the number of pixels that differ, and the origins of the projection data of both.
  */
 async function preludePlaces() {
     const libs = {mjr: await import('/dist/map-jr-gl-maplibre-compat.js'), ml: await import('/ml/maplibre-gl.mjs')}, W = 300, H = 200;
@@ -69,7 +73,7 @@ async function preludePlaces() {
         const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:absolute;left:0;top:0;width:${W}px;height:${H}px`}));
         const map = new libs[lib].Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, attributionControl: false,
             style: {version: 8, projection: {type: views[0].type}, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
-        let view, buffer, draws = 0, mask, type = views[0].type, error;
+        let view, buffer, draws = 0, mask, origins, type = views[0].type, error;
         const programs = {};
         const layer = {id: 'c', type: 'custom', onAdd(_, gl) { buffer = gl.createBuffer(); }, render(gl, args) {
             const {vertexShaderPrelude, define, variantName} = args.shaderData, flat = view.fn === 'projectTile';
@@ -87,6 +91,7 @@ async function preludePlaces() {
             const n = 2 ** Math.floor(view.zoom), lat = view.at[1] * Math.PI / 180, x = (view.at[0] / 360 + 0.5) * n, y = (0.5 - Math.asinh(Math.tan(lat)) / 2 / Math.PI) * n;
             const canonical = {z: Math.floor(view.zoom), x: Math.floor(x), y: Math.floor(y)}, half = 30 / 512 * 8192 * n / 2 ** view.zoom, top = 40075017 * Math.cos(lat) * 45 / 512 / 2 ** view.zoom;
             const d = args.getProjectionData({tileID: {canonical, wrap: 0}, applyGlobeMatrix: true}), at = name => gl.getUniformLocation(program, name);
+            origins = [d, args.defaultProjectionData].flatMap(p => [...p.tileOrigin ?? [], ...p.tileOriginPosition ?? []]);
             const cx = (x - canonical.x) * 8192, cy = (y - canonical.y) * 8192;
             gl.useProgram(program);
             gl.uniformMatrix4fv(at('u_projection_matrix'), false, d.mainMatrix);
@@ -120,13 +125,13 @@ async function preludePlaces() {
                 map.triggerRepaint();
                 await new Promise(r => setTimeout(r, 20));
             }
-            masks[lib][i] = {mask, error};
+            masks[lib][i] = {mask, origins, error};
         }
         map.remove(); el.remove();
     }
     return views.map((v, i) => {
         const a = masks.mjr[i], b = masks.ml[i];
-        return {view: `${v.type} ${v.at} ${v.zoom} ${v.fn}`, ml: b.mask?.filter(Boolean).length, off: b.mask?.filter((on, k) => on !== a.mask?.[k]).length, error: a.error ?? b.error};
+        return {view: `${v.type} ${v.at} ${v.zoom} ${v.fn}`, ml: b.mask?.filter(Boolean).length, off: b.mask?.filter((on, k) => on !== a.mask?.[k]).length, origins: {mjr: a.origins, ml: b.origins}, error: a.error ?? b.error};
     });
 }
 
