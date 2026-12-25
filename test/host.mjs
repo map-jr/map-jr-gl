@@ -4175,6 +4175,30 @@ for (const renderer of renderers) {
             trailGround.green[0] > trailGround.red[0] * 0.8 && Math.abs(trailGround.green[2] - trailGround.red[2]) <= 2 && trailGround.green[1] >= trailGround.blue[1] && trailGround.green[1] <= trailGround.blue[2] + 2,
             JSON.stringify(trailGround));
         }
+        // Another `trail` for a live point that the map has gives one message, and the same `trail` with each update gives none (#5350).
+        const trailAgain = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'})), said = [], log = console.warn;
+            console.warn = (...a) => { const m = a.join(' '); if (/E5350 /.test(m)) said.push(m); else log(...a); };
+            const bus = (lng, trail) => ({bus: {type: 'FeatureCollection', features: [{type: 'Feature', id: 7, properties: {}, geometry: {type: 'Point', coordinates: [lng, 0]}, ...trail && {trail}}]}});
+            const host = t.lib.createMap(el, {renderer, attribution: false, style: {version: 8, sources: {}, layers: []}, sources: {bus: {type: 'geojson', live: {glide: 0, trail: {positions: 9}}}}, layers: [{id: 'l', type: 'line', source: 'bus'}], data: bus(0, [[-3, 0]])});
+            // (Each update is checked when the file of the checks has loaded: a mistake with a message of its own comes after the check of the updates before it.)
+            const checked = async n => { host.patch({['wrong' + n]: 1}); for (let i = 0; i < 100 && !window.trailSeen.has('wrong' + n); i++) await new Promise(r => setTimeout(r, 50)); };
+            window.trailSeen = new Set();
+            const mine = console.warn;
+            console.warn = (...a) => { const m = /"(wrong\d)"/.exec(a.join(' ')); if (m) window.trailSeen.add(m[1]); else mine(...a); };
+            await t.idle(host);
+            host.patch({data: bus(1, [[-3, 0]])}); host.patch({data: bus(2)}); host.patch({data: bus(3)});
+            await checked(1);
+            const same = said.length;
+            host.patch({data: bus(4, [[-5, 0]])}); host.patch({data: bus(5, [[-6, 0]])});
+            await checked(2);
+            const seen = window.trailSeen.size;
+            console.warn = log;
+            host.destroy(); el.remove();
+            return {same, said, seen};
+        }, renderer);
+        check(`[${renderer}] another trail for a live point that the map has gives one message, and the same trail none (#5350)`,
+            trailAgain.same === 0 && trailAgain.said.length === 1 && trailAgain.said[0].includes('the feature "7" of the live source "bus"') && trailAgain.seen === 2, JSON.stringify(trailAgain));
         // A live source with `heightMode: 'absolute'` draws its trail at the third coordinate of each position (#4694): at pitch
         // 60, a red trail at 400 m and a green trail with the same positions in a source without heightMode start at the
         // same latitude, and the rows of the red one are far above those of the green one, from the past positions of the

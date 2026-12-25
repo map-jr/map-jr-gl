@@ -2854,6 +2854,14 @@ Workers are unavailable (<message>); running on the main thread. If the worker f
 <method>: the result was used without `await` and was not complete (<had> of <has> features). Tile data is in a worker. Change const features = map.<method>(...); to const features = await map.<method>(...); (this also works in MapLibre GL JS). See "Query features" in docs/migrate/maplibre-differences.md.
 ```
 
+## E5350
+
+`Warning` `Main API` `Development build only`
+
+```text
+data: the feature "<id>" of the live source "<source id>" has another "trail", but the map reads "trail" only when it gets a point for the first time. Send the new position without "trail": the map adds it to the line. To replace the line, remove the point with one update and add it again with the next.
+```
+
 ## E1151
 
 `Warning` `Main API` `Development build only`

@@ -116,6 +116,7 @@ texts[1139] = (where, near) => `${where}: a layer of this type has no such prope
 texts[1748] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The map draws what it can, but MapLibre GL JS rejects the style. Correct it as the style specification requires.`;
 texts[3830] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The style specification does not allow this, so the map draws what it can. Correct it as the style specification requires.`;
 texts[5361] = (where, operator) => `${where}: "${operator}" is not an operator of an expression, so the map cannot read the value. Write "${nearestOf(operator, operators.split(' '), 1)}".`;
+texts[5350] = (sourceId, id) => `data: the feature "${id}" of the live source "${sourceId}" has another "trail", but the map reads "trail" only when it gets a point for the first time. Send the new position without "trail": the map adds it to the line. To replace the line, remove the point with one update and add it again with the next.`;
 texts[5388] = layer => `layers: the layer "${layer}" has the type "custom", which "layers" does not take, so the map does not draw it. Add it in "plugins": plugins: [plugin(map => { map.addLayer(layer); return () => map.removeLayer(layer.id); })], with plugin() of @map-jr/map-jr-gl/maplibre-compat.`;
 texts[2555] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The map draws the layer, and MapLibre GL JS writes a warning too. Write the whole filter in expression syntax.`;
 texts[11139] = (where, near) => `${where}: unknown property "${where.slice(where.lastIndexOf('.') + 1)}". The map draws the layer without it, but MapLibre GL JS rejects the style. ${near ? `Write "${near}".` : 'Check the name in the style specification, or remove it.'}`;
@@ -652,6 +653,14 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
             if (trail && trail !== (before?.sources?.[id] as typeof x)?.live?.trail && !(Number.isInteger(n) && (n as number) >= 0)) warn(4361, id, JSON.stringify(n));
         }
         for (const k in next) if (k !== 'glyphs' && !descriptionFields.has(k)) k === 'extend' ? warn(10524) : warn(524, k);
+        // (The member `trail` of a live point is read when the point comes, #4587: another trail for a point that the map has changes nothing, #5350.)
+        for (const id in next.data) {
+            const now = next.data[id], was = before?.data?.[id], trailed = (d: Given) => (d.sources?.[id] as {live?: {trail?: unknown} | null} | null | undefined)?.live?.trail;
+            if (now === was || !was || !trailed(next) || !trailed(before!)) continue;
+            const list = (d: unknown) => ((d as {features?: unknown[]}).features ?? [d]) as {id?: unknown; trail?: unknown}[], old = new globalThis.Map(list(was).map(f => [f?.id, f]));
+            const bad = list(now).find(f => f?.trail && old.has(f.id) && differ(f.trail, old.get(f.id)!.trail));
+            if (bad) warn(5350, id, String(bad.id));
+        }
         // (The option `extrapolate` of a live source, and the features of its data that it cannot move on: #4363. A speed of 0 needs
         // no heading, as GeolocationCoordinates gives none then.)
         for (const id in next.sources) {
