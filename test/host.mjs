@@ -230,6 +230,27 @@ for (const renderer of renderers) {
                 check(`[${renderer}] the first overlay after a drag that rests before its release: camera moves fire move, and the element stays on its place (#5379)`,
                     got.was === 'worker' && got.now === 'main' && got.ended && got.moves > 1 && got.off <= 1, JSON.stringify(got));
                 check(`[${renderer}] the first overlay: the last picture of the worker stays until a slow tile of the new engine is there (#5380)`, held > 0 && got.covered > 1800 && got.covered < 9000, JSON.stringify({...got, held}));
+                // New data in each frame, while a tile of the new engine takes 6 s: the picture of the worker goes after a second, and the data shows.
+                hold = 0;
+                const live = await p.evaluate(async () => {
+                    const lib = await import('/dist/map-jr-gl.dev.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+                    h5379.destroy();
+                    const el = document.getElementById('m5379'), point = x => ({type: 'Point', coordinates: [4.9 + x, 52.37]});
+                    const h = window.h5379 = lib.createMap(el, {style: {version: 8, sources: {r: {type: 'raster', tiles: [location.origin + '/slow-5380/live/{z}/{x}/{y}.png'], tileSize: 256}}, layers: [{id: 'r', type: 'raster', source: 'r'}]},
+                        initialView: {center: [4.9, 52.37], zoom: 13}, attribution: false, data: {p: point(0)}, layers: [{id: 'p', type: 'circle', source: 'p'}]});
+                    await new Promise(r => h.state.subscribe(s => s.idle && s.loaded, i => i && r()));
+                    return h.state.get().renderer;
+                });
+                hold = 6000;
+                const shown = await p.evaluate(async () => {
+                    const h = h5379, el = document.getElementById('m5379'), before = el.querySelector('canvas'), wait = ms => new Promise(r => setTimeout(r, ms)), until = Date.now() + 15000;
+                    h.overlay(Object.assign(document.createElement('div'), {style: 'width:10px;height:10px'}), {lngLat: [4.9, 52.37]});
+                    while (el.querySelectorAll('canvas').length < 2 && Date.now() < until) await wait(20);
+                    const t0 = performance.now();
+                    for (let i = 0; before.isConnected && Date.now() < until; i++) { h.patch({data: {p: {type: 'Point', coordinates: [4.9 + i % 50 / 1e4, 52.37]}}}); await wait(16); }
+                    return {gone: !before.isConnected, ms: Math.round(performance.now() - t0)};
+                });
+                check(`[${renderer}] the first overlay on a map with new data in each frame: the last picture of the worker goes after about a second (#5380)`, live === 'worker' && shown.gone && shown.ms < 3000, JSON.stringify({live, ...shown}));
             } finally { await p.close(); }
         }
 
