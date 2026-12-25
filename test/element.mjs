@@ -499,7 +499,10 @@ try {
             await p.goto(origin + '/hidden', {waitUntil: 'domcontentloaded'});
             await p.waitForFunction(() => window.drawn, null, {timeout: 60000});
             const read = () => p.evaluate(() => ({canvas: getComputedStyle(document.querySelector('#a > canvas')).visibility, loads: window.loads}));
-            const before = await read(), color = hex(pixels(await p.screenshot()).at(300, 100));
+            const before = await read();
+            // (The browser shows the frame a moment after `render`: up to 5 s for the color of the background, which the picture never has.)
+            let color;
+            for (const end = Date.now() + (controlsOnly ? 5000 : 0); ;) { color = hex(pixels(await p.screenshot()).at(300, 100)); if (color === 'aabbcc' || Date.now() >= end) break; await p.waitForTimeout(50); }
             answer();
             await p.waitForFunction(() => window.loads, null, {timeout: 60000});
             seen[controlsOnly ? 'controls' : 'picture'] = {before, color, after: await read()};

@@ -1178,6 +1178,20 @@ for (const renderer of renderers) {
         const inPlaceOrder = ['255,255,255', '255,0,0', '0,0,255', '128,128,128', '255,0,0', '255,0,0', '0,0,255', '0,255,0', '255,255,0', null, '255,0,0', '255,0,0', '0,0,255', '0,255,255'].map(c => c ? c + ' bg,b,top' : '255,255,255 b,bg,top');
         check(`[${renderer}] a layer of layers with the id of a style layer replaces it in place, follows later changes, and gives it back when it goes (#5367)`,
             replaced.out.join('|') === inPlaceOrder.join('|') && replaced.edits <= 1, JSON.stringify(replaced));
+        // A layer that an application or a plugin put directly above the background stays above it when `layers` replaces the background and gives it back; a new order still moves it (#5367).
+        const between = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:200px'}));
+            const back = color => ({id: 'bg', type: 'background', paint: {'background-color': color}}), road = {id: 'road', type: 'line', source: 'g'}, own = id => ({id, type: 'circle', source: 'g'});
+            const host = t.lib.createMap(el, {style: {version: 8, sources: {g: {type: 'geojson', data: {type: 'FeatureCollection', features: []}}}, layers: [back('#fff'), road]}, renderer, attribution: false}), map = host._map, order = () => map.getStyle().layers.map(l => l.id).join();
+            await t.idle(host);
+            map.addLayer(own('p1'), 'road'); map.addLayer(own('p2'), 'road');
+            const out = [order()];
+            for (const layers of [[back('#eee')], [back('#ddd')], [], [{...back('#ccc'), before: 'road'}, own('mine')], [own('mine')]]) { host.patch({layers}); await t.idle(host); out.push(order()); }
+            host.destroy(); el.remove();
+            return out;
+        }, renderer).catch(e => [String(e)]);
+        check(`[${renderer}] a layer of a plugin that is directly above a style layer stays above the layer that replaces it (#5367)`,
+            between.slice(0, 4).every(o => o === 'bg,p1,p2,road') && between.length === 6 && between[5] === 'bg,p1,p2,road,mine', JSON.stringify(between));
         // `before: {type: 'symbol'}` puts a layer below the first symbol layer of the style, also when the style goes from one URL to another (#5410).
         const beforeType = await page.evaluate(async renderer => {
             const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:200px'}));
@@ -7403,7 +7417,7 @@ for (const renderer of renderers) {
             await h.once('idle');
             try {
                 h.patch({layers: [{id: 'd', type: 'circle', source: 'd'}]});
-                h.patch({images: {dot: '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>'}});
+                h.patch({images: {dot: '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"></svg>'}});
                 await h.once('idle');
             } catch (e) { thrown = e.message; }
             const out = {styleNow: typeof m.styleNow, layers: m.getStyle().layers.map(l => l.id).join(), thrown, errors};

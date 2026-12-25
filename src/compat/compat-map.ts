@@ -1878,6 +1878,8 @@ export class Map extends CoreMap {
         if (!pending) return send();
         return Promise.race([pending, new Promise(r => setTimeout(r, 300))]).then(send);
     }
+    /** Whether `points` and `lngLats` of `touchend` have only the finger that lifted, as in MapLibre GL JS. (A map of the main API with plugins has each finger, as without plugins.) */
+    protected liftedOnly = true;
     /**
      * The touch events of the map come from pointer events, and MapLibre GL JS gives a `TouchEvent`: the pointer event gets its
      * lists `touches`, `targetTouches` and `changedTouches` (#5445). As there, `points` and `lngLats` of `touchend` have the
@@ -1892,7 +1894,7 @@ export class Map extends CoreMap {
         });
         const ends = /end|cancel/.test(type), touches = ends ? all.filter(others) : all;
         if (!('touches' in e)) Object.defineProperties(e, {touches: {value: touches}, targetTouches: {value: touches}, changedTouches: {value: all.filter(own)}});
-        if (ends) for (const k of ['points', 'lngLats'] as const) data[k] = data[k].filter(type === 'touchend' ? own : others);
+        if (ends && this.liftedOnly) for (const k of ['points', 'lngLats'] as const) data[k] = data[k].filter(type === 'touchend' ? own : others);
     }
     /**
      * Fires the event, and then the listeners of `on(type, layerId, listener)` for the types that the core map does not send to

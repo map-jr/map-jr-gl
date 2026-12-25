@@ -16,6 +16,7 @@ class PluginMap extends Map {
     // (No snap to north after a gesture, and the attribution of the main entry: compact only on a narrow map.)
     constructor(options: MapOptions) { super({attributionControl: {}, bearingSnap: 0, ...options} as never); }
     protected override keepsOldQuery = false;
+    protected override liftedOnly = false;
     protected override geojsonBuffer() { return undefined; }
     protected override sparse() { return true; }
     protected override rasterFade() { return 0; }
