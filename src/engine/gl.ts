@@ -972,7 +972,7 @@ export interface Scene {
     layerCode?: typeof import('./layers-more.ts');
     /** The code of space around the globe and above the horizon of Mercator, which loads on demand (space.ts). */
     spaceCode?: typeof import('../geo/space.ts');
-    /** The code of the sky and of the fog without 3D terrain, which loads on demand (sky.ts). */
+    /** The code of the sky and of the fog, which loads on demand (sky.ts). */
     skyCode?: typeof import('./sky.ts');
     /** The part `sky` still loads, and the sky or the fog shows in this view. */
     skyWaits?: boolean;
@@ -1020,9 +1020,6 @@ export function skyValues(sky: Sky, zoom: number, pitch: number) {
 /** The functions that `drawHalo` of globe.ts reads the style with: globe.ts does not import them, because the page loads it without the engine (#4839). */
 export const HALO_STYLE = {skyValues, lightOnMap, compileProp};
 export type HaloStyle = typeof HALO_STYLE;
-
-/** A color without its alpha. */
-export const opaque = (c: number[]) => { const a = c[3] || 1; return [c[0] / a, c[1] / a, c[2] / a, 1]; };
 
 export const SPRITE_ATLAS = 2048;
 // How the light's direction maps to tile coordinates (y points south) and turns with the bearing.
@@ -1846,7 +1843,7 @@ export class GLRenderer {
 
         // (`late` holds the heatmaps that are drawn after a layer above them, by the index of that layer: see heatLate.)
         const late = only || pass !== 'all' ? undefined : this.heatLate;
-        const flush = (i: number) => { const list = late?.get(i); if (list) for (const H of list) s.layerCode?.drawHeatmap.call(this, H, tr, bySource.get(H.source!) ?? [], target, s); if (i >= 0 && i === this.fogAt && !only) s.skyCode!.drawFog.call(this, s); };
+        const flush = (i: number) => { const list = late?.get(i); if (list) for (const H of list) s.layerCode?.drawHeatmap.call(this, H, tr, bySource.get(H.source!) ?? [], target, s); if (i >= 0 && i === this.fogAt && !only && pass === 'all') s.skyCode!.drawFog.call(this, s); };
         // The part of the screen that is the tile's, in the units of the first tile of the layer in work (`first`; see
         // FS_CLIP_SCREEN), and the program that has it. On the globe a tile of the first or the last row also owns the cap of
         // its pole, as the tile mask of MapLibre GL JS does (`extendToNorthPole`): a line that is clamped to 85.05° keeps the
@@ -2426,7 +2423,7 @@ export class GLRenderer {
         gl.colorMask(true, true, true, true);
     }
 
-    /** The last visible layer on the ground: without 3D terrain the fog is drawn over it (`drawFog` of sky.ts). -1 when the frame has no such fog. */
+    /** The last visible layer on the ground, which the fog is drawn over (`drawFog` of sky.ts; the mesh of 3D terrain draws the fog itself). -1 when the frame has no fog. */
     private fogAt = -1;
 
     /** Draws the tiles of the sphere with the program of `u`. */
