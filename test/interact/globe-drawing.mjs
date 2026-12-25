@@ -1,0 +1,43 @@
+// The checks that compare what the globe draws (fills, buildings, 3D terrain) with MapLibre GL JS or with the ground that
+// must be covered. test/interact.mjs runs them in each renderer (see docs/development.md).
+import {check} from './setup.mjs';
+
+/**
+ * Draws a view of `width` by `height` pixels (300 by default) in this library and in MapLibre GL JS of `node_modules`, and
+ * gives the pixels of each that have the color `color` within 3 levels (`mjr`, `ml`), those that MapLibre GL JS has
+ * and this library has not (`missing`), and those that differ by more than 2 levels (`off`). `only: 'mjr'` draws this library alone.
+ */
+const pair = (page, mode, view) => page.evaluate(async ({mode, view: {width = 300, height = 300, color, only, sources = {}, layers, projection = 'vertical-perspective', ...options}}) => {
+    const draw = async lib => {
+        const ml = lib === 'ml', mod = await import(ml ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+        if (ml) mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:fixed;left:0;top:0;width:${width}px;height:${height}px;z-index:1000;background:#fff`}));
+        const map = new mod.Map({container: el, attributionControl: false, fadeDuration: 0, maxPitch: 85, pixelRatio: 1, ...ml ? {canvasContextAttributes: {preserveDrawingBuffer: true}} : {renderer: mode}, ...options,
+            style: {version: 8, projection: {type: projection}, sources: structuredClone(sources), layers: structuredClone(layers)}});
+        try {
+            await new Promise((r, no) => { map.once('idle', r); setTimeout(() => no(new Error(`${lib}: no idle in 30 s`)), 30000); });
+            const bmp = await createImageBitmap(ml ? map.getCanvas() : await map.toBlob()), c = Object.assign(document.createElement('canvas'), {width, height}).getContext('2d');
+            c.drawImage(bmp, 0, 0);
+            return c.getImageData(0, 0, width, height).data;
+        } finally { map.remove(); el.remove(); }
+    };
+    const a = await draw('mjr'), b = only ? a : await draw('ml'), out = {mjr: 0, ml: 0, missing: 0, off: 0};
+    const has = (p, i) => !!color && color.every((v, k) => Math.abs(p[i + k] - v) <= 3);
+    for (let i = 0; i < a.length; i += 4) {
+        const x = has(a, i), y = has(b, i);
+        out.mjr += x; out.ml += y; out.missing += y && !x; out.off += [0, 1, 2, 3].some(k => Math.abs(a[i + k] - b[i + k]) > 2);
+    }
+    return out;
+}, {mode, view}).catch(e => ({error: String(e)}));
+/** A square of GeoJSON around a place, `d` degrees to each side. */
+const squareAt = ([x, y], d) => ({type: 'geojson', data: {type: 'Polygon', coordinates: [[[x - d, y - d], [x + d, y - d], [x + d, y + d], [x - d, y + d], [x - d, y - d]]]}});
+
+export default async function globeDrawing({page, mode}) {
+    // #5311: a building on the globe has the color of MapLibre GL JS: the distance of the light (1.15) does not count there.
+    {
+        const building = [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'x', type: 'fill-extrusion', source: 's', paint: {'fill-extrusion-color': '#c0a080', 'fill-extrusion-height': 100}}];
+        const roofs = [], center = [8, 47];
+        for (const pitch of [0, 60]) roofs.push(await pair(page, mode, {center, zoom: 15, pitch, bearing: 20, sources: {s: squareAt(center, 0.5)}, layers: building, color: [186, 156, 127]}));
+        check(`[${mode}] the globe: a building has the color of MapLibre GL JS (#5311)`, roofs.every(r => r.ml > 80000 && r.off === 0), JSON.stringify(roofs));
+    }
+}

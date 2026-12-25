@@ -2144,10 +2144,11 @@ export class GLRenderer {
                         this.set(u.u_lightPos, lx, ly, lz);
                         // On the globe, the light turned from east, south and up at the center of the map to the axes of
                         // the sphere (MapLibre's transformLightDirection). Here x and y of the light and of the normals have the opposite sign
-                        // of MapLibre's (LIGHT_X, LIGHT_Y), and the shader turns them back.
+                        // of MapLibre's (LIGHT_X, LIGHT_Y), and the shader turns them back. The light has the length 1 there: its distance counts in Mercator only.
                         if (this.globe) {
                             const sl = Math.sin(tr.lng * Math.PI / 180), cl = Math.cos(tr.lng * Math.PI / 180), sp = Math.sin(tr.lat * Math.PI / 180), cp = Math.cos(tr.lat * Math.PI / 180);
-                            this.set(u.u_lightGlobe, -lx * cl - ly * sl * sp + lz * sl * cp, ly * cp + lz * sp, lx * sl - ly * cl * sp + lz * cl * cp);
+                            const len = Math.abs(r) || 1;
+                            this.set(u.u_lightGlobe, (-lx * cl - ly * sl * sp + lz * sl * cp) / len, (ly * cp + lz * sp) / len, (lx * sl - ly * cl * sp + lz * cl * cp) / len);
                         }
                         this.set(u.u_lightColor, lc[0], lc[1], lc[2]);
                         // Without ambient-color and ambient-intensity, the color of the light and 1 - intensity stand in, and a
