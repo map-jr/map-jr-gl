@@ -184,6 +184,55 @@ for (const renderer of renderers) {
             } finally { await p.close(); }
         }
 
+        // 1-d. The move to the main thread for the first overlay. After a drag that rests before its release, the camera moves of the
+        // new engine still fire `move`, and the element stays on its place (#5379). The last picture of the worker stays until
+        // the tiles of the new engine are there, also when a tile takes more than a second (#5380).
+        if (renderer === 'worker' && !await workerRenders(page)) skip(`[${renderer}] the first overlay after a drag that rests before its release: camera moves fire move (#5379)`, noWorkerRender);
+        else if (renderer === 'worker') {
+            const p = await browser.newPage({viewport: {width: 600, height: 400}});
+            try {
+                let hold = 0, held = 0;
+                const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+                await p.route('**/slow-5380/**', async r => { if (hold) { held++; await new Promise(f => setTimeout(f, hold)); } await r.fulfill({contentType: 'image/png', headers: {'cache-control': 'no-store', 'access-control-allow-origin': '*'}, body: png}).catch(() => {}); });
+                await p.goto(`${origin}/bench`);
+                await p.evaluate(async () => {
+                    const lib = await import('/dist/map-jr-gl.dev.js');
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'm5379', style: 'position:fixed;inset:0;z-index:99'}));
+                    window.h5379 = lib.createMap(el, {style: {version: 8, sources: {r: {type: 'raster', tiles: [location.origin + '/slow-5380/{z}/{x}/{y}.png'], tileSize: 256}}, layers: [{id: 'r', type: 'raster', source: 'r'}]},
+                        initialView: {center: [4.9, 52.37], zoom: 13}, attribution: false});
+                    await new Promise(r => h5379.state.subscribe(s => s.idle && s.loaded, i => i && r()));
+                });
+                await p.mouse.move(450, 200);
+                await p.mouse.down();
+                for (let i = 1; i <= 30; i++) { await p.mouse.move(450 - i * 4, 200); await p.waitForTimeout(10); }
+                await p.waitForTimeout(400);
+                await p.mouse.up();
+                await p.waitForTimeout(500);
+                hold = 2500;
+                const got = await p.evaluate(async () => {
+                    const h = h5379, el = document.getElementById('m5379'), wait = ms => new Promise(r => setTimeout(r, ms)), at = h.state.get().view.center;
+                    const pin = Object.assign(document.createElement('div'), {style: 'width:10px;height:10px'}), before = el.querySelector('canvas'), was = h.state.get().renderer;
+                    h.overlay(pin, {lngLat: at});
+                    const until = Date.now() + 15000;
+                    while (el.querySelectorAll('canvas').length < 2 && Date.now() < until) await wait(20);
+                    const t0 = performance.now();
+                    while (before.isConnected && Date.now() < until) await wait(20);
+                    const covered = Math.round(performance.now() - t0);
+                    while (!(h.state.get().renderer === 'main' && h.state.get().idle) && Date.now() < until) await wait(50);
+                    let moves = 0;
+                    const stop = h.listen('move', () => moves++), end = h.once('moveend');
+                    h.moveTo({center: [at[0] + 0.004, at[1] + 0.002], zoom: 13.5, duration: 400});
+                    const ended = await Promise.race([end.then(() => true), wait(5000).then(() => false)]);
+                    stop();
+                    const b = pin.getBoundingClientRect(), q = h.project(at);
+                    return {was, now: h.state.get().renderer, covered, moves, ended, off: Math.round(Math.hypot(b.x + 5 - q.x, b.y + 5 - q.y))};
+                });
+                check(`[${renderer}] the first overlay after a drag that rests before its release: camera moves fire move, and the element stays on its place (#5379)`,
+                    got.was === 'worker' && got.now === 'main' && got.ended && got.moves > 1 && got.off <= 1, JSON.stringify(got));
+                check(`[${renderer}] the first overlay: the last picture of the worker stays until a slow tile of the new engine is there (#5380)`, held > 0 && got.covered > 1800 && got.covered < 9000, JSON.stringify({...got, held}));
+            } finally { await p.close(); }
+        }
+
         // 1a. The first view is reported once, after createMap returns, and giving it back to `view` moves nothing (#1135).
         const first = await page.evaluate(async () => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), moves = [];
