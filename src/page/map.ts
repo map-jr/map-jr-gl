@@ -1035,8 +1035,8 @@ export class Map {
         if (this.animations) this.sendAnimations();
         for (const source in this.livePoints) this.post({type: 'live', source, ...this.livePoints[source]});
         if (this.followed) this.post({type: 'follow', ...this.followed});
-        // (The padding of the camera, the fonts of `addFonts` and the report of the benchmark page are set by calls; #1050.)
-        if (this.tr.padding.some(Boolean)) { this.post({type: 'jump', padding: this.tr.padding}); this.jumped = this.seq; }
+        // (The padding and the height of the camera, the fonts of `addFonts` and the report of the benchmark page are set by calls; #1050.)
+        if (this.centreHeld != null || this.tr.padding.some(Boolean)) { this.post({type: 'jump', padding: this.tr.padding, elevation: this.centreHeld ?? undefined}); this.jumped = this.seq; }
         if (this.fontsAdded.length) this.post({type: 'fonts', fonts: this.fontsAdded});
         if (this.tapped) this.post({type: 'tileReport', on: true});
     }
@@ -1656,7 +1656,7 @@ export class Map {
         if (o.padding) this.inset = o.padding;
         const {center, zoom} = o.padding && e?.view?.() || {}, to = {...o, ...center && {center: toLngLat(center)}, ...zoom !== undefined && {zoom}};
         this.post({type: 'jump', ...to, on: true});
-        // (A restart of the engine runs the ease again. Its height comes with the camera of the page.)
+        // (A restart of the engine runs the ease again. It sends the height on its own, see `resend`.)
         if (e) e.c = {...e.c, ...to, elevation: undefined} as Command;
         // (A drag, a glide or a wheel zoom has the padding at once; the reports of a move bring it.)
         else { if (o.padding) this.tr.padding = o.padding; this.jumped = this.seq; this.held = null; }
@@ -1850,11 +1850,12 @@ export class Map {
         if (p > MAX_PITCH && __DEV__ && !this.pitchWarned && (this.pitchWarned = true)) console.warn(`[map-jr-gl] E893 maxPitch ${p}: the pitch stops at ${MAX_PITCH}. Pass ${MAX_PITCH} or less.`);
         return Math.min(MAX_PITCH, p);
     }
-    declare private centreHeld?: boolean;
+    /** The height that the center has of its own (`setCenterElevation`). */
+    declare private centreHeld?: number | null;
     /** The height that a camera option `elevation` gives the center (see `setCenterElevation`); `undefined` keeps it. */
     private heldFrom(meters: number | null | undefined) {
         if (meters === undefined) return undefined;
-        this.centreHeld = meters !== null;
+        this.centreHeld = meters;
         if (this.onward && this.eased) return meters;
         if (meters !== null || !this.tr.heightAt) this.tr.elevation = meters ?? 0;
         // Without terrain a center below sea level lifts the camera now, as in the engine (#3602) and in MapLibre GL JS (#3615).
@@ -2373,7 +2374,7 @@ export class Map {
     /** Turns 3D terrain on (`{source, exaggeration}`, naming a raster-dem source) or off (`null`). */
     setTerrain(terrain: {source: string; exaggeration?: number} | null) {
         // (Without terrain the positions on this thread are flat at once, before the engine answers.)
-        if (!terrain) { this.tr.heightAt = this.tr.groundRange = undefined; if (!this.centreHeld) this.tr.elevation = 0; }
+        if (!terrain) { this.tr.heightAt = this.tr.groundRange = undefined; if (this.centreHeld == null) this.tr.elevation = 0; }
         return this.editStyle(s => { if (terrain) s.terrain = terrain; else delete s.terrain; this.fire('terrain', {terrain}); });
     }
     /** Returns the `terrain` of the style, or `null` when the map has no 3D terrain. */

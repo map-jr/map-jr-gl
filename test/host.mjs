@@ -924,6 +924,24 @@ for (const renderer of renderers) {
         }, renderer);
         check(`[${renderer}] a new padding and centerElevation right after the engine has ended a fit give the zoom of the new padding (#5339)`,
             lateFit.every(r => !r.moving || r.zoom === r.fit), JSON.stringify(lateFit));
+        // A new engine after a lost WebGL context gets the `centerElevation` of the description (#5339).
+        if (renderer === 'main') {
+            const heightKept = await page.evaluate(async () => {
+                const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+                const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer: 'main', attribution: false, centerElevation: 9000, initialView: {center: [0, 20], zoom: 9}});
+                await t.idle(host);
+                const before = host._map.getCenterElevation(), restored = new Promise(r => { host.listen('webglcontextrestored', () => r(true)); setTimeout(() => r(false), 15000); });
+                host._map.getCanvas().getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
+                const back = await restored;
+                host.moveTo({zoom: 8});
+                await new Promise(r => setTimeout(r, 300));
+                await t.idle(host);
+                const out = {before, back, after: host._map.getCenterElevation()};
+                host.destroy(); el.remove();
+                return out;
+            });
+            check('[main] centerElevation stays after a lost WebGL context (#5339)', heightKept.back && heightKept.before === 9000 && heightKept.after === 9000, JSON.stringify(heightKept));
+        }
 
         // 3. A new style object: a layer is added and found by a query; with the old style again it is gone.
         const style = await page.evaluate(async () => {
