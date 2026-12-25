@@ -63,6 +63,7 @@ const spritesFrom = <T>(sprite: T, base: string): T => (typeof sprite === 'strin
 // the page, as with `setSprite` (#5248). `styles` are the URLs that the two styles had.
 const addedSprites = (sprite: any, styles: unknown[]) => Array.isArray(sprite) ? sprite.map(s => styles.includes(s?.url) ? s : spritesFrom([s], document.baseURI)[0])
     : styles.includes(sprite) ? sprite : spritesFrom(sprite, document.baseURI);
+const spriteList = (s: string | SpriteInput[] | null | undefined): SpriteInput[] => typeof s === 'string' ? [{id: 'default', url: s}] : s ?? [];
 const spriteURLs = (sprite: any): unknown[] => Array.isArray(sprite) ? sprite.map(s => s?.url) : [sprite];
 
 /**
@@ -1512,8 +1513,11 @@ export class Map extends CoreMap {
         if (style) style.layers = style.layers.filter((l: {type: string}) => l.type !== 'custom');
         return style && this.givenRoots(style);
     }
-    // Puts the `sky` and the `light` that were given into a copy of the style, in place of what the map draws.
+    // Puts the `sky`, the `light` and the `sprite` that were given into a copy of the style, in place of what the map draws.
     private givenRoots(style: any) {
+        if (this.spriteDrawn && this.rawStyle!.sprite === this.spriteDrawn) {
+            if (this.spriteGiven?.length) style.sprite = typeof this.spriteGiven === 'string' ? this.spriteGiven : this.spriteGiven.map(s => ({...s})); else delete style.sprite;
+        }
         if (style.sky) style.sky = {...this.getSky()};
         if (style.light && this.rawStyle!.light === this.lightDrawn) {
             if (this.lightGiven) style.light = {...this.lightGiven}; else delete style.light;
@@ -1536,13 +1540,24 @@ export class Map extends CoreMap {
         });
     }
     /** Returns the sprites of the style as `{id, url}` objects. A sprite that the style gives as one URL has the id `'default'`. */
-    getSprite(): SpriteInput[] { const s = spritesFrom(this.rawStyle?.sprite, this.styleBase); return typeof s === 'string' ? [{id: 'default', url: s}] : s ?? []; }
-    /** Replaces the sprites of the style, or removes them with `null`. */
-    setSprite(url: string | SpriteInput[] | null) { return this.setStyleRoot('sprite', spritesFrom(url, document.baseURI) || null); }
+    getSprite(): SpriteInput[] { return spriteList(this.spriteDrawn && this.rawStyle?.sprite === this.spriteDrawn ? this.spriteGiven : spritesFrom(this.rawStyle?.sprite, this.styleBase)); }
+    // MapLibre GL JS keeps the images of a sprite that `setSprite` does not name until `removeSprite` or `setSprite(null)`, and
+    // `getSprite` and `getStyle` give the new value only (#5468). `rawStyle.sprite` is what the map draws, and `spriteGiven` is what was
+    // given for `spriteDrawn`, a list that has more sprites.
+    private spriteDrawn?: SpriteInput[];
+    private spriteGiven?: string | SpriteInput[] | null;
+    private drawSprites(given: string | SpriteInput[] | null, removed?: string) {
+        const next = spriteList(given), left = spriteList(spritesFrom(this.rawStyle?.sprite, this.styleBase)).filter(s => s.id !== removed && !next.some(n => n.id === s.id));
+        this.spriteGiven = given;
+        this.spriteDrawn = left.length ? [...next, ...left] : undefined;
+        return this.setStyleRoot('sprite', this.spriteDrawn ?? (next.length ? given : null));
+    }
+    /** Sets the sprites of the style, or removes them all with `null`. The images of a sprite with another id stay, as in MapLibre GL JS. */
+    setSprite(url: string | SpriteInput[] | null) { return url?.length ? this.drawSprites(spritesFrom(url, document.baseURI)) : this.setStyleRoot('sprite', null); }
     /** Adds a sprite sheet with an id and a URL to the style, as in MapLibre GL JS. Its images have the names `id:name`. */
     addSprite(id: string, url: string) { return this.setSprite([...this.getSprite().filter((s: {id: string}) => s.id !== id), {id, url}]); }
     /** Removes the sprite sheet with this id from the style. */
-    removeSprite(id: string) { const rest = this.getSprite().filter((s: {id: string}) => s.id !== id); return this.setSprite(rest.length ? rest : null); }
+    removeSprite(id: string) { const rest = this.getSprite().filter((s: {id: string}) => s.id !== id); return this.drawSprites(rest, id); }
     /** Returns the `glyphs` URL of the style, or `null`. */
     getGlyphs(): string | null { return this.rawStyle?.glyphs ?? null; }
     /** Sets the `glyphs` URL of the style. The map loads them from this URL. */
