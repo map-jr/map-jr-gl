@@ -92,7 +92,9 @@ export class EngineTransform extends Transform {
         const far = Math.min(100 * d, Math.max(4 * d, reach * 1.01) * (1 + drop / (d * Math.max(cp, 1e-3))));
         // At least MapLibre GL JS's far plane (`farZ`, for a plane 100 m below the camera), so the tiles reach as far as
         // its ground does at a high pitch (#2211).
-        return [d / 10, this.globeness ? far : Math.max(far, this.farZ())];
+        // With 3D terrain the camera can be close above the ground: the near plane is that of MapLibre GL JS and of
+        // `terrainAboveCamera`, or the ground in front of the camera is cut off (#5418).
+        return [this.groundRange && !this.globeness ? this.height / 50 : d / 10, this.globeness ? far : Math.max(far, this.farZ())];
     }
 
     /** The pixels from the map center up to the farthest corner of the screen, along the up of the camera (`cy` without a roll). */
