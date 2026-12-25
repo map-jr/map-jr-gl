@@ -441,7 +441,7 @@ try {
     // In a shadow root.
     pages['/marks-shadow'] = `<div id="h"></div><script type="module">
   const root = document.getElementById('h').attachShadow({mode: 'open'});
-  root.innerHTML = '<map-jr map-style="/plain.json" center="10,20" zoom="4" style="width:500px;height:300px"><map-jr-marker lng-lat="10,20"><map-jr-popup>In the shadow</map-jr-popup></map-jr-marker><p>Other</p></map-jr>';
+  root.innerHTML = '<map-jr map-style="/plain.json" center="10,20" zoom="4" style="width:500px;height:300px"><map-jr-marker lng-lat="10,20"><map-jr-popup>In the shadow</map-jr-popup></map-jr-marker><p slot="fallback">Other</p></map-jr>';
   window.a = root.firstChild; await import('/dist/element.js'); window.ready = true;
 </script>`;
     {
@@ -453,7 +453,7 @@ try {
             m.click(); await new Promise(r => setTimeout(r, 300)); const open = shows(pop); a.querySelector('.map-jr-popup-close-button').click(); await new Promise(r => setTimeout(r, 400));
             return {first, open, closed: !shows(pop) && pop.parentNode === m, heard};
         });
-        check('browser: a marker with a popup works in a shadow root (#5321)', seen.first.join() === 'true,false,false' && seen.open && seen.closed && seen.heard === 1, JSON.stringify(seen));
+        check('browser: a marker with a popup and the fallback work in a shadow root (#5321)', seen.first.join() === 'true,false,false' && seen.open && seen.closed && seen.heard === 1, JSON.stringify(seen));
         await p.close();
     }
     // The first view from the server, with a marker that the page puts into the element: it does not show before the script runs.
