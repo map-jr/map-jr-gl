@@ -10,8 +10,6 @@ The development build prints the code and the text. The production build prints 
 prints in quotes, and a number without. The section of each code gives the names. The server renderer
 (`@map-jr/map-jr-gl/server`) and the standalone files print the full text.
 
-E590, E3046, E4069 and E5114 can have the short form in the development build too, when a worker writes them.
-
 Each section starts with tags for the kind of the message (`Error` or `Warning`), for its entry, and for `Development build only` where the message exists only in the development build. Where the two builds print different text, the section shows the text of each build under a label, `Production build` or `Development build`.
 
 An error of the library that has a code in its message also carries the code in its field `code`, such as
@@ -215,7 +213,7 @@ server render: "allowHosts" refuses <url>, because only an http: or https: URL o
 `Development build`
 
 ```text
-setLight(): "<wrong>" is not a property of the light, or does not take this value. "anchor" is "map" or "viewport", "position" is three numbers, a property that ends in "color" takes a color, and one that ends in "intensity" takes a number from 0 to 1.
+setLight(): "<wrong>" is not a property of the light, or does not take this value. "anchor" is "map" or "viewport", "position" is three numbers, a property that ends in "color" takes a color, and one that ends in "intensity" takes a number from 0 to 1. An expression must not read a feature.
 ```
 
 ## E14104
@@ -320,7 +318,7 @@ layers: the layer "<layer id>" uses the source "<source id>", which the style do
 
 ## E2106
 
-`Warning` `Both entries`
+`Error` `Both entries`
 
 `Production build`
 
@@ -774,7 +772,7 @@ Removed after 0.12.0.
 
 ## E5114
 
-`Error` `Both entries`
+`Warning` `Both entries`
 
 `Production build`
 
@@ -2213,7 +2211,7 @@ The style has no list "layers". Give a style object with "version", "sources" an
 `Development build`
 
 ```text
-setSky(): "<wrong>" is not a property of the sky, or does not take this value. A property that ends in "-color" takes a color, and one that ends in "-blend" or "-intensity" takes a number from 0 to 1.
+setSky(): "<wrong>" is not a property of the sky, or does not take this value. A property that ends in "-color" takes a color, and one that ends in "-blend" or "-intensity" takes a number from 0 to 1. An expression must not read a feature.
 ```
 
 ## E11139
@@ -3309,6 +3307,8 @@ new Map(): the option projection has no effect, as in MapLibre GL JS 6.17. Put "
 ## E1163
 
 `Error` `Both entries`
+
+The request for the resource failed. When a file of `glyphs` gives HTTP 404, the server often does not have the font that the message names. A layer with no `text-font` asks for "Open Sans Regular" and "Arial Unicode MS Regular", which many servers do not have: set `text-font` to a font that the other layers of the style use.
 
 `Production build`
 

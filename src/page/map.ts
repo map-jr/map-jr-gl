@@ -839,6 +839,7 @@ export class Map {
             for (const w of this.workers.splice(0)) w.terminate();
             this.tilePool?.release();
             this.tilePool = undefined; // (a `remove` during the start below must not give the same workers back again)
+            const owed = this.turnPending(); // (before the numbers start again, #5078)
             this.ready = false; this.queue = []; this.tilesLoaded = this.onlyJumps = false; this.seq = this.nonJumpSeq = 0; this.lastIdle = this.buffer = undefined; this.jumped = 0; this.beganAt = 0; this.turned = this.reported = this.inputSeq = 0;
             // (The new engine counts its commands from 0: a number kept from the old one would drop the events of its reports, #5379.)
             this.silenced = this.axesEnded = this.dragSeq = 0; this.awaitingRest = false;
@@ -853,7 +854,7 @@ export class Map {
             else old.replaceWith(fresh);
             this.canvas = fresh;
             // (The input listens again at once: a click while the new engine starts is not lost. The constructor binds it for the first start; #4721.)
-            this.moveInput();
+            this.moveInput(owed);
             this.options = {...this.options, style: this.rawStyle, center: [tr.lng, tr.lat], zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, ...(main && {renderer: 'main' as const})};
             await this.start();
             this.resend();
@@ -1205,9 +1206,10 @@ export class Map {
     private firstRead() {
         if (this.renderer === 'worker' && navigator.vendor.startsWith('Apple')) try { new OffscreenCanvas(1, 1).getContext('2d')!.drawImage(this.canvas, 0, 0); } catch { /* (nothing to read yet) */ }
     }
-    /** The compat entry holds `idle` while a custom layer has not started: its first frame is not drawn yet (#2134). */
-    protected holdIdle() { return false; }
-    private onEngineEvent(e: EngineEvent) {
+    /** The compat entry holds `idle` while a custom layer has not started: its first frame is not drawn yet (#2134), and until a wheel zoom ends (#5064). */
+    protected holdIdle(_e: EngineEvent) { return false; }
+    /** @internal */
+    protected onEngineEvent(e: EngineEvent) {
         if (__DEV__ && e.type !== 'camera' && e.type !== 'heights' && e.type !== 'result') this.note('engine: ' + e.type, e.type === 'pong' ? e.n : e.type === 'idle' ? {seq: e.seq, expected: this.seq} : e.type === 'frame' ? {first: !this.drew} : e.type === 'error' ? e.message : undefined);
         // (Each message after `context` comes from an engine that has its context.)
         this.contextWait = e.type === 'context';
@@ -1266,7 +1268,7 @@ export class Map {
             // of its last turn, with one `moveend`, #2163.)
             if (this.easedDuringDrag && !e.moving && (e.seq ?? this.beganAt) >= this.beganAt) this.endEase();
             // (A report from before the animation that `easeTo` has sent, such as the one of a `jumpTo` just before it, does not end the movement: the animation has not started in the engine, #4327.)
-            if (this.moving && !e.moving && (e.seq ?? this.beganAt) >= this.beganAt && (e.seq ?? Infinity) >= ((this.eased?.c as {seq?: number} | undefined)?.seq ?? 0) && !this.dragging && !this.awaitingInertia && !this.dragRotate.active && !this.turnPending()) this.settle();
+            if (this.moving && !e.moving && (e.seq ?? this.beganAt) >= this.beganAt && (e.seq ?? Infinity) >= ((this.eased?.c as {seq?: number} | undefined)?.seq ?? 0) && !this.dragging && !this.awaitingInertia && !this.dragRotate.active && !this.turnPending()) this.rested();
         } else if (e.type === 'resource') {
             this.answer(e.url, e.kind).then(a => a, (err): RequestAnswer => ({error: String(err.message)})).then(a => this.post({type: 'resourceResult', id: e.id, ...a}, a.data ? [a.data] : undefined));
         } else if (e.type === 'contextlost') {
@@ -1313,7 +1315,7 @@ export class Map {
             if (e.seq > this.reported) this.reported = e.seq;
             // (A report from before the last command: the engine sends another after that command.)
             // (While a style of `setStyle` loads, the map is not idle: its `idle` comes after that style; #1167.)
-            if (e.seq !== this.seq && (this.isLoaded || e.seq < this.nonJumpSeq) || this.restyled !== this.restyles || this.resolved?.waiting || this.styleLoading || this.holdIdle()) return;
+            if (e.seq !== this.seq && (this.isLoaded || e.seq < this.nonJumpSeq) || this.restyled !== this.restyles || this.resolved?.waiting || this.styleLoading || this.holdIdle(e)) return;
             // (Images are part of the picture. With slow frames, `idle` fired after each of them. This line holds `load` and
             // `idle`; the map does not wait for the file of an image that has a URL.)
             if (this.holdsForImages(e)) return;
@@ -1528,6 +1530,8 @@ export class Map {
     setCursor(cursor: string) { this.canvas.style.cursor = cursor; return this; }
     /** @internal Set by the main API: the features of `interactiveLayers` under a point, or nothing when there are none to ask for. */
     pressFeatures?: (point: {x: number; y: number}) => Promise<RenderedFeature[]> | undefined;
+    /** @internal Set by the main API: the features that the last query of `state.hover` found under a point, or nothing when it was for another point or view. */
+    hoverFeatures?: (point: {x: number; y: number}) => RenderedFeature[] | undefined;
     /**
      * Calls the listeners of the event `type` with `data` as the event, as in MapLibre GL JS. Controls and plugins use it for their own events.
      * (A subclass that sends an event later returns a promise for that moment: the default action of the map waits for it.)
@@ -1539,12 +1543,12 @@ export class Map {
         // A listener that throws does not stop the listeners after it: its error is an `error` event.
         const call = (extra?: object) => { if (list) for (const fn of [...list]) try { fn(Object.defineProperties({type, target: this}, {...Object.getOwnPropertyDescriptors(data), ...extra && Object.getOwnPropertyDescriptors(extra)})); } catch (error) { if (type === 'error') logError(error); else this.fire('error', {error}); } };
         // The main API gives a press the features under it (#4874). The query is asynchronous, so the listeners wait for it, up to 300 ms
-        // (as the compat entry does for a layer listener, #4879), and the press holds the drag until they are done. A late answer is empty.
+        // (as the compat entry does for a layer listener, #4879), and the press holds the drag until they are done. For a late answer, the features are those of `state.hover` there (#5419), or none.
         const press = this.pressFeatures;
         if (press && list?.length && data.point && (type === 'mousedown' || type === 'touchstart')) {
             const found = press(data.point as {x: number; y: number});
             if (!found) call({features: []});
-            else return Promise.race([found, new Promise<RenderedFeature[]>(r => setTimeout(r, 300, []))]).then(features => { if (!this.removed) call({features}); });
+            else return Promise.race([found, new Promise<RenderedFeature[]>(r => setTimeout(() => r(this.hoverFeatures?.(data.point as {x: number; y: number}) ?? []), 300))]).then(features => { if (!this.removed) call({features}); });
         } else call();
         // (A query that the removal of the map or the loss of the context rejects is not an error of the map.)
         if ((type === 'click' || type === 'mousemove') && this.layerListeners.length && data.point) this.dispatchLayerEvents(type, data).catch(error => this.removed || this.restarting || this.fire('error', {error}));
@@ -3161,6 +3165,8 @@ export class Map {
     turnPending() { return this.reported < this.turned; }
     /** @internal Ends the movement that runs now, with its end events (the compat entry's `jumpTo` stops it so, #2340). */
     protected halt() { this.awaitingInertia = false; this.easedDuringDrag = false; if (this.moving) this.settle(); }
+    /** @internal The engine has reported the end of a movement. (The compat entry ends a wheel zoom a moment later, #5064.) */
+    protected rested() { this.settle(); }
     /** Ends a movement: the end events of zoom, rotate, pitch and roll, then `moveend`. */
     private settle() {
         this.moving = false; this.easedDuringDrag = false;
@@ -3181,8 +3187,8 @@ export class Map {
     set gate(fn) { this.gated = fn; this.holdTouch?.(); }
     /** The compat entry moves the listeners that the page added to the canvas, when `this.canvas` has replaced another one (#5443). */
     protected canvasReplaced?(): void;
-    /** Moves the input from the canvas that it listens on to `this.canvas` (see `bindInput`). */
-    private moveInput!: () => void;
+    /** Moves the input from the canvas that it listens on to `this.canvas` (see `bindInput`). `owed`: the old engine has not reported the last turn of a rotate drag. */
+    private moveInput!: (owed?: boolean) => void;
     private bindInput() {
         /** The canvas that the input listens on, and the one before it. */
         let el = this.canvas, replaced: HTMLCanvasElement | undefined;
@@ -3474,7 +3480,17 @@ export class Map {
                 g.lastDist = f.dist; g.lastAngle = f.angle;
             } else if (tapDrag && pointers.size === 1) {
                 // Second tap held and dragged: down zooms in, up zooms out, around where the taps landed.
-                if (moved > 6) { tapDrag.zoomed = this.touchZoomRotate.active = true; this.post({type: 'zoom', delta: dy * 0.01, x: tapDrag.x, y: tapDrag.y}); }
+                // (The rate is that of MapLibre GL JS, 128 px for each zoom level. `dragging` keeps it one movement until the release,
+                // and the zoom of each frame is a sample for its inertia, as for a pinch; #5286.)
+                if (moved > 6) {
+                    if (!tapDrag.zoomed) { pinchZ = this.tr.zoom; pinchB = this.tr.bearing; pinchSamples = []; }
+                    const delta = (tapDrag.zoomed ? dy : p.y - tapDrag.y) / 128;
+                    tapDrag.zoomed = this.dragging = this.touchZoomRotate.active = true;
+                    pinchZ = Math.max(this.tr.minZoom, Math.min(this.tr.maxZoom, pinchZ + delta));
+                    this.post({type: 'zoom', delta, x: tapDrag.x, y: tapDrag.y});
+                    const list = pinchSamples;
+                    pinchFrame ||= requestAnimationFrame(() => { pinchFrame = 0; list.push({t: performance.now(), x: pinchZ, y: pinchB}); });
+                }
             } else if (rotating) { if (this.dragRotate.isEnabled()) { this.dragRotate.active = true; const b = ctrlRight ? 0 : turn(prev, p), t = performance.now(); aim = {b: aim.b + b, p: Math.max(this.tr.minPitch, Math.min(this.tr.maxPitch, aim.p - dy * 0.5))}; addTurnSample(samples, {t, x: aim.b, y: aim.p}); const c = {type: 'rotate' as const, delta: b, pitch: -dy * 0.5, ...rolls && {roll: (p.x - prev.x) * (p.y < this.tr.cy ? -.3 : .3)}}; this.post(c); this.turned = (c as {seq?: number}).seq!; } } // right- or ctrl-drag: turn and tilt
             else if (moved > 3 && pointers.size === 1 && this.dragPan.isEnabled() && !(e.pointerType === 'touch' && this.gated && (solo(e), true))) {
                 // As in MapLibre GL JS, `movestart` comes before `dragstart`, and the camera moves (`move`) before `drag`.
@@ -3541,14 +3557,14 @@ export class Map {
         // A new canvas (a fall back to this thread, a restart) can come while a pointer is down, and the gesture goes on there
         // (#4979): it keeps its state, the pointer is captured again, and the new engine starts at the camera with the moves that
         // the old one has not reported.
-        this.moveInput = () => {
+        this.moveInput = (owed = this.turnPending()) => {
             replaced = el;
             el = this.canvas;
             for (const go of moves) go();
             for (const id of pointers.keys()) if (!viaMarker.has(id)) try { el.setPointerCapture(id); } catch { /* synthetic events have no capturable pointer */ }
             catchUp(pointers.values().next().value);
             // (The turn goes as a command, so that its events fire.)
-            if (pointers.size && rotating && this.turnPending()) { const c = {type: 'rotate' as const, delta: aim.b - this.tr.bearing, pitch: aim.p - this.tr.pitch}; this.post(c); this.turned = (c as {seq?: number}).seq!; }
+            if (pointers.size && rotating && owed) { const c = {type: 'rotate' as const, delta: aim.b - this.tr.bearing, pitch: aim.p - this.tr.pitch}; this.post(c); this.turned = (c as {seq?: number}).seq!; }
             this.canvasReplaced?.();
         };
         const up = (e: PointerEvent): void => {
@@ -3600,6 +3616,8 @@ export class Map {
             if (pinchEnds) { moved = 0; afterPinch = true; }
             else if (pointers.size && !gatedPanEnds) return;
             cancelAnimationFrame(axesFrame); axesFrame = 0;
+            // (A tap and drag ends as a pinch does, around the tap, and it keeps the follow of a live point.)
+            if (tapDrag?.zoomed) { lastMid = tapDrag; lastFollow = !!this.followed; pinched = true; tapDrag = null; lastTap.t = 0; }
             const wasDragging = this.dragging, wasPinch = pinched, zs = wasPinch && !this.easedDuringDrag && this.touchZoomRotate.isEnabled() ? pinchSamples : [];
             pinchSamples = [];
             // The zoom and the rotation of a pinch go on in one ease around the center of the fingers, as in MapLibre GL JS,
@@ -3613,13 +3631,11 @@ export class Map {
             if (this.dragMove) { const ev = this.dragMove; this.dragMove = undefined; if (this.moving) this.fire('move'); this.fire('drag', {originalEvent: ev}); }
             if (this.dragged) { this.dragged = false; this.fire('dragend', {originalEvent: e}); }
             if (tapDrag) {
-                if (!tapDrag.zoomed) {
-                    // (The zoom waits for the listeners of `dblclick`, which the compat entry calls later: see `mouseEvent`.)
-                    // (`doubleClickZoom.isActive()` is true until the next task, as in MapLibre GL JS.)
-                    if (this.doubleClickZoom.isEnabled()) { this.doubleClickZoom.active = true; setTimeout(() => { this.doubleClickZoom.active = false; }); }
-                    const {x, y} = tapDrag, zoom = () => { if (this.doubleClickZoom.isEnabled()) this.easeTo({zoom: this.stepZoom(1), aroundPoint: this.aroundTap(x, y), duration: 300}); };
-                    if (e.type === 'blur') zoom(); else mouseEvent('dblclick', e, {}, zoom);
-                }
+                // (The zoom waits for the listeners of `dblclick`, which the compat entry calls later: see `mouseEvent`.)
+                // (`doubleClickZoom.isActive()` is true until the next task, as in MapLibre GL JS.)
+                if (this.doubleClickZoom.isEnabled()) { this.doubleClickZoom.active = true; setTimeout(() => { this.doubleClickZoom.active = false; }); }
+                const {x, y} = tapDrag, zoom = () => { if (this.doubleClickZoom.isEnabled()) this.easeTo({zoom: this.stepZoom(1), aroundPoint: this.aroundTap(x, y), duration: 300}); };
+                if (e.type === 'blur') zoom(); else mouseEvent('dblclick', e, {}, zoom);
                 tapDrag = null;
                 lastTap.t = 0;
                 if (wasDragging) { this.moving = false; this.fire('moveend'); }
@@ -3756,8 +3772,9 @@ export class Map {
         listen('keydown', e => {
             if (!this.keyboard.isEnabled()) return;
             const step = 100, k = e.key;
-            if (k === '+' || k === '=') this.zoomIn();
-            else if (k === '-') this.zoomOut();
+            // (As in MapLibre GL JS, Shift zooms two levels. On many keyboards, Shift with the minus key is `_`; #5285.)
+            const zoom = k === '+' || k === '=' ? 1 : k === '-' || k === '_' ? -1 : 0;
+            if (zoom) this.easeTo({zoom: this.stepZoom(e.shiftKey ? 2 * zoom : zoom), duration: 300});
             else if (k.startsWith('Arrow')) {
                 e.preventDefault();
                 // As in MapLibre GL JS: Shift with left or right rotates by 15°, with up or down pitches by 10°.

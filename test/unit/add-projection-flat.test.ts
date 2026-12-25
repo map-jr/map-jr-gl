@@ -136,9 +136,9 @@ test('addProjection without a tile grid: GLSL that does not compile in the conte
 
 test('addProjection without a tile grid: an engine worker makes the projection from its definition with the projection handler, or says why it cannot', () => {
     const spec = {name: 'test:worker', pre: 'vec2 mjProject(float lng, float lat) {}', glsl: 'return vec2(0.0);', d: '+proj=moll'};
-    assert.throws(() => flatIn(spec, null), /the projection "test:worker" has a "definition", but the workers have no projection handler. Call importScriptInWorkers\(\)/);
-    assert.throws(() => flatIn(spec, () => { throw new Error('unknown'); }), /the projection handler of the workers failed for the projection "test:worker" \(unknown\)/);
-    flatIn(spec, d => { assert.equal(d, '+proj=moll'); return MOLLWEIDE.projection; });
+    assert.throws(() => flatIn(spec, null, () => {}), /the projection "test:worker" has a "definition", but the workers have no projection handler. Call importScriptInWorkers\(\)/);
+    assert.throws(() => flatIn(spec, () => { throw new Error('unknown'); }, () => {}), /the projection handler of the workers failed for the projection "test:worker" \(unknown\)/);
+    flatIn(spec, d => { assert.equal(d, '+proj=moll'); return MOLLWEIDE.projection; }, () => {});
     const P = flats.get('test:worker')!, page = flatOf(MOLLWEIDE);
     assert.equal(P.pre, spec.pre);
     assert.equal(P.glsl, spec.glsl);
@@ -147,11 +147,8 @@ test('addProjection without a tile grid: an engine worker makes the projection f
 });
 
 test('addProjection without a tile grid: a converter of the workers that gives NaN is an error, and the worker does not take the projection (#5114)', () => {
-    const spec = {name: 'test:workernan', pre: '', glsl: '', d: '+proj=moll'}, said: string[] = [], error = console.error;
-    console.error = (m: string) => said.push(m);
-    try {
-        assert.throws(() => flatIn(spec, () => ({forward: () => [NaN, NaN], inverse: MOLLWEIDE.projection.inverse})), /gives no finite numbers for the projection "test:workernan"/);
-    } finally { console.error = error; }
+    const spec = {name: 'test:workernan', pre: '', glsl: '', d: '+proj=moll'}, said: string[] = [];
+    assert.throws(() => flatIn(spec, () => ({forward: () => [NaN, NaN], inverse: MOLLWEIDE.projection.inverse}), m => said.push(m)), /gives no finite numbers for the projection "test:workernan"/);
     assert.match(said[0], /E5114 addProjection\(\): forward\(\) of the converter that the projection handler of the workers made for the projection "test:workernan" does not give two finite numbers at the longitude -180 and the latitude -89.9/);
     assert.equal(flats.has('test:workernan'), false);
 });

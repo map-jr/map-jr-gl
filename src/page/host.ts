@@ -783,7 +783,7 @@ export interface MapTouchEvent<T extends string = string> extends MapPointerEven
 }
 /** The member that a press (`mousedown`, `touchstart`) has besides those of its event. */
 export interface MapPressFeatures {
-    /** The features of `interactiveLayers` under the press, the top one first, as `onClick` has them. The map waits for them for up to 300 ms before it starts a drag, and the list is empty when they take longer. */
+    /** The features of `interactiveLayers` under the press, the top one first, as `onClick` has them. The map waits for them for up to 300 ms before it starts a drag. When they take longer, the list has the features of `state.hover` if the pointer rested there, and else it is empty. */
     features: RenderedFeature[];
 }
 /** The error that `onError` receives. */
@@ -1519,16 +1519,20 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // one query for the last of them, and the last position is asked again when it has changed during a query.
     const heard = new Set<(asked: PointerPosition | null) => void>();
     hoverQueries.set(state, heard);
+    let answer: {at: {x: number; y: number}; view: string; found: RenderedFeature[]} | undefined;
+    const viewText = () => JSON.stringify(viewOf());
+    map.hoverFeatures = point => answer && Math.abs(answer.at.x - point.x) + Math.abs(answer.at.y - point.y) < 1 && answer.view === viewText() ? answer.found : undefined;
     const hover = async () => {
         if (asking || !alive) return;
         asking = true;
         while (alive) {
             await new Promise(r => requestAnimationFrame(r));
             if (!alive) break;
-            const at = pointer, asked = state.get().pointer, layers = layerIds();
+            const at = pointer, asked = state.get().pointer, layers = layerIds(), view = viewText();
             // (A query is rejected when the map is removed or loses its WebGL context: nothing is under the pointer then.)
             const found = at && layers?.length ? await map.queryFeatures(at, {layers}).catch(() => []) : [];
             if (!alive) break;
+            answer = at ? {at, view, found} : undefined;
             const before = state.get().hover;
             if (found.length !== before.length || found.some((f, i) => f.id !== before[i].id || (f.layer as any)?.id !== (before[i].layer as any)?.id || f.source !== before[i].source || f.id == null && !sameNoId(f, before[i]))) state.set({hover: found});
             // (A function that throws does not stop the others, as in the store.)

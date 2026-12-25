@@ -4112,6 +4112,32 @@ for (const renderer of renderers) {
                 && out.center[0] === 0 && out.center[1] === 0 && JSON.stringify(out.moved) === '[1]';
             check(name, ok, JSON.stringify({...out, drags: d.map(e => e.phase + ':' + e.lngLat.map(v => v.toFixed(2)))}));
         }
+        // When the query of the press takes more than 300 ms, the drag starts on the feature that `state.hover` has at the point of the
+        // press (#5419). The press of a finger has no hover before it, and the map pans.
+        {
+            await page.evaluate(async renderer => {
+                const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:1000'}));
+                const c = window.lateCheck = {drags: [], el};
+                c.host = t.lib.createMap(el, {renderer, attribution: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 3},
+                    sources: {d: {type: 'geojson'}}, data: {d: {type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}, layers: [{id: 'dot', type: 'circle', source: 'd', paint: {'circle-radius': 40}}],
+                    interactiveLayers: [{layer: 'dot', draggable: true}], onFeatureDrag: e => c.drags.push(e.phase + e.id)});
+                await t.idle(c.host);
+                const map = c.host._map, ask = map.pressFeatures;
+                map.pressFeatures = point => ask(point).then(found => new Promise(r => setTimeout(r, 500, found)));
+            }, renderer);
+            const out = {};
+            await page.mouse.move(300, 200);
+            await page.waitForFunction(() => window.lateCheck.host.state.get().hover.length === 1, null, {timeout: 10000}).catch(() => {});
+            await page.mouse.down(); await page.waitForTimeout(700); await page.mouse.move(400, 200, {steps: 5}); await page.waitForTimeout(100); await page.mouse.up(); await page.waitForTimeout(300);
+            out.rested = await page.evaluate(() => { const c = window.lateCheck; return {drags: c.drags.splice(0), lng: c.host.state.get().view.center[0]}; });
+            await page.evaluate(() => { const c = window.lateCheck.el.querySelector('canvas'); c.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, pointerId: 31, pointerType: 'touch', button: 0, buttons: 1, clientX: 280, clientY: 200})); });
+            await page.waitForTimeout(700);
+            await page.evaluate(() => { const c = window.lateCheck.el.querySelector('canvas'); for (const [type, x] of [['pointermove', 330], ['pointermove', 380], ['pointerup', 380]]) c.dispatchEvent(new PointerEvent(type, {bubbles: true, pointerId: 31, pointerType: 'touch', button: type === 'pointerup' ? 0 : -1, buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: 200})); });
+            await page.waitForTimeout(500);
+            out.moved = await page.evaluate(() => { const c = window.lateCheck, r = {drags: c.drags, lng: c.host.state.get().view.center[0]}; c.host.destroy(); c.el.remove(); return r; });
+            check(`[${renderer}] a drag starts on the feature of state.hover when the query of the press takes more than 300 ms (#5419)`,
+                out.rested.drags[0] === 'start1' && out.rested.drags.at(-1) === 'end1' && out.rested.lng === 0 && !out.moved.drags.length && out.moved.lng < -1, JSON.stringify(out));
+        }
         // A move that waits for its frame reaches onFeatureDrag before `end` (#4981): in WebKit on Linux all the moves of a drag can arrive
         // before one frame. The events go out in one task here, so no frame comes between the moves and the release.
         {
@@ -7152,7 +7178,7 @@ for (const renderer of renderers) {
             return {placed, defaults, failed, kept, removed, ended: log.join(), refused, other};
         }, renderer);
         check(`[${renderer}] plugins of plugin() get a map with the members of the compat entry and the defaults of the main entry, follow the description by key, and a map made without plugins refuses one (#267)`,
-            plugins.placed && JSON.stringify(plugins.defaults) === '{"hooks":3,"same":true,"glyphErrors":true,"compact":false}' && plugins.kept === 'add function,start function' && plugins.removed === 'add function,start function,remove'
+            plugins.placed && JSON.stringify(plugins.defaults) === '{"hooks":4,"same":true,"glyphErrors":true,"compact":false}' && plugins.kept === 'add function,start function' && plugins.removed === 'add function,start function,remove'
             && plugins.ended === 'add function,start function,remove,stop' && plugins.refused.startsWith('[map-jr-gl] E267 plugins:') && plugins.other === 'undefined', JSON.stringify(plugins));
 
         // A new size of the container changes `state.moving` and `state.idle` of a map with plugins as it does for a map
@@ -8359,6 +8385,24 @@ for (const renderer of renderers) {
             forms.names === 'Plain,Pair, Light,Pair, Dark,Reads, Light,Reads, Dark' && forms.shown === 'Plain,Pair,Pair,Reads,Reads' && forms.colors === 'white,red,blue,green,blue' && forms.dark === 'true/dark/dark'
             && forms.pressed === 'false,false,true,false,false' && forms.light === 'true/light' && forms.calls === 'Pair/dark,light'
             && forms.live === 'false,false,true,false,false' && forms.auto === 'auto/0/dark/dark/auto', JSON.stringify(forms));
+        // A name of two words shows completely, in the column and in the row (#5357). A longer one ends in the second line.
+        const names = await page.evaluate(async renderer => {
+            const t = window.t, {styles} = await import('/dist/controls.js'), out = [];
+            for (const height of [600, 160]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:fixed;left:0;top:0;width:700px;height:${height}px;z-index:100`}));
+                const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]};
+                const host = t.lib.createMap(el, {style, renderer, attribution: false, controls: [styles({entries: ['Red', 'MapLibre demo', 'Satellite hybrid', 'A name of a style that is much longer than the picture'].map(label => ({label, style}))})]});
+                for (const end = Date.now() + 30000; !el.querySelector('.map-jr-ctrl-styles') && Date.now() < end;) await new Promise(r => setTimeout(r, 30));
+                el.querySelector('.map-jr-ctrl-styles').click();
+                const list = el.querySelector('.map-jr-styles-list'), labels = [...list.querySelectorAll('button')].map(b => b.lastElementChild);
+                const line = labels[0].getBoundingClientRect().height, cut = e => e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight + 1;
+                out.push([list.classList.contains('map-jr-styles-row') ? 'row' : 'column', labels.map(e => cut(e) ? 'cut' : 'whole').join(), labels.map(e => Math.round(e.getBoundingClientRect().height / line)).join(), labels.every(e => e.getBoundingClientRect().width <= 80)].join(' '));
+                host.destroy(); el.remove();
+            }
+            return out;
+        }, renderer);
+        check(`[${renderer}] the control styles() shows a name of two words completely, on two lines at most, in the column and in the row (#5357)`,
+            names.join(' | ') === 'column whole,whole,whole,cut 1,2,2,2 true | row whole,whole,whole,cut 1,2,2,2 true', JSON.stringify(names));
         // The same with 'auto' and the system in dark: the dark form keeps 'auto', the light form sets 'light', and the
         // dark form then sets 'auto' again.
         await page.emulateMedia({colorScheme: 'dark'});
@@ -10918,7 +10962,7 @@ for (const [build, file] of [['the development build, and the file of the checks
 // build puts the text back, for a warning and for an error, once for all workers and maps (#5354).
 for (const [name, file, short] of [['the development build', 'map-jr-gl.dev.js'], ['the development build of the compat entry', 'map-jr-gl-maplibre-compat.dev.js'], ['the standalone file', 'map-jr-gl-standalone.js'], ['the production build', 'map-jr-gl.js', true]]) for (const renderer of ['worker', 'main']) {
     const page = await browser.newPage({viewport: {width: 600, height: 400}}), warned = [];
-    page.on('console', m => { if (/ E(2148|14587) /.test(m.text())) warned.push(m.text()); });
+    page.on('console', m => { if (/ E(2148|14587|4069) /.test(m.text())) warned.push(m.text()); });
     await page.route(/\/gone\//, route => route.fulfill({status: 403, body: ''}));
     try {
         await page.goto(`${origin}/style.json`);
@@ -10929,6 +10973,7 @@ for (const [name, file, short] of [['the development build', 'map-jr-gl.dev.js']
             const style = {version: 8, sources: {
                 p: {type: 'geojson', data: {type: 'FeatureCollection', features: [...Array(50).keys()].map(point)}},
                 gone: {type: 'vector', tiles: [location.origin + '/gone/{z}/{x}/{y}.pbf'], maxzoom: 4},
+                tiny: {type: 'raster', tiles: [location.origin + '/none/{z}/{x}/{y}.png'], tileSize: 32},
             }, layers: [
                 {id: 'c', type: 'circle', source: 'p', paint: {'circle-radius': ['interpolat', ['linear'], ['get', 'n'], 0, 1, 50, 9]}},
                 {id: 'g', type: 'line', source: 'gone', 'source-layer': 'x'},
@@ -10944,10 +10989,12 @@ for (const [name, file, short] of [['the development build', 'map-jr-gl.dev.js']
             return errors;
         }, [file, renderer])).filter(m => !m.includes(' E1748 '));
         const op = short ? '[map-jr-gl] E2148 https://map-jr.org/e/2148 op="interpolat"' : '[map-jr-gl] E2148 Unsupported expression "interpolat"';
+        // (The engine worker wrote this one to its own console, in the short form in each build, #5441.)
+        const size = short ? '[map-jr-gl] E4069 https://map-jr.org/e/4069 source="tiny" tileSize="32" minTileSize=64' : '[map-jr-gl] E4069 The source "tiny": a "tileSize" of 32 counts as 64. Give the size in pixels of the tiles of the source, for example 256 or 512.';
         const tile = short ? /^\[map-jr-gl\] E2106 https:\/\/map-jr\.org\/e\/2106 source="gone" E1163 https:\/\/map-jr\.org\/e\/1163 what="tile" url="http[^"]+\.pbf" reason="HTTP 403"/
             : /^\[map-jr-gl\] E2106 The source "gone": E1163 the request for the tile http\S+\.pbf failed: HTTP 403/;
-        check(`${name}, renderer "${renderer}": a warning and an error of a worker print ${short ? 'the code, the link and the values' : 'their text with the values'}, and the warning prints once for two maps (#5354)`,
-            warned.length === 1 && warned[0] === op && errors.length > 0 && errors.every(m => tile.test(m)), JSON.stringify({warned, errors: errors.slice(0, 3)}));
+        check(`${name}, renderer "${renderer}": a warning and an error of a worker print ${short ? 'the code, the link and the values' : 'their text with the values'}, and each warning prints once for two maps (#5354, #5441)`,
+            warned.length === 2 && warned.includes(op) && warned.includes(size) && errors.length > 0 && errors.every(m => tile.test(m)), JSON.stringify({warned, errors: errors.slice(0, 3)}));
     } catch (e) { check(`${name}, renderer "${renderer}": the messages of a worker: the test run was completed`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }

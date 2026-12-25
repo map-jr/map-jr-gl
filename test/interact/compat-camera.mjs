@@ -1144,6 +1144,66 @@ export default async function compatCamera({page, mode}) {
                     && Math.abs(doubleTap - ml.out[13]) < 1e-6 && Math.abs(twoFingers - ml.out[14]) < 1e-6
                     && flungIn && flungOut && on5194(zoomedIn, snap, offset) && on5194(zoomedOut, snap, offset) && zoomedIn > 5.6 && zoomedOut < 3;
             }), JSON.stringify(m5194));
+        // #5285: with Shift, the plus and the minus key zoom two levels, as in MapLibre GL JS 6.23 (served at /ml/), also the keys of the number pad.
+        const run5285 = async lib => {
+            await page.evaluate(async lib => {
+                if (lib === 'ml') (await import('/ml/maplibre-gl.mjs')).setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'm5285', style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:99999'}));
+                const m = window.m5285 = new mod.Map({container: el, renderer: 'main', style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4, attributionControl: false});
+                await new Promise(r => m.loaded?.() ? r() : m.once('load', r));
+            }, lib);
+            const out = [];
+            for (const key of ['Shift+Equal', 'Shift+Minus', 'Equal', 'Minus', 'Shift+NumpadAdd', 'Shift+NumpadSubtract']) {
+                await page.evaluate(() => { const m = window.m5285; m.jumpTo({zoom: 4}); m.getCanvas().focus(); window.end5285 = new Promise(r => { m.once('moveend', () => r(true)); setTimeout(() => r(false), 3000); }); });
+                await page.keyboard.press(key);
+                out.push(await page.evaluate(async () => await window.end5285 && +window.m5285.getZoom().toFixed(6)));
+            }
+            await page.evaluate(() => { window.m5285.remove(); document.getElementById('m5285').remove(); });
+            return out.join();
+        };
+        const m5285 = {ml: await run5285('ml'), ours: await run5285('ours')};
+        check('[main] maplibre-compat: Shift with the plus and the minus key zooms two levels, as in MapLibre GL JS (#5285)', m5285.ours === '6,2,5,3,6,2' && m5285.ml === m5285.ours, JSON.stringify(m5285));
+        // #5286: a tap and drag has the rate (128 px for a level) and the inertia of MapLibre GL JS 6.23, one `movestart` and one `moveend`,
+        // and with a zoomSnap its inertia ends on a step. (Measured with real touches of Chromium, both libraries end a drag of 96 px
+        // from zoom 4 within 0.02 levels of each other, and with a zoomSnap of 1 at 5, 3 (up) and 4.75 (after a stop).)
+        for (const renderer of ['main', 'worker']) {
+            const r = await page.evaluate(async renderer => {
+                const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:300px;z-index:99999'}));
+                const m = new Map({container: el, renderer, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4, attributionControl: false}), log = [];
+                await new Promise(r => m.once('load', r));
+                for (const t of ['movestart', 'moveend']) m.on(t, () => log.push(t));
+                const frame = () => new Promise(r => requestAnimationFrame(r)), out = [];
+                const send = (type, y) => m.getCanvas().dispatchEvent(new PointerEvent(type, {pointerId: 81, pointerType: 'touch', clientX: 150, clientY: y, bubbles: true, cancelable: true}));
+                for (const [snap, dy, stop] of [[0, 64], [0, -64], [0, 64, true], [1, 64], [1, -64], [1, 64, true]]) {
+                    // (A loaded machine can release so late that the drag has no inertia, or the test sees no movement: it runs again.)
+                    let flung;
+                    for (let i = 0; i < 6 && !flung; i++) {
+                        m.setZoomSnap(0); m.jumpTo({zoom: 4, center: [10, 45]}); m.setZoomSnap(snap);
+                        await new Promise(r => setTimeout(r, 400));
+                        log.length = 0;
+                        const easeTo = m.easeTo, end = new Promise(r => m.once('moveend', r));
+                        m.easeTo = function (o, data) { flung ||= !!o.zoomBy; return easeTo.call(this, o, data); };
+                        send('pointerdown', 150); send('pointerup', 150); send('pointerdown', 150);
+                        for (let i = 1; i <= 8; i++) { await frame(); send('pointermove', 150 + dy * i / 8); }
+                        if (stop) await new Promise(r => setTimeout(r, 500));
+                        send('pointerup', 150 + dy);
+                        await Promise.race([end, new Promise(r => setTimeout(r, 5000))]);
+                        await frame(); await frame();
+                        m.easeTo = easeTo;
+                        if (stop) break;
+                    }
+                    out.push({zoom: m.getZoom(), flung: !!flung, log: log.join()});
+                }
+                m.remove(); el.remove();
+                return out;
+            }, renderer);
+            const [fast, up, stop, snap, snapUp, snapStop] = r.map(x => x.zoom), near = (a, b) => Math.abs(a - b) < 1e-6;
+            check(`[${renderer}] maplibre-compat: a tap and drag ends with inertia, on a step of zoomSnap, and with one movestart and one moveend, as in MapLibre GL JS (#5286)`,
+                fast > 4.5 && fast < 4.8 && up < 3.5 && up > 3.2 && near(stop, 4.5) && near(snap, 5) && near(snapUp, 3) && near(snapStop, 4.5)
+                && r.every((x, i) => x.flung === (i % 3 !== 2) && x.log === 'movestart,moveend'), JSON.stringify(r));
+        }
         // #4274: a press of the mouse on the canvas during a wheel zoom leaves the zoom running to its target, with `dragPan` on and
         // off and with both renderers, as in MapLibre GL JS (served at /ml/), whose press only calls `camera.stop()`.
         // (Real input of the page: the wheel steps and the press come as the browser sends them. Each step waits until the zoom has

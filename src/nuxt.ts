@@ -75,13 +75,15 @@ const RASTERISER = '#map-jr-gl/rasteriser';
 const here = dirname(fileURLToPath(import.meta.url));
 
 function addRasteriser(nuxt: any) {
+    // (Both files have the same types.)
+    const typed = (config: any) => { ((config.compilerOptions ||= {}).paths ||= {})[RASTERISER] = [join(here, 'types/nuxt-rasteriser-node.d.ts')]; };
+    // (The type check of the application reads the server routes too: the types of `$fetch` import them, #5370.)
+    nuxt.hook('prepare:types', ({tsConfig}: any) => typed(tsConfig));
     nuxt.hook('nitro:config', (config: any) => {
         // (A module of Nitro runs for each Nitro of the build, also for the one that prerenders the pages of `nuxt generate`,
         // so each Nitro chooses the build of Takumi for its own preset.)
         (config.modules ||= []).push(rasteriserForPreset);
-        // (Both files have the same types.)
-        const paths = (((config.typescript ||= {}).tsConfig ||= {}).compilerOptions ||= {}).paths ||= {};
-        paths[RASTERISER] = [join(here, 'types/nuxt-rasteriser-node.d.ts')];
+        typed((config.typescript ||= {}).tsConfig ||= {});
     });
 }
 
