@@ -36,15 +36,15 @@ sections:
       - title: Interaction
         pages: [query.md, hover.md, filter-slider.md, back.md]
       - title: Animation
-        pages: [moving-point.md]
+        pages: [moving-point.md, story.md]
       - title: Lines and routes
         pages: [trim-route.md, route-profile.md, flight-track.md]
       - title: Styles
         pages: [styles.md, sky.md, shields.md]
       - title: Data and plugins
-        pages: [pmtiles.md, plugins.md, three.md]
+        pages: [pmtiles.md, plugins.md, three.md, print.md]
       - title: Projections
-        pages: [equal-earth.md, polar-map.md]
+        pages: [equal-earth.md, polar-map.md, national-grid.md]
       - title: Server
         pages: [static-image.md]
   - title: Reference
