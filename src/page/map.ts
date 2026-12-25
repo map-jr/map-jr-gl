@@ -1134,13 +1134,30 @@ export class Map {
 
     protected post(c: Command, transfer?: Transferable[]) {
         if (c.type === 'live' || c.type === 'animations') this._shows = false;
+        // (The changes of feature state of this task go before any other command, so that a query after them sees them.)
+        const states = c.type === 'featureState' && !c.replace;
+        if (!states) this.sendStates();
         if (this.asleep) this.pause();
         // (A command that changes or reads the images goes after the updates of this task. A repaint does not wait.)
         if (c.type === 'style' || c.type === 'templates' || c.type === 'removeImage' || c.type === 'snapshot' || c.type === 'image' && !c.update) this.sendUpdates();
         if (c.type !== 'query' && c.type !== 'elevation' && c.type !== 'queryRendered' && c.type !== 'frames' && c.type !== 'beforeFrames' && c.type !== 'snapshot' && c.type !== 'tileReport' && c.type !== 'tileLoads' && c.type !== 'live' && c.type !== 'animations' && c.type !== 'pause' && c.type !== 'online') { this.flushRelease(); if (c.type !== 'stop') this.awaitingRest = false; if (c.type === 'jump' && !this.jumpDirty) { this.jumpDirty = true; this.jumpFrame = false; requestAnimationFrame(() => { this.jumpFrame = true; this.jumpEnd(); }); setTimeout(() => this.jumpEnd(true), 250); }
         if ((c.type === 'jump' || c.type === 'geojson') && (this.tilesLoaded || this.onlyJumps)) { this.onlyJumps = true; if (c.type === 'geojson') { this.tilesLoaded = false; this.dataSeq = this.seq + 1; } } else this.tilesLoaded = this.onlyJumps = false; (c as {seq?: number}).seq = ++this.seq; if (c.type !== 'jump') this.nonJumpSeq = this.seq; if (c.type === 'wheel' || c.type === 'pan' || c.type === 'fling' || c.type === 'zoom' || c.type === 'rotate') this.inputSeq = this.seq; }
         if (c.type === 'query' || c.type === 'queryRendered') this.tilePool?.wake(); // (#824)
+        if (states) {
+            if (!this.heldStates.size) queueMicrotask(() => this.sendStates());
+            this.heldStates.set(c.source, c);
+        } else this.pass(c, transfer);
+    }
+    private pass(c: Command, transfer?: Transferable[]) {
         if (!this.ready) this.queue.push([c, transfer]); else if (this.batched) this.batched.push(c); else this.deliver(c, transfer);
+    }
+    /** The changes of feature state of this task that are not sent yet, one command for each source (#5381). */
+    private heldStates = new globalThis.Map<string, Extract<Command, {type: 'featureState'}>>();
+    private sendStates() {
+        if (!this.heldStates.size) return;
+        const held = [...this.heldStates.values()];
+        this.heldStates.clear();
+        if (!this.removed) for (const c of held) this.pass(c);
     }
     /** Sends a command. A value that structured clone refuses (a Vue reactive proxy, #242) is sent as a JSON copy. */
     private deliver(c: Command, transfer?: Transferable[]) {
@@ -1148,7 +1165,12 @@ export class Map {
         if (c.type === 'ease') c = {...c, at: Date.now()};
         try { this.send(c, transfer); } catch (e) {
             try { if ((e as Error).name !== 'DataCloneError') throw e; this.send(plain(c), transfer); }
-            catch (error) { this.notCopied(c, e, error); }
+            catch (error) {
+                // (One state that cannot be copied does not take the other states of its task with it.)
+                const keys = c.type === 'featureState' ? Object.keys(c.states) : [];
+                if (c.type === 'featureState' && !c.replace && keys.length > 1) for (const k of keys) this.deliver({...c, states: {[k]: c.states[k]}});
+                else this.notCopied(c, e, error);
+            }
         }
     }
     private notCopied(c: Command, e: unknown, cause: unknown) {
@@ -2306,10 +2328,10 @@ export class Map {
     private warnedTextId = false;
     /** Sends the states of the features in `keys` that changed; `null` for a feature that has no state any more. */
     private sendFeatureState(source: string, keys: string[]) {
-        const states = this.featureStates[source], diff: Record<string, Record<string, unknown> | null> = {};
+        const states = this.featureStates[source], held = this.heldStates.get(source)?.states, diff = held ?? {};
         for (const k of keys) diff[k] = states[k] ?? null;
         this.uncoverSoon();
-        if (keys.length) this.post({type: 'featureState', source, states: diff});
+        if (keys.length && !held) this.post({type: 'featureState', source, states: diff});
         return this;
     }
     // The animations of the main entry (#1870; `animations`, `live` and `follow` of the description in host.ts). The compat entry does not have them.
@@ -2405,8 +2427,10 @@ export class Map {
         const states = this.featureStates[target.source];
         if (!states) return this;
         const prefix = `${target.sourceLayer ?? ''}|`, changed: string[] = [];
-        for (const k of Object.keys(states)) {
-            if (target.id !== undefined ? k !== prefix + target.id : target.sourceLayer !== undefined && !k.startsWith(prefix)) continue;
+        // (With an id, only that key is read: a loop over a large selection must not walk all the states in each call.)
+        const one = prefix + target.id;
+        for (const k of target.id === undefined ? Object.keys(states) : Object.hasOwn(states, one) ? [one] : []) {
+            if (target.id === undefined && target.sourceLayer !== undefined && !k.startsWith(prefix)) continue;
             changed.push(k);
             if (key !== undefined && target.id !== undefined) states[k] = {...states[k]}, delete states[k][key]; else delete states[k];
         }
@@ -3066,12 +3090,14 @@ export class Map {
         // The buildings of all the fill-extrusion layers come from the nearest to the farthest, as in MapLibre GL JS: one that
         // stands behind a building of a lower layer comes after it.
         const features = (all: FoundFeature[]): RenderedFeature[] => {
-            const found = all.filter(f => this.getLayer(f.layer!)), at = new globalThis.Map(found.map(f => [f, order.get(f.layer!)!])), tall = found.filter(f => f.depth).sort((a, b) => a.depth! - b.depth!);
+            // (Each layer is looked up one time: a rectangle can find thousands of features.)
+            const now = new globalThis.Map([...new Set(all.map(f => f.layer!))].map(id => [id, this.getLayer(id)]));
+            const found = all.filter(f => now.get(f.layer!)), tall = found.filter(f => f.depth).sort((a, b) => a.depth! - b.depth!), moved = new globalThis.Map<FoundFeature, number>(), at = (f: FoundFeature) => moved.get(f) ?? order.get(f.layer!)!;
             let low = Infinity;
-            for (const f of tall) at.set(f, low = Math.min(low, at.get(f)!));
-            return [...tall, ...found.filter(f => !f.depth).reverse()].sort((a, b) => at.get(b)! - at.get(a)!).map(f => ({
+            for (const f of tall) moved.set(f, low = Math.min(low, at(f)));
+            return [...tall, ...found.filter(f => !f.depth).reverse()].sort((a, b) => at(b) - at(a)).map(f => ({
                 type: 'Feature', id: f.id, geometry: f.geometry!, properties: f.properties, source: f.source, sourceLayer: f.sourceLayer || undefined,
-                layer: this.getLayer(f.layer!), state: f.id === undefined ? {} : this.getFeatureState({source: f.source, sourceLayer: f.sourceLayer || undefined, id: f.id}),
+                layer: now.get(f.layer!), state: f.id === undefined ? {} : this.getFeatureState({source: f.source, sourceLayer: f.sourceLayer || undefined, id: f.id}),
             }));
         };
         return {box, sets, features};

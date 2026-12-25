@@ -196,6 +196,7 @@ export default async function events({page, mode, workerCan}) {
         const read = rebuilds - edit, readMs = Math.round(performance.now() - asked);
         // The page sends only the features that changed: with 10,000 states, one call sends one state.
         for (let i = 0; i < 10000; i++) m.setFeatureState({source: 'omt', sourceLayer: 'building', id: 100000 + i}, {hover: true});
+        await wait(0); // (the calls of one task go together, #5381)
         const sent = [];
         MessagePort.prototype.postMessage = function (message, ...rest) { if (message?.type === 'featureState') sent.push(JSON.stringify(message.states).length); return post.call(this, message, ...rest); };
         m.setFeatureState(f, {hover: false});
@@ -220,6 +221,34 @@ export default async function events({page, mode, workerCan}) {
     }, mode);
     check(`[${mode}] setFeatureState with a text id on a vector source warns once`, fs.warned.length === 1 && fs.warned[0].startsWith('[map-jr-gl] E294 https://map-jr.org/e/294 source="omt" id="'), JSON.stringify(fs.warned));
     check(`[${mode}] feature state is set, merged and removed, and the map is idle after a state that no layer reads`, fs.both.hover === true && fs.both.picked === 1 && !('hover' in fs.one) && fs.one.picked === 1 && Object.keys(fs.none).length === 0 && fs.idle, JSON.stringify(fs));
+    // The calls of one task send one command for each source, and a query right after them sees the new state (#5381). The
+    // radius of the points is 0 without the state, so the tile worker finds a point 10 px away only when it has the state.
+    const many = await page.evaluate(async () => {
+        const m = window.map, s = 'fs-many', c = m.getCenter(), at = m.project(c), posts = [];
+        const data = {type: 'FeatureCollection', features: Array.from({length: 500}, (_, id) => ({type: 'Feature', id: id + 1, properties: {}, geometry: {type: 'Point', coordinates: [c.lng, c.lat]}}))};
+        m.addSource(s, {type: 'geojson', data}); m.addSource(s + '2', {type: 'geojson', data});
+        m.addLayer({id: s, type: 'circle', source: s, paint: {'circle-radius': ['case', ['boolean', ['feature-state', 'on'], false], 20, 0]}});
+        await new Promise(r => m.once('idle', r));
+        const was = [Worker.prototype, MessagePort.prototype].map(p => [p, p.postMessage]);
+        for (const [p, post] of was) p.postMessage = function (c, ...rest) { if (c?.type === 'featureState') posts.push([this, c.source, Object.keys(c.states).length]); return post.call(this, c, ...rest); };
+        const ask = () => m.queryFeatures({x: at.x + 10, y: at.y}, {layers: [s]});
+        for (let id = 1; id <= 500; id++) for (const source of [s, s + '2']) m.setFeatureState({source, id}, {on: true, id});
+        const found = await ask();
+        for (let id = 1; id <= 499; id++) m.removeFeatureState({source: s, id});
+        const left = await ask();
+        // (A state that cannot be copied is reported, and the others of its task arrive.)
+        let error = ''; m.once('error', e => error = e.error.message);
+        const bad = {on: () => {}}; bad.self = bad; // (neither a structured clone nor JSON takes it)
+        m.setFeatureState({source: s, id: 1}, bad); m.setFeatureState({source: s, id: 2}, {on: true});
+        const rest = await ask();
+        for (const [p, post] of was) p.postMessage = post;
+        const to = posts[0]?.[0], first = posts.filter(p => p[0] === to).slice(0, 3).map(p => p.slice(1));
+        m.removeLayer(s); m.removeSource(s); m.removeSource(s + '2');
+        return {first, found: found.length, state: found.every(f => f.state.on && f.state.id === f.id), left: left.map(f => f.id), rest: rest.map(f => f.id).sort(), error};
+    });
+    check(`[${mode}] the setFeatureState and removeFeatureState calls of one task send one command for each source, and a query right after sees them (#5381)`,
+        JSON.stringify(many.first) === '[["fs-many",500],["fs-many2",500],["fs-many",499]]' && many.found === 500 && many.state && many.left.join() === '500', JSON.stringify(many));
+    check(`[${mode}] a feature state that cannot be copied does not stop the other states of its task (#5381)`, many.rest.join() === '2,500' && /E242/.test(many.error), JSON.stringify(many));
     // A GeoJSON feature with the id '12' has the id 12 (#528). The string and the number name the same feature state, as
     // in MapLibre GL JS 6.17.0, and '012' is another id there and here (#753).
     const digitId = await page.evaluate(async () => {
