@@ -505,6 +505,9 @@ const float PAT = 1.0;
 const float PAT = 0.0;
 #endif
 uniform vec4 u_roof; uniform float u_rh; uniform vec3 u_hb; uniform vec4 u_color; uniform vec3 u_lightPos; uniform vec3 u_lightGlobe; uniform vec3 u_lightColor; uniform vec3 u_lightAmbient; uniform vec3 u_lightMin; uniform float u_lightIntensity; uniform float u_gradient;
+#ifdef AO
+uniform vec2 u_ao; out vec3 v_direct; out float v_up;
+#endif
 void main() {
 #ifdef WALLS
   // (Four vertices a wall, with no attribute: the wall is two texels of u_walls, see WALL in tile.ts.)
@@ -566,12 +569,21 @@ void main() {
   // On 3D terrain the whole polygon stands on the ground at its centroid, and a base of 0 reaches 10 m lower, so that
   // the walls go into a slope (as in MapLibre GL JS). On the globe the sphere hides a point behind it (horizonSide3).
   float h = z + ground(a_centroid / ${EXTENT}.0) - (u_exag != 0.0 && !roof && t < 0.5 && z <= 0.0 ? 10.0 : 0.0);
+#ifdef AO
+  // The ambient occlusion of the walls: the color without the ambient light, and the height above the ground at this
+  // vertex as a part of the radius (u_ao.y).
+  v_direct = clamp(rgb * direct, u_lightMin, vec3(1.0));
+  v_up = roof ? 1.0 : (h - ground(a_v.xy / ${EXTENT}.0)) / u_ao.y;
+#endif
   v_side = horizonSide3(a_v.xy, h);
   gl_Position = toClip3D(a_v.xy, h);
 }`, `
 in vec4 v_color; in float v_side; out vec4 o;
 #ifdef PATTERN
 in vec2 v_p; ${PATTERN_GLSL}
+#endif
+#ifdef AO
+uniform vec2 u_ao; in vec3 v_direct; in float v_up;
 #endif
 // (Buildings are not cut at the edge of the tile, as in MapLibre GL JS. The piece of a building in the buffer of a tile
 // overlaps the piece of the next tile, so where the two pieces stand at different heights on 3D terrain (see the centroid
@@ -582,10 +594,15 @@ void main() {
 #ifdef GLOBE
   if (v_side < 0.0) discard;
 #endif
+  vec3 rgb = v_color.rgb;
+#ifdef AO
+  float low = 1.0 - clamp(v_up, 0.0, 1.0);
+  rgb = mix(rgb, v_direct, u_ao.x * low * sqrt(low));
+#endif
 #ifdef PATTERN
-  o = tile(v_p) * vec4(v_color.rgb, 1.0) * v_color.a;
+  o = tile(v_p) * vec4(rgb, 1.0) * v_color.a;
 #else
-  o = vec4(v_color.rgb * v_color.a, v_color.a);
+  o = vec4(rgb * v_color.a, v_color.a);
 #endif
 }`],
 
@@ -737,12 +754,14 @@ void main() {
 }`],
 };
 
+/** The programs that draw the buildings. */
+type ExtrusionProgram = 'extrusion' | 'extrusionWalls' | 'extrusionPattern';
 /**
  * The name of a program: a built-in one, `terrain`, which the part for elevation data adds (see terrain.ts), `halo`,
  * the atmosphere of the globe, which the renderer adds from the part of the globe (see `linkGlobe`), `space` and `stars`,
  * the space around it, which it adds from the part `space` (see space.ts), `sky` and `fog` of the part `sky` (see sky.ts), or one of the layer types that the part `layers` adds (see layers-more.ts).
  */
-type ProgramName = keyof typeof BUILTIN | 'glyphRow' | 'lineStep' | 'linePattern' | 'patternOne' | 'extrusionPattern' | 'extrusionWalls' | 'sphere' | 'sky' | 'fog' | 'terrain' | 'halo' | 'space' | 'stars' | 'heat' | 'heatColor' | 'hillshade' | 'color-relief' | 'debug';
+type ProgramName = keyof typeof BUILTIN | 'glyphRow' | 'lineStep' | 'linePattern' | 'patternOne' | 'extrusionPattern' | 'extrusionWalls' | `${ExtrusionProgram}Ao` | 'sphere' | 'sky' | 'fog' | 'terrain' | 'halo' | 'space' | 'stars' | 'heat' | 'heatColor' | 'hillshade' | 'color-relief' | 'debug';
 /**
  * The second order of a frame on the globe (see `groundFrame` in placement.ts) at the point (u, v) of a symbol: for
  * x on the screen with k = 0, for y with k = 1. Without it (Mercator, a frame of four numbers, no frame) it is 0.
@@ -770,6 +789,8 @@ SHADERS.patternOne = ['#define ONE\n' + SHADERS.pattern[0], '#define ONE\n' + SH
 // Instances were slower: WebGL has no first instance, and on an Apple M4 each range of cells then cost more than its draw.)
 SHADERS.extrusionWalls = ['#define WALLS\n' + SHADERS.extrusion[0], SHADERS.extrusion[1]];
 SHADERS.extrusionPattern = ['#define PATTERN\n' + SHADERS.extrusion[0], '#define PATTERN\n' + SHADERS.extrusion[1]];
+// (A layer with ambient occlusion on its walls has programs of its own, so that other buildings do not pay for it.)
+for (const n of ['extrusion', 'extrusionWalls', 'extrusionPattern'] as const) SHADERS[`${n}Ao`] = SHADERS[n]!.map(s => '#define AO\n' + s);
 // (The depth of the sphere of the globe for the '3d' custom layers, at the depth of the buildings: see `sphereDepth`.)
 SHADERS.sphere = [`${VS_COMMON}
 layout(location=0) in vec2 a_pos; void main() { gl_Position = toClip3D(a_pos, 0.0); }`, `out vec4 o; void main() { o = vec4(0.0); }`];
@@ -846,7 +867,13 @@ interface Uniform extends WebGLUniformLocation { x?: number; y?: number; z?: num
 export type Uniforms = Record<string, Uniform | undefined>;
 interface Program { prog: WebGLProgram; u: Uniforms; shaders?: WebGLShader[]; /** The globe variant: the frame whose globe it has. */ frame?: number }
 /** The programs that have a globe variant (see `GLOBE_GLSL`). */
-const GLOBE_PROGRAMS = new Set(['grid', 'sphere', 'fog', 'fill', 'pattern', 'patternOne', 'edge', 'line', 'lineStep', 'linePattern', 'circle', 'heat', 'raster', 'hillshade', 'color-relief', 'icon', 'extrusion', 'extrusionPattern', 'extrusionWalls', 'terrain']);
+const GLOBE_PROGRAMS = new Set(['grid', 'sphere', 'fog', 'fill', 'pattern', 'patternOne', 'edge', 'line', 'lineStep', 'linePattern', 'circle', 'heat', 'raster', 'hillshade', 'color-relief', 'icon', 'extrusion', 'extrusionPattern', 'extrusionWalls', 'extrusionAo', 'extrusionPatternAo', 'extrusionWallsAo', 'terrain']);
+/** The intensity and the radius of the ambient occlusion on the walls of a layer, or null when it draws none. */
+const wallOcclusion = (L: CompiledLayer, zoom: number): [number, number] | null => {
+    if (L.type !== 'fill-extrusion') return null;
+    const a = L.p.occlusion.eval(zoom), r = L.p.occlusionRadius.eval(zoom);
+    return a > 0 && r > 0 ? [a, r] : null;
+};
 /** Floats for one corner of an icon: see `a_v` and `a_d` of the `icon` program. */
 const ICON_VERTEX = 7;
 interface IconBuffers {
@@ -1181,13 +1208,14 @@ export class GLRenderer {
         if (s.layers !== this.linkedFor) {
             this.linkedFor = s.layers;
             for (const L of s.layers) {
-                for (const n of PROGRAMS_OF[L.type] ?? []) this.start(n);
-                if ((L.type === 'fill' || L.type === 'background' || L.type === 'fill-extrusion') && (L.p.pattern?.dd || L.p.pattern?.eval(s.tr.zoom) != null)) this.start(L.type === 'fill-extrusion' ? 'extrusionPattern' : L.p.pattern.dd ? 'pattern' : 'patternOne');
+                const ao = wallOcclusion(L, s.tr.zoom) ? 'Ao' : '';
+                for (const n of PROGRAMS_OF[L.type] ?? []) this.start(n + ao as ProgramName);
+                if ((L.type === 'fill' || L.type === 'background' || L.type === 'fill-extrusion') && (L.p.pattern?.dd || L.p.pattern?.eval(s.tr.zoom) != null)) this.start(L.type === 'fill-extrusion' ? `extrusionPattern${ao}` : L.p.pattern.dd ? 'pattern' : 'patternOne');
             }
         }
         // (0x91B1 is COMPLETION_STATUS_KHR, which does not wait for the compile.)
         this.linkedAll ||= this.parallel && Object.values(this.programs).every(p => !p.shaders || this.gl.getProgramParameter(p.prog, 0x91B1));
-        for (const n in SHADERS) if ((this.linkedAll || this.parallel && !(n in BUILTIN) && n !== 'sky' && n !== 'fog') && !['lineStep', 'linePattern', 'patternOne', 'extrusionPattern', 'extrusionWalls', 'sphere', 'glyphRow', s.sky ? '' : 'sky', s.sky && s.sky['fog-ground-blend'] !== 1 ? '' : 'fog'].includes(n)) this.start(n as ProgramName);
+        for (const n in SHADERS) if ((this.linkedAll || this.parallel && !(n in BUILTIN) && n !== 'sky' && n !== 'fog') && !n.endsWith('Ao') && !['lineStep', 'linePattern', 'patternOne', 'extrusionPattern', 'extrusionWalls', 'sphere', 'glyphRow', s.sky ? '' : 'sky', s.sky && s.sky['fog-ground-blend'] !== 1 ? '' : 'fog'].includes(n)) this.start(n as ProgramName);
         // (A map whose style has the globe and that shows Mercator at this zoom: the variants are linked when it zooms out.)
         if (this.linkedAll && s.tr.globe) this.linkGlobe(s.tr.globe);
     }
@@ -2059,7 +2087,7 @@ export class GLRenderer {
             // (The walls of a layer have a program of their own, which gets the uniforms of the layer too.)
             let first = true, second = true;
             // Buildings are the one layer that needs depth sorting; everything else is painted back to front.
-            const extrude = L.type === 'fill-extrusion', pending: (() => void)[] = [], hb = extrude ? [L.p.height, L.p.base].map(q => q.dd ? 0 : Math.max(0, q.eval(zoom))) : [];
+            const extrude = L.type === 'fill-extrusion', pending: (() => void)[] = [], ao = wallOcclusion(L, zoom), hb = extrude ? [L.p.height, L.p.base].map(q => q.dd ? 0 : Math.max(0, q.eval(zoom))) : [];
             // (The images of a line or an extrusion layer whose pattern does not depend on the feature, as a table of one; see `patTable`.)
             let patOne: string[] | undefined;
             let dashes: number[] | null | undefined;
@@ -2093,7 +2121,8 @@ export class GLRenderer {
                 if (ranges && !ranges.length) { const of = (outside ??= new Map()).get(it); if (of) of.add(b); else outside.set(it, new Set([b])); continue; }
                 // (A tile that was built before its line got a pattern or dashes is built again. Until then its line is plain.)
                 const pat = (b.type === 'line' || extrude) && !b.thin && !!(L.p.pattern.dd || L.p.pattern.eval(zoom));
-                const program: ProgramName = b.wall ? 'extrusionWalls' : b.type === 'extrusion' ? pat ? 'extrusionPattern' : 'extrusion' : b.type !== 'line' ? b.type : pat ? 'linePattern' : L.steps ? 'lineStep' : 'line', u = use(program);
+                const building = b.wall ? 'extrusionWalls' : pat ? 'extrusionPattern' : 'extrusion';
+                const program: ProgramName = b.type === 'extrusion' ? ao ? `${building}Ao` : building : b.type !== 'line' ? b.type : pat ? 'linePattern' : L.steps ? 'lineStep' : 'line', u = use(program);
                 if (extrude || b.type === 'circle' && s.terrain || raised === 'ground') this.bindDem(u, s.terrain ? s.terrain.dem(it.id) : null, s.terrain?.exaggeration ?? 0, s.terrain ? s.tr.elevation : 0);
                 if (b.wall ? second : first || u !== ready) {
                     if (b.wall) { second = false; this.setInt(u.u_walls, 5); } else { first = false; ready = u; }
@@ -2122,6 +2151,7 @@ export class GLRenderer {
                         this.set(u.u_lightAmbient, ambient(0), ambient(1), ambient(2));
                         this.set(u.u_lightMin, low(0), low(1), low(2));
                         this.set(u.u_lightIntensity, strength);
+                        if (ao) this.set(u.u_ao, ao[0], ao[1]);
                         this.set(u.u_gradient, L.p.gradient.eval(zoom) === false ? 0 : 1);
                         const base = L.p.color.dd ? [1, 1, 1, 1] : L.p.color.eval(zoom);
                         this.set(u.u_color, base[0] * base[3], base[1] * base[3], base[2] * base[3], L.p.opacity.eval(zoom));
