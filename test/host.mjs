@@ -6,7 +6,7 @@ import {trackMoves} from './worker-moves.mjs';
 import {readdirSync, existsSync} from 'node:fs';
 import {PNG} from 'pngjs';
 import pixelmatch from 'pixelmatch';
-import {halvesPNG, sdfSheetPNG, solidPNG} from './png.mjs';
+import {halvesPNG, rgbaPNG, sdfSheetPNG, solidPNG} from './png.mjs';
 import {workerExportNames} from '../scripts/worker-exports.mjs';
 
 const browser = await launch();
@@ -4193,6 +4193,52 @@ for (const renderer of renderers) {
             check(followTerrainName, centered(followTerrain.absolute) && still(followTerrain.absolute) && centered(followTerrain.ground) && still(followTerrain.ground)
                 && followTerrain.absolute.landed === 1000 && followTerrain.below.height > 900, JSON.stringify(followTerrain));
         }
+        // A center that goes up a slope of 3D terrain (#5415). The ground rises by 20,000 m for each degree to the west,
+        // and the camera looks west, up the slope. The way is inside one elevation tile, which is there at the first `idle`.
+        // (The tiles are made here and not in the page: a canvas of the page waits for the GPU, which the frames of the map keep
+        // busy for up to a minute with WebGL in software.)
+        const groundAt = lng => Math.max(0, Math.min(6000, (0.35 - lng) * 20000)), slopes = new Map();
+        await page.route(/\/t5415\//, route => {
+            const x = +route.request().url().match(/\/(\d+)\/\d+$/)[1];
+            if (!slopes.has(x)) slopes.set(x, rgbaPNG(256, 256, i => { const v = groundAt((x + (i + 0.5) / 256) / 4096 * 360 - 180) + 32768; return [v >> 8, v & 255, Math.floor(v % 1 * 256), 255]; }));
+            return route.fulfill({contentType: 'image/png', body: slopes.get(x)});
+        });
+        const slopeMap = `((t, renderer, el, extra) => {
+            const ground = ${groundAt};
+            const host = t.lib.createMap(el, {style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [location.origin + '/t5415/{z}/{x}/{y}'], encoding: 'terrarium', tileSize: 256, minzoom: 12, maxzoom: 12}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#cdb'}}]},
+                terrain: {source: 'dem'}, initialView: {center: [0.26, 0.04], zoom: 13.5, pitch: 75, bearing: -90}, maxPitch: 85, renderer, attribution: false, ...extra});
+            // The view, the height of the center, the ground there, and the meters from the camera down to the ground under it.
+            const camera = () => {
+                const {center: [lng, lat], zoom, pitch} = host.state.get().view, height = host._map.getCenterElevation(), p = pitch * Math.PI / 180;
+                const far = 200 / 2 / Math.tan(36.87 * Math.PI / 360) * 40075016.686 * Math.cos(lat * Math.PI / 180) / 512 / 2 ** zoom;
+                return {lng: +lng.toFixed(3), zoom: +zoom.toFixed(3), pitch: +pitch.toFixed(2), height: Math.round(height), ground: Math.round(ground(lng)), above: Math.round(height + far * Math.cos(p) - ground(lng + far * Math.sin(p) / 111320))};
+            };
+            // Waits for the next frame of the map, up to 2 s.
+            const drawn = () => new Promise(r => { const off = host.listen('render', () => { clearTimeout(timer); off(); r(); }), timer = setTimeout(() => { off(); r(); }, 2000); });
+            return {host, camera, drawn};
+        })`;
+        const climb = await page.evaluate(async ([renderer, make]) => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const {host, camera, drawn} = (0, eval)(make)(t, renderer, el, {});
+            try {
+                await t.idle(host);
+                const out = {start: camera(), low: Infinity, gaps: 0};
+                // (Each step waits for a frame of the map, so that a slow runner takes smaller steps in the time of a report.)
+                for (let i = 1, at = performance.now(); i <= 40; i++) {
+                    host.moveTo({center: [0.26 - i * 0.002, 0.04]});
+                    await drawn();
+                    const c = camera(), now = performance.now();
+                    if (c.above < out.low) { out.low = c.above; out.lowest = c; }
+                    out.gaps = Math.max(out.gaps, Math.round(now - at)); at = now;
+                }
+                await new Promise(r => setTimeout(r, 300));
+                await t.idle(host);
+                return {...out, end: camera()};
+            } finally { host.destroy(); el.remove(); }
+        }, [renderer, slopeMap]).catch(e => ({error: String(e)}));
+        await checkDecoding(page, `[${renderer}] 3D terrain: with a moveTo in each frame up a slope, the center has the height of the ground and the camera stays above it (#5415)`,
+            climb.start?.height === 1800 && climb.low > 300 && Math.abs(climb.end.height - climb.end.ground) < 25 && climb.end.zoom === 13.5, JSON.stringify(climb));
+
         // A finished block of a trail with heights keeps the top of a straight climb (#4694): at zoom 9 and pitch 60, a red trail
         // whose 600 past positions go east in a straight line up to 20,000 m and down again reaches far above a green line on
         // the ground at the same latitude. The top is the middle of the second block of 256 positions, whose ends are at about
