@@ -6052,8 +6052,10 @@ for (const renderer of renderers) {
         // the drawings since its last frame took less than the budget, so one drawing can start under the budget and end
         // over it. Each drawing of a variant takes at least 3 ms here, more than the budget, so a frame of the map draws
         // one variant, however fast the machine is. The drawings are counted between two callbacks of requestAnimationFrame
-        // of the check. (A count of up to 2 passes: the callback of the check and that of the map share a frame in either
-        // order, so one interval of the check can hold the drawings of two frames of the map.) Several drawings in one task
+        // of the check. (The callback of the check and that of the map share a frame in either order, so one interval of the
+        // check can hold the drawings of two frames of the map. When no frame comes for 200 ms, a timer of the map starts the
+        // budget again, and WebGL in software can take 500 ms for a frame, so an interval may have one drawing more for each
+        // 200 ms from its start to its last drawing; #5431.) Several drawings in one task
         // are allowed: a fast drawing leaves room in the budget. Before, the variants were drawn as they loaded, many
         // between two frames.
         const burst = await page.evaluate(async () => {
@@ -6062,13 +6064,13 @@ for (const renderer of renderers) {
             const style = {...t.style, sources: {...t.style.sources, burst: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
                 layers: [...t.style.layers, {id: 'burst', type: 'symbol', source: 'burst', layout: {'icon-image': 'burst', 'icon-allow-overlap': true, 'icon-ignore-placement': true}}]};
             const frames = [], proto = CanvasRenderingContext2D.prototype, draw = proto.drawImage;
-            let frame = null, counting = true;
-            const tick = () => { frame = null; if (counting) requestAnimationFrame(tick); };
+            let frame = null, from = performance.now(), counting = true;
+            const tick = () => { frame = null; from = performance.now(); if (counting) requestAnimationFrame(tick); };
             requestAnimationFrame(tick);
             proto.drawImage = function (image, ...rest) {
                 if (String(image?.src).includes('burst-4541')) {
-                    if (!frame) frames.push(frame = {n: 0});
-                    frame.n++;
+                    if (!frame) frames.push(frame = {n: 0, ms: 0});
+                    frame.n++; frame.ms = Math.round(performance.now() - from);
                     for (const end = performance.now() + 3; performance.now() < end;);
                 }
                 return draw.call(this, image, ...rest);
@@ -6081,10 +6083,10 @@ for (const renderer of renderers) {
                 const {images: _, ...rest} = t.spec;
                 t.host.update(t.spec = {...rest, style: t.style});
             }
-            return frames.map(x => x.n);
+            return frames;
         });
         check(`[${renderer}] variants of a template that load at once are drawn within a budget of time per frame (#4541)`,
-            burst.reduce((sum, n) => sum + n, 0) === 24 && Math.max(...burst) <= 2, JSON.stringify(burst));
+            burst.reduce((sum, x) => sum + x.n, 0) === 24 && burst.every(x => x.n <= 2 + Math.floor(x.ms / 200)), JSON.stringify(burst.map(x => [x.n, x.ms])));
 
         // #4980: `idle` waits for the variants that load or wait for a later frame to be drawn. Each drawing takes
         // 150 ms here, as a frame of WebGL in software can, so the map had the time to report `idle` between two of them.
