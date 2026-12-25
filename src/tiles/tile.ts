@@ -1,5 +1,6 @@
-import earcut from 'earcut';
 import * as earcutModule from 'earcut';
+// (The type is written out: the declarations of the package would otherwise import earcut, which an app does not have, #5347.)
+const earcut: (data: ArrayLike<number>, holes?: ArrayLike<number> | null, dimensions?: number) => number[] = earcutModule.default;
 // The steps that the last call of the patched earcut left over (patches/earcut.patch); the types of earcut do not have it.
 const stepsLeft = (earcutModule as unknown as {stepsLeft: () => number}).stepsLeft;
 
