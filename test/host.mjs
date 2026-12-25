@@ -3881,6 +3881,32 @@ for (const renderer of renderers) {
                 && out.center[0] === 0 && out.center[1] === 0 && JSON.stringify(out.moved) === '[1]';
             check(name, ok, JSON.stringify({...out, drags: d.map(e => e.phase + ':' + e.lngLat.map(v => v.toFixed(2)))}));
         }
+        // When the query of the press takes more than 300 ms, the drag starts on the feature that `state.hover` has at the point of the
+        // press (#5419). The press of a finger has no hover before it, and the map pans.
+        {
+            await page.evaluate(async renderer => {
+                const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:1000'}));
+                const c = window.lateCheck = {drags: [], el};
+                c.host = t.lib.createMap(el, {renderer, attribution: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 3},
+                    sources: {d: {type: 'geojson'}}, data: {d: {type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}, layers: [{id: 'dot', type: 'circle', source: 'd', paint: {'circle-radius': 40}}],
+                    interactiveLayers: [{layer: 'dot', draggable: true}], onFeatureDrag: e => c.drags.push(e.phase + e.id)});
+                await t.idle(c.host);
+                const map = c.host._map, ask = map.pressFeatures;
+                map.pressFeatures = point => ask(point).then(found => new Promise(r => setTimeout(r, 500, found)));
+            }, renderer);
+            const out = {};
+            await page.mouse.move(300, 200);
+            await page.waitForFunction(() => window.lateCheck.host.state.get().hover.length === 1, null, {timeout: 10000}).catch(() => {});
+            await page.mouse.down(); await page.waitForTimeout(700); await page.mouse.move(400, 200, {steps: 5}); await page.waitForTimeout(100); await page.mouse.up(); await page.waitForTimeout(300);
+            out.rested = await page.evaluate(() => { const c = window.lateCheck; return {drags: c.drags.splice(0), lng: c.host.state.get().view.center[0]}; });
+            await page.evaluate(() => { const c = window.lateCheck.el.querySelector('canvas'); c.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, pointerId: 31, pointerType: 'touch', button: 0, buttons: 1, clientX: 280, clientY: 200})); });
+            await page.waitForTimeout(700);
+            await page.evaluate(() => { const c = window.lateCheck.el.querySelector('canvas'); for (const [type, x] of [['pointermove', 330], ['pointermove', 380], ['pointerup', 380]]) c.dispatchEvent(new PointerEvent(type, {bubbles: true, pointerId: 31, pointerType: 'touch', button: type === 'pointerup' ? 0 : -1, buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: 200})); });
+            await page.waitForTimeout(500);
+            out.moved = await page.evaluate(() => { const c = window.lateCheck, r = {drags: c.drags, lng: c.host.state.get().view.center[0]}; c.host.destroy(); c.el.remove(); return r; });
+            check(`[${renderer}] a drag starts on the feature of state.hover when the query of the press takes more than 300 ms (#5419)`,
+                out.rested.drags[0] === 'start1' && out.rested.drags.at(-1) === 'end1' && out.rested.lng === 0 && !out.moved.drags.length && out.moved.lng < -1, JSON.stringify(out));
+        }
         // A move that waits for its frame reaches onFeatureDrag before `end` (#4981): in WebKit on Linux all the moves of a drag can arrive
         // before one frame. The events go out in one task here, so no frame comes between the moves and the release.
         {

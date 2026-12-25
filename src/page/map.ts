@@ -1511,6 +1511,8 @@ export class Map {
     setCursor(cursor: string) { this.canvas.style.cursor = cursor; return this; }
     /** @internal Set by the main API: the features of `interactiveLayers` under a point, or nothing when there are none to ask for. */
     pressFeatures?: (point: {x: number; y: number}) => Promise<RenderedFeature[]> | undefined;
+    /** @internal Set by the main API: the features that the last query of `state.hover` found under a point, or nothing when it was for another point or view. */
+    hoverFeatures?: (point: {x: number; y: number}) => RenderedFeature[] | undefined;
     /**
      * Calls the listeners of the event `type` with `data` as the event, as in MapLibre GL JS. Controls and plugins use it for their own events.
      * (A subclass that sends an event later returns a promise for that moment: the default action of the map waits for it.)
@@ -1522,12 +1524,12 @@ export class Map {
         // A listener that throws does not stop the listeners after it: its error is an `error` event.
         const call = (extra?: object) => { if (list) for (const fn of [...list]) try { fn(Object.defineProperties({type, target: this}, {...Object.getOwnPropertyDescriptors(data), ...extra && Object.getOwnPropertyDescriptors(extra)})); } catch (error) { if (type === 'error') logError(error); else this.fire('error', {error}); } };
         // The main API gives a press the features under it (#4874). The query is asynchronous, so the listeners wait for it, up to 300 ms
-        // (as the compat entry does for a layer listener, #4879), and the press holds the drag until they are done. A late answer is empty.
+        // (as the compat entry does for a layer listener, #4879), and the press holds the drag until they are done. For a late answer, the features are those of `state.hover` there (#5419), or none.
         const press = this.pressFeatures;
         if (press && list?.length && data.point && (type === 'mousedown' || type === 'touchstart')) {
             const found = press(data.point as {x: number; y: number});
             if (!found) call({features: []});
-            else return Promise.race([found, new Promise<RenderedFeature[]>(r => setTimeout(r, 300, []))]).then(features => { if (!this.removed) call({features}); });
+            else return Promise.race([found, new Promise<RenderedFeature[]>(r => setTimeout(() => r(this.hoverFeatures?.(data.point as {x: number; y: number}) ?? []), 300))]).then(features => { if (!this.removed) call({features}); });
         } else call();
         // (A query that the removal of the map or the loss of the context rejects is not an error of the map.)
         if ((type === 'click' || type === 'mousemove') && this.layerListeners.length && data.point) this.dispatchLayerEvents(type, data).catch(error => this.removed || this.restarting || this.fire('error', {error}));
