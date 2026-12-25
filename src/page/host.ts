@@ -666,6 +666,10 @@ export interface MapState {
     pointer: PointerPosition | null;
     /** The thread that renders the map, or `undefined` until `loaded` is `true`. It changes from `'worker'` to `'main'` at the next `idle` when the map moves to the main thread after `load` (after a lost WebGL context, or when the worker stops drawing). */
     renderer: 'worker' | 'main' | undefined;
+    /**
+     * The zoom level at which a map with `view` matches the image from the server. It is `undefined` without an image, and with `initialView`, where the map starts at this zoom level.
+     */
+    firstViewZoom: number | undefined;
     /** The color scheme of the controls: `colorScheme` of the description, with `'auto'` resolved. */
     colorScheme: 'light' | 'dark';
     /** One entry for each source of the style and of `sources`, by id. */
@@ -1212,7 +1216,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     const options: MapOptions = {
         container, style: spec.style, center: first.center, zoom: first.zoom, bearing: first.bearing, pitch: first.pitch, roll: first.roll,
         // (A `view` from the state has `bounds` too: it is a view, and only `initialView` gives a box to fit.)
-        startPadding: spec.padding as PaddingInput | undefined, bounds: spec.view ? undefined : bounds as LngLatBoundsInput, fitBoundsOptions: {padding: fitPadding, maxZoom: fitMaxZoom}, renderer: spec.renderer, fontFamily: spec.fontFamily, interactive: spec.interactive !== false, ...gestureFlags(spec.interactive), antialias: spec.antialias, hash: spec.hash, nonce: spec.nonce, css: GLASS_CSS + LAST_CSS,
+        startPadding: spec.padding as PaddingInput | undefined, exactView: !!spec.view || undefined, bounds: spec.view ? undefined : bounds as LngLatBoundsInput, fitBoundsOptions: {padding: fitPadding, maxZoom: fitMaxZoom}, renderer: spec.renderer, fontFamily: spec.fontFamily, interactive: spec.interactive !== false, ...gestureFlags(spec.interactive), antialias: spec.antialias, hash: spec.hash, nonce: spec.nonce, css: GLASS_CSS + LAST_CSS,
         attributionControl: spec.attribution, minZoom: spec.minZoom, maxZoom: spec.maxZoom, maxPitch: spec.maxPitch, renderWorldCopies: spec.renderWorldCopies, loadingGrid: spec.loadingGrid ?? true, scaleFactor: spec.scaleFactor ?? undefined,
     };
     for (const k in options) if ((options as any)[k] === undefined) delete (options as any)[k];
@@ -1343,7 +1347,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // (The height of the container is read after a second, so that a container which gets its height a moment later gives no warning.)
     setTimeout(() => check(0, name), 1000);
     const viewOf = (): View => { const c = map.getCenter(), b = map.getBounds().toArray() as View['bounds']; return {center: [c.lng, c.lat], zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch(), roll: map.getRoll(), bounds: b}; };
-    const state = createStore<MapState>({loaded: false, idle: false, moving: false, view: viewOf(), hover: [], pointer: null, renderer: undefined, colorScheme: 'light', sources: {}});
+    const state = createStore<MapState>({loaded: false, idle: false, moving: false, view: viewOf(), hover: [], pointer: null, renderer: undefined, firstViewZoom: map.firstViewZoom, colorScheme: 'light', sources: {}});
     // `state.sources`: a source keeps its object while its `loaded` stays the same.
     map._sourcesChanged = () => {
         const was = state.get().sources, is: Record<string, SourceState> = {};
@@ -1453,7 +1457,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // `hoverState`: the feature that has the state `hover` from the map.
     let lit: {source: string; sourceLayer?: string; id: number | string} | undefined;
 
-    map.on('load', () => state.set({loaded: true, renderer: map.renderer}));
+    map.on('load', () => state.set({loaded: true, renderer: map.renderer, firstViewZoom: map.firstViewZoom}));
     // (The map can move from the worker to the main thread after `load`: the new engine reports `idle`; #1840.)
     map.on('idle', () => { early = false; state.set({idle: true, ...(state.get().moving && !map.isMoving() && {moving: false}), ...(state.get().loaded && {renderer: map.renderer})}); });
     // `early`: `moveTo` has sent an animation that the engine has not reported yet. The state says `moving` from the call (as
@@ -1480,7 +1484,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     map.on('movestart', () => { early = false; fresh = true; moved(true); });
     map.on('move', () => moved(true));
     map.on('moveend', () => { early = false; moved(false); });
-    map.on('resize', () => moved(state.get().moving));
+    map.on('resize', () => { if (!state.get().loaded) state.set({firstViewZoom: map.firstViewZoom}); moved(state.get().moving); });
     // The first view is reported once, after `createMap` has returned, unless a move has reported a view before (#1135).
     queueMicrotask(() => {
         if (!alive || reported.length) return;
