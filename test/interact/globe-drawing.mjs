@@ -7,13 +7,13 @@ import {check} from './setup.mjs';
  * gives the pixels of each that have the color `color` within 3 levels (`mjr`, `ml`), those that MapLibre GL JS has
  * and this library has not (`missing`), and those that differ by more than 2 levels (`off`). `only: 'mjr'` draws this library alone.
  */
-const pair = (page, mode, view) => page.evaluate(async ({mode, view: {width = 300, height = 300, color, only, sources = {}, layers, projection = 'vertical-perspective', ...options}}) => {
+const pair = (page, mode, view) => page.evaluate(async ({mode, view: {width = 300, height = 300, color, only, sources = {}, layers, projection = 'vertical-perspective', terrain, ...options}}) => {
     const draw = async lib => {
         const ml = lib === 'ml', mod = await import(ml ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
         if (ml) mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
         const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:fixed;left:0;top:0;width:${width}px;height:${height}px;z-index:1000;background:#fff`}));
         const map = new mod.Map({container: el, attributionControl: false, fadeDuration: 0, maxPitch: 85, pixelRatio: 1, ...ml ? {canvasContextAttributes: {preserveDrawingBuffer: true}} : {renderer: mode}, ...options,
-            style: {version: 8, projection: {type: projection}, sources: structuredClone(sources), layers: structuredClone(layers)}});
+            style: {version: 8, projection: {type: projection}, ...terrain && {terrain}, sources: structuredClone(sources), layers: structuredClone(layers)}});
         try {
             await new Promise((r, no) => { map.once('idle', r); setTimeout(() => no(new Error(`${lib}: no idle in 30 s`)), 30000); });
             const bmp = await createImageBitmap(ml ? map.getCanvas() : await map.toBlob()), c = Object.assign(document.createElement('canvas'), {width, height}).getContext('2d');
@@ -64,5 +64,16 @@ export default async function globeDrawing({page, mode}) {
         for (const [zoom, pitch, center] of [[4, 0, [180, 80]], [7, 0, [20, 40]], [7, 50, [20, 40]], [14.3, 60, [8.5417, 47.3769]], [16.3, 60, [8.5417, 47.3769]], [20.3, 60, [8.5417, 47.3769]]])
             gaps.push(await pair(page, mode, {center, zoom, pitch, maxZoom: 24, width: 800, height: 600, bearing: zoom * 7 % 50, only: 'mjr', sources: {w: world(14)}, layers: flat, color: green}));
         check(`[${mode}] vertical-perspective: a fill has no gaps between its tiles from zoom 4 to 20 (#5300)`, gaps.every(r => r.mjr === 480000), JSON.stringify(gaps));
+    }
+    // #5301: 3D terrain at the Dead Sea (-400 m) and at 3,000 m is drawn at a high zoom, with tiles of the level of the zoom.
+    {
+        const views = [], center = [35.5, 31.5], ground = [{id: 'bg', type: 'background', paint: {'background-color': '#cca'}}, {id: 'field', type: 'fill', source: 's', paint: {'fill-color': '#4a8f4a'}}];
+        for (const [height, zoom, pitch] of [[-400, 16, 60], [-400, 18, 0], [-400, 18, 60], [3000, 18, 60]]) {
+            // (Elevation tiles of one color: the height plus 32768, in the terrarium encoding.)
+            const dem = await page.evaluate(h => { const c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d'); g.fillStyle = `rgb(${h + 32768 >> 8}, ${h + 32768 & 255}, 0)`; g.fillRect(0, 0, 256, 256); return c.toDataURL(); }, height);
+            views.push(await pair(page, mode, {center, zoom, pitch, maxZoom: 24, terrain: {source: 'd', exaggeration: 1}, sources: {d: {type: 'raster-dem', tiles: [dem], encoding: 'terrarium', tileSize: 256, maxzoom: 14}, s: squareAt(center, 20 / 2 ** zoom)}, layers: ground, color: [0xcc, 0xcc, 0xaa]}));
+        }
+        check(`[${mode}] vertical-perspective: 3D terrain below sea level and far above it is drawn at zoom 16 to 18, as in MapLibre GL JS (#5301)`,
+            views.every(r => r.ml > 80000 && r.missing < 100 && r.off < 900), JSON.stringify(views));
     }
 }

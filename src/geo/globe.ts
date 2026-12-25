@@ -53,6 +53,8 @@ export interface GlobeFrame {
      */
     local?: {m: number[]; horizon: number[]; at: number[]; o: number[]; x: number; y: number};
 }
+/** The radius of the sphere of the horizon, in radii: sea level, or the ground at the center where that is lower (`globeSurfaceRadius` of MapLibre GL JS). */
+const seaLevel = (tr: Transform) => 1 + Math.min(tr.elevation, 0) / EARTH;
 const frames = new WeakMap<Transform, {key: number[]; f: GlobeFrame}>();
 
 /** The globe of a transform as it is now (kept until the camera, with its field of view, or the size changes). */
@@ -72,9 +74,11 @@ export function frame(tr: Transform): GlobeFrame {
     let cam: number[] = [0, 0, d / R];
     cam = turn(rot(0, tr.pitch * RAD), cam); cam = turn(rot(2, -tr.bearing * RAD), cam); cam[2] += lift;
     cam = turn(rot(0, -tr.lat * RAD), cam); cam = turn(rot(1, tr.lng * RAD), cam);
-    const len = Math.hypot(cam[0], cam[1], cam[2]);
-    // A point p of the sphere is on the near side when dot(p, cam / |cam|) is at least 1 / |cam| (the tangent points).
-    const m = mul(proj, view), horizon: GlobeFrame['horizon'] = [cam[0] / len, cam[1] / len, cam[2] / len, -1 / len];
+    const len = Math.hypot(cam[0], cam[1], cam[2]), low = seaLevel(tr);
+    // A point p of the sphere is on the near side when dot(p, cam / |cam|) is at least 1 / |cam| (the tangent points). With the
+    // center below sea level, the sphere goes through the center, as in MapLibre GL JS: the camera can be below the sea too, and
+    // all ground was behind the horizon there (#5301).
+    const m = mul(proj, view), horizon: GlobeFrame['horizon'] = [cam[0] / len, cam[1] / len, cam[2] / len, -low * low / len];
     // (From about zoom 11 the near plane is that of Mercator, a tenth of the distance to the map center (`depthRange`): a share
     // of the distance to the center of the sphere went past the map center there, and no building was drawn (#5224).)
     const near = Math.min(0.0005 * m[15], d / 5);
@@ -123,7 +127,7 @@ export const hidden = (tr: Transform, mx: number, my: number, slack = 0, lift = 
     if (lift <= 0) return side(tr, mx, my) < -slack;
     const c = frame(tr).cam, s = sphere(mx, my), k = 1 + lift / EARTH, d = [s[0] * k - c[0], s[1] * k - c[1], s[2] * k - c[2]];
     const t = Math.min(1, Math.max(0, -dot(c, d) / dot(d, d)));
-    return Math.hypot(c[0] + t * d[0], c[1] + t * d[1], c[2] + t * d[2]) < 1;
+    return Math.hypot(c[0] + t * d[0], c[1] + t * d[1], c[2] + t * d[2]) < seaLevel(tr);
 };
 
 /**
@@ -351,11 +355,12 @@ export function covering(tr: Transform, minzoom: number, maxzoom: number, tileSi
     const f = frame(tr), exact = tr.zoom + Math.log2(TILE_SIZE / tileSize), level = round ? Math.round : Math.floor;
     let out: (TileID & {near: number; want: number})[] = [];
     // The camera distance in radii, at which the tile of the zoom of the map is wanted.
-    const unit = tr.cameraDistance / f.radius, margin = 0.15, edge = [1 + 120 / tr.width, 1 + 120 / tr.height];
+    const unit = tr.cameraDistance / f.radius, up = 1 + tr.elevation / EARTH, margin = 0.15, edge = [1 + 120 / tr.width, 1 + 120 / tr.height];
     // The lowest and highest ground in view, in meters (the sphere of `frame` is at sea level).
     const [lo, hi] = tr.groundRange ?? [tr.elevation, tr.elevation], cl = Math.hypot(...f.cam);
     // (Ground above the camera has no place under the screen, so the highest one here is at most 0.7 of the way up to it.)
-    const heights = [...new Set([lo, tr.elevation, Math.min(hi, Math.max(tr.elevation, tr.elevation * 0.3 + (cl - 1) * EARTH * 0.7))])];
+    // (Where it is more than a third of the way up, a height between is needed too: the places move far from one to the next.)
+    const rise = Math.max(0, (cl - 1) * EARTH - tr.elevation), top = Math.max(0, Math.min(hi - tr.elevation, rise * 0.7)), heights = [...new Set([lo, tr.elevation, tr.elevation + (top > rise / 3 ? top / 2 : 0), tr.elevation + top])];
     // The point of the sphere under the camera, in Mercator units: the nearest point of a tile is its point nearest to this one.
     const under = [mercX(Math.atan2(f.cam[0], f.cam[2]) / RAD), mercY(clamp(Math.asin(f.cam[1] / cl) / RAD, -85.051129, 85.051129))];
     // The places under nine points of the screen: a tile that has one of them is in view, however large it is.
@@ -366,7 +371,7 @@ export function covering(tr: Transform, minzoom: number, maxzoom: number, tileSi
     // the center is in view at another place than ground at the height of the center (#5267).
     const cuts = heights.map(h => {
         const up = 1 + h / EARTH;
-        return [[...f.horizon.slice(0, 3), f.horizon[3] * up], ...[0, 1, 4, 5].map(k => {
+        return [[...f.horizon.slice(0, 3), -up / cl], ...[0, 1, 4, 5].map(k => {
             const v = [0, 1, 2, 3].map(i => (f.m[i * 4 + 3] + (k & 4 ? -1 : 1) * f.m[i * 4 + (k & 1)]) * (i < 3 ? up : 1)), l = Math.hypot(v[0], v[1], v[2]);
             return v.map(c => c / l);
         })];
@@ -405,7 +410,9 @@ export function covering(tr: Transform, minzoom: number, maxzoom: number, tileSi
         const lifts = [lo / EARTH, (1 + hi / EARTH) / Math.cos(PI / 2 ** (z + 1)) - 1], hull = [...pts, ...[0, 1, 2, 3, 4].map(i => sphere((x + i / 4) / n, (y < n / 2 ? y + 1 + 1 / 16 : y - 1 / 16) / n))];
         if (z > 1 && [0, 1, 2, 3].some(k => hull.every(p => lifts.every(l => { const c = clipOf(f, p, l); return (k & 2 ? c[k & 1] : -c[k & 1]) > c[2] * edge[k & 1]; }))) || !inView && !crosses(x, y, n)) return;
         const ux = under[0] - Math.floor(under[0] - x / n + 0.5 - 0.5 / n), nearest = sphere(clamp(ux, x / n, (x + 1) / n), clamp(under[1], y / n, (y + 1) / n));
-        const near = Math.min(...[...pts, nearest].map(p => Math.hypot(p[0] - f.cam[0], p[1] - f.cam[1], p[2] - f.cam[2])));
+        // (To the ground at the height of the center: at 3,000 m a camera at zoom 18 is much closer to it than to the sea, and
+        // the tiles were several levels too low, #5301.)
+        const near = Math.min(...[...pts, nearest].map(p => Math.hypot(p[0] * up - f.cam[0], p[1] * up - f.cam[1], p[2] * up - f.cam[2])));
         // A tile far from the latitude of the center has other pixels on the sphere: Mercator tiles get smaller toward
         // the poles, by the cosine of the latitude (pts[12] is the middle of the tile).
         const cos = Math.max(1e-3, Math.sqrt(1 - pts[12][1] ** 2)) / Math.cos(Math.min(Math.abs(tr.lat), 85.051129) * RAD);

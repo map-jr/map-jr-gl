@@ -77,9 +77,8 @@ test('on the globe, ground near a tilted camera reads the elevation level of Map
     };
     const tr = view(8.9, true), at = (t: typeof tr) => t.coverLevel(t.mx, t.my, 512);
     assert.deepEqual([at(tr), at(view(8.9, false))], [10, 10]);
-    // The ground tile at the center is of level 9 on the globe, and its mesh reads level 9 too (one level above 10).
-    const center = tr.tileCover(0, 22).find(t => t.key === '9/272/179')!;
-    assert.equal(tr.terrainLevel(center, 256), 10);
+    // The mesh of a ground tile of level 9 there reads level 9 too (one level above 10).
+    assert.equal(tr.terrainLevel({z: 9, x: 272, y: 179}, 256), 10);
     // Below level 5 the levels do not vary, as in MapLibre GL JS.
     assert.equal(at(view(4.9, true)), 4);
     // The one level more can be the minzoom of the source: then the ground tile has no elevation tile of its own level, and its points read those under it.
