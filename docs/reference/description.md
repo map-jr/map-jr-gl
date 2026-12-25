@@ -1071,6 +1071,13 @@ const map = createMap('map', {
 });
 ```
 
+The `filter` of a layer can also read a value. With this filter, `map.patch({globalState: {max: 3}})` shows only the
+features with a magnitude of 3 or less:
+
+```js
+const filter = ['<=', ['get', 'magnitude'], ['global-state', 'max']];
+```
+
 [`colorScheme`](#colorscheme-and-oncolorschemechange) sets the global state `color-scheme`.
 
 ## `interactiveLayers`
