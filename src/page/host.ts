@@ -14,7 +14,7 @@ import {Marker, Popup, part, type PopupOffset} from './overlays.ts';
 export {defaultPin} from './overlays.ts';
 import {autoDark, dataTypeError, extended, isStylePair, styleFor, withData, type Anchor} from '../style/markers.ts';
 import type {QueriedFeature} from '../tiles/query.ts';
-import {cls, LAST_CSS, type Control, type ControlPosition} from '../controls/controls.ts';
+import {cls, LAST_CSS, orderCredits, sanitizeAttribution, type Control, type ControlPosition} from '../controls/controls.ts';
 import {GLASS_CSS} from '../controls/glass-css.ts';
 import type {Checked} from './mistakes.ts';
 import {absolute as joinURL, fromPage, derefLayers, fontFaces, type FontFaces} from '../style/resolve.ts';
@@ -1070,6 +1070,11 @@ export interface MapInstance {
      */
     toBlob(type?: string, quality?: number): Promise<Blob>;
     /**
+     * Returns the credits of the map as text, for an image of `toBlob`.
+     * @returns The credits without HTML: those of the sources that the map draws at this zoom, and `customAttribution` of the description.
+     */
+    getAttributions(): string[];
+    /**
      * Returns the zoom level at which a cluster of a GeoJSON source with `cluster: true` divides.
      * @param sourceId The id of a GeoJSON source with `cluster: true`.
      * @param clusterId `properties.cluster_id` of the cluster feature.
@@ -2077,6 +2082,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             })();
         }) as MapInstance['queryElevation'],
         toBlob: (type, quality) => map.toBlob(type, quality),
+        // (The credits come from other parties and can contain HTML: only their text is given, #5358.)
+        getAttributions: () => orderCredits([...new Set([...map.getAttributions(), ...[(spec.attribution as AttributionOptions | undefined)?.customAttribution ?? []].flat()].map(html => { const el = document.createElement('p'); sanitizeAttribution(html, el); return el.textContent!.trim(); }).filter(Boolean))]),
         moveTo,
         fitBounds: (bounds, o = {}) => moveTo({...o, bounds}, 'fitBounds'),
         preload: (view, o = {}) => map.preloadView(aim(view, 'preload'), o.timeout ?? 5000),

@@ -859,6 +859,22 @@ for (const renderer of renderers) {
         });
         check(`[${renderer}] update() with padding from 0 to unset does not cancel a running fitBounds (#1351)`, padKept.sent && padKept.end > 12, JSON.stringify(padKept));
 
+        // `getAttributions()` gives the credits as text, for an image of `toBlob` (#5358): of the sources that a visible layer draws, and
+        // `customAttribution`, with no HTML, each once.
+        const creditText = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const source = attribution => ({type: 'geojson', attribution, data: {type: 'FeatureCollection', features: []}}), layer = (source, visibility = 'visible') => ({id: source, type: 'line', source, layout: {visibility}});
+            const host = t.lib.createMap(el, {renderer, attribution: {customAttribution: 'Own &amp; Co'}, layers: [layer('c', 'none')], style: {version: 8, sources: {
+                a: source('<a href="https://example.com" onclick="x()">&copy; Example <b>tiles</b></a><img src="x" onerror="window.creditRan = 1">'), b: source('© Example tiles'), c: source('Hidden')}, layers: [layer('a'), layer('b'), layer('c')]}});
+            await t.idle(host);
+            const first = host.getAttributions();
+            host.patch({layers: []});
+            const out = {first, then: host.getAttributions(), ran: window.creditRan};
+            host.destroy(); el.remove();
+            return out;
+        }, renderer);
+        check(`[${renderer}] getAttributions gives the credits of the drawn sources and customAttribution as text without HTML (#5358)`,
+            JSON.stringify(creditText) === JSON.stringify({first: ['Own & Co', '© Example tiles'], then: ['Hidden', 'Own & Co', '© Example tiles']}), JSON.stringify(creditText));
         // 3. A new style object: a layer is added and found by a query; with the old style again it is gone.
         const style = await page.evaluate(async () => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms));

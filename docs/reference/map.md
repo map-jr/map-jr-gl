@@ -32,6 +32,7 @@ map.moveTo({zoom: 15, duration: 500});
 | [`removeFeatureState`](#removefeaturestate) | `(target: {source: string; sourceLayer?: string; id?: number \| string}, key?: string) => void` | Removes one key of a feature's state, or its whole state when `key` is left out. |
 | [`queryElevation`](#queryelevation) | `(at: Position \| {x: number; y: number}, options?: {source?: string; zoom?: number}) => Promise<number \| null>` | Returns the height of the ground at a position (`[lng, lat]`) or a point of the screen, from the style's `raster-dem` source. |
 | [`toBlob`](#toblob) | `(type?: string, quality?: number) => Promise<Blob>` | Returns the map as an image once the map is idle, in the size of the canvas in device pixels. |
+| [`getAttributions`](#getattributions) | `() => string[]` | Returns the credits of the map as text, for an image of `toBlob`. |
 | [`clusterExpansionZoom`](#clusterexpansionzoom) | `(sourceId: string, clusterId: number) => Promise<number>` | Returns the zoom level at which a cluster of a GeoJSON source with `cluster: true` divides. |
 | [`clusterChildren`](#clusterchildren) | `(sourceId: string, clusterId: number) => Promise<`[`ClusterFeature`](types.md#clusterfeature)`[]>` | Returns the clusters and points that a cluster divides into at the next zoom level. |
 | [`clusterLeaves`](#clusterleaves) | `(sourceId: string, clusterId: number, options?: {limit?: number; offset?: number}) => Promise<`[`ClusterFeature`](types.md#clusterfeature)`[]>` | Returns the points of a cluster. |
@@ -605,7 +606,8 @@ To read heights without a map, call [`queryElevation`](exports.md#queryelevation
 ## `toBlob`
 
 `toBlob` returns the map as an image file, for a download or a print. The image does not contain markers, popups,
-controls or the attribution, because they are HTML elements. Show the attribution next to the image.
+controls or the attribution, because they are HTML elements. Show the credits of
+[`getAttributions`](#getattributions) next to the image.
 
 <!-- ref:MapInstance.toBlob:start -->
 ```ts
@@ -626,11 +628,25 @@ import {createMap} from '@map-jr/map-jr-gl';
 const map = createMap('map', {
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
 });
+await map.once('idle');
 const url = URL.createObjectURL(await map.toBlob());
 document.body.append(
   Object.assign(document.createElement('img'), {src: url, alt: 'Map'}),
+  map.getAttributions().join(' | '),
 );
 ```
+
+## `getAttributions`
+
+`getAttributions` returns the credits of the map as text without HTML, in the order of the attribution control.
+
+<!-- ref:MapInstance.getAttributions:start -->
+```ts
+getAttributions(): string[]
+```
+
+**Returns:** `string[]`. The credits without HTML: those of the sources that the map draws at this zoom, and `customAttribution` of the description.
+<!-- ref:MapInstance.getAttributions:end -->
 
 ## `clusterExpansionZoom`
 
