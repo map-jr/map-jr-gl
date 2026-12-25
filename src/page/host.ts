@@ -333,6 +333,10 @@ const liveOf = (s: Given, id: string) => (s.sources?.[id] as {live?: LiveOptions
 const parts = (s: Given): StyleParts => ({sources: s.sources && Object.fromEntries(Object.entries(s.sources).map(([id, v]) => [id, fromPage(liveOf(s, id) === undefined ? v : (({live: _, ...rest}) => rest)(v as {live?: unknown}))])) as StyleParts['sources'], layers: s.layers, terrain: s.terrain});
 /** The `data` of the sources that the map cuts into tiles: a source with the option `live` gets its points in the engine (#1870). */
 const tiled = (s: Given, data: Given['data']) => data && Object.fromEntries(Object.entries(data).filter(([id]) => !liveOf(s, id)));
+/** A layer of a style as the edits of the layers read it. */
+type StyleLayer = {id: string; paint?: Record<string, unknown>; layout?: Record<string, unknown>; filter?: unknown; minzoom?: number; maxzoom?: number} & Record<string, unknown>;
+/** The keys of a layer that the map changes in place. */
+const EDITED = ['paint', 'layout', 'filter', 'minzoom', 'maxzoom'];
 /** The fields of `MapDescription` that take the place of a root property of the style of the same name (#4136). */
 const ROOT = ['sky', 'light', 'transition'] as const;
 type Root = typeof ROOT[number];
@@ -384,8 +388,8 @@ export interface MapDescription extends MapSetup {
      */
     sources?: Record<string, SourceInput> | null;
     /**
-     * Layers to add to the style, in order. A layer with `before` is inserted below the style layer with that id, and a
-     * layer without `before` is drawn on top.
+     * Layers to add to the style, in order. A layer with the id of a layer of the style replaces that layer. A layer with
+     * `before` is inserted below the style layer with that id. A new layer without `before` is drawn on top.
      */
     layers?: LayerInput[] | null;
     /**
@@ -1286,6 +1290,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v));
     // The sources of the base style: a source of the description with one of these ids replaces it, and only a new style gives it back.
     let baseSources: object = {};
+    // The layers of the base style: a layer of the description with one of these ids replaces it, and an edit gives it back (#5367).
+    let baseLayers: StyleLayer[] = [];
     // The terrain of the base style, which a description without `terrain` gives back without a new style (#1143).
     let styleTerrain: TerrainSpecification | null = null, styleSprite: unknown;
     // The `sky`, `light` and `transition` of the base style, which a description without the field gives back without a new style (#4136).
@@ -1322,6 +1328,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         // (The old style stays in its old scheme until this one is applied; the new scheme reaches the map in the same step.)
         if (held) { held = false; release(); }
         baseSources = style.sources ?? {};
+        if (Array.isArray(style.layers)) style = {...style, layers: baseLayers = derefLayers(style.layers)};
         styleTerrain = style.terrain ?? null;
         styleRoot = {sky: style.sky, light: style.light, transition: style.transition};
         styleSprite = style.sprite;
@@ -1641,23 +1648,64 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // (At `idle`, and not when the style comes: an application can add a layer or a source itself in `load`.)
     map.on('idle', () => check(1));
 
+    // Edits the layers of the map from those of the style `from` with `before` to those of `base` with `next`, in the order of
+    // `extended()`, so that the map has the layers that a new style would give (#859, #875, #5367). A layer that stays gets its new values, and a changed
+    // `minzoom` or `maxzoom` goes to `setLayerZoomRange` (#871). The layers that an application added through the core map stay. It takes the old
+    // layers out, and the function that it returns does the rest, after the edits of the sources.
+    const editLayers = (from: StyleLayer[], base: StyleLayer[], next: Given['layers'], before: Given['layers'], differ: (a: unknown, b: unknown) => boolean) => {
+        const merged = (layers: StyleLayer[], more: Given['layers']): StyleLayer[] => extended({layers}, {layers: more as any}).layers;
+        const was = merged(from, before), is = merged(base, next), old = new globalThis.Map(was.map((w, i) => [w.id, i])), ids = new Set(is.map(l => l.id)), wasBase = new Set(from), isBase = new Set(base);
+        // (A `before` that names a layer that only the core map has.)
+        const beyond = (list: Given['layers'], id: string) => { const at = list?.find(l => l.id === id)?.before; return typeof at === 'string' && !ids.has(at) && map.getLayer(at) ? at : undefined; };
+        // (A layer of the style and the layer of the description that replaces it are two layers.)
+        const kept = is.filter(l => old.has(l.id) && isBase.has(l) === wasBase.has(was[old.get(l.id)!]) && beyond(next, l.id) === beyond(before, l.id));
+        // (The longest run of kept layers whose order is right stays in place, and the others are added again.)
+        const at = kept.map(l => old.get(l.id)!), runs: number[][] = [];
+        let run = at;
+        if (at.some((x, i) => x < at[i - 1])) {
+            run = [];
+            at.forEach((x, i) => {
+                let best: number[] = [];
+                for (let j = 0; j < i; j++) if (at[j] < x && runs[j].length > best.length) best = runs[j];
+                runs.push(best = [...best, x]);
+                if (best.length > run.length) run = best;
+            });
+        }
+        const stay = new Set(run.map(i => was[i].id));
+        for (const w of was) if (!stay.has(w.id) && map.getLayer(w.id)) map.removeLayer(w.id);
+        return () => {
+            let anchor: string | undefined;
+            for (const l of is.reverse()) {
+                const w = was[old.get(l.id)!], out = beyond(next, l.id);
+                if (!stay.has(l.id)) {
+                    // (A last layer of the style goes below the layers that the application added after the style.)
+                    if (!anchor && !out && base.some(b => b.id === l.id)) { const live = (map.getStyle()!.layers as StyleLayer[]).map(x => x.id); anchor = live[live.findLastIndex(id => ids.has(id)) + 1]; }
+                    map.addLayer(copy(l), out ?? anchor);
+                } else if (l !== w) {
+                    for (const g of ['paint', 'layout'] as const) {
+                        const x = l[g] ?? {}, y = w[g] ?? {};
+                        for (const k in {...x, ...y}) if (differ(x[k], y[k])) (g === 'paint' ? map.setPaintProperty : map.setLayoutProperty).call(map, l.id, k, x[k] === undefined ? undefined : copy(x[k]));
+                    }
+                    if (differ(l.filter, w.filter)) map.setFilter(l.id, l.filter === undefined ? undefined : copy(l.filter));
+                    if (differ(l.minzoom, w.minzoom) || differ(l.maxzoom, w.maxzoom)) map.setLayerZoomRange(l.id, l.minzoom, l.maxzoom);
+                }
+                if (!out && map.getLayer(l.id)) anchor = l.id;
+            }
+        };
+    };
+
     // A change of only `sources`, `layers` and `terrain` goes to the map as edits, so that the style is not loaded again and the layers that the
     // application added through the core map stay. A changed source of any type is replaced in place, and its tiles load
     // again; a GeoJSON source whose `data` alone changed gets `setData`, as the diff of MapLibre GL JS does (#4741). It
     // returns false, with nothing changed, for a change that needs a new style: a source id that the style has, a changed `type`, `source` or
-    // `source-layer` of a layer. A changed `minzoom` or `maxzoom` goes to `setLayerZoomRange` (#871). A new order of the layers, a new layer before one that stays
-    // and another `before` move the layers of `layers` (#859).
+    // `source-layer` of a layer.
     const edit = (next: StyleParts, before: StyleParts, differ: (a: unknown, b: unknown) => boolean) => {
         const was = before.layers ?? [], is = next.layers ?? [], ns = next.sources ?? {}, os = before.sources ?? {};
-        const ids = (a: typeof is, b: typeof is) => a.filter(l => b.some(x => x.id === l.id)).map(l => l.id).join('\n');
-        const kept = is.filter(l => was.some(w => w.id === l.id)), keys = ['paint', 'layout', 'filter', 'minzoom', 'maxzoom', 'id', 'before'];
-        // (A new order, a new layer before one that stays, or another `before`: the layers of `layers` are added again
-        // in their order, with the rule of `extended()`, as the style would have them (#859).)
-        const moved = ids(is, was) !== ids(was, is) || is.some((l, i) => !kept.includes(l) && i < is.indexOf(kept[kept.length - 1])) || kept.some(l => differ(l.before, was.find(x => x.id === l.id)!.before));
+        const kept = is.filter(l => was.some(w => w.id === l.id)), keys = [...EDITED, 'id', 'before'];
         for (const id in ns) if (!Object.hasOwn(os, id) && map.getSource(id)) return false;
         for (const id in {...ns, ...os}) if (Object.hasOwn(baseSources, id)) return false;
         for (const l of kept) { const w = was.find(x => x.id === l.id)!; if (Object.keys({...l, ...w}).some(k => !keys.includes(k) && differ((l as Record<string, unknown>)[k], (w as Record<string, unknown>)[k]))) return false; }
-        for (const w of was) if (!kept.some(l => l.id === w.id)) map.removeLayer(w.id);
+        const put = editLayers(baseLayers, baseLayers, is, was, differ);
         for (const id in os) if (!Object.hasOwn(ns, id)) { sent.delete(id); dropSource(id); }
         for (const id in ns) {
             const n = ns[id] as {type?: string; data?: unknown}, o = os[id] as typeof n | undefined, only = o && n.type === 'geojson' && o.type === 'geojson' && !differ({...n, data: 0}, {...o, data: 0});
@@ -1666,17 +1714,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             if (only && n.data != null) { if (!wantedData || !Object.hasOwn(wantedData, id)) (map.getSource(id) as {setData(d: unknown): void}).setData(n.data); }
             else { sent.delete(id); map._putSource(id, n.type === 'geojson' && n.data == null && wantedData && Object.hasOwn(wantedData, id) ? {...n, data: {type: 'FeatureCollection', features: []}} : n); }
         }
-        if (moved) for (const l of kept) map.removeLayer(l.id);
-        else for (const l of kept) {
-            const w = was.find(x => x.id === l.id)!;
-            for (const g of ['paint', 'layout'] as const) {
-                const a = (l[g] ?? {}) as Record<string, unknown>, b = (w[g] ?? {}) as Record<string, unknown>;
-                for (const k in {...a, ...b}) if (differ(a[k], b[k])) (g === 'paint' ? map.setPaintProperty : map.setLayoutProperty).call(map, l.id, k, a[k]);
-            }
-            if (differ(l.filter, w.filter)) map.setFilter(l.id, l.filter);
-            if (differ(l.minzoom, w.minzoom) || differ(l.maxzoom, w.maxzoom)) map.setLayerZoomRange(l.id, l.minzoom, l.maxzoom);
-        }
-        for (const {before: at, ...l} of is) if (moved || !kept.some(k => k.id === l.id)) map.addLayer(copy(l) as {id: string}, at && map.getLayer(at) ? at : undefined);
+        put();
         // (A changed `terrain` goes to `setTerrain`, after the sources that it can name. No `terrain` gives back that of the style, #1143.)
         if (differ(next.terrain, before.terrain)) map.setTerrain(next.terrain === undefined ? styleTerrain : next.terrain && copy(next.terrain));
         giveData();
@@ -1687,40 +1725,20 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // the map as edits, as `setStyle(style, {diff: true})` of MapLibre GL JS does (#858). A layer that is new or removed,
     // and a new order of the layers, are edits too (#875). It returns false, with nothing changed, when anything else
     // differs: a key of the style other than `layers`, a new layer whose source the map does not have, or another key of
-    // a layer that stays. A changed `minzoom` or `maxzoom` goes to `setLayerZoomRange` (#871).
-    const editStyle = (next: unknown, before: unknown, differ: (a: unknown, b: unknown) => boolean) => {
-        type L = Record<string, unknown> & {id: string; paint?: Record<string, unknown>; layout?: Record<string, unknown>};
+    // a layer that stays. `added` are the layers of the description before the change.
+    const editStyle = (next: unknown, before: unknown, added: Given['layers'], differ: (a: unknown, b: unknown) => boolean) => {
         const a = styleFor(next, styledDark) as Record<string, unknown>, b = styleFor(before, styledDark) as Record<string, unknown>;
         if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || !Array.isArray(a.layers) || !Array.isArray(b.layers)) return false;
         // (The layers are compared after `ref` is resolved, as in MapLibre GL JS: a new `layout` of a layer reaches the layers that name it, #1814.)
-        const is = derefLayers(a.layers) as L[], was = derefLayers(b.layers) as L[], keys = ['paint', 'layout', 'filter', 'minzoom', 'maxzoom'];
+        const is = derefLayers(a.layers) as StyleLayer[], was = derefLayers(b.layers) as StyleLayer[];
         if (Object.keys({...a, ...b}).some(k => k !== 'layers' && differ(a[k], b[k]))) return false;
         if (is.some(l => !l || typeof l.id !== 'string') || new Set(is.map(l => l.id)).size !== is.length) return false;
-        const old = (id: string) => was.find(w => w?.id === id), kept = is.filter(l => old(l.id));
         for (const l of is) {
-            const w = old(l.id);
-            if (w ? !map.getLayer(l.id) || Object.keys({...l, ...w}).some(k => !keys.includes(k) && differ(l[k], w[k])) : map.getLayer(l.id) || typeof l.source === 'string' && !map.getSource(l.source)) return false;
+            const w = was.find(w => w?.id === l.id);
+            if (w ? !map.getLayer(l.id) || Object.keys({...l, ...w}).some(k => !EDITED.includes(k) && differ(l[k], w[k])) : map.getLayer(l.id) && !added?.some(x => x.id === l.id) || typeof l.source === 'string' && !map.getSource(l.source)) return false;
         }
-        // (The layers stay in place when the kept layers keep their order and every new layer comes after them.
-        // Otherwise the layers of the style are added again in their order, before the first layer that the application
-        // added after them, if any.)
-        const order = (x: L[]) => x.filter(l => l && (x === is ? old(l.id) : is.some(n => n.id === l.id))).map(l => l.id).join('\n');
-        const last = kept.length ? is.indexOf(kept[kept.length - 1]) : -1;
-        const moved = order(is) !== order(was) || is.some((l, i) => !old(l.id) && i < last);
-        const live = moved || kept.length < is.length ? (map.getStyle()!.layers as {id: string}[]).map(l => l.id) : [] as string[], ids = new Set(was.map(w => w?.id));
-        const anchor = live.slice(live.findLastIndex(id => ids.has(id)) + 1).find(id => !ids.has(id));
-        for (const w of was) if (w && !is.some(l => l.id === w.id) && map.getLayer(w.id)) map.removeLayer(w.id);
-        if (moved) for (const l of kept) map.removeLayer(l.id);
-        else for (const l of kept) {
-            const w = old(l.id)!;
-            for (const g of ['paint', 'layout'] as const) {
-                const x = l[g] ?? {}, y = w[g] ?? {};
-                for (const k in {...x, ...y}) if (differ(x[k], y[k])) (g === 'paint' ? map.setPaintProperty : map.setLayoutProperty).call(map, l.id, k, x[k] === undefined ? undefined : copy(x[k]));
-            }
-            if (differ(l.filter, w.filter)) map.setFilter(l.id, l.filter === undefined ? undefined : copy(l.filter) as any);
-            if (differ(l.minzoom, w.minzoom) || differ(l.maxzoom, w.maxzoom)) map.setLayerZoomRange(l.id, l.minzoom as number | undefined, l.maxzoom as number | undefined);
-        }
-        for (const l of is) if (moved || !old(l.id)) map.addLayer(copy(l) as {id: string}, anchor);
+        editLayers(was, is, added, added, differ)();
+        baseLayers = is;
         return true;
     };
 
@@ -1765,7 +1783,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             else if (!Object.hasOwn(before.data ?? {}, id) && s.type !== 'geojson') typeError(id, s.type!);
         }
         // (After a new style the data waits for the `styledata` event: the engine must have the new style first.)
-        const restyled = !!before && (map.styleFailed && !styled || differ(next.style, before.style) && !(styled && editStyle(next.style, before.style, differ)) || (['sources', 'layers', 'terrain'] as const).some(k => differ(next[k], before[k])) && !(styled && edit(parts(next), parts(before), differ)) || differ(next.sprite, before.sprite) && !styled);
+        const restyled = !!before && (map.styleFailed && !styled || differ(next.style, before.style) && !(styled && editStyle(next.style, before.style, before.layers, differ)) || (['sources', 'layers', 'terrain'] as const).some(k => differ(next[k], before[k])) && !(styled && edit(parts(next), parts(before), differ)) || differ(next.sprite, before.sprite) && !styled);
         if (restyled) { state.set({idle: false}); sent.clear(); restyle(next); }
         else {
             // (A changed `sky`, `light` or `transition` goes to the style that the map has, without a new style. Before the
@@ -1779,7 +1797,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             // (A source that is replaced in place is checked against the layers that use it: its `type` can no longer fit them; #4771.)
             if (__DEV__ && before && (next.layers && differ(next.layers, before.layers) || next.sources && differ(next.sources, before.sources))) {
                 const now = map.styleNow!(), added = new Set((next.layers ?? []).map((l: {id: string}) => l?.id));
-                check(4, {sources: now?.sources, layers: now?.layers.filter((l: {id: string}) => !added.has(l.id)) ?? []}, {sources: next.sources, layers: next.layers});
+                check(4, {sources: now?.sources, layers: [...now?.layers.filter((l: {id: string}) => !added.has(l.id)) ?? [], ...baseLayers.filter(l => added.has(l.id))]}, {sources: next.sources, layers: next.layers});
             }
             for (const id of madeData) if (!Object.hasOwn(next.data ?? {}, id)) { madeData.delete(id); sent.delete(id); dropSource(id); }
         }

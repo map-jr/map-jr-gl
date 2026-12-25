@@ -744,6 +744,9 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
     else if (kind === 1147) { for (const k of ['padding', 'maxZoom']) if (k in b) warn(a === 'follow()' ? 21147 : 1147, a, k); }
     else if (kind === 4114) { if (b !== undefined && typeof b !== 'boolean' && !(typeof b === 'number' && b >= 0)) warn(4114, a, JSON.stringify(b)); }
     else {
+        // (A layer of the description takes the place of the layer of the style with its id, #5367. `styleLayers` keeps the replaced ones, which `before` can name.)
+        const styleLayers: any[] = a.layers, taken = new Set(b?.layers?.map((l: any) => l?.id));
+        if (taken.size) a = {...a, layers: styleLayers.filter(l => !taken.has(l?.id))};
         slots(a.layers, b?.layers);
         for (const l of [...a.layers, ...b?.layers ?? []]) for (const g of ['paint', 'layout'] as const) for (const k in l[g]) { const why = zoomCurveError(l[g][k]); if (why) warn(1057, `the layer "${l.id}", ${g} property "${k}"`, why); }
         properties([...a.layers, ...b?.layers ?? []], a.projection);
@@ -772,7 +775,7 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         // (`volatile` of a source is read neither here nor by MapLibre GL JS 6.17: #648.)
         for (const [id, x] of Object.entries({...a.sources, ...b?.sources} as Record<string, {volatile?: unknown} | null>)) if (x?.volatile) warn(20648, `the source "${id}"`);
         if (!b) return;
-        const extend = b as Pick<MapDescription, 'sources' | 'layers'>, sources = {...a.sources, ...extend.sources}, ids = new Set<string>(a.layers.map((l: {id: string}) => l.id));
+        const extend = b as Pick<MapDescription, 'sources' | 'layers'>, sources = {...a.sources, ...extend.sources}, ids = new Set<string>(styleLayers.map(l => l.id));
         for (const {id, before, source} of (extend.layers ?? []) as {id: string; before?: string; source?: string}[]) {
             if (before && !ids.has(before)) warn(5, id, before);
             if (source && !sources[source] && !Object.hasOwn(c.spec().data ?? {}, source)) warn(6, id, source);

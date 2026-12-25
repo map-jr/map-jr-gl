@@ -131,12 +131,15 @@ export const dataTypeError = (id: string, type: string) => new Error(`[map-jr-gl
 /**
  * A style with the `sources`, `layers`, `terrain` and `sprite` of the description. A `terrain` of `null` removes that of
  * the style (a flat map), and no `terrain` keeps it. Each sprite of the description is added to the sprites of the style, in place of a sprite with the same id (#495).
+ * A layer with the id of a layer of the style replaces it in its place, or goes below `before` when it has one (#5367).
  */
 export function extended(style: any, extend?: {sources?: Record<string, object>; layers?: ({id: string; before?: string} & Record<string, unknown>)[]; terrain?: object | null; sprite?: SpriteInput[] | null}) {
     if (!extend) return style;
     const layers = [...style.layers];
     for (const {before, ...layer} of extend.layers ?? []) {
-        const at = before ? layers.findIndex(l => l.id === before) : -1;
+        const had = layers.findIndex(l => l.id === layer.id);
+        if (had >= 0) layers.splice(had, 1);
+        const at = !before ? had : layers.findIndex(l => l.id === before);
         layers.splice(at < 0 ? layers.length : at, 0, layer);
     }
     const add = Array.isArray(extend.sprite) ? extend.sprite : [], own = typeof style.sprite === 'string' ? [{id: 'default', url: style.sprite}] : Array.isArray(style.sprite) ? style.sprite : [];

@@ -927,6 +927,49 @@ for (const renderer of renderers) {
         check(`[${renderer}] update with a new order of layers, and with a new layer before one that stays: the map draws the new order and loads no style (#859)`,
             order.first.order === 'o-a,o-b' && order.first.top === 'o-b' && order.swapped.order === 'o-b,o-a' && order.swapped.top === 'o-a'
             && order.inserted.order === 'o-c,o-b,o-a' && order.inserted.top === 'o-a' && order.loads === 0 && order.gone === '', JSON.stringify(order));
+        // A layer of `layers` with the id of a layer of the style replaces it in its place, follows each later change, and gives it
+        // back when it goes, also after a change of the style; none of the edits loads a style (#5367).
+        const replaced = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:200px'}));
+            const area = {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-9, -9], [9, -9], [9, 9], [-9, 9], [-9, -9]]]}}};
+            const b = (color, more = {}) => ({id: 'b', type: 'fill', source: 'area', paint: {'fill-color': color}, ...more}), hidden = {layout: {visibility: 'none'}}, shown = {layout: {visibility: 'visible'}};
+            const styleOf = (color, more = {}) => ({version: 8, transition: {duration: 0}, sources: {area}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, b(color), {id: 'top', type: 'line', source: 'area'}], ...more});
+            const host = t.lib.createMap(el, {style: styleOf('#808080'), initialView: {center: [0, 0], zoom: 5}, renderer, attribution: false, layers: [b('#f00', hidden)]}), map = host._map;
+            const read = async want => {
+                let seen;
+                for (let i = 0; i < 50; i++) {
+                    await t.idle(host);
+                    const img = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d');
+                    c.drawImage(img, -Math.round(img.width / 2), -Math.round(img.height / 2));
+                    seen = [...c.getImageData(0, 0, 1, 1).data].slice(0, 3).join();
+                    if (seen === want) break;
+                    await new Promise(r => setTimeout(r, 100));
+                }
+                return `${seen} ${map.getStyle().layers.map(l => l.id)}`;
+            };
+            const out = [await read('255,255,255')], step = async (part, want) => { host.patch(part); out.push(await read(want)); };
+            let loads = 0;
+            map.on('style.load', () => loads++);
+            await step({layers: [b('#f00', shown)]}, '255,0,0');
+            await step({layers: [b('#00f', shown)]}, '0,0,255');
+            await step({layers: []}, '128,128,128');
+            await step({layers: [b('#f00')]}, '255,0,0');
+            await step({style: styleOf('#0f0')}, '255,0,0'); // (the style changes the layer that is replaced)
+            await step({layers: [b('#00f')]}, '0,0,255');
+            await step({layers: []}, '0,255,0');
+            await step({layers: [{id: 'b', type: 'background', paint: {'background-color': '#ff0'}}]}, '255,255,0');
+            await step({layers: [b('#f00', {before: 'bg'})]}, '255,255,255'); // (`before` moves it; the changed type loads the style again)
+            await step({layers: [b('#f00')]}, '255,0,0');
+            const edits = loads;
+            await step({style: styleOf('#0ff', {name: 'new'})}, '255,0,0');
+            await step({layers: [b('#00f')]}, '0,0,255');
+            await step({layers: []}, '0,255,255');
+            host.destroy(); el.remove();
+            return {out, edits};
+        }, renderer);
+        const inPlaceOrder = ['255,255,255', '255,0,0', '0,0,255', '128,128,128', '255,0,0', '255,0,0', '0,0,255', '0,255,0', '255,255,0', null, '255,0,0', '255,0,0', '0,0,255', '0,255,255'].map(c => c ? c + ' bg,b,top' : '255,255,255 b,bg,top');
+        check(`[${renderer}] a layer of layers with the id of a style layer replaces it in place, follows later changes, and gives it back when it goes (#5367)`,
+            replaced.out.join('|') === inPlaceOrder.join('|') && replaced.edits <= 1, JSON.stringify(replaced));
         // A new order of the layers of the style object changes only the draw order: no tile is built or loaded again (#961).
         const reorder = await page.evaluate(async renderer => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), style = t.style;

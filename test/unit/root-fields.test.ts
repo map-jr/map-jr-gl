@@ -17,6 +17,13 @@ test('layers are added, sources are merged by key, a terrain of null removes tha
     assert.deepEqual(extended(style, {terrain: {source: 'b'}}).terrain, {source: 'b'});
 });
 
+test('a layer with the id of a style layer replaces it in its place, or goes below its "before" (#5367)', () => {
+    const ids = (layers: any[]) => extended({...style, layers: [{id: 'a', type: 'line'}, {id: 'b', type: 'fill'}, {id: 's', type: 'symbol'}, {id: 't', type: 'symbol'}]}, {layers}).layers.map((l: {id: string; type: string}) => l.id + ':' + l.type).join();
+    assert.equal(ids([{id: 'b', type: 'circle'}]), 'a:line,b:circle,s:symbol,t:symbol');
+    assert.equal(ids([{id: 'b', type: 'circle', before: 'a'}]), 'b:circle,a:line,s:symbol,t:symbol');
+    assert.equal(ids([{id: 'b', type: 'circle', before: 'none'}]), 'a:line,s:symbol,t:symbol,b:circle');
+});
+
 test('the server renders the root fields sources and layers', async () => {
     const square = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-10, -10], [10, -10], [10, 10], [-10, 10], [-10, -10]]]}};
     const {svg} = await renderToSVG({style: {version: 8, sources: {}, layers: []}, center: [0, 0], zoom: 2, width: 100, height: 100, attribution: false,
