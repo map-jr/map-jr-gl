@@ -6,7 +6,7 @@ import {trackMoves} from './worker-moves.mjs';
 import {readdirSync, existsSync} from 'node:fs';
 import {PNG} from 'pngjs';
 import pixelmatch from 'pixelmatch';
-import {halvesPNG, sdfSheetPNG, solidPNG} from './png.mjs';
+import {halvesPNG, rgbaPNG, sdfSheetPNG, solidPNG} from './png.mjs';
 import {workerExportNames} from '../scripts/worker-exports.mjs';
 
 const browser = await launch();
@@ -1457,6 +1457,41 @@ for (const renderer of renderers) {
         check(buttonName,
             terrainButton === `${tOn1} > ${tOff} > ${tOff} > ${tOn2} > ${tOn2} > undefined/null/Enable terrain calls null,{"source":"dem","exaggeration":2} loads 0 style requests 0`, terrainButton);
         }
+
+        // #5424: on 3D terrain, `idle` after new data comes when the ground shows the new line, as it does without terrain. The
+        // image at `idle` is compared with the image 1 s later: a map that is idle too early changes in that second.
+        const drawnAtIdle = await page.evaluate(async renderer => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms));
+            const c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
+            g.fillStyle = 'rgb(131,232,0)'; g.fillRect(0, 0, 256, 256); // 1000 m in the terrarium encoding
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px'}));
+            const line = y => ({ln: {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-0.05, y], [0.05, y]]}}});
+            const host = t.lib.createMap(el, {style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [c.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 6}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                terrain: {source: 'dem'}, initialView: {center: [0, 0], zoom: 12.6, pitch: 60}, renderer, attribution: false, loadingGrid: false, data: line(0), layers: [{id: 'ln', type: 'line', source: 'ln', paint: {'line-color': '#f00', 'line-width': 6}}]});
+            // The first and the last red row of the center column.
+            const rows = async () => {
+                const b = await createImageBitmap(await host.toBlob()), k = Object.assign(document.createElement('canvas'), {width: b.width, height: b.height}).getContext('2d', {willReadFrequently: true});
+                k.drawImage(b, 0, 0);
+                const d = k.getImageData(b.width >> 1, 0, 1, b.height).data, ys = [];
+                for (let y = 0; y < b.height; y++) if (d[y * 4] > 200 && d[y * 4 + 1] < 120) ys.push(y);
+                return ys.length ? [ys[0], ys.at(-1)] : null;
+            };
+            await t.idle(host); await wait(1000);
+            const out = [];
+            for (let i = 0; i < 4; i++) {
+                // (`once('idle')` resolves at once on a map that is idle, so the check listens for the next one.)
+                const idle = new Promise(r => { const off = host.listen('idle', () => { off(); r(); }); });
+                host.patch({data: line(i % 2 ? -0.012 : 0.012)});
+                await idle;
+                const at = await rows();
+                await wait(1000);
+                out.push({at, later: await rows()});
+            }
+            host.destroy(); el.remove();
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        await checkDecoding(page, `[${renderer}] 3D terrain: at idle after new data for a line, the ground shows the new line and not the old one (#5424)`,
+            drawnAtIdle.length === 4 && drawnAtIdle.every((r, i) => !!r.at && !!r.later && r.at.every((y, k) => Math.abs(y - r.later[k]) <= 1) && (r.at[0] < 200) === !(i % 2)), JSON.stringify(drawnAtIdle));
 
         // #1214: queryElevation on a style without a raster-dem source rejects with a message that says what to add.
         const noDemName = `[${renderer}] queryElevation without a raster-dem source rejects with a [map-jr-gl] message that says to add one (#1214)`;
@@ -4102,6 +4137,32 @@ for (const renderer of renderers) {
             check(`[${renderer}] the mistakes of a draggable entry of interactiveLayers warn once each (#4875)`,
                 out.length === expected.length && expected.every(e => out.filter(w => w.startsWith('[map-jr-gl] ' + e)).length === 1), JSON.stringify(out));
         }
+        // #5418: with 3D terrain, the ground close in front of the camera is drawn at a high pitch. The camera looks down a slope of
+        // 10 degrees from 29 m above it, and the ground within 670 m of the camera is red: the lower part of the image is red.
+        await page.route(/\/t5418\//, route => {
+            const x = +route.request().url().match(/\/(\d+)\/\d+$/)[1];
+            return route.fulfill({contentType: 'image/png', body: rgbaPNG(256, 256, i => { const v = Math.max(0, Math.min(6000, (0.35 - ((x + (i + 0.5) / 256) / 4096 * 360 - 180)) * 20000)) + 32768; return [v >> 8, v & 255, Math.floor(v % 1 * 256), 255]; })});
+        });
+        const nearGround = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const zoom = 13.5, pitch = 79, center = [0.25, 0.04], far = 200 / 2 / Math.tan(36.87 * Math.PI / 360) * 40075016.686 / 512 / 2 ** zoom * Math.sin(pitch * Math.PI / 180) / 111320, x = center[0] - far, r = 0.006;
+            const near = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[x - r, 0.034], [x + r, 0.034], [x + r, 0.046], [x - r, 0.046], [x - r, 0.034]]]}};
+            const host = t.lib.createMap(el, {style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [location.origin + '/t5418/{z}/{x}/{y}'], encoding: 'terrarium', tileSize: 256, minzoom: 12, maxzoom: 12}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#00f'}}]},
+                terrain: {source: 'dem'}, initialView: {center, zoom, pitch, bearing: 90}, maxPitch: 85, renderer, attribution: false, loadingGrid: false, data: {near}, layers: [{id: 'near', type: 'fill', source: 'near', paint: {'fill-color': '#f00', 'fill-antialias': false}}]});
+            // The colors of the center column, from the middle of the image down: read until all are red, up to 5 s.
+            const read = async () => {
+                const b = await createImageBitmap(await host.toBlob()), k = Object.assign(document.createElement('canvas'), {width: b.width, height: b.height}).getContext('2d', {willReadFrequently: true});
+                k.drawImage(b, 0, 0);
+                return [120, 140, 160, 180, 195].map(y => { const [red, , blue] = k.getImageData(b.width >> 1, Math.round(y * b.height / 200), 1, 1).data; return red > 200 && blue < 50 ? 'red' : blue > 200 ? 'blue' : 'other'; });
+            };
+            try {
+                await t.idle(host);
+                for (const end = Date.now() + 5000; ;) { const seen = await read(); if (seen.every(c => c === 'red') || Date.now() > end) return {seen, pitch: host.state.get().view.pitch}; await new Promise(r => setTimeout(r, 100)); }
+            } finally { host.destroy(); el.remove(); }
+        }, renderer).catch(e => ({error: String(e)}));
+        await checkDecoding(page, `[${renderer}] 3D terrain: the ground close in front of the camera is drawn at a high pitch (#5418)`,
+            nearGround.pitch === 79 && nearGround.seen.every(c => c === 'red'), JSON.stringify(nearGround));
+
         // With 3D terrain a live point stands on the ground and the terrain in front hides it, as a circle of a tile (#4359):
         // a red tiled circle and a green live one at the same distance from the camera have the same row on the screen. The
         // terrain is 1792 m everywhere ("flat"), or 0 m in the first two columns of the elevation tile east of 0 degrees and
@@ -4436,6 +4497,71 @@ for (const renderer of renderers) {
             check(followTerrainName, centered(followTerrain.absolute) && still(followTerrain.absolute) && centered(followTerrain.ground) && still(followTerrain.ground)
                 && followTerrain.absolute.landed === 1000 && followTerrain.below.height > 900, JSON.stringify(followTerrain));
         }
+        // A center that goes up a slope of 3D terrain (#5415, #5416). The ground rises by 20,000 m for each degree to the west,
+        // and the camera looks west, up the slope. The way is inside one elevation tile, which is there at the first `idle`.
+        // (The tiles are made here and not in the page: a canvas of the page waits for the GPU, which the frames of the map keep
+        // busy for up to a minute with WebGL in software.)
+        const groundAt = lng => Math.max(0, Math.min(6000, (0.35 - lng) * 20000)), slopes = new Map();
+        await page.route(/\/t5415\//, route => {
+            const x = +route.request().url().match(/\/(\d+)\/\d+$/)[1];
+            if (!slopes.has(x)) slopes.set(x, rgbaPNG(256, 256, i => { const v = groundAt((x + (i + 0.5) / 256) / 4096 * 360 - 180) + 32768; return [v >> 8, v & 255, Math.floor(v % 1 * 256), 255]; }));
+            return route.fulfill({contentType: 'image/png', body: slopes.get(x)});
+        });
+        const slopeMap = `((t, renderer, el, extra) => {
+            const ground = ${groundAt};
+            const host = t.lib.createMap(el, {style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [location.origin + '/t5415/{z}/{x}/{y}'], encoding: 'terrarium', tileSize: 256, minzoom: 12, maxzoom: 12}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#cdb'}}]},
+                terrain: {source: 'dem'}, initialView: {center: [0.26, 0.04], zoom: 13.5, pitch: 75, bearing: -90}, maxPitch: 85, renderer, attribution: false, ...extra});
+            // The view, the height of the center, the ground there, and the meters from the camera down to the ground under it.
+            const camera = () => {
+                const {center: [lng, lat], zoom, pitch} = host.state.get().view, height = host._map.getCenterElevation(), p = pitch * Math.PI / 180;
+                const far = 200 / 2 / Math.tan(36.87 * Math.PI / 360) * 40075016.686 * Math.cos(lat * Math.PI / 180) / 512 / 2 ** zoom;
+                return {lng: +lng.toFixed(3), zoom: +zoom.toFixed(3), pitch: +pitch.toFixed(2), height: Math.round(height), ground: Math.round(ground(lng)), above: Math.round(height + far * Math.cos(p) - ground(lng + far * Math.sin(p) / 111320))};
+            };
+            // Waits for the next frame of the map, up to 2 s.
+            const drawn = () => new Promise(r => { const off = host.listen('render', () => { clearTimeout(timer); off(); r(); }), timer = setTimeout(() => { off(); r(); }, 2000); });
+            return {host, camera, drawn};
+        })`;
+        const climb = await page.evaluate(async ([renderer, make]) => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const {host, camera, drawn} = (0, eval)(make)(t, renderer, el, {});
+            try {
+                await t.idle(host);
+                const out = {start: camera(), low: Infinity, gaps: 0};
+                // (Each step waits for a frame of the map, so that a slow runner takes smaller steps in the time of a report.)
+                for (let i = 1, at = performance.now(); i <= 40; i++) {
+                    host.moveTo({center: [0.26 - i * 0.002, 0.04]});
+                    await drawn();
+                    const c = camera(), now = performance.now();
+                    if (c.above < out.low) { out.low = c.above; out.lowest = c; }
+                    out.gaps = Math.max(out.gaps, Math.round(now - at)); at = now;
+                }
+                await new Promise(r => setTimeout(r, 300));
+                await t.idle(host);
+                return {...out, end: camera()};
+            } finally { host.destroy(); el.remove(); }
+        }, [renderer, slopeMap]).catch(e => ({error: String(e)}));
+        await checkDecoding(page, `[${renderer}] 3D terrain: with a moveTo in each frame up a slope, the center has the height of the ground and the camera stays above it (#5415)`,
+            climb.start?.height === 1800 && climb.low > 300 && Math.abs(climb.end.height - climb.end.ground) < 25 && climb.end.zoom === 13.5, JSON.stringify(climb));
+
+        const followedUp = await page.evaluate(async ([renderer, make]) => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'})), wait = ms => new Promise(r => setTimeout(r, ms));
+            const van = i => ({van: {type: 'Feature', id: 'v', properties: {}, geometry: {type: 'Point', coordinates: [0.26 - i * 0.008, 0.04]}}});
+            const {host, camera} = (0, eval)(make)(t, renderer, el, {sources: {van: {type: 'geojson', live: {glide: 200}}}, data: van(0), layers: [{id: 'v', type: 'circle', source: 'van'}], follow: {source: 'van', id: 'v'}});
+            try {
+                await t.idle(host);
+                const out = {start: camera()};
+                // (A pause after each part of the way: the camera is at rest there, and at the end.)
+                for (let i = 1; i <= 10; i++) { host.patch({data: van(i)}); await wait(i % 5 ? 200 : 700); }
+                // The center comes to the height of the ground when the elevation tile there has arrived: up to 15 s.
+                for (const end = Date.now() + 15000; ;) { out.end = camera(); if (out.end.lng === 0.18 && Math.abs(out.end.height - out.end.ground) < 25 || Date.now() > end) break; await wait(100); }
+                await wait(600);
+                out.later = camera();
+                return out;
+            } finally { host.destroy(); el.remove(); t.gpuDone(); }
+        }, [renderer, slopeMap]).catch(e => ({error: String(e)}));
+        await checkDecoding(page, `[${renderer}] 3D terrain: a follow up a slope ends with the zoom and the pitch of its start, with the center on the ground and the camera above it (#5416)`,
+            !!followedUp.later && [followedUp.end, followedUp.later].every(c => c.lng === 0.18 && c.zoom === 13.5 && c.pitch === 75 && Math.abs(c.height - c.ground) < 25 && c.above > 300), JSON.stringify(followedUp));
+
         // A finished block of a trail with heights keeps the top of a straight climb (#4694): at zoom 9 and pitch 60, a red trail
         // whose 600 past positions go east in a straight line up to 20,000 m and down again reaches far above a green line on
         // the ground at the same latitude. The top is the middle of the second block of 256 positions, whose ends are at about
