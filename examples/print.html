@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Print a map</title>
+<style>
+  @media print { button { display: none; } }
+</style>
+<map-jr id="map" map-style="https://styles.map-jr.org/1/elevation-zero.json" center="7.45,46.948" zoom="13" style="height: 500px"></map-jr>
+<button id="print-button">Print</button>
+<button id="save-button">Save as an image</button>
+<script type="module">
+  import '@map-jr/map-jr-gl/element';
+
+  const map = document.getElementById('map');
+
+  async function save() {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(await map.map.toBlob());
+    link.download = 'map.png';
+    link.click();
+  }
+
+  document.getElementById('print-button').addEventListener('click', () => window.print());
+  document.getElementById('save-button').addEventListener('click', save);
+</script>
