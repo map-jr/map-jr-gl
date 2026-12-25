@@ -719,11 +719,11 @@ export interface OverlayOptions {
      */
     draggable?: boolean;
     /** Called with the position of the element, `[lng, lat]`, when a drag starts. */
-    onDragStart?: (lngLat: Position) => void;
+    onDragStart?: (lngLat: [number, number]) => void;
     /** Called with the position of the element, `[lng, lat]`, at each move of a drag. */
-    onDrag?: (lngLat: Position) => void;
+    onDrag?: (lngLat: [number, number]) => void;
     /** Called with the position where the element was dropped, `[lng, lat]`. */
-    onDragEnd?: (lngLat: Position) => void;
+    onDragEnd?: (lngLat: [number, number]) => void;
     /**
      * The opacity of a marker, from 0 to 1, while 3D terrain or the far side of the globe occludes its position. `1` keeps
      * it fully shown. A popup keeps its full opacity.
@@ -2057,7 +2057,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
                 if (!now.popup) {
                     const m = new Marker({element, anchor: now.anchor, offset: Array.isArray(now.offset) ? now.offset : undefined, draggable: now.draggable, opacityWhenCovered: now.occludedOpacity}).setLngLat(now.lngLat).addTo(map);
                     // (The callbacks of the latest options run, so that a framework can pass a new function each render.)
-                    const at = (): Position => { const p = m.getLngLat(); return [p.lng, p.lat]; };
+                    const at = (): [number, number] => { const p = m.getLngLat(); return [p.lng, p.lat]; };
                     m.on('dragstart', () => now.onDragStart?.(at())); m.on('drag', () => now.onDrag?.(at())); m.on('dragend', () => now.onDragEnd?.(at()));
                     return m;
                 }

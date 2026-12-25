@@ -11,6 +11,7 @@ import type {AttributionControl} from '../controls/controls.ts';
 import type {NavigationControl, ScaleControl, FullscreenControl, GeolocateControl, ScaleUnit} from '../controls/controls-more.ts';
 import type {Anchor} from '../style/markers.ts';
 import type {PopupOffset} from '../page/overlays.ts';
+import type {GeoJSON} from '../page/host.ts';
 import type {ProtocolFunction} from '../page/protocols.ts';
 import type * as S from '../style/style-types.ts';
 import type {FullscreenControl as CompatFullscreenControl, Marker, Popup} from '../maplibre-compat.ts';
@@ -232,19 +233,21 @@ type AnyList = readonly symbol[];
 export type Value<T> = PropertyValueSpecification<T> | Readonly<ExpressionSpecification> | AnyList;
 /** A layer of one type, with the properties of its type in `paint` and `layout`. */
 type LayerOf<T extends string, P, L> = {
-    id: string; type: T; source?: string; 'source-layer'?: string; minzoom?: number; maxzoom?: number;
+    id: string; type: T; 'source-layer'?: string; minzoom?: number; maxzoom?: number;
     filter?: FilterSpecification | Readonly<Exclude<FilterSpecification, boolean>> | AnyList; paint?: P; layout?: L; metadata?: unknown;
 };
+/** A layer that draws a source. */
+type SourceLayerOf<T extends string, P, L> = LayerOf<T, P, L> & {source: string};
 export type BackgroundLayerSpecification = LayerOf<'background', S.BackgroundPaint, S.BackgroundLayout>;
-export type FillLayerSpecification = LayerOf<'fill', S.FillPaint, S.FillLayout>;
-export type FillExtrusionLayerSpecification = LayerOf<'fill-extrusion', S.FillExtrusionPaint, S.FillExtrusionLayout>;
-export type LineLayerSpecification = LayerOf<'line', S.LinePaint, S.LineLayout>;
-export type CircleLayerSpecification = LayerOf<'circle', S.CirclePaint, S.CircleLayout>;
-export type HeatmapLayerSpecification = LayerOf<'heatmap', S.HeatmapPaint, S.HeatmapLayout>;
-export type RasterLayerSpecification = LayerOf<'raster', S.RasterPaint, S.RasterLayout>;
-export type HillshadeLayerSpecification = LayerOf<'hillshade', S.HillshadePaint, S.HillshadeLayout>;
-export type ColorReliefLayerSpecification = LayerOf<'color-relief', S.ColorReliefPaint, S.ColorReliefLayout>;
-export type SymbolLayerSpecification = LayerOf<'symbol', S.SymbolPaint, S.SymbolLayout>;
+export type FillLayerSpecification = SourceLayerOf<'fill', S.FillPaint, S.FillLayout>;
+export type FillExtrusionLayerSpecification = SourceLayerOf<'fill-extrusion', S.FillExtrusionPaint, S.FillExtrusionLayout>;
+export type LineLayerSpecification = SourceLayerOf<'line', S.LinePaint, S.LineLayout>;
+export type CircleLayerSpecification = SourceLayerOf<'circle', S.CirclePaint, S.CircleLayout>;
+export type HeatmapLayerSpecification = SourceLayerOf<'heatmap', S.HeatmapPaint, S.HeatmapLayout>;
+export type RasterLayerSpecification = SourceLayerOf<'raster', S.RasterPaint, S.RasterLayout>;
+export type HillshadeLayerSpecification = SourceLayerOf<'hillshade', S.HillshadePaint, S.HillshadeLayout>;
+export type ColorReliefLayerSpecification = SourceLayerOf<'color-relief', S.ColorReliefPaint, S.ColorReliefLayout>;
+export type SymbolLayerSpecification = SourceLayerOf<'symbol', S.SymbolPaint, S.SymbolLayout>;
 /** A layer of the style. `type` selects the properties that `paint` and `layout` can have. */
 export type LayerSpecification = BackgroundLayerSpecification | FillLayerSpecification | FillExtrusionLayerSpecification | LineLayerSpecification
     | CircleLayerSpecification | HeatmapLayerSpecification | RasterLayerSpecification | HillshadeLayerSpecification | ColorReliefLayerSpecification | SymbolLayerSpecification;
@@ -318,6 +321,20 @@ export type StyleInput = {
     sprite?: string | {id: string; url: string}[]; glyphs?: string; terrain?: TerrainSpecification; light?: Wide<LightSpecification>; sky?: Wide<SkySpecification>; transition?: TransitionSpecification; projection?: Wide<ProjectionSpecification>;
     center?: readonly number[]; zoom?: number; bearing?: number; pitch?: number; metadata?: unknown; [key: string]: unknown;
 };
+/** The options that a source with tiles has. */
+type Tiled = Pick<SourceSpecification, 'url' | 'tiles' | 'bounds' | 'minzoom' | 'maxzoom' | 'attribution' | 'volatile' | 'preload'>;
+export type VectorSourceSpecification = {type: 'vector'; scheme?: 'xyz' | 'tms'; encoding?: 'mvt' | 'mlt'} & Tiled & Pick<SourceSpecification, 'promoteId' | 'sparse' | 'geometrySeed'>;
+export type RasterSourceSpecification = {type: 'raster'; scheme?: 'xyz' | 'tms'} & Tiled & Pick<SourceSpecification, 'tileSize'>;
+export type RasterDEMSourceSpecification = {type: 'raster-dem'; encoding?: 'terrarium' | 'mapbox' | 'custom'} & Tiled & Pick<SourceSpecification, 'tileSize' | 'redFactor' | 'greenFactor' | 'blueFactor' | 'baseShift'>;
+export type GeoJSONSourceSpecification = {type: 'geojson'; data: GeoJSON | string; heightMode?: 'none' | 'ground' | 'absolute'} & Pick<SourceSpecification, 'maxzoom' | 'attribution' | 'buffer' | 'tolerance' | 'filter' | 'lineMetrics' | 'generateId' | 'promoteId' | 'cluster' | 'clusterRadius' | 'clusterMaxZoom' | 'clusterMinPoints' | 'clusterProperties' | 'preload'>;
+export type ImageSourceSpecification = {type: 'image'; url?: string; coordinates: Coordinates};
+export type VideoSourceSpecification = {type: 'video'; urls: string[]; coordinates: Coordinates};
+export type PromoteIdSpecification = Record<string, string> | string;
+export type SpriteSpecification = string | {id: string; url: string}[];
+export type ColorSpecification = string;
+export type VisibilitySpecification = 'visible' | 'none' | ExpressionSpecification;
+/** The same type as `PropertyValueSpecification`, whose functions can also read a property of the feature. */
+export type DataDrivenPropertyValueSpecification<T> = PropertyValueSpecification<T>;
 /** The transition of a style: how long a changed paint value takes to move to its new value, and how long it waits first, in milliseconds. */
 export type TransitionSpecification = {duration?: number; delay?: number};
 export type StyleSpecification = {

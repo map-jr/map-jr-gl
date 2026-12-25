@@ -1,7 +1,7 @@
 // Values typed with the types of maplibre-gl, passed to `@map-jr/map-jr-gl/maplibre-compat` (issue #208). A project
 // that keeps `maplibre-gl` for its type imports, as react-map-gl projects do, needs these to compile. They are not run.
 import type * as M from 'maplibre-gl';
-import {Map, type StyleSpecification, type LightSpecification, type LayerSpecification, type SourceSpecification, type TerrainSpecification, type ProjectionSpecification, type FillLayerSpecification, type SymbolLayerSpecification, type FilterSpecification, type ExpressionSpecification, type AddLayerObject} from '@map-jr/map-jr-gl/maplibre-compat';
+import {Map, type DataDrivenPropertyValueSpecification, type VisibilitySpecification, type ColorSpecification, type GeoJSONSourceSpecification, type VectorSourceSpecification, type RasterSourceSpecification, type RasterDEMSourceSpecification, type ImageSourceSpecification, type VideoSourceSpecification, type SpriteSpecification, type PromoteIdSpecification, type StyleSpecification, type LightSpecification, type LayerSpecification, type SourceSpecification, type TerrainSpecification, type ProjectionSpecification, type FillLayerSpecification, type SymbolLayerSpecification, type FilterSpecification, type ExpressionSpecification, type AddLayerObject} from '@map-jr/map-jr-gl/maplibre-compat';
 declare const ms: M.StyleSpecification; const a: StyleSpecification = ms;
 declare const ml: M.LightSpecification; const b: LightSpecification = ml;
 declare const mly: M.LayerSpecification; const c: LayerSpecification = mly;
@@ -15,3 +15,27 @@ declare const mex: M.ExpressionSpecification; const j: ExpressionSpecification =
 declare const mal: M.AddLayerObject; const k: AddLayerObject = mal;
 declare const map: Map; map.setStyle(ms); map.addLayer(mal); map.addSource('x', msrc); map.setFilter('x', mfi);
 console.log(a,b,c,d,e,f,g,h,i,j,k);
+
+// The types of the sources and of the values (#5353).
+declare const s1: M.GeoJSONSourceSpecification; const t1: GeoJSONSourceSpecification = s1;
+declare const s2: M.VectorSourceSpecification; const t2: VectorSourceSpecification = s2;
+declare const s3: M.RasterSourceSpecification; const t3: RasterSourceSpecification = s3;
+declare const s4: M.RasterDEMSourceSpecification; const t4: RasterDEMSourceSpecification = s4;
+declare const s5: M.ImageSourceSpecification; const t5: ImageSourceSpecification = s5;
+declare const s6: M.VideoSourceSpecification; const t6: VideoSourceSpecification = s6;
+declare const s7: M.SpriteSpecification; const t7: SpriteSpecification = s7;
+declare const s8: M.PromoteIdSpecification; const t8: PromoteIdSpecification = s8;
+declare const s9: M.VisibilitySpecification; const t9: VisibilitySpecification = s9;
+declare const s10: M.DataDrivenPropertyValueSpecification<M.ColorSpecification>; const t10: DataDrivenPropertyValueSpecification<ColorSpecification> = s10;
+const sources: SourceSpecification[] = [t1, t2, t3, t4, t5, t6];
+console.log(sources, t7, t8, t9, t10);
+
+// `source` of a layer after a check (#5406), and mistakes in addLayer.
+for (const l of map.getStyle().layers) {
+    if ('source' in l) { const id: string = l.source; console.log(id); }
+    if (l.type === 'fill') { const id: string = l.source; console.log(id); }
+}
+// @ts-expect-error a circle layer has no `line-width`
+map.addLayer({id: 'a', type: 'circle', source: 's', paint: {'line-width': 2}});
+// @ts-expect-error a misspelled layer type
+map.addLayer({id: 'a', type: 'lien', source: 's'});
