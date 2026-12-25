@@ -10161,6 +10161,36 @@ if (browserName === 'chromium') {
         } catch (e) { check(`[${entry}] destroyed maps with buttons: the test run was completed`, false, String(e.message).split('\n')[0]); }
         await page.close();
     }
+    // A removed map is freed also when its container stays in the page, and when its style came from a URL (#5467). (The timers of
+    // the start, at most 10 s, end during the check; the timeout of a request, 30 s, must not run on after the answer.)
+    for (const entry of ['main', 'compat']) {
+        const page = await browser.newPage({viewport: {width: 900, height: 600}});
+        try {
+            await page.route('**/style-5467.json', r => r.fulfill({json: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}}));
+            await page.goto(origin + '/bench');
+            await page.evaluate(async entry => {
+                const lib = await import(entry === 'main' ? '/dist/map-jr-gl.js' : '/dist/map-jr-gl-maplibre-compat.js');
+                window.refs = [];
+                const make = async () => {
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'})), style = '/style-5467.json';
+                    const host = entry === 'main' && lib.createMap(el, {style}), map = host ? host._map : new lib.Map({container: el, style, center: [0, 0], zoom: 2});
+                    await new Promise(r => map.once('load', r));
+                    window.refs.push(new WeakRef(map));
+                    if (host) host.destroy(); else map.remove();
+                };
+                for (let i = 0; i < 3; i++) await make();
+            }, entry);
+            const cdp = await page.context().newCDPSession(page);
+            let alive = 3;
+            for (let i = 0; i < 40 && alive; i++) {
+                await page.waitForTimeout(500);
+                await cdp.send('HeapProfiler.collectGarbage');
+                alive = await page.evaluate(() => window.refs.filter(r => r.deref()).length);
+            }
+            check(`[${entry}] three maps with a style by URL are freed after they are removed, while their containers stay in the page (#5467)`, alive === 0, `${alive} alive`);
+        } catch (e) { check(`[${entry}] removed maps whose containers stay: the test run was completed (#5467)`, false, String(e.message).split('\n')[0]); }
+        await page.close();
+    }
 } else skip('destroyed maps with controls that have buttons are freed (#5325)', `${browserName} has no CDP session to force a collection`);
 // `transformRequest` of the description (#386): it changes the requests of the style, its sources and its tiles,
 // also those that a tile worker makes, and the map calls the function of the last description.

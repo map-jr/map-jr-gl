@@ -85,6 +85,37 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
             r.out.length === 0, JSON.stringify(r.out));
         check(`${mode}: the sky of the main API with plugins replaces the whole sky (#5229)`, r.states === JSON.stringify([{'sky-color': '#ff00ff'}, {'sky-color': '#00ffff'}]), r.states);
     }
+    // #5466: the sources and the layers of a style object are there when setStyle returns, as in MapLibre GL JS with `diff`.
+    {
+        const run = renderer => page.evaluate(async renderer => {
+            const isML = renderer === 'ml', mod = await import(isML ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (isML) mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const src = () => ({type: 'geojson', data: {type: 'FeatureCollection', features: []}}), style = (...ids) => ({version: 8, sources: Object.fromEntries(ids.map(id => [id, src()])), layers: [{id: 'l-' + ids[0], type: 'circle', source: ids[0]}]});
+            const map = new mod.Map({container: el, style: style('a', 'old'), attributionControl: false, ...isML ? {} : {renderer}}), out = [];
+            map.on('error', e => out.push(e.error.message));
+            await new Promise(r => map.once('load', r));
+            const state = () => { const s = map.getStyle(); return Object.keys(s.sources).sort().join() + ' ' + s.layers.map(l => l.id).join(); };
+            const attempt = fn => { try { fn(); } catch (e) { out.push('threw ' + e.message); } };
+            map.setStyle(style('b', 'new'));
+            attempt(() => map.addSource('old', src()));
+            attempt(() => map.removeSource('new'));
+            attempt(() => map.addLayer({id: 'mine', type: 'line', source: 'old'}));
+            out.push(state());
+            await new Promise(r => setTimeout(r, 500));
+            out.push(state());
+            // (Two styles in one task: the last one wins.)
+            map.setStyle(style('c')); map.setStyle(style('d'));
+            out.push(state());
+            await new Promise(r => setTimeout(r, 500));
+            out.push(state());
+            map.remove(); el.remove();
+            return out.join('|');
+        }, renderer);
+        const [ml, ours] = await Promise.all([run('ml'), run(mode)]);
+        check(`${mode}: maplibre-compat setStyle with an object replaces the sources and the layers at once, as MapLibre GL JS does (#5466)`,
+            ml === 'b,old l-b,mine|b,old l-b,mine|d l-d|d l-d' && ours === ml, JSON.stringify({ml, ours}));
+    }
     // #5239: a setSky call with a wrong value or an unknown property fires `error` and changes nothing, as in MapLibre GL JS.
     {
         const r = await page.evaluate(async renderer => {
@@ -92,8 +123,10 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
             const sky = {'sky-color': '#0000ff', 'horizon-color': '#00ff00'};
             const wrong = [{'sky-color': 'nope'}, {'sky-color': 'currentcolor'}, {'fog-color': 'hwb(0 0% 0%)'}, {'sky-color': 5}, {'sky-color': [1, 2, 3]}, {'fog-ground-blend': 2}, {'atmosphere-blend': '1'}, {'sky-color': '#ff0000', 'sky-colour': '#ff0000'}, {'sky-color-transition': 5}, 'blue', [1], false,
                 // #5421: an operator that does not exist, a transition that is none, and an expression that reads a feature.
-                {'fog-ground-blend': ['nope']}, {'sky-color': ['case', true, ['nope'], 'red']}, {'sky-color-transition': {duration: -1}}, {'sky-color-transition': {foo: 1}}, {'sky-color': ['get', 'x']}, {'fog-ground-blend': ['+', 0.1, ['id']]}, {'fog-ground-blend': {type: 'identity', property: 'x'}}];
-            const right = [{'sky-color-transition': {duration: 0}}, {'fog-color': 'RebeccaPurple'}, {'fog-color': 'rgb(1 2 3 / 50%)'}, {'fog-color': 'hsl(10,20%,30%)'}, {'fog-color': '#abcd'}, {'sky-color': ['interpolate', ['linear'], ['zoom'], 0, 'red', 10, 'black']}, {'horizon-color': {stops: [[0, '#ff0'], [10, '#000']]}}, {'fog-ground-blend': 1}, {'sky-color': ['match', 'nope', ['nope', 'x'], 'red', 'blue']}, {'fog-ground-blend': ['number', ['get', 'x', ['literal', {x: 0.5}]]]}];
+                {'fog-ground-blend': ['nope']}, {'sky-color': ['case', true, ['nope'], 'red']}, {'sky-color-transition': {duration: -1}}, {'sky-color-transition': {foo: 1}}, {'sky-color': ['get', 'x']}, {'fog-ground-blend': ['+', 0.1, ['id']]}, {'fog-ground-blend': {type: 'identity', property: 'x'}},
+                // #5321: the zoom outside a `step` or an `interpolate` at the top, and a literal of another type.
+                {'fog-ground-blend': ['zoom']}, {'fog-ground-blend': ['*', ['zoom'], 0.1]}, {'fog-ground-blend': ['+', 0.1, ['step', ['zoom'], 0, 5, 1]]}, {'fog-ground-blend': ['interpolate', ['linear'], ['*', ['zoom'], 1], 0, 0, 10, 1]}, {'fog-ground-blend': ['let', 'a', ['zoom'], ['var', 'a']]}, {'fog-ground-blend': ['literal', ['x']]}, {'sky-color': ['literal', ['red']]}, {'sky-color': ['case', ['>', ['zoom'], 3], 'red', 'blue']}];
+            const right = [{'sky-color-transition': {duration: 0}}, {'fog-color': 'RebeccaPurple'}, {'fog-color': 'rgb(1 2 3 / 50%)'}, {'fog-color': 'hsl(10,20%,30%)'}, {'fog-color': '#abcd'}, {'sky-color': ['interpolate', ['linear'], ['zoom'], 0, 'red', 10, 'black']}, {'horizon-color': {stops: [[0, '#ff0'], [10, '#000']]}}, {'fog-ground-blend': 1}, {'sky-color': ['match', 'nope', ['nope', 'x'], 'red', 'blue']}, {'fog-ground-blend': ['number', ['get', 'x', ['literal', {x: 0.5}]]]}, {'fog-ground-blend': ['let', 'a', 0.5, ['step', ['zoom'], 0, 5, ['var', 'a']]]}, {'fog-ground-blend': ['coalesce', ['step', ['zoom'], 0, 5, 1], 0.5]}, {'fog-ground-blend': ['literal', 0.5]}, {'fog-ground-blend': ['match', 'zoom', ['zoom', 'x'], 0.5, 0.2]}];
             const got = [];
             for (const [lib, extra] of [[ml, {}], [compat, {renderer}]]) {
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
@@ -190,6 +223,7 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
                 {color: 'nope'}, {color: 'currentcolor'}, {color: 5}, {intensity: 5}, {intensity: -0.1}, {intensity: '0.5'}, {intensity: NaN}, {intensity: []}, {intensity: {}}, {intensity: {stops: [[0, 5]]}}, {intensity: {property: 'x', stops: [[0, 0.5]]}},
                 {'ambient-color': 'nope'}, {'ambient-intensity': 2}, {'shadow-intensity': 2}, {'color-transition': 5}, {'color-transition': {duration: -1}}, {'color-transition': {foo: 1}}, {'anchor-transition': {duration: 0}},
                 {intensity: ['nope']}, {color: ['case', true, ['nope'], 'red']}, {color: ['get', 'x']}, {intensity: ['+', 0.1, ['id']]}, {anchor: ['get', 'x']}, {position: ['get', 'x']}, // (#5421)
+                {intensity: ['zoom']}, {intensity: ['literal', ['x']]}, {color: ['literal', ['red']]}, {position: ['zoom']}, // (#5321)
                 {colour: 'red'}, {intensity: 0.2, colour: 'red'}, {intensity: 0.2, color: undefined}, {anchor: 'map', colour: undefined}, 'blue', [1],
                 {colour: undefined}, {'ambient-color': undefined}, {'color-transition': undefined}, {anchor: 'map', intensity: 0.8}, {}, '', 5, null, undefined];
             const right = [{anchor: 'viewport'}, {position: [1.5, 200, 60]}, {color: 'RebeccaPurple'}, {color: ['rgb', 0, 0, 255]}, {intensity: ['interpolate', ['linear'], ['zoom'], 0, 0.2, 9, 0.4]},

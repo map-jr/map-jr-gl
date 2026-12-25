@@ -121,7 +121,7 @@ export default async function pagesRestart() {
             map.setSprite([...map.getSprite(), {id: 'l', url: '/p5166/list'}]);
             await has('own', 'l:list');
             map.setSprite('/p5166/set');
-            await has('set');
+            await has('set', 'l:list');
             // (#5248: a URL that `transformStyle` adds is the application's, and one of the new style is the style's.)
             map.setStyle(`${other}/p5166/style.json`, {transformStyle: (previous, style) => ({...style, sprite: [{id: 'default', url: style.sprite}, {id: 't', url: '/p5166/transform'}]})});
             await has('own', 't:transform');
@@ -132,7 +132,7 @@ export default async function pagesRestart() {
         }, other);
         const got = [...new Set(asked)].sort().join();
         check('[main] a relative URL of setSprite, addSprite and transformStyle belongs to the page, and the sprite of the style to the style, when the style comes from another origin (#5166, #5248)',
-            images.join(' ') === 'own a:add,own own l:list,own set own,t:transform whole' && got === 'page:add,page:list,page:set,page:transform,page:whole,style:own', JSON.stringify({images, asked}));
+            images.join(' ') === 'own a:add,own own l:list,own l:list,set own,t:transform whole' && got === 'page:add,page:list,page:set,page:transform,page:whole,style:own', JSON.stringify({images, asked}));
         await page.close();
     }
 
@@ -180,6 +180,43 @@ export default async function pagesRestart() {
         // (`a` is requested again after removeSprite has removed it, and `bad` after each change since it failed.)
         check(`[${renderer}] addSprite and removeSprite do not request the sprites that stay again (#5249)`,
             steps.join(' ') === 'own a:a,own a:a,b:b,c:c,own b:b,c:c,own a:a,b:b,c:c,own' && got.join() === '2,4,2,2,4', JSON.stringify({steps, asked, got}));
+        await page.close();
+    }
+
+    // #5468: setSprite keeps the images of the sprites that it does not name, and getSprite and getStyle give the new value only, as in
+    // MapLibre GL JS.
+    {
+        const page = await browser.newPage({viewport: {width: 600, height: 400}});
+        await page.route(u => u.pathname.startsWith('/p5468/'), r => {
+            const file = new URL(r.request().url()).pathname.slice(7), name = file.replace(/(@2x)?\.\w+$/, '');
+            return r.fulfill(file.endsWith('.json') ? {json: {[name]: {x: 0, y: 0, width: 1, height: 1, pixelRatio: 1}}}
+                : {contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')}).catch(() => {});
+        });
+        await page.goto(`${origin}/bench`);
+        const run = renderer => page.evaluate(async renderer => {
+            const ml = renderer === 'ml', mod = await import(ml ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js'), base = `${location.origin}/p5468/`;
+            if (ml) mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const map = new mod.Map({...ml ? {} : {renderer}, attributionControl: false, style: {version: 8, sprite: base + 'own', sources: {}, layers: []},
+                container: document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}))});
+            await new Promise(r => map.once('load', r));
+            const out = [], step = async (act, ...names) => {
+                act();
+                const want = names.sort().join(), now = () => map.listImages().sort().join();
+                for (let i = 0; i < 100 && now() !== want; i++) await new Promise(r => setTimeout(r, 50));
+                out.push([now(), map.getSprite().map(s => s.id + '=' + s.url.replace(base, '')).join('+'), JSON.stringify(map.getStyle().sprite ?? null).replaceAll(base, '')].join(' '));
+            };
+            await step(() => map.addSprite('a', base + 'a'), 'own', 'a:a');
+            await step(() => map.setSprite(base + 'new'), 'new', 'a:a');
+            await step(() => map.addSprite('b', base + 'b'), 'new', 'a:a', 'b:b');
+            await step(() => map.removeSprite('b'), 'new', 'a:a');
+            await step(() => map.setSprite([{id: 'c', url: base + 'c'}]), 'new', 'a:a', 'c:c');
+            await step(() => map.setSprite(null));
+            map.remove();
+            return out;
+        }, renderer);
+        const [ml, ...ours] = await Promise.all(['ml', 'main', 'worker'].map(run));
+        check('[main] maplibre-compat: setSprite keeps the images of the sprites that addSprite added, as in MapLibre GL JS (#5468)',
+            ml[1] === 'a:a,new default=new "new"' && ours.every(o => o.join('|') === ml.join('|')), JSON.stringify({maplibre: ml, ours}));
         await page.close();
     }
 

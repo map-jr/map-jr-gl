@@ -2210,8 +2210,10 @@ export class Map {
             const [bytes, buffers] = this.renderer === 'worker' ? geoBytes(data) : [];
             this.post({type: 'style', style: {...style, sources, ...this.fades(), preload, flat: flatSpec(style.projection?.type)}, reload, versions, data, bytes, instant: this.newStyle && this.instant, turn}, buffers);
             this.sendGeo();
-            this.styleEvents(this.newStyle);
+            // (Reset first: a listener of `style.load` can set another style.)
+            const whole = this.newStyle;
             this.newStyle = false;
+            this.styleEvents(whole);
         }, err => { this.fire('error', {error: err}); if (turn === this.restyles) { this.reloadPending = false; this.restyled = turn; this.sendGeo(); this.post({type: 'repaint'}); } });
     }
     /** The style resolved for the engine. A projection of `addProjection` comes first: its code loads on demand (projection-stubs.ts). */
@@ -2466,23 +2468,25 @@ export class Map {
      * The JSON of a style: a copy of an object, or the answer of a URL. A style comes from another party: one without a
      * list of layers is an error here, before the map and the engine read the layers (#539).
      */
-    private async loadStyle(style: unknown) {
-        let made: any;
-        if (typeof style !== 'string') {
-            made = plain(style);
-            // (A restart gives the style as an object: the copies of its sources keep their mark.)
-            for (const id in made?.sources) if (fromApp.has((style as any).sources[id])) fromPage(made.sources[id]);
-        }
-        else {
-            const res = await this.fetchAs('Style')(style);
-            // E63: The map reads the style from the URL that the option `style` (or `setStyle()`) gives, and the server answered with a
-            // status that is not 2xx. The error has the fields `status` and `url`. A request that gets no answer at all (for example
-            // a timeout, which is E415) has another code.
-            if (!res.ok) throw Object.assign(new Error(`[map-jr-gl] E63 Style ${style}: HTTP ${res.status}`), {status: res.status, url: style});
-            made = await readJSON(res, MAX_JSON_BYTES, 'style', style);
-        }
+    /** A copy of a style that is not a URL. */
+    private ownStyle(style: unknown) {
+        const made: any = plain(style);
+        // (A restart gives the style as an object: the copies of its sources keep their mark.)
+        for (const id in made?.sources) if (fromApp.has((style as any).sources[id])) fromPage(made.sources[id]);
+        return this.checkedStyle(made);
+    }
+    private checkedStyle(made: any) {
         if (!Array.isArray(made?.layers)) throw new Error('[map-jr-gl] E539 The style has no list "layers". Give a style object with "version", "sources" and "layers", or its URL.');
         return made;
+    }
+    private async loadStyle(style: unknown) {
+        if (typeof style !== 'string') return this.ownStyle(style);
+        const res = await this.fetchAs('Style')(style);
+        // E63: The map reads the style from the URL that the option `style` (or `setStyle()`) gives, and the server answered with a
+        // status that is not 2xx. The error has the fields `status` and `url`. A request that gets no answer at all (for example
+        // a timeout, which is E415) has another code.
+        if (!res.ok) throw Object.assign(new Error(`[map-jr-gl] E63 Style ${style}: HTTP ${res.status}`), {status: res.status, url: style});
+        return this.checkedStyle(await readJSON(res, MAX_JSON_BYTES, 'style', style));
     }
     /** @internal The base of the relative URLs of a source. */
     sourceBase(id: string) { return baseOf(this.rawStyle?.sources[id], this.styleBase); }
@@ -2494,8 +2498,11 @@ export class Map {
         for (const id in made.sources) if (!own.has(id) && made.sources[id] !== before?.sources[id]) fromPage(made.sources[id]);
         return made;
     }
-    /** `transformStyle` gets the style before and the new style, and returns the style to use (as in MapLibre). */
-    async setStyle(style: unknown, options?: {transformStyle?: StyleChange, diff?: boolean}) {
+    /**
+     * `transformStyle` gets the style before and the new style, and returns the style to use (as in MapLibre). With `now`, a style
+     * object is the style of the map when the call returns.
+     */
+    async setStyle(style: unknown, options?: {transformStyle?: StyleChange, diff?: boolean, now?: boolean}) {
         const turn = ++this.styleTurn;
         this.styleFailed = false;
         // Before the first style has come, the new style takes its place.
@@ -2503,7 +2510,7 @@ export class Map {
         // (A style that cannot be loaded is an `error` event, as a failure of the first style is. The map keeps its style.)
         let next: any;
         this.styleLoading = true;
-        try { next = await this.loadStyle(style); } catch (error) { if (turn === this.styleTurn) { this.styleLoading = false; this.styleFailed = true; this.fire('error', {error}); this.post({type: 'repaint'}); } return; }
+        try { next = options?.now && typeof style !== 'string' ? this.ownStyle(style) : await this.loadStyle(style); } catch (error) { if (turn === this.styleTurn) { this.styleLoading = false; this.styleFailed = true; this.fire('error', {error}); this.post({type: 'repaint'}); } return; }
         // (A style that was asked for later has replaced this one.)
         if (turn !== this.styleTurn) return;
         // (An `idle` of the engine was dropped while the style loaded, and a style that changes nothing below sends no command: a repaint brings `idle` again.)
@@ -3421,7 +3428,7 @@ export class Map {
                 // (As in MapLibre, a mouse button that is down makes `dragPan` active before the pointer moves.)
                 this.dragPan.active = e.pointerType === 'mouse' && !rotating && this.dragPan.isEnabled();
                 // A second tap landing soon after and near the first starts a double-tap (or tap-and-drag zoom).
-                tapDrag = e.pointerType === 'touch' && now - lastTap.t < 300 && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < 30 ? {x: p.x, y: p.y, zoomed: false} : null;
+                tapDrag = e.pointerType === 'touch' && now - lastTap.t < 500 && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < 30 ? {x: p.x, y: p.y, zoomed: false} : null;
             } else if (pointers.size === 2) {
                 const f = twoFingers();
                 tapDrag = null;
@@ -3464,6 +3471,8 @@ export class Map {
                 Object.assign(box.el.style, {left: Math.min(box.x, p.x) + 'px', top: Math.min(box.y, p.y) + 'px', width: Math.abs(p.x - box.x) + 'px', height: Math.abs(p.y - box.y) + 'px'});
                 return;
             }
+            // (With `touchZoomRotate` off, a second tap that moves farther than a tap can is a pan alone.)
+            if (moved > 30 && !this.touchZoomRotate.isEnabled()) tapDrag = null;
             if (gesture && (pointers.size === 2 || (pointers.size === 3 && gesture.three && this.gated))) {
                 const g = gesture, f = twoFingers();
                 g.travel += Math.abs(dx) + Math.abs(dy);
@@ -3556,8 +3565,9 @@ export class Map {
                 // Until the gesture is decided, keep measuring from where it began so no movement is lost.
                 if (g.mode !== 'undecided') { g.dist = f.dist; g.angle = f.angle; g.mid = f.mid; }
                 g.lastDist = f.dist; g.lastAngle = f.angle;
-            } else if (tapDrag && pointers.size === 1) {
-                // Second tap held and dragged: down zooms in, up zooms out, around where the taps landed.
+            } else if (tapDrag && pointers.size === 1 && this.touchZoomRotate.isEnabled()) {
+                // Second tap held and dragged: down zooms in, up zooms out, around the center of the map, as in MapLibre GL JS.
+                // (With `touchZoomRotate` off, the finger pans.)
                 // (The rate is that of MapLibre GL JS, 128 px for each zoom level. `dragging` keeps it one movement until the release,
                 // and the zoom of each frame is a sample for its inertia, as for a pinch; #5286.)
                 if (moved > 6) {
@@ -3565,7 +3575,7 @@ export class Map {
                     const delta = (tapDrag.zoomed ? dy : p.y - tapDrag.y) / 128;
                     tapDrag.zoomed = this.dragging = this.touchZoomRotate.active = true;
                     pinchZ = Math.max(this.tr.minZoom, Math.min(this.tr.maxZoom, pinchZ + delta));
-                    this.post({type: 'zoom', delta, x: tapDrag.x, y: tapDrag.y});
+                    this.post({type: 'zoom', delta, x: this.tr.cx, y: this.tr.cy});
                     const list = pinchSamples;
                     pinchFrame ||= requestAnimationFrame(() => { pinchFrame = 0; list.push({t: performance.now(), x: pinchZ, y: pinchB}); });
                 }
@@ -3701,8 +3711,8 @@ export class Map {
             if (pinchEnds) { moved = 0; afterPinch = true; }
             else if (pointers.size && !gatedPanEnds) return;
             cancelAnimationFrame(axesFrame); axesFrame = 0;
-            // (A tap and drag ends as a pinch does, around the tap, and it keeps the follow of a live point.)
-            if (tapDrag?.zoomed) { lastMid = tapDrag; lastFollow = !!this.followed; pinched = true; tapDrag = null; lastTap.t = 0; }
+            // (A tap and drag ends as a pinch does, around the center of the map, and it keeps the follow of a live point.)
+            if (tapDrag?.zoomed) { lastMid = {x: this.tr.cx, y: this.tr.cy}; lastFollow = !!this.followed; pinched = true; tapDrag = null; lastTap.t = 0; }
             const wasDragging = this.dragging, wasPinch = pinched, zs = wasPinch && !this.easedDuringDrag && this.touchZoomRotate.isEnabled() ? pinchSamples : [];
             pinchSamples = [];
             // The zoom and the rotation of a pinch go on in one ease around the center of the fingers, as in MapLibre GL JS,
@@ -3855,7 +3865,8 @@ export class Map {
         listen('focus', () => ring(this.canvas.matches(':focus-visible')));
         listen('blur', () => ring(false));
         listen('keydown', e => {
-            if (!this.keyboard.isEnabled()) return;
+            // (A key with Ctrl, Alt or Meta is a shortcut of the browser or the page, as in MapLibre GL JS.)
+            if (!this.keyboard.isEnabled() || e.ctrlKey || e.altKey || e.metaKey) return;
             const step = 100, k = e.key;
             // (As in MapLibre GL JS, Shift zooms two levels. On many keyboards, Shift with the minus key is `_`; #5285.)
             const zoom = k === '+' || k === '=' ? 1 : k === '-' || k === '_' ? -1 : 0;
