@@ -995,7 +995,7 @@ export interface Scene {
      * plane of the horizon, how much of a globe (1) or of Mercator (0) is drawn, the cosine of the latitude of the
      * center, and `near` and `local` of `GlobeFrame` (globe.ts). With `center`, `m` and `horizon` are those of `local`.
      */
-    globe?: {m: Float32Array; horizon: number[]; cam: number[]; rays: number[]; t: number; cosLat: number; near: number; center?: {at: number[]; x: number; y: number}};
+    globe?: {m: Float32Array; horizon: number[]; cam: number[]; rays: number[]; t: number; cosLat: number; near: number; center?: {at: number[]; o: number[]; x: number; y: number}};
 }
 
 /**
@@ -2348,7 +2348,7 @@ export class GLRenderer {
             this.setAll(p.u.u_horizon, g.horizon);
             this.set(p.u.u_globeness, g.t);
             if (p.u.u_cosLat) this.set(p.u.u_cosLat, g.cosLat);
-            if (g.center) this.setAll(p.u.u_globeAt, g.center.at);
+            if (g.center) { this.setAll(p.u.u_globeAt, g.center.at); this.setAll(p.u.u_globeCenter, g.center.o); }
         }
         return p.u;
     }

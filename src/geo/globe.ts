@@ -47,10 +47,11 @@ export interface GlobeFrame {
      * from the center of the globe are half a pixel apart at zoom 16 and 8 pixels at zoom 20 (#5219). The plane of the
      * horizon is scaled to give 1 on the ground below the camera, as in MapLibre GL JS: in radii that is less than a
      * millionth near the ground, which the GPU loses where it clips a triangle that goes behind the camera. `at` has the
-     * sine and the cosine of the longitude of the map center, its Mercator latitude in radians and `near`; `x` and `y` are
-     * its Mercator position. (A flat projection of reproject.ts has none.)
+     * sine and the cosine of the longitude of the map center, its Mercator latitude in radians and `near`, `o` its place on
+     * the sphere and the cosine of its latitude, and `x` and `y` its Mercator position. (A flat projection of reproject.ts
+     * has none.)
      */
-    local?: {m: number[]; horizon: number[]; at: number[]; x: number; y: number};
+    local?: {m: number[]; horizon: number[]; at: number[]; o: number[]; x: number; y: number};
 }
 const frames = new WeakMap<Transform, {key: number[]; f: GlobeFrame}>();
 
@@ -78,7 +79,11 @@ export function frame(tr: Transform): GlobeFrame {
     // of the distance to the center of the sphere went past the map center there, and no building was drawn (#5224).)
     const near = Math.min(0.0005 * m[15], d / 5);
     const x = mercX(tr.lng) - Math.floor(mercX(tr.lng)), y = mercY(clamp(tr.lat, -85.051129, 85.051129)), a = (x - 0.5) * 2 * PI, o = [...sphere(x, y), 1];
-    const local = {m: [...m.slice(0, 12), ...[0, 1, 2, 3].map(i => o.reduce((v, c, k) => v + c * m[k * 4 + i], 0))], horizon: [...horizon.slice(0, 3), dot(o, horizon) + horizon[3]].map(v => v / Math.max(1 + horizon[3], 1e-9)), at: [Math.sin(a), Math.cos(a), PI * (1 - 2 * y), near], x, y};
+    const local = {
+        m: [...m.slice(0, 12), ...[0, 1, 2, 3].map(i => o.reduce((v, c, k) => v + c * m[k * 4 + i], 0))],
+        horizon: [...horizon.slice(0, 3), dot(o, horizon) + horizon[3]].map(v => v / Math.max(1 + horizon[3], 1e-9)),
+        at: [Math.sin(a), Math.cos(a), PI * (1 - 2 * y), near], o: [...o.slice(0, 3), Math.hypot(o[0], o[2])], x, y,
+    };
     const f: GlobeFrame = {m, cam: cam as V3, horizon, radius: R, near, local};
     frames.set(tr, {key, f});
     return f;
@@ -428,7 +433,7 @@ export const tileMerc = (id: TileID): [number, number, number, number] => {
  * for the globe.
  */
 export const GLOBE_GLSL: string = `#define SPHERE
-uniform mat4 u_globe; uniform vec4 u_horizon; uniform float u_globeness; uniform vec4 u_tileMerc; uniform float u_cosLat; uniform vec4 u_globeAt;
+uniform mat4 u_globe; uniform vec4 u_horizon; uniform float u_globeness; uniform vec4 u_tileMerc; uniform float u_cosLat; uniform vec4 u_globeAt; uniform vec4 u_globeCenter;
 const float GLOBE_PI = 3.141592653589793;
 bool isPole(vec2 t) { return t.y < -32767.5 || t.y > 32766.5; }
 // A pole vertex on the border of its tile (for the clip test, and for the Mercator position in the change to the globe).
@@ -440,22 +445,21 @@ float sinOf(float x, float k) {
   return x * (1.0 + q / 6.0 * (1.0 + q / 20.0 * (1.0 + q / 42.0 * (1.0 + q / 72.0))));
 }
 float tanOf(float x) { float s = sinOf(x, -1.0); return abs(x) >= 0.5 ? tan(x) : s / sqrt(1.0 - s * s); }
-// The map center on the sphere, from which toOffset measures (see \`local\` of GlobeFrame).
-vec3 globeCenter() { float c = 1.0 / cosh(u_globeAt.z); return vec3(u_globeAt.x * c, tanh(u_globeAt.z), u_globeAt.y * c); }
 // The Mercator latitude in radians from that of the map center. The cosine of the latitude is 1 / cosh of the Mercator latitude.
 float mercFrom(vec2 t) { return -2.0 * GLOBE_PI * (u_tileMerc.y + u_tileMerc.w * t.y); }
-// The point t of the tile on the unit sphere, from the map center. Each term is a product with a small factor near the
-// center, not a difference of two numbers near 1, so that its error is a share of the distance from the center.
+// The point t of the tile on the unit sphere, from the map center (u_globeCenter: see \`local\` of GlobeFrame). Each term
+// is a product with a small factor near the center, not a difference of two numbers near 1, so that its error is a share
+// of the distance from the center.
 vec3 toOffset(vec2 t) {
-  if (isPole(t)) return vec3(0.0, t.y < 0.0 ? 1.0 : -1.0, 0.0) - globeCenter();
-  float a = u_globeAt.z, b = mercFrom(t), c = 1.0 / cosh(a + b), k = c / cosh(a), d = (u_tileMerc.x + u_tileMerc.z * t.x) * 2.0 * GLOBE_PI, h = sinOf(0.5 * d, -1.0);
+  if (isPole(t)) return vec3(0.0, t.y < 0.0 ? 1.0 : -1.0, 0.0) - u_globeCenter.xyz;
+  float a = u_globeAt.z, b = mercFrom(t), c = 1.0 / cosh(a + b), k = c * u_globeCenter.w, d = (u_tileMerc.x + u_tileMerc.z * t.x) * 2.0 * GLOBE_PI, h = sinOf(0.5 * d, -1.0);
   // (e is the change to the east; n is the change toward the axis of the globe: that of the cosine of the latitude, and that of cos(d).)
   float e = sinOf(d, -1.0) * c, n = -2.0 * (k * sinOf(a + 0.5 * b, 1.0) * sinOf(0.5 * b, 1.0) + c * h * h);
   return vec3(u_globeAt.x * n + u_globeAt.y * e, k * sinOf(b, 1.0), u_globeAt.y * n - u_globeAt.x * e);
 }
-vec3 toSphere(vec2 t) { return globeCenter() + toOffset(t); }
+vec3 toSphere(vec2 t) { return u_globeCenter.xyz + toOffset(t); }
 // The offset o at the height h in meters.
-vec3 lifted(vec3 o, float h) { return o + (globeCenter() + o) * (h / 6371008.8); }
+vec3 lifted(vec3 o, float h) { return o + (u_globeCenter.xyz + o) * (h / 6371008.8); }
 // f is the Mercator position in clip space, s the point on the sphere from the map center (toOffset).
 vec4 mixClip(vec4 f, vec3 s, bool pole) {
   vec4 g = u_globe * vec4(s, 1.0);
@@ -499,7 +503,7 @@ float horizonSide(vec2 t) { return dot(toOffset(t), u_horizon.xyz) + u_horizon.w
 // the cone of the lines from the camera that touch the sphere: a roof can stand above the horizon while its ground is
 // behind it (MapLibre GL JS clips no buildings at the horizon). The camera is n / -w.
 float horizonSide3(vec2 t, float h) {
-  float k = length(u_horizon.xyz); vec3 n = u_horizon.xyz / k, c = globeCenter(), p = lifted(toOffset(t), h); float a = u_horizon.w / k, w = a - dot(c, n);
+  float k = length(u_horizon.xyz); vec3 n = u_horizon.xyz / k, c = u_globeCenter.xyz, p = lifted(toOffset(t), h); float a = u_horizon.w / k, w = a - dot(c, n);
   return max(dot(p, n) + a, sqrt(1.0 - w * w) + dot(normalize(p + (c + n / w)), n));
 }
 // A tile unit is shorter toward the poles on the sphere: lines are made wider by as much (MapLibre's projectLineThickness).
