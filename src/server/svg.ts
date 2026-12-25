@@ -500,7 +500,7 @@ export interface SVGScene {
     /** The `hillshade` layers that the server drew into one image of the view (#3637), by id: the image and the part of the view that it covers (x, y, width, height, in pixels). */
     views?: Map<string, {href: string; rect: number[]}>;
     labels: Placed[];
-    /** The `sky` of the style: the gradient above the horizon of a view with pitch in Mercator (not the fog on the ground), and the atmosphere around the globe. */
+    /** The `sky` of the style: the gradient above the horizon of a view with pitch in Mercator and the fog on the ground, and the atmosphere around the globe. */
     sky?: Record<string, unknown>;
     /** Sprite sheet for icons; `image` may be a URL or a data URI. */
     sprite?: Sprite | null;
@@ -608,7 +608,7 @@ export function svgParts(s: SVGScene): SVGParts {
     const near = tr.cameraDistance / 10, off = (q: number[][]) => q.every(e => e[2] < near) || [0, 1].some(k => q.every(e => (e[k] + 2) * e[2] < 0) || q.every(e => (e[k] - (k ? tr.height : tr.width) - 2) * e[2] > 0));
     // The sky above the horizon line (#3207): the horizon is `horizon()` pixels above the center along the up of the camera, and the
     // map blends sky-color into horizon-color over sky-horizon-blend times half the height, with the square of the distance (drawSky).
-    let above = '', horizonPoly = '';
+    let above = '', horizonPoly = '', fog = '';
     // (On the globe the server draws the atmosphere and no sky: the sky of the map there starts at the edge of the sphere
     // and is drawn only where a ray passes through the atmosphere, see `halo` of horizon.ts and server.md.)
     if (s.sky && tr.pitch > 0 && !tr.globeness) {
@@ -622,6 +622,26 @@ export function svgParts(s: SVGScene): SVGParts {
             defs.push(`<linearGradient id="sky" gradientUnits="userSpaceOnUse" x1="${num(px)}" y1="${num(py)}" x2="${num(px + band * nx)}" y2="${num(py - band * ny)}">${[0, 0.25, 0.5, 0.75, 1].map(stop).join('')}</linearGradient>`);
             horizonPoly = `${pt(-1, 0)}L${pt(1, 0)}L${pt(1, -1)}L${pt(-1, -1)}`;
             above = `<path d="M${pt(-1, 0)}L${pt(1, 0)}L${pt(1, 1)}L${pt(-1, 1)}z" fill="url(#sky)"/>`;
+        }
+        // The fog on the ground (#5251), as `FOG` of sky.ts draws it above a pitch of 60. The fog `f` is linear on the screen along the up of
+        // the camera, because 1 / depth is: 0 at the near and 1 at the far distance of `fogRange`. So one gradient has it, from
+        // fog-ground-blend to 1: its opacity is the square of the way, and its color goes from fog-color to horizon-color from
+        // horizon-fog-blend on. On 3D terrain it is the fog of the plane through the center of the map.
+        const from = at('fog-ground-blend', 'number', 0.5) as number, [n0, n1] = tr.fogRange(), d = tr.cameraDistance, up = (f: number) => (1 - d * (1 - f * (n1 - n0) / n1) / n0) * d / Math.tan(tr.pitch * Math.PI / 180);
+        const b0 = up(from), b1 = up(1), corners = [[0, 0], [tr.width, 0], [tr.width, tr.height], [0, tr.height]];
+        if (tr.pitch > 60 && tr.pitch < 90 && from < 1 && corners.some(([x, y]) => b(x, y) + hz > b0)) {
+            const L = 2 * (tr.width + tr.height), end = Math.min(b1, hz), pt = (a: number, v: number) => `${num(tr.cx + v * nx + a * ny * L)} ${num(tr.cy - v * ny + a * nx * L)}`;
+            const mix = Math.min(at('horizon-fog-blend', 'number', 0.8), 0.999) as number, linear = (c: RGBA) => [c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3]].map(v => v ** 2.2), c0 = linear(at('fog-color', 'color', '#ffffff')), c1 = linear(hor);
+            const stop = (t: number) => {
+                const e = Math.min(1, Math.max(0, (from + t * (1 - from) - mix) / (1 - mix))), m = e * e * (3 - 2 * e), c = c0.map((v, i) => (v + (c1[i] - v) * m) ** (1 / 2.2));
+                return `<stop offset="${+t.toFixed(3)}" stop-color="${hex(c.slice(0, 3).map(v => Math.min(1, v / (c[3] || 1))))}" stop-opacity="${+(c[3] * t * t * Math.min(1, (tr.pitch - 60) / 10)).toFixed(3)}"/>`;
+            };
+            const turn = Math.max(0, (mix - from) / (1 - from)), stops = [0, 1, 2, 3, 4, 5, 6, 7, 8].map(i => i / 8).concat([0, 1, 2, 3].map(i => turn + (1 - turn) * i / 4)).sort((x, y) => x - y);
+            defs.push(`<linearGradient id="fog" gradientUnits="userSpaceOnUse" x1="${num(tr.cx + b0 * nx)}" y1="${num(tr.cy - b0 * ny)}" x2="${num(tr.cx + b1 * nx)}" y2="${num(tr.cy - b1 * ny)}">${[...new Set(stops)].map(stop).join('')}</linearGradient>`);
+            // (No fog lies past the edge of the world: `clip` is the world on the screen where the view shows its edge.)
+            const w = tr.copies ? 20 : 0, clip = corners.map(([x, y]) => tr.screenToMerc(x, y)).some(([x, y]) => y < 0 || y > 1 || !w && (x < 0 || x > 1));
+            if (clip) defs.push(`<clipPath id="fog-clip"><path d="${cut(tr, {z: 0, x: 0, y: 0, w: 0} as TileID, [[-w, 0], [1 + w, 0], [1 + w, 1], [-w, 1]].flat().map(v => v * EXTENT), true).map(q => 'M' + q.map(v => num(v / Q)).join(' ') + 'z').join('')}"/></clipPath>`);
+            fog = `<path d="M${pt(-1, b0)}L${pt(1, b0)}L${pt(1, end)}L${pt(-1, end)}z" fill="url(#fog)"${clip ? ' clip-path="url(#fog-clip)"' : ''}/>`;
         }
     }
     // Lines drawn as [body index, attributes, path data]; path data written by two layers (a road and its casing) goes once into <defs>.
@@ -1082,7 +1102,12 @@ export function svgParts(s: SVGScene): SVGParts {
     // The opacity of a layer goes through an array of doubles, so that it is a double for V8 whatever the style wrote. Layers
     // of opacity 1 (a small integer) and then one of 0.5 made the compiled code leave at the first 0.5 (#3402).
     const op = [.5];
-    for (const L of s.layers) {
+    // (The fog is over the last visible layer that lies on the ground, and under the layers after it, as `fogLayer` of sky.ts has it. It
+    // is in no group of a layer: its mark has no id.)
+    const foggy = fog ? s.layers.findLastIndex(L => L.visible && zoom >= L.minzoom && zoom < L.maxzoom && !L.raised && ['background', 'fill', 'line', 'raster', 'hillshade', 'color-relief'].includes(L.type)) : -1;
+    const drawFog = () => { marks.push(['', body.length]); body.push(fog); };
+    for (const [i, L] of s.layers.entries()) {
+        if (foggy >= 0 && i === foggy + 1) drawFog();
         // (The path units of the fills and lines of the layer for each pixel: its own `precision`, else that of the scene; #3711.)
         const r = L.ssr?.precision ? 1 / L.ssr.precision : R;
         marks.push([L.id, body.length]);
@@ -1680,13 +1705,14 @@ export function svgParts(s: SVGScene): SVGParts {
     }
     // Each style layer that drew something is a group with its id in `data-layer`. It is not an `id`: the ids of one
     // document must be unique, and the clip, path and icon ids above or a second SVG on the same page could repeat it.
+    if (foggy >= 0 && foggy === s.layers.length - 1) drawFog();
     if (airAt < 0) airAt = body.length;
     marks.push(['', body.length]);
     // (Labels of a layer that `layers` does not have are drawn above all layers.)
     for (const list of byLayer.values()) symbols(list);
     marks.forEach(([layer, at, extra], k) => {
         const end = marks[k + 1]?.[1];
-        if (end === undefined || end === at) return;
+        if (end === undefined || end === at || !layer) return;
         body[at] = `<g data-layer="${escapeXML(layer)}"${extra ?? ''}>${body[at]}`;
         body[end - 1] += '</g>';
     });

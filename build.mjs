@@ -462,7 +462,7 @@ const contourOnly = {
 // with a default), and it has no browser that could decode an image or an `ImageBitmap` to decode.
 const serverDrops = {
     'geo.ts': {Transform: ['perspectiveAt', 'mercToScreen', 'screenToGround', 'project', 'unproject', 'setLocationAt']},
-    'engine-transform.ts': {EngineTransform: ['fogRange', 'panned', 'unprojectFlat', 'recenterOnGround']},
+    'engine-transform.ts': {EngineTransform: ['panned', 'unprojectFlat', 'recenterOnGround']},
     'tiles.ts': {TileBuilder: ['loadImage', 'find', 'query']},
     'geojson.ts': {ClusterIndex: ['expansionZoom']},
 };
