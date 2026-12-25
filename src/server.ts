@@ -11,6 +11,7 @@ import type {TileImage, TileIR} from './tiles/tile.ts';
 import {CollisionGrid, LineLists, moveLabel, placeLabels, renderItems, seenOf, type RenderItem} from './labels/placement.ts';
 import {codeRanges, DEFAULT_FONT, EstimateShaper, loadColumns, readGlyphs, UPRIGHT} from './labels/text.ts';
 import {badSelector, dataTypeError, escapeXML, extended, isStylePair, styleFor, fillTemplate, svgSize, templateSlots, withData, VARIANT} from './style/markers.ts';
+import {styleClasses} from './server/clean-svg.ts';
 import {type SVGParts, type SVGScene, HILLSHADE, svgParts, joinSVG, cleanCredits, scopeIds} from './server/svg.ts';
 import type {DemEncoding} from './tiles/elevation.ts';
 import {type Shared, mergeSchemes, sharedFetch} from './server/schemes.ts';
@@ -1485,6 +1486,8 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
     }
     // The blends and the pixelated images of the SVG become classes too (#5101). A rule is written once.
     if (o.nonce) made.svg = made.svg.replace(/ style="(mix-blend-mode|isolation|image-rendering):([a-z-]+)"/g, (_, name, value) => ' ' + st(value, `${name}:${value}`));
+    // And so do the `style` attributes of the images of the style and of `images` (#5242).
+    if (o.nonce) made.svg = styleClasses(made.svg, css => st(textKey(css), css));
     // `html` is one `<style>` element with every rule, and then the markup. (Without a `nonce` the sheet is empty, and the positions are `style` attributes.)
     const result = (markup: string, more = ''): FirstViewResult => {
         const css = [...new Set(sheet)].join('') + rule + more;
