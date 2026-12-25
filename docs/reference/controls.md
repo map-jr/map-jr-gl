@@ -390,6 +390,7 @@ Set [`locale`](description.md#locale) to change or translate these texts:
 | `Popup.Close` | `Close popup` |
 | `Marker.Title` | `Map marker` |
 | `Map.Title` | `Map` |
+| `Map.Unavailable` | `This browser cannot show the map.` |
 | `CooperativeGesturesHandler.WindowsHelpText` | `Use Ctrl + scroll to zoom the map` |
 | `CooperativeGesturesHandler.MacHelpText` | `Use ⌘ + scroll to zoom the map` |
 | `CooperativeGesturesHandler.MobileHelpText` | `Use two fingers to move the map` |

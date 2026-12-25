@@ -342,6 +342,15 @@ try {
         await p.close();
     }
 
+    // The message of a browser without WebGL2 is a text of `locale` (#5321).
+    pages['/no-webgl'] = `<script>HTMLCanvasElement.prototype.getContext = () => null; delete self.OffscreenCanvas;</script><map-jr id="a" map-style="/plain.json" style="width:500px;height:300px"></map-jr><script type="module">document.getElementById('a').locale = {'Map.Unavailable': 'Keine Karte'}; await import('/dist/element.js'); window.ready = true;</script>`;
+    {
+        const p = await open('/no-webgl');
+        const text = await p.waitForSelector('.map-jr-unavailable', {timeout: 30000}).then(e => e.textContent(), () => null);
+        check('browser: without WebGL2, the message is the text Map.Unavailable of locale (#5321)', text === 'Keine Karte', JSON.stringify(text));
+        await p.close();
+    }
+
     // #3227: an SVG image of `images` or of the style comes from another party, and nothing of it runs or loads a
     // document in the page: not in the first view of renderFirstView and of renderElement, not in a document of
     // renderToSVG, and not in the map of the main API, of the element and of the compat entry. Each vector sets a

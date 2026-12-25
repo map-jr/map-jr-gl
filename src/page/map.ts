@@ -18,7 +18,7 @@ import type {AttributionOptions, GeoJSONGeometry, Renderer} from './host.ts';
 import {acquireTileWorkers, defaults as loadDefaults, pageReferrer, partUrls, partsComing, poolStarts, prefetchParts, startWorker, workerStalled, type LoadOptions} from './loader.ts';
 import {fullTexts} from '../tiles/worker-texts.ts';
 import {fillTemplate, sizedSVG, svgSize, templateSlots, VARIANT} from '../style/markers.ts';
-import {AttributionControl, CONTROL_CSS, LAST_CSS, adoptClasses, cls, type Control, type ControlPosition} from '../controls/controls.ts';
+import {AttributionControl, CONTROL_CSS, LAST_CSS, adoptClasses, cls, ui, type Control, type ControlPosition} from '../controls/controls.ts';
 // The warnings of the engine workers, each once on the page, as each thread warns once (expr.ts, #1141).
 // The layers with `ref` of a style take the keys of the layer that they name, after `transformStyle` as in MapLibre GL JS,
 // and not only when the style is resolved: a later `setLayoutProperty` of such a layer changes its own layout (#1814).
@@ -1083,7 +1083,7 @@ export class Map {
             this.styles();
             const el = this.unavailable = document.createElement('div');
             el.className = 'map-jr-unavailable';
-            el.textContent = 'This browser cannot show the map.';
+            el.textContent = ui(this, 'Map.Unavailable', 'This browser cannot show the map.');
             // A first view from the server stays: the message is a bar along the top edge, above the picture (the first view
             // follows the canvas in the container) and below the controls of the first view, which have `z-index: 2`, so
             // that the picture, its controls and its credits at the bottom stay visible (#1386).
