@@ -41,6 +41,23 @@ export default async function compatControls({page, mode}) {
         check('[main] maplibre-compat: the icon of a plugin button from a rule with one class shows at rest and under the pointer (#5403)',
             [rest, hover, dark].every(l => l.startsWith('true,no-repeat,70%')) && rest.endsWith('rgba(0, 0, 0, 0)') && new Set([rest, hover, dark]).size === 3, JSON.stringify({rest, hover, dark}));
     }
+    // #5447: an element with the classes of MapLibre GL JS that the app puts into a corner itself is styled and takes clicks.
+    if (mode === 'main') {
+        const own = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:9'}));
+            const m = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, style: {version: 8, sources: {}, layers: []}});
+            const d = Object.assign(document.createElement('div'), {className: 'maplibregl-ctrl maplibregl-ctrl-group', innerHTML: '<button type="button">+</button>'});
+            el.querySelector('.maplibregl-ctrl-top-right').append('text', d);
+            await new Promise(r => requestAnimationFrame(r));
+            const s = getComputedStyle(d), b = d.firstChild.getBoundingClientRect(), hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2) === d.firstChild;
+            const out = {pointer: s.pointerEvents, background: s.backgroundColor, size: [b.width, b.height].join(), hit};
+            m.remove(); el.remove();
+            return out;
+        });
+        check('[main] maplibre-compat: an element that the app puts into a corner itself has the style of a control and takes clicks (#5447)',
+            own.pointer === 'auto' && own.background === 'rgb(255, 255, 255)' && own.size === '32,32' && own.hit, JSON.stringify(own));
+    }
     // GeolocateControl is an event emitter, as react-map-gl 8 expects (#194), with a mocked navigator.geolocation.
     if (mode === 'main') {
         const geo = await page.evaluate(async () => {
