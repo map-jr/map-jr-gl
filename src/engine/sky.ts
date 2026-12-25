@@ -59,8 +59,8 @@ void main() {
   if (f > 1.0 || any(lessThan(v_at.xy, u_clip.xy * v_at.z)) || any(greaterThan(v_at.xy, u_clip.zw * v_at.z))) discard;
 #endif
   float k = clamp((f - u_fog.x) / (1.0 - u_fog.x), 0.0, 1.0);
-  // (The two colors mix in linear space, premultiplied, and the fog then covers the ground as a usual layer does.)
-  o = pow(mix(pow(u_fogColor, vec4(2.2)), pow(u_horizonColor, vec4(2.2)), smoothstep(u_fog.y, 1.0, f)), vec4(1.0 / 2.2)) * k * k * u_fog.z;
+  // (The two colors mix in linear space, premultiplied, as the uniforms have them, and the fog then covers the ground as a usual layer does.)
+  o = pow(mix(u_fogColor, u_horizonColor, smoothstep(u_fog.y, 1.0, f)), vec4(1.0 / 2.2)) * k * k * u_fog.z;
 }`];
 
 /** Adds the programs of this part to the renderer: `part()` calls it when the part loads. */
@@ -78,15 +78,15 @@ export function fogLayer(s: Scene, shown: (L: Scene['layers'][number]) => boolea
     return s.layers.findLastIndex(L => shown(L) && !L.raised && ['background', 'fill', 'line', 'raster', 'hillshade', 'color-relief'].includes(L.type));
 }
 
-/** Sets the uniforms of the fog, for `FOG` and for the mesh of 3D terrain. */
-export function setFog(this: any, s: Scene, u: Uniforms) {
+/** Sets the uniforms of the fog, for `FOG` and for the mesh of 3D terrain. On the globe `unit` is the length of a radius in the distances of the program. */
+export function setFog(this: any, s: Scene, u: Uniforms, unit = 1) {
     const tr = s.tr, g = s.globe, v = skyValues(s.sky!, tr.zoom, tr.pitch), a = g ? risen(g.cam) : 0;
-    const range: number[] = tr.fogRange(), color = (c: number[]) => [c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3]];
+    const range: number[] = tr.fogRange(), color = (c: number[]) => [c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3]].map(v => v ** 2.2);
     // (The fog of the globe starts at the distance of the map center and ends at the horizon, which is that of the ground
     // of the center when it lies below the sea. It fades as the camera rises.)
     if (g) {
         const c = tr.cameraDistance * 2 * Math.PI * g.cosLat / tr.worldSize, q = Math.hypot(...g.cam) ** 2, h = Math.sqrt(Math.max(q - (1 + Math.min(tr.elevation, 0) / 6371008.8) ** 2, 1e-15));
-        range.push(Math.min(c, h), c < h ? h : 2 * h);
+        range.push(Math.min(c, h) * unit, (c < h ? h : 2 * h) * unit);
         this.set(u.u_cam, g.cam[0], g.cam[1], g.cam[2], Math.max(q - 1, 1e-15));
     }
     this.set(u.u_fog, v.ground, Math.min(v.horizonFog, 0.999), v.opacity * (g ? 1 - g.t + g.t * (1 - a) * (1 - v.atmosphere * a) : 1));

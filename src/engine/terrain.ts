@@ -17,12 +17,15 @@ import type {CompiledLayer} from '../style/style.ts';
 export const TERRAIN_SHADERS: [string, string] = [`${VS_COMMON} uniform float u_skirt; uniform float u_exag;
 layout(location=0) in vec3 a_pos; layout(location=1) in float a_height; uniform vec3 u_part; out vec2 v_uv; out float v_side;
 #ifdef GLOBE
-uniform vec4 u_cam; out vec2 v_at;
+uniform vec4 u_lens; out vec2 v_at;
 #endif
 void main() { vec2 p = u_part.xy + clamp(a_pos.xy, 0.0, 1.0) * u_part.z, t = a_pos.xy * ${EXTENT}.0; v_uv = vec2(p.x, 1.0 - p.y); v_side = horizonSide(t); gl_Position = toClip3D(t, a_height * u_exag - a_pos.z * u_skirt);
-  // (The distances for the fog: along the view in Mercator, and on the globe from the camera, in radii. A flat projection has no fog.)
+  // (The distances for the fog: along the view in Mercator, and on the globe from the camera, in the units of w. The place on the globe comes from
+  // gl_Position, which has the mix of both: a second toSphere made the mesh a third slower in software WebGL. u_lens takes x, y and w to the space
+  // of the camera. A flat projection has no fog.)
 #ifdef SPHERE
-  v_at = vec2((u_matrix * vec4(unpole(t), a_height * u_exag, 1.0)).w, distance(toSphere(t) * (1.0 + a_height * u_exag / 6371008.8), u_cam.xyz));
+  vec3 m = (u_matrix * vec4(unpole(t), a_height * u_exag - a_pos.z * u_skirt, 1.0)).xyw, g = (gl_Position.xyw - (1.0 - u_globeness) * m) / u_globeness;
+  v_at = vec2(m.z, length(vec3(g.xy * u_lens.xy + g.z * u_lens.zw, g.z)));
 #elif defined(GLOBE)
   v_at = vec2(1.0);
 #endif
@@ -41,15 +44,14 @@ void main() {
   o = texture(u_drape, v_uv);
   if (u_fog.z <= 0.0) return;
 #ifdef GLOBE
-  float f = at(u_fogRange.zw, 1.0 / v_at.y);
-  if (u_globeness < 1.0) f = mix(at(u_fogRange.xy, 1.0 / v_at.x), f, u_globeness);
+  float f = mix(at(u_fogRange.xy, 1.0 / v_at.x), at(u_fogRange.zw, 1.0 / v_at.y), u_globeness);
 #else
   float f = at(u_fogRange.xy, gl_FragCoord.w);
 #endif
   float k = clamp((f - u_fog.x) / (1.0 - u_fog.x), 0.0, 1.0);
   if (k <= 0.0) return;
-  // (Only the two colors of the fog mix in linear space. The fog covers the ground as a layer does, also ground whose picture is transparent.)
-  vec4 c = pow(mix(pow(u_fogColor, vec4(2.2)), pow(u_horizonColor, vec4(2.2)), smoothstep(u_fog.y, 1.0, f)), vec4(1.0 / 2.2)) * k * k * u_fog.z;
+  // (Only the two colors of the fog mix in linear space: the uniforms have them so. The fog covers the ground as a layer does, also ground whose picture is transparent.)
+  vec4 c = pow(mix(u_fogColor, u_horizonColor, smoothstep(u_fog.y, 1.0, f)), vec4(1.0 / 2.2)) * k * k * u_fog.z;
   o = c + o * (1.0 - c.a);
 }`];
 
@@ -495,7 +497,9 @@ export function drawTerrain(this: any, s: Scene) {
     this.setInt(u.u_drape, 0);
     this.set(u.u_exag, s.terrain!.exaggeration);
     // (The fog comes with the part `sky`, as the fog without 3D terrain does.)
-    if (this.fogAt >= 0) s.skyCode!.setFog.call(this, s, u); else this.set(u.u_fog, 0, 0, 0);
+    const m = this.globe?.m, tr = s.tr, w = tr.width / 2, h = tr.height / 2, d = tr.cameraDistance;
+    if (this.fogAt >= 0) s.skyCode!.setFog.call(this, s, u, m && Math.hypot(m[3], m[7], m[11])); else this.set(u.u_fog, 0, 0, 0);
+    this.set(u.u_lens, w / d, h / d, (w - tr.cx) / d, (tr.cy - h) / d);
     // The order of MapLibre GL JS (its coveringTiles): by the distance from the center, with the tile coordinates of
     // each tile's own level against the center at the level of the view, so that the tiles of other levels come after.
     // The order shows where the ground is transparent: a skirt drawn before the nearer tile shows through it (#3073).
