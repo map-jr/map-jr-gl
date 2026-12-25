@@ -845,8 +845,12 @@ export function svgParts(s: SVGScene): SVGParts {
                 // of that halo is half as wide, which is closer to the map, whose ramp has a fixed width in units of the field
                 // there (#4201): with the whole ramp, `icon-text-fit/sdf-dot-text-fit` differs from the map in 1.8% of its pixels
                 // against 1.5%.)
+                // (The halo stops where the icon starts, as in the map: under a translucent color a third cut takes the inside of the icon out
+                // of it, at the edge of the icon moved in by the blur, #5324. An opaque color covers it there.)
+                const hg = (edge ? g / 2 : g) + Math.min(0.99, at(L?.p.iconHaloBlur, ic.haloBlur) * 1.19 / z / 8);
                 const look = `<feGaussianBlur stdDeviation="${num(edge ? 0.25 * i.k : 0.25)}" result="d"/>` + (hw > 0 && hc[3] > 0
-                    ? pass(hc, 0.75 - Math.min(0.7, hw / z / 8), (edge ? g / 2 : g) + Math.min(0.99, at(L?.p.iconHaloBlur, ic.haloBlur) * 1.19 / z / 8), '', ' result="h"') +
+                    ? pass(hc, 0.75 - Math.min(0.7, hw / z / 8), hg, '', ' result="h"') +
+                        (color[3] < 1 ? pass([0, 0, 0, 1], 0.75 + hg, hg, ' in="d"', ' result="c"') + '<feComposite in="h" in2="c" operator="out" result="h"/>' : '') +
                         pass(color, 0.75, g, ' in="d"', '') + '<feMerge><feMergeNode in="h"/><feMergeNode/></feMerge>'
                     : pass(color, 0.75, g, '', ''));
                 let id = filters.get(look);

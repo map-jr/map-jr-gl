@@ -392,7 +392,7 @@
 "icon-halo-width/default": 0,
 "icon-halo-width/function": 0.1,
 "icon-halo-width/literal": 0,
-"icon-halo-width/overlap": 5.4,
+"icon-halo-width/overlap": 0,
 "icon-halo-width/property-function": 0,
 "icon-halo-width/with-text": 2.4,
 "icon-image/image-expression": 0,
