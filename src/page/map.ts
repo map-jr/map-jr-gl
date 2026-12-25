@@ -305,7 +305,7 @@ export class Map {
     private cleanup: (() => void)[] = [];
     private inputCleanup: (() => void)[] = [];
     /** The last `easeTo` (or `flyTo`) and when it was sent, for a fall back from the worker before it drew (#777). */
-    private eased?: {c: Command; at: number};
+    private eased?: {c: Command; at: number; view?: () => {center?: LngLatLike; zoom?: number}};
     private tilePool?: {connect(): MessagePort[]; wake(): void; parts(): void; release(): void};
     protected removed = false;
     private beforeStyle: (() => void)[] = [];
@@ -1630,7 +1630,9 @@ export class Map {
     jumpTo(o: CameraInput) {
         // Applied locally as well, so reads immediately after a write are correct even when the engine is in a worker.
         const padding = o.padding === undefined ? undefined : paddingOf(o.padding);
-        if (padding) this.tr.padding = padding;
+        if (this.onward) return this.goOn({padding});
+        if (padding ?? this.inset) this.tr.padding = padding ?? this.inset!;
+        this.inset = undefined;
         this.tr.set(o.center, o.zoom, o.bearing, o.pitch, o.roll);
         // `elevation` gives the center its height, as `setCenterElevation` does (MapLibre GL JS applies it after the jump).
         const elevation = this.heldFrom(o.elevation);
@@ -1639,6 +1641,25 @@ export class Map {
         this.jumped = this.seq;
         // (A drag goes on from the new camera, as in MapLibre GL JS: the ground that it held before does not put the camera back, #2140.)
         this.held = null;
+        return this;
+    }
+    /** True while the host applies a change of `padding` or `centerElevation` during a move, which goes on (#5339). */
+    protected onward = false;
+    /** The last padding that the host sent during a move: `tr.padding` goes to it with the move. */
+    private inset?: [number, number, number, number];
+    /** @internal Runs `f`, whose `jumpTo` or `setCenterElevation` keeps a movement that runs. */
+    _onward(f: () => void) { this.onward = this.moving || !!this.eased; try { f(); } finally { this.onward = false; } }
+    /** @internal `view` gives the end of the animation that was sent last: a new padding calls it again, because the zoom of a fit depends on the padding. */
+    _ends(view: () => {center?: LngLatLike; zoom?: number}) { if (this.eased) this.eased.view = view; }
+    private goOn(o: {padding?: [number, number, number, number]; elevation?: number | null}) {
+        const e = this.eased;
+        if (o.padding) this.inset = o.padding;
+        const {center, zoom} = o.padding && e?.view?.() || {}, to = {...o, ...center && {center: toLngLat(center)}, ...zoom !== undefined && {zoom}};
+        this.post({type: 'jump', ...to, on: true});
+        // (A restart of the engine runs the ease again. Its height comes with the camera of the page.)
+        if (e) e.c = {...e.c, ...to, elevation: undefined} as Command;
+        // (A drag, a glide or a wheel zoom has the padding at once; the reports of a move bring it.)
+        else { if (o.padding) this.tr.padding = o.padding; this.jumped = this.seq; this.held = null; }
         return this;
     }
     /**
@@ -1685,6 +1706,7 @@ export class Map {
         // the point) keeps the follow of a live point, which places the center in each frame (#4697, #4698).
         const keep = !chase && !!this.followed && !center && !around || undefined;
         const c: Command = {type: 'ease', duration, zoomBy: o.zoomBy, center: center && toLngLat(center), zoom, bearing, pitch, roll, around, padding, easing, fly: jump ? undefined : fly, wait, chase, keep};
+        if (padding) this.inset = undefined;
         this.post(c);
         this.eased = {c, at: performance.now()};
         this.easeStarted(c);
@@ -1756,11 +1778,11 @@ export class Map {
      */
     cameraForBounds(bounds: LngLatBoundsInput, o: {padding?: PaddingInput; maxZoom?: number; bearing?: number; offset?: PointLike} = {}) {
         // The map's own padding already moves the center; padding given here is on top of it.
-        const pad = sides(o.padding), own = this.tr.padding, bearing = o.bearing || 0, off = o.offset, tr = this.tr;
+        const pad = sides(o.padding), own = this.inset ?? this.tr.padding, bearing = o.bearing || 0, off = o.offset, tr = this.tr;
         const box = LngLatBounds.convert(bounds).toArray().flat(), all = pad.map((v, i) => v + own[i]), max = o.maxZoom ?? tr.maxZoom, by = off ? Array.isArray(off) ? off as [number, number] : [off.x, off.y] as [number, number] : undefined;
         const fit = fitBox(box, tr.width, tr.height, all, pad, max, bearing, by, tr.proj);
         // On the globe and in a flat projection, the part that draws it takes the fit further (`fit` of globe.ts and reproject.ts, #2776).
-        return {...tr.globe && tr.globeStops ? tr.globe.fit(tr, box, fit, all, pad, max, bearing, by) : fit, bearing};
+        return {...tr.globe && tr.globeStops ? tr.globe.fit(this.inset ? Object.assign(new Transform(), tr, {padding: own}) : tr, box, fit, all, pad, max, bearing, by) : fit, bearing};
     }
     fitBounds(bounds: Parameters<Map['cameraForBounds']>[0], o: Parameters<Map['cameraForBounds']>[1] & {duration?: number} = {}) {
         return this.easeTo({...this.cameraForBounds(bounds, o), duration: o.duration ?? 800});
@@ -1833,6 +1855,7 @@ export class Map {
     private heldFrom(meters: number | null | undefined) {
         if (meters === undefined) return undefined;
         this.centreHeld = meters !== null;
+        if (this.onward && this.eased) return meters;
         if (meters !== null || !this.tr.heightAt) this.tr.elevation = meters ?? 0;
         // Without terrain a center below sea level lifts the camera now, as in the engine (#3602) and in MapLibre GL JS (#3615).
         if (meters != null && !this.tr.heightAt && !((this.rawStyle?.terrain?.exaggeration ?? (this.rawStyle?.terrain ? 1 : 0)) > 0) && !this.tr.globeness) aboveSeaLevel(this.tr);
@@ -1846,7 +1869,9 @@ export class Map {
      */
     setCenterElevation(meters: number | null) {
         if (meters !== null && !Number.isFinite(meters)) { console.warn(`[map-jr-gl] E20897 setCenterElevation(${meters}): the height is not a number. Pass a number of meters, or null to put the center on the ground.`); return this; }
-        this.post({type: 'jump', elevation: this.heldFrom(meters)});
+        const elevation = this.heldFrom(meters);
+        if (this.onward) return this.goOn({elevation});
+        this.post({type: 'jump', elevation});
         this.jumped = this.seq;
         return this;
     }
