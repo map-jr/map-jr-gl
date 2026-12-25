@@ -61,9 +61,24 @@ export default async function compatControls({page, mode}) {
             if (real) delete navigator.geolocation;
             return {notAdded, triggered, events, onMap, warnings};
         });
-        check('[main] maplibre-compat: GeolocateControl has on/once/trigger() and fires geolocate, error and outofmaxbounds on itself, and does not warn for showAccuracyCircle (#1721)',
-            geo.notAdded === false && geo.triggered === true && geo.events.join() === 'geolocate:true,error:true,outofmaxbounds:true,geolocate:true,off,geolocate:true' && geo.onMap.join() === 'geolocate,error,geolocate,geolocate'
+        check('[main] maplibre-compat: GeolocateControl has on/once/trigger() and fires geolocate, error and outofmaxbounds on itself, fires no error on the map (#5456), and does not warn for showAccuracyCircle (#1721)',
+            geo.notAdded === false && geo.triggered === true && geo.events.join() === 'geolocate:true,error:true,outofmaxbounds:true,geolocate:true,off,geolocate:true' && geo.onMap.join() === 'geolocate,geolocate,geolocate'
             && geo.warnings.length === 0, JSON.stringify(geo));
+        // `onError` of the main API gets a denied location, which the compat entry fires on the control only (#5456).
+        const denied = await page.evaluate(async () => {
+            const {createMap} = await import('/dist/map-jr-gl.js'), {geolocate} = await import('/dist/controls.js');
+            const real = Object.getOwnPropertyDescriptor(Navigator.prototype, 'geolocation'), errors = [];
+            Object.defineProperty(navigator, 'geolocation', {configurable: true, value: {getCurrentPosition: (ok, fail) => setTimeout(() => fail({code: 1, message: 'denied'}), 0)}});
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const map = createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, renderer: 'main', attribution: false, controls: [geolocate()], onError: e => errors.push(e.message)});
+            for (let i = 0; i < 100 && !el.querySelector('.map-jr-ctrl-geolocate'); i++) await new Promise(r => setTimeout(r, 50));
+            el.querySelector('.map-jr-ctrl-geolocate')?.click();
+            await new Promise(r => setTimeout(r, 200));
+            map.destroy(); el.remove();
+            if (real) delete navigator.geolocation;
+            return errors;
+        });
+        check('[main] geolocate() of the main API: a denied location goes to onError (#5456)', denied.join() === 'denied', JSON.stringify(denied));
         // Without `trackUserLocation`, the position of a click shows the dot and the accuracy circle, as in MapLibre GL JS (#5446).
         const once = {};
         for (const lib of ['ml', 'jr']) once[lib] = await page.evaluate(async lib => {
@@ -92,14 +107,16 @@ export default async function compatControls({page, mode}) {
                     m.setMaxBounds([[-5, -5], [5, 5]]); answer = ok => ok({coords: {longitude: 50, latitude: 50, accuracy: 300}, timestamp: 2});
                     gc.trigger(); out[name].push(await wait('0,0'));
                 }
-                m.removeControl(gc); out[name].push(count());
+                m.removeControl(gc); await new Promise(r => setTimeout(r, 50)); out[name].push(count());
                 m.remove(); el.remove();
             }
             if (real) delete navigator.geolocation;
             return out;
         }, lib);
         check('[main] maplibre-compat: GeolocateControl without trackUserLocation shows the dot and the accuracy circle at the position, as MapLibre GL JS does (#5446)',
-            once.jr.default.join(' ') === '1,1 0,0 0,0' && once.jr.middle === '150,100' && JSON.stringify(once.jr) === JSON.stringify(once.ml), JSON.stringify(once));
+            // (MapLibre GL JS keeps an element with no size for a circle that is off, so only the default options are compared.)
+            once.jr.default.join(' ') === '1,1 0,0 0,0' && once.ml.default.join(' ') === once.jr.default.join(' ') && once.jr.stale && once.ml.stale && once.jr.middle === '150,100'
+            && once.jr['no circle'].join(' ') === '1,0 0,0' && once.jr['no dot'].join(' ') === '0,0 0,0', JSON.stringify(once));
         // Without `zoom`, the control fits the position with fitBounds and all of fitBoundsOptions: maxZoom and padding (#677, #1722).
         const fit = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');

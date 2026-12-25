@@ -326,7 +326,7 @@ export class LogoControl implements Control {
 const isMain = (map: Map) => map.getContainer().classList.contains('map-jr-glass');
 /**
  * Moves the map to the user's position (after the browser's permission prompt). It fires `geolocate`, `error` or
- * `outofmaxbounds` on itself, as MapLibre GL JS does, and `geolocate` and `error` also on the map.
+ * `outofmaxbounds` on itself, as MapLibre GL JS does, `geolocate` also on the map, and `error` also on a map of the main API.
  *
  * With `trackUserLocation`, the button turns tracking on and off, as in MapLibre GL JS 6.17. The control follows the
  * position (`watchPosition`) and keeps the map on it until the map moves for another reason, which fires
@@ -394,7 +394,8 @@ export class GeolocateControl extends Evented implements Control {
     private failed(map: Map, err: {code: number; message: string}) {
         if (this.map !== map) return;
         this.fire('error', {code: err.code, message: err.message});
-        map.fire('error', {error: new Error(err.message)});
+        // (`onError` of the main API gets it. MapLibre GL JS fires it on the control only, #5456.)
+        if (isMain(map)) map.fire('error', {error: new Error(err.message)});
     }
     private follow(map: Map, p: GeolocationPosition) {
         const {longitude: x, latitude: y, accuracy} = p.coords, o = this.options;
