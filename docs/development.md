@@ -434,6 +434,9 @@ The home page is `website/app/pages/index.vue` with the components of `website/a
 - The page measures nothing. Each figure of the cards comes from `docs/status.json` through `site.home` of the app
   config (`website/nuxt.config.ts`), so `pnpm status` changes the figures of the page.
 
+`/raw/<page>.md` is the file of a page. `/raw/<page>.<variant>.md` has the code of one variant only
+(`website/build/raw.ts`), for agents. `nuxt dev` does not serve the files of the variants.
+
 Which files are pages:
 
 - `docs/nav.yml` names the sections of the navigation and their order. A section with a `folder` (`guide`, `examples`,
