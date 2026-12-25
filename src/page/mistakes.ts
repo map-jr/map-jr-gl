@@ -115,7 +115,7 @@ texts[43814] = (layer, shape) => `${layer}: "fill-extrusion-roof-shape" is ${sha
 texts[1139] = (where, near) => `${where}: a layer of this type has no such property in the style specification, so the map ignores it. ${near ? `Write "${near}".` : 'Check the name in the style specification, or remove it.'}`;
 texts[1748] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The map draws what it can, but MapLibre GL JS rejects the style. Correct it as the style specification requires.`;
 texts[3830] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The style specification does not allow this, so the map draws what it can. Correct it as the style specification requires.`;
-texts[5361] = (where, operator) => `${where}: "${operator}" is not an operator of an expression, so the map cannot read the value. Write "${nearestOf(operator, operators.split(' '), 1)}".`;
+texts[5361] = (where, operator) => `${where}: "${operator}" is not an operator of an expression, so the map cannot read the value. Write "${nearestOperator(operator)}".`;
 texts[5388] = layer => `layers: the layer "${layer}" has the type "custom", which "layers" does not take, so the map does not draw it. Add it in "plugins": plugins: [plugin(map => { map.addLayer(layer); return () => map.removeLayer(layer.id); })], with plugin() of @map-jr/map-jr-gl/maplibre-compat.`;
 texts[2555] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The map draws the layer, and MapLibre GL JS writes a warning too. Write the whole filter in expression syntax.`;
 texts[11139] = (where, near) => `${where}: unknown property "${where.slice(where.lastIndexOf('.') + 1)}". The map draws the layer without it, but MapLibre GL JS rejects the style. ${near ? `Write "${near}".` : 'Check the name in the style specification, or remove it.'}`;
@@ -531,6 +531,8 @@ function nearestOf(key: string, names: readonly string[], least: number): string
     for (const n of names) { const d = distance(key, n); if (d < best) { best = d; near = n; } }
     return near;
 }
+/** The operator that a misspelled one means, or ''. (`=` is as near to `!=` and to `e` as to `==`.) */
+const nearestOperator = (op: string) => op === '=' ? '==' : nearestOf(op, operators.split(' '), 1);
 /**
  * Calls `found` for each key of `paint` and `layout` of the layers that the style specification does not have for the
  * type of the layer, with the group, the key and the nearest property of that type ('' when none is near). A key of
@@ -763,7 +765,7 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
             // an index, such as `text-variable-anchor`, is no expression.)
             const [, g, k, at] = /^(paint|layout)\.([\w-]+)(.*)/.exec(rest) ?? [], v = g && l[g][k!];
             const op = /^Unknown expression "([^"]+)"/.exec(why)?.[1] ?? (Array.isArray(v) && (!at || v.some(x => typeof x !== 'string')) ? v[0] : undefined);
-            if (!warning && typeof op === 'string' && !operators.split(' ').includes(op) && nearestOf(op, operators.split(' '), 1)) return warn(5361, `the layer "${l.id}", ${g ? `${g}.${k}` : rest}`, op);
+            if (!warning && typeof op === 'string' && !operators.split(' ').includes(op) && nearestOperator(op)) return warn(5361, `${typeof l.id === 'string' ? `the layer "${l.id}"` : m![0].replace(/\.$/, '')}, ${g ? `${g}.${k}` : rest}`, op);
             // (`volatile` of a source has its own warning, 20648.)
             if (!warning && !why.endsWith('unknown property "volatile"')) warn(3830, typeof l?.id === 'string' ? `the layer "${l.id}"${rest && ', ' + rest}` : where.replace(/^sources\.([^.]+)(\.)?/, (_, id, dot) => `the source "${id}"${dot ? ', ' : ''}`), why);
         });
