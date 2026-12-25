@@ -264,8 +264,9 @@ export interface TileImage {
     alpha?: true | {width: number; height: number; data: Uint8Array | Uint8ClampedArray};
 }
 
+/** Adds a color to `out` in bytes. An `alpha` of a feature outside 0 to 1 is clamped: in a byte, 1.2 would be 0.2. */
 function pushColor(out: number[], c: RGBA, alpha: number) {
-    out.push(Math.round(c[0] * 255), Math.round(c[1] * 255), Math.round(c[2] * 255), Math.round(c[3] * alpha * 255));
+    out.push(Math.round(c[0] * 255), Math.round(c[1] * 255), Math.round(c[2] * 255), Math.round(c[3] * Math.min(1, Math.max(0, alpha)) * 255));
 }
 
 const WHITE: RGBA = [1, 1, 1, 1];
