@@ -71,7 +71,7 @@ function liveFound(this: any, source: string, box: number[], sets: {layer: strin
             if (L?.filter && !L.filter(ctx) || test && !test({zoom, f: now})) continue;
             // (The size is that of `drawLive`: the radius and the stroke at the zoom of the map, for this point.)
             const r = L ? L.p.radius.eval(zoom, f) + L.p.strokeWidth.eval(zoom, f) : 0;
-            if (L?.raised ? !air!.raisedTouches.call(this, m!, L, s as any, [[[this.tr.proj.x(lngFromMerc(x), latFromMerc(y)), this.tr.proj.y(lngFromMerc(x), latFromMerc(y))]]], [z], box, r)
+            if (L?.raised ? !air!.liveTouches.call(this, m!, L, s as any, x, y, z, box, r)
                 : !circleTouches(this.tr, ...movedCenter(this.tr, s as any, x, y), box, r, s.pitch ?? [false, true])) continue;
             out.push({source, sourceLayer: '', id: f.id, type: 'Point', layer: s.layer || undefined, properties: now.properties!, ...geometry ? {geometry: {type: 'Point', coordinates: [lngFromMerc(x), latFromMerc(y)]}} : {}} as QueriedFeature);
         }

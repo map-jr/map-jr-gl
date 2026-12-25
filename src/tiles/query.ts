@@ -421,7 +421,7 @@ export function queryTile(data: Uint8Array | TileLayers, q: TileQuery, states?: 
                 if (set.layer !== undefined) feature.layer = set.layer;
                 if (q.box && f.index !== undefined) feature.index = f.index;
                 if (near) feature.near = near;
-                if ('raised' in set && set.raised) feature.heights = f.heights;
+                if ((set as QuerySet).raised) feature.heights = f.heights;
                 if (set.at) feature.at = `${q.z}/${q.x}/${q.y}/${i}`;
                 if (q.geometry) {
                     if (!geometry) {
@@ -496,11 +496,11 @@ export function movedCenter(tr: Transform, s: QuerySet, mx: number, my: number):
     return m ? [mx + m[0] / tr.worldSize, my + m[1] / tr.worldSize] : [mx, my];
 }
 
-const sizes = new WeakMap<QuerySet, {r: ReturnType<typeof compileProp>; w: ReturnType<typeof compileProp>; o: ReturnType<typeof compileProp>}>();
-/** The two sizes and the offset of a set (`QuerySet.size`), and the found feature `f` as they are evaluated with, with its state in `states`. */
+const sizes = new WeakMap<QuerySet, {r: ReturnType<typeof compileProp>; w: ReturnType<typeof compileProp>}>();
+/** The two sizes of a set (`QuerySet.size`), and the found feature `f` as they are evaluated with, with its state in `states`. */
 export function sizesOf(s: QuerySet, f: QueriedFeature, states?: MapStates['f'][string]) {
     let size = sizes.get(s);
-    if (!size) sizes.set(s, size = {r: compileProp(s.size!.a, 'number', s.size!.line ? 1 : 5), w: compileProp(s.size!.b, 'number', 0), o: compileProp(s.size!.o, 'number', 0)});
+    if (!size) sizes.set(s, size = {r: compileProp(s.size!.a, 'number', 5), w: compileProp(s.size!.b, 'number', 0)});
     return {...size, g: typed(f, states)};
 }
 /** A found feature as the expressions of a style read it, with its state in `states`. */
