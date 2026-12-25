@@ -1144,6 +1144,26 @@ export default async function compatCamera({page, mode}) {
                     && Math.abs(doubleTap - ml.out[13]) < 1e-6 && Math.abs(twoFingers - ml.out[14]) < 1e-6
                     && flungIn && flungOut && on5194(zoomedIn, snap, offset) && on5194(zoomedOut, snap, offset) && zoomedIn > 5.6 && zoomedOut < 3;
             }), JSON.stringify(m5194));
+        // #5285: with Shift, the plus and the minus key zoom two levels, as in MapLibre GL JS 6.23 (served at /ml/), also the keys of the number pad.
+        const run5285 = async lib => {
+            await page.evaluate(async lib => {
+                if (lib === 'ml') (await import('/ml/maplibre-gl.mjs')).setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'm5285', style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:99999'}));
+                const m = window.m5285 = new mod.Map({container: el, renderer: 'main', style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4, attributionControl: false});
+                await new Promise(r => m.loaded?.() ? r() : m.once('load', r));
+            }, lib);
+            const out = [];
+            for (const key of ['Shift+Equal', 'Shift+Minus', 'Equal', 'Minus', 'Shift+NumpadAdd', 'Shift+NumpadSubtract']) {
+                await page.evaluate(() => { const m = window.m5285; m.jumpTo({zoom: 4}); m.getCanvas().focus(); window.end5285 = new Promise(r => { m.once('moveend', () => r(true)); setTimeout(() => r(false), 3000); }); });
+                await page.keyboard.press(key);
+                out.push(await page.evaluate(async () => await window.end5285 && +window.m5285.getZoom().toFixed(6)));
+            }
+            await page.evaluate(() => { window.m5285.remove(); document.getElementById('m5285').remove(); });
+            return out.join();
+        };
+        const m5285 = {ml: await run5285('ml'), ours: await run5285('ours')};
+        check('[main] maplibre-compat: Shift with the plus and the minus key zooms two levels, as in MapLibre GL JS (#5285)', m5285.ours === '6,2,5,3,6,2' && m5285.ml === m5285.ours, JSON.stringify(m5285));
         // #4274: a press of the mouse on the canvas during a wheel zoom leaves the zoom running to its target, with `dragPan` on and
         // off and with both renderers, as in MapLibre GL JS (served at /ml/), whose press only calls `camera.stop()`.
         // (Real input of the page: the wheel steps and the press come as the browser sends them. Each step waits until the zoom has

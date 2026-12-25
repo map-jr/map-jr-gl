@@ -3704,8 +3704,9 @@ export class Map {
         listen('keydown', e => {
             if (!this.keyboard.isEnabled()) return;
             const step = 100, k = e.key;
-            if (k === '+' || k === '=') this.zoomIn();
-            else if (k === '-') this.zoomOut();
+            // (As in MapLibre GL JS, Shift zooms two levels. On many keyboards, Shift with the minus key is `_`; #5285.)
+            const zoom = k === '+' || k === '=' ? 1 : k === '-' || k === '_' ? -1 : 0;
+            if (zoom) this.easeTo({zoom: this.stepZoom(e.shiftKey ? 2 * zoom : zoom), duration: 300});
             else if (k.startsWith('Arrow')) {
                 e.preventDefault();
                 // As in MapLibre GL JS: Shift with left or right rotates by 15°, with up or down pitches by 10°.
