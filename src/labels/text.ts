@@ -648,6 +648,8 @@ function arabicAdvance(chars: string[], i: number): number | undefined {
 export class EstimateShaper extends BaseShaper {
     /** The advance (at EM) of a character in the glyph file of its font, when the server has that file (#3689). */
     exact(_ch: string, _font: string): number | undefined { return undefined; }
+    /** The advance (at EM) of a character that no glyph file gives, as the canvas of a browser measures it, when the render runs in a browser (#5517). */
+    measured(_ch: string, _font: string): number | undefined { return undefined; }
     /** How far (at EM) the map draws a CJK character of a glyph file below the place of a CJK font of the browser (#3674, #3762). */
     drop(_ch: string, _font: string) { return 0; }
     /** The style has no glyphs, so the map draws every glyph from a local font, lower by `LOCAL_DROP` (#3960). */
@@ -693,8 +695,11 @@ export class EstimateShaper extends BaseShaper {
             exact &&= known;
             const drop = known && this.drop(ch, own?.font ?? font);
             if (drop) (drops ??= Array(chars.length).fill(0))[chars.length] = drop;
-            const a = scale * (image?.advance ?? (known ? file! : IDEOGRAPH.test(ch) ? EM : /^[\u0300-\u036f\u064b-\u065f\u0670\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(ch) || HEBREW_POINT.test(ch) ? 0 : c >= 0 && c < 95 ? (table.charCodeAt(c) - 60) * EM / 24 * k : EM * (arabicAdvance(source, i) ?? (/[\u0621-\u0625\u0627\u0629\u062f-\u0632\u0648\u0671-\u0677\u0688-\u0699\u06c0\u06c3-\u06cb\u06cd\u06cf\u06d2-\u06d5]/.test(ch) ? 0.3 : 0.54))));
-            const wide = a && !image && !known ? a + scale * bold : a;
+            const guess = image || known ? 0 : IDEOGRAPH.test(ch) ? EM : /^[\u0300-\u036f\u064b-\u065f\u0670\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(ch) || HEBREW_POINT.test(ch) ? 0 : c >= 0 && c < 95 ? (table.charCodeAt(c) - 60) * EM / 24 * k : EM * (arabicAdvance(source, i) ?? (/[\u0621-\u0625\u0627\u0629\u062f-\u0632\u0648\u0671-\u0677\u0688-\u0699\u06c0\u06c3-\u06cb\u06cd\u06cf\u06d2-\u06d5]/.test(ch) ? 0.3 : 0.54));
+            // (A mark keeps no advance, and a character of a run that the browser shapes keeps its estimate: its form depends on its neighbors.)
+            const canvas = guess && (simple || plain[i]) ? this.measured(ch, own?.font ?? font) : undefined;
+            const a = scale * (image?.advance ?? (known ? file! : canvas ?? guess));
+            const wide = a && !image && !known && canvas === undefined ? a + scale * bold : a;
             // A column of vertical text reads the scale of each glyph (`vertical`).
             glyphs.push(image ?? {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: a, scale, color: own?.color, font: own?.font, file: known, local: this.local || this.withGlyphs && !image && (simple || plain[i] ? !known : !COMPLEX.test(ch) || LOCAL_SCRIPTS.test(ch)) || undefined});
             largest = Math.max(largest, scale); scale = 1; own = undefined;
