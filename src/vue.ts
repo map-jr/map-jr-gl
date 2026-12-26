@@ -57,6 +57,8 @@ function mapIn(container: MaybeRefOrGetter<HTMLElement | null | undefined>, spec
     return {map: host, state};
 }
 
+/** The attribute with which Vue reports no difference of an element between the server and the page. */
+const MISMATCH = 'data-allow-mismatch';
 /** Whether the server wrote the styles of `MapJr` as a style sheet with the nonce, and no `style` attribute (#5365). */
 const BARE = Symbol('map-jr-bare') as unknown as import('vue').InjectionKey<boolean>;
 const HOST = Symbol('map-jr') as unknown as import('vue').InjectionKey<ShallowRef<MapInstance | null>>;
@@ -515,6 +517,10 @@ const MapJrComponent = defineComponent({
         const rendered = getCurrentInstance()?.vnode.el as HTMLElement | null | undefined, bare = rendered ? rendered.firstElementChild?.hasAttribute('style') === false : typeof document === 'undefined' && !!props.nonce;
         const sizes = () => [{position: 'relative', width: '100%', height: '100%'}, {position: 'absolute', inset: '0', isolation: 'isolate'}] as const, styles = shallowRef<ReturnType<typeof sizes> | []>(bare ? [] : sizes());
         provide(BARE, bare);
+        // (Firefox makes the text of a blocked attribute empty, and Vue reports that it differs from the one of the server: these elements may differ while Vue takes over the HTML, #5524.)
+        const emptied = rendered ? [rendered, ...rendered.querySelectorAll('*')].filter(e => e.getAttribute('style') === '' && !e.hasAttribute(MISMATCH)) : [];
+        for (const e of emptied) e.setAttribute(MISMATCH, 'style');
+        onMounted(() => { for (const e of emptied) e.removeAttribute(MISMATCH); });
         // (Vue writes `style=""` for a style that is undefined.)
         const styled = (i: 0 | 1) => styles.value[i] && {style: styles.value[i]};
         onMounted(() => { if (!el.value!.style.position) styles.value = sizes(); });

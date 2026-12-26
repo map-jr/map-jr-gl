@@ -103,8 +103,9 @@ export const MapJr = forwardRef<MapInstance | null, MapJrProps>(function MapJr(p
     // One object for the life of the component: some React versions (the 18.3 canary of Next.js 14) set `innerHTML`
     // again for a new object, which deletes the canvas of the map (#188).
     // With a nonce, the server writes the sizes of the two elements as a style sheet and no `style` attribute, so that the first
-    // view has its size before the script runs (#5365). The styles come with the second render, before the map starts.
-    const [sized, setSized] = useState(!rest.nonce);
+    // view has its size before the script runs (#5365). The styles come with a later render, before the map starts.
+    // The styles that the elements have now. 0: none, 1: only the prop `style`, 2: all.
+    const [sized, setSized] = useState(rest.nonce ? 1 : 2);
     const [html] = useState(() => ({__html: (rest.nonce && typeof document === 'undefined' ? sizeSheet(rest.nonce, '.map-jr-react{position:relative;width:100%;height:100%}.map-jr-react>div:first-child{position:absolute;inset:0;isolation:isolate}') : '') + (firstView ?? '')}));
     const give = useCallback((owner: object, image: GivenImage | null) => {
         if (JSON.stringify(owners.current.get(owner) ?? null) === JSON.stringify(image)) return;
@@ -119,16 +120,16 @@ export const MapJr = forwardRef<MapInstance | null, MapJrProps>(function MapJr(p
     for (const k in spec) if ((spec as any)[k] === undefined || events.includes(k)) delete (spec as any)[k];
     const current = useRef(spec), [keep] = useState(trailKeeper);
     current.current = spec;
-    // A Content Security Policy blocks the `style` attributes of a page from a server, and hydration does not set them. The
-    // text of a blocked attribute is still there, and a policy allows a script to set it (#5365).
-    useEffect(() => { for (const e of [el.current!.parentElement!, el.current!]) if (!e.style.length) e.style.cssText = e.getAttribute('style') ?? ''; }, []);
     useEffect(() => {
         if (!host) return;
         const stops = events.map(k => host.listen((k === 'onStyleload' ? 'style.load' : k.slice(2).toLowerCase()) as 'move', e => (last.current as any)[k]?.(e)));
         return () => { for (const stop of stops) stop(); };
     }, [host, events.join()]);
     useEffect(() => {
-        if (!sized) return setSized(true);
+        // A Content Security Policy blocks the `style` attributes of a page from a server, and hydration does not set them. After
+        // a render without styles, React sets them by script, which a policy allows (#5365). (Their text cannot be read from the
+        // blocked attribute: Firefox makes it empty, and the box had no height, #5524.)
+        if (sized < 2 || !el.current!.style.length) return setSized(!sized || sized < 2 && el.current!.parentElement!.style.length ? 2 : 0);
         let stops: (() => void)[] = [];
         // (The description of the last render, because with `startOnVisible` the map starts after the mount.)
         const start = () => {
@@ -155,10 +156,12 @@ export const MapJr = forwardRef<MapInstance | null, MapJrProps>(function MapJr(p
         made.current.update(spec);
     });
     useImperativeHandle(ref, () => host as MapInstance, [host]);
-    return h('div', {className: 'map-jr-react' + (className ? ' ' + className : ''), style: sized ? {position: 'relative', width: '100%', height: '100%', ...style} : style},
+    return h('div', {className: 'map-jr-react' + (className ? ' ' + className : ''), style: sized > 1 ? {position: 'relative', width: '100%', height: '100%', ...style} : sized ? style : undefined,
+        // (React reports that the empty attribute of Firefox differs from the one of the server, #5524.)
+        suppressHydrationWarning: typeof navigator !== 'undefined' && /Firefox\//.test(navigator.userAgent)},
         // (`isolation` keeps the `z-index` of markers and controls inside the map, so that the children are on top of them, #5374.)
         // (The HTML of the server stays in this element until the map removes it: React does not look at its content.)
-        h('div', {ref: el, style: sized ? {position: 'absolute', inset: 0, isolation: 'isolate'} : undefined, suppressHydrationWarning: true, dangerouslySetInnerHTML: html}),
+        h('div', {ref: el, style: sized > 1 ? {position: 'absolute', inset: 0, isolation: 'isolate'} : undefined, suppressHydrationWarning: true, dangerouslySetInnerHTML: html}),
         h(Images.Provider, {value: give}, h(Host.Provider, {value: host}, children)));
 });
 
