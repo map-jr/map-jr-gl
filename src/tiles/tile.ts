@@ -45,6 +45,8 @@ export interface Batch {
      * Fills: `fill-opacity` of each feature, one byte (0 to 255), present only when the layer has a `fill-pattern` and
      * `fill-color` or `fill-opacity` is data-driven. `color` carries the alpha of the color times the opacity, which an
      * image that is a distance field needs; any other image takes the opacity alone, as in MapLibre GL JS.
+     * Lines: four bytes (0, `line-opacity` at the zoom of the tile and at the next, 0), present only when `line-color` is
+     * data-driven and `line-pattern` depends on the zoom alone: an image takes the opacity, and a line without one `color`.
      */
     opacity?: Uint8Array;
     width?: Float32Array;
@@ -569,9 +571,11 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             let hts: number[] | null = null;
             // A line with a gradient takes its color from the ramp, so only the opacity of each feature counts (see `tessellateLine`).
             // (So does a line with a `line-pattern`, whose image has its own colors (#5538). `progress` is for a gradient alone.)
-            const ramp = line && !!(L.ramp || names || p.pattern.eval(zs)), ddColor = ramp ? p.opacity.dd : p.color.dd || p.opacity.dd;
+            // (The image can end, or start, at a zoom that the tile is drawn at too: the line then needs both, its colors and the opacity
+            // of each feature alone (#5567). With a pattern for each feature, the tile keeps the images of its own zoom.)
+            const both = line && !L.ramp && !names && p.pattern.zoom && p.color.dd, ramp = line && !both && !!(L.ramp || names || p.pattern.eval(zs)), ddColor = ramp ? p.opacity.dd : p.color.dd || p.opacity.dd;
             // A fill-pattern that is not a distance field ignores fill-color, so it needs the opacity of each feature alone (see `Batch.opacity`).
-            const ddOpacity = L.type === 'fill' && ddColor && !!(names || p.pattern.zoom || p.pattern.eval(zs)), opacity: number[] = [];
+            const ddOpacity = both || L.type === 'fill' && ddColor && !!(names || p.pattern.zoom || p.pattern.eval(zs)), opacity: number[] = [];
             const ddEdge = L.type === 'fill' && (p.outline.dd || L.outlined && p.opacity.dd && p.outline.eval(zs)[3] > 0), edge: number[] = [];
             const color: number[] = [], scalar: number[] = [], scalar1: number[] = [], offset: number[] = [], stroke: number[] = [], sb: number[] = [];
             const circle = L.type === 'circle', ddStroke = circle && (p.strokeColor.dd || p.strokeOpacity.dd), ddSb = circle ? p.strokeWidth.dd || p.blur.dd : heat && p.radius.dd;
@@ -647,7 +651,8 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 if (ddColor) { featureColor(color, zs); if (color1) featureColor(color1, z1); }
                 if (ddRoof) { const c = p.roof.eval(zs, f); pushColor(roofColors, [c[0] * c[3], c[1] * c[3], c[2] * c[3], 1], 1); }
                 if (names) { let j = pats.indexOf(names[n]); if (j < 0) j = pats.push(names[n]) - 1; pi.push(j); }
-                if (ddOpacity) opacity.push(Math.round((p.opacity.dd ? Math.min(1, Math.max(0, p.opacity.eval(zs, f))) : 1) * 255));
+                // (A line has the place 0 of its image in front, and the opacity at the next zoom after: see `pi` in `tessellateLine`.)
+                if (ddOpacity) { const at = (z: number) => Math.round((p.opacity.dd ? Math.min(1, Math.max(0, p.opacity.eval(z, f))) : 1) * 255); if (both) opacity.push(0, at(zs), at(z1), 0); else opacity.push(at(zs)); }
                 if (ddEdge) for (const [out, at] of edge1 ? [[edge, zs], [edge1, z1]] as const : [[edge, zs]] as const) pushColor(out, p.outline.eval(at, f), p.opacity.dd ? p.opacity.eval(at, f) : 1);
                 if (scalarProp?.dd) {
                     const now = scalarProp.eval(zs, f), then = scalarProp.eval(z1, f);
@@ -1667,7 +1672,7 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
     }
     if (!used) return null;
     const vf = feats.subarray(0, count), each = <T extends Uint8Array | Float32Array>(a?: T) => perVertex(a, vf, featEnds.length);
-    return {type: 'line', v: new Uint8Array(packed.slice(0, count * LINE_VERTEX)), idx: idx.slice(0, used), h: heights ? hv.slice(0, count) : undefined, gain: b.moved ? gainsOf(view, count, lines) : undefined, color: b.progress ? color.slice(0, count * 4) : each(b.color), color1: b.progress ? b.color1 && color1.slice(0, count * 4) : each(b.color1), width: each(b.width), width1: each(b.width1), feat: each(b.feat), featMask: b.featMask, most: b.most, pi: each(b.pi)};
+    return {type: 'line', v: new Uint8Array(packed.slice(0, count * LINE_VERTEX)), idx: idx.slice(0, used), h: heights ? hv.slice(0, count) : undefined, gain: b.moved ? gainsOf(view, count, lines) : undefined, color: b.progress ? color.slice(0, count * 4) : each(b.color), color1: b.progress ? b.color1 && color1.slice(0, count * 4) : each(b.color1), width: each(b.width), width1: each(b.width1), feat: each(b.feat), featMask: b.featMask, most: b.most, pi: each(b.pi ?? b.opacity)};
 }
 
 /**

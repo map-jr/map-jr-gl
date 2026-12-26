@@ -22,3 +22,16 @@ test('line-pattern: a line-color of each feature has no effect, and a line-opaci
     }
     assert.deepEqual(colors(batch({})), ['0,0,0,51', '255,0,0,255'], 'a line without an image keeps its colors');
 });
+
+test('line-pattern: with an image that ends or starts at a zoom, the line keeps its colors, and the image has the opacity alone (#5567)', () => {
+    /** The opacity that the image takes at the zoom of the tile and at the next, of each line. */
+    const image = (b: {pi?: Uint8Array}) => [...new Set(Array.from({length: (b.pi?.length ?? 0) / 4}, (_, i) => b.pi!.slice(i * 4, i * 4 + 4).join()))].sort();
+    for (const pattern of [['step', ['zoom'], 'a', 10.5, ''], ['step', ['zoom'], '', 10.5, 'a']]) {
+        const b = batch({'line-pattern': pattern});
+        assert.deepEqual(colors(b), ['0,0,0,51', '255,0,0,255']);
+        assert.deepEqual(image(b), ['0,255,255,0']);
+        assert.deepEqual(image(batch({'line-pattern': pattern, 'line-opacity': ['interpolate', ['linear'], ['zoom'], 10, ['get', 'o'], 11, 1]})), ['0,255,255,0', '0,51,255,0']);
+    }
+    // (A pattern for each feature is that of the zoom of the tile, also with a step of the zoom in it: no line is drawn without an image.)
+    assert.deepEqual(colors(batch({'line-pattern': ['step', ['zoom'], ['get', 'image'], 10.5, '']})), []);
+});

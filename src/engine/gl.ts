@@ -137,8 +137,8 @@ uniform vec4 u_ps[1];
 bool image() { return true; }
 vec2 patAt(vec2 q) { return (u_pat * vec3(q, 0.0)).xy / abs(u_ps[0].xy) + u_ps[0].zw; }
 #else
-layout(location=14) in float a_pi; uniform vec4 u_pr[${MAX_IMAGES}]; uniform vec4 u_ps[${MAX_IMAGES}]; flat out vec4 v_rect; flat out vec4 v_ps;
-bool image() { int k = int(a_pi + 0.5); v_rect = u_pr[k]; v_ps = u_ps[k]; return v_rect.z > 0.0; }
+layout(location=14) in vec3 a_pi; uniform vec4 u_pr[${MAX_IMAGES}]; uniform vec4 u_ps[${MAX_IMAGES}]; flat out vec4 v_rect; flat out vec4 v_ps;
+bool image() { int k = int(a_pi.x + 0.5); v_rect = u_pr[k]; v_ps = u_ps[k]; return v_rect.z > 0.0; }
 vec2 patAt(vec2 q) { return (u_pat * vec3(q, 0.0)).xy / abs(v_ps.xy) + v_ps.zw; }
 #endif`;
 /**
@@ -275,7 +275,12 @@ void main() {
   v_gap = u_gap + a_gap + u_zt.z * a_gap1; v_hw = (v_gap > 0.0 ? v_gap * 0.5 + w : w * 0.5) + 0.5 * v_aa; float sa = abs(a_sd.x), side = sign(a_sd.x), c = sa > 1.5 && sa < 15360.5 ? (sa - 2.0) / 4096.0 - 2.0 : 0.0, k = 2.0 / max(length(a_v.zw), 2.0), t = (sa - 24575.0) / 8191.0 * 3.1415927; v_d = side * v_hw; v_w = w; v_dist = a_sd.y;
   // (As in MapLibre, a line thinner than a pixel is not made fainter for its width: the soft edge does that. A line of no width is not drawn.)
   // The color at the zoom of the tile and at the next, mixed by u_ct, x for the color and y for the alpha (see paintT).
-  vec4 color = mix(a_color, a_color1, u_ct.xxxy); v_color = vec4(color.rgb, w > 0.0 ? color.a : 0.0);
+  vec4 color = mix(a_color, a_color1, u_ct.xxxy);
+#ifdef PATTERN
+  // (An image does not take the alpha of a color: see Batch.opacity in tile.ts. Without these numbers the color has the opacity alone.)
+  if (a_pi.y + a_pi.z > 0.0) color.a = mix(a_pi.y, a_pi.z, u_ct.y) / 255.0;
+#endif
+  v_color = vec4(color.rgb, w > 0.0 ? color.a : 0.0);
   // line-offset moves the whole stroke sideways: along the same normal, whichever side of the line this vertex is on.
   // (The outer vertex of a bevel also moves c times the offset along the line, so that it moves along the miter. A
   // vertex of a fan moves along its normal, and an outer one is pushed out along the angle t: see \`fan\` in tile.ts.)
@@ -1404,7 +1409,7 @@ export class GLRenderer {
                 attr(6, b.v, 1, gl.SHORT, false, size, 10, false, true);
                 if (b.h) attr(13, b.h, 1, gl.FLOAT);
                 if (b.gain) attr(15, b.gain, 1, gl.FLOAT);
-                if (b.pi) attr(14, b.pi, 1, gl.UNSIGNED_BYTE);
+                if (b.pi) attr(14, b.pi, b.pats ? 1 : 4, gl.UNSIGNED_BYTE);
                 vertices = b.v.length / size;
                 colors(b);
                 if (b.width) { attr(3, b.width, 1, gl.FLOAT); scalar = true; if (b.width1) attr(5, b.width1, 1, gl.FLOAT); else attr(5, b.width, 1, gl.FLOAT, false, 0, 0, false, true); }
