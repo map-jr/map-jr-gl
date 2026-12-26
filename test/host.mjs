@@ -10513,6 +10513,36 @@ if (!only || only === 'worker') {
         check('[worker] the engine that takes over from a worker without WebGL starts at the size that the container has now (#4796)', got.resized && got.width === 400 && got.height === 520 && got.hits === 1, JSON.stringify(got));
     } catch (e) { if (e !== skipped) throw e; } finally { await page.close(); }
 }
+// What a page does right after createMap reaches the map also when the engine worker cannot get WebGL (as in WebKit on Linux) and the main thread takes over.
+if (!only || only === 'worker') {
+    const page = await browser.newPage({viewport: {width: 600, height: 400}});
+    if (!process.env.NO_WORKER_WEBGL) await noWorkerWebGLOn(page); // (the variable already does it)
+    try {
+        await page.goto(origin + '/bench');
+        // The update in the task of createMap reaches the worker before it says that it has no WebGL. `red` counts the pixels of the trail: about 1,200 with it, and 0 without.
+        const red = await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:200px'}));
+            const bus = (lng, trail) => ({bus: {type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [lng, 0]}, ...trail && {trail}}});
+            const spec = {renderer: 'worker', attribution: false, initialView: {center: [0, 0], zoom: 4}, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                sources: {bus: {type: 'geojson', live: {glide: 0, trail: {positions: 20}}}}, layers: [{id: 'trail', type: 'line', source: 'bus', paint: {'line-color': '#f00', 'line-width': 6}}]};
+            const map = lib.createMap(el, {...spec, data: bus(0, [[-6, 0], [-3, 0]])});
+            map.update({...spec, data: bus(3)});
+            let n = 0;
+            for (const end = performance.now() + 15000; n < 1000 && performance.now() < end;) {
+                const img = await createImageBitmap(await map.toBlob()), c = Object.assign(document.createElement('canvas'), {width: img.width, height: img.height}).getContext('2d');
+                c.drawImage(img, 0, 0);
+                const d = c.getImageData(0, 0, img.width, img.height).data;
+                n = 0;
+                for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] < 60) n++;
+                if (n < 1000) await new Promise(r => setTimeout(r, 100));
+            }
+            map.destroy(); el.remove();
+            return n;
+        });
+        check('[worker] live data of an update right after createMap keeps the trail of its point when the engine falls back to the main thread (#5575)', red > 1000, String(red));
+    } catch (e) { check('[worker] what a page does right after createMap, with a fall back to the main thread: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // The tile workers serve every map of the page. A warning of a live map still comes after another map was removed (#1141).
 for (const renderer of renderers) {
     const page = await browser.newPage({viewport: {width: 600, height: 400}});

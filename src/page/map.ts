@@ -804,10 +804,12 @@ export class Map {
             // (The scripts of `importScriptInWorkers` run in the engine worker too, before the style: they set the projection handler.)
             poolStarts.f?.([w], partUrls(o));
             this.workers.push(w);
+            // (The live data that the worker got before its first report: its positions are the trail, and `resend` has only the last. An engine that takes over gets it again; #5575.)
+            let early: typeof this.queue | undefined = [];
             w.onmessage = e => {
                 if (__DEV__) fullTexts(e.data);
                 if (e.data.type === 'warn') return pageWarn(e.data.msg);
-                if (e.data.type !== 'fatal') return this.onEngineEvent(e.data);
+                if (e.data.type !== 'fatal') { if (e.data.type !== 'context') early = undefined; return this.onEngineEvent(e.data); }
                 // The worker could not create a WebGL2 context. A transferred canvas cannot be taken back, so swap in a new one.
                 this.fellBack(e.data.message);
                 const fresh = this.canvas.cloneNode() as HTMLCanvasElement;
@@ -815,6 +817,7 @@ export class Map {
                 this.canvas = fresh;
                 // (The input listens again at once: a click while the engine chunk loads is not lost. The commands that it sends wait in the queue.)
                 this.ready = false;
+                if (early) this.queue = early;
                 this.engineImages.clear();
                 this.moveInput();
                 // The commands that the page sent so far went to the worker, which does not answer them. Until the new
@@ -853,7 +856,7 @@ export class Map {
             const [options, buffers] = toWorker ?? forWorker();
             try { w.postMessage({role: 'engine', canvas: off, options, ports, parts, coming, ref: pageReferrer()}, [off, ...ports, ...buffers]); }
             catch { w.postMessage({role: 'engine', canvas: off, options: plain(options), ports, parts, coming, ref: pageReferrer()}, [off, ...ports, ...buffers]); }
-            this.send = (c, transfer) => w.postMessage(c, transfer ?? []);
+            this.send = (c, transfer) => { w.postMessage(c, transfer ?? []); if (c.type === 'live' && c.ask == null) early?.push([c]); };
             this.renderer = 'worker';
         } else {
             await this.startMainEngine(this.canvas, engineOptions, ports);
