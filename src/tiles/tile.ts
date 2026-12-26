@@ -316,7 +316,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
     // The geometry of each feature that a layer draws, read once for the tile. Every feature is read into the same two
     // lists, and its geometry is a range of them: two lists of its own for each feature were about a fourth of what the
     // line layers of a tile allocated (#3362).
-    const geomCache = new Map<TileFeature, Geometry>(), allCoords: number[] = [], allEnds: number[] = [];
+    const geomCache = new Map<TileFeature, Geometry>(), allCoords: number[] = [], allEnds: number[] = [], search = {left: 3e7};
     const geometry = (f: TileFeature) => {
         let g = geomCache.get(f);
         if (!g) {
@@ -471,7 +471,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                     continue;
                 }
                 // (An icon alone at the middle of a line, `line-center`. A point label of a line sits at its first point, as in MapLibre GL JS.)
-                for (const a of along ? anchors(ring, 0) : [type === 3 ? pole(ring, ends, 8 / slices) : ring]) {
+                for (const a of along ? anchors(ring, 0) : [type === 3 ? pole(ring, ends, 8 / slices, search) : ring]) {
                     if (a[0] < 0 || a[0] >= EXTENT || a[1] < 0 || a[1] >= EXTENT) continue;
                     // Everything a feature's labels have in common lives on a shared object behind each label, so a
                     // road with twenty anchors does not carry twenty copies of its text, colors and fonts.
@@ -737,9 +737,11 @@ export function hypot(x: number, y: number) {
  * The point [x, y] of the label of a polygon, by the method of `findPoleOfInaccessibility` of MapLibre GL JS: the point that is
  * farthest from the rings, to `precision` tile units, or the centroid of the outer ring when it is inside and as good to
  * `precision` (#5533). `ends` has the end of each ring of `c`: the outer ring, then the holes. The squares of the search are in the
- * order of the queue there (`tinyqueue`), because a symmetrical polygon has several such points.
+ * order of the queue there (`tinyqueue`), because a symmetrical polygon has several such points. The polygons of a tile share the
+ * work of `tile.left` (steps times numbers of `c`), and a polygon has 16 steps when none is left (#5550). Labels on all
+ * 1,611 polygons of `landcover` of a tile of OpenFreeMap (zoom 7, shown at 10) take 2.6e7.
  */
-export function pole(c: number[], ends: number[], precision: number): number[] {
+export function pole(c: number[], ends: number[], precision: number, tile = {left: 5e6}): number[] {
     let a = 0, cx = 0, cy = 0;
     for (let i = 0, j = ends[0] - 1; i < ends[0]; j = i++) {
         const x = c[i * 2], y = c[i * 2 + 1], u = c[j * 2], v = c[j * 2 + 1], k = x * v - u * y;
@@ -768,7 +770,7 @@ export function pole(c: number[], ends: number[], precision: number): number[] {
     // other parties: about 256 squares at the start, and an end to the search of a polygon with very many points.)
     const step = Math.max(side, (x1 - x0 + y1 - y0) / 256);
     if (!good(side / 2)) for (let x = x0; x < x1; x += step) for (let y = y0; y < y1; y += step) push(x + step / 2, y + step / 2, step / 2);
-    for (let left = 5e6 / c.length; queue.length && left > 0; left--) {
+    for (let left = Math.min(5e6, Math.max(tile.left, c.length * 16)) / c.length; queue.length && left > 0; left--, tile.left -= c.length) {
         const [x, y, half, d, max] = queue[0], last = queue.pop()!, h = half / 2;
         if (d > best[3] || !best[3]) best = [x, y, h, d];
         const n = queue.length;
