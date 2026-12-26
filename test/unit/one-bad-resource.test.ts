@@ -1,7 +1,8 @@
 // Unit test for #4070: one bad layer, source, sprite entry, font face or feature value is left out, and the rest of the style and the tile is used.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {resolveStyle, loadSprite, fontFaces} from '../../src/style/resolve.ts';
+import {resolveStyle, fontFaces} from '../../src/style/resolve.ts';
+import {loadSprite} from '../../src/style/engine-style.ts';
 import {compileLayer} from '../../src/style/style.ts';
 import {compileExpr} from '../../src/style/expr.ts';
 
