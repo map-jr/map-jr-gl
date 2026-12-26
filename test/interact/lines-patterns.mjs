@@ -368,6 +368,14 @@ export default async function linesPatterns({page, mode, canWorker}) {
             {'line-width': 10, 'line-dasharray': ['match', ['get', 'd'], 'dots', ['literal', [0, 2]], ['literal', [2, 2]]]});
         check(`[${mode}] compat: line-cap and line-dasharray for each feature draw round dashes and dots for a round cap, as in MapLibre GL JS (#5542)`, r.drawn > 1000 && r.off < 0.03, JSON.stringify(r));
     }
+    // #5548: line-offset moves the square ends of a line along its normal, as in MapLibre GL JS: the ends are not slanted, and
+    // the dashes start at the same place. (Before the fix, `off` was more than 0.03 without dashes and about 0.7 with them.)
+    {
+        const lines = [[{}, [1, 1.5], [4.4, 2.5]], [{}, [1, 3], [4.4, 3]]], r = {};
+        for (const [name, paint] of Object.entries({solid: {'line-offset': 12}, dashes: {'line-offset': 12, 'line-dasharray': [2, 1]}, left: {'line-offset': -12, 'line-dasharray': [2, 1]}}))
+            r[name] = await besideLines(page, mode, lines, {'line-cap': 'square'}, {'line-width': 8, ...paint});
+        check(`[${mode}] compat: line-offset keeps the square ends and the dashes of a line with line-cap square where MapLibre GL JS draws them (#5548)`, Object.values(r).every(v => v.drawn > 1000 && v.off < 0.01), JSON.stringify(r));
+    }
     // #4420: a line-dasharray of more than four values draws all of them (up to 16), as in MapLibre GL JS. The middle row of
     // a line of width 2 has the share of dark pixels of the whole pattern: [4, 2, 1, 2] is 5 of 9 (0.56), and
     // [4, 2, 1, 2, 4, 8] is 9 of 21 (0.43). Before the fix the second drew only its first four values, so 0.56 too.

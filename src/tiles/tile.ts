@@ -1528,11 +1528,13 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
      * `c` is for the other vertex of a bevel, whose partner is moved to the inner miter point: `line-offset` moves
      * it along the miter, as MapLibre GL JS does, and not along its normal. The shader adds c times the offset
      * along the line; c goes into the side as 2 + (c + 2) * 4096, so that a side of -1, 0 or 1 still has c = 0.
+     * `end` is the side of both vertices: 2 at the start and 3 at the end of a line with a square cap, whose vertices
+     * `line-offset` moves along the normal of the line and not along their own direction (#5548).
      */
-    const pair = (dist: number, x: number, y: number, nx: number, ny: number, ox = 0, oy = 0, only = 0, c = 0) => {
+    const pair = (dist: number, x: number, y: number, nx: number, ny: number, ox = 0, oy = 0, only = 0, c = 0, end = 1) => {
         const k = c ? 2 + Math.round((c + 2) * 4096) : 1;
-        const a = vert(x, y, nx + (only < 0 ? 0 : ox), ny + (only < 0 ? 0 : oy), only < 0 ? k : 1, dist);
-        vert(x, y, -nx + (only > 0 ? 0 : ox), -ny + (only > 0 ? 0 : oy), only > 0 ? -k : -1, dist);
+        const a = vert(x, y, nx + (only < 0 ? 0 : ox), ny + (only < 0 ? 0 : oy), only < 0 ? k : end, dist);
+        vert(x, y, -nx + (only > 0 ? 0 : ox), -ny + (only > 0 ? 0 : oy), only > 0 ? -k : -end, dist);
         quad(a);
         last = a;
     };
@@ -1585,7 +1587,7 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
             const dx = ex / len2, dy = ey / len2, nx = -dy, ny = dx;
             if (i === 0 && !closed) {
                 const square = capA === 'square';
-                pair(dist, x, y, nx, ny, square ? -dx : 0, square ? -dy : 0);
+                pair(dist, x, y, nx, ny, square ? -dx : 0, square ? -dy : 0, 0, 0, square ? 2 : 1);
                 if (capA === 'round') fan(x, y, Math.atan2(ny, nx), Math.PI, dist, nx, ny, mid1 = vert(x, y, nx, ny, 0, dist), last, last + 1);
             } else {
                 const pnx = -pdy, pny = pdx, mx = pnx + nx, my = pny + ny, ml = hypot(mx, my);
@@ -1644,7 +1646,7 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
                 if (hs) h = hs[n - 1];
                 const px = xs[n - 1], py = ys[n - 1], square = capB === 'square';
                 const centre = capB === 'round' ? mid2 = vert(px, py, nx, ny, 0, dist) : -1;
-                pair(dist, px, py, nx, ny, square ? dx : 0, square ? dy : 0);
+                pair(dist, px, py, nx, ny, square ? dx : 0, square ? dy : 0, 0, 0, square ? 3 : 1);
                 if (centre >= 0) fan(px, py, Math.atan2(ny, nx), -Math.PI, dist, nx, ny, centre, last, last + 1);
             }
         }
@@ -1689,7 +1691,7 @@ function gainsOf(v: DataView, count: number, lines: number[]) {
         const o = i * LINE_VERTEX, at = (j: number) => v.getInt16(o + j * 2, true), px = at(0), py = at(1), nx = at(2) / LINE_NORMAL, ny = at(3) / LINE_NORMAL, side = at(4), s = Math.abs(side);
         // (`k` and `c` as in the shader of a line, src/engine/gl.ts.)
         let k = 2 / Math.max(hypot(nx, ny), 2), c = 0;
-        if (s > 15360 && s < 16384) { const u = s - 15872; k = (Math.abs(u) - 1) / 510; c = Math.sign(u) * (1 - k) * 2 / hypot(nx, ny); } else if (s > 1 && s < 16384) c = (s - 2) / 4096 - 2;
+        if (s > 15360 && s < 16384) { const u = s - 15872; k = (Math.abs(u) - 1) / 510; c = Math.sign(u) * (1 - k) * 2 / hypot(nx, ny); } else if (s === 2 || s === 3) { k = 0.5; c = 2.5 - s; } else if (s > 1 && s < 16384) c = (s - 2) / 4096 - 2;
         if (side < 0) k = -k;
         const qx = nx * k + ny * c, qy = ny * k - nx * c, dx = px - x, dy = py - y;
         if (i === lines[l]) { g = 0; scale = lines[l + 1]; l += 2; } else if (dx || dy) g += ((qx - ox) * dx + (qy - oy) * dy) / hypot(dx, dy);

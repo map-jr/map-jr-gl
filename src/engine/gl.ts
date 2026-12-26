@@ -289,6 +289,8 @@ void main() {
   // bisector: see the flipbevel of tessellateLine.
   float off = u_offset + a_offset / 8.0 + u_zt.w * a_offset1;
   if (sa > 15360.5 && sa < 16383.5) { float u = sa - 15872.0; k = (abs(u) - 1.0) / 510.0; c = sign(u) * (1.0 - k) * 2.0 / length(a_v.zw); }
+  // A vertex of a square cap lies at 45 degrees between the normal and the line, and moves along the normal (see \`pair\` in tile.ts).
+  if (sa > 1.5 && sa < 3.5) { k = 0.5; c = 2.5 - sa; }
   vec2 e = sa > 16383.5 ? vec2(cos(t), sin(t)) : a_v.zw * abs(side); float ls = lineScale(a_v.xy, sa > 16383.5 ? e : a_v.zw) / u_scale;
   vec2 o = a_v.xy + (a_v.zw * (side == 0.0 ? k : side * k) + c * vec2(a_v.w, -a_v.z)) * off * ls;
   v_dist += a_gain * off * ls; // dashes are measured along the moved line: see \`gain\` in tile.ts
