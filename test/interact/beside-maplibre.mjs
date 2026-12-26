@@ -128,4 +128,30 @@ export default async function besideMapLibre({page, mode}) {
         }, mode).catch(e => [e.message]);
         check(`[${mode}] main API: a new padding of the description replaces the old one, with and without plugins (#5483)`, whole.join('|') === '200,170|200,170', JSON.stringify(whole));
     }
+
+    // #5484: a function that is added twice for a type is called once, also on a marker, and `off` removes what `on` and `once` added.
+    {
+        const r = await beside(page, mode, async ({L, ready}) => {
+            const m = await ready(), marker = new L.Marker().setLngLat([0, 0]).addTo(m), out = {};
+            for (const [name, target] of [['map', m], ['marker', marker]]) {
+                let n = 0;
+                const f = () => n++, calls = () => { n = 0; target.fire('own'); return n; };
+                const first = target.on('own', f); target.on('own', f);
+                const twice = calls(); target.off('own', f);
+                const off = calls(); target.on('own', f); target.once('own', f);
+                const both = [calls(), calls()]; target.once('own', f); target.off('own', f);
+                const offBoth = calls(); target.once('own', f); target.once('own', f);
+                const onceTwice = [calls(), calls()]; target.on('own', f); first.unsubscribe();
+                out[name] = {twice, off, both, offBoth, onceTwice, unsubscribed: calls()};
+            }
+            // (For layers both stay, as there. MapLibre GL JS has a listener of its own for `click`, so `listens` tells nothing there.)
+            const g = () => {};
+            m.on('click', 'bg', g); m.on('click', 'bg', g); m.once('click', 'bg', g);
+            out.layers = [0, 1, 2].map(() => { m.off('click', 'bg', g); return m.listens('click'); });
+            return out;
+        });
+        const layers = String(r.compat.layers);
+        delete r.maplibre.layers; delete r.compat.layers;
+        check(`[${mode}] maplibre-compat: a listener that is added twice is called once, and off() removes also what once() added (#5484)`, same(r, r.maplibre.map?.twice === 1 && layers === 'true,true,false'), JSON.stringify(r));
+    }
 }

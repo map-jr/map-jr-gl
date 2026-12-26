@@ -241,7 +241,7 @@ export interface StyleLayer {
 }
 
 export interface MapEvent { type: string; target: Map; point?: {x: number; y: number}; lngLat?: {lng: number; lat: number}; [key: string]: unknown }
-type Listener = (e: MapEvent) => void;
+type Listener = ((e: MapEvent) => void) & {/** The function that the caller gave to `once`, whose wrapper this is. */ of?: unknown};
 
 export class Map {
     protected container: HTMLElement;
@@ -1454,7 +1454,9 @@ export class Map {
      */
     on(type: string, a: string | string[] | Listener, b?: Listener): unknown {
         const layers = this.layerArg(type, a, b);
-        if (layers) this.layerListeners.push({type, layers, fn: b!}); else (this.listeners[type] ??= []).push(a as Listener);
+        if (layers) this.layerListeners.push({type, layers, fn: b!});
+        // (A function that is added twice for a type is called once, as in MapLibre GL JS, #5484. For layers it is called twice, as there.)
+        else { const list = this.listeners[type] ??= []; if (!list.includes(a as Listener)) list.push(a as Listener); }
         // The engine reports each frame only when a listener wants the `render` event: most pages do not.
         if (type === 'render' && !this.wantsFrames) { this.wantsFrames = true; this.post({type: 'frames', on: true}); }
         return this;
@@ -1462,8 +1464,8 @@ export class Map {
     off(type: string, a: string | string[] | Listener, b?: Listener) {
         const layers = typeof a === 'string' ? [a] : Array.isArray(a) ? a : null;
         // As in MapLibre GL JS: the first listener with the same ids (in any order) and function goes, and only that one.
-        if (layers) { const i = this.layerListeners.findIndex(l => l.type === type && l.fn === b && l.layers.length === layers.length && l.layers.every(id => layers.includes(id))); if (i >= 0) this.layerListeners.splice(i, 1); }
-        else this.listeners[type] = (this.listeners[type] ?? []).filter(f => f !== a);
+        if (layers) { const i = this.layerListeners.findIndex(l => l.type === type && (l.fn === b || l.fn.of === b) && l.layers.length === layers.length && l.layers.every(id => layers.includes(id))); if (i >= 0) this.layerListeners.splice(i, 1); }
+        else this.listeners[type] = (this.listeners[type] ?? []).filter(f => f !== a && f.of !== a);
         // (Without a listener the engine stops reporting frames, and the page stops answering each one, #4617.)
         if (type === 'render' && this.wantsFrames && !this.listeners.render?.length) { this.wantsFrames = false; this.post({type: 'frames', on: false}); }
         return this;
@@ -1560,6 +1562,8 @@ export class Map {
     }
     once(type: string, fn: Listener) {
         const wrap: Listener = e => { this.off(type, wrap); fn(e); };
+        wrap.of = fn;
+        if (this.listeners[type]?.some(l => l.of === fn)) return this;
         // (Not `return this.on(…)`: the `on` of the compat entry returns a `Subscription`.)
         this.on(type, wrap);
         return this;
