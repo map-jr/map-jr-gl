@@ -17,6 +17,8 @@ BSD-3-Clause.
   repeat the short texts of that validation, such as `missing required property "source"`. The type check of expressions
   (`src/style/expr-check.ts`) is a close translation, changed, of the type check of expressions of that project (`checkSubtype` of `types.ts`, `ParsingContext` and the `parse` of each expression); `THIRD-PARTY-LICENSES.md` has its licence text. The rest of the code is new; `scripts/style-spec-values.mjs` writes the types, enum values and
   limits of the paint and layout properties from the specification file of that project.
+- The TypeScript types of the layers and the names of the operators in `src/style/style-types.ts` are written by `scripts/style-types.mjs` from the
+  specification file of the MapLibre style specification. `THIRD-PARTY-LICENSES.md` has its license text.
 - The expressions `within` and `distance` (`src/style/within.ts`, a part of the worker) are a close translation, changed, of
   `within.ts`, `distance.ts` and `geometry_util.ts` of the MapLibre style specification (BSD-3-Clause), and their
   distances of `cheap_ruler.ts` there, which comes from [cheap-ruler](https://github.com/mapbox/cheap-ruler) (ISC,
