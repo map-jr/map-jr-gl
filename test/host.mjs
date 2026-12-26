@@ -15171,6 +15171,8 @@ else for (const renderer of renderers) {
             await cdp.send('Page.startScreencast', {format: 'png', everyNthFrame: 1});
             await page.evaluate(([name, args]) => window[name](...args), [name, args]);
             await cdp.send('Page.stopScreencast');
+            // (A slow runner stops the screencast before it has sent its last frame: a screenshot gives the picture at the end, #5577.)
+            frames.push((await page.screenshot()).toString('base64'));
             // For each frame and each map: the right edge of the image and the center of the handle, in pixels.
             return frames.map(data => { const {width, data: px} = PNG.sync.read(Buffer.from(data, 'base64')); return [0, 250].map(top => {
                 let edge = -1, sum = 0, n = 0;
