@@ -596,22 +596,6 @@ server render: <where> has the key <key>, which the server render does not read,
 server render: <where> has the key <key>, which the server render does not read, so it has no effect. Write one of <keys>.
 ```
 
-## E5511
-
-`Warning` `Both entries`
-
-`Production build`
-
-```text
-[map-jr-gl] E5511 https://map-jr.org/e/5511 ratio=… w=… h=… largest=…
-```
-
-`Development build`
-
-```text
-pixelRatio <ratio>: a canvas of <w> × <h> pixels is larger than this device can draw, so the map uses <largest>. Pass a smaller pixelRatio, or make the container smaller.
-```
-
 ## E13711
 
 `Warning` `Server renderer`

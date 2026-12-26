@@ -2944,7 +2944,7 @@ for (const renderer of renderers) {
         // 3b2c. After setPixelRatio, `idle` of the worker renderer comes once the canvas of the page has the new size (#950).
         // Chromium gives the canvas the size of a resized frame only when that frame arrives, which can be more than one
         // frame of the page after the engine sent `idle`. As in the bench of #948, new maps get setPixelRatio(2) after
-        // their first `idle`: maps of the compat entry, two on one page.
+        // their first `idle`: maps of the compat entry (the main API has no pixel ratio), two on one page.
         const resizedName = '[worker] after setPixelRatio, the canvas has the new size at idle, with two maps on one page (#950)';
         if (renderer === 'worker' && !await workerRenders(page)) skip(resizedName, noWorkerRender);
         else if (renderer === 'worker') {
@@ -11345,105 +11345,6 @@ for (const renderer of ['main', 'worker']) {
         check('scaleFactor 1.5 of the description draws the text 1.5 times as wide and places the labels again, without loading the style again (#4105)',
             one.labels === 2 && one.width > 40 && Math.abs(big.width / one.width - 1.5) < 0.1 && big.labels === 1 && loads === 0, JSON.stringify({one, big, loads}));
     } catch (e) { check('scaleFactor: the test run was completed', false, String(e.message).split('\n')[0]); }
-    await page.close();
-}
-// `pixelRatio` of the description (#5511): the canvas and the image of `toBlob` have that many pixels for each CSS pixel, for each
-// map alone, and what the map draws keeps its size in CSS pixels. `window.devicePixelRatio` stays as it is.
-for (const renderer of renderers) {
-    const page = await browser.newPage({viewport: {width: 900, height: 700}});
-    try {
-        const {squareFont} = await import('./fixtures/square-font.mjs');
-        await page.route(/\/test-fonts\//, route => route.fulfill({status: 200, contentType: 'font/ttf', body: squareFont()}));
-        await page.goto(`${origin}/style.json`);
-        const point = c => ({type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: c}}});
-        // (A line 10 pixels wide, an SVG icon and an icon of pixels of 20 pixels, a variant of an SVG template, and a label, each of its own color.)
-        const spec = {renderer, attribution: false, loadingGrid: false, initialView: {center: [0, 0], zoom: 2}, fonts: {'Test Square Regular': '/test-fonts/square.ttf'},
-            style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
-            sources: {line: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-10, 10], [10, 10]]}}}, icon: point([-8, 0]), slot: point([8, 0]), label: point([0, -10])},
-            images: {disc: '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><circle cx="10" cy="10" r="10" fill="#f00"/></svg>', slotted: '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><circle cx="10" cy="10" r="10" fill="{{color}}"/></svg>'},
-            layers: [{id: 'line', type: 'line', source: 'line', paint: {'line-color': '#00f', 'line-width': 10}}, {id: 'icon', type: 'symbol', source: 'icon', layout: {'icon-image': 'disc'}},
-                {id: 'slot', type: 'symbol', source: 'slot', layout: {'icon-image': ['image', 'slotted', {params: {color: '#0f0'}}]}},
-                {id: 'label', type: 'symbol', source: 'label', layout: {'text-field': 'HELLO', 'text-font': ['Test Square Regular'], 'text-size': 16}, paint: {'text-color': '#000'}}]};
-        const got = await page.evaluate(async spec => {
-            const lib = await import('/dist/map-jr-gl.js'), screen = window.devicePixelRatio;
-            const make = (ratio, top) => lib.createMap(document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:fixed;left:0;top:${top}px;width:301px;height:200px`})), {...spec, ...ratio && {pixelRatio: ratio}});
-            // The size of the image, the box of each color in CSS pixels, and the share of the pixels of the two discs that are between two colors.
-            const look = async map => {
-                const bitmap = await createImageBitmap(await map.toBlob()), {width, height} = bitmap, k = width / 301;
-                const c = Object.assign(document.createElement('canvas'), {width, height}).getContext('2d'); c.drawImage(bitmap, 0, 0);
-                const d = c.getImageData(0, 0, width, height).data, boxes = {};
-                const add = (name, x, y) => { const b = boxes[name] ??= [1e9, 1e9, -1, -1, 0]; b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x + 1); b[3] = Math.max(b[3], y + 1); b[4]++; };
-                let edge = 0;
-                for (let i = 0; i < d.length; i += 4) {
-                    const [r, g, b] = [d[i], d[i + 1], d[i + 2]], x = i / 4 % width, y = Math.floor(i / 4 / width);
-                    if (r > 127 && g < 128 && b < 128) add('disc', x, y); else if (r < 128 && g > 127 && b < 128) add('slot', x, y); else if (r < 128 && g < 128 && b > 127) add('line', x, y); else if (r < 100 && g < 100 && b < 100) add('label', x, y);
-                    if ((r > 240 && Math.abs(g - b) < 9 && g > 20 && g < 235) || (g > 240 && Math.abs(r - b) < 9 && r > 20 && r < 235)) edge++;
-                }
-                const size = n => boxes[n] ? [(boxes[n][2] - boxes[n][0]) / k, (boxes[n][3] - boxes[n][1]) / k].map(v => +v.toFixed(1)) : null;
-                return {image: [width, height], disc: size('disc'), slot: size('slot'), line: size('line')?.[1], label: size('label'), edge: +(edge / k).toFixed(1)};
-            };
-            const a = make(undefined, 0), b = make(3.125, 210), at = {};
-            [at.none, at.big] = await Promise.all([look(a), look(b)]);
-            const canvas = b._map.canvas, box = canvas.getBoundingClientRect(), css = [box.width, box.height].map(v => +v.toFixed(2));
-            const part = {...spec, pixelRatio: 1}; a.update(part); at.one = await look(a);
-            const view = JSON.stringify(a.state.get().view);
-            a.update({...part, pixelRatio: 3.125}); at.raised = await look(a);
-            const kept = view === JSON.stringify(a.state.get().view);
-            [at.other] = [await look(b)];
-            a.update(part); at.back = await look(a);
-            a.update(spec); at.off = await look(a);
-            const out = {at, css, kept, untouched: window.devicePixelRatio === screen && !Object.getOwnPropertyDescriptor(window, 'devicePixelRatio')?.value, screen};
-            a.destroy(); b.destroy();
-            return out;
-        }, spec);
-        const {at} = got, near = (p, q, by) => !!p && !!q && [p].flat().every((v, i) => Math.abs(v - [q].flat()[i]) <= by), is = (l, ratio) => l.image[0] === Math.round(301 * ratio) && l.image[1] === Math.round(200 * ratio);
-        check(`[${renderer}] pixelRatio of the description: the image of toBlob has that many pixels for each CSS pixel, for two maps at once, after update() to 3.125 and back, and window.devicePixelRatio stays (#5511)`,
-            is(at.none, got.screen) && is(at.big, 3.125) && is(at.one, 1) && is(at.raised, 3.125) && is(at.other, 3.125) && is(at.back, 1) && is(at.off, got.screen) && got.untouched && got.kept && near(got.css, [301, 200], 0.5), JSON.stringify(got));
-        check(`[${renderer}] pixelRatio of the description: a line, an icon, a variant of a template and a label keep their size in CSS pixels, and the icons are drawn sharp at the new ratio (#5511)`,
-            Object.values(at).every(l => near(l.disc, [20, 20], 1.1) && near(l.slot, [20, 20], 1.1) && near(l.line, 10, 1.1) && near(l.label, at.big.label, 1.6)) && at.raised.edge < at.big.edge * 1.2 && at.back.edge < at.one.edge * 1.2, JSON.stringify(at));
-        // A canvas larger than the device can draw: the ratio is lower on both sides, so nothing is distorted, and the map says so once.
-        const large = await page.evaluate(async spec => {
-            const lib = await import('/dist/map-jr-gl.dev.js'), said = [], warn = console.warn, gl = document.createElement('canvas').getContext('webgl2'), most = gl.getParameter(gl.MAX_TEXTURE_SIZE);
-            console.warn = (...a) => { /E5511|E1621/.test(a[0]) ? said.push(a[0]) : warn(...a); };
-            try {
-                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:6000px;height:60px'}));
-                const map = lib.createMap(el, {...spec, pixelRatio: 3}), size = async () => { const b = await createImageBitmap(await map.toBlob()); return [b.width, b.height]; };
-                const first = await size();
-                map.update({...spec, pixelRatio: 3, minZoom: 1});
-                el.style.width = '300px';
-                const until = performance.now() + 5000; while (map._map.tr?.width !== 300 && map._map.canvas.width !== 900 && performance.now() < until) await new Promise(r => setTimeout(r, 50));
-                const small = await size(), count = said.length;
-                map.update({...spec, pixelRatio: 'x'}); const wrong = await size();
-                map.destroy(); el.remove();
-                return {most, first, small, count, wrong, said, screen: devicePixelRatio};
-            } finally { console.warn = warn; }
-        }, spec);
-        const ratio = Math.min(3, large.most / 6000);
-        check(`[${renderer}] pixelRatio above the largest canvas of the device draws at the largest ratio that fits, with one warning, and a value that is not a number above 0 warns and follows the screen (#5511)`,
-            large.first[0] === Math.round(6000 * ratio) && Math.abs(large.first[1] - 60 * ratio) <= 1 && large.small + '' === '900,180' && large.wrong + '' === [300 * large.screen, 60 * large.screen] + ''
-            && large.count === (ratio < 3 ? 1 : 0) && large.said.length === large.count + 1 && large.said.at(-1).includes('E1621'), JSON.stringify(large));
-        // The first view from the server stays the view of the map, also when the ratio changes before the map has drawn.
-        const {renderFirstView, firstViewOptions} = await import('../dist/server.js');
-        const {renderer: _, images, layers, fonts, ...plain} = spec, seen = {};
-        const first = {...plain, layers: layers.slice(0, 1), pixelRatio: 2, initialView: {bounds: [[-20, -15], [25, 12]]}};
-        const {html} = await renderFirstView(firstViewOptions(first, {width: 800, height: 400}));
-        Object.assign(seen, await page.evaluate(async ([html, first, renderer]) => {
-            const lib = await import('/dist/map-jr-gl.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:relative;width:700px;height:420px'}));
-            el.innerHTML = html;
-            // (The server draws a line in one piece for each tile.)
-            const line = () => { const l = [...el.querySelectorAll('svg[data-map-jr-ssr] [stroke="#0000ff"], svg[data-map-jr-ssr] [stroke="#00f"]')].map(e => e.getBoundingClientRect()), b = el.getBoundingClientRect(); return l.length ? [Math.min(...l.map(r => r.left)) - b.x, Math.max(...l.map(r => r.right)) - b.x, l[0].y + l[0].height / 2 - b.y] : null; };
-            const before = line(), map = lib.createMap(el, {...first, renderer}), views = new Set(), note = () => { const {center, zoom} = map.state.get().view; views.add([...center, zoom].map(n => n.toFixed(6)) + ''); };
-            note(); map.state.subscribe(s => s.view, note);
-            const during = line();
-            map.update({...first, renderer, pixelRatio: 3.125}); note();
-            const bitmap = await createImageBitmap(await map.toBlob()); note();
-            const p = [map.project([-10, 10]), map.project([10, 10])], after = [p[0].x, p[1].x, p[0].y];
-            map.destroy(); el.remove();
-            return {before, during, after, views: [...views], image: [bitmap.width, bitmap.height]};
-        }, [html, first, renderer]));
-        check(`[${renderer}] pixelRatio with a first view from the server: the map starts at the view of the image and stays there when the ratio changes (#5511)`,
-            seen.views.length === 1 && near(seen.before, seen.during, 0.01) && near(seen.after, seen.before, 2) && seen.image + '' === [2188, 1313] + '', JSON.stringify(seen));
-    } catch (e) { check(`[${renderer}] pixelRatio of the description: the test run was completed (#5511)`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }
 // A changed font of the description wins after a restart of the engine (#1657). The old face of the name is in the first

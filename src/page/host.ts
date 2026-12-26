@@ -565,12 +565,6 @@ export interface MapDescription extends MapSetup {
      * @default 1
      */
     scaleFactor?: number | null;
-    /**
-     * The number of canvas pixels for each CSS pixel, for example 3.125 to print at 300 dpi. Without this field, the map
-     * follows the screen, up to 3. When the canvas would be larger than the device can draw, the map uses the largest
-     * ratio that fits and warns.
-     */
-    pixelRatio?: number | null;
     /** A box that the view cannot leave, as `[[west, south], [east, north]]` or `[west, south, east, north]`. Without this field, the view has no limit. */
     maxBounds?: Bounds | null;
     /**
@@ -1255,7 +1249,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         container, style: spec.style, center: first.center, zoom: first.zoom, bearing: first.bearing, pitch: first.pitch, roll: first.roll,
         // (A `view` from the state has `bounds` too: it is a view, and only `initialView` gives a box to fit.)
         startPadding: spec.padding as PaddingInput | undefined, exactView: !!spec.view || undefined, bounds: spec.view ? undefined : bounds as LngLatBoundsInput, fitBoundsOptions: {padding: fitPadding, maxZoom: fitMaxZoom}, renderer: spec.renderer, fontFamily: spec.fontFamily, interactive: gestureKey(spec.interactive).includes('1'), ...gestureFlags(spec.interactive), antialias: spec.antialias, hash: spec.hash, nonce: spec.nonce, css: GLASS_CSS + LAST_CSS,
-        attributionControl: spec.attribution, minZoom: spec.minZoom, maxZoom: spec.maxZoom, maxPitch: spec.maxPitch, renderWorldCopies: spec.renderWorldCopies, loadingGrid: spec.loadingGrid ?? true, scaleFactor: spec.scaleFactor ?? undefined, pixelRatio: spec.pixelRatio ?? undefined,
+        attributionControl: spec.attribution, minZoom: spec.minZoom, maxZoom: spec.maxZoom, maxPitch: spec.maxPitch, renderWorldCopies: spec.renderWorldCopies, loadingGrid: spec.loadingGrid ?? true, scaleFactor: spec.scaleFactor ?? undefined,
     };
     for (const k in options) if ((options as any)[k] === undefined) delete (options as any)[k];
     // (The style is given after the map is made, with a function that adds the `sources`, `layers` and `terrain` of the description when it has loaded.)
@@ -1875,7 +1869,6 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         }
         if ((next.loadingGrid ?? true) !== (before?.loadingGrid ?? true) && before) map.setLoadingGrid(next.loadingGrid ?? true);
         if ((next.scaleFactor ?? 1) !== (before?.scaleFactor ?? 1) && before) map.setScaleFactor(next.scaleFactor ?? 1);
-        if ((next.pixelRatio ?? 0) !== (before?.pixelRatio ?? 0) && before) map.setPixelRatio(next.pixelRatio);
         if (next.minZoom !== before?.minZoom && before) map.setMinZoom(next.minZoom);
         if (next.maxZoom !== before?.maxZoom && before) map.setMaxZoom(next.maxZoom);
         if (next.maxPitch !== before?.maxPitch && before) map.setMaxPitch(next.maxPitch);

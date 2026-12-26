@@ -448,19 +448,6 @@ try {
         failing.infos === '[{}]' && failing.sourceInfos === '[{"sourceId":"broken"}]', JSON.stringify(failing));
     check('browser: onError gets each error, and without it the error is written to the console',
         failing.got.length === 1 && /^\[map-jr-gl\] E63 https:\/\/map-jr\.org\/e\/63 style="\S*no-such-style\.json" status=404$/.test(failing.got[0]) && failing.loggedWithProp === 0 && failing.logged.length === 1 && /^\[map-jr-gl\] E63 https:\/\/map-jr\.org\/e\/63 style="\S*no-such-style\.json" status=404$/.test(failing.logged[0]), JSON.stringify(failing));
-    // The prop `pixelRatio` reaches the map at the start and when it changes (#5511).
-    const ratios = await page.evaluate(async () => {
-        const {createElement: h, createRef} = await import('react'), {createRoot} = await import('react-dom/client'), {MapJr} = await import('/dist/react.js');
-        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:150px'})), root = createRoot(el), ref = createRef(), widths = [];
-        for (const pixelRatio of [2, 3.125, undefined]) {
-            root.render(h(MapJr, {ref, mapStyle: '/style.json', style: {height: 150}, attribution: false, pixelRatio}));
-            const until = performance.now() + 15000; while ((!ref.current || ref.current.description.pixelRatio !== pixelRatio) && performance.now() < until) await new Promise(r => setTimeout(r, 20));
-            widths.push((await createImageBitmap(await ref.current.toBlob())).width);
-        }
-        root.unmount(); el.remove();
-        return {widths, screen: devicePixelRatio};
-    });
-    check('browser: the prop pixelRatio sets the pixels of the map for each CSS pixel, and a change of it does too (#5511)', ratios.widths + '' === [400, 625, 200 * ratios.screen] + '', JSON.stringify(ratios));
     // A failed style is requested once, also when the component renders again with the same props (#2949: `update()` with the same URL retries).
     const rerender = await page.evaluate(async () => {
         const {createElement: h} = await import('react'), {createRoot} = await import('react-dom/client'), {MapJr} = await import('/dist/react.js'), wait = ms => new Promise(r => setTimeout(r, ms));

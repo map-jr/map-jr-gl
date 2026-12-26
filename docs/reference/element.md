@@ -63,7 +63,7 @@ Use attributes for simple values. Write the name of a [description](description.
 | `map-style` | `style` | The URL of a style. |
 | `center` | `initialView.center` | The longitude and the latitude: `center="13.4,52.52"`. |
 | `zoom`, `bearing`, `pitch` | `initialView` | A number. |
-| `min-zoom`, `max-zoom`, `max-pitch`, `center-elevation`, `scale-factor`, `pixel-ratio` | `minZoom` and so on | A number. |
+| `min-zoom`, `max-zoom`, `max-pitch`, `center-elevation`, `scale-factor` | `minZoom` and so on | A number. |
 | `padding` | `padding` | The space on each side, in CSS pixels. |
 | `color-scheme` | `colorScheme` | `light`, `dark` or `auto`. |
 | `dark-mode-selector` | `darkModeSelector` | A CSS selector for dark mode, such as `.dark`. |

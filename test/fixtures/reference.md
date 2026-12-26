@@ -32,7 +32,6 @@ props of the Vue and React components, the options of the Svelte action, and the
 | `renderWorldCopies` | `boolean \| null` | `true` | Whether copies of the world are drawn beside it. |
 | `loadingGrid` | `string \| boolean \| null` | `true` | Whether the map draws a faint grid where it has no tile to draw yet, so that a movement shows while the tiles load. |
 | `scaleFactor` | `number \| null` | `1` | How many times larger the map draws the text and the icons of every symbol layer. |
-| `pixelRatio` | `number \| null` | | The number of canvas pixels for each CSS pixel, for example 3.125 to print at 300 dpi. |
 | `centerElevation` | `number \| null` | | The height of the map center in meters above sea level, for a map that looks up at the sky. |
 | `maxBounds` | `Bounds \| null` | | A box that the view cannot leave, as `[[west, south], [east, north]]` or `[west, south, east, north]`. |
 | `cursor` | `string \| null` | | The CSS cursor over the map. |
