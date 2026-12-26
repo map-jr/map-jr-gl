@@ -3363,7 +3363,7 @@ export class Map {
         let holding: Promise<void> | null = null;
         /** The last move of each pointer since a press that waits for its listeners. */
         const heldMoves = new globalThis.Map<number, PointerEvent>();
-        const applyHeld = () => { const moves = [...heldMoves.values()]; heldMoves.clear(); if (!this.removed) for (const m of moves) move(m); };
+        const applyHeld = () => { const moves = [...heldMoves.values()]; heldMoves.clear(); if (!this.removed) for (const m of moves) move(m); startPan(); };
         const mouseEvent = (type: string, e: MouseEvent, extra = {}, act?: () => void) => {
             const point = pos(e);
             let prevented = false;
@@ -3411,8 +3411,13 @@ export class Map {
         };
         /** `dragPan.disable()` ran while a pointer was down: no drag pans until the next press, and `at` is where the pointer was (#5395). */
         let panOff: {at: {x: number; y: number}; ended?: boolean} | null = null, panEvent: PointerEvent | undefined;
+        /** The pan of the move that starts a drag. It waits until the other listeners of that `pointermove` on the canvas have run: one of them can
+         * call `dragPan.disable()` (terra-draw), and MapLibre GL JS pans at the `touchmove` or `mousemove` that comes later (#5507). */
+        let firstPan: (() => void) | undefined;
+        const startPan = () => { const pan = firstPan; firstPan = undefined; if (!panOff && !this.removed) pan?.(); };
         /** Ends the drag that `dragPan.disable()` stopped, with no inertia, as MapLibre GL JS does in the next frame. */
         const endPan = () => {
+            startPan();
             if (!panOff || panOff.ended) return;
             panOff.ended = true;
             if (this.removed || !this.dragging || gesture || rotating || tapDrag) return;
@@ -3538,6 +3543,7 @@ export class Map {
             } else if (gesture) gesture.three = true; // (a tap of three fingers does not zoom out, as in MapLibre GL JS)
         };
         const move = (e: PointerEvent): void => {
+            startPan();
             // A mouse button released where we could not see it (outside the window, over a native dialog) leaves a
             // pointer we still think is down. No buttons pressed means the drag is over.
             if (e.pointerType === 'mouse' && e.buttons === 0 && pointers.has(e.pointerId)) up(e);
@@ -3676,56 +3682,60 @@ export class Map {
                 }
             } else if (rotating) { if (!turnOff) { this.dragRotate.active = true; const b = ctrlRight ? 0 : turn(prev, p), t = performance.now(); aim = {b: aim.b + b, p: Math.max(this.tr.minPitch, Math.min(this.tr.maxPitch, aim.p - dy * 0.5))}; addTurnSample(samples, {t, x: aim.b, y: aim.p}); const c = {type: 'rotate' as const, delta: b, pitch: -dy * 0.5, ...rolls && {roll: (p.x - prev.x) * (p.y < this.tr.cy ? -.3 : .3)}}; this.post(c); this.turned = (c as {seq?: number}).seq!; } } // right- or ctrl-drag: turn and tilt
             else if (moved > 3 && pointers.size === 1 && !panOff && this.dragPan.isEnabled() && !(e.pointerType === 'touch' && this.gated && (solo(e), true))) {
-                // As in MapLibre GL JS, `movestart` comes before `dragstart`, and the camera moves (`move`) before `drag`.
-                if (!this.dragging) {
-                    if (!this.moving) { this.moving = true; this.fire('movestart', {originalEvent: e}); }
-                    this.fire('dragstart', {originalEvent: e});
-                }
-                this.dragging = this.dragged = this.dragPan.active = true;
-                // (With 3D terrain the page does not know the ground well enough, and the engine moves the camera alone.)
-                // On the globe, as in MapLibre GL JS (handler_manager), the moves of one frame are applied together, once,
-                // in the frame: one turn from the first pointer to the last differs from several small turns (#479). On a
-                // flat map the sum of the moves is the same pan, and each move is sent at once, so that the camera, the
-                // markers and `move` follow the pointer in the same frame.
-                let seq: number | undefined;
-                if (this.tr.globeness) {
-                    if (movePan) { movePan.dx += dx; movePan.dy += dy; movePan.x = p.x; movePan.y = p.y; }
-                    else movePan = {type: 'pan', dx, dy, x: p.x, y: p.y};
-                } else {
-                    flushPan();
-                    const pan = {type: 'pan' as const, dx, dy, x: p.x, y: p.y};
-                    this.post(pan);
-                    seq = (pan as {seq?: number}).seq;
-                }
-                // (`drag` follows the `move` of the camera that this move gives: see `dragMove`.)
-                this.dragMove = panEvent = e;
-                this.dragSeq = seq ?? 0;
-                // (Not on the globe: there each move turns the globe from the last pointer, and the page waits for the engine's camera.)
-                // (The main renderer keeps `held` too, for the release: its engine reports a move in the next frame, see `up`.)
-                const h = seq === undefined || this.tr.heightAt ? null : this.held ??= {from: seq, t: 0, start: this.tr.unproject(p.x - dx, p.y - dy)};
-                if (h && this.renderer === 'worker') {
-                    // The worker draws a move in the frame after the one in which the page receives it: the page places
-                    // the markers for each move one frame later too.
-                    h.pend = [p.x, p.y];
-                    const frame = () => {
-                        if (this.held !== h) return;
-                        if (h.next && h.at) {
-                            [h.x, h.y] = h.next; h.t = performance.now();
-                            this.tr.setLocationAt(h.at[0], h.at[1], h.x, h.y);
-                            for (const place of this.overlays) place();
-                        }
-                        h.next = h.pend; h.pend = undefined;
-                        if (h.next) requestAnimationFrame(frame); else h.loop = false;
-                    };
-                    if (!h.loop) { h.loop = true; requestAnimationFrame(frame); }
-                }
-                // As in MapLibre GL JS, the moves of one frame give one sample, at the time of the frame (see `up`).
-                const list = samples;
-                pendingPan = {x: p.x, y: p.y};
-                if (!panFrame) panFrame = requestAnimationFrame(() => { panFrame = 0; flushPan(); if (pendingPan && list === samples) list.push({t: performance.now(), ...pendingPan}); pendingPan = null; });
+                const pan = () => {
+                    // As in MapLibre GL JS, `movestart` comes before `dragstart`, and the camera moves (`move`) before `drag`.
+                    if (!this.dragging) {
+                        if (!this.moving) { this.moving = true; this.fire('movestart', {originalEvent: e}); }
+                        this.fire('dragstart', {originalEvent: e});
+                    }
+                    this.dragging = this.dragged = this.dragPan.active = true;
+                    // (With 3D terrain the page does not know the ground well enough, and the engine moves the camera alone.)
+                    // On the globe, as in MapLibre GL JS (handler_manager), the moves of one frame are applied together, once,
+                    // in the frame: one turn from the first pointer to the last differs from several small turns (#479). On a
+                    // flat map the sum of the moves is the same pan, and each move is sent at once, so that the camera, the
+                    // markers and `move` follow the pointer in the same frame.
+                    let seq: number | undefined;
+                    if (this.tr.globeness) {
+                        if (movePan) { movePan.dx += dx; movePan.dy += dy; movePan.x = p.x; movePan.y = p.y; }
+                        else movePan = {type: 'pan', dx, dy, x: p.x, y: p.y};
+                    } else {
+                        flushPan();
+                        const pan = {type: 'pan' as const, dx, dy, x: p.x, y: p.y};
+                        this.post(pan);
+                        seq = (pan as {seq?: number}).seq;
+                    }
+                    // (`drag` follows the `move` of the camera that this move gives: see `dragMove`.)
+                    this.dragMove = panEvent = e;
+                    this.dragSeq = seq ?? 0;
+                    // (Not on the globe: there each move turns the globe from the last pointer, and the page waits for the engine's camera.)
+                    // (The main renderer keeps `held` too, for the release: its engine reports a move in the next frame, see `up`.)
+                    const h = seq === undefined || this.tr.heightAt ? null : this.held ??= {from: seq, t: 0, start: this.tr.unproject(p.x - dx, p.y - dy)};
+                    if (h && this.renderer === 'worker') {
+                        // The worker draws a move in the frame after the one in which the page receives it: the page places
+                        // the markers for each move one frame later too.
+                        h.pend = [p.x, p.y];
+                        const frame = () => {
+                            if (this.held !== h) return;
+                            if (h.next && h.at) {
+                                [h.x, h.y] = h.next; h.t = performance.now();
+                                this.tr.setLocationAt(h.at[0], h.at[1], h.x, h.y);
+                                for (const place of this.overlays) place();
+                            }
+                            h.next = h.pend; h.pend = undefined;
+                            if (h.next) requestAnimationFrame(frame); else h.loop = false;
+                        };
+                        if (!h.loop) { h.loop = true; requestAnimationFrame(frame); }
+                    }
+                    // As in MapLibre GL JS, the moves of one frame give one sample, at the time of the frame (see `up`).
+                    const list = samples;
+                    pendingPan = {x: p.x, y: p.y};
+                    if (!panFrame) panFrame = requestAnimationFrame(() => { panFrame = 0; flushPan(); if (pendingPan && list === samples) list.push({t: performance.now(), ...pendingPan}); pendingPan = null; });
+                };
+                if (this.dragging) pan(); else firstPan = pan;
             }
         };
         listen('pointermove', move);
+        near('pointermove', startPan);
         /** Puts the camera of the page where the last move of the drag, to the point `at`, put the map. */
         const catchUp = (at?: {x: number; y: number}) => {
             // (Before the first report of the engine, the point under the pointer is the one where the drag began.)
@@ -3906,7 +3916,7 @@ export class Map {
         this.inputCleanup.push(() => { c.removeEventListener('touchmove', hold); heard?.removeEventListener('touchstart', second); this.holdTouch = undefined; });
         listen('pointerup', up);
         // (The pointers that stay down after `stop()` move nothing until they lift, as a gesture that a listener took.)
-        this.dropGesture = () => { inert = pointers.size > 0; gesture = tapDrag = movePan = pendingPan = null; rotating = false; samples = []; this.held = null; this.dragMove = undefined; cancelAnimationFrame(panFrame); panFrame = 0; rest(); };
+        this.dropGesture = () => { inert = pointers.size > 0; gesture = tapDrag = movePan = pendingPan = null; firstPan = undefined; rotating = false; samples = []; this.held = null; this.dragMove = undefined; cancelAnimationFrame(panFrame); panFrame = 0; rest(); };
         listen('pointercancel', up);
         listen('lostpointercapture', up);
         // A touch can end with no `pointerup` or `pointercancel` (Safari on iOS, #3837). Its pointer would then stay down, and

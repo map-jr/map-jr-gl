@@ -571,10 +571,12 @@ async function tapAndSlide(mode) {
 }
 
 /**
- * Real touches on a map of the compat entry and of MapLibre GL JS: the events of a double tap (#5504).
+ * Real touches on a map of the compat entry and of MapLibre GL JS: the events of a double tap (#5504), and a drag whose first `pointermove`
+ * calls `dragPan.disable()` in a listener on the canvas, as terra-draw does for the drag of a feature (#5507).
  */
 async function touchAsMapLibre(mode) {
-    const names = [`[${mode}] maplibre-compat: a double tap has the events of MapLibre GL JS, also without doubleClickZoom and when a listener takes a touch (#5504)`];
+    const names = [`[${mode}] maplibre-compat: a double tap has the events of MapLibre GL JS, also without doubleClickZoom and when a listener takes a touch (#5504)`,
+        `[${mode}] maplibre-compat: dragPan.disable() in a pointermove listener of the canvas keeps the map where it is from the first move, and without it the drag pans (#5507)`];
     if (browserName !== 'chromium') return names.forEach(name => skip(name, noCDP));
     const context = await browser.newContext({viewport: {width: 400, height: 400}, hasTouch: true}), page = await context.newPage(), out = {ours: {}, ml: {}};
     try {
@@ -588,12 +590,13 @@ async function touchAsMapLibre(mode) {
                 if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
                 const m = window.m = new mod.Map({container: 'm', ...lib === 'ours' && {renderer}, center: [0, 0], zoom: 3, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
                 await new Promise(r => m.once('idle', r));
-                window.log = []; window.take = ''; window.times = [];
+                window.log = []; window.take = ''; window.off = false; window.times = [];
                 let n = 0;
                 m.on('touchstart', e => { if (take.includes(++n)) e.preventDefault(); });
                 window.fresh = () => { n = 0; log.length = times.length = 0; m.jumpTo({center: [0, 0], zoom: 3}); log.length = 0; };
                 for (const t of ['click', 'dblclick', 'movestart', 'dragstart', 'dragend', 'zoomstart', 'zoomend', 'moveend']) m.on(t, () => log.push(t));
                 for (const t of ['touchstart', 'touchend']) window.addEventListener(t, () => times.push(performance.now()), {capture: true, passive: true});
+                m.getCanvas().addEventListener('pointermove', () => { if (off) m.dragPan.disable(); });
             }, [lib, mode]);
             // (The log is read when it has been the same for half a second.)
             const read = () => page.evaluate(async () => {
@@ -610,8 +613,17 @@ async function touchAsMapLibre(mode) {
                 out[lib][name].slow = true;
                 await page.waitForTimeout(600);
             }
+            for (const off of [true, false]) {
+                await page.evaluate(off => { window.take = ''; window.off = off; fresh(); }, off);
+                await touch('touchStart', [200, 200]);
+                for (let i = 1; i <= 8; i++) { await touch('touchMove', [200 + i * 10, 200]); await page.waitForTimeout(16); }
+                await page.waitForTimeout(300); await touch('touchEnd');
+                out[lib][off ? 'off' : 'pans'] = await read();
+                await page.evaluate(() => m.dragPan.enable());
+            }
         }
     } catch (e) { out.error = String(e.message).split('\n')[0]; } finally { await context.close(); }
     const {ours, ml} = out, json = JSON.stringify(out), same = k => JSON.stringify(ours[k]) === JSON.stringify(ml[k]);
     check(names[0], !out.error && ['usual', 'no doubleClickZoom', 'both taken', 'first taken', 'second taken'].every(same) && ours.usual.log === 'click,movestart,zoomstart,zoomend,moveend' && ours['no doubleClickZoom'].log === 'click,click,dblclick', json);
+    check(names[1], !out.error && same('off') && ours.off.log === '' && ours.off.lng === 0 && ours.pans.lng < -5 && ours.pans.log === 'movestart,dragstart,dragend,moveend', json);
 }
