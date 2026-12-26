@@ -184,6 +184,8 @@ const isTransition = (v: unknown) => !!v && typeof v == 'object' && !Array.isArr
 /** The fields that a camera method copies onto the events of its move, as `eventData` in MapLibre GL JS. */
 type EventData = Record<string, unknown>;
 type XY = {x: number; y: number};
+/** The camera of a transform or of a report of the engine: the longitude, latitude, zoom, bearing, pitch and roll. */
+const pose = (t: {lng: number; lat: number; zoom: number; bearing: number; pitch: number; roll: number}) => [t.lng, t.lat, t.zoom, t.bearing, t.pitch, t.roll];
 /**
  * A point in pixels, as `Point` of `@mapbox/point-geometry`, which MapLibre GL JS exports, with all of its methods.
  * A method whose name starts with `_` changes the point and returns it; the others return a new point.
@@ -613,12 +615,12 @@ export class Map extends CoreMap {
         return this;
     }
     /**
-     * The camera that the function of `setTransformCameraUpdate` returns, or undefined, with one warning per map, when
+     * The camera that the function of `setTransformCameraUpdate` returns for a camera (see `pose`) and an elevation, or undefined, with one warning per map, when
      * the function throws or returns a camera with a field that is not a finite number: that camera never reaches the map.
      */
-    private cameraResult(call: () => CameraChanges | undefined): CameraChanges | undefined {
+    private cameraResult(fn: (tr: CameraLike) => CameraChanges | undefined, [lng, lat, zoom, bearing, pitch, roll, elevation = 0]: number[], padding: unknown = this.getPadding()): CameraChanges | undefined {
         let r: CameraChanges | undefined, bad = '';
-        try { r = call(); } catch (e) { bad = `threw ${e}`; }
+        try { r = fn({center: new LngLat(lng, lat), zoom, bearing, pitch, roll, padding, elevation}); } catch (e) { bad = `threw ${e}`; }
         if (!bad && r && typeof r == 'object') {
             const c = r.center as {lng?: number; lat?: number; 0?: number; 1?: number} | undefined;
             const [lng, lat] = c ? Array.isArray(c) ? [c[0], c[1]] : [c.lng, c.lat] : [0, 0];
@@ -638,25 +640,23 @@ export class Map extends CoreMap {
      */
     private cameraFrame() {
         return this.cameraUpdate ? (t: typeof this.tr, step?: boolean, last?: boolean) => {
-            const fn = this.cameraUpdate, pose = () => [t.lng, t.lat, t.zoom, t.bearing, t.pitch, t.roll], asked = this.asked;
+            const fn = this.cameraUpdate, asked = this.asked;
             if (step) {
                 // (Something else can have set the camera since the frame, such as new limits: the gesture goes on from there.)
-                if (asked?.[1]?.every((v, i) => v === pose()[i])) { const [lng, lat, ...rest] = asked[0]; t.set([lng, lat], ...rest); }
+                if (asked?.[1]?.every((v, i) => v === pose(t)[i])) { const [lng, lat, ...rest] = asked[0]; t.set([lng, lat], ...rest); }
                 this.asked = [];
                 return;
             }
             // (A frame with no step before it, as of a jump or an ease, gives the next gesture nothing to start from.)
             this.asked = undefined;
             if (!fn) return;
-            const before = pose();
-            const given = [t.lng, t.lat, t.zoom, t.bearing, t.pitch, t.roll, t.elevation];
-            const r = this.cameraResult(() => fn({center: new LngLat(t.lng, t.lat), zoom: t.zoom, bearing: t.bearing, pitch: t.pitch, roll: t.roll, padding: this.getPadding(), elevation: t.elevation}));
-            this.fed = [given, [t.lng, t.lat, t.zoom, t.bearing, t.pitch]];
+            const before = pose(t), given = [...before, t.elevation], r = this.cameraResult(fn, given);
+            this.fed = [given, before];
             if (!r) return;
             const c = r.center as LngLatLike | undefined;
             t.set(c ? toLngLat(c) : undefined, r.zoom, r.bearing, r.pitch, r.roll);
-            this.drawn = this.fed[1] = [t.lng, t.lat, t.zoom, t.bearing, t.pitch];
-            if (asked && !last) this.asked = [before, pose()];
+            this.drawn = this.fed[1] = pose(t);
+            if (asked && !last) this.asked = [before, this.drawn];
         } : null;
     }
     /**
@@ -675,8 +675,7 @@ export class Map extends CoreMap {
      * same, so that the function runs once before the map goes to the camera that it returns.
      */
     private endCameraUpdate() {
-        const fn = this.cameraUpdate, cam = () => { const c = this.getCenter(); return [c.lng, c.lat, this.getZoom(), this.getBearing(), this.getPitch()]; };
-        const now = cam(), same = (k?: unknown[] | null) => k && now.every((v, i) => v === k[i]), {target, called} = this;
+        const fn = this.cameraUpdate, now = pose(this.tr), same = (k?: unknown[] | null) => k && now.every((v, i) => v === k[i]), {target, called} = this;
         // (A `moveend` during the jump at another camera than the one before it is the `moveend` of the jump.)
         if (this.ending !== undefined) return void (same(this.ending) || (this.ending = null));
         this.target = this.called = undefined;
@@ -689,10 +688,8 @@ export class Map extends CoreMap {
         // and the map does not jump without end; nor does it after a jump, whose camera no frame drew yet (#1970, #3266).)
         if (this.onMain) {
             if (!fed || !same(fed[1])) return;
-            const [x, y, z, b, p, roll, elevation] = fed[0];
-            r = this.cameraResult(() => fn({center: new LngLat(x, y), zoom: z, bearing: b, pitch: p, roll, padding: this.getPadding(), elevation}));
-        } else if (same(called)) r = called![5] as CameraChanges | undefined;
-        else r = this.cameraResult(() => fn({center: new LngLat(lng0, lat0), zoom, bearing, pitch, roll: this.getRoll(), padding: this.getPadding(), elevation: 0}));
+            r = this.cameraResult(fn, fed[0]);
+        } else r = same(called?.[0]) ? called![1] : this.cameraResult(fn, now);
         if (!r || typeof r != 'object') return;
         const [lng, lat] = r.center ? toLngLat(r.center as LngLatLike) : [lng0, lat0], far = (a: number | undefined, b: number) => typeof a == 'number' && Math.abs(a - b) > 1e-9;
         if (!(far(lng, lng0) || far(lat, lat0) || far(r.zoom, zoom) || far(r.bearing, bearing) || far(r.pitch, pitch))) return;
@@ -701,7 +698,7 @@ export class Map extends CoreMap {
         this.ending = now;
         this.correcting = true;
         try { this.jumpTo({center: [lng, lat], zoom: r.zoom, bearing: r.bearing, pitch: r.pitch}); } finally {
-            if (this.ending) this.target = cam();
+            if (this.ending) this.target = pose(this.tr);
             this.ending = this.correcting = undefined;
         }
     }
@@ -710,7 +707,7 @@ export class Map extends CoreMap {
     /** During the jump of `endCameraUpdate`, the camera before it, or null once the `moveend` of the jump fired. */
     declare private ending?: number[] | null;
     /** The camera of the last call of the function at a `move` event, and what the function returned. */
-    declare private called?: unknown[];
+    declare private called?: [number[], CameraChanges | undefined];
     /** The camera that the last frame drew after the function of `setTransformCameraUpdate` changed it. */
     declare private drawn?: number[];
     /** With the main renderer, the camera that the function was given in the last frame and the camera that the frame drew. */
@@ -743,21 +740,21 @@ export class Map extends CoreMap {
     protected override halt() { clearTimeout(this.wheelRest); this.wheelRest = this.idleHeld = undefined; super.halt(); }
     declare private cameraUpdate?: (tr: CameraLike) => CameraChanges | undefined;
     /** The last cameras of the map: a controlled map's state can be a few `move` events behind, and that is no change. */
-    declare private recent?: {lng: number; lat: number; zoom: number; bearing: number; pitch: number}[];
+    declare private recent?: number[][];
     private checkCameraUpdate() {
         const fn = this.cameraUpdate, recent = this.recent!;
         if (!fn || this.ownJump) return;
-        const center = this.getCenter(), now = {lng: center.lng, lat: center.lat, zoom: this.getZoom(), bearing: this.getBearing(), pitch: this.getPitch()};
+        const now = pose(this.tr);
         // (On the main thread the function already saw the camera of a frame before it changed it, and a second call
         // with the changed camera would replace that camera in react-map-gl.)
-        if (this.onMain && this.drawn?.every((v, i) => v === [now.lng, now.lat, now.zoom, now.bearing, now.pitch][i])) return;
-        recent.unshift(now); recent.length = Math.min(recent.length, 8);
-        const r = this.cameraResult(() => fn({center, zoom: now.zoom, bearing: now.bearing, pitch: now.pitch, roll: this.getRoll(), padding: this.getPadding(), elevation: 0}));
-        if (!this.onMain) this.called = [now.lng, now.lat, now.zoom, now.bearing, now.pitch, r];
+        if (this.onMain && this.drawn?.every((v, i) => v === now[i])) return;
+        if (__DEV__) { recent.unshift(now); recent.length = Math.min(recent.length, 8); }
+        const r = this.cameraResult(fn, now);
+        if (!this.onMain) this.called = [now, r];
         if (!__DEV__ || this.onMain || !r || typeof r != 'object' || this.warned.has('setTransformCameraUpdate')) return;
         const c = r.center as {lng?: number; lat?: number} | number[] | undefined, lng = Array.isArray(c) ? c[0] : c?.lng, lat = Array.isArray(c) ? c[1] : c?.lat;
         const same = (a: number | undefined, b: number) => typeof a != 'number' || Math.abs(a - b) < 1e-9;
-        if (recent.some(k => same(lng, k.lng) && same(lat, k.lat) && same(r.zoom, k.zoom) && same(r.bearing, k.bearing) && same(r.pitch, k.pitch))) return;
+        if (recent.some(k => [lng, lat, r.zoom, r.bearing, r.pitch].every((v, i) => same(v, k[i])))) return;
         this.warned.add('setTransformCameraUpdate');
         console.warn('[map-jr-gl] E210 setTransformCameraUpdate: the function changed the camera of a movement. This library draws that camera only when the movement ends (react-map-gl: onMove did not set viewState to e.viewState). To keep the map in a region, use the option maxBounds.');
     }
@@ -906,7 +903,7 @@ export class Map extends CoreMap {
         this.on('style.load', () => {
             const s = this.rawStyle, tr = this.tr, start = Object.assign(new Transform(), tr);
             start.set([0, 0], 0, 0, 0, 0);
-            if (this.forMapLibre && (s.center?.some(Number) || s.zoom || s.bearing || s.pitch || s.roll) && !this.isMoving() && (['lng', 'lat', 'zoom', 'bearing', 'pitch', 'roll'] as const).every(k => tr[k] === start[k]))
+            if (this.forMapLibre && (s.center?.some(Number) || s.zoom || s.bearing || s.pitch || s.roll) && !this.isMoving() && pose(tr).every((v, i) => v === pose(start)[i]))
                 this.jumpTo({center: s.center, zoom: s.zoom, bearing: s.bearing, pitch: s.pitch, roll: s.roll});
         });
         // As in MapLibre GL JS, the element of getCanvasContainer() has `maplibregl-touch-drag-pan` while dragPan is
@@ -1299,12 +1296,12 @@ export class Map extends CoreMap {
         // As in MapLibre GL JS, the events of the jump fire during the call (#2340). A movement that runs ends first, with
         // its end events, unless it is a gesture. A jump of easeTo or flyTo (with no duration) fires the start events of
         // zoom, rotate and pitch before `move`, as a movement of MapLibre GL JS does; jumpTo fires each one after `move`.
-        const ease = this.nested, data = ease ? this.moveData : eventData, cam = () => [this.tr.lng, this.tr.lat, this.tr.zoom, this.tr.bearing, this.tr.pitch, this.tr.roll], was = cam(), parts = ['start', '', 'end'];
+        const ease = this.nested, data = ease ? this.moveData : eventData, was = pose(this.tr), parts = ['start', '', 'end'];
         // (During a gesture, an ease ends and the gesture goes on, as in MapLibre GL JS, #2529.)
         if (!this.gesturing?.()) this.halt(); else this.endEase();
         const own = !!this.cameraUpdate && !this.onMain && !this.correcting;
         this.camera(eventData, () => { const to = this.snapped(this.padded(o)); return super.jumpTo(own ? this.corrected(to) : to); });
-        const now = this.hushedAt = cam(), axes = ['zoom', 'rotate', 'pitch', 'roll'].filter((_, i) => was[i + 2] !== now[i + 2]);
+        const now = this.hushedAt = pose(this.tr), axes = ['zoom', 'rotate', 'pitch', 'roll'].filter((_, i) => was[i + 2] !== now[i + 2]);
         // (A later report compares its camera with the camera of the jump, which the page has.)
         this.hushed = this.jumped; this.seen = undefined;
         this.moveData = undefined;
@@ -1319,7 +1316,7 @@ export class Map extends CoreMap {
     private corrected(o: CameraInput): CameraInput {
         const t = Object.assign(new Transform(), this.tr), fn = this.cameraUpdate!;
         t.set(o.center, o.zoom, o.bearing, o.pitch, o.roll);
-        const r = this.cameraResult(() => fn({center: new LngLat(t.lng, t.lat), zoom: t.zoom, bearing: t.bearing, pitch: t.pitch, roll: t.roll, padding: o.padding === undefined ? this.getPadding() : o.padding, elevation: t.elevation}));
+        const r = this.cameraResult(fn, [...pose(t), t.elevation], o.padding);
         return r ? {...o, center: (r.center as LngLatLike | undefined) ?? o.center, zoom: r.zoom ?? o.zoom, bearing: r.bearing ?? o.bearing, pitch: r.pitch ?? o.pitch, roll: r.roll ?? o.roll} : o;
     }
     /** True while the jump of `endCameraUpdate` runs, whose camera the function returned already. */
@@ -1332,7 +1329,7 @@ export class Map extends CoreMap {
      */
     override stop() {
         super.stop();
-        this.hushed = this.jumped; this.seen = undefined; this.hushedAt = [this.tr.lng, this.tr.lat, this.tr.zoom, this.tr.bearing, this.tr.pitch, this.tr.roll];
+        this.hushed = this.jumped; this.seen = undefined; this.hushedAt = pose(this.tr);
         if (this.gesturing?.()) this.endGesture(); else this.halt();
         return this;
     }
@@ -1345,7 +1342,7 @@ export class Map extends CoreMap {
     protected override loud(e: Extract<EngineEvent, {type: 'camera'}>) {
         if (e.moving) { clearTimeout(this.wheelRest); this.wheelRest = undefined; }
         if (!super.loud(e)) return false;
-        const at = [e.lng, e.lat, e.zoom, e.bearing, e.pitch, e.roll];
+        const at = pose(e);
         if (this.hushed <= this.jumped && e.seq! <= this.hushed || !e.moving && this.hushedAt?.every((v, i) => v === at[i])) return false;
         this.hushedAt = undefined;
         return true;
@@ -1913,7 +1910,7 @@ export class Map extends CoreMap {
     private sourceEvents = new globalThis.Map<string, Evented>();
     private questionKey(box: number[], sets?: {layer: string; also?: unknown}[]) {
         const t = this.tr;
-        return JSON.stringify([t.lng, t.lat, t.zoom, t.bearing, t.pitch, t.roll, t.width, t.height, box.map(v => Math.round(v * 1e3)), sets ? sets.map(s => [s.layer, s.also]) : 0]);
+        return JSON.stringify([...pose(t), t.width, t.height, box.map(v => Math.round(v * 1e3)), sets ? sets.map(s => [s.layer, s.also]) : 0]);
     }
     /** (`turn` counts the changes of data by the page. An answer to a question from before such a change is not kept.) */
     private turn = 0;
