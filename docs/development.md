@@ -22,7 +22,7 @@ pnpm install
 | `pnpm test:jsc` | Runs the deopt checks of `test/unit/*-deopt.test.ts` in JavaScriptCore, the engine of Safari, as well as V8 (#3481). Each case of `test/unit/jsc/` is bundled with esbuild and run in the `jsc` shell of macOS (`/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc`; the variable `JSC` names another). A case fails when JavaScriptCore throws away the optimized code of the function that it checks (`reoptimizationRetryCount`) or never compiles it. `KNOWN` in `test/unit/jsc/run.mjs` lists the checks that fail on `main`, each with its issue, and a listed check that passes fails the run. `--verbose` also prints each speculation failure with its function, bytecode offset and reason. On a machine without the shell it says so and exits with 0. CI does not run it. |
 | `pnpm test:cloudflare` | Runs the server renderer in the Cloudflare runtime. Start `pnpm demo` first. |
 | `pnpm test:nuxt` | Builds a Nuxt application with the module (`test/nuxt-fixture/`), renders its pages on the server and loads them in Chromium. Run `pnpm build` first. It installs Nuxt from npm, so it needs the network. The job `nuxt` of CI runs it. |
-| `pnpm test:frameworks` | Builds a Next.js application with the React adapter (`test/next-fixture/`) and a SvelteKit application with the Svelte attachment (`test/sveltekit-fixture/`), renders the page of each on the server and loads it in Chromium (#701). `node test/frameworks.mjs next` or `node test/frameworks.mjs sveltekit` runs one of them. Run `pnpm build` first. It installs each framework from npm into a folder outside the repository, so it needs the network. CI runs it only if the job `frameworks` is kept. |
+| `pnpm test:frameworks` | Builds a Next.js application with the React adapter (`test/next-fixture/`) and a SvelteKit application with the Svelte attachment (`test/sveltekit-fixture/`), renders the page of each on the server and loads it in Chromium (#701). It also loads the page of `test/vite-fixture/` from the development server of Vite. `node test/frameworks.mjs next`, `sveltekit` or `vite` runs one of them. Run `pnpm build` first. It installs each framework from npm into a folder outside the repository, so it needs the network. CI runs it only if the job `frameworks` is kept. |
 | `pnpm test:render` | Runs the MapLibre render tests. This takes about 10 minutes. |
 | `pnpm test:render-server` | Compares the server render with the map for each render-test fixture that is a first view. This takes about 3 minutes. See [The server render against the map](#the-server-render-against-the-map). |
 | `pnpm test:size` | Prints the bytes (gzip) of each built file. Fails if the page script and the worker file together are more than 48% of what MapLibre GL JS downloads (for `@map-jr/map-jr-gl/maplibre-compat`, 48% plus 11 KB for the page script that only the compat entry loads, #4130 and #4656), or if another built file is larger than its ceiling in `scripts/size-check.mjs`. Run `pnpm build` first. |
@@ -434,6 +434,9 @@ The home page is `website/app/pages/index.vue` with the components of `website/a
 - The page measures nothing. Each figure of the cards comes from `docs/status.json` through `site.home` of the app
   config (`website/nuxt.config.ts`), so `pnpm status` changes the figures of the page.
 
+`/raw/<page>.md` is the file of a page. `/raw/<page>.<variant>.md` has the code of one variant only
+(`website/build/raw.ts`), for agents. `nuxt dev` does not serve the files of the variants.
+
 Which files are pages:
 
 - `docs/nav.yml` names the sections of the navigation and their order. A section with a `folder` (`guide`, `examples`,
@@ -755,8 +758,9 @@ git fetch origin bench-results && git show origin/bench-results:README.md
 
 The workflow publishes the results first and then fails a job when a behavior test fails that is not in
 `test/browsers-known-failures.txt` (`scripts/browsers-check.mjs`), when a run printed no result, or when a benchmark did
-not finish. Each line of that file names the browser, the start of the name of a check and an open issue. Remove a line
-when its check passes, and file the issue before you add one.
+not finish. Each line of that file names the browser (with the system and the renderer where the check fails only there),
+the start of the name of a check and an open issue. Remove a line when its check passes, and file the issue before you
+add one.
 
 The Linux and Windows machines have no GPU, so their frame rates are low. Compare the libraries on the same machine. The
 macOS machines have a GPU.
@@ -858,6 +862,7 @@ camera, a layer or a route sets it up. A new area is a new file and its name in 
 |---|---|
 | `drawing.mjs` | What the map draws at the start: a hidden container, image sources, paint transitions, text along lines, the array of `queryRenderedFeatures` after a paint change |
 | `globe.mjs` | The globe, Equal Earth and `addProjection`: drawing, queries, drags and pinches |
+| `globe-drawing.mjs` | What the globe draws (fills, buildings, 3D terrain) against MapLibre GL JS or the ground in view |
 | `camera-events.mjs` | The events of camera calls and gestures as in MapLibre GL JS (`stop`, `easeTo`, drag, pinch, `resize`, `jumpTo`, roll), and drag pan and wheel zoom of the demo map |
 | `demo-map.mjs` | The demo map: the CSS of the controls, marker hover and click, `easeTo`, frames while the page is blocked, `querySource`, attribution, `addImage` |
 | `images.mjs` | Images of `addImage`: `render()` and `renderWithWebGL`, replacement, `setStyle`, wrong sizes, `updateImage` |

@@ -69,6 +69,9 @@ export function withTimeout(f: typeof fetch, ms = 30000): typeof fetch {
             // While nobody reads the body, the timer does not keep a Node.js process alive for the whole timeout (#3570).
             const idle = timer as {ref?: () => void; unref?: () => void};
             idle.unref?.();
+            // (`readBody` reads the stream itself. A timer that runs on keeps the map in memory after `remove()`, #5467.)
+            const body = res.body, open = body.getReader;
+            body.getReader = ((o: undefined) => { idle.ref?.(); const r = open.call(body, o); r.closed.then(done, done); return r; }) as typeof open;
             for (const m of ['arrayBuffer', 'json', 'text', 'blob'] as const) {
                 const read = res[m];
                 Object.defineProperty(res, m, {value: () => (idle.ref?.(), read.call(res).finally(done))});

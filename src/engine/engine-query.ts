@@ -17,12 +17,14 @@ import {circleCenters, circleRadius, circleTouches, featureKey, fromWorld, moveR
 import {buildingDepth, groundBehind, inTile} from '../tiles/query-buildings.ts';
 import type {Command} from './engine.ts';
 import type {LiveShown} from './animate.ts';
+import type {Parts} from './parts.ts';
 import {sampleElevation} from '../tiles/elevation.ts';
 import {imagePixels} from '../tiles/exact-pixels.ts';
 import {fetchTile} from '../tiles/tile-fetch.ts';
 import {withTimeout} from '../tiles/requests.ts';
 
 export * from '../tiles/query.ts';
+export {groundBehind};
 
 /**
  * The tile worker that answers a query about a tile: the one that loaded the tile, because it has the bytes that
@@ -37,17 +39,18 @@ function queryBackend(this: any, source: string, z: number, x: number, y: number
  * Asks the tile worker of a tile (see `queryBackend`). A tile of a `sparse` source that the server does not have is asked
  * from the ancestor that it is cut from (see `standIn` in engine.ts).
  */
-function askTile(this: any, src: SourceInfo, q: TileQuery) {
+export function askTile(this: any, src: SourceInfo, q: TileQuery) {
     const at: [number, number, number] = this.tiles.get(`${q.source}|${q.z}/${q.x}/${q.y}`)?.from ?? [q.z, q.x, q.y];
     return queryBackend.call(this, q.source, q.z, q.x, q.y).query(tileURL(src, at[0], at[1], at[2], this.dpr, this.tr.proj.c?.tileMatrixSet), at[0] < q.z ? {...q, cut: at} : q);
 }
 
 /**
  * The points of a live source (animate.ts) that the sets of a query touch in a rectangle of the screen. They are in no tile,
- * so they are tested here, where the map draws them now, with the properties that they have now. A set that names no layer
- * (`querySource`) takes the point itself.
+ * so they are tested here, where the map draws them now. A point on its way has the properties of its newest data, and not
+ * numbers between the old and the new ones: the map does not know which number is an angle (#5346). A set that names no
+ * layer (`querySource`) takes the point itself.
  */
-function liveFound(this: any, source: string, box: number[], sets: {layer: string; also?: unknown; pitch?: [boolean, boolean]}[], geometry?: boolean): QueriedFeature[] {
+function liveFound(this: any, source: string, box: number[], sets: {layer: string; also?: unknown; pitch?: [boolean, boolean]}[], geometry?: boolean, m?: Self, air?: Parts['raised']): QueriedFeature[] {
     const out: QueriedFeature[] = [], zoom = this.tr.zoom;
     for (const s of sets) {
         const L: CompiledLayer | undefined = this.layers.find((l: CompiledLayer) => l.id === s.layer), test = compileFilter(s.also);
@@ -62,20 +65,28 @@ function liveFound(this: any, source: string, box: number[], sets: {layer: strin
             }
             continue;
         }
-        for (const {x, y, f} of this.anim.livePoints.call(this, source)) {
+        for (const {x, y, z, f, ends} of this.anim.livePoints.call(this, source)) {
+            const now = ends?.[1] ?? f;
             ctx.f = f;
-            if ((L?.filter && !L.filter(ctx)) || (test && !test(ctx))) continue;
+            if (L?.filter && !L.filter(ctx) || test && !test({zoom, f: now})) continue;
             // (The size is that of `drawLive`: the radius and the stroke at the zoom of the map, for this point.)
             const r = L ? L.p.radius.eval(zoom, f) + L.p.strokeWidth.eval(zoom, f) : 0;
-            if (!circleTouches(this.tr, ...movedCenter(this.tr, s as any, x, y), box, r, s.pitch ?? [false, true])) continue;
-            out.push({source, sourceLayer: '', id: f.id, type: 'Point', layer: s.layer || undefined, properties: f.properties!, ...geometry ? {geometry: {type: 'Point', coordinates: [lngFromMerc(x), latFromMerc(y)]}} : {}} as QueriedFeature);
+            if (L?.raised ? !air!.liveTouches.call(this, m!, L, s as any, x, y, z, box, r)
+                : !circleTouches(this.tr, ...movedCenter(this.tr, s as any, x, y), box, r, s.pitch ?? [false, true])) continue;
+            out.push({source, sourceLayer: '', id: f.id, type: 'Point', layer: s.layer || undefined, properties: now.properties!, ...geometry ? {geometry: {type: 'Point', coordinates: [lngFromMerc(x), latFromMerc(y)]}} : {}} as QueriedFeature);
         }
     }
     return out;
 }
 
-/** The features that the given style layers draw in a rectangle of the screen, from the tiles of the present zoom. */
-export async function queryRendered(this: any, c: Extract<Command, {type: 'queryRendered'}>): Promise<QueriedFeature[]> {
+/** This module, for the part `raised` (src/engine/query-raised.ts), which uses its functions and does not import them: the part would have its own copy. */
+type Self = typeof import('./engine-query.ts');
+
+/**
+ * The features that the given style layers draw in a rectangle of the screen, from the tiles of the present zoom. `m` is this
+ * module, and `air` the part `raised` when the map has a circle or line layer of a source with `heightMode`.
+ */
+export async function queryRendered(this: any, c: Extract<Command, {type: 'queryRendered'}>, m: Self, air?: Parts['raised']): Promise<QueriedFeature[]> {
     c = {...c, sets: c.sets.map(s => {
         if (!s.size) return s;
         const most = [0, 0, 0];
@@ -87,22 +98,25 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
     const radii = new Map<string, number>(), shown = new Map<string, Shown[]>();
     // (The places in their tiles of the features whose labels are in the rectangle: see `QuerySet.at`.)
     const wants = new Map<string, Map<string, number[]>>();
+    // (The circle and line layers of the sources with `heightMode`: see query-raised.ts.)
+    const up = new Set(air && c.sets.filter(s => this.layers.find((l: CompiledLayer) => l.id === s.layer)?.raised));
     // (The circle layers of a tilted map, whose features are tested on the screen with `circleTouches`.)
-    const pitched = pitchedCircles(this.tr, c.box, c.sets), circles = new Map([...pitched?.circles ?? []].map(s => [s.layer, s]));
+    const pitched = pitchedCircles(this.tr, c.box, c.sets.filter(s => !up.has(s))), circles = new Map([...pitched?.circles ?? []].map(s => [s.layer, s]));
     const live: QueriedFeature[] = [];
     for (const [name, src] of Object.entries<SourceInfo>(this.style.sources)) {
         const mine = c.sets.filter(s => s.source === name && this.layers.find((l: CompiledLayer) => l.id === s.layer)?.visible !== false);
         if (!mine.length || !isGeometrySource(src)) continue;
-        if (this.live?.has(name)) { live.push(...liveFound.call(this, name, c.box, mine, c.geometry)); continue; }
+        if (this.live?.has(name)) { live.push(...liveFound.call(this, name, c.box, mine, c.geometry, m, air)); continue; }
         // A feature of a symbol layer is found where its icon is drawn. The tiles are asked with a rectangle that
         // has grown by the farthest reach of an icon of the layer, in the other direction (an icon that reaches 30
         // pixels up from its point is under a pointer that is 30 pixels above the point). Each feature that
         // comes back is then tested with its own icon (`underIcon`). Sets with the same rectangle are asked together.
         const tall = mine.filter(s => s.kind === 'fill-extrusion' && this.layers.some((l: CompiledLayer) => l.id === s.layer));
         if (tall.length) jobs.push(...buildings.call(this, src, c, tall));
+        for (const s of mine) if (up.has(s)) jobs.push(...air!.raised.call(this, m, src, c, s));
         const boxes = new Map<string, {box: number[]; pad: number; move?: number[]; sets: typeof mine; exact: boolean}>();
         for (const s of mine) {
-            if (s.kind === 'fill-extrusion') continue;
+            if (s.kind === 'fill-extrusion' || up.has(s)) continue;
             const L = this.layers.find((l: CompiledLayer) => l.id === s.layer), r = s.radius;
             let reach: [number, number, number, number] | null = L?.type === 'symbol' ? iconReach.call(this, L) : null;
             // (The text of a label can reach farther than its icon: the reach covers both. Text along a line is not
@@ -172,11 +186,10 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
 /**
  * The buildings of the fill-extrusion layers `sets` of a source that are drawn in the rectangle of a question, each with its
  * distance from the camera (see `buildingDepth`). A building can stand in another tile than the ground under the pointer, so the
- * tiles are those of the view that the line of sight passes over. The camera is the one that the map has when this
- * function runs, also when the map moves before the tiles answer.
+ * tiles are those of the view that the line of sight passes over.
  */
 function buildings(this: any, src: SourceInfo, c: Extract<Command, {type: 'queryRendered'}>, sets: Extract<Command, {type: 'queryRendered'}>['sets']): Promise<QueriedFeature[]>[] {
-    const tr = Object.assign(Object.create(Object.getPrototypeOf(this.tr)), this.tr), zoom = tr.zoom, jobs: Promise<QueriedFeature[]>[] = [], source = sets[0].source;
+    const tr = this.tr, zoom = tr.zoom, jobs: Promise<QueriedFeature[]>[] = [], source = sets[0].source;
     const asked = sets.map(s => {
         const {height, base, roofShape} = this.layers.find((l: CompiledLayer) => l.id === s.layer).p;
         // (Whether the tiles have the heights, found at the zoom that they were built for. The shader reads others at the zoom of the map: see `Batch.lift`.)
@@ -340,6 +353,8 @@ function underIcon(this: any, L: CompiledLayer, q: FoundFeature, box: number[], 
     if (text || !overlaps(L.p.iconOverlapMode.eval(z, f), L.p.iconOverlap.eval(z, f))) return false;
     const turn = L.p.iconRotate.eval(z, f) * Math.PI / 180;
     return points.some(([lng, lat]) => {
+        // (An icon behind the horizon of the globe is not drawn, and MapLibre GL JS does not place it: #5279.)
+        if (tr.globeness && tr.globe!.hidden(tr, tr.proj.x(lng, lat), tr.proj.y(lng, lat))) return false;
         const [x, y] = tr.project(lng, lat);
         // (On a tilted map or the globe a near icon is larger and a far icon is smaller, as it is drawn.)
         const depth = tr.pitch || tr.globeness ? tr.projectTile({z: 0, x: 0, y: 0, w: 0, key: ''}, tr.proj.x(lng, lat) * EXTENT, tr.proj.y(lng, lat) * EXTENT)[2] : 0;
@@ -409,7 +424,7 @@ function labelInPolygon(this: any, g: NonNullable<QueriedFeature['geometry']>, b
  */
 export function iconReach(this: any, L: CompiledLayer): [number, number, number, number] | null {
     // (The answer is kept while the tiles, the images and the view are the same: a question comes with each move of the pointer.)
-    const tr = this.tr, z = tr.zoom, at = `${this.tilesVersion}|${this.tiles.size}|${this.styleVersion}|${this.iconsRev}|${z}|${tr.bearing}|${tr.pitch}|${tr.roll}|${tr.symbolScale}`, kept = this.reaches.get(L.id);
+    const tr = this.tr, z = tr.zoom, at = `${this.tilesVersion}|${this.tiles.size}|${this.styleVersion}|${this.iconsRev}|${z}|${tr.bearing}|${tr.pitch}|${tr.roll}|${tr.symbolScale}|${tr.fov}|${tr.width}|${tr.height}|${tr.padding}`, kept = this.reaches.get(L.id);
     if (kept?.at === at) return kept.reach;
     const names = new Set<string>(), each = L.p.iconAnchor.dd || L.p.iconOffset.dd || L.p.iconRotate.dd || L.p.iconAlign.dd;
     // (`icon-padding` is taken as its largest side on every side.)

@@ -113,6 +113,7 @@ export function partUrls(o: LoadOptions): Record<string, string> | undefined {
         subdivide: at('subdivide', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-subdivide.js?no-inline', import.meta.url)),
         layers: at('layers', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-layers.js?no-inline', import.meta.url)),
         query: at('query', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-query.js?no-inline', import.meta.url)),
+        raised: at('raised', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-raised.js?no-inline', import.meta.url)),
         colors: at('colors', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-colors.js?no-inline', import.meta.url)),
         mlt: at('mlt', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-mlt.js?no-inline', import.meta.url)),
         crs: at('crs', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-crs.js?no-inline', import.meta.url)),
@@ -207,7 +208,8 @@ const noBlob = new Set<string>();
 export function startWorker(o: LoadOptions = {}): Promise<Worker> {
     // A worker from its URL has its download inside the timer (the page cannot see when the script arrives), so it gets
     // the longer time (#689). A worker with no download (`createWorker`, the standalone build) keeps the short one.
-    const href = workerHref(o), plain = () => workerReady(createWorker(o), href ? urlStartTimeout : undefined);
+    // (`async`: `new Worker` throws under a policy of the page, such as Trusted Types, and the map then falls back, #5255.)
+    const href = workerHref(o), plain = async () => workerReady(createWorker(o), href ? urlStartTimeout : undefined);
     if (!href || !/^https?:/.test(href) || noBlob.has(href)) return plain();
     let e = fetched.get(href);
     if (!e) {

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {register} from 'node:module';
 import {withTimeout} from '../../src/tiles/requests.ts';
 import {LocalBackend, TileBuilder} from '../../src/tiles/tiles.ts';
+import {readJSON} from '../../src/tiles/bounds.ts';
 
 // (The map reads `__DEV__`, which the build defines.)
 (globalThis as any).__DEV__ = false;
@@ -148,6 +149,7 @@ test('request timeout: the timer is cleared when the request settles (#415)', as
         assert.equal(res.url, 'https://glyphs.test/a');
         assert.equal(await res.text(), 'ok');
         assert.equal(await (await withTimeout((async () => new Response('{"a":1}')) as typeof fetch)('https://glyphs.test/j')).json().then(j => j.a), 1);
+        assert.deepEqual(await readJSON(await withTimeout((async () => new Response('{"b":2}')) as typeof fetch)('https://glyphs.test/s'), 1000, 'style', 'u'), {b: 2});
         assert.equal((await withTimeout((async () => new Response(null, {status: 204})) as typeof fetch)('https://glyphs.test/b')).status, 204);
         await assert.rejects(withTimeout((async () => { throw new Error('offline'); }) as typeof fetch)('https://glyphs.test/c'), /offline/);
         const ac = new AbortController(), p = withTimeout((() => new Promise<Response>(() => {})) as typeof fetch)('https://glyphs.test/d', {signal: ac.signal});

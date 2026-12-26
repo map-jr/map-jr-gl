@@ -33,8 +33,6 @@ export function queryGeoJSON(source: string, spec: GeoJSONOptions & {data: objec
     const maxzoom = spec.maxzoom ?? 18, zoom = Math.min(Math.max(Math.floor(tr.zoom), 0), maxzoom);
     sets = sets.map(s => {
         if (!s.size) return s;
-        // (A tile finds the heights of buildings at its own zoom when one of them depends on the feature: see `buildZoom` of the engine.)
-        if (s.kind === 'fill-extrusion' && zoom < maxzoom && [s.size.a, s.size.b].some(v => compileProp(v, 'number', 0).dd)) s = {...s, size: {...s.size, zoom}};
         const z = s.size!, key = JSON.stringify(z), find = () => {
             const ps = [compileProp(z.a, 'number', z.line ? 1 : 5), compileProp(z.b, 'number', 0), compileProp(z.o, 'number', 0)], most = [0, 0, 0];
             for (const f of [...data.features, ...data.points ?? []]) {

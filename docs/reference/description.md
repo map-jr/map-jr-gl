@@ -227,8 +227,8 @@ const sources = {
 const layers = [{id: 'drone', type: 'raster', source: 'drone'}];
 ```
 
-A video plays in a loop without sound. For a canvas, set `canvas` to the id of the element. Set `animate: false` when
-the canvas does not change.
+An image has the type `image`, and one `url` instead of `urls`. A video plays in a loop without sound. For a canvas,
+set `canvas` to the id of the element. Set `animate: false` when the canvas does not change.
 
 ### Size bounds of files
 
@@ -304,7 +304,6 @@ flight track or a power line. See [Draw a flight track in the air](../examples/f
 
 - Symbols and fills stay on the ground. To raise a symbol, put its height in a property `h`. Then set
   `'symbol-height-offset': ['get', 'h']` and `'symbol-height-anchor': 'absolute'` on its layer.
-- A click finds a raised line at its place on the ground, and not where the map draws it.
 - Server rendering draws a raised line on the ground.
 
 ## `layers`

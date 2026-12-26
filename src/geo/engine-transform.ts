@@ -23,7 +23,8 @@ export class EngineTransform extends Transform {
      */
     coverLevel(mx: number, my: number, tileSize = TILE_SIZE): number {
         const zoom = this.zoom - this.sunk() + Math.log2(TILE_SIZE / (Math.max(MIN_TILE_SIZE, tileSize) || TILE_SIZE)), z = Math.max(0, Math.floor(zoom));
-        if (this.globeness || this.pitch <= 0.5) return Math.min(z, 22);
+        // (On the globe too, from level 5 as in MapLibre GL JS: the ground near a tilted camera reads a deeper level (#5220).)
+        if (this.globeness && z < 5 || this.pitch <= 0.5) return Math.min(z, 22);
         const ml = this.mlRule(), maxZ = ml ? 22 : Math.min(z, 22), d = this.cameraDistance, ws = this.worldSize, cam = this.cameraPosition();
         const zoomAt = ml ? lodZoom([9.314, 3], zoom, Math.abs(Math.cos(this.pitch * Math.PI / 180) * d) / ws, d / ws, this.fov) : null;
         // (The same descent as `visit` of coveringPitched, along the tiles that hold the point.)
@@ -38,11 +39,12 @@ export class EngineTransform extends Transform {
      * With 3D terrain: the level of the terrain tile of MapLibre GL JS that holds the ground tile `id` (a tile of
      * `tileCover(0, 22)`), and so the level whose elevation tiles its mesh reads (`demLevel`). MapLibre GL JS covers the
      * ground with tiles of twice the `tileSize` of the elevation source, so with a `tileSize` of 512 that tile is mostly
-     * one level above the ground tile, and of its level where the cover is finer near the camera (#4856).
+     * one level above the ground tile, and of its level where the cover is finer near the camera (#4856). On the globe a
+     * ground tile near the camera can be one level above that tile, because `covering` has a rule of its own (#5220).
      */
     terrainLevel(id: {z: number; x: number; y: number; w?: number}, tileSize: number): number {
         const n = 2 ** id.z;
-        return Math.min(id.z, this.coverLevel((id.x + 0.5) / n + (id.w ?? 0), (id.y + 0.5) / n, tileSize * 2));
+        return Math.min(id.z + (this.globeness ? 1 : 0), this.coverLevel((id.x + 0.5) / n + (id.w ?? 0), (id.y + 0.5) / n, tileSize * 2));
     }
 
     /** A point in a tile (tile units, optional height in meters) to screen pixels. */

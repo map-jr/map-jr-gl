@@ -170,12 +170,12 @@ const partImport = /(?<=\(\) => )import\('((?:\.\.?\/)+(?:[\w-]+\/)*)([\w-]+)\.t
 // is the contour lines and 3D terrain (src/engine/dem.ts, #1849), the part `query` has the queries of the tiles (src/tiles/query.ts, #2342; src/tiles/query-buildings.ts, #5236),
 // the part `crs` has the projection of a CRS of `addProjection` (src/geo/crs.ts, #1729), the part `layers` has the lights of
 // a hillshade layer (src/style/hillshade-lights.ts, which the server renderer also imports, #3210), the part `reproject` has `flatOf` (src/geo/flat-of.ts, which the page also loads on its own), and the part `space` has the
-// catalog of the real stars (src/geo/bright-stars.ts, #4108).
+// catalog of the real stars (src/geo/bright-stars.ts, #4108). The part `sky` has `skyHorizon` (src/geo/sky-horizon.ts, which the server renderer also imports, #5211).
 // A package is in the file of the part that imports it: the decoder of MapLibre Tiles (`@maplibre/mlt`) is in the part `mlt` (#1436).
 // The small functions of src/tiles/requests.ts that a part uses (`withCode`, which the plugin `errorCodes` adds to each coded
 // `new Error`, and the functions of the messages) are copied into the part too: the worker file need not export them,
 // and the module has no state that two copies could split (#2596).
-const partOwn = /(^\.\.?|\/src)\/(?:(?:\.\.|[\w-]+)\/)*(contour|terrain|query|query-buildings|crs|requests|flat-of|hillshade-lights|bright-stars)\.ts$|^@maplibre\/mlt\b|[\\/]node_modules[\\/]/;
+const partOwn = /(^\.\.?|\/src)\/(?:(?:\.\.|[\w-]+)\/)*(contour|terrain|query|query-buildings|crs|requests|flat-of|hillshade-lights|bright-stars|sky-horizon)\.ts$|^@maplibre\/mlt\b|[\\/]node_modules[\\/]/;
 const partsFile = 'src/' + srcPath('parts.ts');
 const workerParts = [...readFileSync(partsFile, 'utf8').matchAll(/^ {4}(\w+): \(\) => import\('((?:\.\.?\/)+(?:[\w-]+\/)*[\w-]+\.ts)'\),$/gm)]
     .map(m => ({name: m[1], entry: path.posix.join(path.posix.dirname(partsFile), m[2])}));
@@ -437,7 +437,7 @@ for (const f of ['map-jr-gl-standalone', 'map-jr-gl-maplibre-compat-standalone']
 }
 // The server renderer (Node, Cloudflare Workers and other runtimes without a DOM). It draws without WebGL, so of the
 // part `dem` it takes the contour lines and not 3D terrain, which would bring the renderer of WebGL with it (#1849).
-// The parts `globe`, `space`, `sky`, `subdivide`, `layers`, `query`, `debug` and `animate` are for the WebGL engine and its tiles only, and the server renderer does not contain them (#2006, #2075, #2215, #2342, #3075, #1870). The part `roofs` is for the roofs of the WebGL engine: the server renderer draws the footprint of a building, so its part loads as nothing, and the code is not in the file (#3814).
+// The parts `globe`, `space`, `sky`, `subdivide`, `layers`, `query`, `raised`, `debug` and `animate` are for the WebGL engine and its tiles only, and the server renderer does not contain them (#2006, #2075, #2215, #2342, #3075, #1870). The part `roofs` is for the roofs of the WebGL engine: the server renderer draws the footprint of a building, so its part loads as nothing, and the code is not in the file (#3814).
 const contourOnly = {
     name: 'server-dem',
     enforce: 'pre',
@@ -446,7 +446,7 @@ const contourOnly = {
         const edited = new MagicString(code);
         // (The import of src/tiles/contour.ts is written from the folder of src/engine/parts.ts, which can be another folder, #104.)
         const contour = path.posix.relative(path.posix.dirname(partsFile), 'src/' + srcPath('contour.ts')).replace(/^(?!\.)/, './');
-        for (const [part, file, to] of [['dem', 'dem.ts', `import('${contour}')`], ['globe', 'globe.ts'], ['reproject', 'reproject.ts'], ['subdivide', 'subdivide.ts'], ['layers', 'layers-more.ts'], ['query', 'engine-query.ts'], ['debug', 'debug-draw.ts'], ['roofs', 'roof-shapes.ts', 'Promise.resolve()'], ['space', 'space.ts'], ['sky', 'sky.ts'], ['animate', 'animate.ts']]) {
+        for (const [part, file, to] of [['dem', 'dem.ts', `import('${contour}')`], ['globe', 'globe.ts'], ['reproject', 'reproject.ts'], ['subdivide', 'subdivide.ts'], ['layers', 'layers-more.ts'], ['query', 'engine-query.ts'], ['raised', 'query-raised.ts'], ['debug', 'debug-draw.ts'], ['roofs', 'roof-shapes.ts', 'Promise.resolve()'], ['space', 'space.ts'], ['sky', 'sky.ts'], ['animate', 'animate.ts']]) {
             const from = new RegExp(`${part}: \\(\\) => import\\('(?:\\.\\.?/)+(?:[\\w-]+/)*${file.replace('.', '\\.')}'\\)`).exec(code);
             if (!from) throw new Error(`build.mjs: ${partsFile} has no line "${part}: () => import('./${file}')".`);
             edited.overwrite(from.index, from.index + from[0].length, `${part}: () => ${to ?? `Promise.reject(Error('${part}'))`}`);
@@ -477,7 +477,7 @@ const browserOnly = () => {
     };
     return {
         name: 'server-browser-only',
-        load: id => srcBase(id) === 'exact-pixels.ts' ? 'export const decodePixels = async (bytes, decode) => decode(bytes); export const browserDecodes = () => false;' : null,
+        load: id => srcBase(id) === 'exact-pixels.ts' ? 'export const decodePixels = async (bytes, decode) => decode(bytes); export const browserDecodes = () => false; export const imagePixels = undefined;' : null,
         // (Before the private names are shortened, so that the names here are those of src/.)
         transform: {order: 'pre', handler(code, id) {
             const file = srcBase(id), drops = serverDrops[file];

@@ -1080,6 +1080,14 @@ setSourceTileLodParams: there is no source "<sourceId>". Add the source first, o
 The option pixelRatio is <ratio>. Give a number above 0, or leave it out to follow devicePixelRatio.
 ```
 
+## E5321
+
+`Warning` `Main API` `Development build only`
+
+```text
+<map-jr>: the element has no attribute "<attribute>", so it has no effect. Write "<right>".
+```
+
 ## E10121
 
 `Error` `Both entries`
@@ -1094,6 +1102,14 @@ The option pixelRatio is <ratio>. Give a number above 0, or leave it out to foll
 
 ```text
 The texture of the images is full, so this image and the images after it are not drawn. Use fewer or smaller images. (An SVG template is drawn one time for each different set of values.)
+```
+
+## E15321
+
+`Warning` `Main API` `Development build only`
+
+```text
+<map-jr>: the element has no property "<property>", so it has no effect. Write "<right>".
 ```
 
 ## E20121
@@ -1112,6 +1128,14 @@ The texture of the images is full, so this image and the images after it are not
 images: the image "<image name>" did not load. Give an SVG document or the URL of an image that the page can read.
 ```
 
+## E25321
+
+`Warning` `Main API` `Development build only`
+
+```text
+<map-jr>: the element has no attribute "<attribute>", so it has no effect. To turn the option off, write "<right>". The option is on without an attribute.
+```
+
 ## E30121
 
 `Error` `Both entries`
@@ -1126,6 +1150,14 @@ images: the image "<image name>" did not load. Give an SVG document or the URL o
 
 ```text
 The image "<image>" has more than <MAX_VARIANTS> different sets of values for its slots, and the others are not drawn. Give its slots values from a small set.
+```
+
+## E35321
+
+`Warning` `Main API` `Development build only`
+
+```text
+<map-jr>: the element has no attribute "<attribute>", so it has no effect. Set the property "<property>" of the element in a script.
 ```
 
 ## E40121
@@ -1144,6 +1176,26 @@ The image "<image>" has more than <MAX_VARIANTS> different sets of values for it
 The image "<image>" cannot be drawn with the values of its slots (<message>). Check that the SVG is well-formed, also with a value in each slot.
 ```
 
+## E45321
+
+`Warning` `Main API` `Development build only`
+
+```text
+<attribute> cannot be read, so the element ignores it. Write the longitude and the latitude with a comma between them, for example lng-lat="13.4,52.52".
+```
+
+```text
+<attribute> cannot be read, so the element ignores it. Write "center", "top", "bottom", "left", "right" or a corner such as "top-left".
+```
+
+```text
+<attribute> cannot be read, so the element ignores it. Write the distance to the right and down in pixels, for example offset="0,-10".
+```
+
+```text
+<attribute> cannot be read, so the element ignores it. Write a number from 0 to 1.
+```
+
 ## E50121
 
 `Error` `Main API`
@@ -1158,6 +1210,30 @@ The image "<image>" cannot be drawn with the values of its slots (<message>). Ch
 
 ```text
 the style: the image "<image name>" did not load. Give an SVG document or the URL of an image that the page can read.
+```
+
+## E55321
+
+`Warning` `Main API` `Development build only`
+
+```text
+<problem>, so the map does not show it. Put the element into <map-jr> and give it a position, for example lng-lat="13.4,52.52".
+```
+
+## E95321
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E95321 https://map-jr.org/e/95321 code=…
+```
+
+`Development build`
+
+```text
+geolocate(): the browser gave no position (code <code>). Check that the location service of the device is on, and try again.
 ```
 
 ## E22
@@ -4568,6 +4644,22 @@ Server code imports `#map-jr-gl/rasteriser`, and the build of Takumi for the Nit
 
 ```text
 #map-jr-gl/rasteriser: the Nitro preset "<preset>" needs the package <takumiPackage>, and it is not installed. Install it: npm install <takumiPackage>
+```
+
+## E5392
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E5392 https://map-jr.org/e/5392
+```
+
+`Development build`
+
+```text
+getContext(): the map draws in a worker, so its canvas has no context for this page. Pass renderer: 'main' to the map.
 ```
 
 ## E893

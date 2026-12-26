@@ -44,7 +44,8 @@ export interface TileQuery {
 }
 /** A feature of a GeoJSON source as a tile gives it for a rectangle: `index` is its place in the data of the source. The engine removes it. */
 /** (`near`: the polygons of a building that `QuerySet.sweep` touches, see `nearRings`. `depth`: how far a found building is from the camera, see query-buildings.ts. The page orders the buildings by it.) */
-export type FoundFeature = QueriedFeature & {index?: number; at?: string; depth?: number; near?: number[][][]};
+/** (`heights`: for a set with `raised`, the height in meters of each point of the geometry, in its order.) */
+export type FoundFeature = QueriedFeature & {index?: number; at?: string; depth?: number; near?: number[][][]; heights?: number[]};
 /**
  * A key for a feature that several tiles hold, so that a query gives the feature one time: for a GeoJSON feature its
  * place in the data, and for another feature its id. Two GeoJSON features with the same id are two results, as in
@@ -74,6 +75,8 @@ export interface QuerySet {
     kind?: 'circle' | 'fill' | 'fill-extrusion';
     /** A fill-extrusion layer: the ground that its buildings can hide from the camera at the question (see `groundBehind` of query-buildings.ts), in tile units (a third number is a height, see `under`). A feature with a polygon whose box touches it is found, and `buildingDepth` tests it afterwards. */
     sweep?: number[][];
+    /** A circle or line layer of a source with `heightMode`: the features come with the heights of their points, and the engine tests them on the screen (see `raised` in engine-query.ts). */
+    raised?: boolean;
     /** A circle layer: the first value is true when `circle-pitch-alignment` is `map`, the second when `circle-pitch-scale` is `map`. */
     pitch?: [boolean, boolean];
     /**
@@ -221,29 +224,27 @@ export function touches(type: number, c: number[], ends: number[], px: number, p
 export const sizeOf = (line: boolean | undefined, a: number, b: number) => line ? (b > 0 ? b + 2 * a : a) / 2 : a + b;
 
 /**
- * The lines of `c` (rings that end at `ends`) moved by `d` to the right of their direction, as `offsetLine` of MapLibre GL JS does.
- * `closed`: each is a ring that ends at its first point, whose corner there is moved as it is drawn (see `tessellateLine`).
- * Where that corner turns more than 120 degrees, the ring gets more points, and `ends` changes.
+ * The lines of `c` (rings that end at `ends`) moved by `d` to the right of their direction, as the map draws them: see
+ * `tessellateLine`. `closed`: each is a ring that ends at its first point, and has the same corner at its two ends.
+ * `near`: how far from a sharp corner each segment has a pair of vertices (`Batch.sharp`). A corner that turns more than
+ * 120 degrees gets more points, and `ends` changes.
  */
-function offsetLine(c: number[], ends: number[], d: number, closed: boolean) {
-    const out: number[] = [], unit = (x: number, y: number) => { const l = Math.hypot(x, y); return l ? [x / l, y / l] : [0, 0]; };
+function offsetLine(c: number[], ends: number[], d: number, closed: boolean, near: number) {
+    const out: number[] = [], unit = (x: number, y: number) => { const l = Math.hypot(x, y); return l ? [x / l, y / l, l] : [0, 0, 0]; };
     let start = 0;
     for (let r = 0; r < ends.length; r++) {
         const end = ends[r];
         for (let i = start; i < end; i++) {
-            const x = c[i * 2], y = c[i * 2 + 1], first = i === start, a = !first ? i - 1 : closed ? end - 2 : i, b = i < end - 1 ? i + 1 : closed ? start + 1 : i;
+            const x = c[i * 2], y = c[i * 2 + 1], a = i > start ? i - 1 : closed ? end - 2 : i, b = i < end - 1 ? i + 1 : closed ? start + 1 : i;
             // (The normal of a segment of zero length is zero, so a repeated point takes the normal of the other segment.)
-            const ab = unit(x - c[a * 2], y - c[a * 2 + 1]), bc = unit(c[b * 2] - x, c[b * 2 + 1] - y);
-            const n1 = [-ab[1], ab[0]], n2 = [-bc[1], bc[0]], [bx, by] = unit(n1[0] + n2[0], n1[1] + n2[1]), cos = bx * n2[0] + by * n2[1];
-            if (closed && cos < 0.5 && a === end - 2) {
-                // The first corner of a ring is a flipbevel or a round join here: it moves twice the offset along the
-                // bisector, eased to the normal of each segment for a miter from 3 to 8. The line goes on to its moved
-                // segment half an offset further, as it is drawn past its pair near the corner.
-                const e = Math.min(1, Math.max(0, .2 / cos - .6)), g = d * e, k = 2 * (d - g), [wx, wy] = first ? bc : ab;
-                const m = k * (bx * wx + by * wy) + Math.abs(d) * (first ? .5 : -.5);
-                const u = x + m * wx - wy * d, v = y + m * wy + wx * d;
-                // (From that point to the corner and back: the same code then does both ends of the ring.)
-                out.push(u, v, x + k * bx - wy * d * e, y + k * by + wx * d * e, u, v);
+            const [ax, ay, al] = unit(x - c[a * 2], y - c[a * 2 + 1]), [cx, cy, cl] = unit(c[b * 2] - x, c[b * 2 + 1] - y), [bx, by] = unit(-ay - cy, ax + cx), cos = by * cx - bx * cy;
+            if (cos < 0.5 && al && cl) {
+                // Twice the offset along the bisector, eased to the normal of each segment for a miter from 3 to 8. The pair
+                // on each segment near the corner moves along the segment with the corner, by `m`.
+                const e = Math.min(1, Math.max(0, .2 / cos - .6)), g = d * e, k = 2 * (d - g), m = near + Math.sign(ax * cy - ay * cx) * k * Math.sqrt(.75);
+                if (near && al > 2 * near) out.push(x - ax * m - ay * d, y - ay * m + ax * d);
+                out.push(x + k * bx - ay * g, y + k * by + ax * g, x + k * bx - cy * g, y + k * by + cx * g);
+                if (near && cl > 2 * near) out.push(x + cx * m - cy * d, y + cy * m + cx * d);
             } else out.push(x + bx * d / (cos || 1), y + by * d / (cos || 1));
         }
         ends[r] = out.length / 2;
@@ -332,6 +333,8 @@ export function queryTile(data: Uint8Array | TileLayers, q: TileQuery, states?: 
     for (const name in boxes) kept += boxes[name].kept;
     /** Whether the box at `o` of `b` is farther than `r` from the question. (A distance that is not a number is never far.) */
     const far = (b: Float32Array, o: number, r: number) => b[o] > qx1 + r || b[o + 2] < qx0 - r || b[o + 1] > qy1 + r || b[o + 3] < qy0 - r;
+    // (As `Batch.sharp` of tile.ts, in a tile that is drawn deeper than its zoom too.)
+    const over = 2 ** ((q.zoom ?? q.z) - q.z), nearCorner = over > 16 ? 0 : 15 * EXTENT / 512 / over;
     const n = 2 ** q.z, P = projectionOf(q.proj), toLngLat = (x: number, y: number) => { x = (q.x + x / EXTENT) / n; y = (q.y + y / EXTENT) / n; return q.proj == 'world' ? [x, y] : [P.lng(x, y), P.lat(x, y)]; };
     // Without sets there is one question for all the data. With sets (the style layers of a rendered-features query)
     // each feature is read one time and tested for each set.
@@ -412,12 +415,13 @@ export function queryTile(data: Uint8Array | TileLayers, q: TileQuery, states?: 
                 // A circle layer draws a circle at each vertex of a line or a polygon, and finds the feature there only.
                 if (set.kind === 'circle' && f.type !== 1) { te = []; for (let k = 1; k <= c.length / 2; k++) te.push(k); }
                 const near = sweep && nearRings(c, ends, sweep, known?.read[i] ? known.read[i]!.rings ??= ringsOf(f.type, c, ends) : ringsOf(f.type, c, ends));
-                if (!(near ? near.length : touches(ring ? 2 : set.kind === 'circle' ? 1 : set.kind && f.type === 2 ? 3 : f.type, offset ? offsetLine(tc, te, offset, !!ring) : tc, te, q.px, q.py, radius, q.box)) && !named) continue;
+                if (!(near ? near.length : touches(ring ? 2 : set.kind === 'circle' ? 1 : set.kind && f.type === 2 ? 3 : f.type, offset ? offsetLine(tc, te = [...te], offset, !!ring, nearCorner) : tc, te, q.px, q.py, radius, q.box)) && !named) continue;
                 // (A tile that is kept for the next question keeps the properties of its features: the answer gets a copy.)
                 const feature: FoundFeature = {source: q.source, sourceLayer: name === GEOJSON_LAYER ? '' : name, id: f.id, type: TYPES[f.type], properties: boxes ? {...f.properties} : f.properties};
                 if (set.layer !== undefined) feature.layer = set.layer;
                 if (q.box && f.index !== undefined) feature.index = f.index;
                 if (near) feature.near = near;
+                if ((set as QuerySet).raised) feature.heights = f.heights;
                 if (set.at) feature.at = `${q.z}/${q.x}/${q.y}/${i}`;
                 if (q.geometry) {
                     if (!geometry) {

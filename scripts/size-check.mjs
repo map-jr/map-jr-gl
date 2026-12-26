@@ -41,7 +41,7 @@ const isChunk = f => /^map-jr-gl-(?!worker-).*-[\w-]{8}\.js$/.test(f);
 const distJs = readdirSync('dist').filter(f => f.endsWith('.js'));
 const loadedWithEntries = new Set();
 for (const f of distJs) if (!isChunk(f) || f.startsWith('map-jr-gl-engine-entry')) withStaticImports(f, loadedWithEntries);
-const KNOWN_CHUNKS = new Set(['animate', 'color-scheme-control', 'compat-style-images', 'cooperative-gestures', 'crs', 'crs-page', 'custom-layers', 'debug-draw', 'dem', 'engine-query', 'flat-of', 'geolocate-track', 'globe', 'hash', 'layers-more', 'mlt', 'pmtiles', 'pmtiles-info', 'projection-handler', 'reproject', 'roof-shapes', 'round-corners', 'sky', 'space', 'style-images', 'styles-control', 'subdivide', 'vertical', 'video', 'vue-host', 'webp', 'within']);
+const KNOWN_CHUNKS = new Set(['animate', 'color-scheme-control', 'compat-style-images', 'cooperative-gestures', 'crs', 'crs-page', 'custom-layers', 'debug-draw', 'dem', 'engine-query', 'flat-of', 'geolocate-track', 'globe', 'hash', 'layers-more', 'mlt', 'pmtiles', 'pmtiles-info', 'projection-handler', 'query-raised', 'reproject', 'roof-shapes', 'round-corners', 'sky', 'space', 'style-images', 'styles-control', 'subdivide', 'vertical', 'video', 'vue-host', 'webp', 'within']);
 const chunkName = f => f.slice('map-jr-gl-'.length, -'-XXXXXXXX.js'.length);
 const hasOwnLine = f => /^map-jr-gl-(geojson|query|sync-query)-/.test(f);
 const onDemandChunks = distJs.filter(f => isChunk(f) && !loadedWithEntries.has(f) && !hasOwnLine(f));
@@ -84,11 +84,11 @@ const sizes = [
     // The adapter for React (`@map-jr/map-jr-gl/react`), without the page script that it imports, which is counted above (#1266).
     ['react.js, without the page script', gz(['react.js']), 8],
     // The web component (`@map-jr/map-jr-gl/element`), without the page script that it imports, which is counted above (#826).
-    ['element.js, without the page script', gz(['element.js']), 4],
+    ['element.js, without the page script', gz(['element.js']), 5], // (5.0 KB for the markers and the popups: the owner, 2026-12-25)
     // The parts of the worker that a worker loads when the style needs one (src/engine/parts.ts, #79). They are not in the
     // download of a usual map. The part `mlt` is the decoder of MapLibre Tiles of the MLT project (`@maplibre/mlt`, 18 KB),
     // which only a map with a source with `encoding: 'mlt'` loads (#1436).
-    ...readdirSync('dist').filter(f => /^map-jr-gl-worker-\w+\.js$/.test(f)).map(f => [`${f}, on demand`, gz([f]), f === 'map-jr-gl-worker-mlt.js' ? 20 : 12]),
+    ...readdirSync('dist').filter(f => /^map-jr-gl-worker-\w+\.js$/.test(f)).map(f => [`${f}, on demand`, gz([f]), f === 'map-jr-gl-worker-mlt.js' ? 20 : f === 'map-jr-gl-worker-query.js' ? 13 : 12]), // (13 KB for the queries: the owner's decision of 2026-12-25 in #5383)
     // The standalone files (everything in one file, for a page without a bundler or an import map), the module for Nuxt,
     // the adapter for Svelte and the on-demand chunks that are not parts of the worker. Their ceilings are about 15%
     // above their size on 2026-12-03 (#693, the owner's decision), and they only catch an accident. The owner raised the
@@ -144,7 +144,7 @@ for (const f of unknownChunks) { ok = false; console.error(`OVER  ${f}: a chunk 
 // A part of src/engine/parts.ts loads on demand, also with the engine on the main thread. An import of a name from its file
 // (a constant, for example) puts the whole chunk into the files that the engine loads up front: the constants of
 // GeoJSON did that with 4.8 KB of geojson.ts until #4837.
-const PART_CHUNK = /^map-jr-gl-(geojson|dem|pmtiles|within|globe|reproject|subdivide|layers-more|engine-query|color-names|mlt|projection-handler|debug-draw|round-corners|roof-shapes|vertical|space|sky|animate)-[\w-]{8}\.js$/;
+const PART_CHUNK = /^map-jr-gl-(geojson|dem|pmtiles|within|globe|reproject|subdivide|layers-more|engine-query|query-raised|color-names|mlt|projection-handler|debug-draw|round-corners|roof-shapes|vertical|space|sky|animate)-[\w-]{8}\.js$/;
 const staticParts = [...engine].filter(f => PART_CHUNK.test(f));
 for (const f of staticParts) console.error(`FAIL  ${f}: the engine on the main thread imports this part when it loads. Import the names that the engine needs from a file that it loads anyway, and load the part with part() of src/engine/parts.ts.`);
 if (staticParts.length) process.exit(1);

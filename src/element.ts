@@ -13,10 +13,11 @@
  * map fires it, so a listener on the document receives it too, whenever it was added.
  */
 import {trailKeeper, whenVisible} from './page/visible.ts';
-import {makeMap, watchHover, type MapDescription, type MapInstance} from './page/host.ts';
+import {makeMap, watchHover, type FeatureDrag, type MapDescription, type MapEvents, type MapInstance, type MapPointer, type View} from './page/host.ts';
 import {logError} from './page/map.ts';
 import {ATTRIBUTES, VIEW_FIELDS, attributeOf, readAttribute, type AttributeKind} from './page/element-attributes.ts';
-import {FORWARDED} from './page/map-events.ts';
+import {FORWARDED, type Forwarded} from './page/map-events.ts';
+import {holders, MapJrMarkerElement, MapJrPopupElement, send, takeOver} from './element-overlays.ts';
 declare const __DEV__: boolean;
 
 /**
@@ -75,9 +76,7 @@ export class MapJrElement extends Base {
 
     constructor() {
         super();
-        // A property that the page set before the element was defined is an own property of the element, which hides
-        // the property of the class: it is taken over.
-        for (const k of PROPERTIES) if (Object.hasOwn(this, k)) { const v = this[k]; delete this[k]; this[k] = v as never; }
+        takeOver(this, PROPERTIES);
     }
 
     /** The map (`MapInstance`), from the microtask after the element is in the page with a style until it is removed, or else `null`. */
@@ -85,15 +84,17 @@ export class MapJrElement extends Base {
     /** The state of the map as a store (`map.state`), or `null` while there is no map. */
     get state(): MapInstance['state'] | null { return this.made?.state ?? null; }
 
-    connectedCallback() { this.changed(); }
+    connectedCallback() { display(this.getRootNode() as Document | ShadowRoot); this.changed(); }
     // (Removed and put back in one task, as a move with `insertBefore` does, the element keeps its map: the map goes
     // only when the element is still out of the page in the microtask after.)
     disconnectedCallback() { this.changed(); }
     // (A move with `moveBefore` keeps the map, and calls neither of the two above.)
     connectedMoveCallback() {}
     attributeChangedCallback(name: string, before: string | null, after: string | null) {
-        if (before === after) return;
-        if (this.made && VIEW_FIELDS.includes(name)) this.moved.add(name);
+        // (A view attribute that gets the value that it has moves the map back there: the attributes do not follow the user, #5321.)
+        const view = VIEW_FIELDS.includes(name);
+        if (before === after && !view) return;
+        if (this.made && view) this.moved.add(name);
         this.changed();
     }
 
@@ -128,6 +129,7 @@ export class MapJrElement extends Base {
     }
 
     private start(spec: MapDescription) {
+        holders.add(this);
         const map = this.made = makeMap(this, spec, '<map-jr>');
         this.first = spec.initialView;
         this.firstProp = this.props.initialView;
@@ -139,12 +141,20 @@ export class MapJrElement extends Base {
             ...FORWARDED.map(name => map.listen(name as 'move', e => this.emit(name.replace('.', ''), e))),
         ];
         this.emit('ready', map);
+        for (const part of this.parts()) part.changed();
+        // (The fields of the class itself are own properties too: those of another element are left out.)
+        if (__DEV__) import('./page/mistakes.ts').then(m => {
+            const fields = Object.keys(document.createElement(this.localName));
+            for (const [code, a, b] of m.elementMistakes(this.getAttributeNames(), Object.keys(this).filter(k => !fields.includes(k)), MapJrElement.observedAttributes, PROPERTIES)) this.warn(code, a, b);
+        }, () => {});
     }
 
     private end() {
         this.waiting?.();
         this.waiting = undefined;
         this.seen = false;
+        // (The map takes its overlays out of the page when it goes: the markers and the popups leave it before.)
+        for (const part of this.parts()) part.leave();
         this.keep = trailKeeper();
         // (The map is destroyed first, so that a listener of `map-remove` gets the event.)
         this.made?.destroy();
@@ -153,8 +163,26 @@ export class MapJrElement extends Base {
         this.made = null;
     }
 
-    /** Dispatches `map-` and the name. Returns `false` when a listener called `preventDefault()` (only `map-error` can be canceled). */
-    private emit(name: string, detail?: unknown) { return this.dispatchEvent(new CustomEvent('map-' + name, {detail, bubbles: true, cancelable: name === 'error'})); }
+    /** The markers and the popups that are children of the element. (An open popup is in a box of the map.) */
+    private parts() { return [...this.querySelectorAll<MapJrMarkerElement | MapJrPopupElement>('*')].filter(e => e instanceof MapJrMarkerElement || e instanceof MapJrPopupElement); }
+
+    /**
+     * When no engine could start, the children with `slot="fallback"` show in place of the message of the map (#5321). The style
+     * sheet below hides them while the canvas shows. (The element has no shadow root: the attribute is only a mark.)
+     */
+    private showFallback() {
+        const message = this.querySelector(':scope > .map-jr-unavailable');
+        if (!message) return;
+        holders.delete(this);
+        for (const part of this.parts()) part.leave();
+        if (!this.querySelector(':scope > [slot=fallback]')) return;
+        message.remove();
+        // (The empty canvas would lie over the links of the content.)
+        this.querySelector<HTMLElement>(':scope > canvas')!.hidden = true;
+    }
+
+    /** Dispatches `map-` and the name, also to listeners outside of a shadow root, as `click` of the browser is (#5321). Returns `false` when a listener called `preventDefault()` (only `map-error` can be canceled). */
+    private emit(name: string, detail?: unknown) { return send(this, 'map-' + name, detail, name === 'error'); }
 
     /** The fields of the view attributes that can be read. */
     private viewOfAttributes(): Record<string, unknown> {
@@ -186,7 +214,7 @@ export class MapJrElement extends Base {
         return {...out, onViewChange: v => { this.emit('viewchange', v); }, onColorSchemeChange: v => { this.emit('colorschemechange', v); }, onClick: e => { this.emit('click', e); }, onFeatureDrag: e => { this.emit('featuredrag', e); }, onFollowEnd: () => { this.emit('followend'); },
             // (An error goes to the console unless a listener of `map-error` calls `preventDefault()`, as for the event
             // `error` of `window`. The listeners cannot be counted: `{once: true}` and `removeEventListener` are not seen.)
-            onError: (e: Error & {sourceId?: string}, {sourceId}) => { if (sourceId) e.sourceId = sourceId; if (this.emit('error', e)) logError(e); }} as MapDescription;
+            onError: (e: Error & {sourceId?: string}, {sourceId}) => { this.showFallback(); if (sourceId) e.sourceId = sourceId; if (this.emit('error', e)) logError(e); }} as MapDescription;
     }
 
     /** (Development build) a warning of src/page/mistakes.ts, once for each element and text. */
@@ -197,14 +225,46 @@ export class MapJrElement extends Base {
         import('./page/mistakes.ts').then(m => console.warn(m.mistake(code, a, b)), () => {});
     }
 }
-export interface MapJrElement extends Properties {}
-
-if (globalThis.customElements && !customElements.get('map-jr')) {
-    customElements.define('map-jr', MapJrElement);
-    // A custom element is inline, so a height in CSS has no effect on it. This rule has no specificity: a rule of the
-    // page wins. (A constructed style sheet is not subject to `style-src`.)
-    try { const sheet = new CSSStyleSheet(); sheet.replaceSync(':where(map-jr){display:block}'); document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; } catch { /* the page gives the element display: block */ }
+export interface MapJrElement extends Properties {
+    addEventListener<K extends keyof MapJrElementEventMap>(type: K, listener: (this: MapJrElement, event: MapJrElementEventMap[K]) => unknown, options?: boolean | AddEventListenerOptions): void;
+    addEventListener(type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions): void;
+    removeEventListener<K extends keyof MapJrElementEventMap>(type: K, listener: (this: MapJrElement, event: MapJrElementEventMap[K]) => unknown, options?: boolean | EventListenerOptions): void;
+    removeEventListener(type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions): void;
+}
+/** The events that the element passes on from the map as they are: `map-` and the name of the event, without its dot. */
+type ForwardedEvents = {[K in Forwarded as `map-${K extends 'style.load' ? 'styleload' : K}`]: CustomEvent<MapEvents[K]>};
+/** The events of the element `<map-jr>`, by name, with the type of `detail`. */
+export interface MapJrElementEventMap extends HTMLElementEventMap, ForwardedEvents {
+    'map-ready': CustomEvent<MapInstance>;
+    'map-load': CustomEvent<MapInstance>;
+    'map-idle': CustomEvent<null>;
+    'map-click': CustomEvent<MapPointer>;
+    'map-hover': CustomEvent<MapPointer>;
+    'map-featuredrag': CustomEvent<FeatureDrag>;
+    'map-viewchange': CustomEvent<View>;
+    'map-colorschemechange': CustomEvent<'light' | 'dark' | 'auto'>;
+    'map-followend': CustomEvent<null>;
+    'map-error': CustomEvent<Error & {sourceId?: string}>;
 }
 
-declare global { interface HTMLElementTagNameMap { 'map-jr': MapJrElement } }
+// A custom element is inline, so a height in CSS has no effect on it. This rule has no specificity: a rule of the page
+// wins. (A constructed style sheet is not subject to `style-src`. A shadow root does not take the sheets of its document,
+// so the element adds this one to the root that it is in, #5321.)
+let sheet: CSSStyleSheet | undefined;
+const display = (root: Document | ShadowRoot) => {
+    try {
+        if (!sheet) { sheet = new CSSStyleSheet(); sheet.replaceSync(':where(map-jr:not([hidden])){display:block}:where(map-jr-marker,map-jr-popup):not([hidden]){display:contents}.map-jr-canvas[hidden],.map-jr-canvas:not([hidden])~[slot=fallback]{display:none!important}'); }
+        if (!root.adoptedStyleSheets.includes(sheet)) root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
+    } catch { /* the page gives the element display: block */ }
+};
+
+if (globalThis.customElements && !customElements.get('map-jr')) {
+    if (globalThis.document) display(document);
+    customElements.define('map-jr', MapJrElement);
+    customElements.define('map-jr-marker', MapJrMarkerElement);
+    customElements.define('map-jr-popup', MapJrPopupElement);
+}
+
+declare global { interface HTMLElementTagNameMap { 'map-jr': MapJrElement; 'map-jr-marker': MapJrMarkerElement; 'map-jr-popup': MapJrPopupElement } }
+export {MapJrMarkerElement, MapJrPopupElement};
 export type {MapDescription, MapInstance};

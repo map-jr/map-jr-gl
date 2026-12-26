@@ -8,7 +8,7 @@ frameworks that support custom elements. See [Quick start](../guide/getting-star
 <meta charset="utf-8" />
 <script
   type="module"
-  src="https://unpkg.com/@map-jr/map-jr-gl/dist/element.js"
+  src="https://unpkg.com/@map-jr/map-jr-gl@0.17.0/dist/element.js"
 ></script>
 
 <map-jr
@@ -26,6 +26,29 @@ In an app with a bundler, import the entry once:
 ```js
 import '@map-jr/map-jr-gl/element';
 ```
+
+On a page without a bundler, add an import map before the first module script. Then code that imports from
+`@map-jr/map-jr-gl`, such as the examples, also runs there:
+
+```html
+<script type="importmap">
+  {
+    "imports": {
+      "@map-jr/map-jr-gl":
+        "https://unpkg.com/@map-jr/map-jr-gl@0.17.0/dist/map-jr-gl.js",
+      "@map-jr/map-jr-gl/element":
+        "https://unpkg.com/@map-jr/map-jr-gl@0.17.0/dist/element.js",
+      "@map-jr/map-jr-gl/controls":
+        "https://unpkg.com/@map-jr/map-jr-gl@0.17.0/dist/controls.js"
+    }
+  }
+</script>
+```
+
+While you develop, load `element.dev.js` instead of `element.js` to see warnings about mistakes in the console.
+
+If a template engine writes your page, put a script that contains `{{color}}` into a file of its own, because the engine
+replaces the braces.
 
 The element is the container of the map, so set a height for it. Your CSS also applies to the controls and popups,
 because the element has no shadow root.
@@ -76,6 +99,7 @@ field.
   `globalState`.
 - **View and movement:** `initialView`, `view`, `maxBounds`, `animations`, `follow` and `transition`.
 - **Look and controls:** `terrain`, `sky`, `light`, `controls`, `plugins` and `locale`.
+- **The object form of an attribute:** `padding`, `projection`, `interactive` and `attribution`.
 - **Requests:** `transformRequest`.
 
 See [The description](description.md) for each field.
@@ -113,6 +137,9 @@ document.body.append(el);
 ```
 
 To change the data or the layers later, set a new object or list. A change inside the old object has no effect.
+
+Set `attribution`, `hash`, `renderer`, `fontFamily` and `antialias` before the import of the element. A later change has no
+effect.
 
 The element also has these properties:
 
@@ -152,7 +179,7 @@ The element also has these properties:
 ></map-jr>
 <p id="where"></p>
 <script type="module">
-  import 'https://unpkg.com/@map-jr/map-jr-gl/dist/element.js';
+  import 'https://unpkg.com/@map-jr/map-jr-gl@0.17.0/dist/element.js';
 
   const el = document.getElementById('map');
   const where = document.getElementById('where');
@@ -170,31 +197,60 @@ The element also has these properties:
 
 ## Markers and popups
 
-To place your own HTML on the map, call [`overlay`](map.md#overlay) of the map:
+Put `<map-jr-marker>` and `<map-jr-popup>` into the element to show HTML at a position. A marker without content is a
+pin. A popup inside a marker opens when the user clicks the marker, and another popup is open from the start:
 
 ```html
 <map-jr
-  id="office-map"
   map-style="https://styles.map-jr.org/1/elevation-zero.json"
   center="-74.0065,40.7085"
   zoom="14"
   style="height: 400px"
-></map-jr>
-<script type="module">
-  import 'https://unpkg.com/@map-jr/map-jr-gl/dist/element.js';
-
-  const element = document.getElementById('office-map');
-  element.addEventListener('map-ready', event => {
-    const pin = Object.assign(document.createElement('div'), {
-      className: 'pin',
-      textContent: 'Office',
-    });
-    event.detail.overlay(pin, {lngLat: [-74.0065, 40.7085], anchor: 'bottom'});
-  });
-</script>
+>
+  <map-jr-marker lng-lat="-74.0065,40.7085">
+    <map-jr-popup>Our office</map-jr-popup>
+  </map-jr-marker>
+  <map-jr-marker lng-lat="-74.0134,40.7052" anchor="bottom">
+    <strong>Station</strong>
+  </map-jr-marker>
+  <p slot="fallback">Our office is at 1 Example Street.</p>
+</map-jr>
 ```
 
-See [Markers and popups](../guide/markers-and-popups.md) for more examples.
+Both elements must be direct children of `<map-jr>`, or the popup a child of a marker. A child with `slot="fallback"` shows
+only when the browser cannot draw the map. Other content stays visible over the map if you give it `position: absolute`.
+
+Add this CSS to your page, so that the content does not show before the script has loaded:
+
+```css
+map-jr-marker:not(:defined),
+map-jr-popup:not(:defined) {
+  display: none;
+}
+```
+
+To style the box of a popup, write CSS for `map-jr-popup::part(content)`. To style a marker, write CSS for its content.
+
+See [Markers and popups](../guide/markers-and-popups.md) to show many markers.
+
+## Attributes and events of markers and popups
+
+| Attribute | Element | Value |
+|---|---|---|
+| `lng-lat` | both | The longitude and the latitude. A popup in a marker takes the position of the marker. |
+| `anchor` | both | The part of the element at the position, such as `bottom` or `top-left`. |
+| `offset` | both | The distance to the right and down in pixels: `offset="0,-10"`. |
+| `color` | marker | The color of the pin. |
+| `draggable` | marker | Lets the user drag the marker, or move it with the arrow keys. |
+| `occluded-opacity` | marker | The opacity from 0 to 1 behind terrain or the globe. The default is 0.2. |
+| `open` | popup | Whether the popup is open. |
+| `no-close-button` | popup | Hides the button that closes the popup. |
+| `close-on-click` | popup | Closes the popup when the user clicks the map. |
+
+The property `lngLat` is the current position. The property `open` opens and closes a popup.
+
+A marker fires `marker-dragstart`, `marker-drag` and `marker-dragend` with `[lng, lat]` as `detail`. A popup fires
+`popup-close` when the user closes it.
 
 ## See also
 
