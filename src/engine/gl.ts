@@ -325,9 +325,10 @@ void main() {
   ${FS_CLIP_SCREEN}
   vec4 c = v_color * u_color;
   if (u_patSize.x != 0.0) c = vec4(1.0, 1.0, 1.0, c.a);
-  float bl = v_persp * (v_aa + u_blur + v_blur), a = c.a * clamp((v_hw - abs(v_d)) / bl, 0.0, 1.0); // line-blur widens the soft edge
-  // The inner edge of a gap fades over the same width, into the gap, as in MapLibre GL JS.
-  if (v_gap > 0.0) a *= clamp((abs(v_d) - v_gap * 0.5 - 0.5 * v_aa + bl) / bl, 0.0, 1.0);
+  float bl = v_persp * (v_aa + u_blur + v_blur), a = v_hw - abs(v_d); // line-blur widens the soft edge
+  // The inner edge of a gap fades over the same width, into the gap. As in MapLibre GL JS, the nearer edge counts where both fade (#5545).
+  if (v_gap > 0.0) a = min(a, abs(v_d) - v_gap * 0.5 - 0.5 * v_aa + bl);
+  a = c.a * clamp(a / bl, 0.0, 1.0);
   float period = 0.0;
   for (int i = 0; i < u_dashN; i++) period += u_dash[i];
   if (period > 0.0 && u_patSize.x <= 0.0) { // a pattern replaces the dashes

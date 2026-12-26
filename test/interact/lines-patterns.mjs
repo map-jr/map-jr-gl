@@ -197,6 +197,12 @@ export default async function linesPatterns({page, mode, canWorker}) {
         check('[main] compat: line-gap-width with line-blur fades the inner edge of the gap as the outer edge (#1949)',
             r[2] > 235 && r[4] < 225 && r[5] < 200, JSON.stringify(r));
     }
+    // #5545: a line-blur larger than the line-width fades both edges of a line with a gap over each other. The nearer edge
+    // counts, as in MapLibre GL JS, and the line is not lighter. (Before the fix, the darkest gray was 142 and not 96.)
+    {
+        const r = await besideLines(page, mode, [[{}, [1, 2], [4.4, 2]]], {}, {'line-width': 3, 'line-gap-width': 12, 'line-blur': 8});
+        check(`[${mode}] compat: a line-blur larger than the line-width is as dark with a line-gap-width as in MapLibre GL JS (#5545)`, r.drawn > 1000 && r.off < 0.03, JSON.stringify(r));
+    }
     // #2063: at a device pixel ratio of 2 the soft edge of a line is one device pixel wide and reaches half a device
     // pixel out, as ANTIALIASING in MapLibre GL JS. A line 4 px wide along the middle row has at most one partly
     // covered device pixel at each edge (with an edge of one CSS pixel it had two). The inner edge of a gap is the same.
