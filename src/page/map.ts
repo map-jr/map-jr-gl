@@ -896,6 +896,8 @@ export class Map {
     private movingToMain = false;
     /** What addImage was given, by name: a restart sends the images again. */
     protected imageInputs = new globalThis.Map<string, [Parameters<Map['addImage']>[1], ImageOptions]>();
+    /** The images of the page that still load, which `imageInputs` gets after that (for `_now`, #5511). */
+    private imagesComing = new globalThis.Map<string, [Parameters<Map['addImage']>[1], ImageOptions]>();
     /** The URLs of images whose file was an SVG: such an image is drawn for the ratio of the canvas, as an SVG given as text is. */
     private svgURLs = new Set<unknown>();
     /** The images that `imagesAgain` gave, without those that failed. */
@@ -1724,8 +1726,8 @@ export class Map {
      * (`type` and `quality` as in `HTMLCanvasElement.toBlob`; the default is PNG). With a size, a hidden map draws the image (shot.ts). It works with both renderers: the
      * drawing buffer of the main renderer can be cleared after each frame, so the image is taken in the same task as the frame.
      */
-    toBlob(o: MapImageOptions = {}): Promise<Blob> {
-        const {type = 'image/png', quality} = o;
+    toBlob(o?: MapImageOptions): Promise<Blob> {
+        const {type = 'image/png', quality} = o ??= {};
         this._wait(1);
         // (Also for a string, the form of the arguments before one object: the message for it is there.)
         if (typeof o == 'string' || (o.width ?? o.height ?? o.pixelRatio) != null) {
@@ -1761,14 +1763,16 @@ export class Map {
     }
     /** @internal For shot.ts: the style, and what calls have set, as copies that a later change of the map does not reach. */
     _now() {
+        this.sendUpdates();
         const {layers, sources, ...style} = this.rawStyle!, shows = this._shows, own: Record<string, any> = Object.create(null);
         for (const id in sources) { own[id] = {...sources[id]}; if (fromApp.has(sources[id])) fromPage(own[id]); }
         // (The engine has the places of the live points, their trails and the times of the animations.)
         const moving = this.animations?.length || Object.keys(this.livePoints).length ? this.ask<Moving>(ask => ({type: 'live', source: '', data: 0, glide: 0, at: 0, ask})).catch(() => {}) : undefined;
         this._shows = shows;
         return {
-            style: {...style, sources: own, layers: plain(layers.filter((l: any) => l && l.type !== 'custom'))}, custom: layers.some((l: any) => l?.type === 'custom'), base: this.styleBase, moving,
-            set: [{...this.globalState}, plain(this.featureStates), {...this.livePoints}, this.animations, [...this.fontsAdded], this.centreHeld, {...(this as any).lods}, [...this.imageInputs]] as const,
+            style: {...style, sources: own, layers: plain(layers.filter((l: any) => l && l.type !== 'custom'))}, custom: layers.some((l: any) => l?.type === 'custom'), base: this.styleBase, moving, options: this.options,
+            // (A followed point in the air gives the center its height. An image that still loads comes after the one that it replaces.)
+            set: [{...this.globalState}, plain(this.featureStates), {...this.livePoints}, this.animations, [...this.fontsAdded], this.centreHeld ?? (this.followed && this.tr.elevation || undefined), {...(this as any).lods}, [...this.imageInputs, ...this.imagesComing]] as const,
         };
     }
     /**
@@ -3001,6 +3005,11 @@ export class Map {
         const waits = this.firstDrawings.get(name), first = again || !this.engineImages.has(name) || waits?.source === source && waits.turn === this.imageTurns.get(name);
         const put = this.loadImageOf(name, source, options, variant, update, again);
         this.engineImages.add(name);
+        if (!variant && !again) {
+            const coming: [typeof source, ImageOptions] = [source, options], done = () => { if (this.imagesComing.get(name) === coming) this.imagesComing.delete(name); };
+            this.imagesComing.set(name, coming);
+            put.then(done, done);
+        }
         if (first && isSVG(source)) {
             const drawing = {turn: this.imageTurns.get(name)!, source};
             this.firstDrawings.set(name, drawing);
@@ -3116,7 +3125,7 @@ export class Map {
     /** Removes an image that `addImage` added. */
     removeImage(name: string) {
         this.sendUpdates();
-        this.imageTurn(name); this.givenAgain.delete(name); this.imageNames.delete(name); this.imageInputs.delete(name);
+        this.imageTurn(name); this.givenAgain.delete(name); this.imageNames.delete(name); this.imageInputs.delete(name); this.imagesComing.delete(name);
         if (this.templates.delete(name)) this.sendTemplates(name, true);
         this.post({type: 'removeImage', name});
         return this;

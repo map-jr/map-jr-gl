@@ -11707,6 +11707,39 @@ for (const renderer of renderers) {
             end(m); return out;
         });
         check(`[${renderer}] toBlob() with a size has the animations at the time of the call (#5511)`, alike(...animated), JSON.stringify(animated));
+        const icons = await page.evaluate(async () => {
+            const svg = fill => `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" fill="${fill}"/></svg>`, at = {type: 'Point', coordinates: [0, 0]};
+            const spec = (fill, more) => ({...base, sources: {p: {type: 'geojson', data: at}}, images: {a: svg(fill)}, layers: [{id: 'i', type: 'symbol', source: 'p', layout: {'icon-image': 'a', 'icon-allow-overlap': true}}], ...more});
+            const m = make(spec('#f00')), size = {...own, pixelRatio: 1}, green = p => count(p, 0, 255, 0), out = {};
+            await m.once('idle'); await wait(300);
+            m.update(spec('#0f0')); const image = shot(m, size); m.update(spec('#00f')); out.svg = green(await image);
+            m.update(spec('#0f0')); await m.once('idle'); await wait(300);
+            const scaled = shot(m, size); m.update(spec('#0f0', {scaleFactor: 3})); out.scale = green(await scaled);
+            out.none = await m.toBlob(null).then(b => b.type, e => e.message);
+            end(m);
+            // (`updateImage` of the compat entry sends the pixels at the end of the task.)
+            const {Map} = await import('/dist/map-jr-gl-maplibre-compat.dev.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const pixels = (...c) => ({width: 20, height: 20, data: new Uint8Array(1600).map((_, i) => [...c, 255][i % 4])});
+            const c = new Map({container: el, renderer: base.renderer, attributionControl: false, center: [0, 0], zoom: 2, style: {...base.style, sources: {p: {type: 'geojson', data: at}}, layers: [...base.style.layers, {id: 'i', type: 'symbol', source: 'p', layout: {'icon-image': 'a', 'icon-allow-overlap': true}}]}});
+            c.on('styleimagemissing', () => {}); await c.once('load'); c.addImage('a', pixels(255, 0, 0)); await wait(300);
+            c.updateImage('a', pixels(0, 255, 0)); const updated = shot(c, size); c.updateImage('a', pixels(0, 0, 255)); out.updated = green(await updated);
+            c.remove(); el.remove(); return out;
+        });
+        check(`[${renderer}] toBlob() with a size has the images and the scaleFactor at the call: an SVG that still loads, and updateImage() in the same task (#5511)`,
+            alike(400, icons.svg) && alike(400, icons.scale) && alike(400, icons.updated) && icons.none === 'image/png', JSON.stringify(icons));
+        const air = await page.evaluate(async () => {
+            const m = make({initialView: {center: [0, 0], zoom: 9, pitch: 60}, sources: {b: {type: 'geojson', heightMode: 'absolute', live: {glide: 0}}}, data: {b: {type: 'Feature', id: 'a', properties: {}, geometry: {type: 'Point', coordinates: [0, 0, 12000]}}},
+                layers: [{id: 'd', type: 'circle', source: 'b', paint: {'circle-radius': 15, 'circle-color': '#0f0'}}], follow: {source: 'b', id: 'a'}});
+            for (let n = 0; n < 200 && !(m._map.getCenterElevation() > 11999); n++) await wait(50);
+            await shot(m); await wait(1000);
+            const events = [], out = [];
+            for (const type of ['render', 'idle']) m._map.on(type, () => events.push(type));
+            await wait(1000); events.length = 0; // (`idle` comes once for a new listener.)
+            const p = await shot(m, {...own, pixelRatio: 1}); await wait(500); out.push(events + '');
+            for (const q of [p, await shot(m)]) { let y = 0, n = 0; for (let i = 0; i < q.d.length; i += 4) if (q.d[i + 1] > 240 && q.d[i] < 20) { y += Math.floor(i / 4 / q.w); n++; } out.push(Math.round(y / n)); }
+            end(m); return out;
+        });
+        check(`[${renderer}] toBlob() with a size keeps the height of a followed point in the air, and a map with live data gets no render and no idle from it (#5511)`, air[0] === '' && Math.abs(air[1] - air[2]) <= 2 && Math.abs(air[1] - 100) <= 3, JSON.stringify(air));
         const stuck = await page.evaluate(async () => {
             lib.addProtocol('never', () => new Promise(() => {}));
             const m = make({style: {version: 8, sources: {roads: {type: 'raster', tiles: ['never://{z}/{x}/{y}'], tileSize: 256}}, layers: [{id: 'r', type: 'raster', source: 'roads'}]}}), other = make(); await other.once('idle'); await wait(300);

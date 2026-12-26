@@ -1831,7 +1831,7 @@ export class Engine {
                 if (c.type === 'follow') this.arrived = false;
                 // (#1870: the code is a part that loads on demand, animate.ts. The commands that come while it loads
                 // wait for it in their order; once it has loaded, a command runs at once, in its order with the camera commands.)
-                if (this.anim) { this.anim.animate.call(this, c); break; }
+                if (this.anim) { this.anim.animate.call(this, c); if (c.type === 'live' && c.ask != null) return; break; } // (no frame for a question, as for `query`)
                 part('animate').then(m => { if (this.removed) return; this.anim = m; m.animate.call(this, c); this.repaint(); }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); });
                 break;
             case 'destroy':

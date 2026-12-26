@@ -80,14 +80,14 @@ export async function shoot(map: Map, o: MapImageOptions, view?: any, now?: Retu
     };
     const fits = largest.call(src, ratio, width, height);
     if (fits < ratio) throw large(fits);
-    const {style: {center: _c, zoom: _z, bearing: _b, pitch: _p, roll: _r, ...style}, custom, base, set, moving} = now ?? map._now();
+    const {style: {center: _c, zoom: _z, bearing: _b, pitch: _p, roll: _r, ...style}, custom, base, set, moving, options} = now ?? map._now();
     if (custom && !told.has(map)) {
         told.add(map);
         console.warn('[map-jr-gl] E35511 toBlob(): an image with a "width", a "height" or a "pixelRatio" has no custom layers. Call toBlob() without them to have the custom layers in the image.');
     }
     const camera = {center: [lng, lat], zoom, bearing, pitch, roll, minZoom: tr.minZoom, maxZoom: tr.maxZoom, maxPitch: tr.maxPitch, renderWorldCopies: tr.worldCopies}, fov = tr.fov, constrain = tr.customConstrain;
     const [top, right, bottom, left] = width === w && height === h ? padding : [0, 0, 0, 0]; // (room for a panel on the page: another size has none)
-    const options = {...src.options}, transformRequest = src.transformRequest, [pics, at] = await Promise.all([pictures.call(src, style.sources), moving && Promise.race([moving, sleep(5000) as Promise<undefined>])]);
+    const transformRequest = src.transformRequest, [pics, at] = await Promise.all([pictures.call(src, style.sources), moving && Promise.race([moving, sleep(5000) as Promise<undefined>])]);
     // (The points and the animations stand where they were at the call.)
     const state = [...set] as any;
     if (at) {
@@ -121,7 +121,10 @@ export async function shoot(map: Map, o: MapImageOptions, view?: any, now?: Retu
             map.once('remove', gone);
             const jobs = new Set<Promise<unknown>>(), job = (p: Promise<unknown>) => { const one: Promise<unknown> = p.catch(() => {}).finally(() => jobs.delete(one)); jobs.add(one); return one; };
             // (The images that the map asks for by name go through the map on the page, which has the resolver and the listeners of the app.)
+            const given = new globalThis.Map<string, Promise<unknown>>();
             const find = async (name: string, later?: boolean) => {
+                // (An image of the call is on its way, and the map on the page can have another one by now.)
+                if (given.has(name)) return given.get(name);
                 await ask.call(src, name, later);
                 const input = image.call(src, name);
                 if (input && !copy.removed) await put.call(copy, name, input);
@@ -131,7 +134,7 @@ export async function shoot(map: Map, o: MapImageOptions, view?: any, now?: Retu
             // (The style is given as an object, and its relative URLs belong to the place that it came from.)
             Object.defineProperty(copy, 'styleBase', {get: () => base, set() {}});
             copy.tr.fov = fov; copy.tr.customConstrain = constrain;
-            for (const [name, input] of state[7]) void job(put.call(copy, name, input as [unknown, unknown]));
+            for (const [name, input] of state[7]) given.set(name, job(put.call(copy, name, input as [unknown, unknown])));
             const work = async () => {
                 for (let n = 0; ; n++) {
                     while (!copy.removed && (jobs.size || drawing.call(copy))) await sleep(20);
