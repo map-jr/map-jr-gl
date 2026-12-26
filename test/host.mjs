@@ -12933,8 +12933,8 @@ for (const status of [404, 403, 503]) {
     await page.close();
 }
 // A raster-dem tile that cannot be decoded is final, as in MapLibre GL JS 6.17 (#2109): it is requested once in 6 s,
-// gives one error with the prefix and the source, and the map reaches idle without it. (A tile worker without
-// OffscreenCanvas cannot tell a broken file from a JPEG, and the map reports its message once for the source: #3784, #5232.)
+// gives one error with the prefix and the source, and the map reaches idle without it. (Also in a tile worker without
+// OffscreenCanvas, which asks the page to decode the file: #4994.)
 {
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
     try {
@@ -12955,13 +12955,11 @@ for (const status of [404, 403, 503]) {
             m.destroy();
             return {errors, idle};
         });
-        const ownDecoder = !await inWorker(page, 'typeof OffscreenCanvas !== "undefined" && typeof createImageBitmap !== "undefined"');
         const most = seen.size ? Math.max(...seen.values()) : 0;
         check('a raster-dem tile that cannot be decoded is requested once and gives one error with the source, and the map is idle (#2109)',
-            seen.size > 0 && most === 1 && got.errors.length === (ownDecoder ? 1 : seen.size) && got.idle
-            && got.errors.every(e => e.source === 'dem' && (ownDecoder ? e.message.startsWith('[map-jr-gl] E2106 https://map-jr.org/e/2106 source="dem" ')
-                : e.message.startsWith('[map-jr-gl] E2106 https://map-jr.org/e/2106 source="dem" E1163 https://map-jr.org/e/1163 what="tile" url="http') && e.message.includes('reason="undecodable image"'))),
-            JSON.stringify({ownDecoder, tiles: seen.size, most, idle: got.idle, errors: got.errors.slice(0, 2)}));
+            seen.size > 0 && most === 1 && got.errors.length === seen.size && got.idle
+            && got.errors.every(e => e.source === 'dem' && e.message.startsWith('[map-jr-gl] E2106 https://map-jr.org/e/2106 source="dem" E1163 https://map-jr.org/e/1163 what="tile" url="http') && e.message.includes('reason="undecodable image"')),
+            JSON.stringify({tiles: seen.size, most, idle: got.idle, errors: got.errors.slice(0, 2)}));
     } catch (e) { check('the test of a raster-dem tile that cannot be decoded was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }

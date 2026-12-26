@@ -170,13 +170,13 @@ export function sideZooms(items: {id: TileID}[], id: TileID): number[] {
 
 /**
  * With 3D terrain: the height in meters at a point of a raster tile cell, or `undefined` inside the tile. A point on a side of the tile
- * that meets a coarser tile (`zooms` from `sideZooms`) takes its height on the straight line between the points of the 8 by 8 grid of
- * the coarser tile, as the coarser tile is drawn, so that the two tiles meet on one line and leave no gap (#3305).
+ * that meets a coarser tile (`zooms` from `sideZooms`) takes its height on the straight line between the points of the grid of `cells`
+ * by `cells` of the coarser tile, as the coarser tile is drawn, so that the two tiles meet on one line and leave no gap (#3305).
  */
-export function edgeHeight(tr: Transform, id: TileID, zooms: number[], x: number, y: number): number | undefined {
+export function edgeHeight(tr: Transform, id: TileID, zooms: number[], x: number, y: number, cells = 8): number | undefined {
     const side = x <= 0 ? 0 : x >= EXTENT ? 1 : y <= 0 ? 2 : y >= EXTENT ? 3 : -1;
     if (side < 0 || zooms[side] >= id.z) return undefined;
-    const n = 2 ** id.z, step = 2 ** (id.z - zooms[side]) / 8, vertical = side < 2, fix = side & 1;
+    const n = 2 ** id.z, step = 2 ** (id.z - zooms[side]) / cells, vertical = side < 2, fix = side & 1;
     const at = (r: number) => tr.heightAt!((id.x + (vertical ? fix : r)) / n, (id.y + (vertical ? r : fix)) / n);
     const t = (vertical ? y : x) / EXTENT, k = Math.min(Math.floor(t / step), Math.round(1 / step) - 1), h0 = at(k * step), h1 = at((k + 1) * step);
     return h0 + (h1 - h0) * (t / step - k);
