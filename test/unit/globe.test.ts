@@ -302,7 +302,7 @@ test('globe: a pan without a pointer (a fling) moves the centre along the latitu
     const [lng, lat] = tr.panned(300, 0);
     assert.ok(lng > 10 && Math.abs(lat - 45) < 1e-9, `${lng},${lat}`);
     const flat = make([10, 45], 13, 30, 0, [11, 1, 12, 0]);
-    assert.deepEqual(flat.panned(120, -40), flat.unprojectFlat(flat.cx + 120, flat.cy - 40));
+    assert.deepEqual(flat.panned(120, -40), flat.unproject(flat.cx + 120, flat.cy - 40));
 });
 
 test('globe: a drag turns the globe as MapLibre GL JS 6.17 does (numbers measured with MapLibre on the same views)', () => {

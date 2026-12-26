@@ -25,6 +25,14 @@ for (const name of ['equal-earth', 'equirectangular'])
         });
 
 test('panned: Mercator is unchanged', () => {
-    const tr = make(undefined, 70), [lng, lat] = tr.panned(100, 0), [l2, a2] = tr.unprojectFlat(tr.cx + 100, tr.cy);
+    const tr = make(undefined, 70), [lng, lat] = tr.panned(100, 0), [l2, a2] = tr.unproject(tr.cx + 100, tr.cy);
     assert.deepEqual([lng, lat], [l2, a2]);
+});
+
+test('panned: a center in the air moves as far as one on the ground, and a pan of 0 leaves it where it is (#5339)', () => {
+    const ground = make(undefined, 45, 12), air = make(undefined, 45, 12);
+    ground.pitch = air.pitch = 60; air.elevation = 3000;
+    for (const by of [[0, 0], [100, 0], [0, -40]] as const) assert.deepEqual(air.panned(...by), ground.panned(...by));
+    const [lng, lat] = air.panned(0, 0);
+    assert.ok(Math.abs(lng - 10) < 1e-9 && Math.abs(lat - 45) < 1e-9, `${lng},${lat}`);
 });
