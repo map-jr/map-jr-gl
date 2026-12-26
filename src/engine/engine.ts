@@ -277,7 +277,7 @@ const PLACE_SLICE = 2;
  * are what its result brings, `until` is the end of the slice of this frame, and `cost` is the time of its slices so far.
  * `again` places in one piece with the same arguments.
  */
-type PlaceJob = {run: Generator<void, Placed[]>; again: (shaper: Shaper) => Placed[]; camera: string; layers: CompiledLayer[]; glyphGen: number; angle: number; fade: number; until: number; cost: number; waited: boolean; /** The boxes that collisions rejected, for `showCollisionBoxes` (see `placing`). */ rejected?: Rejected[]};
+type PlaceJob = {run: Generator<void, Placed[]>; again: (shaper: Shaper) => Placed[]; camera: string; layers: CompiledLayer[]; glyphGen: number; angle: number; fade: number; until: number; cost: number; waited: boolean; /** The tiles of `Engine.reloaded` at its start. */ reloaded: Map<string, {was: GLTile['labels']}>; /** The boxes that collisions rejected, for `showCollisionBoxes` (see `placing`). */ rejected?: Rejected[]};
 /**
  * Says whether the labels are placed again in this frame. `now` and `last` are the times of this frame and of the last
  * placement, and `cost` is how long the last placement took, all in milliseconds. While the camera moves, the time
@@ -615,6 +615,12 @@ export class Engine {
     private fade = FADE;
     /** The tiles (`TileID.key`) that arrived in the last half second, with the time: at rest, their new labels show without a fade. */
     private freshTiles = new Map<string, number>();
+    /**
+     * The tiles of GeoJSON sources that were built again since the last placement, by source and tile, with the labels that
+     * they had at that placement. As in MapLibre GL JS (`justReloaded`), a label that the data did not have shows at once and
+     * one that it has no more goes at once; a label that the data has before and after fades (#5477).
+     */
+    private reloaded = new Map<string, {was: GLTile['labels']}>();
 
     private sprite: Sprite | null = null;
     private spriteUrl = '';
@@ -2564,6 +2570,7 @@ export class Engine {
                 if (t.kept) this.renderer.destroyTile(t.kept.gl);
                 t.kept = old && keep ? {...keep, gl: old, id} : (old && this.renderer.destroyTile(old), undefined);
                 if (report && !same && this.tellLoads && !t.quiet) this.emit({type: 'tileLoaded', key});
+                if (place && old && !keep && src.type === 'geojson') this.reloaded.set(key, {was: this.reloaded.get(key)?.was ?? old.labels});
                 if (place) this.invalidate(); else this.repaint();
             };
             if (hold && keep && t.gl && !t.stale && !t.stateStale && this.frameTime - this.zoomMovedAt <= CONTOUR_WAIT) {
@@ -3151,7 +3158,7 @@ export class Engine {
             const rejected = this.renderer.debug?.showCollisionBoxes ? [] : undefined;
             const made: PlaceJob = {
                 run: placing(at, from, layers, this.atlas, new CollisionGrid(), this.icon, reserve, shown, this.bySource, sliced ? () => performance.now() > made.until : undefined, low, rejected), rejected,
-                again: shaper => placeLabels(at, from, layers, shaper, new CollisionGrid(), this.icon, reserve, shown, this.bySource, undefined, low, rejected && (made.rejected = [])), camera, layers, glyphGen: this.atlas.resets,
+                reloaded: new Map(this.reloaded), again: shaper => placeLabels(at, from, layers, shaper, new CollisionGrid(), this.icon, reserve, shown, this.bySource, undefined, low, rejected && (made.rejected = [])), camera, layers, glyphGen: this.atlas.resets,
                 angle: -tr.turn * Math.PI / 180, fade: zooming ? ZOOMING_FADE : FADE, until: 0, cost: 0,
                 waited: layers.some(L => L.type === 'symbol' && tr.zoom >= L.minzoom && waits(L, tr.zoom, low))};
             job = this.placeJob = made;
@@ -3204,18 +3211,29 @@ export class Engine {
                 if (this.renderer.debug) this.renderer.debug.rejected = job.rejected;
                 this.fade = job.fade;
                 const keep = new Set<string>();
+                // Whether the tile of the label `p` was built again (`reloaded`) and does not have the label in `labels`: those
+                // before (`before`) or those of now. (The names of the labels of a tile are made once, so that many labels that move cost little.)
+                const sets = new Map<unknown, Set<string>>(), name = (l: Placed['src']) => `${l.x},${l.y},${l.text}`, sources = new Map(job.reloaded.size ? this.layers.map(l => [l.id, l.source]) : []);
+                const changed = (p: Placed, before: boolean) => {
+                    const k = sources.get(p.layer) + '|' + p.tile.key, was = job!.reloaded.get(k)?.was, labels = before ? was : this.tiles.get(k)?.gl?.labels;
+                    if (!was || !labels) return false;
+                    let set = sets.get(labels);
+                    if (!set) sets.set(labels, set = new Set(Object.values(labels).flatMap(list => list.map(name))));
+                    return !set.has(name(p.src));
+                };
                 for (const p of placed) {
                     keep.add(p.key);
                     const st = this.labels.get(p.key);
                     // (Each label goes to the end of the map, so that labels are drawn in the order of this placement and
                     // not in the order in which they were first seen: that order depends on which tile came first.)
                     this.labels.delete(p.key);
-                    this.labels.set(p.key, st ? (st.placed = p, st.target = 1, st) : {placed: p, opacity: this.shownBeforeReset.get(p.key) ?? (rest && this.freshTiles.has(p.tile.key) ? 1 : 0), target: 1});
+                    this.labels.set(p.key, st ? (st.placed = p, st.target = 1, st) : {placed: p, opacity: this.shownBeforeReset.get(p.key) ?? (rest && this.freshTiles.has(p.tile.key) || changed(p, true) ? 1 : 0), target: 1});
                 }
                 this.shownBeforeReset.clear();
                 // (A label of a new tile can be placed only later, when its glyphs or images have come: the tile stays new for a while.)
                 for (const [key, at] of this.freshTiles) if (now - at > 500) this.freshTiles.delete(key);
-                for (const [key, st] of this.labels) if (!keep.has(key)) st.target = 0;
+                for (const [key, st] of this.labels) if (!keep.has(key)) { st.target = 0; if (changed(st.placed, false)) st.opacity = 0; }
+                for (const [key, r] of job.reloaded) if (this.reloaded.get(key) === r) this.reloaded.delete(key);
             }
         }
         const labels: Placed[] = [];
