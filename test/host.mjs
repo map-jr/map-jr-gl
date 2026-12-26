@@ -38,6 +38,11 @@ const cdpTouch = browserName === 'chromium', noCDP = `${browserName} has no CDP 
 const only = process.env.RENDERER;
 if (only && only !== 'main' && only !== 'worker') { console.log(`FAIL  RENDERER is "${only}". Write RENDERER=main or RENDERER=worker, or leave it out.`); process.exit(1); }
 const renderers = only ? [only] : ['worker', 'main'];
+// The checks of the examples (with RENDERER=main) open the pages of site-dist/. Without them, each check waits for its time limit: 91 failures in one run.
+if (renderers.includes('main') && (await fetch(`${origin}/site/examples/run.html`).catch(() => null))?.status === 404) {
+    console.log('FAIL  site-dist/ has no examples/run.html, which the checks of the examples open. Run "node scripts/site.mjs" after the build, and start the suite again. RENDERER=worker does not need it.');
+    process.exit(1);
+}
 for (const renderer of renderers) {
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
     // CPU_THROTTLE=4 slows the CPU of the page four times (Chromium only), as a loaded CI runner does (#532).
@@ -14237,6 +14242,63 @@ for (const renderer of renderers) for (const entry of ['main', 'compat']) {
             JSON.stringify(out) === JSON.stringify({first: 'red,white', held: 'red,white', both: 'red,white', blue: 'white,blue', late: 'white,blue', failed: 'white,blue'}), JSON.stringify(out));
     } catch (e) { check(`[${renderer}] the test of the new URL of an image source was completed, ${entry} entry (#5463)`, false, String(e.message).split('\n')[0]); }
     for (const free of Object.values(held)) free();
+    await page.close();
+}
+// #5472: an image source and the GeoJSON of its handle that change in one `patch` are drawn in the same frame, as in MapLibre GL JS.
+// Each frame that the browser shows is read from the screencast of Chromium: the right edge of the green image and the center of
+// the blue handle, which is on it. Corners alone are drawn at once, and corners whose data takes long do not wait for it.
+if (!cdpTouch) skip('the corners of an image source stay with their handle (#5472)', `${browserName} has no screencast`);
+else for (const renderer of renderers) {
+    const page = await browser.newPage({viewport: {width: 800, height: 500}});
+    try {
+        await page.goto(`${origin}/bench`);
+        await page.evaluate(async renderer => {
+            const {createMap} = await import('/dist/map-jr-gl.js'), canvas = new OffscreenCanvas(8, 8), ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#0a0'; ctx.fillRect(0, 0, 8, 8);
+            const url = URL.createObjectURL(await canvas.convertToBlob()), step = 12 * 360 / (512 * 2 ** 6); // (12 pixels at zoom 6)
+            const sources = n => ({pic: {type: 'image', url, coordinates: [[-3, 10], [n * step, 10], [n * step, 7], [-3, 7]]}, handle: {type: 'geojson'}});
+            const point = n => ({type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [n * step, 10]}});
+            const many = n => ({type: 'FeatureCollection', features: [point(n), ...Array.from({length: 150000}, (_, i) => ({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-60 + i % 100 / 50, -50], [-59, -49], [-58, -48]]}}))]});
+            // (Two maps: the second one has corners of its own, and the first one does not wait for its data.)
+            window.maps5472 = [];
+            for (const top of [0, 250]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:fixed;left:0;top:${top}px;width:800px;height:250px;z-index:9`}));
+                const map = createMap(el, {renderer, attribution: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                    initialView: {center: [2, 9], zoom: 6}, sources: sources(0), data: {handle: point(0)}, layers: [{id: 'pic', type: 'raster', source: 'pic', paint: {'raster-fade-duration': 0}}, {id: 'handle', type: 'circle', source: 'handle', paint: {'circle-radius': 6, 'circle-color': '#00f'}}]});
+                window.maps5472.push(map);
+                await map.once('idle');
+            }
+            const [a, b] = window.maps5472, frame = () => new Promise(r => requestAnimationFrame(r)), rest = ms => new Promise(r => setTimeout(r, ms));
+            window.both = async () => { for (let n = 1; n <= 25; n++) { a.patch({sources: sources(n), data: {handle: point(n)}}); if (n % 3 === 0) b.patch({sources: sources(n / 3), data: {handle: point(n / 3)}}); await frame(); await frame(); } await rest(500); };
+            window.alone = async () => { for (let n = 24; n >= 5; n--) { a.patch({sources: sources(n)}); await frame(); await frame(); } await rest(500); };
+            window.slow = async () => { a.patch({sources: sources(20), data: {handle: many(20)}}); await a.once('idle'); await rest(300); };
+        }, renderer);
+        const cdp = await page.context().newCDPSession(page);
+        let frames = [];
+        cdp.on('Page.screencastFrame', e => { frames.push(e.data); cdp.send('Page.screencastFrameAck', {sessionId: e.sessionId}).catch(() => {}); });
+        const record = async name => {
+            frames = [];
+            await cdp.send('Page.startScreencast', {format: 'png', everyNthFrame: 1});
+            await page.evaluate(name => window[name](), name);
+            await cdp.send('Page.stopScreencast');
+            // For each frame and each map: the right edge of the image and the center of the handle, in pixels.
+            return frames.map(data => { const {width, data: px} = PNG.sync.read(Buffer.from(data, 'base64')); return [0, 250].map(top => {
+                let edge = -1, sum = 0, n = 0;
+                for (let y = top; y < top + 250; y++) for (let x = 0; x < width; x++) { const k = (y * width + x) * 4; if (px[k] < 60 && px[k + 1] < 60 && px[k + 2] > 200) { sum += x; n++; } else if (px[k] < 40 && px[k + 1] > 120 && px[k + 2] < 60 && x > edge) edge = x; }
+                return {edge, handle: n ? Math.round(sum / n) : NaN};
+            }); }).filter(f => f.every(m => m.edge >= 0 && m.handle >= 0));
+        };
+        const both = await record('both'), share = i => both.filter(f => Math.abs(f[i].edge - f[i].handle) <= 2).length / both.length;
+        check(`[${renderer}] an image source and its handle that change in one patch are drawn in the same frame, on two maps (#5472)`,
+            both.length > 10 && share(0) >= 0.9 && share(1) >= 0.9 && both.at(-1)[0].edge - both[0][0].edge > 250, JSON.stringify({frames: both.length, share: [share(0), share(1)], off: both.map(f => f[0].edge - f[0].handle)}));
+        const alone = (await record('alone')).map(f => f[0]), places = new Set(alone.map(f => f.edge));
+        check(`[${renderer}] corners of an image source that change alone are drawn while the drag goes on, and the handle stays (#5472)`,
+            places.size > 10 && Math.abs(alone.at(-1).edge - alone.at(-1).handle + 240) <= 2, JSON.stringify({places: [...places], handle: alone.at(-1)?.handle}));
+        const slow = (await record('slow')).map(f => f[0]), last = slow.at(-1), first = slow[0];
+        check(`[${renderer}] corners of an image source whose GeoJSON takes long to build do not wait for its end (#5472)`,
+            slow.some(f => Math.abs(f.edge - last.edge) <= 2 && Math.abs(f.handle - first.handle) <= 2) && Math.abs(last.edge - last.handle) <= 2, JSON.stringify(slow));
+        await page.evaluate(() => { for (const m of window.maps5472) m.destroy(); });
+    } catch (e) { check(`[${renderer}] the test of the corners of an image source and their handle was completed (#5472)`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }
 // #828: a map in an open shadow root. The focus moves into a popup that opens and returns to the map after Escape, from
