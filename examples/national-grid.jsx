@@ -35,7 +35,7 @@ export default function NationalGrid() {
   const [readout, setReadout] = useState('Click the map to read the coordinates of the grid.');
   return (
     <>
-      <div style={{height: 400}}>
+      <div style={{height: 500}}>
         <MapJr mapStyle={style} initialView={{center: [4.8835, 52.3745], zoom: 9}} attribution={{compact: true}}
           onClick={event => setReadout(gridText(event.lngLat))} />
       </div>

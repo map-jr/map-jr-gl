@@ -39,7 +39,7 @@ const readout = ref('Click the map to read the coordinates of the grid.');
 </script>
 
 <template>
-  <div style="height: 400px">
+  <div style="height: 500px">
     <MapJr :map-style="style" :initial-view="{center: [4.8835, 52.3745], zoom: 9}" :attribution="{compact: true}" @click="readout = gridText($event.lngLat)" />
   </div>
   <p>{{ readout }}</p>

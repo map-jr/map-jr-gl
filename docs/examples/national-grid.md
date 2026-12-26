@@ -169,7 +169,7 @@ const readout = ref('Click the map to read the coordinates of the grid.');
 </script>
 
 <template>
-  <div style="height: 400px">
+  <div style="height: 500px">
     <MapJr
       :map-style="style"
       :initial-view="{center: [4.8835, 52.3745], zoom: 9}"
@@ -230,7 +230,7 @@ const readout = ref('Click the map to read the coordinates of the grid.');
 </script>
 
 <template>
-  <div style="height: 400px">
+  <div style="height: 500px">
     <MapJr
       :map-style="style"
       :initial-view="{center: [4.8835, 52.3745], zoom: 9}"
@@ -290,7 +290,7 @@ export default function NationalGrid() {
   );
   return (
     <>
-      <div style={{height: 400}}>
+      <div style={{height: 500}}>
         <MapJr
           mapStyle={style}
           initialView={{center: [4.8835, 52.3745], zoom: 9}}
