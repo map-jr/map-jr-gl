@@ -939,6 +939,9 @@ const side = (a: string, r: number, y: boolean) => a.includes(y ? 'top' : 'left'
  * turned to point away from the anchor.
  */
 function variableAnchors(l: LabelSrc, anchors: string[], cand: number[], n: number, w: number, h: number, pad: number, size: number): number {
+    // (As in MapLibre GL JS, the shift is half of the box around the text turned by `text-rotate` (#5537).)
+    const c = Math.abs(Math.cos(l.rotate)), s = Math.abs(Math.sin(l.rotate)), across = w * c + h * s;
+    h = w * s + h * c; w = across; pad *= c + s;
     if (l.varOffset?.length) {
         for (let i = 0; i + 1 < l.varOffset.length; i += 2) { const o = l.varOffset[i + 1] as [number, number]; n = addAnchor(anchors, cand, n, l.varOffset[i] as string, o[0], o[1], w, h, pad, size); }
     } else for (const a of l.varAnchor!) {
@@ -958,6 +961,11 @@ function addAnchor(anchors: string[], cand: number[], n: number, a: string, ox: 
     anchors.push(a);
     cand[n * 2] = away(a, w, pad, false) + ox * size; cand[n * 2 + 1] = away(a, h, pad, true) + (oy + near) * size;
     return n + 1;
+}
+/** Turns the first `n` pairs of `a` by the angle `by`. */
+function turnAll(a: number[], n: number, by: number) {
+    const c = Math.cos(by), sn = Math.sin(by);
+    for (let i = 0; i < n * 2; i += 2) { const x = a[i], y = a[i + 1]; a[i] = x * c - y * sn; a[i + 1] = x * sn + y * c; }
 }
 /** Whether a box of `boxes` hits a box of `grid`. */
 const hitsAny = (grid: CollisionGrid, boxes: readonly number[][], cooperative: boolean) => {
@@ -1347,15 +1355,18 @@ export function* placing(
                         nc = variableAnchors(l, list, cand, 0, w, h, tpad, size);
                         // The columns try the same anchors with their own size, as in MapLibre GL JS.
                         if (vshaped) { vstart = nc; w = vw; h = vh; nc = variableAnchors(l, list, cand, nc, w, h, tpad, size); }
+                        // As in MapLibre GL JS, `text-rotate` turns the text about its own center and not the shift from the anchor
+                        // (#5537). The shift turns back here, and forth with the text below.
+                        turnAll(cand, nc, -l.rotate);
                     }
                     else {
-                        const sx = line ? 0 : away(l.anchor, w, 0, false), sy = line ? 0 : away(l.anchor, h, 0, true);
+                        const a = l.anchor;
                         if (l.radial && !line) {
                             // A fixed `text-anchor` takes `text-radial-offset` as the first of `text-variable-anchor` does, also with the
                             // 7/24 em of the baseline at a top or bottom anchor (`evaluateVariableOffset` in MapLibre GL JS, #2699).
-                            const a = l.anchor, r = rx_(a, Math.max(0, l.radial));
-                            cand[0] = (a.includes('left') ? r : a.includes('right') ? -r : 0) * size + sx; cand[1] = ((a.includes('top') ? r : a.includes('bottom') ? -r : 0) + (a.includes('top') ? -7 / 24 : a.includes('bottom') ? 7 / 24 : 0)) * size + sy;
-                        } else { cand[0] = l.offset[0] * size + sx; cand[1] = l.offset[1] * size + sy; }
+                            const r = rx_(a, Math.max(0, l.radial));
+                            addAnchor([], cand, 0, a, side(a, r, false), side(a, r, true), w, h, 0, size);
+                        } else { cand[0] = l.offset[0] * size + (line ? 0 : away(a, w, 0, false)); cand[1] = l.offset[1] * size + (line ? 0 : away(a, h, 0, true)); }
                         nc = 1;
                         if (vshaped) {
                             // MapLibre GL JS lays out the columns as a line of text with `text-anchor` and `text-offset`, and turns
@@ -1400,9 +1411,7 @@ export function* placing(
                     }
                     if (!flat && !line && turned) {
                         // text-rotate turns the label about its anchor point, so the offset from the anchor turns with it.
-                        const c = Math.cos(turned), sn = Math.sin(turned);
-                        textAngle = turned;
-                        for (let i = 0; i < nc * 2; i += 2) { const dx = cand[i], dy = cand[i + 1]; cand[i] = dx * c - dy * sn; cand[i + 1] = dx * sn + dy * c; }
+                        turnAll(cand, nc, textAngle = turned);
                     }
                     const mx = m[0], my = m[1];
                     if (mx || my) for (let i = 0; i < nc * 2; i += 2) { cand[i] += mx; cand[i + 1] += my; }
@@ -1452,8 +1461,8 @@ export function* placing(
                         // (The shift from an anchor of `text-variable-anchor` has the padding in it (`addAnchor`), which `K` does not
                         // scale, as in MapLibre GL JS (#5478): `ux` and `uy` are the center on the ground, `vx` and `vy` what the
                         // center on the screen moves by.)
-                        const ex = va && K !== 1 ? away(anchors[i], 0, tpad, false) * (1 - K) : 0, ey = va && K !== 1 ? away(anchors[i], 0, tpad, true) * (1 - K) : 0;
-                        if (flatFrames) { ux = gcand[i * 2] * K + ex; uy = gcand[i * 2 + 1] * K + ey; } else { const c = Math.cos(textAngle), sn = Math.sin(textAngle); vx = ex * c - ey * sn; vy = ex * sn + ey * c; }
+                        const grown = va ? tpad * (Math.abs(Math.cos(l.rotate)) + Math.abs(Math.sin(l.rotate))) * (1 - K) : 0, ex = side(anchors[i] ?? '', grown, false), ey = side(anchors[i] ?? '', grown, true);
+                        if (flatFrames) { ux = gcand[i * 2] * K + ex; uy = gcand[i * 2 + 1] * K + ey; } else { const c = Math.cos(textAngle - l.rotate), sn = Math.sin(textAngle - l.rotate); vx = ex * c - ey * sn; vy = ex * sn + ey * c; }
                         const g = flatFrames && (boxFrame || K !== 1) && frameAt(boxFrame ?? frame!, ux * bk, uy * bk);
                         // (The center of the box: see `K`.)
                         const qx = ax + mx + (dx - mx) * K + vx, qy = ay + my + (dy - my) * K + vy;
