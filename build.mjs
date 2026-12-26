@@ -396,9 +396,9 @@ const esm = (input, extra = {}) => ({
 // entry loads it with import(), and its file has its exports, so the page script needs no helper for a namespace object.)
 const entries = {'map-jr-gl': 'src/index.ts', 'map-jr-gl-controls-more': 'src/controls/controls-more.ts', 'map-jr-gl-tile-query': 'src/tile-query.ts', 'map-jr-gl-maplibre-compat': 'src/maplibre-compat.ts', vue: 'src/vue.ts', react: 'src/react.ts', svelte: 'src/svelte.ts', element: 'src/element.ts', nuxt: 'src/nuxt.ts', 'nuxt-rasteriser-node': 'src/nuxt-rasteriser-node.ts', 'nuxt-rasteriser-wasm': 'src/nuxt-rasteriser-wasm.ts', 'nuxt-cache': 'src/nuxt-cache.ts', 'nuxt-image': 'src/nuxt-image.ts', 'nuxt-image-server': 'src/nuxt-image-server.ts', 'nuxt-image-route': 'src/nuxt-image-route.ts', controls: 'src/control-specs.ts'};
 // (The compat entry has a copy of its own of src/geo/tile-cover.ts. The main entry does not need that file, and a chunk that the
-// compat entry shared with the engine would be one more request before its map is ready, #2861. The file has no state.)
+// compat entry shared with the engine would be one more request before its map is ready, #2861. The globe, which the page loads for its camera, has a copy too, or it would load the engine. The file has no state.)
 const compatCopy = {name: 'compat-copy', enforce: 'pre',
-    resolveId: (id, importer) => /\/tile-cover\.ts$/.test(id) && /[\\/]src[\\/]compat[\\/]/.test(importer ?? '') ? path.resolve('src/geo/tile-cover.ts') + '?compat' : null};
+    resolveId: (id, importer) => /\/tile-cover\.ts$/.test(id) && /[\\/]src[\\/](compat[\\/]|geo[\\/]globe\.ts$)/.test(importer ?? '') ? path.resolve('src/geo/tile-cover.ts') + (/globe\.ts$/.test(importer) ? '?globe' : '?compat') : null};
 // (The production files keep the code of each message and its link, and not its text: scripts/message-codes.mjs, #2148.)
 await run(esm(entries), undefined, [messageCodes, controlCss, noColorsOnPage, compatCopy, engineFiles]);
 // The development build of the same entries (`<name>.dev.js`, the `development` condition of package.json). It differs
