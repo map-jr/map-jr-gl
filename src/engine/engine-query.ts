@@ -8,12 +8,12 @@
 // the members of the engine, as the functions of 3D terrain do (src/engine/terrain.ts). The build gives each `this.name` the
 // same short name in every file (scripts/private-names.mjs). They answer from tile data, independent of what is drawn.
 import {EXTENT, GEOJSON_PREFIX, clamp, latFromMerc, lngFromMerc, type TileID} from '../geo/geo.ts';
-import {compileFilter, compileFor, geo, own as ownProperty, pickImage, textOf, type Feature} from '../style/expr.ts';
-import {overlaps, type TileLayers} from '../tiles/tile.ts';
+import {compileFilter, own as ownProperty, pickImage, textOf, type Feature} from '../style/expr.ts';
+import {overlaps} from '../tiles/tile.ts';
 import {isGeometrySource, screenTranslate, tileURL, type CompiledLayer, type SourceInfo} from '../style/style.ts';
 import {VARIANT} from '../style/markers.ts';
 import {boxAround, eastAngle, flatSize, groundSteps, liftOf, padBy, stretchAt} from '../labels/placement.ts';
-import {circleCenters, circleRadius, circleTouches, featureKey, fromWorld, moveReach, movedCenter, pitchedCircles, queryTile, setReach, shiftBox, tileShift, tilesUnderBox, typed, type FoundFeature, type QueriedFeature, type TileBoxes, type TileQuery} from '../tiles/query.ts';
+import {circleCenters, circleRadius, circleTouches, featureKey, fromWorld, moveReach, movedCenter, pitchedCircles, queryTile, setReach, shiftBox, tileShift, tilesUnderBox, typed, type FoundFeature, type QueriedFeature, type TileQuery} from '../tiles/query.ts';
 import {buildingDepth, groundBehind, inTile, place} from '../tiles/query-buildings.ts';
 import type {Command} from './engine.ts';
 import type {LiveShown} from './animate.ts';
@@ -27,16 +27,14 @@ export * from '../tiles/query.ts';
 export {groundBehind, place};
 
 /**
- * Queries a tile's raw features, in the tile worker (`TileBuilder.query`). The filters of a question are compiled when it
- * is answered, for the states of this map.
+ * Queries a tile's raw features, in the tile worker (`TileBuilder.query`).
  */
 export async function queryURL(this: any, url: string, q: TileQuery): Promise<QueriedFeature[]> {
-    const find = (layers: TileLayers, boxes?: TileBoxes) => { compileFor(this.states); geo.tile = [q.z, q.x, q.y]; return queryTile(layers, q, this.states.f[q.source], boxes); };
     // (A filter of the question can use them where the style does not.)
     if (!this.geo && /"(within|distance)"/.test(JSON.stringify(q.filter ?? null))) this.geo = this.loadGeo();
     if (this.geo) await this.geo;
-    if (url.startsWith(GEOJSON_PREFIX)) { const t = await this.slice(url, true), boxes = t.again ? t.boxes : undefined; t.again = true; return find(t.layers, boxes); }
-    if (url.startsWith('contour://')) return find((await this.contour(url)).layers);
+    if (url.startsWith(GEOJSON_PREFIX)) { const t = await this.slice(url, true), boxes = t.again ? t.boxes : undefined; t.again = true; return this.find(queryTile, t.layers, q, boxes); }
+    if (url.startsWith('contour://')) return this.find(queryTile, (await this.contour(url)).layers, q);
     const key = q.source + '|' + url, n = this.forgotten;
     let bytes = this.recent.get(key);
     if (!bytes) {
@@ -51,7 +49,7 @@ export async function queryURL(this: any, url: string, q: TileQuery): Promise<Qu
     let entry;
     // (Bytes that are not a tile, such as a page of HTML, have no features either: the map reports the tile when it loads it, and the other tiles answer the query, #5487.)
     try { entry = q.cut ? await this.cutEntry(key, bytes, q.source, q.cut, [q.z, q.x, q.y]) : this.decoded(key, bytes, q.source, await this.decoderFor(q.source)); } catch { return []; }
-    return find(entry.layers, entry.boxes);
+    return this.find(queryTile, entry.layers, q, entry.boxes);
 }
 
 /**

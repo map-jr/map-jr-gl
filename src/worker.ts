@@ -16,7 +16,7 @@ export {lodZoom} from './geo/tile-cover.ts';
 export {SHADERS, VS_COMMON, FS_CLIP_SCREEN, TERRAIN_GLSL, lightOnMap, screenToTile, skyValues} from './engine/gl.ts';
 export {CollisionGrid, FULL_CLIP, boxAround, eastAngle, columnSteps, flatSize, groundSteps, liftOf, lineCircles, padBy, perspective, placeLabels, quadBox, renderItems, stretchAt} from './labels/placement.ts';
 export {symbolSrc} from './labels/symbol-src.ts';
-export {compileExpr, compileFilter, compileFor, geo, compileProp, own, paintT, parseColor, pickImage, textOf, warnOnce} from './style/expr.ts';
+export {compileExpr, compileFilter, compileProp, own, paintT, parseColor, pickImage, textOf, warnOnce} from './style/expr.ts';
 export {SPEC, LIGHT_PROPS, EASINGS, blend, isGeometrySource, mapTranslate, screenTranslate, tileURL} from './style/style.ts';
 export {decodeElevation, sampleElevation} from './tiles/elevation.ts';
 export {decodePixels, imagePixels} from './tiles/exact-pixels.ts';

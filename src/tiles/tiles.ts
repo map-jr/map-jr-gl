@@ -372,7 +372,9 @@ export class TileBuilder {
      * tile that was loaded again, or a source with another `promoteId`, is decoded again.
      */
     private asked = new Map<string, Asked>();
-    /** Queries a tile's raw features (`queryURL` in query.ts, whose part loads on demand). The tile is fetched if it is not already at hand; it need not be on screen. */
+    /** (The filters of a question are compiled when it is answered: for the states of this map.) */
+    private find(queryTile: Parts['query']['queryTile'], data: TileLayers, q: TileQuery, boxes?: TileBoxes) { compileFor(this.states); geo.tile = [q.z, q.x, q.y]; return queryTile(data, q, this.states.f[q.source], boxes); }
+    /** Queries a tile's raw features (`queryURL` in engine-query.ts, whose part loads on demand). The tile is fetched if it is not already at hand; it need not be on screen. */
     async query(url: string, q: TileQuery): Promise<QueriedFeature[]> { return (await part('query')).queryURL.call(this, url, q); }
     /**
      * The decoder of a source: MapLibre Tiles (`encoding: 'mlt'`) are decoded by the part `mlt`, which loads when a tile of
