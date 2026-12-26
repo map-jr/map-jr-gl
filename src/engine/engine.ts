@@ -16,7 +16,7 @@ import type {QuerySet} from '../tiles/query.ts';
 import type {ElevationTile, FeatureStates, Hub, TileBackend, TileRequest} from '../tiles/tiles.ts';
 import {globeBuild, overlaps, type TileGL} from '../tiles/tile.ts';
 import {newPMCache} from '../tiles/tile-fetch.ts';
-import {isPartFailure, oncePerPart, part, type PartName} from './parts.ts';
+import {isPartFailure, oncePerPart, part, type PartName, type Parts} from './parts.ts';
 import {RARE_LAYERS, hasSpace} from './gl-names.ts';
 
 export interface CameraOptions {
@@ -992,14 +992,12 @@ export class Engine {
     private layerCode?: typeof import('./layers-more.ts');
     /** While that code loads: the layers of the style before, by id. One that gets a `*-layer-opacity` is drawn without it until then. */
     private plain?: Map<string, unknown>;
-    /** The parts that the style asked for: `true` while one loads and once it has loaded, and after a failure the JSON of what asked for it (see `needs`). */
+    /** The parts that the style asked for: `true` while one loads and once it has loaded, and after a failure the JSON of what asked for it (see `asksFor`). */
     private asks = new Map<PartName, string | true>();
     /** The code of space around the globe and above the horizon of Mercator (the part `space`, #4108, #4458), once a `sky` with space has asked for it. */
     private spaceCode?: typeof import('../geo/space.ts');
-    private spaceLoading = false;
     /** The code of the sky and of the fog (the part `sky`, #5190), once a style with a `sky` has asked for it. */
     private skyCode?: typeof import('./sky.ts');
-    private skyLoading = false;
     /** Whether the last frame lacks a sky, a fog or space whose code still loads: the map is not idle then. */
     private skyWaits = false;
     /**
@@ -1058,19 +1056,18 @@ export class Engine {
         return part('query');
     }
     /**
-     * Whether the style asks for a part now, for `use` (a value of the style, or nothing). A part that failed is asked for
-     * again when its use changes, and not with each change of the style (#5254).
+     * Loads a part when the style has a use for it (`use`: a value of the style, or nothing). `done` gets its code, or nothing when it failed.
+     * A part that failed is asked for again when its use changes, and not with each change of the style (#5254). Returns
+     * whether the part is asked for now.
      */
-    private needs(name: PartName, use: unknown) {
-        const before = this.asks.get(name);
-        if (before === true) return false;
-        if (!use) { this.asks.delete(name); return false; }
-        if (before === JSON.stringify(use)) return false;
+    private asksFor<K extends PartName>(name: K, use: unknown, done: (code?: Parts[K]) => void) {
+        const before = this.asks.get(name), text = JSON.stringify(use);
+        if (before !== true && !use) this.asks.delete(name);
+        if (before === true || !use || before === text) return false;
         this.asks.set(name, true);
+        part(name).then(done, (err: Error) => { this.asks.set(name, text); if (!this.lost) this.emit({type: 'error', message: String(err.message)}); done(); });
         return true;
     }
-    /** What a part that `needs` asked for does when it fails. */
-    private partFails(name: PartName, use: unknown) { return (err: Error) => { this.asks.set(name, JSON.stringify(use)); if (!this.lost) this.emit({type: 'error', message: String(err.message)}); }; }
     /** What the tile workers last got from `setStyle` and `setContours`: they get it again only when it changes. */
     private sentRules?: string;
     private sentContours?: string;
@@ -1193,32 +1190,16 @@ export class Engine {
         // The layer types whose code loads on demand: it is part of the first complete picture, as the sprite is (#2215).
         // When it arrives, the pictures of the 3D terrain that were drawn without these layers are stale.
         const rare = style.layers.filter(l => RARE_LAYERS.test(l.type) || Object.keys(l.paint ?? {}).some(k => /-layer-(opacity|blend)$/.test(k))).map(l => l.id).concat(Object.keys(style.sources).filter(name => style.sources[name].coordinates));
-        if (this.needs('layers', rare.length && rare)) {
-            this.spritePending++; this.plain = olds;
-            part('layers').then(m => { this.layerCode = m; this.plain = undefined; this.styleVersion++; }, this.partFails('layers', rare))
-                .finally(() => { this.spritePending--; this.invalidate(); });
-        }
+        if (this.asksFor('layers', rare.length && rare, m => { if (m) { this.layerCode = m; this.plain = undefined; this.styleVersion++; } this.spritePending--; this.invalidate(); })) { this.spritePending++; this.plain = olds; }
         // Space around the globe and above the horizon of Mercator: its code loads with the first style whose `sky` has
         // space (#4108, #4458). A map whose view shows no space is idle without it, as for the sky below (#5253). (A flat projection draws no sky.)
         const skyUse = !flatName(style.projection?.type) && style.sky;
-        if (this.needs('space', hasSpace(style.sky) && skyUse)) {
-            this.spaceLoading = true;
-            part('space').then(m => { this.spaceCode = m; }, this.partFails('space', skyUse))
-                .finally(() => { this.spaceLoading = false; if (this.skyWaits) this.invalidate(); });
-        }
+        this.asksFor('space', hasSpace(style.sky) && skyUse, m => { this.spaceCode = m; if (this.skyWaits) this.invalidate(); });
         // The sky and the fog: a map whose view shows neither is idle without this code (`skyShows`), so
         // it does not count as pending here (#5190).
-        if (this.needs('sky', skyUse)) {
-            this.skyLoading = true;
-            part('sky').then(m => { this.skyCode = m; }, this.partFails('sky', skyUse))
-                .finally(() => { this.skyLoading = false; if (this.skyWaits) this.invalidate(); });
-        }
+        this.asksFor('sky', skyUse, m => { this.skyCode = m; if (this.skyWaits) this.invalidate(); });
         // 3D terrain: its code starts to load with the style, in parallel with the first elevation tiles (#1849).
-        if (this.needs('dem', style.terrain)) {
-            this.terrainFailed = false;
-            const fails = this.partFails('dem', style.terrain);
-            part('dem').then(m => { if (!this.lost) { this.terrainPart = m; this.invalidate(); } }, err => { this.terrainFailed = true; fails(err); if (!this.lost) this.invalidate(); });
-        }
+        if (this.asksFor('dem', style.terrain, m => { this.terrainFailed = !m; if (!this.lost) { this.terrainPart = m; this.invalidate(); } })) this.terrainFailed = false;
         if (reload) {
             // The parts of the tile code that the style needs start to load before the first tile asks for one (#79).
             const parts = partsFor(style).filter(n => !this.partsSent.has(n));
@@ -3305,12 +3286,13 @@ export class Engine {
         const sky = globeScene && this.globeName !== 'globe' ? undefined : this.style.sky;
         // The parts `sky` and `space` that this view needs and that still load. The camera of a globe sees the sky and the fog only
         // below 1000 km (1.157 radii from the center), and the fog needs a pitch above 60.
-        if (sky && (this.skyLoading || this.spaceLoading)) {
+        const loads = (name: PartName, code: unknown) => !code && this.asks.get(name) === true, skyLoads = loads('sky', this.skyCode), spaceLoads = loads('space', this.spaceCode);
+        if (sky && (skyLoads || spaceLoads)) {
             const low = !globeScene || globeScene.t < 1 || Math.hypot(...globeScene.cam) < 1.16, space = hasSpace(sky), shows = (low || space) && skyShows(tr, globeScene);
-            this.skyWaits = this.skyLoading && (shows || low && tr.pitch > 60) || this.spaceLoading && space && shows;
+            this.skyWaits = skyLoads && (shows || low && tr.pitch > 60) || spaceLoads && space && shows;
         } else this.skyWaits = false;
         if (!hold) this.fenceUp();
-        const behind = hold || this.renderer.render({live, anim: this.anim, tr, layers: this.layers, items, labels, gridTiles, atlas: this.atlas, clock: clockAt, icon: this.pattern, light: this.light.p, sky, moving: settling, glide: settling || followed, globe: globeScene, layerCode: this.layerCode, plain: this.plain, spaceCode: this.spaceCode, skyCode: this.skyCode, skyWaits: this.skyWaits && this.skyLoading,
+        const behind = hold || this.renderer.render({live, anim: this.anim, tr, layers: this.layers, items, labels, gridTiles, atlas: this.atlas, clock: clockAt, icon: this.pattern, light: this.light.p, sky, moving: settling, glide: settling || followed, globe: globeScene, layerCode: this.layerCode, plain: this.plain, spaceCode: this.spaceCode, skyCode: this.skyCode, skyWaits: this.skyWaits && skyLoads,
             // (Past the time limit and still unplaced: draw the ground flat, with its draped layers, rather than raise
             // terrain around a camera in the wrong place; #2589.)
             terrain: ground ? {exaggeration: unplaced ? 0 : this.exaggeration, tiles: ground, dem: this.demRef, code: this.terrainCode!, noSkirt: this.noSkirt} : undefined});
