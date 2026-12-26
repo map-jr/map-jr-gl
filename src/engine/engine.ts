@@ -450,8 +450,12 @@ export const skyShows = (tr: Transform, g: Scene['globe']) => [0, 1, 2, 3].some(
 
 export class Engine {
     tr = new Transform();
-    /** See `tallest` of the transform. */
-    private tallest = 0;
+    /** The buildings of the last frame, for `nearestWall` of the transform, or null when a custom layer can draw at any place. */
+    private walls: {id: TileID; tops: Float32Array; height: number; pad: number}[] | null = [];
+    /** See `nearest` of the transform. (Below zoom 12 the globe bends the places of the tiles.) */
+    private nearestWall(tr: Transform) {
+        return !this.walls || tr.globeness && tr.zoom < 12 ? 0 : this.walls.reduce((a, w) => tr.nearestWall(w.id, w.tops, w.height, w.pad, a), Infinity);
+    }
     private renderer: GLRenderer;
     private atlas: GlyphAtlas;
     private style!: ResolvedStyle;
@@ -2797,7 +2801,7 @@ export class Engine {
         this.flushUploads(this.wentIdle && (cameraAnimating || began - this.cameraMovedAt < 200));
         this.moveCorners();
 
-        tr.tallest = this.tallest;
+        tr.nearest = this.nearestWall(tr);
         const items = new Map<string, RenderItem<GLTile>[]>(), all: RenderItem<GLTile>[] = [];
         let complete = true, unbuilt = false; const loading = new Set<string>();
         // (3D terrain: the center has an elevation tile and takes its height in the next frame; see `centreGiven` below.)
@@ -3131,17 +3135,14 @@ export class Engine {
             items.set(source, list);
             all.push(...list);
         }
-        // The height of the tallest building decides on the near plane (`nearPlane`, #5494). The matrices of this frame have that of the
-        // frame before, so another height is for the next frame.
-        const tallest = this.layers.reduce((a, l) => !l.visible || tr.zoom < l.minzoom || tr.zoom >= l.maxzoom ? a : l.type === 'custom' ? Infinity
-            : l.type === 'fill-extrusion' ? Math.max(a, l.p.height.dd ? 0 : l.p.height.eval(tr.zoom), ...(items.get(l.source!) ?? []).map(it => it.tile.top ?? 0)) : a, 0);
-        if (tallest !== this.tallest) {
-            const near = tr.nearPlane();
-            tr.tallest = tallest;
-            if (tr.nearPlane() !== near) complete = false, this.repaint();
-            tr.tallest = this.tallest;
-            this.tallest = tallest;
-        }
+        // The nearest building decides on the near plane (`nearPlane`, #5494). The matrices of this frame were made with the tiles of the
+        // frame before, so when these tiles give another plane, it is for the next frame.
+        this.walls = this.layers.some(l => l.visible && l.type === 'custom') ? null : this.layers.flatMap(l => l.type !== 'fill-extrusion' || !l.visible || tr.zoom < l.minzoom || tr.zoom >= l.maxzoom ? [] :
+            (items.get(l.source!) ?? []).flatMap(it => this.renderer.topsOf(it, l.id).map(tops => ({id: it.id, tops, height: l.p.height.dd ? 0 : l.p.height.eval(tr.zoom), pad: Math.hypot(...l.p.translate.eval(tr.zoom) as [number, number])}))));
+        const near = tr.nearPlane(), nearest = tr.nearest;
+        tr.nearest = this.nearestWall(tr);
+        if (tr.nearPlane() !== near) complete = false, this.repaint();
+        tr.nearest = nearest;
         // A source with `preload: true` that no visible layer draws has the tiles of the view and their overview, built
         // for each of its layers, so that a layer that the page shows or adds later draws at once (#4862). At most
         // PRELOAD_TILES of each source, the nearest to the center first. Its requests start in the frame after the one in

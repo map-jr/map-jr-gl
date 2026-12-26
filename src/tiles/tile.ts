@@ -251,7 +251,7 @@ export interface TileIR { layers: Record<string, Batch>; labels: Record<string, 
 
 export type GLBatch = {/** See `Batch.pats` and `Batch.dash`. */ pats?: string[]; /** See `Batch.pi`, for each vertex (fills, lines and extrusions). */ pi?: Uint8Array; dash?: number[]; /** See `cellsOf`. */ cells?: Float32Array; /** See `Batch.color1`, for each vertex. */ color1?: Uint8Array} & (
     | {type: 'fill'; /** A fill that was cut for the globe: how many indices end at the sides of the tile. The rest is the strip past them (see `cutFill`). */ grid?: number; /** Whole tile units, or floats where a GeoJSON polygon has halves of a unit. */ pos: Int16Array | Float32Array; idx: Uint32Array; color?: Uint8Array; /** See `Batch.opacity`, for each vertex. */ opacity?: Uint8Array; /** Polygon edges as vertex index pairs, drawn as one-pixel antialiased lines. */ edges?: Uint32Array; /** See `Batch.edge` and `Batch.edge1`: for each vertex. */ edge?: Uint8Array; edge1?: Uint8Array}
-    | {type: 'extrusion'; /** The height of the tallest building in meters. */ top?: number; /** Whole tile units, or floats (see the end of `tessellateExtrusion`). */ pos: Int16Array | Float32Array; /** Two numbers a vertex: its height in meters, and what it is (see `WALL_OTHER`). */ v: Float32Array; /** The walls, which `toGL` makes a batch of their own. */ walls?: {batch: GLBatch; groups?: Groups}; /** A batch of walls: how many it has, and their numbers (see `WALL`). */ n?: number; w?: Int16Array; idx: Uint32Array; /** fill-extrusion-roof-shape, four numbers a vertex: the part of the roof height at the vertex (0 at the eaves, 1 at the top; below 0 where the vertex keeps its height), the roof height (see `tessellateExtrusion`), and the normal of a roof face at a roof height of 1 m (see `RoofMesh` of roof-shapes.ts). */ rs?: Float32Array; color?: Uint8Array; /** Distance along the ring per vertex, for a pattern. */ ed?: Float32Array; /** See `Batch.lift`. */ lift?: boolean; /** See `Batch.roof`, for each vertex (the walls ignore it). */ roof?: Uint8Array; /** The centroid of each vertex's polygon, in tile units: on 3D terrain the ground under it lifts the polygon. */ c: Int16Array}
+    | {type: 'extrusion'; /** See `TOPS`. */ tops?: Float32Array; /** Whole tile units, or floats (see the end of `tessellateExtrusion`). */ pos: Int16Array | Float32Array; /** Two numbers a vertex: its height in meters, and what it is (see `WALL_OTHER`). */ v: Float32Array; /** The walls, which `toGL` makes a batch of their own. */ walls?: {batch: GLBatch; groups?: Groups}; /** A batch of walls: how many it has, and their numbers (see `WALL`). */ n?: number; w?: Int16Array; idx: Uint32Array; /** fill-extrusion-roof-shape, four numbers a vertex: the part of the roof height at the vertex (0 at the eaves, 1 at the top; below 0 where the vertex keeps its height), the roof height (see `tessellateExtrusion`), and the normal of a roof face at a roof height of 1 m (see `RoofMesh` of roof-shapes.ts). */ rs?: Float32Array; color?: Uint8Array; /** Distance along the ring per vertex, for a pattern. */ ed?: Float32Array; /** See `Batch.lift`. */ lift?: boolean; /** See `Batch.roof`, for each vertex (the walls ignore it). */ roof?: Uint8Array; /** The centroid of each vertex's polygon, in tile units: on 3D terrain the ground under it lifts the polygon. */ c: Int16Array}
     | {type: 'line'; /** Packed vertices, LINE_VERTEX bytes each: see tessellateLine. */ v: Uint8Array; /** The vertices are LINE_THIN bytes each. */ thin?: boolean; idx: Uint32Array; /**
      * Lines with dashes and a `line-offset`: how much longer the moved line is than the line itself up to each vertex, for each
      * unit of the offset, as `a_offset_distance` of MapLibre GL JS. The moved line is shorter on the inside of a corner and
@@ -1176,6 +1176,11 @@ const wallTexture = (a: Int16Array, n: number) => { const out = new Int16Array((
  * the light. With `globe`, the roof is cut as a fill is (without the caps at the poles) and each wall is cut where its
  * edge crosses a line of the grid, as MapLibre GL JS does, so that both follow the sphere.
  */
+/**
+ * How many cells a tile has on a side for `tops` of its buildings: the height in meters of the tallest one in each cell. One more
+ * row of cells on each side has what reaches past the tile. The near plane is in front of the nearest of these cells (`nearestWall`).
+ */
+export const TOPS = 32;
 function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBatch | null {
     // (The geometry is in halves of a tile unit, as exact as in MapLibre GL JS, whose GeoJSON tiles are 8192 units wide:
     // a rounding to whole units moves an edge by up to 1/16 of a pixel and can leave a row of pixels out (#1803). The
@@ -1189,6 +1194,7 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
     // (A plain wall is one record of a texture, and not four vertices and six indices. The other walls keep their vertices.
     // Each device has textures of 2048 rows, so a tile with more points than fit there keeps its vertices too.)
     const plain = !globe && !b.shape && !b.ed && !b.smooth && points <= WALL_ROW * 2048, wi = new Int16Array(plain ? points * WALL : 0), wf = new Float32Array(wi.buffer), wallFeats = new Uint32Array(plain ? points : 0), wallGroups: Groups | undefined = plain && groups ? {a: new Float64Array(0), n: 0} : undefined;
+    const tops = new Float32Array((TOPS + 2) ** 2), cellOf = (v: number) => Math.min(TOPS + 1, Math.max(0, Math.floor(v * TOPS / EXTENT) + 1));
     let walls = 0;
     const each = plain ? 1 : 5;
     let pos = new Float32Array(points * 2 * each), v = new Float32Array(points * 2 * each), idx = new Uint32Array(points * (plain ? 3 : 9)), feats = new Uint32Array(points * each), ed = new Float32Array(b.ed ? points * 5 : 0), c = new Int16Array(points * 2 * each);
@@ -1219,6 +1225,10 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
         // (The box has the holes too: in a polygon that is not valid a hole can lie outside the outer ring.)
         if (groups) group(groups, used, coords, 0, p1 - p0, 1, Math.max(top, bottom));
         if (wallGroups) group(wallGroups, walls * 6, coords, 0, p1 - p0, 1, Math.max(top, bottom));
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (let i = 0; i < (p1 - p0) * 2; i += 2) { const x = coords[i], y = coords[i + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+        const high = Math.max(top, bottom);
+        for (let y = cellOf(y0); y <= cellOf(y1); y++) for (let x = cellOf(x0), o = y * (TOPS + 2); x <= cellOf(x1); x++) if (high > tops[o + x]) tops[o + x] = high;
         const firstWall = walls;
         // On 3D terrain, MapLibre GL JS lifts each polygon by the ground at its centroid (the mean of its points,
         // without the closing point of a ring), so the roof stays flat and every part of a MultiPolygon has its own.
@@ -1328,8 +1338,7 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
         const bytes = new Uint8Array(wi.buffer), {color, color1 = color} = b;
         for (let i = 0; i < walls; i++) for (let k = 0, o = i * WALL * 2 + 20, q = wallFeats[i] * 4; k < 4; k++) { bytes[o + k] = color ? color[q + k] : 255; bytes[o + 4 + k] = color1 ? color1[q + k] : 255; }
     }
-    const highest = b.height!.reduce((a, h) => Math.max(a, h), 0);
-    return {type: 'extrusion', top: highest, pos: whole, v: v.slice(0, count * 2), idx: idx.slice(0, used), color: perVertex(b.color, feats.subarray(0, count), featEnds.length), color1: perVertex(b.color1, feats.subarray(0, count), featEnds.length), ed: b.ed ? ed.slice(0, count) : undefined, pi: perVertex(b.pi, feats.subarray(0, count), featEnds.length), roof: perVertex(b.roof, feats.subarray(0, count), featEnds.length), rs: shapes ? rs.slice(0, count * 4) : undefined, c: c.slice(0, count * 2), lift: b.lift, ...walls && {walls: {groups: wallGroups, batch: {type: 'extrusion', top: highest, n: walls, w: wallTexture(wi, walls), pos: new Int16Array(0), v: new Float32Array(0), c: new Int16Array(0), idx: new Uint32Array(0), lift: b.lift} as GLBatch}}};
+    return {type: 'extrusion', tops, pos: whole, v: v.slice(0, count * 2), idx: idx.slice(0, used), color: perVertex(b.color, feats.subarray(0, count), featEnds.length), color1: perVertex(b.color1, feats.subarray(0, count), featEnds.length), ed: b.ed ? ed.slice(0, count) : undefined, pi: perVertex(b.pi, feats.subarray(0, count), featEnds.length), roof: perVertex(b.roof, feats.subarray(0, count), featEnds.length), rs: shapes ? rs.slice(0, count * 4) : undefined, c: c.slice(0, count * 2), lift: b.lift, ...walls && {walls: {groups: wallGroups, batch: {type: 'extrusion', n: walls, w: wallTexture(wi, walls), pos: new Int16Array(0), v: new Float32Array(0), c: new Int16Array(0), idx: new Uint32Array(0), lift: b.lift} as GLBatch}}};
 }
 
 const ARC_STEP = Math.PI / 5;

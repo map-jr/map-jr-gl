@@ -22,7 +22,7 @@ test('toGL: the buffers of the fills and extrusions of a tile are the ones of ma
     const hash = createHash('sha256');
     let buffers = 0;
     const walk = (o: Record<string, unknown>) => {
-        for (const k of Object.keys(o)) {
+        for (const k of Object.keys(o)) if (k !== 'tops') { // (`tops`, the heights of the buildings, came with #5494.)
             const v = o[k];
             if (ArrayBuffer.isView(v)) { buffers++; hash.update(new Uint8Array(v.buffer, v.byteOffset, v.byteLength)); }
             else if (v && typeof v === 'object' && !Array.isArray(v)) walk(v as Record<string, unknown>);
