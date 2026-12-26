@@ -4059,8 +4059,13 @@ export class Map {
         this.viewWatch?.disconnect();
         for (const fn of this.cleanup) fn();
         this.syncVideos();
+        // (Safari keeps the buffers of a canvas after its context is lost, until it collects the canvas: a small canvas has small ones, #5510.
+        // The canvas then gets its size back, which a page can read, and which makes no buffers for a lost context.)
+        const c = this.canvas, {width, height} = c, main = this.renderer === 'main';
+        if (main) c.width = c.height = 1;
         // The engine frees the memory of the GPU first. A worker is stopped a moment later, so that it gets the message.
         if (this.ready) this.send({type: 'destroy'});
+        if (main) { c.width = width; c.height = height; }
         const workers = this.workers;
         setTimeout(() => { for (const w of workers) w.terminate(); }, 100);
         this.canvas.remove();
