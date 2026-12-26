@@ -10644,7 +10644,7 @@ for (const renderer of ['worker', 'main']) {
     await page.close();
 }
 // The page script loads the files of the engine for the main thread early only from the published files: a bundler can give its files names
-// that start with the published ones.
+// that start with the published ones. And a policy with a nonce refuses none of these files.
 {
     const page = await browser.newPage(), missing = [], refused = [];
     try {
@@ -10663,7 +10663,7 @@ for (const renderer of ['worker', 'main']) {
             links.push(await page.evaluate(async lib => { await window.make(lib); await new Promise(r => setTimeout(r, 300)); return document.querySelectorAll('link[rel=modulepreload]').length; }, lib));
             refused.push(...await page.evaluate(() => window.refused));
         }
-        check('the files of the main-thread engine load early from the published files only', !missing.length && links[0] === 0 && links[1] > 3, JSON.stringify({missing, refused, links}));
+        check('the files of the main-thread engine load early from the published files only, and a policy with a nonce refuses none', !missing.length && !refused.length && links[0] === 0 && links[1] > 3, JSON.stringify({missing, refused, links}));
     } catch (e) { check('the early load of the engine files: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }

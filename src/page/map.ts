@@ -651,9 +651,9 @@ export class Map {
         // once the style and the workers are ready (#325). A map that cannot start the worker renderer loads the chunk as
         // soon as it knows that. (`startMainEngine` imports the same module again: the browser fetches it once.)
         // (The browser would find the files that the chunk imports only when the chunk is there, which is one more wait for the server
-        // before the first tile. A bundler puts files of its own in their place, so this is only for the published files, by their exact name.)
+        // before the first tile. A bundler puts files of its own in their place, so this is only for the published files, by their exact name. A policy with a nonce refuses a link without it.)
         const preload = () => {
-            if (import.meta.url.endsWith('/' + engineFiles[0])) for (const file of engineFiles.splice(0).slice(1)) document.head.append(Object.assign(document.createElement('link'), {rel: 'modulepreload', href: import.meta.url.replace(/[^/]+$/, file)}));
+            if (import.meta.url.endsWith('/' + engineFiles[0])) for (const file of engineFiles.splice(0).slice(1)) document.head.append(Object.assign(document.createElement('link'), {rel: 'modulepreload', nonce: document.querySelector<HTMLElement>('script[nonce]')?.nonce ?? '', href: import.meta.url.replace(/[^/]+$/, file)}));
             import('../engine/engine-entry.ts').catch(() => {});
         };
         // (Set once the tile workers or the engine worker failed: the map then runs on this thread.)
