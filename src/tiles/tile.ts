@@ -575,7 +575,8 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             // (The heights of the points of a line or a circle, once a feature has them: see `Geom.heights`.)
             let hts: number[] | null = null;
             // A line with a gradient takes its color from the ramp, so only the opacity of each feature counts (see `tessellateLine`).
-            const ramp = line && !!L.ramp, ddColor = ramp ? p.opacity.dd : p.color.dd || p.opacity.dd;
+            // (So does a line with a `line-pattern`, whose image has its own colors (#5538). `progress` is for a gradient alone.)
+            const ramp = line && !!(L.ramp || names || p.pattern.eval(zs)), ddColor = ramp ? p.opacity.dd : p.color.dd || p.opacity.dd;
             // A fill-pattern that is not a distance field ignores fill-color, so it needs the opacity of each feature alone (see `Batch.opacity`).
             const ddOpacity = L.type === 'fill' && ddColor && !!(names || p.pattern.zoom || p.pattern.eval(zs)), opacity: number[] = [];
             const ddEdge = L.type === 'fill' && (p.outline.dd || L.outlined && p.opacity.dd && p.outline.eval(zs)[3] > 0), edge: number[] = [];
@@ -602,7 +603,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             const ddRoof = extrude && !!L.roofed && p.roof.dd, roofColors: number[] = [];
             let grows = false;
             const most = [0, 0, 0];
-            const progress: number[] | null = ramp ? [] : null, caps: number[] | null = line && p.cap.dd ? [] : null, joins: number[] | null = line && p.join.dd ? [] : null;
+            const progress: number[] | null = line && L.ramp ? [] : null, caps: number[] | null = line && p.cap.dd ? [] : null, joins: number[] | null = line && p.join.dd ? [] : null;
             const scalarProp = line ? p.width : heat ? p.weight : L.type === 'circle' ? p.radius : null;
             // fill-extrusion-rounded-corner-distance and fill-rounded-corner-distance, in units of the tile.
             const round = (extrude || L.type === 'fill') && corners.code && geo.tile ? corners.code.units(p.round.eval(zs), geo.tile) : 0;
