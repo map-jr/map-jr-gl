@@ -379,6 +379,8 @@ export class Map {
     /** The `idle` of the engine that waits for them, and the end of that wait, 10 s after the first `idle` that it held (`null`: that time is over, and no `idle` has fired since). */
     private idleLater?: EngineEvent;
     private imageDeadline?: ReturnType<typeof setTimeout> | null;
+    /** Whether an image of `firstDrawings` still counts: no other one has its name, and the 10 s of `holdsForImages` are not over. */
+    private awaitsImages() { return this.imageDeadline !== null && [...this.firstDrawings].some(([name, {turn}]) => this.imageTurns.get(name) === turn); }
     /**
      * Whether the report `e` waits for the first drawing of an image; it is then run again by `idleAgain` (#4980). A new
      * engine (a restart, a fall back) draws each image for the first time again. A later change of the image does not count
@@ -388,7 +390,7 @@ export class Map {
      * reports, when commands follow each other.
      */
     private holdsForImages(e: EngineEvent) {
-        if (this.imageDeadline !== null) for (const [name, {turn}] of this.firstDrawings) if (this.imageTurns.get(name) === turn) {
+        if (this.awaitsImages()) {
             this.idleLater = e;
             this.imageDeadline ??= setTimeout(() => { this.imageDeadline = null; this.firstDrawings.clear(); this.idleAgain(); }, 10000);
             return true;
@@ -1760,13 +1762,15 @@ export class Map {
             // (A video or canvas source that plays keeps the map from `idle`: the image then shows the frame of the moment,
             // also when the source starts to play while the image waits.)
             const playing = () => !!this.videos && this.videos.playing();
-            if (this.loaded() || playing()) return shoot();
+            const images = this.awaitsImages();
+            if (this.loaded() && !images || playing()) return shoot();
             const done = () => {
                 this.off('idle', done); this.off('render', check);
                 // (After the other listeners of this `idle`: the repaint of `shoot` makes `loaded()` false; #1454.)
                 queueMicrotask(shoot);
             }, check = () => { if (playing()) done(); };
             this.on('idle', done); this.on('render', check);
+            if (images && this.loaded()) this.triggerRepaint(); // (the engine has nothing to do while the image loads: this brings the `idle` that waits for it, #5570)
         }).finally(() => this._wait(-1));
     }
     /** @internal For shot.ts: the style, and what calls have set, as copies that a later change of the map does not reach. */

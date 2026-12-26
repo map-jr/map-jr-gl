@@ -505,8 +505,8 @@ for (const renderer of renderers) {
             const h = window.t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}]}, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false,
                 onError: e => { errors.push(String(e.error?.message ?? e.message ?? e)); }, data: {pin: {type: 'Point', coordinates: [0, 0]}}, images: {pin: icon('#0000ff')}, layers: [{id: 'pin', type: 'symbol', source: 'pin', layout: {'icon-image': 'pin', 'icon-allow-overlap': true}}]});
             const within = p => Promise.race([p.then(() => true), new Promise(r => setTimeout(() => r(false), 20000))]);
-            const color = async () => {
-                const c = document.createElement('canvas').getContext('2d', {willReadFrequently: true}), b = await createImageBitmap(await h.toBlob());
+            const color = async drawn => {
+                const c = document.createElement('canvas').getContext('2d', {willReadFrequently: true}), b = drawn ?? await createImageBitmap(await h.toBlob());
                 c.canvas.width = b.width; c.canvas.height = b.height; c.drawImage(b, 0, 0);
                 return '#' + [...c.getImageData(b.width >> 1, b.height >> 1, 1, 1).data.slice(0, 3)].map(v => v.toString(16).padStart(2, '0')).join('');
             };
@@ -517,7 +517,9 @@ for (const renderer of renderers) {
                 h.patch({images: {pin: icon('#ff00ff')}});
                 const idle = within(h.once('idle')).then(came => came && read);
                 await new Promise(r => setTimeout(r, 100));
-                out.reading = !read && await color();
+                // (Read from the canvas in a frame: toBlob() waits for the new image, #5570.)
+                const drawn = await new Promise(r => { const off = h.listen('render', () => { off(); r(createImageBitmap(el.querySelector('canvas'))); }); h._map.triggerRepaint(); });
+                out.reading = !read && await color(drawn);
                 out.idle = await idle; out.after = await color();
                 h.patch({images: {pin: '/no-such-image.png'}});
                 out.failed = await within(h.once('idle')) && await color(); out.errors = errors.length;
@@ -579,6 +581,22 @@ for (const renderer of renderers) {
         }).catch(e => ({error: String(e)}));
         check(`[${renderer}] idle waits for a changed image that is given by URL, and for the last one of two (#5531)`,
             JSON.stringify(byURL) === '{"changed":[1,"#ff00ff"],"twice":[3,"#ff0000"],"errors":[]}', JSON.stringify(byURL));
+
+        // #5570: toBlob() in the task that changes an SVG image has the new image. (The browser takes 60 ms to read it here.)
+        const sameTask = await page.evaluate(async () => {
+            const t = window.t, m = await t.iconMap(t.svgIcon('#0000ff')), decode = HTMLImageElement.prototype.decode, wrong = [];
+            HTMLImageElement.prototype.decode = async function () { await m.wait(60); await decode.call(this); };
+            try {
+                for (let i = 0; i < 10; i++) {
+                    const color = i % 2 ? '#0000ff' : '#ff00ff';
+                    m.h.patch({images: {pin: t.svgIcon(color)}});
+                    const got = await m.shot();
+                    if (got !== color) wrong.push([i, got]);
+                }
+                return wrong;
+            } finally { HTMLImageElement.prototype.decode = decode; m.end(); }
+        }).catch(e => [String(e)]);
+        check(`[${renderer}] toBlob() in the task that changes an SVG image has the new image, in each of 10 runs (#5570)`, sameTask.length === 0, JSON.stringify(sameTask));
 
         // 1b2. A map in a `display: none` container fires `load` and `idle`, as in MapLibre GL JS, and `display: block`
         // later draws it and fires `idle` again (#964).
