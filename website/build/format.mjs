@@ -230,12 +230,15 @@ export async function prettierFormat(code, language, width) {
 // The tokens that no formatter can break: a string, a quoted attribute, a URL, or a regular expression.
 const tokenPattern = /'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`[^`]*`|https?:\/\/\S+|\/(?:[^/\\\n]|\\.)+\/[dgimsuy]*/g;
 
+/** A line that is one HTML attribute with a URL, as Prettier writes it. */
+export const urlAttribute = /^\s*[\w-]+="https?:[^"\s]*"$/;
+
 // Why a line of a form is too long for `width`, or undefined when it fits or when its overflow comes from one token
 // that no formatter can break (#1250). On the desktop form (`strict`), such a token is accepted only when it is itself
-// longer than the width.
+// longer than the width, or when the line is one attribute with a URL, which has nothing left to shorten (#5526).
 export function overflowOf(line, width, strict = false) {
     if (line.length <= width) return undefined;
     const longest = Math.max(0, ...[...line.matchAll(tokenPattern)].map(match => match[0].length));
-    if (strict ? longest > width : longest && line.length - longest <= width) return undefined;
+    if (strict ? longest > width || urlAttribute.test(line) : longest && line.length - longest <= width) return undefined;
     return `a line of ${line.length} columns, more than ${width}`;
 }

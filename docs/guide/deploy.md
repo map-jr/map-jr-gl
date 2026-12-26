@@ -70,6 +70,22 @@ const map = new Map({
 });
 ```
 
+The first map appears sooner when the browser loads the files of `map-jr-gl.js` at the same time. For that, add these optional
+links to the `<head>` of the page:
+
+```html
+<link
+  rel="modulepreload"
+  href="https://unpkg.com/@map-jr/map-jr-gl@0.17.0/dist/map-jr-gl-host-DCVZreQx.js"
+/>
+<link
+  rel="modulepreload"
+  href="https://unpkg.com/@map-jr/map-jr-gl@0.17.0/dist/map-jr-gl-map-DzmMqOpv.js"
+/>
+```
+
+The names of these files change with each version.
+
 To serve these files yourself, copy the folder `node_modules/@map-jr/map-jr-gl/dist` to your server and import the file
 from there. Keep all files of the folder together, because the map loads some of them only when it needs them.
 
@@ -162,6 +178,14 @@ folder with any web server.
   "
 />
 <title>Our office</title>
+<link
+  rel="modulepreload"
+  href="https://unpkg.com/@map-jr/map-jr-gl@0.17.0/dist/map-jr-gl-host-DCVZreQx.js"
+/>
+<link
+  rel="modulepreload"
+  href="https://unpkg.com/@map-jr/map-jr-gl@0.17.0/dist/map-jr-gl-map-DzmMqOpv.js"
+/>
 <link rel="stylesheet" href="style.css" />
 <div id="map"></div>
 <p>Our office is at 1 Center Street, New York.</p>
