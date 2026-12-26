@@ -297,6 +297,26 @@ export default async function besideMapLibre({page, mode}) {
         check(`[${mode}] maplibre-compat: once() from a listener of the same type runs for each event, after the listeners of on() (#5484)`, same(r, r.maplibre[0]?.split(',').filter(n => n === 'once').length === 4), JSON.stringify(r));
     }
 
+    // #5563: `metadata` of a layer keeps its functions, and one that refers to itself adds the layer.
+    {
+        const r = await beside(page, mode, async ({ready, wait}) => {
+            const m = await ready(), errors = [], metadata = {fn: () => 7}, own = {n: 1, fn: () => 8}, paint = {'background-opacity': 0.5};
+            own.own = own;
+            // (MapLibre GL JS cannot send a function to its workers, and rejects a promise that no code can catch.)
+            const quiet = e => e.preventDefault();
+            addEventListener('unhandledrejection', quiet);
+            m.on('error', e => errors.push(e.error.message));
+            m.addLayer({id: 'a', type: 'background', metadata, paint}); m.addLayer({id: 'b', type: 'background', metadata: own, paint});
+            paint['background-opacity'] = 1;
+            await wait(200);
+            m.setPaintProperty('b', 'background-opacity', 0.25);
+            await wait(200);
+            removeEventListener('unhandledrejection', quiet);
+            return [errors, m.getLayer('a').metadata?.fn?.(), m.getLayer('b')?.metadata.own.own.n, m.getPaintProperty('a', 'background-opacity'), m.getPaintProperty('b', 'background-opacity'), m.getLayersOrder()];
+        });
+        check(`[${mode}] maplibre-compat: addLayer keeps a function in metadata, and takes metadata that refers to itself (#5563)`, same(r, r.maplibre[1] === 7), JSON.stringify(r));
+    }
+
     // #5485: a layer can be an instance of a class with getters, or inherit its fields.
     {
         const r = await beside(page, mode, async ({ready}) => {
