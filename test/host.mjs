@@ -1062,6 +1062,76 @@ for (const renderer of renderers) {
         }, renderer);
         check(`[${renderer}] a new padding and centerElevation during a moveTo or the move of a follow: it ends at its target with them, and nothing jumps (#5339)`,
             ['move', 'fly', 'bounds', 'follow'].every(k => { const m = padMoves[k]; return m.started && m.during && m.left === 300 && m.height === 5000 && m.reports > 1 && m.spread < 0.01 && (k === 'bounds' ? m.end.split(',')[2] === String(m.fit) : m.end === '10,45,7,50'); }), JSON.stringify(padMoves));
+        // A gesture or a jump that ends such a move (#5339). A new padding: the center, which is 3000 m high, moves east and not north
+        // to the ground behind it, and an arrow key moves it east alone too. A new height: the rest of it comes at once, and the camera stays where it is,
+        // so the places on the screen stay.
+        const cutMoves = await page.evaluate(async renderer => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), out = {};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:800px;height:600px;z-index:100'}));
+            const ends = {
+                stop: h => h._map.stop(), jump: h => h.moveTo({bearing: 0}),
+                // (A press and a move of 4 px to the left, which a drag needs.)
+                drag: h => { const c = h._map.getCanvas(); for (const [type, x] of [['down', 400], ['move', 396], ['move', 392]]) c.dispatchEvent(new PointerEvent('pointer' + type, {pointerId: 1, pointerType: 'mouse', button: type === 'down' ? 0 : -1, buttons: 1, clientX: x, clientY: 300, bubbles: true, cancelable: true})); },
+            };
+            for (const what of ['padding', 'height']) for (const end in ends) {
+                const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, centerElevation: what === 'height' ? 0 : 3000, initialView: {center: [10, 45], zoom: 12, pitch: 60}});
+                await t.idle(host);
+                const tr = () => host._map.tr, seen = () => [...tr().unproject(500, 300), ...tr().unproject(300, 500)];
+                host.moveTo({center: [10.0001, 45], duration: 60000});
+                await wait(100);
+                host.patch(what === 'height' ? {centerElevation: 3000} : {padding: {left: 200}});
+                for (let i = 0; i < 300 && !(what === 'height' ? tr().elevation > 100 : tr().padding[3] > 5); i++) await wait(20);
+                // (The last report of the camera before the end, in the same task.)
+                const before = {places: seen(), height: tr().elevation, left: tr().padding[3]};
+                let last = before;
+                const off = host.state.subscribe(s => s.view, () => { if (tr().elevation < 2999 || tr().padding[3] < 199 && what === 'padding') last = {places: seen(), height: tr().elevation, left: tr().padding[3]}; });
+                ends[end](host);
+                for (let i = 0; i < 300 && !(tr().elevation === 3000 && (what === 'height' || tr().padding[3] === 200)); i++) await wait(20);
+                off();
+                const places = seen(), shift = end === 'drag' ? 0.002 : 0.0002;
+                out[what + ' ' + end] = {during: last.height < 2900 || last.left < 190, height: tr().elevation, left: tr().padding[3], lat: +tr().lat.toFixed(5), moved: +Math.max(...places.map((v, i) => Math.abs(v - last.places[i]))).toFixed(5), limit: shift};
+                if (end === 'drag') host._map.getCanvas().dispatchEvent(new PointerEvent('pointerup', {pointerId: 1, pointerType: 'mouse', button: 0, buttons: 0, clientX: 392, clientY: 300, bubbles: true}));
+                if (what === 'padding' && end === 'stop') {
+                    await t.idle(host);
+                    const lng = tr().lng;
+                    host._map.getCanvas().dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true, cancelable: true}));
+                    for (let i = 0; i < 300 && !(tr().lng > lng + 0.01 && !host.state.get().moving); i++) await wait(20);
+                    out.key = {east: tr().lng > lng + 0.01, lat: +tr().lat.toFixed(5)};
+                }
+                host.destroy();
+            }
+            el.remove();
+            return out;
+        }, renderer);
+        check(`[${renderer}] a gesture or a jump ends a move with a new padding, or an arrow key: a center in the air goes east, and not north to the ground behind it (#5339)`,
+            ['stop', 'jump', 'drag'].every(k => { const m = cutMoves['padding ' + k]; return m.during && m.left === 200 && m.height === 3000 && Math.abs(m.lat - 45) < 1e-4; }) && cutMoves.key.east && Math.abs(cutMoves.key.lat - 45) < 1e-4, JSON.stringify(cutMoves));
+        check(`[${renderer}] a gesture or a jump ends a move with a new centerElevation: the center has the height, and the camera stays where it is (#5339)`,
+            ['stop', 'jump', 'drag'].every(k => { const m = cutMoves['height ' + k]; return m.during && m.height === 3000 && m.moved < m.limit; }), JSON.stringify(cutMoves));
+        // A gesture that pauses before its release (#5286): the engine is idle before the `moveend`, and `state.idle` is `true` again after it.
+        const pausedIdle = await page.evaluate(async renderer => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), out = {};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:100'}));
+            for (const kind of ['pan', 'rotate', 'tap and drag']) {
+                const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, initialView: {center: [10, 45], zoom: 9}});
+                await t.idle(host);
+                const button = kind === 'rotate' ? 2 : 0, pointerType = kind === 'tap and drag' ? 'touch' : 'mouse';
+                const send = (type, d) => host._map.getCanvas().dispatchEvent(new PointerEvent('pointer' + type, {pointerId: 1, pointerType, button: type === 'move' ? -1 : button, buttons: type === 'up' ? 0 : button || 1, clientX: kind === 'tap and drag' ? 200 : 200 + d, clientY: kind === 'tap and drag' ? 150 + d : 150, bubbles: true, cancelable: true}));
+                if (kind === 'tap and drag') { send('down', 0); send('up', 0); }
+                send('down', 0);
+                for (let d = 8; d <= 48; d += 8) { send('move', d); await wait(16); }
+                const moving = host.state.get().moving;
+                for (let i = 0; i < 250 && !host.state.get().idle; i++) await wait(20);
+                const held = host.state.get().idle;
+                send('up', 48);
+                const once = await Promise.race([wait(100).then(() => host.once('idle')).then(() => true), wait(5000).then(() => false)]);
+                out[kind] = {moving, held, once, idle: host.state.get().idle, end: !host.state.get().moving};
+                host.destroy();
+            }
+            el.remove();
+            return out;
+        }, renderer);
+        check(`[${renderer}] a pan, a rotation and a tap and drag that pause before the release: state.idle is true after them, and once('idle') resolves (#5286)`,
+            Object.values(pausedIdle).every(r => r.moving && r.held && r.once && r.idle && r.end), JSON.stringify(pausedIdle));
         // The engine has ended a fit and the page does not know yet (#5339): the page is busy across the end, and then the padding and
         // the height change in one patch. The first of the two commands does not take the new zoom of the fit from the second.
         const lateFit = await page.evaluate(async renderer => {
@@ -5067,6 +5137,24 @@ for (const renderer of renderers) {
         check(`[${renderer}] 3D terrain: with a moveTo in each frame up a slope, the center has the height of the ground and the camera stays above it (#5415)`,
             climb.start?.height === 1800 && climb.low > 300 && Math.abs(climb.end.height - climb.end.ground) < 25 && climb.end.zoom === 13.5, JSON.stringify(climb));
 
+        // A height of 0 is a height of its own too (#5339): the reports of the worker from before it do not put the ground's height back.
+        const heldAtSea = await page.evaluate(async ([renderer, make]) => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const {host, camera} = (0, eval)(make)(t, renderer, el, {});
+            try {
+                await t.idle(host);
+                const start = camera().height, seen = new Set(), jump = i => host.moveTo({center: [0.26 - i * 0.001, 0.04]});
+                const off = host.state.subscribe(s => s, () => seen.add(host._map.getCenterElevation()));
+                for (let i = 1; i <= 5; i++) { jump(i); await new Promise(requestAnimationFrame); }
+                seen.clear();
+                host.patch({centerElevation: 0});
+                for (let i = 6; i <= 30; i++) { jump(i); await new Promise(requestAnimationFrame); seen.add(host._map.getCenterElevation()); }
+                off();
+                return {start, seen: [...seen]};
+            } finally { host.destroy(); el.remove(); }
+        }, [renderer, slopeMap]).catch(e => ({error: String(e)}));
+        check(`[${renderer}] 3D terrain: centerElevation: 0 during a moveTo in each frame stays 0 (#5339)`, heldAtSea.start === 1800 && heldAtSea.seen.join() === '0', JSON.stringify(heldAtSea));
+
         const followedUp = await page.evaluate(async ([renderer, make]) => {
             const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'})), wait = ms => new Promise(r => setTimeout(r, ms));
             const van = i => ({van: {type: 'Feature', id: 'v', properties: {}, geometry: {type: 'Point', coordinates: [0.26 - i * 0.008, 0.04]}}});
@@ -7499,6 +7587,12 @@ for (const renderer of renderers) {
                 const host = lib.createMap(a, {style, attribution: false, onError: e => errors.push(e.message), plugins: [plugin(ctrl)]});
                 await Promise.race([host.once('load'), wait(8000)]);
                 const main = {loaded: host.state.get().loaded, renderer: host.state.get().renderer, same: !!gl && host._map.getCanvas().getContext('webgl2') === gl, errors};
+                // (After a lost context the map starts here again, and the plugin gets the context of the new canvas.)
+                const old = host._map.getCanvas(), back = new Promise(r => { host.listen('webglcontextrestored', () => r(true)); setTimeout(r, 15000, false); });
+                gl?.getExtension('WEBGL_lose_context').loseContext();
+                const again = {restored: await back, swapped: host._map.getCanvas() !== old};
+                try { again.context = !!host._map.getCanvas().getContext('webgl2'); } catch (e) { again.context = e.message; }
+                again.renderer = host._map.renderer;
                 host.destroy(); a.remove();
                 const m = new Map({container: b, style, attributionControl: false});
                 await new Promise(r => m.once('load', r));
@@ -7506,10 +7600,12 @@ for (const renderer of renderers) {
                 try { m.addControl(ctrl); } catch (e) { said = e.message; }
                 const compat = {renderer: m.renderer, said};
                 m.remove(); b.remove();
-                return {main, compat};
+                return {main, again, compat};
             });
             check(`[${renderer}] a plugin that takes the WebGL context of the canvas: the main API draws on the main thread with it (#5392)`,
                 context.main.loaded && context.main.renderer === 'main' && context.main.same && context.main.errors.length === 0, JSON.stringify(context.main));
+            check(`[${renderer}] a map that draws with the context of a plugin starts on the main thread again after a lost context (#5392)`,
+                context.again.restored && context.again.swapped && context.again.context === true && context.again.renderer === 'main', JSON.stringify(context.again));
             check(`[${renderer}] getContext() of the canvas of a map in a worker throws an error that names renderer: 'main' (#5392)`,
                 context.compat.renderer !== 'worker' || context.compat.said.startsWith('[map-jr-gl] E5392 ') && context.compat.said.includes("renderer: 'main'"), JSON.stringify(context.compat));
         }

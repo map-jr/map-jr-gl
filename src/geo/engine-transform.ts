@@ -193,7 +193,8 @@ export class EngineTransform extends Transform {
      * does not drift north or south.
      */
     panned(sx: number, sy: number): [number, number] {
-        if (!this.globeness) return this.unprojectFlat(this.cx + sx, this.cy + sy);
+        // (The plane of the center, as in MapLibre GL JS: with a center in the air the ground there is behind it, #5339.)
+        if (!this.globeness) { const [mx, my] = this.screenToMerc(this.cx + sx, this.cy + sy, 0); return this.toLngLat(mx, clamp(my, 0, 1)); }
         // A flat projection moves by the pixels of the gesture, as a drag does: the place under (cx + sx, cy + sy) comes to the center (#2976).
         if (this.flat) { const t = Object.assign(new EngineTransform(), this); this.globe!.drag(t, this.cx + sx, this.cy + sy, this.cx, this.cy); return [t.lng, t.lat]; }
         [sx, sy] = this.rolled(sx, sy, true);
@@ -204,12 +205,6 @@ export class EngineTransform extends Transform {
         const zoom0 = this.zoom + Math.log2(cos(this.lat)), t = clamp((7 - zoom0) / 4, 0, 1);
         const lngSpeed = 1 / cos(this.lat) + (1 / cos(Math.min(Math.abs(this.lat), 60)) - 1 / cos(this.lat)) * t;
         return [this.lng + east * perPx * lngSpeed, clamp(this.lat - south * perPx, -90, 90)];
-    }
-
-    /** Screen pixels to the position under them on the level plane through the map center (ignoring 3D terrain). */
-    unprojectFlat(px: number, py: number): [number, number] {
-        const [mx, my] = this.screenToMerc(px, py);
-        return this.toLngLat(mx, clamp(my, 0, 1));
     }
 
     /**
