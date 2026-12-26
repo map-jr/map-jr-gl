@@ -1816,10 +1816,12 @@ export class Map {
      * true from `movestart` on (#5321). The reports of the engine then fire no second start.
      */
     protected startAxes(c: Extract<Command, {type: 'ease'}>, begin: (on: () => void) => void) {
+        // (A flight zooms out on its way. As in MapLibre GL JS, one to the center and the zoom that the map has is an `easeTo`.)
         const {tr} = this, changes = (v: number | undefined, now: number) => v !== undefined && v !== now;
+        const [lng, lat] = c.center ? toLngLat(c.center) : [tr.lng, tr.lat], away = !!c.fly && (!!c.padding || Math.hypot(lng - tr.lng, lat - tr.lat) > 1e-9);
         begin(() => {
             const on = (axis: 'zooming' | 'rotating' | 'pitching' | 'rolling', type: string, moves: boolean) => { if (moves && !this[axis]) { this[axis] = true; this.starts.push(type); } };
-            on('zooming', 'zoomstart', !!c.fly || changes(c.zoom, tr.zoom));
+            on('zooming', 'zoomstart', away || changes(c.zoom, tr.zoom));
             on('rotating', 'rotatestart', changes(c.bearing, tr.bearing));
             on('pitching', 'pitchstart', changes(c.pitch, tr.pitch));
             on('rolling', 'rollstart', changes(c.roll, tr.roll));

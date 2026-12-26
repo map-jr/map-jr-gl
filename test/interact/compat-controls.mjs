@@ -71,7 +71,8 @@ export default async function compatControls({page, mode}) {
             await new Promise(r => { mlCss.onload = r; });
             const style = {version: 8, sources: {}, layers: []}, html = 'one<br>two<br>three', out = {};
             const box = () => document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
-            const height = el => el.querySelector('.maplibregl-popup-content').offsetHeight, line = el => getComputedStyle(el).lineHeight;
+            // (WebKit gives 1.4 times 12 px as 16.799999px.)
+            const height = el => el.querySelector('.maplibregl-popup-content').offsetHeight, line = el => `${+parseFloat(getComputedStyle(el).lineHeight).toFixed(3)}px`;
             const theirs = box(), t = new ml.Map({container: theirs, style, center: [0, 0], zoom: 2});
             new ml.Popup().setLngLat([0, 0]).setHTML(html).addTo(t);
             out.maplibre = height(theirs);

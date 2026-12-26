@@ -1963,11 +1963,12 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         if (target.easing) check(65321, target.easing);
         // (A jump with `preload` is an ease of 1 ms, which the engine holds until the tiles arrive; see `easeTo` of map.ts.)
         map.preloadMs = preload === true ? 1000 : typeof preload === 'number' && preload > 0 ? preload : undefined;
-        map._tell = name === 'moveTo';
+        const call = name !== 'follow';
+        map._tell = call;
         if (fly) map.flyTo({...view, duration, ...(fly === true ? {} : fly)}); else if (duration || map.preloadMs) map.easeTo({...view, duration: duration || 0}); else map.jumpTo(view);
         map._tell = false;
         if (map.animating()) justEnded = undefined; // (the end of the move before)
-        if (name === 'moveTo') map._ends(() => aim(target, name));
+        if (call) map._ends(() => aim(target, name));
         // (An animation is sent: the state says `moving` now, and not at the report of the engine, which can be late.)
         // (A jump, or an ease that reduced motion made a jump, is sent too: the state says `idle: false` from the call until the engine reports `idle`, #4538.)
         if (!map.animating()) { unearly(); if (alive && state.get().idle) state.set({idle: false}); } else if (!map.isMoving()) { early = true; state.set({moving: true, idle: false}); }
