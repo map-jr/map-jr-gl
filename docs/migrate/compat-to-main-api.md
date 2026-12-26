@@ -193,7 +193,7 @@ A position is always an array, `[lng, lat]`, and so is `lngLat` of an event.
 
 ## When to keep the compat entry
 
-Keep the compat entry for a map that uses a wrapper that imports `maplibre-gl`.
+Keep the compat entry when a wrapper in your app imports `maplibre-gl`.
 
 To change one layer of the style with the main API, see
 [Hide or change a layer of the style](../reference/description.md#hide-or-change-a-layer-of-the-style).

@@ -1,6 +1,6 @@
 # Size and speed
 
-Compared with MapLibre GL JS, Map Jr. GL downloads less than half as much code. With popups or HTML markers, it
+Compared with MapLibre GL JS, Map Jr. GL downloads about half as much code. With popups or HTML markers, it
 downloads about 80% as much. It shows a map in less than half the time. A map with 10,000 markers in a layer moves
 several times more smoothly.
 
@@ -16,7 +16,7 @@ Sizes in KB, compressed with gzip, next to MapLibre GL JS 6.23.1. The page scrip
 | Server renderer | 163.1 |  |  |
 <!-- sizes:end -->
 
-The components for Vue, React and Svelte add less than 5 KB. A few features load one more small file, such as 3D
+The components for Vue, React and Svelte add less than 6 KB. A few features load one more small file, such as 3D
 terrain, the globe and PMTiles.
 
 A popup, or a marker that is an HTML element, adds about 130 KB, because the map then draws on the main thread.
