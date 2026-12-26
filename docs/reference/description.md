@@ -77,7 +77,7 @@ map and create a new one.
 | Name | Type | Default | Description |
 |---|---|---|---|
 | [`renderer`](#renderer) | `Renderer \| null` | `'auto'` | The thread that renders the map. |
-| `fontFamily` | `string \| null` | `'"Noto Sans", "Helvetica Neue", Arial, sans-serif'` | The CSS font family for labels that have no glyph file and no web font, after the names of `text-font`. |
+| `fontFamily` | `string \| null` | `'sans-serif'` | The CSS font family for labels that have no glyph file and no web font, after the names of `text-font`. |
 | `antialias` | `boolean \| null` | `false` | Whether the canvas uses multisample antialiasing. |
 | [`attribution`](#attribution) | `false \| `[`AttributionOptions`](#attribution)` \| null` | | The options of the built-in attribution (`{compact, customAttribution}`), or `false` to hide it when the page shows the credits itself. |
 | [`hash`](#hash) | `boolean \| string \| null` | `false` | `true` keeps the view in the hash of the URL (`#zoom/lat/lng/bearing/pitch`), and a string keeps it in the parameter of that name. |

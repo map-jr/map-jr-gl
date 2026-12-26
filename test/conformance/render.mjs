@@ -24,7 +24,7 @@ import {pathToFileURL} from 'node:url';
 import {existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync, rmSync} from 'node:fs';
 import path from 'node:path';
 import {chromiumOptions, isPinnedBuild, pinnedRevision} from '../launch.mjs';
-import {root, fixtureSet, listTests, serveFixtures, ensureFonts} from './render-fixtures.mjs';
+import {root, fixtureSet, listTests, serveFixtures, ensureFonts, facesFor} from './render-fixtures.mjs';
 import {summarize, loadExpectations, report, changes, skipReason, compareWithTracked, linesToWrite} from './render-summary.mjs';
 import {compareImages, evidenceImages, encodePng, flipRows, passLines, statusOf, CLUSTER} from './render-compare.mjs';
 
@@ -86,8 +86,8 @@ async function worker(queue) {
     for (let id; (id = queue.shift());) {
         const style = JSON.parse(readFileSync(path.join(testsDir, id, 'style.json'), 'utf8').replaceAll('local://', origin + '/')), meta = style.metadata?.test ?? {};
         // (MapLibre GL JS draws the text of the tests from their glyph files, as in its own harness.)
-        const faces = engine === 'maplibre-gl' ? {} : fontFaces;
-        if (engine !== 'maplibre-gl') style['font-faces'] = {...fontFaces, ...style['font-faces']};
+        const faces = engine === 'maplibre-gl' ? {} : facesFor(style, fontFaces);
+        if (engine !== 'maplibre-gl') style['font-faces'] = {...faces, ...style['font-faces']};
         const width = meta.width ?? 512, height = meta.height ?? 512;
         // A test stays skipped when it has an operation that this run cannot do. The reason is the name of the operation.
         const why = skipReason(meta, name => { try { return readFileSync(path.join(assets, name), 'utf8'); } catch { return ''; } }, !!fixtures);

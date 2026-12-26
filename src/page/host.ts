@@ -640,7 +640,7 @@ export interface MapSetup {
     renderer?: Renderer | null;
     /**
      * The CSS font family for labels that have no glyph file and no web font, after the names of `text-font`.
-     * @default '"Noto Sans", "Helvetica Neue", Arial, sans-serif'
+     * @default 'sans-serif'
      */
     fontFamily?: string | null;
     /**

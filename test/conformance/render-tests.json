@@ -643,7 +643,7 @@
 "icon-text-fit/height-padding": "match",
 "icon-text-fit/height-text-anchor": "match",
 "icon-text-fit/height-text-anchor-padding": "match",
-"icon-text-fit/image-in-text": "near",
+"icon-text-fit/image-in-text": "match",
 "icon-text-fit/none": "match",
 "icon-text-fit/placement-line": "match",
 "icon-text-fit/sdf-dot-text-fit": "match",
