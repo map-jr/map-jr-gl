@@ -959,3 +959,19 @@ export function groundCorners(tr: EngineTransform, p: Placed, depth: number, t: 
     }
     return out;
 }
+
+/**
+ * Puts the second order `q` of the ground at a point of a line (see `followLine`) into the frame of a glyph whose origin
+ * is (oa, ob) pixels along and across the line from that point, where (gx, gy) and (hx, hy) are the steps of one pixel
+ * along and across on the screen. Writes into `out` the move of the origin on the screen, the steps along and across at
+ * the origin, and the second order in the pixels of the glyph (x², xy and y², each for x and y on the screen), as
+ * `second` of gl.ts reads it. The x of a glyph that stands upright in a column (`col`) runs against the step across,
+ * and its y runs along the step along.
+ */
+export function glyphSecond(q: Float64Array, oa: number, ob: number, gx: number, gy: number, hx: number, hy: number, col: boolean, out: Float64Array) {
+    out[0] = q[0] * oa * oa + q[2] * oa * ob + q[4] * ob * ob; out[1] = q[1] * oa * oa + q[3] * oa * ob + q[5] * ob * ob;
+    out[2] = gx + 2 * q[0] * oa + q[2] * ob; out[3] = gy + 2 * q[1] * oa + q[3] * ob;
+    out[4] = hx + q[2] * oa + 2 * q[4] * ob; out[5] = hy + q[3] * oa + 2 * q[5] * ob;
+    const a = col ? 4 : 0, c = col ? 0 : 4, t = col ? -1 : 1;
+    out[6] = q[a]; out[7] = q[a + 1]; out[8] = t * q[2]; out[9] = t * q[3]; out[10] = q[c]; out[11] = q[c + 1];
+}
