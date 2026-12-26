@@ -5,7 +5,6 @@ import {LngLat, LngLatBounds, lngLat, boundsOf, type LngLatBoundsInput} from '..
 import type {FilterSpecification} from '../compat/compat-types.ts';
 import {projectionWait} from './projection-stubs.ts';
 import {MAX_PITCH, aboveSeaLevel, MERCATOR, Transform, bezier, fitBox, addTurnSample, turnInertia, flatName, flats, globeStops, typeOf, groundHeight, inertiaSpan, pinchInertia, heightsChanged, mercX, mercY, projectionOf, sides, toLngLat, type HeightGrid, type LngLatLike} from '../geo/geo.ts';
-import type {PreparedSource} from '../tiles/geojson.ts';
 import {DEFAULT_FONT, absolute, baseOf, fromApp, fromPage, derefLayers, fontFaces, keep, kept, resolveStyle, type FontFaces, type ResolvedStyle} from '../style/resolve.ts';
 import {layerRules} from '../engine/rules.ts';
 import {canvasDistorted} from '../tiles/distorted.ts';
@@ -2518,7 +2517,8 @@ export class Map {
         if (spec?.type === 'image') return {...spec, id, updateImage: (o: {url?: string; coordinates?: unknown}) => this.editStyle(() => { Object.assign(spec, o, !o.coordinates && {coordinates: spec.coordinates}); if (o.url != null) fromPage(spec); }), setCoordinates: (coordinates: unknown) => this.editStyle(() => { spec.coordinates = coordinates; })};
         if (!spec || spec.type !== 'geojson') return spec;
         const clusters = async () => {
-            const index = (await this.clusterIndex(id)).clusters;
+            const {data} = this.rawStyle.sources[id]; // (at the call: it can change while the file loads)
+            const index = (await (await import('./clusters.ts')).clusterIndex.call(this, id, data)).clusters;
             if (!index) throw new Error(`Source "${id}" has no clusters.`);
             return index;
         };
@@ -2538,21 +2538,6 @@ export class Map {
             getClusterChildren: async (clusterId: number) => (await clusters()).children(clusterId),
             getClusterLeaves: async (clusterId: number, limit?: number, offset?: number) => (await clusters()).leaves(clusterId, limit, offset),
         };
-    }
-    private clusterIndexes = new globalThis.Map<string, {data: unknown; key: string; index: Promise<PreparedSource>}>();
-    private clusterIndex(id: string): Promise<PreparedSource> {
-        const spec = this.rawStyle.sources[id], known = this.clusterIndexes.get(id);
-        // (The cluster options are part of the key: the compat entry can change them with `setClusterOptions`.)
-        const key = '' + [spec.cluster, spec.clusterRadius, spec.clusterMaxZoom, this.tr.proj.name];
-        if (known && known.data === spec.data && known.key === key) return known.index;
-        const index = (async () => {
-            const data = typeof spec.data === 'string' ? await this.geoJSONOf(absolute(spec.data, baseOf(spec, this.styleBase))) : spec.data;
-            // Loaded only when a page asks about clusters, so that the page script stays small.
-            const {prepareSource} = await import('../tiles/geojson.ts');
-            return prepareSource(data, {...spec, projection: key.split(',')[3]}, spec.maxzoom ?? 18);
-        })();
-        this.clusterIndexes.set(id, {data: spec.data, key, index});
-        return index;
     }
     /**
      * MapLibre's `updateData`: adds, removes and changes features of a GeoJSON source by their id (the `id` of the
@@ -3114,30 +3099,9 @@ export class Map {
         return this.ask(id => ({type: 'elevation', id, lng, lat, ...options}));
     }
 
-    private embedded = new globalThis.Map<string, Promise<string>>();
-    /** Replaces `<image href="https://...">` inside an SVG with the picture's data, fetched once per URL. */
-    private async embedImages(svg: string): Promise<string> {
-        const urls = [...new Set([...svg.matchAll(/<image\b[^>]*?\bhref\s*=\s*["'](https?:[^"']+|\/[^"']+)["']/g)].map(m => m[1]))];
-        for (const url of urls) {
-            let data = this.embedded.get(url);
-            if (!data) {
-                // (The URL can come from a feature, through a slot: it goes through `transformRequest` and the protocols with the
-                // kind `Image`, and a picture above the limit is not read, #4073.)
-                data = this.fetchAs('Image')(url.replace(/&#38;|&amp;/g, '&')).then(async res => {
-                    if (!res.ok) throw httpError('marker image', url, res.status);
-                    const megabytes = EMBED_LIMIT / 1048576, tooLarge = () => new Error(`[map-jr-gl] E14073 The picture ${url} in an SVG image is larger than ${megabytes} MB, so it is left out. Give a smaller picture.`);
-                    if (+(res.headers.get('content-length') ?? 0) > EMBED_LIMIT) { res.body?.cancel(); throw tooLarge(); }
-                    const blob = await res.blob();
-                    if (blob.size > EMBED_LIMIT) throw tooLarge();
-                    return new Promise<string>((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result as string); r.onerror = () => reject(r.error); r.readAsDataURL(blob); });
-                });
-                this.embedded.set(url, data);
-                // (The URL can come from data, through a slot of a template: the list has a limit.)
-                if (this.embedded.size > 200) this.embedded.delete(this.embedded.keys().next().value!);
-            }
-            svg = svg.split(url).join(await data.catch(error => { this.fire('error', {error}); return ''; }));
-        }
-        return svg;
+    /** Replaces `<image href="https://...">` inside an SVG with the picture's data (embed-images.ts, which loads for such an SVG). */
+    private embedImages(svg: string): string | Promise<string> {
+        return /<image\b/.test(svg) ? import('./embed-images.ts').then(m => m.embedImages.call(this, svg)).catch(error => { this.fire('error', {error}); return svg; }) : svg;
     }
 
     // ---- input ----
@@ -4019,8 +3983,6 @@ const MAX_VARIANTS = 1000;
 export const isSVG = (source: unknown): source is string => typeof source === 'string' && source.trimStart().startsWith('<');
 /** The time in ms that the loaded images (variants of templates, images of a resolver) may take to draw between two frames (#4541). */
 const DRAW_BUDGET = 2;
-/** The largest picture, in bytes, that an SVG image (a template or a marker) takes into itself (#4073). */
-const EMBED_LIMIT = 10 * 1048576;
 /** The longest SVG file (in bytes) that `addImage` reads as text to find its size; a longer one is drawn at its natural size (#2828). */
 const MAX_SVG = 200_000;
 /** The style sheet of the controls, constructed once for each document (see `styles`). */
