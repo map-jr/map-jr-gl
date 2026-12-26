@@ -56,6 +56,7 @@ To change the map, pass the fields that change to [`patch`](map.md#patch), or a 
 | [`renderWorldCopies`](#renderworldcopies) | `boolean \| null` | `true` | Whether a flat map repeats the world to the east and west. |
 | [`loadingGrid`](#loadinggrid) | `boolean \| string \| null` | `true` | Whether the map shows a faint grid where the tiles have not loaded yet. |
 | [`scaleFactor`](#scalefactor) | `number \| null` | `1` | How many times larger the map draws the text and the icons of every symbol layer, for a reader who wants larger labels. |
+| `pixelRatio` | `number \| null` | | The number of canvas pixels for each CSS pixel, for example 3.125 to print at 300 dpi. |
 | [`maxBounds`](#maxbounds) | `Bounds \| null` | | A box that the view cannot leave, as `[[west, south], [east, north]]` or `[west, south, east, north]`. |
 | `cursor` | `string \| null` | | The CSS cursor over the map instead of the default, which is `pointer` over a feature of `interactiveLayers`. |
 | [`cooperativeGestures`](#cooperativegestures) | `boolean \| null` | `false` | Whether the wheel zooms only with Ctrl (⌘ on a Mac) and a touch pans only with two fingers. |
