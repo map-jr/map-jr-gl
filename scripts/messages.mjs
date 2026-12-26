@@ -40,7 +40,7 @@ const helperCalls = {refused: 0, warnOnce: 0, warn: 1, reject: 2};
 /** The places where the source writes the prefix and then a text that comes from a variable, with the reason that each is not a message. */
 const prefixHelpers = new Set([
     'map.ts pageWarn', // (the texts of warnOnce of expr.ts, which a worker relays; #1141)
-    'expr.ts warnOnce', 'compat-map.ts refused', 'map.ts warn', 'host.ts reject', 'map.ts logError', 'mistakes.ts mistake', 'host.ts cluster',
+    'expr.ts warnOnce', 'compat-map.ts refused', 'map.ts warn', 'host.ts reject', 'map.ts logError', 'mistakes.ts mistake', 'host-more.ts cluster',
 ]);
 
 /**
@@ -57,8 +57,8 @@ const placeholderNames = [
     ['compat-style-images.ts', 'name', /the image "/, 'image name'],
     ['host.ts', 'name', /the image "/, 'image name'],
     ['map.ts', 'name', /The image "/, 'image name'],
-    ['host.ts', 'name', /\}\(\): \$\{/, 'method'],
-    ['host.ts', 'e?.message?.replace(/^\\[map-jr-gl\\] /, "")', null, 'cause'],
+    ['host-more.ts', 'name', /\}\(\): \$\{/, 'method'],
+    ['host-more.ts', 'e?.message?.replace(/^\\[map-jr-gl\\] /, "")', null, 'cause'],
     ['host.ts', 'Object.keys(next ?? {})[0]', null, 'field'],
     ['control-specs.ts', 'name', /The control "/, 'control name'],
     ['engine.ts', 'name', /The source "/, 'source name'],

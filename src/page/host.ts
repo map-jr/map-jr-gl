@@ -23,7 +23,6 @@ import {sides, type PaddingInput} from '../geo/geo.ts';
 import type {LayerSpecification, LightSpecification, ProjectionSpecification, SkySpecification, SourceSpecification, StyleInput, StyleSpecification, TerrainSpecification, TransitionSpecification} from '../compat/compat-types.ts';
 import {unset, type Given} from './unset.ts';
 import {withCode} from '../tiles/requests.ts';
-import {queryMapElevation as elevationOf} from './tile-query-load.ts';
 import type {Elevations, ElevationProfile, TileRequestOptions} from '../tile-query.ts';
 
 
@@ -1982,7 +1981,6 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         // (A jump, or an ease that reduced motion made a jump, is sent too: the state says `idle: false` from the call until the engine reports `idle`, #4538.)
         if (!map.animating()) { unearly(); if (alive && state.get().idle) state.set({idle: false}); } else if (!map.isMoving()) { early = true; state.set({moving: true, idle: false}); }
     }
-    const isPosition = (at: FeaturePlace): at is [number, number] => typeof (at as number[])[0] === 'number';
     /** Rejects with the message of the mistake `code`, or with `short` when the checks do not load. */
     const reject = (code: number, a: string, short: string) => checks().then(m => m.mistake(code, a), () => '[map-jr-gl] E' + code + ' ' + short).then(text => { throw withCode(new Error(text)); });
     const queryFeatures = (at?: FeaturePlace | FeatureOptions, o: FeatureOptions = {}): Promise<RenderedFeature[]> => {
@@ -1999,51 +1997,17 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         check(6, at, {...o, id});
         return map.querySource(id, at as FeaturePlace | undefined, o);
     };
-    /** Reads the forms of `watchFeatures` and `watchSource`: `(listener)`, `(options, listener)` and `(at, options, listener)`. */
-    const watchArgs = (method: string, args: unknown[]): [FeaturePlace | undefined, any, (features: any[]) => void] => {
-        const listener = args[args.length - 1];
-        if (typeof listener !== 'function' || args.length > 3) {
-            // E4345: The last argument is the listener. The call does not throw: the map fires an "error" event, and the call returns a function that does nothing.
-            reject(4345, method, `${method}(): the last argument is not a function.`).catch(error => { if (alive) map.fire('error', {error}); });
-            return [undefined, {}, () => {}];
-        }
-        if (args.length === 1) return [undefined, {}, listener as any];
-        if (args.length === 2) return isOptions(args[0]) || args[0] == null ? [undefined, args[0] ?? {}, listener as any] : [args[0] as FeaturePlace, {}, listener as any];
-        return [args[0] as FeaturePlace | undefined, args[1] ?? {}, listener as any];
+    // (The code of the methods that few maps call and that answer later in any case.)
+    const more = () => import('./host-more.ts');
+    /** `watchFeatures`, or `watchSource` for a `source`. */
+    const watch = (method: string, source: string | undefined, args: unknown[]) => {
+        let stopped = false, stop = () => { stopped = true; };
+        // E4345: The last argument is the listener. The call does not throw: the map fires an "error" event, and the call returns a function that does nothing.
+        (typeof args[args.length - 1] !== 'function' || args.length > 3 ? reject(4345, method, `${method}(): the last argument is not a function.`)
+            : more().then(m => { if (alive && !stopped) stop = m.watch(host, map, () => alive, source, args); })).catch(error => { if (alive) map.fire('error', {error}); });
+        return () => stop();
     };
-    /** Runs `ask` now and after each change that can change its answer, and gives each new answer to `listener`. */
-    const watch = <T extends {layer?: unknown; source: string; id?: unknown; properties: unknown}>(at: FeaturePlace | undefined, source: string | undefined, ask: () => Promise<T[]>, listener: (features: T[]) => void) => {
-        // A watch of a source also calls the listener when `loaded` of the source changes, so that an empty result that is final is told.
-        // One question at a time. An event during a question asks again after it.
-        let last: string | undefined, busy = false, again = false, stopped = false;
-        const run = () => {
-            if (busy) { again = true; return; }
-            busy = true;
-            const loaded = source === undefined ? '' : String(state.get().sources[source]?.loaded);
-            ask().then(found => {
-                const text = loaded + JSON.stringify(found.map(f => [(f.layer as {id?: string})?.id ?? f.layer, f.source, f.id, f.properties]));
-                if (alive && !stopped && text !== last) { last = text; listener(found); }
-            }, e => {
-                // (A query of a removed map or of a lost context has no answer and is asked again later. Any other
-                // rejection is a mistake of the caller: it is an error of the map, once until the answer changes. The code E10022 is
-                // the one of "The query has no answer", which the production files keep without the text; #2148.)
-                const text = 'e' + (e as Error)?.message;
-                if (alive && !stopped && text !== last && !text.includes('] E10022 ')) { last = text; map.fire('error', {error: e}); }
-            }).finally(() => { busy = false; if (again && !stopped) { again = false; run(); } });
-        };
-        const data = (e: any) => { if (!source || !e.sourceId || e.sourceId === source) run(); };
-        const moved = () => { if (!at || !isPosition(at)) run(); };
-        map.on('sourcedata', data); map.on('idle', run); map.on('moveend', moved);
-        const unload = source === undefined ? () => {} : state.subscribe(s => s.sources[source]?.loaded, run);
-        run();
-        return () => { stopped = true; unload(); map.off('sourcedata', data); map.off('idle', run); map.off('moveend', moved); };
-    };
-    // (The cluster methods of the core source, with a message that names the method of the map (`MapInstance`).)
-    const cluster = (name: string, id: string, run: (source: any) => Promise<any>) => Promise.resolve().then(() => {
-        const source = map.getSource(id) as any;
-        if (!source?.getClusterLeaves) throw new Error(`E217 "${id}" is not a GeoJSON source of the style.`);
-        return run(source);
-    }).catch(e => { throw withCode(new Error(`[map-jr-gl] ${name}(): ${(e as Error)?.message?.replace(/^\[map-jr-gl\] /, '')}`)); });
+    const cluster = (name: string, id: string, clusterId: number, options?: {limit?: number; offset?: number}) => more().then(m => m.cluster(map, name, id, clusterId, options));
     // An event of the core map as the `MapInstance` gives it: positions as `[lng, lat]`, and the `MapInstance` as `target`. The
     // descriptors are copied, so that `preventDefault()` and the getter `defaultPrevented` still act on the event of the map.
     const pair = (p: {lng: number; lat: number}): [number, number] => [p.lng, p.lat];
@@ -2088,45 +2052,15 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         queryFeatures,
         setFeatureState(target, value) { if (alive) { map.setFeatureState(target, value); busy(); } },
         removeFeatureState(target, key) { if (alive) { map.removeFeatureState(target, key); busy(); } },
-        clusterExpansionZoom: (id, clusterId) => cluster('clusterExpansionZoom', id, s => s.getClusterExpansionZoom(clusterId)),
-        clusterChildren: (id, clusterId) => cluster('clusterChildren', id, s => s.getClusterChildren(clusterId)),
-        clusterLeaves: (id, clusterId, options) => cluster('clusterLeaves', id, s => {
-            if (typeof options !== 'object' && options !== undefined) throw new Error(`E503 the third argument is ${options}. Pass {limit, offset}, for example clusterLeaves(sourceId, clusterId, {limit: 50, offset: 100}).`);
-            return s.getClusterLeaves(clusterId, options?.limit, options?.offset);
-        }),
+        clusterExpansionZoom: (id, clusterId) => cluster('clusterExpansionZoom', id, clusterId),
+        clusterChildren: (id, clusterId) => cluster('clusterChildren', id, clusterId),
+        clusterLeaves: (id, clusterId, options) => cluster('clusterLeaves', id, clusterId, options),
         querySource,
-        watchFeatures: (...args: unknown[]) => {
-            const [at, o, listener] = watchArgs('watchFeatures', args);
-            return watch(at, undefined, () => queryFeatures(at, o), listener);
-        },
-        watchSource: (id: string, ...args: unknown[]) => {
-            const [at, o, listener] = watchArgs('watchSource', args);
-            return watch(at, id, () => querySource(id, at, o), listener);
-        },
-        queryElevation: ((at: any, options: any = {}) => {
-            // A `LineString` or a list of positions goes to the standalone `queryElevation` with the source of the style (#4438).
-            if (!(at?.type === 'LineString' || Array.isArray(at) && typeof at[0] !== 'number')) return map.queryElevation(at, options);
-            return (async () => {
-                const ac = new AbortController(), stop = () => ac.abort(new Error('[map-jr-gl] E24438 queryElevation(): the map was removed before the heights were read.')), forward = () => ac.abort(options.signal.reason);
-                waiting.add(stop);
-                options.signal?.aborted ? forward() : options.signal?.addEventListener('abort', forward, {once: true});
-                try {
-                    if (!map.getStyle()) {
-                        const failed = () => new Error('[map-jr-gl] E34438 queryElevation(): the style did not load, so the map has no "raster-dem" source to read. Fix the style, and call queryElevation() again.');
-                        if (map.styleFailed) throw failed();
-                        await new Promise<void>((resolve, reject) => {
-                            const done = () => { map.off('style.load', ok); map.off('error', bad); waiting.delete(drop); }, ok = () => { done(); resolve(); }, bad = () => { if (map.styleFailed) { done(); reject(failed()); } };
-                            const drop = () => { stop(); done(); reject(ac.signal.reason); };
-                            waiting.add(drop); map.on('style.load', ok); map.on('error', bad);
-                        });
-                        if (!alive) throw ac.signal.reason;
-                    }
-                    const {signal, ...rest} = options, found = await elevationOf(map.getStyle()?.sources ?? {}, id => map.sourceBase(id), at, {...rest, signal: ac.signal, transformRequest: transform});
-                    if (!alive) throw ac.signal.reason;
-                    return found;
-                } finally { waiting.delete(stop); options.signal?.removeEventListener('abort', forward); }
-            })();
-        }) as MapInstance['queryElevation'],
+        watchFeatures: (...args: unknown[]) => watch('watchFeatures', undefined, args),
+        watchSource: (id: string, ...args: unknown[]) => watch('watchSource', id, args),
+        // A `LineString` or a list of positions goes to the standalone `queryElevation` with the source of the style (#4438).
+        queryElevation: ((at: any, options: any = {}) => at?.type === 'LineString' || Array.isArray(at) && typeof at[0] !== 'number'
+            ? more().then(m => m.elevations(map, () => alive, waiting, at, options, transform)) : map.queryElevation(at, options)) as MapInstance['queryElevation'],
         toBlob: o => map.toBlob(o),
         // (The strings of the attribution control, #5358: the credits come from other parties, and only their text and links are given.)
         getAttributions: () => shownCredits(map, spec.attribution || undefined).map(html => { const el = document.createElement('p'); sanitizeAttribution(html, el); return el.innerHTML; }).filter(Boolean),
