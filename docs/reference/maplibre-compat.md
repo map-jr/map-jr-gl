@@ -179,7 +179,7 @@ adds.
 | `resetNorthPitch` | `(o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Turns the map to bearing 0 and pitch 0 with an animation of 1000 ms unless `o` sets `duration`, as in MapLibre GL JS. |
 | `resize` | `(eventData?: EventData \| undefined) => Map` | Reads the size of the container again and resizes the map to it. |
 | `rotateTo` | `(bearing: number, o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Changes the bearing in degrees with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
-| `scrollZoom` (read only) | `InteractionHandler` | The scroll wheel and the trackpad zoom the map. |
+| `scrollZoom` (read only) | `ScrollZoomHandler` | The scroll wheel and the trackpad zoom the map. |
 | `setAnisotropicFilterPitch` | `(pitch?: number \| null \| undefined) => Map` | Sets the pitch in degrees above which the far part of a raster map is sharper. |
 | `setBearing` | `(bearing: number, eventData?: EventData \| undefined) => Map` | Sets the bearing in degrees without an animation, as in MapLibre GL JS. |
 | `setCenter` | `(center: LngLatLike, eventData?: EventData \| undefined) => Map` | Moves the map center to a position without an animation, as in MapLibre GL JS. |

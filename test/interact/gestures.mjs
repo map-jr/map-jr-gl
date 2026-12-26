@@ -451,4 +451,53 @@ export default async function gestures({page, mode}) {
             check(name, early && still && right, JSON.stringify({early, end, after}));
         } finally { open(); await swap.close(); }
     }
+
+    // #5498: the rates of the zoom gestures: setZoomRate and setWheelZoomRate of scrollZoom, setZoomRate and setZoomThreshold of
+    // touchZoomRotate. The same events zoom each library to the same level.
+    {
+        const run = lib => page.evaluate(async ([lib, renderer]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:1000'}));
+            const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 6, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}}), out = {}, wait = t => new Promise(r => setTimeout(r, t));
+            await new Promise(r => m.once('idle', r));
+            const canvas = m.getCanvas(), down = new Map();
+            // (MapLibre GL JS listens to touch events, and this library to pointer events.)
+            const touch = (type, points) => {
+                if (lib === 'ml') {
+                    const list = points.map(([x, y], i) => new Touch({identifier: i, target: canvas, clientX: x, clientY: y}));
+                    const all = type === 'touchend' ? [] : list;
+                    canvas.dispatchEvent(new TouchEvent(type, {touches: all, targetTouches: all, changedTouches: list, bubbles: true, cancelable: true}));
+                } else points.forEach(([x, y], i) => canvas.dispatchEvent(new PointerEvent({touchstart: 'pointerdown', touchmove: 'pointermove', touchend: 'pointerup'}[type], {pointerId: 20 + i, pointerType: 'touch', isPrimary: !i, clientX: x, clientY: y, button: 0, bubbles: true, cancelable: true})));
+            };
+            const wheel = deltaY => canvas.dispatchEvent(new WheelEvent('wheel', {deltaY, clientX: 300, clientY: 200, bubbles: true, cancelable: true}));
+            const pinch = async () => {
+                const at = d => [[300 - d / 2, 200], [300 + d / 2, 200]];
+                touch('touchstart', at(200));
+                for (const d of [220, 400]) { await wait(40); touch('touchmove', at(d)); }
+                await wait(300); touch('touchend', at(400));
+            };
+            const drag = async () => { touch('touchstart', [[300, 150]]); touch('touchend', [[300, 150]]); touch('touchstart', [[300, 150]]); await wait(40); touch('touchmove', [[300, 214]]); await wait(300); touch('touchend', [[300, 214]]); };
+            const zoomOf = async act => {
+                m.jumpTo({zoom: 6, center: [0, 0]}); await wait(450);
+                await act();
+                let last, same = 0;
+                for (let i = 0; i < 100 && same < 6; i++) { await wait(50); same = m.getZoom() === last ? same + 1 : 0; last = m.getZoom(); }
+                return +last.toFixed(3);
+            };
+            const notches = () => wheel(-4.000244140625 * 25), pad = () => wheel(-3.5);
+            out.before = [await zoomOf(notches), await zoomOf(pad), await zoomOf(pinch), await zoomOf(drag)];
+            m.scrollZoom.setWheelZoomRate(1 / 100); out.wheelRate = [await zoomOf(notches), await zoomOf(pad)];
+            m.scrollZoom.setZoomRate(1 / 5); out.zoomRate = [await zoomOf(notches), await zoomOf(pad)];
+            m.touchZoomRotate.setZoomRate(0.5); out.pinchRate = [await zoomOf(pinch), await zoomOf(drag)];
+            m.touchZoomRotate.setZoomRate(); m.touchZoomRotate.setZoomThreshold(0.5); out.threshold = await zoomOf(pinch);
+            m.touchZoomRotate.setZoomThreshold(2); out.never = await zoomOf(pinch);
+            m.touchZoomRotate.setZoomThreshold(); out.after = await zoomOf(pinch);
+            m.remove(); el.remove();
+            return out;
+        }, [lib, mode]);
+        const [ours, ml] = [await run('ours'), await run('ml')], flat = o => Object.values(o).flat();
+        check(`[${mode}] maplibre-compat: setZoomRate and setWheelZoomRate of scrollZoom, setZoomRate and setZoomThreshold of touchZoomRotate change the zoom of the gesture as in MapLibre GL JS (#5498)`,
+            flat(ours).length === flat(ml).length && flat(ours).every((z, i) => Math.abs(z - flat(ml)[i]) < 0.02) && ml.wheelRate[0] > ml.before[0] + 0.1 && ml.zoomRate[1] > ml.before[1] + 0.1 && ml.pinchRate[0] < 6.6 && ml.never < 6.05, JSON.stringify({ours, ml}));
+    }
 }

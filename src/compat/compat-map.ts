@@ -15,7 +15,7 @@ import type {SpriteInput} from '../page/host.ts';
 import {Transform, demLevel, clamp, MIN_TILE_SIZE, lodZoom, sides, toLngLat, globenessAt, TILE_SIZE, FOV, EARTH_CIRCUMFERENCE, type LngLatLike} from '../geo/geo.ts';
 import {LngLat, LngLatBounds, lngLat, boundsOf, type LngLatBoundsInput} from '../geo/lnglat.ts';
 import {followClock, isTimeFrozen, now} from './clock.ts';
-import type {SetClusterOptions, AddLayerObject, CustomLayerInterface, StyleImageInterface, GeoJSONFeature, MapGeoJSONFeature, MapEventType, MapLayerEventType, Source, MapOptions, EaseToOptions, PreloadOption, StyleSwapOptions, FitBoundsOptions, QuerySourceFeatureOptions, FeatureIdentifier, StyleSpecification, Subscription} from './compat-types.ts';
+import type {ScrollZoomHandler, TouchZoomRotateHandler, SetClusterOptions, AddLayerObject, CustomLayerInterface, StyleImageInterface, GeoJSONFeature, MapGeoJSONFeature, MapEventType, MapLayerEventType, Source, MapOptions, EaseToOptions, PreloadOption, StyleSwapOptions, FitBoundsOptions, QuerySourceFeatureOptions, FeatureIdentifier, StyleSpecification, Subscription} from './compat-types.ts';
 import {templateSlots} from '../style/markers.ts';
 import type {Control, ControlPosition} from '../controls/controls.ts';
 import {operators} from '../style/style-spec-values.ts';
@@ -689,6 +689,12 @@ export class Map extends CoreMap {
     declare private drawn?: number[];
     /** With the main renderer, the camera that the function was given in the last frame and the camera that the frame drew. */
     declare private fed?: number[][];
+    /** The scroll wheel and the trackpad zoom the map. */
+    declare readonly scrollZoom: ScrollZoomHandler;
+    /** A pinch with two fingers zooms and turns the map. `disableRotation()` keeps only the zoom. */
+    declare readonly touchZoomRotate: TouchZoomRotateHandler;
+    /** The rates of `scrollZoom.setZoomRate` and `scrollZoom.setWheelZoomRate`. */
+    private wheelRates: [number?, number?] = [];
     /** With the main renderer, during a gesture: the camera that it asked for in the last frame and the camera that the function made of it. Empty from a step to the next frame. */
     declare private asked?: number[][];
     /** The wait for the end of a wheel zoom, and the `idle` of the engine that came during it. */
@@ -815,7 +821,7 @@ export class Map extends CoreMap {
     /** @internal As in MapLibre GL JS, the inertia of a rotate drag that ends closer to north than bearingSnap ends at bearing 0 (#1834). */
     protected override spinBearing(bearing: number) { const b = (bearing % 360 + 540) % 360 - 180; return b !== 0 && Math.abs(b) < this.bearingSnap ? 0 : bearing; }
     protected override post(c: Command, transfer?: Transferable[]) {
-        if (c.type === 'wheel') { if (this.wheelRest) this.endWheel(1000); /* (at the limit of the zoom, the map does not move again) */ if (this.zoomSnap > 0) { c.snap = this.zoomSnap; c.from = this.zoomSnapOffset; } }
+        if (c.type === 'wheel') { c.rates = this.wheelRates; if (this.wheelRest) this.endWheel(1000); /* (at the limit of the zoom, the map does not move again) */ if (this.zoomSnap > 0) { c.snap = this.zoomSnap; c.from = this.zoomSnapOffset; } }
         // (A press ends the inertia, also when the drag of that press begins before the `moveend`.)
         if (c.type === 'stop' && !this.dragging) this.asked = undefined;
         // As in MapLibre GL JS, the inertia of a pan that ends closer to north than bearingSnap ends at bearing 0 (#1834).
@@ -873,6 +879,10 @@ export class Map extends CoreMap {
             set();
             this.once('remove', () => el.classList.remove('maplibregl-' + name));
         }
+        // The rates of the zoom gestures, which the main API does not have (#5498).
+        const rates = this.wheelRates, touch = this.touchZoomRotate as TouchZoomRotateHandler;
+        Object.assign(this.scrollZoom, {setZoomRate(rate: number) { rates[0] = rate; }, setWheelZoomRate(rate: number) { rates[1] = rate; }});
+        Object.assign(touch, {setZoomRate(rate?: number) { touch.rate = rate ?? 1; }, setZoomThreshold(levels?: number) { touch.threshold = levels ?? .1; }});
         // (`instanceof DragPanHandler` and the other classes of maplibre-compat.ts read this tag.)
         for (const k of ['dragPan', 'scrollZoom', 'doubleClickZoom', 'dragRotate', 'touchZoomRotate', 'touchPitch', 'keyboard', 'boxZoom', 'cooperativeGestures'] as const) (this[k] as {_handler?: string})._handler = k;
         if (typeof o.style === 'string') this.styleUrl = o.style;

@@ -142,6 +142,10 @@ export class InteractionHandler {
 /** Pinch gestures. The rotation part can be turned off alone. */
 export class TouchZoomRotateHandler extends InteractionHandler {
     rotation = true;
+    /** @internal The zoom levels for each doubling of the distance of the fingers, and those that they must make before the zoom starts. The compat entry sets them. */
+    rate = 1;
+    /** @internal */
+    threshold = .1;
     disableRotation() { this.rotation = false; }
     enableRotation() { this.rotation = true; }
 }
@@ -3551,8 +3555,8 @@ export class Map {
                         // The move that crosses the threshold applies its own change, and the moves before it apply none; #2679, #2680.)
                         g.startDist ??= g.dist; g.minDist = Math.min(g.minDist ?? g.startDist, f.dist);
                         const zoomFrom = g.zooming ? g.dist : g.moveDist!;
-                        if (!g.zooming && f.dist > 0 && g.startDist > 0) g.zooming = Math.abs(Math.log2(f.dist / g.startDist)) >= 0.1;
-                        if (g.zooming && f.dist > 0 && zoomFrom > 0) { const delta = Math.log2(f.dist / zoomFrom); pinchZ = Math.max(this.tr.minZoom, Math.min(this.tr.maxZoom, pinchZ + delta)); this.post({type: 'zoom', delta, ...around}); }
+                        if (!g.zooming && f.dist > 0 && g.startDist > 0) g.zooming = Math.abs(Math.log2(f.dist / g.startDist)) >= this.touchZoomRotate.threshold;
+                        if (g.zooming && f.dist > 0 && zoomFrom > 0) { const delta = Math.log2(f.dist / zoomFrom) * this.touchZoomRotate.rate; pinchZ = Math.max(this.tr.minZoom, Math.min(this.tr.maxZoom, pinchZ + delta)); this.post({type: 'zoom', delta, ...around}); }
                         let turn = f.angle - (g.rotating ? g.angle : g.moveAngle!);
                         turn = Math.atan2(Math.sin(turn), Math.cos(turn));
                         if (!g.rotating) {
@@ -3579,7 +3583,7 @@ export class Map {
                 // and the zoom of each frame is a sample for its inertia, as for a pinch; #5286.)
                 if (moved > 6) {
                     if (!tapDrag.zoomed) { pinchZ = this.tr.zoom; pinchB = this.tr.bearing; pinchSamples = []; }
-                    const delta = (tapDrag.zoomed ? dy : p.y - tapDrag.y) / 128;
+                    const delta = (tapDrag.zoomed ? dy : p.y - tapDrag.y) / 128 * this.touchZoomRotate.rate;
                     tapDrag.zoomed = this.dragging = this.touchZoomRotate.active = true;
                     pinchZ = Math.max(this.tr.minZoom, Math.min(this.tr.maxZoom, pinchZ + delta));
                     this.post({type: 'zoom', delta, x: this.tr.cx, y: this.tr.cy});
