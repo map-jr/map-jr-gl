@@ -364,7 +364,7 @@ const chunkGroups = [
 // The default build. The page loads map-jr-gl.js, which is small; it finds map-jr-gl-worker.js beside itself, and the
 // engine for main-thread rendering is a separate chunk that is only fetched if that path is taken.
 const esm = (input, extra = {}) => ({
-    rollupOptions: {input, external: ['vue', '@map-jr/map-jr-gl/vue', 'react', 'react-dom', '@nuxt/kit', '@map-jr/map-jr-gl/server', /^node:/, /^@takumi-rs\//, /^#/], preserveEntrySignatures: 'strict', output: {format: 'es', entryFileNames: '[name].js',
+    rollupOptions: {input, external: ['vue', '@map-jr/map-jr-gl/vue', 'react', 'react-dom', '@nuxt/kit', '@map-jr/map-jr-gl/server', /^node:/, /^@takumi-rs\//, /^#/], preserveEntrySignatures: 'strict', output: {format: 'es', sourcemapPathTransform: f => f.replace(/\?compat$/, ''), entryFileNames: '[name].js',
         // (A chunk of the files of the module for Nuxt, such as the hash of <MapJrImage>, keeps the prefix `nuxt-`, which the ceiling of scripts/size-check.mjs covers.)
         chunkFileNames: chunk => chunk.name.startsWith('nuxt-') ? '[name]-[hash].js' : 'map-jr-gl-[name]-[hash].js',
         ...(extra.codeSplitting === false ? {} : {codeSplitting: {groups: chunkGroups}}), ...extra}},
@@ -379,8 +379,12 @@ const esm = (input, extra = {}) => ({
 // (src/tile-query.ts, the standalone `querySource` and `queryElevation` of #4435, is an entry for the same reason: the main
 // entry loads it with import(), and its file has its exports, so the page script needs no helper for a namespace object.)
 const entries = {'map-jr-gl': 'src/index.ts', 'map-jr-gl-controls-more': 'src/controls/controls-more.ts', 'map-jr-gl-tile-query': 'src/tile-query.ts', 'map-jr-gl-maplibre-compat': 'src/maplibre-compat.ts', vue: 'src/vue.ts', react: 'src/react.ts', svelte: 'src/svelte.ts', element: 'src/element.ts', nuxt: 'src/nuxt.ts', 'nuxt-rasteriser-node': 'src/nuxt-rasteriser-node.ts', 'nuxt-rasteriser-wasm': 'src/nuxt-rasteriser-wasm.ts', 'nuxt-cache': 'src/nuxt-cache.ts', 'nuxt-image': 'src/nuxt-image.ts', 'nuxt-image-server': 'src/nuxt-image-server.ts', 'nuxt-image-route': 'src/nuxt-image-route.ts', controls: 'src/control-specs.ts'};
+// (The compat entry has a copy of its own of src/geo/tile-cover.ts. The main entry does not need that file, and a chunk that the
+// compat entry shared with the engine would be one more request before its map is ready, #2861. The file has no state.)
+const compatCopy = {name: 'compat-copy', enforce: 'pre',
+    resolveId: (id, importer) => /\/tile-cover\.ts$/.test(id) && /[\\/]src[\\/]compat[\\/]/.test(importer ?? '') ? path.resolve('src/geo/tile-cover.ts') + '?compat' : null};
 // (The production files keep the code of each message and its link, and not its text: scripts/message-codes.mjs, #2148.)
-await run(esm(entries), undefined, [messageCodes, controlCss, noColorsOnPage]);
+await run(esm(entries), undefined, [messageCodes, controlCss, noColorsOnPage, compatCopy]);
 // The development build of the same entries (`<name>.dev.js`, the `development` condition of package.json). It differs
 // from the build above in `__DEV__` only: it loads the checks for common mistakes (src/page/mistakes.ts) after the map has
 // started, and the build above has no code for that. The name of a chunk has a hash of its content, so a chunk that is
@@ -408,7 +412,7 @@ const workerTexts = {name: 'worker-texts', enforce: 'pre', transform(code, id) {
     const files = [...sources].filter(f => f.startsWith('../src/')).map(f => [path.resolve('dist', f), readFileSync(path.resolve('dist', f), 'utf8')]);
     return withMap(new MagicString(code).overwrite(at + line.length - 3, at + line.length - 1, JSON.stringify(developmentTexts(files))), id);
 }};
-await run(esm(entries, {entryFileNames: '[name].dev.js'}), {__WORKER_SRC__: '""', __DEV__: 'true'}, [controlCss, noColorsOnPage, workerTexts]);
+await run(esm(entries, {entryFileNames: '[name].dev.js'}), {__WORKER_SRC__: '""', __DEV__: 'true'}, [controlCss, noColorsOnPage, workerTexts, compatCopy]);
 for (const f in production) if (readFileSync('dist/' + f, 'utf8') !== production[f]) throw new Error(`The development build changed dist/${f}, a file of the production build.`);
 for (const {names, done} of compacting) (await done).forEach((r, i) => { writeFileSync('dist/' + names[i], r.code); if (r.map) writeFileSync(`dist/${names[i]}.map`, JSON.stringify(r.map)); });
 

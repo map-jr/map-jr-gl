@@ -502,7 +502,7 @@ export function covering(tr: Transform, minzoom: number, maxzoom: number, tileSi
  * cell a quarter as deep, and one zoom of the map doubles the depth in pixels, so with half a level for each zoom a cell
  * near the camera stays about 0.05 pixels deep.
  */
-export const gridTiles = (tr: Transform) => tr.tileCover(0, Math.max(5, Math.ceil(tr.zoom / 2) + 2), TILE_SIZE);
+export const gridTiles = (tr: Transform) => tr.tileCover!(0, Math.max(5, Math.ceil(tr.zoom / 2) + 2), TILE_SIZE);
 
 /** The position of a tile in Mercator units, for the shader: x and y of its corner and the size of a tile unit. */
 export const tileMerc = (id: TileID): [number, number, number, number] => {

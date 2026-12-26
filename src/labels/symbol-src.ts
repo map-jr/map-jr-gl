@@ -7,8 +7,8 @@ import {IMAGE_CLOSE, IMAGE_IN_TEXT, IMAGE_OPEN, IMAGE_OR, own, textOf, type Feat
 import {VARIANT, variantName} from '../style/markers.ts';
 import {justification, overlaps, type LabelSrc} from '../tiles/tile.ts';
 
-/** A letter of a cursive script (Arabic, Syriac, Mongolian, ...) turns `text-letter-spacing` off for the whole label, also for the Latin letters in it, as in MapLibre GL JS (#1791). Only the scripts of the basic plane are listed. */
-const CURSIVE = /[؀-؄؆-؋؍-ؚ؜-؞ؠ-ؿف-يٖ-ٯٱ-ۜ۞-܍܏-݊ݍ-ݿ߀-ߺ߽-߿ࡀ-࡛࡞ࡠ-ࡪࡰ-࢑ࢗ-ࣣ࣡-ࣿ᠀᠁᠄᠆-᠙ᠠ-ᡸᢀ-ᢪꡀ-꡷ﭐ-ﴽ﵀-﷏ﷰ-﷿ﹰ-ﹴﹶ-ﻼ]/;
+/** A letter of a cursive script (Arabic, Syriac, Mongolian, ...) turns `text-letter-spacing` off for the whole label, also for the Latin letters in it, as in MapLibre GL JS (#1791). Only the letters of the basic plane count. */
+const CURSIVE = /(?![\u{10000}-\u{10FFFF}])[\p{sc=Arab}\p{sc=Syrc}\p{sc=Nkoo}\p{sc=Mand}\p{sc=Mong}\p{sc=Phag}]/u;
 
 /** `parts.map(each).join(sep)` without the array of `map`: the arrays of `map` are packed or holey to V8 by whether the
  * caller runs optimized, and `buildTile` left its optimized code at `join` when it met the other kind (#3361). */

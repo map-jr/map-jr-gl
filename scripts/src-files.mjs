@@ -30,9 +30,9 @@ export function srcPath(name, dir = srcDir) {
 
 /**
  * The base name of the file `id` (a path that Vite or Rollup gives, with `/` or `\`) when it is in
- * `dir` or a subfolder of it, or null.
+ * `dir` or a subfolder of it, or null. (`?compat` is the copy of a file that the compat entry has: `compatCopy` in build.mjs.)
  */
 export function srcBase(id, dir = srcDir) {
-    const rel = path.relative(dir, path.resolve(id));
+    const rel = path.relative(dir, path.resolve(id.replace(/\?compat$/, '')));
     return !rel || rel.startsWith('..') || path.isAbsolute(rel) ? null : path.basename(rel);
 }
