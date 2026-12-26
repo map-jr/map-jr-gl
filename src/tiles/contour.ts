@@ -209,7 +209,7 @@ export interface KeptDEM { dem: Promise<DEM | null>; expires?: number; bytes?: n
  * Elevation tiles are shared between neighboring contour tiles, so decoded ones are kept for a while. An expired one
  * is fetched again, and `seen` gets the time at which each tile that it gives expires (#2053).
  */
-function loadDEM(this: any, url: string, encoding: DemEncoding, seen: (expires?: number) => void): Promise<DEM | null> {
+export function loadDEM(this: any, url: string, encoding: DemEncoding, seen: (expires?: number) => void): Promise<DEM | null> {
     let e: KeptDEM | undefined = this.dems.get(url);
     if (!e || e.expires! <= Date.now()) {
         const st: TileFetchState = {}, entry: KeptDEM = {dem: fetchTile(url, this.fetchFn, undefined, st, true, undefined, this.pm).then(bytes => (entry.expires = st.expires, bytes ? this.decoder().then((d?: ImageDecoder) => decodeDEM(bytes, encoding, d, url)) : null))};

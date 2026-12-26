@@ -108,7 +108,7 @@ test('a switch to the globe starts the globe variants of the programs and waits 
     frame('fill');
     r.ready('fill');
     const before = linked.length;
-    const code = {GLOBE_GLSL: '/*globe*/', HALO: ['void main() {}', 'void main() {}']};
+    const code = {GLOBE_PROGRAMS, GLOBE_GLSL: '/*globe*/', HALO: ['void main() {}', 'void main() {}']};
     // (An engine whose switch to the globe waits, with no tile to cut: see `holdGlobe`.)
     let repaints = 0;
     const engine = {globeWait: {stops: [0, 1], since: performance.now()}, tr: {globe: code}, renderer: r, style: {sources: {}}, layers: [], repaint: () => repaints++, invalidate() {}};

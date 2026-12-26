@@ -2,6 +2,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {loadDEM} from '../../src/tiles/contour.ts';
 import {TileBuilder} from '../../src/tiles/tiles.ts';
 
 const LIMIT = 16 << 20;
@@ -55,11 +56,10 @@ test('two sources with the same tile URL have their own features for a change of
 });
 
 test('the decoded elevation tiles of contour lines stay within 16 MB, and small ones are kept as before', async () => {
-    const b = new TileBuilder((async () => new Response(new Uint8Array(8))) as unknown as typeof fetch) as unknown as {dems: Map<string, {bytes?: number}>; loadDEM(url: string, encoding: string, code: unknown, seen: () => void): Promise<unknown>};
-    const load = async (size: number, n: number, name: string) => { for (let i = 0; i < n; i++) await b.loadDEM(name + i, 'terrarium', {decodeDEM: async () => ({width: size, height: size, data: new Float32Array(size * size)})}, () => {}); await new Promise(r => setTimeout(r)); };
-    b['decoder' as never] = (async () => undefined) as never;
+    const b = new TileBuilder((async () => new Response(new Uint8Array(8))) as unknown as typeof fetch), {dems} = b as unknown as {dems: Map<string, unknown>};
+    const load = async (size: number, n: number, name: string) => { b.decodeImage = () => ({width: size, height: size, data: new Uint8Array(size * size * 4)}); for (let i = 0; i < n; i++) await loadDEM.call(b, name + i, 'terrarium', () => {}); await new Promise(r => setTimeout(r)); };
     await load(512, 40, 'https://example.com/a');
-    assert.equal(b.dems.size, 16);
+    assert.equal(dems.size, 16);
     await load(256, 40, 'https://example.com/b');
-    assert.equal(b.dems.size, 40);
+    assert.equal(dems.size, 40);
 });
