@@ -249,6 +249,22 @@ export class Map extends CoreMap {
     /** Returns whether copies of the world are drawn beside it. */
     getRenderWorldCopies() { return this.tr.worldCopies; }
     /**
+     * Sets the smallest zoom level that the user can reach. As in MapLibre GL JS, a value below -2 or above the largest zoom level throws.
+     * @param z The zoom level. `undefined` or `null` restores the default, -2.
+     */
+    setMinZoom(z?: number | null) {
+        if (this.forMapLibre && !((z ?? -2) >= -2 && (z ?? -2) <= this.tr.maxZoom)) throw new Error(`[map-jr-gl] E115321 setMinZoom(${z}): the zoom must be between -2 and the largest zoom, ${this.tr.maxZoom}. Pass a value in that range, or raise the largest zoom with setMaxZoom first.`);
+        return super.setMinZoom(z);
+    }
+    /**
+     * Sets the largest zoom level that the user can reach. As in MapLibre GL JS, a value below the smallest zoom level throws.
+     * @param z The zoom level. `undefined` or `null` restores the default, 22.
+     */
+    setMaxZoom(z?: number | null) {
+        if (this.forMapLibre && !((z ?? 22) >= this.tr.minZoom)) throw new Error(`[map-jr-gl] E125321 setMaxZoom(${z}): the zoom must not be below the smallest zoom, ${this.tr.minZoom}. Pass a larger value, or lower the smallest zoom with setMinZoom first.`);
+        return super.setMaxZoom(z);
+    }
+    /**
      * Sets the smallest pitch that the user can reach, in degrees, from 0 to the largest pitch.
      * @param p The pitch. `undefined` or `null` restores the default, 0.
      */
@@ -1154,7 +1170,14 @@ export class Map extends CoreMap {
             one = {...one, source: id};
         }
         // (A copy: the page can use its object again for the next layer, as with MapLibre GL JS, #5485. A custom layer has its own object already.)
-        return super.addLayer(layer.type === 'custom' ? one : plain(one), beforeId);
+        if (layer.type === 'custom') return super.addLayer(one, beforeId);
+        // (Each field is read by its name: the layer can be an instance of a class with getters, or inherit fields.)
+        const from: Record<string, unknown> = {...layer}, copy = (v: unknown) => { if (!v || typeof v !== 'object') return v; const o: Record<string, unknown> = {}; for (const k in v) o[k] = (v as typeof o)[k]; return o; };
+        for (const k of ['id', 'type', 'source', 'source-layer', 'minzoom', 'maxzoom', 'filter', 'layout', 'paint', 'metadata']) {
+            const v = (one as typeof from)[k] ?? (layer as unknown as typeof from)[k];
+            if (v !== undefined) from[k] = k === 'paint' || k === 'layout' ? copy(v) : v;
+        }
+        return super.addLayer(plain(from as {id: string}), beforeId);
     }
     /** As in MapLibre GL JS, a GeoJSON source without `buffer` keeps 128 pixels around each tile (the main entry keeps 16). */
     protected geojsonBuffer(): number | undefined { return 128; }
@@ -1323,7 +1346,9 @@ export class Map extends CoreMap {
     }
     /** As in MapLibre GL JS, a side that `padding` leaves out keeps its value (#5483). In the main API, the padding of the description is the whole padding. */
     private padded<T extends {padding?: PaddingInput}>(o: T): T {
-        const p = o.padding, all = this.getPadding();
+        const p = o.padding as PaddingInput | null | undefined, all = this.getPadding();
+        // (`setPadding(null)` keeps the padding, as there.)
+        if (p === null) return {...o, padding: undefined};
         if (!p || typeof p !== 'object') return o;
         for (const side in all) all[side as keyof typeof all] = p[side as keyof typeof all] ?? all[side as keyof typeof all];
         return {...o, padding: all};
