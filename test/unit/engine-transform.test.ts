@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {Transform} from '../../src/geo/geo.ts';
 import {EngineTransform} from '../../src/geo/engine-transform.ts';
 
-const engineOnly = ['projectTile', 'depthRange', 'fogRange', 'farZ', 'groundTop', 'tileMatrix4', 'panned', 'unprojectFlat', 'recenterOnGround', 'tileScale', 'tileMatrix'];
+const engineOnly = ['projectTile', 'depthRange', 'nearPlane', 'fogRange', 'farZ', 'groundTop', 'tileMatrix4', 'panned', 'unprojectFlat', 'recenterOnGround', 'tileScale', 'tileMatrix'];
 
 test('the camera of the page has no method that only the engine calls, and the camera of the engine has each (#4424)', () => {
     for (const name of engineOnly) {

@@ -83,6 +83,20 @@ export class EngineTransform extends Transform {
         }
     }
 
+    /**
+     * The distance of the near plane from the camera. With 3D terrain the camera can be close above the ground: the plane is that of
+     * MapLibre GL JS and of `terrainAboveCamera`, or the ground in front of the camera is cut off (#5418). Without it, the plane is
+     * as far away as the tallest building lets it be, up to a tenth of the distance to the map center, so that the depth far away
+     * stays precise (#5494): the lowest line of sight comes down to the height of that building at the plane.
+     */
+    nearPlane(): number {
+        const p = this.pitch * Math.PI / 180, d = this.cameraDistance, n = this.height / 50, low = d * Math.cos(p) - (this.tallest - this.elevation) * this.pixelsPerMetre;
+        return this.groundRange && !this.globeness || this.tallest === Infinity ? n : clamp(low / (Math.cos(p) + Math.sin(p) * Math.hypot(this.width, this.height) / d), n, Math.max(n, d / 10));
+    }
+
+    /** The height in meters of the tallest thing in the view: the engine sets it for each frame. A custom layer can have any height. */
+    tallest = Infinity;
+
     /** The distances of the near and the far plane from the camera, in pixels (the w of a point in clip space). */
     depthRange(): [number, number] {
         const p = this.pitch * Math.PI / 180, cp = Math.cos(p), sp = Math.sin(p), d = this.cameraDistance;
@@ -94,9 +108,7 @@ export class EngineTransform extends Transform {
         const far = Math.min(100 * d, Math.max(4 * d, reach * 1.01) * (1 + drop / (d * Math.max(cp, 1e-3))));
         // At least MapLibre GL JS's far plane (`farZ`, for a plane 100 m below the camera), so the tiles reach as far as
         // its ground does at a high pitch (#2211).
-        // With 3D terrain the camera can be close above the ground: the near plane is that of MapLibre GL JS and of
-        // `terrainAboveCamera`, or the ground in front of the camera is cut off (#5418).
-        return [this.groundRange && !this.globeness ? this.height / 50 : d / 10, this.globeness ? far : Math.max(far, this.farZ())];
+        return [this.nearPlane(), this.globeness ? far : Math.max(far, this.farZ())];
     }
 
     /** The pixels from the map center up to the farthest corner of the screen, along the up of the camera (`cy` without a roll). */

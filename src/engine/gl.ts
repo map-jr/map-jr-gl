@@ -909,6 +909,8 @@ export interface GLTile {
     /** Distinguishes this tile's contents from any other's, including an earlier build of the same tile. */
     uid?: number;
     labels: Record<string, LabelSrc[]>; batches: Record<string, GLBuffers>;
+    /** The height of the tallest building in meters. */
+    top?: number;
     /** The icons that are drawn from buffers of the tile, by layer (see `IconBatch`). */
     icons?: Record<string, IconBuffers>;
     /** The zoom that the sizes of the tile were found at (see `TileIR`). */
@@ -1430,7 +1432,7 @@ export class GLRenderer {
             this.fillIcons(icons[id]);
         }
         gl.bindVertexArray(null);
-        return {uid: ++this.uids, labels: t.labels, batches, icons, z: t.z, cut: t.cut};
+        return {uid: ++this.uids, labels: t.labels, batches, icons, z: t.z, cut: t.cut, top: Object.values(t.layers).reduce((a, b) => Math.max(a, (b as {top?: number}).top ?? 0), 0)};
     }
 
     /** Finds an image by name when the icons of a tile are made. The engine sets it. */
@@ -2302,9 +2304,11 @@ export class GLRenderer {
                 // places, and roofs and walls failed there and let the ground show through in blocks and stripes (#3738).
                 // Measured on an Apple M4 in WebKit, Chromium and Firefox: 1 step left stripes on walls in WebKit, 8 removed
                 // them, and 16 gave the same image as 8. MapLibre GL JS sets no offset here and shows the same blocks.
+                // (First without the offset when the near plane is close, which makes the steps larger: of two far walls that nearly touch,
+                // both were within 8 steps, and the first one drawn hid the nearer one, #5494. The pass with the offset draws the pixels that are still open in the stencil.)
                 gl.depthMask(false);
-                gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(0, -8);
-                for (const draw of pending) draw();
+                gl.enable(gl.POLYGON_OFFSET_FILL);
+                for (const pull of tr.nearPlane() < tr.cameraDistance / 10 ? [0, -8] : [-8]) { gl.polygonOffset(0, pull); for (const draw of pending) draw(); }
                 gl.disable(gl.POLYGON_OFFSET_FILL);
                 gl.depthMask(true);
                 gl.disable(gl.STENCIL_TEST);

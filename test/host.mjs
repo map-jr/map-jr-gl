@@ -4500,6 +4500,33 @@ for (const renderer of renderers) {
             check(`[${renderer}] the mistakes of a draggable entry of interactiveLayers warn once each (#4875)`,
                 out.length === expected.length && expected.every(e => out.filter(w => w.startsWith('[map-jr-gl] ' + e)).length === 1), JSON.stringify(out));
         }
+        // Buildings close in front of the camera of a tilted map are drawn (#5494): a slab, taller than the camera, 12, 24 and 48 px in front
+        // of it covers the middle. Far away, of two walls 2 m apart the nearer one shows, also when it is drawn second.
+        const nearWall = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px'})), out = {};
+            const m = 1 / 111320, box = (x, y, w, d, color, h) => ({type: 'Feature', properties: {color, h}, geometry: {type: 'Polygon', coordinates: [[[x, y], [x + w, y], [x + w, y + d], [x, y + d], [x, y]].map(p => p.map(v => v * m))]}});
+            const read = async (host, at) => {
+                await t.idle(host);
+                const img = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: img.width, height: img.height}).getContext('2d');
+                c.drawImage(img, 0, 0);
+                return [...c.getImageData(img.width >> 1, at ? Math.round((host.project([0, at * m]).y - 20) * img.height / 400) : Math.round(img.height * 0.4), 1, 1).data];
+            };
+            const show = async (zoom, pitch, type, features, at) => {
+                const host = t.lib.createMap(el, {renderer, attribution: false, maxPitch: 85, initialView: {center: [0, 0], zoom, pitch}, style: {version: 8, projection: {type}, sources: {b: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'b', type: 'fill-extrusion', source: 'b', paint: {'fill-extrusion-color': ['get', 'color'], 'fill-extrusion-height': ['get', 'h'], 'fill-extrusion-opacity': 0.9}}]}});
+                const [r, , b] = await read(host, at);
+                host.destroy();
+                return r > b + 40 ? 'red' : b > r + 40 ? 'blue' : 'none';
+            };
+            const px = 40075016.686 / (512 * 2 ** 18.2), up = 600 * Math.SQRT1_2 * px;
+            for (const type of ['mercator', 'vertical-perspective']) for (const gap of [12, 24, 48]) out[`${type} ${gap}`] = await show(18.2, 45, type, [box(-60 * px, -up + gap * px, 120 * px, 1, '#f00', up + 30)]);
+            out.far = await show(14.6, 75, 'mercator', [box(-900, 10000, 1800, 200, '#00f', 1500), box(-900, 9998, 1800, 200, '#f00', 1500)], 10000);
+            el.remove();
+            return out;
+        }, renderer);
+        check(`[${renderer}] a tilted map draws buildings close in front of the camera, and of two far walls that nearly touch the nearer one (#5494)`,
+            Object.values(nearWall).length === 7 && Object.values(nearWall).every(c => c === 'red'), JSON.stringify(nearWall));
+
         // #5418: with 3D terrain, the ground close in front of the camera is drawn at a high pitch. The camera looks down a slope of
         // 10 degrees from 29 m above it, and the ground within 670 m of the camera is red: the lower part of the image is red.
         await page.route(/\/t5418\//, route => {
