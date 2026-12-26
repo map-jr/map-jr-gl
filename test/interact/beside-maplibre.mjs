@@ -396,4 +396,29 @@ export default async function besideMapLibre({page, mode}) {
         });
         check(`[${mode}] maplibre-compat: moveLayer() with an unknown beforeId, or its own id, keeps the layer (#5534)`, same(r, r.maplibre[1]?.[1] === 'bg,a,b,c' && r.maplibre[1][2] === 1), JSON.stringify(r));
     }
+
+    // #5536: a map whose camera nobody has set takes the camera of the next style.
+    {
+        const r = await beside(page, mode, async ({ready, wait}) => {
+            const out = {}, layers = [{id: 'bg', type: 'background', paint: {'background-color': '#ccc'}}], empty = {version: 8, sources: {}, layers};
+            const second = {...empty, layers: [{...layers[0], id: 'other'}], center: [30, 20], zoom: 3, bearing: 30, pitch: 40}, none = {center: undefined, zoom: undefined, style: empty};
+            const cases = {
+                diff: [none], noDiff: [none, , {diff: false}], options: [{...none, center: [5, 5], zoom: 2}], zoomOption: [{...none, zoom: 1}],
+                call: [none, m => m.jumpTo({center: [5, 5], zoom: 2})], bearingCall: [none, m => m.setBearing(20)], firstStyle: [{...none, style: {...empty, center: [8, 8], zoom: 2}}],
+            };
+            for (const name in cases) {
+                const [options, before, how] = cases[name], m = await ready(options), at = () => [m.getCenter().lng, m.getCenter().lat, m.getZoom(), m.getBearing(), m.getPitch()].map(v => +v.toFixed(3) + 0).join();
+                before?.(m);
+                const loaded = new Promise(r => m.once('style.load', () => r(at())));
+                m.setStyle(second, how);
+                const first = await loaded;
+                // A third style does not move the map again.
+                const again = new Promise(r => m.once('style.load', r));
+                m.setStyle({...empty, center: [-50, 0], zoom: 5}); await again; await wait(100);
+                out[name] = [first, at()];
+            }
+            return out;
+        });
+        check(`[${mode}] maplibre-compat: setStyle() takes the camera of the new style while nothing has set the camera (#5536)`, same(r, r.maplibre.diff?.join('|') === '30,20,3,30,40|30,20,3,30,40'), JSON.stringify(r));
+    }
 }

@@ -901,6 +901,13 @@ export class Map extends CoreMap {
         // (A canvas that replaces this one is a copy of it.)
         this.getCanvas().classList.add('maplibregl-canvas');
         this.keepListeners();
+        // As in MapLibre GL JS, a map whose camera is still the default takes the camera of each new style, until one gives it (#5536).
+        this.on('style.load', () => {
+            const s = this.rawStyle, tr = this.tr, start = Object.assign(new Transform(), tr);
+            start.set([0, 0], 0, 0, 0, 0);
+            if (this.forMapLibre && (s.center?.some(Number) || s.zoom || s.bearing || s.pitch || s.roll) && !this.isMoving() && (['lng', 'lat', 'zoom', 'bearing', 'pitch', 'roll'] as const).every(k => tr[k] === start[k]))
+                this.jumpTo({center: s.center, zoom: s.zoom, bearing: s.bearing, pitch: s.pitch, roll: s.roll});
+        });
         // As in MapLibre GL JS, the element of getCanvasContainer() has `maplibregl-touch-drag-pan` while dragPan is
         // enabled and `maplibregl-touch-zoom-rotate` while touchZoomRotate is enabled. Wrappers read them; the library does not.
         for (const [handler, name] of [[this.dragPan, 'touch-drag-pan'], [this.touchZoomRotate, 'touch-zoom-rotate']] as const) {
