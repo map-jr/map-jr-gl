@@ -85,7 +85,7 @@ adds.
 | `fire` | `(type: string \| {type: string}, data?: Record<string, unknown>) => void \| PromiseLike<unknown>` | Calls the listeners of the event `type` with `data` as the event, as in MapLibre GL JS. |
 | `fitBounds` | `(bounds: LngLatBoundsInput, o?: FitBoundsOptions, eventData?: EventData \| undefined) => Map` | Moves the camera to fit a box, as in MapLibre GL JS: it flies there as `flyTo` does, or eases there as `easeTo` does when `o` sets `linear`. |
 | `fitScreenCoordinates` | `(p0: PointLike, p1: PointLike, bearing: number, o?: FitBoundsOptions, eventData?: EventData \| undefined) => Map` | Moves the map so that the box between the screen points `p0` and `p1` (CSS pixels) fills the view at `bearing`. |
-| `flyTo` | `(o: Omit<CameraOptions, 'padding'> & {padding?: PaddingInput} & PreloadOption & object & `[`FlyOptions`](map.md#flyoptions)`, eventData?: EventData \| undefined) => Map` | Moves the camera along a curve that zooms out and back in, with the options of `flyTo` of MapLibre GL JS 6.17. The `object` has the members `duration`, `around`, `essential`, `offset` and `easing`. |
+| `flyTo` | `(o: Omit<CameraOptions, 'padding'> & {padding?: PaddingInput} & AnimationOptions & PreloadOption & `[`FlyOptions`](map.md#flyoptions)`, eventData?: EventData \| undefined) => Map` | Moves the camera along a curve that zooms out and back in, with the options of `flyTo` of MapLibre GL JS 6.17. |
 | `getAnisotropicFilterPitch` | `() => number` | Returns the pitch in degrees above which raster tiles are filtered anisotropically (20 by default). |
 | `getBearing` | `() => number` | Returns the bearing in degrees clockwise from north. |
 | `getBounds` | `() => LngLatBounds` | Returns the smallest box that contains the visible map. |
@@ -159,8 +159,8 @@ adds.
 | `once` | `<T extends keyof MapLayerEventType>(type: T, layerId: string \| string[], listener: (e: MapLayerEventType[T]) => void) => this` | Calls `listener` one time, for the next event of `type`, as in MapLibre GL JS. |
 | `once` | `<T extends keyof MapEventType>(type: T, layerId?: string \| string[]) => Promise<MapEventType[T]>` | Calls `listener` one time, for the next event of `type`, as in MapLibre GL JS. |
 | `once` | `(type: string, layerId?: string \| string[]) => Promise<any>` | Calls `listener` one time, for the next event of `type`, as in MapLibre GL JS. |
-| `panBy` | `(offset: [number, number], o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Moves the map by `offset` in CSS pixels with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
-| `panTo` | `(center: LngLatLike, o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Moves the map center to a position with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
+| `panBy` | `(offset: [number, number], o?: AnimationOptions & PreloadOption, eventData?: EventData \| undefined) => Map` | Moves the map by `offset` in CSS pixels with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
+| `panTo` | `(center: LngLatLike, o?: AnimationOptions & PreloadOption, eventData?: EventData \| undefined) => Map` | Moves the map center to a position with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
 | `preload` | `(view: CameraInput & {bounds?: LngLatBoundsInput; maxZoom?: number}, options?: {timeout?: number}) => Promise<boolean>` | Loads the tiles of a view before the camera goes there. |
 | `project` | `(lngLat: LngLatLike) => Point` | As in MapLibre, a `Point` with methods (`dist`, `sub`, …), not a plain object. |
 | [`queryRenderedFeatures`](#queryrenderedfeatures) | `(geometry?: PointLike \| [PointLike, PointLike] \| RenderedQueryOptions, options?: RenderedQueryOptions) => MapGeoJSONFeature[] & PromiseLike<MapGeoJSONFeature[]>` | Returns a promise of the features at a point or in a box of the screen, with the top layer first. |
@@ -175,10 +175,10 @@ adds.
 | `removeLayer` | `(id: string) => Map` | Removes a style layer, as in MapLibre GL JS. |
 | `removeSource` | `(id: string) => Map` | Removes a source from the style. |
 | `removeSprite` | `(id: string) => Map` | Removes the sprite sheet with this id from the style. |
-| `resetNorth` | `(o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Turns the map to bearing 0 with an animation of 1000 ms unless `o` sets `duration`, as in MapLibre GL JS. |
-| `resetNorthPitch` | `(o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Turns the map to bearing 0 and pitch 0 with an animation of 1000 ms unless `o` sets `duration`, as in MapLibre GL JS. |
+| `resetNorth` | `(o?: AnimationOptions & PreloadOption, eventData?: EventData \| undefined) => Map` | Turns the map to bearing 0 with an animation of 1000 ms unless `o` sets `duration`, as in MapLibre GL JS. |
+| `resetNorthPitch` | `(o?: AnimationOptions & PreloadOption, eventData?: EventData \| undefined) => Map` | Turns the map to bearing 0 and pitch 0 with an animation of 1000 ms unless `o` sets `duration`, as in MapLibre GL JS. |
 | `resize` | `(eventData?: EventData \| undefined) => Map` | Reads the size of the container again and resizes the map to it. |
-| `rotateTo` | `(bearing: number, o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Changes the bearing in degrees with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
+| `rotateTo` | `(bearing: number, o?: AnimationOptions & PreloadOption, eventData?: EventData \| undefined) => Map` | Changes the bearing in degrees with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
 | `scrollZoom` (read only) | `InteractionHandler` | The scroll wheel and the trackpad zoom the map. |
 | `setAnisotropicFilterPitch` | `(pitch?: number \| null \| undefined) => Map` | Sets the pitch in degrees above which the far part of a raster map is sharper. |
 | `setBearing` | `(bearing: number, eventData?: EventData \| undefined) => Map` | Sets the bearing in degrees without an animation, as in MapLibre GL JS. |
@@ -223,7 +223,7 @@ adds.
 | `showOverdrawInspector` | `boolean` | Shows how often each pixel is drawn, from black to white. |
 | `showPadding` | `boolean` | Draws the padding of the camera and the center of the map, to debug a layout. |
 | `showTileBoundaries` | `boolean` | Draws a red line around each tile, to debug a source. |
-| `snapToNorth` | `(o?: {duration?: number}, eventData?: EventData \| undefined) => Map` | Turns the map to bearing 0 when the bearing is less than the option `bearingSnap` (7 degrees by default) from north, as in MapLibre GL JS. |
+| `snapToNorth` | `(o?: AnimationOptions & PreloadOption, eventData?: EventData \| undefined) => Map` | Turns the map to bearing 0 when the bearing is less than the option `bearingSnap` (7 degrees by default) from north, as in MapLibre GL JS. |
 | `stop` | `() => Map` | Stops a running movement and the current gesture. |
 | `style` (read only) | `object` | For wrappers that read the private `style` of MapLibre GL JS: `_loaded`, `updateImage`, and `tileManagers` (also `sourceCaches`) with the id, type and `vectorLayerIds` of each source. |
 | `touchPitch` (read only) | `InteractionHandler` | A drag up or down with two fingers tilts the map. |
@@ -233,9 +233,9 @@ adds.
 | `unproject` | `(point: {x: number; y: number} \| [number, number]) => LngLat` | Converts a point of the screen, in CSS pixels from the top left corner of the map, to a position. |
 | `updateImage` | `(name: string, image: string \| ImageData \| StyleImageInterface \| object \| CanvasImageSource) => Promise<Map>` | Replaces the pixels of an image added earlier and keeps its options. The `object` has the members `width`, `height` and `data`. |
 | `version` (read only) | `string` | The version of MapLibre GL JS that this entry follows, as `getVersion()` gives it. |
-| `zoomIn` | `(o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Increases the zoom level by 1, or by `zoomSnap` above 1, with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
-| `zoomOut` | `(o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Decreases the zoom level by 1, or by `zoomSnap` above 1, with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
-| `zoomTo` | `(zoom: number, o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Changes the zoom level with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
+| `zoomIn` | `(o?: AnimationOptions & PreloadOption, eventData?: EventData \| undefined) => Map` | Increases the zoom level by 1, or by `zoomSnap` above 1, with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
+| `zoomOut` | `(o?: AnimationOptions & PreloadOption, eventData?: EventData \| undefined) => Map` | Decreases the zoom level by 1, or by `zoomSnap` above 1, with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
+| `zoomTo` | `(zoom: number, o?: AnimationOptions & PreloadOption, eventData?: EventData \| undefined) => Map` | Changes the zoom level with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
 <!-- ref:CompatMap:end -->
 
 ## `queryRenderedFeatures`

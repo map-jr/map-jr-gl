@@ -199,7 +199,8 @@ export interface CustomLayerInterface {
     onRemove?(map: Map, gl: WebGL2RenderingContext): void;
 }
 
-export type AnimationOptions = {duration?: number; around?: LngLatLike};
+/** The options of an animated move. `animate: false` moves the camera at once, whatever `duration` says. `essential: true` animates also when the user asked the system for less motion. */
+export type AnimationOptions = {duration?: number; animate?: boolean; easing?: (t: number) => number; offset?: [number, number] | {x: number; y: number}; around?: LngLatLike; essential?: boolean};
 export type JumpToOptions = Parameters<Map['jumpTo']>[0];
 /** `preload` of a move, which MapLibre GL JS does not have (#4114). */
 export type PreloadOption = {
@@ -209,8 +210,8 @@ export type PreloadOption = {
      */
     preload?: number | boolean;
 };
-/** `essential: true` animates the change also when the user asked the system for less motion. `preload` is not in MapLibre GL JS. */
-export type EaseToOptions = CameraInput & PreloadOption & {duration?: number; around?: LngLatLike; essential?: boolean; offset?: [number, number] | {x: number; y: number}; easing?: (t: number) => number};
+/** The options of `easeTo`. `preload` is not in MapLibre GL JS. */
+export type EaseToOptions = CameraInput & AnimationOptions & PreloadOption;
 export type FlyToOptions = EaseToOptions;
 /**
  * The options of `map.fitBounds`, as in MapLibre GL JS: those of `flyTo`, `maxZoom`, and `linear`, which makes the fit ease as `easeTo`
