@@ -2008,7 +2008,7 @@ export class Map extends CoreMap {
     /** False on a map of the main API with plugins, which does not throw for a source of the terrain that is missing and keeps the camera in the URL. */
     protected forMapLibre = true;
     /** Whether `points` and `lngLats` of `touchend` have only the finger that lifted, and `point` is the center of `points`, as in MapLibre GL JS. (A map of the main API with plugins has the events of one without plugins.) */
-    protected liftedOnly = true;
+    protected override liftedOnly = true;
     /**
      * The touch events of the map come from pointer events, and MapLibre GL JS gives a `TouchEvent`: the pointer event gets its
      * lists `touches`, `targetTouches` and `changedTouches` (#5445). As there, `points` and `lngLats` of `touchend` have the

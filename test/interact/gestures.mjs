@@ -5,6 +5,7 @@ import {browserName, noWorkerWebGLOn} from '../launch.mjs';
 
 export default async function gestures({page, mode}) {
     await tapAndSlide(mode);
+    await touchAsMapLibre(mode);
     // A colour that is the same for the whole layer is applied at draw time: no tiles are fetched or rebuilt.
     let refetched = 0;
     const count = r => { if (r.url().includes('/tiles/')) refetched++; };
@@ -558,12 +559,59 @@ async function tapAndSlide(mode) {
             got.finger = await read();
         }
     } catch (e) { out.error = String(e.message).split('\n')[0]; } finally { await context.close(); }
-    const both = (key, ok) => !out.error && ['main API', 'compat'].every(entry => ok(out[`${entry}, ${key}`]));
+    const both = (key, ok) => !out.error && ['main API', 'compat'].every(entry => ok(out[`${entry}, ${key}`], entry));
     const slid = s => Math.abs(s.zoom - 1) < 0.05 && s.scroll === 40 && s.log === 'click,zoomstart,zoomend' && s.prevented === 'false,true' && s.seen === 'false,false';
-    const twice = d => Math.abs(d.zoom - 1) < 0.05 && d.scroll === 0 && d.log === 'click,dblclick,zoomstart,zoomend';
+    // (The double tap that zooms has no `dblclick` in the compat entry, as in MapLibre GL JS, #5504.)
+    const twice = (d, entry) => Math.abs(d.zoom - 1) < 0.05 && d.scroll === 0 && d.log === (entry === 'compat' ? 'click,zoomstart,zoomend' : 'click,dblclick,zoomstart,zoomend');
     check(`${name} (#5505)`, both('plain', r => slid(r.slide)) && both('no dragPan', r => slid(r.slide)), JSON.stringify(out));
-    check(`[${mode}] a double tap keeps its click, its dblclick and its zoom, and one finger scrolls the page without dragPan (#5505)`,
-        both('plain', r => twice(r.double) && r.finger.scroll === 0) && both('no dragPan', r => twice(r.double) && r.finger.scroll > 30 && r.finger.prevented === 'false'), JSON.stringify(out));
+    check(`[${mode}] a double tap keeps its click, its dblclick (in the main API) and its zoom, and one finger scrolls the page without dragPan (#5505)`,
+        both('plain', (r, entry) => twice(r.double, entry) && r.finger.scroll === 0) && both('no dragPan', (r, entry) => twice(r.double, entry) && r.finger.scroll > 30 && r.finger.prevented === 'false'), JSON.stringify(out));
     check(`[${mode}] the second touch keeps its default with cooperative gestures, without touchZoomRotate and when a listener takes it, and a tap before a scroll is no double tap (#5505)`,
-        ['cooperative', 'no touchZoomRotate', 'listener'].every(k => both(k, r => r.slide.prevented === 'false,false')) && both('listener', r => r.slide.zoom === 0) && both('no touchZoomRotate', r => r.slide.zoom === 0 && r.slide.scroll < 40 && twice(r.double)), JSON.stringify(out));
+        ['cooperative', 'no touchZoomRotate', 'listener'].every(k => both(k, r => r.slide.prevented === 'false,false')) && both('listener', r => r.slide.zoom === 0) && both('no touchZoomRotate', (r, entry) => r.slide.zoom === 0 && r.slide.scroll < 40 && twice(r.double, entry)), JSON.stringify(out));
+}
+
+/**
+ * Real touches on a map of the compat entry and of MapLibre GL JS: the events of a double tap (#5504).
+ */
+async function touchAsMapLibre(mode) {
+    const names = [`[${mode}] maplibre-compat: a double tap has the events of MapLibre GL JS, also without doubleClickZoom and when a listener takes a touch (#5504)`];
+    if (browserName !== 'chromium') return names.forEach(name => skip(name, noCDP));
+    const context = await browser.newContext({viewport: {width: 400, height: 400}, hasTouch: true}), page = await context.newPage(), out = {ours: {}, ml: {}};
+    try {
+        await page.route('**/touch-5504.html', r => r.fulfill({contentType: 'text/html', body: '<!doctype html><body style="margin:0"><div id="m" style="width:400px;height:400px"></div></body>'}));
+        const cdp = await context.newCDPSession(page), touch = (type, ...at) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints: at.map(([x, y], id) => ({x, y, id}))});
+        const taps = {usual: '', 'no doubleClickZoom': '', 'both taken': '12', 'first taken': '1', 'second taken': '2'};
+        for (const lib of ['ours', 'ml']) {
+            await page.goto(`${origin}/touch-5504.html`);
+            await page.evaluate(async ([lib, renderer]) => {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const m = window.m = new mod.Map({container: 'm', ...lib === 'ours' && {renderer}, center: [0, 0], zoom: 3, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                await new Promise(r => m.once('idle', r));
+                window.log = []; window.take = ''; window.times = [];
+                let n = 0;
+                m.on('touchstart', e => { if (take.includes(++n)) e.preventDefault(); });
+                window.fresh = () => { n = 0; log.length = times.length = 0; m.jumpTo({center: [0, 0], zoom: 3}); log.length = 0; };
+                for (const t of ['click', 'dblclick', 'movestart', 'dragstart', 'dragend', 'zoomstart', 'zoomend', 'moveend']) m.on(t, () => log.push(t));
+                for (const t of ['touchstart', 'touchend']) window.addEventListener(t, () => times.push(performance.now()), {capture: true, passive: true});
+            }, [lib, mode]);
+            // (The log is read when it has been the same for half a second.)
+            const read = () => page.evaluate(async () => {
+                let was, same = 0;
+                for (let i = 0; i < 200 && same < 10; i++) { const now = log.join() + m.getZoom() + m.getCenter().lng; same = now === was && !m.isMoving() ? same + 1 : 0; was = now; await new Promise(r => setTimeout(r, 50)); }
+                return {log: log.join(), zoom: +m.getZoom().toFixed(2), lng: +m.getCenter().lng.toFixed(1)};
+            });
+            for (const [name, take] of Object.entries(taps)) for (let attempt = 1; attempt <= 5; attempt++) {
+                await page.evaluate(([take, zooms]) => { window.take = take; m.doubleClickZoom[zooms ? 'enable' : 'disable'](); fresh(); }, [take, name !== 'no doubleClickZoom']);
+                for (let i = 0; i < 2; i++) { await touch('touchStart', [250, 200]); await touch('touchEnd'); }
+                out[lib][name] = await read();
+                // (On a loaded machine the taps can be too far apart for a double tap: they are made again.)
+                if (await page.evaluate(() => times.length === 4 && times[3] - times[0] < 250)) break;
+                out[lib][name].slow = true;
+                await page.waitForTimeout(600);
+            }
+        }
+    } catch (e) { out.error = String(e.message).split('\n')[0]; } finally { await context.close(); }
+    const {ours, ml} = out, json = JSON.stringify(out), same = k => JSON.stringify(ours[k]) === JSON.stringify(ml[k]);
+    check(names[0], !out.error && ['usual', 'no doubleClickZoom', 'both taken', 'first taken', 'second taken'].every(same) && ours.usual.log === 'click,movestart,zoomstart,zoomend,moveend' && ours['no doubleClickZoom'].log === 'click,click,dblclick', json);
 }

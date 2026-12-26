@@ -3332,6 +3332,8 @@ export class Map {
         this.canvas.style.touchAction = pan && !this.gated ? two ? 'none' : 'pinch-zoom' : two || pan ? 'pan-x pan-y' : '';
         this.holdTouch?.();
     };
+    /** True in the compat entry: the events of touches are those of MapLibre GL JS (a double tap, and the lists of `touchend`). */
+    protected liftedOnly?: boolean;
     /** The compat entry moves the listeners that the page added to the canvas, when `this.canvas` has replaced another one (#5443). */
     protected canvasReplaced?(): void;
     /** Moves the input from the canvas that it listens on to `this.canvas` (see `bindInput`). `owed`: the old engine has not reported the last turn of a rotate drag. */
@@ -3443,7 +3445,7 @@ export class Map {
         // two fingers moving vertically together to tilt, double-tap to zoom in, two-finger tap to zoom out, and
         // double-tap-then-drag to zoom with one hand.
         let gesture: {mode: 'undecided' | 'pinch' | 'pitch'; dist: number; angle: number; startAngle: number; rotating: boolean; mid: {x: number; y: number}; sum: {x: number; y: number}; panning?: boolean; zooming?: boolean; startDist?: number; minDist?: number; seen?: Set<number>; moveDist?: number; moveAngle?: number; lastDist?: number; lastAngle?: number; tm?: number[]; start: {x: number; y: number}[]; t0: number; travel: number; three?: boolean; /** A pinch near the live point that the camera follows: it zooms and turns around the point and keeps the follow (#4697). */ follow?: boolean} | null = null;
-        let lastTap = {t: 0, x: 0, y: 0}, tapDrag: {x: number; y: number; zoomed: boolean} | null = null, suppressClick = false, lastPointerType = 'mouse';
+        let lastTap: {t: number; x: number; y: number; taken?: boolean} = {t: 0, x: 0, y: 0}, tapDrag: {x: number; y: number; zoomed: boolean} | null = null, suppressClick = false, lastPointerType = 'mouse';
         // With `cooperativeGestures`, a touch that stays one finger is blocked and reported (the hint). The report waits
         // 150 ms from the first finger, because a hand puts its two fingers down one after the other (iOS, #1687), and a
         // touch that has had two fingers is not reported again when one of them lifts first, as in MapLibre GL JS.
@@ -3750,13 +3752,13 @@ export class Map {
         };
         /** Whether a finger that went down at `p` at the time `t` makes a second tap: soon after the first and near it. */
         const secondTap = (p: {x: number; y: number}, t: number) => t - lastTap.t < 500 && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < 30;
-        /** The `dblclick` of two taps and its zoom. */
-        const doubleTap = (e: PointerEvent, {x, y}: {x: number; y: number}) => {
+        /** The `dblclick` of two taps and its zoom. `quiet`: the zoom alone. */
+        const doubleTap = (e: PointerEvent, {x, y}: {x: number; y: number}, quiet?: boolean) => {
             // (The zoom waits for the listeners of `dblclick`, which the compat entry calls later: see `mouseEvent`.)
             // (`doubleClickZoom.isActive()` is true until the next task, as in MapLibre GL JS.)
             if (this.doubleClickZoom.isEnabled()) { this.doubleClickZoom.active = true; setTimeout(() => { this.doubleClickZoom.active = false; }); }
             const zoom = () => { if (this.doubleClickZoom.isEnabled()) this.easeTo({zoom: this.stepZoom(1), aroundPoint: this.aroundTap(x, y), duration: 300}); };
-            if (e.type === 'blur') zoom(); else mouseEvent('dblclick', e, {}, zoom);
+            if (e.type === 'blur') zoom(); else if (quiet) this.actOn(e, zoom); else mouseEvent('dblclick', e, {}, zoom);
         };
         const up = (e: PointerEvent): void => {
             if (holding) { holding.then(() => { applyHeld(); if (!this.removed) up(e); }); return; }
@@ -3781,7 +3783,7 @@ export class Map {
                 const at = pos(e), touch = e.pointerType === 'touch';
                 if (touch ? strayed : Math.hypot(at.x - pressAt.x, at.y - pressAt.y) >= 3) return;
                 mouseEvent('click', e);
-                if (touch) if (secondTap(at, touches.t)) { lastTap.t = 0; doubleTap(e, at); } else lastTap = {t: performance.now(), ...at};
+                if (touch) if (secondTap(at, touches.t)) { lastTap.t = 0; doubleTap(e, at); } else lastTap = {t: performance.now(), ...at, taken: true};
                 return;
             }
             if (box) {
@@ -3836,7 +3838,11 @@ export class Map {
             // (A second touch that the browser took for a scroll of the page is no double tap.)
             if (e.type === 'pointercancel' && moved > 3) tapDrag = null;
             if (tapDrag) {
-                doubleTap(e, tapDrag);
+                // (In MapLibre GL JS a double tap that zooms cancels its second `click` and the `dblclick`. The browser sends both when the
+                // tap does not zoom, or when a listener took the first touch, #5504.)
+                const quiet = this.liftedOnly && !lastTap.taken && this.doubleClickZoom.isEnabled();
+                if (this.liftedOnly && !quiet && e.type === 'pointerup') mouseEvent('click', e);
+                doubleTap(e, tapDrag, quiet);
                 tapDrag = null;
                 lastTap.t = 0;
                 if (wasDragging) { this.moving = false; this.moveEnded(); }
