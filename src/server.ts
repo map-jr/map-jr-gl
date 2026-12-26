@@ -943,7 +943,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         const ideal = cover(source, src.minzoom, maxzoom, v && dz < 0 ? src.tileSize * 2 ** dz : ground ? src.tileSize * 2 : src.tileSize, pixels && !ground), loaded = new Map<string, TileIR | TileImage>();
         // (`tiles` of the result are those that the live map requests, at the zoom of the render, whatever `tileZoomOffset` is.)
         // (Not the tiles of a PMTiles archive: a page cannot request a `pmtiles://` URL.)
-        if (v) for (const id of dz ? cover(source, src.minzoom, src.maxzoom, src.tileSize) : ideal) if (!outside(src, id.z, id.x, id.y)) { const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1); if (!url.startsWith(PM_PREFIX)) urls.push(url); }
+        if (v || pixels) for (const id of v && dz ? cover(source, src.minzoom, src.maxzoom, src.tileSize) : ideal) if (!outside(src, id.z, id.x, id.y)) { const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1); if (!url.startsWith(PM_PREFIX)) urls.push(url); }
         const urlOf = new Map<string, string>();
         const rasters = new Map<string, Promise<TileImage | ElevationTile | string | 0 | false | null | undefined>>();
         const ancestors = new Map<string, Promise<TileIR | null>>();
@@ -1276,7 +1276,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     const resources: FirstViewResource[] = [];
     for (const f of shaper.files.values()) if (f[3]) resources.push({url: f[3], type: 'Glyphs'});
     resources.push(...spriteFiles(style.sprite));
-    return {svg: joinSVG(parts), parts, fonts: [...(style.fonts ?? []), ...fontFaces(o.fonts)], tiles: urls, resources, attribution: credited(style, layers, tr.zoom), view: {lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll}};
+    return {svg: joinSVG(parts), parts, fonts: [...(style.fonts ?? []), ...fontFaces(o.fonts)], tiles: [...new Set(urls)], resources, attribution: credited(style, layers, tr.zoom), view: {lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll}};
 }
 
 /** The sprite files at both pixel ratios, for `resources` of a first view. */
