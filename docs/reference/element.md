@@ -229,6 +229,8 @@ map-jr-popup:not(:defined) {
 }
 ```
 
+To style the box of a popup, write CSS for `map-jr-popup::part(content)`. To style a marker, write CSS for its content.
+
 See [Markers and popups](../guide/markers-and-popups.md) to show many markers.
 
 ## Attributes and events of markers and popups
