@@ -425,8 +425,9 @@ export default async function elevationAndHash({page, mode, workerCan}) {
 
     // #5394: a hillshade over a plane with one slope has one color, also at the borders of its four elevation tiles, which
     // arrive one after the other (each one has to compute its slopes again when a neighbor comes), and also in the pictures of
-    // 3D terrain. On the main thread the check counts the draws into each texture of slopes (256 pixels and a border): at
-    // most one for each frame.
+    // 3D terrain. On the main thread the check counts the draws into each whole texture of slopes (256 pixels and a border; a neighbor that
+    // arrives changes only its edges): at most one for each frame. With one elevation tile for each picture of the ground
+    // (`pictures`), a picture is not made again for each neighbor that arrives: the four are made 7 or 8 times in all, and were made 13 to 16 times.
     {
         const own = await browser.newPage({viewport: {width: 400, height: 300}});
         await own.goto(page.url());
@@ -434,35 +435,36 @@ export default async function elevationAndHash({page, mode, workerCan}) {
         await own.route(/\/dem-5394\//, route => {
             const [z, x, y] = new URL(route.request().url()).pathname.match(/\d+/g).slice(1).map(Number), half = 2 ** z * 128;
             const body = rgbaPNG(256, 256, (i, j) => { const h = 32768 + (x * 256 + i - half) * 16 + (y * 256 + j - half) * 8; return [h >> 8, h & 255, 0, 255]; });
-            last = last.then(() => new Promise(r => setTimeout(r, 150))).then(() => route.fulfill({status: 200, contentType: 'image/png', body}));
+            last = last.then(() => new Promise(r => setTimeout(r, route.request().url().includes('pictures') ? 700 : 150))).then(() => route.fulfill({status: 200, contentType: 'image/png', body}));
         });
         const plane = {};
-        for (const kind of ['flat', 'terrain']) plane[kind] = await own.evaluate(async ([mode, kind]) => {
-            const P = WebGL2RenderingContext.prototype, old = {viewport: P.viewport, framebufferTexture2D: P.framebufferTexture2D, drawArrays: P.drawArrays}, draws = new Map();
-            let size, texture, frame = 0, on = true, most = 0;
+        for (const kind of ['flat', 'terrain', 'pictures']) plane[kind] = await own.evaluate(async ([mode, kind]) => {
+            const P = WebGL2RenderingContext.prototype, old = {viewport: P.viewport, framebufferTexture2D: P.framebufferTexture2D, drawArrays: P.drawArrays, generateMipmap: P.generateMipmap}, draws = new Map();
+            let size, texture, frame = 0, on = true, most = 0, pictures = 0;
             const tick = () => { frame++; draws.clear(); if (on) requestAnimationFrame(tick); };
             tick();
             P.viewport = function (...a) { size = a[2] === a[3] ? a[2] : 0; return old.viewport.apply(this, a); };
             P.framebufferTexture2D = function (...a) { texture = a[3]; return old.framebufferTexture2D.apply(this, a); };
-            P.drawArrays = function (...a) { if (size === 258) { const n = (draws.get(texture) ?? 0) + 1; draws.set(texture, n); most = Math.max(most, n); } return old.drawArrays.apply(this, a); };
+            P.drawArrays = function (...a) { if (size === 258 && !this.isEnabled(this.SCISSOR_TEST)) { const n = (draws.get(texture) ?? 0) + 1; draws.set(texture, n); most = Math.max(most, n); } return old.drawArrays.apply(this, a); };
+            P.generateMipmap = function (...a) { pictures++; return old.generateMipmap.apply(this, a); };
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:300px;height:200px'}));
             const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 12, style: {version: 8,
-                sources: {dem: {type: 'raster-dem', tiles: [`${location.origin}/dem-5394/{z}/{x}/{y}.png`], encoding: 'terrarium', tileSize: 256}},
-                ...kind === 'terrain' && {terrain: {source: 'dem', exaggeration: 0.0001}},
+                sources: {dem: {type: 'raster-dem', tiles: [`${location.origin}/dem-5394/{z}/{x}/{y}.png?${kind}`], encoding: 'terrarium', tileSize: kind === 'pictures' ? 512 : 256}},
+                ...kind !== 'flat' && {terrain: {source: 'dem', exaggeration: 0.0001}},
                 layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'relief', type: 'hillshade', source: 'dem'}]}});
             const out = {idle: await new Promise(r => { m.once('idle', () => r(true)); setTimeout(() => r(false), 30000); })};
-            const bmp = await createImageBitmap(await m.toBlob()), c = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+            const bmp = await createImageBitmap(await m.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
             c.drawImage(bmp, 0, 0);
             const d = c.getImageData(0, 0, bmp.width, bmp.height).data;
             out.lo = 255; out.hi = 0;
             for (let i = 0; i < d.length; i += 4) { out.lo = Math.min(out.lo, d[i]); out.hi = Math.max(out.hi, d[i]); }
             m.remove(); el.remove(); on = false; Object.assign(P, old);
-            return {...out, most};
+            return {...out, most, pictures};
         }, [mode, kind]);
         await own.close();
         check(`[${mode}] a hillshade over a plane has one color, also at the borders of elevation tiles that arrive one after the other, with and without 3D terrain (#5394)`,
-            Object.values(plane).every(v => v.idle && v.hi < 250 && v.hi - v.lo <= 1 && v.most === (mode === 'main' ? 1 : 0)), JSON.stringify(plane));
+            Object.values(plane).every(v => v.idle && v.hi < 250 && v.hi - v.lo <= 1 && v.most === (mode === 'main' ? 1 : 0)) && (mode !== 'main' || plane.pictures.pictures > 0 && plane.pictures.pictures <= 10), JSON.stringify(plane));
     }
 
     // #590: `encoding: 'custom'` of a `raster-dem` source. With the factors 0 and `baseShift: -500`, every elevation is

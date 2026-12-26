@@ -8,7 +8,7 @@
  * the horizon hides the far side, and between zoom 11 and 12 the position mixes with the Mercator position in clip
  * space. The code is new.
  */
-import {EXTENT, TILE_SIZE, clamp, keepSize as sizeZoom, latFromMerc, lngFromMerc, mercX, mercY, type TileID, Transform} from './geo.ts';
+import {EXTENT, TILE_SIZE, clamp, keepSize as sizeZoom, latFromMerc, lngFromMerc, lodZoom, mercX, mercY, type TileID, Transform} from './geo.ts';
 // (Types only: the page loads this file for the camera, and an import of gl.ts or expr.ts would load the engine with it, #4839.)
 import type {HaloStyle, Scene} from '../engine/gl.ts';
 import type {EngineTransform} from './engine-transform.ts';
@@ -482,10 +482,17 @@ export function covering(tr: Transform, minzoom: number, maxzoom: number, tileSi
         // (A tile inside a lower one that is kept is not needed.)
         out = [...kept.values()].filter(t => { for (let d = 1; d <= t.z; d++) if (kept.has(`${t.z - d}/${t.x >> d}/${t.y >> d}`)) return false; return true; });
     }
+    // The zoom whose layers a tile has (`TileID.at`): that of the map, and from level 5 the zoom that MapLibre GL JS wants there, which
+    // falls with the distance from the camera (the distances on the flat map, with a turn around the world).
+    const cam = tr.cameraPosition(), d = tr.cameraDistance / tr.worldSize, zoomAt = level(exact) > 4 ? lodZoom([9.314, 3], tr.zoom, d * Math.cos(tr.pitch * RAD), d, tr.fov) : null;
+    const shownAt = (t: TileID) => {
+        const n = 2 ** t.z, away = (v: number, c: number) => Math.max(0, Math.abs(v) - c), dx = cam[0] - (t.x + 0.5) / n;
+        return zoomAt ? Math.min(tr.zoom, zoomAt(Math.max(away(dx - Math.round(dx), 0.5 / n), away(cam[1] - (t.y + 0.5) / n, 0.5 / n)))) : tr.zoom;
+    };
     // (In the change to Mercator a tile is on the copy of the world nearest to the center, because the shader mixes in its
     // place on the flat map: next to the antimeridian the tiles of the other side were a world away, #5306.)
     const copy = (t: TileID) => tr.globeness < 1 ? Math.round(tr.mx - (t.x + 0.5) / 2 ** t.z) : 0;
-    return out.sort((a, b) => a.near - b.near).slice(0, cap).map(({near: _, want: __, ...t}) => ({...t, w: copy(t), at: tr.zoom}));
+    return out.sort((a, b) => a.near - b.near).slice(0, cap).map(({near: _, want: __, ...t}) => ({...t, w: copy(t), at: shownAt(t)}));
 }
 
 /**
