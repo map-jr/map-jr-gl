@@ -362,7 +362,9 @@ try {
   window.wait = async f => { for (let i = 0; i < 100 && !f(); i++) await new Promise(r => setTimeout(r, 30)); return !!f(); };
   window.$ = id => document.getElementById(id);
   // (The box of an element from the corner of the map, and whether it shows.)
-  window.box = e => { const m = $('a').getBoundingClientRect(), r = e?.getBoundingClientRect(); return r?.width ? [r.x - m.x, r.y - m.y, r.width, r.height].map(Math.round) : null; };
+  // (A marker and a popup have no box of their own: the part that shows is in the shadow root.)
+  window.part = e => e?.shadowRoot ? e.shadowRoot.querySelector('.map-jr-marker,.map-jr-popup-content') : e;
+  window.box = e => { const m = $('a').getBoundingClientRect(), r = part(e)?.getBoundingClientRect(); return r?.width ? [r.x - m.x, r.y - m.y, r.width, r.height].map(Math.round) : null; };
   window.log = [];
   for (const n of ['marker-dragstart', 'marker-drag', 'marker-dragend', 'popup-close']) document.addEventListener(n, e => window.log.push(n + ':' + e.target.id + (e.detail ? ':' + e.detail.map(v => +v.toFixed(1)) : '')));
   window.go = async () => { await import('/dist/element.dev.js'); await wait(() => $('a').state?.get().loaded); };
@@ -373,7 +375,7 @@ try {
         const before = await p.evaluate(() => ['pin', 'own', 'free', 'back'].map(id => !!box($(id))).join());
         await p.evaluate(() => window.go());
         const placed = await p.evaluate(async () => {
-            await wait(() => $('free').parentElement.id !== 'a' && box($('free')));
+            await wait(() => box($('free')));
             const pin = $('pin').shadowRoot.querySelector('svg'), at = $('a').map.project([10, 20]), own = $('a').map.project([5, 20]);
             return {at: [at.x, at.y].map(Math.round), pin: box(pin), own: box($('own').firstElementChild), ownAt: [own.x, own.y].map(Math.round), free: box($('free')), hidden: [box($('inpin')), box($('back'))], text: $('a').innerText.replace(/\s+/g, ' ').trim(), parents: ['pin', 'own', 'inpin'].map(id => $(id).parentElement.id).join()};
         });
@@ -383,15 +385,15 @@ try {
             && !!placed.free && placed.hidden.every(b => b === null) && !/No map|Text of/.test(placed.text) && /Legend/.test(placed.text) && placed.parents === 'a,a,pin', JSON.stringify({before, ...placed}));
 
         // The popup of a marker: a click opens it above the pin and closes it, the keyboard too, and the focus comes back.
-        const role = () => p.evaluate(() => ({role: $('pin').getAttribute('role'), name: $('pin').getAttribute('aria-label'), tab: $('pin').tabIndex, expanded: $('pin').getAttribute('aria-expanded'), open: $('inpin').open, box: box($('inpin')), home: $('inpin').parentElement?.id, focus: document.activeElement.id || document.activeElement.className}));
+        const role = () => p.evaluate(() => ({role: part($('pin')).getAttribute('role'), name: part($('pin')).getAttribute('aria-label'), tab: part($('pin')).tabIndex, expanded: part($('pin')).getAttribute('aria-expanded'), open: $('inpin').open, box: box($('inpin')), home: $('inpin').parentElement?.id, focus: document.activeElement.id || document.activeElement.className}));
         const closed = await role();
         await p.mouse.click(at[0] + 8, at[1] - 28 + 8);
         await p.waitForTimeout(300);
         const clicked = await role();
         await p.mouse.click(at[0] + 8, at[1] - 28 + 8);
-        await p.waitForTimeout(300);
+        await p.evaluate(() => wait(() => !box($('inpin')))); // (the box fades out)
         const again = await role();
-        await p.focus('#pin'); await p.keyboard.press('Enter'); await p.waitForTimeout(300);
+        await p.evaluate(() => $('pin').focus()); await p.keyboard.press('Enter'); await p.waitForTimeout(300);
         const keyed = await role();
         await p.keyboard.press('Escape'); await p.waitForTimeout(500);
         const escaped = await role(), log = await p.evaluate(() => window.log.splice(0));
@@ -410,13 +412,13 @@ try {
             late.setAttribute('anchor', 'top'); await next(); out.anchor = Math.abs(box(late.shadowRoot.querySelector('svg'))[1] - want([8, 18])[1]) <= 1;
             const pop = document.createElement('map-jr-popup'); pop.textContent = 'Late'; late.append(pop); pop.open = true; await next(); out.pop = !!box(pop); late.remove(); await new Promise(r => setTimeout(r, 500));
             out.gone = !late.isConnected && !pop.isConnected && pop.parentNode === late && !a.innerText.includes('Late'); a.append(late); await next(); out.back = !!pinAt(late) && !!box(pop); late.remove();
-            $('free').remove(); await new Promise(r => setTimeout(r, 500)); out.free = !$('free') && !a.querySelector('.map-jr-popup');
+            $('free').remove(); await new Promise(r => setTimeout(r, 500)); out.free = !$('free') && a.map._map.overlays.size;
             return out;
         });
-        check('browser: markers and popups follow their attributes and their content, and come and go with the element (#5321)', live.moved && live.color === 'rgb(1, 2, 3)' && live.late && live.content === null && live.pinAgain && live.anchor && live.pop && live.gone && live.back && live.free, JSON.stringify(live));
+        check('browser: markers and popups follow their attributes and their content, and come and go with the element (#5321)', live.moved && live.color === 'rgb(1, 2, 3)' && live.late && live.content === null && live.pinAgain && live.anchor && live.pop && live.gone && live.back && live.free === 2, JSON.stringify(live));
 
         await p.evaluate(async () => { $('own').setAttribute('draggable', 'true'); await new Promise(r => setTimeout(r, 100)); });
-        const from = await p.evaluate(() => { const r = $('own').getBoundingClientRect(); return [r.x + 30, r.y + 10]; });
+        const from = await p.evaluate(() => { const r = part($('own')).getBoundingClientRect(); return [r.x + 30, r.y + 10]; });
         await p.mouse.move(...from); await p.mouse.down(); await p.mouse.move(from[0] + 20, from[1] + 20, {steps: 4}); await p.mouse.move(from[0] + 50, from[1] + 40, {steps: 4}); await p.mouse.up();
         const drag = await p.evaluate(async () => {
             await new Promise(r => setTimeout(r, 100));
@@ -438,6 +440,71 @@ try {
         check('browser: a marker with a lng-lat that cannot be read, with none, or outside of a map does not show, and the development build says so (#5321)', shown === 'false,false,false' && p.warnings.filter(w => w.includes('E45321')).length === 2 && p.warnings.filter(w => w.includes('E55321')).length === 2 && p.warnings.some(w => w.includes('52.52;13.4')) && !p.errors.length, JSON.stringify({shown, warnings: p.warnings.map(w => w.slice(0, 160)), errors: p.errors}));
         await p.close();
     }
+    // What a framework does with the children, while popups are open: `insertBefore` and `removeChild` on the parent that the page used. The
+    // elements stay in their place in the page, open or closed, so that the framework finds them (the review of the third bundle, #5321).
+    pages['/marks-framework'] = pages['/marks'];
+    {
+        const p = await open('/marks-framework');
+        await p.evaluate(() => window.go());
+        const seen = await p.evaluate(async () => {
+            const a = $('a'), pin = $('pin'), inpin = $('inpin'), free = $('free'), out = {}, later = (ms = 60) => new Promise(r => setTimeout(r, ms)), live = () => a.map._map.overlays.size, make = (tag, at, text) => { const e = document.createElement(tag); e.setAttribute('lng-lat', at); if (text) e.append(text); return e; };
+            const order = () => [...a.children].filter(e => /marker|popup/.test(e.localName)).map(e => e.id || e.textContent).join(), attempt = f => { try { f(); return 'ok'; } catch (e) { return e.name; } };
+            part(pin).click(); await wait(() => box(inpin) && box(free));
+            out.start = [order(), inpin.parentNode === pin, live()].join(' ');
+            // A marker and a popup in front of an open popup.
+            const m = make('map-jr-marker', '2,18', 'M'), q = make('map-jr-popup', '15,25', 'Q');
+            out.insert = [attempt(() => a.insertBefore(m, free)), attempt(() => a.insertBefore(q, free))].join(); await later();
+            out.inserted = [order(), !!box(m), !!box(q), !!box(free)].join(' ');
+            // New content of an open popup: a changed text, an element that comes in front of a node and goes.
+            const width = box(free)[2], text = free.firstChild, strong = document.createElement('strong'); strong.textContent = 'A longer text';
+            free.insertBefore(strong, text); await later(); out.wider = box(free)[2] > width + 40 && !!box(strong); text.data = 'New'; free.removeChild(strong); await later(); out.text = a.innerText.includes('New') && !a.innerText.includes('longer') && box(free)[2] < width + 40;
+            // The colors of the map reach the box, and its content takes the clicks.
+            const color = () => getComputedStyle(part(free)).color, light = color(); a.colorScheme = 'dark'; await wait(() => color() !== light); out.dark = light + ' ' + color();
+            const b = box(free), r = a.getBoundingClientRect(); out.hit = document.elementFromPoint(r.x + b[0] + 14, r.y + b[1] + b[3] / 2)?.id;
+            // The popup of a marker, and the popups of the element, go.
+            out.remove = [attempt(() => pin.removeChild(inpin)), attempt(() => a.removeChild(free)), attempt(() => a.removeChild(q)), attempt(() => a.removeChild(m))].join(); await later(600);
+            out.left = [order(), live(), part(pin).getAttribute('role'), /New|Q|Text of/.test(a.innerText)].join(' ');
+            // The same popup comes back, in another place, and the close button closes it there.
+            a.insertBefore(free, pin); await later(); out.again = [order(), !!box(free)].join(' '); free.shadowRoot.querySelector('.map-jr-popup-close-button').click(); await later(500);
+            out.closed = [order(), free.open, box(free), live(), window.log.join()].join(' ');
+            return out;
+        });
+        const want = {start: 'pin,own,free true 4', insert: 'ok,ok', inserted: 'pin,own,M,Q,free true true true', wider: true, text: true, dark: 'rgb(34, 34, 34) rgb(230, 230, 230)', hit: 'free', remove: 'ok,ok,ok,ok', left: 'pin,own 2 img false', again: 'free,pin,own true', closed: 'free,pin,own false  2 popup-close:free'};
+        check('browser: an open popup stays in its place in the page: insertBefore and removeChild of a framework work, new content shows, and the map frees a popup that goes (#5321)', JSON.stringify(seen) === JSON.stringify(want) && !p.errors.length, JSON.stringify({seen, errors: p.errors}));
+        await p.close();
+    }
+    // The review of the third bundle (#5321): content that is replaced while its popup is open, `close-on-click` in a marker, `hidden`,
+    // `"false"` for an attribute that switches something on, and the order of a marker that loses its position and gets it again.
+    pages['/marks-review'] = `<map-jr id="a" map-style="/plain.json" center="10,20" zoom="4" style="width:600px;height:400px">
+  <map-jr-marker id="m" lng-lat="6,17"><map-jr-popup>One</map-jr-popup></map-jr-marker><map-jr-marker id="c" lng-lat="10,20"><map-jr-popup id="cp" close-on-click>Close</map-jr-popup></map-jr-marker>
+  <map-jr-marker id="h" hidden lng-lat="14,20">Hidden</map-jr-marker><map-jr-popup id="hp" hidden lng-lat="14,15">Hidden</map-jr-popup>
+  <map-jr-marker id="f" lng-lat="2,24" draggable="false"><map-jr-popup id="fp" open="false">Off</map-jr-popup></map-jr-marker><map-jr-popup id="sp" lng-lat="18,24" open="false" no-close-button="false">Alone</map-jr-popup>
+</map-jr><map-jr id="b" hidden map-style="/plain.json" style="height:100px"></map-jr><script type="module">
+  window.wait = async f => { for (let i = 0; i < 100 && !f(); i++) await new Promise(r => setTimeout(r, 30)); return !!f(); };
+  window.part = e => e.shadowRoot.querySelector('.map-jr-marker,.map-jr-popup-content');
+  await import('/dist/element.js'); await wait(() => a.state?.get().loaded && part(c)); window.ready = true;
+</script>`;
+    {
+        const p = await open('/marks-review'), middle = id => p.evaluate(id => { const r = part(document.getElementById(id)).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }, id), out = {};
+        out.off = await p.evaluate(() => [fp.open, !!part(fp), sp.open, !!part(sp), part(f).style.cursor].join());
+        out.hidden = await p.evaluate(() => [h, hp, b].map(e => getComputedStyle(e).display).join());
+        out.on = await p.evaluate(async () => { sp.open = true; h.hidden = false; await wait(() => part(sp)); return [!!part(sp)?.querySelector('.map-jr-popup-close-button'), part(h).getClientRects().length].join(); });
+        await p.evaluate(async () => { sp.open = false; await wait(() => !part(sp)); }); // (the box fades out)
+        await p.mouse.click(...await middle('m'));
+        out.one = await p.evaluate(async () => { await wait(() => part(m.firstElementChild)); const with1 = a.map._map.overlays.size; m.innerHTML = '<map-jr-popup>Two</map-jr-popup>'; await wait(() => a.map._map.overlays.size < with1); return [with1 - a.map._map.overlays.size, a.innerText.includes('One')].join(); });
+        await p.mouse.click(...await middle('m'));
+        out.two = await p.evaluate(async () => { await wait(() => part(m.firstElementChild)); return [a.innerText.includes('One'), a.innerText.includes('Two')].join(); });
+        await p.mouse.click(...await middle('c'));
+        out.opened = await p.evaluate(async () => wait(() => part(cp)));
+        await p.waitForTimeout(100);
+        await p.mouse.click(...await middle('c'));
+        await p.waitForTimeout(600);
+        out.closed = await p.evaluate(() => [cp.open, !!part(cp)].join());
+        out.order = await p.evaluate(async () => { m.removeAttribute('lng-lat'); await wait(() => !part(m)); m.setAttribute('lng-lat', '6,17'); await wait(() => part(m)); return [...a.querySelectorAll('map-jr-marker')].map(e => e.id).join(); });
+        const want = {off: 'false,false,false,false,', hidden: 'none,none,none', on: 'true,1', one: '1,false', two: 'false,true', opened: true, closed: 'false,false', order: 'm,c,h,f'};
+        check('browser: a marker whose popup is replaced shows only the new one, a second click closes a popup with close-on-click, hidden hides, "false" is off, and a marker keeps its place (#5321)', JSON.stringify(out) === JSON.stringify(want) && !p.errors.length, JSON.stringify({out, errors: p.errors}));
+        await p.close();
+    }
     // In a shadow root.
     pages['/marks-shadow'] = `<div id="h"></div><script type="module">
   const root = document.getElementById('h').attachShadow({mode: 'open'});
@@ -448,9 +515,9 @@ try {
         const p = await open('/marks-shadow');
         await p.waitForFunction(() => window.a.state?.get().loaded, null, {timeout: 60000});
         const seen = await p.evaluate(async () => {
-            const a = window.a, m = a.querySelector('map-jr-marker'), pop = a.querySelector('map-jr-popup'), shows = e => e.getClientRects().length > 0, first = [shows(m), shows(pop), shows(a.querySelector('p'))];
+            const a = window.a, m = a.querySelector('map-jr-marker'), pop = a.querySelector('map-jr-popup'), shows = e => (e.shadowRoot ? e.shadowRoot.querySelector('.map-jr-marker,.map-jr-popup-content') : e)?.getClientRects().length > 0, first = [shows(m), shows(pop), shows(a.querySelector('p'))];
             let heard = 0; document.addEventListener('popup-close', () => heard++);
-            m.click(); await new Promise(r => setTimeout(r, 300)); const open = shows(pop); a.querySelector('.map-jr-popup-close-button').click(); await new Promise(r => setTimeout(r, 400));
+            m.shadowRoot.querySelector('.map-jr-marker').click(); await new Promise(r => setTimeout(r, 300)); const open = shows(pop); pop.shadowRoot.querySelector('.map-jr-popup-close-button').click(); await new Promise(r => setTimeout(r, 400));
             return {first, open, closed: !shows(pop) && pop.parentNode === m, heard};
         });
         check('browser: a marker with a popup and the fallback work in a shadow root (#5321)', seen.first.join() === 'true,false,false' && seen.open && seen.closed && seen.heard === 1, JSON.stringify(seen));
@@ -460,7 +527,7 @@ try {
     {
         const element = await renderElement({style: plainStyle, initialView: {center: [10, 20], zoom: 4}}, {width: 600, height: 400, attributes: {id: 'a', style: 'width:600px;height:400px'}});
         pages['/marks-server'] = `${element.replace('</map-jr>', '<map-jr-marker id="m" lng-lat="10,20">Content</map-jr-marker></map-jr>')}<script type="module">document.getElementById('a').mapStyle = '/plain.json'; window.go = () => import('/dist/element.js'); window.ready = true;</script>`;
-        const p = await open('/marks-server'), shows = () => p.evaluate(() => document.getElementById('m').getClientRects().length > 0);
+        const p = await open('/marks-server'), shows = () => p.evaluate(() => { const m = document.getElementById('m'), e = m.shadowRoot ? m.shadowRoot.querySelector('.map-jr-marker') : m; return !!e && e.getClientRects().length > 0; });
         const early = await shows();
         await p.evaluate(() => window.go());
         await p.waitForFunction(() => document.getElementById('a').state?.get().loaded, null, {timeout: 60000});
@@ -500,9 +567,10 @@ try {
             await p.waitForFunction(() => window.drawn, null, {timeout: 60000});
             const read = () => p.evaluate(() => ({canvas: getComputedStyle(document.querySelector('#a > canvas')).visibility, loads: window.loads}));
             const before = await read();
-            // (The browser shows the frame a moment after `render`: up to 5 s for the color of the background, which the picture never has.)
+            // (The browser shows the frame a moment after `render`: up to 5 s for the color of the background. Not over the picture: a
+            // screenshot of WebKit waits for the images of the page, which are the tiles that wait here.)
             let color;
-            for (const end = Date.now() + (controlsOnly ? 5000 : 0); ;) { color = hex(pixels(await p.screenshot()).at(300, 100)); if (color === 'aabbcc' || Date.now() >= end) break; await p.waitForTimeout(50); }
+            for (const end = Date.now() + 5000; controlsOnly;) { color = hex(pixels(await p.screenshot()).at(300, 100)); if (color === 'aabbcc' || Date.now() >= end) break; await p.waitForTimeout(50); }
             answer();
             await p.waitForFunction(() => window.loads, null, {timeout: 60000});
             seen[controlsOnly ? 'controls' : 'picture'] = {before, color, after: await read()};
