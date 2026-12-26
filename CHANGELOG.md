@@ -192,9 +192,9 @@ JS 6.23.1, so a map can look or act different in small ways where it now does th
   mini has 401 to 459 MB in place of 852 ([#5553]). A map with buttons in its controls ([#5401]) and a removed map of
   the compat entry ([#5474]) are freed. In one test in Chromium, a page with a map at rest that draws in a worker has
   about 145 MB in place of 250. The next map of that page is ready 300 to 400 ms later ([#5553]).
-- Both entries, size: the fixes make the download larger. A map downloads 196.8 KB, where it downloaded 187.0 KB, and
-  211.4 KB in place of 196.8 KB with `@map-jr/map-jr-gl/maplibre-compat`. The engine for rendering on the main thread is
-  123.7 KB, where it was 116.0 KB ([#5553]).
+- Both entries, size: the fixes make the download larger. A map downloads 197.5 KB, where it downloaded 187.0 KB, and
+  212.0 KB in place of 196.8 KB with `@map-jr/map-jr-gl/maplibre-compat`. The engine for rendering on the main thread is
+  124.0 KB, where it was 116.0 KB ([#5553]).
 
 [#5295]: https://github.com/map-jr/map-jr-gl/pull/5295
 [#5299]: https://github.com/map-jr/map-jr-gl/pull/5299

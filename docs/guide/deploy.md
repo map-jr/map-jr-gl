@@ -76,11 +76,11 @@ links to the `<head>` of the page:
 ```html
 <link
   rel="modulepreload"
-  href="https://unpkg.com/@map-jr/map-jr-gl@0.17.0/dist/map-jr-gl-host-DCVZreQx.js"
+  href="https://unpkg.com/@map-jr/map-jr-gl@0.18.0/dist/map-jr-gl-host-CpsjIHV4.js"
 />
 <link
   rel="modulepreload"
-  href="https://unpkg.com/@map-jr/map-jr-gl@0.17.0/dist/map-jr-gl-map-DzmMqOpv.js"
+  href="https://unpkg.com/@map-jr/map-jr-gl@0.18.0/dist/map-jr-gl-map-BcOmVvlX.js"
 />
 ```
 
@@ -180,11 +180,11 @@ folder with any web server.
 <title>Our office</title>
 <link
   rel="modulepreload"
-  href="https://unpkg.com/@map-jr/map-jr-gl@0.17.0/dist/map-jr-gl-host-DCVZreQx.js"
+  href="https://unpkg.com/@map-jr/map-jr-gl@0.18.0/dist/map-jr-gl-host-CpsjIHV4.js"
 />
 <link
   rel="modulepreload"
-  href="https://unpkg.com/@map-jr/map-jr-gl@0.17.0/dist/map-jr-gl-map-DzmMqOpv.js"
+  href="https://unpkg.com/@map-jr/map-jr-gl@0.18.0/dist/map-jr-gl-map-BcOmVvlX.js"
 />
 <link rel="stylesheet" href="style.css" />
 <div id="map"></div>
