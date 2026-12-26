@@ -32,6 +32,8 @@ export interface Geom {
 export interface Batch {
     type: 'fill' | 'line' | 'circle';
     geom: Geom;
+    /** The `circle-sort-key` of each feature, when it depends on the feature: the circles of all tiles are drawn in its order (#5497). */
+    keys?: Float64Array;
     /** Per-feature straight-alpha RGBA, present only when color or opacity is data-driven. */
     color?: Uint8Array;
     /**
@@ -255,7 +257,7 @@ export type GLBatch = {/** See `Batch.pats` and `Batch.dash`. */ pats?: string[]
      * unit of the offset, as `a_offset_distance` of MapLibre GL JS. The moved line is shorter on the inside of a corner and
      * longer on the outside, and its dashes are measured along it (#5214).
      */ gain?: Float32Array; /** See `Geom.heights`, for each vertex. */ h?: Float32Array; color?: Uint8Array; width?: Float32Array; width1?: Float32Array; /** See `Batch.feat`, for each vertex. */ feat?: Float32Array; featMask?: number; /** See `Batch.most`. */ most?: number[]}
-    | {type: 'circle'; /** x, y, cornerX, cornerY per vertex: floats where a GeoJSON point has halves of a tile unit. */ pos: Int16Array | Float32Array; idx: Uint32Array; /** See `Geom.heights`, for each vertex. */ h?: Float32Array; color?: Uint8Array; radius?: Float32Array; radius1?: Float32Array; /** Each point is a grid of 4 × 4 corners, in sevenths (see `tessellate`). */ grid?: boolean; /** See `Batch.stroke`, `Batch.sb`, `Batch.feat` and `Batch.stroke1`, for each vertex. */ stroke?: Uint8Array; sb?: Float32Array; feat?: Float32Array; featMask?: number; stroke1?: Uint8Array});
+    | {type: 'circle'; /** For each group of points with one `Batch.keys`: the end of its indices, and the key. */ runs?: number[]; /** x, y, cornerX, cornerY per vertex: floats where a GeoJSON point has halves of a tile unit. */ pos: Int16Array | Float32Array; idx: Uint32Array; /** See `Geom.heights`, for each vertex. */ h?: Float32Array; color?: Uint8Array; radius?: Float32Array; radius1?: Float32Array; /** Each point is a grid of 4 × 4 corners, in sevenths (see `tessellate`). */ grid?: boolean; /** See `Batch.stroke`, `Batch.sb`, `Batch.feat` and `Batch.stroke1`, for each vertex. */ stroke?: Uint8Array; sb?: Float32Array; feat?: Float32Array; featMask?: number; stroke1?: Uint8Array});
 export interface TileGL { layers: Record<string, GLBatch>; labels: Record<string, LabelSrc[]>; icons?: Record<string, IconBatch>; z?: number; expires?: number; etag?: string; /** See `TileIR.unchanged`. */ unchanged?: true; /** See `TileIR.empty`. */ empty?: true; /** See `TileIR.same`. */ same?: boolean; /** See `TileIR.cut`. */ cut?: true;
     /** A part that the tile could not use (the cut for the globe): the message of its failure. */ fault?: string }
 /** A raster tile as the SVG backend sees it: just somewhere to load the image from. */
@@ -568,6 +570,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             const rhSet = shaped && L.paint['fill-extrusion-roof-height'] != null, rhLive = rhSet && !p.roofHeight.dd && (!!p.roofHeight.zoom || p.roofHeight.eval(zs) > 0);
             const heights: number[] = [], bases: number[] = [], lift = extrude && !shaped && !p.height.dd && !p.base.dd;
             nc = ne = nf = 0;
+            const keys: number[] | null = L.type === 'circle' && sortKey ? [] : null;
             const line = L.type === 'line';
             // (The heights of the points of a line or a circle, once a feature has them: see `Geom.heights`.)
             let hts: number[] | null = null;
@@ -644,6 +647,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                     start = end;
                 }
                 featEnd(line === (f.type === 3) ? 1 : 0);
+                keys?.push(+sortKey!.eval(zs, f) || 0);
                 caps?.push(Math.max(0, LINE_CAPS.indexOf(p.cap.eval(zs, f))));
                 joins?.push(Math.max(0, LINE_JOINS.indexOf(p.join.eval(zs, f))));
                 if (ddColor) { featureColor(color, zs); if (color1) featureColor(color1, z1); }
@@ -685,6 +689,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 type: kind as Batch['type'],
                 geom: {coords: half ? halves(bc, nc) : rounded(bc, nc), ringEnds: be.slice(0, ne), featEnds: bf.slice(0, nf), half: half || undefined, heights: hts ? Float32Array.from(hts) : undefined},
             };
+            if (keys) batch.keys = Float64Array.from(keys);
             if (ddColor) batch.color = Uint8Array.from(color);
             if (color1?.some((c, i) => c !== color[i])) batch.color1 = Uint8Array.from(color1);
             if (ddOpacity) batch.opacity = Uint8Array.from(opacity);
@@ -1010,7 +1015,9 @@ export function tessellate(b: Batch, globe?: GlobeCut, /** Gets the groups of th
             }
         }
         const each = <T extends Uint8Array | Float32Array>(a?: T) => perVertex(a, feats, featEnds.length);
-        return {type: 'circle', pos, idx, h, color: each(b.color), color1: each(b.color1), radius: each(b.radius), radius1: each(b.radius1), stroke: each(b.stroke), sb: each(b.sb), feat: each(b.feat), featMask: b.featMask, stroke1: each(b.stroke1), ...grid && {grid}};
+        let runs: number[] | undefined;
+        b.keys?.forEach((key, f) => { if (runs && runs[runs.length - 1] === key) runs[runs.length - 2] = featEnds[f] * 6; else (runs ??= []).push(featEnds[f] * 6, key); });
+        return {type: 'circle', runs, pos, idx, h, color: each(b.color), color1: each(b.color1), radius: each(b.radius), radius1: each(b.radius1), stroke: each(b.stroke), sb: each(b.sb), feat: each(b.feat), featMask: b.featMask, stroke1: each(b.stroke1), ...grid && {grid}};
     }
     if (b.type === 'fill') {
         if (b.height) return tessellateExtrusion(b, globe, groups);

@@ -4577,6 +4577,26 @@ for (const renderer of renderers) {
         check(`[${renderer}] a cooperative icon and text are hidden by a text that may not be overlapped, and show under a cooperative one (#5496)`,
             JSON.stringify(cooperative) === '{"icon":[false,true],"text":[false,true]}', JSON.stringify(cooperative));
 
+        // circle-sort-key orders the circles of two tiles (#5497): of two circles that overlap over the edge of a tile, the one with the higher
+        // key is on top, for both orders of the two.
+        const sortedCircles = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'})), out = [];
+            for (const [west, east] of [[1, 2], [2, 1]]) {
+                const at = (lng, key, color) => ({type: 'Feature', properties: {key, color}, geometry: {type: 'Point', coordinates: [lng, 20]}});
+                const host = t.lib.createMap(el, {renderer, attribution: false, initialView: {center: [0, 20], zoom: 3}, style: {version: 8, sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [at(-1.5, west, '#f00'), at(1.5, east, '#00f')]}}},
+                    layers: [{id: 'c', type: 'circle', source: 'p', layout: {'circle-sort-key': ['get', 'key']}, paint: {'circle-radius': 40, 'circle-color': ['get', 'color']}}]}});
+                await t.idle(host);
+                const img = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: img.width, height: img.height}).getContext('2d');
+                c.drawImage(img, 0, 0);
+                const [r, , b] = c.getImageData(img.width >> 1, img.height >> 1, 1, 1).data;
+                out.push(r > 200 && b < 50 ? 'west' : b > 200 && r < 50 ? 'east' : `${r} ${b}`);
+                host.destroy();
+            }
+            el.remove();
+            return out.join();
+        }, renderer);
+        check(`[${renderer}] of two circles in two tiles, the one with the higher circle-sort-key is on top (#5497)`, sortedCircles === 'east,west', sortedCircles);
+
         // #5418: with 3D terrain, the ground close in front of the camera is drawn at a high pitch. The camera looks down a slope of
         // 10 degrees from 29 m above it, and the ground within 670 m of the camera is red: the lower part of the image is red.
         await page.route(/\/t5418\//, route => {
