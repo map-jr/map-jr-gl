@@ -1799,8 +1799,10 @@ export class Map {
      * @internal Fires `zoomstart`, `rotatestart` and `pitchstart` in the call of an animation for the axes that it changes,
      * after `movestart`, as MapLibre GL JS does (#2474). The reports of the engine then fire no second start.
      */
-    protected startAxes(c: {zoom?: number; bearing?: number; pitch?: number; roll?: number; fly?: unknown}) {
-        const zoom = c.fly ? true : c.zoom !== undefined && c.zoom !== this.tr.zoom;
+    protected startAxes(c: {center?: LngLatLike; padding?: unknown; zoom?: number; bearing?: number; pitch?: number; roll?: number; fly?: unknown}) {
+        // (A flight zooms out on its way. As in MapLibre GL JS, one to the center and the zoom that the map has is an `easeTo`.)
+        const {tr} = this, [lng, lat] = c.center ? toLngLat(c.center) : [tr.lng, tr.lat], away = !!c.fly && (!!c.padding || Math.hypot(lng - tr.lng, lat - tr.lat) > 1e-9);
+        const zoom = away || c.zoom !== undefined && c.zoom !== tr.zoom;
         if (zoom && !this.zooming) { this.zooming = true; this.fire('zoomstart'); }
         if (c.bearing !== undefined && c.bearing !== this.tr.bearing && !this.rotating) { this.rotating = true; this.fire('rotatestart'); }
         if (c.pitch !== undefined && c.pitch !== this.tr.pitch && !this.pitching) { this.pitching = true; this.fire('pitchstart'); }

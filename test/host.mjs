@@ -14897,6 +14897,21 @@ for (const renderer of renderers) {
         });
         check(`[${renderer}] moveTo() and fitBounds() to the view that the map has fire movestart and moveend, so once('moveend') resolves (#5321)`,
             Object.values(same).every(o => o.ended && o.events === 'movestart,moveend' && !o.moving && o.waited && !o.update && o.fits === 'true;movestart,moveend;true;movestart,moveend'), JSON.stringify(same));
+        // As in MapLibre GL JS 6.23.1, a flight to the center and the zoom that the map has is an `easeTo`: it fires no event of a zoom.
+        const flights = await page.evaluate(async renderer => {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'})), out = {};
+            const m = new s.compat.Map({container: el, style: s.style, renderer, center: [10, 20], zoom: 3});
+            await new Promise(r => m.once('idle', r));
+            for (const [name, to] of [['same', {center: [10, 20], zoom: 3}], ['turn', {center: [10, 20], zoom: 3, bearing: 40}], ['away', {center: [40, 20], zoom: 3}], ['zoom', {zoom: 5}]]) {
+                const seen = new Set(), offs = ['movestart', 'zoomstart', 'zoomend', 'rotatestart', 'rotateend', 'moveend'].map(t => { const f = () => seen.add(t); m.on(t, f); return () => m.off(t, f); });
+                const end = new Promise(r => m.once('moveend', r));
+                m.flyTo({...to, duration: 200}); await end; offs.forEach(f => f()); out[name] = [...seen].join();
+            }
+            m.remove(); el.remove();
+            return out;
+        }, renderer);
+        check(`[${renderer}] compat: flyTo() to the center and the zoom that the map has fires no zoomstart and zoomend, as in MapLibre GL JS (#5321)`,
+            flights.same === 'movestart,moveend' && flights.turn === 'movestart,rotatestart,rotateend,moveend' && /zoomstart.*zoomend/.test(flights.away) && /zoomstart.*zoomend/.test(flights.zoom), JSON.stringify(flights));
         // The names are those of `animations`, with the same curves: the middle of a move is at the value of the curve there.
         const named = await page.evaluate(async () => {
             const out = {}, curves = {linear: t => t, ease: t => t < 0.5 ? 4 * t ** 3 : 1 - 4 * (1 - t) ** 3, 'ease-out': t => 1 - (1 - t) ** 3};
