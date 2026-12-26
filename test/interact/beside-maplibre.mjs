@@ -154,4 +154,19 @@ export default async function besideMapLibre({page, mode}) {
         delete r.maplibre.layers; delete r.compat.layers;
         check(`[${mode}] maplibre-compat: a listener that is added twice is called once, and off() removes also what once() added (#5484)`, same(r, r.maplibre.map?.twice === 1 && layers === 'true,true,false'), JSON.stringify(r));
     }
+
+    // #5485: the page can change its object after `addLayer`, `addSource` and `setStyle`, and use it for the next layer.
+    {
+        const r = await beside(page, mode, async ({ready}) => {
+            const m = await ready(), layer = {id: 'a', type: 'circle', source: 'p', paint: {'circle-radius': 3}, layout: {}}, source = {type: 'geojson', data: {type: 'FeatureCollection', features: []}};
+            m.addSource('p', source); source.data = {type: 'FeatureCollection', features: [{type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}]}; m.addSource('q', source);
+            for (const id of ['a', 'b', 'c']) { layer.id = id; layer.paint['circle-radius'] += 1; m.addLayer(layer); }
+            const inline = {id: 'd', type: 'circle', source}; m.addLayer(inline); inline.id = 'e'; m.addLayer(inline);
+            const out = [m.getLayersOrder(), ['a', 'b', 'c'].map(id => m.getPaintProperty(id, 'circle-radius')), m.getStyle().sources.p.data.features.length, typeof inline.source];
+            const style = {version: 8, sources: {}, layers: [{id: 'x', type: 'background'}]}, loaded = new Promise(r => m.once('style.load', r));
+            m.setStyle(style, {diff: false}); await loaded; style.layers[0].id = 'y'; style.layers.push({id: 'z', type: 'background'});
+            return [...out, m.getLayersOrder()];
+        });
+        check(`[${mode}] maplibre-compat: addLayer, addSource and setStyle keep a copy, so the page can use its object again (#5485)`, same(r, r.maplibre[0]?.join() === 'bg,a,b,c,d,e'), JSON.stringify(r));
+    }
 }

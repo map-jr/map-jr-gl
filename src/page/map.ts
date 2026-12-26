@@ -3988,7 +3988,7 @@ function geoBytes(data: Record<string, unknown>): [Record<string, Uint8Array>, A
  * A deep copy. Structured clone refuses a proxy (a Vue reactive object, #242), and JSON reads through one. The field
  * `bytes` of a command or of the options of an engine (the JSON of GeoJSON data, see `geoBytes`) stays as it is.
  */
-function plain<T>(v: T): T {
+export function plain<T>(v: T): T {
     try { return structuredClone(v); } catch {
         const {bytes} = v as {bytes?: object};
         return bytes ? {...JSON.parse(JSON.stringify({...v, bytes: 0})), bytes} : JSON.parse(JSON.stringify(v));
