@@ -3384,6 +3384,8 @@ export class Map {
         this.canvas.style.touchAction = pan && !this.gated ? two ? 'none' : 'pinch-zoom' : two || pan ? 'pan-x pan-y' : '';
         this.holdTouch?.();
     };
+    /** True in the compat entry: the events of touches are those of MapLibre GL JS (a double tap, and the lists of `touchend`). */
+    protected liftedOnly?: boolean;
     /** The compat entry moves the listeners that the page added to the canvas, when `this.canvas` has replaced another one (#5443). */
     protected canvasReplaced?(): void;
     /** Moves the input from the canvas that it listens on to `this.canvas` (see `bindInput`). `owed`: the old engine has not reported the last turn of a rotate drag. */
@@ -3413,7 +3415,7 @@ export class Map {
         let holding: Promise<void> | null = null;
         /** The last move of each pointer since a press that waits for its listeners. */
         const heldMoves = new globalThis.Map<number, PointerEvent>();
-        const applyHeld = () => { const moves = [...heldMoves.values()]; heldMoves.clear(); if (!this.removed) for (const m of moves) move(m); };
+        const applyHeld = () => { const moves = [...heldMoves.values()]; heldMoves.clear(); if (!this.removed) for (const m of moves) move(m); startPan(); };
         const mouseEvent = (type: string, e: MouseEvent, extra = {}, act?: () => void) => {
             const point = pos(e);
             let prevented = false;
@@ -3461,8 +3463,13 @@ export class Map {
         };
         /** `dragPan.disable()` ran while a pointer was down: no drag pans until the next press, and `at` is where the pointer was (#5395). */
         let panOff: {at: {x: number; y: number}; ended?: boolean} | null = null, panEvent: PointerEvent | undefined;
+        /** The pan of the move that starts a drag. It waits until the other listeners of that `pointermove` on the canvas have run: one of them can
+         * call `dragPan.disable()` (terra-draw), and MapLibre GL JS pans at the `touchmove` or `mousemove` that comes later (#5507). */
+        let firstPan: (() => void) | undefined;
+        const startPan = () => { const pan = firstPan; firstPan = undefined; if (!panOff && !this.removed) pan?.(); };
         /** Ends the drag that `dragPan.disable()` stopped, with no inertia, as MapLibre GL JS does in the next frame. */
         const endPan = () => {
+            startPan();
             if (!panOff || panOff.ended) return;
             panOff.ended = true;
             if (this.removed || !this.dragging || gesture || rotating || tapDrag) return;
@@ -3495,7 +3502,7 @@ export class Map {
         // two fingers moving vertically together to tilt, double-tap to zoom in, two-finger tap to zoom out, and
         // double-tap-then-drag to zoom with one hand.
         let gesture: {mode: 'undecided' | 'pinch' | 'pitch'; dist: number; angle: number; startAngle: number; rotating: boolean; mid: {x: number; y: number}; sum: {x: number; y: number}; panning?: boolean; zooming?: boolean; startDist?: number; minDist?: number; seen?: Set<number>; moveDist?: number; moveAngle?: number; lastDist?: number; lastAngle?: number; tm?: number[]; start: {x: number; y: number}[]; t0: number; travel: number; three?: boolean; /** A pinch near the live point that the camera follows: it zooms and turns around the point and keeps the follow (#4697). */ follow?: boolean} | null = null;
-        let lastTap = {t: 0, x: 0, y: 0}, tapDrag: {x: number; y: number; zoomed: boolean} | null = null, suppressClick = false, lastPointerType = 'mouse';
+        let lastTap: {t: number; x: number; y: number; taken?: boolean} = {t: 0, x: 0, y: 0}, tapDrag: {x: number; y: number; zoomed: boolean} | null = null, suppressClick = false, lastPointerType = 'mouse';
         // With `cooperativeGestures`, a touch that stays one finger is blocked and reported (the hint). The report waits
         // 150 ms from the first finger, because a hand puts its two fingers down one after the other (iOS, #1687), and a
         // touch that has had two fingers is not reported again when one of them lifts first, as in MapLibre GL JS.
@@ -3588,6 +3595,7 @@ export class Map {
             } else if (gesture) gesture.three = true; // (a tap of three fingers does not zoom out, as in MapLibre GL JS)
         };
         const move = (e: PointerEvent): void => {
+            startPan();
             // A mouse button released where we could not see it (outside the window, over a native dialog) leaves a
             // pointer we still think is down. No buttons pressed means the drag is over.
             if (e.pointerType === 'mouse' && e.buttons === 0 && pointers.has(e.pointerId)) up(e);
@@ -3726,56 +3734,60 @@ export class Map {
                 }
             } else if (rotating) { if (!turnOff) { this.dragRotate.active = true; const b = ctrlRight ? 0 : turn(prev, p), t = performance.now(); aim = {b: aim.b + b, p: Math.max(this.tr.minPitch, Math.min(this.tr.maxPitch, aim.p - dy * 0.5))}; addTurnSample(samples, {t, x: aim.b, y: aim.p}); const c = {type: 'rotate' as const, delta: b, pitch: -dy * 0.5, ...rolls && {roll: (p.x - prev.x) * (p.y < this.tr.cy ? -.3 : .3)}}; this.post(c); this.turned = (c as {seq?: number}).seq!; } } // right- or ctrl-drag: turn and tilt
             else if (moved > 3 && pointers.size === 1 && !panOff && this.dragPan.isEnabled() && !(e.pointerType === 'touch' && this.gated && (solo(e), true))) {
-                // As in MapLibre GL JS, `movestart` comes before `dragstart`, and the camera moves (`move`) before `drag`.
-                if (!this.dragging) {
-                    if (!this.moving) { this.moving = true; this.fire('movestart', {originalEvent: e}); }
-                    this.fire('dragstart', {originalEvent: e});
-                }
-                this.dragging = this.dragged = this.dragPan.active = true;
-                // (With 3D terrain the page does not know the ground well enough, and the engine moves the camera alone.)
-                // On the globe, as in MapLibre GL JS (handler_manager), the moves of one frame are applied together, once,
-                // in the frame: one turn from the first pointer to the last differs from several small turns (#479). On a
-                // flat map the sum of the moves is the same pan, and each move is sent at once, so that the camera, the
-                // markers and `move` follow the pointer in the same frame.
-                let seq: number | undefined;
-                if (this.tr.globeness) {
-                    if (movePan) { movePan.dx += dx; movePan.dy += dy; movePan.x = p.x; movePan.y = p.y; }
-                    else movePan = {type: 'pan', dx, dy, x: p.x, y: p.y};
-                } else {
-                    flushPan();
-                    const pan = {type: 'pan' as const, dx, dy, x: p.x, y: p.y};
-                    this.post(pan);
-                    seq = (pan as {seq?: number}).seq;
-                }
-                // (`drag` follows the `move` of the camera that this move gives: see `dragMove`.)
-                this.dragMove = panEvent = e;
-                this.dragSeq = seq ?? 0;
-                // (Not on the globe: there each move turns the globe from the last pointer, and the page waits for the engine's camera.)
-                // (The main renderer keeps `held` too, for the release: its engine reports a move in the next frame, see `up`.)
-                const h = seq === undefined || this.tr.heightAt ? null : this.held ??= {from: seq, t: 0, start: this.tr.unproject(p.x - dx, p.y - dy)};
-                if (h && this.renderer === 'worker') {
-                    // The worker draws a move in the frame after the one in which the page receives it: the page places
-                    // the markers for each move one frame later too.
-                    h.pend = [p.x, p.y];
-                    const frame = () => {
-                        if (this.held !== h) return;
-                        if (h.next && h.at) {
-                            [h.x, h.y] = h.next; h.t = performance.now();
-                            this.tr.setLocationAt(h.at[0], h.at[1], h.x, h.y);
-                            for (const place of this.overlays) place();
-                        }
-                        h.next = h.pend; h.pend = undefined;
-                        if (h.next) requestAnimationFrame(frame); else h.loop = false;
-                    };
-                    if (!h.loop) { h.loop = true; requestAnimationFrame(frame); }
-                }
-                // As in MapLibre GL JS, the moves of one frame give one sample, at the time of the frame (see `up`).
-                const list = samples;
-                pendingPan = {x: p.x, y: p.y};
-                if (!panFrame) panFrame = requestAnimationFrame(() => { panFrame = 0; flushPan(); if (pendingPan && list === samples) list.push({t: performance.now(), ...pendingPan}); pendingPan = null; });
+                const pan = () => {
+                    // As in MapLibre GL JS, `movestart` comes before `dragstart`, and the camera moves (`move`) before `drag`.
+                    if (!this.dragging) {
+                        if (!this.moving) { this.moving = true; this.fire('movestart', {originalEvent: e}); }
+                        this.fire('dragstart', {originalEvent: e});
+                    }
+                    this.dragging = this.dragged = this.dragPan.active = true;
+                    // (With 3D terrain the page does not know the ground well enough, and the engine moves the camera alone.)
+                    // On the globe, as in MapLibre GL JS (handler_manager), the moves of one frame are applied together, once,
+                    // in the frame: one turn from the first pointer to the last differs from several small turns (#479). On a
+                    // flat map the sum of the moves is the same pan, and each move is sent at once, so that the camera, the
+                    // markers and `move` follow the pointer in the same frame.
+                    let seq: number | undefined;
+                    if (this.tr.globeness) {
+                        if (movePan) { movePan.dx += dx; movePan.dy += dy; movePan.x = p.x; movePan.y = p.y; }
+                        else movePan = {type: 'pan', dx, dy, x: p.x, y: p.y};
+                    } else {
+                        flushPan();
+                        const pan = {type: 'pan' as const, dx, dy, x: p.x, y: p.y};
+                        this.post(pan);
+                        seq = (pan as {seq?: number}).seq;
+                    }
+                    // (`drag` follows the `move` of the camera that this move gives: see `dragMove`.)
+                    this.dragMove = panEvent = e;
+                    this.dragSeq = seq ?? 0;
+                    // (Not on the globe: there each move turns the globe from the last pointer, and the page waits for the engine's camera.)
+                    // (The main renderer keeps `held` too, for the release: its engine reports a move in the next frame, see `up`.)
+                    const h = seq === undefined || this.tr.heightAt ? null : this.held ??= {from: seq, t: 0, start: this.tr.unproject(p.x - dx, p.y - dy)};
+                    if (h && this.renderer === 'worker') {
+                        // The worker draws a move in the frame after the one in which the page receives it: the page places
+                        // the markers for each move one frame later too.
+                        h.pend = [p.x, p.y];
+                        const frame = () => {
+                            if (this.held !== h) return;
+                            if (h.next && h.at) {
+                                [h.x, h.y] = h.next; h.t = performance.now();
+                                this.tr.setLocationAt(h.at[0], h.at[1], h.x, h.y);
+                                for (const place of this.overlays) place();
+                            }
+                            h.next = h.pend; h.pend = undefined;
+                            if (h.next) requestAnimationFrame(frame); else h.loop = false;
+                        };
+                        if (!h.loop) { h.loop = true; requestAnimationFrame(frame); }
+                    }
+                    // As in MapLibre GL JS, the moves of one frame give one sample, at the time of the frame (see `up`).
+                    const list = samples;
+                    pendingPan = {x: p.x, y: p.y};
+                    if (!panFrame) panFrame = requestAnimationFrame(() => { panFrame = 0; flushPan(); if (pendingPan && list === samples) list.push({t: performance.now(), ...pendingPan}); pendingPan = null; });
+                };
+                if (this.dragging) pan(); else firstPan = pan;
             }
         };
         listen('pointermove', move);
+        near('pointermove', startPan);
         /** Puts the camera of the page where the last move of the drag, to the point `at`, put the map. */
         const catchUp = (at?: {x: number; y: number}) => {
             // (Before the first report of the engine, the point under the pointer is the one where the drag began.)
@@ -3802,13 +3814,13 @@ export class Map {
         };
         /** Whether a finger that went down at `p` at the time `t` makes a second tap: soon after the first and near it. */
         const secondTap = (p: {x: number; y: number}, t: number) => t - lastTap.t < 500 && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < 30;
-        /** The `dblclick` of two taps and its zoom. */
-        const doubleTap = (e: PointerEvent, {x, y}: {x: number; y: number}) => {
+        /** The `dblclick` of two taps and its zoom. `quiet`: the zoom alone. */
+        const doubleTap = (e: PointerEvent, {x, y}: {x: number; y: number}, quiet?: boolean) => {
             // (The zoom waits for the listeners of `dblclick`, which the compat entry calls later: see `mouseEvent`.)
             // (`doubleClickZoom.isActive()` is true until the next task, as in MapLibre GL JS.)
             if (this.doubleClickZoom.isEnabled()) { this.doubleClickZoom.active = true; setTimeout(() => { this.doubleClickZoom.active = false; }); }
             const zoom = () => { if (this.doubleClickZoom.isEnabled()) this.easeTo({zoom: this.stepZoom(1), aroundPoint: this.aroundTap(x, y), duration: 300}); };
-            if (e.type === 'blur') zoom(); else mouseEvent('dblclick', e, {}, zoom);
+            if (e.type === 'blur') zoom(); else if (quiet) this.actOn(e, zoom); else mouseEvent('dblclick', e, {}, zoom);
         };
         const up = (e: PointerEvent): void => {
             if (holding) { holding.then(() => { applyHeld(); if (!this.removed) up(e); }); return; }
@@ -3833,7 +3845,7 @@ export class Map {
                 const at = pos(e), touch = e.pointerType === 'touch';
                 if (touch ? strayed : Math.hypot(at.x - pressAt.x, at.y - pressAt.y) >= 3) return;
                 mouseEvent('click', e);
-                if (touch) if (secondTap(at, touches.t)) { lastTap.t = 0; doubleTap(e, at); } else lastTap = {t: performance.now(), ...at};
+                if (touch) if (secondTap(at, touches.t)) { lastTap.t = 0; doubleTap(e, at); } else lastTap = {t: performance.now(), ...at, taken: true};
                 return;
             }
             if (box) {
@@ -3888,7 +3900,11 @@ export class Map {
             // (A second touch that the browser took for a scroll of the page is no double tap.)
             if (e.type === 'pointercancel' && moved > 3) tapDrag = null;
             if (tapDrag) {
-                doubleTap(e, tapDrag);
+                // (In MapLibre GL JS a double tap that zooms cancels its second `click` and the `dblclick`. The browser sends both when the
+                // tap does not zoom, or when a listener took the first touch, #5504.)
+                const quiet = this.liftedOnly && !lastTap.taken && this.doubleClickZoom.isEnabled();
+                if (this.liftedOnly && !quiet && e.type === 'pointerup') mouseEvent('click', e);
+                doubleTap(e, tapDrag, quiet);
                 tapDrag = null;
                 lastTap.t = 0;
                 if (wasDragging) { this.moving = false; this.moveEnded(); }
@@ -3952,7 +3968,7 @@ export class Map {
         this.inputCleanup.push(() => { c.removeEventListener('touchmove', hold); heard?.removeEventListener('touchstart', second); this.holdTouch = undefined; });
         listen('pointerup', up);
         // (The pointers that stay down after `stop()` move nothing until they lift, as a gesture that a listener took.)
-        this.dropGesture = () => { inert = pointers.size > 0; gesture = tapDrag = movePan = pendingPan = null; rotating = false; samples = []; this.held = null; this.dragMove = undefined; cancelAnimationFrame(panFrame); panFrame = 0; rest(); };
+        this.dropGesture = () => { inert = pointers.size > 0; gesture = tapDrag = movePan = pendingPan = null; firstPan = undefined; rotating = false; samples = []; this.held = null; this.dragMove = undefined; cancelAnimationFrame(panFrame); panFrame = 0; rest(); };
         listen('pointercancel', up);
         listen('lostpointercapture', up);
         // A touch can end with no `pointerup` or `pointercancel` (Safari on iOS, #3837). Its pointer would then stay down, and
