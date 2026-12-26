@@ -20,7 +20,10 @@ const TILE_TYPES = ['', 'mvt', 'png', 'jpeg', 'webp', 'avif'];
  * from the header and the directories, which another party writes, so a larger part fails alone, before its memory is taken (#4079).
  */
 const LIMIT = 64 << 20;
-const tooLargePart = (url: string, what: string) => new Error(`[map-jr-gl] E4079 PMTiles ${url}: the ${what} is larger than 64 MB, the most that the reader takes of one part of an archive. Check the archive, for example with "pmtiles verify".`);
+/** The errors that say that a part of an archive could not be read, and not that its request failed. An archive that was replaced gives them to a reader with the old directories. */
+export const broken = new WeakSet<object>();
+const unreadable = (message: string) => { const e = new Error(message); broken.add(e); return e; };
+const tooLargePart = (url: string, what: string) => unreadable(`[map-jr-gl] E4079 PMTiles ${url}: the ${what} is larger than 64 MB, the most that the reader takes of one part of an archive. Check the archive, for example with "pmtiles verify".`);
 
 /** `url` and `what` name the part in the message when it decompresses to more than `LIMIT`. */
 async function inflate(bytes: Uint8Array, compression: number, url: string, what: string): Promise<Uint8Array> {
@@ -29,7 +32,8 @@ async function inflate(bytes: Uint8Array, compression: number, url: string, what
     // The stream is read with a running total and canceled above the limit: a few KB of gzip can expand to gigabytes.
     const reader = new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip')).getReader(), parts: Uint8Array[] = [];
     let n = 0;
-    for (let r; !(r = await reader.read()).done;) {
+    // (The stream rejects with a `TypeError`, as `fetch` does for a dropped connection.)
+    for (let r; !(r = await reader.read().catch(e => { throw unreadable(`PMTiles: the ${what} is not valid gzip (${(e as Error)?.message})`); })).done;) {
         parts.push(r.value);
         if ((n += r.value.length) > LIMIT) { reader.cancel(); throw tooLargePart(url, what); }
     }
@@ -61,14 +65,14 @@ function parseDirectory(b: Uint8Array): Entry[] {
         let v = 0, mul = 1, byte;
         // A read past the end is a truncated or hostile directory, not zeros: without this a count below could be met
         // by reading undefined bytes as zeros (security audit 2026-12-10).
-        do { if (pos >= b.length) throw new Error(`PMTiles: the directory of ${b.length} bytes ends inside a number`); byte = b[pos++]; v += (byte & 0x7f) * mul; mul *= 128; } while (byte & 0x80);
+        do { if (pos >= b.length) throw unreadable(`PMTiles: the directory of ${b.length} bytes ends inside a number`); byte = b[pos++]; v += (byte & 0x7f) * mul; mul *= 128; } while (byte & 0x80);
         return v;
     };
     // Each entry has at least four one-byte varints (its id delta, run, length and offset), so a count above the length
     // of the buffer cannot be real. Refuse it before allocating, or a few bytes could ask for billions of entries and
     // exhaust the heap (security audit 2026-12-10).
     const n = varint(), entries: Entry[] = [];
-    if (n > b.length) throw new Error(`PMTiles: the directory claims ${n} entries in ${b.length} bytes`);
+    if (n > b.length) throw unreadable(`PMTiles: the directory claims ${n} entries in ${b.length} bytes`);
     let id = 0;
     for (let i = 0; i < n; i++) { id += varint(); entries.push({id, offset: 0, length: 0, run: 0}); }
     for (const e of entries) e.run = varint();
