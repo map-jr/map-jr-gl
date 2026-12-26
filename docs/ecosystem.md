@@ -43,71 +43,73 @@ it reads the private `map.transform` of MapLibre GL JS, which the compat map has
 These plugins were run with this library in a browser by `node test/conformance/plugins.mjs --write`. Each one has a
 short scenario in `test/conformance/plugins/`. The plugin imports `maplibre-gl` and gets this library.
 
-**27 of 29 scenarios pass.**
+**28 of 30 scenarios pass.**
 
 | Scenario | Plugin | Result |
 |---:|---|---|
 | 1 | @mapbox/mapbox-gl-draw 1.5.2 | Pass |
-| 2 | terra-draw 1.40.0, terra-draw-maplibre-gl-adapter 1.5.0 | Pass |
+| 2 | terra-draw 1.42.0, terra-draw-maplibre-gl-adapter 1.5.0 | Pass |
 | 3 | @maplibre/maplibre-gl-compare 0.5.0 | Pass |
 | 4 | @mapbox/mapbox-gl-sync-move 0.4.0 | Pass |
 | 5 | pmtiles 4.5.0 | Pass |
 | 6 | maplibre-gl-opacity 1.8.0 | Pass |
 | 7 | @maplibre/maplibre-gl-inspect 1.9.0 | Pass |
 | 8 | @watergis/maplibre-gl-export 6.1.0 | Pass |
-| 9 | @vis.gl/react-maplibre 8.1.3, react 19.3.1, react-dom 19.3.1 | Pass |
-| 10 | @vis.gl/react-maplibre 8.1.3, react 19.3.1, react-dom 19.3.1 | Pass |
-| 11 | @indoorequal/vue-maplibre-gl 9.0.1, vue 3.5.47 | Pass |
+| 9 | @vis.gl/react-maplibre 8.2.0, react 19.3.1, react-dom 19.3.1 | Pass |
+| 10 | @vis.gl/react-maplibre 8.2.0, react 19.3.1, react-dom 19.3.1 | Pass |
+| 11 | @indoorequal/vue-maplibre-gl 9.0.1, vue 3.5.48 | Pass |
 | 12 | @deck.gl/maplibre 10.0.0, @deck.gl/layers 10.0.0, @deck.gl/core 10.0.0 | Pass |
 | 13 | @maplibre/maplibre-gl-geocoder 1.10.0 | Pass |
 | 14 | @maplibre/maplibre-gl-directions 0.10.1 | Pass |
 | 15 | @mapbox/mapbox-gl-language 1.0.1 | Pass |
-| 16 | @geoman-io/maplibre-geoman-free 0.10.10 | Pass |
-| 17 | svelte-maplibre-gl 2.2.1, svelte 5.60.2, esbuild-svelte 0.9.5 | Pass |
+| 16 | @geoman-io/maplibre-geoman-free 0.10.10 | Fail |
+| 17 | svelte-maplibre-gl 2.4.1, svelte 5.63.0, esbuild-svelte 0.9.5 | Pass |
 | 18 | maplibre-contour 0.2.0 | Pass |
 | 19 | @openhistoricalmap/maplibre-gl-dates 2.0.0 | Pass |
 | 20 | @americana/diplomat 0.6.0 | Pass |
 | 21 | @watergis/maplibre-gl-legend 4.2.1 | Pass |
 | 22 | maplibre-gl-layer-control 0.20.0 | Pass |
-| 23 | maplibre-gl-measures 0.0.21 | Fail |
-| 24 | @watergis/maplibre-gl-terradraw 1.17.0 | Pass |
+| 23 | maplibre-gl-measures 0.0.21 | Pass |
+| 24 | @watergis/maplibre-gl-terradraw 1.17.1 | Pass |
 | 25 | @nazka/map-gl-js-spiderfy 2.0.0 | Fail |
 | 26 | maplibre-gl-mask-plugin 0.3.0 | Pass |
 | 27 | @versatiles/maplibre-svg-export 2.10.0 | Pass |
-| 28 | maplibre-transition 3.0.0 | Pass |
+| 28 | maplibre-transition 3.0.1 | Pass |
 | 29 | geogrid-maplibre-gl 0.2.4 | Pass |
+| 30 | @maptiler/sdk 5.1.0 | Pass |
 
 What each scenario found:
 
-1. added 1, selected by a click: 1, moved by a drag: true, the map panned: false
-2. features after one click: 1
+1. added 1, selected by a click: 1, moved by a drag: true, the map panned: false, the buttons and layers are gone after the removal: true, 2 of 2 buttons have their icon
+2. features after one click: 1; stopped after the removal: true
 3. slider at 200, zooms 14.00 and 14.00
 4. the second map is at 10.00, 50.00, zoom 6.00
 5. a layer of a pmtiles:// source draws 92 features; the library read the archive itself (the protocol of the plugin was called 0 times)
 6. the control is in the page: true; fill-opacity after the slider: 0.7
 7. the inspect view is on; the style has 49 layers; 1 of 1 buttons have their icon; the popup of the second click is open
-8. the control is in the page (an export of an image is not tested)
-9. events: move, load; layer from <Layer>: true; marker: true; control: true; popup: true; zoom after jumpTo: 13.00
-10. default renderer: drag followed by the state: true; state change from outside: true; onMove that limits the latitude: true (after the drag: map 40.72000, limit 40.72000; during the drag the map went 0.01676° past the limit); warnings about setTransformCameraUpdate: 0 before the limit, 0 after it. renderer 'main': drag followed by the state: true; state change from outside: true; onMove that limits the latitude: true (after the drag: map 40.72000, limit 40.72000; during the drag the map went 0.00000° past the limit); warnings about setTransformCameraUpdate: 0 before the limit, 0 after it
+8. the control is in the page (an export of an image is not tested); 1 of 1 buttons have their icon
+9. events: load, move; layer from <Layer>: true; marker: true; control: true; popup: true; zoom after jumpTo: 13.00
+10. default renderer: drag followed by the state: true; state change from outside: true; onMove that limits the latitude: true (after the drag: map 40.72000, limit 40.72000; during the drag the map went 0.01702° past the limit); jumpTo north of the limit: true (map -74.000000, 40.720000); warnings about setTransformCameraUpdate: 0 before the limit, 0 after it. renderer 'main': drag followed by the state: true; state change from outside: true; onMove that limits the latitude: true (after the drag: map 40.72000, limit 40.72000; during the drag the map went 0.00000° past the limit); jumpTo north of the limit: true (map -74.000000, 40.720000); warnings about setTransformCameraUpdate: 0 before the limit, 0 after it
 11. events: load; layer from <MglCircleLayer>: true; marker: true; control: true
-12. deck.gl canvas: true; frames drawn: 4 then 9; the point at the map center was picked there: true; the canvas is gone after the removal: true
+12. deck.gl canvas: true; frames drawn: 2 then 9; the point at the map center was picked there: true; the canvas is gone after the removal: true
 13. the control is in the page: true; result: Eiffel Tower; the map went to the place: true; marker: true
 14. routes: 1; layers of the plugin: 11; features under the first waypoint, read at once: 7; waypoints added by a click on the map: 1
 15. the plugin changes the text fields: true; the map has the changed fields: true; in 5 s, style.load fired 2 times and setStyle was called 3 times
-16. features after the import: 1; after a marker was drawn with a click: 2; layers of the plugin: 33
+16. features after the import: 1; after a marker was drawn with a click: 2; layers of the plugin: 33 Errors: Failed to load resource: the server responded with a status of 404 () https://tiles.openfreemap.org/fonts/Open%20Sans%20Regular%2CArial%20Unicode%20MS%20Regular/0-255.pbf
 17. load: true; layer from <CircleLayer>: true; marker: true; control: true; the fragment has the camera from <Hash>: true (#12/40.7085/-74.0065)
 18. a layer of the contour source draws 113 lines
 19. the filter of park after filterByDate: ["all",["case",["==",null,["global-state","maplibre_gl_dates__endDecimalYear"]],
 20. the text-field of waterway_line_label changed to French: true
-21. the legend has 112 check boxes; the box of park made it "none"
+21. the legend has 112 check boxes; the box of park made it "none"; 1 of 1 buttons have their icon
 22. the panel has a check box: true; my-layer after a click: none
-23. the control has 3 buttons; sources of the drawing: mapbox-gl-draw-cold, mapbox-gl-draw-hot, source-draw-labels Errors: Uncaught Error: Expected [x, y] or {x, y} point format
-24. Terra Draw has 1 features after the clicks: LineString
+23. the control has 3 buttons; sources of the drawing: mapbox-gl-draw-cold, mapbox-gl-draw-hot, source-draw-labels
+24. Terra Draw has 1 features after the clicks: LineString; 2 of 2 buttons have their icon
 25. the cluster is drawn (1 features at its point); layers and sources of the spread cluster after a click: 0; zoom 13.0
-26. the mask has the layers mask_mask_background, mask_mask_gradient, mask_maskroad_one_way_arrow, mask_maskroad_one_way_arrow_opposite, mask_maskwaterway_line_label, mask_maskwater_name_point_label, mask_maskwater_name_line_label, mask_maskpoi_r20, mask_maskpoi_r7, mask_maskpoi_r1, mask_maskpoi_transit, mask_maskhighway-name-path, mask_maskhighway-name-minor, mask_maskhighway-name-major, mask_maskhighway-shield-non-us, mask_maskhighway-shield-us-interstate, mask_maskroad_shield_us, mask_maskairport, mask_masklabel_other, mask_masklabel_village, mask_masklabel_town, mask_masklabel_state, mask_masklabel_city, mask_masklabel_city_capital, mask_masklabel_country_3, mask_masklabel_country_2, mask_masklabel_country_1, which draw 38 features
-27. the SVG has 1850628 characters and 142 paths
+26. the mask has the layers mask_mask_background, mask_mask_gradient, mask_maskroad_one_way_arrow, mask_maskroad_one_way_arrow_opposite, mask_maskwaterway_line_label, mask_maskwater_name_point_label, mask_maskwater_name_line_label, mask_maskpoi_r20, mask_maskpoi_r7, mask_maskpoi_r1, mask_maskpoi_transit, mask_maskhighway-name-path, mask_maskhighway-name-minor, mask_maskhighway-name-major, mask_maskhighway-shield-non-us, mask_maskhighway-shield-us-interstate, mask_maskroad_shield_us, mask_maskairport, mask_masklabel_other, mask_masklabel_village, mask_masklabel_town, mask_masklabel_state, mask_masklabel_city, mask_masklabel_city_capital, mask_masklabel_country_3, mask_masklabel_country_2, mask_masklabel_country_1, which draw 34 features
+27. the SVG has 1851943 characters and 144 paths
 28. after the transition the feature state is {"fill-opacity":1} and fill-opacity is ["coalesce",["feature-state","fill-opacity"],0.1]
 29. the grid has the layers geo-grid_parallers, geo-grid_meridians and 5 labels
+30. the SDK map is an instance of the Map of the library: true; features of the polygon: 1; zoom after jumpTo: 6; error event: null
 <!-- plugins:end -->
 
 <!-- maputnik:start -->
@@ -149,8 +151,8 @@ What each scenario found:
 These styles were drawn with MapLibre GL JS and with this library by `node test/conformance/styles.mjs --write`, at
 the same places. Each number is the percentage of pixels that differ clearly between the two images. The two
 libraries draw text in different ways and can select different labels, so a small difference is usual for a view
-with many labels. In this run, 136 of 150 views differ by less than 1 percent, and the largest difference is
-2.3 percent (osm-americana, streets). A much larger number shows something that the library draws wrongly or not at all.
+with many labels. In this run, 147 of 150 views differ by less than 1 percent, and the largest difference is
+1 percent (openfreemap-bright, world). A much larger number shows something that the library draws wrongly or not at all.
 
 The lists of packages and styles come from the catalog of [Make with MapLibre (makewithmaplibre.com), by Birk Skyum](https://makewithmaplibre.com/), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), with a few entries of this project that the catalog does not have. An entry of the catalog that has only tiles (raster or terrain) is drawn by a style of one `raster` or `hillshade` layer.
 
@@ -158,29 +160,29 @@ The lists of packages and styles come from the catalog of [Make with MapLibre (m
 |---|---|---|---|---|---|---|
 | [aws-terrarium](https://makewithmaplibre.com/basemaps/styles/aws-terrarium/) | 0 | 0 | 0 | 0 | 0 | 0 |
 | [eox-cloudless](https://makewithmaplibre.com/basemaps/styles/eox-cloudless/) | 0 | 0 | 0 | 0 | 0 | 0 |
-| [maplibre-demotiles](https://demotiles.maplibre.org/style.json) | 0.1 | 0 | 0 | 0 | 0 | 0 |
+| [maplibre-demotiles](https://demotiles.maplibre.org/style.json) | 0 | 0 | 0 | 0 | 0 | 0 |
 | [mapterhorn](https://makewithmaplibre.com/basemaps/styles/mapterhorn/) | 0 | 0 | 0 | 0 | 0 | 0 |
-| [maptoolkit-cycling](https://styles.maptoolkit.org/cycling.json) | 0.6 | 0.5 | 0.5 | 1.6 | 0 | 0.1 |
-| [maptoolkit-dark](https://styles.maptoolkit.org/dark.json) | 0 | 0.3 | 0 | 0.5 | 0 | 0 |
-| [maptoolkit-hiking](https://styles.maptoolkit.org/hiking.json) | 0.3 | 0.4 | 0.5 | 1.2 | 0 | 0.4 |
-| [maptoolkit-light](https://styles.maptoolkit.org/light.json) | 0 | 0.1 | 0.7 | 0.4 | 0 | 0.1 |
-| [maptoolkit-street](https://styles.maptoolkit.org/street.json) | 0.2 | 0.5 | 0.7 | 0.4 | 0 | 0.4 |
-| [maptoolkit-summer](https://styles.maptoolkit.org/summer.json) | 0.2 | 0.6 | 0.6 | 1.7 | 0 | 0.7 |
-| [maptoolkit-winter](https://styles.maptoolkit.org/winter.json) | 0.3 | 0.6 | 0.3 | 1.4 | 0 | 0.9 |
+| [maptoolkit-cycling](https://styles.maptoolkit.org/cycling.json) | 0.4 | 0 | 0.1 | 0.1 | 0 | 0 |
+| [maptoolkit-dark](https://styles.maptoolkit.org/dark.json) | 0 | 0 | 0.1 | 0 | 0 | 0 |
+| [maptoolkit-hiking](https://styles.maptoolkit.org/hiking.json) | 0.4 | 0 | 0.1 | 0 | 0 | 0.1 |
+| [maptoolkit-light](https://styles.maptoolkit.org/light.json) | 0 | 0 | 0.1 | 0 | 0 | 0 |
+| [maptoolkit-street](https://styles.maptoolkit.org/street.json) | 0.1 | 0 | 0.3 | 0 | 0 | 0 |
+| [maptoolkit-summer](https://styles.maptoolkit.org/summer.json) | 0.4 | 0 | 0.1 | 0 | 0 | 0 |
+| [maptoolkit-winter](https://styles.maptoolkit.org/winter.json) | 0.4 | 0 | 0.1 | 0 | 0 | 0 |
 | [mierune-color](https://makewithmaplibre.com/basemaps/styles/mierune-color/) | 0 | 0 | 0 | 0 | 0 | 0 |
 | [mierune-mono](https://makewithmaplibre.com/basemaps/styles/mierune-mono/) | 0 | 0 | 0 | 0 | 0 | 0 |
-| [openfreemap-bright](https://tiles.openfreemap.org/styles/bright) | 1.1 | 0.1 | 0.2 | 1.1 | 0.2 | 0.3 |
-| [openfreemap-dark](https://tiles.openfreemap.org/styles/dark) | 0.3 | 0 | 0 | 0.1 | 0 | 0 |
-| [openfreemap-fiord](https://tiles.openfreemap.org/styles/fiord) | 0.4 | 0 | 0 | 0.2 | 0 | 0 |
-| [openfreemap-liberty](https://tiles.openfreemap.org/styles/liberty) | 1.1 | 0.1 | 0.2 | 1.2 | 0.3 | 0.2 |
-| [openfreemap-positron](https://tiles.openfreemap.org/styles/positron) | 1.1 | 0.1 | 0.2 | 0.3 | 0.1 | 0.3 |
-| [openwaters-seamap](https://tiles.openwaters.io/seamap/style.json) | 0 | 0.1 | 0.4 | 1 | 0 | 0.1 |
+| [openfreemap-bright](https://tiles.openfreemap.org/styles/bright) | 1 | 0 | 0 | 0 | 0 | 0 |
+| [openfreemap-dark](https://tiles.openfreemap.org/styles/dark) | 0.2 | 0 | 0 | 0 | 0 | 0 |
+| [openfreemap-fiord](https://tiles.openfreemap.org/styles/fiord) | 0.3 | 0 | 0 | 0 | 0 | 0 |
+| [openfreemap-liberty](https://tiles.openfreemap.org/styles/liberty) | 1 | 0 | 0 | 0 | 0 | 0 |
+| [openfreemap-positron](https://tiles.openfreemap.org/styles/positron) | 1 | 0 | 0 | 0 | 0 | 0 |
+| [openwaters-seamap](https://tiles.openwaters.io/seamap/style.json) | 0 | 0 | 0 | 0 | 0 | 0.1 |
 | [openwaters-seascape](https://tiles.openwaters.io/seascape/style.json) | 0 | 0 | 0 | 0 | 0 | 0 |
-| [osm-americana](https://americanamap.org/style.json) | 1.1 | 1.8 | 0.3 | 2.3 | 0.4 | 1.9 |
-| [versatiles-colorful](https://tiles.versatiles.org/assets/styles/colorful/style.json) | 0 | 0 | 0 | 0.7 | 0 | 0.1 |
-| [carto-voyager](https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json) | 0 | 0 | 0.1 | 0.4 | 0 | 0.5 |
-| [carto-darkmatter](https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json) | 0 | 0 | 0.1 | 0.4 | 0 | 0.3 |
-| [osm-shortbread](https://vector.openstreetmap.org/styles/shortbread/colorful.json) | 0 | 0.1 | 0 | 0 | 0 | 0.1 |
+| [osm-americana](https://americanamap.org/style.json) | 0.7 | 0.7 | 0 | 0.2 | 0 | 0.2 |
+| [versatiles-colorful](https://tiles.versatiles.org/assets/styles/colorful/style.json) | 0 | 0 | 0 | 0 | 0 | 0 |
+| [carto-voyager](https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json) | 0 | 0 | 0 | 0 | 0 | 0 |
+| [carto-darkmatter](https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json) | 0 | 0 | 0 | 0 | 0 | 0 |
+| [osm-shortbread](https://vector.openstreetmap.org/styles/shortbread/colorful.json) | 0 | 0 | 0 | 0 | 0 | 0 |
 
 The views: world (zoom 1.6), country (zoom 5.3), city (zoom 11.2), streets (zoom 14.6), close (zoom 17.4), tilted (zoom 15.7, tilted).
 <!-- styles:end -->
@@ -190,25 +192,33 @@ The views: world (zoom 1.6), country (zoom 5.3), city (zoom 11.2), streets (zoom
 
 The documentation of MapLibre GL JS has an example page for each common task. `node test/conformance/examples.mjs --write`
 runs each page two times: with MapLibre GL JS, and with this library in its place (the page itself is not changed).
-A page works when this library gives no error that MapLibre GL JS does not give, and at most 12 percent of the
-pixels of the two images differ clearly (labels and controls are drawn in different ways).
+A page works when this library gives no error that MapLibre GL JS does not give, at most 12 percent of the
+pixels of the two images differ clearly (labels and controls are drawn in different ways), and no compact region of
+1500 pixels or more differs (a missing icon or layer does not change the share much).
 
-**139 of 142 pages work.**
+**136 of 142 pages work.**
 
 | Result | Pages | Share |
 |---|---:|---:|
-| Works | 139 | 97.9% |
-| Gives an error | 0 | 0.0% |
-| Draws a different image | 3 | 2.1% |
+| Works | 136 | 95.8% |
+| Gives an error | 1 | 0.7% |
+| Draws a different image | 5 | 3.5% |
 | Not compared | 0 | 0.0% |
 
 The pages that do not work:
 
 | Example page | Result | Pixels that differ, % |
 |---|---|---:|
-| animate-map-camera-around-a-point | differs | 47.6 |
-| raycast-3d-tiles-using-threejs | differs | 17.7 |
-| set-center-point-above-ground | differs | 18.6 |
+| add-3d-tiles-3d-objects-and-models-using-threejs | differs | 41 |
+| add-a-3d-model-with-babylonjs | differs | 8.8 |
+| add-custom-icons-with-markers | differs | 1.2 |
+| create-deckgl-layer-using-rest-api | differs | 8.1 |
+| display-html-clusters-with-custom-properties | error | 0.2 |
+| update-geojson-polygons | differs | 5.2 |
+
+The first error that this library gives on each of these pages:
+
+- display-html-clusters-with-custom-properties: request answered 404: https://demotiles.maplibre.org/font/Open%20Sans%20Semibold%2CArial%20Unicode%20MS%20Bold/0-255.pbf
 <!-- examples:end -->
 
 A map that draws in a worker moves to the main thread at its first custom layer (#1987), so the example pages with a
