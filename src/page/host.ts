@@ -19,7 +19,7 @@ import {GLASS_CSS} from '../controls/glass-css.ts';
 import type {Checked} from './mistakes.ts';
 import {absolute as joinURL, fromPage, derefLayers, fontFaces, type FontFaces} from '../style/resolve.ts';
 import type {LngLatBoundsInput} from '../geo/lnglat.ts';
-import type {PaddingInput} from '../geo/geo.ts';
+import {sides, type PaddingInput} from '../geo/geo.ts';
 import type {LayerSpecification, LightSpecification, ProjectionSpecification, SkySpecification, SourceSpecification, StyleInput, StyleSpecification, TerrainSpecification, TransitionSpecification} from '../compat/compat-types.ts';
 import {unset, type Given} from './unset.ts';
 import {withCode} from '../tiles/requests.ts';
@@ -1866,7 +1866,11 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         if (next.maxPitch !== before?.maxPitch && before) map.setMaxPitch(next.maxPitch);
         if ((next.centerElevation ?? null) !== (before?.centerElevation ?? null)) map._onward(() => map.setCenterElevation(next.centerElevation ?? null));
         if (differ(next.maxBounds, before?.maxBounds)) map.setMaxBounds(next.maxBounds as LngLatBoundsInput | null | undefined);
-        if (differ(next.padding ?? 0, before?.padding ?? 0)) map._onward(() => map.jumpTo({padding: next.padding ?? 0}));
+        if (differ(next.padding ?? 0, before?.padding ?? 0)) {
+            // (Each side: a map with `plugins` is a map of the compat entry, whose `jumpTo` keeps a side that is left out, #5483.)
+            const [top, right, bottom, left] = sides(next.padding ?? 0);
+            map._onward(() => map.jumpTo({padding: {top, right, bottom, left}}));
+        }
         // (Before the style is there, the style gets the projection of the description when it comes: see `restyle`.)
         // (The map keeps these values across a new style; only the names whose values changed are set.)
         forced = next.globalState?.['color-scheme'] != null;

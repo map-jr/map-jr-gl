@@ -1244,7 +1244,7 @@ export class Map extends CoreMap {
         // (During a gesture, an ease ends and the gesture goes on, as in MapLibre GL JS, #2529.)
         if (!this.gesturing?.()) this.halt(); else this.endEase();
         const own = !!this.cameraUpdate && !this.onMain && !this.correcting;
-        this.camera(eventData, () => super.jumpTo(own ? this.corrected(this.snapped(o)) : this.snapped(o)));
+        this.camera(eventData, () => { const to = this.snapped(this.padded(o)); return super.jumpTo(own ? this.corrected(to) : to); });
         const now = this.hushedAt = cam(), axes = ['zoom', 'rotate', 'pitch', 'roll'].filter((_, i) => was[i + 2] !== now[i + 2]);
         // (A later report compares its camera with the camera of the jump, which the page has.)
         this.hushed = this.jumped; this.seen = undefined;
@@ -1298,10 +1298,18 @@ export class Map extends CoreMap {
         this.waiting = list;
         try { for (let e; (e = list.shift());) { this.ownJump = e[2]; this.fire(e[0], {...e[1]}); } } finally { this.waiting = undefined; this.ownJump = false; }
     }
+    /** As in MapLibre GL JS, a side that `padding` leaves out keeps its value (#5483). In the main API, the padding of the description is the whole padding. */
+    private padded<T extends {padding?: PaddingInput}>(o: T): T {
+        const p = o.padding, all = this.getPadding();
+        if (!p || typeof p !== 'object') return o;
+        for (const side in all) all[side as keyof typeof all] = p[side as keyof typeof all] ?? all[side as keyof typeof all];
+        return {...o, padding: all};
+    }
     /** As in MapLibre GL JS, `around` is a position: the core takes the screen point of it (`aroundPoint`), computed at the start. */
-    private anchored<T extends {around?: LngLatLike; animate?: boolean; duration?: number}>(o: T): T {
+    private anchored<T extends {around?: LngLatLike; padding?: PaddingInput; animate?: boolean; duration?: number}>(o: T): T {
         // (`animate: false` is a jump, whatever `duration` says, as in MapLibre GL JS, #5481.)
         if (o.animate === false) o = {...o, duration: 0};
+        o = this.padded(o);
         if (o.around === undefined) return o;
         const {around, ...rest} = o, [lng, lat] = toLngLat(around);
         return {...rest, aroundPoint: this.tr.project(lng, lat)} as unknown as T;
@@ -1335,7 +1343,7 @@ export class Map extends CoreMap {
      */
     preload(view: CameraInput & {bounds?: LngLatBoundsInput; maxZoom?: number}, options: {timeout?: number} = {}): Promise<boolean> {
         const {bounds, maxZoom, ...v} = view;
-        return this.preloadView(bounds ? {...v, ...this.cameraForBounds(bounds, {padding: v.padding, maxZoom, bearing: v.bearing}), padding: undefined} : v, options.timeout ?? 5000);
+        return this.preloadView(bounds ? {...v, ...this.cameraForBounds(bounds, {padding: v.padding, maxZoom, bearing: v.bearing}), padding: undefined} : this.padded(v), options.timeout ?? 5000);
     }
     /**
      * As `scheduleSegment` of MapLibre GL JS, an animation that starts while another runs ends the old movement during

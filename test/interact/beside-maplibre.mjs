@@ -97,4 +97,35 @@ export default async function besideMapLibre({page, mode}) {
         const [ml, compat] = [kinds('maplibre'), kinds('compat')];
         check(`[${mode}] maplibre-compat: the events of a move by the user have originalEvent, and those of a move by code have none (#5482)`, ml.drag === 'true' && ml.easeTo === 'false' && JSON.stringify(ml) === JSON.stringify(compat), JSON.stringify(r));
     }
+
+    // #5483: a side that `padding` leaves out keeps its value, in a jump, an ease and a flight.
+    {
+        const r = await beside(page, mode, async ({ready}) => {
+            const m = await ready(), out = [], at = () => { const p = m.project(m.getCenter()), {top, right, bottom, left} = m.getPadding(); out.push([top, right, bottom, left, Math.round(p.x), Math.round(p.y)].join()); };
+            const end = f => new Promise(r => { m.once('moveend', r); f(); });
+            m.setPadding({left: 100}); at();
+            m.jumpTo({padding: {top: 40}}); at();
+            m.easeTo({padding: {right: 60}, duration: 0}); at();
+            await end(() => m.easeTo({padding: {left: 20, bottom: 30}, duration: 50})); at();
+            await end(() => m.flyTo({padding: {top: 0}, zoom: 4, duration: 50})); at();
+            m.setPadding({top: 0, right: 0, bottom: 0, left: 0}); at();
+            return out;
+        });
+        check(`[${mode}] maplibre-compat: a side that padding leaves out keeps its value, as in MapLibre GL JS (#5483)`, same(r, r.maplibre[1] === '40,0,0,100,250,170'), JSON.stringify(r));
+        // In the main API the padding of the description is the whole padding, also on a map with plugins (a map of the compat entry).
+        const whole = await page.evaluate(async renderer => {
+            const {createMap} = await import('/dist/map-jr-gl.js'), {plugin} = await import('/dist/map-jr-gl-maplibre-compat.js'), out = [];
+            for (const plugins of [undefined, [plugin(() => {})]]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+                const d = {style: {version: 8, sources: {}, layers: []}, renderer, plugins, padding: {left: 100}}, map = createMap(el, d);
+                await new Promise(r => { const off = map.state.subscribe(s => s.idle, v => { if (v) { off(); r(); } }); });
+                map.update({...d, padding: {top: 40}});
+                const p = map.project(map.state.get().view.center);
+                out.push([Math.round(p.x), Math.round(p.y)].join());
+                map.destroy(); el.remove();
+            }
+            return out;
+        }, mode).catch(e => [e.message]);
+        check(`[${mode}] main API: a new padding of the description replaces the old one, with and without plugins (#5483)`, whole.join('|') === '200,170|200,170', JSON.stringify(whole));
+    }
 }
