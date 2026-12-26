@@ -565,6 +565,8 @@ export class Map {
         this.transformRequest = options.transformRequest ?? null;
         protocolListeners.add(this.sendRequestRules);
         this.sendRequestRules(); // before the style, so that the first requests follow the rules
+        // (The answer has the size of the drawing buffer, see `fitBuffer`. A canvas of up to 4096 pixels fits: see `fitRatio`.)
+        if (this.pixelRatio! * Math.max(this.tr.width, this.tr.height) > 4096) this.post({type: 'resize', width: this.tr.width, height: this.tr.height, dpr: this.dpr});
         this.cleanup.push(() => protocolListeners.delete(this.sendRequestRules));
         this.cleanup.push(() => c.classList.remove(...mapClass));
         document.addEventListener('visibilitychange', this.visibility);
@@ -590,19 +592,25 @@ export class Map {
     private pixelRatio?: number;
     /** Sets the number of canvas pixels for each CSS pixel. Without a value, the map follows the screen again. */
     setPixelRatio(ratio?: number | null) {
-        const before = this.dpr;
         this.pixelRatio = ratioOf(ratio);
-        this.resize();
+        this.redrawn(() => this.resize());
+        return this;
+    }
+    /** Runs `resize`, and draws the images again when it changed the ratio. */
+    private redrawn(resize: () => void) {
+        const before = this.dpr;
+        resize();
         // (An SVG is drawn for the ratio of the canvas, so it is drawn again: enlarged from 1 to 3 it would be blurred, #5511.)
         if (before !== this.dpr) for (const [name, input] of this.imageInputs) {
             const template = this.templates.get(name);
             if (template) { template.count = 0; this.sendTemplates(name, false); } // (the engine asks for its variants again)
             else if (isSVG(input[0])) this.putImage(name, input[0], input[1], undefined, true, input).catch(() => {}); // (its error came with the first drawing)
         }
-        return this;
     }
     /** The ratio whose canvas was larger than the device allows: it warns once. */
     private tooLarge?: number;
+    /** The largest area of the canvas: a drawing buffer that is smaller than its canvas lowers it (see `fitBuffer`). */
+    private area = MAX_AREA;
     /**
      * `ratio`, or the largest one below it whose canvas the device can draw. A browser cuts each side of a larger canvas
      * alone, so the map would be distorted, and Safari on iOS draws nothing above its area.
@@ -610,13 +618,27 @@ export class Map {
     private fitRatio(ratio: number, width: number, height: number) {
         const long = Math.max(width, height);
         if (long * ratio <= 4096) return ratio; // (every device with WebGL 2 in use has this side; the limit needs a context)
-        const most = Math.min(ratio, maxSide() / long, Math.sqrt(MAX_AREA / (width * height)));
-        if (most < ratio && this.tooLarge !== ratio) {
+        return Math.min(ratio, maxSide() / long, Math.sqrt(this.area / (width * height)));
+    }
+    /**
+     * The browser can also give a drawing buffer that is smaller than the canvas (Chromium has a limit of its area), which
+     * enlarges and cuts the picture. The ratio is then lowered to that area. The warning waits for a buffer that fits: it names the ratio in use.
+     * Returns whether it resized the map.
+     */
+    private fitBuffer(e: {width: number; height: number; dpr: number; buffer: [number, number]}) {
+        const ratio = this.pixelRatio, {width, height} = this.tr, dpr = this.dpr, got = e.buffer[0] * e.buffer[1];
+        if (!ratio || e.dpr !== dpr || e.width !== width || e.height !== height) return;
+        // (A lost context has a buffer of 0. The new area is a bit less, because each side is rounded.)
+        if (got && got < Math.round(width * dpr) * Math.round(height * dpr)) {
+            this.area = got * 0.999;
+            this.redrawn(() => Map.prototype.resize.call(this)); // (the size of the container is the same: the compat entry fires no `resize`)
+            return true;
+        }
+        if (dpr < ratio && this.tooLarge !== ratio) {
             this.tooLarge = ratio;
-            const w = Math.round(width * ratio), h = Math.round(height * ratio), largest = Math.floor(most * 100) / 100;
+            const w = Math.round(width * ratio), h = Math.round(height * ratio), largest = Math.floor(dpr * 100) / 100;
             console.warn(`[map-jr-gl] E5511 pixelRatio ${ratio}: a canvas of ${w} × ${h} pixels is larger than this device can draw, so the map uses ${largest}. Pass a smaller pixelRatio, or make the container smaller.`);
         }
-        return most;
     }
     private measure() {
         // The layout size, as MapLibre reads it: a bounding box would include the CSS transforms of the ancestors.
@@ -1472,6 +1494,7 @@ export class Map {
             this.fire('stats', {fps: e.fps, frameMs: e.frameMs, labels: e.labels});
         } else if (e.type === 'resized') {
             this.buffer = [...e.buffer, performance.now() + 1000];
+            if (this.fitBuffer(e)) return;
             if (!this.fireResize) this.fire('resize');
         } else if (e.type === 'result') {
             const p = this.pending.get(e.id);
