@@ -10,6 +10,7 @@ import {existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from 'n
 import http from 'node:http';
 import path from 'node:path';
 import {launch} from '../launch.mjs';
+import {solidPNG} from '../png.mjs';
 import {examplesBlock} from './report.mjs';
 import {ensureCheckout} from './maplibre-checkout.mjs';
 import {withoutGlyph404} from './glyph-404.mjs';
@@ -61,6 +62,8 @@ const origin = `http://localhost:${server.address().port}`;
 const names = readdirSync(pages).filter(f => f.endsWith('.html')).map(f => f.slice(0, -5)).filter(n => filter.test(n)); // the filter sees the name without ".html"
 /** Pages that turn the camera by the timestamp that `requestAnimationFrame` passes (`rotateTo(timestamp / 100 % 360)`). */
 const fixedClock = new Set(['animate-map-camera-around-a-point']);
+/** Pages that move their data in each frame: the name of the function that does it, and the number of its frames in both libraries. */
+const animated = {'update-geojson-polygons': ['animate', 60]};
 /** Pages whose 3D tiles model draws some seconds after the map is at rest (see the wait before the capture). */
 const streams = new Set(['raycast-3d-tiles-using-threejs']);
 const again = process.argv.includes('--again');
@@ -84,6 +87,26 @@ async function shoot(context, name, variant) {
         // A page that asks random.org for numbers (add-live-realtime-data) gets the same numbers in both runs, so that
         // both images show the same place (#669).
         await page.route(/^https:\/\/(www\.)?random\.org\//, r => r.fulfill({status: 200, contentType: 'text/plain', headers: {'access-control-allow-origin': '*'}, body: '0.3141592654\n0.2718281828'}));
+        // The random photos of picsum.photos (add-custom-icons-with-markers) are one color in both runs.
+        await page.route(/^https:\/\/([\w-]+\.)?picsum\.photos\//, r => r.fulfill({status: 200, contentType: 'image/png', headers: {'access-control-allow-origin': '*'}, body: solidPNG(60, [200, 40, 120])}));
+        // `Math.random` gives a page the same numbers in both runs. Only the calls of the page itself get them, because MapLibre
+        // GL JS calls it too and would change which number the page gets.
+        await page.addInitScript(() => {
+            const random = Math.random;
+            let seed = 1;
+            Math.random = () => {
+                const caller = new Error().stack.split('\n').find(l => l.includes('://'));
+                if (!caller?.includes('/test/examples/')) return random();
+                seed = Math.imul(seed, 48271) % 2147483647;
+                return (seed >>> 0) / 4294967296;
+            };
+        });
+        // The function of a page that moves its data in each frame stops at the same frame in both runs.
+        if (animated[name]) await page.addInitScript(([fn, frames]) => {
+            const raf = window.requestAnimationFrame.bind(window);
+            window.framesLeft = frames;
+            window.requestAnimationFrame = callback => callback.name !== fn ? raf(callback) : window.framesLeft-- > 0 ? raf(callback) : 0;
+        }, animated[name]);
         // A page whose animation takes its camera from the timestamp of `requestAnimationFrame` is captured at one moment in
         // both libraries (#4152). Otherwise each library is captured at another bearing, because the two pages load and
         // wait for different times.
@@ -99,6 +122,7 @@ async function shoot(context, name, variant) {
         // (#2693). The second wait is short, because a page that animates the map never gets there: its image is taken
         // after that time limit. `wait` records a time limit that was reached.
         const until = (test, timeout) => page.waitForFunction(test, null, {timeout, polling: 250}).then(() => true, () => false);
+        if (animated[name] && !await until(() => window.framesLeft < 0, 60000)) errors.push('the animation of the page did not end');
         wait = !await until(() => {
             const m = window.shownMap, camera = m && JSON.stringify([m.getCenter(), m.getZoom(), m.getBearing(), m.getPitch()]);
             const moved = window.shownCamera !== undefined && window.shownCamera !== camera;

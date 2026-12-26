@@ -196,13 +196,13 @@ A page works when this library gives no error that MapLibre GL JS does not give,
 pixels of the two images differ clearly (labels and controls are drawn in different ways), and no compact region of
 1500 pixels or more differs (a missing icon or layer does not change the share much).
 
-**137 of 142 pages work.**
+**139 of 142 pages work.**
 
 | Result | Pages | Share |
 |---|---:|---:|
-| Works | 137 | 96.5% |
+| Works | 139 | 97.9% |
 | Gives an error | 0 | 0.0% |
-| Draws a different image | 5 | 3.5% |
+| Draws a different image | 3 | 2.1% |
 | Not compared | 0 | 0.0% |
 
 The pages that do not work:
@@ -211,9 +211,7 @@ The pages that do not work:
 |---|---|---:|
 | add-3d-tiles-3d-objects-and-models-using-threejs | differs | 41 |
 | add-a-3d-model-with-babylonjs | differs | 8.8 |
-| add-custom-icons-with-markers | differs | 1.2 |
 | create-deckgl-layer-using-rest-api | differs | 8.1 |
-| update-geojson-polygons | differs | 5.2 |
 <!-- examples:end -->
 
 A map that draws in a worker moves to the main thread at its first custom layer (#1987), so the example pages with a
