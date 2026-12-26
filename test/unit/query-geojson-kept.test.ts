@@ -3,15 +3,15 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {TileBuilder} from '../../src/tiles/tiles.ts';
-import {setPartLoader} from '../../src/engine/parts.ts';
 import type {TileQuery} from '../../src/tiles/query.ts';
 
 let cuts = 0;
-setPartLoader(async name => {
-    if (name === 'query') return import('../../src/engine/engine-query.ts');
-    const g = await import('../../src/tiles/geojson.ts');
-    return {...g, sliceGeoJSON: (...a: Parameters<typeof g.sliceGeoJSON>) => (cuts++, g.sliceGeoJSON(...a))};
-});
+/** A tile builder that counts the tiles that it cuts for questions. */
+const counted = () => {
+    const b = new TileBuilder() as any, entry = b.entry;
+    b.entry = function (key: string, of: object, read: () => unknown) { return entry.call(this, key, of, () => (cuts++, read())); };
+    return b as TileBuilder;
+};
 let seed = 5;
 const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
 const at = (): [number, number] => [rnd() * 200 - 100, rnd() * 120 - 60];
@@ -25,7 +25,7 @@ const ask = (box: [number, number, number, number]): TileQuery => ({source: 's',
 const URL0 = 'geojson://s/0/0/0', ALL: [number, number, number, number] = [-100, -100, 4200, 4200];
 
 test('a question reads the GeoJSON tile of the question before it, with the same answer, until the source gets new data', async () => {
-    const kept = new TileBuilder(), first = data(400, 'first');
+    const kept = counted(), first = data(400, 'first');
     await kept.setGeoJSON('s', first);
     for (let i = 0; i < 40; i++) {
         const x = rnd() * 4000, y = rnd() * 4000, r = rnd() * 900, q = ask(i ? [x, y, x + r, y + r] : ALL), before = cuts, fresh = new TileBuilder();

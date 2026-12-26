@@ -91,6 +91,22 @@ export function sunkBy(tr: Transform) { return levelsVary(tr) ? 0 : Math.log2(1 
 export function levelsVary(tr: Transform) { return !!tr.heightAt || tr.pitch > clamp(78.5 - tr.fov * 90 / Math.PI, 0, 60); }
 
 /**
+ * The level that the rule of MapLibre GL JS gives a tile (its corners in Mercator units), for a map of the zoom `exact`, or null when every
+ * tile takes the zoom of the center (#1045).
+ */
+export function levelAt(tr: Transform, exact: number, round = false, lod = [9.314, 3]) {
+    // As in MapLibre GL JS, the zoom varies with the distance from the camera with 3D terrain, and above the pitch
+    // where MapLibre GL JS starts to vary it (78.5° less half the field of view, at most 60°).
+    if (!levelsVary(tr)) return null;
+    // (The rule takes the height of the camera above the plane of the center, as MapLibre GL JS does, also when the center
+    // has an `elevation` above flat ground (#1854). Above a pitch of 90 the camera can be below that plane. At a pitch of
+    // 90, to which terrain can raise a camera, that height is almost 0, as in MapLibre GL JS: the tile under the camera
+    // takes the deepest level and the tiles beside the camera's tiles keep their own level (#4147).)
+    const d = tr.cameraDistance, ws = tr.worldSize, cam = tr.cameraPosition(), zoomAt = lodZoom(lod, exact, Math.abs(Math.cos(tr.pitch * Math.PI / 180) * d) / ws, d / ws, tr.fov);
+    return (x0: number, y0: number, x1: number, y1: number) => (round ? Math.round : Math.floor)(zoomAt(Math.hypot(clamp(cam[0], x0, x1) - cam[0], clamp(cam[1], y0, y1) - cam[1])));
+}
+
+/**
  * Tile cover for a tilted camera. The view is a trapezoid on the ground whose far edge covers much more area,
  * drawn much smaller, so tiles are chosen by descending a quadtree and stopping earlier the farther away a tile is.
  */
@@ -102,16 +118,7 @@ function coveringPitched(tr: Transform, maxZ: number, exact: number, round: bool
     const half = (list: [number, number][]) => { const h: [number, number][] = []; for (const p of list) { while (h.length >= 2 && cross(h[h.length - 2], h[h.length - 1], p) <= 0) h.pop(); h.push(p); } h.pop(); return h; };
     const quad = pts.length > 4 ? [...half(pts), ...half([...pts].reverse())] : fp[0];
     const mid = [quad.reduce((t, q) => t + q[0], 0) / quad.length, quad.reduce((t, q) => t + q[1], 0) / quad.length];
-    const d = tr.cameraDistance, ws = tr.worldSize, cx = tr.mx, cy = tr.my;
-    // (The rule takes the height of the camera above the plane of the center, as MapLibre GL JS does, also when the center
-    // has an `elevation` above flat ground (#1854). Above a pitch of 90 the camera can be below that plane. At a pitch of
-    // 90, to which terrain can raise a camera, that height is almost 0, as in MapLibre GL JS: the tile under the camera
-    // takes the deepest level and the tiles beside the camera's tiles keep their own level (#4147).)
-    const cam = tr.cameraPosition(), camZ = Math.abs(Math.cos(tr.pitch * Math.PI / 180) * d) / ws;
-    // As in MapLibre GL JS, the zoom varies with the distance from the camera with 3D terrain, and above the pitch
-    // where MapLibre GL JS starts to vary it (78.5° less half the field of view, at most 60°); below that pitch
-    // every tile takes the zoom of the center (#1045).
-    const zoomAt = levelsVary(tr) ? lodZoom(lod ?? [9.314, 3], exact, camZ, d / ws, tr.fov) : null, toLevel = round ? Math.round : Math.floor;
+    const level = levelAt(tr, exact, round, lod);
     // Separating-axis test between that convex area and a tile's square: the bounds of the area, and each edge with
     // the side of the area (an edge whose line passes through the middle separates nothing).
     let qx0 = Infinity, qx1 = -Infinity, qy0 = Infinity, qy1 = -Infinity;
@@ -136,13 +143,13 @@ function coveringPitched(tr: Transform, maxZ: number, exact: number, round: bool
     const visit = (z: number, x: number, y: number, w: number) => {
         const n = 2 ** z, x0 = (x + w * n) / n, y0 = y / n, x1 = x0 + 1 / n, y1 = y0 + 1 / n;
         if (!overlaps(x0, y0, x1, y1)) return;
-        const wanted = !zoomAt ? maxZ : Math.min(maxZ, toLevel(zoomAt(Math.hypot(clamp(cam[0], x0, x1) - cam[0], clamp(cam[1], y0, y1) - cam[1]))));
+        const wanted = level ? Math.min(maxZ, level(x0, y0, x1, y1)) : maxZ;
         // Far ground that wants a level below the source's minimum zoom has no tile, as in MapLibre (#1480).
         if (z >= maxZ || z >= wanted) { if (z >= minZ) { if (out.length >= (tr.maxTiles ?? Infinity)) throw new RangeError('tiles'); out.push({z, x, y, w, key: `${z}/${x}/${y}`}); } return; }
         for (let i = 0; i < 4; i++) visit(z + 1, x * 2 + (i & 1), y * 2 + (i >> 1), w);
     };
     for (let w = Math.floor(qx0), w1 = Math.floor(qx1); w <= w1; w++) visit(0, 0, 0, w);
-    const dist = (t: TileID) => { const n = 2 ** t.z; return ((t.x + 0.5) / n + t.w - cx) ** 2 + ((t.y + 0.5) / n - cy) ** 2; };
+    const dist = (t: TileID) => { const n = 2 ** t.z; return ((t.x + 0.5) / n + t.w - tr.mx) ** 2 + ((t.y + 0.5) / n - tr.my) ** 2; };
     return out.sort((a, b) => dist(a) - dist(b));
 }
 

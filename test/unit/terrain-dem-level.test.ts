@@ -64,7 +64,7 @@ test('a ground tile of a level below the minzoom of the elevation source lies at
 test('circles, symbols and extrusions on the terrain read the elevation tile of the level that the mesh reads', async () => {
     const e = engine(), tile = (raw: string) => ({state: 'ok', gl: {raw, rawSize: 256, unpack: [0, 0, 0, 0]}});
     Object.assign(e, {terrainCode: await import('../../src/engine/terrain.ts'), tiles: new Map([['dem|9/94/201', tile('9')], ['dem|10/189/402', tile('10')]])});
-    assert.equal(e.demUnder({z: 10, x: 189, y: 402, w: 0, key: '10/189/402'}).tex, '9');
+    assert.equal((await import('../../src/engine/terrain.ts')).demUnder.call(e, {z: 10, x: 189, y: 402, w: 0, key: '10/189/402'})!.tex, '9');
 });
 
 test('on the globe, ground near a tilted camera reads the elevation level of MapLibre GL JS, as in Mercator (#5220)', async () => {

@@ -3,6 +3,11 @@
 // The frame, the planes of each shape, the default heights and the fallbacks follow the draft of MapLibre GL JS
 // (maplibre/maplibre-gl-js#9213, BSD-3-Clause; see ACKNOWLEDGEMENTS.md).
 import {EXTENT} from '../geo/geo.ts';
+import {part} from '../engine/parts.ts';
+import type {CompiledLayer} from '../style/style.ts';
+import {fetchTile} from './tile-fetch.ts';
+import type {TileLayers} from './tile.ts';
+import type {TileRequest} from './tiles.ts';
 
 /** Units of the tile `t` (zoom, x, y) in `meters` at its middle (as `units` of round-corners.ts). */
 export const units = (meters: number, t: number[]) => meters * EXTENT * 2 ** t[0] / 40030174 / Math.cos(Math.atan(Math.sinh(Math.PI * (1 - (2 * t[2] + 1) / 2 ** t[0]))));
@@ -365,4 +370,41 @@ export async function gatherNear(home: {layers: Layers; near?: Promise<void>}, n
     try { await (home.near ??= gather(home.layers, names, cell => near[cell] ? load(near[cell]!, ctl.signal, stopped).catch(e => { failed = true; throw e; }) : Promise.resolve(null), shaped)); } finally { clearTimeout(timer); signal.removeEventListener('abort', stop); }
     // (A gather that a cancel cut short, or that lost a neighbor to an error or to the wait, is not kept: the next build of these bytes asks again.)
     if (signal.aborted || failed || ctl.signal.aborted) home.near = undefined;
+}
+
+/**
+ * The decoded layers of a tile to build. Where the style has roof shapes on the source (#3814), each piece of a
+ * building that the edge of the tile cut gets the points of the whole building (`outline`): from the tiles around
+ * (`near`), and for a tile cut from an ancestor, from the ancestor that holds the building whole.
+ */
+export async function layersOf(this: any, key: string, bytes: Uint8Array, req: TileRequest, signal: AbortSignal): Promise<TileLayers> {
+    const decode = await this.decoderFor(req.source), layers = (): CompiledLayer[] => this.bySource.get(req.source) ?? [];
+    const names = [...new Set(layers().filter(l => l.type === 'fill-extrusion' && (l.p.roofShape.dd || l.p.roofShape.zoom || l.p.roofShape.eval(0) !== 'flat')).map(l => l.sourceLayer ?? ''))];
+    if (!names.length) return this.plainLayers(key, bytes, req);
+    const home = this.decoded(key, bytes, req.source, decode), near = req.near;
+    // (The neighbors come from the tiles that this builder keeps, or else from the tile worker that fetches them, or else
+    // from a request. A neighbor that is missing or fails leaves the flat roof on the pieces that reach into it.)
+    if (near) await gatherNear(home, names, near, signal, async (url, stop, stopped) => {
+        const k = req.source + '|' + url, b = this.recent.get(k) ?? await Promise.race([stopped, this.loading.get(k) ?? neighbor.call(this, k, url, req.source, stop)]);
+        return b?.length ? this.decoded(k, b, req.source, decode).layers : null;
+    }, (name, f) => { // (A feature whose roof shape is flat in every layer of its source layer needs no neighbors, #3829.)
+        const zs = req.overscaled && req.overscaled > req.z ? req.overscaled : req.z;
+        return layers().some(l => l.type === 'fill-extrusion' && (l.sourceLayer ?? '') === name && l.p.roofShape.eval(zs, f as any) !== 'flat');
+    });
+    signal.throwIfAborted();
+    return req.cut ? (await part('geojson')).cutLayers(home.layers, req.cut, req.at!, whole, names) : home.layers;
+}
+
+/** The bytes of a tile around a tile with roofs: from another tile worker (`share`), or else a request, whose bytes go to the others (`post`). */
+async function neighbor(this: any, key: string, url: string, source: string, stop: AbortSignal) {
+    const n = this.forgotten;
+    let b = await this.share?.(key);
+    if (!b) {
+        const p = fetchTile(url, this.fetchFn, stop, undefined, false, this.mlt.has(source) ? 'application/vnd.maplibre-tile' : undefined, this.pm);
+        this.loading.set(key, p);
+        try { b = await p; } catch (e) { this.post?.(key, null); throw e; } finally { if (this.loading.get(key) === p) this.loading.delete(key); }
+        this.post?.(key, b ?? new Uint8Array(0));
+    }
+    if (b && n === this.forgotten) this.remember(key, b);
+    return b;
 }

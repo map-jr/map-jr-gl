@@ -3,7 +3,9 @@ import {decodePixels, type ImageDecoder} from './exact-pixels.ts';
 import {EXTENT} from '../geo/geo.ts';
 import {warnOnce} from '../style/expr.ts';
 import {decodeElevation, type DemEncoding} from './elevation.ts';
+import {fetchTile, type TileFetchState} from './tile-fetch.ts';
 import type {TileLayers} from './tile.ts';
+import {trim} from './tiles.ts';
 import {tileURL, type SourceInfo} from '../style/style.ts';
 
 /**
@@ -199,4 +201,33 @@ export async function contourTile(cfg: ContourConfig, z: number, x: number, y: n
         }
     }
     return features.length ? {[cfg.contourLayer]: {features}} : {};
+}
+
+/** A decoded elevation tile that a tile builder keeps, with the time at which its response expires. */
+export interface KeptDEM { dem: Promise<DEM | null>; expires?: number; bytes?: number }
+/**
+ * Elevation tiles are shared between neighboring contour tiles, so decoded ones are kept for a while. An expired one
+ * is fetched again, and `seen` gets the time at which each tile that it gives expires (#2053).
+ */
+export function loadDEM(this: any, url: string, encoding: DemEncoding, seen: (expires?: number) => void): Promise<DEM | null> {
+    let e: KeptDEM | undefined = this.dems.get(url);
+    if (!e || e.expires! <= Date.now()) {
+        const st: TileFetchState = {}, entry: KeptDEM = {dem: fetchTile(url, this.fetchFn, undefined, st, true, undefined, this.pm).then(bytes => (entry.expires = st.expires, bytes ? this.decoder().then((d?: ImageDecoder) => decodeDEM(bytes, encoding, d, url)) : null))};
+        e = entry;
+        this.dems.delete(url);
+        this.dems.set(url, e);
+        e.dem.catch(() => this.dems.get(url) === entry && this.dems.delete(url));
+        // (By their size once they have come: a tile of 512 pixels takes 1 MB, and one tile of contour lines needs 9 of them, #5510.)
+        entry.dem.then(d => { entry.bytes = d?.data.byteLength; trim(this.dems as Map<string, KeptDEM>, e => e.bytes ?? 0, 40); }, () => {});
+    }
+    const got = e;
+    return got.dem.then(d => (seen(got.expires), d));
+}
+/** A contour tile expires when the first of its elevation tiles does. */
+export async function contourURL(this: any, url: string): Promise<{layers: TileLayers; expires?: number}> {
+    const m = /^contour:\/\/(.*)\/(\d+)\/(\d+)\/(\d+)$/.exec(url)!, cfg: ContourConfig | undefined = this.contours.get(m[1]);
+    if (!cfg) return {layers: {}};
+    let expires: number | undefined;
+    const layers = await contourTile(cfg, +m[2], +m[3], +m[4], u => loadDEM.call(this, u, cfg.encoding, x => { if (x && !(expires! <= x)) expires = x; }), m[1]);
+    return {layers, expires};
 }

@@ -1,3 +1,4 @@
+import type {CompiledLayer} from '../style/style.ts';
 import {EXTENT, GEOJSON_LAYER, projectionOf, type Proj, type TileMatrixSet} from '../geo/geo.ts';
 import {compileExpr, compileFilter, warnOnce} from '../style/expr.ts';
 
@@ -493,4 +494,19 @@ export function sliceGeoJSON(source: Prepared[] | PreparedSource, z: number, x: 
         feature(rings, f.properties, heights);
     }
     return out.length ? {[GEOJSON_LAYER]: {features: out}} : {};
+}
+
+/** The data of a source that has none yet. */
+const NO_DATA: [] = [];
+/** The tile `url` (geojson://source/z/x/y) of a tile builder (see `slice` in tiles.ts). */
+export async function sliceURL(this: any, url: string, kept?: boolean) {
+    const m = /^geojson:\/\/(.*)\/(\d+)\/(\d+)\/(\d+)$/.exec(url)!;
+    const wait = this.crsWaits.get(m[1]);
+    if (wait) await wait;
+    // A gradient along a line needs to know how far along the whole line each piece of it is.
+    const lines = (this.bySource.get(m[1]) as CompiledLayer[] | undefined)?.filter(l => l.type === 'line') ?? [], metrics = lines.some(l => l.ramp);
+    // (An offset of more than 8 pixels, or one that can change with the feature or the zoom, needs a larger buffer. `layerRules` has the same test.)
+    const far = lines.some(({p: {offset: o}}) => o.dd || o.zoom || Math.abs(o.eval(0)) > 8);
+    const data = this.geojson.get(m[1]) ?? NO_DATA, cut = () => sliceGeoJSON(data, +m[2], +m[3], +m[4], metrics, far);
+    return kept ? this.entry(url + (metrics ? '?' : '') + (far ? '!' : ''), data, cut) : cut();
 }

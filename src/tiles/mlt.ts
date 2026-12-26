@@ -59,3 +59,15 @@ export function decodeMLT(bytes: Uint8Array, promoteId?: string | Record<string,
     }
     return layers;
 }
+
+/** The decoder of the source `source`, whose errors name it. */
+export function decoderOf(source: string) {
+    return (bytes: Uint8Array, promoteId?: string | Record<string, string>) => {
+        try { return decodeMLT(bytes, promoteId); } catch (err) {
+            // E1436: The decoder of MapLibre Tiles rejected the bytes of a tile, which are cut off or not in the encoding "mlt".
+            // The tile is not drawn, and the other tiles of the source are not affected.
+            const reason = String((err as Error)?.message ?? err);
+            throw new Error(`[map-jr-gl] E1436 The source "${source}" has a tile that is not valid MapLibre Tiles (${reason}). The map skips this tile. Check that the tiles of the source are in the encoding "mlt".`);
+        }
+    };
+}

@@ -9,7 +9,7 @@ import {fetchWith, requestError, withTimeout, type Ask, type RequestAnswer, type
 import {fetchTile, newPMCache, PM_PREFIX, type TileFetchState} from './tile-fetch.ts';
 import type {GeoJSONOptions, PreparedSource} from './geojson.ts';
 import {decodeVectorTile} from './mvt.ts';
-import type {ContourConfig, DEM} from './contour.ts';
+import type {ContourConfig, KeptDEM} from './contour.ts';
 import {browserDecodes, decodePixels, type ImageDecoder, type Pixels} from './exact-pixels.ts';
 import {checkEncoded, checkImage, MAX_TILE_PIXELS} from './bounds.ts';
 import {part, type PartName, type Parts} from '../engine/parts.ts';
@@ -59,11 +59,10 @@ export interface TileRequest { id: number; source: string; url: string; z: numbe
      */
     state?: {layers: string[]; changed?: string[]} }
 
-interface KeptDEM { dem: Promise<DEM | null>; expires?: number; bytes?: number }
 /** The bytes that a builder keeps of the tiles that it fetched, and of the elevation tiles that it decoded for contour lines (#5510). The fetched tiles in view can take more. */
 const KEPT_BYTES = 16 << 20;
 /** Drops the entries of `kept` that were added first, until there are at most `most`, with at most KEPT_BYTES. (The entry that was added last stays, and so do those of `shown`.) */
-function trim<T>(kept: Map<string, T>, size: (v: T) => number, most: number, shown?: (string | undefined)[]) {
+export function trim<T>(kept: Map<string, T>, size: (v: T) => number, most: number, shown?: (string | undefined)[]) {
     let sum = 0, left = kept.size;
     for (const v of kept.values()) sum += size(v);
     for (const [k, v] of kept) if (--left && (sum > KEPT_BYTES || kept.size > most) && !shown?.includes(k)) { sum -= size(v); kept.delete(k); }
@@ -115,33 +114,9 @@ export class TileBuilder {
     private ids: Record<string, string | Record<string, string>> = Object.create(null);
     private mlt = new Set<string>();
 
-    /**
-     * Elevation tiles are shared between neighboring contour tiles, so decoded ones are kept for a while. An expired one
-     * is fetched again, and `seen` gets the time at which each tile that it gives expires (#2053).
-     */
-    private loadDEM = (url: string, encoding: DemEncoding, c: Parts['dem'], seen: (expires?: number) => void): Promise<DEM | null> => {
-        let e = this.dems.get(url);
-        if (!e || e.expires! <= Date.now()) {
-            const st: TileFetchState = {}, entry: KeptDEM = {dem: fetchTile(url, this.fetchFn, undefined, st, true, undefined, this.pm).then(bytes => (entry.expires = st.expires, bytes ? this.decoder().then(d => c.decodeDEM(bytes, encoding, d, url)) : null))};
-            e = entry;
-            this.dems.delete(url);
-            this.dems.set(url, e);
-            e.dem.catch(() => this.dems.get(url) === entry && this.dems.delete(url));
-            // (By their size once they have come: a tile of 512 pixels takes 1 MB, and one tile of contour lines needs 9 of them, #5510.)
-            entry.dem.then(d => { entry.bytes = d?.data.byteLength; trim(this.dems, e => e.bytes ?? 0, 40); }, () => {});
-        }
-        const got = e;
-        return got.dem.then(d => (seen(got.expires), d));
-    };
-    /** A contour tile expires when the first of its elevation tiles does. */
-    private async contour(url: string): Promise<{layers: TileLayers; expires?: number}> {
-        const m = /^contour:\/\/(.*)\/(\d+)\/(\d+)\/(\d+)$/.exec(url)!, cfg = this.contours.get(m[1]);
-        if (!cfg) return {layers: {}};
-        const c = await part('dem');
-        let expires: number | undefined;
-        const layers = await c.contourTile(cfg, +m[2], +m[3], +m[4], u => this.loadDEM(u, cfg.encoding, c, x => { if (x && !(expires! <= x)) expires = x; }), m[1]);
-        return {layers, expires};
-    }
+
+    /** The tile `url` of contour lines (`contourURL` in contour.ts, whose part loads on demand). */
+    private async contour(url: string): Promise<{layers: TileLayers; expires?: number}> { return (await part('dem')).contourURL.call(this, url); }
 
     /**
      * An elevation tile, ready for the GPU. The costly parts (decoding the image, reading its pixels back, and sampling
@@ -255,17 +230,7 @@ export class TileBuilder {
     private async slice(url: string): Promise<TileLayers>;
     /** With `kept`: the entry of `asked` with the tile, which a later query of the same data takes again (#5383). */
     private async slice(url: string, kept: true): Promise<Asked>;
-    private async slice(url: string, kept?: boolean): Promise<TileLayers | Asked> {
-        const m = /^geojson:\/\/(.*)\/(\d+)\/(\d+)\/(\d+)$/.exec(url)!, g = await part('geojson');
-        const wait = this.crsWaits.get(m[1]);
-        if (wait) await wait;
-        // A gradient along a line needs to know how far along the whole line each piece of it is.
-        const lines = this.bySource.get(m[1])?.filter(l => l.type === 'line') ?? [], metrics = lines.some(l => l.ramp);
-        // (An offset of more than 8 pixels, or one that can change with the feature or the zoom, needs a larger buffer. `layerRules` has the same test.)
-        const far = lines.some(({p: {offset: o}}) => o.dd || o.zoom || Math.abs(o.eval(0)) > 8);
-        const data = this.geojson.get(m[1]) ?? NO_DATA, cut = () => g.sliceGeoJSON(data, +m[2], +m[3], +m[4], metrics, far);
-        return kept ? this.entry(url + (metrics ? '?' : '') + (far ? '!' : ''), data, cut) : cut();
-    }
+    private async slice(url: string, kept?: boolean): Promise<TileLayers | Asked> { return (await part('geojson')).sliceURL.call(this, url, kept); }
     private fetchFn: typeof fetch;
     /** The PMTiles archives of this builder, which belongs to one map or one render. */
     readonly pm = newPMCache();
@@ -355,47 +320,15 @@ export class TileBuilder {
             if (n === this.forgotten) this.remember(key, bytes);
             // (The decoded tile is kept for the builds and the queries that follow: a pointer over the map changes the
             // feature state again and again, and asks what is under it.)
-            return {...bytes.length ? this.build(await this.layersOf(key, bytes, req, ac.signal), req) : {layers: {}, labels: Object.create(null)}, expires: st.expires, etag: st.etag};
+            return {...bytes.length ? this.build(await (roofs.code ? roofs.code.layersOf.call(this, key, bytes, req, ac.signal) : this.plainLayers(key, bytes, req)), req) : {layers: {}, labels: Object.create(null)}, expires: st.expires, etag: st.etag};
         } finally {
             this.aborts.delete(req.id);
         }
     }
 
-    /**
-     * The decoded layers of a tile to build. Where the style has roof shapes on the source (#3814), each piece of a
-     * building that the edge of the tile cut gets the points of the whole building (`outline`): from the tiles around
-     * (`near`), and for a tile cut from an ancestor, from the ancestor that holds the building whole.
-     */
-    private async layersOf(key: string, bytes: Uint8Array, req: TileRequest, signal: AbortSignal): Promise<TileLayers> {
-        const R = roofs.code, decode = await this.decoderFor(req.source);
-        const names = R ? [...new Set((this.bySource.get(req.source) ?? []).filter(l => l.type === 'fill-extrusion' && (l.p.roofShape.dd || l.p.roofShape.zoom || l.p.roofShape.eval(0) !== 'flat')).map(l => l.sourceLayer ?? ''))] : [];
-        if (!names.length) return (req.cut ? await this.cutEntry(key, bytes, req.source, req.cut, req.at!) : this.decoded(key, bytes, req.source, decode)).layers;
-        const home = this.decoded(key, bytes, req.source, decode), near = req.near;
-        // (The neighbors come from the tiles that this builder keeps, or else from the tile worker that fetches them, or else
-        // from a request. A neighbor that is missing or fails leaves the flat roof on the pieces that reach into it.)
-        if (near) await R!.gatherNear(home, names, near, signal, async (url, stop, stopped) => {
-            const k = req.source + '|' + url, b = this.recent.get(k) ?? await Promise.race([stopped, this.loading.get(k) ?? this.neighbor(k, url, req.source, stop)]);
-            return b?.length ? this.decoded(k, b, req.source, decode).layers : null;
-        }, (name, f) => { // (A feature whose roof shape is flat in every layer of its source layer needs no neighbors, #3829.)
-            const zs = req.overscaled && req.overscaled > req.z ? req.overscaled : req.z;
-            return (this.bySource.get(req.source) ?? []).some(l => l.type === 'fill-extrusion' && (l.sourceLayer ?? '') === name && l.p.roofShape.eval(zs, f as any) !== 'flat');
-        });
-        signal.throwIfAborted();
-        return req.cut ? (await part('geojson')).cutLayers(home.layers, req.cut, req.at!, R!.whole, names) : home.layers;
-    }
-
-    /** The bytes of a tile around a tile with roofs: from another tile worker (`share`), or else a request, whose bytes go to the others (`post`). */
-    private async neighbor(key: string, url: string, source: string, stop: AbortSignal) {
-        const n = this.forgotten;
-        let b = await this.share?.(key);
-        if (!b) {
-            const p = fetchTile(url, this.fetchFn, stop, undefined, false, this.mlt.has(source) ? 'application/vnd.maplibre-tile' : undefined, this.pm);
-            this.loading.set(key, p);
-            try { b = await p; } catch (e) { this.post?.(key, null); throw e; } finally { if (this.loading.get(key) === p) this.loading.delete(key); }
-            this.post?.(key, b ?? new Uint8Array(0));
-        }
-        if (b && n === this.forgotten) this.remember(key, b);
-        return b;
+    /** The decoded layers of a tile to build (see also `layersOf` in roof-shapes.ts). */
+    private async plainLayers(key: string, bytes: Uint8Array, req: TileRequest): Promise<TileLayers> {
+        return (req.cut ? await this.cutEntry(key, bytes, req.source, req.cut, req.at!) : this.decoded(key, bytes, req.source, await this.decoderFor(req.source))).layers;
     }
 
     cancel(id: number) { this.aborts.get(id)?.abort(); }
@@ -422,9 +355,6 @@ export class TileBuilder {
         this.trimRecent();
     }
 
-    /** Queries a tile's raw features. The tile is fetched if it is not already at hand; it need not be on screen. */
-    /** (The filters of a question are compiled when it is answered: for the states of this map.) */
-    private find(m: Parts['query'], data: Parameters<Parts['query']['queryTile']>[0], q: TileQuery, boxes?: TileBoxes) { compileFor(this.states); geo.tile = [q.z, q.x, q.y]; return m.queryTile(data, q, this.states.f[q.source], boxes); }
     /**
      * The tiles that were asked last, decoded, with the boxes of their features (see `queryTile`): a pointer that moves
      * over the map asks the same tile again and again, and reading the whole tile for each question took tens of
@@ -432,46 +362,17 @@ export class TileBuilder {
      * tile that was loaded again, or a source with another `promoteId`, is decoded again.
      */
     private asked = new Map<string, Asked>();
-    async query(url: string, q: TileQuery): Promise<QueriedFeature[]> {
-        // The code of the queries is a part that loads on demand (parts.ts): it loads while the tile is read.
-        const code = part('query');
-        // (A filter of the question can use them where the style does not.)
-        if (!this.geo && /"(within|distance)"/.test(JSON.stringify(q.filter ?? null))) this.geo = this.loadGeo();
-        if (this.geo) await this.geo;
-        if (url.startsWith(GEOJSON_PREFIX)) { const m = await code, t = await this.slice(url, true); const boxes = t.again ? t.boxes : undefined; t.again = true; return this.find(m, t.layers, q, boxes); }
-        if (url.startsWith('contour://')) return this.find(await code, (await this.contour(url)).layers, q);
-        const key = q.source + '|' + url, n = this.forgotten;
-        let bytes = this.recent.get(key);
-        if (!bytes) {
-            // A load that is canceled or fails does not answer the query: the query then fetches the tile itself. A tile that this fetch cannot get has no features (the map reports its own load of the tile, and one failed tile does not reject a query over many: #3983).
-            const shared = this.loading.get(key), fetched = shared && await shared.catch(() => undefined) || await fetchTile(url, this.fetchFn, undefined, undefined, undefined, undefined, this.pm).catch(() => undefined);
-            if (!fetched) return [];
-            bytes = fetched;
-            if (bytes.length) await this.imagesFirst();
-            if (n === this.forgotten) this.remember(key, bytes);
-        }
-        if (!bytes.length) return [];
-        let entry: Asked;
-        // (Bytes that are not a tile, such as a page of HTML, have no features either: the map reports the tile when it loads it, and the other tiles answer the query, #5487.)
-        try { entry = q.cut ? await this.cutEntry(key, bytes, q.source, q.cut, [q.z, q.x, q.y]) : this.decoded(key, bytes, q.source, await this.decoderFor(q.source)); } catch { return []; }
-        return this.find(await code, entry.layers, q, entry.boxes);
-    }
+    /** (The filters of a question are compiled when it is answered: for the states of this map.) */
+    private find(queryTile: Parts['query']['queryTile'], data: TileLayers, q: TileQuery, boxes?: TileBoxes) { compileFor(this.states); geo.tile = [q.z, q.x, q.y]; return queryTile(data, q, this.states.f[q.source], boxes); }
+    /** Queries a tile's raw features (`queryURL` in engine-query.ts, whose part loads on demand). The tile is fetched if it is not already at hand; it need not be on screen. */
+    async query(url: string, q: TileQuery): Promise<QueriedFeature[]> { return (await part('query')).queryURL.call(this, url, q); }
     /**
      * The decoder of a source: MapLibre Tiles (`encoding: 'mlt'`) are decoded by the part `mlt`, which loads when a tile of
      * such a source needs it (#1436), and other tiles are Mapbox Vector Tiles. A tile that is not valid MapLibre Tiles fails
      * alone, with a message that names the source.
      */
     private async decoderFor(source: string): Promise<Decoder> {
-        if (!this.mlt.has(source)) return decodeVectorTile;
-        const {decodeMLT} = await part('mlt');
-        return (bytes, promoteId) => {
-            try { return decodeMLT(bytes, promoteId); } catch (err) {
-                // E1436: The decoder of MapLibre Tiles rejected the bytes of a tile, which are cut off or not in the encoding "mlt".
-                // The tile is not drawn, and the other tiles of the source are not affected.
-                const reason = String((err as Error)?.message ?? err);
-                throw new Error(`[map-jr-gl] E1436 The source "${source}" has a tile that is not valid MapLibre Tiles (${reason}). The map skips this tile. Check that the tiles of the source are in the encoding "mlt".`);
-            }
-        };
+        return this.mlt.has(source) ? (await part('mlt')).decoderOf(source) : decodeVectorTile;
     }
     /** The decoded tile of `decoded` with the features cut from `cut` (the ancestor whose bytes these are) to the tile `at`. */
     private async cutEntry(key: string, bytes: Uint8Array, source: string, cut: number[], at: number[]) {
@@ -500,8 +401,6 @@ export class TileBuilder {
 
 /** A tile that a query read (see `TileBuilder.asked`): `of` is the bytes or the data of the source that it was read from. */
 type Asked = {of: object; layers: TileLayers; boxes: TileBoxes; /** The gather of the outlines of its buildings (see `layersOf`). */ near?: Promise<void>; /** A tile of a GeoJSON source gets its boxes at the second question: they cost more than one question saves. */ again?: boolean};
-/** The data of a GeoJSON source that has none yet. */
-const NO_DATA: [] = [];
 type Decoder = (bytes: Uint8Array, promoteId?: string | Record<string, string>) => TileLayers;
 
 /** Marks the error of a decode or a build as final: the same bytes would fail again (#4069). The engine reports it for each tile (`built`). */
