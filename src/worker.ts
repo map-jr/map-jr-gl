@@ -3,7 +3,7 @@ import {flats} from './geo/geo.ts';
 import type {ResolvedStyle} from './style/resolve.ts';
 
 declare const __VERSION__: string; // the version of package.json, set by the build
-import {PortBackend, serveTiles} from './tiles/tiles.ts';
+import {PortBackend, collect, serveTiles} from './tiles/tiles.ts';
 import {browserColors, relayWarnings, useColorNames, warnOnce} from './style/expr.ts';
 import {part, setPartLoader, type PartName} from './engine/parts.ts';
 import {trustedScriptURL} from './page/trusted.ts';
@@ -146,7 +146,7 @@ scope.onmessage = e => {
         });
     }
     // The page drops the port of a map that it no longer uses (its engine worker ended, or the map was removed; #838).
-    else if (m.role === 'drop') { const p = tilePorts.get(m.id); tilePorts.delete(m.id); if (p) { p.onmessage = null; p.close(); } }
+    else if (m.role === 'drop') { const p = tilePorts.get(m.id); tilePorts.delete(m.id); if (p) { p.onmessage = null; p.close(); } if (!tilePorts.size) collect(0, 4e6); }
     else if (m.role === 'engine') {
         relayWarnings(msg => scope.postMessage({type: 'warn', msg}));
         // The page fires `render` for each `frame` and then answers with the message 0. While a `frame` has no answer, the
