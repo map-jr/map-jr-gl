@@ -98,10 +98,10 @@ export function screenTouches(tr: Transform, q: Tests, type: string, s: QuerySet
     const middle = G && tr.flat ? G.frame(tr).horizon[0] / 2 / Math.PI : 0, turn = (x: number) => Math.floor(x - middle);
     const at = (x: number, y: number, h: number) => q.place(tr, x, y, h);
     const inside = (points: number[][]) => q.touches(3, points.flatMap(p => [p[0], p[1]]), [points.length], 0, 0, 0, box);
-    /** A point on the screen: x, y and the height, its distance from the camera (0: not drawn), and its pixels. */
+    /** A point on the screen: x, y and the height, its distance from the camera (0: not drawn), its pixels, and its height above the ground of the source. */
     const point = (x: number, y: number, up = 0) => {
         const h = up + (raised !== 'absolute' && tr.heightAt ? tr.heightAt(x, y, undefined, t?.z) : 0), p = at(x, y, h);
-        return [x, y, h, G && beyond(tr, x, y, h, raised) ? 0 : p[2], p[0], p[1]];
+        return [x, y, h, G && beyond(tr, x, y, h, raised) ? 0 : p[2], p[0], p[1], up];
     };
     // How much longer than in Mercator a step in the direction (nx, ny) is, to be as long on the globe or on the plane of a flat projection (`lineScale` of the shaders).
     const grow = (x: number, y: number, nx: number, ny: number) => {
@@ -122,9 +122,11 @@ export function screenTouches(tr: Transform, q: Tests, type: string, s: QuerySet
             break;
         }
     }
+    // (The tip of a miter is `line-miter-limit` times half of the width from its corner at most.)
+    const reach = look?.join === 'miter' ? Math.max(2, look.limit) : 2;
     /** Whether what the line draws at or between these points is too far from the rectangle (most of it is). */
     const far = (a: number[], b: number[]) => {
-        const l = 2 * (r + Math.abs(offset)) * Math.max(1, d / Math.min(a[3], b[3])) + 2;
+        const l = reach * (r + Math.abs(offset)) * Math.max(1, d / Math.min(a[3], b[3])) + 2;
         return Math.max(a[4], b[4]) < box[0] - l || Math.min(a[4], b[4]) > box[2] + l || Math.max(a[5], b[5]) < box[1] - l || Math.min(a[5], b[5]) > box[3] + l;
     };
     /** The point `p` of a line moved by (u, v) pixels on the ground. The line lies level at its height, with the width in pixels that it has at the height of the center of the map (see `u_center`). */
@@ -172,13 +174,14 @@ export function screenTouches(tr: Transform, q: Tests, type: string, s: QuerySet
         });
         const n = ps.length - 1, ns = ps.slice(1).map((p, i) => normal(ps[i], p));
         /** Where `line-offset` moves the end of the segment before each point, and the start of the one after it, as `tessellateLine` does. */
-        const ends: number[][][] = [], slides: number[] = [];
+        const ends: number[][][] = [], slides: (number | undefined)[] = [];
         if (look && ps.some((p, i) => {
             const a = ns[i - 1] ?? (look.closed ? ns[n - 1] : undefined), b = ns[i] ?? (look.closed ? ns[0] : undefined), c = a ?? b;
             if (!c) return false;
-            const u = c[0] + (b ?? c)[0], v = c[1] + (b ?? c)[1], l = Math.hypot(u, v) || 1, cos = l / 2, x = u / l, y = v / l, ease = cos < 0.5 ? clamp(0.2 / cos - 0.6, 0, 1) * offset : 0, k = cos < 0.5 ? 2 * (offset - ease) : offset / cos;
+            const u = c[0] + (b ?? c)[0], v = c[1] + (b ?? c)[1], l = Math.hypot(u, v), cos = l / 2, x = u / (l || 1), y = v / (l || 1), ease = cos < 0.5 ? clamp(0.2 / cos - 0.6, 0, 1) * offset : 0, k = cos < 0.5 ? 2 * (offset - ease) : offset / cos;
             const [ma, mb] = ends[i] = [c, b ?? c].map(e => [x * k + e[0] * ease, y * k + e[1] * ease]);
-            slides[i] = cos < 0.5 ? Math.sign(c[0] * (b ?? c)[1] - c[1] * (b ?? c)[0]) * k * Math.sqrt(0.75) : 0;
+            // (A line with heights has that stop at each corner sharper than 75 degrees, because its height changes there.)
+            slides[i] = cos < 0.5 && offset || heights && cos < 0.7934 ? Math.sign(c[0] * (b ?? c)[1] - c[1] * (b ?? c)[0]) * k * Math.sqrt(1 - Math.max(cos, 0.5) ** 2) : undefined;
             if (p[3] < near || G && far(p, p)) return false;
             if ((a && b ? look.join : look.cap) === 'round') return disc(p, ma, r) || ease !== 0 && disc(p, mb, r);
             const shape = (...to: number[][]) => inside(to.map(([u, v]) => moved(p, u, v))), e = b ?? c;
@@ -192,15 +195,17 @@ export function screenTouches(tr: Transform, q: Tests, type: string, s: QuerySet
             const from = ps[i], to = ps[i + 1], dx = to[0] - from[0], dy = to[1] - from[1], n = clamp(Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) * pieces), 1, 256);
             // (15 pixels from a sharp corner the segment has its own offset again, moved along it by `slides`: see `near` in `tessellateLine`.)
             const w = 15 / 512 / 2 ** Math.max(t?.z ?? 0, Math.floor(tr.zoom)) / Math.hypot(dx, dy), stops: [number, number[]?][] = [[0, ends[i]?.[1]]], slid = (k: number) => [u * offset + v * k, v * offset - u * k];
-            if (slides[i] && w * n < 0.5) stops.push([w, slid(slides[i])]);
+            const s0 = slides[i], s1 = slides[i + 1];
+            if (s0 !== undefined && w * n < 0.5) stops.push([w, slid(s0)]);
             for (let j = 1; j < n; j++) stops.push([j / n]);
-            if (slides[i + 1] && w * n < 0.5) stops.push([1 - w, slid(-slides[i + 1])]);
+            if (s1 !== undefined && w * n < 0.5) stops.push([1 - w, slid(-s1)]);
             stops.push([1, ends[i + 1]?.[0]]);
             let last = from;
             return stops.some(([k, m], j) => {
                 if (!j) return false;
                 const a = last;
-                last = k < 1 ? point(from[0] + dx * k, from[1] + dy * k) : to;
+                // (A line with heights has only the stops near its sharp corners, and the tile gives them the height of the corner.)
+                last = k < 1 ? point(from[0] + dx * k, from[1] + dy * k, (k < 0.5 ? from : to)[6]) : to;
                 return piece(a, last, stops[j - 1][1], m);
             });
         });

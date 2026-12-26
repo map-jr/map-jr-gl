@@ -50,3 +50,30 @@ test('the corner and the ends with line-offset and line-gap-width', () => {
     assert.ok(found(97, 220, {'line-cap': 'round'}, offset) && !found(97, 200, {'line-cap': 'round'}, offset));
     assert.ok(found(263, 213, {'line-join': 'miter'}, {a: 10, b: 10}) && !found(267, 217, {'line-join': 'miter'}, {a: 10, b: 10}));
 });
+
+/** Whether a line of 6 pixels with the offset `o` through `points` of the screen is found at a point. With `heights`, it is a line of a source with `heightMode: 'absolute'`. */
+const drawn = (points: number[][], o: number, x: number, y: number, heights?: number[], layout: object = {}, a = 6) => {
+    const set = {layer: 'l', radius: a / 2, ring: true, layout, size: {line: true, a, b: 0, o, zoom: 14}} as any;
+    return sightTouches(tr, tests, [set], {layer: 'l', properties: {}, geometry: {type: 'LineString', coordinates: points.map(([x, y]) => at(x, y))}, heights} as any, [x, y, x, y], undefined, undefined, heights && 'absolute');
+};
+
+test('a line that goes back the way it came, with line-offset, is found on both sides and not between them', () => {
+    // (Out and back at y = 200: the offset is to the right of each direction, so the strokes are at 220 and 180.)
+    for (const back of [200, 200.4, 201]) for (const x of [80, 200, 330]) assert.deepEqual([180, 190, 200, 210, 220].map(y => drawn([[50, 200], [350, 200], [50, back]], 20, x, y)), [true, false, false, false, true], `${back} ${x}`);
+});
+
+test('a raised line with line-offset and a sharp corner is found at its height', () => {
+    // At 200 m the ground is seen larger by k from the center of the map, (200, 200). The stop 15 pixels from the corner has the height of the corner.
+    const line = [[110, 330], [100, 100], [190, 330]], k = tr.cameraDistance / (tr.cameraDistance - 200 * tr.worldSize / 40075016.7);
+    const middle = (y: number, heights?: number[]) => { const xs = Array.from({length: 600}, (_, i) => i / 4 + 20).filter(x => drawn(line, -10, x, y, heights)), end = xs.findIndex((x, i) => xs[i + 1] - x > 1); return (xs[0] + xs[end < 0 ? xs.length - 1 : end]) / 2; };
+    for (const y of [140, 200, 260]) assert.ok(Math.abs((middle(200 + (y - 200) * k, [200, 200, 200]) - 200) / k + 200 - middle(y)) < 1, `y ${y}`);
+    // (With the end on the ground, the line goes from the corner in the air to the place of its end.)
+    const corner = 200 + (130 - 200) * k;
+    assert.ok(Math.abs(middle(corner, [0, 200, 200]) - middle(corner, [200, 200, 200])) < 1.5);
+});
+
+test('the tip of a miter is found up to line-miter-limit', () => {
+    // (30 pixels wide, with half of the turn at 68 degrees: the tip is 40.5 pixels above the corner.)
+    const line = [[100, 350], [200, 110], [300, 350]], tip = (y: number, limit: number) => drawn(line, 0, 200, y, undefined, {'line-miter-limit': limit}, 30);
+    assert.deepEqual([[75, 10], [66, 10], [75, 2]].map(([y, limit]) => tip(y, limit)), [true, false, false]);
+});
