@@ -11293,6 +11293,27 @@ for (const renderer of renderers) {
         }, spec);
         check(`[${renderer}] pixelRatio above the largest area of the drawing buffer draws the whole view at the largest ratio that fits, and the warning names that ratio (#5511)`,
             areas.every(a => { const used = a.image[0] / a.css[0]; return Math.abs(a.image[1] / a.css[1] - used) < 0.01 && near(a.line, a.expected, 1.5) && (used < a.ratio - 0.01 ? a.said.length === 1 && Math.abs(+/the map uses ([\d.]+)\. /.exec(a.said[0])?.[1] - used) < 0.02 : !a.said.length); }), JSON.stringify(areas));
+        // An SVG image that is given by URL is drawn again at the new ratio, as one given as text. (The map does not wait for the file of an image, so the check reads again.)
+        await page.route('**/ratio-disc.svg', route => route.fulfill({contentType: 'image/svg+xml', body: spec.images.disc}));
+        const linked = await page.evaluate(async spec => {
+            const lib = await import('/dist/map-jr-gl.js'), one = {renderer: spec.renderer, attribution: false, loadingGrid: false, initialView: spec.initialView, style: spec.style, sources: {icon: spec.sources.icon}, layers: [spec.layers[1]], images: {disc: '/ratio-disc.svg'}};
+            // The number of pixels between white and the red of the disc: a sharp edge has few. `null` while the map has no disc.
+            const edge = async map => {
+                const b = await createImageBitmap(await map.toBlob()), c = Object.assign(document.createElement('canvas'), {width: b.width, height: b.height}).getContext('2d'); c.drawImage(b, 0, 0);
+                const d = c.getImageData(0, 0, b.width, b.height).data; let n = 0, red = 0;
+                for (let i = 0; i < d.length; i += 4) if (d[i] > 240 && Math.abs(d[i + 1] - d[i + 2]) < 9) { if (d[i + 1] < 9) red++; else if (d[i + 1] > 20 && d[i + 1] < 235) n++; }
+                return red ? n : null;
+            };
+            const until = async (map, ok) => { const end = performance.now() + 8000; let n; do { n = await edge(map); if (ok(n)) break; await new Promise(r => setTimeout(r, 100)); } while (performance.now() < end); return n; };
+            const make = pixelRatio => lib.createMap(document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:301px;height:200px'})), {...one, pixelRatio});
+            const a = make(3.125), from = await until(a, n => n !== null), b = make(1);
+            await until(b, n => n !== null);
+            b.update({...one, pixelRatio: 3.125});
+            const raised = await until(b, n => n !== null && n < from * 1.2);
+            a.destroy(); b.destroy();
+            return {from, raised};
+        }, spec);
+        check(`[${renderer}] pixelRatio of the description: an SVG image given by URL is drawn sharp at the new ratio (#5511)`, linked.from > 0 && linked.raised > 0 && linked.raised < linked.from * 1.2, JSON.stringify(linked));
         // The first view from the server stays the view of the map, also when the ratio changes before the map has drawn.
         const {renderFirstView, firstViewOptions} = await import('../dist/server.js');
         const {renderer: _, images, layers, fonts, ...plain} = spec, seen = {};

@@ -604,7 +604,7 @@ export class Map {
         if (before !== this.dpr) for (const [name, input] of this.imageInputs) {
             const template = this.templates.get(name);
             if (template) { template.count = 0; this.sendTemplates(name, false); } // (the engine asks for its variants again)
-            else if (isSVG(input[0])) this.putImage(name, input[0], input[1], undefined, true, input).catch(() => {}); // (its error came with the first drawing)
+            else if (isSVG(input[0]) || this.svgURLs.has(input[0])) this.putImage(name, input[0], input[1], undefined, true, input).catch(() => {}); // (its error came with the first drawing)
         }
     }
     /** The ratio whose canvas was larger than the device allows: it warns once. */
@@ -882,6 +882,8 @@ export class Map {
     private movingToMain = false;
     /** What addImage was given, by name: a restart sends the images again. */
     protected imageInputs = new globalThis.Map<string, [Parameters<Map['addImage']>[1], ImageOptions]>();
+    /** The URLs of images whose file was an SVG: such an image is drawn for the ratio of the canvas, as an SVG given as text is. */
+    private svgURLs = new Set<unknown>();
     /** The images that `imagesAgain` gave, without those that failed. */
     private givenAgain = new globalThis.Map<string, Promise<unknown>>();
     /**
@@ -3011,6 +3013,7 @@ export class Map {
                 svg = /^\s*</.test(svg) ? svg.slice(Math.max(0, svg.search(/<svg\b/i))) : '';
                 if (bitmap) pic = bitmap, vector = false;
                 else if (svg) {
+                    this.svgURLs.add(source);
                     const [w, h] = svgSize(svg);
                     width ??= w; height ??= h;
                     try { img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(sizedSVG(svg, width, height)); } catch { img.src = URL.createObjectURL(new Blob([svg], {type: 'image/svg+xml'})); }
