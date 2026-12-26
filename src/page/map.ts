@@ -3340,7 +3340,7 @@ export class Map {
         const endPan = () => {
             if (!panOff || panOff.ended) return;
             panOff.ended = true;
-            if (this.removed || !this.dragging || gesture || rotating) return;
+            if (this.removed || !this.dragging || gesture || rotating || tapDrag) return;
             flushPan();
             catchUp(panOff.at);
             cancelAnimationFrame(panFrame); panFrame = 0; pendingPan = null; samples = [];

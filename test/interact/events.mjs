@@ -461,6 +461,38 @@ export default async function events({page, mode, workerCan}) {
         check(`[${mode}] dragPan.disable() during a drag (${kind}) ends it: dragend and moveend fire, and enable() and the release move nothing (#5395)`,
             Math.abs(off.lng - 4.395) < 0.01 && off.log === 'dragend,moveend' && !off.moving && on.lng === off.lng && on.log === '' && end.lng === off.lng && end.log === '' && Math.abs(next.lng - 8.789) < 0.01 && next.log === 'dragend,moveend', JSON.stringify({off, on, end, next}));
     }
+    // A tap and drag that zooms is no pan: dragPan.disable() during it does not end it, as in MapLibre GL JS (#5395).
+    {
+        const run = lib => page.evaluate(async ([lib, mode]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99999'}));
+            const m = new mod.Map({container: el, ...lib === 'ours' && {renderer: mode}, center: [0, 0], zoom: 3, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}}), log = [];
+            await new Promise(r => m.once('idle', r));
+            for (const t of ['movestart', 'zoomstart', 'zoomend', 'moveend']) m.on(t, () => log.push(t));
+            // (MapLibre GL JS reads touch events, and this library pointer events.)
+            const send = (type, y) => {
+                const o = {bubbles: true, cancelable: true}, at = {clientX: 200, clientY: y}, c = m.getCanvas();
+                if (lib === 'ours') return c.dispatchEvent(new PointerEvent({start: 'pointerdown', move: 'pointermove', end: 'pointerup'}[type], {...o, ...at, pointerId: 55, pointerType: 'touch', isPrimary: true}));
+                const touch = new Touch({identifier: 1, target: c, ...at}), on = type === 'end' ? [] : [touch];
+                c.dispatchEvent(new TouchEvent('touch' + type, {...o, touches: on, targetTouches: on, changedTouches: [touch]}));
+            };
+            const moves = async (from, to) => { for (let y = from; y <= to; y += 8) { send('move', y); await wait(16); } };
+            send('start', 150); send('end', 150); await wait(50); send('start', 150);
+            await moves(158, 182);
+            const zoom = m.getZoom();
+            m.dragPan.disable();
+            await moves(190, 214); await wait(400);
+            const on = m.getZoom() > zoom + 0.1;
+            send('end', 214); await wait(600);
+            const r = {started: zoom > 3, on, log: log.join(), moving: m.isMoving()};
+            m.remove(); el.remove();
+            return r;
+        }, [lib, mode]);
+        const ours = await run('ours'), ml = await run('ml').catch(e => String(e));
+        check(`[${mode}] compat: dragPan.disable() during a tap and drag: the zoom goes on, with one movestart and one moveend, as in MapLibre GL JS (#5395)`,
+            ours.started && ours.on && !ours.moving && ours.log === 'movestart,zoomstart,zoomend,moveend' && JSON.stringify(ours) === JSON.stringify(ml), JSON.stringify({ours, maplibre: ml}));
+    }
     // A listener that prevents the press stops the pan and not the click, as in MapLibre GL JS (#5396).
     const prevented = {};
     await page.evaluate(() => { m5395.jumpTo({center: [0, 0]}); s5395.prevent = true; s5395.log.length = 0; });
