@@ -1505,8 +1505,10 @@ export class Map {
             // `image` and the `accept` header of MapLibre GL JS (#603, #651). The protocol can answer with the bytes of the
             // file or with a decoded image, which is copied as bytes are: the copy can go to another thread. A vector tile,
             // a glyph range and a font file have the type `arrayBuffer`, as in MapLibre GL JS (#1675).
-            const {data} = await protocol({url: to, type: image ? 'image' : kind === 'Tile' || kind === 'Glyphs' || kind === 'Font' ? 'arrayBuffer' : 'json', headers: image ? {...t?.headers, accept: 'image/webp,*/*'} : t?.headers}, ac);
-            const out = image && (data instanceof ImageBitmap || data instanceof HTMLImageElement) ? await createImageBitmap(data) : toBytes(data);
+            // An answer without data (`{data: null}`) is an empty file, except for JSON (#5488).
+            const type = image ? 'image' : kind === 'Tile' || kind === 'Glyphs' || kind === 'Font' ? 'arrayBuffer' : 'json';
+            const {data} = await protocol({url: to, type, headers: image ? {...t?.headers, accept: 'image/webp,*/*'} : t?.headers}, ac);
+            const out = image && (data instanceof ImageBitmap || data instanceof HTMLImageElement) ? await createImageBitmap(data) : toBytes(type === 'json' ? data : data ?? '');
             if (ac.signal.aborted) { (out as Partial<ImageBitmap>).close?.(); throw new Error(`[map-jr-gl] E24 the request to ${to} was aborted.`); }
             return {data: out};
         } finally { this.protocolAborts.delete(ac); signal?.removeEventListener('abort', stop); }
