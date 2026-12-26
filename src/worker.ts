@@ -132,10 +132,10 @@ scope.onmessage = e => {
         const port = m.port;
         tilePorts.set(m.id, port);
         relayWarnings(msg => tilePorts.values().next().value?.postMessage({type: 'warn', msg}));
-        if (browserColors()) serveTiles(port);
+        if (browserColors()) serveTiles(port, m.page);
         // (The text of a failed part starts with the prefix, which the page adds again: `isPartFailure`.)
         else tryNames().then(() => {
-            serveTiles(port);
+            serveTiles(port, m.page);
             // A tile that is asked for after a failed load tries the part again first, and the messages after it wait (#2449).
             const serve = port.onmessage!;
             let gate: Promise<unknown> | undefined;
@@ -147,7 +147,7 @@ scope.onmessage = e => {
         });
     }
     // The page drops the port of a map that it no longer uses (its engine worker ended, or the map was removed; #838).
-    else if (m.role === 'drop') { const p = tilePorts.get(m.id); tilePorts.delete(m.id); if (p) { p.onmessage = null; p.close(); } if (!tilePorts.size) collect(0, 4e6); }
+    else if (m.role === 'drop') { const p = tilePorts.get(m.id); tilePorts.delete(m.id); if (p) { p.onmessage = null; p.close(); } if (m.page && !tilePorts.size) collect(0, 4e6); }
     else if (m.role === 'engine') {
         relayWarnings(msg => scope.postMessage({type: 'warn', msg}));
         // The page fires `render` for each `frame` and then answers with the message 0. While a `frame` has no answer, the

@@ -676,6 +676,9 @@ let made = 0, rest: ReturnType<typeof setTimeout> | undefined;
  * that was destroyed. No API asks for a collection. But V8 collects all that it can before it refuses an array buffer
  * that it has no memory for, and Chromium refuses each one of 16 GB: this takes no memory, and 50 to 100 ms of this thread.
  * Firefox and Safari have a lower limit for the length, so they refuse it at once and collect nothing.
+ *
+ * Only for a map whose engine is on the page. V8 also drops the compiled code of the worker, and with the engine in a worker the
+ * next map with vector tiles was then idle 300 to 400 ms later. With the engine on the page it was idle as soon as before.
  */
 export function collect(ms: number, least: number) {
     if (made < least) return;
@@ -686,7 +689,8 @@ export function collect(ms: number, least: number) {
 export let spare: ArrayBuffer | undefined;
 
 /** Worker side of PortBackend. */
-export function serveTiles(port: Port) {
+/** `page`: the engine of the map is on the page, so this worker collects its garbage (see `collect`). */
+export function serveTiles(port: Port, page?: boolean) {
     // Questions about requests go over the port, to the engine, which asks the page.
     let rules: RequestRules | undefined, nextAsk = 0;
     const asked = new Map<number, (a: RequestAnswer) => void>();
@@ -726,7 +730,7 @@ export function serveTiles(port: Port) {
             } catch (err) {
                 port.postMessage({id: m.req.id, error: (err as Error).name === 'AbortError' ? 'aborted' : String((err as Error).message), final: (err as {final?: boolean}).final, built: (err as {built?: boolean}).built, retryAfter: (err as {retryAfter?: number}).retryAfter, status: (err as {status?: number}).status, url: (err as {url?: string}).url});
             }
-            collect(2000, 1e6);
+            if (page) collect(2000, 1e6);
         }
     };
 }

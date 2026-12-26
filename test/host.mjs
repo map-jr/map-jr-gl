@@ -10548,8 +10548,9 @@ if (browserName === 'chromium') {
     // A tile worker collects its garbage once it rests, and when its last map has gone, which Chromium does not do by itself (#5510).
     // The check hears the allocation that makes V8 collect, and tests with a WeakRef in the worker that it did: the object is from
     // an earlier task, and gone in the next one.
-    for (const renderer of ['worker', 'main']) {
-        const page = await browser.newPage({viewport: {width: 900, height: 600}});
+    // (Only for a map that draws on the page: with the worker renderer the next map would start later, see `collect` in src/tiles/tiles.ts.)
+    {
+        const renderer = 'main', page = await browser.newPage({viewport: {width: 900, height: 600}});
         try {
             const body = readFileSync(new URL('./fixtures/14-4823-6160.pbf', import.meta.url));
             await page.route('**/t5510/**', r => r.fulfill({contentType: 'application/x-protobuf', body}));

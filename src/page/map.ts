@@ -333,7 +333,7 @@ export class Map {
     private inputCleanup: (() => void)[] = [];
     /** The last `easeTo` (or `flyTo`) and when it was sent, for a fall back from the worker before it drew (#777). */
     private eased?: {c: Command; at: number; view?: () => {center?: LngLatLike; zoom?: number}};
-    private tilePool?: {connect(): MessagePort[]; wake(): void; parts(): void; release(): void};
+    private tilePool?: {connect(page: boolean): MessagePort[]; wake(): void; parts(): void; release(): void};
     protected removed = false;
     private beforeStyle: (() => void)[] = [];
     protected imageNames = new Set<string>();
@@ -759,11 +759,10 @@ export class Map {
         let engineWorker = await engine;
         if (this.removed) { giveBack(); return; }
         this.tilePool = tiles || undefined;
-        const ports = this.tilePool?.connect() ?? [];
+        const own = this.mainOnly(), ports = this.tilePool?.connect(!engineWorker || !!own) ?? [];
         // (An engine in a worker needs the tile workers: without them the engine runs on this thread. A projection of
         // `addProjection` runs the converter, a function of this page, so its map draws on this thread too, unless it
         // reprojects Mercator tiles and has a `definition`, from which the engine worker makes the converter.)
-        const own = this.mainOnly();
         if (!ports.length || own) { engineWorker?.terminate(); engineWorker = null; if (typeof own == 'string' && ports.length) this.fellBack(own); }
         let off!: OffscreenCanvas;
         if (engineWorker) try {
@@ -795,7 +794,7 @@ export class Map {
                 this.watchTurn++; // (the watch of the worker must not count while the engine chunk loads; #146)
                 w.terminate();
                 // (The ports went to the worker and end with it. New ones keep the tiles in the tile workers; #812.)
-                this.startMainEngine(fresh, {...engineOptions, style: {...this.resolved, ...this.fades()}, width: this.tr.width, height: this.tr.height, dpr: this.dpr, center: [this.tr.lng, this.tr.lat], zoom: this.tr.zoom, bearing: this.tr.bearing, pitch: this.tr.pitch, roll: this.tr.roll, grid: this.options.loadingGrid}, this.tilePool?.connect() ?? []).then(() => {
+                this.startMainEngine(fresh, {...engineOptions, style: {...this.resolved, ...this.fades()}, width: this.tr.width, height: this.tr.height, dpr: this.dpr, center: [this.tr.lng, this.tr.lat], zoom: this.tr.zoom, bearing: this.tr.bearing, pitch: this.tr.pitch, roll: this.tr.roll, grid: this.options.loadingGrid}, this.tilePool?.connect(true) ?? []).then(() => {
                     if (this.removed) return;
                     this.ready = true;
                     for (const [c, t] of this.queue.splice(0)) this.deliver(c, t);
