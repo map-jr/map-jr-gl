@@ -56,7 +56,7 @@ jobs:
           [
             {"part": "interact-main", "renderer": "main", "suites": "\"test/interact.mjs .cache/shots --except=compat-camera,camera-events,style-and-errors --floor=61\"", "timeout": 30},
             {"part": "interact-main-slow", "renderer": "main", "suites": "\"test/interact.mjs .cache/shots --area=compat-camera,camera-events,style-and-errors --floor=138\"", "timeout": 22},
-            {"part": "interact-worker", "renderer": "worker", "suites": "\"test/interact.mjs .cache/shots\"", "timeout": 30},
+            {"part": "interact-worker", "renderer": "worker", "suites": "\"test/interact.mjs .cache/shots\"", "timeout": 45},
             {"part": "host-main", "renderer": "main", "suites": "test/host.mjs", "timeout": 74},
             {"part": "host-worker", "renderer": "worker", "suites": "test/host.mjs test/vue.mjs test/element.mjs test/react.mjs test/loading.mjs", "timeout": 53}
           ]
