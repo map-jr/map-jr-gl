@@ -11633,8 +11633,10 @@ for (const renderer of renderers) {
         Object.assign(seen, await page.evaluate(async ([html, first, renderer]) => {
             const lib = await import('/dist/map-jr-gl.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:relative;width:700px;height:420px'}));
             el.innerHTML = html;
-            // (The server draws a line in one piece for each tile.)
-            const line = () => { const l = [...el.querySelectorAll('svg[data-map-jr-ssr] [stroke="#0000ff"], svg[data-map-jr-ssr] [stroke="#00f"]')].map(e => e.getBoundingClientRect()), b = el.getBoundingClientRect(); return l.length ? [Math.min(...l.map(r => r.left)) - b.x, Math.max(...l.map(r => r.right)) - b.x, l[0].y + l[0].height / 2 - b.y] : null; };
+            // (The server draws a line in one piece for each tile. The box of a piece is that of its points without the stroke:
+            // Firefox includes the stroke in `getBoundingClientRect()`, #5572.)
+            const box = e => { const r = e.getBBox(), m = e.getScreenCTM(); return {left: m.a * r.x + m.e, right: m.a * (r.x + r.width) + m.e, y: m.d * (r.y + r.height / 2) + m.f}; };
+            const line = () => { const l = [...el.querySelectorAll('svg[data-map-jr-ssr] [stroke="#0000ff"], svg[data-map-jr-ssr] [stroke="#00f"]')].map(box), b = el.getBoundingClientRect(); return l.length ? [Math.min(...l.map(r => r.left)) - b.x, Math.max(...l.map(r => r.right)) - b.x, l[0].y - b.y] : null; };
             const before = line(), map = lib.createMap(el, {...first, renderer}), views = new Set(), note = () => { const {center, zoom} = map.state.get().view; views.add([...center, zoom].map(n => n.toFixed(6)) + ''); };
             note(); map.state.subscribe(s => s.view, note);
             const during = line();
