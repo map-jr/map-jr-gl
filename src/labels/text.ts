@@ -115,6 +115,8 @@ export function lineMiddle(shaped: Shaped, i: number): number {
     const line = shaped.lines[i];
     return -shaped.height / 2 + (line.top ?? i * shaped.lineHeight) + shaped.lineHeight * (line.scale ?? 1) / 2;
 }
+/** The glyphs of text along a line, row after row, as `Placed.curve` has them. */
+export const rowGlyphs = (shaped: Shaped): Glyph[] => shaped.lines[1] ? shaped.lines.flatMap(r => r.glyphs!) : shaped.lines[0].glyphs!;
 export interface Shaper {
     /** A number that changes when the shaper has new glyphs or images, so that text shaped before can come out different. */
     generation?: number;
