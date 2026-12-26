@@ -369,7 +369,10 @@ function limitedFetch(o: RenderOptionsBase, fetchFn: typeof fetch): CappedFetch 
 export async function renderToSVG(o: RenderOptions): Promise<RenderResult> {
     checkOptions('renderToSVG', o, RENDER_OPTIONS);
     const {view: _view, parts: _parts, resources: _resources, ...result} = await renderView(o);
-    return result;
+    // Inkscape 1.2 reads the reference of `<use>` and `<image>` from `xlink:href` only (#5515). Browsers read both names. `escapeXML`
+    // escapes each quote in a value and in a text, so ` href="` is always an attribute.
+    const svg = result.svg.replace(/ href="/g, ' xlink:href="');
+    return {...result, svg: svg === result.svg ? svg : svg.replace('>', ' xmlns:xlink="http://www.w3.org/1999/xlink">')};
 }
 
 /** A box of `LngLatBoundsInput` as `[west, south, east, north]`. */
@@ -1707,8 +1710,8 @@ export async function renderToImage(o: ImageOptions): Promise<ImageResult> {
         if (pixels > MAX_SIZE && side <= MAX_SIZE) throw new Error(`[map-jr-gl] E23500 renderToImage(): "${option}" ${side} times "pixelRatio" ${ratio} is ${pixels} pixels, which is above the limit of ${MAX_SIZE}. Pass a smaller "${option}" or "pixelRatio".`);
     }
     const inner = {highDensity: (o.pixelRatio ?? 1) > 1, ...o, inlineImages: true};
-    checkedOptions.add(inner);
-    const {svg, tiles, attribution} = await renderToSVG(inner);
+    // (The rasteriser gets the SVG as part of an HTML document, so the references keep the name `href`, not `xlink:href` as in `renderToSVG`.)
+    const {svg, tiles, attribution} = await renderView(inner);
     const format = o.format ?? 'jpeg', ratio = o.pixelRatio ?? 1;
     // (Takumi 2.20 cannot take the images of an inline SVG by key: its option `images` serves `<img>` elements only, so the raster
     // tiles stay `data:` URLs (#3354).)

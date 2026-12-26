@@ -24,7 +24,7 @@ test('a raster layer on an image source draws the image at its coordinates, and 
     const {svg, warnings} = await render({...base, style: styleWith({type: 'image', url: 'https://example.com/photo.png', coordinates: corners})});
     assert.deepEqual(warnings, []);
     assert.match(svg, /fill="#123456"/);
-    const m = /<image href="https:\/\/example\.com\/photo\.png" width="1" height="1" preserveAspectRatio="none" transform="matrix\(([^)]*)\)"\/>/.exec(svg);
+    const m = /<image xlink:href="https:\/\/example\.com\/photo\.png" width="1" height="1" preserveAspectRatio="none" transform="matrix\(([^)]*)\)"\/>/.exec(svg);
     assert.ok(m, svg);
     // (The raster-opacity is in the color matrix of the layer, #3358.)
     assert.match(svg, /<feColorMatrix type="matrix" values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 0.5 0"\/>/);
@@ -42,7 +42,7 @@ test('an image source across the antimeridian is drawn at the copy of the world 
 });
 
 test('an image source is drawn in each copy of the world that the view shows, as the map draws it', async () => {
-    const matrices = (svg: string) => [...svg.matchAll(/<image href="https:\/\/example\.com\/photo\.png"[^>]*matrix\(([^)]*)\)/g)].map(m => m[1].split(' ').map(Number));
+    const matrices = (svg: string) => [...svg.matchAll(/<image xlink:href="https:\/\/example\.com\/photo\.png"[^>]*matrix\(([^)]*)\)/g)].map(m => m[1].split(' ').map(Number));
     // An image of the whole world, at a center of 0: at zoom 1 the world is 1024 px wide, from -312 to 712 px in a view 400 px wide.
     const world = await render({...base, zoom: 1, style: styleWith({type: 'image', url: 'https://example.com/photo.png', coordinates: [[-180, 80], [180, 80], [180, -80], [-180, -80]]})});
     assert.deepEqual(matrices(world.svg).map(([a, , , , e]) => [a, e]), [[1024, -312]]);
@@ -69,7 +69,7 @@ test('with inlineImages, an image source whose image answers another error statu
 test('with inlineImages, the image of an image source is a data URI', async () => {
     const fetch = async () => new Response(new Uint8Array([1, 2, 3]), {headers: {'content-type': 'image/png'}});
     const {svg} = await render({...base, fetch, inlineImages: true, style: styleWith({type: 'image', url: 'https://example.com/photo.png', coordinates: corners})});
-    assert.match(svg, /<image href="data:image\/png;base64,AQID"/);
+    assert.match(svg, /<image xlink:href="data:image\/png;base64,AQID"/);
 });
 
 test('an image source on the globe is drawn in cells on the globe, as the map draws it (#3365)', async () => {
@@ -78,9 +78,9 @@ test('an image source on the globe is drawn in cells on the globe, as the map dr
     assert.deepEqual(warnings, []);
     // The image is in <defs> with the unit of a cell (16 cells across the world, 14 from 80 S to 80 N), and each cell in front of
     // the horizon is two triangles.
-    assert.match(svg, /<image id="r\d+" href="https:\/\/example\.com\/photo\.png" width="16" height="1[34]" preserveAspectRatio="none"\/>/);
+    assert.match(svg, /<image id="r\d+" xlink:href="https:\/\/example\.com\/photo\.png" width="16" height="1[34]" preserveAspectRatio="none"\/>/);
     // (The first triangle of a cell, clip `t0`, has its first corner as the translation of its map.)
-    const corners = [...svg.matchAll(/<g transform="matrix\(([^)]*)\)" clip-path="url\(#t0\)"><use href="#r\d+"/g)].map(m => m[1].split(' ').map(Number).slice(4));
+    const corners = [...svg.matchAll(/<g transform="matrix\(([^)]*)\)" clip-path="url\(#t0\)"><use xlink:href="#r\d+"/g)].map(m => m[1].split(' ').map(Number).slice(4));
     assert.ok(corners.length > 50, String(corners.length));
     // The cells reach the left, right and bottom edges of the globe, which fills the view from side to side.
     const xs = corners.map(c => c[0]), ys = corners.map(c => c[1]);
@@ -98,12 +98,12 @@ test('an image source in a view with pitch is drawn in the cells of the tiles of
     // At zoom 2 a tile has cells of 11.25 degrees, and the image (20 by 20 degrees about the point 0, 0) reaches 2 by 2 of them.
     const {svg, warnings} = await render({...base, pitch: 50, style: styleWith({type: 'image', url: 'https://example.com/photo.png', coordinates: corners})});
     assert.deepEqual(warnings, []);
-    assert.match(svg, /<image id="r\d+" href="https:\/\/example\.com\/photo\.png" width="1" height="1" preserveAspectRatio="none"\/>/);
-    assert.equal([...svg.matchAll(/clip-path="url\(#t[01]\)"><use href="#r\d+"/g)].length, 8);
+    assert.match(svg, /<image id="r\d+" xlink:href="https:\/\/example\.com\/photo\.png" width="1" height="1" preserveAspectRatio="none"\/>/);
+    assert.equal([...svg.matchAll(/clip-path="url\(#t[01]\)"><use xlink:href="#r\d+"/g)].length, 8);
     // A large image at a high zoom has the cells of the tiles of the view only: 8 by 8 cells, 128 triangles, for each tile.
     const big = await render({...base, zoom: 12, pitch: 50, style: styleWith({type: 'image', url: 'https://example.com/photo.png', coordinates: corners})});
     assert.deepEqual(big.warnings, []);
-    const n = [...big.svg.matchAll(/clip-path="url\(#t[01]\)"><use href="#r\d+"/g)].length;
+    const n = [...big.svg.matchAll(/clip-path="url\(#t[01]\)"><use xlink:href="#r\d+"/g)].length;
     assert.ok(n >= 2 * 128 && n % 128 === 0 && n <= 20 * 128, String(n));
 });
 

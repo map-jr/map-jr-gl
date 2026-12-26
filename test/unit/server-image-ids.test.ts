@@ -68,8 +68,8 @@ test('two first views of other maps have no id in common, and one map gives the 
 });
 
 test('scopeIds inserts its prefix into tags and style sheets only, and an id cannot leave its attribute (#3188)', () => {
-    const text = `<g id="a" data-id="b"><text> id="c" url(#c)</text><a xlink:href='#d' href=#e/><path style="clip-path:url( '#f')"/></g><style><![CDATA[x{fill:url(#h)}]]></style><style>y{fill:url(#i)}</style><text>url(#j)</text>`;
-    assert.equal(scopeIds(text, 'p-'), `<g id="p-a" data-id="b"><text> id="c" url(#c)</text><a xlink:href='#p-d' href=#p-e/><path style="clip-path:url( '#p-f')"/></g><style><![CDATA[x{fill:url(#p-h)}]]></style><style>y{fill:url(#p-i)}</style><text>url(#j)</text>`);
+    const text = `<g id="a" data-id="b"><text> id="c" url(#c)</text><a href='#d' href=#e/><path style="clip-path:url( '#f')"/></g><style><![CDATA[x{fill:url(#h)}]]></style><style>y{fill:url(#i)}</style><text>url(#j)</text>`;
+    assert.equal(scopeIds(text, 'p-'), `<g id="p-a" data-id="b"><text> id="c" url(#c)</text><a href='#p-d' href=#p-e/><path style="clip-path:url( '#p-f')"/></g><style><![CDATA[x{fill:url(#p-h)}]]></style><style>y{fill:url(#p-i)}</style><text>url(#j)</text>`);
     // An id with a quote stays in its attribute.
     assert.equal(scopeIds(`<g id='a"b'/>`, 'p-'), `<g id='p-a"b'/>`);
     // A comment stays as it is: the prefix, which ends with "-", would end `<!-- id=->` before the markup in it.

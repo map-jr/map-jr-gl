@@ -26,7 +26,7 @@ const groups = (svg: string, id: string) => {
     return [...layer.matchAll(/<g transform="matrix\(([^ ]+) ([^ ]+) [^)]*\)"[^>]*>([\s\S]*?)(?=<\/g>)/g)].map(m => ({
         scale: Math.hypot(+m[1], +m[2]),
         // (The path data of a line that two tiles share is in <defs>, and the group draws it with <use>.)
-        numbers: [...m[3].matchAll(/\bd="([^"]*)"|<use href="#([^"]+)"/g)].map(d => d[1] ?? new RegExp(`<path id="${d[2]}"[^>]* d="([^"]*)"`).exec(svg)![1])
+        numbers: [...m[3].matchAll(/\bd="([^"]*)"|<use (?:xlink:)?href="#([^"]+)"/g)].map(d => d[1] ?? new RegExp(`<path id="${d[2]}"[^>]* d="([^"]*)"`).exec(svg)![1])
             .flatMap(d => d.match(/-?[\d.]+/g) ?? []),
     }));
 };
@@ -156,9 +156,9 @@ test('precision: the order is overrides, the option of the render, the layer, th
 test('precision: a line and its casing of another precision share no path (#3711)', async () => {
     const casing = {id: 'casing', type: 'line', source: 'g', filter: ['==', ['geometry-type'], 'LineString'], paint: {'line-color': '#000000', 'line-width': 3}};
     const two = (ssr?: object) => ({...style, layers: [style.layers[0], casing, {...style.layers[1], ...(ssr && {metadata: {'map-jr:first-view': ssr}})}]});
-    assert.match((await renderToSVG({...view, firstView: true, style: two()})).svg, /<use href=/, 'a line and its casing of one precision share their path');
+    assert.match((await renderToSVG({...view, firstView: true, style: two()})).svg, /<use xlink:href=/, 'a line and its casing of one precision share their path');
     const svg = (await renderToSVG({...view, firstView: true, style: two({precision: 1})})).svg;
-    assert.doesNotMatch(svg, /<use href=/, 'a line and its casing of another precision share no path');
+    assert.doesNotMatch(svg, /<use xlink:href=/, 'a line and its casing of another precision share no path');
     checkLayer(svg, 'casing', 0.25, 'the casing');
     checkLayer(svg, 'line', 1, 'the line of precision 1');
 });
@@ -176,7 +176,7 @@ test('precision: a line and its casing that draw with one step join as one group
     assert.match((await renderFirstView({...at, style: two({precision: 2}), precision: 2})).html, /<use href=/, 'the option, and a casing of the same step');
     assert.match((await renderFirstView({...at, style: two({minSize: 0.5}, {precision: 2})})).html, /<use href=/, 'the root, and a casing with minSize');
     assert.match((await renderFirstView({...at, style: two({precision: 1})})).html, /<use href=/, 'the default of renderFirstView, and a casing of 1');
-    assert.match((await renderToSVG({...at, firstView: true, style: two({precision: 0.25})})).svg, /<use href=/, 'the default of renderToSVG, and a casing of 0.25');
+    assert.match((await renderToSVG({...at, firstView: true, style: two({precision: 0.25})})).svg, /<use xlink:href=/, 'the default of renderToSVG, and a casing of 0.25');
     assert.doesNotMatch((await renderFirstView({...at, style: two({precision: 2})})).html, /<use href=/, 'a casing of another step');
 });
 

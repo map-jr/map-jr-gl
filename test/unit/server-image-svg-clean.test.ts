@@ -64,7 +64,8 @@ test('renderToSVG writes an image of images and of the style without any of the 
         sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [['a', -20], ['b', 20]].map(([i, x]) => ({type: 'Feature', geometry: {type: 'Point', coordinates: [x, 0]}, properties: {i}}))}}},
         layers: [{id: 's', type: 'symbol', source: 'p', layout: {'icon-image': ['get', 'i'], 'icon-allow-overlap': true}}]};
     const out = (await renderToSVG({style, images: {a: svg}, center: [0, 0], zoom: 2, width: 300, height: 200, fetch: async () => new Response('', {status: 404})})).svg;
-    const symbols = [...out.matchAll(/<symbol[^>]*>([\s\S]*?)<\/symbol>/g)].map(m => m[1]);
+    // (`renderToSVG` itself writes the references as `xlink:href`, #5515.)
+    const symbols = [...out.matchAll(/<symbol[^>]*>([\s\S]*?)<\/symbol>/g)].map(m => m[1].replaceAll(' xlink:href=', ' href='));
     assert.equal(symbols.length, 2, out);
     for (const s of symbols) { assert.doesNotMatch(s, bad); assert.ok(s.includes(square), s); }
 });

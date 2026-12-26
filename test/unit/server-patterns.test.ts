@@ -28,7 +28,7 @@ function placed(m: number[]) {
 
 test('a background-pattern is a <pattern> of the sprite image with the origin and the size of the map', async () => {
     const {svg} = await renderToSVG({...view, style: style([{id: 'paper', type: 'background', paint: {'background-pattern': 'dots', 'background-opacity': 0.5}}])});
-    const pat = /<pattern id="(p\d+)" patternUnits="userSpaceOnUse" width="8" height="8" patternTransform="matrix\(([^)]*)\)"><svg width="8" height="8" viewBox="8 0 16 16" preserveAspectRatio="none"><use href="#sprite"\/><\/svg><\/pattern>/.exec(svg);
+    const pat = /<pattern id="(p\d+)" patternUnits="userSpaceOnUse" width="8" height="8" patternTransform="matrix\(([^)]*)\)"><svg width="8" height="8" viewBox="8 0 16 16" preserveAspectRatio="none"><use xlink:href="#sprite"\/><\/svg><\/pattern>/.exec(svg);
     assert.ok(pat, svg);
     assert.match(svg, new RegExp(`<rect width="100%" height="100%" fill="url\\(#${pat[1]}\\)" fill-opacity="0.5"/>`));
     placed(matrix(pat[2]));

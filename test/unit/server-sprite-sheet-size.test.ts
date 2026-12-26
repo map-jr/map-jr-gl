@@ -16,9 +16,9 @@ const style = {version: 8, sprite: 'https://example.test/sprite',
 const view = {center: [0, 0] as [number, number], zoom: 2, width: 100, height: 100, attribution: false as const, fetch, style};
 
 test('an inlined sprite sheet has the size of its PNG', async () => {
-    assert.match((await renderToSVG({...view, inlineImages: true})).svg, /<image id="sprite" href="data:image\/png;base64,[^"]+" width="32" height="24"\/>/);
+    assert.match((await renderToSVG({...view, inlineImages: true})).svg, /<image id="sprite" xlink:href="data:image\/png;base64,[^"]+" width="32" height="24"\/>/);
 });
 
 test('a linked sprite sheet has no size, so that the browser takes the size of its PNG', async () => {
-    assert.match((await renderToSVG(view)).svg, /<image id="sprite" href="https:\/\/example\.test\/sprite\.png"\/>/);
+    assert.match((await renderToSVG(view)).svg, /<image id="sprite" xlink:href="https:\/\/example\.test\/sprite\.png"\/>/);
 });

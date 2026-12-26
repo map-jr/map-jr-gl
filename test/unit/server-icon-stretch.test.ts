@@ -20,7 +20,7 @@ const view = {center: [0, 0] as [number, number], zoom: 2, width: 300, height: 1
 
 test('a stretched sprite icon is nine parts whose corners keep their size, and whose middle shows the stretch zone', async () => {
     const {svg} = await renderToSVG(view);
-    const parts = [...svg.matchAll(/<svg x="([\d.-]+)" y="([\d.-]+)" width="([\d.]+)" height="([\d.]+)" viewBox="([\d. ]+)" preserveAspectRatio="none"><use href="#sprite"\/><\/svg>/g)]
+    const parts = [...svg.matchAll(/<svg x="([\d.-]+)" y="([\d.-]+)" width="([\d.]+)" height="([\d.]+)" viewBox="([\d. ]+)" preserveAspectRatio="none"><use xlink:href="#sprite"\/><\/svg>/g)]
         .map(m => ({x: +m[1], y: +m[2], w: +m[3], h: +m[4], viewBox: m[5]}));
     // (Nine parts and the sixteen parts of the border of one texel, into which the map fades the icon, #3957.)
     assert.equal(parts.length, 25);

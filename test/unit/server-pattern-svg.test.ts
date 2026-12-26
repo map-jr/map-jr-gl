@@ -23,7 +23,7 @@ for (const layer of layers) for (const [source, extra] of Object.entries(sources
     test(`a constant ${layer.id} that names ${source} is drawn`, async () => {
         const {svg} = await renderToSVG(options(layer, extra));
         assert.match(svg, /<symbol id="i0"[^>]*><circle[^>]*fill="red"/);
-        assert.match(svg, /<pattern id="p0"[^>]*><use href="#i0"/);
+        assert.match(svg, /<pattern id="p0"[^>]*><use xlink:href="#i0"/);
         assert.match(svg, /url\(#p0\)/);
     });
 }

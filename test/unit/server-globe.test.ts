@@ -29,7 +29,7 @@ function points(svg: string, layer: string): number[][] {
     const part = svg.slice(svg.indexOf(`data-layer="${layer}"`)), group = part.slice(0, part.indexOf('</g></g>') + 8), out: number[][] = [];
     for (const [, scale, inner] of group.matchAll(/<g transform="matrix\(([\d.]+) 0 0 [\d.]+ 0 0\)"[^>]*>(.*?)<\/g>/g)) {
         // (A path that two groups draw is in <defs>, and the groups have a <use> of it.)
-        const ds = [...inner.matchAll(/ d="([^"]*)"|<use href="#(p\d+)"/g)].map(m => m[1] ?? new RegExp(`<path id="${m[2]}"[^>]* d="([^"]*)"`).exec(svg)![1]);
+        const ds = [...inner.matchAll(/ d="([^"]*)"|<use xlink:href="#(p\d+)"/g)].map(m => m[1] ?? new RegExp(`<path id="${m[2]}"[^>]* d="([^"]*)"`).exec(svg)![1]);
         for (const d of ds) {
             let x = 0, y = 0;
             for (const [, c, a] of d.matchAll(/([MLhvlz])([^MLhvlz]*)/g)) {
