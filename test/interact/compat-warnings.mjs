@@ -248,16 +248,17 @@ export default async function compatWarnings({page, mode, canWorker}) {
     }
     // #5391: `farZ` is a finite number on the globe, behind its far side (deck.gl draws nothing without one), and a layer that
     // builds the depth of its matrix from `nearZ` and `farZ` gets that of `mainMatrix`: a square at half the height of a
-    // building is hidden in it, and one at one and a half times its height covers it.
+    // building is hidden in it, and one at one and a half times its height covers it. A square 20 m under the ground with no
+    // building (`part` 0) shows: a layer that computes places on the ground in 32 bits is some meters off.
     if (mode === 'main') {
         const r = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = [];
-            for (const zoom of [2, 5, 11.5]) for (const part of [0.5, 1.5]) {
+            for (const [zoom, part] of [[2, 0.5], [2, 1.5], [5, 0.5], [5, 1.5], [11.5, 0.5], [11.5, 1.5], [10, 0], [11.5, 0]]) {
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:200px;height:150px'})), d = 4 / 2 ** zoom, height = d * 60000;
                 const square = (x, w) => [[x - w, 30 - w], [x + w, 30 - w], [x + w, 30 + w], [x - w, 30 + w], [x - w, 30 - w]];
                 const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, center: [10, 30], zoom, canvasContextAttributes: {preserveDrawingBuffer: true},
                     style: {version: 8, projection: {type: 'globe'}, sources: {b: {type: 'geojson', data: {type: 'Polygon', coordinates: [square(10, d)]}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#000'}},
-                        {id: 'x', type: 'fill-extrusion', source: 'b', paint: {'fill-extrusion-color': '#f00', 'fill-extrusion-height': height}}]}});
+                        {id: 'x', type: 'fill-extrusion', source: 'b', paint: {'fill-extrusion-color': '#f00', 'fill-extrusion-height': height}}].slice(0, part ? 2 : 1)}});
                 let program, buffer, seen;
                 const at = ([lng, lat], k) => { const a = lng * Math.PI / 180, b = lat * Math.PI / 180; return [Math.sin(a) * Math.cos(b) * k, Math.sin(b) * k, Math.cos(a) * Math.cos(b) * k]; };
                 const layer = {id: 'c', type: 'custom', renderingMode: '3d', onAdd(map, gl) {
@@ -269,7 +270,7 @@ export default async function compatWarnings({page, mode, canWorker}) {
                 }, render(gl, {nearZ: n, farZ: f, modelViewProjectionMatrix: M}) {
                     let off = 0;
                     const clip = p => { const [x, y, z, w] = [0, 1, 2, 3].map(i => M[i] * p[0] + M[4 + i] * p[1] + M[8 + i] * p[2] + M[12 + i]), own = (f + n) / (f - n) * w - 2 * f * n / (f - n); off = Math.max(off, Math.abs(own / w - z / w)); return [x, y, own, w]; };
-                    const c = square(10, d / 4).map(p => clip(at(p, 1 + part * height / 6371008.8)));
+                    const c = square(10, d / 4).map(p => clip(at(p, 1 + (part * height || -20) / 6371008.8)));
                     // (The far side of the globe: the distance to its center and a radius. `w` is the distance along the view, in pixels.)
                     const w = p => clip(p)[3], far = 2 * w([0, 0, 0]) - w(at([10, 30], 1));
                     seen = {n, f, far, off};
@@ -289,7 +290,7 @@ export default async function compatWarnings({page, mode, canWorker}) {
             return out;
         }).catch(e => [{error: String(e)}]);
         check('[main] maplibre-compat: on the globe farZ is a finite number behind the globe, and a layer with a matrix from nearZ and farZ and a building hide each other (#5391)',
-            r.length === 6 && r.every(v => Number.isFinite(v.f) && v.f > v.far && v.off < 2 ** -23 && (v.part < 1 ? v.pixel[0] > 100 && v.pixel[1] < 50 : v.pixel[1] > 200 && v.pixel[0] < 50)), JSON.stringify(r));
+            r.length === 8 && r.every(v => Number.isFinite(v.f) && v.f > v.far && v.off < 2 ** -23 && (v.part === 0.5 ? v.pixel[0] > 100 && v.pixel[1] < 50 : v.pixel[1] > 200 && v.pixel[0] < 50)), JSON.stringify(r));
     }
     // #3955: on the globe without 3D terrain the sphere hides a '3d' custom layer behind it, as in MapLibre GL JS, which
     // writes the depth of the tiles before its 3D layers. A quad 100 km above the antipode of the center is behind the
