@@ -360,7 +360,8 @@ export default async function besideMapLibre({page, mode}) {
             const p = m.project([15, 10]);
             return [m.getZoom(), Math.round(p.x - at.x), Math.round(p.y - at.y)];
         });
-        check(`[${mode}] maplibre-compat: setMaxZoom() during a zoom around a place keeps the place under its pixel (#5321)`, same(r, r.maplibre.join() === '6,0,0'), JSON.stringify(r));
+        // (On a busy machine MapLibre GL JS can end with the place off its pixel, when the limit comes between two frames of its move, so only its zoom counts.)
+        check(`[${mode}] maplibre-compat: setMaxZoom() during a zoom around a place keeps the place under its pixel (#5321)`, Object.entries(r).every(([lib, v]) => v[0] === 6 && (lib === 'maplibre' || !v[1] && !v[2])), JSON.stringify(r));
     }
     // #5321: `padding: null` of fitBounds() is no padding.
     {
