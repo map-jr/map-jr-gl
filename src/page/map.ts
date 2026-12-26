@@ -3235,7 +3235,7 @@ export class Map {
             // How far from its geometry a feature is drawn, in pixels: half the line width, the circle radius, a part of an icon or text.
             radius: l.type === 'line' ? lineReach(number(l.paint?.['line-width'], 1), number(l.paint?.['line-gap-width'], 0)) : l.type === 'circle' ? number(l.paint?.['circle-radius'], 5) + number(l.paint?.['circle-stroke-width'], 0) : l.type === 'heatmap' ? number(l.paint?.['heatmap-radius'], 30) : l.type === 'symbol' ? 10 : 0,
             size: size(l),
-            ring: l.type === 'line',
+            ring: l.type === 'line', layout: l.type === 'line' ? l.layout : undefined,
             kind: /^(circle|fill)/.test(l.type) ? l.type as 'circle' | 'fill' | 'fill-extrusion' : l.type === 'heatmap' ? 'circle' : undefined,
             // On a tilted map a circle is tested where the shader draws it (see `circleTouches`).
             pitch: l.type === 'circle' ? [l.paint?.['circle-pitch-alignment'] === 'map', l.paint?.['circle-pitch-scale'] !== 'viewport'] as [boolean, boolean] : undefined,

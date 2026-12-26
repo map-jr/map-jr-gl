@@ -57,7 +57,9 @@ function beyond(tr: Transform, x: number, y: number, h: number, raised?: string)
     return clamp((t - 0.2) / 0.8, 0, 1) * (1 - Math.min(G.side(tr, x, y) / Math.max(1 + horizon[3], 1e-9), 0.5)) * w > flat + (w - flat) * t;
 }
 
-const lineSizes = new WeakMap<QuerySet, ReturnType<typeof compileProp>[]>();
+const lineSizes = new WeakMap<QuerySet, ReturnType<typeof compileProp>[]>(), lineLooks = new WeakMap<QuerySet, ReturnType<typeof compileProp>[]>();
+/** How a line is drawn at its ends and at its corners. `closed`: it is the ring of a polygon, which has a corner where it starts. */
+interface LineLook { cap: string; join: string; limit: number; closed: boolean }
 
 /**
  * Whether the feature `f` of one of the `sets` is drawn in the rectangle `box` of the screen, as the shaders `circle`, `line` and `fill` of gl.ts
@@ -76,14 +78,21 @@ export function sightTouches(tr: Transform, q: Tests, sets: QuerySet[], f: Found
         const [a, b, o] = c.map(p => p.eval(s.size!.zoom, q.typed(f, states)));
         r = q.sizeOf(true, a, b); offset = o;
     }
-    return screenTouches(tr, q, type, s, tr.proj.c ? parts : parts.map(p => p.map(([lng, lat]) => [tr.proj.x(lng, lat), tr.proj.y(lng, lat)])), f.heights, box, r, offset, raised, t);
+    let look: LineLook | undefined;
+    if (type === 'line') {
+        let c = lineLooks.get(s);
+        if (!c) lineLooks.set(s, c = [compileProp(s.layout?.['line-cap'], 'string', 'butt'), compileProp(s.layout?.['line-join'], 'string', 'miter'), compileProp(s.layout?.['line-miter-limit'], 'number', 2)]);
+        const [cap, join, limit] = c.map(p => p.eval(s.size?.zoom ?? tr.zoom, q.typed(f, states)));
+        look = {cap, join, limit, closed: /Polygon/.test(g.type)};
+    }
+    return screenTouches(tr, q, type, s, tr.proj.c ? parts : parts.map(p => p.map(([lng, lat]) => [tr.proj.x(lng, lat), tr.proj.y(lng, lat)])), f.heights, box, r, offset, raised, t, look);
 }
 
 /**
  * `sightTouches` for `parts`, the points in Mercator units (0 to 1). `r`: the radius of the circle with its stroke, or half of the
  * width of the line, in pixels. Without `t` it is a live point.
  */
-export function screenTouches(tr: Transform, q: Tests, type: string, s: QuerySet, parts: number[][][], heights: number[] | undefined, box: number[], r: number, offset = 0, raised?: string, t?: TileID): boolean {
+export function screenTouches(tr: Transform, q: Tests, type: string, s: QuerySet, parts: number[][][], heights: number[] | undefined, box: number[], r: number, offset = 0, raised?: string, t?: TileID, look?: LineLook): boolean {
     const ws = tr.worldSize, m = q.tileShift(tr, s) ?? [0, 0], d = tr.cameraDistance, near = d / 100, G = tr.globeness ? tr.globe! : null, RAD = Math.PI / 180;
     // (The turn of the world around the central meridian of a flat projection: a line does not cross the meridian opposite to it.)
     const middle = G && tr.flat ? G.frame(tr).horizon[0] / 2 / Math.PI : 0, turn = (x: number) => Math.floor(x - middle);
@@ -113,8 +122,20 @@ export function screenTouches(tr: Transform, q: Tests, type: string, s: QuerySet
             break;
         }
     }
-    /** Whether the line from `a` to `b` is drawn in the rectangle. */
-    const piece = (a: number[], b: number[]): boolean => {
+    /** Whether what the line draws at or between these points is too far from the rectangle (most of it is). */
+    const far = (a: number[], b: number[]) => {
+        const l = 2 * (r + Math.abs(offset)) * Math.max(1, d / Math.min(a[3], b[3])) + 2;
+        return Math.max(a[4], b[4]) < box[0] - l || Math.min(a[4], b[4]) > box[2] + l || Math.max(a[5], b[5]) < box[1] - l || Math.min(a[5], b[5]) > box[3] + l;
+    };
+    /** The point `p` of a line moved by (u, v) pixels on the ground. The line lies level at its height, with the width in pixels that it has at the height of the center of the map (see `u_center`). */
+    const moved = (p: number[], u: number, v: number) => {
+        const l = Math.hypot(u, v), k = l && (raised ? Math.min(p[3] / at(p[0], p[1], tr.elevation)[2] || 1, 1) : 1) * grow(p[0], p[1], u / l, v / l) / ws;
+        return at(p[0] + u * k, p[1] + v * k, p[2]);
+    };
+    /** The normal of the segment from `a` to `b`, to the right of its direction. */
+    const normal = (a: number[], b: number[]) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]); return [(a[1] - b[1]) / l, (b[0] - a[0]) / l]; };
+    /** Whether the line from `a` to `b` is drawn in the rectangle. `ma` and `mb`: how far `line-offset` moves its ends, in pixels, where they are corners. */
+    const piece = (a: number[], b: number[], ma?: number[], mb?: number[]): boolean => {
         if (a[3] < near && b[3] < near || a[0] === b[0] && a[1] === b[1]) return false;
         // (The part of the segment in front of the camera. The numbers are linear along it, but not on the globe, where an end can be hidden.)
         if (a[3] < near || b[3] < near) {
@@ -123,44 +144,65 @@ export function screenTouches(tr: Transform, q: Tests, type: string, s: QuerySet
                 if (heights) return false;
                 let on = a[3] < near ? b : a, off = on === a ? b : a;
                 for (let i = 0; i < 8; i++) { const c = point((on[0] + off[0]) / 2, (on[1] + off[1]) / 2); if (c[3] < near) off = c; else on = c; }
-                return on !== a && on !== b && piece(a[3] < near ? on : a, a[3] < near ? b : on);
+                return on !== a && on !== b && (a[3] < near ? piece(on, b, undefined, mb) : piece(a, on, ma));
             }
             const cut = a.map((v, k) => v + (b[k] - v) * (near - a[3]) / (b[3] - a[3]));
-            if (a[3] < near) a = cut; else b = cut;
+            if (a[3] < near) a = cut, ma = undefined; else b = cut, mb = undefined;
         } else if (G) {
-            if (tr.flat && turn(a[0]) !== turn(b[0])) return false;
-            // (Most pieces are far from the rectangle.)
-            const l = 2 * (r + Math.abs(offset)) * Math.max(1, d / Math.min(a[3], b[3])) + 2;
-            if (Math.max(a[4], b[4]) < box[0] - l || Math.min(a[4], b[4]) > box[2] + l || Math.max(a[5], b[5]) < box[1] - l || Math.min(a[5], b[5]) > box[3] + l) return false;
+            if (tr.flat && turn(a[0]) !== turn(b[0]) || far(a, b)) return false;
             if (type === 'fill') return q.touches(2, [a[4], a[5], b[4], b[5]], [2], 0, 0, 0, box);
         }
-        // The line lies level at its height, with the width in pixels that it has at the height of the center of the map (see `u_center`).
-        const l = Math.hypot(b[0] - a[0], b[1] - a[1]), nx = (a[1] - b[1]) / l, ny = (b[0] - a[0]) / l;
-        const side = (p: number[], w: number) => { const k = (raised ? Math.min(p[3] / at(p[0], p[1], tr.elevation)[2] || 1, 1) : 1) * grow(p[0], p[1], nx, ny) / ws * w; return at(p[0] + nx * k, p[1] + ny * k, p[2]); };
-        return inside([side(a, offset - r), side(b, offset - r), side(b, offset + r), side(a, offset + r)]);
+        const [nx, ny] = normal(a, b), side = (p: number[], [u, v]: number[] = [nx * offset, ny * offset], w: number) => moved(p, u + nx * w, v + ny * w);
+        return inside([side(a, ma, -r), side(b, mb, -r), side(b, mb, r), side(a, ma, r)]);
     };
+    /** Whether the circle of the radius `r` around the point `p`, moved by (u, v), is drawn in the rectangle. */
+    const disc = (p: number[], [u, v]: number[], r: number) => inside(Array.from({length: 24}, (_, j) => { const a = j * Math.PI / 12; return moved(p, u + r * Math.cos(a), v + r * Math.sin(a)); }));
+    // The map cuts a line for the globe into short pieces (`globeGrid` of tile.ts), but not one with heights.
+    const pieces = G && !heights && tr.zoom < 12 ? 40 * 2 ** (tr.zoom / 2) : 0;
     let i = 0;
     return parts.some(part => {
-        let a: number[] | undefined;
-        // The map cuts a line for the globe into short pieces (`globeGrid` of tile.ts), but not one with heights.
-        const pieces = G && !heights && tr.zoom < 12 ? 40 * 2 ** (tr.zoom / 2) : 0;
-        return part.some(([x, y]) => {
-            const up = heights?.[i++] ?? 0;
-            x += (t ? t.w : tr.copies ? Math.round(tr.mx - x) : 0) + m[0] / ws; y += m[1] / ws;
-            if (type === 'circle') {
-                const [, , h, depth, px, py] = point(x, y, up);
-                if (depth < near) return false;
-                const k = d / depth, [onMap, scaled] = s.pitch ?? [false, true], R = scaled ? r * k : r;
-                if (!onMap) return Math.hypot(Math.max(box[0] - px, 0, px - box[2]), Math.max(box[1] - py, 0, py - box[3])) <= R;
-                return inside(Array.from({length: 24}, (_, j) => { const a = j * Math.PI / 12, u = Math.cos(a), v = Math.sin(a), l = R / k / ws * grow(x, y, u, v); return at(x + u * l, y + v * l, h); }));
-            }
-            const from = a, n = from ? clamp(Math.ceil(Math.max(Math.abs(x - from[0]), Math.abs(y - from[1])) * pieces), 1, 256) : 1;
-            for (let j = 1; j <= n; j++) {
-                const b = from && j < n ? point(from[0] + (x - from[0]) * j / n, from[1] + (y - from[1]) * j / n) : point(x, y, up), last = a;
-                a = b;
-                if (last && piece(last, b)) return true;
-            }
-            return false;
+        const ps = part.map(([x, y]) => point(x + (t ? t.w : tr.copies ? Math.round(tr.mx - x) : 0) + m[0] / ws, y + m[1] / ws, heights?.[i++]))
+            .filter((p, i, all) => type === 'circle' || !i || p[0] !== all[i - 1][0] || p[1] !== all[i - 1][1]);
+        if (type === 'circle') return ps.some(p => {
+            const [x, y, h, depth, px, py] = p;
+            if (depth < near) return false;
+            const k = d / depth, [onMap, scaled] = s.pitch ?? [false, true], R = scaled ? r * k : r;
+            if (!onMap) return Math.hypot(Math.max(box[0] - px, 0, px - box[2]), Math.max(box[1] - py, 0, py - box[3])) <= R;
+            return inside(Array.from({length: 24}, (_, j) => { const a = j * Math.PI / 12, u = Math.cos(a), v = Math.sin(a), l = R / k / ws * grow(x, y, u, v); return at(x + u * l, y + v * l, h); }));
+        });
+        const n = ps.length - 1, ns = ps.slice(1).map((p, i) => normal(ps[i], p));
+        /** Where `line-offset` moves the end of the segment before each point, and the start of the one after it, as `tessellateLine` does. */
+        const ends: number[][][] = [], slides: number[] = [];
+        if (look && ps.some((p, i) => {
+            const a = ns[i - 1] ?? (look.closed ? ns[n - 1] : undefined), b = ns[i] ?? (look.closed ? ns[0] : undefined), c = a ?? b;
+            if (!c) return false;
+            const u = c[0] + (b ?? c)[0], v = c[1] + (b ?? c)[1], l = Math.hypot(u, v) || 1, cos = l / 2, x = u / l, y = v / l, ease = cos < 0.5 ? clamp(0.2 / cos - 0.6, 0, 1) * offset : 0, k = cos < 0.5 ? 2 * (offset - ease) : offset / cos;
+            const [ma, mb] = ends[i] = [c, b ?? c].map(e => [x * k + e[0] * ease, y * k + e[1] * ease]);
+            slides[i] = cos < 0.5 ? Math.sign(c[0] * (b ?? c)[1] - c[1] * (b ?? c)[0]) * k * Math.sqrt(0.75) : 0;
+            if (p[3] < near || G && far(p, p)) return false;
+            if ((a && b ? look.join : look.cap) === 'round') return disc(p, ma, r) || ease !== 0 && disc(p, mb, r);
+            const shape = (...to: number[][]) => inside(to.map(([u, v]) => moved(p, u, v))), e = b ?? c;
+            // (A square end goes on by half of the width.)
+            if (!a || !b) { const w = a ? r : -r; return look.cap === 'square' && shape([ma[0] - c[0] * r, ma[1] - c[1] * r], [ma[0] + c[0] * r, ma[1] + c[1] * r], [ma[0] + c[0] * r + c[1] * w, ma[1] + c[1] * r - c[0] * w], [ma[0] - c[0] * r + c[1] * w, ma[1] - c[1] * r - c[0] * w]); }
+            // (The outer side of the corner, with the tip of a miter.)
+            const o = c[0] * e[1] < c[1] * e[0] ? r : -r;
+            return shape(ma, [ma[0] + c[0] * o, ma[1] + c[1] * o], ...look.join === 'miter' && cos * look.limit >= 1 ? [[ma[0] + x * o / cos, ma[1] + y * o / cos]] : [], [mb[0] + e[0] * o, mb[1] + e[1] * o]);
+        })) return true;
+        return ns.some(([u, v], i) => {
+            const from = ps[i], to = ps[i + 1], dx = to[0] - from[0], dy = to[1] - from[1], n = clamp(Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) * pieces), 1, 256);
+            // (15 pixels from a sharp corner the segment has its own offset again, moved along it by `slides`: see `near` in `tessellateLine`.)
+            const w = 15 / 512 / 2 ** Math.max(t?.z ?? 0, Math.floor(tr.zoom)) / Math.hypot(dx, dy), stops: [number, number[]?][] = [[0, ends[i]?.[1]]], slid = (k: number) => [u * offset + v * k, v * offset - u * k];
+            if (slides[i] && w * n < 0.5) stops.push([w, slid(slides[i])]);
+            for (let j = 1; j < n; j++) stops.push([j / n]);
+            if (slides[i + 1] && w * n < 0.5) stops.push([1 - w, slid(-slides[i + 1])]);
+            stops.push([1, ends[i + 1]?.[0]]);
+            let last = from;
+            return stops.some(([k, m], j) => {
+                if (!j) return false;
+                const a = last;
+                last = k < 1 ? point(from[0] + dx * k, from[1] + dy * k) : to;
+                return piece(a, last, stops[j - 1][1], m);
+            });
         });
     });
 }
