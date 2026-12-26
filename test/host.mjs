@@ -7587,6 +7587,12 @@ for (const renderer of renderers) {
                 const host = lib.createMap(a, {style, attribution: false, onError: e => errors.push(e.message), plugins: [plugin(ctrl)]});
                 await Promise.race([host.once('load'), wait(8000)]);
                 const main = {loaded: host.state.get().loaded, renderer: host.state.get().renderer, same: !!gl && host._map.getCanvas().getContext('webgl2') === gl, errors};
+                // (After a lost context the map starts here again, and the plugin gets the context of the new canvas.)
+                const old = host._map.getCanvas(), back = new Promise(r => { host.listen('webglcontextrestored', () => r(true)); setTimeout(r, 15000, false); });
+                gl?.getExtension('WEBGL_lose_context').loseContext();
+                const again = {restored: await back, swapped: host._map.getCanvas() !== old};
+                try { again.context = !!host._map.getCanvas().getContext('webgl2'); } catch (e) { again.context = e.message; }
+                again.renderer = host._map.renderer;
                 host.destroy(); a.remove();
                 const m = new Map({container: b, style, attributionControl: false});
                 await new Promise(r => m.once('load', r));
@@ -7594,10 +7600,12 @@ for (const renderer of renderers) {
                 try { m.addControl(ctrl); } catch (e) { said = e.message; }
                 const compat = {renderer: m.renderer, said};
                 m.remove(); b.remove();
-                return {main, compat};
+                return {main, again, compat};
             });
             check(`[${renderer}] a plugin that takes the WebGL context of the canvas: the main API draws on the main thread with it (#5392)`,
                 context.main.loaded && context.main.renderer === 'main' && context.main.same && context.main.errors.length === 0, JSON.stringify(context.main));
+            check(`[${renderer}] a map that draws with the context of a plugin starts on the main thread again after a lost context (#5392)`,
+                context.again.restored && context.again.swapped && context.again.context === true && context.again.renderer === 'main', JSON.stringify(context.again));
             check(`[${renderer}] getContext() of the canvas of a map in a worker throws an error that names renderer: 'main' (#5392)`,
                 context.compat.renderer !== 'worker' || context.compat.said.startsWith('[map-jr-gl] E5392 ') && context.compat.said.includes("renderer: 'main'"), JSON.stringify(context.compat));
         }

@@ -709,7 +709,7 @@ export class Map {
         if (engineWorker) try {
             off = this.canvas.transferControlToOffscreen();
             this.canvas.getContext = () => { throw new Error(`[map-jr-gl] E5392 getContext(): the map draws in a worker, so its canvas has no context for this page. Pass renderer: 'main' to the map.`); };
-        } catch { engineWorker.terminate(); engineWorker = null; } // (A plugin has the context of the canvas already: the engine draws here, with that context, #5392.)
+        } catch { engineWorker.terminate(); engineWorker = null; this.options = {...this.options, renderer: 'main'}; } // (A plugin has the context of the canvas already: the engine draws here, with that context, #5392. After a lost context the plugin asks the new canvas again, so a restart draws here too.)
         if (engineWorker) {
             const w = engineWorker;
             // (The scripts of `importScriptInWorkers` run in the engine worker too, before the style: they set the projection handler.)
