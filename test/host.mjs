@@ -1250,6 +1250,23 @@ for (const renderer of renderers) {
         }, renderer).catch(e => [String(e)]);
         check(`[${renderer}] a layer of a plugin that is directly above a style layer stays above the layer that replaces it (#5367)`,
             between.slice(0, 4).every(o => o === 'bg,p1,p2,road') && between.length === 6 && between[5] === 'bg,p1,p2,road,mine', JSON.stringify(between));
+        // The same where a layer of the description that goes in the same patch is between the two, in both directions (#5367).
+        const past = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:200px'})), out = [];
+            const bg = color => ({id: 'bg', type: 'background', paint: {'background-color': color}}), circle = (id, more) => ({id, type: 'circle', source: 'g', ...more}), d = circle('d', {before: 'land'});
+            for (const [first, then] of [[[d], [bg('#eee')]], [[bg('#eee'), d], []]]) {
+                const host = t.lib.createMap(el, {style: {version: 8, sources: {g: {type: 'geojson', data: {type: 'FeatureCollection', features: []}}}, layers: [bg('#fff'), circle('land')]}, layers: first, renderer, attribution: false}), map = host._map, order = () => map.getStyle().layers.map(l => l.id).join();
+                await t.idle(host);
+                map.addLayer(circle('p1'), 'land');
+                out.push(order());
+                host.patch({layers: then}); await t.idle(host);
+                out.push(order());
+                host.destroy();
+            }
+            el.remove();
+            return out;
+        }, renderer).catch(e => [String(e)]);
+        check(`[${renderer}] a layer of an application stays above the layer that is replaced, also when a layer between them goes in the same patch (#5367)`, past.join(' ') === 'bg,d,p1,land bg,p1,land bg,d,p1,land bg,p1,land', JSON.stringify(past));
         // `before: {type: 'symbol'}` puts a layer below the first symbol layer of the style, also when the style goes from one URL to another (#5410).
         const beforeType = await page.evaluate(async renderer => {
             const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:200px'}));

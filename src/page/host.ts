@@ -1699,8 +1699,10 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             });
         }
         const stay = new Set(run.map(i => was[i].id));
-        // (The layer of an application or a plugin that is directly above one that goes: the layer that takes its place goes below it again, #5367.)
-        const live = map._order(), above = new globalThis.Map(live.map((id, i) => [id, live[i + 1]]));
+        // (The nearest layer above each layer that is not taken out now. When that is a layer of an application or a plugin, the layer that takes the place goes below it again, #5367.)
+        const above = new globalThis.Map<string, string | undefined>();
+        let higher: string | undefined;
+        for (const id of map._order().reverse()) { above.set(id, higher); if (!old.has(id) || stay.has(id)) higher = id; }
         for (const w of was) if (!stay.has(w.id) && map.getLayer(w.id)) map.removeLayer(w.id);
         return () => {
             let anchor: string | undefined;
