@@ -14,7 +14,7 @@ import {isGeometrySource, screenTranslate, tileURL, type CompiledLayer, type Sou
 import {VARIANT} from '../style/markers.ts';
 import {boxAround, flatSize, groundSteps, liftOf, padBy, stretchAt} from '../labels/placement.ts';
 import {circleCenters, circleRadius, circleTouches, featureKey, fromWorld, moveReach, movedCenter, pitchedCircles, setReach, shiftBox, tileShift, tilesUnderBox, typed, type FoundFeature, type QueriedFeature, type TileQuery} from '../tiles/query.ts';
-import {buildingDepth, groundBehind, inTile} from '../tiles/query-buildings.ts';
+import {buildingDepth, groundBehind, inTile, place} from '../tiles/query-buildings.ts';
 import type {Command} from './engine.ts';
 import type {LiveShown} from './animate.ts';
 import type {Parts} from './parts.ts';
@@ -24,7 +24,7 @@ import {fetchTile} from '../tiles/tile-fetch.ts';
 import {withTimeout} from '../tiles/requests.ts';
 
 export * from '../tiles/query.ts';
-export {groundBehind};
+export {groundBehind, place};
 
 /**
  * The tile worker that answers a query about a tile: the one that loaded the tile, because it has the bytes that
@@ -71,7 +71,7 @@ function liveFound(this: any, source: string, box: number[], sets: {layer: strin
             if (L?.filter && !L.filter(ctx) || test && !test({zoom, f: now})) continue;
             // (The size is that of `drawLive`: the radius and the stroke at the zoom of the map, for this point.)
             const r = L ? L.p.radius.eval(zoom, f) + L.p.strokeWidth.eval(zoom, f) : 0;
-            if (L?.raised ? !air!.liveTouches.call(this, m!, L, s as any, x, y, z, box, r)
+            if (L && (L.raised || this.tr.globeness) ? !air!.liveTouches.call(this, m!, L, s as any, x, y, z, box, r)
                 : !circleTouches(this.tr, ...movedCenter(this.tr, s as any, x, y), box, r, s.pitch ?? [false, true])) continue;
             out.push({source, sourceLayer: '', id: f.id, type: 'Point', layer: s.layer || undefined, properties: now.properties!, ...geometry ? {geometry: {type: 'Point', coordinates: [lngFromMerc(x), latFromMerc(y)]}} : {}} as QueriedFeature);
         }
@@ -84,7 +84,7 @@ type Self = typeof import('./engine-query.ts');
 
 /**
  * The features that the given style layers draw in a rectangle of the screen, from the tiles of the present zoom. `m` is this
- * module, and `air` the part `raised` when the map has a circle or line layer of a source with `heightMode`.
+ * module, and `air` the part `raised` when the map is a globe or has a circle or line layer of a source with `heightMode`.
  */
 export async function queryRendered(this: any, c: Extract<Command, {type: 'queryRendered'}>, m: Self, air?: Parts['raised']): Promise<QueriedFeature[]> {
     c = {...c, sets: c.sets.map(s => {
@@ -98,8 +98,8 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
     const radii = new Map<string, number>(), shown = new Map<string, Shown[]>();
     // (The places in their tiles of the features whose labels are in the rectangle: see `QuerySet.at`.)
     const wants = new Map<string, Map<string, number[]>>();
-    // (The circle and line layers of the sources with `heightMode`: see query-raised.ts.)
-    const up = new Set(air && c.sets.filter(s => this.layers.find((l: CompiledLayer) => l.id === s.layer)?.raised));
+    // (The layers whose features are tested on the screen: see query-raised.ts.)
+    const up = new Set(air && c.sets.filter(s => { const L = this.layers.find((l: CompiledLayer) => l.id === s.layer); return L && (L.raised || air.bySight(this.tr, s, c.box)); }));
     // (The circle layers of a tilted map, whose features are tested on the screen with `circleTouches`.)
     const pitched = pitchedCircles(this.tr, c.box, c.sets.filter(s => !up.has(s))), circles = new Map([...pitched?.circles ?? []].map(s => [s.layer, s]));
     const live: QueriedFeature[] = [];
@@ -113,7 +113,8 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
         // comes back is then tested with its own icon (`underIcon`). Sets with the same rectangle are asked together.
         const tall = mine.filter(s => s.kind === 'fill-extrusion' && this.layers.some((l: CompiledLayer) => l.id === s.layer));
         if (tall.length) jobs.push(...buildings.call(this, src, c, tall));
-        for (const s of mine) if (up.has(s)) jobs.push(...air!.raised.call(this, m, src, c, s));
+        const seen = mine.filter(s => up.has(s)), high = (s: typeof mine[number]) => this.layers.find((l: CompiledLayer) => l.id === s.layer).raised;
+        for (const sets of [...seen.filter(high).map(s => [s]), seen.filter(s => !high(s))]) if (sets.length) jobs.push(...air!.raised.call(this, m, src, c, sets));
         const boxes = new Map<string, {box: number[]; pad: number; move?: number[]; sets: typeof mine; exact: boolean}>();
         for (const s of mine) {
             if (s.kind === 'fill-extrusion' || up.has(s)) continue;
