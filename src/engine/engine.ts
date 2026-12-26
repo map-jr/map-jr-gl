@@ -1570,7 +1570,11 @@ export class Engine {
                 if (c.on && this.ease) { this.bend(c); break; }
                 // (The move has ended in the engine and the page did not know: a new end of it holds only while nothing else has moved the camera.)
                 if (c.on) { this.grab = null; if (!this.arrived) c.center = c.zoom = undefined; }
-                else if (Object.keys(c).some(k => k !== 'type' && k !== 'seq' && k !== 'fov')) this.stop();
+                else if (Object.keys(c).some(k => k !== 'type' && k !== 'seq' && k !== 'fov')) {
+                    // (A height of the center that still changes comes with the jump, which keeps the zoom that it does not give, #5339.)
+                    if (this.ease?.rise) { this.ease.rise = undefined; if (c.elevation === undefined) c.elevation = this.heldElevation; }
+                    this.stop();
+                }
                 if (c.center) this.unfollow();
                 if (c.tell) this.easeSent = true;
                 if (c.padding) tr.padding = c.padding; if (c.fov) tr.fov = c.fov; tr.set(c.center, c.zoom, c.bearing, c.pitch, c.roll); if (c.center || c.zoom !== undefined) this.centreGiven = true;

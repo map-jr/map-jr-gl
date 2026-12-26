@@ -1085,13 +1085,13 @@ for (const renderer of renderers) {
         check(`[${renderer}] a new padding and centerElevation during a moveTo or the move of a follow: it ends at its target with them, and nothing jumps (#5339)`,
             ['move', 'fly', 'bounds', 'follow'].every(k => { const m = padMoves[k]; return m.started && m.during && m.left === 300 && m.height === 5000 && m.reports > 1 && m.spread < 0.01 && (k === 'bounds' ? m.end.split(',')[2] === String(m.fit) : m.end === '10,45,7,50'); }), JSON.stringify(padMoves));
         // A gesture or a jump that ends such a move (#5339). A new padding: the center, which is 3000 m high, moves east and not north
-        // to the ground behind it, and an arrow key moves it east alone too. A new height: the rest of it comes at once, and the camera stays where it is,
-        // so the places on the screen stay.
+        // to the ground behind it, and an arrow key moves it east alone too. A new height: the rest of it comes at once. After a stop
+        // or a drag the camera stays where it is, so the places on the screen stay. A jump keeps the zoom that it does not give.
         const cutMoves = await page.evaluate(async renderer => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), out = {};
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:800px;height:600px;z-index:100'}));
             const ends = {
-                stop: h => h._map.stop(), jump: h => h.moveTo({bearing: 0}),
+                stop: h => h._map.stop(), jump: h => h.moveTo({bearing: 0}), center: h => h.moveTo({center: [11, 45]}),
                 // (A press and a move of 4 px to the left, which a drag needs.)
                 drag: h => { const c = h._map.getCanvas(); for (const [type, x] of [['down', 400], ['move', 396], ['move', 392]]) c.dispatchEvent(new PointerEvent('pointer' + type, {pointerId: 1, pointerType: 'mouse', button: type === 'down' ? 0 : -1, buttons: 1, clientX: x, clientY: 300, bubbles: true, cancelable: true})); },
             };
@@ -1111,7 +1111,7 @@ for (const renderer of renderers) {
                 for (let i = 0; i < 300 && !(tr().elevation === 3000 && (what === 'height' || tr().padding[3] === 200)); i++) await wait(20);
                 off();
                 const places = seen(), shift = end === 'drag' ? 0.002 : 0.0002;
-                out[what + ' ' + end] = {during: last.height < 2900 || last.left < 190, height: tr().elevation, left: tr().padding[3], lat: +tr().lat.toFixed(5), moved: +Math.max(...places.map((v, i) => Math.abs(v - last.places[i]))).toFixed(5), limit: shift};
+                out[what + ' ' + end] = {during: last.height < 2900 || last.left < 190, height: tr().elevation, left: tr().padding[3], lat: +tr().lat.toFixed(5), moved: +Math.max(...places.map((v, i) => Math.abs(v - last.places[i]))).toFixed(5), limit: shift, zoom: +tr().zoom.toFixed(4), said: +host.state.get().view.zoom.toFixed(4)};
                 if (end === 'drag') host._map.getCanvas().dispatchEvent(new PointerEvent('pointerup', {pointerId: 1, pointerType: 'mouse', button: 0, buttons: 0, clientX: 392, clientY: 300, bubbles: true}));
                 if (what === 'padding' && end === 'stop') {
                     await t.idle(host);
@@ -1127,8 +1127,10 @@ for (const renderer of renderers) {
         }, renderer);
         check(`[${renderer}] a gesture or a jump ends a move with a new padding, or an arrow key: a center in the air goes east, and not north to the ground behind it (#5339)`,
             ['stop', 'jump', 'drag'].every(k => { const m = cutMoves['padding ' + k]; return m.during && m.left === 200 && m.height === 3000 && Math.abs(m.lat - 45) < 1e-4; }) && cutMoves.key.east && Math.abs(cutMoves.key.lat - 45) < 1e-4, JSON.stringify(cutMoves));
-        check(`[${renderer}] a gesture or a jump ends a move with a new centerElevation: the center has the height, and the camera stays where it is (#5339)`,
-            ['stop', 'jump', 'drag'].every(k => { const m = cutMoves['height ' + k]; return m.during && m.height === 3000 && m.moved < m.limit; }), JSON.stringify(cutMoves));
+        check(`[${renderer}] a stop or a drag ends a move with a new centerElevation: the center has the height, and the camera stays where it is (#5339)`,
+            ['stop', 'drag'].every(k => { const m = cutMoves['height ' + k]; return m.during && m.height === 3000 && m.moved < m.limit; }), JSON.stringify(cutMoves));
+        check(`[${renderer}] a moveTo without a zoom ends a move with a new centerElevation: the center has the height, and the zoom stays (#5339)`,
+            ['jump', 'center'].every(k => { const m = cutMoves['height ' + k]; return m.during && m.height === 3000 && m.zoom === 12 && m.said === 12; }), JSON.stringify(cutMoves));
         // A gesture that pauses before its release (#5286): the engine is idle before the `moveend`, and `state.idle` is `true` again after it.
         const pausedIdle = await page.evaluate(async renderer => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), out = {};
