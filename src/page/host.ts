@@ -2127,7 +2127,9 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         preload: (view, o = {}) => map.preloadView(aim(view, 'preload'), o.timeout ?? 5000),
         project: lngLat => map.project(lngLat),
         unproject: point => { const p = map.unproject(point); return [p.lng, p.lat]; },
-        overlay(element, o) {
+        // (`into`: see `Overlay`. Only the elements of element-overlays.ts give it.)
+        overlay(element, o, into?: Node) {
+            if (into) map._styles(into.getRootNode() as ShadowRoot);
             check(1647, 'overlay()', o);
             let now = o;
             // (An overlay on a live point, #5352: the engine reports the place that each frame draws, and before the first report it is that of the
@@ -2144,6 +2146,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             const make = () => {
                 if (!now.popup) {
                     const m = new Marker({element, anchor: now.anchor, offset: Array.isArray(now.offset) ? now.offset : undefined, draggable: now.draggable && !live(), opacityWhenCovered: now.occludedOpacity});
+                    m.into = into;
                     put(m).addTo(map);
                     // (The callbacks of the latest options run, so that a framework can pass a new function each render.)
                     const where = (): [number, number] => { const p = m.getLngLat(); return [p.lng, p.lat]; };
@@ -2151,6 +2154,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
                     return m;
                 }
                 const p = new GlassPopup({anchor: now.anchor, offset: now.offset, closeButton: now.closeButton ?? !!now.onClose, closeOnClick: !!now.closeOnClick});
+                p.into = into;
                 put(p).setDOMContent(element).addTo(map);
                 // (`destroy()` closes the popup with the map. That is not the user's close, so `onClose` does not run.)
                 p.on('close', () => { if (alive && made === p) now.onClose?.(); });
