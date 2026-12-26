@@ -665,6 +665,8 @@ export class Map {
         }
         // (`bounds` on a globe, in a flat projection or in a projection of `addProjection` fits again, now in the projection that the map draws: #2776.)
         if ((this.tr.globe || this.tr.proj.c) && !this.restarting && o.bounds) this.fitStart(o);
+        // (A jump of the page since the start goes on top of that camera, else the old view is reported between two reports of the new one.)
+        if (!this.restarting) for (const [c] of this.queue) if (c.type === 'jump') this.tr.set(c.center, c.zoom, c.bearing, c.pitch, c.roll);
         // (A marker that was added before the style has its place in Mercator: the projection of the style moves it.)
         if (this.tr.proj !== MERCATOR) for (const place of this.overlays) place();
         if (this.removed) { giveBack(); return; }

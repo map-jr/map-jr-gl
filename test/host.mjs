@@ -195,6 +195,19 @@ for (const renderer of renderers) {
                 }, renderer);
                 check(`[${renderer}] a globe at a low zoom: state.view and onViewChange have the view of the description after the start (#5332)`,
                     Math.abs(got.center[1] - 50) < 1e-6 && Math.abs(got.zoom) < 1e-6 && Math.abs(got.last - 50) < 1e-6 && got.off < 2, JSON.stringify(got));
+                // (A view that the page gives directly after createMap: the view of the start is not reported after it.)
+                const early = await p.evaluate(async renderer => {
+                    const lib = await import('/dist/map-jr-gl.dev.js'), out = {};
+                    for (const how of ['moveTo', 'view']) {
+                        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:580px;height:440px;z-index:99'})), views = [], view = {center: [30, 10], zoom: 4, bearing: 0, pitch: 0};
+                        const spec = {renderer, style: {version: 8, projection: {type: 'globe'}, sources: {}, layers: [{id: 'b', type: 'background'}]}, initialView: {center: [0, 0], zoom: 3}, attribution: false, onViewChange: v => { views.push(v.zoom); }}, h = lib.createMap(el, spec);
+                        if (how === 'moveTo') h.moveTo(view); else h.update({...spec, view});
+                        await new Promise(r => h.state.subscribe(s => s.idle && s.loaded, i => i && r()));
+                        out[how] = views.join(); h.destroy(); el.remove();
+                    }
+                    return out;
+                }, renderer);
+                check(`[${renderer}] a globe whose view changes directly after createMap reports the view of the start no more (#5332)`, [early.moveTo, early.view].every(v => /^4(,4)*$/.test(v)), JSON.stringify(early));
             } finally { await p.close(); }
         }
         // 1-d. The move to the main thread for the first overlay. After a drag that rests before its release, the camera moves of the
@@ -272,7 +285,7 @@ for (const renderer of renderers) {
                     const lib = await import('/dist/map-jr-gl.dev.js'), el = document.getElementById('m5379');
                     h5379.destroy();
                     const h = window.h5379 = lib.createMap(el, {style: {version: 8, sources: {r: {type: 'raster', tiles: [location.origin + '/slow-5380/once/{z}/{x}/{y}.png'], tileSize: 256}}, layers: [{id: 'r', type: 'raster', source: 'r'}]},
-                        initialView: {center: [4.9, 52.37], zoom: 13}, attribution: false, layers: [{id: 'b', type: 'background', paint: {'background-color': '#fff'}}]});
+                        initialView: {center: [4.9, 52.37], zoom: 13}, attribution: false, images: {dot: {image: {width: 2, height: 2, data: new Uint8Array(16).fill(255)}}}, layers: [{id: 'b', type: 'background', paint: {'background-color': '#fff'}}]});
                     await new Promise(r => h.state.subscribe(s => s.idle && s.loaded, i => i && r()));
                 });
                 hold = 9000;
