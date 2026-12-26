@@ -94,6 +94,8 @@ queryFeatures(): the style has no layer "<layer id>". In "layers" of the query, 
 
 ## E503
 
+Removed after 0.18.0.
+
 `Error` `Main API`
 
 `Production build`
@@ -1001,6 +1003,8 @@ addProtocol("pmtiles"): the library reads pmtiles:// URLs itself and does not us
 ```
 
 ## E217
+
+Removed after 0.18.0.
 
 `Error` `Main API`
 
@@ -2392,7 +2396,7 @@ queryElevation(): the style has no "raster-dem" source. Add a source of type "ra
 
 ## E24438
 
-`Error` `Main API`
+`Error` `Both entries`
 
 `Production build`
 
@@ -2408,7 +2412,7 @@ queryElevation(): the map was removed before the heights were read.
 
 ## E34438
 
-`Error` `Main API`
+`Error` `Both entries`
 
 `Production build`
 

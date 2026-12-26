@@ -1,4 +1,5 @@
 export * from './resolve.ts';
+export * from './engine-style.ts';
 import type {LayerJSON} from './resolve.ts';
 import {colorRamp, compileFilter, compileProp, parseColor, warnOnce, type Fn, type Prop, type PropKind} from './expr.ts';
 import {filterOnly} from '../tiles/value-index.ts';
