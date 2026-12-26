@@ -86,13 +86,22 @@ const tooLarge = (url: string, n: number) => new Error(`[map-jr-gl] E277 PMTiles
 export class PMTiles {
     private header?: Promise<{h: PMHeader; root: Entry[]; first: Uint8Array}>;
     private leaves = new Map<number, Promise<Entry[]>>();
+    /** The bytes that the root directory and each leaf directory take in memory, about: 64 for each entry. */
+    private rootBytes = 0; private leafBytes = new Map<number, number>();
     private fetchFn: Fetch;
     /** The whole file, when the server answered a range request with 200. */
     private whole?: Uint8Array;
-    constructor(readonly url: string, fetchFn: Fetch = fetch, private heads = new Map<string, Uint8Array>()) {
+    constructor(readonly url: string, fetchFn: Fetch = fetch, private heads = new Map<string, Uint8Array>(), /** The most bytes of the leaf directories that it keeps (always at most 64 of them). */ private most = Infinity) {
         // Always called as a plain function: browsers and Workers reject a global `fetch` invoked as a method of another object.
         this.fetchFn = (...a) => fetchFn(...a);
     }
+
+    /** The bytes that the reader keeps in memory, about. */
+    get held(): number { return this.rootBytes + this.leavesHeld() + (this.whole?.length ?? 0); }
+    /** A request for the header or for a leaf directory still runs. */
+    get waiting(): boolean { return !!this.header && !this.rootBytes || this.leaves.size > this.leafBytes.size; }
+    private leavesHeld() { let n = 0; for (const b of this.leafBytes.values()) n += b; return n; }
+    private forget(offset: number) { this.leaves.delete(offset); this.leafBytes.delete(offset); }
 
     /** `fetchFn`: the requests of one map follow the rules of that map, also for an archive that another map opened. */
     private async range(offset: number, length: number, signal?: AbortSignal, fetchFn = this.fetchFn): Promise<Uint8Array> {
@@ -135,7 +144,9 @@ export class PMTiles {
             };
             const end = h.rootOffset + h.rootLength;
             const rootBytes = end <= first.length ? first.subarray(h.rootOffset, end) : await this.range(h.rootOffset, h.rootLength, undefined, fetchFn);
-            return {h, root: parseDirectory(await inflate(rootBytes, h.internalCompression, this.url, 'root directory')), first};
+            const root = parseDirectory(await inflate(rootBytes, h.internalCompression, this.url, 'root directory'));
+            this.rootBytes = root.length * 64 + first.length;
+            return {h, root, first};
         })().catch(err => { this.header = undefined; throw err; });
     }
 
@@ -164,10 +175,14 @@ export class PMTiles {
             // A run of zero marks a pointer to a leaf directory covering this part of the curve.
             let leaf = this.leaves.get(e.offset);
             if (!leaf) {
-                leaf = this.range(h.leafOffset + e.offset, e.length, undefined, fetchFn).then(b => inflate(b, h.internalCompression, this.url, 'leaf directory')).then(parseDirectory);
+                const made = leaf = this.range(h.leafOffset + e.offset, e.length, undefined, fetchFn).then(b => inflate(b, h.internalCompression, this.url, 'leaf directory')).then(parseDirectory);
                 this.leaves.set(e.offset, leaf);
-                leaf.catch(() => this.leaves.delete(e.offset));
-                if (this.leaves.size > 64) this.leaves.delete(this.leaves.keys().next().value!);
+                leaf.then(d => {
+                    if (this.leaves.get(e.offset) !== made) return;
+                    this.leafBytes.set(e.offset, d.length * 64);
+                    for (const o of this.leafBytes.keys()) if (this.leavesHeld() > this.most) this.forget(o);
+                }, () => { if (this.leaves.get(e.offset) === made) this.forget(e.offset); });
+                if (this.leaves.size > 64) this.forget(this.leaves.keys().next().value!);
             }
             dir = await leaf;
         }
