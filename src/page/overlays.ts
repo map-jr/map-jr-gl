@@ -30,11 +30,13 @@ abstract class Overlay extends Evented {
      * GL JS, `addTo` before `setLngLat` or before the content of a popup adds nothing to the page.
      */
     protected shown() {
-        const c = this.map?.getContainer();
+        const c = this.map && (this.into ?? this.map.getContainer());
         if (!c || !this.lngLat || !this.filled) return false;
         if (this.el.parentNode !== c) c.appendChild(this.el);
         return true;
     }
+    /** @internal The node that gets the element in place of the container: a part of the shadow root of `<map-jr-marker>` or `<map-jr-popup>`. It has no box of its own. */
+    into?: Node;
     /** The position on the screen at the last `update`, in CSS pixels. */
     protected at?: {x: number; y: number};
     protected update: () => void = () => {

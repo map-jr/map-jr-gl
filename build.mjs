@@ -170,7 +170,7 @@ const partImport = /(?<=\(\) => )import\('((?:\.\.?\/)+(?:[\w-]+\/)*)([\w-]+)\.t
 // is the contour lines and 3D terrain (src/engine/dem.ts, #1849), the part `query` has the queries of the tiles (src/tiles/query.ts, #2342; src/tiles/query-buildings.ts, #5236),
 // the part `crs` has the projection of a CRS of `addProjection` (src/geo/crs.ts, #1729), the part `layers` has the lights of
 // a hillshade layer (src/style/hillshade-lights.ts, which the server renderer also imports, #3210), the part `reproject` has `flatOf` (src/geo/flat-of.ts, which the page also loads on its own), and the part `space` has the
-// catalog of the real stars (src/geo/bright-stars.ts, #4108).
+// catalog of the real stars (src/geo/bright-stars.ts, #4108). The part `sky` has `skyHorizon` (src/geo/sky-horizon.ts, which the server renderer also imports, #5211).
 // A package is in the file of the part that imports it: the decoder of MapLibre Tiles (`@maplibre/mlt`) is in the part `mlt` (#1436).
 // The small functions of src/tiles/requests.ts that a part uses (`withCode`, which the plugin `errorCodes` adds to each coded
 // `new Error`, and the functions of the messages) are copied into the part too: the worker file need not export them,

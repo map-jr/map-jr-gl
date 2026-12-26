@@ -551,7 +551,7 @@ export class Map {
         window.addEventListener('online', online);
         this.cleanup.push(() => window.removeEventListener('online', online));
         // As in MapLibre GL JS, the four corners of the controls exist from the start: apps query them before they add a control.
-        this.styles();
+        this._styles();
         for (const pos of ['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const) {
             const corner = this.corners[pos] = document.createElement('div');
             corner.className = cls(this, 'ctrl-' + pos);
@@ -782,7 +782,7 @@ export class Map {
         if (!this.movingToMain) this.styleEvents(true);
 
         let seen = false; // (each observer, also that of a restart, starts with a call for the size that the map has)
-        this.observer = new ResizeObserver(() => { this.styles(); this.observed(!seen); seen = true; });
+        this.observer = new ResizeObserver(() => { this._styles(); this.observed(!seen); seen = true; });
         this.observer.observe(this.container);
         if (o.attributionControl !== false && !this.restarted) {
             // The attribution is the lowest control of its corner, as in MapLibre GL JS, also when the app added controls there before this point (#202).
@@ -1109,7 +1109,7 @@ export class Map {
      */
     private cannotShow(cause: Error) {
         if (!this.unavailable) {
-            this.styles();
+            this._styles();
             const el = this.unavailable = document.createElement('div');
             el.className = 'map-jr-unavailable';
             el.textContent = ui(this, 'Map.Unavailable', 'This browser cannot show the map.');
@@ -2768,8 +2768,8 @@ export class Map {
      * container, once for each root: the document, or the shadow root of a map inside one (#47). A container that is
      * not in a document yet gets it in the page, and again in its root when it is attached (the resize observer).
      */
-    private styles() {
-        const node = this.container.getRootNode() as Document | ShadowRoot;
+    /** @internal (`node`: a shadow root inside the container that shows a part of the map.) */
+    _styles(node = this.container.getRootNode() as Document | ShadowRoot) {
         const root = node.nodeType === 9 || (node as ShadowRoot).host ? node : document;
         const doc = root.ownerDocument ?? root as Document;
         // (The main API adds a second sheet with its look, `css`, which goes after the first.)
