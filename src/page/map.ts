@@ -1728,8 +1728,9 @@ export class Map {
         this._wait(1);
         // (Also for a string, the form of the arguments before one object: the message for it is there.)
         if (typeof o == 'string' || (o.width ?? o.height ?? o.pixelRatio) != null) {
-            const view = this.rawStyle && {...this.tr}; // (the camera at the call, also when the user moves the map while the file loads)
-            return import('./shot.ts').then(m => m.shoot(this, view, o)).finally(() => this._wait(-1));
+            // (The state at the call, also when the map changes while the file loads. A map whose style is on its way has it later.)
+            const view = this.rawStyle && {...this.tr}, now = this.isLoaded && !this.styleLoading && !this.newStyle && !this.removed ? this._now() : undefined;
+            return import('./shot.ts').then(m => m.shoot(this, o, view, now)).finally(() => this._wait(-1));
         }
         return new Promise<Blob>((resolve, reject) => {
             const gone = () => reject(new Error('[map-jr-gl] E10044 toBlob(): the map was removed before its image was taken.'));
@@ -1756,6 +1757,15 @@ export class Map {
             }, check = () => { if (playing()) done(); };
             this.on('idle', done); this.on('render', check);
         }).finally(() => this._wait(-1));
+    }
+    /** @internal For shot.ts: the style, and what calls have set, as copies that a later change of the map does not reach. */
+    _now() {
+        const {layers, sources, ...style} = this.rawStyle!, own: Record<string, any> = Object.create(null);
+        for (const id in sources) { own[id] = {...sources[id]}; if (fromApp.has(sources[id])) fromPage(own[id]); }
+        return {
+            style: {...style, sources: own, layers: plain(layers.filter((l: any) => l && l.type !== 'custom'))}, custom: layers.some((l: any) => l?.type === 'custom'), base: this.styleBase,
+            set: [{...this.globalState}, plain(this.featureStates), {...this.livePoints}, this.animations, [...this.fontsAdded], this.centreHeld, {...(this as any).lods}, [...this.imageInputs]] as const,
+        };
     }
     /**
      * Returns `true` when the style and the tiles of the view are complete.

@@ -3,18 +3,17 @@
  * the size of the image, and it goes when the image is taken, so the map on the page does not change. It shares the tile
  * workers and the answers in the cache of the browser. The file loads with the first call that gives a size.
  */
-import {fromApp, fromPage} from '../style/resolve.ts';
 import type {Map, MapImageOptions} from './map.ts';
 
 /** The images of a map are drawn one after the other, and at most two at once on the page: each needs a WebGL context and the memory of its canvas. */
 const last = new WeakMap<Map, Promise<unknown>>(), turns: (() => void)[] = [];
 let free = 2;
+/** The maps that were told about their custom layers. */
+const told = new WeakSet<Map>();
 /** The time in seconds after which an image that is not complete rejects. */
 const LIMIT = 60;
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const late = (what: string) => new Error(`[map-jr-gl] E65511 toBlob(): the image is not complete after ${LIMIT} seconds, because ${what} is still loading. Look for its requests in the network panel of the browser, and call toBlob() again when they work.`);
-/** The maps that were told about their custom layers. */
-const told = new WeakSet<Map>();
 
 // These functions run with a map as `this`: the build shortens the name of a private member only where each use of it is `this.name`.
 /** The style, a change of it or the engine is on its way. */
@@ -51,10 +50,8 @@ async function pictures(this: any, sources: Record<string, any>) {
     }));
     return all;
 }
-/** What calls have set, and not the style. */
-function take(this: any) { return [{...this.globalState}, structuredClone(this.featureStates), {...this.livePoints}, this.animations, [...this.fontsAdded], this.centreHeld, {...this.lods}, [...this.imageInputs]] as const; }
-/** Gives a map that has not started yet what `take` gave. `find` gets the images that it asks for by name. */
-function give(this: any, [globalState, ...state]: ReturnType<typeof take>, ratio: number, find: (name: string, later?: boolean) => Promise<unknown>, videos: [string, ImageBitmap][], job: (p: Promise<unknown>) => unknown) {
+/** Gives a map that has not started yet what `_now` gave. `find` gets the images that it asks for by name. */
+function give(this: any, [globalState, ...state]: ReturnType<Map['_now']>['set'], ratio: number, find: (name: string, later?: boolean) => Promise<unknown>, videos: [string, ImageBitmap][], job: (p: Promise<unknown>) => unknown) {
     Object.assign(this.globalState, globalState);
     [this.featureStates, this.livePoints, this.animations, this.fontsAdded, this.centreHeld, this.lods] = state;
     this.tooLarge = ratio; // (it does not warn, because the promise rejects)
@@ -68,14 +65,14 @@ function give(this: any, [globalState, ...state]: ReturnType<typeof take>, ratio
     this.watch = (seconds: number) => watch.call(this, seconds && 60);
 }
 
-/** `view`: the camera at the call, or `undefined` when the map had no style yet. */
-export async function shoot(map: Map, view: {lng: number; lat: number; zoom: number; bearing: number; pitch: number; roll: number} | undefined, o: MapImageOptions): Promise<Blob> {
+/** `view`: the camera at the call, or `undefined` when the map had no style yet. `now`: the state at the call, or `undefined` when a style was on its way. */
+export async function shoot(map: Map, o: MapImageOptions, view?: any, now?: ReturnType<Map['_now']>): Promise<Blob> {
     if (typeof o == 'string') throw new Error(`[map-jr-gl] E45511 toBlob(): the arguments are one object. Write toBlob({type: '${o}', quality: 0.8}).`);
     const src = map as any;
     for (const field of ['width', 'height', 'pixelRatio'] as const) { const given = o[field]; if (given != null && !(given > 0 && given < Infinity)) throw new Error(`[map-jr-gl] E15511 toBlob(): "${field}" is ${given}. Pass a number above 0, or leave it out for that of the map.`); }
     for (const end = performance.now() + LIMIT * 1000; starting.call(src); await sleep(20)) if (performance.now() > end) throw late('the style');
     if (src.removed) return map.toBlob(); // (it rejects)
-    const tr = src.tr, {width: w, height: h} = tr, width = Math.round(o.width ?? w), height = Math.round(o.height ?? h), ratio = o.pixelRatio ?? src.dpr;
+    const tr = view ?? src.tr, {lng, lat, zoom, bearing, pitch, roll, width: w, height: h, padding} = tr, width = Math.round(o.width ?? w), height = Math.round(o.height ?? h), ratio = o.pixelRatio ?? src.dpr;
     if (!width || !height) throw new Error(`[map-jr-gl] E55511 toBlob(): an image of ${width} × ${height} CSS pixels has no size. Pass a "width" and a "height" of at least 1. Without them, the image has the size of the map, which is 0 while its container is hidden.`);
     const large = (fits: number) => {
         const imageWidth = Math.round(width * ratio), imageHeight = Math.round(height * ratio), largestRatio = Math.floor(fits * 100) / 100;
@@ -83,17 +80,15 @@ export async function shoot(map: Map, view: {lng: number; lat: number; zoom: num
     };
     const fits = largest.call(src, ratio, width, height);
     if (fits < ratio) throw large(fits);
-    // The state of the map now: a later change of it does not reach the image. (The data of a GeoJSON source is not copied here: a change gives the source another object.)
-    const {center: _c, zoom: _z, bearing: _b, pitch: _p, roll: _r, ...raw} = src.rawStyle, layers = raw.layers.filter((l: any) => l && l.type !== 'custom');
-    if (layers.length < raw.layers.length && !told.has(map)) {
+    const {style: {center: _c, zoom: _z, bearing: _b, pitch: _p, roll: _r, ...style}, custom, base, set} = now ?? map._now();
+    if (custom && !told.has(map)) {
         told.add(map);
         console.warn('[map-jr-gl] E35511 toBlob(): an image with a "width", a "height" or a "pixelRatio" has no custom layers. Call toBlob() without them to have the custom layers in the image.');
     }
-    const style = {...raw, layers: structuredClone(layers), sources: Object.assign(Object.create(null), raw.sources)};
-    for (const id in style.sources) { const s = raw.sources[id]; style.sources[id] = {...s}; if (fromApp.has(s)) fromPage(style.sources[id]); }
-    const {lng, lat, zoom, bearing, pitch, roll} = view ?? tr, camera = {center: [lng, lat], zoom, bearing, pitch, roll, minZoom: tr.minZoom, maxZoom: tr.maxZoom, maxPitch: tr.maxPitch, renderWorldCopies: tr.worldCopies}, fov = tr.fov, constrain = tr.customConstrain;
-    const [top, right, bottom, left] = width === w && height === h ? tr.padding : [0, 0, 0, 0]; // (room for a panel on the page: another size has none)
-    const base = src.styleBase, state = take.call(src), options = {...src.options}, transformRequest = src.transformRequest, pics = await pictures.call(src, style.sources);
+    const camera = {center: [lng, lat], zoom, bearing, pitch, roll, minZoom: tr.minZoom, maxZoom: tr.maxZoom, maxPitch: tr.maxPitch, renderWorldCopies: tr.worldCopies}, fov = tr.fov, constrain = tr.customConstrain;
+    const [top, right, bottom, left] = width === w && height === h ? padding : [0, 0, 0, 0]; // (room for a panel on the page: another size has none)
+    const options = {...src.options}, transformRequest = src.transformRequest, pics = await pictures.call(src, style.sources);
+    const state = [...set] as any;
 
     const draw = async () => {
         if (src.removed) return map.toBlob();

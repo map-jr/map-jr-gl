@@ -11658,6 +11658,19 @@ for (const renderer of renderers) {
             window.square = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-9, -9], [9, -9], [9, 9], [-9, 9], [-9, -9]]]}};
         }, renderer);
         const alike = (a, b) => a > 50 && Math.abs(a - b) <= Math.max(8, a * 0.06);
+        const state = await page.evaluate(async () => {
+            const m = make(); await m.once('idle');
+            const out = [], paint = color => ({...base.style, layers: [{id: 'bg', type: 'background', paint: {'background-color': color}}]});
+            // (The first call loads the file of the code, and the second has it.)
+            for (const [now, next] of [['#f00', '#0f0'], ['#0f0', '#00f']]) {
+                m.update({...base, style: paint(now)}); await m.once('idle');
+                const image = shot(m, {width: 40, height: 30, pixelRatio: 1}); m.update({...base, style: paint(next)});
+                out.push([...(await image).d.slice(0, 3)] + '');
+            }
+            m.update({...base, style: paint('#ff0')}); out.push([...(await shot(m, {width: 40, height: 30, pixelRatio: 1})).d.slice(0, 3)] + '');
+            end(m); return out;
+        });
+        check(`[${renderer}] toBlob() with a size has the style at the call, and not of an update after it (#5511)`, state.join(' ') === '255,0,0 0,255,0 255,255,0', JSON.stringify(state));
         const empty = await page.evaluate(async () => {
             const m = make(), hidden = make({}, 'display:none'); await m.once('idle');
             const out = [await shot(m, {width: 0.4, height: 10}), await shot(hidden, {pixelRatio: 2}), (await shot(m, {width: 40, height: 30, pixelRatio: 1})).w, document.querySelectorAll('.map-jr-canvas').length];
