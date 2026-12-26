@@ -311,4 +311,15 @@ export default async function besideMapLibre({page, mode}) {
         });
         check(`[${mode}] maplibre-compat: addLayer reads the getters and the inherited fields of the layer (#5485)`, same(r, r.maplibre[0]?.[2] === 7), JSON.stringify(r));
     }
+
+    // #5321: `setPadding(null)` keeps the padding.
+    {
+        const r = await beside(page, mode, async ({ready}) => {
+            const m = await ready();
+            m.setPadding({left: 40}); m.setPadding(null); m.jumpTo({padding: null, zoom: 4});
+            const {top, right, bottom, left} = m.getPadding();
+            return [top, right, bottom, left, m.getZoom()];
+        });
+        check(`[${mode}] maplibre-compat: setPadding(null) keeps the padding, as in MapLibre GL JS (#5321)`, same(r, r.maplibre[3] === 40), JSON.stringify(r));
+    }
 }

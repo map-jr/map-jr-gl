@@ -1330,7 +1330,9 @@ export class Map extends CoreMap {
     }
     /** As in MapLibre GL JS, a side that `padding` leaves out keeps its value (#5483). In the main API, the padding of the description is the whole padding. */
     private padded<T extends {padding?: PaddingInput}>(o: T): T {
-        const p = o.padding, all = this.getPadding();
+        const p = o.padding as PaddingInput | null | undefined, all = this.getPadding();
+        // (`setPadding(null)` keeps the padding, as there.)
+        if (p === null) return {...o, padding: undefined};
         if (!p || typeof p !== 'object') return o;
         for (const side in all) all[side as keyof typeof all] = p[side as keyof typeof all] ?? all[side as keyof typeof all];
         return {...o, padding: all};
