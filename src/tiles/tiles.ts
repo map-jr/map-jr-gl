@@ -110,7 +110,7 @@ export class TileBuilder {
     onPage?: ImageDecoder;
     /** Tells the builder how each contour source derives its lines. */
     /** `ids`: the `promoteId` of each vector source that has one. `mlt`: the vector sources of MapLibre Tiles (`encoding: 'mlt'`). `seeds`: the property of `geometrySeed` of each vector source that has one. */
-    setContours(sources: Record<string, ContourConfig>, ids: Record<string, string | Record<string, string>> = {}, mlt: string[] = [], seeds: Record<string, string> = {}) { this.contours = new Map(Object.entries(sources)); this.ids = Object.setPrototypeOf(ids, null); this.mlt = new Set(mlt); this.seeds = Object.setPrototypeOf(seeds, null); this.asked.clear(); }
+    setContours(sources: Record<string, ContourConfig>, ids: Record<string, string | Record<string, string>> = {}, mlt: string[] = [], seeds: Record<string, string> = {}) { this.contours = new Map(Object.entries(sources)); this.ids = Object.setPrototypeOf(ids, null); this.mlt = new Set(mlt); this.seeds = Object.setPrototypeOf(seeds, null); this.asked.clear(); if (Object.keys(seeds).length) this.loadCorners(); }
     private seeds: Record<string, string> = Object.create(null);
     private ids: Record<string, string | Record<string, string>> = Object.create(null);
     private mlt = new Set<string>();
@@ -296,12 +296,13 @@ export class TileBuilder {
         // The code of `within` and `distance` starts to load with the style, and tiles and queries wait for it. A failed
         // load warns once, and the map draws on with false and NaN for the two (#1707).
         this.geo = geo.wanted ? this.loadGeo() : undefined;
-        // The code of fill-extrusion-rounded-corner-distance and fill-rounded-corner-distance loads in the same way. Without it, the corners stay sharp.
-        if (!corners.code && layers.some(l => (l.type === 'fill-extrusion' ? l.layout?.['fill-extrusion-rounded-corner-distance'] : l.type === 'fill' ? l.paint?.['fill-rounded-corner-distance'] : 0))) this.corners = part('corners').then(m => { corners.code = m; }, (err: Error) => warnOnce(err.message.replace(/^\[map-jr-gl\] /, '')));
+        // The code of fill-extrusion-rounded-corner-distance, fill-rounded-corner-distance and `geometrySeed` loads in the same way. Without it, the corners stay sharp, and features have no seed.
+        if (layers.some(l => (l.type === 'fill-extrusion' ? l.layout?.['fill-extrusion-rounded-corner-distance'] : l.type === 'fill' ? l.paint?.['fill-rounded-corner-distance'] : 0))) this.loadCorners();
         // And the code of fill-extrusion-roof-shape (#3814). Without it, the roofs stay flat.
         if (!roofs.code && layers.some(l => l.type === 'fill-extrusion' && l.layout?.['fill-extrusion-roof-shape'] != null && l.layout['fill-extrusion-roof-shape'] !== 'flat')) this.roofs = part('roofs').then(m => { roofs.code = m; }, (err: Error) => warnOnce(err.message.replace(/^\[map-jr-gl\] /, '')));
     }
     private corners?: Promise<void>;
+    private loadCorners() { if (!corners.code) this.corners = part('corners').then(m => { corners.code = m; }, (err: Error) => warnOnce(err.message.replace(/^\[map-jr-gl\] /, ''))); }
     private roofs?: Promise<void>;
     private loadGeo() { return part('within').then(m => { geo.code = m; }, (err: Error) => warnOnce(err.message.replace(/^\[map-jr-gl\] /, ''))); }
     /** The load of the code of `within` and `distance`, when the style of this map uses one of them. */

@@ -68,6 +68,8 @@ BSD-3-Clause.
 - The anchors of labels along a line (`symbol-placement: line`) follow `clipLine`, `getAnchors`, `resample`, `checkMaxAngle`
   and `anchorIsTooClose` of MapLibre GL JS (BSD-3-Clause): the offset of the first anchor, the spacing, the fit of the
   label on the line and the largest bend under it. The code in `src/labels/placement.ts` is new.
+- The label or icon of a polygon stands where `findPoleOfInaccessibility` and `classifyRings` of MapLibre GL JS 6.23 (BSD-3-Clause)
+  put it: the point of the polygon that is farthest from its rings, or the centroid. The code of `pole` in `src/tiles/tile.ts` is new. See also polylabel below.
 - `vertical-align` in `format` text follows the method of `shapeTextSection` and `shapeImageSection` of MapLibre GL JS (BSD-3-Clause): a section moves within the height of the largest text or image of its line. The code in `src/labels/text.ts` is new.
 - `fill-extrusion-rounded-corner-distance` (`src/tiles/round-corners.ts`, a part of the worker) follows the method of `roundRing`,
   `appendRoundCorner`, `roundedWallNormals` and `smoothNormal` of MapLibre GL JS 6.20 (BSD-3-Clause): each corner is cut by an
@@ -222,6 +224,8 @@ MapLibre GL JS started from Mapbox GL JS (version 1.13 and earlier, BSD-3-Clause
 
 - [supercluster](https://github.com/mapbox/supercluster) (ISC, Mapbox): the method that makes clusters of points.
   The code in this library is new.
+- [polylabel](https://github.com/mapbox/polylabel) (ISC, Mapbox): the method that finds the point for the label of a polygon, with the
+  order of the queue of [tinyqueue](https://github.com/mourner/tinyqueue) (ISC, Vladimir Agafonkin). The code is new.
 - [geojson-vt](https://github.com/mapbox/geojson-vt) (ISC, Mapbox): the method that simplifies the lines and polygons
   of a GeoJSON source for each zoom level (`tolerance`), and leaves out the lines and rings smaller than the tolerance.
   The trails of live sources (`live.trail`, `importance` in `src/engine/animate.ts`) are simplified with the same method.

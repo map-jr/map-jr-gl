@@ -1,7 +1,7 @@
 import {type Mat, type TileID, EXTENT, tileOrder} from '../geo/geo.ts';
 import {type EngineTransform as Transform} from '../geo/engine-transform.ts';
 import {mapTranslate, type CompiledLayer, type SpriteIcon} from '../style/style.ts';
-import {anchors as lineAnchors, justification, hypot, withRings, type LabelSrc} from '../tiles/tile.ts';
+import {anchors as lineAnchors, boxOf, justification, hypot, withRings, type LabelSrc} from '../tiles/tile.ts';
 import {BASELINE, EM, UPRIGHT, type Shaped, type ShapedLine, type Shaper} from './text.ts';
 import {CollisionGrid} from './collision.ts';
 import {labelShape} from './label-shape.ts';
@@ -667,14 +667,8 @@ function anchorDistances(c: number[], spacing: number, length: number, glyph: nu
     return ds.length || continued ? ds : resample(total / 2);
 }
 
-/** The box around the points of a line: the least x and y, then the greatest. */
-function bounds(c: number[]): number[] {
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (let i = 0; i < c.length; i += 2) minX = Math.min(minX, c[i]), maxX = Math.max(maxX, c[i]), minY = Math.min(minY, c[i + 1]), maxY = Math.max(maxY, c[i + 1]);
-    return [minX, minY, maxX, maxY];
-}
 /** Whether the box around the line `c` reaches into the tile. */
-const touchesTile = (c: number[]) => { const [minX, minY, maxX, maxY] = bounds(c); return maxX >= 0 && minX <= EXTENT && maxY >= 0 && minY <= EXTENT; };
+const touchesTile = (c: number[]) => { const [minX, minY, maxX, maxY] = boxOf(c); return maxX >= 0 && minX <= EXTENT && maxY >= 0 && minY <= EXTENT; };
 
 /**
  * The lines of the line labels (`symbol-placement: line`) of a tile in each square of `inView` (see `squaresInView`; `k`
@@ -686,7 +680,7 @@ const touchesTile = (c: number[]) => { const [minX, minY, maxX, maxY] = bounds(c
  */
 function squareLines(labels: LabelSrc[], k: number, inView: Iterable<number>): Map<LabelSrc, [number, number[]][]> {
     const out = new Map<LabelSrc, [number, number[]][]>(), size = EXTENT / k, pad = k > 1 ? size / 32 : 0;
-    const lines = labels.filter(l => l.line && !l.center), box = k > 1 ? lines.map(l => bounds(l.line!)) : [];
+    const lines = labels.filter(l => l.line && !l.center), box = k > 1 ? lines.map(l => boxOf(l.line!)) : [];
     for (const sq of inView) {
         const x0 = Math.floor(sq / k) * size - pad, y0 = sq % k * size - pad, side = size + 2 * pad;
         const runs: {l: LabelSrc; c: number[]}[] = [], starts = new Map<string, typeof runs[0]>(), ends = new Map<string, typeof runs[0]>();
@@ -828,7 +822,7 @@ export function lineLabels(labels: LabelSrc[], shaper: Shaper, icons?: IconLooku
                     for (let i = 1; i < part.length; i += 2) far = Math.max(far, Math.abs(1 - 2 * (row + part[i] / EXTENT) / 2 ** l.tz!));
                     win *= Math.cosh(Math.PI * far);
                 }
-                for (const a of lineAnchors(part, 0, part.length / 2, 2, true, win, ds, center ? l.ov : k)) {
+                for (const a of lineAnchors(part, win, ds, center ? l.ov : k)) {
                     if (cells) {
                         const cx = Math.floor(a[0] / repeat), cy = Math.floor(a[1] / repeat);
                         let close = false;
