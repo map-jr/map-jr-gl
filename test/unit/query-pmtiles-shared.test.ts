@@ -2,9 +2,11 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {gzipSync} from 'node:zlib';
 const g = globalThis as Record<string, unknown>;
 g.__DEV__ = false; g.__VERSION__ = 'test';
-const {querySource} = await import('../../src/tile-query.ts');
+const {queryElevation, querySource} = await import('../../src/tile-query.ts');
+const {encodePNG} = await import('../../src/server/hillshade.ts');
 const {tileId, PMTiles} = await import('../../src/tiles/pmtiles.ts');
 
 const pbf = new Uint8Array(readFileSync(new URL('../fixtures/14-4823-6160.pbf', import.meta.url)));
@@ -13,17 +15,17 @@ const varint = (n: number) => { const out: number[] = []; while (n > 127) { out.
 const directory = (es: {id: number; run: number; length: number; offset: number}[]) => new Uint8Array([...varint(es.length), ...es.flatMap((e, i) => varint(e.id - (i ? es[i - 1].id : 0))), ...es.flatMap(e => varint(e.run)), ...es.flatMap(e => varint(e.length)), ...es.flatMap(e => varint(e.offset + 1))]);
 
 /** An archive of zoom 0 to 3, whose tiles are all the same: the tiles of zoom 0 to 2 are in one leaf directory and those of zoom 3 in another. The directories lie past the first 16 KB. */
-function archive(name = 'one') {
+function archive(name = 'one', tile: Uint8Array = pbf, compression = 1) {
     const all: {z: number; x: number; y: number}[] = [];
     for (let z = 0; z < 4; z++) for (let x = 0; x < 2 ** z; x++) for (let y = 0; y < 2 ** z; y++) all.push({z, x, y});
-    const leaf = (zs: number[]) => directory(all.filter(t => zs.includes(t.z)).map(t => tileId(t.z, t.x, t.y)).sort((a, b) => a - b).map(id => ({id, run: 1, length: pbf.length, offset: 0})));
+    const leaf = (zs: number[]) => directory(all.filter(t => zs.includes(t.z)).map(t => tileId(t.z, t.x, t.y)).sort((a, b) => a - b).map(id => ({id, run: 1, length: tile.length, offset: 0})));
     const low = leaf([0, 1, 2]), high = leaf([3]), root = directory([{id: 0, run: 0, length: low.length, offset: 0}, {id: tileId(3, 0, 0), run: 0, length: high.length, offset: low.length}]);
     const meta = new TextEncoder().encode(JSON.stringify({attribution: name})), leafAt = 20000, dataAt = leafAt + low.length + high.length;
-    const file = new Uint8Array(dataAt + pbf.length), v = new DataView(file.buffer);
+    const file = new Uint8Array(dataAt + tile.length), v = new DataView(file.buffer);
     file.set(new TextEncoder().encode('PMTiles')); file[7] = 3;
     for (const [at, n] of [[8, 127], [16, root.length], [24, 127 + root.length], [32, meta.length], [40, leafAt], [56, dataAt]]) v.setUint32(at, n, true);
-    file.set([1, 1, 1, 0, 3], 97);
-    file.set(root, 127); file.set(meta, 127 + root.length); file.set(low, leafAt); file.set(high, leafAt + low.length); file.set(pbf, dataAt);
+    file.set([1, compression, 1, 0, 3], 97);
+    file.set(root, 127); file.set(meta, 127 + root.length); file.set(low, leafAt); file.set(high, leafAt + low.length); file.set(tile, dataAt);
     return {file, kind: (at: number) => at === 0 ? 'header' : at === leafAt ? 'low' : at === leafAt + low.length ? 'high' : 'tile'};
 }
 
@@ -110,6 +112,43 @@ test('an archive that changed is read again, by its ETag or Last-Modified', asyn
     }
 });
 
+/** An elevation tile of 32 by 32 pixels, with too many colors for a palette. */
+const image = () => encodePNG(32, 32, new Uint8Array(4096).map((_, i) => i % 4 === 3 ? 255 : i % 4 ? i * 7 >> i % 4 : 130));
+
+/** The archive with its directories and tiles 1000 bytes later. */
+function later({file, kind}: ReturnType<typeof archive>) {
+    const out = new Uint8Array(file.length + 1000), v = new DataView(out.buffer);
+    out.set(file.subarray(0, 20000)); out.set(file.subarray(20000), 21000);
+    v.setUint32(40, 21000, true); v.setUint32(56, v.getUint32(56, true) + 1000, true);
+    return {file: out, kind: (at: number) => kind(at && at - 1000)};
+}
+
+test('an archive that was replaced on a server without ETag and Last-Modified is read again when a tile cannot be read', async () => {
+    const png = await image(), dem = (o: object) => queryElevation({...src, encoding: 'terrarium'}, [-179, 1], {...o, zoom: 3});
+    let src = source();
+    for (const [name, tile, compression, ask] of [
+        ['gzip', new Uint8Array(gzipSync(pbf)), 2, (o: object) => querySource(src, at(3, 1, 1), {...only, ...o})],
+        ['an image without compression', png, 1, dem],
+    ] as const) {
+        const s = Object.assign(serve(), archive('one', tile, compression), {tag: undefined}), what = (r: {length?: number; height?: number | null}) => r.length ?? r.height, was = what(await ask({fetch: s.fetch}));
+        assert.ok(was, name);
+        Object.assign(s, later(archive('one', tile, compression)));
+        s.asked.length = 0;
+        const found = await ask({fetch: s.fetch});
+        assert.equal(what(found), was, name);
+        assert.deepEqual([found.errors.length, s.count('header'), s.asked.filter(k => k === 'tile').length], [0, 1, 2], `${name}: ${s.asked}`);
+        src = source();
+    }
+});
+
+test('a tile that is not valid gzip is asked for once, and a later call opens the archive once more', async () => {
+    const s = Object.assign(serve(), archive('one', new Uint8Array(200).fill(7), 2), {tag: undefined}), src = source(), ask = () => querySource(src, [-179, -80, 179, 80], {...only, fetch: s.fetch, zoom: 2});
+    await assert.rejects(ask(), /E54435.*the tile 2\/\d\/\d is not valid gzip/);
+    assert.deepEqual([s.count('header'), s.count('tile')], [1, 16]);
+    await assert.rejects(ask(), /is not valid gzip/);
+    assert.equal(s.count('header'), 2);
+});
+
 test('two servers that give the archive another ETag in turn do not end in a loop', async () => {
     const s = serve();
     let n = 0;
@@ -161,6 +200,20 @@ test('the archives have a limit in number, in bytes and in time', async t => {
     assert.equal(u.count('header'), 1);
     t.mock.timers.tick(2000); await again();
     assert.equal(u.count('header'), 2);
+});
+
+test('a call keeps the whole file of a server without Range requests until it ends, also above the limit of all archives', async () => {
+    const big = new Uint8Array(40 << 20), src = {...source(), encoding: 'terrarium' as const};
+    big.set(archive('one', await image()).file);
+    let sent = 0;
+    const fetch = (async () => { sent++; return new Response(big); }) as unknown as typeof globalThis.fetch;
+    // The 64 tiles of zoom 3 are more than the call reads at a time.
+    const all = Array.from({length: 64}, (_, i): [number, number] => [(i % 8) * 45 - 170, [80, 70, 50, 20, -20, -50, -70, -80][i >> 3]]);
+    const heights = await queryElevation(src, all, {fetch, zoom: 3});
+    assert.ok(heights.every(h => h !== null) && !heights.errors.length);
+    assert.equal(sent, 1);
+    await queryElevation(src, all[0], {fetch, zoom: 3});
+    assert.equal(sent, 2, 'the file is not kept after the call');
 });
 
 test('a dropped connection is tried again, and a call without a connection does not try each tile three times', async () => {

@@ -2,14 +2,20 @@
  * The PMTiles archives of `querySource` and `queryElevation` (#5509): calls share the header and the directories of an
  * archive, also while a call still waits for them, for a minute. A map does not use this file: it has a cache of its own (`PMCache`).
  */
-import {PMTiles} from './pmtiles.ts';
+import {broken, PMTiles} from './pmtiles.ts';
 
 type Fetch = typeof fetch;
 /**
  * How the calls read one archive. `key` has all that decides about its requests (the `fetch`, the headers, the allowed
  * hosts, ...): calls with another key share nothing. `head` makes the request for the header, and `rest` the others.
  */
-export interface ArchiveRequests { key: string; head: Fetch; rest: Fetch }
+export interface ArchiveRequests {
+    key: string; head: Fetch; rest: Fetch;
+    /** The number of archives that were open when the call first read this one: an older one can be out of date. */
+    since?: number;
+    /** The archive that the call keeps, and what gives it back at the end of the call. */
+    kept?: Shared; release?: () => void;
+}
 type Info = Pick<Awaited<ReturnType<PMTiles['info']>>, 'minzoom' | 'maxzoom' | 'bounds' | 'attribution'>;
 
 /** An archive is read again after a minute: a server can give no `ETag` and no `Last-Modified`, and a call that finds no tile makes no request that shows a change. */
@@ -17,10 +23,14 @@ const AGE = 60000;
 /** The most archives, and the most bytes of all archives that no call uses. The directories of one archive have at most half of them. */
 const ARCHIVES = 16, BYTES = 32 << 20;
 
+let opened = 0;
 class Shared {
     readonly pm: PMTiles;
+    readonly number = ++opened;
     /** The calls that wait. */
     users = 0;
+    /** The calls that read it and have not ended. */
+    keepers = 0;
     private asking = false;
     /** Two versions of the archive answer in turn (servers that disagree about its `ETag`): a change ends no read any more. */
     lenient = false;
@@ -63,28 +73,38 @@ function drop(a: Shared) {
     clearTimeout(a.timer);
     if (archives.get(a.key) === a) archives.delete(a.key);
 }
-/** Forgets the archives used longest ago that are past the limits. One that a call uses stays until the call ends. */
+/** Forgets the archives used longest ago that are past the limits. One that a call uses stays until the call ends: the whole file of a server without Range requests would be downloaded again for the next tile. */
 function trim() {
     let n = archives.size, bytes = 0;
     for (const a of archives.values()) bytes += a.pm.held;
-    for (const a of [...archives.values()]) if ((n > ARCHIVES || bytes > BYTES) && !a.users) { n--; bytes -= a.pm.held; drop(a); }
+    for (const a of [...archives.values()]) if ((n > ARCHIVES || bytes > BYTES) && !a.keepers) { n--; bytes -= a.pm.held; drop(a); }
 }
 
 /**
  * Runs `read` with the shared reader of the archive `url`. When the archive has changed since its header was read, it is
- * opened again and `read` runs again. An abort of `signal` ends only the wait of this call.
+ * opened again and `read` runs again. A server can send no `ETag` and no `Last-Modified`. So a part that cannot be read, from an
+ * archive that was opened before this call, is read once more from the archive opened again: `read` gives the errors of its own
+ * decoding to `failed`. An abort of `signal` ends only the wait of this call.
  */
-export async function withArchive<T>(url: string, from: ArchiveRequests, signal: AbortSignal, read: (a: Shared) => Promise<T>): Promise<T> {
+export async function withArchive<T>(url: string, from: ArchiveRequests, signal: AbortSignal, read: (a: Shared, failed: (e: unknown) => unknown) => Promise<T>): Promise<T> {
+    from.since ??= opened;
     for (let turn = 0; ; turn++) {
         if (signal.aborted) throw signal.reason;
         const a = archives.get(from.key) ?? new Shared(url, from.key, from, turn > 0);
         archives.delete(a.key); archives.set(a.key, a);
         a.users++;
+        if (from.kept !== a) {
+            a.keepers++;
+            from.release?.();
+            from.kept = a;
+            from.release = () => { a.keepers--; from.kept = from.release = undefined; trim(); };
+        }
         let stop!: () => void;
+        const old = !turn && a.number <= from.since;
         try {
-            return await Promise.race([read(a), new Promise<never>((_, fail) => signal.addEventListener('abort', stop = () => fail(signal.reason)))]);
+            return await Promise.race([read(a, e => old ? a.changed : e), new Promise<never>((_, fail) => signal.addEventListener('abort', stop = () => fail(signal.reason)))]);
         } catch (e) {
-            if (e !== a.changed) throw e;
+            if (e !== a.changed && !(old && (broken.has(e as object) || (e as {status?: number}).status === 416))) throw e;
             if (turn) a.lenient = true; else drop(a);
         } finally {
             signal.removeEventListener('abort', stop);

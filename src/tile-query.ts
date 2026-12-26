@@ -266,13 +266,23 @@ function setup(fn: Fn, o: TileRequestOptions) {
             await Promise.race([new Promise(r => setTimeout(r, 500 * 2 ** n)), aborted(ac.signal)]);
         }
     };
-    const inArchive = async <T>(url: string, read: (a: ArchiveReader) => Promise<T>) => (await import('./tiles/pmtiles-shared.ts')).withArchive(url, requests(url), ac.signal, read);
-    const tile = (url: string, image: boolean, state?: TileFetchState, accept?: string) => again(async () => {
+    const inArchive = async <T>(url: string, read: (a: ArchiveReader, failed: (e: unknown) => unknown) => Promise<T>) => (await import('./tiles/pmtiles-shared.ts')).withArchive(url, requests(url), ac.signal, read);
+    // `read` decodes the bytes. Its error is no dropped connection, whatever its type, so `again` does not see it.
+    const tile = async <T>(url: string, image: boolean, read: (bytes: Uint8Array | ImageBitmap) => T | Promise<T>, state?: TileFetchState, accept?: string): Promise<T | null> => {
         const m = /^pmtiles:\/\/(.+)\/(\d+)\/(\d+)\/(\d+)$/.exec(url);
-        if (m) return inArchive(m[1], a => a.pm.tile(+m[2], +m[3], +m[4], ac.signal));
-        return image ? fetchTile(url, tileFetch, ac.signal, state, true) : fetchTile(url, tileFetch, ac.signal, state, false, accept);
-    });
-    return {signal: ac.signal, sourceFetch, again, tile, info: (url: string) => again(() => inArchive(url, a => a.about())), done: () => clearTimeout(timer)};
+        if (!m) {
+            const bytes = await again((): Promise<Uint8Array | ImageBitmap | null> => image ? fetchTile(url, tileFetch, ac.signal, state, true) : fetchTile(url, tileFetch, ac.signal, state, false, accept));
+            return bytes && read(bytes);
+        }
+        const got = await again(() => inArchive(m[1], async (a, failed): Promise<{value?: T; error?: unknown} | null> => {
+            const bytes = await a.pm.tile(+m[2], +m[3], +m[4], ac.signal);
+            if (!bytes) return null;
+            try { return {value: await read(bytes)}; } catch (error) { const e = failed(error); if (e !== error) throw e; return {error}; }
+        }));
+        if (got && 'error' in got) throw got.error;
+        return got && got.value!;
+    };
+    return {signal: ac.signal, sourceFetch, again, tile, info: (url: string) => again(() => inArchive(url, a => a.about())), done: () => { clearTimeout(timer); for (const r of known.values()) r.release?.(); }};
 }
 
 /** The source resolved: its TileJSON or PMTiles header read. Calls share the header of an archive, and a TileJSON is read in each call (no cache shared with a map). */
@@ -367,9 +377,8 @@ export async function querySource(source: TileSourceInput, at: SourcePlace, opti
         const out = [] as unknown as SourceFeatures, seen = new Set<string>();
         const decodeMLT = src.mlt ? (await import('./tiles/mlt.ts')).decodeMLT : undefined;
         const errors = await eachTile(fn, asks, signal, async t => {
-            const url = tileURL(src, t.z, t.x, t.y), bytes = await load(url, false, undefined, src.mlt && 'application/vnd.maplibre-tile') as Uint8Array | null;
-            if (!bytes || signal.aborted) return;
-            const layers: TileLayers = decodeMLT ? decodeMLT(bytes, src.promoteId) : decodeVectorTile(bytes, src.promoteId);
+            const layers = await load(tileURL(src, t.z, t.x, t.y), false, (bytes): TileLayers => (decodeMLT ?? decodeVectorTile)(bytes as Uint8Array, src.promoteId), undefined, src.mlt && 'application/vnd.maplibre-tile');
+            if (!layers || signal.aborted) return;
             for (const f of queryTile(layers, {source: '', z: t.z, x: t.x, y: t.y, px: t.px ?? 0, py: t.py ?? 0, radius: t.r ?? 0, box: t.box, sourceLayers: o.sourceLayers, filter: o.filter, geometry: o.geometry})) {
                 // One feature for each id; with `geometry: true`, the piece of each tile (the pieces are not joined).
                 const key = f.id === undefined ? '' : `${f.sourceLayer}|${f.id}`;
@@ -435,17 +444,17 @@ export async function queryElevation(source: TileSourceInput, at: Position | rea
             const lz = level, again = new Map<string, number[]>();
             errors.push(...await eachTile(fn, todo, signal, async ([key, samples]) => {
                 const [x, y] = key.split('/').map(Number), url = tileURL(src, lz, x, y), state: TileFetchState = {};
-                const bytes = await load(url, true, state);
+                const px = await load(url, true, async (bytes): Promise<Pixels> => {
+                    checkEncoded(bytes, MAX_TILE_PIXELS, 'tile', url);
+                    try { return await decodePixels(bytes, decode); } catch (failure) {
+                        const shown = url.slice(0, 200), reason = (failure as Error)?.message;
+                        throw new Error(`[map-jr-gl] E124435 queryElevation(): the tile ${shown} could not be decoded (${reason}). The built-in decoder reads PNG and lossless WebP; pass "decodeImage" for another format.`, {cause: failure});
+                    }
+                }, state);
                 if (signal.aborted) return;
-                if (!bytes) {
+                if (!px) {
                     if ((state.missing || url.startsWith(PM_PREFIX)) && lz > src.minzoom && lz > z - 10) for (const i of samples) { const t = tileAt(pts[i][0], pts[i][1], lz - 1), k = `${t.x}/${t.y}`; again.get(k)?.push(i) ?? again.set(k, [i]); }
                     return;
-                }
-                checkEncoded(bytes, MAX_TILE_PIXELS, 'tile', url);
-                let px: Pixels;
-                try { px = await decodePixels(bytes, decode); } catch (failure) {
-                    const shown = url.slice(0, 200), reason = (failure as Error)?.message;
-                    throw new Error(`[map-jr-gl] E124435 queryElevation(): the tile ${shown} could not be decoded (${reason}). The built-in decoder reads PNG and lossless WebP; pass "decodeImage" for another format.`, {cause: failure});
                 }
                 for (const i of samples) { const t = tileAt(pts[i][0], pts[i][1], lz); heights[i] = sampleElevation(px.data, px.width, px.height, t.u, t.v, encoding); zooms[i] = lz; }
             }));
