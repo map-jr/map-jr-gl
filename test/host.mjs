@@ -361,6 +361,32 @@ for (const renderer of renderers) {
                     }, what);
                     check(`[${renderer}] the first overlay: ${what === 'running' ? 'an animation that runs' : `a change of ${what} after it`} shows while a tile of the new engine is slow (#5561)`, got.was === 'worker' && got.held && got.ms < 5000, JSON.stringify(got));
                 }
+                // A jump just after the overlay, before or while the new engine starts: the picture of the old view goes after a second, and does not wait for
+                // a tile of 9 s. With a smaller container the picture stays for that second too, because the new engine has no tile yet (#5561).
+                for (const [what, after] of [['jump', 50], ['jump', 80], ['resize', 0]]) {
+                    hold = 0;
+                    await p.evaluate(async () => {
+                        const lib = await import('/dist/map-jr-gl.dev.js'), el = document.getElementById('m5379');
+                        h5379.destroy();
+                        const h = window.h5379 = lib.createMap(el, {style: {version: 8, sources: {r: {type: 'raster', tiles: [location.origin + '/slow-5380/jump/{z}/{x}/{y}.png'], tileSize: 256}}, layers: [{id: 'r', type: 'raster', source: 'r'}]},
+                            initialView: {center: [4.9, 52.37], zoom: 13}, attribution: false});
+                        await new Promise(r => h.state.subscribe(s => s.idle && s.loaded, i => i && r()));
+                    });
+                    hold = 9000;
+                    const got = await p.evaluate(async ([what, after]) => {
+                        const h = h5379, el = document.getElementById('m5379'), before = el.querySelector('canvas'), wait = ms => new Promise(r => setTimeout(r, ms)), until = Date.now() + 15000, was = h.state.get().renderer;
+                        h.overlay(Object.assign(document.createElement('div'), {style: 'width:10px;height:10px'}), {lngLat: [4.9, 52.37]});
+                        if (what === 'jump') setTimeout(() => h.moveTo({center: [30, 10], zoom: 9}), after);
+                        while (before.isConnected && el.querySelectorAll('canvas').length < 2 && Date.now() < until) await wait(1);
+                        const t0 = performance.now();
+                        if (what === 'resize') el.style.right = '100px';
+                        while (before.isConnected && Date.now() < until) await wait(5);
+                        el.style.right = '0';
+                        return {was, ms: Math.round(performance.now() - t0)};
+                    }, [what, after]);
+                    check(`[${renderer}] the first overlay: ${what === 'jump' ? `a jump ${after} ms after it shows` : 'the picture stays for about a second with a new size of the container, and goes'} while a tile is slow (#5561)`,
+                        got.was === 'worker' && got.ms < 5000 && (what === 'jump' || got.ms > 300), JSON.stringify(got));
+                }
             } finally { await p.close(); }
         }
 

@@ -653,7 +653,7 @@ export class Map {
     private measure() {
         // The layout size, as MapLibre reads it: a bounding box would include the CSS transforms of the ancestors.
         const r = {width: this.container.clientWidth, height: this.container.clientHeight};
-        if (this.cover && (r.width !== this.tr.width || r.height !== this.tr.height)) this.uncover(); // (the old picture has the old size)
+        if (this.cover && (r.width !== this.tr.width || r.height !== this.tr.height)) this.uncoverSoon(); // (the old picture has the old size; in the first second the new engine can have drawn nothing yet)
         this.tr.width = r.width; this.tr.height = r.height;
         // Space for the browser's bars at the top and bottom of the screen is only for a map that fills the screen. On a
         // map in a page, that space changes while the page scrolls (Safari hides its toolbar), and the controls would move.
@@ -888,10 +888,10 @@ export class Map {
     private uncover = () => { this.cover?.remove(); this.cover = undefined; this.off('movestart', this.uncover); };
     /** When `cover` was put there. */
     private covered = 0;
-    /** A change by the page (data, style, images, feature state) shows a second after the move at most: with data in each frame the tiles are never all there, and the old picture would stay (#5380). */
+    /** A change by the page (data, style, images, feature state, the camera) shows a second after the move at most: with data in each frame the tiles are never all there, and the old picture would stay (#5380). */
     protected uncoverSoon() { this.drawnAll = false; if (this.cover) setTimeout(this.uncover, this.covered + 1000 - performance.now()); }
     /**
-     * The last report of the engine says that every tile of the view is drawn, and the page has changed nothing since. Only such a picture
+     * The last report of the engine says that every tile of the view is drawn, and no command that can change the view or the map came after it (see `post`). Only such a picture
      * covers the new canvas for more than a second: tiles that load must show as they arrive (#5561).
      */
     private drawnAll = false;
@@ -1150,7 +1150,7 @@ export class Map {
         // (The answers for data sent to the old engine do not come: the data that waits goes to the new one.)
         this.geoBusy.clear();
         if (this.geoPending.size) queueMicrotask(() => { if (this.restyled === this.restyles) this.sendGeo(); });
-        this.limits();
+        this.limits(false, true);
         if (this.rulesSent) this.sendRequestRules();
         if (this.wantsFrames) this.post({type: 'frames', on: true});
         if (this.wantsTiles) this.post({type: 'tileLoads', on: true});
@@ -1242,7 +1242,7 @@ export class Map {
         if (this.asleep) this.pause();
         // (A command that changes or reads the images goes after the updates of this task. A repaint does not wait.)
         if (c.type === 'style' || c.type === 'templates' || c.type === 'removeImage' || c.type === 'snapshot' || c.type === 'image' && !c.update) this.sendUpdates();
-        if (c.type !== 'query' && c.type !== 'elevation' && c.type !== 'queryRendered' && c.type !== 'frames' && c.type !== 'beforeFrames' && c.type !== 'snapshot' && c.type !== 'tileReport' && c.type !== 'tileLoads' && c.type !== 'live' && c.type !== 'animations' && c.type !== 'pause' && c.type !== 'online') { this.flushRelease(); if (c.type !== 'stop') this.awaitingRest = false; if (c.type === 'jump' && !this.jumpDirty) { this.jumpDirty = true; this.jumpFrame = false; requestAnimationFrame(() => { this.jumpFrame = true; this.jumpEnd(); }); setTimeout(() => this.jumpEnd(true), 250); }
+        if (c.type !== 'query' && c.type !== 'elevation' && c.type !== 'queryRendered' && c.type !== 'frames' && c.type !== 'beforeFrames' && c.type !== 'snapshot' && c.type !== 'tileReport' && c.type !== 'tileLoads' && c.type !== 'live' && c.type !== 'animations' && c.type !== 'pause' && c.type !== 'online') { this.flushRelease(); this.drawnAll = false; if (c.type !== 'stop') this.awaitingRest = false; if (c.type === 'jump' && !this.jumpDirty) { this.jumpDirty = true; this.jumpFrame = false; requestAnimationFrame(() => { this.jumpFrame = true; this.jumpEnd(); }); setTimeout(() => this.jumpEnd(true), 250); }
         if ((c.type === 'jump' || c.type === 'geojson') && (this.tilesLoaded || this.onlyJumps)) { this.onlyJumps = true; if (c.type === 'geojson') { this.tilesLoaded = false; this.dataSeq = this.seq + 1; } } else this.tilesLoaded = this.onlyJumps = false; (c as {seq?: number}).seq = ++this.seq; if (c.type !== 'jump') this.nonJumpSeq = this.seq; if (c.type === 'wheel' || c.type === 'pan' || c.type === 'fling' || c.type === 'zoom' || c.type === 'rotate') this.inputSeq = this.seq; }
         if (c.type === 'query' || c.type === 'queryRendered') this.tilePool?.wake(); // (#824)
         if (states) {
@@ -1353,7 +1353,7 @@ export class Map {
         this.contextWait = e.type === 'context';
         if (e.type === 'camera') {
             if (e.tiles) this.uncover();
-            this.drawnAll = !!e.tiles && (e.seq ?? 0) >= this.nonJumpSeq;
+            this.drawnAll = !!e.tiles && e.seq === this.seq;
             // Compared with the last camera that the engine reported, not with `this.tr`: jumpTo writes `this.tr` in advance.
             const was = this.seen ?? this.tr, late = (e.seq ?? Infinity) <= this.axesEnded, zoomed = e.zoom !== was.zoom && !late;
             const turned = e.bearing !== was.bearing && !late, tilted = e.pitch !== was.pitch && !late, rolled = e.roll !== was.roll && !late;
@@ -1452,7 +1452,7 @@ export class Map {
             if (f && f.source === e.source && f.id === e.id) { this.followed = undefined; this.fire('_followend', {follow: f}); }
         } else if (e.type === 'idle') {
             this.uncover();
-            if (e.seq >= this.nonJumpSeq) this.drawnAll = true;
+            if (e.seq === this.seq) this.drawnAll = true;
             // (The engine has run every command up to e.seq: a turn that left the camera as it was gets no camera report.)
             if (e.seq > this.reported) this.reported = e.seq;
             // (A report from before the last command: the engine sends another after that command.)
@@ -1842,6 +1842,7 @@ export class Map {
         // `elevation` gives the center its height, as `setCenterElevation` does (MapLibre GL JS applies it after the jump).
         const elevation = this.heldFrom(o.elevation);
         this.eased = undefined;
+        this.uncoverSoon(); // (a jump while the new engine starts is its first camera, with no `movestart`)
         this.post({type: 'jump', center: o.center && toLngLat(o.center), zoom: o.zoom, bearing: o.bearing, pitch: o.pitch, roll: o.roll, padding, elevation, tell: this._tell || undefined, ...this.dragging && {gesture: true}});
         this.jumped = this.seq;
         // (A drag goes on from the new camera, as in MapLibre GL JS: the ground that it held before does not put the camera back, #2140.)
@@ -2019,9 +2020,11 @@ export class Map {
         return Promise.race([answer, new Promise<boolean>(r => setTimeout(r, timeout, false))]);
     }
 
-    protected limits(keep?: boolean) {
+    /** (`again`: `resend` gives a new engine the limits that the map has.) */
+    protected limits(keep?: boolean, again?: boolean) {
         // (The engine keeps its camera inside the limits when it gets them. This is the same for the camera here, so that `getZoom()` and `getPitch()` are right at once, #5491.)
         if (!keep) this.tr.set(undefined, this.tr.zoom, undefined, this.tr.pitch);
+        if (!again) this.uncoverSoon();
         this.post({type: 'limits', keep, minZoom: this.tr.minZoom, maxZoom: this.tr.maxZoom, maxPitch: this.tr.maxPitch, minPitch: this.tr.minPitch, maxBounds: this.tr.maxBounds, worldCopies: this.tr.worldCopies, aniso: this.tr.aniso});
         return this;
     }
@@ -2100,6 +2103,7 @@ export class Map {
         if (meters !== null && !Number.isFinite(meters)) { console.warn(`[map-jr-gl] E20897 setCenterElevation(${meters}): the height is not a number. Pass a number of meters, or null to put the center on the ground.`); return this; }
         const elevation = this.heldFrom(meters);
         if (this.onward) return this.goOn({elevation});
+        this.uncoverSoon();
         this.post({type: 'jump', elevation});
         this.jumped = this.seq;
         return this;
@@ -2568,6 +2572,7 @@ export class Map {
     /** The live point that the camera follows (`follow`, #1870), or `null`. */
     _follow(f: {source: string; id: string | number} | null, only?: {source: string; id: string | number}) {
         const was = this.followed;
+        this.uncoverSoon();
         // (`only`: end the follow of this point and no other, so that the description does not end the follow of the geolocate control.)
         if (!f && only && !(was && was.source === only.source && was.id === only.id)) return;
         this.followed = f ?? undefined;
