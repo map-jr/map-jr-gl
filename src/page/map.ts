@@ -276,6 +276,9 @@ const engineFiles: string[] = ['ENGINE_FILES'].filter(f => f.endsWith('.js'));
 const engineChange = () => import('./engine-change.ts');
 const loadMainEngine = () => { for (const load of [import('../engine/engine-entry.ts'), engineChange()]) load.catch(() => {}); };
 
+/** The commands that change neither the view nor what is loaded. */
+const QUIET = /^(query|elevation|queryRendered|frames|beforeFrames|snapshot|tileReport|tileLoads|live|animations|pause|online)$/;
+
 export class Map {
     protected container: HTMLElement;
     private canvas: HTMLCanvasElement;
@@ -738,7 +741,8 @@ export class Map {
         // the camera: with a zoom in the options and no center, the center is [0, 0], not that of the style.
         const sc = this.rawStyle;
         this.tr.proj = projectionOf(sc.projection?.type);
-        if (o.center === undefined && o.zoom === undefined && o.bearing === undefined && o.pitch === undefined && o.roll === undefined && !o.bounds) {
+        const free = (['center', 'zoom', 'bearing', 'pitch', 'roll'] as const).every(k => o[k] === undefined);
+        if (free && !o.bounds) {
             this.tr.set(sc.center, sc.zoom, sc.bearing, sc.pitch, sc.roll as number | undefined);
             if (sc.center || sc.zoom !== undefined) this.fitStart(sc as MapOptions);
         }
@@ -751,7 +755,7 @@ export class Map {
         // poles: the camera of the options is set again now that the map knows its projection (as MapLibre waits for the
         // style before it constrains the camera).
         if ((this.tr.globe || !this.tr.proj.wraps) && !this.restarting && !o.bounds) {
-            const c = o.center === undefined && o.zoom === undefined && o.bearing === undefined && o.pitch === undefined && o.roll === undefined ? sc : o;
+            const c = free ? sc : o;
             if (c.center !== undefined || c.zoom !== undefined) {
                 this.tr.set(c.center ?? [0, 0], c.zoom ?? 0, c.bearing ?? 0, c.pitch ?? 0, c.roll as number | undefined ?? 0);
                 this.fitStart(c as MapOptions);
@@ -1037,8 +1041,8 @@ export class Map {
         if (this.asleep) this.pause();
         // (A command that changes or reads the images goes after the updates of this task. A repaint does not wait.)
         if (c.type === 'style' || c.type === 'templates' || c.type === 'removeImage' || c.type === 'snapshot' || c.type === 'image' && !c.update) this.sendUpdates();
-        if (c.type !== 'query' && c.type !== 'elevation' && c.type !== 'queryRendered' && c.type !== 'frames' && c.type !== 'beforeFrames' && c.type !== 'snapshot' && c.type !== 'tileReport' && c.type !== 'tileLoads' && c.type !== 'live' && c.type !== 'animations' && c.type !== 'pause' && c.type !== 'online') { this.flushRelease(); this.drawnAll = false; if (c.type !== 'stop') this.awaitingRest = false; if (c.type === 'jump' && !this.jumpDirty) { this.jumpDirty = true; this.jumpFrame = false; requestAnimationFrame(() => { this.jumpFrame = true; this.jumpEnd(); }); setTimeout(() => this.jumpEnd(true), 250); }
-        if ((c.type === 'jump' || c.type === 'geojson') && (this.tilesLoaded || this.onlyJumps)) { this.onlyJumps = true; if (c.type === 'geojson') { this.tilesLoaded = false; this.dataSeq = this.seq + 1; } } else this.tilesLoaded = this.onlyJumps = false; (c as {seq?: number}).seq = ++this.seq; if (c.type !== 'jump') this.nonJumpSeq = this.seq; if (c.type === 'wheel' || c.type === 'pan' || c.type === 'fling' || c.type === 'zoom' || c.type === 'rotate') this.inputSeq = this.seq; }
+        if (!QUIET.test(c.type)) { this.flushRelease(); this.drawnAll = false; if (c.type !== 'stop') this.awaitingRest = false; if (c.type === 'jump' && !this.jumpDirty) { this.jumpDirty = true; this.jumpFrame = false; requestAnimationFrame(() => { this.jumpFrame = true; this.jumpEnd(); }); setTimeout(() => this.jumpEnd(true), 250); }
+        if ((c.type === 'jump' || c.type === 'geojson') && (this.tilesLoaded || this.onlyJumps)) { this.onlyJumps = true; if (c.type === 'geojson') { this.tilesLoaded = false; this.dataSeq = this.seq + 1; } } else this.tilesLoaded = this.onlyJumps = false; (c as {seq?: number}).seq = ++this.seq; if (c.type !== 'jump') this.nonJumpSeq = this.seq; if (/^(wheel|pan|fling|zoom|rotate)$/.test(c.type)) this.inputSeq = this.seq; }
         if (c.type === 'query' || c.type === 'queryRendered') this.tilePool?.wake(); // (#824)
         if (states) {
             if (!this.heldStates.size) queueMicrotask(() => this.sendStates());
@@ -1150,8 +1154,8 @@ export class Map {
             if (e.tiles) this.uncover();
             this.drawnAll = !!e.tiles && e.seq === this.seq;
             // Compared with the last camera that the engine reported, not with `this.tr`: jumpTo writes `this.tr` in advance.
-            const was = this.seen ?? this.tr, late = (e.seq ?? Infinity) <= this.axesEnded, zoomed = e.zoom !== was.zoom && !late;
-            const turned = e.bearing !== was.bearing && !late, tilted = e.pitch !== was.pitch && !late, rolled = e.roll !== was.roll && !late;
+            const was = this.seen ?? this.tr, late = (e.seq ?? Infinity) <= this.axesEnded;
+            const axes = ([['zoom', 'zooming', 'zoom'], ['bearing', 'rotating', 'rotate'], ['pitch', 'pitching', 'pitch'], ['roll', 'rolling', 'roll']] as const).map(([of, on, type]) => [!late && e[of] !== was[of], on, type] as const);
             this.seen = {zoom: e.zoom, bearing: e.bearing, pitch: e.pitch, roll: e.roll};
             if (e.seq !== undefined) this.reported = e.seq;
             this.cameraAt = e.at;
@@ -1185,16 +1189,10 @@ export class Map {
                 if (!this.moving && !this.easedDuringDrag) this.fire('movestart');
                 this.moving = true;
                 // (As in MapLibre GL JS, the start of each axis comes before the first `move`, #2601.)
-                if (zoomed && !this.zooming) this.fire('zoomstart');
-                if (turned && !this.rotating) this.fire('rotatestart');
-                if (tilted && !this.pitching) this.fire('pitchstart');
-                if (rolled && !this.rolling) this.fire('rollstart');
+                for (const [moves, on, type] of axes) if (moves && !this[on]) this.fire(type + 'start');
                 this.fire('move');
                 if (this.dragMove && (e.seq ?? this.dragSeq) >= this.dragSeq) { const ev = this.dragMove; this.dragMove = undefined; this.fire('drag', {originalEvent: ev}); }
-                if (zoomed) { this.zooming = true; this.fire('zoom'); }
-                if (turned) { this.rotating = true; this.fire('rotate'); }
-                if (tilted) { this.pitching = true; this.fire('pitch'); }
-                if (rolled) { this.rolling = true; this.fire('roll'); }
+                for (const [moves, on, type] of axes) if (moves) { this[on] = true; this.fire(type); }
             }
             this.flushRelease();
             // (A rotate drag that pauses with the button down has not ended: MapLibre GL JS ends it once, at the release, #1873.)
@@ -1694,7 +1692,7 @@ export class Map {
         }
         // A user who asked the system for less motion gets the new view at once (as in MapLibre GL JS, `essential: true`
         // keeps the animation).
-        const still = !(o as {essential?: boolean}).essential && matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const still = reduced(o);
         let duration = still ? 0 : o.duration ?? 500;
         // A move with `preload` that would jump is an ease of 1 ms, which the engine holds until the tiles arrive (#4114).
         const jump = duration <= 0 && wait! > 0;
@@ -1785,7 +1783,7 @@ export class Map {
         // (The options reach easeTo, also through the override of the compat entry, in this member.)
         this.flight = [o.curve ?? 1.42, o.speed ?? 1.2, o.screenSpeed ?? 0, o.minZoom ?? -99, o.maxDuration ?? 1e12, o.duration === undefined ? 1 : 0];
         // As in MapLibre GL JS, a flight has no `aroundPoint`: only the jump for reduced motion, which is an `easeTo`, keeps it.
-        const still = !(o as {essential?: boolean}).essential && matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const still = reduced(o);
         return this.easeTo({...o, aroundPoint: still ? o.aroundPoint : undefined, duration: o.duration ?? 1});
     }
     private flight?: number[];
@@ -3974,6 +3972,8 @@ function paddingOf(p: PaddingInput): [number, number, number, number] {
     return typeof p === 'number' ? [p, p, p, p] : [p.top ?? 0, p.right ?? 0, p.bottom ?? 0, p.left ?? 0];
 }
 
+/** Whether the user asked the system for less motion and the options `o` do not say that the animation is essential. */
+const reduced = (o: object) => !(o as {essential?: boolean}).essential && matchMedia('(prefers-reduced-motion: reduce)').matches;
 /** The largest number of variants of one SVG template that a map draws. The values come from data, and the texture of the images has a fixed size. */
 const MAX_VARIANTS = 1000;
 /** Whether an image is given as the text of an SVG document (and not as a URL). */
