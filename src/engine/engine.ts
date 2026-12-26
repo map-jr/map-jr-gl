@@ -383,7 +383,8 @@ function pose(tr: Transform, e: Ease, k: number) {
     }
     const b = e.bend && bent(e.bend, k);
     if (b) for (const i in b) if (!e.way || +i > 1) v[i] += b[i];
-    tr.zoom = v[2];
+    // (New limits hold before the place of `around` is set, so that it stays under its pixel.)
+    tr.zoom = e.limited && !e.globe ? clamp(v[2], tr.zoomFloor, tr.maxZoom) : v[2];
     tr.padding = [v[5], v[6], v[7], v[8]];
     tr.set(undefined, undefined, v[3], v[4], v[9]);
     if (e.around && e.anchor) tr.setLocationAt(e.anchor[0], e.anchor[1], e.around[0], e.around[1]);
@@ -2201,7 +2202,6 @@ export class Engine {
                 if (k < 1) e.lead = [((lng - tr.lng) % 360 + 540) % 360 - 180, lat - tr.lat, k];
             }
             pose(tr, e, k);
-            if (e.limited) tr.set(undefined, tr.zoom);
             if (e.lead && k < 1) { const w = (1 - k) / (1 - e.lead[2]); tr.lng += e.lead[0] * w; tr.lat += e.lead[1] * w; tr.constrain(); }
             if (t >= 1) this.ease = null, this.target = null, this.arrived = true;
         }
