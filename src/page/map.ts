@@ -265,6 +265,9 @@ export interface StyleLayer {
 export interface MapEvent { type: string; target: Map; point?: {x: number; y: number}; lngLat?: {lng: number; lat: number}; [key: string]: unknown }
 type Listener = ((e: MapEvent) => void) & {/** The function that the caller gave to `once`, whose wrapper this is. */ of?: unknown};
 
+/** The files that the chunk of the engine imports: build.mjs puts their names here (`engineFiles`). Each is loaded once for the page. */
+const engineFiles: string[] = ['ENGINE_FILES'].filter(f => f.endsWith('.js'));
+
 export class Map {
     protected container: HTMLElement;
     private canvas: HTMLCanvasElement;
@@ -647,7 +650,12 @@ export class Map {
         // With the main renderer, the engine chunk and its imports load now, at the same time as the style, and not
         // once the style and the workers are ready (#325). A map that cannot start the worker renderer loads the chunk as
         // soon as it knows that. (`startMainEngine` imports the same module again: the browser fetches it once.)
-        const preload = () => void import('../engine/engine-entry.ts').catch(() => {});
+        // (The browser would find the files that the chunk imports only when the chunk is there, which is one more wait for the server
+        // before the first tile. A bundler puts files of its own in their place, so this is only for the published files.)
+        const preload = () => {
+            if (/^http.*\/map-jr-gl-map-[^/]+\.js$/.test(import.meta.url)) for (const file of engineFiles.splice(0)) document.head.append(Object.assign(document.createElement('link'), {rel: 'modulepreload', href: import.meta.url.replace(/[^/]+$/, file)}));
+            import('../engine/engine-entry.ts').catch(() => {});
+        };
         // (Set once the tile workers or the engine worker failed: the map then runs on this thread.)
         let down = false;
         const pool = acquireTileWorkers(o).catch((err: Error) => {

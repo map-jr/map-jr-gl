@@ -195,6 +195,22 @@ const noColorsOnPage = {
         return withMap(edited.overwrite(line.index, line.index + line[0].length, 'colors: () => Promise.reject()'), id);
     },
 };
+/**
+ * Puts the names of the files that the chunk of the engine for main-thread rendering imports into the page script, which
+ * loads them at the same time as that chunk (see `engineFiles` in src/page/map.ts).
+ */
+const engineFiles = {
+    name: 'engine-files',
+    renderChunk(code, chunk, options, {chunks}) {
+        const at = /(["'`])ENGINE_FILES\1/.exec(code);
+        if (!at) return null;
+        const engine = Object.values(chunks).find(c => c.name === 'engine-entry'), files = new Set(), add = c => { for (const f of c?.imports ?? []) if (f !== chunk.fileName && !chunk.imports.includes(f) && !files.has(f)) { files.add(f); add(chunks[f]); } };
+        add(engine);
+        if (!files.size) throw new Error('build.mjs: the engine for main-thread rendering imports no file, so src/page/map.ts needs no `engineFiles`.');
+        const edited = new MagicString(code);
+        return withMap(edited.overwrite(at.index, at.index + at[0].length, [...files].map(f => JSON.stringify(f)).join()), chunk.fileName);
+    },
+};
 const splitParts = {
     name: 'worker-parts',
     enforce: 'pre',
@@ -384,7 +400,7 @@ const entries = {'map-jr-gl': 'src/index.ts', 'map-jr-gl-controls-more': 'src/co
 const compatCopy = {name: 'compat-copy', enforce: 'pre',
     resolveId: (id, importer) => /\/tile-cover\.ts$/.test(id) && /[\\/]src[\\/]compat[\\/]/.test(importer ?? '') ? path.resolve('src/geo/tile-cover.ts') + '?compat' : null};
 // (The production files keep the code of each message and its link, and not its text: scripts/message-codes.mjs, #2148.)
-await run(esm(entries), undefined, [messageCodes, controlCss, noColorsOnPage, compatCopy]);
+await run(esm(entries), undefined, [messageCodes, controlCss, noColorsOnPage, compatCopy, engineFiles]);
 // The development build of the same entries (`<name>.dev.js`, the `development` condition of package.json). It differs
 // from the build above in `__DEV__` only: it loads the checks for common mistakes (src/page/mistakes.ts) after the map has
 // started, and the build above has no code for that. The name of a chunk has a hash of its content, so a chunk that is
@@ -412,7 +428,7 @@ const workerTexts = {name: 'worker-texts', enforce: 'pre', transform(code, id) {
     const files = [...sources].filter(f => f.startsWith('../src/')).map(f => [path.resolve('dist', f), readFileSync(path.resolve('dist', f), 'utf8')]);
     return withMap(new MagicString(code).overwrite(at + line.length - 3, at + line.length - 1, JSON.stringify(developmentTexts(files))), id);
 }};
-await run(esm(entries, {entryFileNames: '[name].dev.js'}), {__WORKER_SRC__: '""', __DEV__: 'true'}, [controlCss, noColorsOnPage, workerTexts, compatCopy]);
+await run(esm(entries, {entryFileNames: '[name].dev.js'}), {__WORKER_SRC__: '""', __DEV__: 'true'}, [controlCss, noColorsOnPage, workerTexts, compatCopy, engineFiles]);
 for (const f in production) if (readFileSync('dist/' + f, 'utf8') !== production[f]) throw new Error(`The development build changed dist/${f}, a file of the production build.`);
 for (const {names, done} of compacting) (await done).forEach((r, i) => { writeFileSync('dist/' + names[i], r.code); if (r.map) writeFileSync(`dist/${names[i]}.map`, JSON.stringify(r.map)); });
 

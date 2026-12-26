@@ -8,7 +8,8 @@
  * the horizon hides the far side, and between zoom 11 and 12 the position mixes with the Mercator position in clip
  * space. The code is new.
  */
-import {EXTENT, TILE_SIZE, clamp, keepSize as sizeZoom, latFromMerc, lngFromMerc, lodZoom, mercX, mercY, type TileID, Transform} from './geo.ts';
+import {EXTENT, TILE_SIZE, clamp, keepSize as sizeZoom, latFromMerc, lngFromMerc, mercX, mercY, type TileID, Transform} from './geo.ts';
+import {lodZoom} from './tile-cover.ts';
 // (Types only: the page loads this file for the camera, and an import of gl.ts or expr.ts would load the engine with it, #4839.)
 import type {HaloStyle, Scene} from '../engine/gl.ts';
 import type {EngineTransform} from './engine-transform.ts';

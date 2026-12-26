@@ -83,7 +83,7 @@ test('a formatted Arabic label whose options are empty is drawn into the atlas, 
     a.commit(a.shape('شارع النيل', font, 20, 0)); a.glyph('x', font);
     const s = a.shape('\uE002|||\uE003سلام عليكم', font, 20, 0);
     assert.equal(a.commit(s), true);
-    const g = s.lines[0].glyphs[0], own = a.glyphs.get(`2${font}|عليكم`);
+    const g = s.lines[0].glyphs[0], own = a.glyphs.get(`2${font}`)?.get('عليكم');
     assert.deepEqual(fills.filter(t => t === 'عليكم'), ['عليكم']);
     assert.deepEqual([g.x, g.y, g.w, g.h], [own.x, own.y, own.w, own.h]);
     assert.ok(g.x > 1 || g.y > 1, `the glyph has its own place: ${g.x}, ${g.y}`);

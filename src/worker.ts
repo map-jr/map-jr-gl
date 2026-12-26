@@ -11,7 +11,8 @@ import {trustedScriptURL} from './page/trusted.ts';
 // What the parts that load on demand (parts.ts) take from this file. A part file is built with these modules left
 // out, and reads them from `MapJrWorker`, the global of this file (see build.mjs).
 export {EngineTransform} from './geo/engine-transform.ts';
-export {EXTENT, TILE_SIZE, Transform, clamp, demLevel, keepSize, lodZoom, latFromMerc, lngFromMerc, mercX, mercY, flats, projectionOf, projections, touches} from './geo/geo.ts';
+export {EXTENT, TILE_SIZE, Transform, clamp, demLevel, keepSize, latFromMerc, lngFromMerc, mercX, mercY, flats, projectionOf, projections, touches} from './geo/geo.ts';
+export {lodZoom} from './geo/tile-cover.ts';
 export {SHADERS, VS_COMMON, FS_CLIP_SCREEN, TERRAIN_GLSL, lightOnMap, screenToTile, skyValues} from './engine/gl.ts';
 export {CollisionGrid, FULL_CLIP, boxAround, eastAngle, columnSteps, flatSize, groundSteps, liftOf, lineCircles, padBy, perspective, placeLabels, quadBox, renderItems, stretchAt} from './labels/placement.ts';
 export {symbolSrc} from './labels/symbol-src.ts';

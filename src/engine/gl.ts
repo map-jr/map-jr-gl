@@ -1524,27 +1524,32 @@ export class GLRenderer {
     private circleOrder(L: CompiledLayer, items: RenderItem<GLTile>[]): [number, [number, number]][] | null {
         const of = items.map(it => it.tile.uid).join(), kept = this.circleOrders.get(L);
         if (kept?.of === of) return kept.steps;
-        let steps: [number, [number, number], number][] = [];
-        if (items.some(it => it.tile.batches[L.id]?.runs)) items.forEach((it, n) => {
-            // (A tile that was built before the layer got its keys is one run, until it is built again.)
-            const b = it.tile.batches[L.id], runs = b ? b.runs ?? [b.count, 0] : [];
-            for (let i = 0, from = 0; i < runs.length; from = runs[i], i += 2) steps.push([n, [from, runs[i]], runs[i + 1]]);
-        });
-        // (The sort is stable: circles with one key have the order of the tiles.)
-        steps.sort((a, b) => a[2] - b[2]);
-        const joined = () => {
-            const out: typeof steps = [];
-            for (const s of steps) { const last = out[out.length - 1]; if (last?.[0] === s[0] && last[1][1] === s[1][0]) last[1][1] = s[1][1]; else out.push([s[0], [...s[1]], s[2]]); }
-            return out;
+        // (A tile that was built before the layer got its keys is one run, until it is built again.)
+        const runs = items.map(it => { const b = it.tile.batches[L.id]; return b ? b.runs ?? [b.count, 0] : []; });
+        // The runs of a tile are in the order of their keys, so a merge gives the order of all: circles with one key have the
+        // order of the tiles. Each step is a draw call. `band` runs with neighboring keys are drawn together, tile by tile,
+        // and the merge stops when it has more than MAX_STEPS steps.
+        const merge = (band: number) => {
+            const steps: [number, [number, number]][] = [], at = runs.map(() => 0), drawn = runs.map(() => 0);
+            for (let next = 0; next >= 0 && steps.length <= MAX_STEPS;) {
+                for (let j = 0; j < band && next >= 0; j++) {
+                    next = -1;
+                    for (let n = 0, key = 0; n < runs.length; n++) if (at[n] < runs[n].length && (next < 0 || runs[n][at[n] + 1] < key)) key = runs[next = n][at[n] + 1];
+                    if (next >= 0) at[next] += 2;
+                }
+                for (let n = 0; n < runs.length; n++) {
+                    const last = steps[steps.length - 1], to = at[n] ? runs[n][at[n] - 2] : 0;
+                    if (to > drawn[n]) { if (last?.[0] === n) last[1][1] = to; else steps.push([n, [drawn[n], to]]); drawn[n] = to; }
+                }
+            }
+            return steps;
         };
-        // (Each step is a draw call. With more than MAX_STEPS, neighboring keys are drawn together, tile by tile.)
-        const all = joined();
-        if (all.length > MAX_STEPS) {
-            const band = Math.ceil(steps.length * items.length / MAX_STEPS), at = new Map(steps.map((s, i) => [s, Math.floor(i / band)]));
-            steps.sort((a, b) => at.get(a)! - at.get(b)! || a[0] - b[0] || a[1][0] - b[1][0]);
-            steps = joined();
-        } else steps = all;
-        const order = steps.length ? steps as unknown as [number, [number, number]][] : null;
+        let order: [number, [number, number]][] | null = null;
+        if (items.some(it => it.tile.batches[L.id]?.runs)) {
+            order = merge(1);
+            if (order.length > MAX_STEPS) order = merge(Math.ceil(runs.reduce((n, r) => n + r.length / 2, 0) * items.length / MAX_STEPS));
+            if (!order.length) order = null;
+        }
         this.circleOrders.set(L, {of, steps: order});
         return order;
     }
