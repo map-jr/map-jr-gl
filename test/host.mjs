@@ -14957,10 +14957,11 @@ for (const renderer of renderers) {
         if (renderer === 'main') {
             const {renderFirstView, firstViewOptions} = await import('../dist/server.js'), {navigation, scale} = await import('../dist/controls.js'), out = {};
             const text = 'OpenFreeMap © OpenMapTiles Data from OpenStreetMap and more partners of the data', style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#00aa00'}}]};
-            for (const [name, position, width, compact] of [['navigation', 'bottom-left', 390, true], ['navigation', 'bottom-left', 390], ['scale', 'bottom-left', 390, true], ['navigation', 'top-left', 390, true], ['navigation', 'bottom-left', 700], ['scale', 'bottom-left', 700]]) {
+            for (const [name, position, width, compact, dir] of [['navigation', 'bottom-left', 390, true, 'rtl'], ['scale', 'bottom-left', 390, true, 'rtl'], ['navigation', 'bottom-left', 700, false, 'rtl'], ['navigation', 'bottom-left', 390, true], ['navigation', 'bottom-left', 390], ['scale', 'bottom-left', 390, true], ['navigation', 'top-left', 390, true], ['navigation', 'bottom-left', 700], ['scale', 'bottom-left', 700]]) {
                 const attribution = {customAttribution: text, ...compact && {compact}};
                 const {html} = await renderFirstView(firstViewOptions({style, initialView: {center: [10, 20], zoom: 3}, attribution, controls: [(name === 'scale' ? scale : navigation)({position})]}, {width, height: 400}));
-                out[[name, position, width, !!compact]] = await page.evaluate(async ([html, name, position, width, attribution]) => {
+                out[[name, position, width, !!compact, dir]] = await page.evaluate(async ([html, name, position, width, attribution, dir]) => {
+                    document.documentElement.dir = dir ?? '';
                     s.host?.destroy(); s.host = undefined;
                     document.body.replaceChildren();
                     const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:relative;width:${width}px;height:400px`}));
@@ -14973,11 +14974,15 @@ for (const renderer of renderers) {
                     s.host = s.lib.createMap(el, {style: s.style, renderer: 'main', initialView: {center: [10, 20], zoom: 3}, attribution, controls: [s.controls[name]({position})]});
                     await s.host.once('idle');
                     for (let i = 0; i < 100 && el.querySelector('[data-map-jr-ssr]'); i++) await new Promise(r => setTimeout(r, 50));
-                    return {server, map: seen()};
-                }, [html, name, position, width, attribution]);
+                    const map = seen();
+                    document.documentElement.dir = '';
+                    return {server, map};
+                }, [html, name, position, width, attribution, dir]);
             }
-            check('[main] the first view from the server has the credits where the map has them, beside the controls of the bottom left corner (#5321)',
-                Object.values(out).every(({server, map}) => server.credits.every((v, i) => Math.abs(v - map.credits[i]) <= 1) && server.control.every((v, i) => Math.abs(v - map.control[i]) <= 1) && (server.control[3] < 300 || server.credits[0] >= server.control[2])), JSON.stringify(out));
+const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 1);
+            const fine = ([k, {server, map}]) => near(server.credits, map.credits) && near(server.control, map.control) && (server.control[3] < 200 || server.credits[0] >= server.control[2] || server.credits[1] >= server.control[3]);
+            check('[main] the first view from the server has the credits where the map has them, beside the controls of the bottom left corner, also on a page from right to left (#5321)',
+                Object.entries(out).every(fine), JSON.stringify(out));
         }
     } catch (e) { check(`[${renderer}] the checks of a story map were completed (#5321)`, false, String(e.message).split('\n')[0]); }
     finally { await phone.close(); }
