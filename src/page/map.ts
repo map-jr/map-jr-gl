@@ -3836,7 +3836,12 @@ export class Map {
                 if (p) up(new PointerEvent('pointercancel', {pointerId: id, pointerType: 'touch', clientX: (p.x + c.clientLeft) * sx + r.left, clientY: (p.y + c.clientTop) * sy + r.top}));
             }
         };
-        for (const type of ['touchstart', 'touchend', 'touchcancel'] as const) listen(type, count, {passive: true});
+        // Safari on iOS selects the nearest text of the page when the finger of a second tap stays down, also with
+        // `user-select: none` on the map (#5503). Where a tap and slide zooms, the map cancels the default of that touch.
+        // (`pointerdown` comes first and sets `tapDrag`. A canvas on which one finger scrolls the page has another `touch-action`.)
+        const press = (e: TouchEvent) => { if (tapDrag && this.touchZoomRotate.isEnabled() && el.style.touchAction === 'none' && e.cancelable) e.preventDefault(); count(e); };
+        listen('touchstart', press, {passive: false});
+        for (const type of ['touchend', 'touchcancel'] as const) listen(type, count, {passive: true});
         this.inputCleanup.push(() => clearTimeout(recount));
         const blur = () => { for (const id of [...pointers.keys()]) up({pointerId: id, type: 'blur'} as PointerEvent); };
         window.addEventListener('blur', blur);
