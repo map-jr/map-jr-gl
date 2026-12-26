@@ -3234,6 +3234,33 @@ for (const renderer of renderers) {
         check(`[${renderer}] a PMTiles archive on a server that ignores Range gives the error E277 to onError, not a TypeError (#2863)`,
             noRange.some(e => /E277 PMTiles .*t2863\/a\.pmtiles\?\w+: .*\(70 MB\)/.test(e.message) && e.sourceId === 'pm') && !noRange.some(e => /TypeError|is not a function/.test(e.message)) && !errors.length, JSON.stringify({noRange, ranges: ranges2863.slice(0, 4), errors}));
         await page.unroute(/\/t2863\//);
+        // 3c-2. 20 parallel calls of the standalone querySource on one PMTiles archive make one request for the header and one
+        // for the leaf directory, and one for each tile. A later call asks for its tile only (#5509).
+        const pm5509 = (() => { // The header, a root directory that points to one leaf directory, the leaf directory (the tiles of zoom 0 and 1), and the tile
+            const tile = readFileSync(new URL('./fixtures/14-4823-6160.pbf', import.meta.url)), size = [tile.length & 127 | 128, tile.length >> 7 & 127 | 128, tile.length >> 14];
+            const leaf = [5, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, ...[1, 2, 3, 4, 5].flatMap(() => size), 1, 1, 1, 1, 1], dir = [1, 0, 0, leaf.length, 1];
+            const file = Buffer.alloc(20000 + tile.length), v = new DataView(file.buffer, file.byteOffset, file.length);
+            file.write('PMTiles'); file[7] = 3;
+            for (const [at, n] of [[8, 127], [16, dir.length], [40, 17000], [56, 20000]]) v.setUint32(at, n, true);
+            file.set([1, 1, 1, 0, 1], 97); file.set(dir, 127); file.set(leaf, 17000); file.set(tile, 20000);
+            return file;
+        })();
+        const ranges5509 = [];
+        await page.route(/\/t5509\//, async r => {
+            const [, from, to] = /bytes=(\d+)-(\d+)/.exec(r.request().headers().range).map(Number);
+            ranges5509.push(from);
+            await new Promise(done => setTimeout(done, 30));
+            await r.fulfill({status: 206, contentType: 'application/octet-stream', headers: {etag: '"a"', 'content-range': `bytes ${from}-${Math.min(to, pm5509.length - 1)}/${pm5509.length}`}, body: pm5509.subarray(from, to + 1)});
+        });
+        const shared5509 = await page.evaluate(async renderer => {
+            const ask = i => window.t.lib.querySource({url: `pmtiles:///t5509/a.pmtiles?${renderer}`}, {z: 1, x: i & 1, y: i >> 1 & 1}, {sourceLayers: ['water']});
+            const all = await Promise.all(Array.from({length: 20}, (_, i) => ask(i)));
+            return {found: all.map(fs => fs.length), later: (await ask(0)).length};
+        }, renderer).catch(e => ({message: String(e)}));
+        const asked5509 = from => ranges5509.filter(n => n === from).length;
+        check(`[${renderer}] 20 parallel calls of querySource read the header and the directory of a PMTiles archive once (#5509)`,
+            shared5509.found?.every(n => n > 0) && shared5509.later > 0 && asked5509(0) === 1 && asked5509(17000) === 1 && asked5509(20000) === 21, JSON.stringify({shared5509, header: asked5509(0), directory: asked5509(17000), tile: asked5509(20000)}));
+        await page.unroute(/\/t5509\//);
 
         // 3d. Two maps with one `extend` object whose source has its data at a URL: both load it.
         const sharedExtend = await page.evaluate(async () => {

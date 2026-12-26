@@ -172,6 +172,9 @@ console.log(
 A feature with an id is in the result once. With `geometry: true`, the result has a feature for each tile that contains
 a part of it. Show the `attribution` of the result next to the data.
 
+Calls on one PMTiles archive share its directories for a minute. Pass the same `fetch` function to each call, because
+calls with another `fetch` or other headers read them again.
+
 ### `StandaloneSourceOptions`
 
 <!-- ref:StandaloneSourceOptions:start -->
