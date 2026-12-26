@@ -360,7 +360,8 @@ export default async function besideMapLibre({page, mode}) {
             const p = m.project([15, 10]);
             return [m.getZoom(), Math.round(p.x - at.x), Math.round(p.y - at.y)];
         });
-        check(`[${mode}] maplibre-compat: setMaxZoom() during a zoom around a place keeps the place under its pixel (#5321)`, same(r, r.maplibre.join() === '6,0,0'), JSON.stringify(r));
+        // (On a busy machine MapLibre GL JS can end with the place off its pixel, when the limit comes between two frames of its move, so only its zoom counts.)
+        check(`[${mode}] maplibre-compat: setMaxZoom() during a zoom around a place keeps the place under its pixel (#5321)`, Object.entries(r).every(([lib, v]) => v[0] === 6 && (lib === 'maplibre' || !v[1] && !v[2])), JSON.stringify(r));
     }
     // #5321: `padding: null` of fitBounds() is no padding.
     {
@@ -382,5 +383,60 @@ export default async function besideMapLibre({page, mode}) {
             return out;
         });
         check(`[${mode}] maplibre-compat: isZooming() and isRotating() are false in each end event of an animation (#5321)`, same(r, r.maplibre.length === 4), JSON.stringify(r));
+    }
+
+    // #5534: moveLayer() with a `beforeId` that the style does not have, or with the layer itself, keeps the order.
+    {
+        const r = await beside(page, mode, async ({ready, wait}) => {
+            const m = await ready(), out = [], order = () => m.getLayersOrder().join();
+            let errors = 0;
+            m.on('error', () => errors++);
+            for (const id of ['a', 'b', 'c']) m.addLayer({id, type: 'background', paint: {'background-opacity': 0}});
+            for (const args of [['c', 'nope'], ['b', 'b'], ['nope'], ['a', 'c'], ['c', 'a'], ['b'], ['bg', 'b']]) { m.moveLayer(...args); await wait(20); out.push([args.join(), order(), errors]); }
+            return out;
+        });
+        check(`[${mode}] maplibre-compat: moveLayer() with an unknown beforeId, or its own id, keeps the layer (#5534)`, same(r, r.maplibre[1]?.[1] === 'bg,a,b,c' && r.maplibre[1][2] === 1), JSON.stringify(r));
+    }
+
+    // #5536: a map whose camera nobody has set takes the camera of the next style.
+    {
+        const r = await beside(page, mode, async ({ready, wait}) => {
+            const out = {}, layers = [{id: 'bg', type: 'background', paint: {'background-color': '#ccc'}}], empty = {version: 8, sources: {}, layers};
+            const second = {...empty, layers: [{...layers[0], id: 'other'}], center: [30, 20], zoom: 3, bearing: 30, pitch: 40}, none = {center: undefined, zoom: undefined, style: empty};
+            const cases = {
+                diff: [none], noDiff: [none, , {diff: false}], options: [{...none, center: [5, 5], zoom: 2}], zoomOption: [{...none, zoom: 1}],
+                call: [none, m => m.jumpTo({center: [5, 5], zoom: 2})], bearingCall: [none, m => m.setBearing(20)], firstStyle: [{...none, style: {...empty, center: [8, 8], zoom: 2}}],
+            };
+            for (const name in cases) {
+                const [options, before, how] = cases[name], m = await ready(options), at = () => [m.getCenter().lng, m.getCenter().lat, m.getZoom(), m.getBearing(), m.getPitch()].map(v => +v.toFixed(3) + 0).join();
+                before?.(m);
+                const loaded = new Promise(r => m.once('style.load', () => r(at())));
+                m.setStyle(second, how);
+                const first = await loaded;
+                // A third style does not move the map again.
+                const again = new Promise(r => m.once('style.load', r));
+                m.setStyle({...empty, center: [-50, 0], zoom: 5}); await again; await wait(100);
+                out[name] = [first, at()];
+            }
+            return out;
+        });
+        check(`[${mode}] maplibre-compat: setStyle() takes the camera of the new style while nothing has set the camera (#5536)`, same(r, r.maplibre.diff?.join('|') === '30,20,3,30,40|30,20,3,30,40'), JSON.stringify(r));
+    }
+
+    // #5544: of two features with one id in `add` of updateData(), the last one counts.
+    {
+        const r = await beside(page, mode, async ({ready}) => {
+            const m = await ready(), out = [], dot = (v, x, n) => ({type: 'Feature', id: v, properties: {v, n}, geometry: {type: 'Point', coordinates: [x, 0]}});
+            for (const promoteId of [undefined, 'v']) {
+                const id = `s${promoteId}`, source = {type: 'geojson', data: {type: 'FeatureCollection', features: [dot(1, -15, 'a'), dot(2, -10, 'b')]}, ...promoteId && {promoteId}};
+                m.addSource(id, source); m.addLayer({id, type: 'circle', source: id, paint: {'circle-radius': 5}});
+                await new Promise(r => m.once('idle', r));
+                m.getSource(id).updateData({add: [dot(7, 0, 'c'), dot(8, 5, 'd'), dot(7, 10, 'e')]});
+                await new Promise(r => m.once('idle', r));
+                out.push(m.queryRenderedFeatures({layers: [id]}).map(f => [f.properties.n, f.id].join()).sort().join(' '));
+            }
+            return out;
+        });
+        check(`[${mode}] maplibre-compat: updateData() with one id twice in add keeps the last feature (#5544)`, same(r, r.maplibre[0] === 'a,1 b,2 d,8 e,7'), JSON.stringify(r));
     }
 }

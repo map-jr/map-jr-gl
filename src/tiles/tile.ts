@@ -278,7 +278,7 @@ const WHITE: RGBA = [1, 1, 1, 1];
 
 /** A decoded tile: named layers of features. Vector tiles and sliced GeoJSON both take this shape. */
 export type TileLayers = Record<string, {features: TileFeature[]}>;
-export interface TileFeature extends Feature { /** See `SlicedFeature`. */ index?: number; geometry(extent: number, coords: number[], ringEnds: number[]): number; /** A polygon of a feature of a source with `geometrySeed`: the feature, and the seed of the polygon (see `seedParts` in `buildTile`). */ whole?: TileFeature; seed?: number;
+export interface TileFeature extends Feature { /** See `SlicedFeature`. */ index?: number; geometry(extent: number, coords: number[], ringEnds: number[]): number; /** A polygon of a feature of a source with `geometrySeed`: the feature, and the seed of the polygon (see `seedParts` in round-corners.ts). */ whole?: TileFeature; seed?: number;
     /** A polygon that the edge of the tile cut: the points of the whole building in the units of this tile, for the frame of its roof shape (see `roof` of roof-shapes.ts), when the tile knows them. */
     outline?: () => number[] | undefined;
     /** A line or a point of a GeoJSON source with `heightMode`: the height of each point of `geometry` in meters. */
@@ -333,20 +333,8 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
     const seeded = new Map<TileFeature, TileFeature[]>(), seedKey = seed && JSON.stringify(seed.name);
     const seedParts = (f: TileFeature): TileFeature[] => {
         let parts = seeded.get(f);
-        if (parts) return parts;
-        seeded.set(f, parts = []);
-        const g = geometry(f), c = g.coords, properties = {...f.properties};
-        let part: Geometry | undefined;
-        // (Each ring of a point or a line is a part. An outer ring turns as the first ring of the feature does, and the rings after it that turn the other way are its holes: see `eachPolygon`.)
-        for (let r = g.r0, start = g.p0, outer = 0; r < g.r1; start = g.ringEnds[r++]) {
-            const end = g.ringEnds[r], sign = f.type === 3 ? Math.sign(ringArea(c as any, start, end)) : 1;
-            if (sign && sign === (outer ||= sign)) {
-                geomCache.set(parts[parts.push({type: f.type, id: f.id, index: f.index, properties, whole: f, seed: ringSeed(c, start, end, seed!.at, f.type === 2), geometry: () => 0}) - 1], part = {coords: [], ringEnds: [], p0: 0, r0: 0, r1: 0});
-            }
-            if (!part) continue;
-            for (let i = start * 2; i < end * 2; i++) part.coords.push(c[i]);
-            part.r1 = part.ringEnds.push(part.coords.length / 2);
-        }
+        // (Without the code, the features have no seed.)
+        if (!parts) seeded.set(f, parts = corners.code?.seedParts(f, geometry(f), seed!.at, geomCache, ringArea) ?? [f]);
         return parts;
     };
     const seedOf = (f: TileFeature) => { if (f.whole) f.properties[seed!.name] = f.seed; };
@@ -400,7 +388,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
 
         if (L.type === 'symbol') {
             const labels: LabelSrc[] = [], keys: number[] = [], sorted = p.sortKey.dd || p.sortKey.eval(zl) !== 0;
-            type Piece = {base: any; /** What the labels have behind them: `base`, or the values of the feature in front of those of the layer (see `alikeBehind`). */ behind: object; ring: number[]; type: number; along: boolean | 'center'; spacing: number; key: number; sizeMax: number; /** The larger `text-size` at `zl` and at `zl1` (see `window`). */ wide: number};
+            type Piece = {base: any; /** What the labels have behind them: `base`, or the values of the feature in front of those of the layer (see `alikeBehind`). */ behind: object; ring: number[]; /** The rings of a polygon with a label at a point: the outer one and its holes. */ ends: number[]; type: number; along: boolean | 'center'; spacing: number; key: number; sizeMax: number; /** The larger `text-size` at `zl` and at `zl1` (see `window`). */ wide: number};
             const pieces: Piece[] = [];
             // (The icons of `IconBatch`. The layer gives them one anchor, offset, alignment and color, and no order.)
             // (`symbol-height-offset` and `symbol-height-anchor` at a point: see `LabelSrc.lift`.)
@@ -440,13 +428,19 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                     let start = g.p0, outer = 0;
                     for (let r = g.r0; r < g.r1; r++) {
                         const end = g.ringEnds[r];
+                        const ring = g.coords.slice(start * 2, end * 2);
                         // A point label of a polygon sits in each outer ring and in no hole, so a MultiPolygon gets one label for each
                         // polygon, as in MapLibre GL JS (`classifyRings`; the first ring of area other than 0 sets the turn of an outer ring; #3647).
-                        if (f.type === 3 && !along) { const sign = Math.sign(ringArea(g.coords, start, end)); if (!sign || sign !== (outer ||= sign)) { start = end; continue; } }
-                        const ring = g.coords.slice(start * 2, end * 2);
+                        // The holes after an outer ring go to its label (see `pole`).
+                        if (f.type === 3 && !along) {
+                            const sign = Math.sign(ringArea(g.coords, start, end));
+                            start = end;
+                            if (sign !== (outer ||= sign)) { if (sign) { const {ring: all, ends} = pieces[pieces.length - 1]; for (const v of ring) all.push(v); ends.push(all.length / 2); } continue; }
+                            if (!sign) continue;
+                        }
                         // A ring of a polygon comes without its closing edge. As in MapLibre GL JS, a label along it follows the whole ring (#3091).
                         if (f.type === 3 && along && ring.length > 2 && (ring[0] !== ring[ring.length - 2] || ring[1] !== ring[ring.length - 1])) ring.push(ring[0], ring[1]);
-                        const piece: Piece = {base, behind: base, ring, type: f.type, along: along && (placement === 'line' || 'center'), spacing, key, sizeMax, wide};
+                        const piece: Piece = {base, behind: base, ring, ends: [ring.length / 2], type: f.type, along: along && (placement === 'line' || 'center'), spacing, key, sizeMax, wide};
                         pieces.push(piece);
                         // (Lines with the same text that meet end to end are joined when the labels are placed: see `squareLines`.)
                         start = end;
@@ -454,7 +448,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 }
             }
             if (pieces.length > 1) alikeBehind(pieces);
-            for (const {base, behind, ring, type, along, spacing, key, sizeMax, wide} of pieces) {
+            for (const {base, behind, ring, ends, type, along, spacing, key, sizeMax, wide} of pieces) {
                 // (As in MapLibre GL JS, a point has no anchor along a line: `line` and `line-center` place nothing at it.)
                 if (!ring.length || along && type === 1) continue;
                 const text = base.text;
@@ -474,8 +468,8 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                     if (sorted) keys.push(label.key = key);
                     continue;
                 }
-                // (The path of text along the line keeps `1 / ov` of a unit in an over-zoomed tile, as `lineLabels` does.)
-                for (const a of anchors(ring, 0, ring.length / 2, type, !!along, window, along ? [] : null, ov)) {
+                // (An icon alone at the middle of a line, `line-center`. A point label of a line sits at its first point, as in MapLibre GL JS.)
+                for (const a of along ? anchors(ring, 0) : [type === 3 ? pole(ring, ends, 8 / slices) : ring]) {
                     if (a[0] < 0 || a[0] >= EXTENT || a[1] < 0 || a[1] >= EXTENT) continue;
                     // Everything a feature's labels have in common lives on a shared object behind each label, so a
                     // road with twenty anchors does not carry twenty copies of its text, colors and fonts.
@@ -486,8 +480,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                         iconName.push(n); iconPos.push(a[0], a[1]); iconRotate.push(ic.rotate * Math.PI / 180); iconSize.push(ic.size, ic.size1); iconAlpha.push(ic.opacity); iconAt.push(base.at);
                         continue;
                     }
-                    const label: LabelSrc = Object.assign(Object.create(behind), {x: a[0], y: a[1], angle: along ? a[2] : null, len: a[3]});
-                    if (a.length > 4) { label.pathIndex = a[4]; label.path = a.slice(5); }
+                    const label: LabelSrc = Object.assign(Object.create(behind), {x: a[0], y: a[1], angle: along ? a[2] : null, len: along ? a[3] : 0});
                     labels.push(label);
                     if (sorted) keys.push(label.key = key);
                 }
@@ -575,7 +568,8 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             // (The heights of the points of a line or a circle, once a feature has them: see `Geom.heights`.)
             let hts: number[] | null = null;
             // A line with a gradient takes its color from the ramp, so only the opacity of each feature counts (see `tessellateLine`).
-            const ramp = line && !!L.ramp, ddColor = ramp ? p.opacity.dd : p.color.dd || p.opacity.dd;
+            // (So does a line with a `line-pattern`, whose image has its own colors (#5538). `progress` is for a gradient alone.)
+            const ramp = line && !!(L.ramp || names || p.pattern.eval(zs)), ddColor = ramp ? p.opacity.dd : p.color.dd || p.opacity.dd;
             // A fill-pattern that is not a distance field ignores fill-color, so it needs the opacity of each feature alone (see `Batch.opacity`).
             const ddOpacity = L.type === 'fill' && ddColor && !!(names || p.pattern.zoom || p.pattern.eval(zs)), opacity: number[] = [];
             const ddEdge = L.type === 'fill' && (p.outline.dd || L.outlined && p.opacity.dd && p.outline.eval(zs)[3] > 0), edge: number[] = [];
@@ -602,7 +596,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             const ddRoof = extrude && !!L.roofed && p.roof.dd, roofColors: number[] = [];
             let grows = false;
             const most = [0, 0, 0];
-            const progress: number[] | null = ramp ? [] : null, caps: number[] | null = line && p.cap.dd ? [] : null, joins: number[] | null = line && p.join.dd ? [] : null;
+            const progress: number[] | null = line && L.ramp ? [] : null, caps: number[] | null = line && p.cap.dd ? [] : null, joins: number[] | null = line && p.join.dd ? [] : null;
             const scalarProp = line ? p.width : heat ? p.weight : L.type === 'circle' ? p.radius : null;
             // fill-extrusion-rounded-corner-distance and fill-rounded-corner-distance, in units of the tile.
             const round = (extrude || L.type === 'fill') && corners.code && geo.tile ? corners.code.units(p.round.eval(zs), geo.tile) : 0;
@@ -735,37 +729,77 @@ export function hypot(x: number, y: number) {
 }
 
 /**
- * Yields [x, y, angle, length, (anchor index in path, ...path)] label anchors for one ring. `ds` has the distances along
- * a line of its anchors: empty for the middle of the line, and null for a label that is not along the line. The points
+ * The point [x, y] of the label of a polygon, by the method of `findPoleOfInaccessibility` of MapLibre GL JS: the point that is
+ * farthest from the rings, to `precision` tile units, or the centroid of the outer ring when it is inside and as good to
+ * `precision` (#5533). `ends` has the end of each ring of `c`: the outer ring, then the holes. The squares of the search are in the
+ * order of the queue there (`tinyqueue`), because a symmetrical polygon has several such points.
+ */
+export function pole(c: number[], ends: number[], precision: number): number[] {
+    let a = 0, cx = 0, cy = 0;
+    for (let i = 0, j = ends[0] - 1; i < ends[0]; j = i++) {
+        const x = c[i * 2], y = c[i * 2 + 1], u = c[j * 2], v = c[j * 2 + 1], k = x * v - u * y;
+        a += k * 3; cx += (x + u) * k; cy += (y + v) * k;
+    }
+    const queue: number[][] = [], [x0, y0, x1, y1] = boxOf(c, 0, ends[0]);
+    /** Puts the square around (x, y) into the queue: its center, its half side, the distance of its center from the rings (below 0 outside), and the greatest distance that a point of it can have. */
+    const push = (x: number, y: number, h: number) => {
+        let inside = -1, d = Infinity, i = 0, k = queue.length;
+        for (const end of ends) for (let j = end - 1; i < end; j = i++) {
+            const ax = c[i * 2], ay = c[i * 2 + 1], w = c[j * 2] - ax, v = c[j * 2 + 1] - ay;
+            if (ay > y !== c[j * 2 + 1] > y && x < w * (y - ay) / v + ax) inside = -inside;
+            const l = w * w + v * v, m = (x - ax) * w + (y - ay) * v, t = m > 0 ? m < l ? m / l : 1 : 0, dx = w * t + ax - x, dy = v * t + ay - y, e = dx * dx + dy * dy;
+            if (e < d) d = e;
+        }
+        d = Math.sqrt(d) * inside;
+        const max = d + h * Math.SQRT2;
+        for (let up; k && queue[up = k - 1 >> 1][4] < max; k = up) queue[k] = queue[up];
+        return queue[k] = [x, y, h, d, max];
+    };
+    const middle = push(cx / a, cy / a, 0), side = Math.min(x1 - x0, y1 - y0);
+    let best = middle;
+    const good = (d: number) => middle[3] > 0 && d - middle[3] <= precision;
+    queue.pop();
+    // (No point is farther from the rings than half the smaller side of the box: most convex polygons need no search. Tiles come from
+    // other parties: about 256 squares at the start, and an end to the search of a polygon with very many points.)
+    const step = Math.max(side, (x1 - x0 + y1 - y0) / 256);
+    if (!good(side / 2)) for (let x = x0; x < x1; x += step) for (let y = y0; y < y1; y += step) push(x + step / 2, y + step / 2, step / 2);
+    for (let left = 5e6 / c.length; queue.length && left > 0; left--) {
+        const [x, y, half, d, max] = queue[0], last = queue.pop()!, h = half / 2;
+        if (d > best[3] || !best[3]) best = [x, y, h, d];
+        const n = queue.length;
+        for (let k = 0, b; k < n; k = b) {
+            b = k * 2 + 1;
+            if (b + 1 < n && queue[b + 1][4] > queue[b][4]) b++;
+            if (b >= n || queue[b][4] <= last[4]) { queue[k] = last; break; }
+            queue[k] = queue[b];
+        }
+        if (max - best[3] > precision) for (const v of [-h, h]) for (const u of [-h, h]) push(x + u, y + v, h);
+    }
+    return good(best[3]) ? middle : best;
+}
+
+/**
+ * Yields [x, y, angle, length, (anchor index in path, ...path)] label anchors for one line. `ds` has the distances along
+ * the line of its anchors: none or an empty list for the middle of the line. The points
  * of the path are rounded to `1 / grid` of a tile unit: an over-zoomed tile keeps the precision of the deeper tile that
  * MapLibre GL JS makes of it, or a gentle slope becomes flat steps.
  */
-export function anchors(c: number[], start: number, end: number, type: number, along: boolean, window: number, ds: number[] | null, grid = 1): number[][] {
-    // (A point label of a line sits at the first point of each line, as in MapLibre GL JS.)
-    if (type === 1 || type === 2 && !along) return [[c[start * 2], c[start * 2 + 1], 0, 0]];
-    if (type === 3 && !along) {
-        let a = 0, cx = 0, cy = 0;
-        for (let i = start, j = end - 1; i < end; j = i++) {
-            const x0 = c[j * 2], y0 = c[j * 2 + 1], x1 = c[i * 2], y1 = c[i * 2 + 1], k = x0 * y1 - x1 * y0;
-            a += k; cx += (x0 + x1) * k; cy += (y0 + y1) * k;
-        }
-        return a ? [[cx / (3 * a), cy / (3 * a), 0, 0]] : [];
-    }
+export function anchors(c: number[], window: number, ds?: number[], grid = 1): number[][] {
     // (The distance along the line at each point, so that a place on a long line is found by a binary search.)
     const run = [0];
-    for (let i = start + 1; i < end; i++) run.push(run[run.length - 1] + hypot(c[i * 2] - c[i * 2 - 2], c[i * 2 + 1] - c[i * 2 - 1]));
+    for (let i = 1; i < c.length / 2; i++) run.push(run[run.length - 1] + hypot(c[i * 2] - c[i * 2 - 2], c[i * 2 + 1] - c[i * 2 - 1]));
     const len = run[run.length - 1];
     if (!len) return [];
-    /** The first point (index from `start`, at least 1) at or past the distance `d`. */
+    /** The first point (at least 1) at or past the distance `d`. */
     const after = (d: number) => {
         let lo = 1, hi = run.length - 1;
         while (lo < hi) { const m = (lo + hi) >> 1; if (run[m] < d) lo = m + 1; else hi = m; }
         return lo;
     };
     const at = (d: number): [number, number] => {
-        const k = after(d), i = start + k, seg = run[k] - run[k - 1];
+        const i = after(d), seg = run[i] - run[i - 1];
         if (d > len || !seg) return [c[i * 2], c[i * 2 + 1]];
-        const t = (d - run[k - 1]) / seg;
+        const t = (d - run[i - 1]) / seg;
         return [c[i * 2 - 2] + (c[i * 2] - c[i * 2 - 2]) * t, c[i * 2 - 1] + (c[i * 2 + 1] - c[i * 2 - 1]) * t];
     };
     // (An empty list of distances stands for the middle of the line, for `line-center`.)
@@ -775,7 +809,7 @@ export function anchors(c: number[], start: number, end: number, type: number, a
         const span = Math.min(d, len - d, 250);
         const [x, y] = at(d), [ax, ay] = at(d - span), [bx, by] = at(d + span);
         const anchor = [x, y, Math.atan2(by - ay, bx - ax), len];
-        if (along && window > 0) {
+        if (window > 0) {
             // The stretch of line around the anchor, for text that follows the curve: its points, then the index of the anchor among them.
             // (Not `Math.max(0, d - window)`: JavaScriptCore compiles that for whole numbers when most anchors are near the
             // start of their line, and throws the code away at each fraction, again and again (#3488).)
@@ -783,7 +817,7 @@ export function anchors(c: number[], start: number, end: number, type: number, a
             let index = -1;
             for (let k = Math.max(1, after(d0) - 1); k < run.length && run[k - 1] < d1; k++) {
                 if (index < 0 && d <= run[k] && d >= run[k - 1]) { index = path.length / 2; path.push(x, y); }
-                if (run[k] > d0 && run[k] < d1 && run[k] !== d) path.push(c[(start + k) * 2], c[(start + k) * 2 + 1]);
+                if (run[k] > d0 && run[k] < d1 && run[k] !== d) path.push(c[k * 2], c[k * 2 + 1]);
             }
             if (index < 0) { index = path.length / 2; path.push(x, y); }
             path.push(...at(d1));
@@ -794,50 +828,11 @@ export function anchors(c: number[], start: number, end: number, type: number, a
     return out;
 }
 
-/**
- * The seed of a polygon, a line or a point, for `geometrySeed` of a vector source (#2967, #2989): a whole number from
- * 0 to 2^32 - 1 that is the same for the polygon in each tile that shows it, and at each zoom that shows the same
- * tile. `c` has the points of the outer ring (or of the line, or the point) from `start` to `end`, in tile units, and
- * `at` is the tile (zoom, x and y). A point is its place alone, so that a point in the buffer of a tile has the seed
- * that it has in its own tile. A line (`line`) follows the rules below with one change, because a wide line in the
- * buffer of a tile is drawn into the tile: a line with a point closer to an edge than 1/64 of the tile, on either side
- * of it, counts only its points in that band, also when the line lies within the tile, because the next tile has only
- * those. Only the first such edge counts, left or right before top or bottom, so the pieces of a line near a corner
- * can differ.
- *
- * The seed is made from the place in the world of the smallest point of the ring (by x, then y). A polygon that lies
- * within the tile is whole in the tile, and its largest point goes into the seed too, so that two polygons that share
- * a corner differ. A polygon that reaches past an edge of the tile can be clipped at the buffer of the tile, and the
- * next tile has another piece of it. Both tiles have the points that are closer to that edge than 1/64 of the tile
- * when the buffer of the tiles is at least that wide (64 of 4096 units, as in OpenMapTiles), so only those points
- * count. Without such a point (a long wall crosses the edge), all points count, and the pieces can differ. They can
- * also differ with a narrower buffer, and for a polygon that reaches past two opposite edges of a tile. The place is
- * taken modulo the width of the world, so the tiles on both sides of the antimeridian agree.
- */
-export function ringSeed(c: ArrayLike<number>, start: number, end: number, at: number[], line?: boolean): number {
+/** The box around the points `s` to `e` of `c`: the least x and y, then the greatest. */
+export function boxOf(c: ArrayLike<number>, s = 0, e = c.length / 2): number[] {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (let i = start; i < end; i++) { const x = c[i * 2], y = c[i * 2 + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-    // (A line counts the band on each side of an edge, and only one edge: see above.)
-    const b = line ? EXTENT / 64 : 0, ex = x0 < b ? 0 : x1 > EXTENT - b ? EXTENT : NaN, ey = line && ex === ex ? NaN : y0 < b ? 0 : y1 > EXTENT - b ? EXTENT : NaN;
-    const both = line || ex !== ex && ey !== ey && end - start > 1;
-    let lo = -1, hi = -1;
-    for (const near of [true, false]) {
-        for (let i = start; i < end; i++) {
-            const x = c[i * 2], y = c[i * 2 + 1];
-            if (near && (Math.abs(x - ex) >= EXTENT / 64 || Math.abs(y - ey) >= EXTENT / 64)) continue;
-            if (lo < 0 || x < c[lo * 2] || x === c[lo * 2] && y < c[lo * 2 + 1]) lo = i;
-            if (hi < 0 || x > c[hi * 2] || x === c[hi * 2] && y > c[hi * 2 + 1]) hi = i;
-        }
-        if (lo >= 0) break;
-    }
-    // (The place in units of a tile of zoom 20: a point of a tile of a lower zoom is a whole number there.)
-    const k = 2 ** (20 - at[0]);
-    let h = 1;
-    for (const v of [(at[1] * EXTENT + c[lo * 2]) * k, (at[2] * EXTENT + c[lo * 2 + 1]) * k, both ? (at[1] * EXTENT + c[hi * 2]) * k : 0, both ? (at[2] * EXTENT + c[hi * 2 + 1]) * k : 0]) {
-        h = Math.imul(h ^ Math.round(v), 0x9E3779B1);
-        h ^= h >>> 15;
-    }
-    return h >>> 0;
+    for (let i = s * 2; i < e * 2; i += 2) { const x = c[i], y = c[i + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    return [x0, y0, x1, y1];
 }
 
 function ringArea(c: ArrayLike<number>, start: number, end: number) {
@@ -1078,7 +1073,7 @@ function fractional(c: Float64Array, n: number): boolean {
  * The geometry of a feature (see `geometry` in `buildTile`): its rings are `ringEnds[r0]` to `ringEnds[r1 - 1]`, which
  * give the end of each ring in points of `coords`, and its first ring starts at the point `p0`.
  */
-interface Geometry { coords: number[]; ringEnds: number[]; p0: number; r0: number; r1: number }
+export interface Geometry { coords: number[]; ringEnds: number[]; p0: number; r0: number; r1: number }
 
 /** The feature of a label with the method that gives its geometry, at the extent that `within` and `distance` ask for, to those two. */
 export const withRings = (f: CameraFeature): Feature => { const {coords, ends} = f.rings!; return {...f, geometry(extent: number, c: number[], e: number[]) { const o = c.length / 2, k = extent / EXTENT; for (const v of coords) c.push(v * k); for (const n of ends) e.push(n + o); return 0; }} as Feature; };
@@ -1156,8 +1151,7 @@ const buffer = (c: ArrayLike<number>, i: number, j: number) => c[i * 2] === c[j 
  * past the elevation tile under this tile (#2287).
  */
 const outside = (c: ArrayLike<number>, s: number, e: number) => {
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (let i = s; i < e; i++) x0 = Math.min(x0, c[i * 2]), x1 = Math.max(x1, c[i * 2]), y0 = Math.min(y0, c[i * 2 + 1]), y1 = Math.max(y1, c[i * 2 + 1]);
+    const [x0, y0, x1, y1] = boxOf(c, s, e);
     return x1 < 0 || y1 < 0 || x0 > EXTENT || y0 > EXTENT;
 };
 
@@ -1225,8 +1219,7 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
         // (The box has the holes too: in a polygon that is not valid a hole can lie outside the outer ring.)
         if (groups) group(groups, used, coords, 0, p1 - p0, 1, Math.max(top, bottom));
         if (wallGroups) group(wallGroups, walls * 6, coords, 0, p1 - p0, 1, Math.max(top, bottom));
-        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-        for (let i = 0; i < (p1 - p0) * 2; i += 2) { const x = coords[i], y = coords[i + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+        const [x0, y0, x1, y1] = boxOf(coords, 0, p1 - p0);
         const high = Math.max(top, bottom);
         for (let y = cellOf(y0); y <= cellOf(y1); y++) for (let x = cellOf(x0), o = y * (TOPS + 2); x <= cellOf(x1); x++) if (high > tops[o + x]) tops[o + x] = high;
         const firstWall = walls;
@@ -1731,8 +1724,7 @@ function addGroup(groups: Groups, start: number, x0: number, y0: number, x1: num
 
 /** Adds a group of `cellsOf` that starts at the index `start`: the box of the points `s` to `e` of `c` (in units of 1 / `k` of a tile unit), and its height. */
 function group(groups: Groups, start: number, c: ArrayLike<number>, s: number, e: number, k: number, top = 0) {
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (let i = s * 2; i < e * 2; i += 2) { const x = c[i], y = c[i + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    const [x0, y0, x1, y1] = boxOf(c, s, e);
     addGroup(groups, start, x0 / k, y0 / k, x1 / k, y1 / k, top);
 }
 

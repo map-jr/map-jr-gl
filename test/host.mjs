@@ -4748,6 +4748,22 @@ for (const renderer of renderers) {
         }, renderer);
         check(`[${renderer}] a tilted map draws buildings close in front of the camera, and of two far walls that nearly touch the nearer one (#5494)`,
             Object.values(nearWall).length === 7 && Object.values(nearWall).every(c => c === 'red'), JSON.stringify(nearWall));
+        // The same when the height of a layer grows with no new tile (#5494): the picture that stays on the screen has the whole slab.
+        // (It is read from the screen: a picture of `toBlob()` draws another frame, which was right.)
+        await page.evaluate(async renderer => {
+            const t = window.t, el = window.slabBox = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
+            const m = 1 / 111320, px = 40075016.686 / (512 * 2 ** 18.2), up = 600 * Math.SQRT1_2 * px, x = 60 * px * m, y = (24 * px - up) * m;
+            const host = window.slab = t.lib.createMap(el, {renderer, attribution: false, initialView: {center: [0, 0], zoom: 18.2, pitch: 45}, style: {version: 8, transition: {duration: 0}, sources: {b: {type: 'geojson', data: {type: 'Polygon', coordinates: [[[-x, y], [x, y], [x, y + m], [-x, y + m], [-x, y]]]}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'b', type: 'fill-extrusion', source: 'b', paint: {'fill-extrusion-color': '#f00', 'fill-extrusion-height': 1}}]}});
+            await t.idle(host);
+            // (After the frames that follow the first idle, which would hide the fault.)
+            await new Promise(r => setTimeout(r, 500));
+            host._map.setPaintProperty('b', 'fill-extrusion-height', up + 30);
+            await new Promise(r => setTimeout(r, 700));
+        }, renderer);
+        const grown = [...PNG.sync.read(await page.screenshot({clip: {x: 200, y: 160, width: 1, height: 1}})).data];
+        await page.evaluate(() => { window.slab.destroy(); window.slabBox.remove(); });
+        check(`[${renderer}] a building close in front of the camera that grows with no new tile is drawn whole (#5494)`, grown[0] > grown[2] + 40, JSON.stringify(grown));
 
         // On a tilted map, a symbol that is aligned with the map and faces the screen has the angle of the ground at its point (#5495):
         // at pitch 60 and bearing 45 that is -26.6 degrees at the center, as in MapLibre GL JS, for text, for an icon of a tile
@@ -10579,9 +10595,8 @@ if (browserName === 'chromium') {
     // A tile worker collects its garbage once it rests, and when its last map has gone, which Chromium does not do by itself (#5510).
     // The check hears the allocation that makes V8 collect, and tests with a WeakRef in the worker that it did: the object is from
     // an earlier task, and gone in the next one.
-    // (Only for a map that draws on the page: with the worker renderer the next map would start later, see `collect` in src/tiles/tiles.ts.)
-    {
-        const renderer = 'main', page = await browser.newPage({viewport: {width: 900, height: 600}});
+    for (const renderer of ['worker', 'main']) {
+        const page = await browser.newPage({viewport: {width: 900, height: 600}});
         try {
             const body = readFileSync(new URL('./fixtures/14-4823-6160.pbf', import.meta.url));
             await page.route('**/t5510/**', r => r.fulfill({contentType: 'application/x-protobuf', body}));
@@ -10624,6 +10639,38 @@ if (browserName === 'chromium') {
         await page.close();
     }
 } else skip('destroyed maps with controls that have buttons are freed (#5325)', `${browserName} has no CDP session to force a collection`);
+// A map on the main renderer that is removed closes the bitmap of its sprite sheet and makes its canvas small (#5510): Safari on the iPhone
+// kept 2 MB of the sheet and the buffers of the canvas for each map that was removed. (The image that a protocol of the page gave stays open, and only the copy is closed: the page can give it again.)
+{
+    const page = await browser.newPage({viewport: {width: 400, height: 300}}), name = '[main] destroy() closes the bitmap of the sprite sheet, not the one that a protocol of the page gave, and the canvas is small when its context is lost and then has its size again (#5510)';
+    try {
+        const json = JSON.stringify({box: {x: 24, y: 0, width: 8, height: 8, pixelRatio: 1}}), body = Buffer.from(sdfSheetPNG());
+        await page.route('**/s5510/**', r => r.fulfill(r.request().url().includes('.json') ? {contentType: 'application/json', body: json} : {contentType: 'image/png', body}));
+        await page.goto(origin + '/bench');
+        const got = await page.evaluate(async json => {
+            const lib = await import('/dist/map-jr-gl.js'), make = window.createImageBitmap, made = [], out = {};
+            const own = await make(await (await fetch(location.origin + '/s5510/a.png')).blob());
+            window.createImageBitmap = async (...a) => { const b = await make.apply(window, a); made.push(b); return b; };
+            let lost;
+            const get = WebGL2RenderingContext.prototype.getExtension;
+            WebGL2RenderingContext.prototype.getExtension = function (n) { const e = get.call(this, n); return n === 'WEBGL_lose_context' && e ? {loseContext: () => { lost = this.canvas.width * this.canvas.height; e.loseContext(); }, restoreContext: () => e.restoreContext()} : e; };
+            lib.addProtocol('p5510', async ({url}) => ({data: url.includes('.json') ? JSON.parse(json) : own}));
+            for (const [k, sprite] of [['file', location.origin + '/s5510/a'], ['protocol', 'p5510://a']]) {
+                made.length = 0;
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:100px'}));
+                const h = lib.createMap(el, {renderer: 'main', attribution: false, initialView: {center: [0, 0], zoom: 1}, style: {version: 8, sprite, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}}, layers: [{id: 'box', type: 'symbol', source: 'p', layout: {'icon-image': 'box'}}]}});
+                await h.once('idle');
+                const canvas = el.querySelector('canvas'), icon = h._map.hasImage('box'), open = made.filter(b => b.width).length, size = canvas.width * canvas.height;
+                h.destroy(); el.remove();
+                await new Promise(r => setTimeout(r, 50));
+                out[k] = {icon, open, after: made.filter(b => b.width).length, lost, kept: size > 1 && canvas.width * canvas.height === size, own: own.width};
+            }
+            return out;
+        }, json);
+        check(name, got.file.icon && got.file.open === 1 && got.file.after === 0 && got.file.lost === 1 && got.file.kept && got.protocol.icon && got.protocol.after === 0 && got.protocol.own > 0 && got.protocol.lost === 1 && got.protocol.kept, JSON.stringify(got));
+    } catch (e) { check(name, false, String(e.message).split('\n')[0]); }
+    finally { await page.close(); }
+}
 // A change of feature state requests no tile of a view whose tiles take more than the 16 MB that a tile worker keeps of other tiles
 // (#5510). A tile that was out of view can need its request again, and the tiles that need none show the change before the answer.
 for (const renderer of ['worker', 'main']) {

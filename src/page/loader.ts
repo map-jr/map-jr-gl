@@ -343,7 +343,7 @@ const defaultTileWorkers = () => {
     const n = navigator as Navigator & {userAgentData?: {mobile?: boolean}}, ua = n.userAgent || '';
     return (n.userAgentData ? n.userAgentData.mobile : /Mobi/.test(ua) && !/iPad/.test(ua)) ? 1 : Math.max(1, Math.min(4, (n.hardwareConcurrency || 4) - 2));
 };
-export async function acquireTileWorkers(o: LoadOptions): Promise<{connect(page: boolean): MessagePort[]; wake(): void; parts(): void; release(): void}> {
+export async function acquireTileWorkers(o: LoadOptions): Promise<{connect(): MessagePort[]; wake(): void; parts(): void; release(): void}> {
     const asked = o.tileWorkers ?? defaults.tileWorkers;
     if (asked !== undefined && !validCount(asked) && o.tileWorkers !== undefined) badCount(asked, 'createMap()');
     const key = poolKey(o), count = validCount(asked) ? asked! : defaultTileWorkers();
@@ -362,20 +362,18 @@ export async function acquireTileWorkers(o: LoadOptions): Promise<{connect(page:
     mine.users++;
     let workers: Worker[];
     try { workers = await mine.workers; } catch (e) { mine.users--; throw e; }
-    let ports: MessagePort[] = [], ids: number[] = [], onPage = false;
+    let ports: MessagePort[] = [], ids: number[] = [];
     const parts = partUrls(o);
     // The tile-worker end of a port that went to an engine worker can only be closed by the tile worker (#838).
-    const drop = () => { for (const id of ids) for (const w of workers) w.postMessage({role: 'drop', id, page: onPage}); };
+    const drop = () => { for (const id of ids) for (const w of workers) w.postMessage({role: 'drop', id}); };
     return {
-        /** `page`: the engine of the map is on the page (see `collect` in tiles.ts). */
-        connect(page) {
+        connect() {
             drop();
-            onPage = page;
             // Each map talks to each worker over its own channel, so their styles and requests stay separate.
             ids = workers.map(() => ++channels);
             // (The parts that the page fetches for this style go to each worker when they arrive; the worker waits for them.)
             const coming = partsComing(o, workers);
-            ports = workers.map((w, i) => { const ch = new MessageChannel(); w.postMessage({role: 'tiles', port: ch.port1, id: ids[i], page, parts, coming, ref: pageReferrer()}, [ch.port1]); return ch.port2; });
+            ports = workers.map((w, i) => { const ch = new MessageChannel(); w.postMessage({role: 'tiles', port: ch.port1, id: ids[i], parts, coming, ref: pageReferrer()}, [ch.port1]); return ch.port2; });
             return ports;
         },
         // WebKit can hold a message on the port of a worker that has been idle for a few seconds for about a second

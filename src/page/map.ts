@@ -333,7 +333,7 @@ export class Map {
     private inputCleanup: (() => void)[] = [];
     /** The last `easeTo` (or `flyTo`) and when it was sent, for a fall back from the worker before it drew (#777). */
     private eased?: {c: Command; at: number; view?: () => {center?: LngLatLike; zoom?: number}};
-    private tilePool?: {connect(page: boolean): MessagePort[]; wake(): void; parts(): void; release(): void};
+    private tilePool?: {connect(): MessagePort[]; wake(): void; parts(): void; release(): void};
     protected removed = false;
     private beforeStyle: (() => void)[] = [];
     protected imageNames = new Set<string>();
@@ -786,10 +786,11 @@ export class Map {
         let engineWorker = await engine;
         if (this.removed) { giveBack(); return; }
         this.tilePool = tiles || undefined;
-        const own = this.mainOnly(), ports = this.tilePool?.connect(!engineWorker || !!own) ?? [];
+        const ports = this.tilePool?.connect() ?? [];
         // (An engine in a worker needs the tile workers: without them the engine runs on this thread. A projection of
         // `addProjection` runs the converter, a function of this page, so its map draws on this thread too, unless it
         // reprojects Mercator tiles and has a `definition`, from which the engine worker makes the converter.)
+        const own = this.mainOnly();
         if (!ports.length || own) { engineWorker?.terminate(); engineWorker = null; if (typeof own == 'string' && ports.length) this.fellBack(own); }
         let off!: OffscreenCanvas;
         if (engineWorker) try {
@@ -821,7 +822,7 @@ export class Map {
                 this.watchTurn++; // (the watch of the worker must not count while the engine chunk loads; #146)
                 w.terminate();
                 // (The ports went to the worker and end with it. New ones keep the tiles in the tile workers; #812.)
-                this.startMainEngine(fresh, {...engineOptions, style: {...this.resolved, ...this.fades()}, width: this.tr.width, height: this.tr.height, dpr: this.dpr, center: [this.tr.lng, this.tr.lat], zoom: this.tr.zoom, bearing: this.tr.bearing, pitch: this.tr.pitch, roll: this.tr.roll, grid: this.options.loadingGrid}, this.tilePool?.connect(true) ?? []).then(() => {
+                this.startMainEngine(fresh, {...engineOptions, style: {...this.resolved, ...this.fades()}, width: this.tr.width, height: this.tr.height, dpr: this.dpr, center: [this.tr.lng, this.tr.lat], zoom: this.tr.zoom, bearing: this.tr.bearing, pitch: this.tr.pitch, roll: this.tr.roll, grid: this.options.loadingGrid}, this.tilePool?.connect() ?? []).then(() => {
                     if (this.removed) return;
                     this.ready = true;
                     for (const [c, t] of this.queue.splice(0)) this.deliver(c, t);
@@ -4129,8 +4130,13 @@ export class Map {
         this.viewWatch?.disconnect();
         for (const fn of this.cleanup) fn();
         this.syncVideos();
+        // (Safari keeps the buffers of a canvas after its context is lost, until it collects the canvas: a small canvas has small ones, #5510.
+        // The canvas then gets its size back, which a page can read, and which makes no buffers for a lost context.)
+        const c = this.canvas, {width, height} = c, main = this.renderer === 'main';
+        if (main) c.width = c.height = 1;
         // The engine frees the memory of the GPU first. A worker is stopped a moment later, so that it gets the message.
         if (this.ready) this.send({type: 'destroy'});
+        if (main) { c.width = width; c.height = height; }
         const workers = this.workers;
         setTimeout(() => { for (const w of workers) w.terminate(); }, 100);
         this.canvas.remove();
@@ -4257,8 +4263,9 @@ function applyDiff(data: any, diff: GeoJSONDiff, promoteId?: string | Record<str
     const key = typeof promoteId === 'string' ? promoteId : promoteId?._geojsonTileLayer;
     const idOf = (f: any) => key ? f.properties?.[key] : f.id;
     let features: any[] = diff.removeAll ? [] : data?.type === 'FeatureCollection' ? data.features : data?.type === 'Feature' ? [data] : [];
-    const added = new Set((diff.add ?? []).map(idOf));
-    features = [...features.filter(f => !diff.remove?.includes(idOf(f)) && !added.has(idOf(f))), ...diff.add ?? []];
+    // (Of two added features with one id, the last one counts, as in MapLibre GL JS.)
+    const added = new globalThis.Map((diff.add ?? []).map((f: any) => [idOf(f), f]));
+    features = [...features.filter(f => !diff.remove?.includes(idOf(f)) && !added.has(idOf(f))), ...added.values()];
     for (const u of diff.update ?? []) {
         const i = features.findIndex(f => idOf(f) === u.id);
         if (i < 0) continue;

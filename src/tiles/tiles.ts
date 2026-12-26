@@ -110,7 +110,7 @@ export class TileBuilder {
     onPage?: ImageDecoder;
     /** Tells the builder how each contour source derives its lines. */
     /** `ids`: the `promoteId` of each vector source that has one. `mlt`: the vector sources of MapLibre Tiles (`encoding: 'mlt'`). `seeds`: the property of `geometrySeed` of each vector source that has one. */
-    setContours(sources: Record<string, ContourConfig>, ids: Record<string, string | Record<string, string>> = {}, mlt: string[] = [], seeds: Record<string, string> = {}) { this.contours = new Map(Object.entries(sources)); this.ids = Object.setPrototypeOf(ids, null); this.mlt = new Set(mlt); this.seeds = Object.setPrototypeOf(seeds, null); this.asked.clear(); }
+    setContours(sources: Record<string, ContourConfig>, ids: Record<string, string | Record<string, string>> = {}, mlt: string[] = [], seeds: Record<string, string> = {}) { this.contours = new Map(Object.entries(sources)); this.ids = Object.setPrototypeOf(ids, null); this.mlt = new Set(mlt); this.seeds = Object.setPrototypeOf(seeds, null); this.asked.clear(); if (Object.keys(seeds).length) this.loadCorners(); }
     private seeds: Record<string, string> = Object.create(null);
     private ids: Record<string, string | Record<string, string>> = Object.create(null);
     private mlt = new Set<string>();
@@ -296,12 +296,13 @@ export class TileBuilder {
         // The code of `within` and `distance` starts to load with the style, and tiles and queries wait for it. A failed
         // load warns once, and the map draws on with false and NaN for the two (#1707).
         this.geo = geo.wanted ? this.loadGeo() : undefined;
-        // The code of fill-extrusion-rounded-corner-distance and fill-rounded-corner-distance loads in the same way. Without it, the corners stay sharp.
-        if (!corners.code && layers.some(l => (l.type === 'fill-extrusion' ? l.layout?.['fill-extrusion-rounded-corner-distance'] : l.type === 'fill' ? l.paint?.['fill-rounded-corner-distance'] : 0))) this.corners = part('corners').then(m => { corners.code = m; }, (err: Error) => warnOnce(err.message.replace(/^\[map-jr-gl\] /, '')));
+        // The code of fill-extrusion-rounded-corner-distance, fill-rounded-corner-distance and `geometrySeed` loads in the same way. Without it, the corners stay sharp, and features have no seed.
+        if (layers.some(l => (l.type === 'fill-extrusion' ? l.layout?.['fill-extrusion-rounded-corner-distance'] : l.type === 'fill' ? l.paint?.['fill-rounded-corner-distance'] : 0))) this.loadCorners();
         // And the code of fill-extrusion-roof-shape (#3814). Without it, the roofs stay flat.
         if (!roofs.code && layers.some(l => l.type === 'fill-extrusion' && l.layout?.['fill-extrusion-roof-shape'] != null && l.layout['fill-extrusion-roof-shape'] !== 'flat')) this.roofs = part('roofs').then(m => { roofs.code = m; }, (err: Error) => warnOnce(err.message.replace(/^\[map-jr-gl\] /, '')));
     }
     private corners?: Promise<void>;
+    private loadCorners() { if (!corners.code) this.corners = part('corners').then(m => { corners.code = m; }, (err: Error) => warnOnce(err.message.replace(/^\[map-jr-gl\] /, ''))); }
     private roofs?: Promise<void>;
     private loadGeo() { return part('within').then(m => { geo.code = m; }, (err: Error) => warnOnce(err.message.replace(/^\[map-jr-gl\] /, ''))); }
     /** The load of the code of `within` and `distance`, when the style of this map uses one of them. */
@@ -678,8 +679,8 @@ let made = 0, rest: ReturnType<typeof setTimeout> | undefined;
  * that it has no memory for, and Chromium refuses each one of 16 GB: this takes no memory, and 50 to 100 ms of this thread.
  * Firefox and Safari have a lower limit for the length, so they refuse it at once and collect nothing.
  *
- * Only for a map whose engine is on the page. V8 also drops the compiled code of the worker, and with the engine in a worker the
- * next map with vector tiles was then idle 300 to 400 ms later. With the engine on the page it was idle as soon as before.
+ * V8 also drops the compiled code of the worker, so with the engine in a worker the next map is idle 300 to 400 ms later. The
+ * owner chose the memory (2026-12-26, #5510): 145 MB in place of 250 for a map at rest.
  */
 export function collect(ms: number, least: number) {
     if (made < least) return;
@@ -690,8 +691,7 @@ export function collect(ms: number, least: number) {
 export let spare: ArrayBuffer | undefined;
 
 /** Worker side of PortBackend. */
-/** `page`: the engine of the map is on the page, so this worker collects its garbage (see `collect`). */
-export function serveTiles(port: Port, page?: boolean) {
+export function serveTiles(port: Port) {
     // Questions about requests go over the port, to the engine, which asks the page.
     let rules: RequestRules | undefined, nextAsk = 0;
     const asked = new Map<number, (a: RequestAnswer) => void>();
@@ -732,7 +732,7 @@ export function serveTiles(port: Port, page?: boolean) {
             } catch (err) {
                 fail(m.req.id, err);
             }
-            if (page) collect(2000, 1e6);
+            collect(2000, 1e6);
         }
     };
 }

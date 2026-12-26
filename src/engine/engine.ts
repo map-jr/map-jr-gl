@@ -1360,6 +1360,8 @@ export class Engine {
         return some;
     }
 
+    private closeSheets() { this.sheets.forEach(s => s.then(s => s.image.close(), () => {})); }
+
     /**
      * Loads the sprite of the style: one sheet (a URL), or several sheets with ids (a list, as text). The icons of a
      * sheet with an id other than `default` have the names `id:name`. Several sheets are put into one image.
@@ -1388,7 +1390,7 @@ export class Engine {
         if (spec !== this.spriteUrl || !loaded.length) return;
         const icons: Sprite['icons'] = {}, width = Math.max(...loaded.map(l => l.image.width)), height = loaded.reduce((sum, l) => sum + l.image.height, 0);
         // (The sheets go into one texture: together they are bounded as one sheet is.)
-        try { checkImage(width, height, MAX_IMAGE_PIXELS, 'sprite image', spec, this.renderer.maxTexture); } catch (err) { for (const l of loaded) l.image.close(); this.sheets.clear(); this.emit({type: 'error', message: String((err as Error).message), ...failed(err)}); return; }
+        try { checkImage(width, height, MAX_IMAGE_PIXELS, 'sprite image', spec, this.renderer.maxTexture); } catch (err) { this.closeSheets(); this.sheets.clear(); this.emit({type: 'error', message: String((err as Error).message), ...failed(err)}); return; }
         // (Without OffscreenCanvas the engine runs on the page, and the sheets go into a canvas element.)
         const all = loaded.length > 1 ? typeof OffscreenCanvas != 'undefined' ? new OffscreenCanvas(width, height) : Object.assign(document.createElement('canvas'), {width, height}) : null, ctx = all?.getContext('2d');
         let top = 0;
@@ -1838,6 +1840,8 @@ export class Engine {
                 // The uploads that wait end with nothing, and their decoded images are closed (no tile is wanted any more).
                 this.tiles.clear();
                 for (const u of this.uploads.splice(0)) { u.drop?.(); u.done(emptyTile()); }
+                // (Safari kept the pixels of a bitmap that is not closed: 2 MB for each map with a sprite, #5510. The bitmap of a protocol is a copy.)
+                this.spriteUrl = ''; this.closeSheets();
                 this.renderer.destroy();
                 for (const face of this.faces) ((globalThis as any).fonts ?? (globalThis as any).document?.fonts).delete(face);
                 return;
@@ -3141,6 +3145,7 @@ export class Engine {
         this.walls = this.layers.some(l => l.visible && l.type === 'custom') ? null : this.layers.flatMap(l => l.type !== 'fill-extrusion' || !l.visible || tr.zoom < l.minzoom || tr.zoom >= l.maxzoom ? [] :
             (items.get(l.source!) ?? []).flatMap(it => this.renderer.topsOf(it, l.id).map(tops => ({id: it.id, tops, height: l.p.height.dd ? 0 : l.p.height.eval(tr.zoom), pad: Math.hypot(...l.p.translate.eval(tr.zoom) as [number, number])}))));
         const near = tr.nearPlane(), nearest = tr.nearest;
+        // (With the same tiles and heights the plane is the same. A height that does not come from the data can change with no new tile.)
         if (this.walls?.length !== before?.length || this.walls?.some((w, i) => w.tops !== before![i].tops || w.height !== before![i].height || w.pad !== before![i].pad)) tr.nearest = this.nearestWall(tr);
         if (tr.nearPlane() !== near) complete = false, this.repaint();
         tr.nearest = nearest;

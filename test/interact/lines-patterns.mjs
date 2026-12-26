@@ -174,6 +174,24 @@ export default async function linesPatterns({page, mode, canWorker}) {
         check('[main] compat: at DPR 2 the soft edge of a line and of the inner edge of a gap is one device pixel, as in MapLibre GL JS (#2063)',
             r.line.dpr === 2 && partial(r.line) <= 1 && r.line.out[0] < 12 && partial(r.gap) <= 2 && r.gap.out[0] > 243, JSON.stringify(r));
     }
+    // #5543: at a device pixel ratio of 3 the soft edge of a circle is one device pixel wide, as in MapLibre GL JS, which
+    // has one gray pixel on each side of the row through the center. An edge of one CSS pixel has three.
+    {
+        const grays = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:100px;height:100px'}));
+            const m = new mod.Map({container: el, renderer: mode, pixelRatio: 3, attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}}, layers: [
+                {id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'c', type: 'circle', source: 'p', paint: {'circle-radius': 30}}]}});
+            await new Promise(res => { m.once('idle', res); setTimeout(res, 10000); });
+            const image = await createImageBitmap(await m.toBlob()), c = Object.assign(document.createElement('canvas'), {width: image.width, height: image.height}).getContext('2d');
+            c.drawImage(image, 0, 0);
+            const row = [...c.getImageData(0, image.height >> 1, image.width, 1).data].filter((_, i) => i % 4 === 0);
+            m.remove(); el.remove();
+            return {width: image.width, black: row.filter(v => v < 8).length, grays: row.filter(v => v >= 8 && v < 248)};
+        }, mode);
+        check(`[${mode}] compat: at DPR 3 the soft edge of a circle is one device pixel, as in MapLibre GL JS (#5543)`,
+            grays.width === 300 && grays.black > 170 && grays.grays.length === 2, JSON.stringify(grays));
+    }
     // #2064: on a pitched map the soft edge of a line is as wide on the screen as MapLibre GL JS draws it (v_gamma_scale),
     // whichever way the line runs. Near the camera at a pitch of 60, line-blur 5 and the antialiasing fade each edge over
     // 6 screen pixels: the near edge of a line across the view and the edge of a line toward the camera have 7 to 9

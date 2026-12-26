@@ -165,6 +165,7 @@ export default async function labelQueries({page, mode, workerCan}) {
     // `idle` comes after changed data is drawn, not before. With the engine on the main thread, a listener can read the
     // canvas in the event: it must show the new picture. A source is not loaded directly after its data changed.
     await overzoomedVector(mode);
+    await polygonLabels(mode);
     if (mode === 'main') {
         const late = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
@@ -248,6 +249,29 @@ export default async function labelQueries({page, mode, workerCan}) {
         }
         check('[main] compat: overlapping texts with a halo cover each other as in MapLibre GL JS, with a thin halo, a wide one and a sort key, and a thin halo takes one draw call less (#5323)',
             Object.values(overlaps).every(o => o.text > 2000 && o.off < 50) && overlaps.thin.calls === overlaps.wide.calls - 1, JSON.stringify(overlaps));
+        // Text along a line looks as in MapLibre GL JS: `text-rotate` turns each letter in its place (#5541),
+        // and each row of a text follows the line on the ground of a tilted map (#5535). `off` is the number
+        // of pixels that differ by more than half, and `text` the number of dark pixels.
+        const alongLine = {};
+        for (const [name, layout, camera] of [['rotate', {'text-field': 'Label', 'text-rotate': 30}, {}], ['two rows, tilted', {'text-field': 'TWO\nLINES'}, {pitch: 60, bearing: 45}]]) {
+            const run = lib => page.evaluate(async ([lib, layout, camera]) => {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:300px'}));
+                const m = new mod.Map({container: el, ...lib === 'ml' ? {} : {renderer: 'main'}, center: [30, 30], zoom: 4, ...camera, attributionControl: false, fadeDuration: 0, pixelRatio: 1, style: {version: 8, glyphs: location.origin + '/test-glyphs-2942/{fontstack}/{range}.pbf',
+                    sources: {l: {type: 'geojson', data: {type: 'LineString', coordinates: [[24, 28], [36, 32]]}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                        {id: 't', type: 'symbol', source: 'l', layout: {'symbol-placement': 'line-center', 'text-size': 40, 'text-font': ['Open Sans Semibold,Arial Unicode MS Bold'], ...layout}}]}});
+                await new Promise((r, no) => { m.once('idle', r); setTimeout(() => no(new Error(`no idle of ${lib} in 30 s`)), 30000); });
+                const c = Object.assign(document.createElement('canvas'), {width: 300, height: 300}).getContext('2d', {willReadFrequently: true});
+                await new Promise(r => { m.once('render', () => { c.drawImage(m.getCanvas(), 0, 0); r(); }); m.triggerRepaint(); });
+                m.remove(); el.remove();
+                return [...c.getImageData(0, 0, 300, 300).data].filter((_, i) => i % 4 === 0);
+            }, [lib, layout, camera]);
+            const ours = await run('ours'), ml = await run('ml');
+            alongLine[name] = {off: ml.filter((v, i) => Math.abs(v - ours[i]) > 128).length, text: ml.filter(v => v < 128).length};
+        }
+        check('[main] compat: text along a line looks as in MapLibre GL JS with text-rotate and with two rows on a tilted map (#5541, #5535)',
+            Object.values(alongLine).every(o => o.text > 300 && o.off < o.text * 0.1), JSON.stringify(alongLine));
         // The collision box of a size that depends on the zoom has the size at the zoom of the tile plus 1, as in MapLibre GL JS
         // (#5464). Each row has two symbols, half a pixel farther apart than in the row before: `at` is the number of the first
         // row that shows both. The labels are queried with their icons, on the ground and with a property in the size too.
@@ -1485,4 +1509,60 @@ async function overzoomedVector(mode) {
         }
     } catch (e) { out.error = String(e.message).split('\n')[0]; } finally { await own.close(); }
     check(`[${mode}] the labels of an over-zoomed vector tile collide as in MapLibre GL JS, with and without a tile worker (#5528)`, !out.error && ['ours', 'no worker', 'ml'].every(k => out[k] === '1,1,2 1,1,2'), JSON.stringify(out));
+}
+
+/**
+ * The place of the icon of a polygon is that of MapLibre GL JS (#5533): on a ring and not in its hole, on a U and not in its opening, at the
+ * centroid of a convex polygon, and one on each polygon of a MultiPolygon, for GeoJSON and for a vector tile, which zoom 7 shows over-zoomed.
+ */
+async function polygonLabels(mode) {
+    const own = await browser.newPage({viewport: {width: 512, height: 512}}), out = {};
+    try {
+        // (Points in units of the tile 4/8/7, which fills the page at zoom 4: 8 units are a pixel. Outer rings, then holes, in the turn of vector tiles.)
+        const box = (x, y, x1, y1) => [[x, y], [x1, y], [x1, y1], [x, y1]], hole = (...b) => box(...b).reverse();
+        const shapes = [[[box(100, 100, 1948, 1948), hole(300, 300, 1400, 1400)]], [[[[2200, 100], [2500, 100], [2500, 1300], [3400, 1300], [3400, 100], [3900, 100], [3900, 1948], [2200, 1948]]]],
+            [[[[200, 2300], [1700, 2500], [1500, 3800], [400, 3600]]]], [[box(2700, 2700, 3200, 3900)], [box(3300, 2700, 3900, 3900), hole(3400, 2800, 3700, 3500)]], [[[[2100, 2100], [2200, 2100], [2200, 2380], [2500, 2380], [2500, 2500], [2100, 2500]]]]];
+        const varint = n => { const b = []; while (n > 127) { b.push(n % 128 | 128); n = Math.floor(n / 128); } b.push(n); return b; };
+        const field = (no, bytes) => [...varint(no << 3 | 2), ...varint(bytes.length), ...bytes];
+        const geometry = rings => { let px = 0, py = 0; const to = ([x, y]) => { const d = [x - px, y - py].flatMap(v => varint(v < 0 ? -2 * v - 1 : 2 * v)); px = x; py = y; return d; }; return rings.flatMap(r => [9, ...to(r[0]), ...varint((r.length - 1) << 3 | 2), ...r.slice(1).flatMap(to), 15]); };
+        const tile = Buffer.from(field(3, [...field(1, [...Buffer.from('l')]), ...shapes.flatMap(polygons => field(2, [24, 3, ...field(4, geometry(polygons.flat()))])), ...varint(5 << 3), ...varint(4096), ...varint(15 << 3), 2]));
+        const at = ([x, y]) => [(8 + x / 4096) / 16 * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * (7 + y / 4096) / 16))) * 180 / Math.PI];
+        const data = {type: 'FeatureCollection', features: shapes.map(polygons => ({type: 'Feature', properties: {}, geometry: {type: 'MultiPolygon', coordinates: polygons.map(rings => rings.map(r => [...r, r[0]].map(at)))}}))};
+        await own.route('**/blank-5533.html', r => r.fulfill({contentType: 'text/html', body: '<!doctype html><body style="margin:0"><div id="m" style="width:512px;height:512px"></div></body>'}));
+        await own.route('**/tiles-5533/**', r => r.request().url().endsWith('/4/8/7') ? r.fulfill({contentType: 'application/x-protobuf', body: tile}) : r.fulfill({status: 204}));
+        for (const type of ['geojson', 'vector']) for (const [zoom, center] of [[4, at([2048, 2048])], [7, at([2300, 2300])]]) for (const lib of ['ours', 'ml']) {
+            await own.goto(`${origin}/blank-5533.html`);
+            await own.evaluate(async ([lib, renderer, type, data, zoom, center]) => {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const m = new mod.Map({container: 'm', ...lib === 'ours' && {renderer}, center, zoom, fadeDuration: 0, attributionControl: false, style: {version: 8,
+                    sources: {s: type === 'geojson' ? {type, data} : {type, tiles: [location.origin + '/tiles-5533/{z}/{x}/{y}'], minzoom: 4, maxzoom: 4}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#000'}}]}});
+                const idle = () => new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s')), 30000); });
+                await idle();
+                m.addImage('dot', {width: 10, height: 10, data: new Uint8Array(400).fill(255)});
+                m.addLayer({id: 'i', type: 'symbol', source: 's', ...type === 'vector' && {'source-layer': 'l'}, layout: {'icon-image': 'dot', 'icon-allow-overlap': true}});
+                await idle();
+            }, [lib, mode, type, data, zoom, center]);
+            // MapLibre GL JS draws after its idle event too, so the screenshot waits for a frame.
+            await own.waitForTimeout(300);
+            const shot = (await own.screenshot()).toString('base64');
+            // The center of each dot, from the top.
+            (out[`${type} ${zoom}`] ??= {})[lib] = await own.evaluate(async png => {
+                const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: 512, height: 512}).getContext('2d');
+                c.drawImage(bmp, 0, 0);
+                const d = c.getImageData(0, 0, 512, 512).data, dots = [];
+                for (let y = 0; y < 512; y++) for (let x = 0; x < 512; x++) {
+                    const v = d[(y * 512 + x) * 4];
+                    if (!v) continue;
+                    let dot = dots.find(o => Math.abs(o.x - x) < 14 && Math.abs(o.y - y) < 14);
+                    if (!dot) dots.push(dot = {x, y, v: 0, sx: 0, sy: 0});
+                    dot.v += v; dot.sx += v * x; dot.sy += v * y;
+                }
+                return dots.map(o => [o.sx / o.v, o.sy / o.v].map(n => Math.round(n * 10) / 10));
+            }, shot);
+        }
+    } catch (e) { out.error = String(e.message).split('\n')[0]; } finally { await own.close(); }
+    const near = ({ours, ml}, n) => ours.length === n && ml.length === n && ml.every(p => ours.some(q => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1));
+    check(`[${mode}] the icon of a polygon with a hole, of a U, of a convex polygon and of each polygon of a MultiPolygon is at the place of MapLibre GL JS, for GeoJSON and a vector tile (#5533)`,
+        !out.error && near(out['geojson 4'], 6) && near(out['vector 4'], 6) && near(out['geojson 7'], 1) && near(out['vector 7'], 1), JSON.stringify(out));
 }

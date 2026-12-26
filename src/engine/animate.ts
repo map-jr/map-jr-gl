@@ -287,6 +287,7 @@ export function drawLive(this: any, L: CompiledLayer, points: LiveAt[], s: Scene
     this.set(u.u_ct, 0, 0);
     this.set(u.u_scale, tr.worldSize / n / EXTENT);
     this.set(u.u_cam, tr.cameraDistance);
+    this.set(u.u_dpr, this.dpr);
     this.set(u.u_clip, -1, -1, 1, 1);
     // (The lift and the depth of the ground on the screen as for the circles of a tile: see the circles of drawLayers in gl.ts.)
     this.set(u.u_lift, t && this.depthTex ? 40075016.686 / 2 ** zoom / 32 * Math.max(1, t.exaggeration) : 0);

@@ -931,6 +931,9 @@ export function svgParts(s: SVGScene): SVGParts {
                 const [style, weight] = variant.includes(' ') ? variant.split(' ') : ['', variant];
                 // The style of a section of `format` (its scale, color or font) for each glyph of a line, or nothing when the line has none.
                 const rich = (line: ShapedLine) => { const gs = line.glyphs; return gs && gs.length === line.chars.length && gs.some(g => g.color || g.font || (g.scale ?? 1) !== 1) ? gs : undefined; };
+                // (The rows of text along a line, one after the other, as `Placed.curve` has their glyphs.)
+                const joined = ({lines: rows}: {lines: ShapedLine[]}): ShapedLine => rows[1] ? {...rows[0], text: rows.map(r => r.text).join(''), chars: rows.flatMap(r => r.chars), advances: rows.flatMap(r => r.advances),
+                    glyphs: rows.every(r => r.glyphs) ? rows.flatMap(r => r.glyphs!) : undefined, drops: rows.flatMap(r => r.chars.map((_, i) => r.drops?.[i] ?? 0))} : rows[0];
                 const look = (g: Glyph) => {
                     const [v, f, st] = g.font ? splitFontKey(g.font) : [], fam = g.font ? cssFamilies(st ?? f!) : '', [fs, fw] = v?.includes(' ') ? v.split(' ') : ['', v];
                     return ` font-size="${num(l.size * z * (g.scale ?? 1))}"` + (fam ? ` font-family="${escapeXML(`${fam}, ${s.fontFamily}`)}"` : '') + (fw ? ` font-weight="${fw}"` : '') + (fs ? ` font-style="${fs}"` : '') +
@@ -978,7 +981,7 @@ export function svgParts(s: SVGScene): SVGParts {
                 if (l.curve) {
                     // Text along a line: one position and rotation per character, which SVG text supports directly.
                     // A CJK glyph of a glyph file moves down by its `drops` in its own frame, as in a horizontal line (#3768).
-                    const c = l.curve, g = l.ground, line = shaped.lines[0], chars = line.chars, gs = rich(line), d = (i: number) => (line.drops?.[i] ?? 0) * k * (gs?.[i].scale ?? 1),
+                    const c = l.curve, g = l.ground, line = joined(shaped), chars = line.chars, gs = rich(line), d = (i: number) => (line.drops?.[i] ?? 0) * k * (gs?.[i].scale ?? 1),
                         at = (j: number) => chars.map((_, i) => (j ? Y : X)(c[i * 3 + j] + (j ? l.y + d(i) * Math.cos(c[i * 3 + 2]) : l.x - d(i) * Math.sin(c[i * 3 + 2])))).join(' ');
                     // On the ground of a tilted map each glyph has its own frame on the screen (`Placed.ground`), as the map draws it.
                     // (A glyph behind the horizon of the globe has the scale 0 and is not drawn.)
