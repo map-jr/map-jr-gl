@@ -3270,6 +3270,10 @@ export class Map {
     }
     private gated?: (gestureType: 'wheel_zoom' | 'touch_pan', e: Event) => boolean;
     private holdTouch?: () => void;
+    /** A press can start the drag of a feature. */
+    private takes = false;
+    /** @internal The main API says whether a press can start the drag of a feature (`onFeatureDrag`). */
+    _takes(on: boolean) { this.takes = on; this.holdTouch?.(); }
     /** @internal Set by `cooperativeGestures`: returns true when the gesture is blocked (the page scrolls). */
     get gate() { return this.gated; }
     /** Called when the movement of the map ends: ends the activity of `scrollZoom` 200 ms later. */
@@ -3323,7 +3327,7 @@ export class Map {
             // are done: the pointer can rest from then until the release (#5025).
             if (sent && (type === 'mousedown' || type === 'touchstart') && !prevented) {
                 heldMoves.delete((e as PointerEvent).pointerId);
-                const h: Promise<void> = holding = Promise.resolve(sent).then(() => { if (prevented && pointers.size && !this.removed) { inert = true; rest(); } }).finally(() => { if (holding === h) { holding = null; applyHeld(); } });
+                const h: Promise<void> = holding = Promise.resolve(sent).then(() => { if (prevented && pointers.size && !this.removed) { inert = taken = true; rest(); } }).finally(() => { if (holding === h) { holding = null; applyHeld(); } });
             }
             if (sent) sent.then(() => { if (!prevented && !this.removed) act?.(); });
             else if (!prevented) act?.();
@@ -3337,6 +3341,8 @@ export class Map {
         };
         // A listener that prevents the default of the event that starts a gesture takes the whole gesture for itself.
         let inert = false;
+        /** A listener has taken the press: the page does not scroll with it. */
+        let taken = false;
         /** Where the first pointer went down, and whether it has been 3 pixels or more away from there. */
         let pressAt = {x: 0, y: 0}, strayed = false;
         /** True after the first finger of a pinch has lifted, until the last one has. */
@@ -3454,7 +3460,8 @@ export class Map {
             ctrlRight = e.button === 2 && e.ctrlKey; // MapLibre GL JS: the rotate handler skips this drag, so it only tilts (#3882), or rolls and tilts with `rollEnabled`
             rolls = this.rollEnabled && ctrlRight; // MapLibre GL JS `rollEnabled`: Ctrl and the right button roll (and tilt) the map
             moved = 0; samples = []; aim = {b: this.tr.bearing, p: this.tr.pitch}; pinch = null; this.held = null; this.turned = 0;
-            if (pointerEvent('start', e)) inert = true;
+            taken &&= pointers.size > 1;
+            if (pointerEvent('start', e)) inert = taken = true;
             if (inert) return;
             // Shift and drag: a box to zoom to.
             if (e.shiftKey && e.button === 0 && e.pointerType === 'mouse' && this.boxZoom.isEnabled()) {
@@ -3813,8 +3820,11 @@ export class Map {
         // page. A move of two fingers that started on the canvas cancels its default, as MapLibre GL JS does, so that
         // the browser does not take the gesture and end it with `pointercancel` (iOS Safari, #1286).
         // (A finger on a control counts too, #3849: the listener is on the container, where the moves of both arrive.)
-        const hold = (e: TouchEvent) => { if ([...e.touches].filter(t => t.target === el || onControl(t.target)).length > 1 && e.cancelable) e.preventDefault(); };
-        (this.holdTouch = () => { c.removeEventListener('touchmove', hold); if (this.canvas.style.touchAction === 'pan-x pan-y') c.addEventListener('touchmove', hold, {passive: false}); })();
+        // A finger whose press a listener took does not scroll the page either (the drag of a feature, #5321). The browser reads `touch-action` when the finger goes
+        // down, before the map knows the features there, so the moves cancel the scroll: also those that come before the answer.
+        const pans = () => this.canvas.style.touchAction === 'pan-x pan-y';
+        const hold = (e: TouchEvent) => { if ((taken || holding && this.takes || pans() && [...e.touches].filter(t => t.target === el || onControl(t.target)).length > 1) && e.cancelable) e.preventDefault(); };
+        (this.holdTouch = () => { c.removeEventListener('touchmove', hold); if (pans() || this.takes) c.addEventListener('touchmove', hold, {passive: false}); })();
         this.inputCleanup.push(() => { c.removeEventListener('touchmove', hold); this.holdTouch = undefined; });
         listen('pointerup', up);
         // (The pointers that stay down after `stop()` move nothing until they lift, as a gesture that a listener took.)
