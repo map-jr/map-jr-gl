@@ -17,7 +17,9 @@ import {buildTile, toGL, type LabelSrc} from '../tiles/tile.ts';
 import type {Command} from './engine.ts';
 import type {GLTile, Scene, TerrainTile} from './gl.ts';
 
-type Item = LayerAnimation & {still?: boolean};
+type Item = LayerAnimation & {still?: boolean; /** The animation stands at this time in ms after its start (an image of `toBlob`, #5511). */ age?: number};
+/** The answer to `ask` of the command `live`: each live source as GeoJSON, with the trails, and the time in ms since the start of each animation. */
+export interface Moving { live: Record<string, object>; ages: number[] }
 
 /**
  * A live point on its way, in Mercator units of the world, from the time `t0` of its last position (#1870, #4363). Over
@@ -51,6 +53,15 @@ function liveAt(p: LiveState, now: number): LiveAt {
 export function animate(this: any, c: Extract<Command, {type: 'animations' | 'live' | 'follow' | 'pins'}>) {
     this.anims ??= [];
     this.live ??= new Map();
+    if (c.type === 'live' && c.ask != null) {
+        const now = this.drawnAt || this.clock(), live: Moving['live'] = {}, at = (x: number, y: number, z: number) => [lngFromMerc(x - Math.floor(x)), latFromMerc(y), z];
+        for (const source of this.live.keys()) live[source] = {type: 'FeatureCollection', features: livePoints.call(this, source).map(p => {
+            const t: Trail | undefined = this.trails?.get(source)?.get(p.f.id);
+            return {type: 'Feature', id: p.f.id, properties: p.f.properties, geometry: {type: 'Point', coordinates: at(p.x, p.y, p.z)}, trail: t?.z.map((z, i) => at(t.xy[i * 2], t.xy[i * 2 + 1], z))};
+        })};
+        this.emit({type: 'result', id: c.ask, value: {live, ages: this.anims.map((a: Item) => now - this.animStarts.get(JSON.stringify(a)))}});
+        return;
+    }
     if (c.type === 'animations') { this.anims = c.list; this.animHidden = !!c.hidden; restyle.call(this); }
     else if (c.type === 'pins') { this.pins = c.pins; this.pinned = undefined; }
     else if (c.type === 'live') {
@@ -253,7 +264,7 @@ function animateLayer(l: CompiledLayer, a: Item, start: number, live: boolean, c
         const span = Math.max(1, +a.duration || 0), curve = EASINGS[a.easing ?? 'linear'] ?? EASINGS.linear, shift = start + (+a.delay! || 0);
         l.p[k] = {dd: false, zoom: true, tokens: base.tokens, base, eval(zoom, f) {
             // (Reduced motion: the first value.)
-            let t = a.still ? 0 : (clock() - shift) / span;
+            let t = a.still ? 0 : ((a.age == null ? clock() : start + a.age) - shift) / span;
             if (a.repeat === false) t = t < 0 ? 0 : t > 1 ? 1 : t;
             else if (a.repeat === 'alternate') { t = (t % 2 + 2) % 2; if (t > 1) t = 2 - t; }
             else t = (t % 1 + 1) % 1;

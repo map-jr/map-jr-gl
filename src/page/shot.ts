@@ -80,15 +80,20 @@ export async function shoot(map: Map, o: MapImageOptions, view?: any, now?: Retu
     };
     const fits = largest.call(src, ratio, width, height);
     if (fits < ratio) throw large(fits);
-    const {style: {center: _c, zoom: _z, bearing: _b, pitch: _p, roll: _r, ...style}, custom, base, set} = now ?? map._now();
+    const {style: {center: _c, zoom: _z, bearing: _b, pitch: _p, roll: _r, ...style}, custom, base, set, moving} = now ?? map._now();
     if (custom && !told.has(map)) {
         told.add(map);
         console.warn('[map-jr-gl] E35511 toBlob(): an image with a "width", a "height" or a "pixelRatio" has no custom layers. Call toBlob() without them to have the custom layers in the image.');
     }
     const camera = {center: [lng, lat], zoom, bearing, pitch, roll, minZoom: tr.minZoom, maxZoom: tr.maxZoom, maxPitch: tr.maxPitch, renderWorldCopies: tr.worldCopies}, fov = tr.fov, constrain = tr.customConstrain;
     const [top, right, bottom, left] = width === w && height === h ? padding : [0, 0, 0, 0]; // (room for a panel on the page: another size has none)
-    const options = {...src.options}, transformRequest = src.transformRequest, pics = await pictures.call(src, style.sources);
+    const options = {...src.options}, transformRequest = src.transformRequest, [pics, at] = await Promise.all([pictures.call(src, style.sources), moving && Promise.race([moving, sleep(5000) as Promise<undefined>])]);
+    // (The points and the animations stand where they were at the call.)
     const state = [...set] as any;
+    if (at) {
+        for (const id in state[2]) if (at.live[id]) state[2][id] = {data: at.live[id], glide: 0, trail: state[2][id].trail && Math.min(10000, state[2][id].trail + 1), at: Date.now()};
+        state[3] = state[3]?.map((a: object, i: number) => ({...a, age: at.ages[i]}));
+    }
 
     const draw = async () => {
         if (src.removed) return map.toBlob();

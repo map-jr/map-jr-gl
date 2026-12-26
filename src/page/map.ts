@@ -11,6 +11,7 @@ import {layerRules} from '../engine/rules.ts';
 import {canvasDistorted} from '../tiles/distorted.ts';
 import type {CameraOptions, Command, EngineEvent, FontSource} from '../engine/engine.ts';
 import type {EasingName, LayerAnimation} from '../style/style.ts';
+import type {Moving} from '../engine/animate.ts';
 import type {FoundFeature, QueriedFeature, QuerySet} from '../tiles/query.ts';
 import type {ProjectionSpecification, ResourceType} from '../compat/compat-types.ts';
 import type {TileBackend} from '../tiles/tiles.ts';
@@ -1760,10 +1761,13 @@ export class Map {
     }
     /** @internal For shot.ts: the style, and what calls have set, as copies that a later change of the map does not reach. */
     _now() {
-        const {layers, sources, ...style} = this.rawStyle!, own: Record<string, any> = Object.create(null);
+        const {layers, sources, ...style} = this.rawStyle!, shows = this._shows, own: Record<string, any> = Object.create(null);
         for (const id in sources) { own[id] = {...sources[id]}; if (fromApp.has(sources[id])) fromPage(own[id]); }
+        // (The engine has the places of the live points, their trails and the times of the animations.)
+        const moving = this.animations?.length || Object.keys(this.livePoints).length ? this.ask<Moving>(ask => ({type: 'live', source: '', data: 0, glide: 0, at: 0, ask})).catch(() => {}) : undefined;
+        this._shows = shows;
         return {
-            style: {...style, sources: own, layers: plain(layers.filter((l: any) => l && l.type !== 'custom'))}, custom: layers.some((l: any) => l?.type === 'custom'), base: this.styleBase,
+            style: {...style, sources: own, layers: plain(layers.filter((l: any) => l && l.type !== 'custom'))}, custom: layers.some((l: any) => l?.type === 'custom'), base: this.styleBase, moving,
             set: [{...this.globalState}, plain(this.featureStates), {...this.livePoints}, this.animations, [...this.fontsAdded], this.centreHeld, {...(this as any).lods}, [...this.imageInputs]] as const,
         };
     }

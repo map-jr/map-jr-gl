@@ -11689,6 +11689,24 @@ for (const renderer of renderers) {
             end(m); cv.remove(); return out;
         });
         check(`[${renderer}] toBlob() with a size has the tiles and the data while a canvas source plays, and the picture of the canvas (#5511)`, playing.slice(1).every(p => p.every((n, i) => alike(playing[0][i], n))), JSON.stringify(playing));
+        const live = await page.evaluate(async () => {
+            const at = c => ({...base, sources: {bus: {type: 'geojson', live: {glide: c[2] ?? 0, trail: {positions: 50}}}}, data: {bus: {type: 'Feature', id: 'a', properties: {}, geometry: {type: 'Point', coordinates: c.slice(0, 2)}}},
+                layers: [{id: 'trail', type: 'line', source: 'bus', paint: {'line-color': '#00f', 'line-width': 8}}, {id: 'dot', type: 'circle', source: 'bus', paint: {'circle-radius': 9, 'circle-color': '#0f0'}}]});
+            const m = make(at([-20, 0])); await m.once('idle');
+            // (The last way takes 100 s, so the point stands near its start.)
+            for (const c of [[-10, 12], [0, -8], [10, 10], [20, -12, 100000]]) { m.update(at(c)); await wait(150); }
+            const out = [];
+            for (const size of [undefined, {...own, pixelRatio: 1}]) { const p = await shot(m, size); let x = 0, n = 0; for (let i = 0; i < p.d.length; i += 4) if (p.d[i + 1] > 240 && p.d[i] < 20) { x += i / 4 % p.w; n++; } out.push([count(p, 0, 0, 255), n, Math.round(x / n)]); }
+            end(m); return out;
+        });
+        check(`[${renderer}] toBlob() with a size has the trail of a live point, and the point on its way (#5511)`, alike(live[0][0], live[1][0]) && alike(live[0][1], live[1][1]) && Math.abs(live[0][2] - live[1][2]) <= 2, JSON.stringify(live));
+        const animated = await page.evaluate(async () => {
+            const m = make({sources: {p: {type: 'geojson', data: square}}, layers: [{id: 'p', type: 'fill', source: 'p', paint: {'fill-color': '#fff'}}], animations: [{layer: 'p', paint: {'fill-color': ['#f00', '#00f']}, duration: 1000, repeat: false}]});
+            await m.once('idle'); await wait(1300);
+            const out = [count(await shot(m), 0, 0, 255), count(await shot(m, {...own, pixelRatio: 1}), 0, 0, 255)];
+            end(m); return out;
+        });
+        check(`[${renderer}] toBlob() with a size has the animations at the time of the call (#5511)`, alike(...animated), JSON.stringify(animated));
         const stuck = await page.evaluate(async () => {
             lib.addProtocol('never', () => new Promise(() => {}));
             const m = make({style: {version: 8, sources: {roads: {type: 'raster', tiles: ['never://{z}/{x}/{y}'], tileSize: 256}}, layers: [{id: 'r', type: 'raster', source: 'roads'}]}}), other = make(); await other.once('idle'); await wait(300);
