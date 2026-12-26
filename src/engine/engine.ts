@@ -1039,10 +1039,13 @@ export class Engine {
     private terrainPart?: typeof import('./terrain.ts');
     private terrainFailed = false;
     /**
-     * The code of the layer types heatmap, hillshade and color-relief (layers-more.ts), which loads on demand with the
-     * first style that has such a layer (#2215). Until it is there, these layers are not drawn and the map is not idle.
+     * The code of the layer types heatmap, hillshade and color-relief, and of `*-layer-opacity` and `*-layer-blend`
+     * (layers-more.ts), which loads on demand with the first style that has such a layer (#2215). Until it is there, these
+     * layers are not drawn and the map is not idle.
      */
     private layerCode?: typeof import('./layers-more.ts');
+    /** While that code loads: the layers of the style before, by id. One that gets a `*-layer-opacity` is drawn without it until then. */
+    private plain?: Map<string, unknown>;
     /** The parts that the style asked for: `true` while one loads and once it has loaded, and after a failure the JSON of what asked for it (see `needs`). */
     private asks = new Map<PartName, string | true>();
     /** The code of space around the globe and above the horizon of Mercator (the part `space`, #4108, #4458), once a `sky` with space has asked for it. */
@@ -1243,10 +1246,10 @@ export class Engine {
         if (style.glyphs !== this.atlas.glyphsURL) { this.newGlyphs = true; this.atlas.setGlyphs(style.glyphs); this.relabel(); }
         // The layer types whose code loads on demand: it is part of the first complete picture, as the sprite is (#2215).
         // When it arrives, the pictures of the 3D terrain that were drawn without these layers are stale.
-        const rare = style.layers.filter(l => RARE_LAYERS.test(l.type)).map(l => l.id);
+        const rare = style.layers.filter(l => RARE_LAYERS.test(l.type) || Object.keys(l.paint ?? {}).some(k => /-layer-(opacity|blend)$/.test(k))).map(l => l.id);
         if (this.needs('layers', rare.length && rare)) {
-            this.spritePending++;
-            part('layers').then(m => { this.layerCode = m; this.styleVersion++; }, this.partFails('layers', rare))
+            this.spritePending++; this.plain = olds;
+            part('layers').then(m => { this.layerCode = m; this.plain = undefined; this.styleVersion++; }, this.partFails('layers', rare))
                 .finally(() => { this.spritePending--; this.invalidate(); });
         }
         // Space around the globe and above the horizon of Mercator: its code loads with the first style whose `sky` has
@@ -3442,7 +3445,7 @@ export class Engine {
             this.skyWaits = this.skyLoading && (shows || low && tr.pitch > 60) || this.spaceLoading && space && shows;
         } else this.skyWaits = false;
         if (!hold) this.fenceUp();
-        const behind = hold || this.renderer.render({live, anim: this.anim, tr, layers: this.layers, items, labels, gridTiles, atlas: this.atlas, clock: clockAt, icon: this.pattern, light: this.transitionEnd ? lightNow(this.style.light, this.light, tr.zoom) : this.style.light, sky, moving: settling, glide: settling || followed, globe: globeScene, layerCode: this.layerCode, spaceCode: this.spaceCode, skyCode: this.skyCode, skyWaits: this.skyWaits && this.skyLoading,
+        const behind = hold || this.renderer.render({live, anim: this.anim, tr, layers: this.layers, items, labels, gridTiles, atlas: this.atlas, clock: clockAt, icon: this.pattern, light: this.transitionEnd ? lightNow(this.style.light, this.light, tr.zoom) : this.style.light, sky, moving: settling, glide: settling || followed, globe: globeScene, layerCode: this.layerCode, plain: this.plain, spaceCode: this.spaceCode, skyCode: this.skyCode, skyWaits: this.skyWaits && this.skyLoading,
             // (Past the time limit and still unplaced: draw the ground flat, with its draped layers, rather than raise
             // terrain around a camera in the wrong place; #2589.)
             terrain: ground ? {exaggeration: unplaced ? 0 : this.exaggeration, tiles: ground, dem: this.demRef, code: this.terrainCode!, noSkirt: this.noSkirt} : undefined});
