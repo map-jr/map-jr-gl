@@ -38,6 +38,11 @@ const cdpTouch = browserName === 'chromium', noCDP = `${browserName} has no CDP 
 const only = process.env.RENDERER;
 if (only && only !== 'main' && only !== 'worker') { console.log(`FAIL  RENDERER is "${only}". Write RENDERER=main or RENDERER=worker, or leave it out.`); process.exit(1); }
 const renderers = only ? [only] : ['worker', 'main'];
+// The checks of the examples (with RENDERER=main) open the pages of site-dist/. Without them, each check waits for its time limit: 91 failures in one run.
+if (renderers.includes('main') && (await fetch(`${origin}/site/examples/run.html`).catch(() => null))?.status === 404) {
+    console.log('FAIL  site-dist/ has no examples/run.html, which the checks of the examples open. Run "node scripts/site.mjs" after the build, and start the suite again. RENDERER=worker does not need it.');
+    process.exit(1);
+}
 for (const renderer of renderers) {
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
     // CPU_THROTTLE=4 slows the CPU of the page four times (Chromium only), as a loaded CI runner does (#532).
