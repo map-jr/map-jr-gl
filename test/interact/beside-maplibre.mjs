@@ -507,6 +507,22 @@ export default async function besideMapLibre({page, mode}) {
             same(r, r.maplibre.jumpTo === '1,2,0,0,0,0' && r.maplibre.setStyle === '30,20,3,30,40,0'), JSON.stringify(r));
     }
 
+    // #5580: the scale takes the height of the style sheet of MapLibre GL JS also when that loads while the map rests.
+    {
+        const r = await beside(page, mode, async ({L, ready, wait}) => {
+            const m = await ready();
+            m.addControl(new L.ScaleControl());
+            await wait(500);
+            const css = document.head.appendChild(Object.assign(document.createElement('link'), {rel: 'stylesheet', href: '/ml/maplibre-gl.css'}));
+            try {
+                await new Promise((r, no) => { css.onload = r; css.onerror = () => no(Error('no style sheet')); });
+                await wait(200);
+                return m.getContainer().querySelector('.maplibregl-ctrl-scale').offsetHeight;
+            } finally { css.remove(); }
+        });
+        check(`[${mode}] maplibre-compat: the scale is as high as in MapLibre GL JS when its style sheet loads late (#5580)`, same(r, r.maplibre > 15), JSON.stringify(r));
+    }
+
     // #5544: of two features with one id in `add` of updateData(), the last one counts.
     {
         const r = await beside(page, mode, async ({ready}) => {
