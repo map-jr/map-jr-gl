@@ -202,6 +202,20 @@ test('the archives have a limit in number, in bytes and in time', async t => {
     assert.equal(u.count('header'), 2);
 });
 
+test('a call keeps the whole file of a server without Range requests until it ends, also above the limit of all archives', async () => {
+    const big = new Uint8Array(40 << 20), src = {...source(), encoding: 'terrarium' as const};
+    big.set(archive('one', await image()).file);
+    let sent = 0;
+    const fetch = (async () => { sent++; return new Response(big); }) as unknown as typeof globalThis.fetch;
+    // The 64 tiles of zoom 3 are more than the call reads at a time.
+    const all = Array.from({length: 64}, (_, i): [number, number] => [(i % 8) * 45 - 170, [80, 70, 50, 20, -20, -50, -70, -80][i >> 3]]);
+    const heights = await queryElevation(src, all, {fetch, zoom: 3});
+    assert.ok(heights.every(h => h !== null) && !heights.errors.length);
+    assert.equal(sent, 1);
+    await queryElevation(src, all[0], {fetch, zoom: 3});
+    assert.equal(sent, 2, 'the file is not kept after the call');
+});
+
 test('a dropped connection is tried again, and a call without a connection does not try each tile three times', async () => {
     const drop = () => { throw new TypeError('fetch failed'); };
     const s = serve((kind, _, n) => n === 1 ? drop() : undefined), fs = await querySource(source(), at(3, 1, 1), {...only, fetch: s.fetch});

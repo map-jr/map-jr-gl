@@ -13,6 +13,8 @@ export interface ArchiveRequests {
     key: string; head: Fetch; rest: Fetch;
     /** The number of archives that were open when the call first read this one: an older one can be out of date. */
     since?: number;
+    /** The archive that the call keeps, and what gives it back at the end of the call. */
+    kept?: Shared; release?: () => void;
 }
 type Info = Pick<Awaited<ReturnType<PMTiles['info']>>, 'minzoom' | 'maxzoom' | 'bounds' | 'attribution'>;
 
@@ -27,6 +29,8 @@ class Shared {
     readonly number = ++opened;
     /** The calls that wait. */
     users = 0;
+    /** The calls that read it and have not ended. */
+    keepers = 0;
     private asking = false;
     /** Two versions of the archive answer in turn (servers that disagree about its `ETag`): a change ends no read any more. */
     lenient = false;
@@ -69,11 +73,11 @@ function drop(a: Shared) {
     clearTimeout(a.timer);
     if (archives.get(a.key) === a) archives.delete(a.key);
 }
-/** Forgets the archives used longest ago that are past the limits. One that a call uses stays until the call ends. */
+/** Forgets the archives used longest ago that are past the limits. One that a call uses stays until the call ends: the whole file of a server without Range requests would be downloaded again for the next tile. */
 function trim() {
     let n = archives.size, bytes = 0;
     for (const a of archives.values()) bytes += a.pm.held;
-    for (const a of [...archives.values()]) if ((n > ARCHIVES || bytes > BYTES) && !a.users) { n--; bytes -= a.pm.held; drop(a); }
+    for (const a of [...archives.values()]) if ((n > ARCHIVES || bytes > BYTES) && !a.keepers) { n--; bytes -= a.pm.held; drop(a); }
 }
 
 /**
@@ -89,6 +93,12 @@ export async function withArchive<T>(url: string, from: ArchiveRequests, signal:
         const a = archives.get(from.key) ?? new Shared(url, from.key, from, turn > 0);
         archives.delete(a.key); archives.set(a.key, a);
         a.users++;
+        if (from.kept !== a) {
+            a.keepers++;
+            from.release?.();
+            from.kept = a;
+            from.release = () => { a.keepers--; from.kept = from.release = undefined; trim(); };
+        }
         let stop!: () => void;
         const old = !turn && a.number <= from.since;
         try {

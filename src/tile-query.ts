@@ -282,7 +282,7 @@ function setup(fn: Fn, o: TileRequestOptions) {
         if (got && 'error' in got) throw got.error;
         return got && got.value!;
     };
-    return {signal: ac.signal, sourceFetch, again, tile, info: (url: string) => again(() => inArchive(url, a => a.about())), done: () => clearTimeout(timer)};
+    return {signal: ac.signal, sourceFetch, again, tile, info: (url: string) => again(() => inArchive(url, a => a.about())), done: () => { clearTimeout(timer); for (const r of known.values()) r.release?.(); }};
 }
 
 /** The source resolved: its TileJSON or PMTiles header read. Calls share the header of an archive, and a TileJSON is read in each call (no cache shared with a map). */
