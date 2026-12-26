@@ -1,7 +1,7 @@
 # Plugins and frameworks
 
 This report is written by `node test/conformance/ecosystem.mjs --write`. The script reads the MapLibre plugins and
-framework wrappers of the catalog of Make with MapLibre from npm (69 packages).
+framework wrappers of the catalog of Make with MapLibre from npm (68 packages).
 It finds the methods of `Map`, the exports of `maplibre-gl`, the map events and the methods
 of controls, `Marker` and `Popup` that each package uses, and compares them with the entry
 `@map-jr/map-jr-gl/maplibre-compat` of this library.
@@ -15,7 +15,7 @@ The packages that the catalog does not have, and why they are read:
 - `@mapbox/mapbox-gl-sync-move`: keeps two maps at one camera; the compare plugins use it.
 - `maplibre-gl-style-flipper`: a control that switches styles with setStyle.
 - `@mapbox/mapbox-gl-language`: changes the language of the labels; many MapLibre pages use it.
-- `@deck.gl/mapbox`: the module of deck.gl that calls the map; the catalog lists deck.gl as a whole.
+- `@deck.gl/maplibre`: the module of deck.gl that calls the map; the catalog lists deck.gl as a whole.
 - `maplibre-gl-vector-text-protocol`: a protocol for CSV, KML and GPX files.
 - `@americana/maplibre-shield-generator`: draws the route shields of OSM Americana with addImage.
 - `@vis.gl/react-maplibre`: the MapLibre part of react-map-gl 8, which the catalog lists only as react-map-gl.
@@ -28,7 +28,7 @@ method on that name in the same file (for example `const gc = new maplibregl.Geo
 The script reads the code as text. It does not run the packages. So a package with "none" in each column can still
 have a problem, and a method in the list is possibly used only in a part of the package that you do not use.
 
-**65 of 69 packages** use only parts of the API that this library has.
+**67 of 68 packages** use only parts of the API that this library has.
 
 A missing method throws a `TypeError` when the package calls it. A method that is "accepted, with no effect" exists and
 does nothing, so the package goes on, and it does not count as missing. Most of these methods warn once when they get a
@@ -43,7 +43,7 @@ it reads the private `map.transform` of MapLibre GL JS, which the compat map has
 These plugins were run with this library in a browser by `node test/conformance/plugins.mjs --write`. Each one has a
 short scenario in `test/conformance/plugins/`. The plugin imports `maplibre-gl` and gets this library.
 
-**28 of 30 scenarios pass.**
+**29 of 30 scenarios pass.**
 
 | Scenario | Plugin | Result |
 |---:|---|---|
@@ -62,7 +62,7 @@ short scenario in `test/conformance/plugins/`. The plugin imports `maplibre-gl` 
 | 13 | @maplibre/maplibre-gl-geocoder 1.10.0 | Pass |
 | 14 | @maplibre/maplibre-gl-directions 0.10.1 | Pass |
 | 15 | @mapbox/mapbox-gl-language 1.0.1 | Pass |
-| 16 | @geoman-io/maplibre-geoman-free 0.10.10 | Fail |
+| 16 | @geoman-io/maplibre-geoman-free 0.10.10 | Pass |
 | 17 | svelte-maplibre-gl 2.4.1, svelte 5.63.0, esbuild-svelte 0.9.5 | Pass |
 | 18 | maplibre-contour 0.2.0 | Pass |
 | 19 | @openhistoricalmap/maplibre-gl-dates 2.0.0 | Pass |
@@ -95,7 +95,7 @@ What each scenario found:
 13. the control is in the page: true; result: Eiffel Tower; the map went to the place: true; marker: true
 14. routes: 1; layers of the plugin: 11; features under the first waypoint, read at once: 7; waypoints added by a click on the map: 1
 15. the plugin changes the text fields: true; the map has the changed fields: true; in 5 s, style.load fired 2 times and setStyle was called 3 times
-16. features after the import: 1; after a marker was drawn with a click: 2; layers of the plugin: 33 Errors: Failed to load resource: the server responded with a status of 404 () https://tiles.openfreemap.org/fonts/Open%20Sans%20Regular%2CArial%20Unicode%20MS%20Regular/0-255.pbf
+16. features after the import: 1; after a marker was drawn with a click: 2; layers of the plugin: 33
 17. load: true; layer from <CircleLayer>: true; marker: true; control: true; the fragment has the camera from <Hash>: true (#12/40.7085/-74.0065)
 18. a layer of the contour source draws 113 lines
 19. the filter of park after filterByDate: ["all",["case",["==",null,["global-state","maplibre_gl_dates__endDecimalYear"]],
@@ -196,13 +196,13 @@ A page works when this library gives no error that MapLibre GL JS does not give,
 pixels of the two images differ clearly (labels and controls are drawn in different ways), and no compact region of
 1500 pixels or more differs (a missing icon or layer does not change the share much).
 
-**136 of 142 pages work.**
+**139 of 142 pages work.**
 
 | Result | Pages | Share |
 |---|---:|---:|
-| Works | 136 | 95.8% |
-| Gives an error | 1 | 0.7% |
-| Draws a different image | 5 | 3.5% |
+| Works | 139 | 97.9% |
+| Gives an error | 0 | 0.0% |
+| Draws a different image | 3 | 2.1% |
 | Not compared | 0 | 0.0% |
 
 The pages that do not work:
@@ -211,39 +211,21 @@ The pages that do not work:
 |---|---|---:|
 | add-3d-tiles-3d-objects-and-models-using-threejs | differs | 41 |
 | add-a-3d-model-with-babylonjs | differs | 8.8 |
-| add-custom-icons-with-markers | differs | 1.2 |
 | create-deckgl-layer-using-rest-api | differs | 8.1 |
-| display-html-clusters-with-custom-properties | error | 0.2 |
-| update-geojson-polygons | differs | 5.2 |
-
-The first error that this library gives on each of these pages:
-
-- display-html-clusters-with-custom-properties: request answered 404: https://demotiles.maplibre.org/font/Open%20Sans%20Semibold%2CArial%20Unicode%20MS%20Bold/0-255.pbf
 <!-- examples:end -->
 
 A map that draws in a worker moves to the main thread at its first custom layer (#1987), so the example pages with a
 custom layer need no option. The page add-custom-layers-that-follow-the-terrain calls `renderTerrainHeightMap` in `prerender` (#1731); it differs by 3.3% from MapLibre GL JS (cluster of 42 pixels, one run on 2026-12-20). The page animate-map-camera-around-a-point turns the
-camera by the timestamp of `requestAnimationFrame`, so the tool gives both libraries the same timestamp (#4152); alone,
-the page then differed by 1.3% in 3 of 3 runs, and the 47.6% in the table comes from two different bearings. The page
-set-center-point-above-ground differed by 1.7% in 3 of 3 runs alone, so its 18.6% in the table is probably a capture
-under load (the full run kept no images). The page raycast-3d-tiles-using-threejs gave 0.5%, 95.3% and 16.2% in three
-runs alone, and 93.9%, 12% and 12% in three more. The 404 answers for the z17 terrain tiles at `tiles.mapterhorn.com`
-come for both libraries in every run, because that server has no z17 tiles, so they are not the cause. The share
-depends on when each library draws the 3D tiles model, which streams in some seconds after the map is at rest (not drawn at 2.5 s, drawn at 40 s) in software
-WebGL: at 93.9% MapLibre had not drawn the model yet, and at 12% both had drawn it and the model of this library is
-sharper (#4162). The tool now waits for this page until its image has changed and then stays the same for two shots
-(3 s apart), and three runs alone gave 2.3% each. The table values were not measured again.
+camera by the timestamp of `requestAnimationFrame`, so the tool gives both libraries the same timestamp (#4152). The page
+raycast-3d-tiles-using-threejs draws a 3D tiles model that streams in after the map is at rest, so the tool waits until
+the image of this page has changed and then stays the same for two shots, 3 s apart (#4162). The server
+`tiles.mapterhorn.com` has no z17 terrain tiles, so the 404 answers for them come for both libraries.
 
 ## What is missing most often
 
 | Missing | Kind | Packages | Names of the packages |
 |---|---|---:|---|
-| `now` | export | 2 | maplibre-image-plugins, maplibre-gl-video-export |
-| `addSourceType` | export | 1 | @maptiler/sdk |
 | `ErrorEvent` | export | 1 | svelte-maplibre |
-| `isTimeFrozen` | export | 1 | maplibre-gl-video-export |
-| `restoreNow` | export | 1 | maplibre-gl-video-export |
-| `setNow` | export | 1 | maplibre-gl-video-export |
 
 ## What is accepted with no effect
 
@@ -256,17 +238,17 @@ No package uses a method that is accepted with no effect.
 | Package | Version | Methods in use | Exports in use | Events in use | Missing methods | Accepted, with no effect | Missing exports | Missing events | Missing methods of instances |
 |---|---|---:|---:|---:|---|---|---|---|---|
 | @allmaps/maplibre | 1.0.0-beta.44 | 12 | 0 | 2 | none | none | none | none | none |
-| deck.gl | 9.4.2 | 0 | 0 | 0 | none | none | none | none | none |
+| deck.gl | 10.0.0 | 0 | 0 | 0 | none | none | none | none | none |
 | @geomatico/maplibre-cog-protocol | 0.10.0 | 2 | 0 | 2 | none | none | none | none | none |
 | maplibre-contour | 0.2.0 | 0 | 1 | 0 | none | none | none | none | none |
 | maplibre-gl-indoorequal | 1.6.0 | 18 | 0 | 4 | none | none | none | none | none |
-| maplibre-gl-lidar | 0.22.0 | 26 | 0 | 9 | none | none | none | none | none |
+| maplibre-gl-lidar | 0.24.0 | 29 | 0 | 9 | none | none | none | none | none |
 | maplibre-gl-panoramax | 0.4.0 | 8 | 0 | 3 | none | none | none | none | none |
 | @dvt3d/maplibre-three-plugin | 1.7.1 | 11 | 0 | 4 | none | none | none | none | none |
 | pmtiles | 4.5.0 | 2 | 0 | 0 | none | none | none | none | none |
-| @openmeteo/weather-map-layer | 0.3.3 | 10 | 0 | 0 | none | none | none | none | none |
-| @carbonplan/zarr-layer | 0.12.1 | 11 | 0 | 2 | none | none | none | none | none |
-| @deck.gl/mapbox | 9.4.2 | 18 | 0 | 12 | none | none | none | none | none |
+| @openmeteo/weather-map-layer | 0.4.0 | 14 | 0 | 0 | none | none | none | none | none |
+| @carbonplan/zarr-layer | 0.13.0 | 11 | 0 | 2 | none | none | none | none | none |
+| @deck.gl/maplibre | 10.0.0 | 26 | 0 | 13 | none | none | none | none | none |
 | maplibre-gl-vector-text-protocol | 0.0.5 | 1 | 0 | 0 | none | none | none | none | none |
 | @americana/maplibre-shield-generator | 0.2.1 | 7 | 0 | 1 | none | none | none | none | none |
 
@@ -277,7 +259,7 @@ No package uses a method that is accepted with no effect.
 | @any-routing/maplibre-engine | 1.0.6 | 17 | 2 | 6 | none | none | none | none | none |
 | @maplibre/maplibre-gl-directions | 0.10.1 | 13 | 0 | 9 | none | none | none | none | none |
 | @maplibre/maplibre-gl-geocoder | 1.10.0 | 9 | 3 | 3 | none | none | none | none | none |
-| @stadiamaps/maplibre-search-box | 3.2.0 | 6 | 0 | 0 | none | none | none | none | none |
+| @stadiamaps/maplibre-search-box | 3.2.1 | 6 | 0 | 0 | none | none | none | none | none |
 | @maptiler/geocoding-control | 4.1.0 | 18 | 3 | 1 | none | none | none | none | none |
 | omt-router | 1.0.5 | 18 | 1 | 6 | none | none | none | none | none |
 
@@ -290,26 +272,25 @@ No package uses a method that is accepted with no effect.
 | @nazka/map-gl-js-spiderfy | 2.0.0 | 20 | 0 | 5 | none | none | none | none | none |
 | @openhistoricalmap/maplibre-gl-dates | 2.0.0 | 5 | 0 | 0 | none | none | none | none | none |
 | maplibre-gl-mask-plugin | 0.3.0 | 16 | 0 | 2 | none | none | none | none | none |
-| maplibre-image-plugins | 0.1.1 | 2 | 1 | 0 | none | none | `now` | none | none |
+| maplibre-image-plugins | 0.1.1 | 2 | 1 | 0 | none | none | none | none | none |
 | @leoneljdias/maplibre-label-callout | 1.1.4 | 22 | 0 | 7 | none | none | none | none | none |
-| maplibre-transition | 3.0.0 | 7 | 0 | 0 | none | none | none | none | none |
+| maplibre-transition | 3.0.1 | 7 | 0 | 0 | none | none | none | none | none |
 
 ### Frameworks
 
 | Package | Version | Methods in use | Exports in use | Events in use | Missing methods | Accepted, with no effect | Missing exports | Missing events | Missing methods of instances |
 |---|---|---:|---:|---:|---|---|---|---|---|
-| ember-maplibre-gl | 0.9.0 | 28 | 2 | 4 | none | none | none | none | none |
-| ngx-maplibre-gl | 12.0.0 | 39 | 5 | 48 | none | none | none | none | none |
-| react-map-gl | 8.1.3 | 54 | 20 | 8 | none | none | none | none | none |
+| ember-maplibre-gl | 0.10.0 | 29 | 2 | 4 | none | none | none | none | none |
+| @maplibre/ngx-maplibre-gl | 22.3.4 | 51 | 10 | 46 | none | none | none | none | none |
+| react-map-gl | 8.2.0 | 56 | 20 | 9 | none | none | none | none | none |
 | solid-maplibre | 0.5.0 | 18 | 5 | 1 | none | none | none | none | none |
 | solidjs-maplibre-gl | 0.1.1 | 25 | 0 | 1 | none | none | none | none | none |
 | svelte-maplibre | 2.1.0 | 37 | 21 | 30 | none | none | `ErrorEvent` | none | none |
-| svelte-maplibre-gl | 2.2.1 | 55 | 26 | 5 | none | none | none | none | none |
+| svelte-maplibre-gl | 2.4.1 | 61 | 26 | 5 | none | none | none | none | none |
 | vue-maplibre-gl | 5.6.1 | 40 | 6 | 17 | none | none | none | none | none |
 | @indoorequal/vue-maplibre-gl | 9.0.1 | 39 | 9 | 5 | none | none | none | none | none |
-| @vis.gl/react-maplibre | 8.1.3 | 48 | 15 | 6 | none | none | none | none | none |
-| @maplibre/ngx-maplibre-gl | 22.3.1 | 51 | 11 | 46 | none | none | none | none | none |
-| @maptiler/sdk | 5.0.0 | 71 | 57 | 20 | none | none | `addSourceType` | none | none |
+| @vis.gl/react-maplibre | 8.2.0 | 50 | 15 | 7 | none | none | none | none | none |
+| @maptiler/sdk | 5.1.0 | 74 | 57 | 20 | none | none | none | none | none |
 
 ### Styling
 
@@ -332,8 +313,8 @@ No package uses a method that is accepted with no effect.
 |---|---|---:|---:|---:|---|---|---|---|---|
 | @geoman-io/maplibre-geoman-free | 0.10.10 | 31 | 0 | 2 | none | none | none | none | none |
 | maplibre-gl-measures | 0.0.21 | 18 | 0 | 0 | none | none | none | none | none |
-| @watergis/maplibre-gl-terradraw | 1.17.0 | 25 | 1 | 2 | none | none | none | none | none |
-| terra-draw | 1.40.0 | 5 | 0 | 0 | none | none | none | none | none |
+| @watergis/maplibre-gl-terradraw | 1.17.1 | 25 | 1 | 2 | none | none | none | none | none |
+| terra-draw | 1.42.0 | 5 | 0 | 0 | none | none | none | none | none |
 | @mapbox/mapbox-gl-draw | 1.5.2 | 14 | 0 | 8 | none | none | none | none | none |
 | terra-draw-maplibre-gl-adapter | 1.5.0 | 13 | 0 | 0 | none | none | none | none | none |
 
@@ -349,7 +330,7 @@ No package uses a method that is accepted with no effect.
 | @watergis/maplibre-gl-legend | 4.2.1 | 20 | 0 | 3 | none | none | none | none | none |
 | maplibre-gl-opacity | 1.8.0 | 2 | 0 | 0 | none | none | none | none | none |
 | maplibre-gl-temporal-control | 1.2.0 | 4 | 0 | 1 | none | none | none | none | none |
-| maplibre-gl-video-export | 0.2.0 | 39 | 6 | 7 | none | none | `isTimeFrozen`, `now`, `restoreNow`, `setNow` | none | none |
+| maplibre-gl-video-export | 0.2.0 | 39 | 6 | 7 | none | none | none | none | none |
 | @maptoolkit/maplibre-style-control | 1.1.2 | 8 | 1 | 1 | none | none | none | none | none |
 | @versatiles/maplibre-svg-export | 2.10.0 | 15 | 0 | 0 | none | none | none | none | none |
 | maplibre-theme | 1.0.0 | 0 | 0 | 0 | none | none | none | none | none |
@@ -362,7 +343,7 @@ No package uses a method that is accepted with no effect.
 | Package | Version | Methods in use | Exports in use | Events in use | Missing methods | Accepted, with no effect | Missing exports | Missing events | Missing methods of instances |
 |---|---|---:|---:|---:|---|---|---|---|---|
 | @naivemap/maplibre-gl-echarts-layer | 0.2.1 | 6 | 0 | 0 | none | none | none | none | none |
-| plotly.js | 4.3.1 | 42 | 3 | 23 | none | none | none | none | none |
+| plotly.js | 4.4.0 | 42 | 3 | 23 | none | none | none | none | none |
 
 ### AI tools
 

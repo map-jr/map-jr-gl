@@ -528,16 +528,15 @@ export default async function compatProjection({page, mode, workerCan}) {
                 el.addEventListener('wheel', () => at.push(performance.now()), {capture: true, passive: true});
                 window.__wheel4096 = {m, el, at};
             }, lib);
-            await page.mouse.move(250, 100);
+            // (The page sends the events: with a round trip of Playwright for each, they came 350 ms apart on the macOS runner.)
             // Two wheel events that one frame takes together zoom less than two that it takes apart, in both libraries. So
             // each event waits until a frame has taken the one before (#5031): the library holds the first event for 40 ms.
-            for (let i = 1; i <= 5; i++) {
-                await page.mouse.wheel(0, -100);
-                await page.evaluate(async n => {
-                    while (window.__wheel4096.at.length < n) await new Promise(r => setTimeout(r, 5));
+            await page.evaluate(async () => {
+                for (let i = 0; i < 5; i++) {
+                    window.__wheel4096.m.getCanvas().dispatchEvent(new WheelEvent('wheel', {bubbles: true, cancelable: true, clientX: 250, clientY: 100, deltaY: -100, view: window}));
                     await new Promise(r => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(r)), 50));
-                }, i);
-            }
+                }
+            });
             await page.waitForFunction(() => { const {m} = window.__wheel4096; return !m.isMoving() && !m.scrollZoom.isActive(); });
             return page.evaluate(() => { const {m, el, at} = window.__wheel4096, r = {lng: m.getCenter().lng, zoom: m.getZoom(), pause: Math.max(...at.slice(1).map((t, i) => t - at[i]))}; m.remove(); el.remove(); delete window.__wheel4096; return r; });
         };
@@ -569,6 +568,9 @@ export default async function compatProjection({page, mode, workerCan}) {
                 // (A multiple of 4.000244140625 is a turn of a mouse wheel at once, with no wait of 40 ms.)
                 const wheel = () => { c.dispatchEvent(new WheelEvent('wheel', {bubbles: true, cancelable: true, clientX: 200, clientY: 100, deltaY: -100.006103515625})); return performance.now(); };
                 const drag = async (from, to, step = 5) => { for (let x = from; from < to ? x <= to : x >= to; x += from < to ? step : -step) { point('move', x, 1); await frames(); } };
+                // (A throw has one frame for each move: only the last 160 ms count for the inertia, and with two frames for each
+                // move the macOS runner gave none in ten tries, with either library.)
+                const throwIt = async () => { point('down', 20, 1); for (let x = 45; x <= 245; x += 25) { point('move', x, 1); await new Promise(requestAnimationFrame); } point('up', 245, 0); await frames(); await frames(); };
                 const rest = async () => { for (let since = performance.now(); performance.now() - since < 150;) { await wait(10); if (m.isMoving() || m.scrollZoom.isActive()) since = performance.now(); } await frames(); };
                 try {
                     await new Promise(r => m.once('load', r));
@@ -576,7 +578,7 @@ export default async function compatProjection({page, mode, workerCan}) {
                     for (const type of ['movestart', 'moveend']) m.on(type, () => events.push(type));
                     m.on('move', () => zooms.push(m.getZoom()));
                     if (fn) m.setTransformCameraUpdate(fn);
-                    const met = await play({m, point, wheel, drag, rest});
+                    const met = await play({m, point, wheel, drag, throwIt, rest});
                     await rest();
                     return {turns: Math.round(m.getBearing() * 1e6) / 1e6 - 20, events: events.join(), back: Math.max(0, ...zooms.slice(1).map((z, i) => zooms[i] - z)), met: met !== false};
                 } finally { m.remove(); el.remove(); }
@@ -590,8 +592,8 @@ export default async function compatProjection({page, mode, workerCan}) {
                 twoDrags: await run(async ({m, point, drag}) => { for (let i = 0; i < 2; i++) { const end = new Promise(r => m.once('moveend', r)); point('down', 100, 1); await drag(105, 125); await still(); point('up', 125, 0); await end; } }),
                 jumpInDrag: await run(async ({m, point, drag}) => { point('down', 100, 1); await drag(105, 125); m.jumpTo({center: [20, 0]}); await frames(); await drag(130, 150); await still(); point('up', 150, 0); }),
                 wheelPause: await met(async ({wheel}) => { const at = wheel(); await wait(350); const pause = wheel() - at; return pause < 385; }),
-                // (A throw needs a release right after the last move: a run whose movement did not go on after it is made again.)
-                thrown: await met(async ({m, point, drag}) => { point('down', 20, 1); await drag(45, 245, 25); point('up', 245, 0); await frames(); await frames(); return m.isMoving(); }),
+                // (A throw needs a release right after the last move: a run whose center stayed where the drag ended is made again.)
+                thrown: await met(async ({m, throwIt, rest}) => { let at; m.once('dragend', () => { at = m.getCenter().lng; }); await throwIt(); await rest(); return Math.abs(m.getCenter().lng - at) > 0.05; }),
                 wheelBlocked: await run(async ({m, wheel}) => { const moved = new Promise(r => m.once('move', r)); wheel(); await moved; for (const at = performance.now(); performance.now() - at < 400;); wheel(); }),
                 wheelFive: await met(five),
                 wheelFivePlain: await met(five, null),
@@ -609,9 +611,8 @@ export default async function compatProjection({page, mode, workerCan}) {
                     point('up', 80, 0, 1, 'touch'); point('up', 220, 0, 2, 'touch');
                 });
                 // A press during the inertia whose drag begins before the next frame.
-                out.dragInInertia = await met(async ({m, point, drag}) => {
-                    point('down', 20, 1); await drag(45, 245, 25); point('up', 245, 0);
-                    await frames(); await frames();
+                out.dragInInertia = await met(async ({m, point, throwIt}) => {
+                    await throwIt();
                     const gliding = m.isMoving();
                     point('down', 100, 1); point('move', 105, 1); point('move', 110, 1);
                     await frames(); await still(); point('up', 110, 0);

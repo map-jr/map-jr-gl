@@ -12,6 +12,7 @@ import http from 'node:http';
 import path from 'node:path';
 import {launch} from '../launch.mjs';
 import {pluginsBlock} from './report.mjs';
+import {withoutGlyph404} from './glyph-404.mjs';
 import {freeBasemaps, glJsPlugins, glJsWithoutNpm, loadCatalog} from './catalog.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..'), dir = path.join(root, '.cache/plugins'), scenarios = path.join(import.meta.dirname, 'plugins');
@@ -157,7 +158,11 @@ for (const [n, form] of names.flatMap(n => main ? [[n, 'createMap'], [n, 'MapJr'
     if (bundles[n].error) { results.push({n, version, ok: false, detail: 'the scenario could not be built: ' + bundles[n].error, errors: []}); console.log(`FAIL  ${n} (${version}): ${results.at(-1).detail}`); continue; }
     const p = await browser.newPage({viewport: {width: 900, height: 600}});
     const consoleErrors = [];
-    p.on('console', m => { if (m.type() === 'error') consoleErrors.push(m.text().split('\n')[0].slice(0, 160) + (m.text().startsWith('Failed to load resource') ? ' ' + m.location().url : '')); });
+    p.on('console', m => { if (m.type() === 'error') {
+        // (The browser gives the status of a failed request only in this text.)
+        const failed = /^Failed to load resource(?:.*status of (\d+))?/.exec(m.text());
+        consoleErrors.push({text: m.text().split('\n')[0].slice(0, 160) + (failed ? ' ' + m.location().url : ''), url: failed ? m.location().url : undefined, status: Number(failed?.[1])});
+    } });
     await p.exposeFunction('mouseClick', (x, y) => p.mouse.click(x, y));
     await p.exposeFunction('mouseDrag', async (x0, y0, x1, y1) => { await p.mouse.move(x0, y0); await p.mouse.down(); await p.mouse.move((x0 + x1) / 2, (y0 + y1) / 2, {steps: 4}); await p.mouse.move(x1, y1, {steps: 4}); await p.mouse.up(); });
     let r;
@@ -166,7 +171,9 @@ for (const [n, form] of names.flatMap(n => main ? [[n, 'createMap'], [n, 'MapJr'
         await p.waitForFunction(() => window.result, null, {timeout: 60000});
         r = await p.evaluate(() => ({...window.result, errors: window.errors}));
     } catch (e) { r = {ok: false, detail: 'the scenario did not finish: ' + String(e.message).split('\n')[0], errors: await p.evaluate(() => window.errors ?? []).catch(() => [])}; }
-    r.errors = [...new Set([...r.errors, ...consoleErrors])].slice(0, 4);
+    // The 404 of one glyph file, which this library can ask for before a label needs it, is not an error (#5499).
+    const glyphs = await p.evaluate(() => window.map?.getStyle()?.glyphs).catch(() => undefined);
+    r.errors = [...new Set([...r.errors, ...withoutGlyph404(consoleErrors, glyphs).map(e => e.text)])].slice(0, 4);
     results.push({n, version, ...r, ok: r.ok && !r.errors.length});
     console.log(`${r.ok && !r.errors.length ? 'PASS' : 'FAIL'}  ${n}${form ? ' in ' + form : ''} (${version}): ${r.detail}${r.errors.length ? ' | errors: ' + r.errors.join(' | ') : ''}`);
     await p.close();

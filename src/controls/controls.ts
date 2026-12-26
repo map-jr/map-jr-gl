@@ -127,6 +127,8 @@ export const LAST_CSS =
 `;
 
 
+/** The smallest width in pixels in which the credits stay beside the controls of the other corner (#5321). */
+const NARROW = 150;
 /** The longest attribution, in characters, that the control shows (#4068). */
 const MAX_ATTRIBUTION = 10_000;
 /** Whether the page has had the warning that its policy refused the attribution (once a page: the warning changes no result). */
@@ -186,7 +188,7 @@ export class AttributionControl implements Control {
         el.append(toggle, inner);
         let interacted = false;
         let shown: string | undefined;
-        const collapse = () => { interacted = true; toggleClass(el, 'compact-show', false); toggle.setAttribute('aria-expanded', 'false'); };
+        const collapse = () => { interacted = true; toggleClass(el, 'compact-show', false); toggle.setAttribute('aria-expanded', 'false'); this.update(); };
         this.update = () => {
             const html = shownCredits(map, this.options, long => {
                 if (this.warned) return;
@@ -202,7 +204,12 @@ export class AttributionControl implements Control {
             // The credits end where the controls of the other corner of the same edge begin: they do not go under them.
             const corner = el.parentElement, c = map.getContainer();
             const other = corner && c.querySelector<HTMLElement>('.' + corner.className.split(' ')[0].replace(/left|right/, side => side === 'left' ? 'right' : 'left'));
-            el.style.maxWidth = corner ? c.clientWidth - (other?.firstChild ? other.offsetWidth : 0) - 30 + 'px' : '';
+            const full = c.clientWidth - 30, room = full - (other?.firstChild ? other.offsetWidth : 0), narrow = room < NARROW;
+            el.style.maxWidth = corner ? (narrow ? full : room) + 'px' : '';
+            // (With little room left, the open credits take the whole width, and the controls of the other corner go to the other side of them.)
+            const edge = /top/.test(corner?.className ?? '') ? 'top' : 'bottom';
+            this.back = () => { if (other) other.style[edge] = ''; };
+            if (other) other.style[edge] = narrow && html && (!compact || el.classList.contains('map-jr-compact-show')) ? corner!.offsetHeight + 'px' : '';
         };
         map.on('styledata', this.update);
         map.on('resize', this.update);
@@ -218,5 +225,7 @@ export class AttributionControl implements Control {
     }
     private warned = false;
     private cleanup = () => {};
-    onRemove() { this.cleanup(); this.el?.remove(); }
+    /** Puts the controls of the other corner back at the edge. */
+    private back = () => {};
+    onRemove() { this.cleanup(); this.back(); this.el?.remove(); }
 }

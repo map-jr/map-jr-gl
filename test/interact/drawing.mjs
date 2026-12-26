@@ -217,6 +217,13 @@ export default async function drawing({page, mode}) {
                 const view = {center: [8.5417, 47.3769], zoom, pitch, globe: 'vertical-perspective', world: true};
                 (fogs.large ??= []).push({zoom, pitch, mjr: filled(await fogShot('mjr', view, false)), ml: filled(await fogShot('ml', view, false))});
             }
+            // Such a `fill` reaches the sky on a flat map too: at a high zoom the ground ends above the horizon, and the background was
+            // in its place there, in up to 11 rows of pixels (#5475).
+            const bare = pixels => { let n = 0; for (let i = 0; i < pixels.length; i += 4) if ([0xcf, 0xe8, 0xc0].every((c, k) => Math.abs(pixels[i + k] - c) <= 12)) n++; return n; };
+            for (const zoom of [17, 18, 19, 20]) {
+                const pixels = await fogShot('mjr', {center: [8.5417, 47.3769], zoom, pitch: 80, bearing: 20, world: true}, false);
+                (fogs.edge ??= []).push({zoom, fill: filled(pixels), background: bare(pixels)});
+            }
             // Where four tiles meet at the map center, no row or column of pixels between two tiles of that `fill` is left out (3,357 pixels were).
             const seam = {center: [-90, 66.51326044311186], zoom: 22, pitch: 60, globe: 'vertical-perspective', world: true};
             fogs.seam = {mjr: filled(await fogShot('mjr', seam, false)), ml: filled(await fogShot('ml', seam, false))};
@@ -225,6 +232,8 @@ export default async function drawing({page, mode}) {
             !fogs.error && fogs.high.every(v => v.ml > 500 && Math.abs(v.mjr - v.ml) < v.ml * 0.02 && v.off < 0.5), JSON.stringify(fogs.error ?? fogs.high));
         check(`[${mode}] vertical-perspective: a large fill covers the ground at zoom 20 and 22 and a high pitch (#5219)`,
             !fogs.error && fogs.large.every(v => v.ml > 100000 && Math.abs(v.mjr - v.ml) < v.ml * 0.01), JSON.stringify(fogs.error ?? fogs.large));
+        check(`[${mode}] a large fill covers the ground up to the sky at zoom 17 to 20 and a high pitch (#5475)`,
+            !fogs.error && fogs.edge.every(v => v.fill > 100000 && v.background === 0), JSON.stringify(fogs.error ?? fogs.edge));
         check(`[${mode}] vertical-perspective: a large fill has no gaps between its tiles at zoom 22 (#5219)`,
             !fogs.error && fogs.seam.ml > 100000 && Math.abs(fogs.seam.mjr - fogs.seam.ml) < 50, JSON.stringify(fogs.error ?? fogs.seam));
         check(`[${mode}] vertical-perspective: the background covers the ground at zoom 16 to 20 and a high pitch (#5223)`,

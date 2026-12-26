@@ -1605,7 +1605,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         cancelAnimationFrame(d.frame!);
         // (A move that waits for its frame goes out before `end`: in WebKit on Linux all moves can arrive before one frame; #4981.)
         if (d.frame && d.started) send('move');
-        if (e?.point) d.to = e.point;
+        // (The browser cancels a touch at a place of its own, #5321: the drag ends where the finger was last.)
+        if (e?.point && e.type !== 'touchcancel') d.to = e.point;
         if (d.started) send('end');
         drag = undefined;
         if (d.started) { if (!now.cursor) map.setCursor(''); hover(); }
@@ -1644,7 +1645,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     let dragOn = false;
     const syncDrag = (d: typeof now) => {
         const on = !!d.onFeatureDrag && !!d.interactiveLayers?.some(l => typeof l === 'object' && l?.draggable);
-        if (on !== dragOn) for (const [type, fn] of Object.entries(dragEvents)) on ? map.on(type, fn) : map.off(type, fn);
+        if (on !== dragOn) { map._takes(on); for (const [type, fn] of Object.entries(dragEvents)) on ? map.on(type, fn) : map.off(type, fn); }
         dragOn = on;
         // (A layer that is no longer draggable ends its drag.)
         if (drag && !draggable(drag.f, d)) endDrag();
@@ -1965,11 +1966,12 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         if (target.easing) check(65321, target.easing);
         // (A jump with `preload` is an ease of 1 ms, which the engine holds until the tiles arrive; see `easeTo` of map.ts.)
         map.preloadMs = preload === true ? 1000 : typeof preload === 'number' && preload > 0 ? preload : undefined;
-        map._tell = name === 'moveTo';
+        const call = name !== 'follow';
+        map._tell = call;
         if (fly) map.flyTo({...view, duration, ...(fly === true ? {} : fly)}); else if (duration || map.preloadMs) map.easeTo({...view, duration: duration || 0}); else map.jumpTo(view);
         map._tell = false;
         if (map.animating()) justEnded = undefined; // (the end of the move before)
-        if (name === 'moveTo') map._ends(() => aim(target, name));
+        if (call) map._ends(() => aim(target, name));
         // (An animation is sent: the state says `moving` now, and not at the report of the engine, which can be late.)
         // (A jump, or an ease that reduced motion made a jump, is sent too: the state says `idle: false` from the call until the engine reports `idle`, #4538.)
         if (!map.animating()) { unearly(); if (alive && state.get().idle) state.set({idle: false}); } else if (!map.isMoving()) { early = true; state.set({moving: true, idle: false}); }
