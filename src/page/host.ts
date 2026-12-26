@@ -1605,7 +1605,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         cancelAnimationFrame(d.frame!);
         // (A move that waits for its frame goes out before `end`: in WebKit on Linux all moves can arrive before one frame; #4981.)
         if (d.frame && d.started) send('move');
-        if (e?.point) d.to = e.point;
+        // (The browser cancels a touch at a place of its own, #5321: the drag ends where the finger was last.)
+        if (e?.point && e.type !== 'touchcancel') d.to = e.point;
         if (d.started) send('end');
         drag = undefined;
         if (d.started) { if (!now.cursor) map.setCursor(''); hover(); }
@@ -1644,7 +1645,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     let dragOn = false;
     const syncDrag = (d: typeof now) => {
         const on = !!d.onFeatureDrag && !!d.interactiveLayers?.some(l => typeof l === 'object' && l?.draggable);
-        if (on !== dragOn) for (const [type, fn] of Object.entries(dragEvents)) on ? map.on(type, fn) : map.off(type, fn);
+        if (on !== dragOn) { map._takes(on); for (const [type, fn] of Object.entries(dragEvents)) on ? map.on(type, fn) : map.off(type, fn); }
         dragOn = on;
         // (A layer that is no longer draggable ends its drag.)
         if (drag && !draggable(drag.f, d)) endDrag();

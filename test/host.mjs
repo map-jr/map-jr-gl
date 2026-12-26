@@ -14833,6 +14833,33 @@ for (const renderer of renderers) {
             check(`[${renderer}] with dragPan off, one finger scrolls the page and two fingers zoom the map; with it on, one finger moves the map (#5321)`,
                 out.off.one.scroll > 50 && Math.abs(out.off.one.lat - 20) < 0.01 && out.off.two.zoom > 4 && out.on.one.scroll === 0 && out.on.one.lat < 15 && out.on.two.zoom > 4, JSON.stringify(out));
         } else skip(`[${renderer}] with dragPan off, one finger scrolls the page (#5321)`, noCDP);
+        // A finger on a draggable feature drags it, and a finger beside it scrolls the page, also when the query of the press is slow. A listener
+        // that takes the press, and one that turns `dragPan` off during it, as plugins that draw do, keep the page still too.
+        if (cdpTouch) {
+            const cdp = await phone.newCDPSession(page), out = {};
+            const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints: points.map(([x, y], id) => ({x, y, id}))});
+            for (const [name, [x, y], how] of [['feature', [195, 200]], ['slow', [195, 200], 'slow'], ['beside', [60, 300]], ['beside, slow', [60, 300], 'slow'], ['cooperative', [195, 200], 'cooperative'], ['all off', [195, 200], 'off'], ['listener', [60, 300], 'listener'], ['draw', [60, 300], 'draw'], ['cancel', [195, 200], 'cancel']]) {
+                await page.evaluate(async how => {
+                    s.drags = [];
+                    const none = Object.fromEntries(['dragPan', 'scrollZoom', 'doubleClickZoom', 'dragRotate', 'touchZoomRotate', 'touchPitch', 'keyboard', 'boxZoom'].map(k => [k, false]));
+                    const host = await s.make({initialView: {center: [0, 0], zoom: 3}, interactive: how === 'draw' || how === 'cooperative' ? true : how === 'off' ? none : {dragPan: false}, cooperativeGestures: how === 'cooperative',
+                        style: {version: 8, sources: {d: {type: 'geojson', data: {type: 'Feature', id: 7, properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}}, layers: [...s.style.layers, {id: 'dot', type: 'circle', source: 'd', paint: {'circle-radius': 20}}]},
+                        interactiveLayers: [{layer: 'dot', draggable: true}], onFeatureDrag: e => s.drags.push([e.phase, ...e.lngLat.map(v => Math.round(v))])});
+                    if (how === 'slow') { const ask = host._map.pressFeatures; host._map.pressFeatures = p => ask(p)?.then(async f => { await new Promise(r => setTimeout(r, 120)); return f; }); }
+                    if (how === 'listener') host.listen('touchstart', e => e.preventDefault());
+                    if (how === 'draw') host.listen('touchstart', () => host._map.dragPan.disable());
+                }, how);
+                await touch('touchStart', [[x, y]]);
+                for (let i = 1; i <= 15; i++) { await touch('touchMove', [[x, y - i * 6]]); await page.waitForTimeout(16); }
+                await touch(how === 'cancel' ? 'touchCancel' : 'touchEnd', []);
+                await page.waitForTimeout(400);
+                out[name] = await page.evaluate(() => { const o = {scroll: Math.round(scrollY), first: s.drags[0], last: s.drags.at(-1), ends: s.drags.filter(d => d[0] === 'end').length}; scrollTo(0, 0); return o; });
+            }
+            // (90 pixels up from the equator at zoom 3 are 8 degrees.)
+            const dragged = o => o.scroll === 0 && o.first?.[0] === 'start' && String(o.last) === 'end,0,8' && o.ends === 1, scrolled = o => o.scroll > 30 && !o.first, still = o => o.scroll === 0 && !o.first;
+            check(`[${renderer}] with dragPan off, a finger on a draggable feature drags it and does not scroll the page, and one beside it scrolls the page (#5321)`,
+                ['feature', 'slow', 'cooperative', 'all off', 'cancel'].every(k => dragged(out[k])) && scrolled(out.beside) && scrolled(out['beside, slow']) && still(out.listener) && still(out.draw), JSON.stringify(out));
+        }
         const tab = await page.evaluate(async () => {
             const out = [], host = await s.make({interactive: false}), stop = () => out.push(host._map.getCanvas().tabIndex);
             stop(); host.update({style: s.style, interactive: true}); stop(); host.update({style: s.style, interactive: false}); stop();
