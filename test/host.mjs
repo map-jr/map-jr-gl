@@ -10593,6 +10593,81 @@ if (browserName === 'chromium') {
         await page.close();
     }
 } else skip('destroyed maps with controls that have buttons are freed (#5325)', `${browserName} has no CDP session to force a collection`);
+// A change of feature state requests no tile of a view whose tiles take more than the 16 MB that a tile worker keeps of other tiles
+// (#5510). A tile that was out of view can need its request again, and the tiles that need none show the change before the answer.
+for (const renderer of ['worker', 'main']) {
+    const page = await browser.newPage({viewport: {width: 900, height: 700}});
+    try {
+        // (The tile with an unknown field of 2 MB at its end, which the decoder skips.)
+        const pad = Buffer.alloc(5 + 2 ** 21, 1);
+        pad.set([0x7a, 0x80, 0x80, 0x80, 0x01]);
+        const body = Buffer.concat([readFileSync(new URL('./fixtures/14-4823-6160.pbf', import.meta.url)), pad]);
+        let asked = 0, held = null;
+        await page.route('**/t-state/**', async r => { asked++; await held; await r.fulfill({contentType: 'application/x-protobuf', headers: {'Cache-Control': 'no-store'}, body}).catch(() => {}); });
+        await page.goto(origin + '/bench');
+        await page.evaluate(async renderer => {
+            const lib = await import('/dist/map-jr-gl.js');
+            lib.configure({tileWorkers: 1});
+            const el = window.el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:900px;height:700px'}));
+            const color = ['case', ['boolean', ['feature-state', 'on'], false], '#f00', '#888'];
+            const host = window.host = lib.createMap(el, {renderer, attribution: false, initialView: {center: [-74.0065, 40.7085], zoom: 14.2, pitch: 60}, style: {version: 8, sources: {v: {type: 'vector', tiles: [location.origin + '/t-state/{z}/{x}/{y}.pbf'], maxzoom: 14}},
+                layers: [{id: 'b', type: 'fill', source: 'v', 'source-layer': 'building', paint: {'fill-color': color}}]}});
+            window.idle = act => new Promise(r => { act?.(); host._map.once('idle', r); });
+            window.state = (id, on) => host._map.setFeatureState({source: 'v', sourceLayer: 'building', id}, {on});
+            await idle();
+            window.ids = [...new Set((await host.queryFeatures()).map(f => f.id))].filter(id => id != null);
+        }, renderer);
+        // (The overview loads after the first idle.)
+        for (let last = -1; last !== asked;) { last = asked; await page.waitForTimeout(700); }
+        const first = asked;
+        for (let i = 0; i < 4; i++) await page.evaluate(i => idle(() => state(ids[0], i % 2 === 0)), i);
+        const inView = asked - first;
+        for (const lng of [-73.93, -74.0065]) await page.evaluate(lng => idle(() => host._map.jumpTo({center: [lng, 40.7085]})), lng);
+        await page.waitForTimeout(700);
+        // (No feature with this id is in a tile: the answer needs no bytes.)
+        const back = asked;
+        await page.evaluate(() => idle(() => state(987654321, true)));
+        const other = asked - back;
+        let release;
+        held = new Promise(r => { release = r; });
+        // (The red pixels of a frame, read in `render`, when the canvas has them.)
+        const shown = await page.evaluate(() => new Promise(r => {
+            const from = window.el.querySelector('canvas'), to = Object.assign(document.createElement('canvas'), {width: from.width, height: from.height}), g = to.getContext('2d', {willReadFrequently: true});
+            const reds = () => { g.drawImage(from, 0, 0); let n = 0; const d = g.getImageData(0, 0, to.width, to.height).data; for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] < 90) n++; return n; };
+            setTimeout(() => r(0), 8000);
+            host._map.on('render', () => { const n = reds(); if (n) r(n); });
+            for (const id of ids.slice(0, 200)) state(id, true);
+        }));
+        const waiting = asked - back;
+        release();
+        check(`[${renderer}] setFeatureState requests no tile of the view, and shows the change before the answer for a tile that was out of view`, inView === 0 && other === 0 && waiting > 0 && shown > 0, JSON.stringify({first, inView, other, waiting, shown}));
+    } catch (e) { check(`[${renderer}] feature state of large tiles: the test run was completed`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+// The page script loads the files of the engine for the main thread early only from the published files: a bundler can give its files names
+// that start with the published ones. And a policy with a nonce refuses none of these files.
+{
+    const page = await browser.newPage(), missing = [], refused = [];
+    try {
+        // (Files as a bundler names them: each chunk has another hash at the end of its name.)
+        await page.route('**/bundle-x/*.js', r => {
+            const file = new URL(r.request().url()).pathname.split('/').pop(), of = new URL('../dist/' + file.replace(/-x\.js$/, '.js'), import.meta.url);
+            if (!/-x\.js$/.test(file) && /-[\w-]{8}\.js$/.test(file)) { missing.push(file); return r.fulfill({status: 404}); }
+            return r.fulfill({contentType: 'text/javascript', body: readFileSync(of, 'utf8').replace(/(["'`])\.\/(map-jr-gl-[\w-]+-[\w-]{8})\.js\1/g, '$1./$2-x.js$1')});
+        });
+        await page.route('**/preload-page', r => r.fulfill({contentType: 'text/html', headers: {'Content-Security-Policy': "script-src 'nonce-abc'; worker-src 'self' blob:"}, body: '<!doctype html><html><head></head><body><div id="a" style="width:200px;height:200px"></div><script type="module" nonce="abc">window.make = async lib => { const host = (await import(lib)).createMap(document.getElementById("a"), {renderer: "main", style: {version: 8, sources: {}, layers: [{id: "b", type: "background"}]}}); await host.once("idle"); }; window.ready = true;</script></body></html>'}));
+        await page.addInitScript(() => { window.refused = []; document.addEventListener('securitypolicyviolation', e => window.refused.push(e.blockedURI)); });
+        const links = [];
+        for (const lib of ['/bundle-x/map-jr-gl.js', '/dist/map-jr-gl.js']) {
+            await page.goto(origin + '/preload-page');
+            await page.waitForFunction(() => window.ready);
+            links.push(await page.evaluate(async lib => { await window.make(lib); await new Promise(r => setTimeout(r, 300)); return document.querySelectorAll('link[rel=modulepreload]').length; }, lib));
+            refused.push(...await page.evaluate(() => window.refused));
+        }
+        check('the files of the main-thread engine load early from the published files only, and a policy with a nonce refuses none', !missing.length && !refused.length && links[0] === 0 && links[1] > 3, JSON.stringify({missing, refused, links}));
+    } catch (e) { check('the early load of the engine files: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // `transformRequest` of the description (#386): it changes the requests of the style, its sources and its tiles,
 // also those that a tile worker makes, and the map calls the function of the last description.
 {

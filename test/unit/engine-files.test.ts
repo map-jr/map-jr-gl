@@ -16,6 +16,8 @@ test('the page script loads each file that the engine for main-thread rendering 
         add(engine);
         const named = [.../\[([^\]]*map-jr-gl-[^\]]*)\]\.filter/.exec(code)![1].matchAll(/map-jr-gl-[\w-]+\.js/g)].map(m => m[0]);
         assert.ok(all.size > 1);
+        // (The first name is that of the page script itself, by which it knows the published files.)
+        assert.equal(named.shift(), map);
         assert.deepEqual(named.sort(), [...all].filter(f => !imports(map).includes(f)).sort());
     }
 });

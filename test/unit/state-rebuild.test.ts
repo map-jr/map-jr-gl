@@ -48,9 +48,9 @@ test('state rebuild: a tile with none of the changed features is not built, and 
     await b.loadIR(req);
     b.setFeatureState('s', {'building|1': {hover: true}});
     const none = await b.loadIR({...req, id: 2, again: true, state: {layers: ['lit', 'tall'], changed: ['building|1', 'transportation|2']}});
-    assert.deepEqual({...none, labels: {...none.labels}}, {layers: {}, labels: {}, same: true, expires: undefined, etag: undefined});
+    assert.deepEqual({...none, labels: {...none.labels}}, {layers: {}, labels: {}, same: true});
     // (The key of a feature of another source layer than those of the layers does not count.)
-    assert.equal((await b.loadIR({...req, id: 3, again: true, state: {layers: ['lit'], changed: [`transportation|${road}`]}})).same, true);
+    assert.equal((await b.loadIR({...req, id: 3, again: true, state: {layers: ['lit'], changed: [`transportation_name|${road}`]}})).same, true);
     assert.equal((await b.loadIR({...req, id: 4, again: true, state: {layers: ['wide'], changed: [`transportation|${road}`]}})).same, undefined);
     const all = await b.loadIR({...req, id: 5, again: true, state: {layers: ['lit', 'tall']}});
     assert.deepEqual(Object.keys(all.layers).sort(), ['lit', 'tall']);

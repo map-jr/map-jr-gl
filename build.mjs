@@ -197,7 +197,7 @@ const noColorsOnPage = {
 };
 /**
  * Puts the names of the files that the chunk of the engine for main-thread rendering imports into the page script, which
- * loads them at the same time as that chunk (see `engineFiles` in src/page/map.ts).
+ * loads them at the same time as that chunk (see `engineFiles` in src/page/map.ts). The first name is that of the page script.
  */
 const engineFiles = {
     name: 'engine-files',
@@ -208,7 +208,7 @@ const engineFiles = {
         add(engine);
         if (!files.size) throw new Error('build.mjs: the engine for main-thread rendering imports no file, so src/page/map.ts needs no `engineFiles`.');
         const edited = new MagicString(code);
-        return withMap(edited.overwrite(at.index, at.index + at[0].length, [...files].map(f => JSON.stringify(f)).join()), chunk.fileName);
+        return withMap(edited.overwrite(at.index, at.index + at[0].length, [chunk.fileName, ...files].map(f => JSON.stringify(f)).join()), chunk.fileName);
     },
 };
 const splitParts = {
@@ -386,7 +386,7 @@ const chunkGroups = [
 // The default build. The page loads map-jr-gl.js, which is small; it finds map-jr-gl-worker.js beside itself, and the
 // engine for main-thread rendering is a separate chunk that is only fetched if that path is taken.
 const esm = (input, extra = {}) => ({
-    rollupOptions: {input, external: ['vue', '@map-jr/map-jr-gl/vue', 'react', 'react-dom', '@nuxt/kit', '@map-jr/map-jr-gl/server', /^node:/, /^@takumi-rs\//, /^#/], preserveEntrySignatures: 'strict', output: {format: 'es', sourcemapPathTransform: f => f.replace(/\?compat$/, ''), entryFileNames: '[name].js',
+    rollupOptions: {input, external: ['vue', '@map-jr/map-jr-gl/vue', 'react', 'react-dom', '@nuxt/kit', '@map-jr/map-jr-gl/server', /^node:/, /^@takumi-rs\//, /^#/], preserveEntrySignatures: 'strict', output: {format: 'es', sourcemapPathTransform: f => f.replace(/\?\w+$/, ''), entryFileNames: '[name].js',
         // (A chunk of the files of the module for Nuxt, such as the hash of <MapJrImage>, keeps the prefix `nuxt-`, which the ceiling of scripts/size-check.mjs covers.)
         chunkFileNames: chunk => chunk.name.startsWith('nuxt-') ? '[name]-[hash].js' : 'map-jr-gl-[name]-[hash].js',
         ...(extra.codeSplitting === false ? {} : {codeSplitting: {groups: chunkGroups}}), ...extra}},
