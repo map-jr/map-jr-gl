@@ -7,7 +7,7 @@ import {LOSE_CONTEXT} from './gl-names.ts';
 import {CELL, CELL_HEAD, LINE_THIN, LINE_VERTEX, WALL, WALL_ROW, MAX_IMAGES, WALL_OTHER, WALL_TOP, patternKey, type GLBatch, type IconBatch, type LabelSrc, type TileGL} from '../tiles/tile.ts';
 import type {Placed, RenderItem} from '../labels/placement.ts';
 import {demUnpack, type DemEncoding} from '../tiles/elevation.ts';
-import {lineMiddle, BASELINE, EM, SDF_BUFFER, SDF_RADIUS, type GlyphAtlas} from '../labels/text.ts';
+import {lineMiddle, rowGlyphs, BASELINE, EM, SDF_BUFFER, SDF_RADIUS, type GlyphAtlas} from '../labels/text.ts';
 
 // (The build writes `L(0)` for `layout(location=0) in`: scripts/minify-shaders.mjs.)
 // (`precision highp int`: a fragment shader has integers of 16 bits by default. The distance field of the glyphs and the hash of the
@@ -409,11 +409,11 @@ void main() {
   }
   gl_Position = inside ? c : vec4(2.0, 2.0, 2.0, 1.0);
 }`, `
-uniform vec4 u_color; in vec4 v_color; in vec4 v_stroke; in vec2 v_off; in float v_r; in vec2 v_sb; out vec4 o;
+uniform float u_dpr; uniform vec4 u_color; in vec4 v_color; in vec4 v_stroke; in vec2 v_off; in float v_r; in vec2 v_sb; out vec4 o;
 void main() {
   float d = length(v_off), outer = v_r + v_sb.x;
-  // As in MapLibre, the antialiased (or blurred) edge sits inside the radius.
-  float w = max(v_sb.y * outer, 1.0);
+  // As in MapLibre, the antialiased (or blurred) edge sits inside the radius. It is one pixel of the screen wide (#5543).
+  float w = max(v_sb.y * outer, 1.0 / u_dpr);
   float a = smoothstep(0.0, w, outer - d), st = v_sb.x < 0.01 ? 0.0 : smoothstep(-w, 0.0, d - v_r);
   vec4 c = v_color * u_color;
   o = a * mix(vec4(c.rgb * c.a, c.a), vec4(v_stroke.rgb * v_stroke.a, v_stroke.a), st);
@@ -2272,11 +2272,11 @@ export class GLRenderer {
                         if (img) patOne = [name];
                         this.fix(14, 0);
                     }
+                    this.set(u.u_dpr, this.dpr);
                     if (b.type === 'line') {
                         dashes = L.p.dash.dd ? null : L.p.dash.eval(zoom) as number[] | null;
                         this.set(u.u_width, L.p.width.dd ? 1 : L.p.width.eval(zoom));
                         this.set(u.u_center, tr.elevation);
-                        this.set(u.u_dpr, this.dpr);
                         this.set(u.u_floorWidth, L.p.width.dd ? 1 : L.p.width.eval(Math.floor(zoom)));
                         this.set(u.u_gap, L.p.gap.dd ? 0 : L.p.gap.eval(zoom));
                         this.set(u.u_offset, L.p.offset.dd ? 0 : L.p.offset.eval(zoom));
@@ -3152,7 +3152,7 @@ export class GLRenderer {
                     // Text along a line: an image has its own place and angle on the line, as a glyph has (see `textQuads`),
                     // and sits where it sits in horizontal text relative to the baseline (one pixel times its font-scale after its place, see below), as
                     // in MapLibre GL JS (`getGlyphQuads`); #3963.
-                    const glyphs = shaped.lines[0].glyphs!, curve = l.curve, up = EM * BASELINE * (shaped.lines[0].scale ?? 1), sec = l.second;
+                    const glyphs = rowGlyphs(shaped), curve = l.curve, up = EM * BASELINE * (shaped.lines[0].scale ?? 1), sec = l.second;
                     for (let i = 0; i < glyphs.length; i++) {
                         const g = glyphs[i], img = g.image ? lookup(g.image) : undefined, along = l.ground?.[i * 3] ?? 1;
                         if (!img || !!img.custom !== custom || !along) continue;
@@ -3278,7 +3278,8 @@ export class GLRenderer {
             if (l.curve) {
                 // Text along a line: every glyph has its own origin and rotation.
                 // (On the ground each glyph has the second order of the ground at its origin, `Placed.second`.)
-                const glyphs = shaped.lines[0].glyphs!, curve = l.curve, ground = l.ground, sec = l.second;
+                // (As in MapLibre GL JS, `text-rotate` turns each glyph about the middle of its advance, 17/24 em above the middle of the line (#5541).)
+                const glyphs = rowGlyphs(shaped), curve = l.curve, ground = l.ground, sec = l.second, rc = Math.cos(src.rotate), rs = Math.sin(src.rotate);
                 for (let i = 0; i < glyphs.length; i++) {
                     const g = glyphs[i];
                     if (!g.w) continue;
@@ -3288,8 +3289,9 @@ export class GLRenderer {
                     const keep = g.color && [c0, c1, c2];
                     if (g.color) { c0 = Math.round(g.color[0] * 255); c1 = Math.round(g.color[1] * 255); c2 = Math.round(g.color[2] * 255); }
                     const gcos = Math.cos(ga) * along, gsin = Math.sin(ga) * along;
-                    G[OX] = l.x + curve[i * 3]; G[OY] = l.y + curve[i * 3 + 1]; G[COS] = gcos; G[SIN] = gsin; G[X0] = x0; G[Y0] = y0; G[X1] = x0 + g.w / (g.res ?? 1) * k; G[Y1] = y0 + g.h / (g.res ?? 1) * k;
-                    G[PX] = ground?.[i * 3 + 1] ?? -gsin; G[PY] = ground?.[i * 3 + 2] ?? gcos; G[10] = hedge; G[11] = gamma; G[12] = haloGamma;
+                    const px = ground?.[i * 3 + 1] ?? -gsin, py = ground?.[i * 3 + 2] ?? gcos, a = g.advance * s / 2, b = -(17 + BASELINE * EM) * s, u = a - rc * a + rs * b, v = b - rs * a - rc * b;
+                    G[OX] = l.x + curve[i * 3] + gcos * u + px * v; G[OY] = l.y + curve[i * 3 + 1] + gsin * u + py * v; G[COS] = gcos * rc + px * rs; G[SIN] = gsin * rc + py * rs; G[X0] = x0; G[Y0] = y0; G[X1] = x0 + g.w / (g.res ?? 1) * k; G[Y1] = y0 + g.h / (g.res ?? 1) * k;
+                    G[PX] = px * rc - gcos * rs; G[PY] = py * rc - gsin * rs; G[10] = hedge; G[11] = gamma; G[12] = haloGamma;
                     glyph(g);
                     q = undefined;
                     if (keep) [c0, c1, c2] = keep;

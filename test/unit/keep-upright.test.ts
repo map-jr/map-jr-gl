@@ -87,8 +87,8 @@ test('text-offset across a line decides which way text reads from the moved line
     assert.ok(corner, `a label on the right side: ${labels.map(p => `${p.x}, ${p.y}`).join('; ')}`);
     assert.ok(Math.abs(corner.curve[2] - 70 * Math.PI / 180) < 1e-3, `its first glyph has the angle ${corner.curve[2] * 180 / Math.PI} degrees`);
 });
-test('a line of text that does not bend follows text-keep-upright too', () => {
-    const angle = (keep: boolean) => place({'symbol-placement': 'line', 'text-field': 'Main\nStreet', 'text-keep-upright': keep}).angle;
+test('text of two rows along a line follows text-keep-upright too', () => {
+    const angle = (keep: boolean) => place({'symbol-placement': 'line', 'text-field': 'Main\nStreet', 'text-keep-upright': keep}).curve[2];
     assert.ok(Math.abs(angle(true)) < 1e-6, `upright: ${angle(true)}`);
     assert.ok(Math.abs(Math.abs(angle(false)) - Math.PI) < 1e-6, `along: ${angle(false)}`);
 });
