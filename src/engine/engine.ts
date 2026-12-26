@@ -2329,8 +2329,8 @@ export class Engine {
      * them starts. (A tile that the globe does not draw itself, such as the overview, stays as it was built.)
      */
     private buildZoom(source: string, id: TileID) {
-        const high = this.highBuilt.has(source), at = id.at;
         if (id.z >= this.style.sources[source].maxzoom) return Math.max(id.z, this.zoomBuilt.has(source) ? this.tr.zoom : Math.floor(this.tr.zoom));
+        const high = this.highBuilt.has(source), at = id.at;
         if (at === undefined && (!high || this.tr.globeness)) return this.tiles.get(source + '|' + id.key)?.band ?? id.z;
         return high ? Math.max(id.z, at ?? this.tr.zoom) : this.starts(source, id.z, at!);
     }
