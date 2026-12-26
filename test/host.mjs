@@ -14908,6 +14908,10 @@ for (const renderer of renderers) {
                 // (A move that ends another one: `once` waits for the end of the new one.)
                 host.moveTo({zoom: 4, duration: 5000}); await new Promise(r => setTimeout(r, 200));
                 host.moveTo({...view, duration: 300}); const from = performance.now(); await host.once('moveend'); out[name].waited = performance.now() - from > 150; await host.once('idle');
+                // (`fitBounds`, first to another view and then to the same one.)
+                const bounds = [[0, 10], [20, 30]], fits = [], fit = async () => { events.length = 0; host.fitBounds(bounds); fits.push(await Promise.race([host.once('moveend').then(() => true), new Promise(r => setTimeout(r, 3000, false))])); await host.once('idle'); fits.push(events.join()); };
+                await fit(); await fit(); out[name].fits = fits.join(';');
+                host.moveTo(view); await host.once('idle');
                 // (A change of the description is not a call of `moveTo`.)
                 events.length = 0;
                 host.update({style: s.style, ...more, view: {...view, bearing: 0, pitch: 0}});
@@ -14916,8 +14920,23 @@ for (const renderer of renderers) {
             }
             return out;
         });
-        check(`[${renderer}] moveTo() to the view that the map has fires movestart and moveend, so once('moveend') resolves (#5321)`,
-            Object.values(same).every(o => o.ended && o.events === 'movestart,moveend' && !o.moving && o.waited && !o.update), JSON.stringify(same));
+        check(`[${renderer}] moveTo() and fitBounds() to the view that the map has fire movestart and moveend, so once('moveend') resolves (#5321)`,
+            Object.values(same).every(o => o.ended && o.events === 'movestart,moveend' && !o.moving && o.waited && !o.update && o.fits === 'true;movestart,moveend;true;movestart,moveend'), JSON.stringify(same));
+        // As in MapLibre GL JS 6.23.1, a flight to the center and the zoom that the map has is an `easeTo`: it fires no event of a zoom.
+        const flights = await page.evaluate(async renderer => {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'})), out = {};
+            const m = new s.compat.Map({container: el, style: s.style, renderer, center: [10, 20], zoom: 3});
+            await new Promise(r => m.once('idle', r));
+            for (const [name, to] of [['same', {center: [10, 20], zoom: 3}], ['turn', {center: [10, 20], zoom: 3, bearing: 40}], ['away', {center: [40, 20], zoom: 3}], ['zoom', {zoom: 5}]]) {
+                const seen = new Set(), offs = ['movestart', 'zoomstart', 'zoomend', 'rotatestart', 'rotateend', 'moveend'].map(t => { const f = () => seen.add(t); m.on(t, f); return () => m.off(t, f); });
+                const end = new Promise(r => m.once('moveend', r));
+                m.flyTo({...to, duration: 200}); await end; offs.forEach(f => f()); out[name] = [...seen].join();
+            }
+            m.remove(); el.remove();
+            return out;
+        }, renderer);
+        check(`[${renderer}] compat: flyTo() to the center and the zoom that the map has fires no zoomstart and zoomend, as in MapLibre GL JS (#5321)`,
+            flights.same === 'movestart,moveend' && flights.turn === 'movestart,rotatestart,rotateend,moveend' && /zoomstart.*zoomend/.test(flights.away) && /zoomstart.*zoomend/.test(flights.zoom), JSON.stringify(flights));
         // The names are those of `animations`, with the same curves: the middle of a move is at the value of the curve there.
         const named = await page.evaluate(async () => {
             const out = {}, curves = {linear: t => t, ease: t => t < 0.5 ? 4 * t ** 3 : 1 - 4 * (1 - t) ** 3, 'ease-out': t => 1 - (1 - t) ** 3};
@@ -14982,10 +15001,11 @@ for (const renderer of renderers) {
         if (renderer === 'main') {
             const {renderFirstView, firstViewOptions} = await import('../dist/server.js'), {navigation, scale} = await import('../dist/controls.js'), out = {};
             const text = 'OpenFreeMap © OpenMapTiles Data from OpenStreetMap and more partners of the data', style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#00aa00'}}]};
-            for (const [name, position, width, compact] of [['navigation', 'bottom-left', 390, true], ['navigation', 'bottom-left', 390], ['scale', 'bottom-left', 390, true], ['navigation', 'top-left', 390, true], ['navigation', 'bottom-left', 700], ['scale', 'bottom-left', 700]]) {
+            for (const [name, position, width, compact, dir] of [['navigation', 'bottom-left', 390, true, 'rtl'], ['scale', 'bottom-left', 390, true, 'rtl'], ['navigation', 'bottom-left', 700, false, 'rtl'], ['scale', 'bottom-left', 220, true], ['scale', 'bottom-left', 260, true], ['scale', 'bottom-left', 220, true, 'rtl'], ['navigation', 'bottom-left', 200, true], ['navigation', 'bottom-left', 390, true], ['navigation', 'bottom-left', 390], ['scale', 'bottom-left', 390, true], ['navigation', 'top-left', 390, true], ['navigation', 'bottom-left', 700], ['scale', 'bottom-left', 700]]) {
                 const attribution = {customAttribution: text, ...compact && {compact}};
                 const {html} = await renderFirstView(firstViewOptions({style, initialView: {center: [10, 20], zoom: 3}, attribution, controls: [(name === 'scale' ? scale : navigation)({position})]}, {width, height: 400}));
-                out[[name, position, width, !!compact]] = await page.evaluate(async ([html, name, position, width, attribution]) => {
+                out[[name, position, width, !!compact, dir]] = await page.evaluate(async ([html, name, position, width, attribution, dir]) => {
+                    document.documentElement.dir = dir ?? '';
                     s.host?.destroy(); s.host = undefined;
                     document.body.replaceChildren();
                     const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:relative;width:${width}px;height:400px`}));
@@ -14998,11 +15018,20 @@ for (const renderer of renderers) {
                     s.host = s.lib.createMap(el, {style: s.style, renderer: 'main', initialView: {center: [10, 20], zoom: 3}, attribution, controls: [s.controls[name]({position})]});
                     await s.host.once('idle');
                     for (let i = 0; i < 100 && el.querySelector('[data-map-jr-ssr]'); i++) await new Promise(r => setTimeout(r, 50));
-                    return {server, map: seen()};
-                }, [html, name, position, width, attribution]);
+                    const map = seen();
+                    // (The folded credits leave the controls at the edge.)
+                    const button = el.querySelector('.map-jr-compact > button');
+                    button?.click(); const folded = seen().control[3]; button?.click();
+                    document.documentElement.dir = '';
+                    return {server, map, folded};
+                }, [html, name, position, width, attribution, dir]);
             }
-            check('[main] the first view from the server has the credits where the map has them, beside the controls of the bottom left corner (#5321)',
-                Object.values(out).every(({server, map}) => server.credits.every((v, i) => Math.abs(v - map.credits[i]) <= 1) && server.control.every((v, i) => Math.abs(v - map.control[i]) <= 1) && (server.control[3] < 300 || server.credits[0] >= server.control[2])), JSON.stringify(out));
+const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 1), narrow = k => +k.split(',')[2] < 300;
+            const fine = ([k, {server, map}]) => near(server.credits, map.credits) && near(server.control, map.control) && (server.control[3] < 200 || server.credits[0] >= server.control[2] || server.credits[1] >= server.control[3]);
+            check('[main] the first view from the server has the credits where the map has them, beside the controls of the bottom left corner, also on a page from right to left (#5321)',
+                Object.entries(out).filter(([k]) => !narrow(k)).every(fine), JSON.stringify(out));
+            check('[main] on a map of 200 to 260 pixels, the open credits are below the controls of the other corner, and the folded ones beside them (#5321)',
+                Object.entries(out).filter(([k]) => narrow(k)).every(e => fine(e) && e[1].server.credits[3] - e[1].server.credits[1] < 100 && e[1].folded >= 390), JSON.stringify(out));
         }
     } catch (e) { check(`[${renderer}] the checks of a story map were completed (#5321)`, false, String(e.message).split('\n')[0]); }
     finally { await phone.close(); }
