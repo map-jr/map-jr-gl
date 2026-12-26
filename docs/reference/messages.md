@@ -700,6 +700,22 @@ toBlob(): an image with a "width", a "height" or a "pixelRatio" has no custom la
 toBlob(): the arguments are one object. Write toBlob({type: '<o>', quality: 0.8}).
 ```
 
+## E55511
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E55511 https://map-jr.org/e/55511 width=… height=…
+```
+
+`Development build`
+
+```text
+toBlob(): an image of <width> × <height> CSS pixels has no size. Pass a "width" and a "height" of at least 1. Without them, the image has the size of the map, which is 0 while its container is hidden.
+```
+
 ## E12
 
 `Warning` `Main API` `Development build only`

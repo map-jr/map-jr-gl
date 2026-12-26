@@ -56,6 +56,7 @@ export async function shoot(map: Map, view: {lng: number; lat: number; zoom: num
     while (starting.call(src)) await sleep(20);
     if (src.removed) return map.toBlob(); // (it rejects)
     const tr = src.tr, {width: w, height: h} = tr, width = Math.round(o.width ?? w), height = Math.round(o.height ?? h), ratio = o.pixelRatio ?? src.dpr;
+    if (!width || !height) throw new Error(`[map-jr-gl] E55511 toBlob(): an image of ${width} × ${height} CSS pixels has no size. Pass a "width" and a "height" of at least 1. Without them, the image has the size of the map, which is 0 while its container is hidden.`);
     const large = (fits: number) => {
         const imageWidth = Math.round(width * ratio), imageHeight = Math.round(height * ratio), largestRatio = Math.floor(fits * 100) / 100;
         return new Error(`[map-jr-gl] E25511 toBlob(): an image of ${imageWidth} × ${imageHeight} pixels is larger than this device can draw. Pass a "pixelRatio" of at most ${largestRatio}, or a smaller "width" and "height".`);
@@ -117,7 +118,11 @@ export async function shoot(map: Map, view: {lng: number; lat: number; zoom: num
             const blob = await Promise.race([work(), failed]);
             if (copy.dpr < ratio) throw large(copy.dpr);
             return blob;
-        } finally { map.off('remove', gone); if (copy && !copy.removed) copy.remove(); el.remove(); }
+        } finally {
+            // (The element goes first: nothing stays in the page when the end of the copy fails.)
+            map.off('remove', gone); el.remove();
+            if (copy && !copy.removed) copy.remove();
+        }
     };
     const mine = last.then(draw, draw);
     last = mine.catch(() => {});

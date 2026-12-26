@@ -11640,6 +11640,33 @@ for (const renderer of renderers) {
     } catch (e) { check(`[${renderer}] toBlob() with a size: the test run was completed (#5511)`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// The state of the image of `toBlob` with a size, and a call that cannot end (#5511).
+for (const renderer of renderers) {
+    const page = await browser.newPage({viewport: {width: 1000, height: 800}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        await page.evaluate(async renderer => {
+            const lib = window.lib = await import('/dist/map-jr-gl.dev.js');
+            window.wait = ms => new Promise(r => setTimeout(r, ms));
+            window.base = {renderer, attribution: false, loadingGrid: false, initialView: {center: [0, 0], zoom: 2}, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}};
+            window.make = (more, css = '') => { const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;' + css})), m = lib.createMap(el, {...base, ...more}); m.el = el; return m; };
+            window.end = (...maps) => { for (const m of maps) { m.destroy(); m.el.remove(); } };
+            // The image, or the message, or that there is neither after 20 seconds.
+            window.shot = (m, size) => Promise.race([wait(20000).then(() => 'no answer'), m.toBlob(size).then(async blob => { const b = await createImageBitmap(blob), c = Object.assign(document.createElement('canvas'), {width: b.width, height: b.height}).getContext('2d'); c.drawImage(b, 0, 0); return {w: b.width, h: b.height, d: c.getImageData(0, 0, b.width, b.height).data}; }, e => e.message)]);
+            window.count = (p, r, g, b) => { let n = 0; for (let i = 0; i < p.d?.length; i += 4) if (Math.abs(p.d[i] - r) + Math.abs(p.d[i + 1] - g) + Math.abs(p.d[i + 2] - b) < 30) n++; return n; };
+            window.own = {width: 300, height: 200};
+            window.square = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-9, -9], [9, -9], [9, 9], [-9, 9], [-9, -9]]]}};
+        }, renderer);
+        const alike = (a, b) => a > 50 && Math.abs(a - b) <= Math.max(8, a * 0.06);
+        const empty = await page.evaluate(async () => {
+            const m = make(), hidden = make({}, 'display:none'); await m.once('idle');
+            const out = [await shot(m, {width: 0.4, height: 10}), await shot(hidden, {pixelRatio: 2}), (await shot(m, {width: 40, height: 30, pixelRatio: 1})).w, document.querySelectorAll('.map-jr-canvas').length];
+            end(m, hidden); return out;
+        });
+        check(`[${renderer}] toBlob() of a size of 0 rejects, and the next call has its image (#5511)`, empty[0].includes('E55511') && empty[1].includes('E55511') && empty[2] === 40 && empty[3] === 2, JSON.stringify(empty));
+    } catch (e) { check(`[${renderer}] toBlob() with a size, its state and its limit: the test run was completed (#5511)`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // A changed font of the description wins after a restart of the engine (#1657). The old face of the name is in the first
 // description and in its style, and the file of the old face is slow: it must not draw after the new face has loaded.
 for (const renderer of ['main']) { // (A page cannot lose the context of a worker, so the restart is tested with the main renderer.)
