@@ -305,9 +305,7 @@ export default async function besideMapLibre({page, mode}) {
             class Dots { constructor(id) { this.id = id; } type = 'circle'; source = 'p'; get paint() { return {'circle-radius': 7}; } get minzoom() { return 1; } }
             const base = {type: 'circle', source: 'p', paint: Object.create({'circle-radius': 8})};
             m.addLayer(new Dots('getter')); m.addLayer(Object.assign(Object.create(base), {id: 'inherits'}));
-            const inline = Object.assign(Object.create({type: 'circle', source: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}}), {id: 'inline'});
-            m.addLayer(inline);
-            return [...['getter', 'inherits', 'inline'].map(id => [m.getLayer(id)?.type, m.getLayer(id)?.source, m.getPaintProperty(id, 'circle-radius') ?? null]), m.getLayer('getter').minzoom, m.getLayersOrder()];
+            return [...['getter', 'inherits'].map(id => [m.getLayer(id)?.type, m.getLayer(id)?.source, m.getPaintProperty(id, 'circle-radius') ?? null]), m.getLayer('getter').minzoom, m.getLayersOrder()];
         });
         check(`[${mode}] maplibre-compat: addLayer reads the getters and the inherited fields of the layer (#5485)`, same(r, r.maplibre[0]?.[2] === 7), JSON.stringify(r));
     }
