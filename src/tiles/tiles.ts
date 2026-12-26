@@ -390,9 +390,6 @@ export class TileBuilder {
         this.trimRecent();
     }
 
-    /** Queries a tile's raw features. The tile is fetched if it is not already at hand; it need not be on screen. */
-    /** (The filters of a question are compiled when it is answered: for the states of this map.) */
-    private find(m: Parts['query'], data: Parameters<Parts['query']['queryTile']>[0], q: TileQuery, boxes?: TileBoxes) { compileFor(this.states); geo.tile = [q.z, q.x, q.y]; return m.queryTile(data, q, this.states.f[q.source], boxes); }
     /**
      * The tiles that were asked last, decoded, with the boxes of their features (see `queryTile`): a pointer that moves
      * over the map asks the same tile again and again, and reading the whole tile for each question took tens of
@@ -400,30 +397,8 @@ export class TileBuilder {
      * tile that was loaded again, or a source with another `promoteId`, is decoded again.
      */
     private asked = new Map<string, Asked>();
-    async query(url: string, q: TileQuery): Promise<QueriedFeature[]> {
-        // The code of the queries is a part that loads on demand (parts.ts): it loads while the tile is read.
-        const code = part('query');
-        // (A filter of the question can use them where the style does not.)
-        if (!this.geo && /"(within|distance)"/.test(JSON.stringify(q.filter ?? null))) this.geo = this.loadGeo();
-        if (this.geo) await this.geo;
-        if (url.startsWith(GEOJSON_PREFIX)) { const m = await code, t = await this.slice(url, true); const boxes = t.again ? t.boxes : undefined; t.again = true; return this.find(m, t.layers, q, boxes); }
-        if (url.startsWith('contour://')) return this.find(await code, (await this.contour(url)).layers, q);
-        const key = q.source + '|' + url, n = this.forgotten;
-        let bytes = this.recent.get(key);
-        if (!bytes) {
-            // A load that is canceled or fails does not answer the query: the query then fetches the tile itself. A tile that this fetch cannot get has no features (the map reports its own load of the tile, and one failed tile does not reject a query over many: #3983).
-            const shared = this.loading.get(key), fetched = shared && await shared.catch(() => undefined) || await fetchTile(url, this.fetchFn, undefined, undefined, undefined, undefined, this.pm).catch(() => undefined);
-            if (!fetched) return [];
-            bytes = fetched;
-            if (bytes.length) await this.imagesFirst();
-            if (n === this.forgotten) this.remember(key, bytes);
-        }
-        if (!bytes.length) return [];
-        let entry: Asked;
-        // (Bytes that are not a tile, such as a page of HTML, have no features either: the map reports the tile when it loads it, and the other tiles answer the query, #5487.)
-        try { entry = q.cut ? await this.cutEntry(key, bytes, q.source, q.cut, [q.z, q.x, q.y]) : this.decoded(key, bytes, q.source, await this.decoderFor(q.source)); } catch { return []; }
-        return this.find(await code, entry.layers, q, entry.boxes);
-    }
+    /** Queries a tile's raw features (`queryURL` in query.ts, whose part loads on demand). The tile is fetched if it is not already at hand; it need not be on screen. */
+    async query(url: string, q: TileQuery): Promise<QueriedFeature[]> { return (await part('query')).queryURL.call(this, url, q); }
     /**
      * The decoder of a source: MapLibre Tiles (`encoding: 'mlt'`) are decoded by the part `mlt`, which loads when a tile of
      * such a source needs it (#1436), and other tiles are Mapbox Vector Tiles. A tile that is not valid MapLibre Tiles fails
