@@ -10,7 +10,8 @@
   its document. With the form "description", the frame fills its parent, keeps its map, and sends each new `code` to
   the map, which changes to the new description. Code that makes its own map (it has no default export) runs once in
   that frame, and the next code runs in a new frame. The frame starts when it comes near the screen.
-  `data-map-state` is "idle" when the map of the form "description" is drawn and ready (the checks read it).
+  With the form "description", `data-map-state` is "idle" when the map is drawn and ready (the check of /play reads it).
+  The frame does not know the map of another form, so the attribute is not there.
   `data-frame-sized` is set when the frame has its final height: with the form "description" always, and with the
   other forms once the document of the frame has reported its height.
 -->
@@ -102,7 +103,7 @@ defineExpose({run});
 </script>
 
 <template>
-  <div ref="root" class="map-frame flex min-h-0 flex-col" :data-map-state="state" :data-frame-sized="described || sized ? '' : undefined">
+  <div ref="root" class="map-frame flex min-h-0 flex-col" :data-map-state="described ? state : undefined" :data-frame-sized="described || sized ? '' : undefined">
     <iframe
       v-if="src" ref="frame" :key="generation" :src="src" :title="title"
       :sandbox="`allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox ${props.allow ?? ''}`" allow="fullscreen; geolocation"
