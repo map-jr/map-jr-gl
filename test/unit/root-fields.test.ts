@@ -68,7 +68,7 @@ test('the server draws an icon of a sprite of the description as id:name, from i
         sprite: [{id: 'pins', url: 'https://x.test/pins'}],
         sources: {a: {type: 'geojson', data: point(-20)}, b: {type: 'geojson', data: point(20)}},
         layers: [layer('a', 'dot'), layer('b', 'pins:box')]} as any);
-    assert.match(svg, /<image id="sprite" href="https:\/\/x\.test\/base\.png"/);
-    assert.match(svg, /<image id="sprite-1" href="https:\/\/x\.test\/pins\.png"/);
-    assert.match(svg, /<use href="#sprite-1"\/>/);
+    assert.match(svg, /<image id="sprite" xlink:href="https:\/\/x\.test\/base\.png"/);
+    assert.match(svg, /<image id="sprite-1" xlink:href="https:\/\/x\.test\/pins\.png"/);
+    assert.match(svg, /<use xlink:href="#sprite-1"\/>/);
 });

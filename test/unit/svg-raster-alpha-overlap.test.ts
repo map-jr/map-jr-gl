@@ -43,7 +43,7 @@ for (const [name, view, terrain] of [['flat', {}, false], ['turned', {bearing: 2
 
 test('svg: a tilted raster layer with alpha is one image of the view in its color matrix, and an opaque one is drawn in cells', async () => {
     const {svg} = await renderToSVG({...options({pitch: 50}), inlineImages: true, style: {...options({}).style, layers: [{id: 'r', type: 'raster', source: 'r', paint: {'raster-opacity': 0.5}}]}});
-    assert.match(svg, /<g filter="url\(#f0\)"><image href="data:image\/png;base64,[^"]+" width="300" height="\d+" x="0" y="\d+" preserveAspectRatio="none"\/><\/g>/);
+    assert.match(svg, /<g filter="url\(#f0\)"><image xlink:href="data:image\/png;base64,[^"]+" width="300" height="\d+" x="0" y="\d+" preserveAspectRatio="none"\/><\/g>/);
     assert.doesNotMatch(svg, /clip-path="url\(#t0/);
     const opaque = (async () => new Response(rgbaPNG(256, 256, () => [80, 80, 80, 255]), {headers: {'content-type': 'image/png'}})) as unknown as typeof globalThis.fetch;
     assert.match((await renderToSVG({...options({pitch: 50}), inlineImages: true, fetch: opaque})).svg, /clip-path="url\(#t0/);
@@ -77,6 +77,6 @@ test('svg: a tile that the built-in decoder cannot read has no dark lines when d
     const unread = (await renderToSVG({...options(tilted), fetch, inlineImages: true})).svg;
     const opaque = (async () => new Response(rgbaPNG(256, 256, () => [80, 80, 80, 255]), {headers: {'content-type': 'image/png'}})) as unknown as typeof globalThis.fetch;
     const flat = (await renderToSVG({...options(tilted), fetch: opaque, inlineImages: true})).svg;
-    assert.match(unread, /<image id="r\d+" href="[^"]*" width="2048" height="2048"/, 'the image of a tile with alpha ends at its tile');
-    assert.doesNotMatch(flat, /<image id="r\d+" href="[^"]*" width="2048" height="2048"/, 'an opaque tile reaches under its neighbors');
+    assert.match(unread, /<image id="r\d+" xlink:href="[^"]*" width="2048" height="2048"/, 'the image of a tile with alpha ends at its tile');
+    assert.doesNotMatch(flat, /<image id="r\d+" xlink:href="[^"]*" width="2048" height="2048"/, 'an opaque tile reaches under its neighbors');
 });

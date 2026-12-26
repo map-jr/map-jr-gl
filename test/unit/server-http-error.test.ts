@@ -28,7 +28,7 @@ test('with inlineImages, a raster tile that answers 404 or 204 is an empty tile,
     let svg = '';
     try { ({svg} = await renderToSVG({style: rasterStyle, center: [0, 0], zoom: 1, width: 300, height: 300, inlineImages: true, fetch} as never)); } finally { console.warn = warn; }
     assert.deepEqual(warnings, []);
-    assert.equal(svg.match(/<image href="data:image\/png;base64,iVBORw=="/g)?.length, 2, svg);
+    assert.equal(svg.match(/<image xlink:href="data:image\/png;base64,iVBORw=="/g)?.length, 2, svg);
 });
 
 test('with inlineImages, a raster tile that answers 404 is drawn as the part of its parent, clipped to the area of the tile (#3309)', async () => {

@@ -50,7 +50,7 @@ test('svg: an image source on the globe at raster-opacity 0.7 has its opacity on
     assert.ok(inside > 1000, `${inside} pixels show the image`);
     assert.equal(off, 0, `${off} pixels differ from the gray of the image at opacity 0.7`);
     const {svg} = await renderToSVG(globe(0.7));
-    assert.match(svg, /<use href="#r\d+" x="/);
+    assert.match(svg, /<use xlink:href="#r\d+" x="/);
     assert.match(svg, /<feColorMatrix type="matrix" values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 0.7 0"\/>/);
     assert.doesNotMatch(svg.slice(svg.indexOf('data-layer="r"')), / opacity=/);
 });

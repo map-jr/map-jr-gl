@@ -129,7 +129,7 @@ test('server render: the line layers of one source and filter join as the strict
         center: [100 * px, -100 * px], zoom: 10, width: 300, height: 300,
     })).svg;
     /** The number of <use> elements and the subpaths of the layer `l`. */
-    const shared = (svg: string) => [(svg.match(/<use href="#p/g) ?? []).length, subpaths(svg.replace(/<use href="#(p\d+)"[^>]*\/>/g, (_, id) => `<path d="${new RegExp(`id="${id}"[^>]* d="([^"]*)"`).exec(svg)![1]}"/>`))];
+    const shared = (svg: string) => [(svg.match(/<use xlink:href="#p/g) ?? []).length, subpaths(svg.replace(/<use xlink:href="#(p\d+)"[^>]*\/>/g, (_, id) => `<path d="${new RegExp(`id="${id}"[^>]* d="([^"]*)"`).exec(svg)![1]}"/>`))];
     // Round lines over a casing of butt caps 7 px wide (11.6°): neither joins at 20°, and the two layers share one path.
     assert.deepEqual(shared(await two({'line-join': 'round'}, round)), [2, 4]);
     // Butt caps of 7 and 5 px: at 14° the line of 5 px would join (up to 16.3°) and the casing not (up to 11.6°).
@@ -149,7 +149,7 @@ test('server render: a casing and its line whose filters differ only in form sha
             {id: 'l', type: 'line', source: 'g', ...(lineFilter === undefined ? {} : {filter: lineFilter}), layout: round, paint: {'line-color': '#ffffff', 'line-width': 5}},
         ]} as any,
         center: [100 * px, -100 * px], zoom: 10, width: 300, height: 300,
-    })).svg.match(/<use href="#p/g)?.length ?? 0;
+    })).svg.match(/<use xlink:href="#p/g)?.length ?? 0;
     const rail = ['==', ['get', 'class'], 'rail'], ramp = ['==', ['get', 'ramp'], 1];
     // (As in the test above: shared, the two layers have 2 <use> elements; apart, none.)
     assert.equal(await two(['all', rail, ramp], ['all', rail, ramp]), 2);
@@ -199,7 +199,7 @@ test('server render: a dashed line layer that the render does not draw does not 
             {id: 'l', type: 'line', source: 'g', layout: round, paint: {'line-color': '#ffffff', 'line-width': 5}},
         ]} as any,
         center: [100 * px, -100 * px], zoom: 10, width: 300, height: 300, ...opts,
-    })).svg.replace(/<use href="#(p\d+)"[^>]*\/>/g, (_, id, __, s: string) => `<path d="${new RegExp(`id="${id}"[^>]* d="([^"]*)"`).exec(s)![1]}"/>`);
+    })).svg.replace(/<use xlink:href="#(p\d+)"[^>]*\/>/g, (_, id, __, s: string) => `<path d="${new RegExp(`id="${id}"[^>]* d="([^"]*)"`).exec(s)![1]}"/>`);
     // (Drawn, the dashed layer stops the joins of the round line: see the test above.)
     assert.equal(subpaths(await svg({})), 4);
     assert.equal(subpaths(await svg({layout: {...round, visibility: 'none'}})), 1);
