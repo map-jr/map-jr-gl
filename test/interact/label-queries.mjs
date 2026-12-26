@@ -251,11 +251,12 @@ export default async function labelQueries({page, mode, workerCan}) {
             Object.values(overlaps).every(o => o.text > 2000 && o.off < 50) && overlaps.thin.calls === overlaps.wide.calls - 1, JSON.stringify(overlaps));
         // Text along a line looks as in MapLibre GL JS: `text-rotate` turns each letter in its place (#5541),
         // each row of a text follows the line on the ground of a tilted map (#5535), and a list of anchors turns
-        // `text-offset` off (#5546). An icon that is fitted to text with a list of anchors stays around it with
+        // `text-offset` off (#5546) and `text-justify` has no effect (#5556). An icon that is fitted to text with a list of anchors stays around it with
         // `icon-translate` (#5547). `off` is the number of pixels that differ by more than half, and `text` the number of dark pixels.
         const alongLine = {};
         for (const [name, layout, camera, paint = {}] of [['rotate', {'text-field': 'Label', 'text-rotate': 30}, {}], ['two rows, tilted', {'text-field': 'TWO\nLINES'}, {pitch: 60, bearing: 45}],
             ['anchors', {'text-field': 'Label', 'text-variable-anchor': ['top'], 'text-offset': [0.5, 1.5]}, {}],
+            ['justified', {'text-field': 'LINES\nA', 'text-justify': 'left', 'text-anchor': 'top'}, {}],
             ['fitted', {'symbol-placement': 'point', 'text-field': 'Label', 'text-size': 24, 'text-variable-anchor': ['left'], 'text-radial-offset': 1, 'icon-image': 'blue', 'icon-text-fit': 'both'}, {}, {'icon-translate': [30, 60]}]]) {
             const run = lib => page.evaluate(async ([lib, layout, camera, paint]) => {
                 const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
@@ -274,7 +275,7 @@ export default async function labelQueries({page, mode, workerCan}) {
             const ours = await run('ours'), ml = await run('ml');
             alongLine[name] = {off: ml.filter((v, i) => Math.abs(v - ours[i]) > 128).length, text: ml.filter(v => v < 128).length};
         }
-        check('[main] compat: text along a line looks as in MapLibre GL JS with text-rotate, with two rows on a tilted map and with a list of anchors, and so does an icon fitted to text with such a list (#5541, #5535, #5546, #5547)',
+        check('[main] compat: text along a line looks as in MapLibre GL JS with text-rotate, with two rows on a tilted map, with a list of anchors and with text-justify, and so does an icon fitted to text with such a list (#5541, #5535, #5546, #5547, #5556)',
             Object.values(alongLine).every(o => o.text > 300 && o.off < o.text * 0.1), JSON.stringify(alongLine));
         // The collision box of a size that depends on the zoom has the size at the zoom of the tile plus 1, as in MapLibre GL JS
         // (#5464). Each row has two symbols, half a pixel farther apart than in the row before: `at` is the number of the first

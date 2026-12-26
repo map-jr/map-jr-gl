@@ -56,12 +56,13 @@ export function symbolSrc(p: CompiledLayer['p'], f: Feature, zl: number, zs: num
     // `text-pitch-alignment` and `icon-pitch-alignment`: `auto` is `map` when the rotation alignment is `map`, and
     // else `viewport`, as in MapLibre GL JS (`viewport-glyph` along a line too; #2914).
     const flat = (pitch: unknown, alignment: unknown) => pitch === 'map' || (pitch !== 'viewport' && alignment !== 'viewport-glyph' && !turns(alignment));
-    // Text that follows its line: as in MapLibre GL JS, a list of anchors turns `text-offset` off (#5546).
+    // Text that follows its line: as in MapLibre GL JS, a list of anchors turns `text-offset` off (#5546), and
+    // the rows are centered whatever `text-justify` is (#5556).
     const upright = turns(p.textAlign.eval(zl, f)), follows = along && !upright, varAnchor = p.varAnchor.eval(zl, f), varOffset = p.varOffset.eval(zl, f);
     return {
         text, size0: p.size.eval(zs, f), size1: p.size.eval(z1, f), op,
         color: [color[0], color[1], color[2], color[3] * op] as RGBA,
-        halo: [haloColor[0], haloColor[1], haloColor[2], haloColor[3] * op] as RGBA, haloWidth: p.haloWidth.eval(zl, f), haloBlur: p.haloBlur.eval(zl, f), rotate: p.rotate.eval(zl, f) * Math.PI / 180, justify: justification(p.justify.eval(zl, f), p.anchor.eval(zl, f)), font: fontKey(p.font.eval(zl, f)),
+        halo: [haloColor[0], haloColor[1], haloColor[2], haloColor[3] * op] as RGBA, haloWidth: p.haloWidth.eval(zl, f), haloBlur: p.haloBlur.eval(zl, f), rotate: p.rotate.eval(zl, f) * Math.PI / 180, justify: follows ? 0 : justification(p.justify.eval(zl, f), p.anchor.eval(zl, f)), font: fontKey(p.font.eval(zl, f)),
         maxWidth: p.maxWidth.eval(zl, f), spacing: CURSIVE.test(text) ? 0 : p.spacing.eval(zl, f), offset: follows && (varAnchor || varOffset) ? [0, 0] : p.offset.eval(zl, f), anchor: p.anchor.eval(zl, f),
         padding: p.padding.eval(zl, f), overlap: overlaps(p.overlapMode.eval(zl, f), p.overlap.eval(zl, f)), lineHeight: p.lineHeight.eval(zl, f),
         upright, flat: flat(p.textPitch.eval(zl, f), p.textAlign.eval(zl, f)), keepUpright: p.keepUpright.eval(zl, f) !== false, textOptional: !!p.textOptional.eval(zl, f), ignore: !!p.ignore.eval(zl, f),
