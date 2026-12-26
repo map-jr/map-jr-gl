@@ -3894,22 +3894,22 @@ export class Map {
         const ring = (on: boolean) => { this.container.style.outline = on ? '2px solid var(--map-control-focus,#2f7fd1)' : ''; this.container.style.outlineOffset = on ? '-2px' : ''; };
         listen('focus', () => ring(this.canvas.matches(':focus-visible')));
         listen('blur', () => ring(false));
-        listen('keydown', e => {
+        listen('keydown', e => this.actOn(e, () => {
             // (A key with Ctrl, Alt or Meta is a shortcut of the browser or the page, as in MapLibre GL JS.)
             if (!this.keyboard.isEnabled() || e.ctrlKey || e.altKey || e.metaKey) return;
             const step = 100, k = e.key;
             // (As in MapLibre GL JS, Shift zooms two levels. On many keyboards, Shift with the minus key is `_`; #5285.)
             const zoom = k === '+' || k === '=' ? 1 : k === '-' || k === '_' ? -1 : 0;
-            if (zoom) this.actOn(e, () => this.easeTo({zoom: this.stepZoom(e.shiftKey ? 2 * zoom : zoom), duration: 300}));
+            if (zoom) this.easeTo({zoom: this.stepZoom(e.shiftKey ? 2 * zoom : zoom), duration: 300});
             else if (k.startsWith('Arrow')) {
                 e.preventDefault();
                 // As in MapLibre GL JS: Shift with left or right rotates by 15°, with up or down pitches by 10°.
-                if (e.shiftKey) { this.actOn(e, () => this.easeTo(k === 'ArrowLeft' || k === 'ArrowRight' ? {bearing: this.getBearing() + (k === 'ArrowLeft' ? -15 : 15), duration: 300} : {pitch: this.getPitch() + (k === 'ArrowUp' ? 10 : -10), duration: 300})); return; }
+                if (e.shiftKey) { this.easeTo(k === 'ArrowLeft' || k === 'ArrowRight' ? {bearing: this.getBearing() + (k === 'ArrowLeft' ? -15 : 15), duration: 300} : {pitch: this.getPitch() + (k === 'ArrowUp' ? 10 : -10), duration: 300}); return; }
                 const c = this.unproject({x: this.tr.cx + (k === 'ArrowLeft' ? -step : k === 'ArrowRight' ? step : 0), y: this.tr.cy + (k === 'ArrowUp' ? -step : k === 'ArrowDown' ? step : 0)});
                 // (With the zoom given, as MapLibre GL JS does: on the globe the arrows keep the zoom, and the size of the globe changes.)
-                this.actOn(e, () => this.easeTo({center: c, zoom: this.tr.zoom, duration: 200}));
+                this.easeTo({center: c, zoom: this.tr.zoom, duration: 200});
             }
-        });
+        }));
     }
 
     /** Only in this library: returns the attribution of each source, which can contain HTML. */
