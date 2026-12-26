@@ -14883,6 +14883,10 @@ for (const renderer of renderers) {
                 // (A move that ends another one: `once` waits for the end of the new one.)
                 host.moveTo({zoom: 4, duration: 5000}); await new Promise(r => setTimeout(r, 200));
                 host.moveTo({...view, duration: 300}); const from = performance.now(); await host.once('moveend'); out[name].waited = performance.now() - from > 150; await host.once('idle');
+                // (`fitBounds`, first to another view and then to the same one.)
+                const bounds = [[0, 10], [20, 30]], fits = [], fit = async () => { events.length = 0; host.fitBounds(bounds); fits.push(await Promise.race([host.once('moveend').then(() => true), new Promise(r => setTimeout(r, 3000, false))])); await host.once('idle'); fits.push(events.join()); };
+                await fit(); await fit(); out[name].fits = fits.join(';');
+                host.moveTo(view); await host.once('idle');
                 // (A change of the description is not a call of `moveTo`.)
                 events.length = 0;
                 host.update({style: s.style, ...more, view: {...view, bearing: 0, pitch: 0}});
@@ -14891,8 +14895,8 @@ for (const renderer of renderers) {
             }
             return out;
         });
-        check(`[${renderer}] moveTo() to the view that the map has fires movestart and moveend, so once('moveend') resolves (#5321)`,
-            Object.values(same).every(o => o.ended && o.events === 'movestart,moveend' && !o.moving && o.waited && !o.update), JSON.stringify(same));
+        check(`[${renderer}] moveTo() and fitBounds() to the view that the map has fire movestart and moveend, so once('moveend') resolves (#5321)`,
+            Object.values(same).every(o => o.ended && o.events === 'movestart,moveend' && !o.moving && o.waited && !o.update && o.fits === 'true;movestart,moveend;true;movestart,moveend'), JSON.stringify(same));
         // The names are those of `animations`, with the same curves: the middle of a move is at the value of the curve there.
         const named = await page.evaluate(async () => {
             const out = {}, curves = {linear: t => t, ease: t => t < 0.5 ? 4 * t ** 3 : 1 - 4 * (1 - t) ** 3, 'ease-out': t => 1 - (1 - t) ** 3};
