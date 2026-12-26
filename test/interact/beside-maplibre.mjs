@@ -317,6 +317,21 @@ export default async function besideMapLibre({page, mode}) {
         check(`[${mode}] maplibre-compat: addLayer keeps a function in metadata, and takes metadata that refers to itself (#5563)`, same(r, r.maplibre[1] === 7), JSON.stringify(r));
     }
 
+    // #5564: the scale has the height that it has in MapLibre GL JS, on a page with the style sheet of MapLibre GL JS.
+    {
+        const r = await beside(page, mode, async ({L, ready, wait}) => {
+            const css = document.head.appendChild(Object.assign(document.createElement('link'), {rel: 'stylesheet', href: '/ml/maplibre-gl.css'}));
+            try {
+                await new Promise((r, no) => { css.onload = r; css.onerror = () => no(Error('no style sheet')); });
+                const m = await ready();
+                m.addControl(new L.ScaleControl());
+                await wait(200);
+                return m.getContainer().querySelector('.maplibregl-ctrl-scale').offsetHeight;
+            } finally { css.remove(); }
+        });
+        check(`[${mode}] maplibre-compat: the scale is as high as in MapLibre GL JS with its style sheet (#5564)`, same(r, r.maplibre > 0), JSON.stringify(r));
+    }
+
     // #5485: a layer can be an instance of a class with getters, or inherit its fields.
     {
         const r = await beside(page, mode, async ({ready}) => {

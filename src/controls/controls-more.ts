@@ -159,6 +159,11 @@ export type ScaleUnit = 'metric' | 'imperial' | 'nautical';
 export class ScaleControl implements Control {
     private el?: HTMLElement;
     private update = () => {};
+    /**
+     * With the style sheet of MapLibre GL JS, which can load later, the scale has the line height of the map, as there (#5564). Without
+     * it, the scale keeps its own (the owner's decision on #5455). Only that style sheet sets `clear`.
+     */
+    private lines = () => { const {el} = this; if (el) el.style.lineHeight = getComputedStyle(el).clear === 'both' ? 'inherit' : ''; };
     private unit: ScaleUnit;
     constructor(private options: {maxWidth?: number; unit?: ScaleUnit} = {}) { this.unit = options.unit ?? 'metric'; }
     getDefaultPosition(): ControlPosition { return 'bottom-left'; }
@@ -193,10 +198,12 @@ export class ScaleControl implements Control {
         };
         map.on('move', this.update);
         map.on('projectiontransition', this.update);
+        map.on('idle', this.lines);
+        requestAnimationFrame(this.lines);
         this.update();
         return el;
     }
-    onRemove(map: Map) { map.off('move', this.update); map.off('projectiontransition', this.update); this.el?.remove(); }
+    onRemove(map: Map) { map.off('move', this.update); map.off('projectiontransition', this.update); map.off('idle', this.lines); this.el?.remove(); }
 }
 
 /**
