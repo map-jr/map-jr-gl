@@ -516,11 +516,21 @@ export default async function besideMapLibre({page, mode}) {
             const css = document.head.appendChild(Object.assign(document.createElement('link'), {rel: 'stylesheet', href: '/ml/maplibre-gl.css'}));
             try {
                 await new Promise((r, no) => { css.onload = r; css.onerror = () => no(Error('no style sheet')); });
-                await wait(200);
-                return m.getContainer().querySelector('.maplibregl-ctrl-scale').offsetHeight;
+                await wait(500);
+                const scale = m.getContainer().querySelector('.maplibregl-ctrl-scale'), height = scale.offsetHeight;
+                // A zoom, which changes the length of the bar in each frame, asks for no style.
+                const real = window.getComputedStyle;
+                let asked = 0;
+                window.getComputedStyle = (el, pseudo) => { if (el === scale) asked++; return real(el, pseudo); };
+                try {
+                    const done = new Promise(r => m.once('moveend', r));
+                    m.easeTo({zoom: 6, duration: 1000, essential: true});
+                    await done; await wait(500);
+                } finally { window.getComputedStyle = real; }
+                return [height, asked];
             } finally { css.remove(); }
         });
-        check(`[${mode}] maplibre-compat: the scale is as high as in MapLibre GL JS when its style sheet loads late (#5580)`, same(r, r.maplibre > 15), JSON.stringify(r));
+        check(`[${mode}] maplibre-compat: the scale is as high as in MapLibre GL JS when its style sheet loads late, and a zoom asks for no style (#5580)`, same(r, r.maplibre[0] > 15), JSON.stringify(r));
     }
 
     // #5544: of two features with one id in `add` of updateData(), the last one counts.
