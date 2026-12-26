@@ -347,7 +347,7 @@ export class Map {
     private drawnMs = 0;
     private drawPlanned = false;
     /** The images given as SVG text (also the variants of templates) whose first drawing for this engine has not ended, with their `imageTurns` then. */
-    private firstDrawings = new globalThis.Map<string, {turn: number}>();
+    private firstDrawings = new globalThis.Map<string, {turn: number; source: string}>();
     /** The names of the images that the engine that runs now was given. */
     private engineImages = new Set<string>();
     /** The `idle` of the engine that waits for them, and the end of that wait, 10 s after the first `idle` that it held (`null`: that time is over, and no `idle` has fired since). */
@@ -371,6 +371,8 @@ export class Map {
         return false;
     }
     private endImageWait() {
+        // (An image that the map does not have at `idle` is a new one when it comes back.)
+        for (const name of this.engineImages) if (!this.imageNames.has(name.split(VARIANT)[0])) this.engineImages.delete(name);
         clearTimeout(this.imageDeadline!);
         this.imageDeadline = this.idleLater = undefined;
     }
@@ -665,6 +667,8 @@ export class Map {
         }
         // (`bounds` on a globe, in a flat projection or in a projection of `addProjection` fits again, now in the projection that the map draws: #2776.)
         if ((this.tr.globe || this.tr.proj.c) && !this.restarting && o.bounds) this.fitStart(o);
+        // (A jump of the page since the start goes on top of that camera, else the old view is reported between two reports of the new one.)
+        if (!this.restarting) for (const [c] of this.queue) if (c.type === 'jump') this.tr.set(c.center, c.zoom, c.bearing, c.pitch, c.roll);
         // (A marker that was added before the style has its place in Mercator: the projection of the style moves it.)
         if (this.tr.proj !== MERCATOR) for (const place of this.overlays) place();
         if (this.removed) { giveBack(); return; }
@@ -2843,11 +2847,12 @@ export class Map {
      * stop a newer one that loads, and it is too late when that one is stored.
      */
     protected putImage(name: string, source: Parameters<Map['addImage']>[1], options: ImageOptions, variant?: () => boolean, update?: boolean, again?: [unknown, unknown]): Promise<this> {
-        const first = again || !this.engineImages.has(name);
+        // (The engine asks for a variant again after a new style, also while the first drawing of it waits: that one is then too late, and this one takes its place.)
+        const waits = this.firstDrawings.get(name), first = again || !this.engineImages.has(name) || waits?.source === source && waits.turn === this.imageTurns.get(name);
         const put = this.loadImageOf(name, source, options, variant, update, again);
         this.engineImages.add(name);
         if (first && isSVG(source)) {
-            const drawing = {turn: this.imageTurns.get(name)!};
+            const drawing = {turn: this.imageTurns.get(name)!, source};
             this.firstDrawings.set(name, drawing);
             const done = () => { if (this.firstDrawings.get(name) === drawing) this.firstDrawings.delete(name); this.idleAgain(); };
             put.then(done, done);
@@ -2930,7 +2935,11 @@ export class Map {
             exact = await import('../tiles/exact-pixels.ts');
             if (late()) return this;
         }
-        const store = () => this.storeImage(name, source, options, !variant, update, drawable, width!, height!, sourceWidth, w, h);
+        const store = () => {
+            // (The images that a restart gives to the new engine again, and the variants that this engine asks for, are no change by the page.)
+            if (!again && !(variant && this.restarting)) this.uncoverSoon();
+            return this.storeImage(name, source, options, !variant, update, drawable, width!, height!, sourceWidth, w, h);
+        };
         // An image that was loaded waits for its turn to be drawn: during a zoom, the variants of templates and the
         // images of a resolver load many at once (#4541). Pixels, a canvas or a bitmap are stored in this call.
         return typeof source === 'string' ? this.budgeted(() => late() || variant?.() === false ? this : store()) : store();
@@ -2949,7 +2958,6 @@ export class Map {
         // Stretch ranges and the content box are given in the source image's pixels; the stored copy may be another size.
         const k = sourceWidth ? w / sourceWidth : 1, scale = (v?: number[]) => v?.map(n => n * k);
         if (added) { this.imageNames.add(name); this.imageInputs.set(name, [source, options]); }
-        if (!this.restarting) this.uncoverSoon();
         this.post({type: 'image', name, w, h, width, height, data, stretchX: options.stretchX?.map(r => scale(r) as [number, number]), stretchY: options.stretchY?.map(r => scale(r) as [number, number]),
             content: scale(options.content) as [number, number, number, number] | undefined, textFitWidth: options.textFitWidth, textFitHeight: options.textFitHeight, sdf: options.sdf, update, fromRender: this.fromRender || undefined}, [data.buffer]);
         return this;

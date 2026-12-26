@@ -1523,6 +1523,12 @@ test('sizedSVG accepts a comment, an XML declaration and a DOCTYPE before the sv
     }
 });
 
+test('sizedSVG accepts an svg element that closes itself', () => {
+    assert.match(sizedSVG('<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>', 18, 18), /width="18" height="18" viewBox="0 0 9 9"><\/svg>$/);
+    assert.match(sizedSVG('<!-- a --><svg viewBox="0 0 4 5" />\n', 8, 10), /viewBox="0 0 4 5"><\/svg>$/);
+    for (const open of ['<svg width="9" height="9">', '<svg width="9"/><rect/>']) assert.throws(() => sizedSVG(open, 1, 1), /single <svg> element/);
+});
+
 test('parseSVG skips a long prolog in linear time (#3234, #4953)', () => {
     // (The least of five runs, so that a pause of a loaded machine in one run does not count. Sixteen times the length takes about sixteen times as long, and a quadratic cost takes 256 times as long. The limit of 100 leaves room for the memory and the load of a busy machine.)
     const best = (run: () => void) => { let least = Infinity; for (let i = 0; i < 5; i++) { const t0 = performance.now(); run(); least = Math.min(least, performance.now() - t0); } return least; };

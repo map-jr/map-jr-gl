@@ -195,6 +195,19 @@ for (const renderer of renderers) {
                 }, renderer);
                 check(`[${renderer}] a globe at a low zoom: state.view and onViewChange have the view of the description after the start (#5332)`,
                     Math.abs(got.center[1] - 50) < 1e-6 && Math.abs(got.zoom) < 1e-6 && Math.abs(got.last - 50) < 1e-6 && got.off < 2, JSON.stringify(got));
+                // (A view that the page gives directly after createMap: the view of the start is not reported after it.)
+                const early = await p.evaluate(async renderer => {
+                    const lib = await import('/dist/map-jr-gl.dev.js'), out = {};
+                    for (const how of ['moveTo', 'view']) {
+                        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:580px;height:440px;z-index:99'})), views = [], view = {center: [30, 10], zoom: 4, bearing: 0, pitch: 0};
+                        const spec = {renderer, style: {version: 8, projection: {type: 'globe'}, sources: {}, layers: [{id: 'b', type: 'background'}]}, initialView: {center: [0, 0], zoom: 3}, attribution: false, onViewChange: v => { views.push(v.zoom); }}, h = lib.createMap(el, spec);
+                        if (how === 'moveTo') h.moveTo(view); else h.update({...spec, view});
+                        await new Promise(r => h.state.subscribe(s => s.idle && s.loaded, i => i && r()));
+                        out[how] = views.join(); h.destroy(); el.remove();
+                    }
+                    return out;
+                }, renderer);
+                check(`[${renderer}] a globe whose view changes directly after createMap reports the view of the start no more (#5332)`, [early.moveTo, early.view].every(v => /^4(,4)*$/.test(v)), JSON.stringify(early));
             } finally { await p.close(); }
         }
         // 1-d. The move to the main thread for the first overlay. After a drag that rests before its release, the camera moves of the
@@ -265,25 +278,29 @@ for (const renderer of renderers) {
                 });
                 check(`[${renderer}] the first overlay on a map with new data in each frame: the last picture of the worker goes after about a second (#5380)`, live === 'worker' && shown.gone && shown.ms < 6000, JSON.stringify({live, ...shown}));
                 // One change while the map moves to the main thread, and one tile that takes 9 s: the change shows after about a second too.
+                // (A layer, and an image whose pixels the page changes in the task in which the new canvas appears.)
+                for (const what of ['layer', 'image']) {
                 hold = 0;
                 await p.evaluate(async () => {
                     const lib = await import('/dist/map-jr-gl.dev.js'), el = document.getElementById('m5379');
                     h5379.destroy();
                     const h = window.h5379 = lib.createMap(el, {style: {version: 8, sources: {r: {type: 'raster', tiles: [location.origin + '/slow-5380/once/{z}/{x}/{y}.png'], tileSize: 256}}, layers: [{id: 'r', type: 'raster', source: 'r'}]},
-                        initialView: {center: [4.9, 52.37], zoom: 13}, attribution: false, layers: [{id: 'b', type: 'background', paint: {'background-color': '#fff'}}]});
+                        initialView: {center: [4.9, 52.37], zoom: 13}, attribution: false, images: {dot: {image: {width: 2, height: 2, data: new Uint8Array(16).fill(255)}}}, layers: [{id: 'b', type: 'background', paint: {'background-color': '#fff'}}]});
                     await new Promise(r => h.state.subscribe(s => s.idle && s.loaded, i => i && r()));
                 });
                 hold = 9000;
-                const one = await p.evaluate(async () => {
+                const one = await p.evaluate(async what => {
                     const h = h5379, el = document.getElementById('m5379'), before = el.querySelector('canvas'), wait = ms => new Promise(r => setTimeout(r, ms)), until = Date.now() + 15000;
                     h.overlay(Object.assign(document.createElement('div'), {style: 'width:10px;height:10px'}), {lngLat: [4.9, 52.37]});
                     while (el.querySelectorAll('canvas').length < 2 && Date.now() < until) await wait(1);
                     const t0 = performance.now();
-                    h.patch({layers: [{id: 'b', type: 'background', paint: {'background-color': '#f00'}}]});
+                    if (what === 'layer') h.patch({layers: [{id: 'b', type: 'background', paint: {'background-color': '#f00'}}]});
+                    else h._map.addImage('dot', {width: 2, height: 2, data: new Uint8Array(16).fill(99)});
                     while (before.isConnected && Date.now() < until) await wait(20);
                     return {gone: !before.isConnected, ms: Math.round(performance.now() - t0)};
-                });
-                check(`[${renderer}] the first overlay: a change that comes while the map moves to the main thread shows after about a second (#5380)`, one.gone && one.ms < 6000, JSON.stringify(one));
+                }, what);
+                check(`[${renderer}] the first overlay: a change of ${what === 'layer' ? 'a layer' : 'an image'} that comes while the map moves to the main thread shows after about a second (#5380)`, one.gone && one.ms < 6000, JSON.stringify(one));
+                }
             } finally { await p.close(); }
         }
 
@@ -1320,6 +1337,47 @@ for (const renderer of renderers) {
         }, renderer).catch(e => [String(e)]);
         check(`[${renderer}] a layer of a plugin that is directly above a style layer stays above the layer that replaces it (#5367)`,
             between.slice(0, 4).every(o => o === 'bg,p1,p2,road') && between.length === 6 && between[5] === 'bg,p1,p2,road,mine', JSON.stringify(between));
+        // The same where a layer of the description that goes in the same patch is between the two, in both directions (#5367).
+        const past = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:200px'})), out = [];
+            const bg = color => ({id: 'bg', type: 'background', paint: {'background-color': color}}), circle = (id, more) => ({id, type: 'circle', source: 'g', ...more}), d = circle('d', {before: 'land'});
+            for (const [first, then] of [[[d], [bg('#eee')]], [[bg('#eee'), d], []]]) {
+                const host = t.lib.createMap(el, {style: {version: 8, sources: {g: {type: 'geojson', data: {type: 'FeatureCollection', features: []}}}, layers: [bg('#fff'), circle('land')]}, layers: first, renderer, attribution: false}), map = host._map, order = () => map.getStyle().layers.map(l => l.id).join();
+                await t.idle(host);
+                map.addLayer(circle('p1'), 'land');
+                out.push(order());
+                host.patch({layers: then}); await t.idle(host);
+                out.push(order());
+                host.destroy();
+            }
+            el.remove();
+            return out;
+        }, renderer).catch(e => [String(e)]);
+        check(`[${renderer}] a layer of an application stays above the layer that is replaced, also when a layer between them goes in the same patch (#5367)`, past.join(' ') === 'bg,d,p1,land bg,p1,land bg,d,p1,land bg,p1,land', JSON.stringify(past));
+        // A layer of another type with the id of the old one: the tiles still have the shapes of the old layer until they are built again, and a frame does not draw them with the new layer (#5367).
+        const retyped = await page.evaluate(async renderer => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), {Map} = await import('/dist/map-jr-gl-maplibre-compat.dev.js'), thrown = [], out = {};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:200px'}));
+            const heard = e => { thrown.push(e.message); }, square = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-5, -5], [5, -5], [5, 5], [-5, 5], [-5, -5]]]}}, layer = type => ({id: 'x', type, source: 'g'});
+            const style = {version: 8, sources: {g: {type: 'geojson', data: square}}, layers: []};
+            window.addEventListener('error', heard);
+            for (const [from, to] of [['circle', 'line'], ['line', 'fill'], ['line', 'fill-extrusion'], ['fill', 'circle']]) {
+                const host = t.lib.createMap(el, {style, layers: [layer(from)], initialView: {center: [0, 0], zoom: 3}, renderer, attribution: false, onError: heard});
+                await t.idle(host);
+                host.patch({layers: [layer(to)]}); await t.idle(host);
+                const map = new Map({container: el, style: {...style, layers: [layer(from)]}, center: [0, 0], zoom: 3, renderer, attributionControl: false});
+                map.on('error', e => heard(e.error));
+                await new Promise(r => map.once('idle', r));
+                map.removeLayer('x'); map.addLayer(layer(to)); await new Promise(r => map.once('idle', r));
+                await wait(50); // (an error of a worker comes in a task of its own)
+                out[`${from} ${to}`] = [(await host.queryFeatures())[0]?.layer.type, map.getLayer('x').type, ...thrown.splice(0)].join();
+                host.destroy(); map.remove();
+            }
+            window.removeEventListener('error', heard); el.remove();
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        check(`[${renderer}] a layer that is replaced by one of another type with its id draws with no error, in both entries (#5367)`,
+            Object.keys(retyped).length === 4 && Object.entries(retyped).every(([k, v]) => v === `${k.split(' ')[1]},${k.split(' ')[1]}`), JSON.stringify(retyped));
         // `before: {type: 'symbol'}` puts a layer below the first symbol layer of the style, also when the style goes from one URL to another (#5410).
         const beforeType = await page.evaluate(async renderer => {
             const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:200px'}));
@@ -6960,6 +7018,20 @@ for (const renderer of renderers) {
                 await until(() => drawn === 8 && idles.length);
                 await wait(300);
                 out.loading = {drawn, idles};
+                // (A new style while the variants load: the engine asks for them again.)
+                loads = 0;
+                show('asked');
+                await wait(400);
+                t.host.update(t.spec = {...t.spec, style: {...t.spec.style, layers: [...t.spec.style.layers, {...t.spec.style.layers.at(-1), id: 'asked too'}]}});
+                await until(() => drawn >= 8 && idles.length);
+                await wait(300);
+                out.asked = {drawn, idles};
+                // (A template that the map had before, and not at the last `idle`.)
+                loads = 0;
+                show('loading');
+                await until(() => drawn === 8 && idles.length);
+                await wait(300);
+                out.back = {drawn, idles};
                 HTMLImageElement.prototype.decode = function () { return String(this.src).includes('data-n%3D%223%22') && String(this.src).includes('waiting-4980') ? new Promise(() => {}) : decode.call(this); };
                 show('never');
                 await until(() => drawn === 7 && idles.length);
@@ -6974,6 +7046,7 @@ for (const renderer of renderers) {
         check(`[${renderer}] idle waits for the variants of a template that load or wait to be drawn, and comes when they are not needed any more (#4980)`,
             waiting.all.drawn === 8 && waiting.all.idles.length > 0 && waiting.all.idles.every(n => n === 8) && waiting.dropped.less && waiting.dropped.idle
                 && waiting.loading.drawn === 8 && waiting.loading.idles.length > 0 && waiting.loading.idles.every(n => n === 8)
+                && waiting.asked.idles.length > 0 && waiting.asked.idles.every(n => n === waiting.asked.drawn) && waiting.back.drawn === 8 && waiting.back.idles.length > 0 && waiting.back.idles.every(n => n === 8)
                 && waiting.never.drawn === 7 && waiting.never.idles.length > 0, JSON.stringify(waiting));
 
         // #4980: only the first drawing of an image holds `load` and `idle`. `still` is drawn 3 s after the others, so both

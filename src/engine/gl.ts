@@ -2096,7 +2096,7 @@ export class GLRenderer {
                 // u_fade.y; fill-color colors a distance-field image.)
                 const own = !L.outlined, one = [L.p.pattern.dd ? '' : L.p.pattern.eval(zoom)];
                 const place = pattern(L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom), L.p.color.dd ? [1, 1, 1, 1] : L.p.color.eval(zoom));
-                for (const edges of own ? [false, true] : [false]) for (const it of items) for (const b of parts(it, L.id)) {
+                for (const edges of own ? [false, true] : [false]) for (const it of items) for (const b of parts(it, L.id)) if (b.type === 'fill') {
                     if (edges && !b.edgeVao) continue;
                     const m = moveTile(it, tx, ty), ranges = edges ? null : inView(b, m);
                     if (ranges && !ranges.length) continue;
@@ -2140,8 +2140,10 @@ export class GLRenderer {
             let ready: unknown, lastU: unknown, zt = NaN;
             // (The batches of each tile as `parts` finds them, without a list for each tile: the key of the second batch
             // is made once for the layer. This runs for each layer of each tile in each frame, #3380.)
-            const key1 = patternKey(L.id, 1);
+            const key1 = patternKey(L.id, 1), kind = extrude ? 'extrusion' : L.type;
             draw: for (let n = 0; n < (patterned ? 0 : items.length); n++) for (let k = 0, it = items[n], b; (b = nthBatch(it, L.id, key1, k)); k++) {
+                // (A layer that replaced one of another type with its id: the tile still has the shapes of the old one.)
+                if (b.type !== kind) break;
                 // (The height of the cells of a batch whose heights the layer gives. A raised line or circle is not above its cells,
                 // so its batch is drawn whole.)
                 const m = moveTile(it, tx, ty), sh = shiftBy(it, tx, ty), ranges = raised ? null : inView(b, m, b.type === 'line' ? reachOf(L, b) / it.scale : 0, b.lift ? Math.max(hb[0], hb[1]) : undefined);
