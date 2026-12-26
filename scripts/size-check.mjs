@@ -51,8 +51,8 @@ const worker = gz(['map-jr-gl-worker.js']), line = maplibre * 0.48;
 // compat-only page script as #3171 measured it (9,500 bytes gzip, rounded up to the next 0.5 KB). #3171 found no part
 // of it that can load on demand without breaking a synchronous API of MapLibre GL JS. 11 KB: the owner's decision of
 // 2026-12-15 in #4656, when the compat page script was about 10.2 KB larger than the main one and its download 100 bytes
-// under the limit.
-const COMPAT_ALLOWANCE = 11, compatLine = line + COMPAT_ALLOWANCE;
+// under the limit. 13 KB: the owner's decision of 2026-12-26 in #2861, when the compat download was 1 byte over the limit.
+const COMPAT_ALLOWANCE = 13, compatLine = line + COMPAT_ALLOWANCE;
 const row = (name, kb) => console.log(`info  ${name}: ${Math.round(kb * 1024)} bytes gzip, ${kb.toFixed(1)} KB`);
 row('page script, up front (' + [...page].length + ' files)', gz(page));
 row('page script of maplibre-compat, up front (' + [...compat].length + ' files)', gz(compat));
