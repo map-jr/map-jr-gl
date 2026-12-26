@@ -1,6 +1,6 @@
 // The checks of idle after a change of data, and queryRenderedFeatures of labels, icons and placement (main
 // renderer). test/interact.mjs runs them in each renderer, on the page of the demo (see docs/development.md).
-import {check} from './setup.mjs';
+import {browser, check, origin} from './setup.mjs';
 import {readFileSync} from 'node:fs';
 import {browserName} from '../launch.mjs';
 
@@ -164,6 +164,7 @@ export default async function labelQueries({page, mode, workerCan}) {
     }
     // `idle` comes after changed data is drawn, not before. With the engine on the main thread, a listener can read the
     // canvas in the event: it must show the new picture. A source is not loaded directly after its data changed.
+    await overzoomedVector(mode);
     if (mode === 'main') {
         const late = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
@@ -1446,4 +1447,42 @@ export default async function labelQueries({page, mode, workerCan}) {
         check(`[main] CJK text drawn from a local font in a style with glyphs has the height of MapLibre GL JS, within ${cjkTolerance} pixel${cjkTolerance > 1 ? 's' : ''} (#4027)`,
             cjkMl.lines === 1 && cjkMl.y1 - cjkMl.y0 > 40 && Math.abs(cjkOurs.y0 - cjkMl.y0) <= cjkTolerance && Math.abs(cjkOurs.y1 - cjkMl.y1) <= cjkTolerance, JSON.stringify({cjkOurs, cjkMl}));
     }
+}
+
+/**
+ * A vector tile of zoom 14 on a map at zoom 20.3 (#5528): the sides of a collision box are whole units of the tile, 1/4 pixel for a vector source, and
+ * were 4 pixels when a tile worker had built the tile. The pairs of labels are 9.8, 19.7 and 29.5 pixels apart, on lines (upright) and at points. A
+ * box is 20.5 pixels high, or 16 with units of 4 pixels: only the last pair shows both labels.
+ */
+async function overzoomedVector(mode) {
+    const own = await browser.newPage({viewport: {width: 600, height: 400}}), out = {};
+    try {
+        const varint = n => { const b = []; while (n > 127) { b.push(n % 128 | 128); n = Math.floor(n / 128); } b.push(n); return b; };
+        const field = (no, bytes) => [...varint(no << 3 | 2), ...varint(bytes.length), ...bytes], text = t => [...Buffer.from(t)], zig = n => varint(n < 0 ? -2 * n - 1 : 2 * n);
+        // (One unit of the tile is 9.8 pixels on the screen. The center of the tile is the center of the map.)
+        const layer = (name, line) => field(3, [...field(1, text(name)), ...[1, 2, 3].flatMap((gap, pair) => [0, gap].flatMap((dy, k) => {
+            const x = 2048 - 20 + pair * 18, y = 2048 + (line ? -10 : 10) + dy;
+            return field(2, [...varint(8), ...varint(pair * 2 + k + 1), ...varint(24), line ? 2 : 1, ...field(4, [9, ...zig(x), ...zig(y), ...line ? [10, ...zig(10), ...zig(0)] : []])]);
+        })), ...varint(5 << 3), ...varint(4096), ...varint(15 << 3), 2]);
+        const tile = Buffer.from([...layer('line', true), ...layer('point', false)]), glyphs = readFileSync(new URL('../fixtures/glyphs/open-sans-semibold-0-255.pbf', import.meta.url));
+        await own.route('**/blank-5528.html', r => r.fulfill({contentType: 'text/html', body: '<!doctype html><body style="margin:0"><div id="m" style="width:600px;height:400px"></div></body>'}));
+        await own.route('**/tiles-5528/**', r => r.fulfill({contentType: 'application/x-protobuf', body: tile}));
+        await own.route('**/glyphs-5528/**', r => r.fulfill({contentType: 'application/x-protobuf', body: glyphs}));
+        for (const lib of ['ours', 'no worker', 'ml']) {
+            await own.goto(`${origin}/blank-5528.html`);
+            out[lib] = await own.evaluate(async ([lib, renderer]) => {
+                if (lib === 'no worker') window.Worker = function() { throw new Error('no worker'); };
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const n = 2 ** 14, center = [8300.5 / n * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * 6100.5 / n))) * 180 / Math.PI], layout = {'text-field': 'Label', 'text-font': ['Open Sans Semibold'], 'text-size': 14};
+                const m = new mod.Map({container: 'm', ...lib === 'ours' && {renderer}, center, zoom: 20.3, fadeDuration: 0, attributionControl: false, style: {version: 8, glyphs: location.origin + '/glyphs-5528/{fontstack}/{range}.pbf',
+                    sources: {s: {type: 'vector', tiles: [location.origin + '/tiles-5528/{z}/{x}/{y}'], minzoom: 14, maxzoom: 14}},
+                    layers: [{id: 'line', type: 'symbol', source: 's', 'source-layer': 'line', layout: {...layout, 'symbol-placement': 'line-center', 'text-rotation-alignment': 'viewport'}}, {id: 'point', type: 'symbol', source: 's', 'source-layer': 'point', layout}]}});
+                await new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s')), 30000); });
+                const count = async id => { const pairs = [0, 0, 0]; for (const f of new Set((await m.queryRenderedFeatures({layers: [id]})).map(f => f.id))) pairs[(f - 1) >> 1]++; return pairs.join(); };
+                return `${await count('line')} ${await count('point')}`;
+            }, [lib, mode]);
+        }
+    } catch (e) { out.error = String(e.message).split('\n')[0]; } finally { await own.close(); }
+    check(`[${mode}] the labels of an over-zoomed vector tile collide as in MapLibre GL JS, with and without a tile worker (#5528)`, !out.error && ['ours', 'no worker', 'ml'].every(k => out[k] === '1,1,2 1,1,2'), JSON.stringify(out));
 }
