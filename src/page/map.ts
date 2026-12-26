@@ -2563,7 +2563,7 @@ export class Map {
                 const now = this.rawStyle?.sources[id] ?? spec;
                 if (typeof now.data !== 'string') return now.data;
                 const url = absolute(now.data, baseOf(now, this.styleBase));
-                return kept(now, url) ?? readJSON(await this.fetchAs('Source')(url), MAX_GEOJSON_BYTES, 'GeoJSON', url);
+                return kept(now, url) ?? this.geoJSONOf(url);
             },
             updateData: (diff: GeoJSONDiff) => this.updateGeoJSON(id, diff),
             // The cluster methods give promises, as in MapLibre. The page makes its own copy of the cluster index for them.
@@ -2579,7 +2579,7 @@ export class Map {
         const key = '' + [spec.cluster, spec.clusterRadius, spec.clusterMaxZoom, this.tr.proj.name];
         if (known && known.data === spec.data && known.key === key) return known.index;
         const index = (async () => {
-            const data = typeof spec.data === 'string' ? await readJSON(await this.fetchAs('Source')(absolute(spec.data, baseOf(spec, this.styleBase))), MAX_GEOJSON_BYTES, 'GeoJSON', spec.data) : spec.data;
+            const data = typeof spec.data === 'string' ? await this.geoJSONOf(absolute(spec.data, baseOf(spec, this.styleBase))) : spec.data;
             // Loaded only when a page asks about clusters, so that the page script stays small.
             const {prepareSource} = await import('../tiles/geojson.ts');
             return prepareSource(data, {...spec, projection: key.split(',')[3]}, spec.maxzoom ?? 18);
@@ -2603,11 +2603,11 @@ export class Map {
         if (queued?.call === call && queued.raw === raw) { queued.diffs.push(diff); return queued.p; }
         const q = {call, raw, diffs: [diff], p: undefined as unknown as Promise<void>, ac: new AbortController()};
         const url = absolute(data, baseOf(raw, this.styleBase));
-        q.p = this.fetchAs('Source')(url, {signal: q.ac.signal}).then(r => readJSON(r, MAX_GEOJSON_BYTES, 'GeoJSON', url)).then(d => {
+        q.p = this.geoJSONOf(url, q.ac.signal).then(d => {
             if (this.diffQueues.get(id) === q) this.diffQueues.delete(id);
             if (this.rawStyle?.sources[id] !== raw || this.dataCalls.get(id) !== call) return;
             return this.setGeoJSON(id, q.diffs.reduce((d, f) => applyDiff(d, f, raw.promoteId), d));
-        }, e => { if (!q.ac.signal.aborted && !this.removed) throw e; });
+        }, error => { if (!q.ac.signal.aborted && !this.removed) this.fire('error', {error, sourceId: id}); });
         this.diffQueues.set(id, q);
         return q.p;
     }
@@ -2626,6 +2626,12 @@ export class Map {
     /** The events of a source that starts to load: `addSource`, each new source of a style, and new GeoJSON data (#5408). */
     private sourceLoading(id: string) {
         for (const type of ['sourcedataloading', 'dataloading']) this.fire(type, {dataType: 'source', sourceId: id, isSourceLoaded: false, source: this.rawStyle.sources[id]});
+    }
+    /** The GeoJSON of a URL. */
+    private async geoJSONOf(url: string, signal?: AbortSignal) {
+        const res = await this.fetchAs('Source')(url, {signal});
+        if (!res.ok) throw httpError('GeoJSON', url, res.status);
+        return readJSON(res, MAX_GEOJSON_BYTES, 'GeoJSON', url);
     }
     private async setGeoJSON(id: string, data: unknown) {
         const call = (this.dataCalls.get(id) ?? 0) + 1;
@@ -2648,10 +2654,14 @@ export class Map {
         if (typeof data === 'string') {
             const raw = this.rawStyle.sources[id], url = absolute(data, baseOf(raw, this.styleBase)), ac = new AbortController();
             this.dataAborts.set(id, ac);
-            try { data = await readJSON(await this.fetchAs('Source')(url, {signal: ac.signal}), MAX_GEOJSON_BYTES, 'GeoJSON', url); } catch (e) { if (ac.signal.aborted || this.removed) return; throw e; }
+            let failed: {error: unknown; sourceId: string} | undefined;
+            try { data = await this.geoJSONOf(url, ac.signal); } catch (error) { if (ac.signal.aborted || this.removed) return; failed = {error, sourceId: id}; }
             if (this.dataAborts.get(id) === ac) this.dataAborts.delete(id);
             // (The source was removed, or its data was set again since, also to the same URL: this answer is old.)
             if (this.rawStyle?.sources[id] !== raw || this.dataCalls.get(id) !== call) return;
+            // (A file that does not load is an `error` event, as in MapLibre GL JS, and not a promise that rejects, #5486. The engine gets
+            // the data that it has once more, so that the source counts as loaded and the map becomes idle.)
+            if (failed) { data = (this.geoSent ??= geoOf(this.resolved)).get(id)?.data ?? {type: 'FeatureCollection', features: []}; this.fire('error', failed); if (this.dataCalls.get(id) !== call) return; }
             // A later change of the style sends the data of the source again: it must be this data, not the first answer.
             keep(raw, url, data);
         }

@@ -1,6 +1,6 @@
 // Checks that run one scenario with MapLibre GL JS (served at /ml/) and with the compat entry, and compare the results.
 // test/interact.mjs runs them in each renderer (see docs/development.md).
-import {check} from './setup.mjs';
+import {check, origin} from './setup.mjs';
 
 /**
  * Runs `scenario` (a function of the page that gets `{L, ready, wait}`) with MapLibre GL JS and with the compat entry in the renderer
@@ -168,5 +168,44 @@ export default async function besideMapLibre({page, mode}) {
             return [...out, m.getLayersOrder()];
         });
         check(`[${mode}] maplibre-compat: addLayer, addSource and setStyle keep a copy, so the page can use its object again (#5485)`, same(r, r.maplibre[0]?.join() === 'bg,a,b,c,d,e'), JSON.stringify(r));
+    }
+
+    // #5486: new data from a URL that does not load gives one `error` event of the source, and the map keeps the old data and becomes idle.
+    {
+        const missing = `${origin}/no-such-file.geojson`;
+        await page.route(missing, route => route.fulfill({status: 404, body: 'none', headers: {'access-control-allow-origin': '*'}}));
+        const r = await beside(page, mode, async ({ready, wait}) => {
+            const url = location.origin + '/no-such-file.geojson', m = await ready(), errors = [], rejected = [], onReject = e => { e.preventDefault(); rejected.push(String(e.reason)); };
+            m.addSource('p', {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}});
+            m.addLayer({id: 'p', type: 'circle', source: 'p', paint: {'circle-radius': 9}});
+            await new Promise(r => m.once('idle', r));
+            m.on('error', e => errors.push([e.sourceId, e.error.status, e.error instanceof Error]));
+            addEventListener('unhandledrejection', onReject);
+            m.getSource('p').setData(url);
+            for (let i = 0; i < 80 && !errors.length; i++) await wait(50);
+            for (let i = 0; i < 160 && !m.loaded(); i++) await wait(50);
+            const out = [errors, m.loaded(), m.isSourceLoaded('p'), (await m.queryRenderedFeatures([200, 150], {layers: ['p']})).length];
+            await wait(50);
+            removeEventListener('unhandledrejection', onReject);
+            return [...out, rejected];
+        });
+        check(`[${mode}] maplibre-compat: setData() with a URL that does not load fires one error and the map keeps its data (#5486)`, same(r, r.maplibre[0]?.[0]?.[1] === 404), JSON.stringify(r));
+        // The main API: `data` with a URL. The error goes to `onError`.
+        const main = await page.evaluate(async renderer => {
+            const {createMap} = await import('/dist/map-jr-gl.js'), errors = [], rejected = [], onReject = e => { e.preventDefault(); rejected.push(String(e.reason)); };
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+            addEventListener('unhandledrejection', onReject);
+            const d = {renderer, onError: e => errors.push(e.message ?? e.error?.message), style: {version: 8, sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: []}}}, layers: [{id: 'p', type: 'circle', source: 'p'}]}}, map = createMap(el, d);
+            const idle = () => new Promise(r => { if (map.state.get().idle) return r(true); const off = map.state.subscribe(s => s.idle, v => { if (v) { off(); r(true); } }); setTimeout(() => { off(); r(false); }, 8000); });
+            await idle();
+            map.update({...d, data: {p: location.origin + '/no-such-file.geojson'}});
+            for (let i = 0; i < 80 && !errors.length && !rejected.length; i++) await new Promise(r => setTimeout(r, 50));
+            const idled = await idle();
+            removeEventListener('unhandledrejection', onReject);
+            map.destroy(); el.remove();
+            return {errors, rejected, idled};
+        }, mode).catch(e => ({errors: [e.message]}));
+        check(`[${mode}] main API: a URL in data that does not load calls onError once, and the map becomes idle (#5486)`, main.errors.length === 1 && main.errors[0].includes('HTTP 404') && !main.rejected?.length && main.idled, JSON.stringify(main));
+        await page.unroute(missing);
     }
 }
