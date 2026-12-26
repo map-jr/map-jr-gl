@@ -259,7 +259,7 @@ const display = (root: Document | ShadowRoot) => {
 };
 
 if (globalThis.customElements && !customElements.get('map-jr')) {
-    display(document);
+    if (globalThis.document) display(document);
     customElements.define('map-jr', MapJrElement);
     customElements.define('map-jr-marker', MapJrMarkerElement);
     customElements.define('map-jr-popup', MapJrPopupElement);
