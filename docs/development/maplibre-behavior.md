@@ -123,9 +123,9 @@ archive still load. MapLibre GL JS with the `pmtiles` plugin has no such limit.
 
 An image of the style overrides the image of the sprite, and an image from `images` or `addImage` overrides the image of the style. A style can have 500 images of 200,000 characters each. `setMissingStyleImageResolver` gets only names that the style does not have.
 
-### `toBlob(type, quality)`
+### `toBlob({type, quality, width, height, pixelRatio})`
 
-Gives the map as an image: it waits until the map is idle, draws one frame and resolves to a `Blob` of the canvas, with both renderers. Use it instead of `preserveDrawingBuffer`, which has no effect (see "Reading the canvas" in [What is different](#what-is-different)).
+Gives the map as an image: it waits until the map is idle, draws one frame and resolves to a `Blob` of the canvas, with both renderers. With `width`, `height` or `pixelRatio`, a hidden map draws the image at that size. Use it instead of `preserveDrawingBuffer`, which has no effect (see "Reading the canvas" in [What is different](#what-is-different)).
 
 ### Frame data
 

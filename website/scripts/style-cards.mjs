@@ -37,7 +37,7 @@ await Promise.all(names.map(async name => {
         const container = document.getElementById('map');
         container.style.cssText = `width:${width}px;height:${height}px`;
         const map = createMap(container, {style: `https://styles.map-jr.org/1/${name}.json`, initialView: view, globalState, controls: [], attribution: false, loadingGrid: false});
-        const bytes = new Uint8Array(await (await map.toBlob('image/webp', 0.8)).arrayBuffer());
+        const bytes = new Uint8Array(await (await map.toBlob({type: 'image/webp', quality: 0.8})).arrayBuffer());
         return btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join(''));
     }, {name, view: views[name], globalState: state[name] ?? {}, width, height});
     writeFileSync(new URL(name + '.webp', folder), Buffer.from(webp, 'base64'));

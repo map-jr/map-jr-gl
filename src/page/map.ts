@@ -11,6 +11,7 @@ import {layerRules} from '../engine/rules.ts';
 import {canvasDistorted} from '../tiles/distorted.ts';
 import type {CameraOptions, Command, EngineEvent, FontSource} from '../engine/engine.ts';
 import type {EasingName, LayerAnimation} from '../style/style.ts';
+import type {Moving} from '../engine/animate.ts';
 import type {FoundFeature, QueriedFeature, QuerySet} from '../tiles/query.ts';
 import type {ProjectionSpecification, ResourceType} from '../compat/compat-types.ts';
 import type {TileBackend} from '../tiles/tiles.ts';
@@ -895,6 +896,8 @@ export class Map {
     private movingToMain = false;
     /** What addImage was given, by name: a restart sends the images again. */
     protected imageInputs = new globalThis.Map<string, [Parameters<Map['addImage']>[1], ImageOptions]>();
+    /** The images of the page that still load, which `imageInputs` gets after that (for `_now`, #5511). */
+    private imagesComing = new globalThis.Map<string, [Parameters<Map['addImage']>[1], ImageOptions]>();
     /** The URLs of images whose file was an SVG: such an image is drawn for the ratio of the canvas, as an SVG given as text is. */
     private svgURLs = new Set<unknown>();
     /** The images that `imagesAgain` gave, without those that failed. */
@@ -1720,11 +1723,18 @@ export class Map {
     getCanvas() { return this.canvas; }
     /**
      * Only in this library: returns a promise of the map as an image. It waits until the map is idle, draws one frame and gives the canvas of that frame as a Blob
-     * (`type` and `quality` as in `HTMLCanvasElement.toBlob`; the default is PNG). It works with both renderers: the
+     * (`type` and `quality` as in `HTMLCanvasElement.toBlob`; the default is PNG). With a size, a hidden map draws the image (shot.ts). It works with both renderers: the
      * drawing buffer of the main renderer can be cleared after each frame, so the image is taken in the same task as the frame.
      */
-    toBlob(type = 'image/png', quality?: number): Promise<Blob> {
+    toBlob(o?: MapImageOptions): Promise<Blob> {
+        const {type = 'image/png', quality} = o ??= {};
         this._wait(1);
+        // (Also for a string, the form of the arguments before one object: the message for it is there.)
+        if (typeof o == 'string' || (o.width ?? o.height ?? o.pixelRatio) != null) {
+            // (The state at the call, also when the map changes while the file loads. A map whose style is on its way has it later.)
+            const view = this.rawStyle && {...this.tr}, now = this.isLoaded && !this.styleLoading && !this.newStyle && !this.removed ? this._now() : undefined;
+            return import('./shot.ts').then(m => m.shoot(this, o, view, now)).finally(() => this._wait(-1));
+        }
         return new Promise<Blob>((resolve, reject) => {
             const gone = () => reject(new Error('[map-jr-gl] E10044 toBlob(): the map was removed before its image was taken.'));
             const shoot = () => {
@@ -1750,6 +1760,20 @@ export class Map {
             }, check = () => { if (playing()) done(); };
             this.on('idle', done); this.on('render', check);
         }).finally(() => this._wait(-1));
+    }
+    /** @internal For shot.ts: the style, and what calls have set, as copies that a later change of the map does not reach. */
+    _now() {
+        this.sendUpdates();
+        const {layers, sources, ...style} = this.rawStyle!, shows = this._shows, own: Record<string, any> = Object.create(null);
+        for (const id in sources) { own[id] = {...sources[id]}; if (fromApp.has(sources[id])) fromPage(own[id]); }
+        // (The engine has the places of the live points, their trails and the times of the animations.)
+        const moving = this.animations?.length || Object.keys(this.livePoints).length ? this.ask<Moving>(ask => ({type: 'live', source: '', data: 0, glide: 0, at: 0, ask})).catch(() => {}) : undefined;
+        this._shows = shows;
+        return {
+            style: {...style, sources: own, layers: plain(layers.filter((l: any) => l && l.type !== 'custom'))}, custom: layers.some((l: any) => l?.type === 'custom'), base: this.styleBase, moving, options: this.options,
+            // (A followed point in the air gives the center its height. An image that still loads comes after the one that it replaces.)
+            set: [{...this.globalState}, plain(this.featureStates), {...this.livePoints}, this.animations, [...this.fontsAdded], this.centreHeld ?? (this.followed && this.tr.elevation || undefined), {...(this as any).lods}, [...this.imageInputs, ...this.imagesComing]] as const,
+        };
     }
     /**
      * Returns `true` when the style and the tiles of the view are complete.
@@ -2981,6 +3005,11 @@ export class Map {
         const waits = this.firstDrawings.get(name), first = again || !this.engineImages.has(name) || waits?.source === source && waits.turn === this.imageTurns.get(name);
         const put = this.loadImageOf(name, source, options, variant, update, again);
         this.engineImages.add(name);
+        if (!variant && !again) {
+            const coming: [typeof source, ImageOptions] = [source, options], done = () => { if (this.imagesComing.get(name) === coming) this.imagesComing.delete(name); };
+            this.imagesComing.set(name, coming);
+            put.then(done, done);
+        }
         if (first && isSVG(source)) {
             const drawing = {turn: this.imageTurns.get(name)!, source};
             this.firstDrawings.set(name, drawing);
@@ -3096,7 +3125,7 @@ export class Map {
     /** Removes an image that `addImage` added. */
     removeImage(name: string) {
         this.sendUpdates();
-        this.imageTurn(name); this.givenAgain.delete(name); this.imageNames.delete(name); this.imageInputs.delete(name);
+        this.imageTurn(name); this.givenAgain.delete(name); this.imageNames.delete(name); this.imageInputs.delete(name); this.imagesComing.delete(name);
         if (this.templates.delete(name)) this.sendTemplates(name, true);
         this.post({type: 'removeImage', name});
         return this;
@@ -4216,6 +4245,23 @@ export function plain<T>(v: T): T {
         const {bytes} = v as {bytes?: object};
         return bytes ? {...JSON.parse(JSON.stringify({...v, bytes: 0})), bytes} : JSON.parse(JSON.stringify(v));
     }
+}
+
+/** The options of `toBlob`. */
+export interface MapImageOptions {
+    /**
+     * The MIME type of the image, such as `'image/jpeg'`.
+     * @default 'image/png'
+     */
+    type?: string;
+    /** From 0 to 1, for `'image/jpeg'` and `'image/webp'`. */
+    quality?: number;
+    /** The width of the image in CSS pixels. A larger image shows more of the map. Without it, the image has the width of the map. */
+    width?: number;
+    /** The height of the image in CSS pixels. Without it, the image has the height of the map. */
+    height?: number;
+    /** The number of image pixels for each CSS pixel, for example 3.125 to print at 300 dpi. Without it, that of the map. */
+    pixelRatio?: number;
 }
 
 /** Options for `addImage`, as in MapLibre, plus an explicit size in CSS pixels. */

@@ -1018,6 +1018,36 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
         }, mode);
         check(`[${mode}] compat: toBlob and toDataURL in a render listener give the drawn map (#44)`, r.blob?.[1] > 200 && r.blob[0] < 50 && r.fromUrl?.[1] > 200 && r.fromUrl[0] < 50, JSON.stringify(r));
     }
+    // #5511: toBlob with a size gives the picture of a map of that size, on the globe too, with an image that a listener of `styleimagemissing` adds,
+    // and with the state that calls have set. It has no custom layer, and says so.
+    {
+        const r = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), made = [], said = [], warn = console.warn;
+            console.warn = (...a) => { /E35511/.test(a[0]) ? said.push(a[0].slice(0, 20)) : warn(...a); };
+            const make = (w, h, more) => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:absolute;left:0;top:0;width:${w}px;height:${h}px`}));
+                // (A class of the application with other arguments.)
+                const m = new (class extends mod.Map { constructor(name, options) { super(options); this.own = name; } })('own', {container: el, renderer: mode, attributionControl: false, center: [20, 30], zoom: 1.2, bearing: 15, ...more, style: {version: 8, projection: {type: 'globe'}, center: [90, 0], sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [[0, 20], [30, 40]].map((c, i) => ({type: 'Feature', id: i + 1, properties: {}, geometry: {type: 'Point', coordinates: c}}))}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#0f0'}}, {id: 'c', type: 'circle', source: 'p', paint: {'circle-radius': 30, 'circle-color': ['case', ['boolean', ['feature-state', 'on'], false], '#00f', '#ff0']}}, {id: 'i', type: 'symbol', source: 'p', layout: {'icon-image': 'late', 'icon-allow-overlap': true}}]}});
+                m.on('styleimagemissing', e => { if (!m.hasImage(e.id)) m.addImage(e.id, {width: 20, height: 20, data: new Uint8Array(1600).map((_, i) => i % 4 === 0 || i % 4 === 3 ? 255 : 0)}); });
+                made.push([m, el]);
+                return m.once('load').then(() => { m.setFeatureState({source: 'p', id: 1}, {on: true}); m.setPaintProperty('bg', 'background-color', '#0c0'); return m; });
+            };
+            const pixels = async blob => { const b = await createImageBitmap(blob), c = Object.assign(document.createElement('canvas'), {width: b.width, height: b.height}).getContext('2d'); c.drawImage(b, 0, 0); return {w: b.width, h: b.height, d: c.getImageData(0, 0, b.width, b.height).data}; };
+            try {
+                const m = await make(300, 200), big = await make(500, 420, {pixelRatio: 1.5}), size = {width: 500, height: 420, pixelRatio: 1.5};
+                const a = await pixels(await m.toBlob(size)), b = await pixels(await big.toBlob());
+                let n = 0, red = 0, blue = 0;
+                for (let i = 0; i < a.d.length; i += 4) { if (Math.abs(a.d[i] - b.d[i]) + Math.abs(a.d[i + 1] - b.d[i + 1]) + Math.abs(a.d[i + 2] - b.d[i + 2]) > 60) n++; if (a.d[i] > 250 && !a.d[i + 1]) red++; if (a.d[i + 2] > 250 && !a.d[i]) blue++; }
+                m.addLayer({id: 'own', type: 'custom', onAdd() {}, render() {}});
+                await m.once('idle');
+                const own = await m.toBlob({width: 100, height: 100, pixelRatio: 1}).then(b => b.size > 0, e => e.message);
+                return {size: [a.w, a.h, b.w, b.h] + '', differ: n / a.d.length * 4, red: red > 500, blue: blue > 500, own, said, center: m.getCenter().lng};
+            } finally { console.warn = warn; for (const [m, el] of made) { m.remove(); el.remove(); } }
+        }, mode);
+        check(`[${mode}] compat: toBlob with a size gives the picture of a map of that size on the globe, with an image of styleimagemissing and the feature state, and warns about a custom layer (#5511)`,
+            r.size === '750,630,750,630' && r.differ < 0.002 && r.red && r.blue && r.own === true && r.said.length === 1 && r.center === 20, JSON.stringify(r));
+    }
     // #759: the compat entry draws the images in metadata["map-jr:images"] of the style: a template with `params`, and
     // an image when a layer asks for it. setStyle to a style without the key removes them.
     // (In worker mode it also runs with a worker that has no WebGL2: the images of the style stay images of the style
