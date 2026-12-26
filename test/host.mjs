@@ -12718,9 +12718,8 @@ for (const form of ['svelte', 'element']) {
 // image of the map, at idle, differs from the image of the `.js` form by at most 1% of its pixels. (A Nuxt form needs a
 // Nuxt app, so it is checked by test/examples.mjs only.) `markers` is not compared with it, because it places its
 // markers at random, and `animation` is not, because its dot, the camera that follows it and the halo move with time.
-// `story` is not, because its plain form sets the height of its container; the checks of #5321 move the map of each form.
 {
-    const looks = {markers: Infinity, animation: Infinity, story: Infinity};
+    const looks = {markers: Infinity, animation: Infinity};
     // (`plugins` imports deck.gl, which is not a package of the project: node test/conformance/plugins.mjs installs it,
     // and its option --main runs the plugins in createMap and MapJr; #267.)
     const noMap = new Set(['plugins']);

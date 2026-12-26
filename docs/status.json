@@ -1,23 +1,23 @@
 {
   "maplibre": "6.23.1",
   "unitTests": {
-    "pass": 2017,
+    "pass": 2088,
     "fail": 0
   },
   "sizes": [
     {
       "file": "Page script and worker file of `@map-jr/map-jr-gl`",
-      "bytes": 191533,
+      "bytes": 198927,
       "maplibreBytes": 427650
     },
     {
       "file": "Page script and worker file of `@map-jr/map-jr-gl/maplibre-compat`",
-      "bytes": 201557,
+      "bytes": 211198,
       "maplibreBytes": 427650
     },
     {
       "file": "Server renderer",
-      "bytes": 159544,
+      "bytes": 166982,
       "maplibreBytes": null
     }
   ],
@@ -63,8 +63,8 @@
     },
     {
       "area": "MapLibre plugins, run in a browser",
-      "passing": 27,
-      "total": 29,
+      "passing": 28,
+      "total": 30,
       "details": {
         "text": "Plugins that were run",
         "href": "docs/ecosystem.md#plugins-that-were-run"
@@ -72,8 +72,8 @@
     },
     {
       "area": "Plugins and frameworks, read from npm",
-      "passing": 65,
-      "total": 69,
+      "passing": 67,
+      "total": 68,
       "details": {
         "text": "Each package",
         "href": "docs/ecosystem.md#each-package"
@@ -81,7 +81,7 @@
     },
     {
       "area": "Example pages of the MapLibre documentation",
-      "passing": 139,
+      "passing": 136,
       "total": 142,
       "details": {
         "text": "Example pages",
@@ -90,10 +90,10 @@
     },
     {
       "area": "MapLibre render tests, the same",
-      "passing": 1797,
+      "passing": 1809,
       "total": 1871,
       "maplibre": 1871,
-      "both": 1797,
+      "both": 1809,
       "plus": 0,
       "details": {
         "text": "Render tests",
@@ -102,10 +102,10 @@
     },
     {
       "area": "MapLibre render tests, the same or near",
-      "passing": 1859,
+      "passing": 1865,
       "total": 1871,
       "maplibre": 1871,
-      "both": 1859,
+      "both": 1865,
       "plus": 0,
       "details": {
         "text": "Render tests",
@@ -115,7 +115,7 @@
     },
     {
       "area": "Server render compared with the map",
-      "passing": 1090,
+      "passing": 1094,
       "total": 1315,
       "details": {
         "text": "Server render compared with the map",
@@ -137,9 +137,9 @@
     "fewerExpressionInputs": 1
   },
   "renderTests": {
-    "differ": 12,
+    "differ": 6,
     "differWontfix": 3,
-    "differLater": 3,
+    "differLater": 2,
     "skipped": 2
   },
   "speed": {
@@ -185,9 +185,9 @@
   },
   "server": {
     "total": 1315,
-    "within1": 626,
-    "within5": 1090,
-    "median": 1.2,
+    "within1": 639,
+    "within5": 1094,
+    "median": 1.1,
     "areas": [
       {
         "area": "background",
@@ -213,8 +213,8 @@
       {
         "area": "fill",
         "total": 94,
-        "within1": 56,
-        "within5": 90,
+        "within1": 57,
+        "within5": 91,
         "median": 0.6
       },
       {
@@ -228,7 +228,7 @@
         "area": "geojson",
         "total": 25,
         "within1": 18,
-        "within5": 24,
+        "within5": 25,
         "median": 0
       },
       {
@@ -241,22 +241,22 @@
       {
         "area": "icon",
         "total": 138,
-        "within1": 87,
-        "within5": 116,
+        "within1": 88,
+        "within5": 117,
         "median": 0
       },
       {
         "area": "line",
         "total": 154,
         "within1": 69,
-        "within5": 128,
+        "within5": 129,
         "median": 1.5
       },
       {
         "area": "projection",
         "total": 109,
-        "within1": 57,
-        "within5": 91,
+        "within1": 58,
+        "within5": 93,
         "median": 1
       },
       {
@@ -269,7 +269,7 @@
       {
         "area": "regressions",
         "total": 68,
-        "within1": 37,
+        "within1": 38,
         "within5": 64,
         "median": 0.9
       },
@@ -283,9 +283,9 @@
       {
         "area": "sky",
         "total": 29,
-        "within1": 10,
-        "within5": 27,
-        "median": 3.5
+        "within1": 17,
+        "within5": 24,
+        "median": 0.4
       },
       {
         "area": "sprites",
@@ -304,9 +304,9 @@
       {
         "area": "terrain",
         "total": 31,
-        "within1": 4,
-        "within5": 17,
-        "median": 4.5
+        "within1": 6,
+        "within5": 18,
+        "median": 3.9
       },
       {
         "area": "text",

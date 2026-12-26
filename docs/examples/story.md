@@ -411,13 +411,18 @@ p {
   position: relative;
   z-index: 1;
   width: 300px;
-  margin: 0 0 60vh 20px;
+  margin: 0 0 0 20px;
   padding: 16px;
-  background: white;
+  border-bottom: 60vh solid transparent;
+  background: white padding-box;
+}
+
+#map + p {
+  margin-top: -60vh;
 }
 ```
 
-To move the map when a paragraph reaches the middle of the window, change the `rootMargin` to `'-50% 0px'`.
+The transparent border is the space between two paragraphs. A margin would leave the map without a paragraph at the line.
 
 ## See also
 

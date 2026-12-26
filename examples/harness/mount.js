@@ -45,9 +45,10 @@ const runners = {
  * of the file starts (until its first `await`), so that the stages of a page with several maps do not share it.
  */
 function runPageScript(run, stage) {
-    const id = stage.getAttribute('id');
+    const id = stage.getAttribute('id'), style = stage.style.cssText;
     stage.id = 'map';
-    try { return run(); } finally { if (id === null) stage.removeAttribute('id'); else stage.id = id; }
+    // (The map fills the stage in every form, so a size that the code gives its container does not stay: the story map.)
+    try { return run(); } finally { stage.style.cssText = style; if (id === null) stage.removeAttribute('id'); else stage.id = id; }
 }
 
 /**
