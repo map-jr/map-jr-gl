@@ -317,7 +317,7 @@ export class TileBuilder {
     private built(data: TileLayers, req: TileRequest): TileIR {
         geo.tile = req.at;
         let layers = this.bySource.get(req.source) ?? [];
-        this.features.set(req.url + req.at, [...new Set(layers.map(L => L.reads))].map(l => l != null && data[l || GEOJSON_LAYER]?.features?.map(f => `\n${l}|${f.id}\n`)).join());
+        this.features.set(req.source + req.url + req.at, [...new Set(layers.map(L => L.reads))].map(l => l != null && data[l || GEOJSON_LAYER]?.features?.map(f => `\n${l}|${f.id}\n`)).join());
         trim(this.features, f => f.length, 200);
         if (req.state) layers = layers.filter(L => req.state!.layers.includes(L.id));
         const seed = this.seeds[req.source];
@@ -325,7 +325,7 @@ export class TileBuilder {
     }
     async loadIR(req: TileRequest): Promise<TileIR> {
         // (None of the features of the tile changed: it would be built as it is.)
-        if (req.state?.changed?.every(c => this.features.get(req.url + req.at)?.includes(`\n${c}\n`) === false)) return {layers: {}, labels: Object.create(null), same: true};
+        if (req.state?.changed?.every(c => this.features.get(req.source + req.url + req.at)?.includes(`\n${c}\n`) === false)) return {layers: {}, labels: Object.create(null), same: true};
         if (this.geo) await this.geo;
         await this.corners;
         await this.roofs;

@@ -43,6 +43,17 @@ test('a tile whose bytes are gone is fetched for a change of the state of its ow
     assert.equal(asked, 2);
 });
 
+test('two sources with the same tile URL have their own features for a change of state', async () => {
+    const tile = readFileSync(new URL('../fixtures/14-4823-6160.pbf', import.meta.url));
+    const b = new TileBuilder((async () => new Response(tile)) as unknown as typeof fetch);
+    b.setStyle([{id: 'b', type: 'fill', source: 's', 'source-layer': 'building', paint: {'fill-opacity': ['case', ['boolean', ['feature-state', 'on'], false], 1, 0.5]}}, {id: 'w', type: 'fill', source: 'other', 'source-layer': 'water'}]);
+    const req = {id: 1, source: 's', url: 'https://example.com/a.pbf', z: 14, overscaled: false as const, at: [14, 4823, 6160] as [number, number, number]};
+    await b.loadIR(req);
+    await b.loadIR({...req, id: 2, source: 'other'});
+    const id = (await b.query(req.url, {source: 's', sourceLayers: ['building'], z: 14, x: 4823, y: 6160, px: 2048, py: 2048, radius: 4096} as Parameters<TileBuilder['query']>[1])).find(f => f.id !== undefined)!.id;
+    assert.equal((await b.loadIR({...req, id: 3, again: true, state: {layers: ['b'], changed: ['building|' + id]}})).same, undefined);
+});
+
 test('the decoded elevation tiles of contour lines stay within 16 MB, and small ones are kept as before', async () => {
     const b = new TileBuilder((async () => new Response(new Uint8Array(8))) as unknown as typeof fetch) as unknown as {dems: Map<string, {bytes?: number}>; loadDEM(url: string, encoding: string, code: unknown, seen: () => void): Promise<unknown>};
     const load = async (size: number, n: number, name: string) => { for (let i = 0; i < n; i++) await b.loadDEM(name + i, 'terrarium', {decodeDEM: async () => ({width: size, height: size, data: new Float32Array(size * size)})}, () => {}); await new Promise(r => setTimeout(r)); };
