@@ -1,6 +1,6 @@
 import {TOPS} from '../tiles/tile.ts';
 import {Transform, clamp, type TileID, EXTENT, MAX_LAT, toLngLat, TILE_SIZE, MIN_TILE_SIZE, type Mat} from './geo.ts';
-import {cornersOnGround, coverTiles, levelsVary, lodZoom, sunkBy} from './tile-cover.ts';
+import {cornersOnGround, coverTiles, levelAt, sunkBy} from './tile-cover.ts';
 
 
 /**
@@ -32,13 +32,11 @@ export class EngineTransform extends Transform {
         const zoom = this.zoom - sunkBy(this) + Math.log2(TILE_SIZE / (Math.max(MIN_TILE_SIZE, tileSize) || TILE_SIZE)), z = Math.max(0, Math.floor(zoom));
         // (On the globe too, from level 5 as in MapLibre GL JS: the ground near a tilted camera reads a deeper level (#5220).)
         if (this.globeness && z < 5 || this.pitch <= 0.5) return Math.min(z, 22);
-        const ml = levelsVary(this), maxZ = ml ? 22 : Math.min(z, 22), d = this.cameraDistance, ws = this.worldSize, cam = this.cameraPosition();
-        const zoomAt = ml ? lodZoom([9.314, 3], zoom, Math.abs(Math.cos(this.pitch * Math.PI / 180) * d) / ws, d / ws, this.fov) : null;
+        const at = levelAt(this, zoom), maxZ = at ? 22 : Math.min(z, 22);
         // (The same descent as `visit` of coveringPitched, along the tiles that hold the point.)
         for (let level = 0; ; level++) {
             const n = 2 ** level, x0 = Math.floor(mx * n) / n, y0 = clamp(Math.floor(my * n), 0, n - 1) / n;
-            const wanted = !zoomAt ? maxZ : Math.min(maxZ, Math.floor(zoomAt(Math.hypot(clamp(cam[0], x0, x0 + 1 / n) - cam[0], clamp(cam[1], y0, y0 + 1 / n) - cam[1]))));
-            if (level >= maxZ || level >= wanted) return level;
+            if (level >= maxZ || at && level >= at(x0, y0, x0 + 1 / n, y0 + 1 / n)) return level;
         }
     }
 
