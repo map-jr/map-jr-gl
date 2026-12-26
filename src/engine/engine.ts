@@ -2325,7 +2325,7 @@ export class Engine {
      * heights are found at the zoom of the map (`TileRequest.high`, #5259).
      *
      * The globe draws tiles of a lower level than the zoom of the map (`covering` in globe.ts), which also have the layers
-     * that start between the two (`starts`, #5393). Without such a height, the zoom here is the last one at which one of
+     * that start between the two (`starts`, #5393, #5471). Without such a height, the zoom here is the last one at which one of
      * them starts. (A tile that the globe does not draw itself, such as the overview, stays as it was built.)
      */
     private buildZoom(source: string, id: TileID) {
@@ -2334,9 +2334,9 @@ export class Engine {
         if (at === undefined && (!high || this.tr.globeness)) return this.tiles.get(source + '|' + id.key)?.band ?? id.z;
         return high ? Math.max(id.z, at ?? this.tr.zoom) : this.starts(source, id.z, at!);
     }
-    /** The last whole zoom at which a symbol layer of the source starts that a tile of level `z` needs when the globe shows it at the zoom `at`; `z` when there is none. */
+    /** The last whole zoom at which a layer of the source starts that a tile of level `z` needs when the globe shows it at the zoom `at`; `z` when there is none. */
     private starts(source: string, z: number, at: number) {
-        if (at >= z + 1) for (const L of this.layers) if (L.type === 'symbol' && L.source === source && (L.visible || L.keep) && L.minzoom < Math.floor(at) + 1 && L.maxzoom > at) z = Math.max(z, Math.floor(L.minzoom));
+        if (at >= z + 1) for (const L of this.layers) if (L.source === source && (L.visible || L.keep) && L.minzoom < Math.floor(at) + 1 && L.maxzoom > at) z = Math.max(z, Math.floor(L.minzoom));
         return z;
     }
     /**

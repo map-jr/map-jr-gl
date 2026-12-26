@@ -1,5 +1,5 @@
-// A tile that the globe shows past its own level has the symbol layers that start up to that zoom (`shown` of `buildTile`), and
-// no other layer (#5393).
+// A tile that the globe shows past its own level has the layers that start up to that zoom (`shown` of `buildTile`), and
+// no other layer (#5393, #5471).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {buildTile} from '../../src/tiles/tile.ts';
@@ -13,6 +13,6 @@ const names = (shown: number | undefined, overscaled: number | false = false) =>
     return [...Object.keys(labels).filter(id => labels[id].length), ...Object.keys(batches)].sort().join();
 };
 
-test('a tile of level 1 has the symbol layers of its own level', () => assert.equal(names(undefined), 's1'));
-test('a tile of level 1 that is shown at zoom 2 also has those that start between 2 and 3', () => assert.equal(names(2), 's1,s2,s2.5'));
+test('a tile of level 1 has the layers of its own level', () => assert.equal(names(undefined), 's1'));
+test('a tile of level 1 that is shown at zoom 2 also has those that start between 2 and 3', () => assert.equal(names(2), 'circle,s1,s2,s2.5'));
 test('a tile of the deepest level of its source has the layers that show near the zoom of the map, as before', () => assert.equal(names(undefined, 1), 'circle,s1,s2,s2.5'));

@@ -87,6 +87,58 @@ export default async function globe({page, mode, workerCan}) {
         check(`[${mode}] the globe: a symbol layer of minzoom 2 has its labels at zoom 2.05, 2.5 and 3, at latitude 0 and 52, and none past its maxzoom (#5393)`,
             Object.entries(got).every(([at, [one, two, short, high]]) => one > 5 && two === one && high === one && short === (at.endsWith('2.05') ? one : 0)), JSON.stringify(got));
     }
+    // #5471: the same for circle, line and fill layers of minzoom 2: they cover the pixels that they cover in MapLibre GL JS,
+    // and a query finds a feature where it is drawn and nothing between the features. (Not near the horizon, where a query is less exact.)
+    {
+        const got = {};
+        for (const [lat, zoom] of [[0, 2.05], [0, 3], [52, 2.5]]) for (const lib of ['ml', 'jr']) {
+            await page.evaluate(async ({lib, lat, zoom, mode}) => {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const places = [], shape = {circle: (x, y) => ({type: 'Point', coordinates: [x, y]}), line: (x, y) => ({type: 'LineString', coordinates: [[x - 2, y], [x + 2, y]]}),
+                    fill: (x, y) => ({type: 'Polygon', coordinates: [[[x - 2, y - 2], [x + 2, y - 2], [x + 2, y + 2], [x - 2, y + 2], [x - 2, y - 2]]]})};
+                for (let x = -175; x < 180; x += 10) for (let y = -75; y <= 75; y += 10) places.push([x, y]);
+                const paint = {circle: {'circle-radius': 4, 'circle-color': '#f00'}, line: {'line-width': 4, 'line-color': '#f00'}, fill: {'fill-color': '#f00'}};
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:400px;z-index:50;background:#fff'}));
+                const m = new mod.Map({container: el, ...lib === 'jr' && {renderer: mode}, attributionControl: false, center: [0, lat], zoom, style: {version: 8, projection: {type: 'globe'},
+                    sources: Object.fromEntries(Object.keys(shape).map(type => [type, {type: 'geojson', data: {type: 'FeatureCollection', features: places.map(([x, y]) => ({type: 'Feature', properties: {at: x + ',' + y}, geometry: shape[type](x, y)}))}}])),
+                    layers: Object.keys(shape).map(type => ({id: type, type, source: type, minzoom: 2, layout: {visibility: 'none'}, paint: paint[type]}))}});
+                window.low5471 = {m, el, places, lat, show: async type => {
+                    for (const t in shape) m.setLayoutProperty(t, 'visibility', t === type ? 'visible' : 'none');
+                    await new Promise(r => { m.once('idle', r); m.triggerRepaint(); setTimeout(r, 20000); });
+                }};
+                await new Promise(r => { m.once('load', r); setTimeout(r, 20000); });
+            }, {lib, lat, zoom, mode});
+            for (const type of ['circle', 'line', 'fill']) {
+                const key = `${type} ${lat} ${zoom}`, want = got[key]?.ml;
+                await page.evaluate(type => window.low5471.show(type), type);
+                // (The frame can reach the screen after `idle`: the count is read until it is there and is the same twice, for up to 10 s.)
+                let red = -1;
+                for (let i = 0; i < 40; i++) {
+                    const {data: d} = PNG.sync.read(await page.screenshot({clip: {x: 0, y: 0, width: 500, height: 400}}));
+                    let n = 0; for (let k = 0; k < d.length; k += 4) if (d[k] > 200 && d[k + 1] < 130) n++;
+                    if (n && n === red && (want === undefined || Math.abs(n / want - 1) < 0.03)) break;
+                    red = n;
+                    await page.waitForTimeout(250);
+                }
+                (got[key] ??= {})[lib] = red;
+                if (lib === 'jr') Object.assign(got[key], await page.evaluate(async type => {
+                    const {m, places, lat} = window.low5471, rad = Math.PI / 180, r = {found: 0, of: 0, between: 0};
+                    for (const [x, y] of places) {
+                        if (Math.sin(lat * rad) * Math.sin(y * rad) + Math.cos(lat * rad) * Math.cos(y * rad) * Math.cos(x * rad) < 0.5) continue;
+                        const at = async (lng, lat) => { const p = m.project([lng, lat]); return p.x < 5 || p.y < 5 || p.x > 495 || p.y > 395 ? null : (await m.queryRenderedFeatures([p.x, p.y], {layers: [type]})).map(f => f.properties.at); };
+                        const here = await at(x, y), gap = await at(x + 5, y + 5);
+                        if (here) { r.of++; if (here.length === 1 && here[0] === x + ',' + y) r.found++; }
+                        r.between += gap?.length ?? 0;
+                    }
+                    return r;
+                }, type));
+            }
+            await page.evaluate(() => { window.low5471.m.remove(); window.low5471.el.remove(); delete window.low5471; });
+        }
+        check(`[${mode}] the globe: circle, line and fill layers of minzoom 2 are drawn at zoom 2.05, 2.5 and 3 as in MapLibre GL JS, and a query finds what is drawn (#5471)`,
+            Object.values(got).every(r => r.ml > 500 && Math.abs(r.jr / r.ml - 1) < 0.03 && r.of > 10 && r.found === r.of && !r.between), JSON.stringify(got));
+    }
     // The globe (#463): a map with the projection globe draws a sphere (the corners of the canvas stay empty), places
     // a point where `project` says, turns under a drag as in MapLibre GL JS, and turns into Mercator at zoom 12.
     // A second map on the page with Mercator is not affected.
