@@ -3278,7 +3278,8 @@ export class GLRenderer {
             if (l.curve) {
                 // Text along a line: every glyph has its own origin and rotation.
                 // (On the ground each glyph has the second order of the ground at its origin, `Placed.second`.)
-                const glyphs = rowGlyphs(shaped), curve = l.curve, ground = l.ground, sec = l.second;
+                // (As in MapLibre GL JS, `text-rotate` turns each glyph about the middle of its advance, 17/24 em above the middle of the line (#5541).)
+                const glyphs = rowGlyphs(shaped), curve = l.curve, ground = l.ground, sec = l.second, rc = Math.cos(src.rotate), rs = Math.sin(src.rotate);
                 for (let i = 0; i < glyphs.length; i++) {
                     const g = glyphs[i];
                     if (!g.w) continue;
@@ -3288,8 +3289,9 @@ export class GLRenderer {
                     const keep = g.color && [c0, c1, c2];
                     if (g.color) { c0 = Math.round(g.color[0] * 255); c1 = Math.round(g.color[1] * 255); c2 = Math.round(g.color[2] * 255); }
                     const gcos = Math.cos(ga) * along, gsin = Math.sin(ga) * along;
-                    G[OX] = l.x + curve[i * 3]; G[OY] = l.y + curve[i * 3 + 1]; G[COS] = gcos; G[SIN] = gsin; G[X0] = x0; G[Y0] = y0; G[X1] = x0 + g.w / (g.res ?? 1) * k; G[Y1] = y0 + g.h / (g.res ?? 1) * k;
-                    G[PX] = ground?.[i * 3 + 1] ?? -gsin; G[PY] = ground?.[i * 3 + 2] ?? gcos; G[10] = hedge; G[11] = gamma; G[12] = haloGamma;
+                    const px = ground?.[i * 3 + 1] ?? -gsin, py = ground?.[i * 3 + 2] ?? gcos, a = g.advance * s / 2, b = -(17 + BASELINE * EM) * s, u = a - rc * a + rs * b, v = b - rs * a - rc * b;
+                    G[OX] = l.x + curve[i * 3] + gcos * u + px * v; G[OY] = l.y + curve[i * 3 + 1] + gsin * u + py * v; G[COS] = gcos * rc + px * rs; G[SIN] = gsin * rc + py * rs; G[X0] = x0; G[Y0] = y0; G[X1] = x0 + g.w / (g.res ?? 1) * k; G[Y1] = y0 + g.h / (g.res ?? 1) * k;
+                    G[PX] = px * rc - gcos * rs; G[PY] = py * rc - gsin * rs; G[10] = hedge; G[11] = gamma; G[12] = haloGamma;
                     glyph(g);
                     q = undefined;
                     if (keep) [c0, c1, c2] = keep;
