@@ -28,7 +28,7 @@ type MapLike = {
     preload?: (view: Record<string, unknown>) => Promise<boolean>;
     queryFeatures: (at: {x: number; y: number}) => Promise<Feature[]>;
     queryElevation: (at: [number, number]) => Promise<number | null>;
-    toBlob: (type?: string) => Promise<Blob>;
+    toBlob: () => Promise<Blob>;
 };
 const props = defineProps<{map: () => MapLike | null; view?: HomeView; click?: HomeClick; renderer: string; mapState: string; pickedStyle?: {id: StyleId}; followEnded?: object}>();
 const emit = defineEmits<{'update:mapProps': [Record<string, unknown>]; 'update:camera': [Camera]; 'update:scheme': ['light' | 'dark']; 'update:stageView': [StageView]; 'update:tuned': [boolean]; 'update:clickMode': ['popup' | 'marker']; engaged: []}>();
@@ -287,7 +287,7 @@ async function save() {
     if (!map || saving.value) return;
     saving.value = true;
     try {
-        const url = URL.createObjectURL(await map.toBlob('image/png'));
+        const url = URL.createObjectURL(await map.toBlob());
         const link = Object.assign(document.createElement('a'), {href: url, download: 'map-jr-gl.png'});
         link.click();
         setTimeout(() => URL.revokeObjectURL(url), 10000);

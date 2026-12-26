@@ -1719,11 +1719,17 @@ export class Map {
     getCanvas() { return this.canvas; }
     /**
      * Only in this library: returns a promise of the map as an image. It waits until the map is idle, draws one frame and gives the canvas of that frame as a Blob
-     * (`type` and `quality` as in `HTMLCanvasElement.toBlob`; the default is PNG). It works with both renderers: the
+     * (`type` and `quality` as in `HTMLCanvasElement.toBlob`; the default is PNG). With a size, a hidden map draws the image (shot.ts). It works with both renderers: the
      * drawing buffer of the main renderer can be cleared after each frame, so the image is taken in the same task as the frame.
      */
-    toBlob(type = 'image/png', quality?: number): Promise<Blob> {
+    toBlob(o: MapImageOptions = {}): Promise<Blob> {
+        const {type = 'image/png', quality} = o;
         this._wait(1);
+        // (Also for a string, the form of the arguments before one object: the message for it is there.)
+        if (typeof o == 'string' || (o.width ?? o.height ?? o.pixelRatio) != null) {
+            const view = this.rawStyle && {...this.tr}; // (the camera at the call, also when the user moves the map while the file loads)
+            return import('./shot.ts').then(m => m.shoot(this, view, o)).finally(() => this._wait(-1));
+        }
         return new Promise<Blob>((resolve, reject) => {
             const gone = () => reject(new Error('[map-jr-gl] E10044 toBlob(): the map was removed before its image was taken.'));
             const shoot = () => {
@@ -4215,6 +4221,23 @@ export function plain<T>(v: T): T {
         const {bytes} = v as {bytes?: object};
         return bytes ? {...JSON.parse(JSON.stringify({...v, bytes: 0})), bytes} : JSON.parse(JSON.stringify(v));
     }
+}
+
+/** The options of `toBlob`. */
+export interface MapImageOptions {
+    /**
+     * The MIME type of the image, such as `'image/jpeg'`.
+     * @default 'image/png'
+     */
+    type?: string;
+    /** From 0 to 1, for `'image/jpeg'` and `'image/webp'`. */
+    quality?: number;
+    /** The width of the image in CSS pixels. A larger image shows more of the map. Without it, the image has the width of the map. */
+    width?: number;
+    /** The height of the image in CSS pixels. Without it, the image has the height of the map. */
+    height?: number;
+    /** The number of image pixels for each CSS pixel, for example 3.125 to print at 300 dpi. Without it, that of the map. */
+    pixelRatio?: number;
 }
 
 /** Options for `addImage`, as in MapLibre, plus an explicit size in CSS pixels. */

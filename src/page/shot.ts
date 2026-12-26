@@ -1,0 +1,125 @@
+/**
+ * `toBlob` with a width, a height or a pixel ratio (#5511): a second map of the same state draws the image. It is hidden, it has
+ * the size of the image, and it goes when the image is taken, so the map on the page does not change. It shares the tile
+ * workers and the answers in the cache of the browser. The file loads with the first call that gives a size.
+ */
+import {fromApp, fromPage} from '../style/resolve.ts';
+import type {Map, MapImageOptions} from './map.ts';
+
+/** The images are drawn one after the other: each needs a WebGL context and the memory of its canvas, and a browser takes the contexts of older maps away above about 16. */
+let last: Promise<unknown> = Promise.resolve();
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+let warned = false;
+
+// These functions run with a map as `this`: the build shortens the name of a private member only where each use of it is `this.name`.
+/** The style, a change of it or the engine is on its way. */
+function starting(this: any): boolean { return !this.removed && (!this.ready || this.styleLoading || this.restarting || this.restyled !== this.restyles); }
+function drawing(this: any): boolean { return !this.removed && (this.restarting || !this.loaded() && !this.videos?.playing?.()); }
+function largest(this: any, ratio: number, width: number, height: number): number { return this.fitRatio(ratio, width, height); }
+function image(this: any, name: string): [unknown, unknown] | undefined { return this.imageInputs.get(name); }
+function put(this: any, name: string, [source, options]: [unknown, unknown]): Promise<unknown> { return this.putImage(name, source, options); }
+/**
+ * The class of the map in the library: the core, the compat entry (`forMapLibre` is true) or a map with plugins (false). A class of
+ * the application that extends one of them can need other arguments, so it is not made again.
+ */
+function classOf(this: any): new (o: object) => any {
+    const chain: any[] = [];
+    for (let p = Object.getPrototypeOf(this); p && 'toBlob' in p; p = Object.getPrototypeOf(p)) chain.unshift(p);
+    return chain[this.forMapLibre === undefined ? 0 : this.forMapLibre ? 1 : 2].constructor;
+}
+/** Asks the resolver of the map and then its listeners for an image, and waits for the one that they give. */
+async function ask(this: any, name: string, later?: boolean) {
+    if (this.imageInputs.has(name)) return;
+    await this.imageResolver?.(name, later);
+    if (!this.imageInputs.has(name) && !later && !this.removed) this.fire('styleimagemissing', {id: name});
+    for (const end = performance.now() + (this.imageTurns.has(name) ? 5000 : this.listens?.('styleimagemissing') ? 2000 : 0); !this.removed && !this.imageInputs.has(name) && performance.now() < end;) await sleep(50);
+}
+/** What calls have set, and not the style. */
+function take(this: any) { return [{...this.globalState}, structuredClone(this.featureStates), {...this.livePoints}, this.animations, [...this.fontsAdded], this.centreHeld, {...this.lods}, [...this.imageInputs]] as const; }
+/** Gives a map that has not started yet what `take` gave. `find` gets the images that it asks for by name. */
+function give(this: any, [globalState, ...state]: ReturnType<typeof take>, ratio: number, find: (name: string, later?: boolean) => Promise<unknown>) {
+    Object.assign(this.globalState, globalState);
+    [this.featureStates, this.livePoints, this.animations, this.fontsAdded, this.centreHeld, this.lods] = state;
+    this.tooLarge = ratio; // (it does not warn, because the promise rejects)
+    this.imageResolver = find;
+    this.once('style.load', () => this.resend()); // (what a new engine gets through commands: the feature state, the live data and others)
+    // (The first frame of a large image can take longer than the 5 seconds after which a map takes its worker for one that hangs.)
+    const watch = this.watch;
+    this.watch = (seconds: number) => watch.call(this, seconds && 60);
+}
+
+/** `view`: the camera at the call, or `undefined` when the map had no style yet. */
+export async function shoot(map: Map, view: {lng: number; lat: number; zoom: number; bearing: number; pitch: number; roll: number} | undefined, o: MapImageOptions): Promise<Blob> {
+    if (typeof o == 'string') throw new Error(`[map-jr-gl] E45511 toBlob(): the arguments are one object. Write toBlob({type: '${o}', quality: 0.8}).`);
+    const src = map as any;
+    for (const field of ['width', 'height', 'pixelRatio'] as const) { const given = o[field]; if (given != null && !(given > 0 && given < Infinity)) throw new Error(`[map-jr-gl] E15511 toBlob(): "${field}" is ${given}. Pass a number above 0, or leave it out for that of the map.`); }
+    while (starting.call(src)) await sleep(20);
+    if (src.removed) return map.toBlob(); // (it rejects)
+    const tr = src.tr, {width: w, height: h} = tr, width = Math.round(o.width ?? w), height = Math.round(o.height ?? h), ratio = o.pixelRatio ?? src.dpr;
+    const large = (fits: number) => {
+        const imageWidth = Math.round(width * ratio), imageHeight = Math.round(height * ratio), largestRatio = Math.floor(fits * 100) / 100;
+        return new Error(`[map-jr-gl] E25511 toBlob(): an image of ${imageWidth} × ${imageHeight} pixels is larger than this device can draw. Pass a "pixelRatio" of at most ${largestRatio}, or a smaller "width" and "height".`);
+    };
+    const fits = largest.call(src, ratio, width, height);
+    if (fits < ratio) throw large(fits);
+    // The state of the map now: a later change of it does not reach the image. (The data of a GeoJSON source is not copied here: a change gives the source another object.)
+    const {center: _c, zoom: _z, bearing: _b, pitch: _p, roll: _r, ...raw} = src.rawStyle, layers = raw.layers.filter((l: any) => l && l.type !== 'custom');
+    if (layers.length < raw.layers.length && !warned) {
+        warned = true;
+        console.warn('[map-jr-gl] E35511 toBlob(): an image with a "width", a "height" or a "pixelRatio" has no custom layers. Call toBlob() without them to have the custom layers in the image.');
+    }
+    const style = {...raw, layers: structuredClone(layers), sources: Object.assign(Object.create(null), raw.sources)};
+    for (const id in style.sources) { const s = raw.sources[id]; style.sources[id] = {...s}; if (fromApp.has(s)) fromPage(style.sources[id]); }
+    const {lng, lat, zoom, bearing, pitch, roll} = view ?? tr, camera = {center: [lng, lat], zoom, bearing, pitch, roll, minZoom: tr.minZoom, maxZoom: tr.maxZoom, maxPitch: tr.maxPitch, renderWorldCopies: tr.worldCopies}, fov = tr.fov, constrain = tr.customConstrain;
+    const [top, right, bottom, left] = width === w && height === h ? tr.padding : [0, 0, 0, 0]; // (room for a panel on the page: another size has none)
+    const base = src.styleBase, state = take.call(src), options = {...src.options}, transformRequest = src.transformRequest;
+
+    const draw = async () => {
+        if (src.removed) return map.toBlob();
+        // (In the view of the page but hidden: a browser can stop the frames of a canvas outside of it.)
+        const el = document.createElement('div');
+        el.style.cssText = `position:fixed;left:0;top:0;width:${width}px;height:${height}px;visibility:hidden;pointer-events:none;contain:strict;z-index:-1`;
+        el.inert = true;
+        document.body.append(el);
+        let copy: any, fail!: (e: unknown) => void;
+        const failed = new Promise<never>((_, no) => { fail = no; });
+        failed.catch(() => {});
+        const gone = () => copy?.remove();
+        try {
+            copy = new (classOf.call(src))({...options, ...camera, container: el, style, hash: false, bounds: undefined, maxBounds: undefined, startPadding: {top, right, bottom, left}, exactView: undefined, interactive: false, cooperativeGestures: false,
+                attributionControl: false, maplibreLogo: false, loadingGrid: false, pixelRatio: ratio, renderer: src.renderer, transformRequest});
+            copy.on('error', (e: any) => {
+                // (No engine, or a context that was lost again: the image never comes. The app hears of any other error as of one of the map.)
+                if (/\bE(110|20017|30017)\b/.test(e.error?.message)) fail(e.error); else if (!src.removed) src.fire('error', {error: e.error, ...e.sourceId && {sourceId: e.sourceId}});
+            });
+            map.once('remove', gone);
+            const jobs = new Set<Promise<unknown>>(), job = (p: Promise<unknown>) => { const one: Promise<unknown> = p.catch(() => {}).finally(() => jobs.delete(one)); jobs.add(one); return one; };
+            // (The images that the map asks for by name go through the map on the page, which has the resolver and the listeners of the app.)
+            const find = async (name: string, later?: boolean) => {
+                await ask.call(src, name, later);
+                const input = image.call(src, name);
+                if (input && !copy.removed) await put.call(copy, name, input);
+            };
+            // (The map starts after this task.)
+            give.call(copy, state, ratio, (name, later) => job(find(name, later)));
+            // (The style is given as an object, and its relative URLs belong to the place that it came from.)
+            Object.defineProperty(copy, 'styleBase', {get: () => base, set() {}});
+            copy.tr.fov = fov; copy.tr.customConstrain = constrain;
+            for (const [name, input] of state[7]) void job(put.call(copy, name, input as [unknown, unknown]));
+            const work = async () => {
+                for (let n = 0; ; n++) {
+                    while (!copy.removed && (jobs.size || drawing.call(copy))) await sleep(20);
+                    if (copy.dpr < ratio) throw large(copy.dpr);
+                    // (E10022: the engine lost its WebGL context and starts again.)
+                    try { return await copy.toBlob({type: o.type, quality: o.quality}) as Blob; } catch (e) { if (n > 1 || copy.removed || !/\bE10022\b/.test((e as Error)?.message)) throw e; }
+                }
+            };
+            const blob = await Promise.race([work(), failed]);
+            if (copy.dpr < ratio) throw large(copy.dpr);
+            return blob;
+        } finally { map.off('remove', gone); if (copy && !copy.removed) copy.remove(); el.remove(); }
+    };
+    const mine = last.then(draw, draw);
+    last = mine.catch(() => {});
+    return mine;
+}

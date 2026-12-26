@@ -620,6 +620,22 @@ pixelRatio <ratio>: a canvas of <w> × <h> pixels is larger than this device can
 server render: "<k>" in <where> is <x>, so the render ignores it. Write <example>.
 ```
 
+## E15511
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E15511 https://map-jr.org/e/15511 field=… given=…
+```
+
+`Development build`
+
+```text
+toBlob(): "<field>" is <given>. Pass a number above 0, or leave it out for that of the map.
+```
+
 ## E23711
 
 `Warning` `Server renderer`
@@ -628,12 +644,60 @@ server render: "<k>" in <where> is <x>, so the render ignores it. Write <example
 server render: <where> is <wrongValue>, so the render ignores it. Write an object, for example {"precision": 2}.
 ```
 
+## E25511
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E25511 https://map-jr.org/e/25511 imageWidth=… imageHeight=… largestRatio=…
+```
+
+`Development build`
+
+```text
+toBlob(): an image of <imageWidth> × <imageHeight> pixels is larger than this device can draw. Pass a "pixelRatio" of at most <largestRatio>, or a smaller "width" and "height".
+```
+
 ## E33711
 
 `Warning` `Server renderer`
 
 ```text
 server render: <where> is <wrongValue>, so the render ignores it. Write true, or an object such as {"precision": 2}.
+```
+
+## E35511
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E35511 https://map-jr.org/e/35511
+```
+
+`Development build`
+
+```text
+toBlob(): an image with a "width", a "height" or a "pixelRatio" has no custom layers. Call toBlob() without them to have the custom layers in the image.
+```
+
+## E45511
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E45511 https://map-jr.org/e/45511 o=…
+```
+
+`Development build`
+
+```text
+toBlob(): the arguments are one object. Write toBlob({type: '<o>', quality: 0.8}).
 ```
 
 ## E12

@@ -3498,7 +3498,7 @@ for (const renderer of renderers) {
             const bmp = await createImageBitmap(b), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}), g = c.getContext('2d');
             g.drawImage(bmp, 0, 0);
             const px = (x, y) => Array.from(g.getImageData(Math.round(x * bmp.width), Math.round(y * bmp.height), 1, 1).data);
-            const jpeg = await host.toBlob('image/jpeg', 0.8);
+            const jpeg = await host.toBlob({type: 'image/jpeg', quality: 0.8});
             const later = host.toBlob(); host.destroy(); el.remove();
             const rejected = await later.then(() => 'resolved', e => e.message);
             return {type: b.type, w: bmp.width, centre: px(0.5, 0.5), corner: px(0.02, 0.02), jpeg: jpeg.type, rejected, loadedAtIdle};
@@ -11551,6 +11551,78 @@ for (const renderer of renderers) {
         check(`[${renderer}] pixelRatio with a first view from the server: the map starts at the view of the image and stays there when the ratio changes (#5511)`,
             seen.views.length === 1 && near(seen.before, seen.during, 0.01) && near(seen.after, seen.before, 2) && seen.image + '' === [2188, 1313] + '', JSON.stringify(seen));
     } catch (e) { check(`[${renderer}] pixelRatio of the description: the test run was completed (#5511)`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+// `toBlob` with a size (#5511): a hidden map draws the image, so it is the picture of a map of that size, and the map on the page does not change.
+for (const renderer of renderers) {
+    const page = await browser.newPage({viewport: {width: 1000, height: 800}});
+    try {
+        const {squareFont} = await import('./fixtures/square-font.mjs');
+        await page.route(/\/test-fonts\//, route => route.fulfill({status: 200, contentType: 'font/ttf', body: squareFont()}));
+        await page.route('**/blob-tile/**', async route => { await new Promise(r => setTimeout(r, 150)); await route.fulfill({contentType: 'image/png', body: solidPNG(256, [220, 235, 255])}); });
+        await page.route('**/blob-icon.svg', route => route.fulfill({contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><circle cx="10" cy="10" r="10" fill="#808"/></svg>'}));
+        await page.goto(`${origin}/style.json`);
+        const got = await page.evaluate(async renderer => {
+            const lib = await import('/dist/map-jr-gl.dev.js'), out = {}, errors = [], screen = window.devicePixelRatio;
+            const points = (...list) => ({type: 'FeatureCollection', features: list.map((c, i) => ({type: 'Feature', id: i + 1, properties: {n: i}, geometry: {type: 'Point', coordinates: c}}))});
+            const svg = fill => `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><circle cx="10" cy="10" r="10" fill="${fill}"/></svg>`;
+            const spec = {renderer, attribution: false, loadingGrid: false, initialView: {center: [5, 5], zoom: 2.4, bearing: 20, pitch: 25}, fonts: {'Test Square Regular': '/test-fonts/square.ttf'}, globalState: {wide: 10},
+                style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                sources: {tiles: {type: 'raster', tiles: ['/blob-tile/{z}/{x}/{y}.png'], tileSize: 256}, line: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-60, 12], [60, 12]]}}}, dots: {type: 'geojson', data: points()}},
+                data: {dots: points([-8, 0], [8, 0], [30, 30], [-35, -25])}, images: {disc: svg('#f00'), slotted: svg('{{color}}'), linked: '/blob-icon.svg'},
+                layers: [{id: 'tiles', type: 'raster', source: 'tiles'}, {id: 'line', type: 'line', source: 'line', paint: {'line-color': '#00f', 'line-width': ['global-state', 'wide']}},
+                    {id: 'dots', type: 'circle', source: 'dots', paint: {'circle-radius': 16, 'circle-color': ['case', ['boolean', ['feature-state', 'on'], false], '#0aa', '#fc0']}},
+                    {id: 'icons', type: 'symbol', source: 'dots', layout: {'icon-image': ['match', ['get', 'n'], 0, 'disc', 1, ['image', 'slotted', {params: {color: '#0f0'}}], 'linked'], 'icon-allow-overlap': true}},
+                    {id: 'names', type: 'symbol', source: 'dots', layout: {'text-field': 'HELLO', 'text-font': ['Test Square Regular'], 'text-size': 16, 'text-offset': [0, 2], 'text-allow-overlap': true}}]};
+            const make = (w, h, more) => lib.createMap(document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:fixed;left:0;top:0;width:${w}px;height:${h}px`})), {...spec, onError: e => errors.push(String(e.message ?? e)), ...more});
+            const pixels = async blob => { const b = await createImageBitmap(blob), c = Object.assign(document.createElement('canvas'), {width: b.width, height: b.height}).getContext('2d'); c.drawImage(b, 0, 0); return {w: b.width, h: b.height, d: c.getImageData(0, 0, b.width, b.height).data}; };
+            // The share of the pixels that differ from the image of a map of that size.
+            const against = (p, q) => { if (p.w !== q.w || p.h !== q.h) return `${p.w} by ${p.h}, and not ${q.w} by ${q.h}`; let n = 0; for (let i = 0; i < p.d.length; i += 4) if (Math.abs(p.d[i] - q.d[i]) + Math.abs(p.d[i + 1] - q.d[i + 1]) + Math.abs(p.d[i + 2] - q.d[i + 2]) > 60) n++; return +(n / p.d.length * 4).toFixed(5); };
+            const colors = p => { const seen = {red: 0, green: 0, purple: 0, teal: 0, yellow: 0, blue: 0, black: 0}; for (let i = 0; i < p.d.length; i += 4) { const [r, g, b] = [p.d[i], p.d[i + 1], p.d[i + 2]]; if (r > 240 && g < 15 && b < 15) seen.red++; else if (r < 15 && g > 240 && b < 15) seen.green++; else if (Math.abs(r - 136) < 9 && g < 15 && Math.abs(b - 136) < 9) seen.purple++; else if (r < 15 && Math.abs(g - 170) < 9 && Math.abs(b - 170) < 9) seen.teal++; else if (r > 240 && Math.abs(g - 204) < 9 && b < 15) seen.yellow++; else if (r < 15 && g < 15 && b > 240) seen.blue++; else if (r < 15 && g < 15 && b < 15) seen.black++; } return Object.keys(seen).filter(k => !seen[k]); };
+            const map = make(301, 200), canvas = map._map.canvas, state = m => m.setFeatureState({source: 'dots', id: 2}, {on: true});
+            state(map); await map.once('idle');
+            const events = [], before = await pixels(await map.toBlob()), size = [canvas.width, canvas.height] + '', view = JSON.stringify(map.state.get().view);
+            for (const type of ['resize', 'movestart', 'move', 'moveend']) map._map.on(type, () => events.push(type));
+            // (In each frame while the images are made: the canvas of the page and its size.)
+            let watching = true, changed = 0; const watch = () => { if (map._map.canvas !== canvas || [canvas.width, canvas.height] + '' !== size || canvas.getBoundingClientRect().width !== 301) changed++; if (watching) requestAnimationFrame(watch); }; watch();
+            // Two calls at once, one of another ratio, and a user who moves the map meanwhile: the images have the view at the call.
+            const calls = [map.toBlob({width: 700, height: 560, pixelRatio: 1.5}), map.toBlob({width: 420, height: 640, pixelRatio: 0.75, type: 'image/jpeg', quality: 0.95})];
+            const [a, b] = await Promise.all(calls);
+            out.quiet = [events + '', changed, JSON.stringify(map.state.get().view) === view, window.devicePixelRatio === screen, document.querySelectorAll('.map-jr-canvas').length, against(await pixels(await map.toBlob()), before)];
+            watching = false; out.type = b.type;
+            const moving = map.toBlob({width: 700, height: 560, pixelRatio: 1.5}); map.moveTo({center: [90, 40], zoom: 5}); const moved = await pixels(await moving);
+            const updating = map.toBlob({width: 700, height: 560, pixelRatio: 1.5}); map.update({...spec, layers: spec.layers.slice(0, 1)}); const updated = await pixels(await updating);
+            // A map of the same size on the page.
+            const big = make(700, 560, {pixelRatio: 1.5}), tall = make(420, 640, {pixelRatio: 0.75}); state(big); state(tall);
+            const [bigImage, tallImage] = [await pixels(await big.toBlob()), await pixels(await tall.toBlob({type: 'image/jpeg', quality: 0.95}))];
+            const first = await pixels(a);
+            out.image = [first.w, first.h]; out.missing = colors(first); out.same = [against(first, bigImage), against(await pixels(b), tallImage)];
+            out.moved = [against(moved, first), updated.w, updated.h];
+            // Only a ratio: the view of the map with its padding. (The map with a plugin has the class of the compat entry.)
+            const {plugin} = await import('/dist/map-jr-gl-maplibre-compat.dev.js'), near = make(301, 200, {plugins: [plugin(() => {})], padding: {left: 80, top: 0, right: 0, bottom: 0}}), sharp = make(301, 200, {padding: {left: 80, top: 0, right: 0, bottom: 0}, pixelRatio: 2.2});
+            state(near); state(sharp);
+            out.ratio = against(await pixels(await near.toBlob({pixelRatio: 2.2})), await pixels(await sharp.toBlob()));
+            // A map that has not loaded yet, and a map that is destroyed meanwhile.
+            const early = make(200, 100), young = early.toBlob({width: 700, height: 560, pixelRatio: 1.5}); state(early);
+            out.early = against(await pixels(await young), bigImage);
+            const failed = async p => p.then(() => 'an image', e => e.message);
+            const late = failed(early.toBlob({width: 500, height: 500})), next = failed(early.toBlob({width: 300, height: 300}));
+            await new Promise(r => setTimeout(r, 120)); early.destroy(); out.destroyed = [await late, await next];
+            out.large = await failed(near.toBlob({width: 4000, height: 3000, pixelRatio: 20})); out.wrong = await failed(near.toBlob({width: -5})); out.old = await failed(near.toBlob('image/jpeg', 0.8));
+            const fits = +/at most ([\d.]+)/.exec(out.large)?.[1]; out.fits = fits > 0.5 && fits < 20;
+            for (const m of [map, big, tall, near, sharp]) m.destroy();
+            await new Promise(r => setTimeout(r, 50));
+            out.left = document.querySelectorAll('.map-jr-canvas').length; out.errors = errors;
+            return out;
+        }, renderer);
+        const alike = v => typeof v === 'number' && v < 0.002;
+        check(`[${renderer}] toBlob() with a width, a height and a pixel ratio gives the image of a map of that size, for two calls at once and for a map that has not loaded (#5511)`,
+            got.image + '' === '1050,840' && !got.missing.length && got.same.every(alike) && alike(got.early) && alike(got.ratio) && got.type === 'image/jpeg' && !got.errors.length, JSON.stringify(got));
+        check(`[${renderer}] toBlob() with a size leaves the map on the page as it is: no event, the same canvas and view, and nothing left on the page (#5511)`,
+            got.quiet[0] === '' && got.quiet[1] === 0 && got.quiet[2] && got.quiet[3] && got.quiet[4] === 1 && alike(got.quiet[5]) && got.left === 0, JSON.stringify(got));
+        check(`[${renderer}] toBlob() with a size keeps its size while the map moves and gets an update, and rejects when the map is destroyed, when the image is too large, and for the old arguments (#5511)`,
+            alike(got.moved[0]) && got.moved.slice(1) + '' === '1050,840' && got.destroyed.every(m => m.includes('E10044')) && got.large.includes('E25511') && got.fits && got.wrong.includes('E15511') && got.old.includes("toBlob({type: 'image/jpeg'"), JSON.stringify(got));
+    } catch (e) { check(`[${renderer}] toBlob() with a size: the test run was completed (#5511)`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }
 // A changed font of the description wins after a restart of the engine (#1657). The old face of the name is in the first
