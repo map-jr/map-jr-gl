@@ -2,12 +2,16 @@
 // property, which the paint of a layer (and the layout of a symbol layer) reads, so that the parts of one feature can differ.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {buildTile, ringSeed, type TileFeature, type TileLayers} from '../../src/tiles/tile.ts';
+import {buildTile, corners, type TileFeature, type TileLayers} from '../../src/tiles/tile.ts';
+import * as code from '../../src/tiles/round-corners.ts';
 import {compileLayer, geometrySeeds, resolveStyle} from '../../src/style/style.ts';
 import {TileBuilder, type TileRequest} from '../../src/tiles/tiles.ts';
 import {readFileSync} from 'node:fs';
 import {check, type Checked} from '../../src/page/mistakes.ts';
 
+// (The builder loads this file when a source has `geometrySeed`; the tests that call `buildTile` themselves set it.)
+corners.code = code;
+const {ringSeed} = code;
 type Ring = [number, number][];
 /** A square, in the direction of an outer ring (or of a hole with `hole`). */
 const square = (x: number, y: number, size: number, hole = false): Ring => { const r: Ring = [[x, y], [x + size, y], [x + size, y + size], [x, y + size], [x, y]]; return hole ? r.reverse() : r; };
