@@ -8,7 +8,7 @@ import * as globe from '../../src/geo/globe.ts';
 import {compileLayer} from '../../src/style/style.ts';
 import {buildTile} from '../../src/tiles/tile.ts';
 import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
-import {CollisionGrid, groundCorners, liftOf, placeLabels, renderItems} from '../../src/labels/placement.ts';
+import {CollisionGrid, GROUND, liftOf, placeLabels, renderItems} from '../../src/labels/placement.ts';
 import {EstimateShaper} from '../../src/labels/text.ts';
 
 const id = {z: 0, x: 0, y: 0, w: 0, key: '0/0/0'};
@@ -29,7 +29,7 @@ function center(pitch: number, t: number[], now = t) {
     const [p] = placeLabels(tr, renderItems(tr, [id], () => ({labels})), [layer], new EstimateShaper(), new CollisionGrid(), icons);
     assert.ok(p?.icon?.merc, 'the icon lies on the ground of the globe');
     const depth = tr.projectTile(p.tile, p.src.x, p.src.y, liftOf(tr, p.tile, p.src), [0, 0, 0])[2];
-    const c = groundCorners(tr, p, depth, [now, 'map']);
+    const c = globe.groundCorners(tr, p, depth, [now, 'map'], GROUND);
     return [(c[0] + c[4] + c[8] + c[12]) / 4, (c[1] + c[5] + c[9] + c[13]) / 4, p.icon.x, p.icon.y];
 }
 

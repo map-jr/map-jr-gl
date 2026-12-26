@@ -7,7 +7,7 @@ import {layerRules} from './rules.ts';
 import {EASINGS, compileLayer, compileLight, lightNow, lightTransition, transition, type EasingName, type LayerAnimation, isGeometrySource, screenTranslate, mapTranslate, loadSprite, tileURL, promoteIds, geometrySeeds, mltSources, type CompiledLayer, type FontSource, type ResolvedStyle, type Sprite, type SpriteIcon} from '../style/style.ts';
 import {AtlasSpace} from './atlas-space.ts';
 import {GLRenderer, SPRITE_ATLAS, emptyTile, type DemRef, type GLTile, type Scene, type TerrainTile} from './gl.ts';
-import {boxAround, CollisionGrid, eastAngle, flatSize, FULL_CLIP, groundCorners, liftOf, LineLists, moveLabel, padBy, perspective, placeLabels, placing, quadBox, waits, tooFar, renderItems, seenOf, type Placed, type Rejected, type RenderItem} from '../labels/placement.ts';
+import {boxAround, CollisionGrid, eastAngle, flatSize, FULL_CLIP, GROUND, liftOf, LineLists, moveLabel, padBy, perspective, placeLabels, placing, quadBox, waits, tooFar, renderItems, seenOf, type Placed, type Rejected, type RenderItem} from '../labels/placement.ts';
 import {BASELINE, EM, GlyphAtlas, codeRanges, type Shaped, type Shaper} from '../labels/text.ts';
 import {fetchWith, finalFailure, httpError, withTimeout, type Ask, type RequestAnswer, type RequestRules} from '../tiles/requests.ts';
 import {checkImage, imageSize, MAX_IMAGE_PIXELS, MAX_TILE_BYTES, readBody} from '../tiles/bounds.ts';
@@ -2815,22 +2815,13 @@ export class Engine {
         // (A new `centerElevation` during a move: the height goes there, or to the ground, with the rest of the move; see `bend`.)
         const rise = up ? undefined : this.ease?.rise, high = held !== null;
         if (rise) held = rise.from + ((held ?? (terrain ? this.heightAt(tr.mx - Math.floor(tr.mx), tr.my) : 0)) - rise.from) * since(rise.k, this.ease!.k);
-        if (terrain && globeness) {
-            // On the globe the camera looks at the ground under the center (see `frame` in globe.ts), and screen positions
-            // follow the ground as in Mercator (#1430). The camera does not ease or keep its height while it moves.
-            tr.heightAt = this.heightAt;
-            tr.elevation = this.heightAt(tr.mx - Math.floor(tr.mx), tr.my);
-            this.rawElevation = tr.elevation / this.exaggeration;
-            let lo = tr.elevation, hi = tr.elevation;
-            for (const [key, t] of this.tiles) if (t.range && t.used >= frameNo - 2 && key.startsWith(terrain.source + '|')) { lo = Math.min(lo, t.range[0] * this.exaggeration); hi = Math.max(hi, t.range[1] * this.exaggeration); }
-            tr.groundRange = [lo, hi];
-            // (The center of a follow stays above the ground, as in Mercator below.)
-            if (held !== null) tr.elevation = up ? Math.max(held, tr.elevation) : held;
-        } else if (terrain) {
+        if (terrain) {
             tr.heightAt = this.heightAt;
             // The center's height is remembered in real meters, so it shrinks and grows together with the relief.
             // (A center with a height of its own is not on the ground: the range of the ground starts at the ground there.)
-            tr.elevation = held === null ? this.rawElevation * this.exaggeration : this.heightAt(tr.mx - Math.floor(tr.mx), tr.my);
+            // On the globe the camera looks at the ground under the center (see `frame` in globe.ts), and screen positions
+            // follow the ground as in Mercator (#1430). The camera does not ease or keep its height while it moves.
+            tr.elevation = globeness || held !== null ? this.heightAt(tr.mx - Math.floor(tr.mx), tr.my) : this.rawElevation * this.exaggeration;
             // The lowest and highest ground on the elevation tiles in use: valleys far below the center (or peaks far
             // above it) reach further across the screen than flat ground would.
             let lo = tr.elevation, hi = tr.elevation;
@@ -2839,6 +2830,12 @@ export class Engine {
                 lo = Math.min(lo, t.range[0] * this.exaggeration); hi = Math.max(hi, t.range[1] * this.exaggeration);
             }
             tr.groundRange = [lo, hi];
+        }
+        if (terrain && globeness) {
+            this.rawElevation = tr.elevation / this.exaggeration;
+            // (The center of a follow stays above the ground, as in Mercator below.)
+            if (held !== null) tr.elevation = up ? Math.max(held, tr.elevation) : held;
+        } else if (terrain) {
             // The lowest ground of the elevation tile under the center, for the far plane (`farZ`), as MapLibre GL JS's
             // `minElevationForCurrentTile` (#2212).
             const under = this.demTile(tr.mx - Math.floor(tr.mx), tr.my, Math.floor(tr.zoom))?.t.dem;
@@ -3362,7 +3359,7 @@ export class Engine {
             st.turned = moveLabel(tr, p, d, q[0], q[1], q[2], turn, !!st.turned, movesOf(p.layer), this.lineLists, viewNo);
             // (The drawn copy has the distance of its anchor in this frame: the edge of text on the ground widens with it, see `textQuads`.)
             d.depth = q[2];
-            if (p.icon?.merc) d.icon!.corners = globeness ? groundCorners(tr, p, q[2], movesOf(p.layer)[1]) : undefined;
+            if (p.icon?.merc) d.icon!.corners = globeness ? tr.globe!.groundCorners(tr, p, q[2], movesOf(p.layer)[1], GROUND) : undefined;
         }
         // Labels are drawn in the order of the layers, as in MapLibre GL JS: placement puts the top layer first, and an
         // icon of a later layer was drawn under one of an earlier layer (#2700). The sort is stable, so the labels of one

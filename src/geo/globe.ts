@@ -14,6 +14,7 @@ import {lodZoom} from './tile-cover.ts';
 import type {HaloStyle, Scene, Uniforms} from '../engine/gl.ts';
 import type {LabelSrc} from '../tiles/tile.ts';
 import type {EngineTransform} from './engine-transform.ts';
+import type {GROUND, Placed} from '../labels/placement.ts';
 
 type V3 = [number, number, number];
 const PI = Math.PI, RAD = PI / 180, EARTH = 6371008.8;
@@ -929,4 +930,32 @@ export function landUnder(tr: Transform): boolean {
     if (!(Math.hypot(x - tr.cx, y - tr.cy) < 5)) return false;
     land(tr, lng, lat, tr.heightAt!(mercX(lng), mercY(lat)));
     return true;
+}
+
+/**
+ * The corners of the icon of the placed label `p` on the ground of the globe, whose anchor is now at the distance
+ * `depth`: x, y on the screen, w (the distance from the camera) and the side of the horizon times w, for the top left,
+ * top right, bottom left and bottom right corner. As in MapLibre GL JS each corner goes through the sphere on its own,
+ * and the horizon cuts the icon where the side is negative (#2297). The side times w is what MapLibre GL JS's clipping
+ * puts into clip space (`globeComputeClippingZ`, with its limit of 0.5 radii), and it changes linearly along an edge
+ * there, not on the screen: the cut is where it is 0 (#2575). Between placements the icon keeps its size on the ground (`flatSize`).
+ * The engine passes the functions of placement.ts (`GROUND`), which this file does not import, as for `drawHalo`.
+ */
+export function groundCorners(tr: EngineTransform, p: Placed, depth: number, t: unknown[] | undefined, {translatedTile, liftOf, flatSize, groundBorder}: typeof GROUND): number[] {
+    const i = p.icon!, m = i.merc!, n = 2 ** p.tile.z, ax = (p.tile.x + p.src.x / EXTENT) / n, ay = (p.tile.y + p.src.y / EXTENT) / n;
+    // (As in MapLibre GL JS, `icon-translate` moves the anchor on the ground before the corners are projected: the icon
+    // is at the anchor translated by `t`, the `icon-translate` of this frame, and takes the perspective there (#4653).)
+    const tt = t ?? i.tt, q = tt ? translatedTile(tr, p.tile, p.src, tt) : null, tx = q ? (p.tile.x + q[0] / EXTENT) / n : ax, ty = q ? (p.tile.y + q[1] / EXTENT) / n : ay;
+    const di = q && i.depth !== undefined ? tr.projectTile(p.tile, q[0], q[1], liftOf(tr, p.tile, p.src))[2] : depth, pi = i.depth ?? p.depth;
+    const k = i.fixedSize ? 1 : flatSize(tr, di) / flatSize(tr, pi), cx = tx + (m[0] - m[6]) * k, cy = ty + (m[1] - m[7]) * k, out: number[] = [];
+    // (The corners take the height of the anchor, as the points of `groundFrame` do.)
+    const h = liftOf(tr, p.tile, p.src) ?? tr.heightAt?.(ax, ay), hz = tr.globe!.frame(tr).horizon, side = tr.globe!.side;
+    // (A plain icon has a border of one pixel of the image on each side, as in MapLibre GL JS: see `groundBorder`.)
+    const [ex, ey] = groundBorder(i), w = i.w * (1 + 2 * ex), hh = i.h * (1 + 2 * ey);
+    for (let c = 0; c < 4; c++) {
+        const x = (c & 1 ? w : -w) / 2 * k, y = (c & 2 ? hh : -hh) / 2 * k, mx = cx + x * m[2] + y * m[4], my = cy + x * m[3] + y * m[5];
+        const [sx, sy, cw] = tr.projectTile(p.tile, (mx * n - p.tile.x) * EXTENT, (my * n - p.tile.y) * EXTENT, h);
+        out.push(sx, sy, cw, Math.min(side(tr, mx, my, hz), 0.5) * cw);
+    }
+    return out;
 }
