@@ -7,6 +7,215 @@ number, and its entry starts with a section "Breaking changes". See
 `#12` is a link to pull request 12. A change without a number comes from before 2026-11-11, when the repository had
 no pull requests.
 
+## 0.18.0 (2026-12-26)
+
+This entry covers the changes after 0.17.0 (the tag `v0.17.0`). Many of the fixes come from comparisons with MapLibre GL
+JS 6.23.1, so a map can look or act different in small ways where it now does the same as MapLibre GL JS.
+
+### Breaking changes
+
+- `@map-jr/map-jr-gl`: a layer in `layers` with the id of a layer of the style replaces that layer, where the map drew
+  both. To keep both, give your layer an id of its own. When you remove your layer, the layer of the style comes back
+  ([#5469]).
+- `@map-jr/map-jr-gl`: `once('idle')` resolves immediately on a map that is idle. Code that calls it before a change and
+  waits for it after the change now continues too early: call it after the change ([#5438]).
+- `@map-jr/map-jr-gl`: a new map fires no `resize`, `movestart`, `move` or `moveend` when its container keeps its size.
+  Code that used one of them as a sign that the map is there needs `load`, `idle` or `onViewChange` ([#5402]).
+- `@map-jr/map-jr-gl`: a `moveTo` to the view that the map has already fires `movestart`, `move` and `moveend`, where it
+  fired nothing. If your listener calls `moveTo` again, compare the views first ([#5508]).
+- `@map-jr/map-jr-gl`: a map with `view` and an image from the server starts at exactly your view, where a container
+  larger than the image raised the zoom. To start at the zoom of the enlarged image, set the `zoom` of `view` to
+  `state.firstViewZoom` before the map has loaded. A map with `initialView` does not change ([#5420]).
+- `@map-jr/map-jr-gl/vue` and `@map-jr/map-jr-gl/react`: your content over the map is on top of the markers, the popups
+  and the controls, and takes the clicks there. Before, they were on top. Move content that now covers a control
+  ([#5434]).
+- `@map-jr/map-jr-gl`, types: TypeScript reports a property, an operator or a value that the style specification does
+  not have. Declare an expression that stands apart as `ExpressionSpecification`, and test `layer.type` before you read
+  `layer.source` or `layer.paint` of a `LayerSpecification` ([#5433]). See [Types](docs/reference/types.md).
+- Both entries: the default `fontFamily` is `sans-serif`, where it was `"Noto Sans", "Helvetica Neue", Arial,
+  sans-serif`. Labels without a glyph file and without a web font can look different and have another width. Set
+  `fontFamily` to the old list to keep them. This also applies to `@map-jr/map-jr-gl/server` ([#5522]).
+- Both entries: one finger scrolls the page over a map whose `dragPan` is off, where the map held it. The canvas of a
+  map with `interactive: false`, or with every gesture off, is no longer a stop of the Tab key. Leave `dragPan` on, or
+  one other gesture for the Tab key, to keep the old behavior ([#5508]).
+- Both entries: a key with Ctrl, Alt or Meta does not move the map ([#5474]). On a tilted map, `panBy` and the up and
+  down arrow keys move by the distance on the ground, as in MapLibre GL JS: at a pitch of 60, less far up and farther
+  down than before. Use `moveTo` or `easeTo` with a `center` to reach a fixed place ([#5508]).
+- Both entries: a tap and drag zooms by one level for each 128 pixels, where it took 100, and it has inertia ([#5469]).
+  It zooms around the center of the map, and `touchZoomRotate` turns it off ([#5474]).
+- Both entries, styles: a change of `light` is drawn over the `transition` of the style, 300 ms by default. Set
+  `transition: {duration: 0}` in the style for a change at once ([#5474]).
+- Both entries, styles: the label or the icon of a polygon stands at another place when the polygon has a hole or a
+  concave shape. It is no longer in the hole of a ring. To choose the place yourself, use a source of points
+  ([#5553]).
+- `@map-jr/map-jr-gl/maplibre-compat`: `map.version` and `getVersion()` give the version of MapLibre GL JS that the
+  entry follows, 6.23.1. Import `libraryVersion` for the version of this library ([#5469]).
+- `@map-jr/map-jr-gl/maplibre-compat`: these calls throw where they fired `error` or were accepted: `addSource` with an
+  id that exists or without a `type`, `removeSource` with an unknown id, `addLayer` with a source object whose id exists
+  ([#5460]), `setTerrain` with an unknown source, `setMinZoom` above the largest zoom and `setMaxZoom` below the
+  smallest zoom ([#5522]). Call `getSource(id)` first, and set the two limits of the zoom in an order that keeps the
+  smallest below the largest.
+- `@map-jr/map-jr-gl/maplibre-compat`: `setSky` and `setLight` fire `error` and change nothing for a wrong value, an
+  unknown property ([#5303], [#5366]), or an expression that MapLibre GL JS refuses ([#5469], [#5474]). `setStyle` with
+  `diff` to a style without `light` keeps the light of the old style. Call `setStyle` with `diff: false` to reset it
+  ([#5303]).
+- `@map-jr/map-jr-gl/maplibre-compat`: `on` with a function that the map has already does not add it again, and `once`
+  listeners run after those of `on`. A listener for a layer is still added for each call. `addLayer` keeps a copy, so a
+  later change of your object changes nothing: call `setPaintProperty` or another method ([#5522]).
+- `@map-jr/map-jr-gl/maplibre-compat`: a side that `padding` leaves out keeps its value, where it became 0. Pass all
+  four sides to reset them. `animate: false` moves the camera at once in each camera method, and an `offset` without a
+  `center` keeps the place at that offset where it is ([#5522]).
+- `@map-jr/map-jr-gl/maplibre-compat`: a double tap that zooms fires `click` and no `dblclick`. Turn off
+  `doubleClickZoom` to get `dblclick` ([#5527]). In `touchend`, `points` and `lngLats` have only the finger that was
+  lifted, and `originalEvent` of the touch events has the lists of a `TouchEvent` ([#5469]).
+- `@map-jr/map-jr-gl/maplibre-compat`: the text in the map has a line height of 20 pixels, where it had 15.6, so a popup
+  is higher. Set `line-height` for `.maplibregl-popup-content` to change it ([#5469]). The content of a popup is
+  directly in `.maplibregl-popup-content`: remove the additional `div` from your selectors. `maxWidth` is the width of
+  the whole popup, so 240 pixels in place of 276 by default ([#5522]).
+- `@map-jr/map-jr-gl/maplibre-compat`: when the user denies the location, only the `GeolocateControl` fires `error`, and
+  not the map. Listen to the control ([#5469]).
+- `@map-jr/map-jr-gl/maplibre-compat`: `addSource` fires `sourcedataloading` in place of `styledataloading` ([#5460]).
+  `setStyle` with a style object replaces the sources and the layers during the call, so `getSource` and `getLayer` see
+  the new style at once ([#5474]).
+- `@map-jr/map-jr-gl/maplibre-compat`: when neither an option nor a call has set the camera and the first style has
+  none, `setStyle` moves the map to the camera of the new style. Set `center` and `zoom` in `new Map()` to keep the view
+  ([#5553]).
+- `@map-jr/map-jr-gl/maplibre-compat`: with `vertical-perspective` from zoom 10, `getProjectionData` of a custom layer
+  gives a matrix that starts from a point of the tile, as in MapLibre GL JS. Set the uniforms `u_projection_tile_origin`
+  and `u_projection_tile_origin_position` from its new fields `tileOrigin` and `tileOriginPosition`, or the layer is
+  drawn at a wrong place ([#5364]).
+- `@map-jr/map-jr-gl/maplibre-compat`: `setData` with a URL that does not load fires `error` with the `sourceId`, and
+  its promise no longer rejects. Listen to `error` in place of a `catch` ([#5522]).
+- `@map-jr/map-jr-gl/server`: `renderToSVG` writes `xlink:href` in place of `href`, so that Inkscape 1.2 shows the roads
+  and the icons. Change code that searches the SVG for ` href=`. `tiles` of a render also has the tiles of raster and
+  elevation sources, so `@map-jr/map-jr-gl/nuxt` with `preload` writes links for them too ([#5527]).
+
+### New
+
+- `@map-jr/map-jr-gl`: `pixelRatio` sets how many canvas pixels the map draws for each CSS pixel, for example 3.125 to
+  print at 300 dpi. It is also a prop in Vue and React, and the attribute `pixel-ratio` of `<map-jr>` ([#5530]).
+- `@map-jr/map-jr-gl/element`: `<map-jr-marker>` and `<map-jr-popup>` put markers and popups into the HTML of
+  `<map-jr>`. A child with `slot="fallback"` shows only when the browser cannot draw the map ([#5474]). See
+  [Markers and popups](docs/reference/element.md).
+- `@map-jr/map-jr-gl`: `getAttributions()` returns the credits of the map as HTML, for example to show them next to an
+  image of `toBlob` ([#5469]). See [`getAttributions`](docs/reference/map.md#getattributions).
+- `@map-jr/map-jr-gl`: an `overlay`, and `MapOverlay` of Vue and React, stay on a live point with `lngLat: {source, id}`
+  ([#5469]).
+- `@map-jr/map-jr-gl`: `before: {type: 'symbol'}` places a layer below the first symbol layer of any style ([#5469]).
+- `@map-jr/map-jr-gl`: `moveTo` takes an `easing`: `'linear'`, `'ease'`, `'ease-out'` or a function ([#5508]).
+- `@map-jr/map-jr-gl`: `state.firstViewZoom` has the zoom at which the map matches the image from the server ([#5420]).
+- `@map-jr/map-jr-gl`, types: `style` takes an imported JSON file, a misspelled property or operator does not compile,
+  and `plugin()` takes a control that is typed for `maplibre-gl` ([#5433]). `onError` gets a `MapError` with `status`
+  and `url` ([#5442]).
+- `@map-jr/map-jr-gl/maplibre-compat`: the camera events of a gesture have `originalEvent`, `scrollZoom` and
+  `touchZoomRotate` have the methods for the zoom rates, and a queried feature has `toJSON()` ([#5522]). `MapOptions`
+  has `strict`, and four more types of the style specification are exported ([#5469]).
+- The development build names a misspelled operator and the right one, and says how to add a custom layer ([#5437]).
+- The docs have new pages for [a story map](docs/examples/story.md), [printing a map](docs/examples/print.md), [a
+  national grid](docs/examples/national-grid.md) ([#5508]), [a filter with a slider](docs/examples/filter-slider.md) and
+  [a three.js model](docs/examples/three.md) ([#5469]).
+
+### Fixed
+
+- Both entries, buildings: walls close to the camera of a tilted map are no longer cut off ([#5522], [#5553]). With
+  `vertical-perspective`, buildings are drawn from zoom 16 too ([#5299]). A building with a data-driven opacity of 0 no
+  longer hides others ([#5295]), and one whose base is above its height has walls ([#5308]). A height that depends on
+  the zoom and a property changes with each zoom, and a pattern starts where it does in MapLibre GL JS ([#5474]).
+- Both entries, lines and circles: `line-offset` keeps sharp corners and even dashes ([#5310]). A large offset draws no
+  bars at the edges of tiles, and a gradient with dashes draws the whole ring ([#5474]). `circle-sort-key` orders the
+  circles of all tiles ([#5522]). The edge of a circle is sharp on screens with a high pixel ratio ([#5553]).
+- Both entries, images: an image source keeps its old picture until the new one has loaded ([#5474]), and its corners
+  move together with their handle ([#5508]). `patch({images})` keeps the old icon until the new one is there ([#5529]).
+- Both entries, sky, light and hillshade: the fog on 3D terrain is that of MapLibre GL JS 6.23, also on the globe
+  ([#5309]). A light color with alpha is darker ([#5308]), and a hillshade has no pale lines at the edges of its tiles
+  ([#5508]).
+- Both entries, the globe: layers with a `minzoom` are drawn from that zoom, where they were missing for a zoom level or
+  more. The tiles of some styles are larger for this, by up to 76% for OpenFreeMap Liberty at zoom 5 ([#5508]). Fills
+  have no gaps between tiles, a very large map has no missing ground, and both sides of the antimeridian are drawn
+  ([#5474]). A line with `heightMode` on the far side is hidden ([#5469]).
+- Both entries, 3D terrain: the ground close to the camera is drawn at a high pitch, `moveTo` in each frame and `follow`
+  stay above the ground, and `idle` waits for new data ([#5469]). Circles return to their place when the terrain is
+  removed ([#5458]). Ground below sea level is drawn at a high zoom with `vertical-perspective` ([#5474]).
+- Both entries, labels: a label whose size depends on the zoom takes the space that it takes in MapLibre GL JS, so some
+  maps show fewer labels ([#5474]). Symbols that turn with a tilted map have the right angle, `cooperative` overlap
+  hides a symbol where it has to, and the text of a point that `setData` moves has its full strength ([#5522]). Labels
+  along lines on tiles past the `maxzoom` of their source collide correctly ([#5529]). `text-rotate` turns text along a
+  line, rows of text along a line lie on a tilted ground, and `icon-text-fit` follows MapLibre GL JS for a feature
+  without text ([#5553]).
+- Both entries, the camera: a change of `padding` or `centerElevation` no longer stops a movement ([#5469]).
+  `dragPan.disable()` during a drag no longer moves the map at the release ([#5474], [#5527]), and `preventDefault()` on
+  `mousedown` or `touchstart` keeps the `click` ([#5474]). Shift with plus or minus zooms two levels ([#5469]).
+- Both entries, events: camera events fire again after the first marker or popup of a map ([#5459]). In
+  `@map-jr/map-jr-gl`, `once('idle')` waits for a new feature state, image or size ([#5469]), and `once('moveend')`
+  resolves after a movement that changes nothing ([#5508]).
+- Both entries, data: new GeoJSON data stays when a change of the style follows at once ([#5440]). A URL that does not
+  load no longer keeps the map from `idle` ([#5522]). `updateData` with one id twice in `add` keeps the last feature
+  ([#5553]). Failed tiles are requested again when the browser is online ([#5474]).
+- Both entries, queries: a raised circle or line of a source with `heightMode` is found where it is drawn ([#5474]), and
+  so are features on the globe. One tile that cannot be read no longer rejects a query ([#5522]).
+- `@map-jr/map-jr-gl/maplibre-compat`: `addSprite` and `setSprite` keep the other sprites ([#5400], [#5474]), and
+  `moveLayer` with an unknown `beforeId` keeps the layer ([#5553]). `GeolocateControl` shows the dot and the accuracy
+  circle by default ([#5469]). Buttons of plugins keep their icon ([#5460]). `setMinZoom` and `setMaxPitch` move the
+  camera during the call ([#5522]).
+- `@map-jr/map-jr-gl/maplibre-compat`, plugins: listeners on `getCanvas()` stay when the first marker replaces the
+  canvas, and controls that your code puts into a corner have the style of a control ([#5469]). deck.gl with
+  `interleaved: true` draws on the globe ([#5508]), a three.js layer with shadows no longer hides the buildings
+  ([#5474]), and `maplibre-react-components` works ([#5522]).
+- `@map-jr/map-jr-gl/vue`, `@map-jr/map-jr-gl/react` and `@map-jr/map-jr-gl/nuxt`: a map from the server has its size
+  under a Content Security Policy that blocks style attributes ([#5377], [#5430], [#5529]). The `trail` of a live point
+  that arrives before the map starts is drawn, and `nuxt typecheck` knows `#map-jr-gl/rasteriser` ([#5469]).
+- `@map-jr/map-jr-gl/element`: `hidden` hides the map, and `<map-jr>` works in a shadow root and in a paragraph
+  ([#5474]).
+- `@map-jr/map-jr-gl/server`: the image has the fog of the ground, corners at the start of a polygon outline and correct
+  halos ([#5469]), and lines that cross themselves are filled as on the map ([#5508]).
+- Both entries, pages and printing: a map is in the printed page, the credits do not cover the controls ([#5508]), and a
+  page reset such as `div {padding: 0}` does not move the controls ([#5469]). The loading grid shows after 250 ms at
+  rest, so it no longer flashes ([#5508]).
+- Both entries, speed: a hover that changes a feature state is drawn in half the time, 118 ms in place of 235 in one
+  test without a GPU ([#5527]). New GeoJSON data draws one frame and not two ([#5508], [#5529]). `querySource` and
+  `queryElevation` share the directories of a PMTiles archive, where each call read them again ([#5527]). A tile with
+  very many labels of polygons takes longer to build: 29 to 32 ms for 2,250 buildings in one test, where it took 13 to
+  14 ([#5553]).
+- Both entries, memory: a removed map gives its memory back. After 100 maps, one after another, Safari on an iPhone 12
+  mini has 401 to 459 MB in place of 852 ([#5553]). A map with buttons in its controls ([#5401]) and a removed map of
+  the compat entry ([#5474]) are freed. In one test in Chromium, a page with a map at rest that draws in a worker has
+  about 145 MB in place of 250. The next map of that page is ready 300 to 400 ms later ([#5553]).
+- Both entries, size: the fixes make the download larger. A map downloads 196.8 KB, where it downloaded 187.0 KB, and
+  211.4 KB in place of 196.8 KB with `@map-jr/map-jr-gl/maplibre-compat`. The engine for rendering on the main thread is
+  123.7 KB, where it was 116.0 KB ([#5553]).
+
+[#5295]: https://github.com/map-jr/map-jr-gl/pull/5295
+[#5299]: https://github.com/map-jr/map-jr-gl/pull/5299
+[#5303]: https://github.com/map-jr/map-jr-gl/pull/5303
+[#5308]: https://github.com/map-jr/map-jr-gl/pull/5308
+[#5309]: https://github.com/map-jr/map-jr-gl/pull/5309
+[#5310]: https://github.com/map-jr/map-jr-gl/pull/5310
+[#5364]: https://github.com/map-jr/map-jr-gl/pull/5364
+[#5366]: https://github.com/map-jr/map-jr-gl/pull/5366
+[#5377]: https://github.com/map-jr/map-jr-gl/pull/5377
+[#5400]: https://github.com/map-jr/map-jr-gl/pull/5400
+[#5401]: https://github.com/map-jr/map-jr-gl/pull/5401
+[#5402]: https://github.com/map-jr/map-jr-gl/pull/5402
+[#5420]: https://github.com/map-jr/map-jr-gl/pull/5420
+[#5430]: https://github.com/map-jr/map-jr-gl/pull/5430
+[#5433]: https://github.com/map-jr/map-jr-gl/pull/5433
+[#5434]: https://github.com/map-jr/map-jr-gl/pull/5434
+[#5437]: https://github.com/map-jr/map-jr-gl/pull/5437
+[#5438]: https://github.com/map-jr/map-jr-gl/pull/5438
+[#5440]: https://github.com/map-jr/map-jr-gl/pull/5440
+[#5442]: https://github.com/map-jr/map-jr-gl/pull/5442
+[#5458]: https://github.com/map-jr/map-jr-gl/pull/5458
+[#5459]: https://github.com/map-jr/map-jr-gl/pull/5459
+[#5460]: https://github.com/map-jr/map-jr-gl/pull/5460
+[#5469]: https://github.com/map-jr/map-jr-gl/pull/5469
+[#5474]: https://github.com/map-jr/map-jr-gl/pull/5474
+[#5508]: https://github.com/map-jr/map-jr-gl/pull/5508
+[#5522]: https://github.com/map-jr/map-jr-gl/pull/5522
+[#5527]: https://github.com/map-jr/map-jr-gl/pull/5527
+[#5529]: https://github.com/map-jr/map-jr-gl/pull/5529
+[#5530]: https://github.com/map-jr/map-jr-gl/pull/5530
+[#5553]: https://github.com/map-jr/map-jr-gl/pull/5553
+
 ## 0.17.0 (2026-12-25)
 
 This entry covers the changes after 0.16.0 (the tag `v0.16.0`). MapLibre GL JS 6.23.1 is now the version that the
