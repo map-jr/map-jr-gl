@@ -336,4 +336,19 @@ export default async function besideMapLibre({page, mode}) {
         });
         check(`[${mode}] maplibre-compat: setMaxZoom() below the smallest zoom and setMinZoom() above the largest throw (#5321)`, same(r, r.maplibre[0] === 'setMaxZoom,1,true,2,6'), JSON.stringify(r));
     }
+
+    // #5321: a new largest zoom during an animation limits its end.
+    {
+        const r = await beside(page, mode, async ({ready, wait}) => {
+            const m = await ready(), out = [];
+            for (const move of [() => m.zoomTo(8, {duration: 600}), () => m.flyTo({center: [5, 5], zoom: 8, duration: 600}), () => m.zoomTo(1, {duration: 600})]) {
+                m.setMinZoom(null); m.setMaxZoom(null); m.jumpTo({center: [0, 0], zoom: 4});
+                const end = new Promise(r => m.once('moveend', r));
+                move(); await wait(100); m.setMaxZoom(5); m.setMinZoom(3); await end;
+                out.push(m.getZoom());
+            }
+            return out;
+        });
+        check(`[${mode}] maplibre-compat: setMaxZoom() and setMinZoom() during an animation limit its end (#5321)`, same(r, r.maplibre.join() === '5,5,3'), JSON.stringify(r));
+    }
 }
