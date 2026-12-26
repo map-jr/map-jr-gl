@@ -1351,10 +1351,14 @@ export class Engine {
         }
     }
 
-    /** Starts to build the tiles of a source that the last frame drew from its new data. Returns whether one is being built, which asks for a frame at its end. */
+    /** While `buildNow` runs: how many builds for a change of feature state it has started (see `rebuildState`). */
+    private stateBuilds?: {n: number};
+    /** Starts to build the tiles of a source that the last frame drew from its new data or feature state. Returns whether one is being built, which asks for a frame at its end. */
     private buildNow(source: string) {
         let some = false;
+        this.stateBuilds = {n: 0};
         for (const [key, t] of this.tiles) if (key.startsWith(source + '|') && t.state === 'ok' && t.used >= this.frameNo - 1) { this.renew(source, key.slice(source.length + 1), t); some ||= !!t.rebuilding; }
+        this.stateBuilds = undefined;
         // (The page hears that the source loads, as from a frame, so that the frame with the new tiles tells it that the source has loaded.)
         const v = some && (this.versions[source] ?? 0);
         if (v !== false && this.sourceLoaded.get(source) !== v * 2) { this.sourceLoaded.set(source, v * 2); this.emit({type: 'source', source, loaded: false, v}); }
@@ -1801,6 +1805,8 @@ export class Engine {
                     if (c.replace || keys.length > STATE_LOG) log.keys = []; else log.keys = [...log.keys, ...keys].slice(-STATE_LOG);
                     log.count += c.replace ? keys.length + STATE_LOG + 1 : keys.length;
                     for (const [key, t] of this.tiles) if (key.startsWith(c.source + '|')) { if (partial) t.stateStale = true; else t.stale = true; t.rev = ++this.tilesVersion; }
+                    // (As for `setData`: the frame comes when a tile with the new state is there, and not one of the old picture before it.)
+                    if (this.buildNow(c.source)) return;
                 }
                 break;
             case 'queryRendered':
@@ -2537,13 +2543,16 @@ export class Engine {
         const layers = part ? [...new Set([...part, ...read])] : read;
         const first = log.count - log.keys.length, seen = t.stateSeen, upTo = log.count;
         const backend = this.backends[t.backend ?? this.nextBackend++ % this.backends.length];
+        // (The builds that one change of feature state starts share one frame, which comes after the last of them.)
+        const builds = this.stateBuilds ?? {n: 0}, done = () => { if (!--builds.n) this.repaint(); };
+        builds.n++;
         t.stateStale = false;
         t.part = undefined;
         t.rebuilding = true;
         this.tapTile(key, 'rebuild');
         backend.load({...this.build(this.nextReq++, source, id, t, true), again: true, state: {layers, changed: !part && seen !== undefined && seen >= first ? log.keys.slice(seen - first) : undefined}}).then(tile => {
             t.rebuilding = false;
-            if (this.tiles.get(key) !== t || !t.gl) return;
+            if (this.tiles.get(key) !== t || !t.gl) return done();
             t.stateSeen = upTo;
             if (part && !t.stale) t.rules = rules;
             // (A tile that became stale meanwhile, with new data or another style, is built in full: its old buffers are
@@ -2556,15 +2565,15 @@ export class Engine {
                 t.rev = ++this.tilesVersion;
             }
             // (The labels of the tile are those that it had: a frame draws the new buffers, and nothing is placed again.)
-            this.repaint();
+            done();
         }, () => {
             t.rebuilding = false;
             // The build failed (the worker has the bytes of the tile no more, and the request for them failed): the tile
             // is built in full, which reports its failure as any build of a tile does.
-            if (this.tiles.get(key) !== t) return;
+            if (this.tiles.get(key) !== t) return done();
             t.stateSeen = undefined;
             t.stale = true;
-            this.repaint();
+            done();
         });
     }
 

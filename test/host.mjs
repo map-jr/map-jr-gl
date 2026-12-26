@@ -14065,7 +14065,7 @@ for (const renderer of ['worker', 'main']) {
 // New data of a GeoJSON source (`setData`, and `update()` with a new style object that differs only in the data) draws one
 // frame, when its tile is there, and loads no style (#5384). A frame that drew the old picture again came
 // before it, and where the frames came more than 100 ms apart, a repeat came after it, so a slow drag that sets data drew
-// up to four frames for each move. (WebKit keeps the repeat, #429.) The view is inside one tile. (The first
+// up to four frames for each move. `setFeatureState` has the same rule. (WebKit keeps the repeat, #429.) The view is inside one tile. (The first
 // call can draw a second frame, and so can a slow page: the check counts the frames of 8 calls, which were 16 or more.)
 for (const renderer of ['worker', 'main']) {
     const page = await browser.newPage({viewport: {width: 400, height: 300}});
@@ -14074,11 +14074,11 @@ for (const renderer of ['worker', 'main']) {
         const r = await page.evaluate(async renderer => {
             const lib = await import('/dist/map-jr-gl.js'), wait = ms => new Promise(r => setTimeout(r, ms));
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px'}));
-            const data = n => ({type: 'FeatureCollection', features: [{type: 'Feature', properties: {n}, geometry: {type: 'Point', coordinates: [11 + n / 10, 11]}}]});
-            const spec = n => ({style: {version: 8, sources: {p: {type: 'geojson', data: data(n)}}, layers: [{id: 'p', type: 'circle', source: 'p', paint: {'circle-radius': 9}}]}, initialView: {center: [11.25, 11.2], zoom: 4}, renderer, attribution: false});
+            const data = n => ({type: 'FeatureCollection', features: [{type: 'Feature', id: 1, properties: {n}, geometry: {type: 'Point', coordinates: [11 + n / 10, 11]}}]});
+            const spec = n => ({style: {version: 8, sources: {p: {type: 'geojson', data: data(n)}}, layers: [{id: 'p', type: 'circle', source: 'p', paint: {'circle-radius': ['case', ['boolean', ['feature-state', 'on'], false], 12, 9]}}]}, initialView: {center: [11.25, 11.2], zoom: 4}, renderer, attribution: false});
             const map = lib.createMap(el, spec(0));
             await map.once('idle'); await wait(1000);
-            const renders = [], found = [], updated = [];
+            const renders = [], found = [], updated = [], states = [];
             let n = 0, styles = 0;
             map.listen('render', () => n++); map.listen('style.load', () => styles++);
             for (let i = 1; i <= 16; i++) {
@@ -14090,10 +14090,22 @@ for (const renderer of ['worker', 'main']) {
                 (i > 8 ? updated : renders).push(n);
                 found.push((await map.queryFeatures())[0]?.properties.n);
             }
+            // (Four tiles are in this view, and one has the feature: the builds of the four share one frame.)
+            map._map.jumpTo({center: [0, 0]});
+            await map.once('idle'); await wait(500);
+            for (let i = 1; i <= 8; i++) {
+                n = 0;
+                const idle = map.once('idle');
+                map._map.setFeatureState({source: 'p', id: 1}, {on: i % 2 === 1});
+                await idle;
+                await wait(150);
+                states.push(n);
+            }
             map.destroy();
-            return {renders, updated, styles, found};
+            return {renders, updated, states, styles, found};
         }, renderer);
         check(`[${renderer}] update() with new data in the GeoJSON source of the style draws one frame and loads no style (#5384)`, r.updated.every(n => n >= 1) && r.updated.reduce((a, b) => a + b) <= (browserName === 'webkit' ? 24 : 12) && r.styles === 0, JSON.stringify(r));
+        check(`[${renderer}] setFeatureState that a layer reads draws one frame for all its tiles`, r.states.every(n => n >= 1) && r.states.reduce((a, b) => a + b) <= (browserName === 'webkit' ? 24 : 12), JSON.stringify(r));
         check(`[${renderer}] setData of a GeoJSON source draws one frame (#5384)`, r.renders.every(n => n >= 1) && r.renders.reduce((a, b) => a + b) <= (browserName === 'webkit' ? 24 : 12) && r.found.join() === Array.from({length: 16}, (_, i) => i + 1).join(), JSON.stringify(r));
     } catch (e) { check(`[${renderer}] the frames for new data were counted (#5384)`, false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }
