@@ -477,6 +477,74 @@ A coordinator does not run `pnpm status` after a batch and opens no pull request
    `remote-control-*`) when their commit is merged; remove only the `agent-*` worktrees of your workers unless you know
    that no session uses the others.
 
+## Turbo mode
+
+Turbo mode is a run of one day or one night that finds and fixes as many faults as possible, with many workers and
+large combined pull requests. The owner starts it with the words "turbo mode" and gives an end time. The first run, on
+2026-12-25 and 26, merged 201 issues in seven pull requests (#5461, #5469, #5474, #5508, #5522, #5527, #5529).
+
+**What the owner allows with it.** Turbo mode is an exception to "A pull request has one concern" and to the limit of
+four small fixes in `CLAUDE.md`, until the end time only. Every other rule stays: what needs the owner, no worse line of
+a render test, no higher limit, no release. Ask at the start, in one call of the question tool, and write the answers
+into #2255:
+
+- the end time, the time after which no new work starts (about three hours before it), and the hours without questions;
+- how many cloud machines may run at once (16 in the first run, one worker on each);
+- the focus (in the first run: rendering faults and compatibility with MapLibre GL JS);
+- the decisions that are known to come: a limit that is nearly full, a changed default, issues with `needs: owner`.
+
+**Prevent permission prompts before the owner sleeps.** A message from a cloud coordinator to another session
+(`send_message`) can ask the owner each time, and so can the tools for the environment and for a computer. Try each tool
+that the night needs once while the owner is awake. At night, use only GitHub, `git` and agents inside your own session:
+
+- a cloud worker gets its complete task at the start, pushes its branch, and ends with its report. Read the report with
+  `list_events` (`kinds: ["result"]`, a small limit);
+- a session on the owner's Mac talks in the comments of one tracking issue (#5502). Each comment starts with "To the Mac
+  session" or "To the coordinator". Only the comments of the owner's account count;
+- new work, fixes after a review and reviews go to agents inside the session, at most three at once on four cores. More
+  of them make each suite take two to three times as long.
+
+**The cycle.** Each step runs while the one before it waits for CI:
+
+1. **Find.** Builders make complete apps as new users, with the public site and the published package only, and report
+   where they struggled. Searchers draw the same views with this library and MapLibre GL JS and compare pictures, events
+   and return values. Give each searcher the list of what earlier rounds covered, and let it search the issues first. The
+   last search of the first run took one hour and found 16 differences, one of them P1.
+2. **File** each finding that was reproduced as an issue at once, also when its fix starts in the same minute.
+3. **Bundle by area.** One worker gets the issues that touch the same files, on `bundle/<area>` from the newest combined
+   branch, with one commit and one test for each issue. It opens no pull request. It leaves out what takes more than
+   about 45 minutes, does not reproduce or needs a decision, and says so in its report. A searcher that has the scenes is
+   the best worker for what it found.
+4. **Combine** the bundles on `bundle/<date>-<letter>`. After each merge run `tsc`, the build, the unit tests, the size
+   check and `pnpm test:package`: two of the eight combinations failed only there. Read the line `OVER` of the size check
+   too, and not only the total. Keep an issue that needs the owner out of the combination, on a branch and in a pull
+   request of its own.
+5. **Review** each combination with one or two agents that have not seen the reasoning, with a list of ideas for each
+   part. They reproduce before they report and fix nothing. **Never skip this step.** In the first run the unit tests
+   and the suites passed, and the reviewers still found a build that failed with webpack, tiles that were requested again
+   for each highlight, a state that was not drawn with two sources of one URL, and a slower city on the M4.
+6. **Fix and review again.** The author fixes, or the reviewer that has the scripts. Then another agent looks at the
+   fixes: the second review of #5527 found a new P1 in the fix for the first.
+7. **Merge.** Give the pull request the labels `run: render`, `run: interact` and `run: host` while the review runs, so
+   that a failure shows before the queue. Then turn auto-merge on. A pass of the queue takes 40 to 50 minutes, and a
+   branch in the queue refuses a push: turn auto-merge off first.
+8. **Go on without waiting.** The next combination starts from the branch in the queue. After the squash, check that
+   `git diff <head of the pull request> origin/main` is empty, and then run `git merge -s ours origin/main` in the next
+   branch. When it is not empty, merge normally.
+
+**Devices.** Software WebGL shows no frame rate and no memory of Safari. Give the session on the Mac the build of each
+change of the frame, the memory or the touch input, with the steps and the two builds to compare. Its measurements found
+the slower frames of #5494 and the two things that `remove()` left in Safari (#5510).
+
+**Keep the owner informed.** Edit the line "State" of #2255 after each merge, and collect the decisions for the morning
+in one line there. Correct a sentence that was wrong as soon as you see it. Say what a worker reported only after you
+have read it.
+
+**The end.** Start nothing after the agreed time. When the owner is back, ask the open decisions in one call of the
+question tool. The last message has: what merged, with the number of issues for each pull request, what is still in the
+queue, what can break for an app, the checks by hand, and what nobody checked. Then remove the exception and the list of
+sessions from #2255, and archive the cloud sessions if the owner agrees.
+
 ## Traps of the shell and of `gh`
 
 - In cloud sessions GraphQL is blocked, so `gh issue list`, `gh issue view`, `gh pr list`, `gh pr view` and
