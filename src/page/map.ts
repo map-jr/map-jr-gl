@@ -733,7 +733,7 @@ export class Map {
         // the camera: with a zoom in the options and no center, the center is [0, 0], not that of the style.
         const sc = this.rawStyle;
         this.tr.proj = projectionOf(sc.projection?.type);
-        if (o.center === undefined && o.zoom === undefined && o.bearing === undefined && o.pitch === undefined && o.roll === undefined && !o.bounds) {
+        if (!this.cameraChanged && o.center === undefined && o.zoom === undefined && o.bearing === undefined && o.pitch === undefined && o.roll === undefined && !o.bounds) {
             this.tr.set(sc.center, sc.zoom, sc.bearing, sc.pitch, sc.roll as number | undefined);
             if (sc.center || sc.zoom !== undefined) this.fitStart(sc as MapOptions);
         }
@@ -746,7 +746,7 @@ export class Map {
         // poles: the camera of the options is set again now that the map knows its projection (as MapLibre waits for the
         // style before it constrains the camera).
         if ((this.tr.globe || !this.tr.proj.wraps) && !this.restarting && !o.bounds) {
-            const c = o.center === undefined && o.zoom === undefined && o.bearing === undefined && o.pitch === undefined && o.roll === undefined ? sc : o;
+            const c = !this.cameraChanged && o.center === undefined && o.zoom === undefined && o.bearing === undefined && o.pitch === undefined && o.roll === undefined ? sc : o;
             if (c.center !== undefined || c.zoom !== undefined) {
                 this.tr.set(c.center ?? [0, 0], c.zoom ?? 0, c.bearing ?? 0, c.pitch ?? 0, c.roll as number | undefined ?? 0);
                 this.fitStart(c as MapOptions);

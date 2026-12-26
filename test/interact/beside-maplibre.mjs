@@ -485,6 +485,28 @@ export default async function besideMapLibre({page, mode}) {
             same(r, r.maplibre.movedBack === '0,0,0,0,0,0' && r.maplibre.noChange === '30,20,3,30,40,0'), JSON.stringify(r));
     }
 
+    // #5552: a call before the first style keeps its camera, and the style gives none.
+    {
+        const r = await beside(page, mode, async ({ready, wait}) => {
+            const out = {}, layers = [{id: 'bg', type: 'background', paint: {'background-color': '#ccc'}}], empty = {version: 8, sources: {}, layers};
+            const second = {...empty, center: [30, 20], zoom: 3, bearing: 30, pitch: 40}, none = {center: undefined, zoom: undefined, style: empty};
+            const at = m => [m.getCenter().lng, m.getCenter().lat, m.getZoom(), m.getBearing(), m.getPitch(), m.getPadding().top].map(v => +v.toFixed(3) + 0).join();
+            const early = {
+                jumpTo: [{...none, style: second}, m => m.jumpTo({center: [1, 2]})], setPadding: [{...none, style: second}, m => m.setPadding({top: 20})],
+                back: [{...none, style: second}, m => { m.jumpTo({center: [1, 2]}); m.jumpTo({center: [0, 0]}); }],
+                setStyleJumpTo: [{...none, style: undefined}, m => { m.setStyle(second); m.jumpTo({center: [1, 2]}); }], setStyle: [{...none, style: undefined}, m => m.setStyle(second)],
+            };
+            for (const name in early) {
+                const m = await ready(...early[name]);
+                await wait(500);
+                out[name] = at(m);
+            }
+            return out;
+        });
+        check(`[${mode}] maplibre-compat: the first style gives no camera after a call that set it, as in MapLibre GL JS (#5552)`,
+            same(r, r.maplibre.jumpTo === '1,2,0,0,0,0' && r.maplibre.setStyle === '30,20,3,30,40,0'), JSON.stringify(r));
+    }
+
     // #5544: of two features with one id in `add` of updateData(), the last one counts.
     {
         const r = await beside(page, mode, async ({ready}) => {
