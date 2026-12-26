@@ -429,6 +429,23 @@ export default async function globe({page, mode, workerCan}) {
         }, mode);
         check(`[${mode}] the globe: queryRenderedFeatures of a rectangle finds the circles, lines and fills that are drawn in it and no other, and a point in a circle finds it near the horizon (#5501)`,
             Object.values(sight).every(r => r.drawn > 40 && !r.missed && !r.now && !r.wrong && r.beside === r.of), JSON.stringify(sight));
+        // #5566: on the globe, a query at a point finds the round end and the round corner of a line, at once on the page and from the tiles, and a flat end stays exact.
+        const capped = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+            for (const shape of ['round', 'flat']) {
+                const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 3, attributionControl: false, style: {version: 8, projection: {type: 'globe'}, sources: {l: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-8, 0], [8, 0], [8, 8]]}}}},
+                    layers: [{id: 'l', type: 'line', source: 'l', layout: shape === 'round' ? {'line-cap': 'round', 'line-join': 'round'} : {'line-join': 'bevel'}, paint: {'line-width': 30}}]}});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+                const end = m.project([-8, 0]), corner = m.project([8, 0]);
+                out[shape] = [];
+                for (const p of [[end.x + 4, end.y], [end.x - 10, end.y], [corner.x + 9, corner.y + 9], [end.x - 19, end.y]]) { const q = m.queryRenderedFeatures(p, {layers: ['l']}), now = q.length; out[shape].push(`${now}${(await q).length}`); }
+                m.remove();
+            }
+            el.remove();
+            return out;
+        }, mode);
+        check(`[${mode}] the globe: queryRenderedFeatures finds the round cap and the round join of a line, and a flat end is exact (#5566)`, capped.round.join() === '11,11,11,00' && capped.flat.join() === '11,00,00,00', JSON.stringify(capped));
         // While the projection is mixed with Mercator over many zooms, a query finds each circle at the place that `project` gives, and `unproject` gives the place back.
         const mixed = await page.evaluate(async renderer => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:800px;height:600px'})), features = [];

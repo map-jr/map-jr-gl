@@ -306,6 +306,87 @@ for (const renderer of renderers) {
                 }, what);
                 check(`[${renderer}] the first overlay: a change of ${what === 'layer' ? 'a layer' : 'an image'} that comes while the map moves to the main thread shows after about a second (#5380)`, one.gone && one.ms < 6000, JSON.stringify(one));
                 }
+                // The worker has not drawn all tiles of the view, because the first view or a new one loads: its picture goes after about a second, and
+                // the tiles that have arrived show while a slow one loads (#5561). One tile of three answers after 9 s, the others are red.
+                hold = 0;
+                await p.route('**/slow-5561/**', async r => { const [x, y] = new URL(r.request().url()).pathname.split('/').slice(-2).map(v => parseInt(v)); if ((x + y) % 3 === 0) await new Promise(f => setTimeout(f, 9000)); await r.fulfill({contentType: 'image/png', headers: {'cache-control': 'no-store'}, body: solidPNG(256, [255, 0, 0])}).catch(() => {}); });
+                for (const when of ['start', 'moveTo']) {
+                    const part = await p.evaluate(async when => {
+                        const lib = await import('/dist/map-jr-gl.dev.js'), el = document.getElementById('m5379'), wait = ms => new Promise(r => setTimeout(r, ms)), until = Date.now() + 15000;
+                        h5379.destroy();
+                        // (At zoom 1 the layer does not show, so the map asks for no tile.)
+                        const h = window.h5379 = lib.createMap(el, {style: {version: 8, sources: {r: {type: 'raster', minzoom: 3, tiles: [location.origin + '/slow-5561/{z}/{x}/{y}.png'], tileSize: 512}}, layers: [{id: 'w', type: 'background', paint: {'background-color': '#fff'}}, {id: 'r', type: 'raster', source: 'r', minzoom: 2.5, paint: {'raster-fade-duration': 0}}]},
+                            initialView: {center: [0, 0], zoom: when === 'start' ? 3 : 1}, attribution: false, loadingGrid: false});
+                        if (when === 'moveTo') { await h.once('idle'); h.moveTo({center: [0, 0], zoom: 3}); }
+                        // (The worker draws now, and it waits for the slow tile.)
+                        while (h._map.renderer !== 'worker' && Date.now() < until) await wait(10);
+                        await wait(500);
+                        const was = h._map.renderer;
+                        h.overlay(Object.assign(document.createElement('div'), {style: 'width:10px;height:10px'}), {lngLat: [0, 0]});
+                        while (el.querySelectorAll('canvas').length < 2 && Date.now() < until) await wait(5);
+                        const seen = el.querySelectorAll('canvas').length, t0 = performance.now();
+                        while (el.querySelectorAll('canvas').length > 1 && Date.now() < until) await wait(20);
+                        const covered = Math.round(performance.now() - t0);
+                        await wait(500);
+                        return {was, seen, covered, now: h._map.renderer, idle: h.state.get().idle};
+                    }, when);
+                    // (Four tiles meet at the center of the map, and 3/3/3 is the slow one.)
+                    const shot = PNG.sync.read(await p.screenshot()), at = (x, y) => [...shot.data.subarray((y * shot.width + x) * 4, (y * shot.width + x) * 4 + 3)].join();
+                    const colors = [at(200, 100), at(400, 100), at(200, 300), at(400, 300)];
+                    check(`[${renderer}] the first overlay while the tiles of ${when === 'start' ? 'the first view' : 'a new view'} load: the picture of the worker goes after about a second, and the tiles that are there show (#5561)`,
+                        part.was === 'worker' && part.seen === 2 && part.now === 'main' && part.covered < 5000 && !part.idle && colors.join(' ') === '255,255,255 255,0,0 255,0,0 255,0,0', JSON.stringify({...part, colors}));
+                }
+                await p.unroute('**/slow-5561/**');
+                // A new pixel ratio, scale factor or animation, 1.5 s after the move, shows at once while a tile takes 9 s, and an animation that runs shows after a second (#5561).
+                for (const what of ['pixelRatio', 'scaleFactor', 'animations', 'running']) {
+                    hold = 0;
+                    await p.evaluate(async what => {
+                        const lib = await import('/dist/map-jr-gl.dev.js'), el = document.getElementById('m5379');
+                        h5379.destroy();
+                        window.pulse5561 = {animations: [{layer: 'b', paint: {'background-opacity': [0.2, 1]}, duration: 400}]};
+                        const h = window.h5379 = lib.createMap(el, {style: {version: 8, sources: {r: {type: 'raster', tiles: [location.origin + '/slow-5380/change/{z}/{x}/{y}.png'], tileSize: 256}}, layers: [{id: 'r', type: 'raster', source: 'r'}, {id: 'b', type: 'background', paint: {'background-color': '#fff'}}]},
+                            initialView: {center: [4.9, 52.37], zoom: 13}, attribution: false, ...what === 'running' && window.pulse5561});
+                        await new Promise(r => h.state.subscribe(s => s.idle && s.loaded, i => i && r()));
+                    }, what);
+                    hold = 9000;
+                    const got = await p.evaluate(async what => {
+                        const h = h5379, el = document.getElementById('m5379'), before = el.querySelector('canvas'), wait = ms => new Promise(r => setTimeout(r, ms)), until = Date.now() + 15000, was = h.state.get().renderer;
+                        h.overlay(Object.assign(document.createElement('div'), {style: 'width:10px;height:10px'}), {lngLat: [4.9, 52.37]});
+                        while (el.querySelectorAll('canvas').length < 2 && Date.now() < until) await wait(5);
+                        if (what !== 'running') await wait(1500);
+                        const held = before.isConnected, t0 = performance.now();
+                        if (what !== 'running') h.patch({pixelRatio: {pixelRatio: 2}, scaleFactor: {scaleFactor: 1.5}, animations: window.pulse5561}[what]);
+                        while (before.isConnected && Date.now() < until) await wait(20);
+                        return {was, held, ms: Math.round(performance.now() - t0)};
+                    }, what);
+                    check(`[${renderer}] the first overlay: ${what === 'running' ? 'an animation that runs' : `a change of ${what} after it`} shows while a tile of the new engine is slow (#5561)`, got.was === 'worker' && got.held && got.ms < 5000, JSON.stringify(got));
+                }
+                // A jump just after the overlay, before or while the new engine starts: the picture of the old view goes after a second, and does not wait for
+                // a tile of 9 s. With a smaller container the picture stays for that second too, because the new engine has no tile yet (#5561).
+                for (const [what, after] of [['jump', 50], ['jump', 80], ['resize', 0]]) {
+                    hold = 0;
+                    await p.evaluate(async () => {
+                        const lib = await import('/dist/map-jr-gl.dev.js'), el = document.getElementById('m5379');
+                        h5379.destroy();
+                        const h = window.h5379 = lib.createMap(el, {style: {version: 8, sources: {r: {type: 'raster', tiles: [location.origin + '/slow-5380/jump/{z}/{x}/{y}.png'], tileSize: 256}}, layers: [{id: 'r', type: 'raster', source: 'r'}]},
+                            initialView: {center: [4.9, 52.37], zoom: 13}, attribution: false});
+                        await new Promise(r => h.state.subscribe(s => s.idle && s.loaded, i => i && r()));
+                    });
+                    hold = 9000;
+                    const got = await p.evaluate(async ([what, after]) => {
+                        const h = h5379, el = document.getElementById('m5379'), before = el.querySelector('canvas'), wait = ms => new Promise(r => setTimeout(r, ms)), until = Date.now() + 15000, was = h.state.get().renderer;
+                        h.overlay(Object.assign(document.createElement('div'), {style: 'width:10px;height:10px'}), {lngLat: [4.9, 52.37]});
+                        if (what === 'jump') setTimeout(() => h.moveTo({center: [30, 10], zoom: 9}), after);
+                        while (before.isConnected && el.querySelectorAll('canvas').length < 2 && Date.now() < until) await wait(1);
+                        const t0 = performance.now();
+                        if (what === 'resize') el.style.right = '100px';
+                        while (before.isConnected && Date.now() < until) await wait(5);
+                        el.style.right = '0';
+                        return {was, ms: Math.round(performance.now() - t0)};
+                    }, [what, after]);
+                    check(`[${renderer}] the first overlay: ${what === 'jump' ? `a jump ${after} ms after it shows` : 'the picture stays for about a second with a new size of the container, and goes'} while a tile is slow (#5561)`,
+                        got.was === 'worker' && got.ms < 5000 && (what === 'jump' || got.ms > 300), JSON.stringify(got));
+                }
             } finally { await p.close(); }
         }
 
@@ -14704,6 +14785,29 @@ for (const renderer of ['worker', 'main']) {
         check(`[${renderer}] setFeatureState that a layer reads draws one frame for all its tiles`, r.states.every(n => n >= 1) && r.states.reduce((a, b) => a + b) <= (browserName === 'webkit' ? 24 : 12), JSON.stringify(r));
         check(`[${renderer}] setData of a GeoJSON source draws one frame (#5384)`, r.renders.every(n => n >= 1) && r.renders.reduce((a, b) => a + b) <= (browserName === 'webkit' ? 24 : 12) && r.found.join() === Array.from({length: 16}, (_, i) => i + 1).join(), JSON.stringify(r));
     } catch (e) { check(`[${renderer}] the frames for new data were counted (#5384)`, false, String(e.message).split('\n')[0]); }
+    finally { await page.close(); }
+}
+// The style and `sources` have a source with one id: that of `sources` counts, also when a new style has other data in its own (#5562).
+{
+    const page = await browser.newPage({viewport: {width: 400, height: 300}});
+    try {
+        await page.goto(`${origin}/bench`);
+        const r = await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js'), wait = ms => new Promise(r => setTimeout(r, ms)), n = async () => { await wait(500); return (await map.queryFeatures({layers: ['p']})).map(f => f.properties.n).join(); };
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px'}));
+            const point = n => ({type: 'geojson', data: {type: 'Feature', properties: {n}, geometry: {type: 'Point', coordinates: [11, 11]}}});
+            const style = n => ({version: 8, sources: {p: point(n)}, layers: [{id: 'p', type: 'circle', source: 'p'}]});
+            const map = lib.createMap(el, {style: style(1), sources: {p: point(5)}, initialView: {center: [11, 11], zoom: 5}, attribution: false});
+            await map.once('idle');
+            const out = [await n()];
+            map.patch({style: style(9)}); out.push(await n());
+            map.patch({sources: null}); out.push(await n());
+            map.patch({style: style(10)}); out.push(await n());
+            map.destroy(); el.remove();
+            return out;
+        });
+        check('new data in a GeoJSON source of the style leaves the source of the same id in "sources" as it is (#5562)', r.join() === '5,5,9,10', JSON.stringify(r));
+    } catch (e) { check('the source of the same id in the style and in "sources" was compared (#5562)', false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }
 }
 // The worker renderer asks its engine each second for 5 s after the start whether it still draws (`ping`, for Safari;

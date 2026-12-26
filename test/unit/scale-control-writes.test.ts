@@ -18,8 +18,9 @@ function bar(options = {}) {
         project: (p: {lng: number; lat: number}) => { const [x, y] = tr.project(p.lng, p.lat); return {x, y}; },
         unproject: ([x, y]: [number, number]) => { const [lng, lat] = tr.unproject(x, y); return {lng, lat, distanceTo: (o: {lng: number; lat: number}) => 6371008.8 * Math.acos(Math.min(1, Math.sin(lat * R) * Math.sin(o.lat * R) + Math.cos(lat * R) * Math.cos(o.lat * R) * Math.cos((o.lng - lng) * R)))}; },
     };
-    const page = globalThis as {document?: unknown}, before = page.document;
+    const page = globalThis as {document?: unknown; requestAnimationFrame?: unknown}, before = page.document;
     page.document = {createElement: () => el};
+    page.requestAnimationFrame = () => 0;
     const control = new ScaleControl(options);
     try { control.onAdd(map as never); } finally { page.document = before; }
     return {control, tr, css, el, move: () => { writes = 0; for (const f of listeners) f(); return writes; }};

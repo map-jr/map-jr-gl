@@ -92,6 +92,7 @@ div:where(.map-jr-ctrl-attrib.map-jr-compact.map-jr-compact-show .map-jr-ctrl-at
 .map-jr-ctrl-group :where(.map-jr-ctrl-geolocate-active,.map-jr-ctrl-geolocate-background,.map-jr-ctrl-globe-enabled){color:#33b5e5}.map-jr-ctrl-group :where(.map-jr-ctrl-geolocate-active-error,.map-jr-ctrl-geolocate-background-error){color:#e54e33}
 :where(.map-jr-ctrl-scale){background:rgba(255,255,255,.75)}
 div:where(.map-jr-ctrl-scale){border:1.5px solid var(--map-control-color,#333);border-top:0;padding:0 5px;font-size:10px;line-height:1.3;box-sizing:border-box;white-space:nowrap}
+div:where(.map-jr-scale-inherit){line-height:inherit}
 ` +
 // The box of a popup and its close button, each then with the look of MapLibre GL JS for a popup of the compat entry: the same corners, padding, shadow
 // and font (it inherits the font of the container). Each has the specificity of one element: a rule of the page for the class wins, whenever its style sheet loads, and

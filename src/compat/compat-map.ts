@@ -1181,12 +1181,13 @@ export class Map extends CoreMap {
         // (A copy: the page can use its object again for the next layer, as with MapLibre GL JS, #5485. A custom layer has its own object already.)
         if (layer.type === 'custom') return super.addLayer(one, beforeId);
         // (Each field is read by its name: the layer can be an instance of a class with getters, or inherit fields.)
+        // (`metadata` and the fields of the application stay as they are: they can have functions, or refer to themselves, #5563.)
         const from: Record<string, unknown> = {...layer}, copy = (v: unknown) => { if (!v || typeof v !== 'object') return v; const o: Record<string, unknown> = {}; for (const k in v) o[k] = (v as typeof o)[k]; return o; };
         for (const k of ['id', 'type', 'source', 'source-layer', 'minzoom', 'maxzoom', 'filter', 'layout', 'paint', 'metadata']) {
             const v = (one as typeof from)[k] ?? (layer as unknown as typeof from)[k];
-            if (v !== undefined) from[k] = k === 'paint' || k === 'layout' ? copy(v) : v;
+            if (v !== undefined) from[k] = k === 'metadata' ? v : plain(k === 'paint' || k === 'layout' ? copy(v) : v);
         }
-        return super.addLayer(plain(from as {id: string}), beforeId);
+        return super.addLayer(from as {id: string}, beforeId);
     }
     /** As in MapLibre GL JS, a GeoJSON source without `buffer` keeps 128 pixels around each tile (the main entry keeps 16). */
     protected geojsonBuffer(): number | undefined { return 128; }

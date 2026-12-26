@@ -67,6 +67,8 @@ export interface QuerySet {
     layer: string; sourceLayer?: string; filter?: unknown; also?: unknown; radius: number;
     /** A line layer: the rings of a polygon are drawn as lines, so a feature of a polygon is found near its rings only. */
     ring?: boolean;
+    /** A line layer: its `layout`, for the shape of its ends and corners (see `sightTouches` of query-screen.ts). */
+    layout?: Record<string, unknown>;
     /**
      * `circle`: the layer draws circles at the vertices of a feature, so only the vertices are tested (MapLibre GL JS
      * `circleIntersection`). `fill`: a Point feature is never found. `fill` and `fill-extrusion`: a line is found in the

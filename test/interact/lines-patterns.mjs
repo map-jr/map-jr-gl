@@ -119,6 +119,33 @@ export default async function linesPatterns({page, mode, canWorker}) {
         check(`[${mode}] compat: a line with line-gradient and a constant line-pattern draws the pattern, of the sprite and added (#4918)`,
             r.sprite?.[1] > 200 && r.sprite[0] < 60 && r.added?.[2] > 200 && r.added[0] < 60 && r.step?.[2] > 200 && r.step[0] < 60, JSON.stringify(r));
     }
+    // #5567: a line with a line-color for each feature and a line-pattern that ends, or starts, at a zoom between two levels has its
+    // colors where it has no image, also in the far tiles of a tilted map, whose level is lower. The image takes no alpha of the color (#5538).
+    {
+        const r = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {}, data = new Uint8Array(16 * 16 * 4).map((_, i) => i % 4 % 2 ? 255 : 0);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:200px'}));
+            const line = (k, lng) => ({type: 'Feature', properties: {k}, geometry: {type: 'LineString', coordinates: [[lng, -40], [lng, 60]]}}), ends = ['step', ['zoom'], 'b', 6.2, ''], starts = ['step', ['zoom'], '', 6.2, 'b'];
+            for (const [key, pattern, zoom, pitch] of [['image', ends, 6.1, 0], ['color', ends, 6.4, 0], ['later', starts, 6.4, 0], ['far', ['step', ['zoom'], 'b', 6, ''], 6.4, 75]]) {
+                const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom, pitch, maxPitch: 85, style: {version: 8, sources: {l: {type: 'geojson', data: {type: 'FeatureCollection', features: [line(0, -0.5), line(1, 0.5)]}}}, layers: [
+                    {id: 'bg', type: 'background', paint: {'background-color': '#000'}},
+                    {id: 'l', type: 'line', source: 'l', paint: {'line-width': 24, 'line-pattern': pattern, 'line-color': ['match', ['get', 'k'], 0, '#f00', 'rgba(255, 0, 0, 0.4)']}}]}});
+                m.addImage('b', {width: 16, height: 16, data});
+                await new Promise(res => { m.once('idle', res); setTimeout(res, 10000); });
+                const cv = m.getCanvas(), c = Object.assign(document.createElement('canvas'), {width: cv.width, height: cv.height}).getContext('2d'), k = cv.width / 200;
+                await new Promise(res => { m.once('render', () => { c.drawImage(cv, 0, 0); res(); }); m.triggerRepaint(); setTimeout(res, 5000); });
+                // (The middle of each line at the center of the map, and with a pitch each pixel of the first line that is in view.)
+                const at = (lng, lat) => { const p = m.project([lng, lat]); return [...c.getImageData(Math.round(p.x * k), Math.round(p.y * k), 1, 1).data.slice(0, 3)]; };
+                out[key] = pitch ? {far: [2, 3, 4, 5, 6].map(lat => at(-0.5, lat)), y: m.project([-0.5, 6]).y} : [at(-0.5, 0), at(0.5, 0)];
+                m.remove();
+            }
+            el.remove();
+            return out;
+        }, mode);
+        const like = (p, ...c) => c.every((v, i) => Math.abs(p[i] - v) < 12);
+        check(`[${mode}] compat: a line with a color for each feature has its colors where its line-pattern has ended, and the image has no alpha of them (#5567)`,
+            [...r.image, ...r.later].every(p => like(p, 0, 255, 0)) && like(r.color[0], 255, 0, 0) && like(r.color[1], 102, 0, 0) && r.far.y > 0 && r.far.far.every(p => like(p, 255, 0, 0)), JSON.stringify(r));
+    }
     // #1949: with line-gap-width and line-blur, the inner edge of the gap fades as the outer edge does, as in MapLibre
     // GL JS. A gap of 10 px, a width of 6 px and a blur of 4 px fade the inner edge from 0.5 px to 5.5 px from the middle.
     if (mode === 'main') {
