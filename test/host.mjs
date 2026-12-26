@@ -11715,7 +11715,7 @@ for (const renderer of renderers) {
             m.update(spec('#0f0')); const image = shot(m, size); m.update(spec('#00f')); out.svg = green(await image);
             m.update(spec('#0f0')); await m.once('idle'); await wait(300);
             const scaled = shot(m, size); m.update(spec('#0f0', {scaleFactor: 3})); out.scale = green(await scaled);
-            out.none = await m.toBlob(null).then(b => b.type, e => e.message);
+            out.none = await (async () => (await m.toBlob(null)).type)().catch(e => e.message);
             end(m);
             // (`updateImage` of the compat entry sends the pixels at the end of the task.)
             const {Map} = await import('/dist/map-jr-gl-maplibre-compat.dev.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
