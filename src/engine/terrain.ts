@@ -6,7 +6,7 @@
 // every file (scripts/private-names.mjs).
 import {EXTENT, TILE_SIZE, aboveSeaLevel, clamp, demLevel, latFromMerc, lngFromMerc, touches, type HeightGrid, type TileID} from '../geo/geo.ts';
 import {EngineTransform as Transform} from '../geo/engine-transform.ts';
-import {SHADERS, VS_COMMON, type GLTile, type Scene, type TerrainTile} from './gl.ts';
+import {SHADERS, VS_COMMON, type DemRef, type GLTile, type Scene, type TerrainTile} from './gl.ts';
 import {renderItems, type RenderItem} from '../labels/placement.ts';
 import type {CompiledLayer} from '../style/style.ts';
 
@@ -152,6 +152,16 @@ export function placeCenter(this: any, tr: Transform, now: number, cameraAnimati
     if (waits) aboveSeaLevel(tr);
     else raiseCamera.call(this, tr, turning || following);
     return centreWaits;
+}
+
+/** The heights under a tile, for the GPU. (From the level that the mesh of the ground reads, see `demLevel`, so that circles, symbols and extrusions stand on the drawn surface.) */
+export function demUnder(this: any, id: TileID): DemRef | null {
+    const source = this.style.terrain?.source, src = source && this.style.sources[source];
+    const z = src ? demLevel(id, src) : id.z;
+    const n = 2 ** id.z, found = this.demTile((id.x + 0.5) / n, (id.y + 0.5) / n, z);
+    if (!found) return null;
+    const k = 2 ** (id.z - found.z), gl = found.t.gl!;
+    return {tex: gl.raw!, rect: [(id.x % k) / k, (id.y % k) / k, 1 / k, gl.rawSize!], unpack: gl.unpack!};
 }
 
 /** True if elevation data that touches a ground tile arrived after `version`. */

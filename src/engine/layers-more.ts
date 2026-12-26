@@ -486,3 +486,28 @@ export function drawSheet(this: any) {
     gl.drawArrays(gl.TRIANGLES, 0, 1536);
     gl.bindVertexArray(this.quad);
 }
+
+/**
+ * The heatmaps that are drawn after a layer above them, by the index of that layer (and an empty list at -1 - its index for each of them).
+ * MapLibre GL JS draws an opaque fill or background (one color, opacity 1, no pattern) in its opaque pass before
+ * the other layers, and a heatmap ignores the depth buffer there, so a heatmap is drawn over the opaque layers
+ * above it, up to the first fill extrusion or layer blend. The heatmap is drawn here after the last of them, in
+ * the same part of the labels (#3076). With 3D terrain MapLibre GL JS has no opaque pass.
+ */
+export function heatLate(s: Scene, shown: (L: CompiledLayer) => boolean): Map<number, CompiledLayer[]> | undefined {
+    let late: Map<number, CompiledLayer[]> | undefined;
+    s.layers.forEach((H, i) => {
+        if (H.type !== 'heatmap' || !shown(H)) return;
+        let last = -1;
+        for (let j = i + 1; j < s.layers.length; j++) {
+            const M = s.layers[j], p = M.p, z = s.tr.zoom;
+            if (M.type === 'fill-extrusion' || M.type === 'symbol' && shown(M) || p.layerBlend && p.layerBlend.eval(z) !== 'normal') break;
+            if (!shown(M) || M.type !== 'fill' && M.type !== 'background' || p.color.dd || p.opacity.dd || p.pattern.dd || p.pattern.eval(z) || (p.layerOpacity?.eval(z) ?? 1) < 1) continue;
+            if (p.color.eval(z)[3] === 1 && p.opacity.eval(z) === 1) last = j;
+        }
+        if (last < 0) return;
+        late ??= new Map();
+        late.set(-1 - i, []).set(last, [...late.get(last) ?? [], H]);
+    });
+    return late;
+}

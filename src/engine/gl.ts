@@ -2520,24 +2520,7 @@ export class GLRenderer {
         let above = 0, first = -1;
         s.layers.forEach((L, i) => { if (L.type === 'symbol' && shown(L)) { if (first < 0) first = i; if (s.live?.has(L.source!) || s.items.get(L.source!)?.some(it => it.tile.labels[L.id]?.length)) above = i + 1; } });
         if (first >= above) first = -1;
-        // MapLibre GL JS draws an opaque fill or background (one color, opacity 1, no pattern) in its opaque pass before
-        // the other layers, and a heatmap ignores the depth buffer there, so a heatmap is drawn over the opaque layers
-        // above it, up to the first fill extrusion or layer blend. The heatmap is drawn here after the last of them, in
-        // the same part of the labels (#3076). With 3D terrain MapLibre GL JS has no opaque pass.
-        this.heatLate = undefined;
-        if (!s.terrain) s.layers.forEach((H, i) => {
-            if (H.type !== 'heatmap' || !shown(H)) return;
-            let last = -1;
-            for (let j = i + 1; j < s.layers.length; j++) {
-                const M = s.layers[j], p = M.p, z = tr.zoom;
-                if (M.type === 'fill-extrusion' || M.type === 'symbol' && shown(M) || p.layerBlend && p.layerBlend.eval(z) !== 'normal') break;
-                if (!shown(M) || M.type !== 'fill' && M.type !== 'background' || p.color.dd || p.opacity.dd || p.pattern.dd || p.pattern.eval(z) || (p.layerOpacity?.eval(z) ?? 1) < 1) continue;
-                if (p.color.eval(z)[3] === 1 && p.opacity.eval(z) === 1) last = j;
-            }
-            if (last < 0) return;
-            const m = this.heatLate ??= new Map();
-            m.set(-1 - i, []).set(last, [...m.get(last) ?? [], H]);
-        });
+        this.heatLate = s.terrain ? undefined : s.layerCode?.heatLate(s, shown);
         // The paint values of each symbol layer that are the same for the whole layer, at the zoom of the map in this frame,
         // so that they transition as in MapLibre GL JS and a change needs no new tiles (#972). A value for each feature is in the tile.
         const at = (q: Prop) => q.dd ? undefined : q.eval(tr.zoom);

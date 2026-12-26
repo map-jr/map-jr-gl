@@ -6,7 +6,7 @@ import {VARIANT, variantName} from '../style/markers.ts';
 import {layerRules} from './rules.ts';
 import {EASINGS, compileLayer, compileLight, lightTransition, transition, type EasingName, type LayerAnimation, isGeometrySource, screenTranslate, mapTranslate, loadSprite, tileURL, promoteIds, geometrySeeds, mltSources, type CompiledLayer, type FontSource, type ResolvedStyle, type Sprite, type SpriteIcon} from '../style/style.ts';
 import {AtlasSpace} from './atlas-space.ts';
-import {GLRenderer, SPRITE_ATLAS, emptyTile, type DemRef, type GLTile, type Scene, type TerrainTile} from './gl.ts';
+import {GLRenderer, SPRITE_ATLAS, emptyTile, type GLTile, type Scene, type TerrainTile} from './gl.ts';
 import {boxAround, CollisionGrid, eastAngle, flatSize, FULL_CLIP, GROUND, liftOf, LineLists, moveLabel, padBy, perspective, placeLabels, placing, quadBox, waits, tooFar, renderItems, seenOf, type Placed, type Rejected, type RenderItem} from '../labels/placement.ts';
 import {BASELINE, EM, GlyphAtlas, codeRanges, type Shaped, type Shaper} from '../labels/text.ts';
 import {fetchWith, finalFailure, httpError, withTimeout, type Ask, type RequestAnswer, type RequestRules} from '../tiles/requests.ts';
@@ -941,18 +941,6 @@ export class Engine {
             }).catch(err => this.emit({type: 'error', message: String(err.message), source, ...failed(err)})).finally(() => { if (st.url === url) st.loading = false; this.invalidate(); });
         }
         return st;
-    }
-
-    /** The heights under a tile, for the GPU. */
-    private demRef = (id: TileID) => this.demUnder(id);
-    /** (From the level that the mesh of the ground reads, see `demLevel`, so that circles, symbols and extrusions stand on the drawn surface.) */
-    private demUnder(id: TileID): DemRef | null {
-        const source = this.style.terrain?.source, src = source && this.style.sources[source];
-        const z = src && this.terrainCode ? demLevel(id, src) : id.z;
-        const n = 2 ** id.z, found = this.demTile((id.x + 0.5) / n, (id.y + 0.5) / n, z);
-        if (!found) return null;
-        const k = 2 ** (id.z - found.z), gl = found.t.gl!;
-        return {tex: gl.raw!, rect: [(id.x % k) / k, (id.y % k) / k, 1 / k, gl.rawSize!], unpack: gl.unpack!};
     }
 
     /** Counts each change to the set of tiles and their state, so that work that depends on the tiles can be kept until it changes. */
@@ -3296,7 +3284,7 @@ export class Engine {
         const behind = hold || this.renderer.render({live, anim: this.anim, tr, layers: this.layers, items, labels, gridTiles, atlas: this.atlas, clock: clockAt, icon: this.pattern, light: this.light.p, sky, moving: settling, glide: settling || followed, globe: globeScene, layerCode: this.layerCode, plain: this.plain, spaceCode: this.spaceCode, skyCode: this.skyCode, skyWaits: this.skyWaits && skyLoads,
             // (Past the time limit and still unplaced: draw the ground flat, with its draped layers, rather than raise
             // terrain around a camera in the wrong place; #2589.)
-            terrain: ground ? {exaggeration: unplaced ? 0 : this.exaggeration, tiles: ground, dem: this.demRef, code: this.terrainCode!, noSkirt: this.noSkirt} : undefined});
+            terrain: ground ? {exaggeration: unplaced ? 0 : this.exaggeration, tiles: ground, dem: id => this.terrainCode!.demUnder.call(this, id), code: this.terrainCode!, noSkirt: this.noSkirt} : undefined});
 
         // (The grid of `loadingGrid` waits or fades in. The timer does not keep the map from `idle`, #4297.)
         if (!hold && this.renderer.gridNext < Infinity) this.wake(Date.now() + this.renderer.gridNext - performance.now());
