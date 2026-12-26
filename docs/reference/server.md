@@ -762,8 +762,8 @@ percentage of pixels that differ.
 | `sprites` | 10 | 10 | 10 | 0.0% |
 | `symbol` | 33 | 29 | 32 | 0.4% |
 | `terrain` | 31 | 6 | 18 | 3.9% |
-| `text` | 267 | 44 | 161 | 4.0% |
+| `text` | 267 | 44 | 162 | 4.0% |
 | `visibility` | 21 | 16 | 20 | 0.0% |
 | Other | 53 | 24 | 48 | 1.3% |
-| All | 1315 | 639 | 1094 | 1.1% |
+| All | 1315 | 639 | 1095 | 1.1% |
 <!-- server-areas:end -->
