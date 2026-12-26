@@ -50,7 +50,7 @@ export function statusBlock(f) {
     const near = of('MapLibre render tests, the same or near'), plugins = of('MapLibre plugins');
     return ['<!-- status:start -->',
         ...table(['', 'Map Jr. GL', `MapLibre GL JS ${f.speed?.maplibre ?? f.maplibre}`], rows, [1, 2]), '',
-        `Downloads are compressed with gzip. The components for Vue, React and Svelte add less than 5 KB.${f.speed ? ` The speed is the average of ${[...new Set(f.speed.rows.map(row => row.browser))].join(' and ')} on a Mac with an Apple M1.` : ''}`, '',
+        `Downloads are compressed with gzip. The components for Vue, React and Svelte add less than 6 KB.${f.speed ? ` The speed is the average of ${[...new Set(f.speed.rows.map(row => row.browser))].join(' and ')} on a Mac with an Apple M1.` : ''}`, '',
         ...near ? [`Map Jr. GL draws ${near} render tests of MapLibre GL JS the same or nearly the same.${plugins ? ` Of the browser tests with plugins for MapLibre GL JS, ${plugins} pass. See [Plugins that were run](docs/ecosystem.md#plugins-that-were-run) for the list.` : ''}`] : [],
         '<!-- status:end -->'].join('\n');
 }
