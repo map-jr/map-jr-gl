@@ -658,7 +658,7 @@ void main() {
     // Turns encoded elevation into slope (dz/dx, dz/dy), so shading can sample it smoothly (see `prepareSlopes`).
     demPrepare: [`layout(location=0) in vec2 a_pos;
 void main() { gl_Position = vec4(a_pos * 2.0 - 1.0, 0.0, 1.0); }`, `
-uniform sampler2D u_dem; uniform float u_zoom; uniform float u_world; uniform vec4 u_unpack; out vec4 o;
+uniform sampler2D u_dem; uniform float u_zoom; uniform float u_world; uniform vec4 u_unpack; uniform vec4 u_known; uniform vec4 u_corners; out vec4 o;
 float elev(ivec2 p) {
   vec4 c = texelFetch(u_dem, p, 0) * 255.0;
   c.a = -1.0;
@@ -666,7 +666,11 @@ float elev(ivec2 p) {
 }
 void main() {
   // (The image has a border of 2 pixels, and the slopes have one of 1 pixel, as in MapLibre GL JS.)
-  ivec2 p = ivec2(gl_FragCoord.xy) + 1;
+  // At an edge whose neighbor is not there, a pixel has the slope of the nearest one whose heights are all known. (With the height
+  // of the edge repeated, the slope there was half of what it is, a pale line. A picture of 3D terrain that is made before the neighbor
+  // arrives keeps these slopes: to make it again for each neighbor took a third of the time to load a view.)
+  ivec2 p = clamp(ivec2(gl_FragCoord.xy) + 1, ivec2(u_known.xy) + 1, ivec2(u_known.zw) - 1), e = clamp(p, ivec2(3), textureSize(u_dem, 0) - 4);
+  if (p.x != e.x && p.y != e.y && u_corners[(p.x < 3 ? 0 : 1) + (p.y < 3 ? 0 : 2)] == 0.0) p = e;
   float a = elev(p + ivec2(-1, -1)), b = elev(p + ivec2(0, -1)), c = elev(p + ivec2(1, -1));
   float d = elev(p + ivec2(-1, 0)), f = elev(p + ivec2(1, 0));
   float g = elev(p + ivec2(-1, 1)), h = elev(p + ivec2(0, 1)), i = elev(p + ivec2(1, 1));
@@ -884,6 +888,8 @@ const wallOcclusion = (L: CompiledLayer, zoom: number): [number, number] | null 
 const ICON_VERTEX = 7;
 /** The most draw calls of a circle layer with a `circle-sort-key` (see `circleOrder`). */
 const MAX_STEPS = 1024;
+/** Buildings whose walls can be this many meters apart and look like one to the depth buffer are drawn in two passes (see `coarse`). */
+const COARSE = 0.25;
 interface IconBuffers {
     src: IconBatch; vao: WebGLVertexArrayObject; vertices: WebGLBuffer; index: WebGLBuffer; bufs: WebGLBuffer[];
     /** How many indices are for images that were added at runtime, and how many for images of the sprite of the style. They are in that order. */
@@ -904,6 +910,7 @@ interface GLBuffers {
     /** A heatmap on a globe below zoom 6: each point is a grid of corners in sevenths (see `tessellate`). A fill that was cut for the globe: the count with the strip past the sides of its tile (see `GLBatch`). */ grid?: boolean | number;
     /** See `cellsOf` in tile.ts. */ cells?: Float32Array;
     /** See `runs` of a circle batch in tile.ts. */ runs?: number[];
+    /** See `TOPS` in tile.ts. */ tops?: Float32Array;
 }
 /**
  * A tile with nothing to draw. The batches, the labels and the icons of a tile are found by the id of their layer, which
@@ -914,8 +921,6 @@ export interface GLTile {
     /** Distinguishes this tile's contents from any other's, including an earlier build of the same tile. */
     uid?: number;
     labels: Record<string, LabelSrc[]>; batches: Record<string, GLBuffers>;
-    /** The height of the tallest building in meters. */
-    top?: number;
     /** The icons that are drawn from buffers of the tile, by layer (see `IconBatch`). */
     icons?: Record<string, IconBuffers>;
     /** The zoom that the sizes of the tile were found at (see `TileIR`). */
@@ -930,8 +935,8 @@ export interface GLTile {
     lat?: [number, number];
     /** Elevation tiles: the encoded heights as downloaded, their size in pixels and how to decode them. */
     raw?: WebGLTexture; rawSize?: number; unpack?: number[]; /** The elevation image is square, so neighbor tiles can fill its border (see `backfillDem`). */ square?: boolean;
-    /** Elevation tiles: the zoom of the tile and the size of `tex`, whose slopes `prepareSlopes` computes while `flat` is set. */
-    slopes?: [number, number, number]; flat?: boolean;
+    /** Elevation tiles: the zoom of the tile and the size of `tex`, whose slopes `prepareSlopes` computes. */
+    slopes?: [number, number, number]; /** 2: all slopes are to be computed, 1: only those at the edges. */ flat?: number; /** The first and the last column and row of `raw` with heights of this tile or of a neighbor (x0, y0, x1, y1), and 1 for each corner that a neighbor filled (top left, top right, and the bottom ones). */ known?: number[]; corners?: number[];
 }
 
 /** The part of an elevation tile that lies under some other tile. */
@@ -1423,7 +1428,7 @@ export class GLRenderer {
                 index(b.idx);
                 count = b.idx.length;
             }
-            sent.set(b, batches[id] = {wall, type: b.type, vao, count, indexType, color: !!b.color, opacity: b.type === 'fill' && !!b.opacity, scalar, stroke: b.type === 'circle' ? (b.stroke ? 1 : 0) | (b.sb ? 2 : 0) : b.type === 'extrusion' ? (b.roof ? 1 : 0) | (b.rs ? 2 : 0) : 0, bufs, edgeVao, edgeCount: b.type === 'fill' ? b.edges?.length : undefined, edge: b.type === 'fill' && !!b.edge, pats: b.pats, dash: b.dash, thin: b.type === 'line' && b.thin, cells: b.cells, runs: b.type === 'circle' ? b.runs : undefined, grid: b.type === 'fill' ? b.grid != null && b.idx.length : b.type === 'circle' && b.grid, lift: b.type === 'extrusion' && b.lift});
+            sent.set(b, batches[id] = {wall, type: b.type, vao, count, indexType, color: !!b.color, opacity: b.type === 'fill' && !!b.opacity, scalar, stroke: b.type === 'circle' ? (b.stroke ? 1 : 0) | (b.sb ? 2 : 0) : b.type === 'extrusion' ? (b.roof ? 1 : 0) | (b.rs ? 2 : 0) : 0, bufs, edgeVao, edgeCount: b.type === 'fill' ? b.edges?.length : undefined, edge: b.type === 'fill' && !!b.edge, pats: b.pats, dash: b.dash, thin: b.type === 'line' && b.thin, cells: b.cells, runs: b.type === 'circle' ? b.runs : undefined, tops: b.type === 'extrusion' ? b.tops : undefined, grid: b.type === 'fill' ? b.grid != null && b.idx.length : b.type === 'circle' && b.grid, lift: b.type === 'extrusion' && b.lift});
         }
         let icons: Record<string, IconBuffers> | undefined;
         for (const id in t.icons) {
@@ -1446,7 +1451,7 @@ export class GLRenderer {
             this.fillIcons(icons[id]);
         }
         gl.bindVertexArray(null);
-        return {uid: ++this.uids, labels: t.labels, batches, icons, z: t.z, cut: t.cut, top: Object.values(t.layers).reduce((a, b) => Math.max(a, (b as {top?: number}).top ?? 0), 0)};
+        return {uid: ++this.uids, labels: t.labels, batches, icons, z: t.z, cut: t.cut};
     }
 
     /** Finds an image by name when the icons of a tile are made. The engine sets it. */
@@ -1547,6 +1552,12 @@ export class GLRenderer {
         }
         this.circleOrders.set(L, {of, steps: order});
         return order;
+    }
+    /** The heights of the buildings of the layer `id` in the tile of `it`, for each of its batches (see `TOPS`). */
+    topsOf(it: RenderItem<GLTile>, id: string): Float32Array[] {
+        const out: Float32Array[] = [], key = patternKey(id, 1);
+        for (let k = 0, b; (b = nthBatch(it, id, key, k)); k++) if (b.tops) out.push(b.tops);
+        return out;
     }
     /** See `circleOrder`. */
     private circleOrders = new WeakMap<CompiledLayer, {of: string; steps: [number, [number, number]][] | null}>();
@@ -1666,7 +1677,7 @@ export class GLRenderer {
         if (dem) {
             const n = 2 ** id.z, P = this.proj, slopes = this.newTexture(), w = image.width + 2, h = image.height + 2;
             gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-            tile.slopes = [id.z, w, h]; tile.flat = true;
+            tile.slopes = [id.z, w, h]; tile.flat = 2; tile.known = [2, 2, w - 1, h - 1]; tile.corners = [0, 0, 0, 0];
             tile.unpack = demUnpack(encoding!);
             tile.raw = tex; tile.rawSize = image.width; tile.square = image.width === image.height;
             tile.tex = slopes;
@@ -1678,13 +1689,16 @@ export class GLRenderer {
 
     /**
      * Computes the slopes of the elevation tiles that the hillshade layers of the frame draw and that are new, or that got
-     * the edge of a neighbor (see `backfillDem`) since: once for each tile in a frame, before the frame draws anything.
+     * the edge of a neighbor (see `backfillDem`) since: once for each tile in a frame, before the frame draws anything. An
+     * edge changes the 2 pixels of the slopes along it, and only these are computed then: without a GPU, the slopes of all
+     * the pixels of a tile for each neighbor took a third of the time to load a view.
      */
     private prepareSlopes(s: Scene) {
         const gl = this.gl;
         for (const L of s.layers) if (L.type === 'hillshade' && L.visible) for (const items of [s.items, ...s.terrain?.tiles.map(t => t.items) ?? []]) for (const {tile: t} of items.get(L.source!) ?? []) {
             if (!t.flat) continue;
-            t.flat = false;
+            const all = t.flat > 1;
+            t.flat = 0;
             const {prog, u} = this.ready('demPrepare'), [z, w, h] = t.slopes!, P = this.proj;
             gl.useProgram(prog);
             gl.activeTexture(gl.TEXTURE0);
@@ -1699,8 +1713,11 @@ export class GLRenderer {
             // keeps the 25.2562 of MapLibre GL JS; another projection takes its own meters, as in MapLibre GL JS 6.)
             this.set(u.u_world, P.wraps ? 28.2562 : Math.log2(P.m(0)) + 3);
             this.setAll(u.u_unpack, t.unpack!);
+            this.setAll(u.u_known, t.known!); this.setAll(u.u_corners, t.corners!);
             gl.bindVertexArray(this.quad);
-            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+            if (!all) gl.enable(gl.SCISSOR_TEST);
+            for (const [x, y, dx, dy] of all ? [[0, 0, w, h]] : [[0, 0, 2, h], [w - 2, 0, 2, h], [0, 0, w, 2], [0, h - 2, w, 2]]) { gl.scissor(x, y, dx, dy); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }
+            gl.disable(gl.SCISSOR_TEST);
             gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         }
     }
@@ -1719,9 +1736,9 @@ export class GLRenderer {
         gl.bindTexture(gl.TEXTURE_2D, to.raw!);
         gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, x, y, x - dx * d, y - dy * d, dx ? 2 : d, dy ? 2 : d);
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        to.flat = true;
-        // (A picture of 3D terrain that shows the tile knows it by this number: it draws again.)
-        to.uid = ++this.uids;
+        to.flat ||= 1;
+        if (dx && dy) to.corners![(dx > 0 ? 1 : 0) + (dy > 0 ? 2 : 0)] = 1;
+        else to.known![(dx || dy) > 0 ? dx ? 2 : 3 : dx ? 0 : 1] = (dx || dy) > 0 ? d + 3 : 0;
     }
 
     /** Frees the buffers of a batch. */
@@ -2169,7 +2186,7 @@ export class GLRenderer {
             // (The walls of a layer have a program of their own, which gets the uniforms of the layer too.)
             let first = true, second = true;
             // Buildings are the one layer that needs depth sorting; everything else is painted back to front.
-            const extrude = L.type === 'fill-extrusion', pending: (() => void)[] = [], ao = wallOcclusion(L, zoom), hb = extrude ? [L.p.height, L.p.base].map(q => q.dd ? 0 : Math.max(0, q.eval(zoom))) : [];
+            const extrude = L.type === 'fill-extrusion', pending: (() => void)[] = [], coarse: (() => void)[] = [], ao = wallOcclusion(L, zoom), hb = extrude ? [L.p.height, L.p.base].map(q => q.dd ? 0 : Math.max(0, q.eval(zoom))) : [];
             // (The images of a line or an extrusion layer whose pattern does not depend on the feature, as a table of one; see `patTable`.)
             let patOne: string[] | undefined;
             let dashes: number[] | null | undefined;
@@ -2348,7 +2365,11 @@ export class GLRenderer {
                     gl.colorMask(false, false, false, false);
                     drawRanges(b, ranges);
                     gl.colorMask(true, true, true, true);
-                    pending.push(later(program, u, it, m, sh, names, b, ct, ranges, hb));
+                    const draw = later(program, u, it, m, sh, names, b, ct, ranges, hb);
+                    pending.push(draw);
+                    // (`w`: the farthest corner of the tile. 8 steps of the depth buffer are `8 * w * w / near / 2 ** 24` pixels there.)
+                    const near = tr.nearPlane(), w = near < tr.cameraDistance / 10 ? Infinity : Math.max(...[0, 1, 2, 3].map(c => tr.projectTile(it.id, (c & 1) * EXTENT, (c >> 1) * EXTENT)[2]));
+                    if (8 * w * w / near / 2 ** 24 > COARSE * tr.pixelsPerMetre) coarse.push(draw);
                 } else drawRanges(b, solid && this.globe!.center && b.grid ? [0, b.grid as number] : ranges);
             }
             if (L.type === 'fill' && L.p.antialias.eval(zoom) !== false) {
@@ -2381,11 +2402,12 @@ export class GLRenderer {
                 // places, and roofs and walls failed there and let the ground show through in blocks and stripes (#3738).
                 // Measured on an Apple M4 in WebKit, Chromium and Firefox: 1 step left stripes on walls in WebKit, 8 removed
                 // them, and 16 gave the same image as 8. MapLibre GL JS sets no offset here and shows the same blocks.
-                // (First without the offset when the near plane is close, which makes the steps larger: of two far walls that nearly touch,
+                // (The tiles where 8 steps are more than COARSE meters, and all tiles while the near plane is close, are drawn without the offset first: of two far walls that nearly touch,
                 // both were within 8 steps, and the first one drawn hid the nearer one, #5494. The pass with the offset draws the pixels that are still open in the stencil.)
                 gl.depthMask(false);
                 gl.enable(gl.POLYGON_OFFSET_FILL);
-                for (const pull of tr.nearPlane() < tr.cameraDistance / 10 ? [0, -8] : [-8]) { gl.polygonOffset(0, pull); for (const draw of pending) draw(); }
+                gl.polygonOffset(0, 0); for (const draw of coarse) draw();
+                gl.polygonOffset(0, -8); for (const draw of pending) draw();
                 gl.disable(gl.POLYGON_OFFSET_FILL);
                 gl.depthMask(true);
                 gl.disable(gl.STENCIL_TEST);

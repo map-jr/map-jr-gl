@@ -1605,8 +1605,9 @@ export class Map {
         const list = this.listeners[type];
         if (type === 'error' && data.error instanceof Error) withCode(data.error);
         if (type === 'error' && !list?.length) logError(data.error);
+        // The listeners of `once` come after the others, also those that one of the others has just added, as in MapLibre GL JS (#5484).
         // A listener that throws does not stop the listeners after it: its error is an `error` event.
-        const call = (extra?: object) => { if (list) for (const fn of [...list]) try { fn(Object.defineProperties({type, target: this}, {...Object.getOwnPropertyDescriptors(data), ...extra && Object.getOwnPropertyDescriptors(extra)})); } catch (error) { if (type === 'error') logError(error); else this.fire('error', {error}); } };
+        const call = (extra?: object) => { for (const once of [false, true]) for (const fn of [...(once ? this.listeners[type] : list) ?? []]) if (!!fn.of === once) try { fn(Object.defineProperties({type, target: this}, {...Object.getOwnPropertyDescriptors(data), ...extra && Object.getOwnPropertyDescriptors(extra)})); } catch (error) { if (type === 'error') logError(error); else this.fire('error', {error}); } };
         // The main API gives a press the features under it (#4874). The query is asynchronous, so the listeners wait for it, up to 300 ms
         // (as the compat entry does for a layer listener, #4879), and the press holds the drag until they are done. For a late answer, the features are those of `state.hover` there (#5419), or none.
         const press = this.pressFeatures;
@@ -1893,7 +1894,7 @@ export class Map {
      */
     cameraForBounds(bounds: LngLatBoundsInput, o: {padding?: PaddingInput; maxZoom?: number; bearing?: number; offset?: PointLike} = {}) {
         // The map's own padding already moves the center; padding given here is on top of it.
-        const pad = sides(o.padding), own = this.inset ?? this.tr.padding, bearing = o.bearing || 0, off = o.offset, tr = this.tr;
+        const pad = sides(o.padding ?? 0), own = this.inset ?? this.tr.padding, bearing = o.bearing || 0, off = o.offset, tr = this.tr;
         const box = LngLatBounds.convert(bounds).toArray().flat(), all = pad.map((v, i) => v + own[i]), max = o.maxZoom ?? tr.maxZoom, by = off ? Array.isArray(off) ? off as [number, number] : [off.x, off.y] as [number, number] : undefined;
         const fit = fitBox(box, tr.width, tr.height, all, pad, max, bearing, by, tr.proj);
         // On the globe and in a flat projection, the part that draws it takes the fit further (`fit` of globe.ts and reproject.ts, #2776).
@@ -3311,10 +3312,10 @@ export class Map {
         this.fireStarts();
         this.moving = false; this.easedDuringDrag = false;
         this.eased = undefined; // (the ease, if one ran, has ended: a restart does not run it again)
-        if (this.zooming) { this.zooming = false; this.fire('zoomend'); }
-        if (this.rotating) { this.rotating = false; this.fire('rotateend'); }
-        if (this.pitching) { this.pitching = false; this.fire('pitchend'); }
-        if (this.rolling) { this.rolling = false; this.fire('rollend'); }
+        // (All of them end before the first event: isRotating() is false in zoomend, as in MapLibre GL JS, #5321.)
+        const ends = [this.zooming && 'zoomend', this.rotating && 'rotateend', this.pitching && 'pitchend', this.rolling && 'rollend'];
+        this.zooming = this.rotating = this.pitching = this.rolling = false;
+        for (const type of ends) if (type) this.fire(type);
         this.moveEnded();
         this.wheelDone?.();
     }
@@ -3841,6 +3842,8 @@ export class Map {
             // (A move that the engine has not reported yet gets its `move` here, so that `drag` follows a `move`, #2157.)
             if (this.dragMove) { const ev = this.dragMove; this.dragMove = undefined; if (this.moving) this.fire('move'); this.fire('drag', {originalEvent: ev}); }
             if (this.dragged) { this.dragged = false; this.fire('dragend', {originalEvent: e}); }
+            // (A second touch that the browser took for a scroll of the page is no double tap.)
+            if (e.type === 'pointercancel' && moved > 3) tapDrag = null;
             if (tapDrag) {
                 doubleTap(e, tapDrag);
                 tapDrag = null;
@@ -3886,9 +3889,24 @@ export class Map {
         // A finger whose press a listener took does not scroll the page either (the drag of a feature, #5321). The browser reads `touch-action` when the finger goes
         // down, before the map knows the features there, so the moves cancel the scroll: also those that come before the answer.
         const pans = () => this.canvas.style.touchAction === 'pan-x pan-y';
-        const hold = (e: TouchEvent) => { if ((taken || holding && this.takes || pans() && [...e.touches].filter(t => t.target === el || onControl(t.target)).length > 1) && e.cancelable) e.preventDefault(); };
-        (this.holdTouch = () => { c.removeEventListener('touchmove', hold); if (pans() || this.takes) c.addEventListener('touchmove', hold, {passive: false}); })();
-        this.inputCleanup.push(() => { c.removeEventListener('touchmove', hold); this.holdTouch = undefined; });
+        // (The slide of a tap and slide is the map's too, also while the features of its press are asked for.)
+        const slides = (e: TouchEvent) => !!tapDrag && e.target === el && pointers.size === 1 && !taken && !this.gated && this.touchZoomRotate.isEnabled();
+        const hold = (e: TouchEvent) => { if ((taken || slides(e) || holding && this.takes || pans() && [...e.touches].filter(t => t.target === el || onControl(t.target)).length > 1) && e.cancelable) e.preventDefault(); };
+        // The second touch of a tap and slide cancels its default: else the browser scrolls the page with it where `dragPan` is off (#5505), and Safari on iOS
+        // can select text of the page (#5503). (`pointerdown` came before and has made `tapDrag`. The event of the map is that of the pointer: a listener of the
+        // application does not see this as its own `preventDefault()`.)
+        const second = (e: TouchEvent) => { if (slides(e) && !(holding && this.takes) && e.cancelable) e.preventDefault(); };
+        let heard: HTMLElement | undefined;
+        (this.holdTouch = () => {
+            heard?.removeEventListener('touchstart', second);
+            // (A listener that is not passive can delay the scroll of the page, so only a map with this gesture has it.)
+            heard = !this.gated && this.touchZoomRotate.isEnabled() ? el : undefined;
+            heard?.addEventListener('touchstart', second, {passive: false});
+            c.removeEventListener('touchmove', hold);
+            if (pans() || this.takes) c.addEventListener('touchmove', hold, {passive: false});
+        })();
+        moves.push(() => this.holdTouch?.());
+        this.inputCleanup.push(() => { c.removeEventListener('touchmove', hold); heard?.removeEventListener('touchstart', second); this.holdTouch = undefined; });
         listen('pointerup', up);
         // (The pointers that stay down after `stop()` move nothing until they lift, as a gesture that a listener took.)
         this.dropGesture = () => { inert = pointers.size > 0; gesture = tapDrag = movePan = pendingPan = null; rotating = false; samples = []; this.held = null; this.dragMove = undefined; cancelAnimationFrame(panFrame); panFrame = 0; rest(); };

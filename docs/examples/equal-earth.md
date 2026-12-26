@@ -255,9 +255,14 @@ const map = createMap('map', {
 });
 ```
 
+To show Alaska and Hawaii as insets, create a small map for each of them. For Alaska, use `center: [-154, 50]` and
+`parallels: [55, 65]`. For Hawaii, use `center: [-157, 13]` and `parallels: [8, 18]`.
+
 ## See also
 
 - [`projection`](../reference/description.md#projection), to find every projection and to change the zoom at which the
   map becomes Mercator
+- [A projection of the world without a tile grid](../reference/exports.md#a-projection-of-the-world-without-a-tile-grid),
+  to use another projection, such as Robinson or Winkel Tripel
 - [Globe](../guide/globe.md), to show the world as a globe
 - [Show a polar map](polar-map.md), to show the Arctic or the Antarctic

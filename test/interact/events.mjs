@@ -470,16 +470,18 @@ export default async function events({page, mode, workerCan}) {
             const m = new mod.Map({container: el, ...lib === 'ours' && {renderer: mode}, center: [0, 0], zoom: 3, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}}), log = [];
             await new Promise(r => m.once('idle', r));
             for (const t of ['movestart', 'zoomstart', 'zoomend', 'moveend']) m.on(t, () => log.push(t));
-            // (MapLibre GL JS reads touch events, and this library pointer events.)
+            // (MapLibre GL JS reads touch events, and this library pointer events. WebKit on a desktop has no constructor of Touch, so the touches are plain objects.)
             const send = (type, y) => {
                 const o = {bubbles: true, cancelable: true}, at = {clientX: 200, clientY: y}, c = m.getCanvas();
                 if (lib === 'ours') return c.dispatchEvent(new PointerEvent({start: 'pointerdown', move: 'pointermove', end: 'pointerup'}[type], {...o, ...at, pointerId: 55, pointerType: 'touch', isPrimary: true}));
-                const touch = new Touch({identifier: 1, target: c, ...at}), on = type === 'end' ? [] : [touch];
-                c.dispatchEvent(new TouchEvent('touch' + type, {...o, touches: on, targetTouches: on, changedTouches: [touch]}));
+                const touch = {identifier: 1, target: c, ...at}, on = type === 'end' ? [] : [touch];
+                c.dispatchEvent(Object.assign(new Event('touch' + type, o), {touches: on, targetTouches: on, changedTouches: [touch]}));
             };
             const moves = async (from, to) => { for (let y = from; y <= to; y += 8) { send('move', y); await wait(16); } };
             send('start', 150); send('end', 150); await wait(50); send('start', 150);
             await moves(158, 182);
+            // (The zoom changes in the frame after a move, which can be late on a busy machine.)
+            for (let i = 0; i < 150 && !(m.getZoom() > 3); i++) await wait(20);
             const zoom = m.getZoom();
             m.dragPan.disable();
             await moves(190, 214); await wait(400);

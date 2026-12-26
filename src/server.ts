@@ -1514,7 +1514,7 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
     // (WebKit resolves `light-dark()` by the scheme of the browser even under `color-scheme: light`, so a rule of `color-scheme` does not do.)
     const page = auto && selector ? darkScope(selector) : undefined;
     const colors = o.colorScheme === 'dark' ? dark : page ? '' : auto ? light + ';color-scheme:light dark;background:light-dark(rgba(255,255,255,.75),rgba(30,30,30,.75));color:light-dark(#333,#ccc)' : light;
-    const box = credits.length ? `<div data-map-jr-ssr=""${page?.attr ?? ''} ${st(o.colorScheme === 'dark' ? 'cdark' : page ? 'csel' : auto ? 'cauto' : 'clight', `position:absolute;right:0;bottom:0;${colors && colors + ';'}font:11px/1.4 sans-serif;padding:2px 6px`)}>${credits.join(' ')}</div>` : '';
+    const box = credits.length ? `<div data-map-jr-ssr=""${page?.attr ?? ''} ${st(o.colorScheme === 'dark' ? 'cdark' : page ? 'csel' : auto ? 'cauto' : 'clight', `position:absolute;right:0;bottom:0;${colors && colors + ';'}font:11px/1.4 ${DEFAULT_FONT};padding:2px 6px`)}>${credits.join(' ')}</div>` : '';
     return result(made.svg + box, box && page ? `${page.out}{${light}}${page.at}{${dark}}` : '');
 }
 

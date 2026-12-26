@@ -548,9 +548,9 @@ units of the projection, and `inverse` converts back. `proj4(from, to)` returns 
 
 ## A projection of the world without a tile grid
 
-To draw the usual tiles of a style in another projection of the whole world, write the projection as GLSL code and leave
-out `tileMatrixSet`. The map then works as with [Equal Earth](../examples/equal-earth.md), and changes to Mercator when
-the user zooms in.
+A map can draw the usual tiles of a style in another projection of the whole world, such as Robinson or Winkel Tripel.
+Write the projection as GLSL code and leave out `tileMatrixSet`. The map then works as with
+[Equal Earth](../examples/equal-earth.md), and changes to Mercator when the user zooms in.
 
 ```js
 import proj4 from 'proj4';

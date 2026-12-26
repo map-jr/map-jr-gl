@@ -1,3 +1,4 @@
+import {TOPS} from '../tiles/tile.ts';
 import {Transform, clamp, type TileID, EXTENT, MAX_LAT, toLngLat, TILE_SIZE, MIN_TILE_SIZE, type Mat, lodZoom} from './geo.ts';
 
 
@@ -86,16 +87,53 @@ export class EngineTransform extends Transform {
     /**
      * The distance of the near plane from the camera. With 3D terrain the camera can be close above the ground: the plane is that of
      * MapLibre GL JS and of `terrainAboveCamera`, or the ground in front of the camera is cut off (#5418). Without it, the plane is
-     * as far away as the tallest building lets it be, up to a tenth of the distance to the map center, so that the depth far away
-     * stays precise (#5494): the lowest line of sight comes down to the height of that building at the plane.
+     * in front of the nearest building in the view, and at most a tenth of the distance to the map center away, so that the depth far
+     * away stays precise (#5494).
      */
     nearPlane(): number {
-        const p = this.pitch * Math.PI / 180, d = this.cameraDistance, n = this.height / 50, low = d * Math.cos(p) - (this.tallest - this.elevation) * this.pixelsPerMetre;
-        return this.groundRange && !this.globeness || this.tallest === Infinity ? n : clamp(low / (Math.cos(p) + Math.sin(p) * Math.hypot(this.width, this.height) / d), n, Math.max(n, d / 10));
+        const n = this.height / 50;
+        return this.groundRange && !this.globeness ? n : clamp(this.nearest, n, Math.max(n, this.cameraDistance / 10));
     }
 
-    /** The height in meters of the tallest thing in the view: the engine sets it for each frame. A custom layer can have any height. */
-    tallest = Infinity;
+    /** The distance from the camera of the nearest building in the view (see `nearestWall`), which the engine sets for each frame. 0: anything can be close. */
+    nearest = 0;
+
+    /**
+     * The distance from the camera, along the view, of the nearest building of the tile `id` that is in the view, or `best` when none
+     * is nearer. `tops` has the heights of the buildings by cell (see `TOPS`), `height` is the height that the layer gives them, and
+     * `pad` is how far `fill-extrusion-translate` moves them, in pixels. A cell counts as a box as high as its tallest building.
+     */
+    nearestWall(id: TileID, tops: Float32Array, height: number, pad: number, best: number): number {
+        const {ws, mx, my, ppm, d, cos, sin, cp, sp} = this.terms, n = 2 ** id.z, c = ws / n / TOPS, ox = (id.x + id.w * n) * ws / n - mx * ws, oy = id.y * ws / n - my * ws;
+        const {width: w, height: h, cx, cy} = this, far = Math.hypot(Math.max(cx, w - cx), Math.max(cy, h - cy)), least = h / 50, low = -this.elevation * ppm;
+        // (How far the view reaches from the center: up, down and to the sides. With a roll, to its farthest corner.)
+        const above = (this.roll ? far : cy) + 2, below = (this.roll ? far : h - cy) + 2, side = (this.roll ? far : Math.max(cx, w - cx)) + 2;
+        const drop = sp * d - below * cp;
+        /** The distance of the box from (x0, y0) to (x1, y1), in pixels from the map center, and `top` meters high. */
+        const box = (x0: number, y0: number, x1: number, y1: number, top: number) => {
+            const x = (x0 + x1) / 2, y = (y0 + y1) / 2, ex = (x1 - x0) / 2 + pad, ey = (y1 - y0) / 2 + pad, rx = Math.abs(cos * x - sin * y) - Math.abs(cos) * ex - Math.abs(sin) * ey;
+            const ry = sin * x + cos * y, er = Math.abs(sin) * ex + Math.abs(cos) * ey, up = low + top * ppm, depth = (p: number[]) => d - p[0] * sp - p[1] * cp;
+            // (Most boxes end here: too far away, too far to the side, or below the bottom of the view.)
+            if (d - (ry + er) * sp - up * cp >= best || rx * d >= best * side || below * (d - (ry - er) * sp) - (ry - er) * cp * d + Math.max(low * drop, up * drop) < 0) return best;
+            // (The section of the box along the view, as points (down the screen on the ground, up), cut by the bottom and the top of the view.)
+            let ps = [[ry - er, low], [ry + er, low], [ry + er, up], [ry - er, up]];
+            for (const side of [(p: number[]) => below * depth(p) / d - p[0] * cp + p[1] * sp, (p: number[]) => above * depth(p) / d + p[0] * cp - p[1] * sp, (p: number[]) => depth(p) - least]) ps = ps.flatMap((p, i) => {
+                const q = ps[(i + 1) % ps.length], a = side(p), b = side(q), t = a / (a - b);
+                return [...a >= 0 ? [p] : [], ...a >= 0 !== b >= 0 ? [[p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]] : []];
+            });
+            // (The view is as wide as `side` at the distance `d`.)
+            const zs = ps.map(depth), z = Math.max(Math.min(...zs), rx * d / side);
+            return z <= Math.max(...zs) ? Math.min(best, z * 0.99) : best;
+        };
+        let most = 0;
+        for (let i = 0; i < tops.length; i++) if (tops[i] > most) most = tops[i];
+        const of = (top: number) => Math.max(top, height);
+        // (The outer cells are three cells wide: what a tile has past its sides ends there.)
+        if (!most || box(ox - 3 * c, oy - 3 * c, ox + (TOPS + 3) * c, oy + (TOPS + 3) * c, of(most)) >= best) return best;
+        const from = (i: number) => i ? i - 1 : -3, to = (i: number) => i > TOPS ? TOPS + 3 : i;
+        for (let j = 0, i = 0; j < TOPS + 2; j++) for (let k = 0; k < TOPS + 2; k++, i++) if (tops[i]) best = box(ox + from(k) * c, oy + from(j) * c, ox + to(k) * c, oy + to(j) * c, of(tops[i]));
+        return best;
+    }
 
     /** The distances of the near and the far plane from the camera, in pixels (the w of a point in clip space). */
     depthRange(): [number, number] {

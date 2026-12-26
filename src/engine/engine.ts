@@ -1,6 +1,6 @@
 import {heightsChanged} from '../geo/geo.ts';
 import {EngineTransform as Transform} from '../geo/engine-transform.ts';
-import {aboveSeaLevel, EXTENT, MIN_TILE_SIZE, TILE_SIZE, bezier, flatName, flats, globenessAt, globeStops, groundHeight, clamp, demLevel, keepSize, mercX, mercY, projectionOf, type HeightGrid, type LngLatLike, type TileID} from '../geo/geo.ts';
+import {aboveSeaLevel, EXTENT, MIN_TILE_SIZE, TILE_SIZE, bezier, flatName, flats, globeStops, groundHeight, clamp, demLevel, keepSize, mercX, mercY, projectionOf, type HeightGrid, type LngLatLike, type TileID} from '../geo/geo.ts';
 import {compileFor, geo, IMAGE_OR, mergeFeatureState, parseColor, pickImage, sizeT, warnOnce, type Feature, type MapStates} from '../style/expr.ts';
 import {VARIANT, variantName} from '../style/markers.ts';
 import {layerRules} from './rules.ts';
@@ -360,7 +360,7 @@ function globeWay([lng0, lat0, dLng, dLat]: number[], t: number): [number, numbe
  * the end view (see `cover`). With `preload` of the move, the camera waits at its start until `hold` (a time of the clock)
  * while one of them loads (#4114).
  */
-type Ease = {from: number[]; to: number[]; start: number; duration: number; around?: [number, number]; anchor?: [number, number]; easing?: number[] | EasingName; fly?: number[]; globe?: boolean; way?: number[]; route?: [string, TileID, string, number][]; ahead?: string[]; hold?: number; /** See `chase` of the command `ease`. */ chase?: [string, string | number]; /** See `keep` of the command `ease`. */ keep?: boolean; /** The ease started with no place to aim at, because its point had no data yet. */ bare?: boolean; /** The distance of the camera from where the ease would put it when its point came, and the progress then (see `animate`). */ lead?: number[]; /** The camera at the end, without `around`. */ end: Transform; /** The progress in the last frame. */ k: number;
+type Ease = {/** The limits of the camera changed during the ease: each frame is kept inside them. */ limited?: boolean; from: number[]; to: number[]; start: number; duration: number; around?: [number, number]; anchor?: [number, number]; easing?: number[] | EasingName; fly?: number[]; globe?: boolean; way?: number[]; route?: [string, TileID, string, number][]; ahead?: string[]; hold?: number; /** See `chase` of the command `ease`. */ chase?: [string, string | number]; /** See `keep` of the command `ease`. */ keep?: boolean; /** The ease started with no place to aim at, because its point had no data yet. */ bare?: boolean; /** The distance of the camera from where the ease would put it when its point came, and the progress then (see `animate`). */ lead?: number[]; /** The camera at the end, without `around`. */ end: Transform; /** The progress in the last frame. */ k: number;
     /** A change of the end during the ease (see `bend`): what is added to the values of `from` and `to` (the center in degrees on the globe). It goes from `from` at the progress `k` to `to` at the end. */ bend?: {from: number[]; to: number[]; k: number};
     /** The padding of the description, when `bend` changes it on the way: a move that ends early ends with it. */ inset?: [number, number, number, number]; /** The height of the center at the progress `k`, from which it goes to the new `centerElevation`. */ rise?: {from: number; k: number}};
 /** The part of the way from the progress `from` to the end at the progress `k`. */
@@ -383,7 +383,8 @@ function pose(tr: Transform, e: Ease, k: number) {
     }
     const b = e.bend && bent(e.bend, k);
     if (b) for (const i in b) if (!e.way || +i > 1) v[i] += b[i];
-    tr.zoom = v[2];
+    // (New limits hold before the place of `around` is set, so that it stays under its pixel.)
+    tr.zoom = e.limited && !e.globe ? clamp(v[2], tr.zoomFloor, tr.maxZoom) : v[2];
     tr.padding = [v[5], v[6], v[7], v[8]];
     tr.set(undefined, undefined, v[3], v[4], v[9]);
     if (e.around && e.anchor) tr.setLocationAt(e.anchor[0], e.anchor[1], e.around[0], e.around[1]);
@@ -450,8 +451,13 @@ export const skyShows = (tr: Transform, g: Scene['globe']) => [0, 1, 2, 3].some(
 
 export class Engine {
     tr = new Transform();
-    /** See `tallest` of the transform. */
-    private tallest = 0;
+    /** The buildings of the last frame, for `nearestWall` of the transform, or null when a custom layer can draw at any place. */
+    private walls: {id: TileID; tops: Float32Array; height: number; pad: number}[] | null = [];
+    /** See `nearest` of the transform. (Below zoom 12 the globe bends the places of the tiles.) */
+    private nearestWall(tr: Transform) {
+        // (The plane is at most a tenth of the distance to the map center away, so a building farther away than that does not count.)
+        return !this.walls || tr.globeness && tr.zoom < 12 ? 0 : this.walls.reduce((a, w) => tr.nearestWall(w.id, w.tops, w.height, w.pad, a), Math.max(tr.height / 50, tr.cameraDistance / 10));
+    }
     private renderer: GLRenderer;
     private atlas: GlyphAtlas;
     private style!: ResolvedStyle;
@@ -1582,7 +1588,11 @@ export class Engine {
                 if (c.on && this.ease) { this.bend(c); break; }
                 // (The move has ended in the engine and the page did not know: a new end of it holds only while nothing else has moved the camera.)
                 if (c.on) { this.grab = null; if (!this.arrived) c.center = c.zoom = undefined; }
-                else if (Object.keys(c).some(k => k !== 'type' && k !== 'seq' && k !== 'fov')) this.stop();
+                else if (Object.keys(c).some(k => k !== 'type' && k !== 'seq' && k !== 'fov')) {
+                    // (A height of the center that still changes comes with the jump, which keeps the zoom that it does not give, #5339.)
+                    if (this.ease?.rise) { this.ease.rise = undefined; if (c.elevation === undefined) c.elevation = this.heldElevation; }
+                    this.stop();
+                }
                 if (c.center) this.unfollow();
                 if (c.tell) this.easeSent = true;
                 if (c.padding) tr.padding = c.padding; if (c.fov) tr.fov = c.fov; tr.set(c.center, c.zoom, c.bearing, c.pitch, c.roll); if (c.center || c.zoom !== undefined) this.centreGiven = true;
@@ -1701,7 +1711,7 @@ export class Engine {
             case 'many': for (const x of c.list) this.command(x); return;
             case 'limits': Object.assign(tr, {minZoom: c.minZoom, maxZoom: c.maxZoom, maxPitch: c.maxPitch, minPitch: c.minPitch ?? 0, maxBounds: c.maxBounds ?? null, worldCopies: c.worldCopies ?? true, aniso: c.aniso});
                 // (`keep`: setRenderWorldCopies does not move the view, as in MapLibre GL JS; the next camera change does.)
-                if (c.keep) { this.viewCovers.clear(); this.invalidate(); } else tr.set(undefined, tr.zoom, undefined, tr.pitch);
+                if (c.keep) { this.viewCovers.clear(); this.invalidate(); } else { tr.set(undefined, tr.zoom, undefined, tr.pitch); if (this.ease) this.ease.limited = true; }
                 break;
             case 'debug':
                 // (The part loads at the first switch that is on; a map that never turns one on does not load it.)
@@ -2386,13 +2396,15 @@ export class Engine {
      *
      * The globe draws tiles of a lower level than the zoom of the map (`covering` in globe.ts), which also have the layers
      * that start between the two (`starts`, #5393, #5471). Without such a height, the zoom here is the last one at which one of
-     * them starts. (A tile that the globe does not draw itself, such as the overview, stays as it was built.)
+     * them starts, and with one it has both: 64 times that zoom plus 1, and the zoom of the map (see `build`), so that a far tile, whose
+     * layers are those of a lower zoom, is not built again by a pan. (A tile that the globe does not draw itself, such as the overview, stays as it was built.)
      */
     private buildZoom(source: string, id: TileID) {
         if (id.z >= this.style.sources[source].maxzoom) return Math.max(id.z, this.zoomBuilt.has(source) ? this.tr.zoom : Math.floor(this.tr.zoom));
         const high = this.highBuilt.has(source), at = id.at;
         if (at === undefined && (!high || this.tr.globeness)) return this.tiles.get(source + '|' + id.key)?.band ?? id.z;
-        return high ? Math.max(id.z, at ?? this.tr.zoom) : this.starts(source, id.z, at!);
+        const top = at === undefined ? id.z : this.starts(source, id.z, at);
+        return high ? (top + 1) * 64 + Math.max(id.z, this.tr.zoom) : top;
     }
     /** The last whole zoom at which a layer of the source starts that a tile of level `z` needs when the globe shows it at the zoom `at`; `z` when there is none. */
     private starts(source: string, z: number, at: number) {
@@ -2415,7 +2427,7 @@ export class Engine {
         // (A vector source with roof shapes: the URLs of the tiles around, for the frame of a building that the edge of a tile cuts, #3814.)
         const near = src.type === 'vector' && this.style.layers?.some(l => l.source === source && l.type === 'fill-extrusion' && (l.layout?.['fill-extrusion-roof-shape'] ?? 'flat') !== 'flat')
             ? Array.from({length: 9}, (_, c) => { const x = ((f[1] + Math.floor(c / 3) - 1) % n + n) % n, y = f[2] + c % 3 - 1; return y < 0 || y >= n || this.outside(src, f[0], x, y) ? null : tileURL(src, f[0], x, y, this.dpr, this.tr?.proj.c?.tileMatrixSet); }) : undefined;
-        return {id: req, source, url: tileURL(src, f[0], f[1], f[2], this.dpr, this.tr?.proj.c?.tileMatrixSet), cut, near, at: [id.z, id.x, id.y], z: id.z, overscaled: deepest && band, high: deepest ? undefined : band, shown: deepest ? undefined : globenessAt(this.globeWait?.stops ?? this.tr?.globeStops ?? null, band) ? this.starts(source, id.z, band) : id.z, maxZoom: src.type === 'vector' ? this.tr?.maxZoom : undefined, direct: true, globe: this.globeWait || this.tr?.globeStops ? globeBuild(id, deepest ? band : id.z) : undefined};
+        return {id: req, source, url: tileURL(src, f[0], f[1], f[2], this.dpr, this.tr?.proj.c?.tileMatrixSet), cut, near, at: [id.z, id.x, id.y], z: id.z, overscaled: deepest && band, high: deepest ? undefined : band % 64, shown: deepest ? undefined : band < 64 ? band : (band >> 6) - 1, maxZoom: src.type === 'vector' ? this.tr?.maxZoom : undefined, direct: true, globe: this.globeWait || this.tr?.globeStops ? globeBuild(id, deepest ? band : id.z) : undefined};
     }
     /** The tile is outside the `bounds` of the source: it is empty, and the map does not request it (also for the tiles around a tile, for roof shapes). */
     private outside(src: ResolvedStyle["sources"][string], z: number, x: number, y: number) {
@@ -2707,12 +2719,10 @@ export class Engine {
         const n = 2 ** id.z;
         if (!gl.raw) return;
         for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-            const y = id.y + dy, k = `${source}|${id.z}/${(id.x + dx + n) % n}/${y}`, t = this.tiles.get(k), o = t?.gl;
+            const y = id.y + dy, k = `${source}|${id.z}/${(id.x + dx + n) % n}/${y}`, o = this.tiles.get(k)?.gl;
             if (k === key || y < 0 || y >= n || !o?.raw) continue;
             this.renderer.backfillDem(gl, o, dx, dy);
             this.renderer.backfillDem(o, gl, -dx, -dy);
-            // (The picture of 3D terrain that shows the neighbor is found again.)
-            t!.rev = ++this.tilesVersion;
         }
     }
 
@@ -2806,7 +2816,7 @@ export class Engine {
         this.flushUploads(this.wentIdle && (cameraAnimating || began - this.cameraMovedAt < 200));
         this.moveCorners();
 
-        tr.tallest = this.tallest;
+        tr.nearest = this.nearestWall(tr);
         const items = new Map<string, RenderItem<GLTile>[]>(), all: RenderItem<GLTile>[] = [];
         let complete = true, unbuilt = false; const loading = new Set<string>();
         // (3D terrain: the center has an elevation tile and takes its height in the next frame; see `centreGiven` below.)
@@ -3140,17 +3150,15 @@ export class Engine {
             items.set(source, list);
             all.push(...list);
         }
-        // The height of the tallest building decides on the near plane (`nearPlane`, #5494). The matrices of this frame have that of the
-        // frame before, so another height is for the next frame.
-        const tallest = this.layers.reduce((a, l) => !l.visible || tr.zoom < l.minzoom || tr.zoom >= l.maxzoom ? a : l.type === 'custom' ? Infinity
-            : l.type === 'fill-extrusion' ? Math.max(a, l.p.height.dd ? 0 : l.p.height.eval(tr.zoom), ...(items.get(l.source!) ?? []).map(it => it.tile.top ?? 0)) : a, 0);
-        if (tallest !== this.tallest) {
-            const near = tr.nearPlane();
-            tr.tallest = tallest;
-            if (tr.nearPlane() !== near) complete = false, this.repaint();
-            tr.tallest = this.tallest;
-            this.tallest = tallest;
-        }
+        // The nearest building decides on the near plane (`nearPlane`, #5494). The matrices of this frame were made with the tiles of the
+        // frame before, so when these tiles give another plane, it is for the next frame.
+        const before = this.walls;
+        this.walls = this.layers.some(l => l.visible && l.type === 'custom') ? null : this.layers.flatMap(l => l.type !== 'fill-extrusion' || !l.visible || tr.zoom < l.minzoom || tr.zoom >= l.maxzoom ? [] :
+            (items.get(l.source!) ?? []).flatMap(it => this.renderer.topsOf(it, l.id).map(tops => ({id: it.id, tops, height: l.p.height.dd ? 0 : l.p.height.eval(tr.zoom), pad: Math.hypot(...l.p.translate.eval(tr.zoom) as [number, number])}))));
+        const near = tr.nearPlane(), nearest = tr.nearest;
+        if (this.walls?.length !== before?.length || this.walls?.some((w, i) => w.tops !== before![i].tops || w.height !== before![i].height || w.pad !== before![i].pad)) tr.nearest = this.nearestWall(tr);
+        if (tr.nearPlane() !== near) complete = false, this.repaint();
+        tr.nearest = nearest;
         // A source with `preload: true` that no visible layer draws has the tiles of the view and their overview, built
         // for each of its layers, so that a layer that the page shows or adds later draws at once (#4862). At most
         // PRELOAD_TILES of each source, the nearest to the center first. Its requests start in the frame after the one in

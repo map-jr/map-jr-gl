@@ -1,8 +1,9 @@
 # Server renderer
 
 The entry `@map-jr/map-jr-gl/server` draws a map without a browser. It runs in Node.js, in Cloudflare Workers and in
-every other JavaScript runtime with `fetch`. See [Render on the server](../guide/server-rendering.md) for step-by-step
-examples.
+every other JavaScript runtime with `fetch`. `renderToSVG` also runs in a browser, for example to
+[save a map as an SVG file](../examples/print.md#save-the-map-as-an-svg-file). See
+[Render on the server](../guide/server-rendering.md) for step-by-step examples.
 
 | Function | What it returns |
 |---|---|

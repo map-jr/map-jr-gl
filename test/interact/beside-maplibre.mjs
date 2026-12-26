@@ -278,4 +278,109 @@ export default async function besideMapLibre({page, mode}) {
             r.maplibre.bounds?.[0] === 1 && !Object.keys(r.compat).length && Object.keys(r.maplibre).length === 1, JSON.stringify(r));
         await page.unroute(png);
     }
+
+    // #5484: a listener that calls `once` for its own type adds a function that hears the same event, so it runs each time.
+    {
+        const r = await beside(page, mode, async ({L, ready}) => {
+            const m = await ready(), marker = new L.Marker().setLngLat([0, 0]).addTo(m), out = [];
+            for (const target of [m, marker]) {
+                const log = [], fn = () => log.push('once'), again = () => { log.push('again'); if (log.length < 6) target.once('two', again); };
+                target.once('one', fn); target.on('one', () => { log.push('on'); target.once('one', fn); });
+                for (let i = 0; i < 4; i++) target.fire('one');
+                out.push(log.splice(0).join());
+                target.once('two', again);
+                for (let i = 0; i < 3; i++) target.fire('two');
+                out.push(log.join());
+            }
+            return out;
+        });
+        check(`[${mode}] maplibre-compat: once() from a listener of the same type runs for each event, after the listeners of on() (#5484)`, same(r, r.maplibre[0]?.split(',').filter(n => n === 'once').length === 4), JSON.stringify(r));
+    }
+
+    // #5485: a layer can be an instance of a class with getters, or inherit its fields.
+    {
+        const r = await beside(page, mode, async ({ready}) => {
+            const m = await ready();
+            m.addSource('p', {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}});
+            class Dots { constructor(id) { this.id = id; } type = 'circle'; source = 'p'; get paint() { return {'circle-radius': 7}; } get minzoom() { return 1; } }
+            const base = {type: 'circle', source: 'p', paint: Object.create({'circle-radius': 8})};
+            m.addLayer(new Dots('getter')); m.addLayer(Object.assign(Object.create(base), {id: 'inherits'}));
+            return [...['getter', 'inherits'].map(id => [m.getLayer(id)?.type, m.getLayer(id)?.source, m.getPaintProperty(id, 'circle-radius') ?? null]), m.getLayer('getter').minzoom, m.getLayersOrder()];
+        });
+        check(`[${mode}] maplibre-compat: addLayer reads the getters and the inherited fields of the layer (#5485)`, same(r, r.maplibre[0]?.[2] === 7), JSON.stringify(r));
+    }
+
+    // #5321: `setPadding(null)` keeps the padding.
+    {
+        const r = await beside(page, mode, async ({ready}) => {
+            const m = await ready();
+            m.setPadding({left: 40}); m.setPadding(null); m.jumpTo({padding: null, zoom: 4});
+            const {top, right, bottom, left} = m.getPadding();
+            return [top, right, bottom, left, m.getZoom()];
+        });
+        check(`[${mode}] maplibre-compat: setPadding(null) keeps the padding, as in MapLibre GL JS (#5321)`, same(r, r.maplibre[3] === 40), JSON.stringify(r));
+    }
+
+    // #5321: a smallest zoom above the largest one throws, and the limits stay.
+    {
+        const r = await beside(page, mode, async ({ready}) => {
+            const m = await ready({minZoom: 2, maxZoom: 6}), out = [];
+            for (const [name, z] of [['setMaxZoom', 1], ['setMaxZoom', 2], ['setMinZoom', 3], ['setMaxZoom', null], ['setMinZoom', 4], ['setMinZoom', 23], ['setMinZoom', -3], ['setMinZoom', null]]) {
+                let threw = false;
+                try { m[name](z); } catch { threw = true; }
+                out.push([name, z, threw, m.getMinZoom(), m.getMaxZoom()].join());
+            }
+            return out;
+        });
+        check(`[${mode}] maplibre-compat: setMaxZoom() below the smallest zoom and setMinZoom() above the largest throw (#5321)`, same(r, r.maplibre[0] === 'setMaxZoom,1,true,2,6'), JSON.stringify(r));
+    }
+
+    // #5321: a new largest zoom during an animation limits its end.
+    {
+        const r = await beside(page, mode, async ({ready, wait}) => {
+            const m = await ready(), out = [];
+            for (const move of [() => m.zoomTo(8, {duration: 600}), () => m.flyTo({center: [5, 5], zoom: 8, duration: 600}), () => m.zoomTo(1, {duration: 600})]) {
+                m.setMinZoom(null); m.setMaxZoom(null); m.jumpTo({center: [0, 0], zoom: 4});
+                const end = new Promise(r => m.once('moveend', r));
+                move(); await wait(100); m.setMaxZoom(5); m.setMinZoom(3); await end;
+                out.push(m.getZoom());
+            }
+            return out;
+        });
+        check(`[${mode}] maplibre-compat: setMaxZoom() and setMinZoom() during an animation limit its end (#5321)`, same(r, r.maplibre.join() === '5,5,3'), JSON.stringify(r));
+    }
+
+    // #5321: a place that an animation keeps under its pixel stays there when a new largest zoom ends it early.
+    {
+        const r = await beside(page, mode, async ({ready, wait}) => {
+            const m = await ready();
+            m.setMaxZoom(null); m.jumpTo({center: [0, 0], zoom: 4});
+            const at = m.project([15, 10]), end = new Promise(r => m.once('moveend', r));
+            m.zoomTo(9, {around: [15, 10], duration: 600}); await wait(80); m.setMaxZoom(6); await end;
+            const p = m.project([15, 10]);
+            return [m.getZoom(), Math.round(p.x - at.x), Math.round(p.y - at.y)];
+        });
+        check(`[${mode}] maplibre-compat: setMaxZoom() during a zoom around a place keeps the place under its pixel (#5321)`, same(r, r.maplibre.join() === '6,0,0'), JSON.stringify(r));
+    }
+    // #5321: `padding: null` of fitBounds() is no padding.
+    {
+        const r = await beside(page, mode, async ({ready}) => {
+            const m = await ready();
+            m.setMaxZoom(null); m.fitBounds([[-10, -10], [10, 10]], {padding: null, animate: false});
+            return [+m.getZoom().toFixed(3), +m.getCenter().lng.toFixed(3)];
+        });
+        check(`[${mode}] maplibre-compat: fitBounds() with padding: null fits with no padding (#5321)`, same(r, r.maplibre[0] > 0), JSON.stringify(r));
+    }
+
+    // #5321: in the first end event of an animation, no axis moves any more.
+    {
+        const r = await beside(page, mode, async ({ready}) => {
+            const m = await ready(), out = [];
+            for (const type of ['zoomend', 'rotateend', 'pitchend', 'moveend']) m.on(type, () => out.push([type, m.isMoving(), m.isZooming(), m.isRotating()].join()));
+            const end = new Promise(r => m.once('moveend', r));
+            m.easeTo({zoom: 4, bearing: 30, pitch: 20, duration: 60}); await end;
+            return out;
+        });
+        check(`[${mode}] maplibre-compat: isZooming() and isRotating() are false in each end event of an animation (#5321)`, same(r, r.maplibre.length === 4), JSON.stringify(r));
+    }
 }
