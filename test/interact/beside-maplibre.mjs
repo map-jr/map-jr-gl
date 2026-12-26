@@ -320,16 +320,18 @@ export default async function besideMapLibre({page, mode}) {
     // #5564: the scale has the height that it has in MapLibre GL JS, on a page with the style sheet of MapLibre GL JS.
     {
         const r = await beside(page, mode, async ({L, ready, wait}) => {
-            const css = document.head.appendChild(Object.assign(document.createElement('link'), {rel: 'stylesheet', href: '/ml/maplibre-gl.css'}));
+            const css = document.head.appendChild(Object.assign(document.createElement('link'), {rel: 'stylesheet', href: '/ml/maplibre-gl.css'})), own = Object.assign(document.createElement('style'), {textContent: '.maplibregl-ctrl-scale{line-height:30px}'});
             try {
                 await new Promise((r, no) => { css.onload = r; css.onerror = () => no(Error('no style sheet')); });
                 const m = await ready();
                 m.addControl(new L.ScaleControl());
                 await wait(200);
-                return m.getContainer().querySelector('.maplibregl-ctrl-scale').offsetHeight;
-            } finally { css.remove(); }
+                const scale = m.getContainer().querySelector('.maplibregl-ctrl-scale'), height = scale.offsetHeight;
+                css.after(own); // (a rule of the page wins)
+                return [height, scale.offsetHeight];
+            } finally { css.remove(); own.remove(); }
         });
-        check(`[${mode}] maplibre-compat: the scale is as high as in MapLibre GL JS with its style sheet (#5564)`, same(r, r.maplibre > 0), JSON.stringify(r));
+        check(`[${mode}] maplibre-compat: the scale is as high as in MapLibre GL JS with its style sheet, and a line height of the page counts (#5564)`, same(r, r.maplibre[1] > r.maplibre[0]), JSON.stringify(r));
     }
 
     // #5485: a layer can be an instance of a class with getters, or inherit its fields.

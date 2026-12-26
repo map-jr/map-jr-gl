@@ -163,7 +163,7 @@ export class ScaleControl implements Control {
      * With the style sheet of MapLibre GL JS, which can load later, the scale has the line height of the map, as there (#5564). Without
      * it, the scale keeps its own (the owner's decision on #5455). Only that style sheet sets `clear`.
      */
-    private lines = () => { const {el} = this; if (el) el.style.lineHeight = getComputedStyle(el).clear === 'both' ? 'inherit' : ''; };
+    private lines = () => { const {el} = this; el?.classList.toggle('map-jr-scale-inherit', getComputedStyle(el).clear === 'both'); };
     private unit: ScaleUnit;
     constructor(private options: {maxWidth?: number; unit?: ScaleUnit} = {}) { this.unit = options.unit ?? 'metric'; }
     getDefaultPosition(): ControlPosition { return 'bottom-left'; }
