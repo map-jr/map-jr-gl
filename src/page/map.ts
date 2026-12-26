@@ -831,6 +831,8 @@ export class Map {
                 this.startMainEngine(fresh, {...engineOptions, style: {...this.resolved, ...this.fades()}, width: this.tr.width, height: this.tr.height, dpr: this.dpr, center: [this.tr.lng, this.tr.lat], zoom: this.tr.zoom, bearing: this.tr.bearing, pitch: this.tr.pitch, roll: this.tr.roll, grid: this.options.loadingGrid}, this.tilePool?.connect() ?? []).then(() => {
                     if (this.removed) return;
                     this.ready = true;
+                    // (As after a restart, the first report is no movement, unless the page or the user has moved the camera; #5573.)
+                    if (!this.jumped && !this.eased && !this.inputSeq) this.atRest = this.seq;
                     for (const [c, t] of this.queue.splice(0)) this.deliver(c, t);
                     this.resend();
                     for (const p of asked) if (p.sent && [...this.pending.values()].includes(p)) this.post(p.sent);

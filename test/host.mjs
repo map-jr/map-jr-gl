@@ -10554,6 +10554,28 @@ if (!only || only === 'worker') {
         });
         check('[worker] pixelRatio above the largest canvas of the device warns once when the engine falls back to the main thread (#5574)',
             large.width === Math.round(6000 * Math.min(3, large.most / 6000)) && large.said.length === (large.most < 18000 ? 1 : 0), JSON.stringify(large));
+        // A map at rest fires no event of a move, and a click while the engine of the main thread loads reaches it. A map that jumps right after createMap fires them.
+        const moves = await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js'), warn = console.warn, out = {};
+            for (const jump of [false, true]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'})), log = [];
+                const click = () => { const at = {bubbles: true, cancelable: true, clientX: 150, clientY: 100, pointerId: 1, isPrimary: true, pointerType: 'mouse'}, c = el.querySelector('canvas'); for (const type of ['pointerdown', 'pointerup', 'click']) c.dispatchEvent(new PointerEvent(type, {...at, buttons: +(type === 'pointerdown')})); };
+                console.warn = (...a) => { if (/E798/.test(a[0]) && !jump) queueMicrotask(click); warn(...a); };
+                try {
+                    const map = lib.createMap(el, {style: {version: 8, sources: {}, layers: []}, initialView: {center: [10, 20], zoom: 4}, renderer: 'worker', attribution: false});
+                    for (const type of ['movestart', 'move', 'moveend', 'click', 'load']) map.listen(type, () => log.push(type));
+                    if (jump) map.moveTo({center: [20, 20]});
+                    for (const end = Date.now() + 15000; !log.includes('load') && Date.now() < end;) await new Promise(r => setTimeout(r, 50));
+                    await new Promise(r => setTimeout(r, 300));
+                    out[jump ? 'jump' : 'rest'] = log.join();
+                    map.destroy();
+                } finally { console.warn = warn; el.remove(); }
+            }
+            return {...out, falls: typeof OffscreenCanvas !== 'undefined'};
+        });
+        // (Without OffscreenCanvas no engine starts in the worker, so there is no switch to click in.)
+        check('[worker] a new map at rest fires no event of a move when the engine falls back to the main thread, a click during the switch reaches it, and a jump right after createMap fires them (#5573)',
+            moves.rest === (moves.falls ? 'click,load' : 'load') && moves.jump === 'movestart,move,moveend,load', JSON.stringify(moves));
     } catch (e) { check('[worker] what a page does right after createMap, with a fall back to the main thread: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
