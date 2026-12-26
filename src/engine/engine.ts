@@ -220,7 +220,9 @@ function partsFor(style: ResolvedStyle): PartName[] {
 /** The rules of the layers of one source, as `sourceSignature` makes its text from them. */
 interface RuleSet { /** What the text has after the rules of the layers: the globe, and the global state that a layer reads. */ tail: string; /** The type of each layer and the text of its rules, by its id. */ byId: Map<string, [string, string]> }
 /** More of `TileState`: the layers whose rules changed since the tile was built, when they can be built again alone (see `changedLayers`); `stateStale` is set with it. */
-interface TileState { part?: string[]; /** Shows a build that arrived and that waits for the other tiles of a moved picture (see `moveCorners`), with the `tilesVersion` when it began. */ ready?: {began: number; go(): void}; /** The `tilesVersion` when the build that is drawn began (see `moveCorners`). */ began?: number; /** The last frame that drew the tile (`used` counts the overview too). */ drawn?: number }
+/** The picture of an image, video or canvas source. */
+export type Picture = {url?: string; gl?: GLTile; /** The picture is on its way: the map is not idle (as in MapLibre GL JS, a picture that fails to load no longer holds it). */ loading?: boolean; /** Until the picture of a new URL has loaded: the corners of the one that is drawn, and the corners (as text) that came with the new URL. */ kept?: [[number, number][], string]; /** The corners that it was drawn at last. */ at?: [number, number][]; /** Corners that came with new GeoJSON data and wait for its tiles (see `moveCorners`), and the corners until then. */ due?: [number, number][]; queue?: {at: [number, number][]; sources: string[]; version: number; until: number; frame: number}[]};
+export interface TileState { part?: string[]; /** Shows a build that arrived and that waits for the other tiles of a moved picture (see `moveCorners`), with the `tilesVersion` when it began. */ ready?: {began: number; go(): void}; /** The `tilesVersion` when the build that is drawn began (see `moveCorners`). */ began?: number; /** The last frame that drew the tile (`used` counts the overview too). */ drawn?: number }
 /** The types of the layers whose buffers in a tile can be built again alone (see `rebuildState`). */
 const ALONE = /^(fill|line|circle|heatmap|fill-extrusion)$/;
 /**
@@ -246,7 +248,7 @@ function sourceSignature(style: ResolvedStyle, name: string, /** Gets the rules 
     return [source, json + state];
 }
 
-interface TileState { state: 'loading' | 'ok' | 'error'; gl?: GLTile; /** Feature state changed, and the layers that read it are built again (see `rebuildState`). */ stateStale?: boolean; /** How many changes of feature state of the source the tile has (see `stateLog`): none when that is not known. */ stateSeen?: number; /** An image tile that the server does not have (404). */ missing?: boolean; /** A vector tile of a `sparse` source that the server does not have, cut from this ancestor (zoom, x and y) that it has, as in MapLibre GL JS (see `standIn`). */ from?: [number, number, number]; /** The zoom that the tile was built for (see `buildZoom`). */ band?: number; /** A tile past the deepest level of its source: its build for the zoom before, which comes back when the zoom does, as MapLibre GL JS keeps a tile for each overscaled zoom (#4025). */ kept?: {band: number; gl: GLTile; id: TileID; rules?: string; seen?: number}; /** A build for another level, made while the zoom changes: it is shown once the zoom has been still (`CONTOUR_WAIT`), and until then the old build is shown (#4292). `keep` is what the old build was built for, `go` shows this one. */ held?: {gl: GLTile; band: number; rules?: string; keep: Omit<NonNullable<TileState['kept']>, 'gl' | 'id'>; go(): void}; /** A number that changes each time the state or the content of the tile changes. */ rev?: number; /** Elevation tiles shaping 3D terrain: the lowest and highest ground on the tile, in meters. */ range?: [number, number]; /** An elevation tile: its heights, for when it shapes 3D terrain (see `ground`). */ dem?: {grid: HeightGrid; lo: number; hi: number}; used: number; cancel(): void; /** A failed load: how many loads of this tile have failed, and when it is requested again. */ tries?: number; retryAt?: number; /** The server gave the time of the next try (`Retry-After`). */ after?: boolean; /** Built, and waiting for its turn to be uploaded: it is not canceled when it leaves the view. */ built?: boolean; /** Shown, but built from data that has since changed. */ stale?: boolean; rebuilding?: boolean; /** The tile worker that loaded the tile. */ backend?: number; /** When the tile was requested (`performance.now()`). */ sent?: number; /** When the tile arrived (`performance.now()`; none while `setNow` freezes the time, #3513): a raster tile fades in from then (see `fadeIn`) on the time of the map. */ at?: number; /** The rules of the style that the tile was built for (see `sourceSignature`). */ rules?: string; /** When the tile is out of date (`Date.now()`, see `expire`), and how many loads in a row came back out of date. */ expires?: number; late?: number; /** The last reload of the expired tile failed: the next failures in a row fire no `error` (#2072). */ reloadFailed?: boolean; /** The data of its source changed (`newData`): its next rebuild reports a `tileLoaded`, as a reload in MapLibre GL JS fires `sourcedata` (#2051). */ reload?: boolean; /** The `ETag` of the response of a vector tile: a reload of the expired tile with the same `ETag` (a 304) reports no `tileLoaded`, as in MapLibre GL JS (#2136). */ etag?: string; /** A tile that the engine requested for its overview and that no view has needed: its loads report no `tileLoaded`, as MapLibre GL JS does not load it (#2135). */ quiet?: boolean; /** A tile of a source with `preload` that no layer has drawn: the cache drops it before the others (#4862). */ pre?: boolean; /** The key of the bytes of a tile of geometry in the tile workers (see `forget`), */ bytes?: string; /** and the tile has been out of view, so they can be gone. */ away?: boolean }
+export interface TileState { state: 'loading' | 'ok' | 'error'; gl?: GLTile; /** Feature state changed, and the layers that read it are built again (see `rebuildState`). */ stateStale?: boolean; /** How many changes of feature state of the source the tile has (see `stateLog`): none when that is not known. */ stateSeen?: number; /** An image tile that the server does not have (404). */ missing?: boolean; /** A vector tile of a `sparse` source that the server does not have, cut from this ancestor (zoom, x and y) that it has, as in MapLibre GL JS (see `standIn`). */ from?: [number, number, number]; /** The zoom that the tile was built for (see `buildZoom`). */ band?: number; /** A tile past the deepest level of its source: its build for the zoom before, which comes back when the zoom does, as MapLibre GL JS keeps a tile for each overscaled zoom (#4025). */ kept?: {band: number; gl: GLTile; id: TileID; rules?: string; seen?: number}; /** A build for another level, made while the zoom changes: it is shown once the zoom has been still (`CONTOUR_WAIT`), and until then the old build is shown (#4292). `keep` is what the old build was built for, `go` shows this one. */ held?: {gl: GLTile; band: number; rules?: string; keep: Omit<NonNullable<TileState['kept']>, 'gl' | 'id'>; go(): void}; /** A number that changes each time the state or the content of the tile changes. */ rev?: number; /** Elevation tiles shaping 3D terrain: the lowest and highest ground on the tile, in meters. */ range?: [number, number]; /** An elevation tile: its heights, for when it shapes 3D terrain (see `ground`). */ dem?: {grid: HeightGrid; lo: number; hi: number}; used: number; cancel(): void; /** A failed load: how many loads of this tile have failed, and when it is requested again. */ tries?: number; retryAt?: number; /** The server gave the time of the next try (`Retry-After`). */ after?: boolean; /** Built, and waiting for its turn to be uploaded: it is not canceled when it leaves the view. */ built?: boolean; /** Shown, but built from data that has since changed. */ stale?: boolean; rebuilding?: boolean; /** The tile worker that loaded the tile. */ backend?: number; /** When the tile was requested (`performance.now()`). */ sent?: number; /** When the tile arrived (`performance.now()`; none while `setNow` freezes the time, #3513): a raster tile fades in from then (see `fadeIn`) on the time of the map. */ at?: number; /** The rules of the style that the tile was built for (see `sourceSignature`). */ rules?: string; /** When the tile is out of date (`Date.now()`, see `expire`), and how many loads in a row came back out of date. */ expires?: number; late?: number; /** The last reload of the expired tile failed: the next failures in a row fire no `error` (#2072). */ reloadFailed?: boolean; /** The data of its source changed (`newData`): its next rebuild reports a `tileLoaded`, as a reload in MapLibre GL JS fires `sourcedata` (#2051). */ reload?: boolean; /** The `ETag` of the response of a vector tile: a reload of the expired tile with the same `ETag` (a 304) reports no `tileLoaded`, as in MapLibre GL JS (#2136). */ etag?: string; /** A tile that the engine requested for its overview and that no view has needed: its loads report no `tileLoaded`, as MapLibre GL JS does not load it (#2135). */ quiet?: boolean; /** A tile of a source with `preload` that no layer has drawn: the cache drops it before the others (#4862). */ pre?: boolean; /** The key of the bytes of a tile of geometry in the tile workers (see `forget`), */ bytes?: string; /** and the tile has been out of view, so they can be gone. */ away?: boolean }
 /**
  * A label that is shown or fading. `drawn` is the copy of `placed` that the frames move with the map; it is made once
  * for each placement and changed in place in each frame, so that a frame makes no new object for a label (#692).
@@ -264,8 +266,6 @@ const REPEATS = !/(Chrome|Firefox)\//.test(globalThis.navigator?.userAgent ?? ''
 const STATE_LOG = 256;
 /** How long the zoom must be still before new contour tiles are made, in milliseconds. */
 const CONTOUR_WAIT = 250;
-/** How long the corners of a picture wait for the tiles of the GeoJSON data that came with them, in ms (#5472). */
-const CORNERS_WAIT = 100;
 /** At most this many tiles, over all sources, are requested by one `preload` (#4114): a view of 1920 x 1080 pixels at pitch 60 needs about 40 of one source. */
 const PRELOAD_TILES = 64;
 /** At most this many tiles of each source are requested early for one movement (#361). */
@@ -912,7 +912,7 @@ export class Engine {
         if (this.uploads.length) this.repaint();
     }
 
-    private pictures = new Map<string, {url?: string; gl?: GLTile; /** The picture is on its way: the map is not idle (as in MapLibre GL JS, a picture that fails to load no longer holds it). */ loading?: boolean; /** Until the picture of a new URL has loaded: the corners of the one that is drawn, and the corners (as text) that came with the new URL. */ kept?: [[number, number][], string]; /** The corners that it was drawn at last. */ at?: [number, number][]; /** Corners that came with new GeoJSON data and wait for its tiles (see `moveCorners`), and the corners until then. */ due?: [number, number][]; queue?: {at: [number, number][]; sources: string[]; version: number; until: number; frame: number}[]}>();
+    private pictures = new Map<string, Picture>();
     /**
      * The picture of an image, video or canvas source. When the URL of an image changes, the old picture stays, at its corners, until the
      * new one has loaded, as in MapLibre GL JS (`updateImage`, #5463).
@@ -926,37 +926,8 @@ export class Engine {
         }
         return st;
     }
-    /**
-     * Corners that came in one change with new GeoJSON data wait until the tiles on screen are built from that data, so
-     * that a picture stays with the handles that move it (#5472). The tiles that arrive first wait too (`ready`), and are
-     * shown in the frame that moves the corners. They wait `CORNERS_WAIT` at most, or three frames on a device that draws
-     * fewer in that time. The newest corners whose wait is over are drawn. (Once a frame: with 3D terrain the pictures of
-     * the ground are made again for them.)
-     */
-    private moveCorners() {
-        const waits = new Set<string>(), of = (key: string) => key.slice(0, key.lastIndexOf('|'));
-        for (const st of this.pictures.values()) {
-            const q = st.queue ?? [];
-            let i = q.length;
-            for (; i; i--) {
-                const {sources, version, until, frame} = q[i - 1], late = performance.now() >= until;
-                if (late && frame >= this.frameNo) this.repaint();
-                if (late && frame < this.frameNo || ![...this.tiles].some(([key, t]) => t.drawn! >= this.frameNo - 1 && (t.ready ?? t).began! < version && sources.includes(of(key)))) break;
-            }
-            if (i) {
-                st.due = q[i - 1].at;
-                st.queue = q.length > i ? q.slice(i) : undefined;
-                this.styleVersion++;
-            } else for (const e of q) for (const name of e.sources) waits.add(name);
-        }
-        for (const [key, t] of this.tiles) if (t.ready && !waits.has(of(key))) t.ready.go();
-    }
-    /**
-     * An image source is one picture stretched between four corners. It is drawn like a tile: positioned relative to
-     * a tile near the view's center (which keeps the numbers small and exact), reaching outside it as far as it needs.
-     * A video or canvas source has no URL: its pictures are the frames that the page sends (`frame`).
-     */
-    private pictureItems(source: string, tr: Transform): RenderItem<GLTile>[] {
+    /** The picture of an image source, whose request starts when its URL is new (see `pictureItems` in layers-more.ts, which draws it). */
+    private loadPicture(source: string) {
         const src = this.style.sources[source], url = src.url, st = this.picture(source);
         if (st.url !== url) {
             if (st.gl) st.kept = [st.at!, String(src.coordinates)];
@@ -969,17 +940,7 @@ export class Engine {
                 image.close();
             }).catch(err => this.emit({type: 'error', message: String(err.message), source, ...failed(err)})).finally(() => { if (st.url === url) st.loading = false; this.invalidate(); });
         }
-        if (!st.gl) return [];
-        // (New corners that come after the new URL count at once.)
-        if (st.kept?.[1] !== String(src.coordinates)) st.kept = undefined;
-        const at = st.at = st.kept?.[0] ?? (st.queue ? st.due : src.coordinates)!;
-        const P = tr.proj, z = clamp(Math.floor(tr.zoom), 0, 22), n = 2 ** z, cx = tr.mx * n, w = Math.floor(cx / n);
-        const id: TileID = {z, x: Math.floor(cx) - w * n, y: clamp(Math.floor(tr.my * n), 0, n - 1), w, key: ''};
-        const corners = at.flatMap(([lng, lat]) => [(P.x(lng, lat) * n - (id.x + w * n)) * EXTENT, (P.y(lng, lat) * n - id.y) * EXTENT]);
-        const item = (shift: number): RenderItem<GLTile> => ({id, corners: corners.map((v, i) => i % 2 ? v : v + shift * n * EXTENT), matrix: tr.tileMatrix(id), matrix4: tr.tileMatrix4(id), scale: tr.worldSize / n / EXTENT, clip: [-1e9, -1e9, 1e9, 1e9], tile: st.gl!});
-        // The picture is in each copy of the world: the view can show two copies at the 180 degree meridian.
-        const lngs = at.map(c => c[0]), west = Math.min(...lngs), east = Math.max(...lngs), reach = 360 * Math.max(tr.width, tr.height) / tr.worldSize;
-        return (tr.copies ? [-1, 0, 1] : [0]).filter(k => east + k * 360 > tr.lng - reach && west + k * 360 < tr.lng + reach).map(item);
+        return st;
     }
 
     /** The heights under a tile, for the GPU. */
@@ -1231,7 +1192,7 @@ export class Engine {
         if (style.glyphs !== this.atlas.glyphsURL) { this.newGlyphs = true; this.atlas.setGlyphs(style.glyphs); this.relabel(); }
         // The layer types whose code loads on demand: it is part of the first complete picture, as the sprite is (#2215).
         // When it arrives, the pictures of the 3D terrain that were drawn without these layers are stale.
-        const rare = style.layers.filter(l => RARE_LAYERS.test(l.type) || Object.keys(l.paint ?? {}).some(k => /-layer-(opacity|blend)$/.test(k))).map(l => l.id);
+        const rare = style.layers.filter(l => RARE_LAYERS.test(l.type) || Object.keys(l.paint ?? {}).some(k => /-layer-(opacity|blend)$/.test(k))).map(l => l.id).concat(Object.keys(style.sources).filter(name => style.sources[name].coordinates));
         if (this.needs('layers', rare.length && rare)) {
             this.spritePending++; this.plain = olds;
             part('layers').then(m => { this.layerCode = m; this.plain = undefined; this.styleVersion++; }, this.partFails('layers', rare))
@@ -1306,16 +1267,7 @@ export class Engine {
             if (this.layers.filter(l => l.source && !olds.has(l.id)).length * 2 > this.layers.length) this.styleHold = performance.now() + 2e3;
             for (const name in data) if (this.style.sources[name]) this.newData(name);
         }
-        for (const [id, st] of this.pictures) {
-            const at = style.sources[id].coordinates!, sources = Object.keys(data);
-            if (String(at) === String(before?.sources[id]?.coordinates)) continue;
-            // (Corners alone are drawn at once. The list is bounded for a picture that no frame draws.)
-            if (!sources.length || !st.at) { st.queue = undefined; continue; }
-            if (!st.queue) st.due = st.at;
-            (st.queue ??= []).push({at, sources, version: this.tilesVersion, until: performance.now() + CORNERS_WAIT, frame: this.frameNo + 3});
-            if (st.queue.length > 30) st.queue.shift();
-            setTimeout(() => this.repaint(), CORNERS_WAIT);
-        }
+        this.layerCode?.queueCorners.call(this, before, Object.keys(data));
         this.invalidate();
     }
 
@@ -2793,7 +2745,7 @@ export class Engine {
             proposed = before !== this.cameraUpdated.join();
         }
         this.flushUploads(this.wentIdle && (cameraAnimating || began - this.cameraMovedAt < 200));
-        this.moveCorners();
+        this.layerCode?.moveCorners.call(this);
 
         tr.nearest = this.nearestWall(tr);
         const items = new Map<string, RenderItem<GLTile>[]>(), all: RenderItem<GLTile>[] = [];
@@ -3029,7 +2981,7 @@ export class Engine {
                 continue;
             }
             const src = this.style.sources[source];
-            if (src.coordinates) { items.set(source, this.pictureItems(source, tr)); const st = this.pictures.get(source); if (st?.loading || st?.queue) complete = false; continue; }
+            if (src.coordinates) { const st = this.loadPicture(source); if (this.layerCode) items.set(source, this.layerCode.pictureItems.call(this, source, tr)); if (st.loading || st.queue) complete = false; continue; }
             // (The elevation source of 3D terrain has the tiles of `viewCover` also while the map is seen from above and the
             // ground is flat: relief shading then looks the same as on a tilted map, and a tilt loads no other tiles.)
             const ground = this.style.terrain?.source === source;

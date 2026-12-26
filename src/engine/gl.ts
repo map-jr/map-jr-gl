@@ -90,35 +90,7 @@ export function clipIn(ref: TileID, id: TileID, clip: ArrayLike<number>, out: nu
     return out;
 }
 
-const SQUARE = [0, 0, EXTENT, 0, EXTENT, EXTENT, 0, EXTENT], ONES = [1, 1, 1, 1, 0], NO_SCREEN = new Float32Array(9);
-/**
- * Perspective weights for a quadrilateral's corners, from where its diagonals cross (all equal for a parallelogram).
- * A quadrilateral that is not convex (concave, or crossing itself) has none, because no perspective view gives it.
- * The fifth number is how far the picture is blended toward the bilinear stretch, as in MapLibre GL JS
- * (`calculateImageWarp`): 0 up to a foreshortening (the largest weight over the smallest) of 4, rising to 1 at 512.
- */
-export function cornerWeights(c: number[]): number[] | undefined {
-    const [x0, y0, x1, y1, x2, y2, x3, y3] = c, den = (x2 - x0) * (y3 - y1) - (y2 - y0) * (x3 - x1);
-    // t and s are where the diagonals cross, on the diagonal 0-2 and on the diagonal 1-3: the shape is convex when both are inside.
-    const t = ((x1 - x0) * (y3 - y1) - (y1 - y0) * (x3 - x1)) / den, s = ((x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)) / den;
-    if (Math.abs(den) < 1e-9 || !(t > 0 && t < 1 && s > 0 && s < 1)) return;
-    const ix = x0 + (x2 - x0) * t, iy = y0 + (y2 - y0) * t, d = [0, 1, 2, 3].map(i => Math.hypot(c[i * 2] - ix, c[i * 2 + 1] - iy));
-    const q = [(d[0] + d[2]) / d[2], (d[1] + d[3]) / d[3], (d[0] + d[2]) / d[0], (d[1] + d[3]) / d[1]];
-    return [...q, Math.min(1, Math.max(0, (1 - 4 * Math.min(...q) / Math.max(...q)) / (1 - 4 / 512)))];
-}
-/**
- * A quadrilateral that is not convex is drawn as MapLibre GL JS 6.17 draws it (`calculateImageWarp`): the picture is
- * stretched bilinearly between the corners on a grid of 16 x 16 cells, and the parts where that stretch turns the
- * picture over are not drawn (back faces are culled, with the turn of the corners 0, 1, 2 as the front). The turn at a
- * point (u, v) of the picture is the determinant of the stretch there, j0 + j1 u + j2 v, which is linear in u and v;
- * this gives j0, j1 and j2 with the sign of the front, scaled to at most 1. The fragment shader discards where it is negative.
- * Corners 0, 1, 2 on one line count as not turned over, as in `hasWrongWindingOrder`.
- */
-function foldOf(c: number[]): number[] {
-    const [x0, y0, x1, y1, x2, y2, x3, y3] = c, bx = x1 - x0, by = y1 - y0, cx = x3 - x0, cy = y3 - y0, dx = x0 - x1 + x2 - x3, dy = y0 - y1 + y2 - y3;
-    const j = [bx * cy - by * cx, bx * dy - by * dx, dx * cy - dy * cx], k = (bx * (y2 - y0) - by * (x2 - x0) < 0 ? -1 : 1) / Math.max(...j.map(Math.abs));
-    return j.map(v => v * k);
-}
+const SQUARE = [0, 0, EXTENT, 0, EXTENT, EXTENT, 0, EXTENT], ONES = [1, 1, 1, 1], NO_SCREEN = new Float32Array(9);
 const FLAT = [1, 0, 0];
 /** The paint values of a layer that has none in `paint` (see `GLRenderer.paint`): never written. */
 const NO_PAINT: readonly any[] = [];
@@ -586,14 +558,14 @@ void main() {
 #endif
   // A point of the picture is the mix of the corners divided by their weights, so that the grid of the globe follows the
   // perspective too: a straight line of the picture stays straight in Mercator, as in MapLibre GL JS.
-  // A strongly foreshortened picture is blended toward the bilinear stretch (u_blend, see cornerWeights). The weight is
+  // A strongly foreshortened picture is blended toward the bilinear stretch (u_blend, see cornerWeights in layers-more.ts). The weight is
   // mixed with the constant u_q.x, the weight of the first corner, so that an unblended picture keeps the exact weight q.
   vec4 w = vec4((1.0 - ap.x) * (1.0 - ap.y), ap.x * (1.0 - ap.y), ap.x * ap.y, (1.0 - ap.x) * ap.y), b = w / u_q;
   float q = 1.0 / (b.x + b.y + b.z + b.w), r = mix(q, u_q.x, u_blend);
   v_uvq = vec3(ap * r, r);
   v_tile = mix((b.x * u_corners[0] + b.y * u_corners[1] + b.z * u_corners[2] + b.w * u_corners[3]) * q,
     w.x * u_corners[0] + w.y * u_corners[1] + w.z * u_corners[2] + w.w * u_corners[3], u_blend);
-  v_fold = dot(u_fold, vec3(1.0, ap)); // (see foldOf)
+  v_fold = dot(u_fold, vec3(1.0, ap)); // (see foldOf in layers-more.ts)
 #ifdef GLOBE
   // (A point of the rows to the poles past the side of the tile keeps its place and takes the color of the side.)
   gl_Position = toClip(isPole(a_pos) ? vec2(v_tile.x, a_pos.y) : v_tile + u - clamp(u, 0.0, ${EXTENT}.0));
@@ -1014,8 +986,8 @@ export class GLRenderer {
     /** The grid that raster, hillshade and background tiles are drawn on with the globe, in tile units: see `globeGrid`. */
     private globeMesh?: {vao: WebGLVertexArrayObject; main: number; side: number; pole: number};
     private quad: WebGLVertexArrayObject;
-    /** The grid of an image source that is not convex, in Mercator: see `drawSheet`. */
-    private sheet?: WebGLVertexArrayObject;
+    /** The grid of an image source that is not convex, in Mercator: see `drawSheet` in layers-more.ts. */
+    private declare sheet?: WebGLVertexArrayObject;
     private textVao: WebGLVertexArrayObject;
     private textBuf: WebGLBuffer;
     private spriteVao: WebGLVertexArrayObject;
@@ -2033,14 +2005,15 @@ export class GLRenderer {
                     // tiles of the edge discarded them and the page showed through (#2663).
                     this.setAll(u.u_clip, this.globe ? it.clip.map((v, i) => v === (i < 2 ? 0 : EXTENT) ? (i < 2 ? -1e9 : 1e9) : v) : !tr.pitch || !ref ? it.clip : clipIn(ref.id, it.id, it.clip, this.clip));
                     if (it.tile.lat) this.setAll(u.u_latrange, it.tile.lat);
-                    const q = it.corners ? cornerWeights(it.corners) : ONES;
-                    if (L.type === 'raster') { gl.uniform2fv(u.u_corners!, it.corners ?? SQUARE); this.setAll(u.u_q, (q ?? ONES).slice(0, 4)); this.set(u.u_blend, (q ?? ONES)[4]); this.setAll(u.u_fold, q ? FLAT : foldOf(it.corners!)); }
+                    // (`sheet`: a picture that one quad does not draw, see layers-more.ts, which made the picture.)
+                    const sheet = it.corners && s.layerCode!.setCorners.call(this, u, it.corners);
+                    if (raster && !it.corners) { gl.uniform2fv(u.u_corners!, SQUARE); this.setAll(u.u_q, ONES); this.set(u.u_blend, 0); this.setAll(u.u_fold, FLAT); }
                     if (L.relief) this.setAll(u.u_unpack, it.tile.unpack!);
                     gl.bindTexture(gl.TEXTURE_2D, L.relief ? it.tile.raw! : it.tile.tex);
                     // Above the pitch of `setAnisotropicFilterPitch` (20 by default), a tile of a raster source is filtered
                     // anisotropically, as in MapLibre GL JS: the far part of the map is sharper. (0x84FE is TEXTURE_MAX_ANISOTROPY_EXT.)
                     if (it.tile.mip && this.aniso) gl.texParameterf(gl.TEXTURE_2D, 0x84FE, tr.pitch > tr.aniso ? this.aniso : 1);
-                    withFilter(gl, filter, () => this.globe ? this.globeCode!.drawGrid.call(this, it.id, keys, !it.corners, raster && op * o >= 1) : q && !q[4] ? gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4) : this.drawSheet(), it.tile.mip ? gl.LINEAR_MIPMAP_NEAREST : gl.LINEAR);
+                    withFilter(gl, filter, () => this.globe ? this.globeCode!.drawGrid.call(this, it.id, keys, !it.corners, raster && op * o >= 1) : sheet ? s.layerCode!.drawSheet.call(this) : gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4), it.tile.mip ? gl.LINEAR_MIPMAP_NEAREST : gl.LINEAR);
                 }
                 continue;
             }
@@ -2432,23 +2405,6 @@ export class GLRenderer {
     /** The grid of the globe (`globeMesh` in globe.ts), made at its first use. */
     private globeGrid() {
         return this.globeMesh ??= this.globeCode!.globeMesh(this.gl);
-    }
-
-    /** Draws a picture that is not convex, or is blended toward bilinear, in Mercator on a grid of 16 x 16 cells (see foldOf), made at its first use. */
-    private drawSheet() {
-        const gl = this.gl;
-        if (!this.sheet) {
-            const v: number[] = [];
-            for (let i = 0; i < 256; i++) for (const k of [0, 1, 16, 16, 1, 17]) v.push((i % 16 + k % 16) / 16, ((i >> 4) + (k >> 4)) / 16);
-            gl.bindVertexArray(this.sheet = gl.createVertexArray()!);
-            gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW);
-            gl.enableVertexAttribArray(0);
-            gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-        }
-        gl.bindVertexArray(this.sheet);
-        gl.drawArrays(gl.TRIANGLES, 0, 1536);
-        gl.bindVertexArray(this.quad);
     }
 
     /** The density picture of a heatmap (see `drawHeatmap` in layers-more.ts). */

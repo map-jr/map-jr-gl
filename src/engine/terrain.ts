@@ -144,7 +144,7 @@ export function groundSources(this: any, id: TileID, zt: number, stamp: string) 
     for (const source in this.style.sources) {
         const src = this.style.sources[source];
         if (!this.layers.some((l: CompiledLayer) => l.source === source && l.type !== 'symbol' && l.type !== 'fill-extrusion' && l.type !== 'circle' && l.type !== 'heatmap' && !l.raised && l.visible && zt >= l.minzoom && zt < l.maxzoom)) continue;
-        if (src.coordinates) { const list = this.pictureItems(source, view); items.set(source, list); signature += `,${source}:${list[0]?.tile.uid ?? ''}`; continue; }
+        if (src.coordinates) { const list = this.layerCode?.pictureItems.call(this, source, view) ?? []; items.set(source, list); signature += `,${source}:${list[0]?.tile.uid ?? ''}`; continue; }
         // Vector tiles are of the level of the ground tile. Image tiles (raster, elevation) are those that the view
         // itself selects, by the rule of MapLibre for each image tile: the ones that touch this ground tile are drawn
         // into it. (Near the camera they are finer than the ground tile, far away they can be coarser.)

@@ -1,15 +1,16 @@
 /**
  * The layer types that only some maps have (#2215), `heatmap`, `hillshade` and `color-relief`, and the opacity and the
- * blending of whole layers (`*-layer-opacity`, `*-layer-blend`). Their shaders and the
- * code that draws them are a part of the library that loads on demand (see parts.ts): the engine loads it when the
+ * blending of whole layers (`*-layer-opacity`, `*-layer-blend`), and the pictures of image, video and canvas sources. Their
+ * shaders and the code that draws them are a part of the library that loads on demand (see parts.ts): the engine loads it when the
  * style has one of these, and the renderer draws such a layer once it is there. The functions run as
  * methods of the renderer: each is called with `fn.call(this, ...)` and reads the members of the renderer (see
  * terrain.ts).
  */
-import {EXTENT, TILE_SIZE} from '../geo/geo.ts';
+import {EXTENT, TILE_SIZE, clamp, type TileID} from '../geo/geo.ts';
 import {type EngineTransform as Transform} from '../geo/engine-transform.ts';
 import {SHADERS, VS_COMMON, FS_CLIP_SCREEN, TERRAIN_GLSL, type GLTile, type Scene, type Uniforms} from './gl.ts';
-import type {CompiledLayer} from '../style/style.ts';
+import type {CompiledLayer, ResolvedStyle, SourceInfo} from '../style/style.ts';
+import type {Picture, TileState} from './engine.ts';
 import {paintT} from '../style/expr.ts';
 import {LIGHTS, hillshadeLights} from '../style/hillshade-lights.ts';
 import type {RenderItem} from '../labels/placement.ts';
@@ -367,4 +368,121 @@ export function compositeLayer(this: any, s: Scene, tr: Transform, bySource: Map
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.enable(gl.BLEND);
     this.current = null;
+}
+
+/** How long the corners of a picture wait for the tiles of the GeoJSON data that came with them, in ms (#5472). */
+const CORNERS_WAIT = 100;
+/**
+ * Corners that came in one change with new GeoJSON data wait until the tiles on screen are built from that data, so
+ * that a picture stays with the handles that move it (#5472). The tiles that arrive first wait too (`ready`), and are
+ * shown in the frame that moves the corners. They wait `CORNERS_WAIT` at most, or three frames on a device that draws
+ * fewer in that time. The newest corners whose wait is over are drawn. (Once a frame: with 3D terrain the pictures of
+ * the ground are made again for them.)
+ */
+export function moveCorners(this: any) {
+    const waits = new Set<string>(), of = (key: string) => key.slice(0, key.lastIndexOf('|'));
+    for (const st of this.pictures.values() as Iterable<Picture>) {
+        const q = st.queue ?? [];
+        let i = q.length;
+        for (; i; i--) {
+            const {sources, version, until, frame} = q[i - 1], late = performance.now() >= until;
+            if (late && frame >= this.frameNo) this.repaint();
+            if (late && frame < this.frameNo || ![...this.tiles as Iterable<[string, TileState]>].some(([key, t]) => t.drawn! >= this.frameNo - 1 && (t.ready ?? t).began! < version && sources.includes(of(key)))) break;
+        }
+        if (i) {
+            st.due = q[i - 1].at;
+            st.queue = q.length > i ? q.slice(i) : undefined;
+            this.styleVersion++;
+        } else for (const e of q) for (const name of e.sources) waits.add(name);
+    }
+    for (const [key, t] of this.tiles as Iterable<[string, TileState]>) if (t.ready && !waits.has(of(key))) t.ready.go();
+}
+
+/**
+ * New corners of the pictures, with the names `sources` of the GeoJSON sources whose data came in the same change of the style
+ * (`before` is the style before it): see `moveCorners`.
+ */
+export function queueCorners(this: any, before: ResolvedStyle | undefined, sources: string[]) {
+    for (const [id, st] of this.pictures as Iterable<[string, Picture]>) {
+        const at = this.style.sources[id].coordinates!;
+        if (String(at) === String(before?.sources[id]?.coordinates)) continue;
+        // (Corners alone are drawn at once. The list is bounded for a picture that no frame draws.)
+        if (!sources.length || !st.at) { st.queue = undefined; continue; }
+        if (!st.queue) st.due = st.at;
+        (st.queue ??= []).push({at, sources, version: this.tilesVersion, until: performance.now() + CORNERS_WAIT, frame: this.frameNo + 3});
+        if (st.queue.length > 30) st.queue.shift();
+        setTimeout(() => this.repaint(), CORNERS_WAIT);
+    }
+}
+
+/**
+ * An image source is one picture stretched between four corners. It is drawn like a tile: positioned relative to
+ * a tile near the view's center (which keeps the numbers small and exact), reaching outside it as far as it needs.
+ * A video or canvas source has no URL: its pictures are the frames that the page sends (`frame`).
+ */
+export function pictureItems(this: any, source: string, tr: Transform): RenderItem<GLTile>[] {
+    const src: SourceInfo & {coordinates?: [number, number][]} = this.style.sources[source], st: Picture = this.loadPicture(source);
+    if (!st.gl) return [];
+    // (New corners that come after the new URL count at once.)
+    if (st.kept?.[1] !== String(src.coordinates)) st.kept = undefined;
+    const at = st.at = st.kept?.[0] ?? (st.queue ? st.due : src.coordinates)!;
+    const P = tr.proj, z = clamp(Math.floor(tr.zoom), 0, 22), n = 2 ** z, cx = tr.mx * n, w = Math.floor(cx / n);
+    const id: TileID = {z, x: Math.floor(cx) - w * n, y: clamp(Math.floor(tr.my * n), 0, n - 1), w, key: ''};
+    const corners = at.flatMap(([lng, lat]) => [(P.x(lng, lat) * n - (id.x + w * n)) * EXTENT, (P.y(lng, lat) * n - id.y) * EXTENT]);
+    const item = (shift: number): RenderItem<GLTile> => ({id, corners: corners.map((v, i) => i % 2 ? v : v + shift * n * EXTENT), matrix: tr.tileMatrix(id), matrix4: tr.tileMatrix4(id), scale: tr.worldSize / n / EXTENT, clip: [-1e9, -1e9, 1e9, 1e9], tile: st.gl!});
+    // The picture is in each copy of the world: the view can show two copies at the 180 degree meridian.
+    const lngs = at.map(c => c[0]), west = Math.min(...lngs), east = Math.max(...lngs), reach = 360 * Math.max(tr.width, tr.height) / tr.worldSize;
+    return (tr.copies ? [-1, 0, 1] : [0]).filter(k => east + k * 360 > tr.lng - reach && west + k * 360 < tr.lng + reach).map(item);
+}
+
+/**
+ * Perspective weights for a quadrilateral's corners, from where its diagonals cross (all equal for a parallelogram).
+ * A quadrilateral that is not convex (concave, or crossing itself) has none, because no perspective view gives it.
+ * The fifth number is how far the picture is blended toward the bilinear stretch, as in MapLibre GL JS
+ * (`calculateImageWarp`): 0 up to a foreshortening (the largest weight over the smallest) of 4, rising to 1 at 512.
+ */
+export function cornerWeights(c: number[]): number[] | undefined {
+    const [x0, y0, x1, y1, x2, y2, x3, y3] = c, den = (x2 - x0) * (y3 - y1) - (y2 - y0) * (x3 - x1);
+    // t and s are where the diagonals cross, on the diagonal 0-2 and on the diagonal 1-3: the shape is convex when both are inside.
+    const t = ((x1 - x0) * (y3 - y1) - (y1 - y0) * (x3 - x1)) / den, s = ((x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)) / den;
+    if (Math.abs(den) < 1e-9 || !(t > 0 && t < 1 && s > 0 && s < 1)) return;
+    const ix = x0 + (x2 - x0) * t, iy = y0 + (y2 - y0) * t, d = [0, 1, 2, 3].map(i => Math.hypot(c[i * 2] - ix, c[i * 2 + 1] - iy));
+    const q = [(d[0] + d[2]) / d[2], (d[1] + d[3]) / d[3], (d[0] + d[2]) / d[0], (d[1] + d[3]) / d[1]];
+    return [...q, Math.min(1, Math.max(0, (1 - 4 * Math.min(...q) / Math.max(...q)) / (1 - 4 / 512)))];
+}
+/**
+ * A quadrilateral that is not convex is drawn as MapLibre GL JS 6.17 draws it (`calculateImageWarp`): the picture is
+ * stretched bilinearly between the corners on a grid of 16 x 16 cells, and the parts where that stretch turns the
+ * picture over are not drawn (back faces are culled, with the turn of the corners 0, 1, 2 as the front). The turn at a
+ * point (u, v) of the picture is the determinant of the stretch there, j0 + j1 u + j2 v, which is linear in u and v;
+ * this gives j0, j1 and j2 with the sign of the front, scaled to at most 1. The fragment shader discards where it is negative.
+ * Corners 0, 1, 2 on one line count as not turned over, as in `hasWrongWindingOrder`.
+ */
+function foldOf(c: number[]): number[] {
+    const [x0, y0, x1, y1, x2, y2, x3, y3] = c, bx = x1 - x0, by = y1 - y0, cx = x3 - x0, cy = y3 - y0, dx = x0 - x1 + x2 - x3, dy = y0 - y1 + y2 - y3;
+    const j = [bx * cy - by * cx, bx * dy - by * dx, dx * cy - dy * cx], k = (bx * (y2 - y0) - by * (x2 - x0) < 0 ? -1 : 1) / Math.max(...j.map(Math.abs));
+    return j.map(v => v * k);
+}
+/** Sets the uniforms of the corners of a picture (`u`: those of the program `raster`). Returns whether it is drawn with `drawSheet`. */
+export function setCorners(this: any, u: Uniforms, corners: number[]): boolean {
+    const q = cornerWeights(corners);
+    this.gl.uniform2fv(u.u_corners, corners); this.setAll(u.u_q, q?.slice(0, 4) ?? [1, 1, 1, 1]); this.set(u.u_blend, q?.[4] ?? 0); this.setAll(u.u_fold, q ? [1, 0, 0] : foldOf(corners));
+    return !q || !!q[4];
+}
+
+/** Draws a picture that is not convex, or is blended toward bilinear, in Mercator on a grid of 16 x 16 cells (see foldOf), made at its first use. */
+export function drawSheet(this: any) {
+    const gl: WebGL2RenderingContext = this.gl;
+    if (!this.sheet) {
+        const v: number[] = [];
+        for (let i = 0; i < 256; i++) for (const k of [0, 1, 16, 16, 1, 17]) v.push((i % 16 + k % 16) / 16, ((i >> 4) + (k >> 4)) / 16);
+        gl.bindVertexArray(this.sheet = gl.createVertexArray()!);
+        gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW);
+        gl.enableVertexAttribArray(0);
+        gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    }
+    gl.bindVertexArray(this.sheet);
+    gl.drawArrays(gl.TRIANGLES, 0, 1536);
+    gl.bindVertexArray(this.quad);
 }
