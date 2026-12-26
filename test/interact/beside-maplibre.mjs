@@ -421,4 +421,21 @@ export default async function besideMapLibre({page, mode}) {
         });
         check(`[${mode}] maplibre-compat: setStyle() takes the camera of the new style while nothing has set the camera (#5536)`, same(r, r.maplibre.diff?.join('|') === '30,20,3,30,40|30,20,3,30,40'), JSON.stringify(r));
     }
+
+    // #5544: of two features with one id in `add` of updateData(), the last one counts.
+    {
+        const r = await beside(page, mode, async ({ready}) => {
+            const m = await ready(), out = [], dot = (v, x, n) => ({type: 'Feature', id: v, properties: {v, n}, geometry: {type: 'Point', coordinates: [x, 0]}});
+            for (const promoteId of [undefined, 'v']) {
+                const id = `s${promoteId}`, source = {type: 'geojson', data: {type: 'FeatureCollection', features: [dot(1, -15, 'a'), dot(2, -10, 'b')]}, ...promoteId && {promoteId}};
+                m.addSource(id, source); m.addLayer({id, type: 'circle', source: id, paint: {'circle-radius': 5}});
+                await new Promise(r => m.once('idle', r));
+                m.getSource(id).updateData({add: [dot(7, 0, 'c'), dot(8, 5, 'd'), dot(7, 10, 'e')]});
+                await new Promise(r => m.once('idle', r));
+                out.push(m.queryRenderedFeatures({layers: [id]}).map(f => [f.properties.n, f.id].join()).sort().join(' '));
+            }
+            return out;
+        });
+        check(`[${mode}] maplibre-compat: updateData() with one id twice in add keeps the last feature (#5544)`, same(r, r.maplibre[0] === 'a,1 b,2 d,8 e,7'), JSON.stringify(r));
+    }
 }

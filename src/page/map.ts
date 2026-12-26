@@ -4187,8 +4187,9 @@ function applyDiff(data: any, diff: GeoJSONDiff, promoteId?: string | Record<str
     const key = typeof promoteId === 'string' ? promoteId : promoteId?._geojsonTileLayer;
     const idOf = (f: any) => key ? f.properties?.[key] : f.id;
     let features: any[] = diff.removeAll ? [] : data?.type === 'FeatureCollection' ? data.features : data?.type === 'Feature' ? [data] : [];
-    const added = new Set((diff.add ?? []).map(idOf));
-    features = [...features.filter(f => !diff.remove?.includes(idOf(f)) && !added.has(idOf(f))), ...diff.add ?? []];
+    // (Of two added features with one id, the last one counts, as in MapLibre GL JS.)
+    const added = new globalThis.Map((diff.add ?? []).map((f: any) => [idOf(f), f]));
+    features = [...features.filter(f => !diff.remove?.includes(idOf(f)) && !added.has(idOf(f))), ...added.values()];
     for (const u of diff.update ?? []) {
         const i = features.findIndex(f => idOf(f) === u.id);
         if (i < 0) continue;
