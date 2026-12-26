@@ -382,8 +382,11 @@ export class Map extends CoreMap {
     protected override tileLoaded(sourceId: string, z: number, x: number, y: number) {
         const canonical = {z, x, y, key: `${z}/${x}/${y}`}, tile = {tileID: {canonical, overscaledZ: z, wrap: 0, key: canonical.key}, state: 'loaded'};
         this.lastTile.set(sourceId, tile);
-        for (const type of ['sourcedata', 'data']) this.fire(type, {dataType: 'source', sourceId, tile, coord: tile.tileID, isSourceLoaded: this.isSourceLoaded(sourceId), source: this.getSource(sourceId)});
+        this.tileEvents(sourceId, tile);
     }
+    /** Fires `sourcedata` and `data` for a source, with `fields`. */
+    private dataEvents(sourceId: string, fields: Record<string, unknown>) { for (const type of ['sourcedata', 'data']) this.fire(type, {dataType: 'source', sourceId, ...fields}); }
+    private tileEvents(sourceId: string, tile: {tileID: object}) { this.dataEvents(sourceId, {tile, coord: tile.tileID, isSourceLoaded: this.isSourceLoaded(sourceId), source: this.getSource(sourceId)}); }
     /** The last tile that loaded, for each source (see `querySourceFeatures`). */
     private lastTile = new globalThis.Map<string, {tileID: {canonical: object}}>();
     /** The version of MapLibre GL JS that this entry follows, as `getVersion()` gives it. */
@@ -1765,7 +1768,7 @@ export class Map extends CoreMap {
         this.geoKept.set(id, entry);
         Promise.all([this.fetchAs('Source')(absolute(spec.data, baseOf(spec, this.styleBase))).then(r => r.json()), import('./sync-query.ts')]).then(([data, m]) => {
             entry.data = data; this.syncQuery = m;
-            for (const type of ['sourcedata', 'data']) this.fire(type, {dataType: 'source', sourceId: id, isSourceLoaded: true, sourceDataType: 'content'});
+            this.dataEvents(id, {isSourceLoaded: true, sourceDataType: 'content'});
         }, () => {});
     }
     private geoKept = new globalThis.Map<string, {from: string; data?: object}>();
@@ -1799,7 +1802,7 @@ export class Map extends CoreMap {
                 // Code that reads the array asks again when a tile loads (Maputnik does): report the last tile of the
                 // source again, one time for a question, and the same question then has the answer at once.
                 const tile = this.lastTile.get(sourceId);
-                if (tile && !this.refired.has(key)) { this.refired.add(key); for (const type of ['sourcedata', 'data']) this.fire(type, {dataType: 'source', sourceId, tile, coord: tile.tileID, isSourceLoaded: this.isSourceLoaded(sourceId), source: this.getSource(sourceId)}); }
+                if (tile && !this.refired.has(key)) { this.refired.add(key); this.tileEvents(sourceId, tile); }
             }
             return features(found);
         });
@@ -1952,9 +1955,8 @@ export class Map extends CoreMap {
      * (`isSourceLoaded: true`) and then with `sourceDataType: 'content'` (`isSourceLoaded: false`), before its tiles load.
      */
     protected loadedEvents(id: string) {
-        if (this.dataPending.delete(id)) for (const [sourceDataType, isSourceLoaded] of [['metadata', true], ['content', false]] as const) {
-            for (const type of ['sourcedata', 'data']) this.fire(type, {dataType: 'source', sourceId: id, isSourceLoaded, sourceDataType, source: this.rawStyle.sources[id]});
-        }
+        if (this.dataPending.delete(id)) for (const sourceDataType of ['metadata', 'content'])
+            this.dataEvents(id, {isSourceLoaded: sourceDataType === 'metadata', sourceDataType, source: this.rawStyle.sources[id]});
         super.loadedEvents(id);
     }
     private noValidate = false;
