@@ -116,15 +116,15 @@ terra-draw also work. See [Wrappers and plugins](docs/migrate/wrappers.md) to fi
 <!-- status:start -->
 |  | Map Jr. GL | MapLibre GL JS 6.23.1 |
 |---|---:|---:|
-| Download with `createMap` | 194.3 KB | 417.6 KB |
-| Download with the MapLibre compat entry | 206.2 KB | 417.6 KB |
+| Download with `createMap` | 197.5 KB | 417.6 KB |
+| Download with the MapLibre compat entry | 212.0 KB | 417.6 KB |
 | Time to show a complete map | 652 ms | 1,730 ms |
 | Frames per second while the map moves | 49 | 40 |
 | Frames per second with 10,000 markers | 35 | 3 |
 
 Downloads are compressed with gzip. The components for Vue, React and Svelte add less than 6 KB. The speed is the average of Chromium and WebKit on a Mac with an Apple M1.
 
-Map Jr. GL draws 1,865 of 1,871 render tests of MapLibre GL JS the same or nearly the same. Of the browser tests with plugins for MapLibre GL JS, 28 of 30 pass. See [Plugins that were run](docs/ecosystem.md#plugins-that-were-run) for the list.
+Map Jr. GL draws 1,865 of 1,871 render tests of MapLibre GL JS the same or nearly the same. Of the browser tests with plugins for MapLibre GL JS, 29 of 30 pass. See [Plugins that were run](docs/ecosystem.md#plugins-that-were-run) for the list.
 <!-- status:end -->
 
 See [Size and speed](docs/reference/size-and-speed.md) to compare the figures of each browser. To measure the speed on

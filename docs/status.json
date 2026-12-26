@@ -1,23 +1,23 @@
 {
   "maplibre": "6.23.1",
   "unitTests": {
-    "pass": 2088,
+    "pass": 2142,
     "fail": 0
   },
   "sizes": [
     {
       "file": "Page script and worker file of `@map-jr/map-jr-gl`",
-      "bytes": 198927,
+      "bytes": 202205,
       "maplibreBytes": 427650
     },
     {
       "file": "Page script and worker file of `@map-jr/map-jr-gl/maplibre-compat`",
-      "bytes": 211198,
+      "bytes": 217108,
       "maplibreBytes": 427650
     },
     {
       "file": "Server renderer",
-      "bytes": 166982,
+      "bytes": 169917,
       "maplibreBytes": null
     }
   ],
@@ -63,7 +63,7 @@
     },
     {
       "area": "MapLibre plugins, run in a browser",
-      "passing": 28,
+      "passing": 29,
       "total": 30,
       "details": {
         "text": "Plugins that were run",
@@ -81,7 +81,7 @@
     },
     {
       "area": "Example pages of the MapLibre documentation",
-      "passing": 136,
+      "passing": 139,
       "total": 142,
       "details": {
         "text": "Example pages",
@@ -90,10 +90,10 @@
     },
     {
       "area": "MapLibre render tests, the same",
-      "passing": 1809,
+      "passing": 1813,
       "total": 1871,
       "maplibre": 1871,
-      "both": 1809,
+      "both": 1813,
       "plus": 0,
       "details": {
         "text": "Render tests",
@@ -115,7 +115,7 @@
     },
     {
       "area": "Server render compared with the map",
-      "passing": 1094,
+      "passing": 1095,
       "total": 1315,
       "details": {
         "text": "Server render compared with the map",
@@ -186,7 +186,7 @@
   "server": {
     "total": 1315,
     "within1": 639,
-    "within5": 1094,
+    "within5": 1095,
     "median": 1.1,
     "areas": [
       {
@@ -312,7 +312,7 @@
         "area": "text",
         "total": 267,
         "within1": 44,
-        "within5": 161,
+        "within5": 162,
         "median": 4
       },
       {

@@ -8,7 +8,7 @@ frameworks that support custom elements. See [Quick start](../guide/getting-star
 <meta charset="utf-8" />
 <script
   type="module"
-  src="https://unpkg.com/@map-jr/map-jr-gl@0.17.0/dist/element.js"
+  src="https://unpkg.com/@map-jr/map-jr-gl@0.18.0/dist/element.js"
 ></script>
 
 <map-jr
@@ -35,11 +35,11 @@ On a page without a bundler, add an import map before the first module script. T
   {
     "imports": {
       "@map-jr/map-jr-gl":
-        "https://unpkg.com/@map-jr/map-jr-gl@0.17.0/dist/map-jr-gl.js",
+        "https://unpkg.com/@map-jr/map-jr-gl@0.18.0/dist/map-jr-gl.js",
       "@map-jr/map-jr-gl/element":
-        "https://unpkg.com/@map-jr/map-jr-gl@0.17.0/dist/element.js",
+        "https://unpkg.com/@map-jr/map-jr-gl@0.18.0/dist/element.js",
       "@map-jr/map-jr-gl/controls":
-        "https://unpkg.com/@map-jr/map-jr-gl@0.17.0/dist/controls.js"
+        "https://unpkg.com/@map-jr/map-jr-gl@0.18.0/dist/controls.js"
     }
   }
 </script>
@@ -179,7 +179,7 @@ The element also has these properties:
 ></map-jr>
 <p id="where"></p>
 <script type="module">
-  import 'https://unpkg.com/@map-jr/map-jr-gl@0.17.0/dist/element.js';
+  import 'https://unpkg.com/@map-jr/map-jr-gl@0.18.0/dist/element.js';
 
   const el = document.getElementById('map');
   const where = document.getElementById('where');
