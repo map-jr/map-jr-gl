@@ -225,7 +225,7 @@ adds.
 | `showTileBoundaries` | `boolean` | Draws a red line around each tile, to debug a source. |
 | `snapToNorth` | `(o?: {duration?: number}, eventData?: EventData \| undefined) => Map` | Turns the map to bearing 0 when the bearing is less than the option `bearingSnap` (7 degrees by default) from north, as in MapLibre GL JS. |
 | `stop` | `() => Map` | Stops a running movement and the current gesture. |
-| `style` (read only) | `object` | For wrappers that read the private `style` of MapLibre GL JS: `_loaded`, `updateImage`, and `tileManagers` (also `sourceCaches`) with the id, type and `vectorLayerIds` of each source. |
+| `style` (read only) | `object` | For wrappers that read the private `style` of MapLibre GL JS: `_loaded`, `on`, `updateImage`, and `tileManagers` (also `sourceCaches`) with the id, type and `vectorLayerIds` of each source. |
 | `touchPitch` (read only) | `InteractionHandler` | A drag up or down with two fingers tilts the map. |
 | `touchZoomRotate` (read only) | `TouchZoomRotateHandler` | A pinch with two fingers zooms and turns the map. |
 | `transform` (read only) | `object` | For wrappers that read the private `transform` of MapLibre GL JS: `center`, `zoom`, `bearing`, `pitch`, `roll`, `elevation` and `isPaddingEqual`, as a copy of the camera. |

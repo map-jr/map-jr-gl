@@ -1492,7 +1492,7 @@ export class Map extends CoreMap {
     // those wrappers work: `style._loaded` tells them that sources and layers can be added, and Maputnik reads the
     // source layers of each vector source in `tileManagers[id]._source.vectorLayerIds` (`sourceCaches` in MapLibre 5).
     /**
-     * For wrappers that read the private `style` of MapLibre GL JS: `_loaded`, `updateImage`, and `tileManagers` (also
+     * For wrappers that read the private `style` of MapLibre GL JS: `_loaded`, `on`, `updateImage`, and `tileManagers` (also
      * `sourceCaches`) with the id, type and `vectorLayerIds` of each source. Before the style has resolved, `_loaded` is
      * `false` and there are no sources, as in MapLibre GL JS. `projection.subdivisionGranularity` has the values of
      * MapLibre GL JS 6.17 for the projection of the style (#1453).
@@ -1504,7 +1504,8 @@ export class Map extends CoreMap {
         const subdivisionGranularity = globe ? {fill: g(128, 2), line: g(512, 0), tile: g(128, 32), stencil: g(128, 1), circle: 3}
             : {fill: g(0, 0), line: g(0, 0), tile: g(0, 0), stencil: g(0, 0), circle: 1};
         const tileManagers = Object.fromEntries(Object.entries(this.resolved?.sources ?? {}).map(([id, s]) => [id, {_source: {id, type: s.type, vectorLayerIds: s.layerIds}}]));
-        return {getProjection: () => this.rawStyle?.projection, _loaded: this.ready, projection: {subdivisionGranularity}, tileManagers, sourceCaches: tileManagers, updateImage: (name: string, image: Parameters<CoreMap['addImage']>[1]): void => { this.updateImage(name, image); }};
+        // (`on`: maplibre-react-components listens for the errors of the style there, which the map fires here, #5489.)
+        return {on: (type: string, listener: (e: any) => void) => this.on(type, listener), getProjection: () => this.rawStyle?.projection, _loaded: this.ready, projection: {subdivisionGranularity}, tileManagers, sourceCaches: tileManagers, updateImage: (name: string, image: Parameters<CoreMap['addImage']>[1]): void => { this.updateImage(name, image); }};
     }
     /** For wrappers that read the private `transform` of MapLibre GL JS: `center`, `zoom`, `bearing`, `pitch`, `roll`, `elevation` and `isPaddingEqual`, as a copy of the camera. */
     get transform() {
