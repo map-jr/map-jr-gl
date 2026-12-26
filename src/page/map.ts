@@ -3833,6 +3833,8 @@ export class Map {
             // (A move that the engine has not reported yet gets its `move` here, so that `drag` follows a `move`, #2157.)
             if (this.dragMove) { const ev = this.dragMove; this.dragMove = undefined; if (this.moving) this.fire('move'); this.fire('drag', {originalEvent: ev}); }
             if (this.dragged) { this.dragged = false; this.fire('dragend', {originalEvent: e}); }
+            // (A second touch that the browser took for a scroll of the page is no double tap.)
+            if (e.type === 'pointercancel' && moved > 3) tapDrag = null;
             if (tapDrag) {
                 doubleTap(e, tapDrag);
                 tapDrag = null;
@@ -3878,9 +3880,24 @@ export class Map {
         // A finger whose press a listener took does not scroll the page either (the drag of a feature, #5321). The browser reads `touch-action` when the finger goes
         // down, before the map knows the features there, so the moves cancel the scroll: also those that come before the answer.
         const pans = () => this.canvas.style.touchAction === 'pan-x pan-y';
-        const hold = (e: TouchEvent) => { if ((taken || holding && this.takes || pans() && [...e.touches].filter(t => t.target === el || onControl(t.target)).length > 1) && e.cancelable) e.preventDefault(); };
-        (this.holdTouch = () => { c.removeEventListener('touchmove', hold); if (pans() || this.takes) c.addEventListener('touchmove', hold, {passive: false}); })();
-        this.inputCleanup.push(() => { c.removeEventListener('touchmove', hold); this.holdTouch = undefined; });
+        // (The slide of a tap and slide is the map's too, also while the features of its press are asked for.)
+        const slides = (e: TouchEvent) => !!tapDrag && e.target === el && pointers.size === 1 && !taken && !this.gated && this.touchZoomRotate.isEnabled();
+        const hold = (e: TouchEvent) => { if ((taken || slides(e) || holding && this.takes || pans() && [...e.touches].filter(t => t.target === el || onControl(t.target)).length > 1) && e.cancelable) e.preventDefault(); };
+        // The second touch of a tap and slide cancels its default: else the browser scrolls the page with it where `dragPan` is off (#5505), and Safari on iOS
+        // can select text of the page (#5503). (`pointerdown` came before and has made `tapDrag`. The event of the map is that of the pointer: a listener of the
+        // application does not see this as its own `preventDefault()`.)
+        const second = (e: TouchEvent) => { if (slides(e) && !(holding && this.takes) && e.cancelable) e.preventDefault(); };
+        let heard: HTMLElement | undefined;
+        (this.holdTouch = () => {
+            heard?.removeEventListener('touchstart', second);
+            // (A listener that is not passive can delay the scroll of the page, so only a map with this gesture has it.)
+            heard = !this.gated && this.touchZoomRotate.isEnabled() ? el : undefined;
+            heard?.addEventListener('touchstart', second, {passive: false});
+            c.removeEventListener('touchmove', hold);
+            if (pans() || this.takes) c.addEventListener('touchmove', hold, {passive: false});
+        })();
+        moves.push(() => this.holdTouch?.());
+        this.inputCleanup.push(() => { c.removeEventListener('touchmove', hold); heard?.removeEventListener('touchstart', second); this.holdTouch = undefined; });
         listen('pointerup', up);
         // (The pointers that stay down after `stop()` move nothing until they lift, as a gesture that a listener took.)
         this.dropGesture = () => { inert = pointers.size > 0; gesture = tapDrag = movePan = pendingPan = null; rotating = false; samples = []; this.held = null; this.dragMove = undefined; cancelAnimationFrame(panFrame); panFrame = 0; rest(); };

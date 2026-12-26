@@ -480,6 +480,8 @@ export default async function events({page, mode, workerCan}) {
             const moves = async (from, to) => { for (let y = from; y <= to; y += 8) { send('move', y); await wait(16); } };
             send('start', 150); send('end', 150); await wait(50); send('start', 150);
             await moves(158, 182);
+            // (The zoom changes in the frame after a move, which can be late on a busy machine.)
+            for (let i = 0; i < 150 && !(m.getZoom() > 3); i++) await wait(20);
             const zoom = m.getZoom();
             m.dragPan.disable();
             await moves(190, 214); await wait(400);

@@ -4,6 +4,7 @@ import {out, check, skip, noCDP, settle, idle, browser, origin} from './setup.mj
 import {browserName, noWorkerWebGLOn} from '../launch.mjs';
 
 export default async function gestures({page, mode}) {
+    await tapAndSlide(mode);
     // A colour that is the same for the whole layer is applied at draw time: no tiles are fetched or rebuilt.
     let refetched = 0;
     const count = r => { if (r.url().includes('/tiles/')) refetched++; };
@@ -500,4 +501,69 @@ export default async function gestures({page, mode}) {
         check(`[${mode}] maplibre-compat: setZoomRate and setWheelZoomRate of scrollZoom, setZoomRate and setZoomThreshold of touchZoomRotate change the zoom of the gesture as in MapLibre GL JS (#5498)`,
             flat(ours).length === flat(ml).length && flat(ours).every((z, i) => Math.abs(z - flat(ml)[i]) < 0.02) && ml.wheelRate[0] > ml.before[0] + 0.1 && ml.zoomRate[1] > ml.before[1] + 0.1 && ml.pinchRate[0] < 6.6 && ml.never < 6.05, JSON.stringify({ours, ml}));
     }
+}
+
+/**
+ * A tap and slide with real touches, on a page that scrolls (#5505): the browser took the second touch for a scroll of the page where the map
+ * leaves one finger to it (`dragPan` off). The second touch cancels its default, and no other touch does.
+ */
+async function tapAndSlide(mode) {
+    const name = `[${mode}] a tap and slide zooms by 1 for 128 px and does not scroll the page, with and without dragPan, in both entries`;
+    if (browserName !== 'chromium') return skip(`${name} (#5505)`, noCDP);
+    const context = await browser.newContext({viewport: {width: 400, height: 600}, hasTouch: true}), page = await context.newPage(), out = {};
+    try {
+        await page.route('**/slide.html', r => r.fulfill({contentType: 'text/html', body: '<!doctype html><body style="margin:0;height:3000px"><p>Text above the map</p><div id="m" style="width:400px;height:400px"></div><p>Text below the map</p></body>'}));
+        const cdp = await context.newCDPSession(page), touch = (type, ...at) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints: at.map(([x, y], id) => ({x, y, id}))});
+        const rest = () => page.evaluate(async () => { let was, n = 0; for (let i = 0; i < 400 && n < 12; i++) { const now = window.zoom() + ',' + window.busy(); n = now === was && !window.busy() ? n + 1 : 0; was = now; await new Promise(r => setTimeout(r, 25)); } });
+        const cases = {plain: {}, 'no dragPan': {dragPan: false}, cooperative: {cooperative: true}, 'no touchZoomRotate': {dragPan: false, touchZoomRotate: false}, listener: {dragPan: false, listener: true}};
+        for (const entry of ['main API', 'compat']) for (const [key, o] of Object.entries(cases)) {
+            await page.goto(`${origin}/slide.html`);
+            await page.evaluate(async ([entry, o, renderer]) => {
+                const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#0a0'}}]}, off = {...o.dragPan === false && {dragPan: false}, ...o.touchZoomRotate === false && {touchZoomRotate: false}};
+                const log = window.log = [], prevented = window.prevented = [], seen = window.seen = [];
+                let on;
+                if (entry === 'compat') {
+                    const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js'), m = new Map({container: 'm', style, center: [10, 20], zoom: 3, renderer, cooperativeGestures: !!o.cooperative, ...off});
+                    await new Promise(r => m.once('idle', r));
+                    on = (t, f) => m.on(t, f); window.zoom = () => m.getZoom(); window.busy = () => m.isMoving();
+                } else {
+                    const {createMap} = await import('/dist/map-jr-gl.js'), h = createMap(document.querySelector('#m'), {style, renderer, initialView: {center: [10, 20], zoom: 3}, cooperativeGestures: !!o.cooperative, interactive: Object.keys(off).length ? off : true});
+                    await h.once('idle');
+                    on = (t, f) => h.listen(t, f); window.zoom = () => h.state.get().view.zoom; window.busy = () => h.state.get().moving;
+                }
+                for (const t of ['zoomstart', 'zoomend', 'click', 'dblclick']) on(t, () => log.push(t));
+                on('touchstart', e => { seen.push(e.defaultPrevented); if (o.listener && seen.length > 1) e.preventDefault(); });
+                window.addEventListener('touchstart', e => prevented.push(e.defaultPrevented), {passive: true});
+            }, [entry, o, mode]);
+            await page.evaluate(() => scrollTo(0, 40));
+            const top = 210, tap = async () => { await touch('touchStart', [200, top]); await touch('touchEnd'); };
+            const read = () => page.evaluate(() => { const r = {zoom: +(window.zoom() - 3).toFixed(2), scroll: Math.round(scrollY), log: window.log.splice(0).join(), prevented: window.prevented.splice(0).join(), seen: window.seen.splice(0).join()}; scrollTo(0, 0); return r; });
+            await tap();
+            // (The page is 40 pixels down, so that a slide down can scroll it.)
+            await touch('touchStart', [200, top]);
+            for (let i = 1; i <= 16; i++) { await touch('touchMove', [200, top + i * 8]); await page.waitForTimeout(16); }
+            // (A pause before the lift, so that no inertia changes the zoom.)
+            await page.waitForTimeout(300);
+            await touch('touchEnd'); await rest();
+            const got = out[`${entry}, ${key}`] = {slide: await read()};
+            if (o.cooperative || o.listener) continue;
+            await page.waitForTimeout(600);
+            const before = await page.evaluate(() => window.zoom());
+            await tap(); await tap(); await rest();
+            got.double = await read(); got.double.zoom = +(await page.evaluate(() => window.zoom()) - before).toFixed(2);
+            await page.waitForTimeout(600);
+            await touch('touchStart', [200, 400]);
+            for (let i = 1; i <= 12; i++) { await touch('touchMove', [200, 400 - i * 12]); await page.waitForTimeout(16); }
+            await touch('touchEnd'); await rest();
+            got.finger = await read();
+        }
+    } catch (e) { out.error = String(e.message).split('\n')[0]; } finally { await context.close(); }
+    const both = (key, ok) => !out.error && ['main API', 'compat'].every(entry => ok(out[`${entry}, ${key}`]));
+    const slid = s => Math.abs(s.zoom - 1) < 0.05 && s.scroll === 40 && s.log === 'click,zoomstart,zoomend' && s.prevented === 'false,true' && s.seen === 'false,false';
+    const twice = d => Math.abs(d.zoom - 1) < 0.05 && d.scroll === 0 && d.log === 'click,dblclick,zoomstart,zoomend';
+    check(`${name} (#5505)`, both('plain', r => slid(r.slide)) && both('no dragPan', r => slid(r.slide)), JSON.stringify(out));
+    check(`[${mode}] a double tap keeps its click, its dblclick and its zoom, and one finger scrolls the page without dragPan (#5505)`,
+        both('plain', r => twice(r.double) && r.finger.scroll === 0) && both('no dragPan', r => twice(r.double) && r.finger.scroll > 30 && r.finger.prevented === 'false'), JSON.stringify(out));
+    check(`[${mode}] the second touch keeps its default with cooperative gestures, without touchZoomRotate and when a listener takes it, and a tap before a scroll is no double tap (#5505)`,
+        ['cooperative', 'no touchZoomRotate', 'listener'].every(k => both(k, r => r.slide.prevented === 'false,false')) && both('listener', r => r.slide.zoom === 0) && both('no touchZoomRotate', r => r.slide.zoom === 0 && r.slide.scroll < 40 && twice(r.double)), JSON.stringify(out));
 }
