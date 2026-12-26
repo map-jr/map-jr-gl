@@ -678,6 +678,9 @@ let made = 0, rest: ReturnType<typeof setTimeout> | undefined;
  * that was destroyed. No API asks for a collection. But V8 collects all that it can before it refuses an array buffer
  * that it has no memory for, and Chromium refuses each one of 16 GB: this takes no memory, and 50 to 100 ms of this thread.
  * Firefox and Safari have a lower limit for the length, so they refuse it at once and collect nothing.
+ *
+ * V8 also drops the compiled code of the worker, so with the engine in a worker the next map is idle 300 to 400 ms later. The
+ * owner chose the memory (2026-12-26, #5510): 145 MB in place of 250 for a map at rest.
  */
 export function collect(ms: number, least: number) {
     if (made < least) return;
