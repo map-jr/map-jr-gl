@@ -3849,9 +3849,10 @@ export class Map {
             }
         };
         // Safari on iOS selects the nearest text of the page when the finger of a second tap stays down, also with
-        // `user-select: none` on the map (#5503). Where a tap and slide zooms, the map cancels the default of that touch.
-        // (`pointerdown` comes first and sets `tapDrag`. A canvas on which one finger scrolls the page has another `touch-action`.)
-        const press = (e: TouchEvent) => { if (tapDrag && this.touchZoomRotate.isEnabled() && el.style.touchAction === 'none' && e.cancelable) e.preventDefault(); count(e); };
+        // `user-select: none` on the map (#5503). Without `dragPan`, the browser scrolls the page with that finger and ends the
+        // zoom (#5505). Where a tap and slide zooms, the map cancels the default of that touch. (`pointerdown` comes first
+        // and sets `tapDrag`, but not for a press that a listener took. With cooperative gestures the page keeps the touch.)
+        const press = (e: TouchEvent) => { if (tapDrag && !taken && !this.gated && this.touchZoomRotate.isEnabled() && e.cancelable) e.preventDefault(); count(e); };
         listen('touchstart', press, {passive: false});
         for (const type of ['touchend', 'touchcancel'] as const) listen(type, count, {passive: true});
         this.inputCleanup.push(() => clearTimeout(recount));

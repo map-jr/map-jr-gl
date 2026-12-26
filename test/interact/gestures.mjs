@@ -197,40 +197,46 @@ export default async function gestures({page, mode}) {
     check(`[${mode}] touch: a deliberate twist rotates, two fingers moving up tilts`, Math.abs(t.turn.bearing) > 10 && t.tilt.pitch > 20 && Math.abs(t.tilt.bearing) < 0.01, JSON.stringify([t.turn, t.tilt]));
     check(`[${mode}] touch: double-tap zooms in, two-finger tap zooms out, tap-and-drag zooms`, Math.abs(t.doubleTap.zoom - 15) < 0.02 && Math.abs(t.twoFingerTap.zoom - 14) < 0.02 && t.tapDrag.zoom > 14.5, JSON.stringify([t.doubleTap.zoom, t.twoFingerTap.zoom, t.tapDrag.zoom]));
     // Safari on iOS selects text of the page when the finger of a second tap stays down, unless the default of that touch is
-    // canceled (#5503). The check reads which touches the map cancels: the second one alone, and only where a tap and slide
-    // zooms. (Real touches of Chromium. No browser of Playwright selects the text, so the selection itself needs an iPhone.)
+    // canceled (#5503), and on a map without `dragPan` the browser scrolls the page with that finger and ends the zoom (#5505).
+    // The check reads which touches the map cancels: the second one alone, and only where a tap and slide zooms. (Real touches of Chromium. No browser of Playwright selects the text, so the selection itself needs an iPhone.)
     if (browserName !== 'chromium') skip(`[${mode}] touch: the map cancels the default of a second tap alone (#5503)`, noCDP);
     else {
         const context = await browser.newContext({viewport: {width: 500, height: 400}, hasTouch: true}), p = await context.newPage(), taps = {};
         try {
             await p.goto(`${origin}/bench`);
             const cdp = await context.newCDPSession(p), touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints: type === 'touchEnd' ? [] : [{x, y}]});
-            for (const entry of ['compat', 'main']) for (const off of ['', 'touchZoomRotate', 'dragPan']) for (const slide of off ? [true] : [false, true]) {
+            for (const entry of ['compat', 'main']) for (const off of ['', 'touchZoomRotate', 'dragPan', ...entry === 'compat' ? ['cooperative', 'listener'] : []]) for (const slide of off ? [true] : [false, true]) {
                 await p.evaluate(async ([entry, off, renderer]) => {
                     window.tap5503?.remove();
                     const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99999'}));
                     const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, t = window.tap5503 = {prevented: [], events: []};
                     let host;
-                    if (entry === 'compat') { t.map = new (await import('/dist/map-jr-gl-maplibre-compat.js')).Map({container: el, style, renderer, attributionControl: false, center: [10, 20], zoom: 5}); for (const type of ['click', 'dblclick']) t.map.on(type, () => t.events.push(type)); }
+                    if (entry === 'compat') { t.map = new (await import('/dist/map-jr-gl-maplibre-compat.js')).Map({container: el, style, renderer, attributionControl: false, center: [10, 20], zoom: 5, cooperativeGestures: off === 'cooperative'}); for (const type of ['click', 'dblclick', 'zoomstart', 'zoomend']) t.map.on(type, () => t.events.push(type)); }
                     else { host = (await import('/dist/map-jr-gl.js')).createMap(el, {style, renderer, attribution: false, initialView: {center: [10, 20], zoom: 5}}); t.map = host._map; }
                     await new Promise(r => { t.map.once('idle', r); setTimeout(r, 15000); });
-                    if (off) t.map[off].disable();
+                    if (off === 'listener') t.map.on('touchstart', e => e.preventDefault());
+                    else if (off && off !== 'cooperative') t.map[off].disable();
+                    document.documentElement.style.minHeight = '3000px'; scrollTo(0, 0);
                     const seen = e => { if (el.contains(e.target)) t.prevented.push(e.defaultPrevented); };
                     window.addEventListener('touchstart', seen);
                     t.remove = () => { window.removeEventListener('touchstart', seen); if (host) host.destroy(); else t.map.remove(); el.remove(); };
                 }, [entry, off, mode]);
                 await touch('touchStart', 200, 100); await touch('touchEnd'); await touch('touchStart', 200, 100);
-                if (slide) for (let y = 110; y <= 200; y += 10) await touch('touchMove', 200, y);
+                // (Without `dragPan` the finger moves up, so that a page that scrolls shows it.)
+                if (slide) for (let i = 1; i <= 10; i++) { await touch('touchMove', 200, 100 + i * (off === 'dragPan' ? -9 : 10)); await p.waitForTimeout(16); }
+                if (slide) await p.waitForTimeout(300); // The finger rests, so that the zoom does not go on after it.
                 await touch('touchEnd');
                 await p.waitForFunction(() => !window.tap5503.map.isMoving());
                 await p.waitForTimeout(500);
                 await p.waitForFunction(() => !window.tap5503.map.isMoving());
-                taps[`${entry} ${off ? `${off} off` : slide ? 'slide' : 'double tap'}`] = await p.evaluate(() => ({prevented: window.tap5503.prevented.join(), events: window.tap5503.events.join(), zoom: +window.tap5503.map.getZoom().toFixed(2)}));
+                taps[`${entry} ${off === 'cooperative' || off === 'listener' ? off : off ? `${off} off` : slide ? 'slide' : 'double tap'}`] = await p.evaluate(() => ({prevented: window.tap5503.prevented.join(), events: window.tap5503.events.join(), zoom: +window.tap5503.map.getZoom().toFixed(2), scroll: scrollY}));
             }
         } catch (e) { taps.error = String(e); } finally { await context.close(); }
-        const right = (entry, events) => ['double tap', 'slide'].every(k => taps[`${entry} ${k}`]?.prevented === 'false,true') && ['touchZoomRotate off', 'dragPan off'].every(k => taps[`${entry} ${k}`]?.prevented === 'false,false')
-            && taps[`${entry} double tap`].zoom === 6 && taps[`${entry} slide`].zoom > 5.5 && taps[`${entry} touchZoomRotate off`].zoom === 5 && taps[`${entry} double tap`].events === events;
-        check(`[${mode}] touch: the map cancels the default of a second tap alone, and only where a tap and slide zooms (#5503)`, !taps.error && right('compat', 'click,dblclick') && right('main', ''), JSON.stringify(taps));
+        const right = entry => ['double tap', 'slide'].every(k => taps[`${entry} ${k}`]?.prevented === 'false,true') && taps[`${entry} touchZoomRotate off`]?.prevented === 'false,false'
+            && taps[`${entry} double tap`].zoom === 6 && taps[`${entry} slide`].zoom > 5.5 && taps[`${entry} touchZoomRotate off`].zoom === 5
+            && taps[`${entry} dragPan off`]?.prevented === 'false,true' && taps[`${entry} dragPan off`].zoom < 4.5 && taps[`${entry} dragPan off`].scroll === 0;
+        check(`[${mode}] touch: the map cancels the default of a second tap alone, and only where a tap and slide zooms (#5503, #5505)`, !taps.error && right('compat') && right('main') && ['cooperative', 'listener'].every(k => taps[`compat ${k}`]?.prevented === 'false,false')
+            && taps['compat double tap'].events === 'click,dblclick,zoomstart,zoomend' && taps['compat dragPan off'].events === 'click,zoomstart,zoomend', JSON.stringify(taps));
     }
     // #4697: a pinch near a point that the camera follows (`follow` of the description) zooms around the point and keeps the
     // follow: the center is the point in each frame of the pinch and of its zoom inertia, and the map calls no `onFollowEnd`.
