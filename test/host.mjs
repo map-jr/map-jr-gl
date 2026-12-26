@@ -11422,6 +11422,50 @@ for (const renderer of renderers) {
         check(`[${renderer}] pixelRatio above the largest canvas of the device draws at the largest ratio that fits, with one warning, and a value that is not a number above 0 warns and follows the screen (#5511)`,
             large.first[0] === Math.round(6000 * ratio) && Math.abs(large.first[1] - 60 * ratio) <= 1 && large.small + '' === '900,180' && large.wrong + '' === [300 * large.screen, 60 * large.screen] + ''
             && large.count === (ratio < 3 ? 1 : 0) && large.said.length === large.count + 1 && large.said.at(-1).includes('E1621'), JSON.stringify(large));
+        // A canvas whose sides fit and whose area is above the limit of the browser (5760 × 5760 in Chromium): the drawing buffer is as large as the
+        // canvas, so the picture is not enlarged and cut, and the warning names the ratio of the image. (A new canvas can be larger than one that is resized: a map that starts at 13 draws at 13 in Chromium.)
+        const areas = await page.evaluate(async spec => {
+            const lib = await import('/dist/map-jr-gl.dev.js'), warn = console.warn, out = [];
+            for (const [w, h, ratio, start] of [[600, 450, 13, 1], [600, 450, 13, 13], [400, 400, 60, 1]]) {
+                const said = []; console.warn = (...a) => { /E5511/.test(a[0]) ? said.push(a[0]) : warn(...a); };
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:fixed;left:0;top:0;width:${w}px;height:${h}px`}));
+                try {
+                    const one = {renderer: spec.renderer, attribution: false, loadingGrid: false, initialView: {center: [0, 0], zoom: 2}, style: spec.style, sources: {line: spec.sources.line}, layers: [spec.layers[0]]}, map = lib.createMap(el, {...one, pixelRatio: start});
+                    if (start !== ratio) { await map.toBlob(); map.update({...one, pixelRatio: ratio}); }
+                    const bitmap = await createImageBitmap(await map.toBlob()), {width, height} = bitmap, c = Object.assign(document.createElement('canvas'), {width: w, height: h}).getContext('2d');
+                    c.drawImage(bitmap, 0, 0, w, h); bitmap.close();
+                    // The left end, the right end and the middle of the line, in CSS pixels, beside where the map says that they are.
+                    const d = c.getImageData(0, 0, w, h).data, box = [1e9, -1, 1e9, -1], p = [map.project([-10, 10]), map.project([10, 10])];
+                    for (let i = 0; i < d.length; i += 4) if (d[i] < 128 && d[i + 2] > 127) { const x = i / 4 % w, y = Math.floor(i / 4 / w); box[0] = Math.min(box[0], x); box[1] = Math.max(box[1], x + 1); box[2] = Math.min(box[2], y); box[3] = Math.max(box[3], y + 1); }
+                    out.push({css: [w, h], ratio, image: [width, height], line: [box[0], box[1], (box[2] + box[3]) / 2], expected: [p[0].x, p[1].x, p[0].y], said});
+                    map.destroy();
+                } finally { el.remove(); console.warn = warn; }
+            }
+            return out;
+        }, spec);
+        check(`[${renderer}] pixelRatio above the largest area of the drawing buffer draws the whole view at the largest ratio that fits, and the warning names that ratio (#5511)`,
+            areas.every(a => { const used = a.image[0] / a.css[0]; return Math.abs(a.image[1] / a.css[1] - used) < 0.01 && near(a.line, a.expected, 1.5) && (used < a.ratio - 0.01 ? a.said.length === 1 && Math.abs(+/the map uses ([\d.]+)\. /.exec(a.said[0])?.[1] - used) < 0.02 : !a.said.length); }), JSON.stringify(areas));
+        // An SVG image that is given by URL is drawn again at the new ratio, as one given as text. (The map does not wait for the file of an image, so the check reads again.)
+        await page.route('**/ratio-disc.svg', route => route.fulfill({contentType: 'image/svg+xml', body: spec.images.disc}));
+        const linked = await page.evaluate(async spec => {
+            const lib = await import('/dist/map-jr-gl.js'), one = {renderer: spec.renderer, attribution: false, loadingGrid: false, initialView: spec.initialView, style: spec.style, sources: {icon: spec.sources.icon}, layers: [spec.layers[1]], images: {disc: '/ratio-disc.svg'}};
+            // The number of pixels between white and the red of the disc: a sharp edge has few. `null` while the map has no disc.
+            const edge = async map => {
+                const b = await createImageBitmap(await map.toBlob()), c = Object.assign(document.createElement('canvas'), {width: b.width, height: b.height}).getContext('2d'); c.drawImage(b, 0, 0);
+                const d = c.getImageData(0, 0, b.width, b.height).data; let n = 0, red = 0;
+                for (let i = 0; i < d.length; i += 4) if (d[i] > 240 && Math.abs(d[i + 1] - d[i + 2]) < 9) { if (d[i + 1] < 9) red++; else if (d[i + 1] > 20 && d[i + 1] < 235) n++; }
+                return red ? n : null;
+            };
+            const until = async (map, ok) => { const end = performance.now() + 8000; let n; do { n = await edge(map); if (ok(n)) break; await new Promise(r => setTimeout(r, 100)); } while (performance.now() < end); return n; };
+            const make = pixelRatio => lib.createMap(document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:301px;height:200px'})), {...one, pixelRatio});
+            const a = make(3.125), from = await until(a, n => n !== null), b = make(1);
+            await until(b, n => n !== null);
+            b.update({...one, pixelRatio: 3.125});
+            const raised = await until(b, n => n !== null && n < from * 1.2);
+            a.destroy(); b.destroy();
+            return {from, raised};
+        }, spec);
+        check(`[${renderer}] pixelRatio of the description: an SVG image given by URL is drawn sharp at the new ratio (#5511)`, linked.from > 0 && linked.raised > 0 && linked.raised < linked.from * 1.2, JSON.stringify(linked));
         // The first view from the server stays the view of the map, also when the ratio changes before the map has drawn.
         const {renderFirstView, firstViewOptions} = await import('../dist/server.js');
         const {renderer: _, images, layers, fonts, ...plain} = spec, seen = {};
