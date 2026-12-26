@@ -249,6 +249,22 @@ export class Map extends CoreMap {
     /** Returns whether copies of the world are drawn beside it. */
     getRenderWorldCopies() { return this.tr.worldCopies; }
     /**
+     * Sets the smallest zoom level that the user can reach. As in MapLibre GL JS, a value below -2 or above the largest zoom level throws.
+     * @param z The zoom level. `undefined` or `null` restores the default, -2.
+     */
+    setMinZoom(z?: number | null) {
+        if (this.forMapLibre && !((z ?? -2) >= -2 && (z ?? -2) <= this.tr.maxZoom)) throw new Error(`[map-jr-gl] E115321 setMinZoom(${z}): the zoom must be between -2 and the largest zoom, ${this.tr.maxZoom}. Pass a value in that range, or raise the largest zoom with setMaxZoom first.`);
+        return super.setMinZoom(z);
+    }
+    /**
+     * Sets the largest zoom level that the user can reach. As in MapLibre GL JS, a value below the smallest zoom level throws.
+     * @param z The zoom level. `undefined` or `null` restores the default, 22.
+     */
+    setMaxZoom(z?: number | null) {
+        if (this.forMapLibre && !((z ?? 22) >= this.tr.minZoom)) throw new Error(`[map-jr-gl] E125321 setMaxZoom(${z}): the zoom must not be below the smallest zoom, ${this.tr.minZoom}. Pass a larger value, or lower the smallest zoom with setMinZoom first.`);
+        return super.setMaxZoom(z);
+    }
+    /**
      * Sets the smallest pitch that the user can reach, in degrees, from 0 to the largest pitch.
      * @param p The pitch. `undefined` or `null` restores the default, 0.
      */

@@ -322,4 +322,18 @@ export default async function besideMapLibre({page, mode}) {
         });
         check(`[${mode}] maplibre-compat: setPadding(null) keeps the padding, as in MapLibre GL JS (#5321)`, same(r, r.maplibre[3] === 40), JSON.stringify(r));
     }
+
+    // #5321: a smallest zoom above the largest one throws, and the limits stay.
+    {
+        const r = await beside(page, mode, async ({ready}) => {
+            const m = await ready({minZoom: 2, maxZoom: 6}), out = [];
+            for (const [name, z] of [['setMaxZoom', 1], ['setMaxZoom', 2], ['setMinZoom', 3], ['setMaxZoom', null], ['setMinZoom', 4], ['setMinZoom', 23], ['setMinZoom', -3], ['setMinZoom', null]]) {
+                let threw = false;
+                try { m[name](z); } catch { threw = true; }
+                out.push([name, z, threw, m.getMinZoom(), m.getMaxZoom()].join());
+            }
+            return out;
+        });
+        check(`[${mode}] maplibre-compat: setMaxZoom() below the smallest zoom and setMinZoom() above the largest throw (#5321)`, same(r, r.maplibre[0] === 'setMaxZoom,1,true,2,6'), JSON.stringify(r));
+    }
 }
