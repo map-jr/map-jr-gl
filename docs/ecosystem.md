@@ -43,7 +43,7 @@ it reads the private `map.transform` of MapLibre GL JS, which the compat map has
 These plugins were run with this library in a browser by `node test/conformance/plugins.mjs --write`. Each one has a
 short scenario in `test/conformance/plugins/`. The plugin imports `maplibre-gl` and gets this library.
 
-**28 of 30 scenarios pass.**
+**29 of 30 scenarios pass.**
 
 | Scenario | Plugin | Result |
 |---:|---|---|
@@ -62,7 +62,7 @@ short scenario in `test/conformance/plugins/`. The plugin imports `maplibre-gl` 
 | 13 | @maplibre/maplibre-gl-geocoder 1.10.0 | Pass |
 | 14 | @maplibre/maplibre-gl-directions 0.10.1 | Pass |
 | 15 | @mapbox/mapbox-gl-language 1.0.1 | Pass |
-| 16 | @geoman-io/maplibre-geoman-free 0.10.10 | Fail |
+| 16 | @geoman-io/maplibre-geoman-free 0.10.10 | Pass |
 | 17 | svelte-maplibre-gl 2.4.1, svelte 5.63.0, esbuild-svelte 0.9.5 | Pass |
 | 18 | maplibre-contour 0.2.0 | Pass |
 | 19 | @openhistoricalmap/maplibre-gl-dates 2.0.0 | Pass |
@@ -95,7 +95,7 @@ What each scenario found:
 13. the control is in the page: true; result: Eiffel Tower; the map went to the place: true; marker: true
 14. routes: 1; layers of the plugin: 11; features under the first waypoint, read at once: 7; waypoints added by a click on the map: 1
 15. the plugin changes the text fields: true; the map has the changed fields: true; in 5 s, style.load fired 2 times and setStyle was called 3 times
-16. features after the import: 1; after a marker was drawn with a click: 2; layers of the plugin: 33 Errors: Failed to load resource: the server responded with a status of 404 () https://tiles.openfreemap.org/fonts/Open%20Sans%20Regular%2CArial%20Unicode%20MS%20Regular/0-255.pbf
+16. features after the import: 1; after a marker was drawn with a click: 2; layers of the plugin: 33
 17. load: true; layer from <CircleLayer>: true; marker: true; control: true; the fragment has the camera from <Hash>: true (#12/40.7085/-74.0065)
 18. a layer of the contour source draws 113 lines
 19. the filter of park after filterByDate: ["all",["case",["==",null,["global-state","maplibre_gl_dates__endDecimalYear"]],
@@ -196,12 +196,12 @@ A page works when this library gives no error that MapLibre GL JS does not give,
 pixels of the two images differ clearly (labels and controls are drawn in different ways), and no compact region of
 1500 pixels or more differs (a missing icon or layer does not change the share much).
 
-**136 of 142 pages work.**
+**137 of 142 pages work.**
 
 | Result | Pages | Share |
 |---|---:|---:|
-| Works | 136 | 95.8% |
-| Gives an error | 1 | 0.7% |
+| Works | 137 | 96.5% |
+| Gives an error | 0 | 0.0% |
 | Draws a different image | 5 | 3.5% |
 | Not compared | 0 | 0.0% |
 
@@ -213,12 +213,7 @@ The pages that do not work:
 | add-a-3d-model-with-babylonjs | differs | 8.8 |
 | add-custom-icons-with-markers | differs | 1.2 |
 | create-deckgl-layer-using-rest-api | differs | 8.1 |
-| display-html-clusters-with-custom-properties | error | 0.2 |
 | update-geojson-polygons | differs | 5.2 |
-
-The first error that this library gives on each of these pages:
-
-- display-html-clusters-with-custom-properties: request answered 404: https://demotiles.maplibre.org/font/Open%20Sans%20Semibold%2CArial%20Unicode%20MS%20Bold/0-255.pbf
 <!-- examples:end -->
 
 A map that draws in a worker moves to the main thread at its first custom layer (#1987), so the example pages with a

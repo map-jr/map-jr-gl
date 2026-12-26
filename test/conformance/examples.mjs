@@ -12,6 +12,7 @@ import path from 'node:path';
 import {launch} from '../launch.mjs';
 import {examplesBlock} from './report.mjs';
 import {ensureCheckout} from './maplibre-checkout.mjs';
+import {withoutGlyph404} from './glyph-404.mjs';
 
 const known = /^--(filter|renderer|fail|abort)=|^--(write|again)$/;
 const bad = process.argv.slice(2).filter(a => a.startsWith('-') && !known.test(a));
@@ -67,7 +68,7 @@ const browser = again ? null : await launch(), rows = again ? JSON.parse(readFil
 /** Loads one variant of a page, waits until the network is quiet and the map has had time to draw, and takes an image. */
 async function shoot(context, name, variant) {
     const page = await context.newPage(), errors = [];
-    let wait;
+    let wait, glyphs;
     page.on('pageerror', e => errors.push(String(e.message).split('\n')[0]));
     page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource|net::ERR|favicon/.test(m.text())) errors.push(m.text().split('\n')[0]); });
     // A request for data (not the page, its scripts and styles) that fails or is answered with status 400 or more is an
@@ -75,7 +76,7 @@ async function shoot(context, name, variant) {
     // (net::ERR_ABORTED, as when a map drops the tiles of a view that it has left) is not one, and neither is the icon.
     const isData = r => !['document', 'script', 'stylesheet', 'font'].includes(r.resourceType()) && !/\/favicon\.ico$/.test(r.url());
     page.on('requestfailed', r => { if (isData(r) && !/ERR_ABORTED/.test(r.failure()?.errorText ?? '')) errors.push(`request failed (${r.failure()?.errorText}): ${r.url().slice(0, 120)}`); });
-    page.on('response', r => { if (r.status() >= 400 && isData(r.request())) errors.push(`request answered ${r.status()}: ${r.url().slice(0, 120)}`); });
+    page.on('response', r => { if (r.status() >= 400 && isData(r.request())) errors.push({status: r.status(), url: r.url(), text: `request answered ${r.status()}: ${r.url().slice(0, 120)}`}); });
     const file = path.join(out, `${name}-${variant}.png`);
     try {
         if (failUrl) await page.route(new RegExp(failUrl), r => r.fulfill({status: 404, headers: {'access-control-allow-origin': '*'}}));
@@ -121,9 +122,12 @@ async function shoot(context, name, variant) {
             if (same < 2) wait ??= 'drawing';
         }
         await page.screenshot({path: file});
+        glyphs = await page.evaluate(() => window.shownMap?.getStyle()?.glyphs);
     } catch (e) { errors.push('the page did not load: ' + String(e.message).split('\n')[0]); }
     await page.close();
-    return {file: existsSync(file) ? file : null, errors: [...new Set(errors)], wait};
+    // (`counted` leaves out the 404 of one glyph file, which this library can ask for early; #5499.)
+    const texts = list => [...new Set(list.map(e => e.text ?? e))];
+    return {file: existsSync(file) ? file : null, errors: texts(errors), counted: texts(withoutGlyph404(errors, glyphs)), wait};
 }
 if (browser) await Promise.all(Array.from({length: 2}, async () => {
     const context = await browser.newContext({viewport: {width: 800, height: 500}});
@@ -197,7 +201,9 @@ rows.sort((a, b) => a.name < b.name ? -1 : 1);
 const LIMIT = 12, CLUSTER = 1500;
 for (const r of rows) {
     // (The two libraries word the same error differently, so the numbers of errors are compared, not their texts.)
-    r.newErrors = r.ours.errors.length > r.theirs.errors.length ? r.ours.errors.filter(e => !r.theirs.errors.includes(e)) : [];
+    // (The 404 of one glyph file does not count, and the list of failed requests below still has it; #5499.)
+    const [ours, theirs] = [r.ours, r.theirs].map(side => side.counted ?? side.errors);
+    r.newErrors = ours.length > theirs.length ? ours.filter(e => !r.theirs.errors.includes(e)) : [];
     r.state = r.theirs.errors.length && !r.theirs.file ? 'not run' : r.newErrors.length ? 'error' : r.diff === undefined || r.diff === null ? 'no image' : r.diff > LIMIT || r.cluster >= CLUSTER ? 'differs' : 'works';
 }
 writeFileSync(path.join(out, 'result.json'), JSON.stringify(rows, null, 1));
