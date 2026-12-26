@@ -432,7 +432,9 @@ export class TileBuilder {
             if (n === this.forgotten) this.remember(key, bytes);
         }
         if (!bytes.length) return [];
-        const entry = q.cut ? await this.cutEntry(key, bytes, q.source, q.cut, [q.z, q.x, q.y]) : this.decoded(key, bytes, q.source, await this.decoderFor(q.source));
+        let entry: Asked;
+        // (Bytes that are not a tile, such as a page of HTML, have no features either: the map reports the tile when it loads it, and the other tiles answer the query, #5487.)
+        try { entry = q.cut ? await this.cutEntry(key, bytes, q.source, q.cut, [q.z, q.x, q.y]) : this.decoded(key, bytes, q.source, await this.decoderFor(q.source)); } catch { return []; }
         return this.find(await code, entry.layers, q, entry.boxes);
     }
     /**

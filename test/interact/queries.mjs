@@ -435,6 +435,37 @@ export default async function queries({page, mode}) {
             ours.both === 2 && ours.one === 1 && JSON.stringify(ours) === JSON.stringify(ml), JSON.stringify({ours, ml}));
     }
 
+    // A tile that cannot be read (a server that answers with a page of HTML) has no features, and a query still finds the
+    // features of the other sources, in both entries (#5487).
+    {
+        const path = `/html5487-${mode}/`;
+        await page.route(u => u.pathname.startsWith(path), r => r.fulfill({status: 200, contentType: 'text/html', body: '<!DOCTYPE html><html><body>Not found</body></html>'}));
+        const found = await page.evaluate(async ([path, mode]) => {
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.js'), main = await import('/dist/map-jr-gl.js'), out = {};
+            const style = {version: 8, sources: {
+                bad: {type: 'vector', tiles: [`${location.origin}${path}{z}/{x}/{y}.pbf`]},
+                good: {type: 'geojson', data: {type: 'Feature', id: 7, properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+            layers: [{id: 'bad', type: 'circle', source: 'bad', 'source-layer': 'a'}, {id: 'good', type: 'circle', source: 'good', paint: {'circle-radius': 8}}]};
+            for (const entry of ['compat', 'main']) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:200px'}));
+                const made = entry === 'main' ? main.createMap(el, {style, view: {center: [0, 0], zoom: 2}, renderer: mode, onError: () => {}}) : new compat.Map({container: el, style, center: [0, 0], zoom: 2, renderer: mode});
+                if (entry === 'compat') made.on('error', () => {});
+                const ask = () => entry === 'main' ? made.queryFeatures({x: 100, y: 100}) : made.queryRenderedFeatures([100, 100]);
+                let last;
+                for (let i = 0; i < 60; i++) {
+                    await new Promise(r => setTimeout(r, 100));
+                    last = await Promise.resolve(ask()).then(f => f.map(x => x.id).join(), e => String(e.message));
+                    if (last) break;
+                }
+                out[entry] = last;
+                if (entry === 'main') made.destroy(); else made.remove();
+                el.remove();
+            }
+            return out;
+        }, [path, mode]);
+        check(`[${mode}] a query finds the feature of a source while the tiles of another source are pages of HTML, in both entries (#5487)`, found.compat === '7' && found.main === '7', JSON.stringify(found));
+    }
+
     // A vector source with `sparse: true` draws the nearest tile above a tile that the server does not have (404), as MapLibre GL
     // JS 6.20 does (#2761). A 204 is empty on purpose and draws nothing. Only tile 0/0/0 has a polygon over the whole tile, and
     // the tiles of zoom 2 answer 204 or 404. A source without `sparse` leaves the map blank there.
