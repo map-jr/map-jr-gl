@@ -196,7 +196,7 @@ function buildings(this: any, src: SourceInfo, c: Extract<Command, {type: 'query
         return {s, height, base, built: height.dd || base.dd || roofShape.dd || roofShape.eval(zoom) !== 'flat', ground: groundBehind(tr, c.box, s)};
     });
     for (const t of tr.tileCover(src.minzoom, src.maxzoom, src.tileSize, false, this.lod[source]) as TileID[]) {
-        const band = this.tiles.get(`${source}|${t.key}`)?.band ?? this.buildZoom(source, t), at = (a: typeof asked[number]) => a.built ? band : zoom;
+        const band = (this.tiles.get(`${source}|${t.key}`)?.band ?? this.buildZoom(source, t)) % 64, at = (a: typeof asked[number]) => a.built ? band : zoom;
         // (The tiles get the present value of a height in a transition, which they do not know.)
         const q = inTile(asked, t, a => ({a: a.height.dd ? a.s.size!.a : a.height.eval(at(a)), b: a.base.dd ? a.s.size!.b : a.base.eval(at(a)), zoom: at(a)}));
         if (q) jobs.push(askTile.call(this, src, {
