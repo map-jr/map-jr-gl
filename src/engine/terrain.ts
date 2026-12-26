@@ -58,6 +58,22 @@ void main() {
 /** Adds the program `terrain` to `SHADERS` (see `part()`; #3284). */
 export const registerShaders = () => { SHADERS.terrain = TERRAIN_SHADERS; };
 
+/** Meters by which the ground reaches above the camera or above 9 points of the near clipping plane (MapLibre's 1/50 of the height); 0 or less while clear. */
+export function terrainAboveCamera(this: any, tr: Transform): number {
+    const [cx, cy, ch] = tr.cameraPosition(), ws = tr.worldSize, ppm = tr.pixelsPerMetre, d = tr.cameraDistance, n = tr.height / 50;
+    const p = tr.pitch * Math.PI / 180, a = -tr.bearing * Math.PI / 180, sa = Math.sin(a), ca = Math.cos(a), sp = Math.sin(p), cp = Math.cos(p);
+    let lift = this.heightAt(cx, cy) - ch;
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+        // A point of the near plane: forward n pixels, then sideways and up by the half sizes of the plane. The roll
+        // turns the plane about the line of sight, as the frustum of MapLibre GL JS has it (#3549).
+        let x = i * n * tr.width / 2 / d, y = j * n * tr.height / 2 / d;
+        if (tr.roll) { const [u, v] = tr.rolled(x, -y, true); x = u; y = -v; }
+        const px = -sa * sp * n + ca * x - sa * cp * y, py = -ca * sp * n - sa * x - ca * cp * y, pz = -cp * n + sp * y;
+        lift = Math.max(lift, this.heightAt(cx + px / ws, cy + py / ws) - (ch + pz / ppm));
+    }
+    return lift;
+}
+
 /** True if elevation data that touches a ground tile arrived after `version`. */
 export function groundChanged(this: any, id: TileID, version: number) {
     if (version === this.demVersion) return false;

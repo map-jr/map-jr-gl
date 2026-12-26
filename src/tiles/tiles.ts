@@ -612,8 +612,8 @@ export class PortBackend implements TileBackend {
             const p = this.pending.get(e.data.id);
             if (!p) return;
             this.pending.delete(e.data.id);
-            if (e.data.error) p.reject(Object.assign(new Error(e.data.error), {final: e.data.final, built: e.data.built, retryAfter: e.data.retryAfter, status: e.data.status, url: e.data.url}));
-            else if (e.data.tile) p.resolve({layers: e.data.tile.layers, labels: unpackLabels(e.data.tile.labels), icons: e.data.tile.icons, z: e.data.tile.z, expires: e.data.tile.expires, etag: e.data.tile.etag, unchanged: e.data.tile.unchanged, empty: e.data.tile.empty, fault: e.data.tile.fault, same: e.data.tile.same});
+            if (e.data.error) { const {error, id, ...more} = e.data; p.reject(Object.assign(new Error(error), more)); }
+            else if (e.data.tile) p.resolve({...e.data.tile, labels: unpackLabels(e.data.tile.labels)});
             else p.resolve(e.data.result);
         };
     }
@@ -621,11 +621,13 @@ export class PortBackend implements TileBackend {
     private ask?: Ask;
     setRequests(rules: RequestRules, ask: Ask) { this.ask = ask; this.port.postMessage({type: 'requests', rules}); }
     loadElevation(req: ElevationRequest): Promise<ElevationTile | null> {
-        return new Promise((resolve, reject) => { this.pending.set(req.id, {resolve, reject}); this.port.postMessage({type: 'dem', req}); });
+        return this.send(req.id, {type: 'dem', req});
     }
     loadImage(req: ImageRequest): Promise<ImageTile> {
-        return new Promise((resolve, reject) => { this.pending.set(req.id, {resolve, reject}); this.port.postMessage({type: 'image', req}); });
+        return this.send(req.id, {type: 'image', req});
     }
+    /** Sends a message whose answer has this id. */
+    private send(id: number, m: object) { return new Promise<any>((resolve, reject) => { this.pending.set(id, {resolve, reject}); this.port.postMessage(m); }); }
     setGeoJSON(source: string, data: unknown, options?: GeoJSONOptions, maxzoom?: number, packed?: () => Uint8Array | null) {
         // (Data that cannot be copied throws here, before the promise, so that the engine reports it as before.)
         // (The bytes of `packGeoJSON` are encoded once for all tile workers; each worker gets its own copy and parses it, #878.)
@@ -643,10 +645,7 @@ export class PortBackend implements TileBackend {
     load(req: TileRequest) {
         // (The worker gives the bytes of a tile with roofs as soon as it has them, and a load that fails gives none.)
         const e = req.near && !req.again && this.hub && expect(this.hub, req.source + '|' + req.url);
-        const p = new Promise<TileGL>((resolve, reject) => {
-            this.pending.set(req.id, {resolve, reject});
-            this.port.postMessage({type: 'load', req});
-        });
+        const p: Promise<TileGL> = this.send(req.id, {type: 'load', req});
         if (e) p.then(() => e.done(null), () => e.done(null));
         return p;
     }
@@ -656,11 +655,8 @@ export class PortBackend implements TileBackend {
         if (this.hub) for (const [k, e] of this.hub) if (!source || k.startsWith(source + '|')) { e.done(null); this.hub.delete(k); }
     }
     query(url: string, q: TileQuery) {
-        return new Promise<QueriedFeature[]>((resolve, reject) => {
-            const id = this.nextQuery--; // negative ids keep queries apart from tile requests
-            this.pending.set(id, {resolve, reject});
-            this.port.postMessage({type: 'query', id, url, q});
-        });
+        const id = this.nextQuery--; // negative ids keep queries apart from tile requests
+        return this.send(id, {type: 'query', id, url, q});
     }
 }
 
@@ -694,6 +690,7 @@ export function serveTiles(port: Port) {
     builder.share = key => new Promise(done => { asked.set(++nextAsk, a => done((a as {bytes?: Uint8Array | null}).bytes ?? null)); port.postMessage({type: 'near', id: nextAsk, key}); });
     builder.onPage = bytes => new Promise((done, fail) => { asked.set(++nextAsk, a => { const {pixels, error} = a as {pixels?: Pixels; error?: string}; if (pixels) done(pixels); else fail(new Error(error)); }); port.postMessage({type: 'pixels', id: nextAsk, bytes}); });
     builder.post = (key, bytes) => port.postMessage({type: 'bytes', key, bytes});
+    const fail = (id: number, err: any) => port.postMessage({id, error: err.name === 'AbortError' ? 'aborted' : String(err.message), final: err.final, built: err.built, retryAfter: err.retryAfter, status: err.status, url: err.url});
     port.onmessage = async e => {
         const m = e.data;
         if (m.type === 'requests') rules = m.rules;
@@ -716,15 +713,15 @@ export function serveTiles(port: Port) {
             builder.query(m.url, m.q).then(result => port.postMessage({id: m.id, result}), err => port.postMessage({id: m.id, error: String(err.message)}));
         } else if (m.type === 'dem' || m.type === 'image') {
             (m.type === 'dem' ? builder.loadElevation(m.req) : builder.loadImage(m.req)).then(result => port.postMessage({id: m.req.id, result}, !result ? [] : 'grid' in result ? [result.pixels.buffer, result.grid.h.buffer] : result.image ? [result.image] : []),
-                err => port.postMessage({id: m.req.id, error: (err as Error).name === 'AbortError' ? 'aborted' : String((err as Error).message), final: (err as {final?: boolean}).final, retryAfter: (err as {retryAfter?: number}).retryAfter, status: (err as {status?: number}).status, url: (err as {url?: string}).url}));
+                err => fail(m.req.id, err));
         } else if (m.type === 'load') {
             clearTimeout(rest);
             try {
                 const ir = await builder.loadIR(m.req), {tile, transfer} = await finish(ir, m.req).catch(e => { throw final(e); });
                 for (const b of transfer) made += (b as ArrayBuffer).byteLength || 0; // (before they are transferred)
-                port.postMessage({id: m.req.id, tile: {layers: tile.layers, labels: packLabels(tile.labels), icons: tile.icons, z: tile.z, expires: tile.expires, etag: tile.etag, unchanged: tile.unchanged, empty: tile.empty, fault: tile.fault, same: tile.same}}, transfer);
+                port.postMessage({id: m.req.id, tile: {...tile, labels: packLabels(tile.labels), cut: undefined}}, transfer);
             } catch (err) {
-                port.postMessage({id: m.req.id, error: (err as Error).name === 'AbortError' ? 'aborted' : String((err as Error).message), final: (err as {final?: boolean}).final, built: (err as {built?: boolean}).built, retryAfter: (err as {retryAfter?: number}).retryAfter, status: (err as {status?: number}).status, url: (err as {url?: string}).url});
+                fail(m.req.id, err);
             }
             collect(2000, 1e6);
         }

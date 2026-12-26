@@ -92,7 +92,7 @@ export class EngineTransform extends Transform {
 
     /**
      * The distance of the near plane from the camera. With 3D terrain the camera can be close above the ground: the plane is that of
-     * MapLibre GL JS and of `terrainAboveCamera`, or the ground in front of the camera is cut off (#5418). Without it, the plane is
+     * MapLibre GL JS and of `terrainAboveCamera` (terrain.ts), or the ground in front of the camera is cut off (#5418). Without it, the plane is
      * in front of the nearest building in the view, and at most a tenth of the distance to the map center away, so that the depth far
      * away stays precise (#5494).
      */
