@@ -31,7 +31,8 @@ const INTERNAL = ['heightAt', 'cameraDistance', 'pixelsPerMetre', 'worldSize', '
     'varint', 'svarint', 'skip', 'constrain', 'occluded', 'loadIR', 'onReset', 'resets', 'expansionZoom', 'setFetch', 'dirty', 'hits', 'command', 'leaves',
     'globeness', 'flatZ', 'perspectiveAt', 'glyphsURL', 'iconsBehind', 'underside', 'drawnSent', 'fetchGlyphs', 'canvasRows', 'panned', 'refreshIcons', 'moveSprites',
     'insertBox', 'hitsBox', 'insert', 'rolled', 'lowUnder', 'groundTop', 'fogRange', 'onGlyphs', 'onGlyphsError', 'onPartError', 'noColumns', 'warm', 'toLine', 'linkGlobe', 'globeLinked',
-    'backfillDem', 'replaceBatches', 'spriteTexture', 'iconOf', 'centered', 'isize', 'gpad', 'mids', 'free', 'repack'];
+    'backfillDem', 'replaceBatches', 'spriteTexture', 'iconOf', 'centered', 'isize', 'gpad', 'mids', 'free', 'repack',
+    'scaleLat', 'gridNext', 'tallest', 'nearPlane', 'maxTexture', 'terrainLevel', 'coverLevel', 'footprints', 'loadGrid', 'withGlyphs', 'projectPoints', 'mlRule', 'drawDeferred', 'warmScripts', 'onWait'];
 
 /** Calls `fn` for each node of a syntax tree, with its parent. */
 function walk(node, fn, parent = null) {
