@@ -19,7 +19,7 @@ const told = new WeakSet<Map>();
 // These functions run with a map as `this`: the build shortens the name of a private member only where each use of it is `this.name`.
 /** The style, a change of it or the engine is on its way. */
 function starting(this: any): boolean { return !this.removed && (!this.ready || this.styleLoading || this.restarting || this.restyled !== this.restyles); }
-function drawing(this: any): boolean { return !this.removed && (this.restarting || !this.loaded() && !this.videos?.playing?.()); }
+function drawing(this: any): boolean { return !this.removed && (this.restarting || !this.loaded()); }
 function largest(this: any, ratio: number, width: number, height: number): number { return this.fitRatio(ratio, width, height); }
 function image(this: any, name: string): [unknown, unknown] | undefined { return this.imageInputs.get(name); }
 function put(this: any, name: string, [source, options]: [unknown, unknown]): Promise<unknown> { return this.putImage(name, source, options); }
@@ -39,14 +39,29 @@ async function ask(this: any, name: string, later?: boolean) {
     if (!this.imageInputs.has(name) && !later && !this.removed) this.fire('styleimagemissing', {id: name});
     for (const end = performance.now() + (this.imageTurns.has(name) ? 5000 : this.listens?.('styleimagemissing') ? 2000 : 0); !this.removed && !this.imageInputs.has(name) && performance.now() < end;) await sleep(50);
 }
+/** A copy of the picture that each video and canvas source shows now. A video that has just started gets up to 5 seconds for its first one. */
+async function pictures(this: any, sources: Record<string, any>) {
+    const all: [string, ImageBitmap][] = [];
+    await Promise.all(Object.keys(sources).filter(id => /^(video|canvas)$/.test(sources[id]?.type)).map(async id => {
+        for (let n = 0; n < 100 && !this.removed; n++) {
+            const s = this.videos && this.videos.source(id, sources[id]), from = s && (s.getVideo ?? s.getCanvas)(), picture = from && await createImageBitmap(from).catch(() => {});
+            if (picture) return all.push([id, picture]);
+            await sleep(50);
+        }
+    }));
+    return all;
+}
 /** What calls have set, and not the style. */
 function take(this: any) { return [{...this.globalState}, structuredClone(this.featureStates), {...this.livePoints}, this.animations, [...this.fontsAdded], this.centreHeld, {...this.lods}, [...this.imageInputs]] as const; }
 /** Gives a map that has not started yet what `take` gave. `find` gets the images that it asks for by name. */
-function give(this: any, [globalState, ...state]: ReturnType<typeof take>, ratio: number, find: (name: string, later?: boolean) => Promise<unknown>) {
+function give(this: any, [globalState, ...state]: ReturnType<typeof take>, ratio: number, find: (name: string, later?: boolean) => Promise<unknown>, videos: [string, ImageBitmap][], job: (p: Promise<unknown>) => unknown) {
     Object.assign(this.globalState, globalState);
     [this.featureStates, this.livePoints, this.animations, this.fontsAdded, this.centreHeld, this.lods] = state;
     this.tooLarge = ratio; // (it does not warn, because the promise rejects)
     this.imageResolver = find;
+    // (In place of the players: the map waits for its other sources, which it does not while a video plays.)
+    const frame = () => { for (const [source, picture] of videos) job(createImageBitmap(picture).then(image => { if (!this.removed) this.post({type: 'frame', source, image}, [image]); })); };
+    this.videos = {sync: frame, frame, playing: () => false};
     this.once('style.load', () => this.resend()); // (what a new engine gets through commands: the feature state, the live data and others)
     // (The first frame of a large image can take longer than the 5 seconds after which a map takes its worker for one that hangs.)
     const watch = this.watch;
@@ -78,7 +93,7 @@ export async function shoot(map: Map, view: {lng: number; lat: number; zoom: num
     for (const id in style.sources) { const s = raw.sources[id]; style.sources[id] = {...s}; if (fromApp.has(s)) fromPage(style.sources[id]); }
     const {lng, lat, zoom, bearing, pitch, roll} = view ?? tr, camera = {center: [lng, lat], zoom, bearing, pitch, roll, minZoom: tr.minZoom, maxZoom: tr.maxZoom, maxPitch: tr.maxPitch, renderWorldCopies: tr.worldCopies}, fov = tr.fov, constrain = tr.customConstrain;
     const [top, right, bottom, left] = width === w && height === h ? tr.padding : [0, 0, 0, 0]; // (room for a panel on the page: another size has none)
-    const base = src.styleBase, state = take.call(src), options = {...src.options}, transformRequest = src.transformRequest;
+    const base = src.styleBase, state = take.call(src), options = {...src.options}, transformRequest = src.transformRequest, pics = await pictures.call(src, style.sources);
 
     const draw = async () => {
         if (src.removed) return map.toBlob();
@@ -112,7 +127,7 @@ export async function shoot(map: Map, view: {lng: number; lat: number; zoom: num
                 if (input && !copy.removed) await put.call(copy, name, input);
             };
             // (The map starts after this task.)
-            give.call(copy, state, ratio, (name, later) => job(find(name, later)));
+            give.call(copy, state, ratio, (name, later) => job(find(name, later)), pics, job);
             // (The style is given as an object, and its relative URLs belong to the place that it came from.)
             Object.defineProperty(copy, 'styleBase', {get: () => base, set() {}});
             copy.tr.fov = fov; copy.tr.customConstrain = constrain;
@@ -131,6 +146,7 @@ export async function shoot(map: Map, view: {lng: number; lat: number; zoom: num
         } finally {
             // (The element goes first: nothing stays in the page when the end of the copy fails.)
             clearInterval(timer); map.off('remove', gone); el.remove();
+            for (const [, picture] of pics) picture.close();
             if (copy && !copy.removed) copy.remove();
         }
     };

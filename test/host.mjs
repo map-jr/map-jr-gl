@@ -11664,6 +11664,18 @@ for (const renderer of renderers) {
             end(m, hidden); return out;
         });
         check(`[${renderer}] toBlob() of a size of 0 rejects, and the next call has its image (#5511)`, empty[0].includes('E55511') && empty[1].includes('E55511') && empty[2] === 40 && empty[3] === 2, JSON.stringify(empty));
+        const playing = await page.evaluate(async () => {
+            const cv = Object.assign(document.createElement('canvas'), {width: 32, height: 32, id: 'shot-canvas'}), g = cv.getContext('2d'); document.body.append(cv);
+            g.fillStyle = '#0f0'; g.fillRect(0, 0, 32, 32);
+            lib.addProtocol('slow-blue', async () => { await wait(300); const c = new OffscreenCanvas(256, 256), g = c.getContext('2d'); g.fillStyle = '#00f'; g.fillRect(0, 0, 256, 256); return {data: await (await c.convertToBlob()).arrayBuffer()}; });
+            const m = make({style: {version: 8, sources: {tiles: {type: 'raster', tiles: ['slow-blue://{z}/{x}/{y}'], tileSize: 256}, cv: {type: 'canvas', canvas: 'shot-canvas', animate: true, coordinates: [[-20, 20], [20, 20], [20, -20], [-20, -20]]}, p: {type: 'geojson', data: square}},
+                layers: [{id: 'tiles', type: 'raster', source: 'tiles'}, {id: 'cv', type: 'raster', source: 'cv'}, {id: 'p', type: 'fill', source: 'p', paint: {'fill-color': '#f00'}}]}});
+            for (let n = 0, was = 0; n < 40; n++) { const blue = count(await shot(m), 0, 0, 255); if (blue && blue === was) break; was = blue; await wait(500); } // (the tiles come one after the other)
+            const out = [], colors = p => [count(p, 0, 0, 255), count(p, 0, 255, 0), count(p, 255, 0, 0)];
+            out.push(colors(await shot(m))); for (let n = 0; n < 2; n++) out.push(colors(await shot(m, {...own, pixelRatio: 1})));
+            end(m); cv.remove(); return out;
+        });
+        check(`[${renderer}] toBlob() with a size has the tiles and the data while a canvas source plays, and the picture of the canvas (#5511)`, playing.slice(1).every(p => p.every((n, i) => alike(playing[0][i], n))), JSON.stringify(playing));
         const stuck = await page.evaluate(async () => {
             lib.addProtocol('never', () => new Promise(() => {}));
             const m = make({style: {version: 8, sources: {roads: {type: 'raster', tiles: ['never://{z}/{x}/{y}'], tileSize: 256}}, layers: [{id: 'r', type: 'raster', source: 'roads'}]}}), other = make(); await other.once('idle'); await wait(300);
