@@ -220,7 +220,7 @@ function partsFor(style: ResolvedStyle): PartName[] {
 /** The rules of the layers of one source, as `sourceSignature` makes its text from them. */
 interface RuleSet { /** What the text has after the rules of the layers: the globe, and the global state that a layer reads. */ tail: string; /** The type of each layer and the text of its rules, by its id. */ byId: Map<string, [string, string]> }
 /** More of `TileState`: the layers whose rules changed since the tile was built, when they can be built again alone (see `changedLayers`); `stateStale` is set with it. */
-interface TileState { part?: string[]; /** The `tilesVersion` when the build that is drawn began (see `moveCorners`). */ began?: number; /** The last frame that drew the tile (`used` counts the overview too). */ drawn?: number }
+interface TileState { part?: string[]; /** Shows a build that arrived and that waits for the other tiles of a moved picture (see `moveCorners`), with the `tilesVersion` when it began. */ ready?: {began: number; go(): void}; /** The `tilesVersion` when the build that is drawn began (see `moveCorners`). */ began?: number; /** The last frame that drew the tile (`used` counts the overview too). */ drawn?: number }
 /** The types of the layers whose buffers in a tile can be built again alone (see `rebuildState`). */
 const ALONE = /^(fill|line|circle|heatmap|fill-extrusion)$/;
 /**
@@ -945,20 +945,28 @@ export class Engine {
     }
     /**
      * Corners that came in one change with new GeoJSON data wait until the tiles on screen are built from that data, so
-     * that a picture stays with the handles that move it (#5472). They wait `CORNERS_WAIT` at most, or three frames on a
-     * device that draws fewer in that time. The newest corners whose wait is over are drawn. (Once a frame: with 3D
-     * terrain the pictures of the ground are made again for them.)
+     * that a picture stays with the handles that move it (#5472). The tiles that arrive first wait too (`ready`), and are
+     * shown in the frame that moves the corners. They wait `CORNERS_WAIT` at most, or three frames on a device that draws
+     * fewer in that time. The newest corners whose wait is over are drawn. (Once a frame: with 3D terrain the pictures of
+     * the ground are made again for them.)
      */
     private moveCorners() {
-        for (const st of this.pictures.values()) for (let q = st.queue, i = q?.length ?? 0; q && i; i--) {
-            const {at, sources, version, until, frame} = q[i - 1], late = performance.now() >= until;
-            if (late && frame >= this.frameNo) this.repaint();
-            if (!(late && frame < this.frameNo) && [...this.tiles].some(([key, t]) => t.drawn! >= this.frameNo - 1 && t.began! < version && sources.includes(key.slice(0, key.lastIndexOf('|'))))) continue;
-            st.due = at;
-            st.queue = q.length > i ? q.slice(i) : undefined;
-            this.styleVersion++;
-            break;
+        const waits = new Set<string>(), of = (key: string) => key.slice(0, key.lastIndexOf('|'));
+        for (const st of this.pictures.values()) {
+            const q = st.queue ?? [];
+            let i = q.length;
+            for (; i; i--) {
+                const {sources, version, until, frame} = q[i - 1], late = performance.now() >= until;
+                if (late && frame >= this.frameNo) this.repaint();
+                if (late && frame < this.frameNo || ![...this.tiles].some(([key, t]) => t.drawn! >= this.frameNo - 1 && (t.ready ?? t).began! < version && sources.includes(of(key)))) break;
+            }
+            if (i) {
+                st.due = q[i - 1].at;
+                st.queue = q.length > i ? q.slice(i) : undefined;
+                this.styleVersion++;
+            } else for (const e of q) for (const name of e.sources) waits.add(name);
         }
+        for (const [key, t] of this.tiles) if (t.ready && !waits.has(of(key))) t.ready.go();
     }
     /**
      * An image source is one picture stretched between four corners. It is drawn like a tile: positioned relative to
@@ -2255,6 +2263,7 @@ export class Engine {
         if (t.kept) this.renderer.destroyTile(t.kept.gl);
         if (t.held) this.renderer.destroyTile(t.held.gl);
         this.tiles.delete(key);
+        t.ready?.go(); // (frees the build: the tile is gone)
         this.tilesVersion++;
         this.ground(key, t, false);
     }
@@ -2593,6 +2602,18 @@ export class Engine {
                 try { return this.sized(tile, this.renderer.createTile(tile)); } finally { this.quiet = false; }
             })
         ).then(gl => {
+            // (A tile on screen whose data came with new corners of a picture: `moveCorners` shows it.)
+            if (gl && !this.paused && this.tiles.get(key) === t && t.drawn! >= this.frameNo - 1 && [...this.pictures.values()].some(p => p.queue?.some(q => q.version <= began && q.sources.includes(source)))) { t.ready = {began, go: () => { t.ready = undefined; arrive(gl); }}; this.repaint(); }
+            else arrive(gl);
+        }, err => {
+            t.rebuilding = false;
+            t.stateSeen = undefined; // (the tile that stays was built before: which states it has is not known)
+            // A failed reload of an expired tile fires one `error`, with its source, as in MapLibre GL JS 6.17. The
+            // reloads after it (1 s, 2 s, 4 s and so on, see `expire`) fire none until one succeeds (#2072).
+            if (fresh) { this.expire(t, 0); if (t.reloadFailed) return; t.reloadFailed = true; }
+            this.emit({type: 'error', message: tileMessage(source, err), source, ...failed(err)});
+        });
+        const arrive = (gl: GLTile | null) => {
             t.rebuilding = false;
             // A reload of an expired tile that the server answers with 304 (the same `ETag`) fires no event (#2136).
             const same = fresh && !!st.etag && st.etag === t.etag;
@@ -2621,14 +2642,7 @@ export class Engine {
                 return this.repaint();
             }
             go();
-        }, err => {
-            t.rebuilding = false;
-            t.stateSeen = undefined; // (the tile that stays was built before: which states it has is not known)
-            // A failed reload of an expired tile fires one `error`, with its source, as in MapLibre GL JS 6.17. The
-            // reloads after it (1 s, 2 s, 4 s and so on, see `expire`) fire none until one succeeds (#2072).
-            if (fresh) { this.expire(t, 0); if (t.reloadFailed) return; t.reloadFailed = true; }
-            this.emit({type: 'error', message: tileMessage(source, err), source, ...failed(err)});
-        });
+        };
     }
 
     /**
