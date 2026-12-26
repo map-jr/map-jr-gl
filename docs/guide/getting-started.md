@@ -236,6 +236,14 @@ A page without a build step can load the library from a URL.
 ```html [Map Jr]
 <!doctype html>
 <meta charset="utf-8" />
+<link
+  rel="modulepreload"
+  href="https://unpkg.com/@map-jr/map-jr-gl@0.17.0/dist/map-jr-gl-host-DCVZreQx.js"
+/>
+<link
+  rel="modulepreload"
+  href="https://unpkg.com/@map-jr/map-jr-gl@0.17.0/dist/map-jr-gl-map-DzmMqOpv.js"
+/>
 <div id="map" style="height: 400px"></div>
 <script type="module">
   const {createMap} = await import(
@@ -266,6 +274,9 @@ A page without a build step can load the library from a URL.
   style="height: 400px"
 ></map-jr>
 ```
+
+The two `modulepreload` links are optional. They let the browser load the files of the library at the same time, so the first
+map appears sooner. The names of these files change with each version.
 
 Keep the version in the URL, so that a new release cannot change your page. See
 [npm](https://www.npmjs.com/package/@map-jr/map-jr-gl) for the latest version.

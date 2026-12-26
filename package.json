@@ -4,7 +4,7 @@
   "description": "A small, fast map library for the web. It supports MapLibre styles and works with Vue, React and Svelte.",
   "scripts": {
     "test": "pnpm test:unit && pnpm test:expressions && pnpm test:api && pnpm test:spec && pnpm test:size && pnpm test:examples && pnpm test:consistency",
-    "test:consistency": "node scripts/check-consistency.mjs && node scripts/timing-lint.mjs && node scripts/ci-paths.mjs --check && node scripts/docs-examples.mjs --check && node scripts/reference.mjs --check && node scripts/messages.mjs --check && node scripts/docs-places.mjs && node scripts/docs-lint.mjs --strict && node scripts/docs-prose.mjs --self-test && node scripts/docs-prose.mjs",
+    "test:consistency": "node scripts/check-consistency.mjs && node scripts/cdn-urls.mjs --check && node scripts/timing-lint.mjs && node scripts/ci-paths.mjs --check && node scripts/docs-examples.mjs --check && node scripts/reference.mjs --check && node scripts/messages.mjs --check && node scripts/docs-places.mjs && node scripts/docs-lint.mjs --strict && node scripts/docs-prose.mjs --self-test && node scripts/docs-prose.mjs",
     "test:examples": "node test/examples.mjs && node test/doc-snippets.mjs",
     "test:size": "node scripts/size-check.mjs",
     "test:package": "node scripts/check-package.mjs",

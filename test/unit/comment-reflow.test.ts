@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 const format = await import('../../website/build/format.mjs').catch(() => undefined);
 if (!format) console.log('comment-reflow: skipped, because website/ has no packages. Run pnpm install --dir website.');
 const skip = format ? false : 'website/ has no packages: run pnpm install --dir website';
-const {reflowComments, formatCode, isVerbatim, desktopWidth, phoneWidth} = format ?? {};
+const {reflowComments, formatCode, isVerbatim, desktopWidth, phoneWidth, overflowOf} = format ?? {};
 
 const words = (text: string) => text.replace(/\/\/|\/\*\*?|\*\/|<!--|-->|^\s*\*/gm, ' ').split(/\s+/).filter(Boolean);
 
@@ -140,4 +140,11 @@ test('a text fence keeps its lines at both widths (#1271)', {skip}, async () => 
             assert.equal(await formatCode(code, language, width) ?? code, code);
         }
     }
+});
+
+test('on the desktop, a line that is one attribute with a URL can be longer than the width, and other code cannot (#5526)', {skip}, () => {
+    const url = 'https://unpkg.com/@map-jr/map-jr-gl@0.17.0/dist/map-jr-gl-host-DCVZreQx.js';
+    assert.equal(overflowOf(`  href="${url}"`, desktopWidth, true), undefined);
+    assert.match(overflowOf(`<link rel="modulepreload" href="${url}" />`, desktopWidth, true), /a line of \d+ columns, more than 80/);
+    assert.match(overflowOf(`const files = '${url}';`, desktopWidth, true), /more than 80/);
 });

@@ -13,6 +13,7 @@ import {existsSync, readFileSync} from 'node:fs';
 import * as playwright from 'playwright';
 import {serve} from './serve.mjs';
 import {chromiumOptions} from '../../test/launch.mjs';
+import {urlAttribute} from '../build/format.mjs';
 
 const {chromium, devices, webkit} = playwright;
 const withMap = !process.argv.includes('--no-map');
@@ -554,8 +555,8 @@ try {
             for (const width of [1440, 390]) {
                 const {page, problems, close} = await open(path, {width, height: width === 390 ? 844 : 900});
                 // At 390 a block may scroll only for a line that one string, URL or regular expression makes long
-                // (build/format.mjs, overflowOf); at 1440 no block scrolls.
-                const found = await page.locator('main pre').evaluateAll((blocks, [phone, tokens]) => {
+                // (build/format.mjs, overflowOf); at 1440 a block may scroll only for a line that is one attribute with a URL.
+                const found = await page.locator('main pre').evaluateAll((blocks, [phone, tokens, attribute]) => {
                     const shown = blocks.filter(block => block.checkVisibility());
                     const wrapped = [], wide = [];
                     let lines = 0, scrolling = 0;
@@ -570,7 +571,7 @@ try {
                             scrolling++;
                             const widest = blockLines.reduce((a, b) => b.textContent.length > a.textContent.length ? b : a, blockLines[0]);
                             const text = widest?.textContent ?? '';
-                            if (!phone || !unbreakable(text)) wide.push(`code ${block.scrollWidth - block.clientWidth} px: ${text.trim().slice(0, 50)}`);
+                            if (phone ? !unbreakable(text) : !new RegExp(attribute).test(text)) wide.push(`code ${block.scrollWidth - block.clientWidth} px: ${text.trim().slice(0, 50)}`);
                         }
                         for (const line of blockLines) {
                             lines++;
@@ -581,7 +582,7 @@ try {
                     }
                     const forms = {phone: shown.filter(block => block.closest('.code-phone')).length, desktop: shown.filter(block => block.closest('.code-desktop')).length};
                     return {blocks: shown.length, lines, scrolling, wrapped, wide, forms};
-                }, [width === 390, String.raw`'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|\x60[^\x60]*\x60|https?:\/\/\S+|\/(?:[^/\\\n]|\\.)+\/[dgimsuy]*`]);
+                }, [width === 390, String.raw`'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|\x60[^\x60]*\x60|https?:\/\/\S+|\/(?:[^/\\\n]|\\.)+\/[dgimsuy]*`, urlAttribute.source]);
                 check(`code at ${width} on ${path}: no code line wraps`, found.lines > 0 && found.wrapped.length === 0, `${found.wrapped.length} of ${found.lines} lines wrap ${found.wrapped.join(' | ')}`);
                 check(`code at ${width} on ${path}: no code block scrolls${width === 390 ? ' except for a string or URL' : ''}`, found.wide.length === 0, `${found.blocks} blocks, ${found.scrolling} scroll sideways; ${found.wide.join(' | ')}`);
                 check(`code at ${width} on ${path}: the ${width === 390 ? 'phone' : 'desktop'} form shows`, width === 390 ? found.forms.phone > 0 && found.forms.desktop === 0 : found.forms.desktop > 0 && found.forms.phone === 0, JSON.stringify(found.forms));
