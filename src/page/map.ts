@@ -491,6 +491,8 @@ export class Map {
     _sourcesChanged?: () => void;
     /** @internal The host reads the camera when the start has set it again for the projection of the style, which fires no event (#5332). */
     _cameraSet?: () => void;
+    /** @internal The compat entry sets it once something has set the camera: a style then gives none (#5551, #5552). */
+    protected declare cameraChanged?: boolean;
     /** @internal Whether each source of the style has loaded its tiles for the view, or its data. */
     _sourcesLoaded(): Record<string, boolean> { return Object.fromEntries(Object.keys(this.rawStyle?.sources ?? {}).map(id => [id, this.loadedSources.has(id)])); }
     private sourceRules = new globalThis.Map<string, {text: string; data: unknown; v: number}>();

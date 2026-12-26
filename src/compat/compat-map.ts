@@ -899,11 +899,20 @@ export class Map extends CoreMap {
         // (A canvas that replaces this one is a copy of it.)
         this.getCanvas().classList.add('maplibregl-canvas');
         this.keepListeners();
-        // As in MapLibre GL JS, a map whose camera is still the default takes the camera of each new style, until one gives it (#5536).
-        this.on('style.load', () => {
-            const s = this.rawStyle, tr = this.tr, start = Object.assign(new Transform(), tr);
+        // As in MapLibre GL JS, a map takes the camera of each new style until something sets its camera: an option, a call, an
+        // input or a style (#5536, #5551). A call that changes nothing does not count. Before the first style too (#5552).
+        const touched = () => {
+            if (this.cameraChanged || !this.forMapLibre) return;
+            const tr = this.tr, start = Object.assign(new Transform(), tr);
             start.set([0, 0], 0, 0, 0, 0);
-            if (this.forMapLibre && (s.center?.some(Number) || s.zoom || s.bearing || s.pitch || s.roll) && !this.isMoving() && (['lng', 'lat', 'zoom', 'bearing', 'pitch', 'roll'] as const).every(k => tr[k] === start[k]))
+            if (Object.values(this.getPadding()).some(Number) || (['lng', 'lat', 'zoom', 'bearing', 'pitch', 'roll'] as const).some(k => tr[k] !== start[k])) this.cameraChanged = true;
+        };
+        touched();
+        this.on('move', touched);
+        this.on('style.load', () => {
+            const s = this.rawStyle;
+            touched();
+            if (this.forMapLibre && !this.cameraChanged && (s.center?.some(Number) || s.zoom || s.bearing || s.pitch || s.roll) && !this.isMoving())
                 this.jumpTo({center: s.center, zoom: s.zoom, bearing: s.bearing, pitch: s.pitch, roll: s.roll});
         });
         // As in MapLibre GL JS, the element of getCanvasContainer() has `maplibregl-touch-drag-pan` while dragPan is
