@@ -455,27 +455,25 @@ export class Map extends CoreMap {
     calculateCameraOptionsFromTo(from: LngLatLike, altitudeFrom: number, to: LngLatLike, altitudeTo?: number) {
         altitudeTo ??= this.queryTerrainElevation(to) ?? 0;
         const P = this.tr.proj, [fl, fa] = toLngLat(from), [tl, ta] = toLngLat(to), tx = P.x(tl, ta), ty = P.y(tl, ta);
-        if (this.tr.flat && this.tr.globe?.plane) {
-            // In a flat projection, on its plane: x and y in radii of the sphere (the unit of the globe below), the target at sea
-            // level, and the way from the target to the camera. The center of the map is the central meridian.
-            const R = EARTH_CIRCUMFERENCE / 2 / Math.PI, r = Math.PI / 180, f = this.tr.globe!.plane!, cm = this.tr.lng, at = (lng: number, lat: number) => f(((lng - cm + 540) % 360 - 180) * r, lat * r);
-            const [fx, fy] = at(fl, fa), [x, y] = at(tl, ta), wx = fx - x, wy = fy - y, wz = altitudeFrom / R - altitudeTo / R, d = Math.hypot(wx, wy, wz);
+        // On a globe and in a flat projection: from the way from the target to the camera in the east, the north and up of the target, in radii of the sphere.
+        const R = EARTH_CIRCUMFERENCE / 2 / Math.PI, r = Math.PI / 180, look = (e: number, n: number, u: number, d: number) => {
             if (d < 1e-12) throw new Error("Can't calculate camera options with same From and To");
-            const zoom = Math.log2(this.tr.cameraDistance / d / (TILE_SIZE / 2 / Math.PI / Math.cos(Math.min(Math.abs(ta), 85.051129) * r)));
-            // (The plane applies at the zoom of the result, where the map will draw it, and not at the zoom of the map now.)
-            if (globenessAt(this.tr.globeStops, zoom)) return {center: new LngLat(tl, ta), elevation: altitudeTo, zoom,
-                pitch: Math.acos(Math.max(-1, Math.min(1, wz / d))) / r, bearing: Math.hypot(wx, wy) < d * 1e-9 ? this.tr.bearing : Math.atan2(-wx, -wy) / r};
-        }
-        if (this.tr.globeness && !this.tr.flat) {
-            // On a globe, as MapLibre GL JS 6.22: the camera and the target over a sphere of radius 1, each at its altitude, and
-            // the way from the target to the camera in the east, north and up of the target.
-            const R = EARTH_CIRCUMFERENCE / 2 / Math.PI, r = Math.PI / 180, v = (lng: number, lat: number, k: number) =>
-                [Math.sin(lng * r) * Math.cos(lat * r) * k, Math.sin(lat * r) * k, Math.cos(lng * r) * Math.cos(lat * r) * k];
-            const c = v(fl, fa, 1 + altitudeFrom / R), t = v(tl, ta, 1), w = c.map((x, i) => x - t[i] * (1 + altitudeTo! / R)), d = Math.hypot(...w), sl = Math.sin(tl * r), cl = Math.cos(tl * r), sa = Math.sin(ta * r);
-            if (d < 1e-12) throw new Error("Can't calculate camera options with same From and To");
-            const e = w[0] * cl - w[2] * sl, n = -sa * sl * w[0] + Math.cos(ta * r) * w[1] - sa * cl * w[2], u = w.reduce((s, x, i) => s + x * t[i], 0);
             return {center: new LngLat(tl, ta), elevation: altitudeTo, zoom: Math.log2(this.tr.cameraDistance / d / (TILE_SIZE / 2 / Math.PI / Math.cos(Math.min(Math.abs(ta), 85.051129) * r))),
                 pitch: Math.acos(Math.max(-1, Math.min(1, u / d))) / r, bearing: Math.hypot(e, n) < d * 1e-9 ? this.tr.bearing : Math.atan2(-e, -n) / r};
+        };
+        if (this.tr.flat && this.tr.globe?.plane) {
+            // In a flat projection, on its plane, with the target at sea level. The center of the map is the central meridian.
+            const f = this.tr.globe!.plane!, cm = this.tr.lng, at = (lng: number, lat: number) => f(((lng - cm + 540) % 360 - 180) * r, lat * r);
+            const [fx, fy] = at(fl, fa), [x, y] = at(tl, ta), wz = altitudeFrom / R - altitudeTo / R, o = look(fx - x, fy - y, wz, Math.hypot(fx - x, fy - y, wz));
+            // (The plane applies at the zoom of the result, where the map will draw it, and not at the zoom of the map now.)
+            if (globenessAt(this.tr.globeStops, o.zoom)) return o;
+        }
+        if (this.tr.globeness && !this.tr.flat) {
+            // On a globe, as MapLibre GL JS 6.22: the camera and the target over a sphere of radius 1, each at its altitude.
+            const v = (lng: number, lat: number, k: number) =>
+                [Math.sin(lng * r) * Math.cos(lat * r) * k, Math.sin(lat * r) * k, Math.cos(lng * r) * Math.cos(lat * r) * k];
+            const c = v(fl, fa, 1 + altitudeFrom / R), t = v(tl, ta, 1), w = c.map((x, i) => x - t[i] * (1 + altitudeTo! / R)), sl = Math.sin(tl * r), cl = Math.cos(tl * r), sa = Math.sin(ta * r);
+            return look(w[0] * cl - w[2] * sl, -sa * sl * w[0] + Math.cos(ta * r) * w[1] - sa * cl * w[2], w.reduce((s, x, i) => s + x * t[i], 0), Math.hypot(...w));
         }
         const dx = tx - P.x(fl, fa), dy = ty - P.y(fl, fa), dz = altitudeTo / P.m(ta) - altitudeFrom / P.m(fa), d = Math.hypot(dx, dy, dz);
         if (!d) throw new Error("Can't calculate camera options with same From and To");

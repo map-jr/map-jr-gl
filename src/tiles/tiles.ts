@@ -679,8 +679,8 @@ let made = 0, rest: ReturnType<typeof setTimeout> | undefined;
  * that it has no memory for, and Chromium refuses each one of 16 GB: this takes no memory, and 50 to 100 ms of this thread.
  * Firefox and Safari have a lower limit for the length, so they refuse it at once and collect nothing.
  *
- * Only for a map whose engine is on the page. V8 also drops the compiled code of the worker, and with the engine in a worker the
- * next map with vector tiles was then idle 300 to 400 ms later. With the engine on the page it was idle as soon as before.
+ * V8 also drops the compiled code of the worker, so with the engine in a worker the next map is idle 300 to 400 ms later. The
+ * owner chose the memory (2026-12-26, #5510): 145 MB in place of 250 for a map at rest.
  */
 export function collect(ms: number, least: number) {
     if (made < least) return;
@@ -691,8 +691,7 @@ export function collect(ms: number, least: number) {
 export let spare: ArrayBuffer | undefined;
 
 /** Worker side of PortBackend. */
-/** `page`: the engine of the map is on the page, so this worker collects its garbage (see `collect`). */
-export function serveTiles(port: Port, page?: boolean) {
+export function serveTiles(port: Port) {
     // Questions about requests go over the port, to the engine, which asks the page.
     let rules: RequestRules | undefined, nextAsk = 0;
     const asked = new Map<number, (a: RequestAnswer) => void>();
@@ -733,7 +732,7 @@ export function serveTiles(port: Port, page?: boolean) {
             } catch (err) {
                 fail(m.req.id, err);
             }
-            if (page) collect(2000, 1e6);
+            collect(2000, 1e6);
         }
     };
 }

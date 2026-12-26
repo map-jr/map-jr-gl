@@ -223,7 +223,7 @@ in every change, and do not spend an hour to save 50 bytes.
   class members and of the names in the shaders: declare members `private`, and name uniforms `u_...`.
 - **The limits only catch an accident.** For each entry, `scripts/size-check.mjs` fails when the page script that
   loads up front and the worker file together are more than 48% of what MapLibre GL JS downloads (its page script, its
-  worker and its CSS). The compat entry has 11 KB more for its own page script (the owner, 2026-12-15, #4656). The limit was 40% until the owner raised it to 42% (2026-12-16, #4757), to 46% when MapLibre GL JS got smaller (2026-12-24, #5189), and to 48% for the fixes of 2026-12-25 (#5469). The other built files have wide
+  worker and its CSS). The compat entry has 13 KB more for its own page script (the owner, 2026-12-26, #2861). The limit was 40% until the owner raised it to 42% (2026-12-16, #4757), to 46% when MapLibre GL JS got smaller (2026-12-24, #5189), and to 48% for the fixes of 2026-12-25 (#5469). The other built files have wide
   ceilings. There is no target below these limits (the owner, 2026-12-11, #2255). Keep each change as small as it can
   be, and do not rewrite working code to save a few bytes.
 - **Savings are found in one later pass** (#2861), after the cluster issues of #2577 have merged and before the

@@ -3145,8 +3145,8 @@ export class Engine {
         this.walls = this.layers.some(l => l.visible && l.type === 'custom') ? null : this.layers.flatMap(l => l.type !== 'fill-extrusion' || !l.visible || tr.zoom < l.minzoom || tr.zoom >= l.maxzoom ? [] :
             (items.get(l.source!) ?? []).flatMap(it => this.renderer.topsOf(it, l.id).map(tops => ({id: it.id, tops, height: l.p.height.dd ? 0 : l.p.height.eval(tr.zoom), pad: Math.hypot(...l.p.translate.eval(tr.zoom) as [number, number])}))));
         const near = tr.nearPlane(), nearest = tr.nearest;
-        // (With the same tiles the plane is the same. Fewer tiles can only move it away, which waits for the next frame.)
-        if (this.walls?.some((w, i) => w.tops !== before?.[i]?.tops) ?? true) tr.nearest = this.nearestWall(tr);
+        // (With the same tiles and heights the plane is the same. A height that does not come from the data can change with no new tile.)
+        if (this.walls?.length !== before?.length || this.walls?.some((w, i) => w.tops !== before![i].tops || w.height !== before![i].height || w.pad !== before![i].pad)) tr.nearest = this.nearestWall(tr);
         if (tr.nearPlane() !== near) complete = false, this.repaint();
         tr.nearest = nearest;
         // A source with `preload: true` that no visible layer draws has the tiles of the view and their overview, built
