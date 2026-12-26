@@ -138,7 +138,7 @@ const map = new Map({
 });
 const link = document.querySelector('#download');
 
-const image = await map.toBlob('image/png');
+const image = await map.toBlob();
 link.href = URL.createObjectURL(image);
 ```
 

@@ -6,7 +6,7 @@
  * The adapters for the frameworks (`@map-jr/map-jr-gl/vue` and others) are thin layers over `createMap`.
  * (For the API of MapLibre GL JS, see `@map-jr/map-jr-gl/maplibre-compat`.)
  */
-import {Map, logError, type FeatureOptions, type FeaturePlace, type SourceOptions, isOptions, type ImageOptions, type MapOptions, type FlyOptions, type RenderedFeature, type RequestTransform} from './map.ts';
+import {Map, logError, type FeatureOptions, type FeaturePlace, type SourceOptions, isOptions, type ImageOptions, type MapImageOptions, type MapOptions, type FlyOptions, type RenderedFeature, type RequestTransform} from './map.ts';
 export type {PaddingInput};
 export type {FeatureOptions, FeaturePlace, SourceOptions};
 import {createStore, type Readable} from './store.ts';
@@ -1084,12 +1084,11 @@ export interface MapInstance {
      */
     queryElevation(at: readonly Position[], options?: MapElevationOptions): Promise<Elevations>;
     /**
-     * Returns the map as an image once the map is idle, in the size of the canvas in device pixels. Markers, popups and controls are not in the image.
-     * @param type The MIME type of the image, such as `'image/jpeg'` (`'image/png'` by default).
-     * @param quality From 0 to 1, for `'image/jpeg'` and `'image/webp'`.
-     * @returns A promise of the image. It rejects when the map is destroyed first.
+     * Returns the map as an image once the map is idle. Markers, popups and controls are not in the image.
+     * @param options The type and the size of the image. Without a size, the image has the pixels of the canvas.
+     * @returns A promise of the image. It rejects when the map is destroyed first, and when the image is larger than the device can draw.
      */
-    toBlob(type?: string, quality?: number): Promise<Blob>;
+    toBlob(options?: MapImageOptions): Promise<Blob>;
     /**
      * Returns the credits of the map as HTML, to show them outside the map.
      * @returns The credits of the sources that the map draws at this zoom, and `customAttribution` of the description. Each one has only text and links.
@@ -2128,7 +2127,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
                 } finally { waiting.delete(stop); options.signal?.removeEventListener('abort', forward); }
             })();
         }) as MapInstance['queryElevation'],
-        toBlob: (type, quality) => map.toBlob(type, quality),
+        toBlob: o => map.toBlob(o),
         // (The strings of the attribution control, #5358: the credits come from other parties, and only their text and links are given.)
         getAttributions: () => shownCredits(map, spec.attribution || undefined).map(html => { const el = document.createElement('p'); sanitizeAttribution(html, el); return el.innerHTML; }).filter(Boolean),
         moveTo,

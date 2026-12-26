@@ -64,7 +64,7 @@ adds.
 | `setCursor` | `(cursor: string) => Map` | Only in this library: sets the CSS cursor over the map, such as `'pointer'` over something that the user can click. |
 | `setLoadingGrid` | `(grid: string \| boolean) => Map` | Only in this library: sets the faint grid where the map has no tile to draw yet (the option `loadingGrid`). |
 | `setScaleFactor` | `(scale: number) => Map` | Only in this library: enlarges the labels and icons of the map, as the option `scaleFactor`. |
-| `toBlob` | `(type?, quality?: number) => Promise<Blob>` | Only in this library: returns a promise of the map as an image. |
+| `toBlob` | `(o?: `[`MapImageOptions`](map.md#toblob)`) => Promise<Blob>` | Only in this library: returns a promise of the map as an image. |
 | `addControl` | `<M = Map>(control: Control<M>, position?: ControlPosition \| undefined) => Map` | Adds a control to a corner of the map, as in MapLibre GL JS. |
 | [`addImage`](#addimage) | `(name: string, image: string \| ImageData \| StyleImageInterface \| object \| CanvasImageSource, options?: ImageOptions \| undefined) => Promise<Map>` | Adds an image for `icon-image` under `name`, and returns a promise of the map. The `object` has the members `width`, `height` and `data`. |
 | `addLayer` | `(layer: AddLayerObject, beforeId?: string \| undefined) => Map` | Adds a style layer below the layer `beforeId`, or on top when `beforeId` is left out, as in MapLibre GL JS. |

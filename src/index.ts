@@ -8,7 +8,7 @@ export {addProtocol, removeProtocol, type ProtocolFunction} from './page/protoco
 export {configure, supported, type LoadOptions} from './page/loader.ts';
 export {addProjection, importScriptInWorkers, removeProjection} from './page/projection-stubs.ts';
 export type {FlatProjection, ProjectionCRS, ProjectionConverter, TileMatrixSet} from './geo/geo.ts';
-export type {FlyOptions, ImageOptions, RenderedFeature, RequestTransform, StyleLayer} from './page/map.ts';
+export type {FlyOptions, ImageOptions, MapImageOptions, RenderedFeature, RequestTransform, StyleLayer} from './page/map.ts';
 export type {LngLatBounds, LngLatBoundsInput, LngLatInput} from './geo/lnglat.ts';
 export type {Anchor} from './style/markers.ts';
 export type {PopupOffset} from './page/overlays.ts';

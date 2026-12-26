@@ -49,6 +49,7 @@ export type MapOverlay = host.MapOverlay;
 export type FeatureOptions = host.FeatureOptions;
 export type SourceOptions = host.SourceOptions;
 export type FlyOptions = map.FlyOptions;
+export type MapImageOptions = map.MapImageOptions;
 export type RenderedFeature = map.RenderedFeature;
 export type StyleLayer = map.StyleLayer;
 export type QueriedFeature = query.QueriedFeature;

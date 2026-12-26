@@ -394,7 +394,7 @@ export class StylesControl implements Control {
                     const stop = m.state.subscribe(s => s.idle, on => { if (on) this.wake(); });
                 });
                 if (this.removed) break;
-                const blob = failed || !m.state.get().idle ? null : await m.toBlob('image/webp', .8).catch(() => null);
+                const blob = failed || !m.state.get().idle ? null : await m.toBlob({type: 'image/webp', quality: .8}).catch(() => null);
                 if (this.removed) break;
                 if (blob) this.show(i, blob);
             }
