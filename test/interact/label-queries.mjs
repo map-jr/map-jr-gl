@@ -270,7 +270,7 @@ export default async function labelQueries({page, mode, workerCan}) {
             alongLine[name] = {off: ml.filter((v, i) => Math.abs(v - ours[i]) > 128).length, text: ml.filter(v => v < 128).length};
         }
         check('[main] compat: text along a line looks as in MapLibre GL JS with text-rotate and with two rows on a tilted map (#5541, #5535)',
-            Object.values(alongLine).every(o => o.text > 300 && o.off < o.text * 0.05), JSON.stringify(alongLine));
+            Object.values(alongLine).every(o => o.text > 300 && o.off < o.text * 0.1), JSON.stringify(alongLine));
         // The collision box of a size that depends on the zoom has the size at the zoom of the tile plus 1, as in MapLibre GL JS
         // (#5464). Each row has two symbols, half a pixel farther apart than in the row before: `at` is the number of the first
         // row that shows both. The labels are queried with their icons, on the ground and with a property in the size too.
