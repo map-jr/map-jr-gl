@@ -230,7 +230,8 @@ The printed page contains the map with its markers, controls and attribution. Wh
 page shows the middle of the map.
 
 The image from `toBlob` contains only the map. Show the attribution next to the image, because most data providers
-require it. See [`toBlob`](../reference/map.md#toblob) to get the attribution as text, or to save a JPEG.
+require it. See [`toBlob`](../reference/map.md#toblob) to get the attribution as text, to save a JPEG,
+or to make an image of a letter page at 300 dpi.
 
 ## Save the map as an SVG file
 

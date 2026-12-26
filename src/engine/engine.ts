@@ -116,7 +116,7 @@ export type Command =
      * position, and its numbers go to their new values, over `glide` milliseconds. With `extrapolate`, a point with `speed`
      * and `heading` moves on from each position for up to that many milliseconds (#4363).
      */
-    | {type: 'live'; source: string; data: unknown; glide: number; extrapolate?: number; /** `live.trail.positions` (#4361). */ trail?: number; /** When the page made the patch (`Date.now()`): a late delivery does not make the points lag (#4473). */ at?: number}
+    | {type: 'live'; source: string; data: unknown; glide: number; extrapolate?: number; /** `live.trail.positions` (#4361). */ trail?: number; /** When the page made the patch (`Date.now()`): a late delivery does not make the points lag (#4473). */ at?: number; /** In place of all this: asks for the points, their trails and the times of the animations now (`Moving`, #5511). */ ask?: number}
     /** The center of the camera follows a live point (`follow` of the description, #1870) until a drag, an ease or a jump to a center (`source: null` ends it too). */
     | {type: 'follow'; source: string | null; id?: string | number}
     /** The live points whose places the engine reports with `places`, for the overlays that stay on them (#5352). */
@@ -1831,7 +1831,7 @@ export class Engine {
                 if (c.type === 'follow') this.arrived = false;
                 // (#1870: the code is a part that loads on demand, animate.ts. The commands that come while it loads
                 // wait for it in their order; once it has loaded, a command runs at once, in its order with the camera commands.)
-                if (this.anim) { this.anim.animate.call(this, c); break; }
+                if (this.anim) { this.anim.animate.call(this, c); if (c.type === 'live' && c.ask != null) return; break; } // (no frame for a question, as for `query`)
                 part('animate').then(m => { if (this.removed) return; this.anim = m; m.animate.call(this, c); this.repaint(); }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); });
                 break;
             case 'destroy':
