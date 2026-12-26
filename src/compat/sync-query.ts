@@ -53,7 +53,7 @@ export function queryGeoJSON(source: string, spec: GeoJSONOptions & {data: objec
     const sight = sets.filter(s => bySight(tr, s, box));
     if (sight.length) {
         const tests = {circleRadius, place, setReach, sizeOf, tileShift, touches, typed};
-        for (const {t, ...q} of sightQuestions(tr, tests, box, sight, tr.tileCover(0, maxzoom))) for (const f of ask(t.z, t.x, t.y, q)) if (sightTouches(tr, tests, sight, f, box, states, t)) give(f);
+        for (const {t, ...q} of sightQuestions(tr, tests, box, sight, tr.tileCover!(0, maxzoom))) for (const f of ask(t.z, t.x, t.y, q)) if (sightTouches(tr, tests, sight, f, box, states, t)) give(f);
         sets = sets.filter(s => !sight.includes(s));
     }
     const pitched = pitchedCircles(tr, box, sets);

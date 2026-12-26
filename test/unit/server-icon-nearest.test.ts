@@ -19,7 +19,7 @@ const render = (layout: Record<string, unknown>, {pitch = 0, pixelRatio = 1, str
         sources: {p: {type: 'geojson', data: {type: 'Feature', geometry: {type: 'Point', coordinates: [0.0003, 0]}, properties: {}}}},
         layers: [{id: 's', type: 'symbol', source: 'p', layout: {'icon-image': 'box', 'icon-text-fit': 'both', 'text-field': 'WIDE ROAD NAME', ...layout}}]},
 }).then(r => r.svg);
-const parts = (svg: string) => [...svg.matchAll(/<svg x="([\d.-]+)" y="([\d.-]+)" width="([\d.]+)" height="([\d.]+)" viewBox="[^"]+" preserveAspectRatio="none"><use href="#sprite"([^>]*)\/><\/svg>/g)]
+const parts = (svg: string) => [...svg.matchAll(/<svg x="([\d.-]+)" y="([\d.-]+)" width="([\d.]+)" height="([\d.]+)" viewBox="[^"]+" preserveAspectRatio="none"><use xlink:href="#sprite"([^>]*)\/><\/svg>/g)]
     .map(m => ({box: [+m[1], +m[2], +m[3], +m[4]], attrs: m[5]}));
 const PIXELATED = ' style="image-rendering:pixelated"';
 
@@ -50,14 +50,14 @@ test('an icon that the map filters is smoothed: a tilted view, icon-size or icon
 
 test('an icon that is turned for vertical text is drawn with whole pixels, and where it falls', async () => {
     const svg = await render({'text-field': 'マップボックス', 'text-writing-mode': ['vertical']});
-    const turned = svg.match(/<g transform="rotate\(90 [^"]+"><svg [^>]+><use href="#sprite"([^>]*)\/>/);
+    const turned = svg.match(/<g transform="rotate\(90 [^"]+"><svg [^>]+><use xlink:href="#sprite"([^>]*)\/>/);
     assert.ok(turned, 'the icon of the vertical text is turned');
     assert.equal(turned[1], PIXELATED);
 });
 
 test('the density of the render, not the name of the sheet, decides: an @2x sheet of pixel ratio 2 is read as single texels, inline or linked (#3756)', async () => {
     for (const inlineImages of [false, true]) {
-        const ps = parts(await render({}, {pixelRatio: 2, highDensity: true, inlineImages}).then(svg => svg.replace(/<use href="#sprite"( width="\d+" height="\d+")?/g, '<use href="#sprite"')));
+        const ps = parts(await render({}, {pixelRatio: 2, highDensity: true, inlineImages}).then(svg => svg.replace(/<use xlink:href="#sprite"( width="\d+" height="\d+")?/g, '<use xlink:href="#sprite"')));
         assert.ok(ps.length > 0, 'the icon is drawn');
         for (const p of ps) assert.equal(p.attrs, PIXELATED, `inlineImages ${inlineImages}: not smoothed`);
     }
@@ -70,7 +70,7 @@ test('an upright icon that the map smooths has its edges on whole device pixels,
         ['pitch', await render({}, {pitch: 30, stretch: true}), 1],
         ['pixelRatio 1 in a render at 2', await render({}, {highDensity: true, stretch: true}), 2],
     ] as const) {
-        const ps = parts(svg.replace(/<use href="#sprite"( width="\d+" height="\d+")?/g, '<use href="#sprite"'));
+        const ps = parts(svg.replace(/<use xlink:href="#sprite"( width="\d+" height="\d+")?/g, '<use xlink:href="#sprite"'));
         // (Nine parts, and the parts of the border of one texel into which the map fades a fitted icon that it filters, #3957.
         // A part of the border that is narrower than a device pixel can be cut away.)
         assert.ok(ps.length >= 9 && ps.length <= 25, `${what}: the icon is drawn in nine parts and its border, not ${ps.length}`);
@@ -89,7 +89,7 @@ test('an upright icon has its corner on the device pixel where the map snaps it:
                 sources: {p: {type: 'geojson', data: {type: 'Feature', geometry: {type: 'Point', coordinates: [0.5 * 360 / 2048, 0]}, properties: {}}}},
                 layers: [{id: 's', type: 'symbol', source: 'p', layout: {'icon-image': 'box'}}]},
         }).then(r => r.svg);
-        const ps = parts(svg.replace(/<use href="#sprite"( width="\d+" height="\d+")?/g, '<use href="#sprite"'));
+        const ps = parts(svg.replace(/<use xlink:href="#sprite"( width="\d+" height="\d+")?/g, '<use xlink:href="#sprite"'));
         assert.equal(ps.length, 1, `highDensity ${highDensity}: the icon is drawn`);
         assert.deepEqual(ps[0].box.slice(0, 3), [x, 42, 16], `highDensity ${highDensity}: the icon is where the map draws it`);
     }

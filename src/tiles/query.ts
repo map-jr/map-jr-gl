@@ -605,7 +605,7 @@ export function tilesUnderBox(tr: Transform, box: number[], src: {minzoom: numbe
     const grown = (p: number) => [box[0] - p, box[1] - p, box[2] + p, box[3] + p];
     if (terrain) {
         const ground = groundIn(tr, grown(pad));
-        for (const {z, x, y, w} of tr.tileCover(minzoom, maxzoom, src.tileSize, false, lod)) {
+        for (const {z, x, y, w} of tr.tileCover!(minzoom, maxzoom, src.tileSize, false, lod)) {
             const n = 2 ** z;
             if (meets(ground, [x / n + w, y / n, (x + 1) / n + w, (y + 1) / n])) add(z, x, y, x + w * n);
         }

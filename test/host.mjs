@@ -2561,8 +2561,9 @@ for (const renderer of renderers) {
             hillshade === true && hillOnly === 0, JSON.stringify({hillshade, hillOnly, ...loadingGrid.error && {error: loadingGrid.error}}));
         // A slot that is blank at rest gets the grid 250 ms after it became blank, and one that becomes blank while the view
         // moves gets it at once (#4297). The tiles never answer. A `jumpTo` to another place makes every slot new: the grid is in
-        // each frame after it. The canvas of the main renderer is read in `render`, where the first frame gives the start of the
-        // wait. The reports of a worker come late on a slow page, so the time is not checked there.
+        // each frame after it. The canvas of the main renderer (also in a browser that cannot render in a worker) is read in
+        // `render`, where the first frame gives the start of the wait. The reports of a worker come late on a slow page, so the
+        // time is not checked there.
         await page.route(/\/t4297\//, () => {});
         const gridWait = await page.evaluate(async renderer => {
             const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:160px;z-index:200'}));
@@ -2572,8 +2573,8 @@ for (const renderer of renderers) {
             const map = t.lib.createMap(el, {style, initialView: {center: [0, 0], zoom: 5}, renderer, attribution: false, loadingGrid: '#000'}), after = [];
             let first = 0, at = 0, full = 0, moved = false, on = true;
             const read = () => { const n = lines(), now = performance.now(); first ||= now; full = n; if (n > 100) at ||= now; if (moved) after.push(n); };
-            const off = map.listen('render', () => { if (renderer === 'main') read(); });
-            if (renderer === 'worker') (async () => { while (on) { await frame(); if (el.querySelector('canvas')) read(); } })();
+            const off = map.listen('render', () => { if (map._map.renderer === 'main') read(); });
+            if (renderer === 'worker') (async () => { while (on) { await frame(); if (map._map.renderer === 'worker' && el.querySelector('canvas')) read(); } })();
             const until = async ok => { for (const end = performance.now() + 8000; !ok() && performance.now() < end;) await frame(); };
             await until(() => at && performance.now() - at > 600);
             const shown = full;
@@ -3236,6 +3237,33 @@ for (const renderer of renderers) {
         check(`[${renderer}] a PMTiles archive on a server that ignores Range gives the error E277 to onError, not a TypeError (#2863)`,
             noRange.some(e => /E277 PMTiles .*t2863\/a\.pmtiles\?\w+: .*\(70 MB\)/.test(e.message) && e.sourceId === 'pm') && !noRange.some(e => /TypeError|is not a function/.test(e.message)) && !errors.length, JSON.stringify({noRange, ranges: ranges2863.slice(0, 4), errors}));
         await page.unroute(/\/t2863\//);
+        // 3c-2. 20 parallel calls of the standalone querySource on one PMTiles archive make one request for the header and one
+        // for the leaf directory, and one for each tile. A later call asks for its tile only (#5509).
+        const pm5509 = (() => { // The header, a root directory that points to one leaf directory, the leaf directory (the tiles of zoom 0 and 1), and the tile
+            const tile = readFileSync(new URL('./fixtures/14-4823-6160.pbf', import.meta.url)), size = [tile.length & 127 | 128, tile.length >> 7 & 127 | 128, tile.length >> 14];
+            const leaf = [5, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, ...[1, 2, 3, 4, 5].flatMap(() => size), 1, 1, 1, 1, 1], dir = [1, 0, 0, leaf.length, 1];
+            const file = Buffer.alloc(20000 + tile.length), v = new DataView(file.buffer, file.byteOffset, file.length);
+            file.write('PMTiles'); file[7] = 3;
+            for (const [at, n] of [[8, 127], [16, dir.length], [40, 17000], [56, 20000]]) v.setUint32(at, n, true);
+            file.set([1, 1, 1, 0, 1], 97); file.set(dir, 127); file.set(leaf, 17000); file.set(tile, 20000);
+            return file;
+        })();
+        const ranges5509 = [];
+        await page.route(/\/t5509\//, async r => {
+            const [, from, to] = /bytes=(\d+)-(\d+)/.exec(r.request().headers().range).map(Number);
+            ranges5509.push(from);
+            await new Promise(done => setTimeout(done, 30));
+            await r.fulfill({status: 206, contentType: 'application/octet-stream', headers: {etag: '"a"', 'content-range': `bytes ${from}-${Math.min(to, pm5509.length - 1)}/${pm5509.length}`}, body: pm5509.subarray(from, to + 1)});
+        });
+        const shared5509 = await page.evaluate(async renderer => {
+            const ask = i => window.t.lib.querySource({url: `pmtiles:///t5509/a.pmtiles?${renderer}`}, {z: 1, x: i & 1, y: i >> 1 & 1}, {sourceLayers: ['water']});
+            const all = await Promise.all(Array.from({length: 20}, (_, i) => ask(i)));
+            return {found: all.map(fs => fs.length), later: (await ask(0)).length};
+        }, renderer).catch(e => ({message: String(e)}));
+        const asked5509 = from => ranges5509.filter(n => n === from).length;
+        check(`[${renderer}] 20 parallel calls of querySource read the header and the directory of a PMTiles archive once (#5509)`,
+            shared5509.found?.every(n => n > 0) && shared5509.later > 0 && asked5509(0) === 1 && asked5509(17000) === 1 && asked5509(20000) === 21, JSON.stringify({shared5509, header: asked5509(0), directory: asked5509(17000), tile: asked5509(20000)}));
+        await page.unroute(/\/t5509\//);
 
         // 3d. Two maps with one `extend` object whose source has its data at a URL: both load it.
         const sharedExtend = await page.evaluate(async () => {
@@ -10517,7 +10545,129 @@ if (browserName === 'chromium') {
         } catch (e) { check(`[${entry}] removed maps whose containers stay: the test run was completed (#5467)`, false, String(e.message).split('\n')[0]); }
         await page.close();
     }
+    // A tile worker collects its garbage once it rests, and when its last map has gone, which Chromium does not do by itself (#5510).
+    // The check hears the allocation that makes V8 collect, and tests with a WeakRef in the worker that it did: the object is from
+    // an earlier task, and gone in the next one.
+    // (Only for a map that draws on the page: with the worker renderer the next map would start later, see `collect` in src/tiles/tiles.ts.)
+    {
+        const renderer = 'main', page = await browser.newPage({viewport: {width: 900, height: 600}});
+        try {
+            const body = readFileSync(new URL('./fixtures/14-4823-6160.pbf', import.meta.url));
+            await page.route('**/t5510/**', r => r.fulfill({contentType: 'application/x-protobuf', body}));
+            page.on('worker', w => w.evaluate(() => {
+                self.collected = [];
+                setInterval(() => { if (!self.ref5510?.deref()) self.ref5510 = new WeakRef({}); }, 50);
+                self.ArrayBuffer = new Proxy(ArrayBuffer, {construct(target, args, made) {
+                    if (args[0] >= 2 ** 34) { const ref = self.ref5510; setTimeout(() => self.collected.push(!ref.deref())); }
+                    return Reflect.construct(target, args, made);
+                }});
+            }).catch(() => {}));
+            await page.goto(origin + '/bench');
+            await page.evaluate(async renderer => {
+                const lib = await import('/dist/map-jr-gl.js');
+                lib.configure({tileWorkers: 1});
+                window.make = async () => {
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:600px;height:500px'}));
+                    const layer = (id, type) => ({id, type, source: 'v', 'source-layer': id});
+                    const host = lib.createMap(el, {renderer, initialView: {center: [-74.0065, 40.7085], zoom: 14}, style: {version: 8, sources: {v: {type: 'vector', tiles: [location.origin + '/t5510/{z}/{x}/{y}.pbf'], maxzoom: 14}},
+                        layers: [layer('landcover', 'fill'), layer('building', 'fill'), layer('transportation', 'line')]}});
+                    await host.once('idle');
+                    window.drop = () => { host.destroy(); el.remove(); };
+                };
+                await window.make();
+            }, renderer);
+            const seen = async n => { // (The answers of the tile worker, once there are `n`. The engine worker has none.)
+                for (let i = 0; i < 100; i++) {
+                    const all = (await Promise.all(page.workers().map(w => w.evaluate(() => self.collected).catch(() => [])))).find(l => l?.length >= n);
+                    if (all) return all;
+                    await page.waitForTimeout(100);
+                }
+                return [];
+            };
+            const rest = await seen(1);
+            // (A new map, whose tiles are made in the same worker, is destroyed as soon as it is drawn.)
+            await page.evaluate(async () => { const first = window.drop; await window.make(); first(); window.drop(); });
+            const gone = await seen(rest.length + 1);
+            check(`[${renderer}] a tile worker collects its garbage when it has made no tile for 2 s, and when its last map is destroyed (#5510)`, rest[0] && gone.length > rest.length && gone.at(-1), JSON.stringify({rest, gone}));
+        } catch (e) { check(`[${renderer}] a tile worker collects its garbage: the test run was completed (#5510)`, false, String(e.message).split('\n')[0]); }
+        await page.close();
+    }
 } else skip('destroyed maps with controls that have buttons are freed (#5325)', `${browserName} has no CDP session to force a collection`);
+// A change of feature state requests no tile of a view whose tiles take more than the 16 MB that a tile worker keeps of other tiles
+// (#5510). A tile that was out of view can need its request again, and the tiles that need none show the change before the answer.
+for (const renderer of ['worker', 'main']) {
+    const page = await browser.newPage({viewport: {width: 900, height: 700}});
+    try {
+        // (The tile with an unknown field of 2 MB at its end, which the decoder skips.)
+        const pad = Buffer.alloc(5 + 2 ** 21, 1);
+        pad.set([0x7a, 0x80, 0x80, 0x80, 0x01]);
+        const body = Buffer.concat([readFileSync(new URL('./fixtures/14-4823-6160.pbf', import.meta.url)), pad]);
+        let asked = 0, held = null;
+        await page.route('**/t-state/**', async r => { asked++; await held; await r.fulfill({contentType: 'application/x-protobuf', headers: {'Cache-Control': 'no-store'}, body}).catch(() => {}); });
+        await page.goto(origin + '/bench');
+        await page.evaluate(async renderer => {
+            const lib = await import('/dist/map-jr-gl.js');
+            lib.configure({tileWorkers: 1});
+            const el = window.el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:900px;height:700px'}));
+            const color = ['case', ['boolean', ['feature-state', 'on'], false], '#f00', '#888'];
+            const host = window.host = lib.createMap(el, {renderer, attribution: false, initialView: {center: [-74.0065, 40.7085], zoom: 14.2, pitch: 60}, style: {version: 8, sources: {v: {type: 'vector', tiles: [location.origin + '/t-state/{z}/{x}/{y}.pbf'], maxzoom: 14}},
+                layers: [{id: 'b', type: 'fill', source: 'v', 'source-layer': 'building', paint: {'fill-color': color}}]}});
+            window.idle = act => new Promise(r => { act?.(); host._map.once('idle', r); });
+            window.state = (id, on) => host._map.setFeatureState({source: 'v', sourceLayer: 'building', id}, {on});
+            await idle();
+            window.ids = [...new Set((await host.queryFeatures()).map(f => f.id))].filter(id => id != null);
+        }, renderer);
+        // (The overview loads after the first idle.)
+        for (let last = -1; last !== asked;) { last = asked; await page.waitForTimeout(700); }
+        const first = asked;
+        for (let i = 0; i < 4; i++) await page.evaluate(i => idle(() => state(ids[0], i % 2 === 0)), i);
+        const inView = asked - first;
+        for (const lng of [-73.93, -74.0065]) await page.evaluate(lng => idle(() => host._map.jumpTo({center: [lng, 40.7085]})), lng);
+        await page.waitForTimeout(700);
+        // (No feature with this id is in a tile: the answer needs no bytes.)
+        const back = asked;
+        await page.evaluate(() => idle(() => state(987654321, true)));
+        const other = asked - back;
+        let release;
+        held = new Promise(r => { release = r; });
+        // (The red pixels of a frame, read in `render`, when the canvas has them.)
+        const shown = await page.evaluate(() => new Promise(r => {
+            const from = window.el.querySelector('canvas'), to = Object.assign(document.createElement('canvas'), {width: from.width, height: from.height}), g = to.getContext('2d', {willReadFrequently: true});
+            const reds = () => { g.drawImage(from, 0, 0); let n = 0; const d = g.getImageData(0, 0, to.width, to.height).data; for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] < 90) n++; return n; };
+            setTimeout(() => r(0), 8000);
+            host._map.on('render', () => { const n = reds(); if (n) r(n); });
+            for (const id of ids.slice(0, 200)) state(id, true);
+        }));
+        const waiting = asked - back;
+        release();
+        check(`[${renderer}] setFeatureState requests no tile of the view, and shows the change before the answer for a tile that was out of view`, inView === 0 && other === 0 && waiting > 0 && shown > 0, JSON.stringify({first, inView, other, waiting, shown}));
+    } catch (e) { check(`[${renderer}] feature state of large tiles: the test run was completed`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+// The page script loads the files of the engine for the main thread early only from the published files: a bundler can give its files names
+// that start with the published ones. And a policy with a nonce refuses none of these files.
+{
+    const page = await browser.newPage(), missing = [], refused = [];
+    try {
+        // (Files as a bundler names them: each chunk has another hash at the end of its name.)
+        await page.route('**/bundle-x/*.js', r => {
+            const file = new URL(r.request().url()).pathname.split('/').pop(), of = new URL('../dist/' + file.replace(/-x\.js$/, '.js'), import.meta.url);
+            if (!/-x\.js$/.test(file) && /-[\w-]{8}\.js$/.test(file)) { missing.push(file); return r.fulfill({status: 404}); }
+            return r.fulfill({contentType: 'text/javascript', body: readFileSync(of, 'utf8').replace(/(["'`])\.\/(map-jr-gl-[\w-]+-[\w-]{8})\.js\1/g, '$1./$2-x.js$1')});
+        });
+        await page.route('**/preload-page', r => r.fulfill({contentType: 'text/html', headers: {'Content-Security-Policy': "script-src 'nonce-abc'; worker-src 'self' blob:"}, body: '<!doctype html><html><head></head><body><div id="a" style="width:200px;height:200px"></div><script type="module" nonce="abc">window.make = async lib => { const host = (await import(lib)).createMap(document.getElementById("a"), {renderer: "main", style: {version: 8, sources: {}, layers: [{id: "b", type: "background"}]}}); await host.once("idle"); }; window.ready = true;</script></body></html>'}));
+        await page.addInitScript(() => { window.refused = []; document.addEventListener('securitypolicyviolation', e => window.refused.push(e.blockedURI)); });
+        const links = [];
+        for (const lib of ['/bundle-x/map-jr-gl.js', '/dist/map-jr-gl.js']) {
+            await page.goto(origin + '/preload-page');
+            await page.waitForFunction(() => window.ready);
+            links.push(await page.evaluate(async lib => { await window.make(lib); await new Promise(r => setTimeout(r, 300)); return document.querySelectorAll('link[rel=modulepreload]').length; }, lib));
+            refused.push(...await page.evaluate(() => window.refused));
+        }
+        check('the files of the main-thread engine load early from the published files only, and a policy with a nonce refuses none', !missing.length && !refused.length && links[0] === 0 && links[1] > 3, JSON.stringify({missing, refused, links}));
+    } catch (e) { check('the early load of the engine files: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // `transformRequest` of the description (#386): it changes the requests of the style, its sources and its tiles,
 // also those that a tile worker makes, and the map calls the function of the last description.
 {
@@ -14064,10 +14214,39 @@ for (const renderer of ['worker', 'main']) {
     } catch (e) { check('the frames of a map at rest with slow page frames were counted', false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }
 }
+// An error that the engine worker sent just before `destroy()` arrives after it, when the map has no listener. It is not logged.
+// (The thread of the page is busy while the worker reads the tile, a page of HTML, so the error waits behind `destroy()`.)
+if (renderers.includes('worker')) {
+    const page = await browser.newPage({viewport: {width: 400, height: 300}}), logged = [];
+    page.on('console', m => { if (m.type() === 'error' && m.text().includes('E2106')) logged.push(m.text().split('\n')[0]); });
+    try {
+        let asked;
+        const request = new Promise(r => { asked = r; });
+        await page.route(u => u.pathname.startsWith('/late-error/'), async r => { asked(); await new Promise(done => setTimeout(done, 500)); await r.fulfill({status: 200, contentType: 'text/html', body: '<!DOCTYPE html><html></html>'}).catch(() => {}); });
+        await page.goto(`${origin}/bench`);
+        await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js'), errors = [];
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px'}));
+            window.lateMap = lib.createMap(el, {renderer: 'worker', view: {center: [0, 0], zoom: 0}, onError: e => errors.push(e.message), style: {version: 8,
+                sources: {late: {type: 'vector', tiles: [`${location.origin}/late-error/{z}/{x}/{y}.pbf`]}}, layers: [{id: 'a', type: 'circle', source: 'late', 'source-layer': 'a'}]}});
+            window.lateErrors = errors;
+        });
+        await request;
+        const heard = await page.evaluate(async () => {
+            const end = performance.now() + 2000;
+            while (performance.now() < end) { /* (the error arrives now) */ }
+            window.lateMap.destroy();
+            await new Promise(r => setTimeout(r, 300));
+            return window.lateErrors;
+        });
+        if (!await workerRenders(page)) skip('[worker] an error that the engine sent before destroy() is not logged after it', noWorkerRender);
+        else check('[worker] an error that the engine sent before destroy() is not logged after it', !logged.length && !heard.length, JSON.stringify({logged, heard}));
+    } finally { await page.close(); }
+}
 // New data of a GeoJSON source (`setData`, and `update()` with a new style object that differs only in the data) draws one
 // frame, when its tile is there, and loads no style (#5384). A frame that drew the old picture again came
 // before it, and where the frames came more than 100 ms apart, a repeat came after it, so a slow drag that sets data drew
-// up to four frames for each move. (WebKit keeps the repeat, #429.) The view is inside one tile. (The first
+// up to four frames for each move. `setFeatureState` has the same rule. (WebKit keeps the repeat, #429.) The view is inside one tile. (The first
 // call can draw a second frame, and so can a slow page: the check counts the frames of 8 calls, which were 16 or more.)
 for (const renderer of ['worker', 'main']) {
     const page = await browser.newPage({viewport: {width: 400, height: 300}});
@@ -14076,11 +14255,11 @@ for (const renderer of ['worker', 'main']) {
         const r = await page.evaluate(async renderer => {
             const lib = await import('/dist/map-jr-gl.js'), wait = ms => new Promise(r => setTimeout(r, ms));
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px'}));
-            const data = n => ({type: 'FeatureCollection', features: [{type: 'Feature', properties: {n}, geometry: {type: 'Point', coordinates: [11 + n / 10, 11]}}]});
-            const spec = n => ({style: {version: 8, sources: {p: {type: 'geojson', data: data(n)}}, layers: [{id: 'p', type: 'circle', source: 'p', paint: {'circle-radius': 9}}]}, initialView: {center: [11.25, 11.2], zoom: 4}, renderer, attribution: false});
+            const data = n => ({type: 'FeatureCollection', features: [{type: 'Feature', id: 1, properties: {n}, geometry: {type: 'Point', coordinates: [11 + n / 10, 11]}}]});
+            const spec = n => ({style: {version: 8, sources: {p: {type: 'geojson', data: data(n)}}, layers: [{id: 'p', type: 'circle', source: 'p', paint: {'circle-radius': ['case', ['boolean', ['feature-state', 'on'], false], 12, 9]}}]}, initialView: {center: [11.25, 11.2], zoom: 4}, renderer, attribution: false});
             const map = lib.createMap(el, spec(0));
             await map.once('idle'); await wait(1000);
-            const renders = [], found = [], updated = [];
+            const renders = [], found = [], updated = [], states = [];
             let n = 0, styles = 0;
             map.listen('render', () => n++); map.listen('style.load', () => styles++);
             for (let i = 1; i <= 16; i++) {
@@ -14092,10 +14271,22 @@ for (const renderer of ['worker', 'main']) {
                 (i > 8 ? updated : renders).push(n);
                 found.push((await map.queryFeatures())[0]?.properties.n);
             }
+            // (Four tiles are in this view, and one has the feature: the builds of the four share one frame.)
+            map._map.jumpTo({center: [0, 0]});
+            await map.once('idle'); await wait(500);
+            for (let i = 1; i <= 8; i++) {
+                n = 0;
+                const idle = map.once('idle');
+                map._map.setFeatureState({source: 'p', id: 1}, {on: i % 2 === 1});
+                await idle;
+                await wait(150);
+                states.push(n);
+            }
             map.destroy();
-            return {renders, updated, styles, found};
+            return {renders, updated, states, styles, found};
         }, renderer);
         check(`[${renderer}] update() with new data in the GeoJSON source of the style draws one frame and loads no style (#5384)`, r.updated.every(n => n >= 1) && r.updated.reduce((a, b) => a + b) <= (browserName === 'webkit' ? 24 : 12) && r.styles === 0, JSON.stringify(r));
+        check(`[${renderer}] setFeatureState that a layer reads draws one frame for all its tiles`, r.states.every(n => n >= 1) && r.states.reduce((a, b) => a + b) <= (browserName === 'webkit' ? 24 : 12), JSON.stringify(r));
         check(`[${renderer}] setData of a GeoJSON source draws one frame (#5384)`, r.renders.every(n => n >= 1) && r.renders.reduce((a, b) => a + b) <= (browserName === 'webkit' ? 24 : 12) && r.found.join() === Array.from({length: 16}, (_, i) => i + 1).join(), JSON.stringify(r));
     } catch (e) { check(`[${renderer}] the frames for new data were counted (#5384)`, false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }

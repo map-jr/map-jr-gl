@@ -3,7 +3,7 @@ import {flats} from './geo/geo.ts';
 import type {ResolvedStyle} from './style/resolve.ts';
 
 declare const __VERSION__: string; // the version of package.json, set by the build
-import {PortBackend, serveTiles} from './tiles/tiles.ts';
+import {PortBackend, collect, serveTiles} from './tiles/tiles.ts';
 import {browserColors, relayWarnings, useColorNames, warnOnce} from './style/expr.ts';
 import {part, setPartLoader, type PartName} from './engine/parts.ts';
 import {trustedScriptURL} from './page/trusted.ts';
@@ -11,7 +11,8 @@ import {trustedScriptURL} from './page/trusted.ts';
 // What the parts that load on demand (parts.ts) take from this file. A part file is built with these modules left
 // out, and reads them from `MapJrWorker`, the global of this file (see build.mjs).
 export {EngineTransform} from './geo/engine-transform.ts';
-export {EXTENT, TILE_SIZE, Transform, clamp, demLevel, keepSize, lodZoom, latFromMerc, lngFromMerc, mercX, mercY, flats, projectionOf, projections, touches} from './geo/geo.ts';
+export {EXTENT, TILE_SIZE, Transform, clamp, demLevel, keepSize, latFromMerc, lngFromMerc, mercX, mercY, flats, projectionOf, projections, touches} from './geo/geo.ts';
+export {lodZoom} from './geo/tile-cover.ts';
 export {SHADERS, VS_COMMON, FS_CLIP_SCREEN, TERRAIN_GLSL, lightOnMap, screenToTile, skyValues} from './engine/gl.ts';
 export {CollisionGrid, FULL_CLIP, boxAround, eastAngle, columnSteps, flatSize, groundSteps, liftOf, lineCircles, padBy, perspective, placeLabels, quadBox, renderItems, stretchAt} from './labels/placement.ts';
 export {symbolSrc} from './labels/symbol-src.ts';
@@ -131,10 +132,10 @@ scope.onmessage = e => {
         const port = m.port;
         tilePorts.set(m.id, port);
         relayWarnings(msg => tilePorts.values().next().value?.postMessage({type: 'warn', msg}));
-        if (browserColors()) serveTiles(port);
+        if (browserColors()) serveTiles(port, m.page);
         // (The text of a failed part starts with the prefix, which the page adds again: `isPartFailure`.)
         else tryNames().then(() => {
-            serveTiles(port);
+            serveTiles(port, m.page);
             // A tile that is asked for after a failed load tries the part again first, and the messages after it wait (#2449).
             const serve = port.onmessage!;
             let gate: Promise<unknown> | undefined;
@@ -146,7 +147,7 @@ scope.onmessage = e => {
         });
     }
     // The page drops the port of a map that it no longer uses (its engine worker ended, or the map was removed; #838).
-    else if (m.role === 'drop') { const p = tilePorts.get(m.id); tilePorts.delete(m.id); if (p) { p.onmessage = null; p.close(); } }
+    else if (m.role === 'drop') { const p = tilePorts.get(m.id); tilePorts.delete(m.id); if (p) { p.onmessage = null; p.close(); } if (m.page && !tilePorts.size) collect(0, 4e6); }
     else if (m.role === 'engine') {
         relayWarnings(msg => scope.postMessage({type: 'warn', msg}));
         // The page fires `render` for each `frame` and then answers with the message 0. While a `frame` has no answer, the

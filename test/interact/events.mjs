@@ -584,7 +584,8 @@ export default async function events({page, mode, workerCan}) {
         const c = window.map.getCanvas();
         window.touch = (type, id, x, y) => c.dispatchEvent(new PointerEvent(type, {pointerId: id, pointerType: 'touch', isPrimary: id === 11, clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true}));
     });
-    // A touch double-tap: preventDefault() in a `dblclick` listener stops its zoom too, and `defaultPrevented` reads true.
+    // A touch double-tap whose touches a listener takes (only then the compat entry sends a `dblclick` before the zoom, as MapLibre GL JS
+    // does, #5504): preventDefault() in a `dblclick` listener stops its zoom too, and `defaultPrevented` reads true.
     // The two taps count as a double tap only when the second pointerdown comes less than 500 ms after the first pointerup. A page
     // that is slow (a loaded runner, `CPU_THROTTLE`) can delay the timer between them, and the taps are then two taps (#4716). The
     // gap is read in the page, apart from the result, and the double tap is made again, up to five times, when it was too long.
@@ -594,6 +595,8 @@ export default async function events({page, mode, workerCan}) {
             await page.evaluate(() => window.map.jumpTo({center: [-74.0065, 40.7085], zoom: 14})); await settle(page);
             const gap = await page.evaluate(async prevent => {
                 window.dbl = 0; window.dblSeen = null;
+                const take = e => e.preventDefault();
+                window.map.on('touchstart', take);
                 window.map.once('dblclick', e => { window.dbl++; if (prevent) e.preventDefault(); window.dblSeen = e.defaultPrevented; });
                 let up = 0, gap = 0;
                 for (let i = 0; i < 2; i++) {
@@ -601,6 +604,7 @@ export default async function events({page, mode, workerCan}) {
                     window.touch('pointerdown', 11, 500, 350); window.touch('pointerup', 11, 500, 350); up = performance.now();
                     await new Promise(r => setTimeout(r, 60));
                 }
+                window.map.off('touchstart', take);
                 return Math.round(gap);
             }, prevent);
             await page.waitForFunction(() => window.dbl > 0, null, {timeout: gap < 250 ? 5000 : 500}).catch(() => {}); await page.waitForTimeout(700); await settle(page);

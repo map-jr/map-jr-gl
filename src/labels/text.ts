@@ -139,7 +139,7 @@ export interface Shaper {
 /** The block of a code point for `GlyphAtlas.scripts`. */
 const scriptBlock = (c: number) => c >= 0x3400 && c < 0xA000 ? 0x3400 : c >= 0xAC00 && c < 0xD7B0 ? 0xAC00 : c >> 7;
 
-const COMPLEX = /[֐-ࣿऀ-႟ក-៿יִ-﷿ﹰ-﻿]/;
+const COMPLEX = /[\u0590-\u08FF\u0900-\u109F\u1780-\u17FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
 // The scripts of COMPLEX that MapLibre GL JS draws from a local font also in a style with glyphs (Indic, Thai, Myanmar, Khmer;
 // `codePointIsInComplexShapingScript`). It draws Hebrew and Arabic from the glyph files.
 const LOCAL_SCRIPTS = /[\u0900-\u109F\u1780-\u17FF]/;
@@ -147,8 +147,13 @@ const LOCAL_SCRIPTS = /[\u0900-\u109F\u1780-\u17FF]/;
 const HEBREW_POINT = /^[\u0591-\u05BD\u05BF\u05C1\u05C2\u05C4\u05C5\u05C7]/;
 // The characters that take 1 em: ideographs, kana, Hangul, fullwidth forms and the vertical forms of CJK punctuation (U+FE10
 // to U+FE1F, U+FE30 to U+FE4F), which vertical text puts in place of the horizontal ones (#3463).
-const IDEOGRAPH = /[\uFE10-\uFE1F\uFE30-\uFE4F⺀-鿿가-힯豈-﫿＀-￯]/;
-const segmenter = typeof Intl !== 'undefined' && (Intl as any).Segmenter ? new (Intl as any).Segmenter(undefined, {granularity: 'grapheme'}) : null;
+const IDEOGRAPH = /[\uFE10-\uFE1F\uFE30-\uFE4F\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF]/;
+/**
+ * The segmenter of the browser for graphemes or words, or null without one. It is made at its first use: the first one loads
+ * the data of the browser for it (about 9 ms), and most text needs none (see `JOINS` and `WORDLESS`).
+ */
+const segmenter = (granularity: 'grapheme' | 'word') => segmenters[granularity] ??= typeof Intl !== 'undefined' && (Intl as any).Segmenter ? new (Intl as any).Segmenter(undefined, {granularity}) : null;
+const segmenters: Record<string, any> = {};
 
 // A character that can join the one before or after it in a grapheme: CR (with LF), marks (Extend, SpacingMark), format
 // characters (ZWJ, ZWNJ, Prepend), the Thai and Lao SARA AM, halfwidth voiced marks, Hangul jamo, and every character
@@ -157,9 +162,10 @@ const JOINS = /[\r\p{M}\p{Cf}\p{Cs}\p{Cn}\u0D4E\u0E33\u0EB3\uFF9E\uFF9F\u1100-\u
 // The clusters of the segmenter, joined after a stacker (Myanmar, Khmer, ...) and before a spacing mark, as MapLibre GL JS
 // joins them (`canCombineGraphemes`, MIT): its letter spacing goes after each of these clusters (#4379).
 export function graphemes(s: string): string[] {
-    if (!segmenter || !JOINS.test(s)) return Array.from(s);
+    const by = JOINS.test(s) && segmenter('grapheme');
+    if (!by) return Array.from(s);
     const out: string[] = [];
-    for (const {segment: g} of segmenter.segment(s)) if (out.length && (/[\u1039\u17D2\u1A60\u1BAB\u200D\uAAF6]$/.test(out[out.length - 1]) || /^\p{Mc}/u.test(g))) out[out.length - 1] += g; else out.push(g);
+    for (const {segment: g} of by.segment(s)) if (out.length && (/[\u1039\u17D2\u1A60\u1BAB\u200D\uAAF6]$/.test(out[out.length - 1]) || /^\p{Mc}/u.test(g))) out[out.length - 1] += g; else out.push(g);
     return out;
 }
 
@@ -179,14 +185,13 @@ export const RTL = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/, RLM = '\u200F', 
 // Where a line can break, as in MapLibre: after a space, a hyphen or a dash, "/", "&", "+", ")", a soft hyphen, a middle
 // dot, a zero-width space, an image in the text or an ideograph (the set of MapLibre, without Hangul); before "("; and between two
 // words of a script that is written without spaces (Thai, Lao, Khmer, Burmese, ...), where the browser finds the words.
-const BREAK_AFTER = /[\s\-/&+)\u00AD\u00B7\u200B\u2010\u2013\u2027\uE100-\uE7FF]/, IDEO_BREAK = /[\u02EA\u02EB\u2E80-\u2FDF\u2FF0-\u303F\u3041-\u3096\u309D-\u309F\u30A1-\u30FA\u30FD-\u30FF\u3105-\u312F\u31A0-\u4DBF\u4E00-\uA48C\uA490-\uA4C6\uF900-\uFA6D\uFA70-\uFAD9\uFE10-\uFE1F\uFE30-\uFE4F\uFF00-\uFFEF]|\uD81B[\uDFE0-\uDFFF]|[\uD81C-\uD822\uD840-\uD868\uD86A-\uD86D\uD86F-\uD872\uD874-\uD879\uD880-\uD883\uD885-\uD88C][\uDC00-\uDFFF]|\uD823[\uDC00-\uDCD5\uDCFF-\uDD1E\uDD80-\uDDF2]|\uD82B[\uDFF0-\uDFFF]|\uD82C[\uDC00-\uDEFB]|\uD83C[\uDE00-\uDEFF]|\uD869[\uDC00-\uDEDF\uDF00-\uDFFF]|\uD86E[\uDC00-\uDC1D\uDC20-\uDFFF]|\uD873[\uDC00-\uDEAD\uDEB0-\uDFFF]|\uD87A[\uDC00-\uDFE0\uDFF0-\uDFFF]|\uD87B[\uDC00-\uDE5D]|\uD87E[\uDC00-\uDE1D]|\uD884[\uDC00-\uDF4A\uDF50-\uDFFF]|\uD88D[\uDC00-\uDC79]/;
+const BREAK_AFTER = /[\s\-/&+)\u00AD\u00B7\u200B\u2010\u2013\u2027\uE100-\uE7FF]/, IDEO_BREAK = /[\u02EA\u02EB\u2E80-\u2FDF\u2FF0-\u303F\u3041-\u3096\u309D-\u309F\u30A1-\u30FA\u30FD-\u30FF\u3105-\u312F\u31A0-\u4DBF\u4E00-\uA48C\uA490-\uA4C6\uF900-\uFA6D\uFA70-\uFAD9\uFE10-\uFE1F\uFE30-\uFE4F\uFF00-\uFFEF\u{16FE0}-\u{18CD5}\u{18CFF}-\u{18D1E}\u{18D80}-\u{18DF2}\u{1AFF0}-\u{1B2FB}\u{1F200}-\u{1F2FF}\u{20000}-\u{2A6DF}\u{2A700}-\u{2B81D}\u{2B820}-\u{2CEAD}\u{2CEB0}-\u{2EBE0}\u{2EBF0}-\u{2EE5D}\u{2F800}-\u{2FA1D}\u{30000}-\u{3134A}\u{31350}-\u{33479}]/u;
 const WORDLESS = /[\u0E01-\u0E3A\u0E40-\u0E4E\u0E81-\u0EDF\u0F00-\u0FD4\u1000-\u109F\u1780-\u17DD\u1950-\u19DF\u1A20-\u1AAD\u1B00-\u1B7F\uA980-\uA9FE\uAA60-\uAADF]/;
-const wordSegmenter = segmenter && new (Intl as any).Segmenter(undefined, {granularity: 'word'});
 /** Splits a paragraph into the units between which a line can break. A style character stays with the character after it. */
 function splitWords(para: string): string[] {
     const isStyle = (k: number) => para.charCodeAt(k) >= 0xE800 && para.charCodeAt(k) <= 0xEFFF;
     const plain = para.replace(STYLE_CHARS, '');
-    const bounds: Set<number> | null = wordSegmenter && WORDLESS.test(plain) ? new Set(Array.from(wordSegmenter.segment(plain), (x: any) => x.index as number)) : null;
+    const by = WORDLESS.test(plain) && segmenter('word'), bounds: Set<number> | null = by ? new Set(Array.from(by.segment(plain), (x: any) => x.index as number)) : null;
     const words: string[] = [];
     let from = 0, prev = '', p = -1;
     for (let k = 0; k < para.length; k++) {
@@ -205,7 +210,7 @@ function splitWords(para: string): string[] {
 }
 
 /** A letter of a script that is written from left to right. */
-const LTR_LETTER = /[^\P{L}֐-ࣿיִ-﷿ﹰ-﻿]/u;
+const LTR_LETTER = /[^\P{L}\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/u;
 /**
  * The paragraph without the text of its isolates (U+2066 to U+2068, up to the matching U+2069 or the end), which the
  * direction of a paragraph does not read in the bidirectional algorithm (rule P2), as in MapLibre GL JS (#3466).
@@ -217,11 +222,11 @@ function outsideIsolates(para: string): string {
 /**
  * The characters of the classes EN, AN, R, CS, ES, ET and AL of `Bidi_Class` (Unicode 17) that are not marks. A class is read
  * after the classes before it in `bidiClass`, so that a range also covers the characters of those classes, marks and unassigned
- * code points in it.
+ * code points in it. (Escapes compress better than the characters: with them the worker file is about 200 bytes smaller, #2861.)
  */
-const B_EN = /[0-9²³¹۰-۹⁰⁴-⁹₀-₉⒈-⒛０-９\u{102e1}-\u{102fb}\u{1ccf0}-\u{1ccf9}\u{1d7ce}-\u{1d7ff}\u{1f100}-\u{1f10a}\u{1fbf0}-\u{1fbf9}]/u, B_AN = /[\u0600-\u0605٠-٩٫٬\u06DD\u0890\u0891\u08E2\u{10d30}-\u{10d49}\u{10e60}-\u{10e7e}]/u, B_R = /[־-״߀-ߵߺ-࡞\u200Fיִ-ﬨשׁ-ﭏ\u{10800}-\u{1091b}\u{10920}-\u{10b35}\u{10b40}-\u{10cff}\u{10d4a}-\u{10d65}\u{10d6f}-\u{10eb1}\u{10f00}-\u{10f27}\u{10f70}-\u{10ff6}\u{1e800}-\u{1e95f}]/u,
-    B_CS = /[,.-:\u00A0،\u202F⁄﹐﹒﹕，．-：]/u, B_ES = /[+-\-⁺⁻₊₋−﬩﹢﹣＋-－]/u, B_ET = /[#-%¢-¥°±֏؉؊٪৲৳৻૱௹฿៛‰-‴₠-⃁℮∓꠸꠹﹟﹩﹪＃-％￠￡￥￦\u{11fdd}-\u{11fe0}\u{1e2ff}]/u,
-    B_AL = /[؈-؍؛-ەۥۦۮ-ޱࡠ-ࣉﭐ-﯂ﯓ-ﴽﵐ-ﶏﶒ-ﷇﷰ-﷼ﹰ-ﻼ\u{10d00}-\u{10d23}\u{10ec2}-\u{10ec7}\u{10f30}-\u{10f59}\u{1ec71}-\u{1eebb}]/u;
+const B_EN = /[0-9\u00B2\u00B3\u00B9\u06F0-\u06F9\u2070\u2074-\u2079\u2080-\u2089\u2488-\u249B\uFF10-\uFF19\u{102e1}-\u{102fb}\u{1ccf0}-\u{1ccf9}\u{1d7ce}-\u{1d7ff}\u{1f100}-\u{1f10a}\u{1fbf0}-\u{1fbf9}]/u, B_AN = /[\u0600-\u0605\u0660-\u0669\u066B\u066C\u06DD\u0890\u0891\u08E2\u{10d30}-\u{10d49}\u{10e60}-\u{10e7e}]/u, B_R = /[\u05BE-\u05F4\u07C0-\u07F5\u07FA-\u085E\u200F\uFB1D-\uFB28\uFB2A-\uFB4F\u{10800}-\u{1091b}\u{10920}-\u{10b35}\u{10b40}-\u{10cff}\u{10d4a}-\u{10d65}\u{10d6f}-\u{10eb1}\u{10f00}-\u{10f27}\u{10f70}-\u{10ff6}\u{1e800}-\u{1e95f}]/u,
+    B_CS = /[,.-:\u00A0\u060C\u202F\u2044\uFE50\uFE52\uFE55\uFF0C\uFF0E-\uFF1A]/u, B_ES = /[+-\-\u207A\u207B\u208A\u208B\u2212\uFB29\uFE62\uFE63\uFF0B-\uFF0D]/u, B_ET = /[#-%\u00A2-\u00A5\u00B0\u00B1\u058F\u0609\u060A\u066A\u09F2\u09F3\u09FB\u0AF1\u0BF9\u0E3F\u17DB\u2030-\u2034\u20A0-\u20C1\u212E\u2213\uA838\uA839\uFE5F\uFE69\uFE6A\uFF03-\uFF05\uFFE0\uFFE1\uFFE5\uFFE6\u{11fdd}-\u{11fe0}\u{1e2ff}]/u,
+    B_AL = /[\u0608-\u060D\u061B-\u06D5\u06E5\u06E6\u06EE-\u07B1\u0860-\u08C9\uFB50-\uFBC2\uFBD3-\uFD3D\uFD50-\uFD8F\uFD92-\uFDC7\uFDF0-\uFDFC\uFE70-\uFEFC\u{10d00}-\u{10d23}\u{10ec2}-\u{10ec7}\u{10f30}-\u{10f59}\u{1ec71}-\u{1eebb}]/u;
 /**
  * The class of a grapheme in `bidiLevels`: the class of its first character, so that a mark after it does not change it. A mark
  * with no base is neutral, and a separator with a mark is two characters, so it is neutral too. RLM is R and LRM is L.
@@ -648,6 +653,8 @@ function arabicAdvance(chars: string[], i: number): number | undefined {
 export class EstimateShaper extends BaseShaper {
     /** The advance (at EM) of a character in the glyph file of its font, when the server has that file (#3689). */
     exact(_ch: string, _font: string): number | undefined { return undefined; }
+    /** The advance (at EM) of a character that no glyph file gives, as the canvas of a browser measures it, when the render runs in a browser (#5517). */
+    measured(_ch: string, _font: string): number | undefined { return undefined; }
     /** How far (at EM) the map draws a CJK character of a glyph file below the place of a CJK font of the browser (#3674, #3762). */
     drop(_ch: string, _font: string) { return 0; }
     /** The style has no glyphs, so the map draws every glyph from a local font, lower by `LOCAL_DROP` (#3960). */
@@ -693,8 +700,11 @@ export class EstimateShaper extends BaseShaper {
             exact &&= known;
             const drop = known && this.drop(ch, own?.font ?? font);
             if (drop) (drops ??= Array(chars.length).fill(0))[chars.length] = drop;
-            const a = scale * (image?.advance ?? (known ? file! : IDEOGRAPH.test(ch) ? EM : /^[\u0300-\u036f\u064b-\u065f\u0670\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(ch) || HEBREW_POINT.test(ch) ? 0 : c >= 0 && c < 95 ? (table.charCodeAt(c) - 60) * EM / 24 * k : EM * (arabicAdvance(source, i) ?? (/[\u0621-\u0625\u0627\u0629\u062f-\u0632\u0648\u0671-\u0677\u0688-\u0699\u06c0\u06c3-\u06cb\u06cd\u06cf\u06d2-\u06d5]/.test(ch) ? 0.3 : 0.54))));
-            const wide = a && !image && !known ? a + scale * bold : a;
+            const guess = image || known ? 0 : IDEOGRAPH.test(ch) ? EM : /^[\u0300-\u036f\u064b-\u065f\u0670\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(ch) || HEBREW_POINT.test(ch) ? 0 : c >= 0 && c < 95 ? (table.charCodeAt(c) - 60) * EM / 24 * k : EM * (arabicAdvance(source, i) ?? (/[\u0621-\u0625\u0627\u0629\u062f-\u0632\u0648\u0671-\u0677\u0688-\u0699\u06c0\u06c3-\u06cb\u06cd\u06cf\u06d2-\u06d5]/.test(ch) ? 0.3 : 0.54));
+            // (A mark keeps no advance, and a character of a run that the browser shapes keeps its estimate: its form depends on its neighbors.)
+            const canvas = guess && (simple || plain[i]) ? this.measured(ch, own?.font ?? font) : undefined;
+            const a = scale * (image?.advance ?? (known ? file! : canvas ?? guess));
+            const wide = a && !image && !known && canvas === undefined ? a + scale * bold : a;
             // A column of vertical text reads the scale of each glyph (`vertical`).
             glyphs.push(image ?? {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: a, scale, color: own?.color, font: own?.font, file: known, local: this.local || this.withGlyphs && !image && (simple || plain[i] ? !known : !COMPLEX.test(ch) || LOCAL_SCRIPTS.test(ch)) || undefined});
             largest = Math.max(largest, scale); scale = 1; own = undefined;
@@ -762,7 +772,11 @@ export class GlyphAtlas extends BaseShaper {
      * last: in software WebGL the distance fields of the glyphs that were dropped held the next frame for seconds, #4539.)
      */
     private deferred?: [Glyph, [string, CanvasDirection, string, number, number]][];
-    private glyphs = new Map<string, Glyph>();
+    /** The glyphs by text, for each font: a font with the resolution before it has the glyphs that the canvas draws, and a font alone those of the glyph files. */
+    private glyphs = new Map<string, Map<string, Glyph>>();
+    private glyphsOf(font: string) { let m = this.glyphs.get(font); if (!m) this.glyphs.set(font, m = new Map()); return m; }
+    /** The font and the resolution of the last glyph, and the maps that they have in `glyphs`. */
+    private lastFont?: string; private lastRes = 0; private drawnGlyphs!: Map<string, Glyph>; private fileGlyphs!: Map<string, Glyph>;
     // Line breaking measures the words of many labels before any of them get a place in the atlas. The same word
     // can occur in dozens of names. A full atlas also tries a glyph again while it holds the last view (#4615).
     private metrics = new Map<string, [string, number, number, number, number, number]>();
@@ -938,7 +952,7 @@ export class GlyphAtlas extends BaseShaper {
         if (fontsChanged) { this.ctx = this.newContext(); this.warmed.clear(); this.lookups = []; this.fontsRev++; }
         if (this.deferred) this.deferred = [];
         if (!full || fontsChanged) this.metrics.clear();
-        this.data = null; this.glyphs.clear(); this.pending.clear(); this.reset(!full); this.drawnSent();
+        this.data = null; for (const m of this.glyphs.values()) m.clear(); this.pending.clear(); this.reset(!full); this.drawnSent();
         this.penX = this.penY = 1; this.shelf = 0;
         this.version++; this.resets++; this.dirty = []; this.keep = false;
     }
@@ -1090,8 +1104,10 @@ export class GlyphAtlas extends BaseShaper {
 
     private glyph(text: string, font: string): Glyph {
         // (A glyph that the canvas draws is kept for each resolution, see `resFor`, and a glyph of a glyph file once.)
-        const key = this.res + font + '|' + text, fileKey = font + '|' + text;
-        let g = this.glyphs.get(key) ?? this.glyphs.get(fileKey);
+        // (The maps of the last font are kept: this runs for each character of each label, and a key with the font in it takes longer to make and to find.)
+        if (this.lastFont !== font || this.lastRes !== this.res) { this.lastFont = font; this.lastRes = this.res; this.drawnGlyphs = this.glyphsOf(this.res + font); this.fileGlyphs = this.glyphsOf(font); }
+        const {drawnGlyphs, fileGlyphs} = this;
+        let g = drawnGlyphs.get(text) ?? fileGlyphs.get(text);
         // (Rich text copies its glyphs, so a run that waits is drawn before the copy: see `pending`.)
         if (g) return this.pending.has(g) && this.copies && !this.draw(g) ? this.full() : g;
         const stack = this.glyphsURL && splitFontKey(font)[2];
@@ -1102,7 +1118,7 @@ export class GlyphAtlas extends BaseShaper {
             const found = face === 0 ? undefined : this.fromFile(text, stack);
             // (A glyph that waits for its file is not kept: the text is shaped again when the file is there.)
             if (found === undefined) { this.waiting = true; return {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: EM / 2}; }
-            if (found) { this.glyphs.set(fileKey, found); return found; }
+            if (found) { fileGlyphs.set(text, found); return found; }
             if (found === false) return this.full();
         }
         const ctx = this.ctx, direction = text[0] === RLM ? 'rtl' : 'ltr', complex = COMPLEX.test(text);
@@ -1115,7 +1131,7 @@ export class GlyphAtlas extends BaseShaper {
         let r = complex && !this.measuring ? this.res : CANVAS_SCALE, css, width, left, top, gw, gh, w, h, advance = 0;
         do {
             // The resolution and font determine the CSS font. The first character of the text sets the direction.
-            const id = r + ':' + font.length + ':' + fileKey, saved = this.metrics.get(id);
+            const id = r + ':' + font.length + ':' + font + '|' + text, saved = this.metrics.get(id);
             if (saved) [css, width, left, top, gw, gh] = saved;
             else {
                 css = this.css(font, r);
@@ -1152,7 +1168,7 @@ export class GlyphAtlas extends BaseShaper {
             const wait = complex || this.measuring && IDEOGRAPH.test(text) && this.pending.size <= 4096;
             if ((!wait || this.copies) && !this.draw(g)) { this.pending.delete(g); return this.full(); }
         } else { g.w = g.h = 0; }
-        this.glyphs.set(key, g);
+        drawnGlyphs.set(text, g);
         return g;
     }
     /** Defers the drawing of glyphs until `drawDeferred` (see `deferred`). */

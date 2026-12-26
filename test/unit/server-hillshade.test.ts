@@ -110,7 +110,7 @@ const view = {center: [10, 46] as [number, number], zoom: 10, width: 300, height
 // A view of two tiles of zoom 11 side by side, a pixel short of each outer edge, so that the image of each is the whole tile (the part of a tile outside the view is not encoded, #3568).
 const whole = {center: [10.01953125, 46.01222384063236] as [number, number], zoom: 10, width: 510, height: 254};
 const tile = png(16, 16, (x, y) => terrarium(1000 + 30 * Math.sin(x / 2) + 20 * y));
-const images = (svg: string) => [...svg.matchAll(/<image[^>]* href="data:image\/png;base64,([^"]+)"/g)].map(m => Buffer.from(m[1], 'base64'));
+const images = (svg: string) => [...svg.matchAll(/<image[^>]* (?:xlink:)?href="data:image\/png;base64,([^"]+)"/g)].map(m => Buffer.from(m[1], 'base64'));
 
 async function render(options: object) {
     const told: string[] = [], urls: string[] = [], warn = console.warn;
@@ -199,7 +199,7 @@ test('with 3D terrain on the same source, the hillshade is drawn on the ground f
     assert.equal(new Set(urls).size, urls.length);
     // (The server draws the tiles on the ground into one image of the view, #3637.)
     assert.equal(images(svg).length, 1);
-    assert.match(svg, /<image href="data:image\/png;base64,[^"]+" width="300" height="200"/);
+    assert.match(svg, /<image xlink:href="data:image\/png;base64,[^"]+" width="300" height="200"/);
 });
 
 test('an elevation tile of a hillshade follows the rule of a raster tile: 404 is empty, another status rejects', async () => {
@@ -285,7 +285,7 @@ test('with a simplify that does not divide the tile, the shading goes on across 
         return new Response(png(256, 256, i => terrarium(1000 + 400 * Math.sin(2 * Math.PI * (x * 256 + i) / 50))) as BodyInit);
     }) as typeof fetch;
     const out = await renderToSVG({...view, style: style([{id: 'hills', type: 'hillshade', source: 'dem'}]), overrides: {hills: {simplify: 3}}, fetch: ridges} as any);
-    const tiles = [...out.svg.matchAll(/<g transform="matrix\(([^)]*)\)" clip-path="url\(#c\d+\)"><image href="data:image\/png;base64,([^"]+)"(?: x="([-\d.]+)" y="[-\d.]+")? width="([\d.]+)"/g)].map(m => {
+    const tiles = [...out.svg.matchAll(/<g transform="matrix\(([^)]*)\)" clip-path="url\(#c\d+\)"><image xlink:href="data:image\/png;base64,([^"]+)"(?: x="([-\d.]+)" y="[-\d.]+")? width="([\d.]+)"/g)].map(m => {
         const [a, , , , e] = m[1].split(' ').map(Number);
         return {a, e, x: +(m[3] ?? 0), width: +m[4], png: readPNG(new Uint8Array(Buffer.from(m[2], 'base64')))};
     });
@@ -366,7 +366,7 @@ test('in a tilted view over an overzoomed hillshade tile, the cells that reach p
     for (const [pitch, terrain] of [[45, false], [60, false], [45, true]] as const) {
         const hills = {...style([{id: 'hills', type: 'hillshade', source: 'dem'}], terrain ? {source: 'dem', exaggeration: 1} : undefined), sources: dem};
         const svg = (await renderToSVG({...view, zoom: 14, pitch, bearing: 15, style: hills, fetch: (async () => new Response(big as BodyInit)) as typeof fetch} as any)).svg;
-        const m = /<image href="data:image\/png;base64,([^"]+)"([^>]*)>/.exec(svg)!, name = `pitch ${pitch}${terrain ? ' on 3D terrain' : ''}`;
+        const m = /<image xlink:href="data:image\/png;base64,([^"]+)"([^>]*)>/.exec(svg)!, name = `pitch ${pitch}${terrain ? ' on 3D terrain' : ''}`;
         const {w, h, data} = readPNG(new Uint8Array(Buffer.from(m[1], 'base64'))), [x, y] = ['x', 'y'].map(k => +(new RegExp(` ${k}="([\\d.]+)"`).exec(m[2])?.[1] ?? 0));
         // (Each pixel of the lower half of the view is in the image and has alpha.)
         let shaded = 0;

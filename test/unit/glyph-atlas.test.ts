@@ -297,7 +297,7 @@ test('complex text takes its places in the atlas at its commit, and text shaped 
             assert.equal(atlas.resets, again, 'the text fits in the emptied atlas');
         }
         // A glyph of the current atlas is the one that the atlas keeps for its text, and it has its place.
-        for (const l of s.lines) l.glyphs.forEach((g: any, i: number) => assert.ok(g === atlas.glyphs.get(`2${font}|${l.chars[i]}`) && !atlas.pending.has(g), `"${l.chars[i]}" after ${fill} glyphs is in the atlas`));
+        for (const l of s.lines) l.glyphs.forEach((g: any, i: number) => assert.ok(g === atlas.glyphs.get(`2${font}`)?.get(l.chars[i]) && !atlas.pending.has(g), `"${l.chars[i]}" after ${fill} glyphs is in the atlas`));
     }
     assert.ok(across > 0, 'the atlas is emptied while the text is committed');
 });

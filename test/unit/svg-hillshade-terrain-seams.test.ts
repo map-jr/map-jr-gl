@@ -55,7 +55,7 @@ async function lines(o: typeof options) {
 /** The images and the masks of the SVG, and the images of the hillshade (those in the body, which a rasterizer draws once each). */
 async function parts(o: typeof options) {
     const {svg} = await renderToSVG(o as any);
-    return {images: svg.match(/<image /g)?.length ?? 0, uses: svg.match(/<use /g)?.length ?? 0, masks: svg.match(/ mask="/g)?.length ?? 0, view: [...svg.matchAll(/<image href="data:image\/png;base64,[^"]+" width="(\d+)" height="(\d+)"/g)].map(m => `${m[1]} by ${m[2]}`)};
+    return {images: svg.match(/<image /g)?.length ?? 0, uses: svg.match(/<use /g)?.length ?? 0, masks: svg.match(/ mask="/g)?.length ?? 0, view: [...svg.matchAll(/<image xlink:href="data:image\/png;base64,[^"]+" width="(\d+)" height="(\d+)"/g)].map(m => `${m[1]} by ${m[2]}`)};
 }
 
 test('svg: a hillshade on 3D terrain is one image of the view, with no line along the cells of the terrain grid', async () => {
@@ -82,13 +82,13 @@ test('svg: a hillshade on the globe is one image of the view', async () => {
     // The image has only the rows and the columns of the view that the globe covers, and one more on each side: a globe of
     // zoom 1 in a view of 1000 by 1000 px is about 400 px wide. (The image had 1000 by 1000 px, 8 bytes each while it was drawn.)
     const {svg} = await renderToSVG({...globe, zoom: 1, pitch: 0, width: 1000, height: 1000} as any);
-    const [w, h, x, y] = / width="([\d.]+)" height="([\d.]+)" x="([\d.]+)" y="([\d.]+)"/.exec(svg.slice(svg.indexOf('<image href="data:image/png')))!.slice(1).map(Number);
+    const [w, h, x, y] = / width="([\d.]+)" height="([\d.]+)" x="([\d.]+)" y="([\d.]+)"/.exec(svg.slice(svg.indexOf('<image xlink:href="data:image/png')))!.slice(1).map(Number);
     assert.ok(w < 450 && h < 450 && Math.abs(x + w / 2 - 500) < 2 && Math.abs(y + h / 2 - 500) < 2, `${w} by ${h} at ${x}, ${y}`);
 });
 
 test('svg: the image of the view has a pixel for each pixel of the view, and half as many on each side in a first view', async () => {
     // (1.5 pixels for each shaded pixel, whose size is `simplify`: 1 by default, and 3 in a first view.)
-    const size = (text: string) => [...text.matchAll(/<image href="data:image\/png;base64,([^"]+)"/g)].map(m => { const b = Buffer.from(m[1], 'base64'); return `${b.readUInt32BE(16)} by ${b.readUInt32BE(20)}`; });
+    const size = (text: string) => [...text.matchAll(/<image (?:xlink:)?href="data:image\/png;base64,([^"]+)"/g)].map(m => { const b = Buffer.from(m[1], 'base64'); return `${b.readUInt32BE(16)} by ${b.readUInt32BE(20)}`; });
     assert.deepEqual(size((await renderToSVG(options as any)).svg), ['400 by 300']);
     assert.deepEqual(size((await renderFirstView(options as any)).html), ['200 by 150']);
     assert.deepEqual(size((await renderToSVG({...options, overrides: {h: {simplify: 2}}} as any)).svg), ['300 by 225']);

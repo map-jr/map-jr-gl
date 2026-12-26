@@ -1,5 +1,6 @@
 import {TOPS} from '../tiles/tile.ts';
-import {Transform, clamp, type TileID, EXTENT, MAX_LAT, toLngLat, TILE_SIZE, MIN_TILE_SIZE, type Mat, lodZoom} from './geo.ts';
+import {Transform, clamp, type TileID, EXTENT, MAX_LAT, toLngLat, TILE_SIZE, MIN_TILE_SIZE, type Mat} from './geo.ts';
+import {cornersOnGround, coverTiles, levelsVary, lodZoom, sunkBy} from './tile-cover.ts';
 
 
 /**
@@ -18,15 +19,20 @@ const POINT: [number, number, number] = [0, 0, 0];
 
 /** The camera with what only the engine needs: the tiles that cover the view, the matrices of a tile, the far plane. The page uses `Transform`. */
 export class EngineTransform extends Transform {
+    /** The most tiles that `tileCover` returns for one source. A cover with more throws a `RangeError` before it is built (the server render sets it). */
+    override maxTiles = Infinity;
+    override tileCover(minzoom: number, maxzoom: number, tileSize?: number, round?: boolean, lod?: number[]) { return coverTiles(this, minzoom, maxzoom, tileSize, round, lod); }
+    footprints() { return cornersOnGround(this); }
+
     /**
      * The level of the tile of `tileCover(0, 22, tileSize)` that holds the mercator point (mx, my) in view, without the work
      * of the whole cover. With a steep tilt that level can be below the zoom of the map at the center too, as in MapLibre GL JS.
      */
     coverLevel(mx: number, my: number, tileSize = TILE_SIZE): number {
-        const zoom = this.zoom - this.sunk() + Math.log2(TILE_SIZE / (Math.max(MIN_TILE_SIZE, tileSize) || TILE_SIZE)), z = Math.max(0, Math.floor(zoom));
+        const zoom = this.zoom - sunkBy(this) + Math.log2(TILE_SIZE / (Math.max(MIN_TILE_SIZE, tileSize) || TILE_SIZE)), z = Math.max(0, Math.floor(zoom));
         // (On the globe too, from level 5 as in MapLibre GL JS: the ground near a tilted camera reads a deeper level (#5220).)
         if (this.globeness && z < 5 || this.pitch <= 0.5) return Math.min(z, 22);
-        const ml = this.mlRule(), maxZ = ml ? 22 : Math.min(z, 22), d = this.cameraDistance, ws = this.worldSize, cam = this.cameraPosition();
+        const ml = levelsVary(this), maxZ = ml ? 22 : Math.min(z, 22), d = this.cameraDistance, ws = this.worldSize, cam = this.cameraPosition();
         const zoomAt = ml ? lodZoom([9.314, 3], zoom, Math.abs(Math.cos(this.pitch * Math.PI / 180) * d) / ws, d / ws, this.fov) : null;
         // (The same descent as `visit` of coveringPitched, along the tiles that hold the point.)
         for (let level = 0; ; level++) {
@@ -86,7 +92,7 @@ export class EngineTransform extends Transform {
 
     /**
      * The distance of the near plane from the camera. With 3D terrain the camera can be close above the ground: the plane is that of
-     * MapLibre GL JS and of `terrainAboveCamera`, or the ground in front of the camera is cut off (#5418). Without it, the plane is
+     * MapLibre GL JS and of `terrainAboveCamera` (terrain.ts), or the ground in front of the camera is cut off (#5418). Without it, the plane is
      * in front of the nearest building in the view, and at most a tenth of the distance to the map center away, so that the depth far
      * away stays precise (#5494).
      */

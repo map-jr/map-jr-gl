@@ -926,6 +926,29 @@ export default async function globe({page, mode, workerCan}) {
             check(`[${mode}] importScriptInWorkers runs its script in tile workers that started before the code of projections loaded and have no map yet (#5156)`,
                 late.started === late.all && late.imported === 1 && late.script === 'ran', JSON.stringify(late));
         }
+        // A file `.mjs` needs no `blob:` in the policy of the page (#5473).
+        {
+            const own = await browser.newPage({viewport: {width: 600, height: 400}});
+            await own.route('**/blank-5473.html', r => r.fulfill({contentType: 'text/html', headers: {'Content-Security-Policy': "worker-src 'self'; script-src 'self'"}, body: '<!doctype html><div id="map" style="width:400px;height:300px"></div>'}));
+            // (A worker has the policy of its own file, which a server sends with each file.)
+            await own.route('**/dist/map-jr-gl-worker*.js*', async r => { const response = await r.fetch(); await r.fulfill({response, headers: {...response.headers(), 'content-security-policy': "worker-src 'self'; script-src 'self'"}}); });
+            await own.route('**/module-5473.mjs', r => r.fulfill({contentType: 'text/javascript', body: "new BroadcastChannel('5473').postMessage(1); export {};"}));
+            await own.goto(`${origin}/blank-5473.html`);
+            const module = await own.evaluate(async mode => {
+                const {createMap, importScriptInWorkers} = await import('/dist/map-jr-gl.js');
+                let ran = 0, blobs = 0;
+                new BroadcastChannel('5473').onmessage = () => ran++;
+                document.addEventListener('securitypolicyviolation', e => { if (e.blockedURI === 'blob') blobs++; });
+                const map = createMap('map', {renderer: mode, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                await map.once('idle');
+                const answer = await importScriptInWorkers('/module-5473.mjs').then(() => 'ran', e => String(e.message));
+                for (let i = 0; i < 100 && !ran; i++) await new Promise(r => setTimeout(r, 50));
+                map.destroy();
+                return {answer, ran: ran > 0, refused: blobs > 0};
+            }, mode).catch(e => ({error: String(e)}));
+            await own.close();
+            check(`[${mode}] importScriptInWorkers runs a file .mjs under a policy without blob: (#5473)`, module.answer === 'ran' && module.ran, JSON.stringify(module));
+        }
         // When the library's own file for projections does not load, importScriptInWorkers rejects with the message about that
         // file, and does not blame the script of the user, which has not run (#5321).
         {

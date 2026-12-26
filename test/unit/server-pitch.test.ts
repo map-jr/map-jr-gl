@@ -72,7 +72,7 @@ test('renderToSVG cuts a line of a tilted view at the near plane, and draws the 
     // (The groups of the tiles have the scale 0.5, and a path that two tiles draw is in <defs>.)
     assert.match(layer, /^<g data-layer="road"><g transform="matrix\(0\.5 0 0 0\.5 0 0\)"/);
     const shared = (id: string) => new RegExp(`<path id="${id}"[^>]* d="([^"]*)"`).exec(svg)![1];
-    const all = [...layer.matchAll(/<path [^>]*d="([^"]*)"|<use href="#(\w+)"/g)].flatMap(m => points(m[1] ?? shared(m[2]), 0.5));
+    const all = [...layer.matchAll(/<path [^>]*d="([^"]*)"|<use xlink:href="#(\w+)"/g)].flatMap(m => points(m[1] ?? shared(m[2]), 0.5));
     assert.ok(all.length, 'the line is drawn');
     // The near plane is at a tenth of the camera distance, which is 9 times the camera distance times cot(pitch) below the center
     // of the screen. Without the cut, the line reaches behind the camera, where it is drawn above the horizon.
@@ -88,14 +88,14 @@ test('renderToSVG cuts a line of a tilted view at the near plane, and draws the 
 });
 
 // A triangle of a raster tile of a tilted view: its map of the unit square, `t0` or `t1`, the image, and the map of the image to the unit square.
-const triangles = (svg: string) => [...svg.matchAll(/<g transform="matrix\(([^)]*)\)" clip-path="url\(#t([01])\)"><use href="#(r\d+)" transform="matrix\(([^)]*)\)"\/><\/g>/g)];
+const triangles = (svg: string) => [...svg.matchAll(/<g transform="matrix\(([^)]*)\)" clip-path="url\(#t([01])\)"><use xlink:href="#(r\d+)" transform="matrix\(([^)]*)\)"\/><\/g>/g)];
 
 test('renderToSVG draws a raster tile of a tilted view in triangles that meet where the map draws the corners of the tile (#395)', async () => {
     const raster = {version: 8, sources: {r: {type: 'raster', tiles: ['https://example.com/{z}/{x}/{y}.png'], tileSize: 512}}, layers: [{id: 'r', type: 'raster', source: 'r'}]};
     const at = {center: [10, 5] as [number, number], zoom: 2.5, bearing: 20, pitch: 50, width: 400, height: 300};
     const {svg} = await renderToSVG({style: raster, ...at, fetch});
     // Each tile is one image in <defs>, which its triangles use.
-    const images = [...svg.matchAll(/<image id="(r\d+)" href="https:\/\/example\.com\/\d+\/\d+\/\d+\.png"/g)].map(m => m[1]);
+    const images = [...svg.matchAll(/<image id="(r\d+)" xlink:href="https:\/\/example\.com\/\d+\/\d+\/\d+\.png"/g)].map(m => m[1]);
     const pieces = triangles(svg);
     assert.ok(images.length >= 4 && pieces.length >= images.length * 2, `${images.length} images, ${pieces.length} triangles`);
     assert.ok(pieces.every(m => images.includes(m[3])));
@@ -111,7 +111,7 @@ test('renderToSVG draws a raster tile of a tilted view in as few triangles as ke
     const raster = {version: 8, sources: {r: {type: 'raster', tiles: ['https://example.com/{z}/{x}/{y}.png'], tileSize: 256}}, layers: [{id: 'r', type: 'raster', source: 'r'}]};
     const at = {center: [10, 50] as [number, number], zoom: 5, pitch: 50, width: 1280, height: 800};
     const {svg} = await renderToSVG({style: raster, ...at, fetch});
-    const tiles = new Map([...svg.matchAll(/<image id="(r\d+)" href="https:\/\/example\.com\/(\d+)\/(\d+)\/(\d+)\.png"/g)].map(m => [m[1], {z: +m[2], x: +m[3], y: +m[4], w: 0, key: ''}]));
+    const tiles = new Map([...svg.matchAll(/<image id="(r\d+)" xlink:href="https:\/\/example\.com\/(\d+)\/(\d+)\/(\d+)\.png"/g)].map(m => [m[1], {z: +m[2], x: +m[3], y: +m[4], w: 0, key: ''}]));
     const pieces = triangles(svg);
     // A rasterizer decodes the tile image once for each triangle: 4 by 4 cells of two triangles each were 32 for each tile.
     assert.ok(tiles.size >= 30 && pieces.length >= tiles.size && pieces.length < tiles.size * 8, `${tiles.size} tiles, ${pieces.length} triangles`);

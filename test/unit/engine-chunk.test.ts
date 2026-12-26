@@ -33,10 +33,17 @@ test('each file of src/ is in one file of all that a page can load, the parts on
     for (const build of ['', '.dev']) for (const entry of ['map-jr-gl', 'map-jr-gl-maplibre-compat']) {
         const files = reached(`${entry}${build}.js`), names = [...files].join();
         for (const part of ['engine-entry', 'parts', 'sky', 'space', 'dem', 'globe', 'layers-more', 'engine-query']) assert.match(names, new RegExp(`map-jr-gl-${part}-[\\w-]{8}\\.js`), `${entry}${build}.js loads no file for ${part}`);
-        assert.deepEqual(inTwoFiles(files), [], entry + build);
+        // (The compat entry and the globe have copies of their own of the tile cover, which the page script of the main entry does not need: `compatCopy` in build.mjs.)
+        assert.deepEqual(inTwoFiles(files), ['src/geo/tile-cover.ts'], entry + build);
     }
     // (The check sees a second copy: the engines of the two builds are two copies of the same files.)
     assert.ok(inTwoFiles(readdirSync('dist').filter(f => /^map-jr-gl-engine-entry-[\w-]{8}\.js$/.test(f))).includes('src/engine/gl.ts'));
+});
+
+test('the page script of the main entry has no tile cover, and the file that the build copies has no state (#2861)', () => {
+    const upFront = [...readFileSync('dist/map-jr-gl.js', 'utf8').matchAll(/from\s*["']\.\/([^"']+)["']/g)].map(m => m[1]);
+    assert.ok(upFront.length && !upFront.flatMap(sources).includes('src/geo/tile-cover.ts'));
+    assert.doesNotMatch(readFileSync('src/geo/tile-cover.ts', 'utf8'), /^(export )?(let|var|const|class) /m);
 });
 
 test('what the page loads without the engine does not bring the engine with it: querySource, queryElevation, and the exact read of pixels', () => {
@@ -53,4 +60,8 @@ test('what the page loads without the engine does not bring the engine with it: 
         const read = [...code(map).matchAll(/import\(["'`]\.\/map-jr-gl-engine-entry-[\w-]{8}\.js["'`]\)(?:\.then\((\w+|\$)=>\1\.([\w$]+)\))?/g)].map(m => m[2]);
         assert.ok(read.length >= 1 && new Set(read).size === 1, `${map} reads ${[...new Set(read)].join(', ')} of the engine`);
     }
+});
+
+test('the source maps name files that exist, also for a file that the build copies', () => {
+    for (const f of readdirSync('dist').filter(f => /^map-jr-gl-.*\.js\.map$/.test(f))) for (const s of JSON.parse(readFileSync('dist/' + f, 'utf8')).sources as string[]) if (s.startsWith('../src/')) assert.ok(existsSync('dist/' + s), `${f}: ${s}`);
 });

@@ -20,7 +20,10 @@ const TILE_TYPES = ['', 'mvt', 'png', 'jpeg', 'webp', 'avif'];
  * from the header and the directories, which another party writes, so a larger part fails alone, before its memory is taken (#4079).
  */
 const LIMIT = 64 << 20;
-const tooLargePart = (url: string, what: string) => new Error(`[map-jr-gl] E4079 PMTiles ${url}: the ${what} is larger than 64 MB, the most that the reader takes of one part of an archive. Check the archive, for example with "pmtiles verify".`);
+/** The errors that say that a part of an archive could not be read, and not that its request failed. An archive that was replaced gives them to a reader with the old directories. */
+export const broken = new WeakSet<object>();
+const unreadable = (message: string) => { const e = new Error(message); broken.add(e); return e; };
+const tooLargePart = (url: string, what: string) => unreadable(`[map-jr-gl] E4079 PMTiles ${url}: the ${what} is larger than 64 MB, the most that the reader takes of one part of an archive. Check the archive, for example with "pmtiles verify".`);
 
 /** `url` and `what` name the part in the message when it decompresses to more than `LIMIT`. */
 async function inflate(bytes: Uint8Array, compression: number, url: string, what: string): Promise<Uint8Array> {
@@ -29,7 +32,8 @@ async function inflate(bytes: Uint8Array, compression: number, url: string, what
     // The stream is read with a running total and canceled above the limit: a few KB of gzip can expand to gigabytes.
     const reader = new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip')).getReader(), parts: Uint8Array[] = [];
     let n = 0;
-    for (let r; !(r = await reader.read()).done;) {
+    // (The stream rejects with a `TypeError`, as `fetch` does for a dropped connection.)
+    for (let r; !(r = await reader.read().catch(e => { throw unreadable(`PMTiles: the ${what} is not valid gzip (${(e as Error)?.message})`); })).done;) {
         parts.push(r.value);
         if ((n += r.value.length) > LIMIT) { reader.cancel(); throw tooLargePart(url, what); }
     }
@@ -61,14 +65,14 @@ function parseDirectory(b: Uint8Array): Entry[] {
         let v = 0, mul = 1, byte;
         // A read past the end is a truncated or hostile directory, not zeros: without this a count below could be met
         // by reading undefined bytes as zeros (security audit 2026-12-10).
-        do { if (pos >= b.length) throw new Error(`PMTiles: the directory of ${b.length} bytes ends inside a number`); byte = b[pos++]; v += (byte & 0x7f) * mul; mul *= 128; } while (byte & 0x80);
+        do { if (pos >= b.length) throw unreadable(`PMTiles: the directory of ${b.length} bytes ends inside a number`); byte = b[pos++]; v += (byte & 0x7f) * mul; mul *= 128; } while (byte & 0x80);
         return v;
     };
     // Each entry has at least four one-byte varints (its id delta, run, length and offset), so a count above the length
     // of the buffer cannot be real. Refuse it before allocating, or a few bytes could ask for billions of entries and
     // exhaust the heap (security audit 2026-12-10).
     const n = varint(), entries: Entry[] = [];
-    if (n > b.length) throw new Error(`PMTiles: the directory claims ${n} entries in ${b.length} bytes`);
+    if (n > b.length) throw unreadable(`PMTiles: the directory claims ${n} entries in ${b.length} bytes`);
     let id = 0;
     for (let i = 0; i < n; i++) { id += varint(); entries.push({id, offset: 0, length: 0, run: 0}); }
     for (const e of entries) e.run = varint();
@@ -86,13 +90,22 @@ const tooLarge = (url: string, n: number) => new Error(`[map-jr-gl] E277 PMTiles
 export class PMTiles {
     private header?: Promise<{h: PMHeader; root: Entry[]; first: Uint8Array}>;
     private leaves = new Map<number, Promise<Entry[]>>();
+    /** The bytes that the root directory and each leaf directory take in memory, about: 64 for each entry. */
+    private rootBytes = 0; private leafBytes = new Map<number, number>();
     private fetchFn: Fetch;
     /** The whole file, when the server answered a range request with 200. */
     private whole?: Uint8Array;
-    constructor(readonly url: string, fetchFn: Fetch = fetch, private heads = new Map<string, Uint8Array>()) {
+    constructor(readonly url: string, fetchFn: Fetch = fetch, private heads = new Map<string, Uint8Array>(), /** The most bytes of the leaf directories that it keeps (always at most 64 of them). */ private most = Infinity) {
         // Always called as a plain function: browsers and Workers reject a global `fetch` invoked as a method of another object.
         this.fetchFn = (...a) => fetchFn(...a);
     }
+
+    /** The bytes that the reader keeps in memory, about. */
+    get held(): number { return this.rootBytes + this.leavesHeld() + (this.whole?.length ?? 0); }
+    /** A request for the header or for a leaf directory still runs. */
+    get waiting(): boolean { return !!this.header && !this.rootBytes || this.leaves.size > this.leafBytes.size; }
+    private leavesHeld() { let n = 0; for (const b of this.leafBytes.values()) n += b; return n; }
+    private forget(offset: number) { this.leaves.delete(offset); this.leafBytes.delete(offset); }
 
     /** `fetchFn`: the requests of one map follow the rules of that map, also for an archive that another map opened. */
     private async range(offset: number, length: number, signal?: AbortSignal, fetchFn = this.fetchFn): Promise<Uint8Array> {
@@ -135,7 +148,9 @@ export class PMTiles {
             };
             const end = h.rootOffset + h.rootLength;
             const rootBytes = end <= first.length ? first.subarray(h.rootOffset, end) : await this.range(h.rootOffset, h.rootLength, undefined, fetchFn);
-            return {h, root: parseDirectory(await inflate(rootBytes, h.internalCompression, this.url, 'root directory')), first};
+            const root = parseDirectory(await inflate(rootBytes, h.internalCompression, this.url, 'root directory'));
+            this.rootBytes = root.length * 64 + first.length;
+            return {h, root, first};
         })().catch(err => { this.header = undefined; throw err; });
     }
 
@@ -164,10 +179,14 @@ export class PMTiles {
             // A run of zero marks a pointer to a leaf directory covering this part of the curve.
             let leaf = this.leaves.get(e.offset);
             if (!leaf) {
-                leaf = this.range(h.leafOffset + e.offset, e.length, undefined, fetchFn).then(b => inflate(b, h.internalCompression, this.url, 'leaf directory')).then(parseDirectory);
+                const made = leaf = this.range(h.leafOffset + e.offset, e.length, undefined, fetchFn).then(b => inflate(b, h.internalCompression, this.url, 'leaf directory')).then(parseDirectory);
                 this.leaves.set(e.offset, leaf);
-                leaf.catch(() => this.leaves.delete(e.offset));
-                if (this.leaves.size > 64) this.leaves.delete(this.leaves.keys().next().value!);
+                leaf.then(d => {
+                    if (this.leaves.get(e.offset) !== made) return;
+                    this.leafBytes.set(e.offset, d.length * 64);
+                    for (const o of this.leafBytes.keys()) if (this.leavesHeld() > this.most) this.forget(o);
+                }, () => { if (this.leaves.get(e.offset) === made) this.forget(e.offset); });
+                if (this.leaves.size > 64) this.forget(this.leaves.keys().next().value!);
             }
             dir = await leaf;
         }

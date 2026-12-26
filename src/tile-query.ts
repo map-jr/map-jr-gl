@@ -4,8 +4,10 @@
 // with a map reuses the map's chunks and its `addProtocol` registry. It imports the chunk `map`, so a page that queries
 // with no map downloads that chunk too (the owner's decision on #4440: no chunk of its own for the shared files). See
 // docs/reference/exports.md (querySource, queryElevation).
-import {resolveStyle, tileURL, type SourceInfo} from './style/resolve.ts';
-import {fetchTile, newPMCache, PM_PREFIX, type PMCache, type TileFetchState} from './tiles/tile-fetch.ts';
+import {absolute as joinURL, resolveStyle, tileURL, type SourceInfo} from './style/resolve.ts';
+import {fetchTile, PM_PREFIX, type TileFetchState} from './tiles/tile-fetch.ts';
+import type {ArchiveRequests} from './tiles/pmtiles-shared.ts';
+import {isPmtiles} from './style/pmtiles-url.ts';
 import {queryTile} from './tiles/query.ts';
 import {decodeVectorTile} from './tiles/mvt.ts';
 import {sampleElevation} from './tiles/elevation.ts';
@@ -166,6 +168,7 @@ async function answer(url: string, kind: string, transform?: RequestTransform, s
 }
 
 type Tile = {z: number; x: number; y: number};
+type ArchiveReader = Parameters<Parameters<typeof import('./tiles/pmtiles-shared.ts').withArchive>[3]>[0];
 type Fn = 'querySource' | 'queryElevation';
 const R = 6371008.8, POOL = 6, HARD_TILES = 10000;
 const isNum = (v: unknown): v is number => typeof v == 'number' && Number.isFinite(v);
@@ -194,6 +197,11 @@ function tilesIn([w, s, e, n]: readonly number[], z: number) {
     const list = () => { const out: (Tile & {ux: number})[] = []; for (let i = 0; i < cols; i++) for (let y = a.y; y <= b.y; y++) out.push({z, x: ((x0 + i) % m + m) % m, ux: x0 + i, y}); return out; };
     return {count: cols * rows, list};
 }
+
+/** A number for each function, for the keys of the shared archives. */
+const numbers = new WeakMap<object, number>();
+let functions = 0;
+const numberOf = (f?: object) => f && (numbers.get(f) ?? (numbers.set(f, ++functions), functions));
 
 /** Checks the options that are numbers, and returns a `fetch` with the request rules and the limits of the call, and the signal that ends it. */
 function setup(fn: Fn, o: TileRequestOptions) {
@@ -233,15 +241,60 @@ function setup(fn: Fn, o: TileRequestOptions) {
             url = new URL(to, url).href;
         }
     };
-    const limit = (f: typeof fetch) => each ? withTimeout(f, each) : f;
-    return {signal: ac.signal, tileFetch: limit(make('Tile')), sourceFetch: limit(make('Source')), done: () => clearTimeout(timer)};
+    const limit = (f: typeof fetch) => each ? withTimeout(f, each) : f, tileFetch = limit(make('Tile')), sourceFetch = limit(make('Source'));
+    // What the requests for a PMTiles archive depend on. Calls share its directories when all of it is the same: the
+    // answer of `transformRequest` counts and not the function, because an app often writes a new one for each call.
+    const known = new Map<string, ArchiveRequests>();
+    const requests = (url: string): ArchiveRequests => {
+        let r = known.get(url);
+        if (!r) {
+            const rules = (['Source', 'Tile'] as const).map(kind => {
+                const t = o.transformRequest?.(url, kind), to = t?.url ?? url;
+                return [to, Object.entries(t?.headers ?? {}).sort(([a], [b]) => a < b ? -1 : 1), t?.credentials, t?.referrerPolicy, numberOf(protocols.get(to.slice(0, to.indexOf(':'))))];
+            });
+            known.set(url, r = {key: JSON.stringify([url, numberOf(o.fetch ?? globalThis.fetch), hosts && [...hosts].sort(), each, rules]), head: sourceFetch, rest: tileFetch});
+        }
+        return r;
+    };
+    // The bytes of a tile. A connection that drops is tried again twice, after 0.5 and 1 s, as a map tries its tiles again.
+    // (A request that the browser blocks looks the same. So no request of the call is tried again after one that failed three times.)
+    let gone = false;
+    const again = async <T>(load: () => Promise<T>): Promise<T> => {
+        for (let n = 0; ; n++) try { return await load(); } catch (e) {
+            if (gone || ac.signal.aborted || !(e instanceof TypeError || (e as Error)?.cause instanceof TypeError)) throw e;
+            if (n > 1) { gone = true; throw e; }
+            await Promise.race([new Promise(r => setTimeout(r, 500 * 2 ** n)), aborted(ac.signal)]);
+        }
+    };
+    const inArchive = async <T>(url: string, read: (a: ArchiveReader, failed: (e: unknown) => unknown) => Promise<T>) => (await import('./tiles/pmtiles-shared.ts')).withArchive(url, requests(url), ac.signal, read);
+    // `read` decodes the bytes. Its error is no dropped connection, whatever its type, so `again` does not see it.
+    const tile = async <T>(url: string, image: boolean, read: (bytes: Uint8Array | ImageBitmap) => T | Promise<T>, state?: TileFetchState, accept?: string): Promise<T | null> => {
+        const m = /^pmtiles:\/\/(.+)\/(\d+)\/(\d+)\/(\d+)$/.exec(url);
+        if (!m) {
+            const bytes = await again((): Promise<Uint8Array | ImageBitmap | null> => image ? fetchTile(url, tileFetch, ac.signal, state, true) : fetchTile(url, tileFetch, ac.signal, state, false, accept));
+            return bytes && read(bytes);
+        }
+        const got = await again(() => inArchive(m[1], async (a, failed): Promise<{value?: T; error?: unknown} | null> => {
+            const bytes = await a.pm.tile(+m[2], +m[3], +m[4], ac.signal);
+            if (!bytes) return null;
+            try { return {value: await read(bytes)}; } catch (error) { const e = failed(error); if (e !== error) throw e; return {error}; }
+        }));
+        if (got && 'error' in got) throw got.error;
+        return got && got.value!;
+    };
+    return {signal: ac.signal, sourceFetch, again, tile, info: (url: string) => again(() => inArchive(url, a => a.about())), done: () => { clearTimeout(timer); for (const r of known.values()) r.release?.(); }};
 }
 
-/** The source resolved: its TileJSON or PMTiles header read, with a cache of this call only (no cache shared with a map). */
-async function resolve(fn: Fn, type: 'vector' | 'raster-dem', source: TileSourceInput, fetchFn: typeof fetch, signal: AbortSignal): Promise<SourceInfo> {
+/** The source resolved: its TileJSON or PMTiles header read. Calls share the header of an archive, and a TileJSON is read in each call (no cache shared with a map). */
+async function resolve(fn: Fn, type: 'vector' | 'raster-dem', source: TileSourceInput, {sourceFetch: fetchFn, signal, info, again}: ReturnType<typeof setup>): Promise<SourceInfo> {
     if (!source || typeof source != 'object') throw new Error(`[map-jr-gl] E164435 ${fn}(): the source is not an object. Pass a source object of type "${type}", as in a style.`);
     if (source.type !== undefined && source.type !== type) throw new Error(`[map-jr-gl] E4435 ${fn}(): the source has "type": ${JSON.stringify(source.type)}. Pass a source object of type "${type}", or leave "type" out.`);
-    const run = resolveStyle({version: 8, sources: {s: {...source, type}}, layers: []}, (input, init) => fetchFn(input, {...init, signal}), (globalThis as {location?: {href: string}}).location?.href, undefined, undefined, undefined, true, new WeakMap());
+    const base = (globalThis as {location?: {href: string}}).location?.href;
+    if (typeof source.url == 'string' && isPmtiles(source.url)) {
+        const at = source.url.startsWith(PM_PREFIX) ? source.url.slice(PM_PREFIX.length) : source.url, file = base ? new URL(at, base).href : at;
+        source = {...await info(file), ...source, url: undefined, tiles: [`${PM_PREFIX}${file}/{z}/{x}/{y}`]};
+    }
+    const run = again(() => resolveStyle({version: 8, sources: {s: {...source, type}}, layers: []}, (input, init) => fetchFn(input, {...init, signal}), base, undefined, undefined, undefined, true, new WeakMap()));
     const style = await Promise.race([run, aborted(signal)]);
     return style.sources.s;
 }
@@ -290,7 +343,7 @@ const zoomOf = (src: SourceInfo, zoom?: number) => Math.min(Math.max(Math.floor(
  * @returns A promise of the features, one for each id (with `geometry: true`, one for each tile that has a piece of it), with `attribution` and `errors`.
  */
 export async function querySource(source: TileSourceInput, at: SourcePlace, options: StandaloneSourceOptions = {}): Promise<SourceFeatures> {
-    const fn = 'querySource', o = options, {signal, tileFetch, sourceFetch, done} = setup(fn, o);
+    const fn = 'querySource', o = options, call = setup(fn, o), {signal, tile: load, done} = call;
     try {
         const tile = at && !Array.isArray(at) ? at as Tile : undefined, list = Array.isArray(at) ? at as readonly number[] : undefined;
         const n = tile && 2 ** tile.z;
@@ -299,7 +352,7 @@ export async function querySource(source: TileSourceInput, at: SourcePlace, opti
             throw new Error(`[map-jr-gl] E14435 querySource(): the place ${JSON.stringify(at)} is not a tile {z, x, y}, a rectangle [west, south, east, north] with west <= east, or a position [lng, lat]. Pass one of these.`);
         const radius = o.radius ?? 10;
         if (!(radius >= 0)) throw new Error(`[map-jr-gl] E154435 querySource(): "radius" is ${radius}. Pass a number that is 0 (no limit) or more.`);
-        const src = await resolve(fn, 'vector', source, sourceFetch, signal), max = o.maxTiles ?? 64, pm = newPMCache();
+        const src = await resolve(fn, 'vector', source, call), max = o.maxTiles ?? 64;
         if (tile && tile.z < src.minzoom) throw new Error(`[map-jr-gl] E114435 querySource(): the tile ${JSON.stringify(tile)} is below the "minzoom" (${src.minzoom}) of the source. Pass a tile of zoom ${src.minzoom} or more.`);
         // The tiles to read, each with the rectangle in its tile units (or the position and the radius).
         type Ask = Tile & {box?: [number, number, number, number]; px?: number; py?: number; r?: number};
@@ -324,9 +377,8 @@ export async function querySource(source: TileSourceInput, at: SourcePlace, opti
         const out = [] as unknown as SourceFeatures, seen = new Set<string>();
         const decodeMLT = src.mlt ? (await import('./tiles/mlt.ts')).decodeMLT : undefined;
         const errors = await eachTile(fn, asks, signal, async t => {
-            const url = tileURL(src, t.z, t.x, t.y), bytes = await fetchTile(url, tileFetch, signal, undefined, false, src.mlt && 'application/vnd.maplibre-tile', pm);
-            if (!bytes || signal.aborted) return;
-            const layers: TileLayers = decodeMLT ? decodeMLT(bytes, src.promoteId) : decodeVectorTile(bytes, src.promoteId);
+            const layers = await load(tileURL(src, t.z, t.x, t.y), false, (bytes): TileLayers => (decodeMLT ?? decodeVectorTile)(bytes as Uint8Array, src.promoteId), undefined, src.mlt && 'application/vnd.maplibre-tile');
+            if (!layers || signal.aborted) return;
             for (const f of queryTile(layers, {source: '', z: t.z, x: t.x, y: t.y, px: t.px ?? 0, py: t.py ?? 0, radius: t.r ?? 0, box: t.box, sourceLayers: o.sourceLayers, filter: o.filter, geometry: o.geometry})) {
                 // One feature for each id; with `geometry: true`, the piece of each tile (the pieces are not joined).
                 const key = f.id === undefined ? '' : `${f.sourceLayer}|${f.id}`;
@@ -349,7 +401,7 @@ export function queryElevation(source: TileSourceInput, at: Position, options?: 
 export function queryElevation(source: TileSourceInput, at: readonly Position[], options?: ElevationOptions): Promise<Elevations>;
 export function queryElevation(source: TileSourceInput, at: {type: 'LineString'; coordinates: readonly Position[]}, options?: ProfileOptions): Promise<ElevationProfile>;
 export async function queryElevation(source: TileSourceInput, at: Position | readonly Position[] | {type: 'LineString'; coordinates: readonly Position[]}, options: ProfileOptions = {}): Promise<Elevation | Elevations | ElevationProfile> {
-    const fn = 'queryElevation', o = options, {signal, tileFetch, sourceFetch, done} = setup(fn, o);
+    const fn = 'queryElevation', o = options, call = setup(fn, o), {signal, tile: load, done} = call;
     try {
         const line = at && !Array.isArray(at) && (at as {type?: string}).type === 'LineString' ? (at as {coordinates: readonly Position[]}).coordinates : undefined;
         const one = isPos(at), given = line ?? (one ? [at as Position] : at as readonly Position[]);
@@ -376,7 +428,7 @@ export async function queryElevation(source: TileSourceInput, at: Position | rea
                 pts.push(p); dist.push(dist[dist.length - 1] + distance(pts[pts.length - 2], p));
             }
         }
-        const src = await resolve(fn, 'raster-dem', source, sourceFetch, signal), z = zoomOf(src, o.zoom), pm: PMCache = newPMCache();
+        const src = await resolve(fn, 'raster-dem', source, call), z = zoomOf(src, o.zoom);
         const byTile = (z: number) => { const m = new Map<string, number[]>(); pts.forEach((p, i) => { const t = tileAt(p[0], p[1], z), k = `${t.x}/${t.y}`; m.get(k)?.push(i) ?? m.set(k, [i]); }); return m; };
         checkTiles(fn, 'the positions need', z => byTile(z).size, z, src.minzoom, o.maxTiles ?? 256);
         const heights: (number | null)[] = pts.map(() => null), encoding = src.encoding ?? 'mapbox';
@@ -392,17 +444,17 @@ export async function queryElevation(source: TileSourceInput, at: Position | rea
             const lz = level, again = new Map<string, number[]>();
             errors.push(...await eachTile(fn, todo, signal, async ([key, samples]) => {
                 const [x, y] = key.split('/').map(Number), url = tileURL(src, lz, x, y), state: TileFetchState = {};
-                const bytes = await fetchTile(url, tileFetch, signal, state, true, undefined, pm);
+                const px = await load(url, true, async (bytes): Promise<Pixels> => {
+                    checkEncoded(bytes, MAX_TILE_PIXELS, 'tile', url);
+                    try { return await decodePixels(bytes, decode); } catch (failure) {
+                        const shown = url.slice(0, 200), reason = (failure as Error)?.message;
+                        throw new Error(`[map-jr-gl] E124435 queryElevation(): the tile ${shown} could not be decoded (${reason}). The built-in decoder reads PNG and lossless WebP; pass "decodeImage" for another format.`, {cause: failure});
+                    }
+                }, state);
                 if (signal.aborted) return;
-                if (!bytes) {
+                if (!px) {
                     if ((state.missing || url.startsWith(PM_PREFIX)) && lz > src.minzoom && lz > z - 10) for (const i of samples) { const t = tileAt(pts[i][0], pts[i][1], lz - 1), k = `${t.x}/${t.y}`; again.get(k)?.push(i) ?? again.set(k, [i]); }
                     return;
-                }
-                checkEncoded(bytes, MAX_TILE_PIXELS, 'tile', url);
-                let px: Pixels;
-                try { px = await decodePixels(bytes, decode); } catch (failure) {
-                    const shown = url.slice(0, 200), reason = (failure as Error)?.message;
-                    throw new Error(`[map-jr-gl] E124435 queryElevation(): the tile ${shown} could not be decoded (${reason}). The built-in decoder reads PNG and lossless WebP; pass "decodeImage" for another format.`, {cause: failure});
                 }
                 for (const i of samples) { const t = tileAt(pts[i][0], pts[i][1], lz); heights[i] = sampleElevation(px.data, px.width, px.height, t.u, t.v, encoding); zooms[i] = lz; }
             }));
@@ -415,4 +467,19 @@ export async function queryElevation(source: TileSourceInput, at: Position | rea
         for (const h of heights) if (h !== null) { if (last !== null) h > last ? ascent += h - last : descent += last - h; last = h; }
         return {positions: pts.map((p, i) => [p[0], p[1], heights[i]]), distances: dist, ascent, descent, zoom: z, zooms, ...info};
     } finally { done(); }
+}
+
+/**
+ * The heights of a route or a list of positions for `MapInstance.queryElevation` (#4438), from the `raster-dem` source `source` of the
+ * style of the map, or from its first one. `sources` has the sources of the style, and `baseOf` gives the address that the map joins the
+ * relative URLs of a source to. (It is here and not in the page script, which every map loads.)
+ */
+export async function queryMapElevation(sources: Record<string, any>, baseOf: (id: string) => string | undefined, at: readonly Position[] | {type: 'LineString'; coordinates: readonly Position[]}, {source, ...options}: ProfileOptions & {source?: string}) {
+    const dem = Object.entries(sources).find(([id, s]) => s.type === 'raster-dem' && (source === undefined || source === id));
+    if (!dem) throw new Error(source === undefined
+        ? '[map-jr-gl] E14438 queryElevation(): the style has no "raster-dem" source. Add a source of type "raster-dem" to the style.'
+        : `[map-jr-gl] E4438 queryElevation(): the style has no "raster-dem" source "${source}". Name a source of type "raster-dem".`);
+    const base = baseOf(dem[0]), {url, tiles} = dem[1];
+    const tile = (u: string) => { const a = joinURL(u, base); return a === u ? u : decodeURI(a); };
+    return queryElevation({...dem[1], ...url && {url: joinURL(url, base)}, ...Array.isArray(tiles) && {tiles: tiles.map((u: unknown) => typeof u === 'string' ? tile(u) : u)}}, at as readonly Position[], options);
 }

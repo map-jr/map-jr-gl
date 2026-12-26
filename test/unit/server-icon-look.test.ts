@@ -31,7 +31,7 @@ test('a distance-field icon is drawn in its icon-color with a sharp edge, and no
     const {svg} = await renderToSVG({...view, style: style('dot', {'icon-color': '#ff0000'})});
     // (The field goes through a blur of a quarter of a pixel of the image first, so that WebKit cuts it on the device pixels; #3252.)
     assert.match(svg, /<filter id="f0" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="0.25" result="d"\/><feColorMatrix values="0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 [\d.]+ -[\d.]+"\/><\/filter>/);
-    assert.match(svg, /<use href="#sprite" filter="url\(#f0\)"\/>/);
+    assert.match(svg, /<use xlink:href="#sprite" filter="url\(#f0\)"\/>/);
     near(await center('dot', {'icon-color': '#ff0000'}), [255, 0, 0, 255]);
     // Outside the disc (radius 16 on the screen with icon-size 2) and inside the image of the icon, the map is white.
     near(await center('dot', {'icon-color': '#ff0000'}, 50 + 20), [255, 255, 255, 255]);
@@ -39,7 +39,7 @@ test('a distance-field icon is drawn in its icon-color with a sharp edge, and no
 
 test('icon-opacity is drawn for an icon of each kind', async () => {
     const {svg} = await renderToSVG({...view, style: style('box', {'icon-opacity': 0.5})});
-    assert.match(svg, /<use href="#sprite" opacity="0.5"\/>/);
+    assert.match(svg, /<use xlink:href="#sprite" opacity="0.5"\/>/);
     near(await center('box', {'icon-opacity': 0.5}), [128, 128, 255, 255]);
     near(await center('dot', {'icon-color': '#ff0000', 'icon-opacity': 0.5}), [255, 128, 128, 255]);
     // A value for each feature, and an icon-opacity of 0, which draws no icon.

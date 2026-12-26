@@ -9,14 +9,14 @@ import {filterForm} from './server/filter-form.ts';
 import {covering, fit as globeFit, frame, hidden, side, sphere, toLngLat as globeLngLat, toMerc, toScreen} from './geo/globe.ts';
 import type {TileImage, TileIR} from './tiles/tile.ts';
 import {CollisionGrid, LineLists, moveLabel, placeLabels, renderItems, seenOf, type RenderItem} from './labels/placement.ts';
-import {codeRanges, DEFAULT_FONT, EstimateShaper, loadColumns, readGlyphs, UPRIGHT} from './labels/text.ts';
+import {CANVAS_SCALE, codeRanges, DEFAULT_FONT, EM, EstimateShaper, loadColumns, readGlyphs, UPRIGHT} from './labels/text.ts';
 import {badSelector, dataTypeError, escapeXML, extended, isStylePair, styleFor, fillTemplate, svgSize, templateSlots, withData, VARIANT} from './style/markers.ts';
 import {styleClasses} from './server/clean-svg.ts';
 import {type SVGParts, type SVGScene, HILLSHADE, svgParts, joinSVG, cleanCredits, scopeIds} from './server/svg.ts';
 import type {DemEncoding} from './tiles/elevation.ts';
 import {type Shared, mergeSchemes, sharedFetch} from './server/schemes.ts';
 import {fontFaceRules} from './server/font-face.ts';
-import {derefLayers, fontFaces, splitFontKey, startsGeneric, type FontFaces, type FontSource} from './style/resolve.ts';
+import {cssFamilies, derefLayers, fontFaces, splitFontKey, startsGeneric, type FontFaces, type FontSource} from './style/resolve.ts';
 import {imageCredits} from './server/image-credits.ts';
 import {controlsParts, darkScope, textKey} from './server/server-controls.ts';
 import {ATTRIBUTES, VIEW_FIELDS, attributeOf, readAttribute} from './page/element-attributes.ts';
@@ -369,7 +369,10 @@ function limitedFetch(o: RenderOptionsBase, fetchFn: typeof fetch): CappedFetch 
 export async function renderToSVG(o: RenderOptions): Promise<RenderResult> {
     checkOptions('renderToSVG', o, RENDER_OPTIONS);
     const {view: _view, parts: _parts, resources: _resources, ...result} = await renderView(o);
-    return result;
+    // Inkscape 1.2 reads the reference of `<use>` and `<image>` from `xlink:href` only (#5515). Browsers read both names. `escapeXML`
+    // escapes each quote in a value and in a text, so ` href="` is always an attribute.
+    const svg = result.svg.replace(/ href="/g, ' xlink:href="');
+    return {...result, svg: svg === result.svg ? svg : svg.replace('>', ' xmlns:xlink="http://www.w3.org/1999/xlink">')};
 }
 
 /** A box of `LngLatBoundsInput` as `[west, south, east, north]`. */
@@ -940,7 +943,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         const ideal = cover(source, src.minzoom, maxzoom, v && dz < 0 ? src.tileSize * 2 ** dz : ground ? src.tileSize * 2 : src.tileSize, pixels && !ground), loaded = new Map<string, TileIR | TileImage>();
         // (`tiles` of the result are those that the live map requests, at the zoom of the render, whatever `tileZoomOffset` is.)
         // (Not the tiles of a PMTiles archive: a page cannot request a `pmtiles://` URL.)
-        if (v) for (const id of dz ? cover(source, src.minzoom, src.maxzoom, src.tileSize) : ideal) if (!outside(src, id.z, id.x, id.y)) { const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1); if (!url.startsWith(PM_PREFIX)) urls.push(url); }
+        if (v || pixels) for (const id of v && dz ? cover(source, src.minzoom, src.maxzoom, src.tileSize) : ideal) if (!outside(src, id.z, id.x, id.y)) { const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1); if (!url.startsWith(PM_PREFIX)) urls.push(url); }
         const urlOf = new Map<string, string>();
         const rasters = new Map<string, Promise<TileImage | ElevationTile | string | 0 | false | null | undefined>>();
         const ancestors = new Map<string, Promise<TileIR | null>>();
@@ -1175,7 +1178,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // (Images inside `format` text are sized by `find`, and the SVG draws them as it draws icons.)
     // (Vertical text is a part that loads on demand: the server waits for it when a layer can write vertically, or can put a
     // line label in a column, which takes the vertical form of its punctuation (#4732).)
-    const shaper = new NotingShaper(style.glyphs, [...(style.fonts ?? []), ...fontFaces(o.fonts)]);
+    const shaper = new NotingShaper(style.glyphs, [...(style.fonts ?? []), ...fontFaces(o.fonts)], o.fontFamily ?? DEFAULT_FONT);
     // The map requests the file 0-255 of the font of each symbol layer of the view at its start (`GlyphAtlas.warm`), also when no text needs it (#3730).
     for (const l of layers) if (l.type === 'symbol' && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom && !l.p.font.dd && (l.p.field.dd || l.p.field.eval(tr.zoom) !== '')) shaper.note(l.p.font.eval(tr.zoom));
     if (style.layers.some(l => l.type === 'symbol' && (JSON.stringify((l.layout as Record<string, unknown> | undefined)?.['text-writing-mode'] ?? '').includes('vertical') || JSON.stringify((l.layout as Record<string, unknown> | undefined)?.['symbol-placement'] ?? '').includes('line')))) await loadColumns().catch((err: Error) => { shaper.noColumns = true; warn(err.message); });
@@ -1273,7 +1276,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     const resources: FirstViewResource[] = [];
     for (const f of shaper.files.values()) if (f[3]) resources.push({url: f[3], type: 'Glyphs'});
     resources.push(...spriteFiles(style.sprite));
-    return {svg: joinSVG(parts), parts, fonts: [...(style.fonts ?? []), ...fontFaces(o.fonts)], tiles: urls, resources, attribution: credited(style, layers, tr.zoom), view: {lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll}};
+    return {svg: joinSVG(parts), parts, fonts: [...(style.fonts ?? []), ...fontFaces(o.fonts)], tiles: [...new Set(urls)], resources, attribution: credited(style, layers, tr.zoom), view: {lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll}};
 }
 
 /** The sprite files at both pixel ratios, for `resources` of a first view. */
@@ -1302,7 +1305,7 @@ function credited(style: Awaited<ReturnType<typeof resolveStyle>>, layers: Compi
 class NotingShaper extends EstimateShaper {
     files = new Map<string, [stack: string, range: number, advances: number[] | undefined, url: string | undefined]>();
     private faces: {name?: string; ranges: number[][]}[];
-    constructor(private glyphs?: string, faces: FontSource[] = []) { super(); this.local = !glyphs; this.withGlyphs = !!glyphs; this.faces = faces.map(f => ({name: f.name, ranges: codeRanges(f.unicodeRange)})); }
+    constructor(private glyphs?: string, faces: FontSource[] = [], private family = DEFAULT_FONT) { super(); this.local = !glyphs; this.withGlyphs = !!glyphs; this.faces = faces.map(f => ({name: f.name, ranges: codeRanges(f.unicodeRange)})); }
     /** Whether a face of `font-faces` or `fonts` for a name of the stack covers the code points, so that the map draws them with the face and requests no glyph file (#4204). */
     private face(stack: string, code: number, last = code) {
         return stack.split(',').some(name => this.faces.some(f => f.name === name.trim() && f.ranges.some(([a, b]) => code >= a && last <= b)));
@@ -1335,6 +1338,31 @@ class NotingShaper extends EstimateShaper {
             this.files.set(key, f = [stack, code >> 8, undefined, url]);
         }
         return f[2]?.[code & 255];
+    }
+    /** The context of a canvas when the render runs in a browser, or null. */
+    private canvas?: OffscreenCanvasRenderingContext2D | null;
+    private widths = new Map<string, number>();
+    /**
+     * In a browser, the map measures a character that no glyph file gives on a canvas, and the render measures it in the same way
+     * (`GlyphAtlas.glyph`), so that both break a label at the same places. A web font of the style keeps the estimate: the page may not have loaded it.
+     */
+    measured(ch: string, font: string) {
+        const [variant, family, stack] = splitFontKey(font);
+        if (this.canvas === undefined) {
+            // (A runtime other than a browser can have an `OffscreenCanvas` with no 2D context.)
+            try { const c = typeof OffscreenCanvas === 'undefined' ? null : new OffscreenCanvas(1, 1).getContext('2d'); this.canvas = c && 'measureText' in c ? c : null; } catch { this.canvas = null; }
+        }
+        const c = this.canvas;
+        if (!c || this.face(stack ?? family, ch.codePointAt(0)!)) return;
+        const key = font + '|' + ch;
+        let w = this.widths.get(key);
+        if (w === undefined) {
+            const list = cssFamilies(stack ?? family);
+            c.font = `${variant} ${EM * CANVAS_SCALE}px ${list ? list + ', ' : ''}${this.family}`;
+            c.textRendering = 'geometricPrecision';
+            this.widths.set(key, w = c.measureText(ch).width / CANVAS_SCALE);
+        }
+        return w;
     }
     /** Notes the file 0-255 of a font stack, which the map requests at its start (`GlyphAtlas.warm`). */
     note(names: unknown) {
@@ -1707,8 +1735,8 @@ export async function renderToImage(o: ImageOptions): Promise<ImageResult> {
         if (pixels > MAX_SIZE && side <= MAX_SIZE) throw new Error(`[map-jr-gl] E23500 renderToImage(): "${option}" ${side} times "pixelRatio" ${ratio} is ${pixels} pixels, which is above the limit of ${MAX_SIZE}. Pass a smaller "${option}" or "pixelRatio".`);
     }
     const inner = {highDensity: (o.pixelRatio ?? 1) > 1, ...o, inlineImages: true};
-    checkedOptions.add(inner);
-    const {svg, tiles, attribution} = await renderToSVG(inner);
+    // (The rasteriser gets the SVG as part of an HTML document, so the references keep the name `href`, not `xlink:href` as in `renderToSVG`.)
+    const {svg, tiles, attribution} = await renderView(inner);
     const format = o.format ?? 'jpeg', ratio = o.pixelRatio ?? 1;
     // (Takumi 2.20 cannot take the images of an inline SVG by key: its option `images` serves `<img>` elements only, so the raster
     // tiles stay `data:` URLs (#3354).)
