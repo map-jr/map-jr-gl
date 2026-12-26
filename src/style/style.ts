@@ -467,20 +467,14 @@ export function transition(l: CompiledLayer, json: LayerJSON, was: CompiledLayer
     return last;
 }
 
-/** The values of the `light` of a style that have a transition. (An ambient value that is not set has no default: it changes at once.) */
-const LIGHT: Record<string, [string, PropKind, any]> = {color: ['color', 'color', '#fff'], position: ['position', 'string', [1.15, 210, 30]], intensity: ['intensity', 'number', 0.5],
-    ambientColor: ['ambient-color', 'color', undefined], ambientIntensity: ['ambient-intensity', 'number', undefined]};
+/** The values of the `light` of a style. All but the anchor have a transition. (An ambient value that is not set has no default: it changes at once.) */
+const LIGHT: Record<string, [string, PropKind, any]> = {anchor: ['anchor', 'discrete', 'viewport'], color: ['color', 'color', '#fff'], position: ['position', 'string', [1.15, 210, 30]], intensity: ['intensity', 'number', 0.5],
+    ambientColor: ['ambient-color', 'color', null], ambientIntensity: ['ambient-intensity', 'number', null]};
 /** The light of a style as a layer, whose values move to those of a new style over their transition, as in MapLibre GL JS (#5272). */
 export function compileLight(light: any): CompiledLayer {
     const p: Record<string, Prop> = {}, paint: Record<string, string> = {};
-    for (const k in LIGHT) { const [name, kind, def] = LIGHT[k], v = light?.[name] ?? def; if (v != null) { p[k] = compileProp(v, kind, def); paint[name] = JSON.stringify(v); } }
+    for (const k in LIGHT) { const [name, kind, def] = LIGHT[k], v = light?.[name] ?? def; if (v != null) { p[k] = compileProp(v, kind, def ?? '#fff'); paint[name] = JSON.stringify(v); } }
     return {type: 'light', p, paint} as unknown as CompiledLayer;
 }
 export const lightTransition = (l: CompiledLayer, light: unknown, was: CompiledLayer, root: {duration?: number; delay?: number} | undefined, now: number, clock: () => number) => transition(l, {paint: light} as LayerJSON, was, root, now, clock, LIGHT);
-/** The `light` of a style with the values of this moment for those of `l` that are in a transition. */
-export function lightNow(light: any, l: CompiledLayer, zoom: number) {
-    const out = {...light};
-    for (const k in l.p) if ('end' in l.p[k]) { const v = l.p[k].eval(zoom) as any; out[LIGHT[k][0]] = LIGHT[k][1] === 'color' ? v.map((c: number, i: number) => i < 3 ? Math.min(255, c * 255) : c) : v; }
-    return out;
-}
 

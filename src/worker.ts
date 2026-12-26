@@ -13,7 +13,7 @@ import {trustedScriptURL} from './page/trusted.ts';
 export {EngineTransform} from './geo/engine-transform.ts';
 export {EXTENT, TILE_SIZE, Transform, aboveSeaLevel, clamp, demLevel, keepSize, latFromMerc, lngFromMerc, mercX, mercY, flats, projectionOf, projections, touches} from './geo/geo.ts';
 export {lodZoom} from './geo/tile-cover.ts';
-export {SHADERS, VS_COMMON, FS_CLIP_SCREEN, TERRAIN_GLSL, lightOnMap, screenToTile, skyValues} from './engine/gl.ts';
+export {SHADERS, VS_COMMON, FS_CLIP_SCREEN, TERRAIN_GLSL, screenToTile, skyValues} from './engine/gl.ts';
 export {CollisionGrid, FULL_CLIP, boxAround, eastAngle, columnSteps, flatSize, groundSteps, liftOf, lineCircles, padBy, perspective, placeLabels, quadBox, renderItems, stretchAt} from './labels/placement.ts';
 export {symbolSrc} from './labels/symbol-src.ts';
 export {compileExpr, compileFilter, compileProp, own, paintT, parseColor, pickImage, textOf, warnOnce} from './style/expr.ts';

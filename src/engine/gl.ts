@@ -1,6 +1,6 @@
 import {EXTENT, MERCATOR, clamp, tileOrder, type Proj, type TileID} from '../geo/geo.ts';
 import {type EngineTransform as Transform} from '../geo/engine-transform.ts';
-import {withFilter, mapTranslate, type CompiledLayer, type Light} from '../style/style.ts';
+import {withFilter, mapTranslate, type CompiledLayer} from '../style/style.ts';
 import {compileProp, colorT as colorFactors, IMAGE_OR, paintT, sizeT, type Feature, type Prop} from '../style/expr.ts';
 import type {Sky} from '../style/resolve.ts';
 import {LOSE_CONTEXT} from './gl-names.ts';
@@ -896,8 +896,8 @@ export interface Scene {
     skyWaits?: boolean;
     /** 3D terrain: the ground tiles to draw, and a lookup of the heights under any tile (for buildings). */
     terrain?: {exaggeration: number; tiles: TerrainTile[]; dem(id: TileID): DemRef | null; /** The code of 3D terrain, which loads on demand (terrain.ts). */ code: typeof import('./terrain.ts'); /** No skirts (`terrainSkirtLength: "none"` of the compat entry). */ noSkirt?: boolean};
-    /** The light on buildings. */
-    light?: Light;
+    /** The light on buildings, compiled (see `compileLight`). */
+    light: CompiledLayer['p'];
     /** The sky above the horizon, and the fog on the ground. */
     sky?: Sky;
     /** True while the camera moves. */
@@ -922,8 +922,6 @@ export interface Scene {
  * The values of the `sky` of a style at a zoom, with the defaults of the specification: the colors (RGBA, not
  * premultiplied) and the blends. Fog has an opacity of 0 below a pitch of 60 that rises to 1 at 70, as in MapLibre GL JS.
  */
-/** Whether the light of the style turns with the map (`anchor` is `map`) at a zoom. `anchor` can be a zoom expression (#1699). */
-export const lightOnMap = (light: {anchor?: unknown}, zoom: number) => compileProp(light.anchor, 'string', 'viewport').eval(zoom) === 'map';
 
 export function skyValues(sky: Sky, zoom: number, pitch: number) {
     const at = (k: keyof Sky, kind: 'number' | 'color', def: unknown) => compileProp(sky[k], kind, def).eval(zoom) as any;
@@ -936,7 +934,7 @@ export function skyValues(sky: Sky, zoom: number, pitch: number) {
 }
 
 /** The functions that `drawHalo` of globe.ts reads the style with: globe.ts does not import them, because the page loads it without the engine (#4839). */
-export const HALO_STYLE = {skyValues, lightOnMap, compileProp};
+export const HALO_STYLE = {skyValues};
 export type HaloStyle = typeof HALO_STYLE;
 
 export const SPRITE_ATLAS = 2048;
@@ -2104,16 +2102,15 @@ export class GLRenderer {
                         // The position of the light is a distance, an azimuth and a polar angle. With the `viewport`
                         // anchor (the default) the light turns with the view; with `map` it stays at one compass direction.
                         // (The values of the light can be functions of zoom. A color is multiplied by its alpha, as in MapLibre GL JS.)
-                        const light = s.light ?? {}, at = (v: unknown, kind: 'number' | 'color' | 'string', def: unknown) => compileProp(v, kind, def).eval(zoom);
-                        const [r, az, polar] = at(light.position, 'string', [1.15, 210, 30]) as number[], lc = (at(light.color, 'color', '#fff') as number[]).map((v, i, c) => i < 3 ? v * c[3] : 1);
-                        const a = (az + 90) * Math.PI / 180 + (lightOnMap(light, zoom) ? 0 : LIGHT_TURN * tr.bearing * Math.PI / 180), p = polar * Math.PI / 180;
+                        const light = s.light, [r, az, polar] = light.position.eval(zoom) as number[], lc = (light.color.eval(zoom) as number[]).map((v, i, c) => i < 3 ? v * c[3] : 1);
+                        const a = (az + 90) * Math.PI / 180 + (light.anchor.eval(zoom) === 'map' ? 0 : LIGHT_TURN * tr.bearing * Math.PI / 180), p = polar * Math.PI / 180;
                         const lx = LIGHT_X * r * Math.cos(a) * Math.sin(p), ly = LIGHT_Y * r * Math.sin(a) * Math.sin(p), lz = r * Math.cos(p);
                         this.set(u.u_lightPos, lx, ly, lz);
                         if (this.globe) this.set(u.u_lightGlobe, ...this.globeCode!.lightGlobe(tr, lx, ly, lz, r));
                         this.set(u.u_lightColor, lc[0], lc[1], lc[2]);
                         // Without ambient-color and ambient-intensity, the color of the light and 1 - intensity stand in, and a
                         // face keeps a lower bound of its color, as in MapLibre GL JS.
-                        const strength = at(light.intensity, 'number', 0.5) as number, ac = light['ambient-color'] == null ? undefined : at(light['ambient-color'], 'color', lc) as number[], ai = at(light['ambient-intensity'], 'number', NaN) as number;
+                        const strength = light.intensity.eval(zoom) as number, ac = light.ambientColor?.eval(zoom) as number[] | undefined, ai = light.ambientIntensity?.eval(zoom) as number;
                         const amb = ai >= 0 ? ai : 1 - strength, ambient = (i: number) => (ac ? ac[i] * ac[3] : lc[i]) * amb, low = (i: number) => ac || ai >= 0 ? 0 : 0.3 * (1 - lc[i]);
                         this.set(u.u_lightAmbient, ambient(0), ambient(1), ambient(2));
                         this.set(u.u_lightMin, low(0), low(1), low(2));

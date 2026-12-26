@@ -785,14 +785,14 @@ export function holdGlobe(this: any, wanted: Set<string>, frameNo: number) {
  * one place of the globe, with `viewport` (the default) it turns with the view. The renderer passes the functions that
  * read these from the style (`HALO_STYLE` of gl.ts). The light is blended with `screen`, as in MapLibre GL JS since 6.23.
  */
-export function drawHalo(this: any, s: Scene, {skyValues, lightOnMap, compileProp}: HaloStyle) {
+export function drawHalo(this: any, s: Scene, {skyValues}: HaloStyle) {
     const g = s.globe, tr = s.tr;
     if (!g || !s.sky) return;
     const v = skyValues(s.sky, tr.zoom, tr.pitch), h = 100 / 6371, x = clamp((Math.hypot(...g.cam) - 1 - h) / (9 * h), 0, 1);
     const blend = v.atmosphere * g.t * x * x * (3 - 2 * x), gl = this.gl;
     if (!(blend > 0)) return;
-    const light = s.light ?? {}, [, az, polar] = compileProp(light.position, 'string', [1.15, 210, 30]).eval(tr.zoom) as number[];
-    const sun = haloSun(tr, g.rays, az, polar, lightOnMap(light, tr.zoom)), u = this.use('halo', tr);
+    const [, az, polar] = s.light.position.eval(tr.zoom) as number[];
+    const sun = haloSun(tr, g.rays, az, polar, s.light.anchor.eval(tr.zoom) === 'map'), u = this.use('halo', tr);
     gl.uniformMatrix3fv(u.u_rays, false, g.rays);
     gl.uniform3fv(u.u_cam, g.cam);
     gl.uniform3fv(u.u_sun, sun);
