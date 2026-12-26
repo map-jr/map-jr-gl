@@ -886,7 +886,7 @@
 "mlt/render-layers/render-landcover-untessellated": "match",
 "mlt/render-layers/render-roads": "match",
 "mlt/render-layers/render-water": "match",
-"overscale": "near",
+"overscale": "match",
 "pixel-ratio/veryhigh": "skipped",
 "projection/global-state": "match",
 "projection/globe/antimeridian-lod": "match",

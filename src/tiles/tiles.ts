@@ -728,7 +728,7 @@ export function serveTiles(port: Port, page?: boolean) {
             try {
                 const ir = await builder.loadIR(m.req), {tile, transfer} = await finish(ir, m.req).catch(e => { throw final(e); });
                 for (const b of transfer) made += (b as ArrayBuffer).byteLength || 0; // (before they are transferred)
-                port.postMessage({id: m.req.id, tile: {...tile, labels: packLabels(tile.labels), cut: undefined}}, transfer);
+                port.postMessage({id: m.req.id, tile: {...tile, labels: packLabels(tile.labels)}}, transfer);
             } catch (err) {
                 fail(m.req.id, err);
             }
