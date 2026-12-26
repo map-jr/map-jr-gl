@@ -655,25 +655,29 @@ void main() {
   o = vec4(rgb * c.a, c.a) * u_adjust.x;
 }`],
 
-    // Turns encoded elevation into slope (dz/dx, dz/dy), once per tile, so shading can sample it smoothly.
-    demPrepare: [`layout(location=0) in vec2 a_pos; out vec2 v_uv;
-void main() { v_uv = a_pos; gl_Position = vec4(a_pos * 2.0 - 1.0, 0.0, 1.0); }`, `
-uniform sampler2D u_dem; uniform float u_zoom; uniform float u_world; uniform vec4 u_unpack; in vec2 v_uv; out vec4 o;
-float elev(ivec2 p, ivec2 size) {
-  vec4 c = texelFetch(u_dem, clamp(p, ivec2(0), size - 1) + 2, 0) * 255.0;
+    // Turns encoded elevation into slope (dz/dx, dz/dy), so shading can sample it smoothly (see `prepareSlopes`).
+    demPrepare: [`layout(location=0) in vec2 a_pos;
+void main() { gl_Position = vec4(a_pos * 2.0 - 1.0, 0.0, 1.0); }`, `
+uniform sampler2D u_dem; uniform float u_zoom; uniform float u_world; uniform vec4 u_unpack; uniform vec4 u_known; uniform vec4 u_corners; out vec4 o;
+float elev(ivec2 p) {
+  vec4 c = texelFetch(u_dem, p, 0) * 255.0;
   c.a = -1.0;
   return dot(c, u_unpack);
 }
 void main() {
-  // (The slopes are those of the image without its border, which the neighbor tiles fill later.)
-  ivec2 size = textureSize(u_dem, 0) - 4, p = ivec2(v_uv * vec2(size));
-  float a = elev(p + ivec2(-1, -1), size), b = elev(p + ivec2(0, -1), size), c = elev(p + ivec2(1, -1), size);
-  float d = elev(p + ivec2(-1, 0), size), f = elev(p + ivec2(1, 0), size);
-  float g = elev(p + ivec2(-1, 1), size), h = elev(p + ivec2(0, 1), size), i = elev(p + ivec2(1, 1), size);
+  // (The image has a border of 2 pixels, and the slopes have one of 1 pixel, as in MapLibre GL JS.)
+  // At an edge whose neighbor is not there, a pixel has the slope of the nearest one whose heights are all known. (With the height
+  // of the edge repeated, the slope there was half of what it is, a pale line. A picture of 3D terrain that is made before the neighbor
+  // arrives keeps these slopes: to make it again for each neighbor took a third of the time to load a view.)
+  ivec2 p = clamp(ivec2(gl_FragCoord.xy) + 1, ivec2(u_known.xy) + 1, ivec2(u_known.zw) - 1), e = clamp(p, ivec2(3), textureSize(u_dem, 0) - 4);
+  if (p.x != e.x && p.y != e.y && u_corners[(p.x < 3 ? 0 : 1) + (p.y < 3 ? 0 : 2)] == 0.0) p = e;
+  float a = elev(p + ivec2(-1, -1)), b = elev(p + ivec2(0, -1)), c = elev(p + ivec2(1, -1));
+  float d = elev(p + ivec2(-1, 0)), f = elev(p + ivec2(1, 0));
+  float g = elev(p + ivec2(-1, 1)), h = elev(p + ivec2(0, 1)), i = elev(p + ivec2(1, 1));
   float factor = u_zoom < 2.0 ? 0.4 : u_zoom < 4.5 ? 0.35 : 0.3;
   float exaggeration = u_zoom < 15.0 ? (u_zoom - 15.0) * factor : 0.0;
   // Elevation differences over 8 pixel widths; the mercator world is 2^25.2562 meters wide.
-  vec2 deriv = vec2((c + f + f + i) - (a + d + d + g), (g + h + h + i) - (a + b + b + c)) * float(size.x) / pow(2.0, exaggeration + (u_world - u_zoom));
+  vec2 deriv = vec2((c + f + f + i) - (a + d + d + g), (g + h + h + i) - (a + b + b + c)) * float(textureSize(u_dem, 0).x - 4) / pow(2.0, exaggeration + (u_world - u_zoom));
   // Flat ground is stored as 128/255, which 8 bits hold exactly.
   o = clamp(vec4(deriv / 8.0 + 128.0 / 255.0, 1.0, 1.0), 0.0, 1.0);
 }`],
@@ -797,7 +801,7 @@ SHADERS.extrusionPattern = ['#define PATTERN\n' + SHADERS.extrusion[0], '#define
 for (const n of ['extrusion', 'extrusionWalls', 'extrusionPattern'] as const) SHADERS[`${n}Ao`] = SHADERS[n]!.map(s => '#define AO\n' + s);
 // (The depth of the sphere of the globe for the '3d' custom layers, at the depth of the buildings: see `sphereDepth`.)
 SHADERS.sphere = [`${VS_COMMON}
-layout(location=0) in vec2 a_pos; void main() { gl_Position = toClip3D(a_pos, 0.0); }`, `out vec4 o; void main() { o = vec4(0.0); }`];
+layout(location=0) in vec2 a_pos; uniform float u_sink; void main() { gl_Position = toClip3D(a_pos, -u_sink); }`, `out vec4 o; void main() { o = vec4(0.0); }`];
 
 /** `u` is empty until the program is first used: see `link`. */
 /**
@@ -923,6 +927,8 @@ export interface GLTile {
     lat?: [number, number];
     /** Elevation tiles: the encoded heights as downloaded, their size in pixels and how to decode them. */
     raw?: WebGLTexture; rawSize?: number; unpack?: number[]; /** The elevation image is square, so neighbor tiles can fill its border (see `backfillDem`). */ square?: boolean;
+    /** Elevation tiles: the zoom of the tile and the size of `tex`, whose slopes `prepareSlopes` computes. */
+    slopes?: [number, number, number]; /** 2: all slopes are to be computed, 1: only those at the edges. */ flat?: number; /** The first and the last column and row of `raw` with heights of this tile or of a neighbor (x0, y0, x1, y1), and 1 for each corner that a neighbor filled (top left, top right, and the bottom ones). */ known?: number[]; corners?: number[];
 }
 
 /** The part of an elevation tile that lies under some other tile. */
@@ -1029,6 +1035,9 @@ const LIGHT_X = -1, LIGHT_Y = -1, LIGHT_TURN = 1;
 
 type IconOf = (name: string) => {x: number; y: number; width: number; height: number; pixelRatio: number; custom?: boolean; sdf?: boolean} | undefined;
 
+/** How long a slot at rest is blank before the grid of `loadingGrid` shows on it, and how long the grid fades in, in milliseconds (the owner, 2026-12-11, #4297). */
+const GRID_WAIT = 250, GRID_FADE = 150;
+
 export class GLRenderer {
     gl: WebGL2RenderingContext;
     /** The projection of the map, which the slopes of the elevation tiles take (the engine sets it). */
@@ -1058,6 +1067,10 @@ export class GLRenderer {
     debug?: import('./debug-draw.ts').Debug;
     /** `loadingGrid` (#3945): the color of the grid on the tile slots that have nothing to draw (straight RGBA), `true` for a color from the background of the style, or `false` when it is off. */
     loadGrid: number[] | boolean = false;
+    /** The blank slots of the grid, each with the time since which it is blank (`-Infinity`: it became blank while the view moved). */
+    private gridSince = new Map<string, number>();
+    /** When the grid needs the next frame (`performance.now()`), or Infinity. The map can be idle meanwhile. */
+    gridNext = Infinity;
     /** A tile in 16 by 16 squares of two triangles, in tile units, for the grid (see `drawGrid`): the squares follow the globe. */
     private gridVao?: WebGLVertexArrayObject;
     /** The grid that raster, hillshade and background tiles are drawn on with the globe, in tile units: see `globeGrid`. */
@@ -1607,30 +1620,51 @@ export class GLRenderer {
         if (mip) { gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_NEAREST); }
         const tile: GLTile = {...emptyTile(), uid: ++this.uids, tex, mip};
         if (dem) {
-            const n = 2 ** id.z, P = this.proj, slopes = this.newTexture(), u = this.ready('demPrepare');
-            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, image.width, image.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-            gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
-            gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, slopes, 0);
-            gl.viewport(0, 0, image.width, image.height);
-            gl.disable(gl.BLEND);
-            gl.useProgram(u.prog);
-            gl.activeTexture(gl.TEXTURE0);
-            gl.bindTexture(gl.TEXTURE_2D, tex);
-            this.setInt(u.u.u_dem, 0);
-            this.set(u.u.u_zoom, id.z);
-            // (The log2 of the width of the world at zoom 0 in meters, and 3 for the 8 of the slope kernel. Mercator
-            // keeps the 25.2562 of MapLibre GL JS; another projection takes its own meters, as in MapLibre GL JS 6.)
-            this.set(u.u.u_world, P.wraps ? 28.2562 : Math.log2(P.m(0)) + 3);
-            this.setAll(u.u.u_unpack, tile.unpack = demUnpack(encoding!));
-            gl.bindVertexArray(this.quad);
-            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-            gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+            const n = 2 ** id.z, P = this.proj, slopes = this.newTexture(), w = image.width + 2, h = image.height + 2;
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+            tile.slopes = [id.z, w, h]; tile.flat = 2; tile.known = [2, 2, w - 1, h - 1]; tile.corners = [0, 0, 0, 0];
+            tile.unpack = demUnpack(encoding!);
             tile.raw = tex; tile.rawSize = image.width; tile.square = image.width === image.height;
             tile.tex = slopes;
             // (The latitudes of the edges undo the stretch of Mercator in the hillshade. A world that does not repeat has none.)
             tile.lat = P.wraps ? [P.lat(0, id.y / n), P.lat(0, (id.y + 1) / n)] : [0, 0];
         }
         return tile;
+    }
+
+    /**
+     * Computes the slopes of the elevation tiles that the hillshade layers of the frame draw and that are new, or that got
+     * the edge of a neighbor (see `backfillDem`) since: once for each tile in a frame, before the frame draws anything. An
+     * edge changes the 2 pixels of the slopes along it, and only these are computed then: without a GPU, the slopes of all
+     * the pixels of a tile for each neighbor took a third of the time to load a view.
+     */
+    private prepareSlopes(s: Scene) {
+        const gl = this.gl;
+        for (const L of s.layers) if (L.type === 'hillshade' && L.visible) for (const items of [s.items, ...s.terrain?.tiles.map(t => t.items) ?? []]) for (const {tile: t} of items.get(L.source!) ?? []) {
+            if (!t.flat) continue;
+            const all = t.flat > 1;
+            t.flat = 0;
+            const {prog, u} = this.ready('demPrepare'), [z, w, h] = t.slopes!, P = this.proj;
+            gl.useProgram(prog);
+            gl.activeTexture(gl.TEXTURE0);
+            gl.bindTexture(gl.TEXTURE_2D, t.raw!);
+            gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
+            gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.tex!, 0);
+            gl.viewport(0, 0, w, h);
+            gl.disable(gl.BLEND);
+            this.setInt(u.u_dem, 0);
+            this.set(u.u_zoom, z);
+            // (The log2 of the width of the world at zoom 0 in meters, and 3 for the 8 of the slope kernel. Mercator
+            // keeps the 25.2562 of MapLibre GL JS; another projection takes its own meters, as in MapLibre GL JS 6.)
+            this.set(u.u_world, P.wraps ? 28.2562 : Math.log2(P.m(0)) + 3);
+            this.setAll(u.u_unpack, t.unpack!);
+            this.setAll(u.u_known, t.known!); this.setAll(u.u_corners, t.corners!);
+            gl.bindVertexArray(this.quad);
+            if (!all) gl.enable(gl.SCISSOR_TEST);
+            for (const [x, y, dx, dy] of all ? [[0, 0, w, h]] : [[0, 0, 2, h], [w - 2, 0, 2, h], [0, 0, w, 2], [0, h - 2, w, 2]]) { gl.scissor(x, y, dx, dy); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }
+            gl.disable(gl.SCISSOR_TEST);
+            gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        }
     }
 
     /**
@@ -1647,6 +1681,9 @@ export class GLRenderer {
         gl.bindTexture(gl.TEXTURE_2D, to.raw!);
         gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, x, y, x - dx * d, y - dy * d, dx ? 2 : d, dy ? 2 : d);
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        to.flat ||= 1;
+        if (dx && dy) to.corners![(dx > 0 ? 1 : 0) + (dy > 0 ? 2 : 0)] = 1;
+        else to.known![(dx || dy) > 0 ? dx ? 2 : 3 : dx ? 0 : 1] = (dx || dy) > 0 ? d + 3 : 0;
     }
 
     /** Frees the buffers of a batch. */
@@ -2076,7 +2113,7 @@ export class GLRenderer {
                 // u_fade.y; fill-color colors a distance-field image.)
                 const own = !L.outlined, one = [L.p.pattern.dd ? '' : L.p.pattern.eval(zoom)];
                 const place = pattern(L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom), L.p.color.dd ? [1, 1, 1, 1] : L.p.color.eval(zoom));
-                for (const edges of own ? [false, true] : [false]) for (const it of items) for (const b of parts(it, L.id)) {
+                for (const edges of own ? [false, true] : [false]) for (const it of items) for (const b of parts(it, L.id)) if (b.type === 'fill') {
                     if (edges && !b.edgeVao) continue;
                     const m = moveTile(it, tx, ty), ranges = edges ? null : inView(b, m);
                     if (ranges && !ranges.length) continue;
@@ -2120,8 +2157,10 @@ export class GLRenderer {
             let ready: unknown, lastU: unknown, zt = NaN;
             // (The batches of each tile as `parts` finds them, without a list for each tile: the key of the second batch
             // is made once for the layer. This runs for each layer of each tile in each frame, #3380.)
-            const key1 = patternKey(L.id, 1);
+            const key1 = patternKey(L.id, 1), kind = extrude ? 'extrusion' : L.type;
             draw: for (let n = 0; n < (patterned ? 0 : items.length); n++) for (let k = 0, it = items[n], b; (b = nthBatch(it, L.id, key1, k)); k++) {
+                // (A layer that replaced one of another type with its id: the tile still has the shapes of the old one.)
+                if (b.type !== kind) break;
                 // (The height of the cells of a batch whose heights the layer gives. A raised line or circle is not above its cells,
                 // so its batch is drawn whole.)
                 const m = moveTile(it, tx, ty), sh = shiftBy(it, tx, ty), ranges = raised ? null : inView(b, m, b.type === 'line' ? reachOf(L, b) / it.scale : 0, b.lift ? Math.max(hb[0], hb[1]) : undefined);
@@ -2379,7 +2418,8 @@ export class GLRenderer {
      * `loadingGrid` (#3945): a grid of 16 by 16 cells, with lines 1.5 CSS pixels wide, on each tile of the view (`gridTiles`) where no
      * source has a tile, nor a tile of another zoom that stands in (a source of hillshade or color-relief layers counts only
      * in a map without another source), so that the movement of the camera shows before the tiles
-     * arrive. It is drawn with the program `grid`, one draw for each tile, with the matrix of the tile, so it follows the
+     * arrive. A slot that becomes blank while the view is at rest gets its grid after 250 ms, with a fade of 150 ms, so that
+     * tiles that come soon do not make it flash; one that becomes blank while the view moves gets it at once (#4297). It is drawn with the program `grid`, one draw for each tile, with the matrix of the tile, so it follows the
      * pitch and the globe, and with 3D terrain it is in the picture of the ground tile. A map without a source of tiles draws none.
      */
     private drawGrid(s: Scene, tr: Transform, bySource: Map<string, RenderItem<GLTile>[]>, target: [number, number], pass: string) {
@@ -2387,16 +2427,25 @@ export class GLRenderer {
         // of tiles: shading alone does not show that the map is still loading, #4102.)
         const gl = this.gl, all = [...bySource].filter(([, l]) => !l[0]?.corners), dem = new Set(s.layers.filter(L => L.type === 'hillshade' || L.type === 'color-relief').map(L => L.source));
         const own = all.filter(([k]) => !dem.has(k)), lists = (own.length ? own : all).map(([, l]) => l);
-        // (A frame whose program `grid` has not linked yet draws no grid and asks for the next frame. The picture of a ground
-        // tile is kept until its tiles change, so it waits for the link.)
-        if (!lists.length || pass !== 'ground' && !this.linked('grid') && (this.fading = true)) return;
-        const slots = pass === 'ground' ? [{...this.groundTile!, w: 0}] : s.gridTiles ?? [];
+        const ground = pass === 'ground', seen = this.gridSince, slots = !lists.length ? [] : ground ? [{...this.groundTile!, w: 0}] : s.gridTiles ?? [];
         // (A slot is covered where an item overlaps it, in the units of the tiles of the slot: a stand-in has its part in `clip`.)
         const blank = slots.filter(id => lists.every(l => !l.some(({id: t, clip: c}) => {
             const k = 2 ** (id.z - t.z) / EXTENT, x = t.x * EXTENT, y = t.y * EXTENT;
             return t.w === id.w && (x + c[0]) * k < id.x + 1 && (x + c[2]) * k > id.x && (y + c[1]) * k < id.y + 1 && (y + c[3]) * k > id.y;
         })));
+        // (The slots that are not blank any more are forgotten. The pictures of the ground come one by one, so there each forgets its own.)
+        if (!ground || seen.size > 500) this.gridSince = new Map(); else if (!blank.length) seen.delete('0/' + this.groundTile!.key);
         if (!blank.length) return;
+        // (A frame whose program `grid` has not linked yet draws no grid and asks for the next frame. The picture of a ground
+        // tile is kept until its tiles change, so it waits for the link.)
+        const linked = ground || this.linked('grid'), now = performance.now(), show: [TileID, number][] = [];
+        for (const id of blank) {
+            const key = id.w + '/' + id.key, since = seen.get(key) ?? (s.glide ? -Infinity : now), age = now - since;
+            this.gridSince.set(key, since);
+            if (age < GRID_WAIT + GRID_FADE || !linked) this.gridNext = Math.min(this.gridNext, Math.max(since + GRID_WAIT, now));
+            if (age > GRID_WAIT && linked) show.push([id, Math.min(1, (age - GRID_WAIT) / GRID_FADE)]);
+        }
+        if (!show.length) return;
         let c = this.loadGrid;
         if (c === true) {
             // The color of the background a quarter of the way toward a middle gray: darker on a light background and lighter on a dark one.
@@ -2404,9 +2453,8 @@ export class GLRenderer {
             c = b.slice(0, 3).map(v => v * 0.75 + 0.12).concat(1);
         }
         const u = this.use('grid', tr);
-        this.setAll(u.u_color, c as number[]);
         // (In the picture of a ground tile, a pixel of the picture is about a CSS pixel of the map.)
-        this.set(u.u_width, pass === 'ground' ? 1.5 : 1.5 * this.dpr);
+        this.set(u.u_width, ground ? 1.5 : 1.5 * this.dpr);
         if (!this.gridVao) {
             const v: number[] = [];
             for (let i = 0; i < 256; i++) for (const k of [0, 1, 16, 16, 1, 17]) v.push((i % 16 + k % 16) * 256, ((i >> 4) + (k >> 4)) * 256);
@@ -2417,7 +2465,12 @@ export class GLRenderer {
             gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
         }
         gl.bindVertexArray(this.gridVao);
-        for (const id of blank) { this.placeTile(u, id, tr.tileMatrix4(id)); gl.drawArrays(gl.TRIANGLES, 0, 1536); }
+        for (const [id, k] of show) {
+            const [r, g, b, a] = c as number[];
+            this.setAll(u.u_color, [r, g, b, a * k]);
+            this.placeTile(u, id, tr.tileMatrix4(id));
+            gl.drawArrays(gl.TRIANGLES, 0, 1536);
+        }
     }
 
     /**
@@ -2429,6 +2482,9 @@ export class GLRenderer {
         const gl = this.gl;
         if (!this.globe) return;
         const u = this.use('sphere', tr);
+        // (50 m under the ground up to zoom 12, and less above: a layer that computes places on the ground in 32 bits, as those of deck.gl
+        // do, is up to some meters off, and the sphere hid parts of it, #5391. The ground of MapLibre GL JS sinks more between its points.)
+        this.set(u.u_sink, 50 * Math.min(1, 2 ** (12 - tr.zoom)));
         gl.colorMask(false, false, false, false);
         gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
         // (Pushed back, or the fog, whose depth is that of the true sphere, loses to these cells in flecks near the horizon. The base state turns it off.)
@@ -2559,7 +2615,7 @@ export class GLRenderer {
         this.setAll(u.u_unpack, dem.unpack);
     }
 
-    private drapes = new Map<string, {tex: WebGLTexture; size: number; signature: string; labels?: string; used: number; /** When the picture was last made. */ at?: number; light?: number; shift?: string; /** Made at half the size while the camera moved. */ rough?: boolean}>();
+    private drapes = new Map<string, {tex: WebGLTexture; size: number; signature: string; labels?: string; used: number; /** When the picture was last made. */ at?: number; light?: number; shift?: string; /** Made at half the size while the camera moved. */ rough?: boolean; /** When the grid of `loadingGrid` in it changes next (see `gridNext`). */ grid?: number}>();
     private frame = 0;
     private grid?: {vao: WebGLVertexArrayObject; count: number; /** For each skirt vertex, the grid vertex it hangs from. */ skirt: number[]};
     private meshHeights = new Map<string, {buffer: WebGLBuffer; version: number; used: number}>();
@@ -2580,6 +2636,7 @@ export class GLRenderer {
     /** Draws a frame. Returns true if some terrain pictures are still out of date or a raster tile fades in, so another frame is wanted. */
     render(s: Scene): boolean {
         this.iconsBehind = false;
+        this.gridNext = Infinity;
         const gl = this.gl, tr = s.tr;
         // MapLibre GL JS filters icons while the map zooms or rotates, but not while it pans (`atlasInterpolation`).
         const zb = tr.zoom + ',' + tr.bearing, now = performance.now();
@@ -2593,6 +2650,7 @@ export class GLRenderer {
         this.linkNew(s);
         this.frame++;
         this.dropRamps(s.layers);
+        this.prepareSlopes(s);
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         this.debug?.code.begin.call(this);

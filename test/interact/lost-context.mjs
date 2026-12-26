@@ -213,6 +213,45 @@ export default async function lostContext({page, mode, workerCan}) {
         easeLost.events.includes('webglcontextrestored') && easeLost.events.filter(e => e === 'moveend').length === 1 && Math.abs(easeLost.lng - 20) < 1e-6 && Math.abs(easeLost.lat - 10) < 1e-6 && Math.abs(easeLost.zoom - 4) < 1e-6, JSON.stringify(easeLost));
     }
 
+    // A drag over 3D terrain goes on in the new engine after a lost WebGL context: the center keeps its height, and with it the zoom (#5321).
+    // The ground is 3000 m high everywhere. On the worker, the engine worker of the first start loses its context after the first `pan`.
+    const terrainName = `[${mode}] a lost WebGL context during a drag over 3D terrain keeps the zoom and the height of the center (#5321)`;
+    if (!workerCan) skip(terrainName, noWorkerRender);
+    else {
+    const terrainLost = await page.evaluate(async mode => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99999'}));
+        const c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d'), v = 32768 + 3000;
+        g.fillStyle = `rgb(${v >> 8},${v & 255},0)`; g.fillRect(0, 0, 256, 256);
+        const tile = await (await fetch(c.toDataURL())).arrayBuffer();
+        mod.addProtocol('t5321', async () => ({data: tile.slice(0)}));
+        let armed = true;
+        const loser = URL.createObjectURL(new Blob([`let lose; const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { const gl = get.call(this, kind, ...rest); if (gl && /webgl/.test(kind)) lose = () => gl.getExtension('WEBGL_lose_context').loseContext(); return gl; }; self.addEventListener('message', e => { let text = ''; try { text = JSON.stringify(e.data); } catch {} if (text.includes('"type":"pan"')) setTimeout(() => { if (lose) lose(); lose = null; }, 100); }); importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`], {type: 'text/javascript'}));
+        const m = new mod.Map({container: el, renderer: mode, center: [10, 45], zoom: 12, pitch: 40, attributionControl: false,
+            style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: ['t5321://{z}/{x}/{y}'], encoding: 'terrarium', tileSize: 256, maxzoom: 12}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#cdb'}}], terrain: {source: 'dem'}},
+            ...(mode === 'worker' && {createWorker: () => new Worker(armed ? loser : location.origin + '/dist/map-jr-gl-worker.js')})});
+        await new Promise(r => m.once('idle', r));
+        const at = () => ({zoom: +m.getZoom().toFixed(3), height: Math.round(m.getCenterElevation())}), out = {start: at()};
+        const ev = (type, x) => m.getCanvas().dispatchEvent(new PointerEvent(type, {bubbles: true, pointerId: 8, pointerType: 'mouse', button: type === 'pointermove' ? -1 : 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: 150}));
+        const back = new Promise(r => { m.once('webglcontextrestored', () => r(true)); setTimeout(r, 20000, false); });
+        m.once('webglcontextlost', () => { armed = false; });
+        ev('pointerdown', 200);
+        for (let x = 204; x <= 220; x += 4) { ev('pointermove', x); await wait(16); }
+        if (mode === 'main') m.getCanvas().getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
+        out.restored = await back;
+        for (let x = 224; x <= 240; x += 4) { ev('pointermove', x); await wait(16); }
+        out.drag = at();
+        await wait(300);
+        const idle = new Promise(r => { m.once('idle', () => r(true)); setTimeout(r, 15000, false); });
+        ev('pointerup', 240);
+        await idle; await wait(300);
+        out.end = at(); out.east = +m.getCenter().lng.toFixed(4) < 10;
+        m.remove(); el.remove(); mod.removeProtocol('t5321');
+        return out;
+    }, mode);
+    check(terrainName, terrainLost.restored && terrainLost.east && ['start', 'drag', 'end'].every(k => terrainLost[k].zoom === 12 && terrainLost[k].height === 3000), JSON.stringify(terrainLost));
+    }
+
     // A lost WebGL context during an `easeTo`, and a restart that takes longer than the time that is left (a loaded
     // machine): the camera still ends at the target, and not where the old engine stopped (#1757). The page is busy for
     // 1500 ms, which is longer than the 1000 ms of the ease: at the loss, or before the loss is seen (`loseContext()`

@@ -1220,6 +1220,14 @@ the style: the image "<image name>" did not load. Give an SVG document or the UR
 <problem>, so the map does not show it. Put the element into <map-jr> and give it a position, for example lng-lat="13.4,52.52".
 ```
 
+## E65321
+
+`Warning` `Main API` `Development build only`
+
+```text
+moveTo(): "easing" is <easing>, which is not a curve, so the camera moves with the default one. Write 'linear', 'ease' or 'ease-out', or a function from the time (0 to 1) to the progress (0 to 1).
+```
+
 ## E95321
 
 `Error` `Both entries`

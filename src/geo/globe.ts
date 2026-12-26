@@ -8,7 +8,7 @@
  * the horizon hides the far side, and between zoom 11 and 12 the position mixes with the Mercator position in clip
  * space. The code is new.
  */
-import {EXTENT, TILE_SIZE, clamp, keepSize as sizeZoom, latFromMerc, lngFromMerc, mercX, mercY, type TileID, Transform} from './geo.ts';
+import {EXTENT, TILE_SIZE, clamp, keepSize as sizeZoom, latFromMerc, lngFromMerc, lodZoom, mercX, mercY, type TileID, Transform} from './geo.ts';
 // (Types only: the page loads this file for the camera, and an import of gl.ts or expr.ts would load the engine with it, #4839.)
 import type {HaloStyle, Scene} from '../engine/gl.ts';
 
@@ -204,9 +204,34 @@ export function toMerc(tr: Transform, px: number, py: number, metres = tr.ground
 
 /** Screen pixels to the position on the globe there, with the latitude up to ±90° (as MapLibre's unprojectScreenPoint). */
 export function toLngLat(tr: Transform, px: number, py: number, metres = tr.ground): [number, number] {
-    const p = surface(tr, px, py, 1 + metres / 6371008.8);
+    const p = surface(tr, px, py, 1 + metres / 6371008.8), at: [number, number] = [Math.atan2(p[0], p[2]) / RAD, Math.asin(clamp(p[1], -1, 1)) / RAD];
     // (A globe has one world: the longitude is between -180 and 180, as in MapLibre GL JS.)
-    return [Math.atan2(p[0], p[2]) / RAD, Math.asin(clamp(p[1], -1, 1)) / RAD];
+    return tr.globeness < 1 ? unmix(tr, px, py, metres, at) : at;
+}
+
+/**
+ * The position under a screen point while the map mixes the globe with Mercator. `toScreen` mixes the two places of a position, and a style
+ * can hold the mix over many zooms, where the place on the sphere (`start`) is far from the one that is drawn. Newton's method finds it,
+ * with a step halved until it brings the point nearer, as `place` of reproject.ts does. A point off the map gives a place at its edge.
+ */
+function unmix(tr: Transform, px: number, py: number, metres: number, start: [number, number]): [number, number] {
+    const t: Transform = Object.create(tr), cx = tr.mx, h = 1e-7;
+    t.heightAt = () => metres;
+    const off = (x: number, y: number) => { const s = t.mercToScreen(x, y); return [px - s[0], py - s[1]]; };
+    let x = mercX(start[0]), y = mercY(clamp(start[1], -85.051129, 85.051129));
+    x += Math.round(cx - x);
+    for (let i = 0; i < 30; i++) {
+        const e = off(x, y), l = Math.hypot(e[0], e[1]);
+        if (l < 1e-4) break;
+        const g = y > 0.5 ? -h : h, a = off(x + h, y), b = off(x, y + g), j00 = (e[0] - a[0]) / h, j10 = (e[1] - a[1]) / h, j01 = (e[0] - b[0]) / g, j11 = (e[1] - b[1]) / g, d = j00 * j11 - j01 * j10;
+        let dx = (e[0] * j11 - e[1] * j01) / d, dy = (e[1] * j00 - e[0] * j10) / d, k = 0;
+        for (; k < 12; k++, dx /= 2, dy /= 2) {
+            const u = clamp(x + dx, cx - 0.5, cx + 0.5), v = clamp(y + dy, 0, 1);
+            if (Math.hypot(...off(u, v)) < l) { x = u; y = v; break; }
+        }
+        if (k > 11) break;
+    }
+    return [(lngFromMerc(x) % 360 + 540) % 360 - 180, latFromMerc(y)];
 }
 
 /** Screen pixels to the point of the sphere of radius `r` there, scaled to the unit sphere, also past 85.05° (off the globe, the nearest point of the horizon). */
@@ -456,10 +481,17 @@ export function covering(tr: Transform, minzoom: number, maxzoom: number, tileSi
         // (A tile inside a lower one that is kept is not needed.)
         out = [...kept.values()].filter(t => { for (let d = 1; d <= t.z; d++) if (kept.has(`${t.z - d}/${t.x >> d}/${t.y >> d}`)) return false; return true; });
     }
+    // The zoom whose layers a tile has (`TileID.at`): that of the map, and from level 5 the zoom that MapLibre GL JS wants there, which
+    // falls with the distance from the camera (the distances on the flat map, with a turn around the world).
+    const cam = tr.cameraPosition(), d = tr.cameraDistance / tr.worldSize, zoomAt = level(exact) > 4 ? lodZoom([9.314, 3], tr.zoom, d * Math.cos(tr.pitch * RAD), d, tr.fov) : null;
+    const shownAt = (t: TileID) => {
+        const n = 2 ** t.z, away = (v: number, c: number) => Math.max(0, Math.abs(v) - c), dx = cam[0] - (t.x + 0.5) / n;
+        return zoomAt ? Math.min(tr.zoom, zoomAt(Math.max(away(dx - Math.round(dx), 0.5 / n), away(cam[1] - (t.y + 0.5) / n, 0.5 / n)))) : tr.zoom;
+    };
     // (In the change to Mercator a tile is on the copy of the world nearest to the center, because the shader mixes in its
     // place on the flat map: next to the antimeridian the tiles of the other side were a world away, #5306.)
     const copy = (t: TileID) => tr.globeness < 1 ? Math.round(tr.mx - (t.x + 0.5) / 2 ** t.z) : 0;
-    return out.sort((a, b) => a.near - b.near).slice(0, cap).map(({near: _, want: __, ...t}) => ({...t, w: copy(t)}));
+    return out.sort((a, b) => a.near - b.near).slice(0, cap).map(({near: _, want: __, ...t}) => ({...t, w: copy(t), at: shownAt(t)}));
 }
 
 /**
@@ -557,7 +589,9 @@ vec4 toClip3D(vec2 t, float h) {
   vec4 g = u_globe * vec4(lifted(lastOffset = toOffset(t), h), 1.0);
   g.z = g.w - u_globeAt.w;
   if (u_globeness >= 1.0) return g;
+  // (The same depth in the change to Mercator, not a mix with that of u_matrix: a '3d' custom layer gets it from nearZ and farZ, #5391.)
   vec4 r = mix(u_matrix * vec4(unpole(t), h, 1.0), g, u_globeness);
+  r.z = r.w - u_globeAt.w;
   // The cap of 3D terrain at a pole shows only in the last 2 percent of the change to the globe, as in mixClip.
   if (isPole(t) && u_globeness < 0.98) r.z = 2.0 * r.w;
   return r;

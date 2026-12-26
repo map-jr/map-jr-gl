@@ -148,7 +148,7 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
             boxes.set(key, group);
         }
         for (const {box, pad, move, sets, exact} of boxes.values()) {
-            const asked = new Set<string>(), tiles = tilesUnderBox(this.tr, box, src.minzoom, src.maxzoom, pad);
+            const asked = new Set<string>(), tiles = tilesUnderBox(this.tr, box, src, pad, exact, this.lod[name]);
             for (const t of tiles) asked.add(`${t.z}/${t.x}/${t.y}`);
             // (A label can belong to a tile of another zoom than the tiles under the rectangle, as on a tilted map or on the globe.
             // The features of that tile that the label names are asked from it, with a rectangle that touches nothing.)
@@ -161,7 +161,7 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
                 }));
             }
             for (const t of tiles) jobs.push(askTile.call(this, src, {
-                source: name, proj: this.tr.proj.c ? 'world' : this.tr.proj.name, z: t.z, zoom: Math.max(t.z, Math.floor(this.tr.zoom)), x: t.x, y: t.y, px: 0, py: 0, radius: 0, box: shiftBox(t.box, move, t.scale), geometry: c.geometry || exact,
+                source: name, proj: this.tr.proj.c ? 'world' : this.tr.proj.name, z: t.z, zoom: t.z < src.maxzoom ? t.z : Math.max(t.z, Math.floor(this.tr.zoom)), x: t.x, y: t.y, px: 0, py: 0, radius: 0, box: shiftBox(t.box, move, t.scale), geometry: c.geometry || exact,
                 sets: sets.map(s => ({at: wants.get(s.layer)?.get(`${t.z}/${t.x}/${t.y}`) ?? (wants.has(s.layer) ? [] : undefined), layer: s.layer, sourceLayer: s.sourceLayer, filter: s.filter, also: s.also, radius: s.radius * t.scale, ring: s.ring, kind: s.kind, size: s.size && (s.radius || s.size.scale) ? {...s.size, scale: t.scale * (s.size.scale ?? 1)} : undefined})),
             }));
         }
@@ -196,7 +196,7 @@ function buildings(this: any, src: SourceInfo, c: Extract<Command, {type: 'query
         return {s, height, base, built: height.dd || base.dd || roofShape.dd || roofShape.eval(zoom) !== 'flat', ground: groundBehind(tr, c.box, s)};
     });
     for (const t of tr.tileCover(src.minzoom, src.maxzoom, src.tileSize, false, this.lod[source]) as TileID[]) {
-        const band = this.tiles.get(`${source}|${t.key}`)?.band ?? this.buildZoom(source, t), at = (a: typeof asked[number]) => a.built ? band : zoom;
+        const band = (this.tiles.get(`${source}|${t.key}`)?.band ?? this.buildZoom(source, t)) % 64, at = (a: typeof asked[number]) => a.built ? band : zoom;
         // (The tiles get the present value of a height in a transition, which they do not know.)
         const q = inTile(asked, t, a => ({a: a.height.dd ? a.s.size!.a : a.height.eval(at(a)), b: a.base.dd ? a.s.size!.b : a.base.eval(at(a)), zoom: at(a)}));
         if (q) jobs.push(askTile.call(this, src, {

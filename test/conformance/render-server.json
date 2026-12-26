@@ -319,7 +319,7 @@
 "geojson/inline-feature": 0,
 "geojson/inline-invalid": 0,
 "geojson/inline-linestring-circle": 3.6,
-"geojson/inline-linestring-fill": 11.6,
+"geojson/inline-linestring-fill": 3.3,
 "geojson/inline-linestring-line": 0.1,
 "geojson/inline-linestring-symbol": 0,
 "geojson/inline-malformed": 0,

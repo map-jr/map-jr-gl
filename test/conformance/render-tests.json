@@ -1033,7 +1033,7 @@
 "projection/globe/zoom-transition": "match",
 "projection/identity/bounds": "match",
 "projection/identity/geojson": "match",
-"projection/identity/hillshade": "near",
+"projection/identity/hillshade": "match",
 "projection/identity/image": "match",
 "projection/identity/tiles": "match",
 "projection/mercator/raster-planet": "match",

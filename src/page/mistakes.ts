@@ -7,7 +7,7 @@ import type {FeatureOptions, MapDescription, MapInstance, SourceOptions} from '.
 import type {Given} from './unset.ts';
 import {badSelector, isStylePair, templateSlots} from '../style/markers.ts';
 import {maplibreMembers} from './maplibre-members.ts';
-import {SPEC} from '../style/style.ts';
+import {EASINGS, SPEC} from '../style/style.ts';
 import {parseColor} from '../style/expr.ts';
 import {layerTypes, layoutExpressions, layoutNames, layoutValues, operators, paintExpressions, paintValues, sourceValues} from '../style/style-spec-values.ts';
 import {expressionErrors} from '../style/expr-check.ts';
@@ -104,6 +104,7 @@ texts[25321] = (attribute, right) => `<map-jr>: the element has no attribute "${
 texts[35321] = (attribute, property) => `<map-jr>: the element has no attribute "${attribute}", so it has no effect. Set the property "${property}" of the element in a script.`;
 texts[45321] = (attribute, name) => `${attribute} cannot be read, so the element ignores it. ${({'lng-lat': 'Write the longitude and the latitude with a comma between them, for example lng-lat="13.4,52.52".', anchor: 'Write "center", "top", "bottom", "left", "right" or a corner such as "top-left".',
     offset: 'Write the distance to the right and down in pixels, for example offset="0,-10".', 'occluded-opacity': 'Write a number from 0 to 1.'} as Record<string, string>)[name]}`;
+texts[65321] = easing => `moveTo(): "easing" is ${easing}, which is not a curve, so the camera moves with the default one. Write 'linear', 'ease' or 'ease-out', or a function from the time (0 to 1) to the progress (0 to 1).`;
 texts[55321] = problem => `${problem}, so the map does not show it. Put the element into <map-jr> and give it a position, for example lng-lat="13.4,52.52".`;
 texts[1057] = (where, reason) => `${where}: ${reason} The map draws it, but MapLibre GL JS rejects the style. Write ["zoom"] only as the input of one ["step", ["zoom"], ...] or ["interpolate", ..., ["zoom"], ...] at the top of the expression (or as the result of a top-level "let", or as one argument of a top-level "coalesce"), and put the other parts in its outputs.`;
 texts[1195] = (control, custom) => custom
@@ -783,6 +784,7 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
     // (An error, the first description had no plugin: it goes to `onError`, or to the console.)
     else if (kind === 267) { if (!c.warned.has('267')) { c.warned.add('267'); map.fire('error', {error: new Error(mistake(267))}); } }
     else if (kind === 1147) { for (const k of ['padding', 'maxZoom']) if (k in b) warn(a === 'follow()' ? 21147 : 1147, a, k); }
+    else if (kind === 65321) { if (typeof a !== 'function' && !Object.hasOwn(EASINGS, a as string)) warn(65321, JSON.stringify(a)); }
     else if (kind === 4114) { if (b !== undefined && typeof b !== 'boolean' && !(typeof b === 'number' && b >= 0)) warn(4114, a, JSON.stringify(b)); }
     else {
         // (A layer of the description takes the place of the layer of the style with its id, #5367. `styleLayers` keeps the replaced ones: `before` can name them by type.)

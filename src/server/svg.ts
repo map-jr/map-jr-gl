@@ -2,7 +2,7 @@ import {type TileID, EXTENT, apply} from '../geo/geo.ts';
 import {skyHorizon} from '../geo/sky-horizon.ts';
 import {type EngineTransform as Transform, tileProjector} from '../geo/engine-transform.ts';
 import {screenTranslate, type CompiledLayer} from '../style/style.ts';
-import {type Batch, type Geom, type TileImage, type TileIR, LINE_CAPS, LINE_JOINS} from '../tiles/tile.ts';
+import {type Batch, type Geom, type TileImage, type TileIR, LINE_CAPS, LINE_JOINS, earcut, eachPolygon} from '../tiles/tile.ts';
 import type {Light, Sprite} from '../style/style.ts';
 import type {Sky} from '../style/resolve.ts';
 import type {Placed, RenderItem} from '../labels/placement.ts';
@@ -62,6 +62,25 @@ function pathData(b: Batch, f: number, close: boolean, box: number[], u: number,
         if (s) G?.(pts);
     }
     return d;
+}
+
+/**
+ * The rings to fill for the feature `f`, a line in a fill layer, as a geometry of one feature. The map fills a line with the triangles
+ * of earcut, which are its area while the line does not cross itself. A line that crosses itself gets other triangles than the area
+ * that SVG fills, so its rings are the triangles (#5252).
+ */
+function lineArea(b: Batch, f: number): Geom {
+    const {coords, half} = b.geom, out: number[] = [], ends: number[] = [];
+    const add = (p: ArrayLike<number>, at: number[]) => { for (const i of at) out.push(p[i * 2], p[i * 2 + 1]); ends.push(out.length / 2); };
+    const area = (p: ArrayLike<number>, at: number[]) => at.reduce((t, i, k) => { const j = at[(k + 1) % at.length]; return t + p[i * 2] * p[j * 2 + 1] - p[j * 2] * p[i * 2 + 1]; }, 0);
+    eachPolygon(b.geom, f, (p0, p1, holes) => {
+        const p = coords.subarray(p0 * 2, p1 * 2), tris = earcut(p, holes), three: number[][] = [], bounds = [0, ...holes, p1 - p0];
+        for (let i = 0; i < tris.length; i += 3) three.push(tris.slice(i, i + 3));
+        const rings = bounds.slice(1).map((end, i) => Array.from({length: end - bounds[i]}, (_, k) => bounds[i] + k));
+        const whole = Math.abs(rings.reduce((t, q) => t + area(p, q), 0)), cut = three.reduce((t, q) => t + Math.abs(area(p, q)), 0);
+        for (const q of Math.abs(whole - cut) > 1e-6 * cut ? three : rings) add(p, q);
+    });
+    return {coords: new (coords.constructor as new (a: number[]) => Int16Array | Float32Array)(out), half, ringEnds: new Uint32Array(ends), featEnds: new Uint32Array([ends.length])};
 }
 
 /** The path data of one ring (tile units), as `pathData` describes it. */
@@ -1534,8 +1553,11 @@ export function svgParts(s: SVGScene): SVGParts {
                 for (let f = 0; f < n; f++) {
                     const pf = pfs?.[b.pi ? b.pi[f] : 0];
                     // (A line of a fill-extrusion layer has walls and no roof, and the picture has no walls.)
-                    if (pfs && !pf || fill && b.closed?.[f]) continue;
-                    const [col, a] = pf ? [pf, (b.opacity ? b.opacity[f] / 255 : 1) * opacity] : styleOf(f), w = fill ? 0 : b.width ? mix(b.width[f], b.width1?.[f], tw) : p.width.eval(zoom), outline = fill ? outlineOf(f) : '';
+                    const lined = fill && !!b.closed?.[f];
+                    if (pfs && !pf || lined && L.type !== 'fill') continue;
+                    const [col, a] = pf ? [pf, (b.opacity ? b.opacity[f] / 255 : 1) * opacity] : styleOf(f), w = fill ? 0 : b.width ? mix(b.width[f], b.width1?.[f], tw) : p.width.eval(zoom), edge = fill ? outlineOf(f) : '';
+                    // (The map draws the edges of a fill a pixel wide in its color, which is all that shows of a line without an area.)
+                    const outline = edge || (lined && !pf && b.antialias !== false && a > 0 ? ` stroke="${col}" stroke-width="1"${alpha('stroke-opacity', a)}` : '');
                     if (fill ? a <= 0 && !outline : a <= 0 && !L.ramp || w <= 0) continue;
                     // A line-cap of each feature goes on the path of the feature, and a cap of the layer on its group. The
                     // dashes of a line with a cap of each feature are butt dashes, as in the map (`u_cap` of gl.ts).
@@ -1615,7 +1637,8 @@ export function svgParts(s: SVGScene): SVGParts {
                     one(num(a));
                     // (Where `cut` cuts the rings of the tile in strips or at the edge of the world, the outline is a path of its own
                     // along the rings as they are, so that it is not drawn along the cuts or on to the pole (#3366).)
-                    const apart = !!outline && !!P && splits(tr, it.id);
+                    // (And where the rings are not the line itself, as `lineArea` says.)
+                    const apart = !!outline && (lined || !!P && splits(tr, it.id));
                     // A translucent line of several pieces is a group with its opacity, so that the pieces, which overlap where
                     // they meet, are not darker there. Its caps of each feature go on the group.
                     const lc = (b.caps && !dash ? linecap(fc, dash) : '') + lj, grp = !!pieces && !single && pieces.length > 1 && a < 1 && !gapOf(f);
@@ -1626,7 +1649,7 @@ export function svgParts(s: SVGScene): SVGParts {
                         const cap = dash && fc === 'square' ? {half: wt / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: '', o: sh} : undefined;
                         // (A solid line without an offset is joined to the lines of its look below: `joins`. The ring of a polygon has no loose end.)
                         const d = turn <= 1 && !fill && !dash && !off && !grp && !b.closed?.[f] && (!pieces || single) ? (gather(key, f), '')
-                            : pieces && !single ? pathData({...b, geom, closed: b.closed?.slice(f, f + 1), joins: b.joins?.slice(f, f + 1)}, 0, fill, box, pu, minSize, tol, cap, off, P) : pathData(b, f, fill, box, pu, minSize, tol, cap, off, P);
+                            : pieces && !single ? pathData({...b, geom, closed: b.closed?.slice(f, f + 1), joins: b.joins?.slice(f, f + 1)}, 0, fill, box, pu, minSize, tol, cap, off, P) : lined ? pathData({...b, geom: lineArea(b, f)}, 0, true, box, pu, minSize, tol, cap, off, P) : pathData(b, f, fill, box, pu, minSize, tol, cap, off, P);
                         const add = (k: string, d: string) => { if (!d) return; if (grp) fg += `<path ${k} vector-effect="non-scaling-stroke" d="${d}"/>`; else groups.set(k, (groups.get(k) ?? '') + d); };
                         add(key, d);
                         if (cap?.e) { add(sk(col, grp ? 1 : a), cap.e); lineKeys.add('cap'); }
@@ -1635,7 +1658,7 @@ export function svgParts(s: SVGScene): SVGParts {
                     }
                     if (fg) groups.set('\0' + f, `<g${alpha('opacity', a)}${lc}>${fg}</g>`);
                     // (The outline after the fill, so that it is drawn over it. A ring is an open line there, closed by its first point.)
-                    const o = apart ? pathData(b, f, false, box, pu, minSize, tol, undefined, off, pts => cut(tr, it.id, [...pts, pts[0], pts[1]], false, undefined, hide)) : '', ok = `fill="none"${outline}`;
+                    const o = apart ? pathData(b, f, false, box, pu, minSize, tol, undefined, off, pts => { const line = pts.length > 4 ? [...pts, pts[0], pts[1]] : pts; return tilt ? cut(tr, it.id, line, false, undefined, hide) : [line]; }) : '', ok = `fill="none"${outline}`;
                     if (o) groups.set(ok, (groups.get(ok) ?? '') + o);
                 }
                 // (A look whose lines are all off the screen or under `minSize` writes nothing, as without the joins.)

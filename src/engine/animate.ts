@@ -10,7 +10,7 @@
 import {EXTENT, GEOJSON_LAYER, latFromMerc, lngFromMerc, mercX, mercY, type Proj} from '../geo/geo.ts';
 import {type EngineTransform as Transform} from '../geo/engine-transform.ts';
 import {compileProp, warnOnce, type Feature, type Prop} from '../style/expr.ts';
-import {SPEC, blend, ease, mapTranslate, type CompiledLayer, type LayerAnimation} from '../style/style.ts';
+import {SPEC, EASINGS, blend, mapTranslate, type CompiledLayer, type LayerAnimation} from '../style/style.ts';
 import {FULL_CLIP, liftOf, placeLabels, CollisionGrid, type Placed, type RenderItem} from '../labels/placement.ts';
 import {symbolSrc} from '../labels/symbol-src.ts';
 import {buildTile, toGL, type LabelSrc} from '../tiles/tile.ts';
@@ -238,7 +238,6 @@ export function liveFrame(this: any, clockAt: number, tr: Transform, items?: Map
     return [live, playing];
 }
 
-const EASINGS = {linear: (t: number) => t, ease, 'ease-out': (t: number) => 1 - (1 - t) ** 3};
 /**
  * Puts the values of `a` into the layer. `start` is the time of the first pass, and `clock` gives the time of the frame
  * that is drawn. `live`: the engine draws the features of the layer one by one (see `setLive`), and a value can then be

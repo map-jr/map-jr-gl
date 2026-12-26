@@ -55,6 +55,24 @@ test('globe: unproject inverts project, and a point off the globe gives a point 
     assert.ok(!globe.hidden(small, mx, my, 1e-6));
 });
 
+test('globe: unproject inverts project while the globe is mixed with Mercator', () => {
+    for (const [stops, zooms] of [[[0, 0, 30, 1], [0.5, 1.2, 3, 8, 15]], [[11, 1, 12, 0], [11.2, 11.5, 11.9]], [[0, 1, 10, 0], [5, 8]]] as [number[], number[]][]) for (const zoom of zooms) for (const center of [[10, 20], [170, 60]] as [number, number][]) for (const pitch of [0, 50]) {
+        const tr = make(center, zoom, 30, pitch, stops), where = `${stops} ${zoom} ${center} ${pitch}`;
+        assert.ok(tr.globeness > 0 && tr.globeness < 1, where);
+        let n = 0;
+        for (let i = -8; i <= 8; i++) for (let j = -8; j <= 8; j++) {
+            const mx = tr.mx + i / 8 * Math.min(0.45, 0.8 / 2 ** zoom), my = tr.my + j / 8 * Math.min(0.45, 0.8 / 2 ** zoom);
+            if (my < 0.02 || my > 0.98) continue;
+            const [x, y] = tr.mercToScreen(mx, my);
+            if (x < 0 || y < 0 || x > 800 || y > 600) continue;
+            const at = tr.screenToMerc(x, y), [px, py] = tr.mercToScreen(at[0] + Math.round(tr.mx - at[0]), at[1]);
+            assert.ok(Math.hypot(px - x, py - y) < 0.01, `${where}: ${x},${y} gives ${px},${py}`);
+            n++;
+        }
+        assert.ok(n > 20, `${where}: ${n} places in view`);
+    }
+});
+
 test('globe: unproject gives a latitude past 85.05° on a polar cap, and project goes back to the point (#703)', () => {
     const tr = make([0, 80], 2);
     const [lng, lat] = tr.unproject(400, 100), [x, y] = tr.project(lng, lat);
@@ -284,7 +302,7 @@ test('globe: a pan without a pointer (a fling) moves the centre along the latitu
     const [lng, lat] = tr.panned(300, 0);
     assert.ok(lng > 10 && Math.abs(lat - 45) < 1e-9, `${lng},${lat}`);
     const flat = make([10, 45], 13, 30, 0, [11, 1, 12, 0]);
-    assert.deepEqual(flat.panned(120, -40), flat.unprojectFlat(flat.cx + 120, flat.cy - 40));
+    assert.deepEqual(flat.panned(120, -40), flat.unproject(flat.cx + 120, flat.cy - 40));
 });
 
 test('globe: a drag turns the globe as MapLibre GL JS 6.17 does (numbers measured with MapLibre on the same views)', () => {

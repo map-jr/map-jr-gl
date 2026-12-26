@@ -28,7 +28,7 @@ export type Mat = [number, number, number, number, number, number];
  */
 export type LngLatLike = readonly number[] | {lng: number; lat: number} | {lon: number; lat: number};
 
-export interface TileID { z: number; x: number; y: number; w: number; key: string }
+export interface TileID { z: number; x: number; y: number; w: number; key: string; /** On the globe: the zoom of the view that draws the tile itself (see `covering` in globe.ts), whose tiles can be of a lower level. */ at?: number }
 /** The order of MapLibre GL JS for the tiles of a source in which symbols are placed and drawn: the deepest level first, then world copy, x and y (#2511). */
 export const tileOrder = (a: {id: TileID; tile: {z?: number}}, b: typeof a) => (b.tile.z ?? b.id.z) - (a.tile.z ?? a.id.z) || a.id.w - b.id.w || a.id.x - b.id.x || a.id.y - b.id.y;
 
@@ -585,9 +585,10 @@ export class Transform {
     /**
      * Screen pixels to the mercator position on the ground under them (`z` pixels above the height of the map center).
      * With `exact`, the point is where the view ray meets that plane, as in MapLibre GL JS: above the horizon it is
-     * behind the camera. Without it, the point is kept on the ground in view (see below), for the tile cover and the bounds.
+     * behind the camera. Without it, the point is kept on the ground in view (see below), for the tile cover and the bounds:
+     * at most `top` pixels above the map center (up to the horizon, if left out).
      */
-    screenToMerc(px: number, py: number, z = this.flatZ, exact = false): [number, number] {
+    screenToMerc(px: number, py: number, z = this.flatZ, exact = false, top?: number): [number, number] {
         if (this.globeness) return this.globe!.toMerc(this, px, py, this.elevation + z / this.pixelsPerMetre);
         // `exact` takes the plane itself, as MapLibre GL JS does: near a pitch of 90 a plane moved by `apart` gives
         // another point (#1907). A camera in the plane sees it as a line, and a ray along it gives the camera.
@@ -595,11 +596,12 @@ export class Transform {
         const ws = this.worldSize, a = this.angle, cos = Math.cos(a), sin = Math.sin(a), p = this.pitch * Math.PI / 180, d = this.cameraDistance;
         let sx = px - this.cx, ry0 = py - this.cy;
         if (this.roll) [sx, ry0] = this.rolled(sx, ry0, true);
-        const cp = Math.cos(p), sp = Math.sin(p), floor = d * Math.min(0.02, 0.1 * Math.abs(cp)), under = this.underside(z);
+        const cp = Math.cos(p), sp = Math.sin(p), floor = Math.min(d * Math.min(0.02, 0.1 * Math.abs(cp)), top ? cp * d - top * sp : Infinity), under = this.underside(z);
         // Invert the perspective for a point on that plane. Above the horizon there is no ground: a point there is taken
         // on the horizon, and the floor keeps planes above the map center (with 3D terrain) below their own horizon.
+        // (`top` lowers that floor to its own line: the far plane can be more than 50 times the camera distance away.)
         // A camera below the plane sees it above the line of `underside`, and a point below that line is taken on it.
-        const sy = exact ? ry0 : under !== null ? Math.min(ry0, under) : Math.max(ry0, -this.horizon());
+        const sy = exact ? ry0 : under !== null ? Math.min(ry0, under) : Math.max(ry0, -(top ?? this.horizon()));
         const denom = exact ? cp * d + sy * sp || 1e-9 : under !== null ? Math.min(cp * d + sy * sp, -floor) : Math.max(cp * d + sy * sp, floor);
         const along = exact && Math.abs(denom) < 1e-9 * d && Math.abs(cp * d - z) < 1e-9 * d;
         const ry = along ? d * sp : (sy * (d - z * cp) + d * z * sp) / denom, rx = along ? 0 : sx * (d - ry * sp - z * cp) / d;
@@ -732,17 +734,21 @@ export class Transform {
         // behind the bottom edge whose buildings rise into view stay (MapLibre GL JS's getElevationForTileCulling; #2719).
         const near = clamp((15 - 89.25 + this.pitch + this.fov * 90 / Math.PI) / 15, 0, 1);
         if (!this.groundRange && near && below) planes.push(Math.min(cam, near * 500 * ppm));
-        return planes.map(z => this.screenArea(z).map(([x, y]) => this.screenToMerc(x, y, z)));
+        // (The ground itself, the first plane, needs tiles as far as it is drawn, or the background shows between the tiles and the sky, #5475.)
+        return planes.map((z, i) => { const top = i || this.groundRange ? undefined : this.groundTop?.(); return this.screenArea(z, top).map(([x, y]) => this.screenToMerc(x, y, z, false, top)); });
     }
+
+    /** Where the engine ends flat ground (`EngineTransform`). The page has no such method, and its cover ends at the horizon. */
+    groundTop?(): number;
 
     /**
      * The corners of the screen. With a roll, the horizon (or the line of `underside` for the plane `z`) crosses the
      * screen at a slant: the area is then the screen less the part beyond that line, with up to five corners.
      */
-    private screenArea(z: number): number[][] {
+    private screenArea(z: number, top = this.horizon()): number[][] {
         const c = [[0, 0], [this.width, 0], [this.width, this.height], [0, this.height]];
         if (!this.roll) return c;
-        const under = this.underside(z), lim = under ?? -this.horizon(), s = under === null ? 1 : -1, out: number[][] = [];
+        const under = this.underside(z), lim = under ?? -top, s = under === null ? 1 : -1, out: number[][] = [];
         const u = c.map(([x, y]) => this.rolled(x - this.cx, y - this.cy, true));
         u.forEach((a, i) => {
             const b = u[(i + 1) % 4], fa = s * (a[1] - lim), fb = s * (b[1] - lim);

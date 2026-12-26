@@ -51,6 +51,128 @@ export default async function globe({page, mode, workerCan}) {
         check(`[${mode}] the globe: a layer without minzoom or maxzoom is drawn at zoom -3 and 24.5 (#5204)`,
             JSON.stringify(r) === '[[true,1,1],[true,1,1],[false,0,0],[true,1,1],[false,0,0]]', JSON.stringify(r));
     }
+    // #5393: the globe draws tiles of a lower level than the zoom of the map (level 1 at zoom 2 to 3). They also have the
+    // symbol layers that start between the two: at each zoom the layer of minzoom 2 has the labels of the layer of minzoom 1,
+    // in the first view and after a zoom in. The source `high` also has a building height that reads the zoom and a property, for
+    // which its tiles are built at each zoom (#5259). (Labels that go through the placement: a query finds those that are drawn.)
+    {
+        const got = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const features = [];
+            for (let lng = -175; lng < 180; lng += 10) for (let lat = -75; lat <= 75; lat += 10) features.push({type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [lng, lat]}});
+            const layer = (id, source, more) => ({id, source, type: 'symbol', layout: {'icon-image': 'dot'}, ...more});
+            const out = {};
+            for (const lat of [0, 52]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:400px;z-index:50'}));
+                const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, lat], zoom: 1.5, style: {version: 8, projection: {type: 'globe'},
+                    sources: Object.fromEntries(['one', 'two', 'short', 'high'].map(id => [id, {type: 'geojson', data: {type: 'FeatureCollection', features}}])),
+                    layers: [layer('one', 'one', {minzoom: 1}), layer('two', 'two', {minzoom: 2}), layer('short', 'short', {minzoom: 2, maxzoom: 2.3}), layer('high', 'high', {minzoom: 2}),
+                        {id: 'tall', type: 'fill-extrusion', source: 'high', paint: {'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 1, 0, 5, ['to-number', ['get', 'h']]]}}]}});
+                m.addImage('dot', {width: 2, height: 2, data: new Uint8Array(16).fill(255)});
+                const idle = () => new Promise(r => { m.once('idle', () => r(true)); m.triggerRepaint(); setTimeout(() => r(false), 20000); });
+                // (The placement leaves out what overlaps, so that each layer is counted alone.)
+                const count = async (id, zoom) => {
+                    for (const l of ['one', 'two', 'short', 'high']) m.setLayoutProperty(l, 'visibility', l === id ? 'visible' : 'none');
+                    m.jumpTo({zoom});
+                    let n = -1;
+                    for (let i = 0; i < 40; i++) { if (!await idle()) return 'no idle'; const now = (await m.queryRenderedFeatures({layers: [id]})).length; if (now === n && now) break; n = now; if (i > 6 && !n) break; await new Promise(r => setTimeout(r, 100)); }
+                    return n;
+                };
+                await idle();
+                for (const zoom of [2.05, 2.5, 3]) out[`${lat} ${zoom}`] = [await count('one', zoom), await count('two', zoom), await count('short', zoom), await count('high', zoom)];
+                m.remove(); el.remove();
+            }
+            return out;
+        }, mode);
+        check(`[${mode}] the globe: a symbol layer of minzoom 2 has its labels at zoom 2.05, 2.5 and 3, at latitude 0 and 52, and none past its maxzoom (#5393)`,
+            Object.entries(got).every(([at, [one, two, short, high]]) => one > 5 && two === one && high === one && short === (at.endsWith('2.05') ? one : 0)), JSON.stringify(got));
+    }
+    // #5471: the same for circle, line and fill layers of minzoom 2: they cover the pixels that they cover in MapLibre GL JS,
+    // and a query finds a feature where it is drawn and nothing between the features. (Not near the horizon, where a query is less exact.)
+    {
+        const got = {};
+        for (const [lat, zoom] of [[0, 2.05], [0, 3], [52, 2.5]]) for (const lib of ['ml', 'jr']) {
+            await page.evaluate(async ({lib, lat, zoom, mode}) => {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const places = [], shape = {circle: (x, y) => ({type: 'Point', coordinates: [x, y]}), line: (x, y) => ({type: 'LineString', coordinates: [[x - 2, y], [x + 2, y]]}),
+                    fill: (x, y) => ({type: 'Polygon', coordinates: [[[x - 2, y - 2], [x + 2, y - 2], [x + 2, y + 2], [x - 2, y + 2], [x - 2, y - 2]]]})};
+                for (let x = -175; x < 180; x += 10) for (let y = -75; y <= 75; y += 10) places.push([x, y]);
+                const paint = {circle: {'circle-radius': 4, 'circle-color': '#f00'}, line: {'line-width': 4, 'line-color': '#f00'}, fill: {'fill-color': '#f00'}};
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:400px;z-index:50;background:#fff'}));
+                const m = new mod.Map({container: el, ...lib === 'jr' && {renderer: mode}, attributionControl: false, center: [0, lat], zoom, style: {version: 8, projection: {type: 'globe'},
+                    sources: Object.fromEntries(Object.keys(shape).map(type => [type, {type: 'geojson', data: {type: 'FeatureCollection', features: places.map(([x, y]) => ({type: 'Feature', properties: {at: x + ',' + y}, geometry: shape[type](x, y)}))}}])),
+                    layers: Object.keys(shape).map(type => ({id: type, type, source: type, minzoom: 2, layout: {visibility: 'none'}, paint: paint[type]}))}});
+                window.low5471 = {m, el, places, lat, show: async type => {
+                    for (const t in shape) m.setLayoutProperty(t, 'visibility', t === type ? 'visible' : 'none');
+                    await new Promise(r => { m.once('idle', r); m.triggerRepaint(); setTimeout(r, 20000); });
+                }};
+                await new Promise(r => { m.once('load', r); setTimeout(r, 20000); });
+            }, {lib, lat, zoom, mode});
+            for (const type of ['circle', 'line', 'fill']) {
+                const key = `${type} ${lat} ${zoom}`, want = got[key]?.ml;
+                await page.evaluate(type => window.low5471.show(type), type);
+                // (The frame can reach the screen after `idle`: the count is read until it is there and is the same twice, for up to 10 s.)
+                let red = -1;
+                for (let i = 0; i < 40; i++) {
+                    const {data: d} = PNG.sync.read(await page.screenshot({clip: {x: 0, y: 0, width: 500, height: 400}}));
+                    let n = 0; for (let k = 0; k < d.length; k += 4) if (d[k] > 200 && d[k + 1] < 130) n++;
+                    if (n && n === red && (want === undefined || Math.abs(n / want - 1) < 0.03)) break;
+                    red = n;
+                    await page.waitForTimeout(250);
+                }
+                (got[key] ??= {})[lib] = red;
+                if (lib === 'jr') Object.assign(got[key], await page.evaluate(async type => {
+                    const {m, places, lat} = window.low5471, rad = Math.PI / 180, r = {found: 0, of: 0, between: 0};
+                    for (const [x, y] of places) {
+                        if (Math.sin(lat * rad) * Math.sin(y * rad) + Math.cos(lat * rad) * Math.cos(y * rad) * Math.cos(x * rad) < 0.5) continue;
+                        const at = async (lng, lat) => { const p = m.project([lng, lat]); return p.x < 5 || p.y < 5 || p.x > 495 || p.y > 395 ? null : (await m.queryRenderedFeatures([p.x, p.y], {layers: [type]})).map(f => f.properties.at); };
+                        const here = await at(x, y), gap = await at(x + 5, y + 5);
+                        if (here) { r.of++; if (here.length === 1 && here[0] === x + ',' + y) r.found++; }
+                        r.between += gap?.length ?? 0;
+                    }
+                    return r;
+                }, type));
+            }
+            await page.evaluate(() => { window.low5471.m.remove(); window.low5471.el.remove(); delete window.low5471; });
+        }
+        check(`[${mode}] the globe: circle, line and fill layers of minzoom 2 are drawn at zoom 2.05, 2.5 and 3 as in MapLibre GL JS, and a query finds what is drawn (#5471)`,
+            Object.values(got).every(r => r.ml > 500 && Math.abs(r.jr / r.ml - 1) < 0.03 && r.of > 10 && r.found === r.of && !r.between), JSON.stringify(got));
+    }
+    // On a tilted globe, ground far from the camera has only the layers of the lower zoom that it is drawn at, as in MapLibre GL JS
+    // (from zoom 5): a symbol layer of minzoom 5 or 6 shows its labels on the near ground. The source `high` also has a building
+    // height that reads the zoom and a property (#5259).
+    {
+        const got = {};
+        for (const [lat, zoom, pitch] of [[52, 5.2, 60], [0, 6, 60], [52, 5.2, 0]]) got[`${lat} ${zoom} ${pitch}`] = await page.evaluate(async ({lat, zoom, pitch, mode}) => {
+            const features = [], step = 80 / 2 ** Math.floor(zoom), counts = {};
+            for (let x = -60 + step / 2; x < 60; x += step) for (let y = -80; y <= 80; y += step) features.push({type: 'Feature', properties: {at: x + ',' + y}, geometry: {type: 'Point', coordinates: [x, y]}});
+            for (const lib of ['ml', 'plain', 'high']) {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:700px;height:500px;z-index:50'}));
+                const m = new mod.Map({container: el, ...lib !== 'ml' && {renderer: mode}, attributionControl: false, center: [0, lat], zoom, pitch, style: {version: 8, projection: {type: 'globe'},
+                    sources: {s: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
+                    layers: lib === 'high' ? [{id: 'tall', type: 'fill-extrusion', source: 's', paint: {'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 1, 0, 9, ['to-number', ['get', 'h']]]}}] : []}});
+                await new Promise(r => { m.once('load', r); setTimeout(r, 20000); });
+                m.addImage('dot', {width: 3, height: 3, data: new Uint8Array(36).fill(255)});
+                m.addLayer({id: 'l', type: 'symbol', source: 's', minzoom: Math.floor(zoom), layout: {'icon-image': 'dot', 'icon-padding': 0}});
+                let n = -1;
+                for (let i = 0; i < 40; i++) {
+                    await new Promise(r => { m.once('idle', r); m.triggerRepaint(); setTimeout(r, 20000); });
+                    const now = new Set((await m.queryRenderedFeatures({layers: ['l']})).map(f => f.properties.at)).size;
+                    if (now && now === n) break;
+                    n = now;
+                    await new Promise(r => setTimeout(r, 200));
+                }
+                counts[lib] = n;
+                m.remove(); el.remove();
+            }
+            return counts;
+        }, {lat, zoom, pitch, mode});
+        check(`[${mode}] the globe: at pitch 60 a symbol layer of minzoom 5 or 6 shows as many labels as in MapLibre GL JS, and not those of the far ground (#5393)`,
+            Object.values(got).every(c => c.ml > 5 && Math.abs(c.plain - c.ml) <= 2 && c.high === c.plain), JSON.stringify(got));
+    }
     // The globe (#463): a map with the projection globe draws a sphere (the corners of the canvas stay empty), places
     // a point where `project` says, turns under a drag as in MapLibre GL JS, and turns into Mercator at zoom 12.
     // A second map on the page with Mercator is not affected.
@@ -269,6 +391,29 @@ export default async function globe({page, mode, workerCan}) {
             return {ml: ml.length, ours: ours.length, same: ml.join() === ours.join(), more: ours.filter(n => !ml.includes(n)).length};
         }, mode);
         check(`[${mode}] a tilted globe: queryRenderedFeatures finds the icons that MapLibre GL JS finds, and none behind the horizon (#5279)`, beyond.ml > 50 && beyond.same, JSON.stringify(beyond));
+        // While the projection is mixed with Mercator over many zooms, a query finds each circle at the place that `project` gives, and `unproject` gives the place back.
+        const mixed = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:800px;height:600px'})), features = [];
+            for (let lng = -150; lng <= 170; lng += 20) for (let lat = -80; lat <= 80; lat += 20) features.push({type: 'Feature', properties: {n: `${lng}/${lat}`}, geometry: {type: 'Point', coordinates: [lng, lat]}});
+            const map = new mod.Map({container: el, renderer, center: [10, 20], zoom: 1.2, attributionControl: false, style: {version: 8, projection: {type: ['interpolate', ['linear'], ['zoom'], 0, 'mercator', 30, 'vertical-perspective']},
+                sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features}}}, layers: [{id: 'p', type: 'circle', source: 'p', paint: {'circle-radius': 5}}]}}), out = {};
+            await new Promise(r => { map.once('idle', r); setTimeout(r, 15000); });
+            for (const pitch of [0, 40]) {
+                map.jumpTo({pitch}); await new Promise(r => { map.once('idle', r); setTimeout(r, 5000); });
+                const o = out[pitch] = {asked: 0, found: 0, back: 0};
+                for (const f of features) {
+                    const q = map.project(f.geometry.coordinates), at = map.unproject(q);
+                    if (q.x < 5 || q.y < 5 || q.x > 795 || q.y > 595) continue;
+                    o.asked++;
+                    if (Math.hypot(at.lng - f.geometry.coordinates[0], at.lat - f.geometry.coordinates[1]) < 0.01) o.back++;
+                    if ((await map.queryRenderedFeatures(q, {layers: ['p']})).some(g => g.properties.n === f.properties.n)) o.found++;
+                }
+            }
+            map.remove(); el.remove();
+            return out;
+        }, mode);
+        check(`[${mode}] a projection between mercator and vertical-perspective: queryRenderedFeatures finds each circle at project(), and unproject() gives its place`,
+            Object.values(mixed).every(o => o.asked > 40 && o.found === o.asked && o.back === o.asked), JSON.stringify(mixed));
         // On the globe at a pitch, queryRenderedFeatures finds an icon moved by `icon-translate` where it is drawn: the point
         // moved in tile units, as in MapLibre GL JS (#1822). The place of a move in screen pixels is 27 pixels further down.
         // An icon on the ground (`icon-pitch-alignment: map`) is drawn at the same moved anchor; it stayed at the anchor (#4653).

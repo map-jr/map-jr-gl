@@ -68,7 +68,7 @@ div:where(.map-jr-ctrl-bottom-right){bottom:0;right:0;align-items:flex-end;flex-
 :where(.map-jr-unavailable){position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:1em;text-align:center;font:14px/1.4 system-ui,sans-serif;color:#555;background:#f2f2f2}
 .map-jr-pseudo-fullscreen{position:fixed!important;width:100%!important;height:100%!important;top:0!important;left:0!important;z-index:99999}
 :where(.map-jr-ctrl-attrib){background:var(--map-attribution-background,rgba(255,255,255,.75));color:var(--map-control-color,#333);border-top-left-radius:4px;overflow-wrap:anywhere}
-div:where(.map-jr-ctrl-attrib){font-size:12px;line-height:1.4;padding:2px 6px;padding-right:max(6px,env(safe-area-inset-right))}
+div:where(.map-jr-ctrl-attrib){box-sizing:border-box;font-size:12px;line-height:1.4;padding:2px 6px;padding-right:max(6px,env(safe-area-inset-right))}
 .map-jr-ctrl-attrib a{color:inherit;text-decoration:none}.map-jr-ctrl-attrib a:hover{text-decoration:underline}
 div:where(.map-jr-ctrl-attrib.map-jr-compact){display:flex;align-items:center;min-height:28px;padding:0 28px 0 0;margin:0 max(10px,env(safe-area-inset-right)) 10px 0}
 :where(.map-jr-ctrl-attrib.map-jr-compact){border-radius:14px;background:var(--map-control-background,#fff);box-shadow:0 0 0 1.5px rgba(0,0,0,.12)}
@@ -127,6 +127,8 @@ export const LAST_CSS =
 `;
 
 
+/** The smallest width in pixels in which the credits stay beside the controls of the other corner (#5321). */
+const NARROW = 150;
 /** The longest attribution, in characters, that the control shows (#4068). */
 const MAX_ATTRIBUTION = 10_000;
 /** Whether the page has had the warning that its policy refused the attribution (once a page: the warning changes no result). */
@@ -186,7 +188,7 @@ export class AttributionControl implements Control {
         el.append(toggle, inner);
         let interacted = false;
         let shown: string | undefined;
-        const collapse = () => { interacted = true; toggleClass(el, 'compact-show', false); toggle.setAttribute('aria-expanded', 'false'); };
+        const collapse = () => { interacted = true; toggleClass(el, 'compact-show', false); toggle.setAttribute('aria-expanded', 'false'); this.update(); };
         this.update = () => {
             const html = shownCredits(map, this.options, long => {
                 if (this.warned) return;
@@ -202,7 +204,12 @@ export class AttributionControl implements Control {
             // The credits end where the controls of the other corner of the same edge begin: they do not go under them.
             const corner = el.parentElement, c = map.getContainer();
             const other = corner && c.querySelector<HTMLElement>('.' + corner.className.split(' ')[0].replace(/left|right/, side => side === 'left' ? 'right' : 'left'));
-            el.style.maxWidth = corner ? c.clientWidth - (other?.firstChild ? other.offsetWidth : 0) - 30 + 'px' : '';
+            const full = c.clientWidth - 30, room = full - (other?.firstChild ? other.offsetWidth : 0), narrow = room < NARROW;
+            el.style.maxWidth = corner ? (narrow ? full : room) + 'px' : '';
+            // (With little room left, the open credits take the whole width, and the controls of the other corner go to the other side of them.)
+            const edge = /top/.test(corner?.className ?? '') ? 'top' : 'bottom';
+            this.back = () => { if (other) other.style[edge] = ''; };
+            if (other) other.style[edge] = narrow && html && (!compact || el.classList.contains('map-jr-compact-show')) ? corner!.offsetHeight + 'px' : '';
         };
         map.on('styledata', this.update);
         map.on('resize', this.update);
@@ -218,5 +225,7 @@ export class AttributionControl implements Control {
     }
     private warned = false;
     private cleanup = () => {};
-    onRemove() { this.cleanup(); this.el?.remove(); }
+    /** Puts the controls of the other corner back at the edge. */
+    private back = () => {};
+    onRemove() { this.cleanup(); this.back(); this.el?.remove(); }
 }

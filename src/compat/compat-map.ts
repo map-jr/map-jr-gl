@@ -115,19 +115,15 @@ export interface Map {
  * false) and `isBypassed(event)` (whether Ctrl, or ⌘ on a Mac, is down in the event). Its code loads on demand at the first `enable()` (cooperative-gestures.ts), so that a map without it pays little.
  */
 const cooperativeGestures = (map: CoreMap) => {
-    let on = false, stop: (() => void) | undefined, touchAction = '';
-    // (The canvas is read each time: a fall back from the worker to the main thread replaces it; #777.)
-    const style = () => map.getCanvas().style;
+    let on = false, stop: (() => void) | undefined;
     const isBypassed = (event: MouseEvent | WheelEvent | PointerEvent) => event[navigator.userAgent.includes('Mac') ? 'metaKey' : 'ctrlKey'];
-    const disable = () => { if (on) { on = false; stop?.(); stop = map.gate = undefined; style().touchAction = touchAction; } };
+    const disable = () => { if (on) { on = false; stop?.(); stop = map.gate = undefined; } };
     map.on('remove', disable);
     return {enable() {
         if (on) return;
         on = true;
         // Until the file has loaded, the gestures are blocked without the hint: a wheel zooms only with Ctrl (⌘ on a
         // Mac), and one finger scrolls the page.
-        touchAction = style().touchAction;
-        style().touchAction = 'pan-x pan-y';
         map.gate = (type, e) => type === 'touch_pan' || !isBypassed(e as WheelEvent);
         // (After the import, the handler may be off again or the map removed: `disable()` has then set `on` to false.)
         import('../controls/cooperative-gestures.ts').then(m => { if (on && !stop) stop = m.cooperate(map); });
@@ -1414,7 +1410,7 @@ export class Map extends CoreMap {
     panTo(center: LngLatLike, o: {duration?: number} & PreloadOption = {}, eventData?: EventData) { return this.easeTo({center, ...o}, eventData); }
     /** Moves the map by `offset` in CSS pixels with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. */
     panBy(offset: [number, number], o: {duration?: number} & PreloadOption = {}, eventData?: EventData) {
-        return this.easeTo({center: this.unproject([this.tr.cx + offset[0], this.tr.cy + offset[1]]), ...o}, eventData);
+        return this.easeTo({center: this.beside(offset[0], offset[1]), ...o}, eventData);
     }
     /** Changes the zoom level with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. */
     zoomTo(zoom: number, o: {duration?: number} & PreloadOption = {}, eventData?: EventData) { return this.easeTo({zoom, ...o}, eventData); }
@@ -1733,8 +1729,8 @@ export class Map extends CoreMap {
      * The tile data is in a worker, so the complete result is a promise: `await map.queryRenderedFeatures(...)`.
      * The value is also an array, for code that uses the result at once as MapLibre permits. As an array it has the
      * answer of the engine to the same question before, if there is one. The features of the GeoJSON sources whose data
-     * the page has are read from that data, except those of symbol layers: placement decides which labels are shown,
-     * and only the engine has it. Plugins that draw and edit on the map query their own GeoJSON sources in this way.
+     * the page has are read from that data, except those of symbol layers and of the circle and line layers of a source with
+     * `heightMode`: only the engine knows which labels are shown and what is drawn in the air. Plugins that draw and edit on the map query their own GeoJSON sources in this way.
      */
     queryRenderedFeatures(geometry?: PointLike | [PointLike, PointLike] | RenderedQueryOptions, options?: RenderedQueryOptions): MapGeoJSONFeature[] & PromiseLike<MapGeoJSONFeature[]> {
         const {box, sets, features} = this.rendered(geometry, options);
@@ -1746,8 +1742,9 @@ export class Map extends CoreMap {
         // The GeoJSON sources that the page has the data of are read here, also when an answer was kept: that answer can
         // be from before a `setData`. A symbol layer is not: placement, which only the engine has, decides which of its
         // labels are shown and where each icon is drawn, so its features come from the answer of the engine (#2587).
+        // So do the circle and line layers of a source with `heightMode`: only the engine finds them in the air, where they are drawn.
         // (`setData` drops a kept answer that has the source: see `forget`.)
-        const sync = this.syncQuery, symbols = new Set((this.rawStyle?.layers ?? []).filter((l: any) => l?.type === 'symbol').map((l: any) => l.id));
+        const sync = this.syncQuery, symbols = new Set((this.rawStyle?.layers ?? []).filter((l: any) => l?.type === 'symbol' || /^(circle|line)$/.test(l?.type) && /^(ground|absolute)$/.test(this.rawStyle.sources?.[l.source]?.heightMode)).map((l: any) => l.id));
         if (sync) for (const [id, spec] of Object.entries<any>(this.rawStyle?.sources ?? {})) {
             const mine = sets.filter(s => s.source === id && !symbols.has(s.layer));
             const data = mine.length && spec.type === 'geojson' && this.geoData(id);

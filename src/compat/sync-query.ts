@@ -56,7 +56,7 @@ export function queryGeoJSON(source: string, spec: GeoJSONOptions & {data: objec
         const tilted = pitched?.circles.has(s), b = tilted ? pitched!.box : pitched?.box ?? box, pad = tilted ? 0 : setReach(s) + moveReach(tr, box, s), move = tilted ? undefined : tileShift(tr, s), key = b.join() + ',' + pad + ',' + move;
         groups.set(key, {box: b, pad, move, sets: [...groups.get(key)?.sets ?? [], s]});
     }
-    for (const g of groups.values()) for (const t of tilesUnderBox(tr, g.box, 0, maxzoom, g.pad)) {
+    for (const g of groups.values()) for (const t of tilesUnderBox(tr, g.box, {minzoom: 0, maxzoom}, g.pad, g.sets.some(s => pitched?.circles.has(s)))) {
         for (const f of ask(t.z, t.x, t.y, {box: shiftBox(t.box, g.move, t.scale), sets: g.sets.map(s => pitched?.circles.has(s) ? {...s, radius: 0, size: s.size && {...s.size, scale: t.scale * pitched.k}} : {...s, radius: s.radius * t.scale, size: s.size && s.radius ? {...s.size, scale: t.scale} : undefined})})) {
             const set = pitched && sets.find(s => s.layer === f.layer && pitched.circles.has(s));
             if (set && !circleCenters(f.geometry!).some(([lng, lat]) => circleTouches(tr, ...movedCenter(tr, set, tr.proj.x(lng, lat), tr.proj.y(lng, lat)), box, circleRadius(set, f, states), set.pitch!))) continue;

@@ -1,0 +1,26 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Move the map as the reader scrolls</title>
+<map-jr id="map" map-style="https://styles.map-jr.org/1/elevation-zero.json" center="8.6724,46.6325" zoom="13" no-interactive attribution-compact
+        style="position: sticky; top: 0; z-index: 1; height: 50vh"></map-jr>
+<p data-center="8.6724,46.6325" data-zoom="13" style="min-height: 50vh">The Rhine begins at Lake Toma, a small lake in the Swiss Alps.</p>
+<p data-center="8.6155,47.6779" data-zoom="14" style="min-height: 50vh">Near Schaffhausen, the river falls 23 meters at the Rhine Falls.</p>
+<p data-center="7.729,50.1394" data-zoom="13" style="min-height: 50vh">At the Loreley, the river makes a sharp turn in a narrow valley.</p>
+<p data-center="4.11,51.98" data-zoom="11" style="min-height: 50vh">The river reaches the North Sea at Hook of Holland.</p>
+<script type="module">
+  import '@map-jr/map-jr-gl/element';
+
+  const map = document.getElementById('map');
+
+  // Calls back when a paragraph crosses a line in the lower half of the window.
+  const observer = new IntersectionObserver(entries => {
+    const step = entries.find(entry => entry.isIntersecting);
+    if (!step) return;
+    const {center, zoom} = step.target.dataset;
+    map.map.moveTo({center: center.split(',').map(Number), zoom: Number(zoom), fly: true, duration: 2000});
+  }, {root: document, rootMargin: '-75% 0px -25%'});
+  map.addEventListener('map-ready', () => {
+    for (const paragraph of document.querySelectorAll('p[data-center]')) observer.observe(paragraph);
+  });
+</script>

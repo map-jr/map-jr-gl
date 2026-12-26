@@ -18,6 +18,8 @@ const props = defineProps<{id: string}>();
 // The examples whose only form is a Nuxt page with <MapJrImage>: the box shows the image that the build prerendered (#4098).
 const imageExamples = ['static-image'];
 const isImage = imageExamples.includes(props.id);
+// The story map scrolls in its frame. The example of printing opens the print dialog and saves a file. (/play does not allow these, because its code can come from a link.)
+const frameOptions = ({story: {scrolls: true}, print: {allow: 'allow-modals allow-downloads'}} as Record<string, {scrolls?: boolean; allow?: string}>)[props.id] ?? {};
 const {choice} = useCodeVariant();
 const root = useTemplateRef<HTMLElement>('root');
 const frame = useTemplateRef<{run: () => void}>('frame');
@@ -72,7 +74,7 @@ function close() {
   <div :id="`example-${props.id}`" ref="root" class="live-example my-5">
     <div class="overflow-hidden rounded-md border border-muted bg-(--site-sheet)">
       <ImageExample v-if="isImage" :id="props.id" />
-      <MapFrame v-else-if="code" ref="frame" :form="form" :code="code" :title="`The map of the ${label(form)} code`" />
+      <MapFrame v-else-if="code" ref="frame" :form="form" :code="code" v-bind="frameOptions" :title="`The map of the ${label(form)} code`" />
       <div v-else class="h-130" />
       <div class="flex flex-wrap items-center gap-2 border-t border-muted px-3 py-2">
         <p class="live-example-line me-auto min-w-0 text-sm text-muted">

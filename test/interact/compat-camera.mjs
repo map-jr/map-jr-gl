@@ -817,11 +817,13 @@ export default async function compatCamera({page, mode}) {
                 m.on('dragend', () => { window.m1834drag = m.getCenter().lng; });
                 m.on('moveend', () => window.m1834ends.push(+m.getBearing().toFixed(1)));
             }, lib);
-            await page.mouse.move(100, 150); await page.mouse.down();
-            for (let i = 1; i <= 8; i++) { if (i > 1) await page.waitForTimeout(16); await page.mouse.move(100 + i * 25, 150); }
-            await page.mouse.up();
             m1834[lib] = await page.evaluate(async () => {
-                const m = window.m1834;
+                // (The page sends the moves, one in each frame: those of Playwright came too far apart on the macOS runner, and three
+                // throws in a row had no inertia, with either library.)
+                const m = window.m1834, send = (type, x, buttons) => { const o = {bubbles: true, cancelable: true, clientX: x, clientY: 150, button: 0, buttons, pointerId: 1, pointerType: 'mouse', isPrimary: true, view: window}; for (const e of [new PointerEvent('pointer' + type, o), new MouseEvent('mouse' + type, o)]) m.getCanvas().dispatchEvent(e); };
+                send('down', 100, 1);
+                for (let i = 1; i <= 8; i++) { send('move', 100 + i * 25, 1); await new Promise(requestAnimationFrame); }
+                send('up', 300, 0);
                 await new Promise(r => setTimeout(r, 2500));
                 const out = {ends: window.m1834ends, bearing: +m.getBearing().toFixed(1), glide: +(window.m1834drag - m.getCenter().lng).toFixed(2)};
                 const el = m.getContainer(); m.remove(); el.remove();
@@ -1172,6 +1174,51 @@ export default async function compatCamera({page, mode}) {
         };
         const m5285 = {ml: await run5285('ml'), ours: await run5285('ours')};
         check('[main] maplibre-compat: Shift with the plus and the minus key zooms two levels, as in MapLibre GL JS (#5285)', m5285.ours === '6,2,5,3,6,2' && m5285.ml === m5285.ours, JSON.stringify(m5285));
+        // panBy() with a center in the air moves on the plane of the center, as in MapLibre GL JS, and not to the ground behind it (#5339).
+        const panned = await page.evaluate(async () => {
+            const out = {};
+            for (const lib of ['ml', 'main', 'worker']) {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99999'}));
+                const m = new mod.Map({container: el, ...lib !== 'ml' && {renderer: lib}, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 12, pitch: 60, attributionControl: false, centerClampedToGround: false, elevation: 3000});
+                await new Promise(r => m.once('load', r));
+                m.setCenterElevation(3000);
+                out[lib] = [];
+                for (const by of [[100, 0], [-50, 0]]) {
+                    await new Promise(r => { m.once('moveend', r); m.panBy(by, {duration: 50}); });
+                    out[lib].push([m.getCenter().lng, m.getCenter().lat, m.getCenterElevation()]);
+                }
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        for (const renderer of ['main', 'worker']) check(`[${renderer}] maplibre-compat: panBy() with a center in the air moves as in MapLibre GL JS (#5339)`,
+            panned.ml[0][0] > 10.01 && panned[renderer].every((r, i) => r.every((v, j) => Math.abs(v - panned.ml[i][j]) < 1e-6)), JSON.stringify(panned));
+        // On a tilted map, panBy() and the arrow keys move the center up and down as far as in MapLibre GL JS (#5321).
+        const tilted = await page.evaluate(async () => {
+            const out = {};
+            for (const lib of ['ml', 'main', 'worker']) {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99999'}));
+                const m = new mod.Map({container: el, ...lib !== 'ml' && {renderer: lib}, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [179.99, 45], zoom: 12, pitch: 60, bearing: 30, attributionControl: false});
+                await new Promise(r => m.once('load', r));
+                out[lib] = [];
+                for (const by of [[0, -50], [40, 60], 'ArrowUp', 'ArrowDown', 'ArrowRight']) {
+                    m.jumpTo({center: [179.99, 45]});
+                    await new Promise(r => {
+                        m.once('moveend', r);
+                        if (typeof by !== 'string') m.panBy(by, {duration: 50});
+                        else m.getCanvas().dispatchEvent(new KeyboardEvent('keydown', {key: by, keyCode: {ArrowUp: 38, ArrowDown: 40, ArrowRight: 39}[by], bubbles: true, cancelable: true}));
+                    });
+                    out[lib].push([(m.getCenter().lng + 360) % 360, m.getCenter().lat]);
+                }
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        for (const renderer of ['main', 'worker']) check(`[${renderer}] maplibre-compat: on a tilted map, panBy() and the arrow keys move as far as in MapLibre GL JS (#5321)`,
+            tilted.ml[0][1] > 45.005 && tilted[renderer].every((r, i) => r.every((v, j) => Math.abs(v - tilted.ml[i][j]) < 1e-5)), JSON.stringify(tilted));
         // #5286: a tap and drag has the rate (128 px for a level) and the inertia of MapLibre GL JS 6.23, one `movestart` and one `moveend`,
         // and with a zoomSnap its inertia ends on a step. (Measured with real touches of Chromium, both libraries end a drag of 96 px
         // from zoom 4 within 0.02 levels of each other, and with a zoomSnap of 1 at 5, 3 (up) and 4.75 (after a stop).)
@@ -1182,10 +1229,14 @@ export default async function compatCamera({page, mode}) {
                 const m = new Map({container: el, renderer, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4, attributionControl: false}), log = [];
                 await new Promise(r => m.once('load', r));
                 for (const t of ['movestart', 'moveend']) m.on(t, () => log.push(t));
-                const frame = () => new Promise(r => requestAnimationFrame(r)), out = [];
+                // The inertia follows from the times of the moves, and the frames of a runner can be 3 ms or 60 ms apart. So
+                // `performance.now()` of the page goes on by 16 ms in each frame of the gesture, and the zoom at the end is known.
+                const now = performance.now;
+                let clock;
+                const frame = async () => { await new Promise(r => requestAnimationFrame(r)); clock += 16; }, out = [];
                 const send = (type, y) => m.getCanvas().dispatchEvent(new PointerEvent(type, {pointerId: 81, pointerType: 'touch', clientX: 150, clientY: y, bubbles: true, cancelable: true}));
                 for (const [snap, dy, stop] of [[0, 64], [0, -64], [0, 64, true], [1, 64], [1, -64], [1, 64, true]]) {
-                    // (A loaded machine can release so late that the drag has no inertia, or the test sees no movement: it runs again.)
+                    // (The test can miss the movement on a loaded machine: it runs again.)
                     let flung;
                     for (let i = 0; i < 6 && !flung; i++) {
                         m.setZoomSnap(0); m.jumpTo({zoom: 4, center: [10, 45]}); m.setZoomSnap(snap);
@@ -1193,10 +1244,13 @@ export default async function compatCamera({page, mode}) {
                         log.length = 0;
                         const easeTo = m.easeTo, end = new Promise(r => m.once('moveend', r));
                         m.easeTo = function (o, data) { flung ||= !!o.zoomBy; return easeTo.call(this, o, data); };
+                        clock = performance.now(); performance.now = () => clock;
                         send('pointerdown', 150); send('pointerup', 150); send('pointerdown', 150);
                         for (let i = 1; i <= 8; i++) { await frame(); send('pointermove', 150 + dy * i / 8); }
-                        if (stop) await new Promise(r => setTimeout(r, 500));
+                        if (stop) { await frame(); clock += 500; }
                         send('pointerup', 150 + dy);
+                        await frame(); await frame();
+                        performance.now = now;
                         await Promise.race([end, new Promise(r => setTimeout(r, 5000))]);
                         await frame(); await frame();
                         m.easeTo = easeTo;
@@ -1208,8 +1262,10 @@ export default async function compatCamera({page, mode}) {
                 return out;
             }, renderer);
             const [fast, up, stop, snap, snapUp, snapStop] = r.map(x => x.zoom), near = (a, b) => Math.abs(a - b) < 1e-6;
+            // (The last 48 ms zoom by 3 / 16 levels: `zoomInertia` of src/geo/geo.ts, as `HandlerInertia` of MapLibre GL JS.)
+            const glide = (3 / 16 * 300 / 48) ** 2 / 12;
             check(`[${renderer}] maplibre-compat: a tap and drag ends with inertia, on a step of zoomSnap, and with one movestart and one moveend, as in MapLibre GL JS (#5286)`,
-                fast > 4.5 && fast < 4.8 && up < 3.5 && up > 3.2 && near(stop, 4.5) && near(snap, 5) && near(snapUp, 3) && near(snapStop, 4.5)
+                near(fast, 4.5 + glide) && near(up, 3.5 - glide) && near(stop, 4.5) && near(snap, 5) && near(snapUp, 3) && near(snapStop, 4.5)
                 && r.every((x, i) => x.flung === (i % 3 !== 2) && x.log === 'movestart,moveend'), JSON.stringify(r));
         }
         // #5321: a tap and drag zooms around the center of the map, starts up to 500 ms after the tap, and pans with `touchZoomRotate`
