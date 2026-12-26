@@ -6,7 +6,7 @@ import {EXTENT, clamp, mercX, mercY, type TileID, type Transform} from '../geo/g
 import {compileProp, type MapStates} from '../style/expr.ts';
 import type {FoundFeature, QueriedFeature, QuerySet} from './query.ts';
 
-export type Tests = Pick<typeof import('./query.ts'), 'circleRadius' | 'sizeOf' | 'tileShift' | 'touches' | 'typed'> & Pick<typeof import('./query-buildings.ts'), 'place'>;
+export type Tests = Pick<typeof import('./query.ts'), 'circleRadius' | 'setReach' | 'sizeOf' | 'tileShift' | 'touches' | 'typed'> & Pick<typeof import('./query-buildings.ts'), 'place'>;
 
 /** What the layer of a set draws. (A heatmap is found as circles, and a symbol layer is none of these.) */
 export const drawnAs = (s: QuerySet) => s.kind ?? (s.ring ? 'line' : '');
@@ -14,7 +14,7 @@ export const drawnAs = (s: QuerySet) => s.kind ?? (s.ring ? 'line' : '');
 export const bySight = (tr: Transform, s: QuerySet, box: number[]) => !!tr.globeness && (/^(circle|line)$/.test(drawnAs(s)) || s.kind === 'fill' && (box[0] < box[2] || box[1] < box[3]));
 
 /** The ground in the rectangle `box` of the screen of a globe, grown by `r` pixels: left, top, right and bottom in Mercator units (0 to 1). */
-export function globeGround(tr: Transform, box: number[], r: number): number[] {
+function globeGround(tr: Transform, box: number[], r: number): number[] {
     const out = [Infinity, 1, -Infinity, 0];
     for (const h of tr.heightAt && tr.groundRange || [tr.ground]) {
         const [w, s, e, n] = tr.globe!.bounds(tr, [box[0] - r, box[1] - r, box[2] + r, box[3] + r], h);
@@ -35,6 +35,19 @@ export function inTileUnits(tr: Transform, b: number[], t: TileID): [number, num
     return box[0] > EXTENT || box[1] > EXTENT || box[2] < 0 || box[3] < 0 ? undefined : box;
 }
 
+/**
+ * The questions for the `tiles` of a source, for its layers `sets` that are found by sight on a globe: each tile that touches the ground of the
+ * rectangle `box`, with that ground in its units. `sightTouches` tests what the tiles give.
+ */
+export function sightQuestions(tr: Transform, q: Pick<Tests, 'tileShift' | 'setReach'>, box: number[], sets: QuerySet[], tiles: TileID[]) {
+    // (The rectangle grows by the reach of a circle that is four times as near as the center of the map, and the ground by the largest `*-translate`.)
+    const b = globeGround(tr, box, Math.min(4 * Math.max(...sets.map(q.setReach)), Math.max(tr.width, tr.height))), m = Math.max(...sets.map(s => Math.hypot(...q.tileShift(tr, s) ?? [0]))) / tr.worldSize;
+    return tiles.flatMap(t => {
+        const at = inTileUnits(tr, [b[0] - m, b[1] - m, b[2] + m, b[3] + m], t);
+        return at ? [{t, box: at, sets: sets.map(s => ({...s, radius: 0, size: undefined, translate: undefined}))}] : [];
+    });
+}
+
 /** Whether the map does not draw the Mercator position (x, y) at the height `h`, because it is on the far side of the globe. */
 function beyond(tr: Transform, x: number, y: number, h: number, raised?: string): boolean {
     const G = tr.globe!, t = tr.globeness;
@@ -47,10 +60,11 @@ function beyond(tr: Transform, x: number, y: number, h: number, raised?: string)
 const lineSizes = new WeakMap<QuerySet, ReturnType<typeof compileProp>[]>();
 
 /**
- * Whether the feature `f` of the set `s` is drawn in the rectangle `box` of the screen, as the shaders `circle`, `line` and `fill` of gl.ts
+ * Whether the feature `f` of one of the `sets` is drawn in the rectangle `box` of the screen, as the shaders `circle`, `line` and `fill` of gl.ts
  * draw it. `f` has its geometry, and the height of each point in `heights`. `raised` is the `heightMode` of its source, and `t` its tile.
  */
-export function sightTouches(tr: Transform, q: Tests, s: QuerySet, f: FoundFeature, box: number[], states?: MapStates['f'][string], raised?: string, t?: TileID): boolean {
+export function sightTouches(tr: Transform, q: Tests, sets: QuerySet[], f: FoundFeature, box: number[], states?: MapStates['f'][string], t?: TileID, raised?: string): boolean {
+    const s = sets.find(s => s.layer === f.layer)!;
     const g = f.geometry as {type: string; coordinates: any};
     const parts: number[][][] = g.type === 'Point' ? [[g.coordinates]] : /^(MultiPoint|LineString)$/.test(g.type) ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates.flat() : g.coordinates;
     const type = drawnAs(s);

@@ -6,7 +6,7 @@ import {prepareSource, sliceGeoJSON, type GeoJSONOptions, type PreparedSource} f
 import {compileProp} from '../style/expr.ts';
 import {circleCenters, circleRadius, circleTouches, featureKey, moveReach, movedCenter, pitchedCircles, queryTile, setReach, shiftBox, sizeOf, tileShift, tilesUnderBox, touches, typed, type QueriedFeature, type QuerySet, type TileBoxes, type TileQuery} from '../tiles/query.ts';
 import {buildingsAt, place} from '../tiles/query-buildings.ts';
-import {bySight, globeGround, inTileUnits, sightTouches} from '../tiles/query-screen.ts';
+import {bySight, sightQuestions, sightTouches} from '../tiles/query-screen.ts';
 
 // (By the data and the name of the projection: the features are cut in the projection of the map.)
 const prepared = new WeakMap<object, Record<string, PreparedSource>>();
@@ -52,14 +52,8 @@ export function queryGeoJSON(source: string, spec: GeoJSONOptions & {data: objec
     // (On a globe each feature is tested on the screen, as `raised` of query-raised.ts does.)
     const sight = sets.filter(s => bySight(tr, s, box));
     if (sight.length) {
-        const r = Math.min(4 * Math.max(...sight.map(setReach)), Math.max(tr.width, tr.height)), b = globeGround(tr, box, r), m = Math.max(...sight.map(s => Math.hypot(...tileShift(tr, s) ?? [0]))) / tr.worldSize;
-        for (const t of tr.tileCover(0, maxzoom)) {
-            const q = inTileUnits(tr, [b[0] - m, b[1] - m, b[2] + m, b[3] + m], t);
-            for (const f of q ? ask(t.z, t.x, t.y, {box: q, sets: sight.map(s => ({...s, radius: 0, size: undefined, translate: undefined}))}) : []) {
-                const s = sight.find(s => s.layer === f.layer)!;
-                if (sightTouches(tr, {circleRadius, place, sizeOf, tileShift, touches, typed}, s, f, box, states, undefined, t)) give(f);
-            }
-        }
+        const tests = {circleRadius, place, setReach, sizeOf, tileShift, touches, typed};
+        for (const {t, ...q} of sightQuestions(tr, tests, box, sight, tr.tileCover(0, maxzoom))) for (const f of ask(t.z, t.x, t.y, q)) if (sightTouches(tr, tests, sight, f, box, states, t)) give(f);
         sets = sets.filter(s => !sight.includes(s));
     }
     const pitched = pitchedCircles(tr, box, sets);
