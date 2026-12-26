@@ -10593,6 +10593,38 @@ if (browserName === 'chromium') {
         await page.close();
     }
 } else skip('destroyed maps with controls that have buttons are freed (#5325)', `${browserName} has no CDP session to force a collection`);
+// A map on the main renderer that is removed closes the bitmap of its sprite sheet and makes its canvas small (#5510): Safari on the iPhone
+// kept 2 MB of the sheet and the buffers of the canvas for each map that was removed. (The image that a protocol of the page gave stays open, and only the copy is closed: the page can give it again.)
+{
+    const page = await browser.newPage({viewport: {width: 400, height: 300}}), name = '[main] destroy() closes the bitmap of the sprite sheet, not the one that a protocol of the page gave, and the canvas is small when its context is lost and then has its size again (#5510)';
+    try {
+        const json = JSON.stringify({box: {x: 24, y: 0, width: 8, height: 8, pixelRatio: 1}}), body = Buffer.from(sdfSheetPNG());
+        await page.route('**/s5510/**', r => r.fulfill(r.request().url().includes('.json') ? {contentType: 'application/json', body: json} : {contentType: 'image/png', body}));
+        await page.goto(origin + '/bench');
+        const got = await page.evaluate(async json => {
+            const lib = await import('/dist/map-jr-gl.js'), make = window.createImageBitmap, made = [], out = {};
+            const own = await make(await (await fetch(location.origin + '/s5510/a.png')).blob());
+            window.createImageBitmap = async (...a) => { const b = await make.apply(window, a); made.push(b); return b; };
+            let lost;
+            const get = WebGL2RenderingContext.prototype.getExtension;
+            WebGL2RenderingContext.prototype.getExtension = function (n) { const e = get.call(this, n); return n === 'WEBGL_lose_context' && e ? {loseContext: () => { lost = this.canvas.width * this.canvas.height; e.loseContext(); }, restoreContext: () => e.restoreContext()} : e; };
+            lib.addProtocol('p5510', async ({url}) => ({data: url.includes('.json') ? JSON.parse(json) : own}));
+            for (const [k, sprite] of [['file', location.origin + '/s5510/a'], ['protocol', 'p5510://a']]) {
+                made.length = 0;
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:100px'}));
+                const h = lib.createMap(el, {renderer: 'main', attribution: false, initialView: {center: [0, 0], zoom: 1}, style: {version: 8, sprite, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}}, layers: [{id: 'box', type: 'symbol', source: 'p', layout: {'icon-image': 'box'}}]}});
+                await h.once('idle');
+                const canvas = el.querySelector('canvas'), icon = h._map.hasImage('box'), open = made.filter(b => b.width).length, size = canvas.width * canvas.height;
+                h.destroy(); el.remove();
+                await new Promise(r => setTimeout(r, 50));
+                out[k] = {icon, open, after: made.filter(b => b.width).length, lost, kept: size > 1 && canvas.width * canvas.height === size, own: own.width};
+            }
+            return out;
+        }, json);
+        check(name, got.file.icon && got.file.open === 1 && got.file.after === 0 && got.file.lost === 1 && got.file.kept && got.protocol.icon && got.protocol.after === 0 && got.protocol.own > 0 && got.protocol.lost === 1 && got.protocol.kept, JSON.stringify(got));
+    } catch (e) { check(name, false, String(e.message).split('\n')[0]); }
+    finally { await page.close(); }
+}
 // A change of feature state requests no tile of a view whose tiles take more than the 16 MB that a tile worker keeps of other tiles
 // (#5510). A tile that was out of view can need its request again, and the tiles that need none show the change before the answer.
 for (const renderer of ['worker', 'main']) {
