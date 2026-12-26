@@ -2856,7 +2856,7 @@ export class Engine {
             // (The center of a follow in the air rises instead, so that the camera stays above the ground: a point below the
             // ground, such as a plane with a height above sea level that is lower than the terrain, does not put the camera
             // into a hill, #4710.)
-            if (held !== null) { tr.elevation = held; if (up || !high) { const lift = (this.terrainPart?.terrainAboveCamera.call(this, tr) ?? 0); if (lift > 0) tr.elevation += lift; } }
+            if (held !== null) { tr.elevation = held; if (up || !high) this.terrainPart?.raiseCamera.call(this, tr, true); }
             else {
                 // While the map is being moved the center keeps its height: the camera goes where it is sent rather than
                 // bobbing over every ridge. At rest the center is put back on the ground the camera is looking at, with
@@ -2916,15 +2916,7 @@ export class Engine {
                 // as MapLibre GL JS keeps it above the terrain of height 0 where it has no elevation data.
                 const waits = this.centreGiven && !onGround;
                 if (waits) aboveSeaLevel(tr);
-                for (let pass = 0; pass < 3 && !waits; pass++) {
-                    const lift = (this.terrainPart?.terrainAboveCamera.call(this, tr) ?? 0);
-                    if (lift <= 0) break;
-                    if (turning || following) { tr.elevation += lift; break; }
-                    const ppm = tr.pixelsPerMetre, d = tr.cameraDistance, p = tr.pitch * Math.PI / 180, across = d * Math.sin(p) / ppm, up = d * Math.cos(p) / ppm + lift;
-                    tr.pitch = Math.atan2(across, up) * 180 / Math.PI;
-                    tr.zoom = Math.max(tr.minZoom, tr.zoom + Math.log2(d / ppm / Math.hypot(across, up)));
-                    this.lastPose = `${tr.lng},${tr.lat},${tr.zoom}`; this.lastTilt = `${tr.bearing},${tr.pitch}`;
-                }
+                else this.terrainPart?.raiseCamera.call(this, tr, turning || following);
             }
             this.rawElevation = tr.elevation / this.exaggeration;
         } else {
