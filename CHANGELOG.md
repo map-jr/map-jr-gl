@@ -96,11 +96,15 @@ JS 6.23.1, so a map can look or act different in small ways where it now does th
 - `@map-jr/map-jr-gl/server`: `renderToSVG` writes `xlink:href` in place of `href`, so that Inkscape 1.2 shows the roads
   and the icons. Change code that searches the SVG for ` href=`. `tiles` of a render also has the tiles of raster and
   elevation sources, so `@map-jr/map-jr-gl/nuxt` with `preload` writes links for them too ([#5527]).
+- Both entries: `toBlob` takes one object, where it took two arguments. Write `toBlob({type: 'image/jpeg', quality: 0.8})`
+  in place of `toBlob('image/jpeg', 0.8)`, which now rejects ([#5559]).
 
 ### New
 
 - `@map-jr/map-jr-gl`: `pixelRatio` sets how many canvas pixels the map draws for each CSS pixel, for example 3.125 to
   print at 300 dpi. It is also a prop in Vue and React, and the attribute `pixel-ratio` of `<map-jr>` ([#5530]).
+- Both entries: `toBlob` takes a `width`, a `height` and a `pixelRatio`, for example for a letter page at 300 dpi. The map on
+  the page does not change ([#5559]). See [`toBlob`](docs/reference/map.md#toblob).
 - `@map-jr/map-jr-gl/element`: `<map-jr-marker>` and `<map-jr-popup>` put markers and popups into the HTML of
   `<map-jr>`. A child with `slot="fallback"` shows only when the browser cannot draw the map ([#5474]). See
   [Markers and popups](docs/reference/element.md).
@@ -120,7 +124,8 @@ JS 6.23.1, so a map can look or act different in small ways where it now does th
 - The development build names a misspelled operator and the right one, and says how to add a custom layer ([#5437]).
 - The docs have new pages for [a story map](docs/examples/story.md), [printing a map](docs/examples/print.md), [a
   national grid](docs/examples/national-grid.md) ([#5508]), [a filter with a slider](docs/examples/filter-slider.md) and
-  [a three.js model](docs/examples/three.md) ([#5469]).
+  [a three.js model](docs/examples/three.md) ([#5469]). The guide
+  shows how a page that loads the library by URL starts its map sooner ([#5555]).
 
 ### Fixed
 
@@ -222,6 +227,8 @@ JS 6.23.1, so a map can look or act different in small ways where it now does th
 [#5529]: https://github.com/map-jr/map-jr-gl/pull/5529
 [#5530]: https://github.com/map-jr/map-jr-gl/pull/5530
 [#5553]: https://github.com/map-jr/map-jr-gl/pull/5553
+[#5555]: https://github.com/map-jr/map-jr-gl/pull/5555
+[#5559]: https://github.com/map-jr/map-jr-gl/pull/5559
 
 ## 0.17.0 (2026-12-25)
 
