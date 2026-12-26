@@ -3388,6 +3388,8 @@ export class Engine {
             // terrain around a camera in the wrong place; #2589.)
             terrain: ground ? {exaggeration: unplaced ? 0 : this.exaggeration, tiles: ground, dem: this.demRef, code: this.terrainCode!, noSkirt: this.noSkirt} : undefined});
 
+        // (The grid of `loadingGrid` waits or fades in. The timer does not keep the map from `idle`, #4297.)
+        if (!hold && this.renderer.gridNext < Infinity) this.wake(Date.now() + this.renderer.gridNext - performance.now());
         if (cameraChanged || animating !== this.moving || proposed || this.easeSent) {
             this.lastCamera = camera; this.easeSent = false;
             this.moving = animating;

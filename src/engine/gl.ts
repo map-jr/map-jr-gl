@@ -1031,6 +1031,9 @@ const LIGHT_X = -1, LIGHT_Y = -1, LIGHT_TURN = 1;
 
 type IconOf = (name: string) => {x: number; y: number; width: number; height: number; pixelRatio: number; custom?: boolean; sdf?: boolean} | undefined;
 
+/** How long a slot at rest is blank before the grid of `loadingGrid` shows on it, and how long the grid fades in, in milliseconds (the owner, 2026-12-11, #4297). */
+const GRID_WAIT = 250, GRID_FADE = 150;
+
 export class GLRenderer {
     gl: WebGL2RenderingContext;
     /** The projection of the map, which the slopes of the elevation tiles take (the engine sets it). */
@@ -1060,6 +1063,10 @@ export class GLRenderer {
     debug?: import('./debug-draw.ts').Debug;
     /** `loadingGrid` (#3945): the color of the grid on the tile slots that have nothing to draw (straight RGBA), `true` for a color from the background of the style, or `false` when it is off. */
     loadGrid: number[] | boolean = false;
+    /** The blank slots of the grid, each with the time since which it is blank (`-Infinity`: it became blank while the view moved). */
+    private gridSince = new Map<string, number>();
+    /** When the grid needs the next frame (`performance.now()`), or Infinity. The map can be idle meanwhile. */
+    gridNext = Infinity;
     /** A tile in 16 by 16 squares of two triangles, in tile units, for the grid (see `drawGrid`): the squares follow the globe. */
     private gridVao?: WebGLVertexArrayObject;
     /** The grid that raster, hillshade and background tiles are drawn on with the globe, in tile units: see `globeGrid`. */
@@ -2401,7 +2408,8 @@ export class GLRenderer {
      * `loadingGrid` (#3945): a grid of 16 by 16 cells, with lines 1.5 CSS pixels wide, on each tile of the view (`gridTiles`) where no
      * source has a tile, nor a tile of another zoom that stands in (a source of hillshade or color-relief layers counts only
      * in a map without another source), so that the movement of the camera shows before the tiles
-     * arrive. It is drawn with the program `grid`, one draw for each tile, with the matrix of the tile, so it follows the
+     * arrive. A slot that becomes blank while the view is at rest gets its grid after 250 ms, with a fade of 150 ms, so that
+     * tiles that come soon do not make it flash; one that becomes blank while the view moves gets it at once (#4297). It is drawn with the program `grid`, one draw for each tile, with the matrix of the tile, so it follows the
      * pitch and the globe, and with 3D terrain it is in the picture of the ground tile. A map without a source of tiles draws none.
      */
     private drawGrid(s: Scene, tr: Transform, bySource: Map<string, RenderItem<GLTile>[]>, target: [number, number], pass: string) {
@@ -2409,16 +2417,25 @@ export class GLRenderer {
         // of tiles: shading alone does not show that the map is still loading, #4102.)
         const gl = this.gl, all = [...bySource].filter(([, l]) => !l[0]?.corners), dem = new Set(s.layers.filter(L => L.type === 'hillshade' || L.type === 'color-relief').map(L => L.source));
         const own = all.filter(([k]) => !dem.has(k)), lists = (own.length ? own : all).map(([, l]) => l);
-        // (A frame whose program `grid` has not linked yet draws no grid and asks for the next frame. The picture of a ground
-        // tile is kept until its tiles change, so it waits for the link.)
-        if (!lists.length || pass !== 'ground' && !this.linked('grid') && (this.fading = true)) return;
-        const slots = pass === 'ground' ? [{...this.groundTile!, w: 0}] : s.gridTiles ?? [];
+        const ground = pass === 'ground', seen = this.gridSince, slots = !lists.length ? [] : ground ? [{...this.groundTile!, w: 0}] : s.gridTiles ?? [];
         // (A slot is covered where an item overlaps it, in the units of the tiles of the slot: a stand-in has its part in `clip`.)
         const blank = slots.filter(id => lists.every(l => !l.some(({id: t, clip: c}) => {
             const k = 2 ** (id.z - t.z) / EXTENT, x = t.x * EXTENT, y = t.y * EXTENT;
             return t.w === id.w && (x + c[0]) * k < id.x + 1 && (x + c[2]) * k > id.x && (y + c[1]) * k < id.y + 1 && (y + c[3]) * k > id.y;
         })));
+        // (The slots that are not blank any more are forgotten. The pictures of the ground come one by one, so there each forgets its own.)
+        if (!ground || seen.size > 500) this.gridSince = new Map(); else if (!blank.length) seen.delete('0/' + this.groundTile!.key);
         if (!blank.length) return;
+        // (A frame whose program `grid` has not linked yet draws no grid and asks for the next frame. The picture of a ground
+        // tile is kept until its tiles change, so it waits for the link.)
+        const linked = ground || this.linked('grid'), now = performance.now(), show: [TileID, number][] = [];
+        for (const id of blank) {
+            const key = id.w + '/' + id.key, since = seen.get(key) ?? (s.glide ? -Infinity : now), age = now - since;
+            this.gridSince.set(key, since);
+            if (age < GRID_WAIT + GRID_FADE || !linked) this.gridNext = Math.min(this.gridNext, Math.max(since + GRID_WAIT, now));
+            if (age > GRID_WAIT && linked) show.push([id, Math.min(1, (age - GRID_WAIT) / GRID_FADE)]);
+        }
+        if (!show.length) return;
         let c = this.loadGrid;
         if (c === true) {
             // The color of the background a quarter of the way toward a middle gray: darker on a light background and lighter on a dark one.
@@ -2426,9 +2443,8 @@ export class GLRenderer {
             c = b.slice(0, 3).map(v => v * 0.75 + 0.12).concat(1);
         }
         const u = this.use('grid', tr);
-        this.setAll(u.u_color, c as number[]);
         // (In the picture of a ground tile, a pixel of the picture is about a CSS pixel of the map.)
-        this.set(u.u_width, pass === 'ground' ? 1.5 : 1.5 * this.dpr);
+        this.set(u.u_width, ground ? 1.5 : 1.5 * this.dpr);
         if (!this.gridVao) {
             const v: number[] = [];
             for (let i = 0; i < 256; i++) for (const k of [0, 1, 16, 16, 1, 17]) v.push((i % 16 + k % 16) * 256, ((i >> 4) + (k >> 4)) * 256);
@@ -2439,7 +2455,12 @@ export class GLRenderer {
             gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
         }
         gl.bindVertexArray(this.gridVao);
-        for (const id of blank) { this.placeTile(u, id, tr.tileMatrix4(id)); gl.drawArrays(gl.TRIANGLES, 0, 1536); }
+        for (const [id, k] of show) {
+            const [r, g, b, a] = c as number[];
+            this.setAll(u.u_color, [r, g, b, a * k]);
+            this.placeTile(u, id, tr.tileMatrix4(id));
+            gl.drawArrays(gl.TRIANGLES, 0, 1536);
+        }
     }
 
     /**
@@ -2584,7 +2605,7 @@ export class GLRenderer {
         this.setAll(u.u_unpack, dem.unpack);
     }
 
-    private drapes = new Map<string, {tex: WebGLTexture; size: number; signature: string; labels?: string; used: number; /** When the picture was last made. */ at?: number; light?: number; shift?: string; /** Made at half the size while the camera moved. */ rough?: boolean}>();
+    private drapes = new Map<string, {tex: WebGLTexture; size: number; signature: string; labels?: string; used: number; /** When the picture was last made. */ at?: number; light?: number; shift?: string; /** Made at half the size while the camera moved. */ rough?: boolean; /** When the grid of `loadingGrid` in it changes next (see `gridNext`). */ grid?: number}>();
     private frame = 0;
     private grid?: {vao: WebGLVertexArrayObject; count: number; /** For each skirt vertex, the grid vertex it hangs from. */ skirt: number[]};
     private meshHeights = new Map<string, {buffer: WebGLBuffer; version: number; used: number}>();
@@ -2605,6 +2626,7 @@ export class GLRenderer {
     /** Draws a frame. Returns true if some terrain pictures are still out of date or a raster tile fades in, so another frame is wanted. */
     render(s: Scene): boolean {
         this.iconsBehind = false;
+        this.gridNext = Infinity;
         const gl = this.gl, tr = s.tr;
         // MapLibre GL JS filters icons while the map zooms or rotates, but not while it pans (`atlasInterpolation`).
         const zb = tr.zoom + ',' + tr.bearing, now = performance.now();

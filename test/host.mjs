@@ -2557,6 +2557,34 @@ for (const renderer of renderers) {
             JSON.stringify(grid3945) === JSON.stringify({light: true, off: 0, red: true, dark: true, tiles: 0, none: 0}), JSON.stringify(grid3945));
         check(`[${renderer}] loadingGrid: a hillshade tile covers no slot while the map has another source, and a map whose only source is the elevation source draws no grid once its tile is there (#4102)`,
             hillshade === true && hillOnly === 0, JSON.stringify({hillshade, hillOnly, ...loadingGrid.error && {error: loadingGrid.error}}));
+        // A slot that is blank at rest gets the grid 250 ms after it became blank, and one that becomes blank while the view
+        // moves gets it at once (#4297). The tiles never answer. A `jumpTo` to another place makes every slot new: the grid is in
+        // each frame after it. The canvas of the main renderer is read in `render`, where the first frame gives the start of the
+        // wait. The reports of a worker come late on a slow page, so the time is not checked there.
+        await page.route(/\/t4297\//, () => {});
+        const gridWait = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:160px;z-index:200'}));
+            const ctx = Object.assign(document.createElement('canvas'), {width: 200, height: 160}).getContext('2d', {willReadFrequently: true}), frame = () => new Promise(r => requestAnimationFrame(r));
+            const lines = () => { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 200, 160); ctx.drawImage(el.querySelector('canvas'), 0, 0, 200, 160); const d = ctx.getImageData(0, 0, 200, 160).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] < 250) n++; return n; };
+            const style = {version: 8, sources: {v: {type: 'vector', tiles: [location.origin + '/t4297/{z}/{x}/{y}.pbf']}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'f', type: 'fill', source: 'v', 'source-layer': 'water'}]};
+            const map = t.lib.createMap(el, {style, initialView: {center: [0, 0], zoom: 5}, renderer, attribution: false, loadingGrid: '#000'}), after = [];
+            let first = 0, at = 0, full = 0, moved = false, on = true;
+            const read = () => { const n = lines(), now = performance.now(); first ||= now; full = n; if (n > 100) at ||= now; if (moved) after.push(n); };
+            const off = map.listen('render', () => { if (renderer === 'main') read(); });
+            if (renderer === 'worker') (async () => { while (on) { await frame(); if (el.querySelector('canvas')) read(); } })();
+            const until = async ok => { for (const end = performance.now() + 8000; !ok() && performance.now() < end;) await frame(); };
+            await until(() => at && performance.now() - at > 600);
+            const shown = full;
+            // (The camera of the worker comes with its frame: the frames before it have the old view, which has the grid too.)
+            moved = true;
+            map._map.jumpTo({center: [100, 40]});
+            await until(() => after.length > 5);
+            on = false; off(); map.destroy(); el.remove();
+            return {wait: at && Math.round(at - first), full: shown, least: Math.min(...after)};
+        }, renderer);
+        await page.unroute(/\/t4297\//);
+        check(`[${renderer}] loadingGrid: the grid shows 250 ms after a slot became blank at rest, and at once on slots that become blank while the view moves (#4297)`,
+            (renderer === 'worker' || gridWait.wait >= 200) && gridWait.full > 100 && gridWait.least > 100, JSON.stringify(gridWait));
         // #1085: in the main entry, a GeoJSON source without `buffer` keeps 16 pixels past the edges of a tile (the compat
         // entry keeps 128). A line 40 pixels right of a tile edge, 120 pixels wide, is cut at that edge: the tile to the
         // left does not have it. With buffer 128 the tile to the left draws its part.
@@ -13903,7 +13931,8 @@ for (const renderer of ['worker', 'main']) {
     } catch (e) { check('the frames of a map at rest with slow page frames were counted', false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }
 }
-// `setData` of a GeoJSON source draws one frame, when its tile is there (#5384). A frame that drew the old picture again came
+// New data of a GeoJSON source (`setData`, and `update()` with a new style object that differs only in the data) draws one
+// frame, when its tile is there, and loads no style (#5384). A frame that drew the old picture again came
 // before it, and where the frames came more than 100 ms apart, a repeat came after it, so a slow drag that sets data drew
 // up to four frames for each move. (WebKit keeps the repeat, #429.) The view is inside one tile. (The first
 // call can draw a second frame, and so can a slow page: the check counts the frames of 8 calls, which were 16 or more.)
@@ -13918,22 +13947,23 @@ for (const renderer of ['worker', 'main']) {
             const spec = n => ({style: {version: 8, sources: {p: {type: 'geojson', data: data(n)}}, layers: [{id: 'p', type: 'circle', source: 'p', paint: {'circle-radius': 9}}]}, initialView: {center: [11.25, 11.2], zoom: 4}, renderer, attribution: false});
             const map = lib.createMap(el, spec(0));
             await map.once('idle'); await wait(1000);
-            const renders = [], found = [];
-            let n = 0;
-            map.listen('render', () => n++);
-            for (let i = 1; i <= 8; i++) {
+            const renders = [], found = [], updated = [];
+            let n = 0, styles = 0;
+            map.listen('render', () => n++); map.listen('style.load', () => styles++);
+            for (let i = 1; i <= 16; i++) {
                 n = 0;
                 const idle = map.once('idle');
-                map._map.getSource('p').setData(data(i));
+                if (i > 8) map.update(spec(i)); else map._map.getSource('p').setData(data(i));
                 await idle;
                 await wait(150);
-                renders.push(n);
+                (i > 8 ? updated : renders).push(n);
                 found.push((await map.queryFeatures())[0]?.properties.n);
             }
             map.destroy();
-            return {renders, found};
+            return {renders, updated, styles, found};
         }, renderer);
-        check(`[${renderer}] setData of a GeoJSON source draws one frame (#5384)`, r.renders.every(n => n >= 1) && r.renders.reduce((a, b) => a + b) <= (browserName === 'webkit' ? 24 : 12) && r.found.join() === '1,2,3,4,5,6,7,8', JSON.stringify(r));
+        check(`[${renderer}] update() with new data in the GeoJSON source of the style draws one frame and loads no style (#5384)`, r.updated.every(n => n >= 1) && r.updated.reduce((a, b) => a + b) <= (browserName === 'webkit' ? 24 : 12) && r.styles === 0, JSON.stringify(r));
+        check(`[${renderer}] setData of a GeoJSON source draws one frame (#5384)`, r.renders.every(n => n >= 1) && r.renders.reduce((a, b) => a + b) <= (browserName === 'webkit' ? 24 : 12) && r.found.join() === Array.from({length: 16}, (_, i) => i + 1).join(), JSON.stringify(r));
     } catch (e) { check(`[${renderer}] the frames for new data were counted (#5384)`, false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }
 }

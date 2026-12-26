@@ -1757,14 +1757,21 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // A new style object that differs from the old one only in the `paint`, `layout` and `filter` of its layers goes to
     // the map as edits, as `setStyle(style, {diff: true})` of MapLibre GL JS does (#858). A layer that is new or removed,
     // and a new order of the layers, are edits too (#875). It returns false, with nothing changed, when anything else
-    // differs: a key of the style other than `layers`, a new layer whose source the map does not have, or another key of
+    // differs: a key of the style other than `layers` (new `data` of its GeoJSON sources goes to `setData`, #5384), a new layer whose source the map does not have, or another key of
     // a layer that stays. `added` are the layers of the description before the change.
     const editStyle = (next: unknown, before: unknown, added: Given['layers'], differ: (a: unknown, b: unknown) => boolean) => {
         const a = styleFor(next, styledDark) as Record<string, unknown>, b = styleFor(before, styledDark) as Record<string, unknown>;
         if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || !Array.isArray(a.layers) || !Array.isArray(b.layers)) return false;
         // (The layers are compared after `ref` is resolved, as in MapLibre GL JS: a new `layout` of a layer reaches the layers that name it, #1814.)
         const is = derefLayers(a.layers) as StyleLayer[], was = derefLayers(b.layers) as StyleLayer[];
-        if (Object.keys({...a, ...b}).some(k => k !== 'layers' && differ(a[k], b[k]))) return false;
+        type Sources = Record<string, {type?: string; data?: unknown}>;
+        const ns = (a.sources ?? {}) as Sources, os = (b.sources ?? {}) as Sources, changed: string[] = [];
+        if (Object.keys({...a, ...b}).some(k => k !== 'layers' && (k !== 'sources' || !a.sources || !b.sources) && differ(a[k], b[k]))) return false;
+        for (const id in {...ns, ...os}) if (differ(ns[id], os[id])) {
+            const n = ns[id], o = os[id];
+            if (n?.type !== 'geojson' || o?.type !== 'geojson' || n.data == null || o.data == null || differ({...n, data: 0}, {...o, data: 0}) || !map.getSource(id)) return false;
+            changed.push(id);
+        }
         if (is.some(l => !l || typeof l.id !== 'string') || new Set(is.map(l => l.id)).size !== is.length) return false;
         for (const l of is) {
             const w = was.find(w => w?.id === l.id);
@@ -1772,6 +1779,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         }
         editLayers(was, is, added, added, differ)();
         baseLayers = is;
+        // (A source whose data comes from `data` of the description keeps that data.)
+        for (const id of changed) if (!wantedData || !Object.hasOwn(wantedData, id)) (map.getSource(id) as {setData(d: unknown): void}).setData(ns[id].data);
         return true;
     };
 
