@@ -59,6 +59,16 @@ export interface TileRequest { id: number; source: string; url: string; z: numbe
      */
     state?: {layers: string[]; changed?: string[]} }
 
+interface KeptDEM { dem: Promise<DEM | null>; expires?: number; bytes?: number }
+/** The bytes that a builder keeps of the tiles that it fetched, and of the elevation tiles that it decoded for contour lines (#5510). */
+const KEPT_BYTES = 16 << 20;
+/** Drops the entries of `kept` that were added first, until the others have at most KEPT_BYTES. (The entry that was added last stays.) */
+function trim<T>(kept: Map<string, T>, size: (v: T) => number) {
+    let sum = 0;
+    for (const v of kept.values()) sum += size(v);
+    for (const [k, v] of kept) { if (sum <= KEPT_BYTES || kept.size < 2) return; sum -= size(v); kept.delete(k); }
+}
+
 /** Fetches and parses tiles. The same class backs tile workers, the main-thread fallback and server rendering. */
 export class TileBuilder {
     private bySource = new Map<string, CompiledLayer[]>();
@@ -79,7 +89,7 @@ export class TileBuilder {
 
     private contours = new Map<string, ContourConfig>();
     /** Decoded elevation tiles, by URL, with the time at which the response expires (see `TileFetchState`). */
-    private dems = new Map<string, {dem: Promise<DEM | null>; expires?: number}>();
+    private dems = new Map<string, KeptDEM>();
     /** Image decoder for elevation tiles where there is no browser (server rendering). */
     decodeImage?: ImageDecoder;
     /**
@@ -108,12 +118,13 @@ export class TileBuilder {
     private loadDEM = (url: string, encoding: DemEncoding, c: Parts['dem'], seen: (expires?: number) => void): Promise<DEM | null> => {
         let e = this.dems.get(url);
         if (!e || e.expires! <= Date.now()) {
-            const st: TileFetchState = {}, entry: {dem: Promise<DEM | null>; expires?: number} = {dem: fetchTile(url, this.fetchFn, undefined, st, true, undefined, this.pm).then(bytes => (entry.expires = st.expires, bytes ? this.decoder().then(d => c.decodeDEM(bytes, encoding, d, url)) : null))};
+            const st: TileFetchState = {}, entry: KeptDEM = {dem: fetchTile(url, this.fetchFn, undefined, st, true, undefined, this.pm).then(bytes => (entry.expires = st.expires, bytes ? this.decoder().then(d => c.decodeDEM(bytes, encoding, d, url)) : null))};
             e = entry;
             this.dems.delete(url);
             this.dems.set(url, e);
             e.dem.catch(() => this.dems.get(url) === entry && this.dems.delete(url));
             if (this.dems.size > 40) this.dems.delete(this.dems.keys().next().value!);
+            entry.dem.then(d => { entry.bytes = d?.data.byteLength; trim(this.dems, e => e.bytes ?? 0); }, () => {});
         }
         const got = e;
         return got.dem.then(d => (seen(got.expires), d));
@@ -401,6 +412,7 @@ export class TileBuilder {
         this.recent.delete(key);
         this.recent.set(key, bytes);
         if (this.recent.size > 64) this.recent.delete(this.recent.keys().next().value!);
+        trim(this.recent, b => b.length);
     }
 
     /** Queries a tile's raw features. The tile is fetched if it is not already at hand; it need not be on screen. */
