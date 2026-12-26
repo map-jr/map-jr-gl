@@ -161,8 +161,7 @@ function inputs(tr: Transform, globeness: number): CustomRenderMethodInput {
     // The depth runs from -1 to 1 between the near and the far plane: Z = A·W + B. (Read from the tile matrix, whose
     // translation is small: in `main` it is large, and the rounding of its 32-bit values would show.)
     const A = tile[10] / tile[11], B = tile[14] - A * tile[15], near = -B / (1 + A), far = B / (1 - A), f = 1 / Math.tan(tr.fov / 2);
-    // (With no far plane, far = Infinity, the depth row is z = -z_view - 2·near.)
-    const perspective = (near: number, far: number) => Float64Array.from([f * tr.height / tr.width, 0, 0, 0, 0, f, 0, 0, (tr.width - 2 * tr.cx) / tr.width, (2 * tr.cy - tr.height) / tr.height, far === Infinity ? -1 : (far + near) / (near - far), -1, 0, 0, far === Infinity ? -2 * near : 2 * far * near / (near - far), 0]);
+    const perspective = (near: number, far: number) => Float64Array.from([f * tr.height / tr.width, 0, 0, 0, 0, f, 0, 0, (tr.width - 2 * tr.cx) / tr.width, (2 * tr.cy - tr.height) / tr.height, (far + near) / (near - far), -1, 0, 0, 2 * far * near / (near - far), 0]);
     const tileMatrix = (c: {z: number; x: number; y: number}, wrap?: number) => Float32Array.from(multiply(tr.tileMatrix4({z: c.z, x: c.x, y: c.y, w: wrap ?? 0, key: ''}), scale(UNIT, UNIT, 1)));
     const mercatorCoords = (c: {z: number; x: number; y: number}): ProjectionData['tileMercatorCoords'] => { const n = 2 ** c.z; return [c.x / n, c.y / n, 1 / n / 8192, 1 / n / 8192]; };
     if (globeness > 0 && tr.globe) {
@@ -170,9 +169,13 @@ function inputs(tr: Transform, globeness: number): CustomRenderMethodInput {
         // space, the plane of the horizon, and the globeness; the Mercator matrices are the fallback. The depth is that
         // of the fill-extrusion layers on the globe (toClip3D in gl.ts), so that a '3d' layer and the buildings below it
         // hide each other: z = w - `near` of GlobeFrame. That is a projection with no far plane whose near plane is half
-        // that distance (#1431).
-        const g = tr.globe.frame(tr), m = Float64Array.from(g.m), k = g.near, gNear = k / 2, gFar = Infinity;
-        for (let c = 0; c < 4; c++) m[c * 4 + 2] = m[c * 4 + 3] - (c === 3 ? k : 0);
+        // that distance (#1431). `farZ` is a finite number, which deck.gl needs, and so far away that a layer that builds its
+        // matrix from the two numbers gets the same depth, to less than a step of a depth buffer of 24 bits (#5391). The far
+        // plane of MapLibre GL JS goes with its own near plane: with this one it would put the layer behind the buildings.
+        const g = tr.globe.frame(tr), m = Float64Array.from(g.m), k = g.near, gNear = k / 2, gFar = gNear * 2 ** 25;
+        // (The Mercator matrices get that depth too: the prelude mixes them with `m` during the change.)
+        const deep = <T extends Float32Array | Float64Array>(m: T) => { for (let c = 0; c < 4; c++) m[c * 4 + 2] = m[c * 4 + 3] - (c === 3 ? k : 0); return m; };
+        deep(m);
         // (In a flat projection `clippingPlane` has the central meridian in radians, and the prelude is that of the plane.)
         const flatCode = tr.flat ? tr.globe.FLAT_GLSL : undefined;
         const m32 = Float32Array.from(m), plane = (flatCode ? [g.horizon[0], 0, 0, 0] : [...g.horizon]) as ProjectionData['clippingPlane'];
@@ -181,9 +184,9 @@ function inputs(tr: Transform, globeness: number): CustomRenderMethodInput {
         return {
             nearZ: gNear, farZ: gFar, fov: tr.fov, modelViewProjectionMatrix: m, projectionMatrix: perspective(gNear, gFar),
             shaderData: {variantName: 'globe', vertexShaderPrelude: flatCode ? flatPrelude(flatCode) : GLOBE, define: '#define GLOBE'},
-            defaultProjectionData: data(main, [0, 0, 1, 1], globeness, true),
+            defaultProjectionData: data(deep(main), [0, 0, 1, 1], globeness, true),
             getProjectionData: ({tileID: {canonical: c, wrap}, applyGlobeMatrix}) => ({
-                ...data(tileMatrix(c, wrap), mercatorCoords(c), applyGlobeMatrix ? globeness : 0, c.z === 0),
+                ...data(deep(tileMatrix(c, wrap)), mercatorCoords(c), applyGlobeMatrix ? globeness : 0, c.z === 0),
                 // (As in MapLibre GL JS: not on the `globe`, which turns into Mercator at zoom 12, and not in `defaultProjectionData`.)
                 ...applyGlobeMatrix && !flatCode && tr.zoom >= 10 && !(tr.globeStops!.length > 2) && tileRelative(tr, m, plane, c),
             }),

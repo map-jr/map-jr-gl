@@ -557,7 +557,9 @@ vec4 toClip3D(vec2 t, float h) {
   vec4 g = u_globe * vec4(lifted(lastOffset = toOffset(t), h), 1.0);
   g.z = g.w - u_globeAt.w;
   if (u_globeness >= 1.0) return g;
+  // (The same depth in the change to Mercator, not a mix with that of u_matrix: a '3d' custom layer gets it from nearZ and farZ, #5391.)
   vec4 r = mix(u_matrix * vec4(unpole(t), h, 1.0), g, u_globeness);
+  r.z = r.w - u_globeAt.w;
   // The cap of 3D terrain at a pole shows only in the last 2 percent of the change to the globe, as in mixClip.
   if (isPole(t) && u_globeness < 0.98) r.z = 2.0 * r.w;
   return r;

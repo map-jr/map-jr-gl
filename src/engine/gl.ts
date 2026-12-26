@@ -797,7 +797,7 @@ SHADERS.extrusionPattern = ['#define PATTERN\n' + SHADERS.extrusion[0], '#define
 for (const n of ['extrusion', 'extrusionWalls', 'extrusionPattern'] as const) SHADERS[`${n}Ao`] = SHADERS[n]!.map(s => '#define AO\n' + s);
 // (The depth of the sphere of the globe for the '3d' custom layers, at the depth of the buildings: see `sphereDepth`.)
 SHADERS.sphere = [`${VS_COMMON}
-layout(location=0) in vec2 a_pos; void main() { gl_Position = toClip3D(a_pos, 0.0); }`, `out vec4 o; void main() { o = vec4(0.0); }`];
+layout(location=0) in vec2 a_pos; uniform float u_sink; void main() { gl_Position = toClip3D(a_pos, -u_sink); }`, `out vec4 o; void main() { o = vec4(0.0); }`];
 
 /** `u` is empty until the program is first used: see `link`. */
 /**
@@ -2449,6 +2449,9 @@ export class GLRenderer {
         const gl = this.gl;
         if (!this.globe) return;
         const u = this.use('sphere', tr);
+        // (50 m under the ground up to zoom 12, and less above: a layer that computes places on the ground in 32 bits, as those of deck.gl
+        // do, is up to some meters off, and the sphere hid parts of it, #5391. The ground of MapLibre GL JS sinks more between its points.)
+        this.set(u.u_sink, 50 * Math.min(1, 2 ** (12 - tr.zoom)));
         gl.colorMask(false, false, false, false);
         gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
         // (Pushed back, or the fog, whose depth is that of the true sphere, loses to these cells in flecks near the horizon. The base state turns it off.)
