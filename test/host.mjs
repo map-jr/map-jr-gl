@@ -1267,6 +1267,30 @@ for (const renderer of renderers) {
             return out;
         }, renderer).catch(e => [String(e)]);
         check(`[${renderer}] a layer of an application stays above the layer that is replaced, also when a layer between them goes in the same patch (#5367)`, past.join(' ') === 'bg,d,p1,land bg,p1,land bg,d,p1,land bg,p1,land', JSON.stringify(past));
+        // A layer of another type with the id of the old one: the tiles still have the shapes of the old layer until they are built again, and a frame does not draw them with the new layer (#5367).
+        const retyped = await page.evaluate(async renderer => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), {Map} = await import('/dist/map-jr-gl-maplibre-compat.dev.js'), thrown = [], out = {};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:200px'}));
+            const heard = e => { thrown.push(e.message); }, square = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-5, -5], [5, -5], [5, 5], [-5, 5], [-5, -5]]]}}, layer = type => ({id: 'x', type, source: 'g'});
+            const style = {version: 8, sources: {g: {type: 'geojson', data: square}}, layers: []};
+            window.addEventListener('error', heard);
+            for (const [from, to] of [['circle', 'line'], ['line', 'fill'], ['line', 'fill-extrusion'], ['fill', 'circle']]) {
+                const host = t.lib.createMap(el, {style, layers: [layer(from)], initialView: {center: [0, 0], zoom: 3}, renderer, attribution: false, onError: heard});
+                await t.idle(host);
+                host.patch({layers: [layer(to)]}); await t.idle(host);
+                const map = new Map({container: el, style: {...style, layers: [layer(from)]}, center: [0, 0], zoom: 3, renderer, attributionControl: false});
+                map.on('error', e => heard(e.error));
+                await new Promise(r => map.once('idle', r));
+                map.removeLayer('x'); map.addLayer(layer(to)); await new Promise(r => map.once('idle', r));
+                await wait(50); // (an error of a worker comes in a task of its own)
+                out[`${from} ${to}`] = [(await host.queryFeatures())[0]?.layer.type, map.getLayer('x').type, ...thrown.splice(0)].join();
+                host.destroy(); map.remove();
+            }
+            window.removeEventListener('error', heard); el.remove();
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        check(`[${renderer}] a layer that is replaced by one of another type with its id draws with no error, in both entries (#5367)`,
+            Object.keys(retyped).length === 4 && Object.entries(retyped).every(([k, v]) => v === `${k.split(' ')[1]},${k.split(' ')[1]}`), JSON.stringify(retyped));
         // `before: {type: 'symbol'}` puts a layer below the first symbol layer of the style, also when the style goes from one URL to another (#5410).
         const beforeType = await page.evaluate(async renderer => {
             const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:200px'}));
