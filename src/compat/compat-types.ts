@@ -28,9 +28,9 @@ export type Geometry =
     | {type: 'Polygon'; coordinates: number[][][]} | {type: 'MultiPolygon'; coordinates: number[][][][]}
     | {type: 'GeometryCollection'; geometries: Geometry[]};
 /** A feature from `querySourceFeatures`. It has no style layer. */
-export type GeoJSONFeature = Omit<RenderedFeature, 'geometry' | 'properties' | 'layer'> & {geometry: Geometry; properties: Record<string, any>};
+export type GeoJSONFeature = Omit<RenderedFeature, 'geometry' | 'properties' | 'layer'> & {geometry: Geometry; properties: Record<string, any>; /** Returns the feature as a plain object. */ toJSON(): Record<string, any>};
 /** A feature from `queryRenderedFeatures` or from an event of one layer, with the style layer that draws it. */
-export type MapGeoJSONFeature = GeoJSONFeature & {layer: {id: string; type: string; source?: string; 'source-layer'?: string; minzoom?: number; maxzoom?: number; filter?: any; paint?: Record<string, any>; layout?: Record<string, any>; metadata?: unknown}};
+export type MapGeoJSONFeature = GeoJSONFeature & {layer: {id: string; type: string; source?: string; 'source-layer'?: string; minzoom?: number; maxzoom?: number; filter?: any; paint: Record<string, any>; layout: Record<string, any>; metadata?: unknown}};
 export type MapMouseEvent = Pointed<MouseEvent>;
 export type MapLayerMouseEvent = MapMouseEvent & {features?: MapGeoJSONFeature[]};
 export type MapTouchEvent = Pointed<TouchEvent> & {points: {x: number; y: number}[]; lngLats: LngLat[]};

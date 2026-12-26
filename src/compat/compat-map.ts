@@ -52,6 +52,8 @@ export class AJAXError extends Error {
 /** Makes the error of a failed request an `AJAXError`: the same object, so its message stays. Another error stays as it is. */
 /** The image draws itself with WebGL: its `data` is a `StyleImageWebGLData` (#2784). */
 const webgl = (image: unknown) => typeof (image as {data?: {renderWithWebGL?: unknown}} | undefined)?.data?.renderWithWebGL == 'function';
+// (The method is on the prototype, as in MapLibre GL JS, so that a copy of a feature and `postMessage` leave it out.)
+const featureMethods = {toJSON(this: object) { return {...this}; }}, withJSON = <T extends object>(feature: T): T => Object.setPrototypeOf(feature, featureMethods);
 const ajax = (e: any) => typeof e?.status == 'number' && !(e instanceof AJAXError) ? Object.assign(Object.setPrototypeOf(e, AJAXError.prototype), {statusText: '', body: new Blob()}) : e;
 
 // The `sprite` of a style with its relative URLs joined to `base`. (MapLibre GL JS refuses a relative URL. Here the page's go to the page
@@ -1688,7 +1690,7 @@ export class Map extends CoreMap {
     querySourceFeatures(sourceId: string, options: QuerySourceFeatureOptions = {}): GeoJSONFeature[] & PromiseLike<GeoJSONFeature[]> {
         const sets = [{layer: '', source: sourceId, sourceLayer: options.sourceLayer, filter: options.filter, radius: Infinity}], box: [number, number, number, number] = [0, 0, this.tr.width, this.tr.height];
         // (A radius without end takes each feature of the tiles under the view, whatever the layers draw.)
-        const features = (found: QueriedFeature[]): Omit<RenderedFeature, 'layer'>[] => found.map(f => ({type: 'Feature', id: f.id, geometry: f.geometry!, properties: f.properties, source: f.source, sourceLayer: f.sourceLayer || undefined,
+        const features = (found: QueriedFeature[]): Omit<RenderedFeature, 'layer'>[] => found.map(f => withJSON({type: 'Feature', id: f.id, geometry: f.geometry!, properties: f.properties, source: f.source, sourceLayer: f.sourceLayer || undefined,
             state: f.id === undefined ? {} : this.getFeatureState({source: f.source, sourceLayer: f.sourceLayer || undefined, id: f.id})}));
         const spec = this.rawStyle?.sources[sourceId], data = spec?.type === 'geojson' && this.geoData(sourceId);
         // At once: the last answer of the engine for this source and these options, in any view (see `sourceAnswers`).
@@ -1714,6 +1716,19 @@ export class Map extends CoreMap {
         all.catch(() => {}); // (MapLibre's query is synchronous: a result that nobody awaits rejects nothing on the page, also after `remove()`.)
         Object.defineProperty(result, 'then', {value: (done?: (v: Omit<RenderedFeature, 'layer'>[]) => unknown, failed?: (e: unknown) => unknown) => { awaited = true; return all.then(done, failed); }});
         return result as unknown[] as GeoJSONFeature[] & PromiseLike<GeoJSONFeature[]>;
+    }
+
+    /** The features of a query with what those of MapLibre GL JS have too: `toJSON()`, and `paint` and `layout` in each layer (#5493). */
+    protected override rendered(...args: Parameters<CoreMap['rendered']>) {
+        const r = super.rendered(...args);
+        return {...r, features: (found: Parameters<typeof r.features>[0]) => {
+            const layers = new globalThis.Map<unknown, RenderedFeature['layer']>();
+            return r.features(found).map(f => {
+                let layer = layers.get(f.layer);
+                if (!layer) layers.set(f.layer, layer = {...f.layer, paint: f.layer.paint ?? {}, layout: f.layer.layout ?? {}});
+                return withJSON({...f, layer});
+            });
+        }};
     }
 
     protected override styleChanged() {

@@ -973,4 +973,26 @@ export default async function queries({page, mode}) {
         return out;
     });
     check(`[${mode}] GeoJSON clusters: a cluster in the tiles, and its expansion zoom and points from the source`, clusters.count === 3 && clusters.zoom > 14 && clusters.leaves === 3, JSON.stringify(clusters));
+
+    // #5493: a feature of a query has `toJSON()`, and its layer has `paint` and `layout`, also when the style gives none, as in MapLibre GL JS.
+    {
+        const run = lib => page.evaluate(async ([lib, renderer]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:300px;height:200px'}));
+            const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 2, fadeDuration: 0, style: {version: 8, sources: {p: {type: 'geojson', data: {type: 'Feature', id: 3, properties: {a: 1}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+                layers: [{id: 'p', type: 'circle', source: 'p'}, {id: 'q', type: 'circle', source: 'p', layout: {visibility: 'visible'}}]}});
+            await new Promise(r => m.once('idle', r));
+            const clicked = new Promise(r => { m.once('click', 'p', e => r(e.features[0])); setTimeout(r, 5000); });
+            const drawn = await m.queryRenderedFeatures([150, 100]), source = await m.querySourceFeatures('p');
+            for (const type of ['mousedown', 'mouseup', 'click']) m.getCanvas().dispatchEvent(new (type === 'click' || lib === 'ml' ? MouseEvent : PointerEvent)(lib === 'ml' || type === 'click' ? type : type.replace('mouse', 'pointer'), {clientX: 150, clientY: 100, button: 0, bubbles: true, pointerId: 1, pointerType: 'mouse'}));
+            const event = await clicked, json = f => { const j = f.toJSON(); return [['type', 'id', 'geometry', 'properties', 'layer'].filter(k => j[k] !== undefined).join(), JSON.stringify(j.properties), j.type, j.geometry.type, Object.hasOwn(f, 'toJSON'), Object.getPrototypeOf(j) === Object.prototype].join(' '); };
+            const out = {layers: drawn.map(f => [f.layer.id, typeof f.layer.layout, typeof f.layer.paint].join()), drawn: json(drawn[0]), source: json(source[0]), event: event && json(event) + ' ' + event.layer.layout.visibility, style: 'layout' in m.getStyle().layers[0]};
+            m.remove(); el.remove();
+            return out;
+        }, [lib, mode]);
+        const ours = await run('ours'), ml = await run('ml');
+        check(`[${mode}] queryRenderedFeatures, querySourceFeatures and a layer event of maplibre-compat: toJSON() of a feature, and layout and paint of its layer, as in MapLibre GL JS (#5493)`,
+            JSON.stringify(ours) === JSON.stringify(ml), JSON.stringify({ours, ml}));
+    }
 }
