@@ -2330,10 +2330,13 @@ export class Map {
     private restyleQueued = false;
     /** Whether the tiles build the layer `l` also while it is hidden: the page changes its visibility, or its source has `preload: true` (#4862; see `layerRules`). */
     private builtHidden(l: {id: string; source?: string}) { return this.toggled.has(l.id) || !!l.source && this.rawStyle?.sources?.[l.source]?.preload === true; }
-    /** Marks the layers of `style` that `builtHidden` names with `keep`, and returns the sources with `preload: true` (#4862). */
+    /**
+     * Marks the layers of `style` that `builtHidden` names with `keep`, and returns the sources with `preload: true` (#4862).
+     * The engine reads no `metadata` of a layer, and gets none: it can refer to itself or have functions (#5579).
+     */
     private keepLayers(style: ResolvedStyle) {
         const preload = Object.keys(style.sources).filter(id => this.rawStyle?.sources?.[id]?.preload === true);
-        if (this.toggled.size || preload.length) style.layers = style.layers.map(l => this.builtHidden(l) ? {...l, keep: true} : l);
+        style.layers = style.layers.map(({metadata: _, ...l}) => this.builtHidden(l) ? {...l, keep: true} : l);
         return preload;
     }
     private resolveRestyle() {
@@ -2644,10 +2647,12 @@ export class Map {
      */
     /** A copy of a style that is not a URL. */
     private ownStyle(style: unknown) {
-        const made: any = plain(style);
+        const made = this.checkedStyle(plain(style));
         // (A restart gives the style as an object: the copies of its sources keep their mark.)
-        for (const id in made?.sources) if (fromApp.has((style as any).sources[id])) fromPage(made.sources[id]);
-        return this.checkedStyle(made);
+        for (const id in made.sources) if (fromApp.has((style as any).sources[id])) fromPage(made.sources[id]);
+        // (And its layers keep their `metadata`: a copy has no functions, and one that refers to itself has none at all, #5579.)
+        if (this.restarting) made.layers.forEach((l: any, i: number) => { const own = (style as any).layers[i]?.metadata; if (own) l.metadata = own; });
+        return made;
     }
     private checkedStyle(made: any) {
         if (!Array.isArray(made?.layers)) throw new Error('[map-jr-gl] E539 The style has no list "layers". Give a style object with "version", "sources" and "layers", or its URL.');

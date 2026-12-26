@@ -23,6 +23,7 @@ export function layerRules(l: any, keep: boolean = l.keep): unknown[] {
     // A layer that the page hides and shows is built also while it is hidden: to hide or show it needs no new tiles.
     // A layer that is visible is built too, so the first time that the page hides it needs no new tiles either: its
     // rules are those of a layer that is kept. (A visibility that is an expression is part of the rules as it is.)
+    // (Not `metadata`: no tile reads it, and it can refer to itself, #5579.)
     const vis = l.layout?.visibility, built = keep || vis === undefined || vis === 'visible';
-    return [l.id, l.type, l['source-layer'], l.filter, l.minzoom, l.maxzoom, built ? {...l.layout, visibility: 0} : l.layout, paint, l.metadata, built];
+    return [l.id, l.type, l['source-layer'], l.filter, l.minzoom, l.maxzoom, built ? {...l.layout, visibility: 0} : l.layout, paint, built];
 }
