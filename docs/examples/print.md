@@ -232,6 +232,37 @@ page shows the middle of the map.
 The image from `toBlob` contains only the map. Show the attribution next to the image, because most data providers
 require it. See [`toBlob`](../reference/map.md#toblob) to get the attribution as text, or to save a JPEG.
 
+## Save the map as an SVG file
+
+An SVG file stays sharp at every size, so it suits a poster or a large print. `renderToSVG` draws the map again at
+the size of the paper, with the same center and zoom. A letter page is 816 × 1056 CSS pixels:
+
+```js uses=map
+import {renderToSVG} from '@map-jr/map-jr-gl/server';
+
+async function saveSvg() {
+  const {style, data, layers} = map.getResolvedDescription();
+  const {center, zoom} = map.state.get().view;
+  const {svg} = await renderToSVG({
+    style,
+    data,
+    layers,
+    center,
+    zoom,
+    width: 816,
+    height: 1056,
+    inlineImages: true,
+  });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([svg], {type: 'image/svg+xml'}));
+  link.download = 'map.svg';
+  link.click();
+}
+```
+
+The result also has the `attribution` to show next to the map. See
+[`renderToSVG`](../reference/server.md#rendertosvg).
+
 ## See also
 
 - [Create an image file for an email or a link preview](../guide/server-rendering.md#create-an-image-file-for-an-email-or-a-link-preview),
