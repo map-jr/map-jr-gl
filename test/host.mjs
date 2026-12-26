@@ -14062,6 +14062,35 @@ for (const renderer of ['worker', 'main']) {
     } catch (e) { check('the frames of a map at rest with slow page frames were counted', false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }
 }
+// An error that the engine worker sent just before `destroy()` arrives after it, when the map has no listener. It is not logged.
+// (The thread of the page is busy while the worker reads the tile, a page of HTML, so the error waits behind `destroy()`.)
+if (renderers.includes('worker')) {
+    const page = await browser.newPage({viewport: {width: 400, height: 300}}), logged = [];
+    page.on('console', m => { if (m.type() === 'error' && m.text().includes('E2106')) logged.push(m.text().split('\n')[0]); });
+    try {
+        let asked;
+        const request = new Promise(r => { asked = r; });
+        await page.route(u => u.pathname.startsWith('/late-error/'), async r => { asked(); await new Promise(done => setTimeout(done, 500)); await r.fulfill({status: 200, contentType: 'text/html', body: '<!DOCTYPE html><html></html>'}).catch(() => {}); });
+        await page.goto(`${origin}/bench`);
+        await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js'), errors = [];
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px'}));
+            window.lateMap = lib.createMap(el, {renderer: 'worker', view: {center: [0, 0], zoom: 0}, onError: e => errors.push(e.message), style: {version: 8,
+                sources: {late: {type: 'vector', tiles: [`${location.origin}/late-error/{z}/{x}/{y}.pbf`]}}, layers: [{id: 'a', type: 'circle', source: 'late', 'source-layer': 'a'}]}});
+            window.lateErrors = errors;
+        });
+        await request;
+        const heard = await page.evaluate(async () => {
+            const end = performance.now() + 2000;
+            while (performance.now() < end) { /* (the error arrives now) */ }
+            window.lateMap.destroy();
+            await new Promise(r => setTimeout(r, 300));
+            return window.lateErrors;
+        });
+        if (!await workerRenders(page)) skip('[worker] an error that the engine sent before destroy() is not logged after it', noWorkerRender);
+        else check('[worker] an error that the engine sent before destroy() is not logged after it', !logged.length && !heard.length, JSON.stringify({logged, heard}));
+    } finally { await page.close(); }
+}
 // New data of a GeoJSON source (`setData`, and `update()` with a new style object that differs only in the data) draws one
 // frame, when its tile is there, and loads no style (#5384). A frame that drew the old picture again came
 // before it, and where the frames came more than 100 ms apart, a repeat came after it, so a slow drag that sets data drew
