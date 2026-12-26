@@ -52,4 +52,49 @@ export default async function besideMapLibre({page, mode}) {
         });
         check(`[${mode}] maplibre-compat: animate: false moves the camera during the call, as in MapLibre GL JS (#5481)`, same(r, r.maplibre.flyTo?.[0] === 1), JSON.stringify(r));
     }
+
+    // #5482: the events of a move by the user have `originalEvent`, the way pages tell it from a move by code.
+    {
+        const r = await beside(page, mode, async ({L, ready, wait}) => {
+            const m = await ready({pitch: 20}), c = m.getCanvas(), out = {};
+            m.addControl(new L.NavigationControl());
+            let seen = {};
+            for (const type of ['movestart', 'move', 'moveend', 'zoomstart', 'zoom', 'zoomend', 'rotatestart', 'rotate', 'rotateend', 'pitchstart', 'pitch', 'pitchend']) m.on(type, e => (seen[type] ??= new Set()).add(e.originalEvent instanceof Event));
+            const mouse = (type, x, y, o) => {
+                const init = {clientX: x, clientY: y, bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse', isPrimary: true, ...o};
+                c.dispatchEvent(new PointerEvent(type.replace('mouse', 'pointer'), init)); c.dispatchEvent(new MouseEvent(type, init));
+            };
+            const drag = async o => {
+                mouse('mousedown', 100, 200, {...o, buttons: o.button ? 2 : 1});
+                for (let i = 1; i <= 6; i++) { mouse('mousemove', 100 + i * 10, 200 - i * 10, {...o, button: -1, buttons: o.button ? 2 : 1}); await wait(30); }
+                await wait(200);
+                mouse('mouseup', 160, 140, {...o, buttons: 0});
+            };
+            const key = k => c.dispatchEvent(new KeyboardEvent('keydown', {key: k, code: k, keyCode: {ArrowLeft: 37, '+': 187}[k], bubbles: true}));
+            const click = name => m.getContainer().querySelector(`.maplibregl-ctrl-${name}`).click();
+            const wheel = () => c.dispatchEvent(new WheelEvent('wheel', {deltaY: -100.006103515625, clientX: 200, clientY: 150, bubbles: true, cancelable: true}));
+            const acts = {
+                drag: () => drag({button: 0}), turn: () => drag({button: 2}), box: () => drag({button: 0, shiftKey: true}), wheel,
+                doubleClick: () => c.dispatchEvent(new MouseEvent('dblclick', {clientX: 200, clientY: 150, bubbles: true, cancelable: true})),
+                arrow: () => key('ArrowLeft'), plus: () => key('+'), zoomButton: () => click('zoom-in'), compass: () => click('compass'),
+                easeTo: () => m.easeTo({zoom: 4, duration: 100}), jumpTo: () => m.jumpTo({zoom: 4}),
+                // A camera call of the page from a listener of the user's input is a move by code.
+                click: () => { m.once('dblclick', e => { e.preventDefault(); m.easeTo({zoom: 5, duration: 100}); }); acts.doubleClick(); },
+            };
+            for (const name in acts) {
+                m.setMaxZoom(22); m.jumpTo({center: [0, 0], zoom: 3, bearing: 30, pitch: 20});
+                await wait(100);
+                seen = {};
+                await acts[name]();
+                for (let i = 0; i < 100 && !(seen.moveend && !m.isMoving()); i++) await wait(50);
+                await wait(150);
+                out[name] = Object.fromEntries(Object.entries(seen).sort().map(([type, set]) => [type, [...set].join()]));
+            }
+            return out;
+        });
+        // (Which axes move is not compared here: only whether the events of an act have the field.)
+        const kinds = lib => Object.fromEntries(Object.entries(r[lib]).map(([name, seen]) => [name, [...new Set(Object.values(seen))].join('|')]));
+        const [ml, compat] = [kinds('maplibre'), kinds('compat')];
+        check(`[${mode}] maplibre-compat: the events of a move by the user have originalEvent, and those of a move by code have none (#5482)`, ml.drag === 'true' && ml.easeTo === 'false' && JSON.stringify(ml) === JSON.stringify(compat), JSON.stringify(r));
+    }
 }

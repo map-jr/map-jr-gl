@@ -3241,6 +3241,8 @@ export class Map {
         this.fire('moveend');
         this.wheelDone?.();
     }
+    /** @internal Runs `f`, which moves the camera for the input event `_e`. The compat entry puts that event on the events of the move. */
+    protected actOn(_e: Event, f: () => void) { f(); }
     private gated?: (gestureType: 'wheel_zoom' | 'touch_pan', e: Event) => boolean;
     private holdTouch?: () => void;
     /** @internal Set by `cooperativeGestures`: returns true when the gesture is blocked (the page scrolls). */
@@ -3289,8 +3291,8 @@ export class Map {
                 heldMoves.delete((e as PointerEvent).pointerId);
                 const h: Promise<void> = holding = Promise.resolve(sent).then(() => { if (prevented && pointers.size && !this.removed) { inert = true; rest(); } }).finally(() => { if (holding === h) { holding = null; applyHeld(); } });
             }
-            if (sent) sent.then(() => { if (!prevented && !this.removed) act?.(); });
-            else if (!prevented) act?.();
+            if (sent) sent.then(() => { if (!prevented && !this.removed && act) this.actOn(e, act); });
+            else if (!prevented && act) this.actOn(e, act);
             return prevented;
         };
         /** The same for a pointer: touches fire touchstart, touchmove, touchend; a mouse fires mousedown, mousemove, mouseup. */
@@ -3683,7 +3685,7 @@ export class Map {
                 if (e.type !== 'pointerup' || Math.abs(at.x - b.x) < 4 || Math.abs(at.y - b.y) < 4) { this.fire('boxzoomcancel', {originalEvent: e}); return; }
                 const bounds = new LngLatBounds(this.unproject(b), this.unproject(at)).extend(this.unproject({x: b.x, y: at.y})).extend(this.unproject({x: at.x, y: b.y}));
                 // (An ease, as in MapLibre GL JS, also in the compat entry, whose fitBounds flies.)
-                this.easeTo({...this.cameraForBounds(bounds), duration: 300});
+                this.actOn(e, () => this.easeTo({...this.cameraForBounds(bounds), duration: 300}));
                 this.fire('boxzoomend', {originalEvent: e, boxZoomBounds: bounds});
                 return;
             }
@@ -3697,7 +3699,7 @@ export class Map {
             if (gesture && gesture.mode !== 'undecided' && pointers.size === 1 && this.dragged) axesFrame = requestAnimationFrame(() => { axesFrame = 0; if (pointers.size === 1 && this.dragging && !this.removed) this.endAxes(); });
             if (gesture) {
                 // Two fingers down and up again quickly, without moving: zoom out.
-                if (gesture.mode === 'undecided' && !gesture.three && now - gesture.t0 < 300 && gesture.travel < 12 && this.touchZoomRotate.isEnabled()) this.easeTo({zoom: this.stepZoom(-1), aroundPoint: this.aroundTap(gesture.mid.x, gesture.mid.y), duration: 300});
+                if (gesture.mode === 'undecided' && !gesture.three && now - gesture.t0 < 300 && gesture.travel < 12 && this.touchZoomRotate.isEnabled()) this.actOn(e, () => this.easeTo({zoom: this.stepZoom(-1), aroundPoint: this.aroundTap(gesture!.mid.x, gesture!.mid.y), duration: 300}));
                 lastMid = gesture.mid; lastFollow = !!gesture.follow;
                 gesture = null;
                 pinched = true;
@@ -3719,7 +3721,7 @@ export class Map {
             // whose `around` then leaves out the pan inertia: a pinch without them goes on with the pan inertia of a drag.
             // (The zoom goes on from the zoom that the engine has when the ease starts, not from the sum of the page, which differs on
             // the globe and in a flat projection, and which the engine may not have reached yet, #2812.)
-            const mid = lastMid, endB = pinchB, keep = wasPinch && lastFollow, inertiaAt = (t: number) => { const flung = pinchInertia(zs, samples, t); return flung && (() => { this.inertial = true; try { this.easeTo({zoom: flung.zoom ? pinchZ + flung.zoom : undefined, zoomBy: flung.zoom || undefined, bearing: flung.bearing ? this.spinBearing(endB + flung.bearing) : undefined, aroundPoint: keep ? undefined : [mid.x, mid.y], duration: flung.duration, easing: flung.easing ?? bezier(0, 0, 0.3, 1)}); } finally { this.inertial = false; } }); };
+            const mid = lastMid, endB = pinchB, keep = wasPinch && lastFollow, inertiaAt = (t: number) => { const flung = pinchInertia(zs, samples, t); return flung && (() => { this.inertial = true; try { this.actOn(e, () => this.easeTo({zoom: flung.zoom ? pinchZ + flung.zoom : undefined, zoomBy: flung.zoom || undefined, bearing: flung.bearing ? this.spinBearing(endB + flung.bearing) : undefined, aroundPoint: keep ? undefined : [mid.x, mid.y], duration: flung.duration, easing: flung.easing ?? bezier(0, 0, 0.3, 1)})); } finally { this.inertial = false; } }); };
             pinched = false;
             this.dragging = false;
             // (A move that the engine has not reported yet gets its `move` here, so that `drag` follows a `move`, #2157.)
@@ -3741,7 +3743,7 @@ export class Map {
             // that the drag asked for, because the view of a worker renderer can be a frame behind.
             const spin = rotating && this.dragRotate.isEnabled() && turnInertia(samples, now);
             if (rotating) samples = [];
-            if (spin) this.easeTo({bearing: this.spinBearing(last.x + spin.bearing), pitch: last.y + spin.pitch, duration: spin.duration, easing: spin.easing ?? bezier(0, 0, 0.3, 1)});
+            if (spin) this.actOn(e, () => this.easeTo({bearing: this.spinBearing(last.x + spin.bearing), pitch: last.y + spin.pitch, duration: spin.duration, easing: spin.easing ?? bezier(0, 0, 0.3, 1)}));
             // A rotate drag released after a pause ends here; one released while the engine still turns ends at its next report.
             else if (rotating && this.moving && !this.engineMoving && !this.dragging && !this.turnPending()) this.settle();
             if (wasDragging && !rotating && !this.easedDuringDrag) {
@@ -3870,14 +3872,14 @@ export class Map {
             const step = 100, k = e.key;
             // (As in MapLibre GL JS, Shift zooms two levels. On many keyboards, Shift with the minus key is `_`; #5285.)
             const zoom = k === '+' || k === '=' ? 1 : k === '-' || k === '_' ? -1 : 0;
-            if (zoom) this.easeTo({zoom: this.stepZoom(e.shiftKey ? 2 * zoom : zoom), duration: 300});
+            if (zoom) this.actOn(e, () => this.easeTo({zoom: this.stepZoom(e.shiftKey ? 2 * zoom : zoom), duration: 300}));
             else if (k.startsWith('Arrow')) {
                 e.preventDefault();
                 // As in MapLibre GL JS: Shift with left or right rotates by 15°, with up or down pitches by 10°.
-                if (e.shiftKey) { this.easeTo(k === 'ArrowLeft' || k === 'ArrowRight' ? {bearing: this.getBearing() + (k === 'ArrowLeft' ? -15 : 15), duration: 300} : {pitch: this.getPitch() + (k === 'ArrowUp' ? 10 : -10), duration: 300}); return; }
+                if (e.shiftKey) { this.actOn(e, () => this.easeTo(k === 'ArrowLeft' || k === 'ArrowRight' ? {bearing: this.getBearing() + (k === 'ArrowLeft' ? -15 : 15), duration: 300} : {pitch: this.getPitch() + (k === 'ArrowUp' ? 10 : -10), duration: 300})); return; }
                 const c = this.unproject({x: this.tr.cx + (k === 'ArrowLeft' ? -step : k === 'ArrowRight' ? step : 0), y: this.tr.cy + (k === 'ArrowUp' ? -step : k === 'ArrowDown' ? step : 0)});
                 // (With the zoom given, as MapLibre GL JS does: on the globe the arrows keep the zoom, and the size of the globe changes.)
-                this.easeTo({center: c, zoom: this.tr.zoom, duration: 200});
+                this.actOn(e, () => this.easeTo({center: c, zoom: this.tr.zoom, duration: 200}));
             }
         });
     }

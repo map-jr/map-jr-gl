@@ -13,7 +13,7 @@ export const svg = (path: string, extra = '') => `<svg width="18" height="18" vi
  * The icon is in a span `map-jr-ctrl-icon` (`maplibregl-ctrl-icon`), as in that library. A page that sets a `background-image` on that span sees its image in
  * place of the library's icon, also when that CSS loads after the control.
  */
-export function button(group: HTMLElement, name: string, label: string, icon: string, onClick: () => void): HTMLButtonElement {
+export function button(group: HTMLElement, name: string, label: string, icon: string, onClick: (e: MouseEvent) => void): HTMLButtonElement {
     const b = document.createElement('button');
     b.className = cls(group, 'ctrl-' + name);
     b.type = 'button';
@@ -37,6 +37,8 @@ export function button(group: HTMLElement, name: string, label: string, icon: st
     return group.appendChild(b);
 }
 
+/** The camera methods of the compat entry take the fields of the events of the move. The core ignores them. */
+type EventMap = {[k in 'zoomIn' | 'zoomOut' | 'easeTo' | 'jumpTo']: (o: object, data: {originalEvent: Event}) => unknown};
 const stops = new WeakMap<Element, () => void>();
 
 /** Removes the element of a control, and what each of its buttons added to the document. */
@@ -79,7 +81,7 @@ function dragCompass(map: Map, b: HTMLButtonElement, pitch: boolean) {
         // getBearing() returns the camera that the engine last reported, which a fast drag has already passed, and a turn
         // added to it was lost or went backwards.
         bearing -= dx * .4; tilt = Math.min(Math.max(tilt - dy / 2, map.getMinPitch()), map.getMaxPitch());
-        map.jumpTo({bearing, ...pitch && {pitch: tilt}});
+        (map as unknown as EventMap).jumpTo({bearing, ...pitch && {pitch: tilt}}, {originalEvent: e});
         last = e;
     });
     const end = () => { last = null; setTimeout(() => { dragged = false; }); };
@@ -107,8 +109,8 @@ export class NavigationControl implements Control {
         let zoomIn: HTMLButtonElement | undefined, zoomOut: HTMLButtonElement | undefined, needle: SVGElement | null = null, icon: HTMLElement | undefined;
         if (this.options.showZoom !== false) {
             const zoom = glass ? el.appendChild(group(map)) : el;
-            zoomIn = button(zoom, 'zoom-in', ui(map, 'NavigationControl.ZoomIn', 'Zoom in'), svg('<path d="M9 4v10M4 9h10"/>'), () => map.zoomIn());
-            zoomOut = button(zoom, 'zoom-out', ui(map, 'NavigationControl.ZoomOut', 'Zoom out'), svg('<path d="M4 9h10"/>'), () => map.zoomOut());
+            zoomIn = button(zoom, 'zoom-in', ui(map, 'NavigationControl.ZoomIn', 'Zoom in'), svg('<path d="M9 4v10M4 9h10"/>'), e => (map as unknown as EventMap).zoomIn({}, {originalEvent: e}));
+            zoomOut = button(zoom, 'zoom-out', ui(map, 'NavigationControl.ZoomOut', 'Zoom out'), svg('<path d="M4 9h10"/>'), e => (map as unknown as EventMap).zoomOut({}, {originalEvent: e}));
         }
         let letter: SVGTextElement | null = null;
         if (this.options.showCompass !== false) {
@@ -124,7 +126,7 @@ export class NavigationControl implements Control {
                 ? `<svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-linecap="round" aria-hidden="true"><g><path d="${light}" stroke-width="1.1" opacity=".45"/><path d="${ticks}" stroke-width="1.2"/><path d="M12 .9l1.9 4.3h-3.8z" stroke="none"/></g><text x="12" y="12" text-anchor="middle" dominant-baseline="central" font-size="10" font-weight="600" font-family="system-ui,sans-serif" stroke="none"></text></svg>`
                 : svg('<path d="M9 2.500 12 9H6z" fill="currentColor" stroke="none"/><path d="M9 15.500 6 9h6z" fill="currentColor" stroke="none" opacity=".35"/>'),
                 // (With visualizePitch, a click also resets the roll, as resetNorthPitch of MapLibre GL JS does; without it, the roll stays, as with resetNorth.)
-                () => map.easeTo({bearing: 0, ...this.pitch && {pitch: 0, roll: 0}}));
+                e => (map as unknown as EventMap).easeTo({bearing: 0, ...this.pitch && {pitch: 0, roll: 0}}, {originalEvent: e}));
             needle = b.querySelector(glass ? 'g' : 'svg');
             icon = b.firstElementChild as HTMLElement;
             letter = b.querySelector('text');

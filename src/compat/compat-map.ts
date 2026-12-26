@@ -818,8 +818,15 @@ export class Map extends CoreMap {
         if (c.type === 'stop' && !this.dragging) this.asked = undefined;
         // As in MapLibre GL JS, the inertia of a pan that ends closer to north than bearingSnap ends at bearing 0 (#1834).
         if (c.type === 'fling' && this.tr.bearing !== 0 && Math.abs(this.tr.bearing) < this.bearingSnap) c.bearing = 0;
+        // (The events of a gesture have the input event that moved the map, as in MapLibre GL JS, #5482. A drag sends its moves once a frame.)
+        if (this.input && /^(wheel|pan|rotate|zoom|fling)$/.test(c.type)) this.moveData = this.input;
         super.post(c, transfer);
     }
+    /** `{originalEvent}` of the last pointer, touch or wheel event of the map. */
+    declare private input?: EventData;
+    /** `{originalEvent}` while the map acts on a key, a double click or the end of a gesture: the camera call that it makes takes it. */
+    declare private acting?: EventData;
+    protected override actOn(originalEvent: Event, f: () => void) { this.acting = {originalEvent}; try { f(); } finally { this.acting = undefined; } }
     /**
      * Passes each event of the map to `parent.fire` too, with the fields of `data`.
      */
@@ -1303,6 +1310,8 @@ export class Map extends CoreMap {
         this.preloading(o, 'easeTo');
         // (Only the inertia of a pinch has `zoomBy`: with a `zoomSnap` it ends at the next step in its direction, as in MapLibre GL JS.)
         const {zoomBy} = o as {zoomBy?: number};
+        // (Taken once: a call from a listener of the events of this move is not of the input.)
+        if (!this.nested) { eventData ??= this.acting; this.acting = undefined; }
         if (zoomBy && this.zoomSnap > 0) o = {...this.snapped(o, zoomBy), zoomBy: undefined} as EaseToOptions;
         return this.interrupting(() => this.camera(eventData, () => super.easeTo(this.snapped(this.anchored(o)))));
     }
@@ -1874,7 +1883,9 @@ export class Map extends CoreMap {
         if (type === 'sourcedata' || type === 'styledata') this.refired.clear();
         // The `eventData` of the camera call that made this move (see `jumpTo`). The move's own fields win.
         // User input starts a move of the user's: kept eventData (of a call that did not move the camera) is not on it.
-        if (/^(mousedown|touchstart|wheel|dragstart|dblclick)$/.test(type)) this.moveData = undefined;
+        // (The events that end a gesture keep the input event of that gesture.)
+        if (/^(mousedown|touchstart|wheel|dragstart|dblclick)$/.test(type) && !this.moveData?.originalEvent) this.moveData = undefined;
+        if (data.originalEvent && /^(mouse|touch|wheel|dblclick)/.test(type)) this.input = {originalEvent: data.originalEvent};
         if (this.moveData && /^(move|zoom|rotate|pitch|roll)(start|end)?$/.test(type)) {
             data = {...this.moveData, ...data};
             if (type === 'moveend') this.moveData = undefined;
