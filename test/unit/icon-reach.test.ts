@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import {iconReach} from '../../src/engine/engine-query.ts';
 
 const prop = (value: unknown) => ({dd: false, eval: () => value});
-const layer = (padding: number) => ({id: 'poi', source: 's', p: {iconAnchor: prop('center'), iconOffset: prop([0, 0]), iconRotate: prop(0), iconAlign: prop('auto'), iconSize: prop(1), iconPadding: prop([padding, padding, padding, padding]),
+const layer = (padding: number) => ({id: 'poi', source: 's', p: {iconAnchor: prop('center'), iconOffset: prop([0, 0]), iconRotate: prop(0), iconAlign: prop('viewport'), textAlign: prop('viewport'), iconSize: prop(1), iconPadding: prop([padding, padding, padding, padding]),
     iconTranslate: prop([0, 0]), iconTranslateAnchor: prop('map')}}) as any;
 function reach(pitch: number, padding: number) {
     const pads: number[] = [];

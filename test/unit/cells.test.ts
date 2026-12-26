@@ -148,7 +148,7 @@ test('cells: the tile that goes to the renderer, with its sorted indices and its
     // the layers of this file: a change of the grid, of the groups of a line or of the order within a cell changes it.)
     const h = createHash('sha256');
     for (const id of Object.keys(built).sort()) for (const [k, v] of Object.entries(built[id]).sort()) {
-        if (v === undefined) continue;
+        if (v === undefined || k === 'top') continue; // (`top`, the height of the tallest building, came with #5494.)
         h.update(id + k);
         h.update(ArrayBuffer.isView(v) ? new Uint8Array(v.buffer, v.byteOffset, v.byteLength) : String(JSON.stringify(v)));
     }

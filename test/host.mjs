@@ -4661,6 +4661,103 @@ for (const renderer of renderers) {
             check(`[${renderer}] the mistakes of a draggable entry of interactiveLayers warn once each (#4875)`,
                 out.length === expected.length && expected.every(e => out.filter(w => w.startsWith('[map-jr-gl] ' + e)).length === 1), JSON.stringify(out));
         }
+        // Buildings close in front of the camera of a tilted map are drawn (#5494): a slab, taller than the camera, 12, 24 and 48 px in front
+        // of it covers the middle. Far away, of two walls 2 m apart the nearer one shows, also when it is drawn second.
+        const nearWall = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px'})), out = {};
+            const m = 1 / 111320, box = (x, y, w, d, color, h) => ({type: 'Feature', properties: {color, h}, geometry: {type: 'Polygon', coordinates: [[[x, y], [x + w, y], [x + w, y + d], [x, y + d], [x, y]].map(p => p.map(v => v * m))]}});
+            const read = async (host, at) => {
+                await t.idle(host);
+                const img = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: img.width, height: img.height}).getContext('2d');
+                c.drawImage(img, 0, 0);
+                return [...c.getImageData(img.width >> 1, at ? Math.round((host.project([0, at * m]).y - 20) * img.height / 400) : Math.round(img.height * 0.4), 1, 1).data];
+            };
+            const show = async (zoom, pitch, type, features, at) => {
+                const host = t.lib.createMap(el, {renderer, attribution: false, maxPitch: 85, initialView: {center: [0, 0], zoom, pitch}, style: {version: 8, projection: {type}, sources: {b: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'b', type: 'fill-extrusion', source: 'b', paint: {'fill-extrusion-color': ['get', 'color'], 'fill-extrusion-height': ['get', 'h'], 'fill-extrusion-opacity': 0.9}}]}});
+                const [r, , b] = await read(host, at);
+                host.destroy();
+                return r > b + 40 ? 'red' : b > r + 40 ? 'blue' : 'none';
+            };
+            const px = 40075016.686 / (512 * 2 ** 18.2), up = 600 * Math.SQRT1_2 * px;
+            for (const type of ['mercator', 'vertical-perspective']) for (const gap of [12, 24, 48]) out[`${type} ${gap}`] = await show(18.2, 45, type, [box(-60 * px, -up + gap * px, 120 * px, 1, '#f00', up + 30)]);
+            out.far = await show(14.6, 75, 'mercator', [box(-900, 10000, 1800, 200, '#00f', 1500), box(-900, 9998, 1800, 200, '#f00', 1500)], 10000);
+            el.remove();
+            return out;
+        }, renderer);
+        check(`[${renderer}] a tilted map draws buildings close in front of the camera, and of two far walls that nearly touch the nearer one (#5494)`,
+            Object.values(nearWall).length === 7 && Object.values(nearWall).every(c => c === 'red'), JSON.stringify(nearWall));
+
+        // On a tilted map, a symbol that is aligned with the map and faces the screen has the angle of the ground at its point (#5495):
+        // at pitch 60 and bearing 45 that is -26.6 degrees at the center, as in MapLibre GL JS, for text, for an icon of a tile
+        // and for an icon that is placed. The angle is that of the longest axis of the dark pixels.
+        const tiltedAngles = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px'})), out = {};
+            const bar = Object.assign(document.createElement('canvas'), {width: 120, height: 8}); bar.getContext('2d').fillRect(0, 0, 120, 8);
+            const icon = {'icon-image': 'bar', 'icon-rotation-alignment': 'map', 'icon-pitch-alignment': 'viewport'};
+            for (const [name, layout] of [['text', {'text-field': 'mmmmmmmm', 'text-size': 24, 'text-rotation-alignment': 'map', 'text-pitch-alignment': 'viewport'}], ['icon of a tile', {...icon, 'icon-allow-overlap': true, 'icon-ignore-placement': true}], ['placed icon', icon]]) {
+                const host = t.lib.createMap(el, {renderer, attribution: false, initialView: {center: [0, 0], zoom: 4, pitch: 60, bearing: 45}, images: {bar: bar.toDataURL()},
+                    style: {version: 8, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 's', type: 'symbol', source: 'p', layout}]}});
+                await t.idle(host);
+                const img = await createImageBitmap(await host.toBlob()), w = img.width, c = Object.assign(document.createElement('canvas'), {width: w, height: img.height}).getContext('2d');
+                c.drawImage(img, 0, 0);
+                const d = c.getImageData(0, 0, w, img.height).data;
+                let n = 0, x = 0, y = 0, xx = 0, yy = 0, xy = 0;
+                for (let i = 0; i < d.length; i += 4) if (d[i] < 128) { const px = i / 4 % w, py = Math.floor(i / 4 / w); n++; x += px; y += py; xx += px * px; yy += py * py; xy += px * py; }
+                out[name] = n < 200 ? null : Math.round(Math.atan2(2 * (xy / n - x * y / n / n), xx / n - x * x / n / n - yy / n + y * y / n / n) / 2 * 1800 / Math.PI) / 10;
+                host.destroy();
+            }
+            el.remove();
+            return out;
+        }, renderer);
+        check(`[${renderer}] on a tilted map, text and icons that are aligned with the map have the angle of the ground (#5495)`,
+            Object.keys(tiltedAngles).length === 3 && Object.values(tiltedAngles).every(a => a !== null && Math.abs(a + 26.6) < 2), JSON.stringify(tiltedAngles));
+
+        // "cooperative" (#5496): a symbol under one that may not be overlapped is hidden, and one under another cooperative symbol shows, as in
+        // MapLibre GL JS. The left point has a black text without overlap on top, the right one has nothing on top but a cooperative symbol.
+        const cooperative = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:200px'})), out = {};
+            const dot = Object.assign(document.createElement('canvas'), {width: 60, height: 60}); Object.assign(dot.getContext('2d'), {fillStyle: '#f00'}).fillRect(0, 0, 60, 60);
+            const at = (lng, side) => ({type: 'Feature', properties: {side}, geometry: {type: 'Point', coordinates: [lng, 0]}}), side = s => ['==', ['get', 'side'], s];
+            for (const [name, low, paint] of [['icon', {'icon-image': 'dot', 'icon-overlap': 'cooperative'}, {}], ['text', {'text-field': 'MMMM', 'text-size': 40, 'text-overlap': 'cooperative'}, {'text-color': '#f00'}]]) {
+                const host = t.lib.createMap(el, {renderer, attribution: false, initialView: {center: [0, 0], zoom: 1}, images: {dot: dot.toDataURL()},
+                    style: {version: 8, sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [at(-35, 'left'), at(35, 'right')]}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                        {id: 'low', type: 'symbol', source: 'p', layout: low, paint},
+                        {id: 'also', type: 'symbol', source: 'p', filter: side('right'), layout: {'text-field': 'x', 'text-size': 12, 'text-overlap': 'cooperative'}},
+                        {id: 'top', type: 'symbol', source: 'p', filter: side('left'), layout: {'text-field': 'x', 'text-size': 12}}]}});
+                await t.idle(host);
+                const img = await createImageBitmap(await host.toBlob()), w = img.width, c = Object.assign(document.createElement('canvas'), {width: w, height: img.height}).getContext('2d');
+                c.drawImage(img, 0, 0);
+                const red = x => { const d = c.getImageData(x, 0, w / 2, img.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 180 && d[i + 1] < 90) n++; return n > 50; };
+                out[name] = [red(0), red(w / 2)];
+                host.destroy();
+            }
+            el.remove();
+            return out;
+        }, renderer);
+        check(`[${renderer}] a cooperative icon and text are hidden by a text that may not be overlapped, and show under a cooperative one (#5496)`,
+            JSON.stringify(cooperative) === '{"icon":[false,true],"text":[false,true]}', JSON.stringify(cooperative));
+
+        // circle-sort-key orders the circles of two tiles (#5497): of two circles that overlap over the edge of a tile, the one with the higher
+        // key is on top, for both orders of the two.
+        const sortedCircles = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'})), out = [];
+            for (const [west, east] of [[1, 2], [2, 1]]) {
+                const at = (lng, key, color) => ({type: 'Feature', properties: {key, color}, geometry: {type: 'Point', coordinates: [lng, 20]}});
+                const host = t.lib.createMap(el, {renderer, attribution: false, initialView: {center: [0, 20], zoom: 3}, style: {version: 8, sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [at(-1.5, west, '#f00'), at(1.5, east, '#00f')]}}},
+                    layers: [{id: 'c', type: 'circle', source: 'p', layout: {'circle-sort-key': ['get', 'key']}, paint: {'circle-radius': 40, 'circle-color': ['get', 'color']}}]}});
+                await t.idle(host);
+                const img = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: img.width, height: img.height}).getContext('2d');
+                c.drawImage(img, 0, 0);
+                const [r, , b] = c.getImageData(img.width >> 1, img.height >> 1, 1, 1).data;
+                out.push(r > 200 && b < 50 ? 'west' : b > 200 && r < 50 ? 'east' : `${r} ${b}`);
+                host.destroy();
+            }
+            el.remove();
+            return out.join();
+        }, renderer);
+        check(`[${renderer}] of two circles in two tiles, the one with the higher circle-sort-key is on top (#5497)`, sortedCircles === 'east,west', sortedCircles);
+
         // #5418: with 3D terrain, the ground close in front of the camera is drawn at a high pitch. The camera looks down a slope of
         // 10 degrees from 29 m above it, and the ground within 670 m of the camera is red: the lower part of the image is red.
         await page.route(/\/t5418\//, route => {

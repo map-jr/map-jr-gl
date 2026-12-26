@@ -684,12 +684,14 @@ void main() {
     // must not depend on the pixel ratio of the map, which can change after the corners are written: #5035.)
     icon: [`${VS_COMMON}${TERRAIN_GLSL}
 layout(location=0) in vec4 a_v; layout(location=1) in vec3 a_d; layout(location=2) in float a_angle; layout(location=3) in vec2 a_size; layout(location=4) in float a_alpha;
-uniform float u_zt; uniform float u_size; uniform float u_north; uniform float u_persp; uniform float u_dpr; uniform float u_opacity; uniform float u_nearest;
+uniform float u_zt; uniform float u_size; uniform float u_north; uniform float u_turn; uniform float u_persp; uniform float u_dpr; uniform float u_opacity; uniform float u_nearest;
 uniform vec2 u_offset; uniform vec2 u_anchor; uniform vec2 u_translate; uniform vec2 u_tex; uniform vec4 u_clip;
 out vec2 v_uv; out vec2 v_c; out float v_alpha; out float v_sdf; flat out vec4 v_box; flat out vec2 v_half;
 void main() {
   vec4 c = toClip3(a_v.xy, ground(a_v.xy / ${EXTENT}.0));
   float s = mix(a_size.x, a_size.y, u_zt) * u_size, a = u_north + a_angle;
+  // (An icon that is aligned with the map takes the direction to the east at its point: see eastAngle in placement.ts, #5495.)
+  if (u_turn > 0.0) { vec4 e = toClip3(a_v.xy + vec2(1.0, 0.0), ground(a_v.xy / ${EXTENT}.0)); vec2 d = (e.xy / e.w - c.xy / c.w) * u_view; a += atan(-d.y, d.x); }
   // On a tilted map or the globe, far icons are smaller and near icons are larger, by half of what the perspective does (as for labels).
   if (u_persp > 0.0) s *= min(4.0, 0.5 + 0.5 * u_persp / c.w);
   // (icon-offset and the shift of icon-anchor turn with the icon, as in placeLabels.)
@@ -880,6 +882,8 @@ const wallOcclusion = (L: CompiledLayer, zoom: number): [number, number] | null 
 };
 /** Floats for one corner of an icon: see `a_v` and `a_d` of the `icon` program. */
 const ICON_VERTEX = 7;
+/** The most draw calls of a circle layer with a `circle-sort-key` (see `circleOrder`). */
+const MAX_STEPS = 1024;
 interface IconBuffers {
     src: IconBatch; vao: WebGLVertexArrayObject; vertices: WebGLBuffer; index: WebGLBuffer; bufs: WebGLBuffer[];
     /** How many indices are for images that were added at runtime, and how many for images of the sprite of the style. They are in that order. */
@@ -899,6 +903,7 @@ interface GLBuffers {
     edgeVao?: WebGLVertexArrayObject; edgeCount?: number; /** The edges have the outline color of each feature (`Batch.edge`). */ edge?: boolean; /** See `Batch.pats`. */ pats?: string[]; /** See `Batch.dash`. */ dash?: number[]; /** A line whose vertices have no distance along the line (see `LINE_THIN`). */ thin?: boolean; /** See `Batch.lift`. */ lift?: boolean;
     /** A heatmap on a globe below zoom 6: each point is a grid of corners in sevenths (see `tessellate`). A fill that was cut for the globe: the count with the strip past the sides of its tile (see `GLBatch`). */ grid?: boolean | number;
     /** See `cellsOf` in tile.ts. */ cells?: Float32Array;
+    /** See `runs` of a circle batch in tile.ts. */ runs?: number[];
 }
 /**
  * A tile with nothing to draw. The batches, the labels and the icons of a tile are found by the id of their layer, which
@@ -909,6 +914,8 @@ export interface GLTile {
     /** Distinguishes this tile's contents from any other's, including an earlier build of the same tile. */
     uid?: number;
     labels: Record<string, LabelSrc[]>; batches: Record<string, GLBuffers>;
+    /** The height of the tallest building in meters. */
+    top?: number;
     /** The icons that are drawn from buffers of the tile, by layer (see `IconBatch`). */
     icons?: Record<string, IconBuffers>;
     /** The zoom that the sizes of the tile were found at (see `TileIR`). */
@@ -1416,7 +1423,7 @@ export class GLRenderer {
                 index(b.idx);
                 count = b.idx.length;
             }
-            sent.set(b, batches[id] = {wall, type: b.type, vao, count, indexType, color: !!b.color, opacity: b.type === 'fill' && !!b.opacity, scalar, stroke: b.type === 'circle' ? (b.stroke ? 1 : 0) | (b.sb ? 2 : 0) : b.type === 'extrusion' ? (b.roof ? 1 : 0) | (b.rs ? 2 : 0) : 0, bufs, edgeVao, edgeCount: b.type === 'fill' ? b.edges?.length : undefined, edge: b.type === 'fill' && !!b.edge, pats: b.pats, dash: b.dash, thin: b.type === 'line' && b.thin, cells: b.cells, grid: b.type === 'fill' ? b.grid != null && b.idx.length : b.type === 'circle' && b.grid, lift: b.type === 'extrusion' && b.lift});
+            sent.set(b, batches[id] = {wall, type: b.type, vao, count, indexType, color: !!b.color, opacity: b.type === 'fill' && !!b.opacity, scalar, stroke: b.type === 'circle' ? (b.stroke ? 1 : 0) | (b.sb ? 2 : 0) : b.type === 'extrusion' ? (b.roof ? 1 : 0) | (b.rs ? 2 : 0) : 0, bufs, edgeVao, edgeCount: b.type === 'fill' ? b.edges?.length : undefined, edge: b.type === 'fill' && !!b.edge, pats: b.pats, dash: b.dash, thin: b.type === 'line' && b.thin, cells: b.cells, runs: b.type === 'circle' ? b.runs : undefined, grid: b.type === 'fill' ? b.grid != null && b.idx.length : b.type === 'circle' && b.grid, lift: b.type === 'extrusion' && b.lift});
         }
         let icons: Record<string, IconBuffers> | undefined;
         for (const id in t.icons) {
@@ -1439,7 +1446,7 @@ export class GLRenderer {
             this.fillIcons(icons[id]);
         }
         gl.bindVertexArray(null);
-        return {uid: ++this.uids, labels: t.labels, batches, icons, z: t.z, cut: t.cut};
+        return {uid: ++this.uids, labels: t.labels, batches, icons, z: t.z, cut: t.cut, top: Object.values(t.layers).reduce((a, b) => Math.max(a, (b as {top?: number}).top ?? 0), 0)};
     }
 
     /** Finds an image by name when the icons of a tile are made. The engine sets it. */
@@ -1505,6 +1512,41 @@ export class GLRenderer {
     }
 
     /**
+     * The order in which the circles of a layer with a `circle-sort-key` for each feature are drawn, or null without one: as in
+     * MapLibre GL JS, a circle with a higher key is above one with a lower key also when they are in two tiles (#5497). Each entry has
+     * the index of the tile in `items` and the range of its indices. The order is kept until the tiles of the layer change.
+     */
+    private circleOrder(L: CompiledLayer, items: RenderItem<GLTile>[]): [number, [number, number]][] | null {
+        const of = items.map(it => it.tile.uid).join(), kept = this.circleOrders.get(L);
+        if (kept?.of === of) return kept.steps;
+        let steps: [number, [number, number], number][] = [];
+        if (items.some(it => it.tile.batches[L.id]?.runs)) items.forEach((it, n) => {
+            // (A tile that was built before the layer got its keys is one run, until it is built again.)
+            const b = it.tile.batches[L.id], runs = b ? b.runs ?? [b.count, 0] : [];
+            for (let i = 0, from = 0; i < runs.length; from = runs[i], i += 2) steps.push([n, [from, runs[i]], runs[i + 1]]);
+        });
+        // (The sort is stable: circles with one key have the order of the tiles.)
+        steps.sort((a, b) => a[2] - b[2]);
+        const joined = () => {
+            const out: typeof steps = [];
+            for (const s of steps) { const last = out[out.length - 1]; if (last?.[0] === s[0] && last[1][1] === s[1][0]) last[1][1] = s[1][1]; else out.push([s[0], [...s[1]], s[2]]); }
+            return out;
+        };
+        // (Each step is a draw call. With more than MAX_STEPS, neighboring keys are drawn together, tile by tile.)
+        const all = joined();
+        if (all.length > MAX_STEPS) {
+            const band = Math.ceil(steps.length * items.length / MAX_STEPS), at = new Map(steps.map((s, i) => [s, Math.floor(i / band)]));
+            steps.sort((a, b) => at.get(a)! - at.get(b)! || a[0] - b[0] || a[1][0] - b[1][0]);
+            steps = joined();
+        } else steps = all;
+        const order = steps.length ? steps as unknown as [number, [number, number]][] : null;
+        this.circleOrders.set(L, {of, steps: order});
+        return order;
+    }
+    /** See `circleOrder`. */
+    private circleOrders = new WeakMap<CompiledLayer, {of: string; steps: [number, [number, number]][] | null}>();
+
+    /**
      * Draws the icons of the layers `from` to `to` (not `to` itself) that the tiles have in buffers. With 3D terrain an
      * icon stands on the ground, and ground in front of it does not hide it. Returns true if it drew some.
      */
@@ -1535,7 +1577,8 @@ export class GLRenderer {
                     this.set(u.u_size, (p.iconSize.dd ? 1 : p.iconSize.eval(zoom)) * tr.symbolScale);
                     this.set(u.u_opacity, p.iconOpacity.dd ? 1 : p.iconOpacity.eval(zoom));
                     // (`icon-rotation-alignment`: an icon that is aligned with the map turns with the map.)
-                    this.set(u.u_north, p.iconAlign.eval(zoom) === 'map' ? -tr.turn * Math.PI / 180 : 0);
+                    const map = p.iconAlign.eval(zoom) === 'map', tilted = tr.pitch || tr.globeness;
+                    this.set(u.u_north, map && !tilted ? -tr.turn * Math.PI / 180 : 0); this.set(u.u_turn, map && tilted ? 1 : 0);
                     // (A layer with `icon-offset` has no perspective ratio: see `CompiledLayer.fixedSize`.)
                     this.set(u.u_persp, (tr.pitch || tr.globeness) && !L.fixedSize ? tr.cameraDistance : 0);
                     this.set(u.u_dpr, this.dpr);
@@ -2148,12 +2191,14 @@ export class GLRenderer {
             // (The batches of each tile as `parts` finds them, without a list for each tile: the key of the second batch
             // is made once for the layer. This runs for each layer of each tile in each frame, #3380.)
             const key1 = patternKey(L.id, 1), kind = extrude ? 'extrusion' : L.type;
-            draw: for (let n = 0; n < (patterned ? 0 : items.length); n++) for (let k = 0, it = items[n], b; (b = nthBatch(it, L.id, key1, k)); k++) {
+            // (The parts of the tiles in the order of `circle-sort-key`: see `circleOrder`.)
+            const steps = L.type === 'circle' && items.length > 1 ? this.circleOrder(L, items) : null;
+            draw: for (let n = 0; n < (patterned ? 0 : steps?.length ?? items.length); n++) for (let k = 0, it = items[steps ? steps[n][0] : n], b; (b = nthBatch(it, L.id, key1, k)); k++) {
                 // (A layer that replaced one of another type with its id: the tile still has the shapes of the old one.)
                 if (b.type !== kind) break;
                 // (The height of the cells of a batch whose heights the layer gives. A raised line or circle is not above its cells,
                 // so its batch is drawn whole.)
-                const m = moveTile(it, tx, ty), sh = shiftBy(it, tx, ty), ranges = raised ? null : inView(b, m, b.type === 'line' ? reachOf(L, b) / it.scale : 0, b.lift ? Math.max(hb[0], hb[1]) : undefined);
+                const m = moveTile(it, tx, ty), sh = shiftBy(it, tx, ty), ranges = steps ? steps[n][1] : raised ? null : inView(b, m, b.type === 'line' ? reachOf(L, b) / it.scale : 0, b.lift ? Math.max(hb[0], hb[1]) : undefined);
                 if (ranges && !ranges.length) { const of = (outside ??= new Map()).get(it); if (of) of.add(b); else outside.set(it, new Set([b])); continue; }
                 // (A tile that was built before its line got a pattern or dashes is built again. Until then its line is plain.)
                 const pat = (b.type === 'line' || extrude) && !b.thin && !!(L.p.pattern.dd || L.p.pattern.eval(zoom));
@@ -2331,9 +2376,11 @@ export class GLRenderer {
                 // places, and roofs and walls failed there and let the ground show through in blocks and stripes (#3738).
                 // Measured on an Apple M4 in WebKit, Chromium and Firefox: 1 step left stripes on walls in WebKit, 8 removed
                 // them, and 16 gave the same image as 8. MapLibre GL JS sets no offset here and shows the same blocks.
+                // (First without the offset when the near plane is close, which makes the steps larger: of two far walls that nearly touch,
+                // both were within 8 steps, and the first one drawn hid the nearer one, #5494. The pass with the offset draws the pixels that are still open in the stencil.)
                 gl.depthMask(false);
-                gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(0, -8);
-                for (const draw of pending) draw();
+                gl.enable(gl.POLYGON_OFFSET_FILL);
+                for (const pull of tr.nearPlane() < tr.cameraDistance / 10 ? [0, -8] : [-8]) { gl.polygonOffset(0, pull); for (const draw of pending) draw(); }
                 gl.disable(gl.POLYGON_OFFSET_FILL);
                 gl.depthMask(true);
                 gl.disable(gl.STENCIL_TEST);

@@ -13,3 +13,18 @@ test('depthRange() reaches as far as farZ() at a high pitch', () => {
         assert.ok(far >= ml, `${w}x${h}, pitch ${pitch}, elevation ${elevation}: far plane ${far.toFixed(0)} is short of MapLibre's ${ml.toFixed(0)}`);
     }
 });
+
+test('the near plane lies in front of the tallest building, and as far away as that building lets it (#5494)', () => {
+    const tr = new Transform();
+    tr.width = 800; tr.height = 600; tr.zoom = 16; tr.pitch = 60; tr.lat = 40; tr.lng = 5;
+    const d = tr.cameraDistance, up = d * Math.cos(Math.PI / 3) / tr.pixelsPerMetre;
+    const near = (tallest: number) => { tr.tallest = tallest; return tr.nearPlane(); };
+    assert.equal(near(20), d / 10, 'low buildings keep the depth precise');
+    assert.equal(near(up + 10), 600 / 50, 'a building taller than the camera has the plane of MapLibre GL JS');
+    assert.equal(near(Infinity), 600 / 50, 'a custom layer can have any height');
+    const n = near(up * 0.9);
+    assert.ok(n > 600 / 50 && n < d / 10);
+    // (The lowest line of sight, to a corner of the screen, is still above the building at the plane.)
+    const corner = n * (Math.cos(Math.PI / 3) + Math.sin(Math.PI / 3) * 300 / d);
+    assert.ok(corner < d * Math.cos(Math.PI / 3) - up * 0.9 * tr.pixelsPerMetre);
+});
