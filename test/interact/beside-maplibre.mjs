@@ -278,4 +278,22 @@ export default async function besideMapLibre({page, mode}) {
             r.maplibre.bounds?.[0] === 1 && !Object.keys(r.compat).length && Object.keys(r.maplibre).length === 1, JSON.stringify(r));
         await page.unroute(png);
     }
+
+    // #5484: a listener that calls `once` for its own type adds a function that hears the same event, so it runs each time.
+    {
+        const r = await beside(page, mode, async ({L, ready}) => {
+            const m = await ready(), marker = new L.Marker().setLngLat([0, 0]).addTo(m), out = [];
+            for (const target of [m, marker]) {
+                const log = [], fn = () => log.push('once'), again = () => { log.push('again'); if (log.length < 6) target.once('two', again); };
+                target.once('one', fn); target.on('one', () => { log.push('on'); target.once('one', fn); });
+                for (let i = 0; i < 4; i++) target.fire('one');
+                out.push(log.splice(0).join());
+                target.once('two', again);
+                for (let i = 0; i < 3; i++) target.fire('two');
+                out.push(log.join());
+            }
+            return out;
+        });
+        check(`[${mode}] maplibre-compat: once() from a listener of the same type runs for each event, after the listeners of on() (#5484)`, same(r, r.maplibre[0]?.split(',').filter(n => n === 'once').length === 4), JSON.stringify(r));
+    }
 }

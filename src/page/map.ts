@@ -1596,8 +1596,9 @@ export class Map {
         const list = this.listeners[type];
         if (type === 'error' && data.error instanceof Error) withCode(data.error);
         if (type === 'error' && !list?.length) logError(data.error);
+        // The listeners of `once` come after the others, also those that one of the others has just added, as in MapLibre GL JS (#5484).
         // A listener that throws does not stop the listeners after it: its error is an `error` event.
-        const call = (extra?: object) => { if (list) for (const fn of [...list]) try { fn(Object.defineProperties({type, target: this}, {...Object.getOwnPropertyDescriptors(data), ...extra && Object.getOwnPropertyDescriptors(extra)})); } catch (error) { if (type === 'error') logError(error); else this.fire('error', {error}); } };
+        const call = (extra?: object) => { for (const once of [false, true]) for (const fn of [...(once ? this.listeners[type] : list) ?? []]) if (!!fn.of === once) try { fn(Object.defineProperties({type, target: this}, {...Object.getOwnPropertyDescriptors(data), ...extra && Object.getOwnPropertyDescriptors(extra)})); } catch (error) { if (type === 'error') logError(error); else this.fire('error', {error}); } };
         // The main API gives a press the features under it (#4874). The query is asynchronous, so the listeners wait for it, up to 300 ms
         // (as the compat entry does for a layer listener, #4879), and the press holds the drag until they are done. For a late answer, the features are those of `state.hover` there (#5419), or none.
         const press = this.pressFeatures;
