@@ -1411,7 +1411,7 @@ export function* placing(
                 const move = ic && iconMoves ? translateAt(tr, it.id, l, ax, ay, itt) : NO_MOVE;
                 if (ic) { S.it = it; S.l = l; S.meta = meta!; S.ax = ax; S.ay = ay; S.move = move; S.depth = idep; S.q = iq; S.lift = lift; S.isize = isize; S.sz = sz || 1; S.centered = anchors.length > 0; S.gpad = gpad; S.unit = unit; }
                 let textBox: Box | null = null, tx = ax, ty = ay, missed: Box | undefined;
-                let justify: number | undefined, anchor: string | undefined, chosen = -1;
+                let justify: number | undefined, anchor: string | undefined, chosen = -1, ux = 0, uy = 0, vx = 0, vy = 0;
                 if (twin) { textBox = twin.box; tx = twin.x; ty = twin.y; justify = twin.justify; if (twin.columns && vshaped) { shaped = vshaped; w = vw; h = vh; } }
                 else {
                     // As in MapLibre GL JS: the anchor of the previous placement first, then every anchor where nothing
@@ -1429,17 +1429,24 @@ export function* placing(
                         for (let i = a; i < b; i++) tries[nt++] = i;
                         if (l.overlap) for (let i = a; i < b; i++) tries[nt++] = i + n;
                     }
+                    const va = anchors.length > 0;
                     for (let q = 0; q < nt; q++) {
                         const k = tries[q], i = k % n, overlap = k >= n;
                         if (modes) { w = i < vstart ? hw : vw; h = i < vstart ? hh : vh; }
-                        const dx = cand[i * 2], dy = cand[i * 2 + 1], kk = bk * K, g = flatFrames && (boxFrame || K !== 1) && frameAt(boxFrame ?? frame!, gcand[i * 2] * kk, gcand[i * 2 + 1] * kk), mx = m[0], my = m[1];
+                        const dx = cand[i * 2], dy = cand[i * 2 + 1], kk = bk * K, mx = m[0], my = m[1];
+                        // (The shift from an anchor of `text-variable-anchor` has the padding in it (`addAnchor`), which `K` does not
+                        // scale, as in MapLibre GL JS (#5478): `ux` and `uy` are the center on the ground, `vx` and `vy` what the
+                        // center on the screen moves by.)
+                        const ex = va && K !== 1 ? away(anchors[i], 0, tpad, false) * (1 - K) : 0, ey = va && K !== 1 ? away(anchors[i], 0, tpad, true) * (1 - K) : 0;
+                        if (flatFrames) { ux = gcand[i * 2] * K + ex; uy = gcand[i * 2 + 1] * K + ey; } else { const c = Math.cos(textAngle), sn = Math.sin(textAngle); vx = ex * c - ey * sn; vy = ex * sn + ey * c; }
+                        const g = flatFrames && (boxFrame || K !== 1) && frameAt(boxFrame ?? frame!, ux * bk, uy * bk);
                         // (The center of the box: see `K`.)
-                        const qx = ax + mx + (dx - mx) * K, qy = ay + my + (dy - my) * K;
+                        const qx = ax + mx + (dx - mx) * K + vx, qy = ay + my + (dy - my) * K + vy;
                         // (The sides of the box are cut to whole tile units from the anchor, or from the center at an anchor of
                         // `text-variable-anchor`, which MapLibre GL JS moves the box to after the cut: see `Cut`. On the ground,
                         // `tcut` has the center from the anchor on the ground.)
-                        const cut = tcut, va = anchors.length > 0;
-                        cut[0] = boxFrame ? 0 : flatFrames ? gcand[i * 2] * K : va ? qx : ax + mx; cut[1] = boxFrame ? 0 : flatFrames ? gcand[i * 2 + 1] * K : va ? qy : ay + my; cut[2] = unit * tk * bk;
+                        const cut = tcut;
+                        cut[0] = boxFrame ? 0 : flatFrames ? ux : va ? qx : ax + mx; cut[1] = boxFrame ? 0 : flatFrames ? uy : va ? qy : ay + my; cut[2] = unit * tk * bk;
                         const box = g ? quadBox(g[0], ax + mx + g[1], ay + my + g[2], fw * kk, fh * kk, tpad * bk, cut) : flatFrames ? quadBox(flatFrames[i], ax + dx, ay + dy, fw, fh, tpad, cut)
                             : boxAround(qx, qy, w * K, h * K, textAngle, tpad, bturn, tbox, cut);
                         if (rejected) missed ??= [box[0], box[1], box[2], box[3]];
@@ -1448,7 +1455,7 @@ export function* placing(
                             const up = i >= vstart, f = fitAt(S, ic.fit, qx, qy, up, w * K, h * K);
                             // (Cut as the box of the placed icon below: from the anchor, or from its center with `text-variable-anchor`.)
                             icut[0] = va ? f.ix : ax + S.move[0]; icut[1] = va ? f.iy : ay + S.move[1]; icut[2] = unit * ip;
-                            if (grid.hitsBox(flat ? fittedBox(S, ic.fit, L.fixedSize, persp, gcand[i * 2] * K, gcand[i * 2 + 1] * K, fw * K, fh * K) : boxAround(f.ix, f.iy, f.iw, f.ih, ic.rotate * Math.PI / 180 + bturn + (up ? Math.PI / 2 : 0), ipad!, bturn, undefined, icut))) continue;
+                            if (grid.hitsBox(flat ? fittedBox(S, ic.fit, L.fixedSize, persp, ux, uy, fw * K, fh * K) : boxAround(f.ix, f.iy, f.iw, f.ih, ic.rotate * Math.PI / 180 + bturn + (up ? Math.PI / 2 : 0), ipad!, bturn, undefined, icut))) continue;
                         }
                         textBox = box === tbox ? [box[0], box[1], box[2], box[3]] : box; tx = ax + dx; ty = ay + dy; chosen = i;
                         if (i >= vstart) shaped = vshaped!;
@@ -1476,7 +1483,7 @@ export function* placing(
                     // (`ix`, `iy`, `iw` and `ih` are those of the collision box: the drawn ones grown about the anchor, or an icon around the
                     // text of the box. See `K`.)
                     const px = ax + m[0], py = ay + m[1], P = fit !== 'none' ? K : L.p.iconSize.dd ? sz ? ic.size1 / sz : 1 : igrown, X = ax + move[0], Y = ay + move[1];
-                    const {ix, iy, iw, ih} = P === 1 ? spot : fit !== 'none' ? fitAt(S, fit, px + (tx - px) * K, py + (ty - py) * K, up, w * K, h * K) : {ix: X + (spot.ix - X) * P, iy: Y + (spot.iy - Y) * P, iw: spot.iw * P, ih: spot.ih * P};
+                    const {ix, iy, iw, ih} = P === 1 ? spot : fit !== 'none' ? fitAt(S, fit, px + (tx - px) * K + vx, py + (ty - py) * K + vy, up, w * K, h * K) : {ix: X + (spot.ix - X) * P, iy: Y + (spot.iy - Y) * P, iw: spot.iw * P, ih: spot.ih * P};
                     // (An icon that is fitted to text on a line turns over with the text when `text-keep-upright` keeps the text
                     // upright. Another icon turns over by `icon-keep-upright`.)
                     const along = (fit !== 'none' ? l.keepUpright : ic.keepUpright) && Math.abs(lineAngle) > Math.PI / 2 ? lineAngle + Math.PI : lineAngle;
@@ -1513,7 +1520,7 @@ export function* placing(
                     icut[0] = mid ? qx : cx; icut[1] = mid ? qy : cy; icut[2] = unit * ip;
                     let box = point ? boxAround(cx + dx * ca - dy * sa, cy + dx * sa + dy * ca, iw * e, ih * e, a, ipad!, bt, undefined, icut)
                         : iflat && (!!tr.pitch || flat) ? boxAround(qx, qy, bw, bh, held.ang, ipad!, 0, undefined, icut) : boxAround(qx, qy, iflat ? iw * r : bw, iflat ? ih * r : bh, rot + bt, ipad!, bt, undefined, icut);
-                    if (!point && !line && flat && chosen >= 0) box = fittedBox(S, fit, L.fixedSize, persp, gcand[chosen * 2] * K, gcand[chosen * 2 + 1] * K, fw * K, fh * K);
+                    if (!point && !line && flat && chosen >= 0) box = fittedBox(S, fit, L.fixedSize, persp, ux, uy, fw * K, fh * K);
                     else if (point ? flat : unturned && l.flat) {
                         // The box lies on the ground also for an icon that `icon-pitch-alignment` stands up (#2461): the box at the
                         // point has its size on the ground (`flatSize`), so it is lower on a tilted map (see `groundBox`).
