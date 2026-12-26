@@ -67,7 +67,7 @@ export function inTile<A extends {s: QuerySet; ground: number[][]}>(asked: A[], 
 }
 
 /** The point `h` meters high at a Mercator position (0 to 1) in pixels of the screen, and its distance from the camera in pixels along the view (as `projectTile` of the engine gives it, which the page does not have). */
-function place(tr: Transform, x: number, y: number, h: number): [number, number, number] {
+export function place(tr: Transform, x: number, y: number, h: number): [number, number, number] {
     const {cos, sin, cp, sp, d, ws, mx, my, ppm} = tr.terms, dx = (x - mx) * ws, dy = (y - my) * ws, ry = sin * dx + cos * dy, z = (h - tr.elevation) * ppm, depth = d - ry * sp - z * cp, k = d / depth;
     const [px, py] = tr.rolled((cos * dx - sin * dy) * k, (ry * cp - z * sp) * k), flat: [number, number, number] = [px + tr.cx, py + tr.cy, depth];
     return tr.globeness ? tr.globe!.toScreen(tr, x, y, h, flat) : flat;
