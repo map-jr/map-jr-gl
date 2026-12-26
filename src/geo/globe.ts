@@ -11,7 +11,8 @@
 import {EXTENT, TILE_SIZE, clamp, keepSize as sizeZoom, latFromMerc, lngFromMerc, mercX, mercY, type TileID, Transform} from './geo.ts';
 import {lodZoom} from './tile-cover.ts';
 // (Types only: the page loads this file for the camera, and an import of gl.ts or expr.ts would load the engine with it, #4839.)
-import type {HaloStyle, Scene} from '../engine/gl.ts';
+import type {HaloStyle, Scene, Uniforms} from '../engine/gl.ts';
+import type {LabelSrc} from '../tiles/tile.ts';
 import type {EngineTransform} from './engine-transform.ts';
 
 type V3 = [number, number, number];
@@ -505,6 +506,9 @@ export function covering(tr: Transform, minzoom: number, maxzoom: number, tileSi
  */
 export const gridTiles = (tr: Transform) => tr.tileCover!(0, Math.max(5, Math.ceil(tr.zoom / 2) + 2), TILE_SIZE);
 
+/** The programs that have a variant for the globe (see `linkGlobe` in gl.ts). */
+export const GLOBE_PROGRAMS = new Set(['grid', 'sphere', 'fog', 'fill', 'pattern', 'patternOne', 'edge', 'line', 'lineStep', 'linePattern', 'circle', 'heat', 'raster', 'hillshade', 'color-relief', 'icon', 'extrusion', 'extrusionPattern', 'extrusionWalls', 'extrusionAo', 'extrusionPatternAo', 'extrusionWallsAo', 'terrain']);
+
 /** The position of a tile in Mercator units, for the shader: x and y of its corner and the size of a tile unit. */
 export const tileMerc = (id: TileID): [number, number, number, number] => {
     const n = 2 ** id.z;
@@ -815,4 +819,114 @@ export function drawGrid(this: any, id: TileID, keys: Set<string>, poles = true,
     const count = overlap ? g.pole : g.pole - 6;
     if (id.y === 0) gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, at * 2);
     if (id.y === n - 1) gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, (at + g.pole) * 2);
+}
+
+/** Draws the tiles of the sphere with the program of `u`. */
+export function drawSphere(this: any, u: Uniforms, tr: EngineTransform, overlap = false) {
+    const tiles = gridTiles(tr), keys = new Set(tiles.map(t => `${t.z}/${t.x}/${t.y}`));
+    this.gl.bindVertexArray(this.globeGrid().vao);
+    for (const id of tiles) { this.placeTile(u, id, tr.tileMatrix4(id)); drawGrid.call(this, id, keys, true, overlap); }
+}
+
+/**
+ * Writes the depth of the sphere of the globe, as `_renderTilesDepthBuffer` of MapLibre GL JS does before the 3D
+ * layers of a globe without 3D terrain, so that the sphere hides a '3d' custom layer behind it (#3955). It runs as a method of the renderer. The depth is
+ * that of the buildings (toClip3D), which the custom layers get too (see `inputs` in custom-layers.ts).
+ */
+export function sphereDepth(this: any, tr: EngineTransform) {
+    const gl = this.gl;
+    const u = this.use('sphere', tr);
+    // (50 m under the ground up to zoom 12, and less above: a layer that computes places on the ground in 32 bits, as those of deck.gl
+    // do, is up to some meters off, and the sphere hid parts of it, #5391. The ground of MapLibre GL JS sinks more between its points.)
+    this.set(u.u_sink, 50 * Math.min(1, 2 ** (12 - tr.zoom)));
+    gl.colorMask(false, false, false, false);
+    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
+    // (Pushed back, or the fog, whose depth is that of the true sphere, loses to these cells in flecks near the horizon. The base state turns it off.)
+    gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(2, 2);
+    drawSphere.call(this, u, tr, true);
+    gl.colorMask(true, true, true, true);
+}
+
+/**
+ * The light of buildings at (lx, ly, lz) and the distance `r`, turned from east, south and up at the center of the map to
+ * the axes of the sphere (MapLibre's transformLightDirection). Here x and y of the light and of the normals have the opposite
+ * sign of MapLibre's (LIGHT_X, LIGHT_Y in gl.ts), and the shader turns them back. The light has the length 1 there: its
+ * distance counts in Mercator only.
+ */
+export function lightGlobe(tr: Transform, lx: number, ly: number, lz: number, r: number): [number, number, number] {
+    const sl = Math.sin(tr.lng * RAD), cl = Math.cos(tr.lng * RAD), sp = Math.sin(tr.lat * RAD), cp = Math.cos(tr.lat * RAD), len = Math.abs(r) || 1;
+    return [(-lx * cl - ly * sl * sp + lz * sl * cp) / len, (ly * cp + lz * sp) / len, (lx * sl - ly * cl * sp + lz * cl * cp) / len];
+}
+
+/**
+ * The path of the label `l` of a tile of the zoom `z`, divided as MapLibre GL JS divides the line of a symbol on the
+ * globe (`subdivideVertexLine` with the granularity of lines of the globe, 512 cells across a tile of zoom 0 and half as
+ * many for each further zoom level): a point is added where the line crosses a side of a cell. And the index of the
+ * anchor in it. Text that `text-offset` moves follows the moved line, which bends at each point, so near a corner of
+ * the line MapLibre GL JS places the glyphs along the moved pieces of the divided line (#4790). Kept on the label.
+ */
+export function globePath(l: LabelSrc, z: number): [number[], number] {
+    if (l.globePath) return l.globePath;
+    const path = l.path!, n = path.length / 2, cell = EXTENT / Math.max(Math.floor(512 / 2 ** z), 1), out = [path[0], path[1]];
+    let index = 0;
+    for (let i = 1; i < n; i++) {
+        const x0 = path[i * 2 - 2], y0 = path[i * 2 - 1], x1 = path[i * 2], y1 = path[i * 2 + 1], at: number[][] = [];
+        // (A point on a side of a cell has the coordinate of that side, as in MapLibre GL JS.)
+        for (let g = Math.floor(Math.min(x0, x1) / cell) + 1; g * cell < Math.max(x0, x1); g++) { const t = (g * cell - x0) / (x1 - x0); at.push([t, g * cell, y0 + (y1 - y0) * t]); }
+        for (let g = Math.floor(Math.min(y0, y1) / cell) + 1; g * cell < Math.max(y0, y1); g++) { const t = (g * cell - y0) / (y1 - y0); at.push([t, x0 + (x1 - x0) * t, g * cell]); }
+        at.sort((a, b) => a[0] - b[0]);
+        for (const [, x, y] of at) out.push(x, y);
+        out.push(x1, y1);
+        if (i === l.pathIndex) index = out.length / 2 - 1;
+    }
+    return l.globePath = [out, index];
+}
+
+/**
+ * The center at the part `t` of a way on the globe, as MapLibre GL JS's `interpolateLngLatForGlobe`: the latitude
+ * changes evenly, and the longitude at a speed of 1 / cos(latitude), so that the globe seems to turn evenly.
+ */
+export function globeWay([lng0, lat0, dLng, dLat]: number[], t: number): [number, number] {
+    const a = clamp(lat0, -85.051129, 85.051129), b = clamp(lat0 + dLat, -85.051129, 85.051129), lat = clamp(lat0 + dLat * t, -90, 90);
+    let part = t;
+    if (Math.abs(b - a) > 1) {
+        // (The integral of 1 / cos(x).)
+        const sec = (x: number) => { const s = Math.sin(x / 2), c = Math.cos(x / 2); return Math.log(s + c) - Math.log(c - s); };
+        const s0 = (Math.sign(a) !== Math.sign(b) ? -Math.abs(a) : Math.abs(a)) * Math.PI / 180, s1 = Math.abs(b) * Math.PI / 180;
+        part = (sec(s0 + t * (s1 - s0)) - sec(s0)) / (sec(s1) - sec(s0));
+    }
+    return [((lng0 + dLng * part) % 360 + 540) % 360 - 180, lat];
+}
+
+/** The globe of a frame, for the renderer. (The shader of the globe takes points measured from the map center, that of a flat projection from the center of the plane.) */
+export function scene(tr: Transform): NonNullable<Scene['globe']> {
+    const f = tr.globe!.frame(tr), c = f.local ?? f;
+    return {m: Float32Array.from(c.m), horizon: c.horizon, cam: f.cam, rays: tr.globe!.rays(tr), t: tr.globeness, cosLat: Math.cos(Math.min(Math.abs(tr.scaleLat()), 85.051129) * RAD), near: f.near, center: f.local};
+}
+
+/**
+ * `EngineTransform.panned` on the globe: the center moves along the latitude and the meridian (as MapLibre's
+ * computeGlobePanCenter does), so that a horizontal fling does not drift north or south.
+ */
+export function panBy(tr: Transform, sx: number, sy: number): [number, number] {
+    // A flat projection moves by the pixels of the gesture, as a drag does: the place under (cx + sx, cy + sy) comes to the center (#2976).
+    if (tr.flat) { const t = Object.assign(new (tr.constructor as typeof Transform)(), tr); tr.globe!.drag(t, tr.cx + sx, tr.cy + sy, tr.cx, tr.cy); return [t.lng, t.lat]; }
+    [sx, sy] = tr.rolled(sx, sy, true);
+    const a = -tr.bearing * RAD, east = Math.cos(a) * sx + Math.sin(a) * sy, south = -Math.sin(a) * sx + Math.cos(a) * sy;
+    // Degrees per pixel at the center, and the speed of longitude: 1 / cos(latitude), or with the latitude capped at
+    // 60° while the globe is small (zoom 3 at the equator and less), as MapLibre's computeGlobePanCenter does.
+    const cos = (lat: number) => Math.cos(Math.min(Math.abs(lat), 85.051129) * RAD), perPx = 360 * cos(tr.lat) / tr.worldSize;
+    const zoom0 = tr.zoom + Math.log2(cos(tr.lat)), t = clamp((7 - zoom0) / 4, 0, 1);
+    const lngSpeed = 1 / cos(tr.lat) + (1 / cos(Math.min(Math.abs(tr.lat), 60)) - 1 / cos(tr.lat)) * t;
+    return [tr.lng + east * perPx * lngSpeed, clamp(tr.lat - south * perPx, -90, 90)];
+}
+
+/** `land` at the place of the ground (`heightAt`) in the middle of the view. Returns false where there is none. */
+export function landUnder(tr: Transform): boolean {
+    const [lng, lat] = tr.unproject(tr.cx, tr.cy), [x, y] = tr.project(lng, lat);
+    // (Where the view ray misses the globe, the place is one of the horizon: the center goes down to the ground under it.
+    // In the mix with Mercator the place is up to about a pixel off.)
+    if (!(Math.hypot(x - tr.cx, y - tr.cy) < 5)) return false;
+    land(tr, lng, lat, tr.heightAt!(mercX(lng), mercY(lat)));
+    return true;
 }

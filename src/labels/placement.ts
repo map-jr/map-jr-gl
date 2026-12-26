@@ -1739,29 +1739,6 @@ const hiddenAt = (tr: Transform, id: TileID, u: number, v: number) => {
 };
 
 /**
- * The path of the label `l` of a tile of the zoom `z`, divided as MapLibre GL JS divides the line of a symbol on the
- * globe (`subdivideVertexLine` with the granularity of lines of the globe, 512 cells across a tile of zoom 0 and half as
- * many for each further zoom level): a point is added where the line crosses a side of a cell. And the index of the
- * anchor in it. Text that `text-offset` moves follows the moved line, which bends at each point, so near a corner of
- * the line MapLibre GL JS places the glyphs along the moved pieces of the divided line (#4790). Kept on the label.
- */
-function globePath(l: LabelSrc, z: number): [number[], number] {
-    if (l.globePath) return l.globePath;
-    const path = l.path!, n = path.length / 2, cell = EXTENT / Math.max(Math.floor(512 / 2 ** z), 1), out = [path[0], path[1]];
-    let index = 0;
-    for (let i = 1; i < n; i++) {
-        const x0 = path[i * 2 - 2], y0 = path[i * 2 - 1], x1 = path[i * 2], y1 = path[i * 2 + 1], at: number[][] = [];
-        // (A point on a side of a cell has the coordinate of that side, as in MapLibre GL JS.)
-        for (let g = Math.floor(Math.min(x0, x1) / cell) + 1; g * cell < Math.max(x0, x1); g++) { const t = (g * cell - x0) / (x1 - x0); at.push([t, g * cell, y0 + (y1 - y0) * t]); }
-        for (let g = Math.floor(Math.min(y0, y1) / cell) + 1; g * cell < Math.max(y0, y1); g++) { const t = (g * cell - y0) / (y1 - y0); at.push([t, x0 + (x1 - x0) * t, g * cell]); }
-        at.sort((a, b) => a[0] - b[0]);
-        for (const [, x, y] of at) out.push(x, y);
-        out.push(x1, y1);
-        if (i === l.pathIndex) index = out.length / 2 - 1;
-    }
-    return l.globePath = [out, index];
-}
-/**
  * Puts the second order `q` of the ground at a point of a line (see `followLine`) into the frame of a glyph whose origin
  * is (oa, ob) pixels along and across the line from that point, where (gx, gy) and (hx, hy) are the steps of one pixel
  * along and across on the screen. Writes into `out` the move of the origin on the screen, the steps along and across at
@@ -1788,10 +1765,10 @@ function followLine(
     tr: Transform, it: RenderItem<unknown>, l: LabelSrc, sh: Shaped, s: number, ax: number, ay: number, w: number, flat = 0, fit = 1, up = false,
     F = new LineLists(), circles = true,
 ): {curve: number[]; ground?: number[]; second?: number[]; boxes: Circle[]; nc?: number; ng?: number; col: boolean} | null {
-    // (On the globe, and not in a flat projection, the path of the text is divided as in MapLibre GL JS: see `globePath`.
+    // (On the globe, and not in a flat projection, the path of the text is divided as in MapLibre GL JS: see `globePath` in globe.ts.
     // Text on the screen is then spaced along the curve of the sphere, and not along the chords between the points of the
     // line (#4799). The glyphs of text on the ground also have the second order of the sphere: see `glyphSecond`.)
-    const sphere = tr.globeness > 0 && !tr.globe!.stretch, [path, pathIndex] = sphere ? globePath(l, it.id.z) : [l.path!, l.pathIndex!], n = path.length / 2;
+    const sphere = tr.globeness > 0 && !tr.globe!.stretch, [path, pathIndex] = sphere ? tr.globe!.globePath(l, it.id.z) : [l.path!, l.pathIndex!], n = path.length / 2;
     // On the globe the ground has the scale of the sphere at the anchor (MapLibre GL JS's `getPitchedTextCorrection`):
     // the cosine of the latitude of the anchor over that of the center, mixed with Mercator by the globeness.
     const round = flat ? tr.globeness : 0, anchorCos = cosLat(it.id, l.y);

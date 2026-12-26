@@ -109,7 +109,7 @@ export function drawFog(this: any, s: Scene) {
     }
     if (this.extrusionDepth) { gl.enable(gl.DEPTH_TEST); gl.depthMask(false); }
     // (Without the back faces: during the change to the globe the ground folds over itself at the horizon.)
-    if (g && g.t < 1) { gl.enable(gl.CULL_FACE); gl.cullFace(gl.FRONT); this.drawSphere(u, tr); gl.disable(gl.CULL_FACE); }
+    if (g && g.t < 1) { gl.enable(gl.CULL_FACE); gl.cullFace(gl.FRONT); this.globeCode.drawSphere.call(this, u, tr); gl.disable(gl.CULL_FACE); }
     else {
         if (!g) {
             const z = Math.max(0, Math.floor(tr.zoom)), n = 2 ** z, id = {z, x: Math.floor(tr.mx * n), y: Math.floor(tr.my * n), w: 0, key: ''}, W = this.canvas.width, H = this.canvas.height;

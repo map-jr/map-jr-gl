@@ -244,23 +244,12 @@ export class EngineTransform extends Transform {
     }
 
     /**
-     * The center after the view moves by (sx, sy) screen pixels: a pan with the keys, a fling. On the globe the center
-     * moves along the latitude and the meridian (as MapLibre's computeGlobePanCenter does), so that a horizontal fling
-     * does not drift north or south.
+     * The center after the view moves by (sx, sy) screen pixels: a pan with the keys, a fling. (On the globe: `panBy` in globe.ts.)
      */
     panned(sx: number, sy: number): [number, number] {
         // (The plane of the center, as in MapLibre GL JS: with a center in the air the ground there is behind it, #5339.)
         if (!this.globeness) { const [mx, my] = this.screenToMerc(this.cx + sx, this.cy + sy, 0); return this.toLngLat(mx, clamp(my, 0, 1)); }
-        // A flat projection moves by the pixels of the gesture, as a drag does: the place under (cx + sx, cy + sy) comes to the center (#2976).
-        if (this.flat) { const t = Object.assign(new EngineTransform(), this); this.globe!.drag(t, this.cx + sx, this.cy + sy, this.cx, this.cy); return [t.lng, t.lat]; }
-        [sx, sy] = this.rolled(sx, sy, true);
-        const a = this.angle, east = Math.cos(a) * sx + Math.sin(a) * sy, south = -Math.sin(a) * sx + Math.cos(a) * sy;
-        // Degrees per pixel at the center, and the speed of longitude: 1 / cos(latitude), or with the latitude capped at
-        // 60° while the globe is small (zoom 3 at the equator and less), as MapLibre's computeGlobePanCenter does.
-        const cos = (lat: number) => Math.cos(Math.min(Math.abs(lat), MAX_LAT) * Math.PI / 180), perPx = 360 * cos(this.lat) / this.worldSize;
-        const zoom0 = this.zoom + Math.log2(cos(this.lat)), t = clamp((7 - zoom0) / 4, 0, 1);
-        const lngSpeed = 1 / cos(this.lat) + (1 / cos(Math.min(Math.abs(this.lat), 60)) - 1 / cos(this.lat)) * t;
-        return [this.lng + east * perPx * lngSpeed, clamp(this.lat - south * perPx, -90, 90)];
+        return this.globe!.panBy(this, sx, sy);
     }
 
     /**

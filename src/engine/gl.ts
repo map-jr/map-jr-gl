@@ -808,8 +808,6 @@ const nthBatch = (it: RenderItem<GLTile>, id: string, key1: string, k: number): 
 interface Uniform extends WebGLUniformLocation { x?: number; y?: number; z?: number; w?: number; m?: ArrayLike<number> }
 export type Uniforms = Record<string, Uniform | undefined>;
 interface Program { prog: WebGLProgram; u: Uniforms; shaders?: WebGLShader[]; /** The globe variant: the frame whose globe it has. */ frame?: number }
-/** The programs that have a globe variant (see `GLOBE_GLSL`). */
-const GLOBE_PROGRAMS = new Set(['grid', 'sphere', 'fog', 'fill', 'pattern', 'patternOne', 'edge', 'line', 'lineStep', 'linePattern', 'circle', 'heat', 'raster', 'hillshade', 'color-relief', 'icon', 'extrusion', 'extrusionPattern', 'extrusionWalls', 'extrusionAo', 'extrusionPatternAo', 'extrusionWallsAo', 'terrain']);
 /** The intensity and the radius of the ambient occlusion on the walls of a layer, or null when it draws none. */
 const wallOcclusion = (L: CompiledLayer, zoom: number): [number, number] | null => {
     if (L.type !== 'fill-extrusion') return null;
@@ -1187,7 +1185,7 @@ export class GLRenderer {
             this.globePrograms = {};
             SHADERS.halo = (this.globeCode = code).HALO;
         }
-        for (const n in this.programs) if (GLOBE_PROGRAMS.has(n) && !this.programs[n as ProgramName]!.shaders) this.globePrograms[n as ProgramName] ??= this.link(SHADERS[n as ProgramName]![0], SHADERS[n as ProgramName]![1], code.GLOBE_GLSL);
+        for (const n in this.programs) if (code.GLOBE_PROGRAMS.has(n) && !this.programs[n as ProgramName]!.shaders) this.globePrograms[n as ProgramName] ??= this.link(SHADERS[n as ProgramName]![0], SHADERS[n as ProgramName]![1], code.GLOBE_GLSL);
     }
 
     /** Whether the globe variants that `linkGlobe` started and the program `halo` have linked, without a wait (see `linked`). */
@@ -1212,7 +1210,7 @@ export class GLRenderer {
         const gl = this.gl;
         // (The links start in `linkNew`, at the start of each frame. A program that it has not started links here.)
         let p = this.start(name);
-        if (this.globe && GLOBE_PROGRAMS.has(name)) p = this.globePrograms[name] ??= this.link(SHADERS[name]![0], SHADERS[name]![1], this.globeCode!.GLOBE_GLSL);
+        if (this.globe && this.globeCode!.GLOBE_PROGRAMS.has(name)) p = this.globePrograms[name] ??= this.link(SHADERS[name]![0], SHADERS[name]![1], this.globeCode!.GLOBE_GLSL);
         const {prog, shaders} = p;
         if (shaders) {
             p.shaders = undefined;
@@ -1886,7 +1884,7 @@ export class GLRenderer {
             // (A custom layer draws on the screen, also with 3D terrain and on the globe. On the globe it gets the matrices
             // of the globe, #1431. With 3D terrain, a layer that has `renderToTerrainTile` draws into the pictures of the
             // ground tiles instead, as in MapLibre GL JS; custom-layers.ts decides, #1787.)
-            if (L.type === 'custom') { if (this.custom?.(L.id, s, pass === 'ground' ? this.groundTile : undefined, target[0], () => this.sphereDepth(tr))) this.extrusionDepth = true; this.current = null; this.fixed = []; continue; }
+            if (L.type === 'custom') { if (this.custom?.(L.id, s, pass === 'ground' ? this.groundTile : undefined, target[0], () => this.globe && this.globeCode!.sphereDepth.call(this, tr))) this.extrusionDepth = true; this.current = null; this.fixed = []; continue; }
             // (The code of the layer types heatmap, hillshade and color-relief loads on demand: until it is there, they are not drawn.)
             // (With 3D terrain a heatmap is drawn on the screen with the buildings, and not into the ground pictures, as in
             // MapLibre GL JS: see drawHeatmap.)
@@ -2138,14 +2136,7 @@ export class GLRenderer {
                         const a = (az + 90) * Math.PI / 180 + (lightOnMap(light, zoom) ? 0 : LIGHT_TURN * tr.bearing * Math.PI / 180), p = polar * Math.PI / 180;
                         const lx = LIGHT_X * r * Math.cos(a) * Math.sin(p), ly = LIGHT_Y * r * Math.sin(a) * Math.sin(p), lz = r * Math.cos(p);
                         this.set(u.u_lightPos, lx, ly, lz);
-                        // On the globe, the light turned from east, south and up at the center of the map to the axes of
-                        // the sphere (MapLibre's transformLightDirection). Here x and y of the light and of the normals have the opposite sign
-                        // of MapLibre's (LIGHT_X, LIGHT_Y), and the shader turns them back. The light has the length 1 there: its distance counts in Mercator only.
-                        if (this.globe) {
-                            const sl = Math.sin(tr.lng * Math.PI / 180), cl = Math.cos(tr.lng * Math.PI / 180), sp = Math.sin(tr.lat * Math.PI / 180), cp = Math.cos(tr.lat * Math.PI / 180);
-                            const len = Math.abs(r) || 1;
-                            this.set(u.u_lightGlobe, (-lx * cl - ly * sl * sp + lz * sl * cp) / len, (ly * cp + lz * sp) / len, (lx * sl - ly * cl * sp + lz * cl * cp) / len);
-                        }
+                        if (this.globe) this.set(u.u_lightGlobe, ...this.globeCode!.lightGlobe(tr, lx, ly, lz, r));
                         this.set(u.u_lightColor, lc[0], lc[1], lc[2]);
                         // Without ambient-color and ambient-intensity, the color of the light and 1 - intensity stand in, and a
                         // face keeps a lower bound of its color, as in MapLibre GL JS.
@@ -2435,35 +2426,8 @@ export class GLRenderer {
         }
     }
 
-    /**
-     * Writes the depth of the sphere of the globe, as `_renderTilesDepthBuffer` of MapLibre GL JS does before the 3D
-     * layers of a globe without 3D terrain, so that the sphere hides a '3d' custom layer behind it (#3955). The depth is
-     * that of the buildings (toClip3D), which the custom layers get too (see `inputs` in custom-layers.ts).
-     */
-    private sphereDepth(tr: Transform) {
-        const gl = this.gl;
-        if (!this.globe) return;
-        const u = this.use('sphere', tr);
-        // (50 m under the ground up to zoom 12, and less above: a layer that computes places on the ground in 32 bits, as those of deck.gl
-        // do, is up to some meters off, and the sphere hid parts of it, #5391. The ground of MapLibre GL JS sinks more between its points.)
-        this.set(u.u_sink, 50 * Math.min(1, 2 ** (12 - tr.zoom)));
-        gl.colorMask(false, false, false, false);
-        gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
-        // (Pushed back, or the fog, whose depth is that of the true sphere, loses to these cells in flecks near the horizon. The base state turns it off.)
-        gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(2, 2);
-        this.drawSphere(u, tr, true);
-        gl.colorMask(true, true, true, true);
-    }
-
     /** The last visible layer on the ground, which the fog is drawn over (`drawFog` of sky.ts; the mesh of 3D terrain draws the fog itself). -1 when the frame has no fog. */
     private fogAt = -1;
-
-    /** Draws the tiles of the sphere with the program of `u`. */
-    private drawSphere(u: Uniforms, tr: Transform, overlap = false) {
-        const tiles = this.globeCode!.gridTiles(tr), keys = new Set(tiles.map(t => `${t.z}/${t.x}/${t.y}`));
-        this.gl.bindVertexArray(this.globeGrid().vao);
-        for (const id of tiles) { this.placeTile(u, id, tr.tileMatrix4(id)); this.globeCode!.drawGrid.call(this, id, keys, true, overlap); }
-    }
 
     /** The grid of the globe (`globeMesh` in globe.ts), made at its first use. */
     private globeGrid() {

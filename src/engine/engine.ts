@@ -1,6 +1,6 @@
 import {heightsChanged} from '../geo/geo.ts';
 import {EngineTransform as Transform} from '../geo/engine-transform.ts';
-import {aboveSeaLevel, EXTENT, MIN_TILE_SIZE, TILE_SIZE, bezier, flatName, flats, globeStops, groundHeight, clamp, demLevel, keepSize, mercX, mercY, projectionOf, type HeightGrid, type LngLatLike, type TileID} from '../geo/geo.ts';
+import {aboveSeaLevel, EXTENT, MIN_TILE_SIZE, TILE_SIZE, bezier, flatName, flats, globeStops, groundHeight, clamp, demLevel, keepSize, projectionOf, type HeightGrid, type LngLatLike, type TileID} from '../geo/geo.ts';
 import {compileFor, geo, IMAGE_OR, mergeFeatureState, parseColor, pickImage, sizeT, warnOnce, type Feature, type MapStates} from '../style/expr.ts';
 import {VARIANT, variantName} from '../style/markers.ts';
 import {layerRules} from './rules.ts';
@@ -341,21 +341,6 @@ function flight(tr: Transform, to: Transform, [rho, speed, screenSpeed, minZoom,
     return [r0, rho, jump || still ? 0 : S, w0 / u1 / rho2, sign, jump ? 1 : !auto ? given : still ? 500 : duration];
 }
 /**
- * The center at the part `t` of a way on the globe, as MapLibre GL JS's `interpolateLngLatForGlobe`: the latitude
- * changes evenly, and the longitude at a speed of 1 / cos(latitude), so that the globe seems to turn evenly.
- */
-function globeWay([lng0, lat0, dLng, dLat]: number[], t: number): [number, number] {
-    const a = clamp(lat0, -85.051129, 85.051129), b = clamp(lat0 + dLat, -85.051129, 85.051129), lat = clamp(lat0 + dLat * t, -90, 90);
-    let part = t;
-    if (Math.abs(b - a) > 1) {
-        // (The integral of 1 / cos(x).)
-        const sec = (x: number) => { const s = Math.sin(x / 2), c = Math.cos(x / 2); return Math.log(s + c) - Math.log(c - s); };
-        const s0 = (Math.sign(a) !== Math.sign(b) ? -Math.abs(a) : Math.abs(a)) * Math.PI / 180, s1 = Math.abs(b) * Math.PI / 180;
-        part = (sec(s0 + t * (s1 - s0)) - sec(s0)) / (sec(s1) - sec(s0));
-    }
-    return [((lng0 + dLng * part) % 360 + 540) % 360 - 180, lat];
-}
-/**
  * An animation of the camera. `route` has the coarse tiles of the path of a flight (see `route`), and `ahead` the tiles of
  * the end view (see `cover`). With `preload` of the move, the camera waits at its start until `hold` (a time of the clock)
  * while one of them loads (#4114).
@@ -388,7 +373,7 @@ function pose(tr: Transform, e: Ease, k: number) {
     tr.padding = [v[5], v[6], v[7], v[8]];
     tr.set(undefined, undefined, v[3], v[4], v[9]);
     if (e.around && e.anchor) tr.setLocationAt(e.anchor[0], e.anchor[1], e.around[0], e.around[1]);
-    else if (e.way) { [tr.lng, tr.lat] = globeWay(e.way, part); if (b) { tr.lng += b[0]; tr.lat += b[1]; } tr.constrain(); }
+    else if (e.way && tr.globe) { [tr.lng, tr.lat] = tr.globe.globeWay(e.way, part); if (b) { tr.lng += b[0]; tr.lat += b[1]; } tr.constrain(); }
     else { [tr.lng, tr.lat] = tr.toLngLat(v[0], v[1]); tr.constrain(); }
     if (e.globe) { tr.zoom = clamp(v[2] + keepSize(0, tr.scaleLat()), tr.minZoom, tr.maxZoom); tr.constrain(); }
 }
@@ -1953,13 +1938,7 @@ export class Engine {
         const range = tr.groundRange;
         tr.heightAt = terrain ? this.heightAt : () => held ?? 0;
         if (!terrain) tr.groundRange = [held ?? 0, held ?? 0];
-        if (tr.globeness) {
-            const [lng, lat] = tr.unproject(tr.cx, tr.cy), [x, y] = tr.project(lng, lat);
-            // (Where the view ray misses the globe, the place is one of the horizon: the center goes down to the ground under it.
-            // In the mix with Mercator the place is up to about a pixel off.)
-            if (Math.hypot(x - tr.cx, y - tr.cy) < 5) tr.globe!.land(tr, lng, lat, tr.heightAt(mercX(lng), mercY(lat)));
-            else tr.elevation = tr.heightAt(tr.mx, tr.my);
-        } else if (!tr.recenterOnGround()) tr.elevation = tr.heightAt(tr.mx, tr.my);
+        if (!(tr.globeness ? tr.globe!.landUnder(tr) : tr.recenterOnGround())) tr.elevation = tr.heightAt(tr.mx, tr.my);
         tr.heightAt = had; tr.groundRange = range;
         if (terrain) this.rawElevation = tr.elevation / this.exaggeration;
         this.lastPose = `${tr.lng},${tr.lat},${tr.zoom}`;
@@ -3423,12 +3402,7 @@ export class Engine {
         // For a moment after the camera stops, a frame is drawn as for a map that moves. One more frame comes after it:
         // the frame for the map at rest (sharp images). The map is not idle before that frame.
         const settling = began - this.cameraMovedAt < 200, followed = began - this.followMovedAt < 200;
-        let globeScene;
-        if (globeness) {
-            // (The shader of the globe takes points measured from the map center, that of a flat projection from the center of the plane.)
-            const f = tr.globe!.frame(tr), c = f.local ?? f;
-            globeScene = {m: Float32Array.from(c.m), horizon: c.horizon, cam: f.cam, rays: tr.globe!.rays(tr), t: globeness, cosLat: Math.cos(Math.min(Math.abs(tr.scaleLat()), 85.051129) * Math.PI / 180), near: f.near, center: f.local};
-        }
+        const globeScene = globeness ? tr.globe!.scene(tr) : undefined;
         // (The tiles of the grid of `loadingGrid`: the tiles of the view of the source with the most tiles, see `drawGrid`.)
         let gridTiles: TileID[] = [];
         for (const ideal of ideals.values()) if (ideal.length > gridTiles.length) gridTiles = ideal;
