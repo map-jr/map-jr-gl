@@ -10515,6 +10515,52 @@ if (browserName === 'chromium') {
         } catch (e) { check(`[${entry}] removed maps whose containers stay: the test run was completed (#5467)`, false, String(e.message).split('\n')[0]); }
         await page.close();
     }
+    // A tile worker collects its garbage once it rests, and when its last map has gone, which Chromium does not do by itself (#5510).
+    // The check hears the allocation that makes V8 collect, and tests with a WeakRef in the worker that it did: the object is from
+    // an earlier task, and gone in the next one.
+    for (const renderer of ['worker', 'main']) {
+        const page = await browser.newPage({viewport: {width: 900, height: 600}});
+        try {
+            const body = readFileSync(new URL('./fixtures/14-4823-6160.pbf', import.meta.url));
+            await page.route('**/t5510/**', r => r.fulfill({contentType: 'application/x-protobuf', body}));
+            page.on('worker', w => w.evaluate(() => {
+                self.collected = [];
+                setInterval(() => { if (!self.ref5510?.deref()) self.ref5510 = new WeakRef({}); }, 50);
+                self.ArrayBuffer = new Proxy(ArrayBuffer, {construct(target, args, made) {
+                    if (args[0] >= 2 ** 34) { const ref = self.ref5510; setTimeout(() => self.collected.push(!ref.deref())); }
+                    return Reflect.construct(target, args, made);
+                }});
+            }).catch(() => {}));
+            await page.goto(origin + '/bench');
+            await page.evaluate(async renderer => {
+                const lib = await import('/dist/map-jr-gl.js');
+                lib.configure({tileWorkers: 1});
+                window.make = async () => {
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:600px;height:500px'}));
+                    const layer = (id, type) => ({id, type, source: 'v', 'source-layer': id});
+                    const host = lib.createMap(el, {renderer, initialView: {center: [-74.0065, 40.7085], zoom: 14}, style: {version: 8, sources: {v: {type: 'vector', tiles: [location.origin + '/t5510/{z}/{x}/{y}.pbf'], maxzoom: 14}},
+                        layers: [layer('landcover', 'fill'), layer('building', 'fill'), layer('transportation', 'line')]}});
+                    await host.once('idle');
+                    window.drop = () => { host.destroy(); el.remove(); };
+                };
+                await window.make();
+            }, renderer);
+            const seen = async n => { // (The answers of the tile worker, once there are `n`. The engine worker has none.)
+                for (let i = 0; i < 100; i++) {
+                    const all = (await Promise.all(page.workers().map(w => w.evaluate(() => self.collected).catch(() => [])))).find(l => l?.length >= n);
+                    if (all) return all;
+                    await page.waitForTimeout(100);
+                }
+                return [];
+            };
+            const rest = await seen(1);
+            // (A new map, whose tiles are made in the same worker, is destroyed as soon as it is drawn.)
+            await page.evaluate(async () => { const first = window.drop; await window.make(); first(); window.drop(); });
+            const gone = await seen(rest.length + 1);
+            check(`[${renderer}] a tile worker collects its garbage when it has made no tile for 2 s, and when its last map is destroyed (#5510)`, rest[0] && gone.length > rest.length && gone.at(-1), JSON.stringify({rest, gone}));
+        } catch (e) { check(`[${renderer}] a tile worker collects its garbage: the test run was completed (#5510)`, false, String(e.message).split('\n')[0]); }
+        await page.close();
+    }
 } else skip('destroyed maps with controls that have buttons are freed (#5325)', `${browserName} has no CDP session to force a collection`);
 // `transformRequest` of the description (#386): it changes the requests of the style, its sources and its tiles,
 // also those that a tile worker makes, and the map calls the function of the last description.

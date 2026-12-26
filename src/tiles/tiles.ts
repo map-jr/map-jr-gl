@@ -123,6 +123,7 @@ export class TileBuilder {
             this.dems.delete(url);
             this.dems.set(url, e);
             e.dem.catch(() => this.dems.get(url) === entry && this.dems.delete(url));
+            // (By their size once they have come: a tile of 512 pixels takes 1 MB, and one tile of contour lines needs 9 of them, #5510.)
             if (this.dems.size > 40) this.dems.delete(this.dems.keys().next().value!);
             entry.dem.then(d => { entry.bytes = d?.data.byteLength; trim(this.dems, e => e.bytes ?? 0); }, () => {});
         }
@@ -663,6 +664,27 @@ export class PortBackend implements TileBackend {
     }
 }
 
+/**
+ * The bytes of the tiles that this worker has made since it collected its garbage, of which there is more. (Of the worker
+ * and not of a map: the maps of a page share its heap.)
+ */
+let made = 0, rest: ReturnType<typeof setTimeout> | undefined;
+/**
+ * Collects the garbage of this tile worker after `ms` without another tile, once it has made tiles of `least` bytes
+ * (#5510). Chromium collects a worker only when its heap has grown by a lot, and not because the worker rests: a map of
+ * vector tiles with contour lines left tens of megabytes in each worker for as long as the page was open, and so did each map
+ * that was destroyed. No API asks for a collection. But V8 collects all that it can before it refuses an array buffer
+ * that it has no memory for, and Chromium refuses each one of 16 GB: this takes no memory, and 50 to 100 ms of this thread.
+ * Firefox and Safari have a lower limit for the length, so they refuse it at once and collect nothing.
+ */
+export function collect(ms: number, least: number) {
+    if (made < least) return;
+    clearTimeout(rest);
+    rest = setTimeout(() => { made = 0; try { spare = new ArrayBuffer(2 ** 34); } catch { /* as intended */ } spare = undefined; }, ms);
+}
+/** (Read by nothing. Without it the build would leave the allocation out.) */
+export let spare: ArrayBuffer | undefined;
+
 /** Worker side of PortBackend. */
 export function serveTiles(port: Port) {
     // Questions about requests go over the port, to the engine, which asks the page.
@@ -696,12 +718,15 @@ export function serveTiles(port: Port) {
             (m.type === 'dem' ? builder.loadElevation(m.req) : builder.loadImage(m.req)).then(result => port.postMessage({id: m.req.id, result}, !result ? [] : 'grid' in result ? [result.pixels.buffer, result.grid.h.buffer] : result.image ? [result.image] : []),
                 err => port.postMessage({id: m.req.id, error: (err as Error).name === 'AbortError' ? 'aborted' : String((err as Error).message), final: (err as {final?: boolean}).final, retryAfter: (err as {retryAfter?: number}).retryAfter, status: (err as {status?: number}).status, url: (err as {url?: string}).url}));
         } else if (m.type === 'load') {
+            clearTimeout(rest);
             try {
                 const ir = await builder.loadIR(m.req), {tile, transfer} = await finish(ir, m.req).catch(e => { throw final(e); });
+                for (const b of transfer) made += (b as ArrayBuffer).byteLength || 0; // (before they are transferred)
                 port.postMessage({id: m.req.id, tile: {layers: tile.layers, labels: packLabels(tile.labels), icons: tile.icons, z: tile.z, expires: tile.expires, etag: tile.etag, unchanged: tile.unchanged, empty: tile.empty, fault: tile.fault, same: tile.same}}, transfer);
             } catch (err) {
                 port.postMessage({id: m.req.id, error: (err as Error).name === 'AbortError' ? 'aborted' : String((err as Error).message), final: (err as {final?: boolean}).final, built: (err as {built?: boolean}).built, retryAfter: (err as {retryAfter?: number}).retryAfter, status: (err as {status?: number}).status, url: (err as {url?: string}).url});
             }
+            collect(2000, 1e6);
         }
     };
 }
