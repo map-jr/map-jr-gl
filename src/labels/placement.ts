@@ -991,35 +991,38 @@ function iconAt(S: IconInput, fit: string, tx: number, ty: number, w: number, h:
     const ic = S.l.icon!, meta = S.meta, ax = S.ax, ay = S.ay;
     let iw = meta.width / meta.pixelRatio * isize, ih = meta.height / meta.pixelRatio * isize;
     // The anchor names the part of the icon that sits on the point.
-    let ix = ax + ic.offset[0] * isize + (ic.anchor.includes('left') ? iw / 2 : ic.anchor.includes('right') ? -iw / 2 : 0);
-    let iy = ay + ic.offset[1] * isize + (ic.anchor.includes('top') ? ih / 2 : ic.anchor.includes('bottom') ? -ih / 2 : 0);
+    let ix = ax + ic.offset[0] * isize + away(ic.anchor, iw, 0, false);
+    let iy = ay + ic.offset[1] * isize + away(ic.anchor, ih, 0, true);
     let gx: number[] | undefined, gy: number[] | undefined;
-    if (fit !== 'none') {
+    const c = meta.content;
+    if (fit !== 'none' || c && ic.fit !== 'none') {
         // Stretch the icon around the text, e.g. a road shield around its number. Only the image's
         // stretch ranges grow; its content box ends up around the padded text. As in MapLibre, the
-        // icon's own anchor is not used: an axis that is not fitted keeps its size, centered on the text.
-        const [pt, pr, pb, pl] = ic.fitPad.map(v => v * isize / S.sz), unit = isize / meta.pixelRatio, c = meta.content;
-        const ox = ic.offset[0] * isize, oy = ic.offset[1] * isize;
-        // The box the content must fill, relative to the label's point.
-        let left = tx - ax - w / 2 - pl, top = ty - ay - h / 2 - pt, cw = w + pl + pr, ch = h + pt + pb;
-        if (c && fit === 'both') {
+        // icon's own anchor is not used: an axis that is not fitted has the size of the icon, centered on the text. The
+        // content box fills that size too, and the size and place of the icon where there is no text (#5540).
+        const unit = isize / meta.pixelRatio;
+        // The box the content must fill, from the point of the layout: the anchor, or the center of the text for
+        // `text-variable-anchor`, which MapLibre GL JS lays out at the center.
+        const bx = S.centered ? tx : ax, by = S.centered ? ty : ay;
+        let left = ix - bx - iw / 2, top = iy - by - ih / 2, cw = iw, ch = ih;
+        if (fit !== 'none') {
+            const [pt, pr, pb, pl] = ic.fitPad.map(v => v * isize / S.sz);
+            left = tx - bx + ic.offset[0] * isize - (fit === 'height' ? iw / 2 : w / 2 + pl);
+            top = ty - by + ic.offset[1] * isize - (fit === 'width' ? ih / 2 : h / 2 + pt);
+            if (fit !== 'height') cw = w + pl + pr;
+            if (fit !== 'width') ch = h + pt + pb;
+        }
+        if (c) {
             // Sprites can ask for the content box to keep its shape, or to grow only.
-            const ratio = (c[2] - c[0]) / (c[3] - c[1]), fw = meta.textFitWidth ?? 'stretchOrShrink', fh = meta.textFitHeight ?? 'stretchOrShrink';
+            const ratio = (c[2] - c[0]) / (c[3] - c[1]), fw = meta.textFitWidth, fh = meta.textFitHeight;
             if (fh === 'proportional') {
                 if (fw === 'proportional' || (fw === 'stretchOnly' && cw / ch < ratio)) { const n = Math.ceil(ch * ratio); left *= n / cw; cw = n; }
             } else if (fw === 'proportional' && fh === 'stretchOnly' && ratio !== 0 && cw / ch > ratio) { const n = Math.ceil(cw / ratio); top *= n / ch; ch = n; }
         }
-        // A content box that is longer than the fitted box grows about the point of the layout: the anchor, or
-        // the center of the text for `text-variable-anchor`, which MapLibre GL JS lays out at the center.
-        const bx = S.centered ? tx - ax : 0, by = S.centered ? ty - ay : 0;
-        if (fit !== 'height') {
-            const f = fitAxis(meta.width, meta.stretchX, c?.[0] ?? 0, c?.[2] ?? meta.width, cw, unit);
-            iw = f.len; ix = ax + bx + (left + ox - bx) * f.scale - f.off + iw / 2; gx = f.cuts;
-        } else ix = tx + ox;
-        if (fit !== 'width') {
-            const f = fitAxis(meta.height, meta.stretchY, c?.[1] ?? 0, c?.[3] ?? meta.height, ch, unit);
-            ih = f.len; iy = ay + by + (top + oy - by) * f.scale - f.off + ih / 2; gy = f.cuts;
-        } else iy = ty + oy;
+        // (A content box that is longer than the fitted box grows about the point of the layout.)
+        const [x0, y0, x1, y1] = c ?? [0, 0, meta.width, meta.height], f = fitAxis(meta.width, meta.stretchX, x0, x1, cw, unit), g = fitAxis(meta.height, meta.stretchY, y0, y1, ch, unit);
+        iw = f.len; ix = bx + left * f.scale - f.off + iw / 2; gx = f.cuts;
+        ih = g.len; iy = by + top * g.scale - g.off + ih / 2; gy = g.cuts;
     }
     return {ix: ix + S.move[0], iy: iy + S.move[1], iw, ih, gx, gy};
 }
