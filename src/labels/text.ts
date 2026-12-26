@@ -767,7 +767,11 @@ export class GlyphAtlas extends BaseShaper {
      * last: in software WebGL the distance fields of the glyphs that were dropped held the next frame for seconds, #4539.)
      */
     private deferred?: [Glyph, [string, CanvasDirection, string, number, number]][];
-    private glyphs = new Map<string, Glyph>();
+    /** The glyphs by text, for each font: a font with the resolution before it has the glyphs that the canvas draws, and a font alone those of the glyph files. */
+    private glyphs = new Map<string, Map<string, Glyph>>();
+    private glyphsOf(font: string) { let m = this.glyphs.get(font); if (!m) this.glyphs.set(font, m = new Map()); return m; }
+    /** The font and the resolution of the last glyph, and the maps that they have in `glyphs`. */
+    private lastFont?: string; private lastRes = 0; private drawnGlyphs!: Map<string, Glyph>; private fileGlyphs!: Map<string, Glyph>;
     // Line breaking measures the words of many labels before any of them get a place in the atlas. The same word
     // can occur in dozens of names. A full atlas also tries a glyph again while it holds the last view (#4615).
     private metrics = new Map<string, [string, number, number, number, number, number]>();
@@ -943,7 +947,7 @@ export class GlyphAtlas extends BaseShaper {
         if (fontsChanged) { this.ctx = this.newContext(); this.warmed.clear(); this.lookups = []; this.fontsRev++; }
         if (this.deferred) this.deferred = [];
         if (!full || fontsChanged) this.metrics.clear();
-        this.data = null; this.glyphs.clear(); this.pending.clear(); this.reset(!full); this.drawnSent();
+        this.data = null; for (const m of this.glyphs.values()) m.clear(); this.pending.clear(); this.reset(!full); this.drawnSent();
         this.penX = this.penY = 1; this.shelf = 0;
         this.version++; this.resets++; this.dirty = []; this.keep = false;
     }
@@ -1095,8 +1099,10 @@ export class GlyphAtlas extends BaseShaper {
 
     private glyph(text: string, font: string): Glyph {
         // (A glyph that the canvas draws is kept for each resolution, see `resFor`, and a glyph of a glyph file once.)
-        const key = this.res + font + '|' + text, fileKey = font + '|' + text;
-        let g = this.glyphs.get(key) ?? this.glyphs.get(fileKey);
+        // (The maps of the last font are kept: this runs for each character of each label, and a key with the font in it takes longer to make and to find.)
+        if (this.lastFont !== font || this.lastRes !== this.res) { this.lastFont = font; this.lastRes = this.res; this.drawnGlyphs = this.glyphsOf(this.res + font); this.fileGlyphs = this.glyphsOf(font); }
+        const {drawnGlyphs, fileGlyphs} = this;
+        let g = drawnGlyphs.get(text) ?? fileGlyphs.get(text);
         // (Rich text copies its glyphs, so a run that waits is drawn before the copy: see `pending`.)
         if (g) return this.pending.has(g) && this.copies && !this.draw(g) ? this.full() : g;
         const stack = this.glyphsURL && splitFontKey(font)[2];
@@ -1107,7 +1113,7 @@ export class GlyphAtlas extends BaseShaper {
             const found = face === 0 ? undefined : this.fromFile(text, stack);
             // (A glyph that waits for its file is not kept: the text is shaped again when the file is there.)
             if (found === undefined) { this.waiting = true; return {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: EM / 2}; }
-            if (found) { this.glyphs.set(fileKey, found); return found; }
+            if (found) { fileGlyphs.set(text, found); return found; }
             if (found === false) return this.full();
         }
         const ctx = this.ctx, direction = text[0] === RLM ? 'rtl' : 'ltr', complex = COMPLEX.test(text);
@@ -1120,7 +1126,7 @@ export class GlyphAtlas extends BaseShaper {
         let r = complex && !this.measuring ? this.res : CANVAS_SCALE, css, width, left, top, gw, gh, w, h, advance = 0;
         do {
             // The resolution and font determine the CSS font. The first character of the text sets the direction.
-            const id = r + ':' + font.length + ':' + fileKey, saved = this.metrics.get(id);
+            const id = r + ':' + font.length + ':' + font + '|' + text, saved = this.metrics.get(id);
             if (saved) [css, width, left, top, gw, gh] = saved;
             else {
                 css = this.css(font, r);
@@ -1157,7 +1163,7 @@ export class GlyphAtlas extends BaseShaper {
             const wait = complex || this.measuring && IDEOGRAPH.test(text) && this.pending.size <= 4096;
             if ((!wait || this.copies) && !this.draw(g)) { this.pending.delete(g); return this.full(); }
         } else { g.w = g.h = 0; }
-        this.glyphs.set(key, g);
+        drawnGlyphs.set(text, g);
         return g;
     }
     /** Defers the drawing of glyphs until `drawDeferred` (see `deferred`). */
