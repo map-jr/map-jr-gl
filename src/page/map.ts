@@ -2034,9 +2034,7 @@ export class Map {
         this.videos = 0;
         import('./video.ts').then(m => {
             if (this.removed) return;
-            (this.videos = new m.Videos(() => this.removed ? {} : this.rawStyle?.sources ?? {}, spec => baseOf(spec, this.styleBase)!,
-                (source, image) => { this.uncoverSoon(); if (this.ready) this.post({type: 'frame', source, image}, [image]); else image.close(); },
-                error => this.fire('error', {error}), fn => this.editStyle(fn))).sync();
+            (this.videos = m.videosOf.call(this)).sync();
         }, error => this.fire('error', {error}));
     }
     private styleEvents(whole: boolean) {

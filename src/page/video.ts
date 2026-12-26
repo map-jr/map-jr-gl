@@ -2,6 +2,8 @@
 // the engine. Few maps have such a source, so this file loads on demand with the first style that has one (see `syncVideos` in map.ts). It also has the
 // methods of `getSource(id)` for a video source.
 
+import {baseOf} from '../style/resolve.ts';
+
 /** Sends the frames of a drawable to the engine, one at a time: a frame waits while the one before is still being copied. */
 export function framePump(from: () => CanvasImageSource | undefined, send: (frame: ImageBitmap) => void) {
     let busy = false, again = false, stopped = false;
@@ -124,4 +126,11 @@ export class Videos {
             ...spec.type === 'video' && {seek: (seconds: number) => { const v = el() as HTMLVideoElement | undefined; if (v) v.currentTime = seconds; }},
         };
     }
+}
+
+/** The video and canvas sources of a map. (It runs with the map as `this`: the build shortens the private names of `this.name` only.) */
+export function videosOf(this: any): Videos {
+    return new Videos(() => this.removed ? {} : this.rawStyle?.sources ?? {}, spec => baseOf(spec, this.styleBase)!,
+        (source, image) => { this.uncoverSoon(); if (this.ready) this.post({type: 'frame', source, image}, [image]); else image.close(); },
+        error => this.fire('error', {error}), fn => this.editStyle(fn));
 }
