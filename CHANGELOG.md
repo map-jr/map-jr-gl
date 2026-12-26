@@ -29,22 +29,22 @@ JS 6.23.1, so a map can look or act different in small ways where it now does th
 - `@map-jr/map-jr-gl/vue` and `@map-jr/map-jr-gl/react`: your content over the map is on top of the markers, the popups
   and the controls, and takes the clicks there. Before, they were on top. Move content that now covers a control
   ([#5434]).
-- `@map-jr/map-jr-gl`, types: TypeScript reports a property, an operator or a value that the style specification does
+- Both entries, types: TypeScript reports a property, an operator or a value that the style specification does
   not have. Declare an expression that stands apart as `ExpressionSpecification`, and test `layer.type` before you read
   `layer.source` or `layer.paint` of a `LayerSpecification` ([#5433]). See [Types](docs/reference/types.md).
 - Both entries: the default `fontFamily` is `sans-serif`, where it was `"Noto Sans", "Helvetica Neue", Arial,
   sans-serif`. Labels without a glyph file and without a web font can look different and have another width. Set
   `fontFamily` to the old list to keep them. This also applies to `@map-jr/map-jr-gl/server` ([#5522]).
 - Both entries: one finger scrolls the page over a map whose `dragPan` is off, where the map held it. The canvas of a
-  map with `interactive: false`, or with every gesture off, is no longer a stop of the Tab key. Leave `dragPan` on, or
-  one other gesture for the Tab key, to keep the old behavior ([#5508]).
+  map with `interactive: false` is no longer a stop of the Tab key, and in `@map-jr/map-jr-gl` neither is that of a map
+  with every gesture off. Leave `dragPan` on, or one other gesture for the Tab key, to keep the old behavior ([#5508]).
 - Both entries: a key with Ctrl, Alt or Meta does not move the map ([#5474]). On a tilted map, `panBy` and the up and
   down arrow keys move by the distance on the ground, as in MapLibre GL JS: at a pitch of 60, less far up and farther
   down than before. Use `moveTo` or `easeTo` with a `center` to reach a fixed place ([#5508]).
 - Both entries: a tap and drag zooms by one level for each 128 pixels, where it took 100, and it has inertia ([#5469]).
   It zooms around the center of the map, and `touchZoomRotate` turns it off ([#5474]).
-- Both entries, styles: a change of `light` is drawn over the `transition` of the style, 300 ms by default. Set
-  `transition: {duration: 0}` in the style for a change at once ([#5474]).
+- Both entries, styles: a change of `light` is drawn over the `transition` of the style, 300 ms by default. For a
+  change at once, set `transition: {duration: 0}` in the style, or in the description of `@map-jr/map-jr-gl` ([#5474]).
 - Both entries, styles: the label or the icon of a polygon stands at another place when the polygon has a hole or a
   concave shape. It is no longer in the hole of a ring. To choose the place yourself, use a source of points
   ([#5553]).
@@ -52,8 +52,8 @@ JS 6.23.1, so a map can look or act different in small ways where it now does th
   entry follows, 6.23.1. Import `libraryVersion` for the version of this library ([#5469]).
 - `@map-jr/map-jr-gl/maplibre-compat`: these calls throw where they fired `error` or were accepted: `addSource` with an
   id that exists or without a `type`, `removeSource` with an unknown id, `addLayer` with a source object whose id exists
-  ([#5460]), `setTerrain` with an unknown source, `setMinZoom` above the largest zoom and `setMaxZoom` below the
-  smallest zoom ([#5522]). Call `getSource(id)` first, and set the two limits of the zoom in an order that keeps the
+  ([#5460]), `setTerrain` with an unknown source, `setMinZoom` below -2 or above the largest zoom and `setMaxZoom` below
+  the smallest zoom ([#5522]). Call `getSource(id)` first, and set the two limits of the zoom in an order that keeps the
   smallest below the largest.
 - `@map-jr/map-jr-gl/maplibre-compat`: `setSky` and `setLight` fire `error` and change nothing for a wrong value, an
   unknown property ([#5303], [#5366]), or an expression that MapLibre GL JS refuses ([#5469], [#5474]). `setStyle` with
