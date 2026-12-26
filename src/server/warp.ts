@@ -14,15 +14,22 @@ import {horizonOf, onGlobe} from './horizon.ts';
 export interface Shaded {width: number; height: number; data: Uint8Array; cover: [number, number, number, number]}
 
 /**
+ * The cells across a tile on 3D terrain. The map has 128. The image of the view gets no larger with more cells, and with 8, as the raster
+ * tiles of the SVG have, the peaks between their corners were cut off (#5220). 64 adds 7% to the time of a render of 800 by 600 pixels.
+ * (Not for a layer whose finest tile is more than 1024 pixels wide, past the `maxzoom` of its source: 64 cells do not follow its ground either.)
+ */
+const GROUND = 64;
+
+/**
  * Each pixel of the view (`w` by `h` pixels, the view scaled by `w / tr.width`) within `[x0, y0, x1, y1)` that a triangle of an item
  * of `list` covers: `put` gets the index of the item, the pixel, the distance of the point from the camera and the point of the
- * tile (`U`, `V`, in tiles). Each tile is drawn in the cells that the SVG draws a raster tile in on the globe (8 by 8 elsewhere),
- * each cell as two triangles. A triangle is cut at the near plane, and the part in front of it is drawn (#3648). The point of the
+ * tile (`U`, `V`, in tiles). Each tile is drawn in `GROUND` by `GROUND` cells on 3D
+ * terrain, and else in those that the SVG draws a raster tile in on the globe (8 by 8 elsewhere), each cell as two triangles. A triangle is cut at the near plane, and the part in front of it is drawn (#3648). The point of the
  * tile follows the perspective of the triangle, as a GPU interpolates. `ids` are the tiles whose sides the cells on 3D terrain
  * follow (`sideZooms`).
  */
 function cells(tr: Transform, list: RenderItem<unknown>[], ids: {id: TileID}[], w: number, [x0, y0, x1, y1]: number[], put: (n: number, x: number, y: number, z: number, U: number, V: number) => void) {
-    const s = w / tr.width, H = tr.globeness ? horizonOf(tr) : undefined, near = tr.cameraDistance / 10;
+    const s = w / tr.width, H = tr.globeness ? horizonOf(tr) : undefined, near = tr.cameraDistance / 10, ground = !!tr.heightAt && tr.worldSize / 2 ** ids.reduce((z, t) => Math.max(z, t.id.z), 0) <= 1024;
     // A triangle whose corners are the screen point (x, y), the distance from the camera, 1 behind the horizon, and the point of the tile.
     const tri = (n: number, p: number[], q: number[], r: number[]) => {
         const det = (q[0] - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (q[1] - p[1]);
@@ -39,11 +46,11 @@ function cells(tr: Transform, list: RenderItem<unknown>[], ids: {id: TileID}[], 
     };
     list.forEach((it, n) => {
         const [cx0, cy0, cx1, cy1] = it.clip, span = (cx1 - cx0) / EXTENT;
-        const N = H ? Math.max(8, 16 >> it.id.z, Math.min(32 * span, 2 ** Math.ceil(Math.log2(tr.worldSize / 2 ** it.id.z * span / 128)))) : 8;
+        const N = ground ? GROUND : H ? Math.max(8, 16 >> it.id.z, Math.min(32 * span, 2 ** Math.ceil(Math.log2(tr.worldSize / 2 ** it.id.z * span / 128)))) : 8;
         const zooms = tr.heightAt && !H ? sideZooms(ids, it.id) : [];
         const pts = Array.from({length: (N + 1) * (N + 1)}, (_, k) => {
             const x = cx0 + k % (N + 1) * (cx1 - cx0) / N, y = cy0 + Math.floor(k / (N + 1)) * (cy1 - cy0) / N;
-            const p = H ? onGlobe(tr, it.id as TileID, x, y, H) : tr.projectTile(it.id, x, y, tr.heightAt && edgeHeight(tr, it.id, zooms, x, y));
+            const p = H ? onGlobe(tr, it.id as TileID, x, y, H) : tr.projectTile(it.id, x, y, tr.heightAt && edgeHeight(tr, it.id, zooms, x, y, N));
             return [p[0] * s, p[1] * s, p[2], p[3] ?? 0, x / EXTENT, y / EXTENT];
         });
         for (let k = 0; k < N * N; k++) {
