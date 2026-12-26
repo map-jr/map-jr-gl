@@ -22,6 +22,7 @@ export {decodeElevation, sampleElevation} from './tiles/elevation.ts';
 export {decodePixels, imagePixels} from './tiles/exact-pixels.ts';
 export {checkImage, MAX_TILE_PIXELS} from './tiles/bounds.ts';
 export {fetchTile, newPMCache} from './tiles/tile-fetch.ts';
+export {part} from './engine/parts.ts';
 export {withTimeout} from './tiles/requests.ts';
 export {buildTile, earcut, eachPolygon, overlaps, toGL} from './tiles/tile.ts';
 export {decodeVectorTile} from './tiles/mvt.ts';
