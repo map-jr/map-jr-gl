@@ -124,7 +124,9 @@ test('request timeout: each request of the map that never answers fails after 30
         map.loadStyle('https://style.test/s.json').catch(fail);
         map.rawStyle = {version: 8, sources: {g: {type: 'geojson', data: {type: 'FeatureCollection', features: []}}}, layers: []};
         map.styleBase = 'https://style.test/s.json';
-        map.setGeoJSON('g', 'https://data.test/set.json').catch(fail);
+        // (New data that does not load is an `error` event, #5486.)
+        map.on('error', (e: {error: Error}) => fail(e.error));
+        map.setGeoJSON('g', 'https://data.test/set.json');
         resolveStyle({version: 8, sources: {v: {type: 'vector', url: 'https://tilejson.test/v.json'}, d: {type: 'geojson', data: 'https://data.test/d.json'}}, layers: []},
             map.fetchAs('Source'), 'https://style.test/s.json', undefined, fail).catch(fail);
         await settle();

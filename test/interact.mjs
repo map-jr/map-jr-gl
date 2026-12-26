@@ -16,7 +16,7 @@ import {workerRenders} from './launch.mjs';
 const areas = ['drawing', 'globe', 'globe-drawing', 'camera-events', 'demo-map', 'images', 'gestures', 'geojson', 'events', 'requests',
     'lost-context', 'queries', 'terrain', 'label-queries', 'compat-api', 'lines-patterns', 'style-and-errors', 'raster',
     'worker-fallback', 'compat-warnings', 'terrain-queries', 'cooperative-gestures', 'controls', 'compat-projection',
-    'compat-controls', 'compat-camera', 'popups-markers', 'elevation-and-hash'];
+    'compat-controls', 'compat-camera', 'popups-markers', 'elevation-and-hash', 'beside-maplibre'];
 // The areas that run once after the renderers, with RENDERER=main or without RENDERER. Their checks open pages of their own.
 const after = ['pages-compat', 'pages-terrain', 'pages-restart'];
 

@@ -886,6 +886,7 @@ camera, a layer or a route sets it up. A new area is a new file and its name in 
 | `compat-projection.mjs` | `getProjection` and `setProjection`, `addProjection`, `getFontFaces`, `getLight`, `ScaleControl`, `setTransformCameraUpdate` |
 | `compat-controls.mjs` | `GeolocateControl`, the members that wrappers read, `locale`, `FullscreenControl` |
 | `compat-camera.mjs` | The camera of the compat `Map`: `maxBounds`, `fitBounds`, `calculateCameraOptions…`, constraints, `coveringTiles`, `zoomIn`, `bearingSnap`, `zoomSnap`, inertia, `eventData` |
+| `beside-maplibre.mjs` | Scenarios that run with MapLibre GL JS and with the compat entry on one page, whose results must agree |
 | `popups-markers.mjs` | Accessibility, `Popup`, the drags and clicks of a `Marker`, the attribution, the control corners, the compass, rotate drags |
 | `elevation-and-hash.mjs` | Terrain off and on, the elevation of the center, the field of view, the options `hash` and `bounds`, `color-relief`, the encoding `custom`, the labels of high zooms |
 | `pages-compat.mjs` | After the renderers, on pages of their own: `pixelRatio`, unsupported layer types, a null source, `loseContext()` twice |

@@ -1244,6 +1244,22 @@ moveTo(): "easing" is <easing>, which is not a curve, so the camera moves with t
 geolocate(): the browser gave no position (code <code>). Check that the location service of the device is on, and try again.
 ```
 
+## E105321
+
+`Error` `Compat entry`
+
+`Production build`
+
+```text
+[map-jr-gl] E105321 https://map-jr.org/e/105321 source=…
+```
+
+`Development build`
+
+```text
+setTerrain: the style has no source with the id "<source>". Add a source of the type "raster-dem" with that id first.
+```
+
 ## E22
 
 `Warning` `Main API` `Development build only`
