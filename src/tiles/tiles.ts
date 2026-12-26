@@ -60,13 +60,13 @@ export interface TileRequest { id: number; source: string; url: string; z: numbe
     state?: {layers: string[]; changed?: string[]} }
 
 interface KeptDEM { dem: Promise<DEM | null>; expires?: number; bytes?: number }
-/** The bytes that a builder keeps of the tiles that it fetched, and of the elevation tiles that it decoded for contour lines (#5510). */
+/** The bytes that a builder keeps of the tiles that it fetched, and of the elevation tiles that it decoded for contour lines (#5510). The fetched tiles in view can take more. */
 const KEPT_BYTES = 16 << 20;
-/** Drops the entries of `kept` that were added first, until the others have at most KEPT_BYTES. (The entry that was added last stays.) */
-function trim<T>(kept: Map<string, T>, size: (v: T) => number) {
-    let sum = 0;
+/** Drops the entries of `kept` that were added first, until there are at most `most`, with at most KEPT_BYTES. (The entry that was added last stays, and so do those of `shown`.) */
+function trim<T>(kept: Map<string, T>, size: (v: T) => number, most: number, shown?: (string | undefined)[]) {
+    let sum = 0, left = kept.size;
     for (const v of kept.values()) sum += size(v);
-    for (const [k, v] of kept) { if (sum <= KEPT_BYTES || kept.size < 2) return; sum -= size(v); kept.delete(k); }
+    for (const [k, v] of kept) if (--left && (sum > KEPT_BYTES || kept.size > most) && !shown?.includes(k)) { sum -= size(v); kept.delete(k); }
 }
 
 /** Fetches and parses tiles. The same class backs tile workers, the main-thread fallback and server rendering. */
@@ -75,6 +75,10 @@ export class TileBuilder {
     private aborts = new Map<number, AbortController>();
     /** Recently fetched tiles, kept so feature queries on visible tiles need no second download. */
     private recent = new Map<string, Uint8Array>();
+    /** The keys of `recent` that the map shows: a change of feature state builds these tiles, without a request. */
+    private shown?: (string | undefined)[];
+    /** The features ("sourceLayer|id", each between line breaks) of the layers that read feature state, for the last tiles: a tile is not built, and not fetched, when none of them changed. */
+    private features = new Map<string, string>();
     /** Downloads of tiles that are loading, by the same key, so a query about such a tile waits for it instead of fetching it again. */
     private loading = new Map<string, Promise<Uint8Array | null>>();
     /**
@@ -124,8 +128,7 @@ export class TileBuilder {
             this.dems.set(url, e);
             e.dem.catch(() => this.dems.get(url) === entry && this.dems.delete(url));
             // (By their size once they have come: a tile of 512 pixels takes 1 MB, and one tile of contour lines needs 9 of them, #5510.)
-            if (this.dems.size > 40) this.dems.delete(this.dems.keys().next().value!);
-            entry.dem.then(d => { entry.bytes = d?.data.byteLength; trim(this.dems, e => e.bytes ?? 0); }, () => {});
+            entry.dem.then(d => { entry.bytes = d?.data.byteLength; trim(this.dems, e => e.bytes ?? 0, 40); }, () => {});
         }
         const got = e;
         return got.dem.then(d => (seen(got.expires), d));
@@ -286,6 +289,7 @@ export class TileBuilder {
         for (const json of layers) {
             const l = compileLayer(json);
             if (!l?.source) continue;
+            if (JSON.stringify(json).includes('"feature-state"')) l.reads = l.sourceLayer ?? '';
             const list = this.bySource.get(l.source);
             if (list) list.push(l); else this.bySource.set(l.source, [l]);
         }
@@ -313,16 +317,15 @@ export class TileBuilder {
     private built(data: TileLayers, req: TileRequest): TileIR {
         geo.tile = req.at;
         let layers = this.bySource.get(req.source) ?? [];
-        if (req.state) {
-            layers = layers.filter(L => req.state!.layers.includes(L.id));
-            // (The features of the tile whose state changed: none means that the tile would be built as it is.)
-            const changed = req.state.changed && new Set(req.state.changed);
-            if (changed && !layers.some(L => Object.hasOwn(data, L.sourceLayer ?? GEOJSON_LAYER) && data[L.sourceLayer ?? GEOJSON_LAYER]?.features.some(f => changed.has(`${L.sourceLayer ?? ''}|${f.id}`)))) return {layers: {}, labels: Object.create(null), same: true};
-        }
+        this.features.set(req.url + req.at, [...new Set(layers.map(L => L.reads))].map(l => l != null && data[l || GEOJSON_LAYER]?.features?.map(f => `\n${l}|${f.id}\n`)).join());
+        trim(this.features, f => f.length, 200);
+        if (req.state) layers = layers.filter(L => req.state!.layers.includes(L.id));
         const seed = this.seeds[req.source];
         return buildTile(data, req.z, layers, req.overscaled, this.states.f, this.templates, req.direct, req.maxZoom, seed && req.at ? {name: seed, at: req.at} : undefined, req.high, req.shown);
     }
     async loadIR(req: TileRequest): Promise<TileIR> {
+        // (None of the features of the tile changed: it would be built as it is.)
+        if (req.state?.changed?.every(c => this.features.get(req.url + req.at)?.includes(`\n${c}\n`) === false)) return {layers: {}, labels: Object.create(null), same: true};
         if (this.geo) await this.geo;
         await this.corners;
         await this.roofs;
@@ -398,22 +401,24 @@ export class TileBuilder {
 
     /**
      * Drops the kept tiles of one source, or of every source: the next load or query fetches them again.
-     * (The elevation tiles of contour sources are dropped with any source.)
+     * (The elevation tiles of contour sources are dropped with any source.) With `shown`, the keys of the tiles that the
+     * map shows now, it drops only what is past the limit, and none of these.
      */
-    forget(source?: string) {
+    forget(source?: string, shown?: (string | undefined)[]) {
+        if (shown) { this.shown = shown; return this.trimRecent(); }
         this.forgotten++;
         for (const key of this.loading.keys()) if (!source || key.startsWith(source + '|')) this.loading.delete(key);
         for (const key of this.recent.keys()) if (!source || key.startsWith(source + '|')) this.recent.delete(key);
         this.asked.clear();
         this.dems.clear();
     }
+    private trimRecent() { trim(this.recent, b => b.length, 64, this.shown); }
 
     /** `key` is the name of the source, "|" and the URL of the tile. */
     private remember(key: string, bytes: Uint8Array) {
         this.recent.delete(key);
         this.recent.set(key, bytes);
-        if (this.recent.size > 64) this.recent.delete(this.recent.keys().next().value!);
-        trim(this.recent, b => b.length);
+        this.trimRecent();
     }
 
     /** Queries a tile's raw features. The tile is fetched if it is not already at hand; it need not be on screen. */
@@ -526,8 +531,8 @@ export interface TileBackend {
     need(names: PartName[]): void;
     load(req: TileRequest): Promise<TileGL>;
     cancel(id: number): void;
-    /** Drops the tile bytes that the builder keeps for one source, or for every source (see `refreshTiles`). */
-    forget(source?: string): void;
+    /** Drops the tile bytes that the builder keeps for one source, or for every source (see `refreshTiles`), or with `shown`, those that are past the limit and not of these tiles ("source|url"). */
+    forget(source?: string, shown?: (string | undefined)[]): void;
     query(url: string, q: TileQuery): Promise<QueriedFeature[]>;
     /** The bytes of tiles that the tile workers of the map share (see `Hub`). */
     hub?: Hub;
@@ -570,7 +575,7 @@ export class LocalBackend implements TileBackend {
         return tile;
     }
     cancel(id: number) { this.builder.cancel(id); }
-    forget(source?: string) { this.builder.forget(source); }
+    forget(source?: string, shown?: (string | undefined)[]) { this.builder.forget(source, shown); }
     query(url: string, q: TileQuery) { return this.builder.query(url, q); }
 }
 
@@ -650,9 +655,9 @@ export class PortBackend implements TileBackend {
         return p;
     }
     cancel(id: number) { this.port.postMessage({type: 'cancel', id}); }
-    forget(source?: string) {
-        this.port.postMessage({type: 'forget', source});
-        if (this.hub) for (const [k, e] of this.hub) if (!source || k.startsWith(source + '|')) { e.done(null); this.hub.delete(k); }
+    forget(source?: string, shown?: (string | undefined)[]) {
+        this.port.postMessage({type: 'forget', source, shown});
+        if (this.hub && !shown) for (const [k, e] of this.hub) if (!source || k.startsWith(source + '|')) { e.done(null); this.hub.delete(k); }
     }
     query(url: string, q: TileQuery) {
         const id = this.nextQuery--; // negative ids keep queries apart from tile requests
@@ -707,7 +712,7 @@ export function serveTiles(port: Port) {
         else if (m.type === 'contours') builder.setContours(m.sources, m.ids, m.mlt, m.seeds);
         else if (m.type === 'head') builder.pm.heads.set(m.url, m.bytes);
         else if (m.type === 'cancel') builder.cancel(m.id);
-        else if (m.type === 'forget') builder.forget(m.source);
+        else if (m.type === 'forget') builder.forget(m.source, m.shown);
         else if (m.type === 'close') { port.onmessage = null; (port as any).close?.(); }
         else if (m.type === 'query') {
             builder.query(m.url, m.q).then(result => port.postMessage({id: m.id, result}), err => port.postMessage({id: m.id, error: String(err.message)}));

@@ -250,7 +250,7 @@ const HEATMAP_COLORS = ['interpolate', ['linear'], ['heatmap-density'], 0, 'rgba
 
 export interface CompiledLayer {
     id: string; type: string; source?: string; sourceLayer?: string; minzoom: number; maxzoom: number;
-    visible: boolean; /** Built also while it is not visible. */ keep?: boolean; filter: Fn | null; /** A property and the values of it that a feature must have to pass the filter (see `filterOnly`). */ only?: {key: string; values: (string | number | boolean)[]}; p: Record<string, Prop>;
+    visible: boolean; /** Built also while it is not visible. */ keep?: boolean; /** The source layer of a layer that reads feature state (set in a tile builder). */ reads?: string; filter: Fn | null; /** A property and the values of it that a feature must have to pass the filter (see `filterOnly`). */ only?: {key: string; values: (string | number | boolean)[]}; p: Record<string, Prop>;
     /**
      * Symbol layers: the filter reads `["pitch"]`, `["bearing"]` or `["distance-from-camera"]`. As in MapLibre GL JS, the build of a tile keeps every
      * feature, each label keeps its feature (`LabelSrc.feat`), and the placement evaluates the filter with the camera (#3803).

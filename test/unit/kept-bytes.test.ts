@@ -1,6 +1,7 @@
 // What a tile worker keeps of the tiles that it fetched and of the elevation tiles that it decoded has a limit in bytes, and not only in tiles (#5510).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {TileBuilder} from '../../src/tiles/tiles.ts';
 
 const LIMIT = 16 << 20;
@@ -11,6 +12,35 @@ test('the bytes of the fetched tiles stay within 16 MB, and the last tile stays'
     for (let i = 0; i < 40; i++) await b.query(`https://example.com/${i}.pbf`, {source: 's', z: 14, x: 0, y: 0, px: 0, py: 0, radius: 1});
     assert.equal([...kept.values()].reduce((n, v) => n + v.length, 0), LIMIT);
     assert.ok(kept.has('s|https://example.com/39.pbf'));
+});
+
+test('the tiles that the map shows are kept past the limit, until it shows others', async () => {
+    const b = new TileBuilder((async () => new Response(new Uint8Array(1 << 20))) as unknown as typeof fetch), kept = (b as unknown as {recent: Map<string, Uint8Array>}).recent;
+    const url = (i: number) => `https://example.com/${i}.pbf`, keys = Array.from({length: 70}, (_, i) => 's|' + url(i));
+    b.forget(undefined, keys);
+    for (let i = 0; i < 90; i++) await b.query(url(i), {source: 's', z: 14, x: 0, y: 0, px: 0, py: 0, radius: 1});
+    assert.deepEqual(keys.filter(k => !kept.has(k)), []);
+    assert.equal(kept.size, 71);
+    b.forget(undefined, [keys[3]]);
+    assert.equal(kept.size, 16);
+    assert.ok(kept.has(keys[3]));
+});
+
+test('a tile whose bytes are gone is fetched for a change of the state of its own features only', async () => {
+    const tile = readFileSync(new URL('../fixtures/14-4823-6160.pbf', import.meta.url));
+    let asked = 0;
+    const b = new TileBuilder((async () => (asked++, new Response(tile))) as unknown as typeof fetch);
+    b.setStyle([{id: 'b', type: 'fill', source: 's', 'source-layer': 'building', paint: {'fill-opacity': ['case', ['boolean', ['feature-state', 'on'], false], 1, 0.5]}}]);
+    const req = {id: 1, source: 's', url: 'https://example.com/a.pbf', z: 14, overscaled: false as const, at: [14, 4823, 6160] as [number, number, number]};
+    await b.loadIR(req);
+    const id = (await b.query(req.url, {source: 's', sourceLayers: ['building'], z: 14, x: 4823, y: 6160, px: 2048, py: 2048, radius: 4096} as Parameters<TileBuilder['query']>[1])).find(f => f.id !== undefined)!.id;
+    (b as unknown as {recent: Map<string, Uint8Array>}).recent.clear();
+    const change = async (key: string) => (await b.loadIR({...req, again: true, state: {layers: ['b'], changed: [key]}})).same;
+    assert.equal(await change('building|987654321'), true);
+    assert.equal(await change('water|' + id), true);
+    assert.equal(asked, 1);
+    assert.equal(await change('building|' + id), undefined);
+    assert.equal(asked, 2);
 });
 
 test('the decoded elevation tiles of contour lines stay within 16 MB, and small ones are kept as before', async () => {
