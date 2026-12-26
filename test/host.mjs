@@ -10643,6 +10643,30 @@ for (const renderer of ['worker', 'main']) {
     } catch (e) { check(`[${renderer}] feature state of large tiles: the test run was completed`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// The page script loads the files of the engine for the main thread early only from the published files: a bundler can give its files names
+// that start with the published ones.
+{
+    const page = await browser.newPage(), missing = [], refused = [];
+    try {
+        // (Files as a bundler names them: each chunk has another hash at the end of its name.)
+        await page.route('**/bundle-x/*.js', r => {
+            const file = new URL(r.request().url()).pathname.split('/').pop(), of = new URL('../dist/' + file.replace(/-x\.js$/, '.js'), import.meta.url);
+            if (!/-x\.js$/.test(file) && /-[\w-]{8}\.js$/.test(file)) { missing.push(file); return r.fulfill({status: 404}); }
+            return r.fulfill({contentType: 'text/javascript', body: readFileSync(of, 'utf8').replace(/(["'`])\.\/(map-jr-gl-[\w-]+-[\w-]{8})\.js\1/g, '$1./$2-x.js$1')});
+        });
+        await page.route('**/preload-page', r => r.fulfill({contentType: 'text/html', headers: {'Content-Security-Policy': "script-src 'nonce-abc'; worker-src 'self' blob:"}, body: '<!doctype html><html><head></head><body><div id="a" style="width:200px;height:200px"></div><script type="module" nonce="abc">window.make = async lib => { const host = (await import(lib)).createMap(document.getElementById("a"), {renderer: "main", style: {version: 8, sources: {}, layers: [{id: "b", type: "background"}]}}); await host.once("idle"); }; window.ready = true;</script></body></html>'}));
+        await page.addInitScript(() => { window.refused = []; document.addEventListener('securitypolicyviolation', e => window.refused.push(e.blockedURI)); });
+        const links = [];
+        for (const lib of ['/bundle-x/map-jr-gl.js', '/dist/map-jr-gl.js']) {
+            await page.goto(origin + '/preload-page');
+            await page.waitForFunction(() => window.ready);
+            links.push(await page.evaluate(async lib => { await window.make(lib); await new Promise(r => setTimeout(r, 300)); return document.querySelectorAll('link[rel=modulepreload]').length; }, lib));
+            refused.push(...await page.evaluate(() => window.refused));
+        }
+        check('the files of the main-thread engine load early from the published files only', !missing.length && links[0] === 0 && links[1] > 3, JSON.stringify({missing, refused, links}));
+    } catch (e) { check('the early load of the engine files: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // `transformRequest` of the description (#386): it changes the requests of the style, its sources and its tiles,
 // also those that a tile worker makes, and the map calls the function of the last description.
 {
