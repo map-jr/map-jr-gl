@@ -4748,6 +4748,22 @@ for (const renderer of renderers) {
         }, renderer);
         check(`[${renderer}] a tilted map draws buildings close in front of the camera, and of two far walls that nearly touch the nearer one (#5494)`,
             Object.values(nearWall).length === 7 && Object.values(nearWall).every(c => c === 'red'), JSON.stringify(nearWall));
+        // The same when the height of a layer grows with no new tile (#5494): the picture that stays on the screen has the whole slab.
+        // (It is read from the screen: a picture of `toBlob()` draws another frame, which was right.)
+        await page.evaluate(async renderer => {
+            const t = window.t, el = window.slabBox = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
+            const m = 1 / 111320, px = 40075016.686 / (512 * 2 ** 18.2), up = 600 * Math.SQRT1_2 * px, x = 60 * px * m, y = (24 * px - up) * m;
+            const host = window.slab = t.lib.createMap(el, {renderer, attribution: false, initialView: {center: [0, 0], zoom: 18.2, pitch: 45}, style: {version: 8, transition: {duration: 0}, sources: {b: {type: 'geojson', data: {type: 'Polygon', coordinates: [[[-x, y], [x, y], [x, y + m], [-x, y + m], [-x, y]]]}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'b', type: 'fill-extrusion', source: 'b', paint: {'fill-extrusion-color': '#f00', 'fill-extrusion-height': 1}}]}});
+            await t.idle(host);
+            // (After the frames that follow the first idle, which would hide the fault.)
+            await new Promise(r => setTimeout(r, 500));
+            host._map.setPaintProperty('b', 'fill-extrusion-height', up + 30);
+            await new Promise(r => setTimeout(r, 700));
+        }, renderer);
+        const grown = [...PNG.sync.read(await page.screenshot({clip: {x: 200, y: 160, width: 1, height: 1}})).data];
+        await page.evaluate(() => { window.slab.destroy(); window.slabBox.remove(); });
+        check(`[${renderer}] a building close in front of the camera that grows with no new tile is drawn whole (#5494)`, grown[0] > grown[2] + 40, JSON.stringify(grown));
 
         // On a tilted map, a symbol that is aligned with the map and faces the screen has the angle of the ground at its point (#5495):
         // at pitch 60 and bearing 45 that is -26.6 degrees at the center, as in MapLibre GL JS, for text, for an icon of a tile
