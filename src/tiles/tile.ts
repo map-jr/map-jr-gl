@@ -307,7 +307,7 @@ export const batchedLayer = (p: CompiledLayer['p'], zs: number) => !p.sortKey.dd
 /** Whether an icon of a layer of `batchedLayer` goes to the buffers of the tile: an icon without text of a point feature, that may overlap, does not fit text and has no halo. */
 export const batchedIcon = (ic: NonNullable<LabelSrc['icon']>, text: string, along: boolean) => !text && !along && !ic.area && ic.overlap && ic.fit === 'none' && !(ic.haloWidth > 0 && ic.halo[3] > 0);
 
-export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: CompiledLayer[], overscaled: number | false, states?: MapStates['f'], templates?: Record<string, string[]>, /** Icons that need no place among the labels go to `icons` (see `IconBatch`). */ direct?: boolean, /** For a vector source, the `maxZoom` of the map (see `slices`). */ maxZoom?: number, /** For a vector source with `geometrySeed`: the name of the property, and the tile (zoom, x and y). See `seedParts`. */ seed?: {name: string; at: number[]}, /** The zoom that the heights of buildings are found at, when it is not that of the tile (see `buildZoom` in the engine). */ high?: number): TileIR {
+export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: CompiledLayer[], overscaled: number | false, states?: MapStates['f'], templates?: Record<string, string[]>, /** Icons that need no place among the labels go to `icons` (see `IconBatch`). */ direct?: boolean, /** For a vector source, the `maxZoom` of the map (see `slices`). */ maxZoom?: number, /** For a vector source with `geometrySeed`: the name of the property, and the tile (zoom, x and y). See `seedParts`. */ seed?: {name: string; at: number[]}, /** The zoom that the heights of buildings are found at, when it is not that of the tile (see `buildZoom` in the engine). */ high?: number, /** The whole zoom up to which the tile has the symbol layers that start there, when the globe shows it past its own level (see `buildZoom` in engine.ts). */ shown = tz): TileIR {
     const vt: TileLayers = data instanceof Uint8Array ? decodeVectorTile(data) : data;
     // The geometry of each feature that a layer draws, read once for the tile. Every feature is read into the same two
     // lists, and its geometry is a range of them: two lists of its own for each feature were about a fourth of what the
@@ -386,7 +386,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
         if (L.type === 'background' || !L.visible && !L.keep) continue;
         // A tile is drawn from its own zoom up to the next one. A tile of the source's deepest level is drawn further: it has
         // all the shapes, and the labels of the layers that show up to one level above the zoom of the map.
-        if (L.minzoom >= (overscaled === false || under ? z + 1 : L.type === 'symbol' ? zl + 2 : 99)) continue;
+        if (L.minzoom >= (overscaled === false || under ? (L.type === 'symbol' && overscaled === false ? shown : z) + 1 : L.type === 'symbol' ? zl + 2 : 99)) continue;
         // (The `maxzoom` of a layer is checked at the zoom of the tile, not at the over-zoomed zoom: the map hides the layer
         // by its own zoom, and a tile built at zoom 16 is shown at 15.5 until it is built again, #994.)
         if (L.maxzoom <= z) continue;

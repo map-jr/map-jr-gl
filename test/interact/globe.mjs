@@ -51,6 +51,42 @@ export default async function globe({page, mode, workerCan}) {
         check(`[${mode}] the globe: a layer without minzoom or maxzoom is drawn at zoom -3 and 24.5 (#5204)`,
             JSON.stringify(r) === '[[true,1,1],[true,1,1],[false,0,0],[true,1,1],[false,0,0]]', JSON.stringify(r));
     }
+    // #5393: the globe draws tiles of a lower level than the zoom of the map (level 1 at zoom 2 to 3). They also have the
+    // symbol layers that start between the two: at each zoom the layer of minzoom 2 has the labels of the layer of minzoom 1,
+    // in the first view and after a zoom in. The source `high` also has a building height that reads the zoom and a property, for
+    // which its tiles are built at each zoom (#5259). (Labels that go through the placement: a query finds those that are drawn.)
+    {
+        const got = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const features = [];
+            for (let lng = -175; lng < 180; lng += 10) for (let lat = -75; lat <= 75; lat += 10) features.push({type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [lng, lat]}});
+            const layer = (id, source, more) => ({id, source, type: 'symbol', layout: {'icon-image': 'dot'}, ...more});
+            const out = {};
+            for (const lat of [0, 52]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:400px;z-index:50'}));
+                const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, lat], zoom: 1.5, style: {version: 8, projection: {type: 'globe'},
+                    sources: Object.fromEntries(['one', 'two', 'short', 'high'].map(id => [id, {type: 'geojson', data: {type: 'FeatureCollection', features}}])),
+                    layers: [layer('one', 'one', {minzoom: 1}), layer('two', 'two', {minzoom: 2}), layer('short', 'short', {minzoom: 2, maxzoom: 2.3}), layer('high', 'high', {minzoom: 2}),
+                        {id: 'tall', type: 'fill-extrusion', source: 'high', paint: {'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 1, 0, 5, ['to-number', ['get', 'h']]]}}]}});
+                m.addImage('dot', {width: 2, height: 2, data: new Uint8Array(16).fill(255)});
+                const idle = () => new Promise(r => { m.once('idle', () => r(true)); m.triggerRepaint(); setTimeout(() => r(false), 20000); });
+                // (The placement leaves out what overlaps, so that each layer is counted alone.)
+                const count = async (id, zoom) => {
+                    for (const l of ['one', 'two', 'short', 'high']) m.setLayoutProperty(l, 'visibility', l === id ? 'visible' : 'none');
+                    m.jumpTo({zoom});
+                    let n = -1;
+                    for (let i = 0; i < 40; i++) { if (!await idle()) return 'no idle'; const now = (await m.queryRenderedFeatures({layers: [id]})).length; if (now === n && now) break; n = now; if (i > 6 && !n) break; await new Promise(r => setTimeout(r, 100)); }
+                    return n;
+                };
+                await idle();
+                for (const zoom of [2.05, 2.5, 3]) out[`${lat} ${zoom}`] = [await count('one', zoom), await count('two', zoom), await count('short', zoom), await count('high', zoom)];
+                m.remove(); el.remove();
+            }
+            return out;
+        }, mode);
+        check(`[${mode}] the globe: a symbol layer of minzoom 2 has its labels at zoom 2.05, 2.5 and 3, at latitude 0 and 52, and none past its maxzoom (#5393)`,
+            Object.entries(got).every(([at, [one, two, short, high]]) => one > 5 && two === one && high === one && short === (at.endsWith('2.05') ? one : 0)), JSON.stringify(got));
+    }
     // The globe (#463): a map with the projection globe draws a sphere (the corners of the canvas stay empty), places
     // a point where `project` says, turns under a drag as in MapLibre GL JS, and turns into Mercator at zoom 12.
     // A second map on the page with Mercator is not affected.

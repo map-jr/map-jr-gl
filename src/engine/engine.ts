@@ -1,6 +1,6 @@
 import {heightsChanged} from '../geo/geo.ts';
 import {EngineTransform as Transform} from '../geo/engine-transform.ts';
-import {aboveSeaLevel, EXTENT, MIN_TILE_SIZE, TILE_SIZE, bezier, flatName, flats, globeStops, groundHeight, clamp, demLevel, keepSize, mercX, mercY, projectionOf, type HeightGrid, type LngLatLike, type TileID} from '../geo/geo.ts';
+import {aboveSeaLevel, EXTENT, MIN_TILE_SIZE, TILE_SIZE, bezier, flatName, flats, globenessAt, globeStops, groundHeight, clamp, demLevel, keepSize, mercX, mercY, projectionOf, type HeightGrid, type LngLatLike, type TileID} from '../geo/geo.ts';
 import {compileFor, geo, IMAGE_OR, mergeFeatureState, parseColor, pickImage, sizeT, warnOnce, type Feature, type MapStates} from '../style/expr.ts';
 import {VARIANT, variantName} from '../style/markers.ts';
 import {layerRules} from './rules.ts';
@@ -2323,9 +2323,21 @@ export class Engine {
      * (it grows from 0 between zoom 15 and 15.05), so such a tile is built for the zoom of the map, and built again when
      * the zoom has changed and is still. A tile below the deepest level is built again for such a height too, and only its
      * heights are found at the zoom of the map (`TileRequest.high`, #5259).
+     *
+     * The globe draws tiles of a lower level than the zoom of the map (`covering` in globe.ts), which also have the layers
+     * that start between the two (`starts`, #5393). Without such a height, the zoom here is the last one at which one of
+     * them starts. (A tile that the globe does not draw itself, such as the overview, stays as it was built.)
      */
     private buildZoom(source: string, id: TileID) {
-        return id.z >= this.style.sources[source].maxzoom ? Math.max(id.z, this.zoomBuilt.has(source) ? this.tr.zoom : Math.floor(this.tr.zoom)) : this.highBuilt.has(source) ? Math.max(id.z, this.tr.zoom) : id.z;
+        if (id.z >= this.style.sources[source].maxzoom) return Math.max(id.z, this.zoomBuilt.has(source) ? this.tr.zoom : Math.floor(this.tr.zoom));
+        const high = this.highBuilt.has(source), at = id.at;
+        if (at === undefined && (!high || this.tr.globeness)) return this.tiles.get(source + '|' + id.key)?.band ?? id.z;
+        return high ? Math.max(id.z, at ?? this.tr.zoom) : this.starts(source, id.z, at!);
+    }
+    /** The last whole zoom at which a symbol layer of the source starts that a tile of level `z` needs when the globe shows it at the zoom `at`; `z` when there is none. */
+    private starts(source: string, z: number, at: number) {
+        if (at >= z + 1) for (const L of this.layers) if (L.type === 'symbol' && L.source === source && (L.visible || L.keep) && L.minzoom < Math.floor(at) + 1 && L.maxzoom > at) z = Math.max(z, Math.floor(L.minzoom));
+        return z;
     }
     /**
      * The request to build a tile. A tile of the deepest level of its source is shown at each higher zoom also. It has
@@ -2343,7 +2355,7 @@ export class Engine {
         // (A vector source with roof shapes: the URLs of the tiles around, for the frame of a building that the edge of a tile cuts, #3814.)
         const near = src.type === 'vector' && this.style.layers?.some(l => l.source === source && l.type === 'fill-extrusion' && (l.layout?.['fill-extrusion-roof-shape'] ?? 'flat') !== 'flat')
             ? Array.from({length: 9}, (_, c) => { const x = ((f[1] + Math.floor(c / 3) - 1) % n + n) % n, y = f[2] + c % 3 - 1; return y < 0 || y >= n || this.outside(src, f[0], x, y) ? null : tileURL(src, f[0], x, y, this.dpr, this.tr?.proj.c?.tileMatrixSet); }) : undefined;
-        return {id: req, source, url: tileURL(src, f[0], f[1], f[2], this.dpr, this.tr?.proj.c?.tileMatrixSet), cut, near, at: [id.z, id.x, id.y], z: id.z, overscaled: deepest && band, high: deepest ? undefined : band, maxZoom: src.type === 'vector' ? this.tr?.maxZoom : undefined, direct: true, globe: this.globeWait || this.tr?.globeStops ? globeBuild(id, deepest ? band : id.z) : undefined};
+        return {id: req, source, url: tileURL(src, f[0], f[1], f[2], this.dpr, this.tr?.proj.c?.tileMatrixSet), cut, near, at: [id.z, id.x, id.y], z: id.z, overscaled: deepest && band, high: deepest ? undefined : band, shown: deepest ? undefined : globenessAt(this.globeWait?.stops ?? this.tr?.globeStops ?? null, band) ? this.starts(source, id.z, band) : id.z, maxZoom: src.type === 'vector' ? this.tr?.maxZoom : undefined, direct: true, globe: this.globeWait || this.tr?.globeStops ? globeBuild(id, deepest ? band : id.z) : undefined};
     }
     /** The tile is outside the `bounds` of the source: it is empty, and the map does not request it (also for the tiles around a tile, for roof shapes). */
     private outside(src: ResolvedStyle["sources"][string], z: number, x: number, y: number) {
@@ -2987,7 +2999,7 @@ export class Engine {
                 if (t) this.refresh(source, id, key, t);
                 else if (u > id.z - 4 && u >= src.minzoom) {
                     wanted.add(pk);
-                    if (!this.tiles.has(pk)) this.request(source, {z: u, x: id.x >> id.z - u, y: id.y >> id.z - u, w: id.w, key: k}, pk);
+                    if (!this.tiles.has(pk)) this.request(source, u === id.z ? id : {z: u, x: id.x >> id.z - u, y: id.y >> id.z - u, w: id.w, key: k}, pk);
                 }
                 // (A tile that was requested for the overview and that the view now needs: its arrival changes the image.)
                 if (t && t.used < 0) t.used = frameNo;
