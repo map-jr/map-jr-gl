@@ -408,7 +408,7 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
         // Relief shading that is lit from the viewer's side turns with the map: the picture is drawn again when the
         // map has turned a dozen degrees (the renderer waits until the map is still, see updateDrapes).
         const base = fine.has(tkey) && big-- > 0 ? 2048 : 1024;
-        out.push({id, key: tkey, base, size: pictureSize(base, zt, this.dpr), matrix: tr.tileMatrix4(id), view, items, signature, labels, light: viewLit ? Math.round(tr.bearing / 12) : 0, around, shift: around.size ? shift : '', complete, dem: this.demRef(id), heights: mesh.data, heightsVersion: mesh.version});
+        out.push({id, key: tkey, base, size: pictureSize(base, zt, this.dpr), matrix: tr.tileMatrix4(id), view, items, signature, labels, light: viewLit ? Math.round(tr.bearing / 12) : 0, around, shift: around.size ? shift : '', complete, dem: demUnder.call(this, id), heights: mesh.data, heightsVersion: mesh.version});
     }
     return out;
 }
