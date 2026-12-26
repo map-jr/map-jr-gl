@@ -4527,6 +4527,31 @@ for (const renderer of renderers) {
         check(`[${renderer}] a tilted map draws buildings close in front of the camera, and of two far walls that nearly touch the nearer one (#5494)`,
             Object.values(nearWall).length === 7 && Object.values(nearWall).every(c => c === 'red'), JSON.stringify(nearWall));
 
+        // On a tilted map, a symbol that is aligned with the map and faces the screen has the angle of the ground at its point (#5495):
+        // at pitch 60 and bearing 45 that is -26.6 degrees at the center, as in MapLibre GL JS, for text, for an icon of a tile
+        // and for an icon that is placed. The angle is that of the longest axis of the dark pixels.
+        const tiltedAngles = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px'})), out = {};
+            const bar = Object.assign(document.createElement('canvas'), {width: 120, height: 8}); bar.getContext('2d').fillRect(0, 0, 120, 8);
+            const icon = {'icon-image': 'bar', 'icon-rotation-alignment': 'map', 'icon-pitch-alignment': 'viewport'};
+            for (const [name, layout] of [['text', {'text-field': 'mmmmmmmm', 'text-size': 24, 'text-rotation-alignment': 'map', 'text-pitch-alignment': 'viewport'}], ['icon of a tile', {...icon, 'icon-allow-overlap': true, 'icon-ignore-placement': true}], ['placed icon', icon]]) {
+                const host = t.lib.createMap(el, {renderer, attribution: false, initialView: {center: [0, 0], zoom: 4, pitch: 60, bearing: 45}, images: {bar: bar.toDataURL()},
+                    style: {version: 8, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 's', type: 'symbol', source: 'p', layout}]}});
+                await t.idle(host);
+                const img = await createImageBitmap(await host.toBlob()), w = img.width, c = Object.assign(document.createElement('canvas'), {width: w, height: img.height}).getContext('2d');
+                c.drawImage(img, 0, 0);
+                const d = c.getImageData(0, 0, w, img.height).data;
+                let n = 0, x = 0, y = 0, xx = 0, yy = 0, xy = 0;
+                for (let i = 0; i < d.length; i += 4) if (d[i] < 128) { const px = i / 4 % w, py = Math.floor(i / 4 / w); n++; x += px; y += py; xx += px * px; yy += py * py; xy += px * py; }
+                out[name] = n < 200 ? null : Math.round(Math.atan2(2 * (xy / n - x * y / n / n), xx / n - x * x / n / n - yy / n + y * y / n / n) / 2 * 1800 / Math.PI) / 10;
+                host.destroy();
+            }
+            el.remove();
+            return out;
+        }, renderer);
+        check(`[${renderer}] on a tilted map, text and icons that are aligned with the map have the angle of the ground (#5495)`,
+            Object.keys(tiltedAngles).length === 3 && Object.values(tiltedAngles).every(a => a !== null && Math.abs(a + 26.6) < 2), JSON.stringify(tiltedAngles));
+
         // #5418: with 3D terrain, the ground close in front of the camera is drawn at a high pitch. The camera looks down a slope of
         // 10 degrees from 29 m above it, and the ground within 670 m of the camera is red: the lower part of the image is red.
         await page.route(/\/t5418\//, route => {

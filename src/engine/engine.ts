@@ -7,7 +7,7 @@ import {layerRules} from './rules.ts';
 import {compileLayer, compileLight, lightNow, lightTransition, transition, type LayerAnimation, isGeometrySource, screenTranslate, mapTranslate, loadSprite, tileURL, promoteIds, geometrySeeds, mltSources, type CompiledLayer, type FontSource, type ResolvedStyle, type Sprite, type SpriteIcon} from '../style/style.ts';
 import {AtlasSpace} from './atlas-space.ts';
 import {GLRenderer, SPRITE_ATLAS, emptyTile, type DemRef, type GLTile, type Scene, type TerrainTile} from './gl.ts';
-import {boxAround, CollisionGrid, flatSize, FULL_CLIP, groundCorners, liftOf, LineLists, moveLabel, padBy, perspective, placeLabels, placing, quadBox, waits, tooFar, renderItems, seenOf, type Placed, type Rejected, type RenderItem} from '../labels/placement.ts';
+import {boxAround, CollisionGrid, eastAngle, flatSize, FULL_CLIP, groundCorners, liftOf, LineLists, moveLabel, padBy, perspective, placeLabels, placing, quadBox, waits, tooFar, renderItems, seenOf, type Placed, type Rejected, type RenderItem} from '../labels/placement.ts';
 import {BASELINE, EM, GlyphAtlas, codeRanges, type Shaped, type Shaper} from '../labels/text.ts';
 import {fetchWith, finalFailure, httpError, withTimeout, type Ask, type RequestAnswer, type RequestRules} from '../tiles/requests.ts';
 import {checkImage, imageSize, MAX_IMAGE_PIXELS, MAX_TILE_BYTES, readBody} from '../tiles/bounds.ts';
@@ -3448,15 +3448,15 @@ export class Engine {
     /**
      * The box of an icon of a symbol layer around the point of its feature, in pixels: left, top, right and bottom.
      * `w` and `h` are the size of the image, `turn` is `icon-rotate` in radians, and `pad` is `icon-padding`, which is
-     * added before the box is turned. (The same rules as for an icon that is placed with the labels: see `placeLabels`.)
+     * added before the box is turned. `east` is the `eastAngle` at the point. (The same rules as for an icon that is placed with the labels: see `placeLabels`.)
      */
-    private iconBox(L: CompiledLayer, w: number, h: number, size: number, turn: number, pad: number | readonly number[], f?: Feature, move = screenTranslate(L.p.iconTranslate.eval(this.tr.zoom), L.p.iconTranslateAnchor.eval(this.tr.zoom), this.tr.bearing), tr = this.tr) {
+    private iconBox(L: CompiledLayer, w: number, h: number, size: number, turn: number, pad: number | readonly number[], f?: Feature, move = screenTranslate(L.p.iconTranslate.eval(this.tr.zoom), L.p.iconTranslateAnchor.eval(this.tr.zoom), this.tr.bearing), tr = this.tr, east = -tr.turn * Math.PI / 180) {
         const z = tr.zoom, anchor = L.p.iconAnchor.eval(z, f) as string, offset = L.p.iconOffset.eval(z, f) as number[];
-        const angle = (L.p.iconAlign.eval(z, f) === 'map' ? -tr.turn * Math.PI / 180 : 0) + turn, c = Math.cos(angle), s = Math.sin(angle);
+        const angle = (L.p.iconAlign.eval(z, f) === 'map' ? east : 0) + turn, c = Math.cos(angle), s = Math.sin(angle);
         // (`icon-offset` and the shift of `icon-anchor` turn with the icon; `icon-translate` does not.)
         const ox = (offset[0] + (anchor.includes('left') ? 0.5 : anchor.includes('right') ? -0.5 : 0) * w) * size, oy = (offset[1] + (anchor.includes('top') ? 0.5 : anchor.includes('bottom') ? -0.5 : 0) * h) * size;
         // (As in placement, `text-rotation-alignment` decides whether the box is turned by the bearing; #2037.)
-        const bt = L.p.placement.eval(z, f) === 'point' && L.p.textAlign.eval(z, f) === 'map' && (!tr.pitch || L.p.textPitch.eval(z, f) === 'viewport') ? -tr.turn * Math.PI / 180 : 0;
+        const bt = L.p.placement.eval(z, f) === 'point' && L.p.textAlign.eval(z, f) === 'map' && (!tr.pitch || L.p.textPitch.eval(z, f) === 'viewport') ? east : 0;
         return boxAround(ox * c - oy * s + move[0], ox * s + oy * c + move[1], w * size, h * size, turn + bt, pad, bt);
     }
 
@@ -3522,7 +3522,7 @@ export class Engine {
                     // (`icon-padding` is added before the box is turned, as for a placed icon (#1734). The box and its padding have
                     // the perspective ratio (#2592), also where the drawn icon has none (`L.fixedSize`), as in placement and in
                     // MapLibre GL JS (#2168).)
-                    const [x0, y0, x1, y1] = this.iconBox(L, m.width / m.pixelRatio, m.height / m.pixelRatio, size, b.rotate ? b.rotate[i] : turn, padBy(pad, k), undefined, this.iconMove(L, (it.id.x + it.id.w * 2 ** it.id.z + x / EXTENT) / 2 ** it.id.z, (it.id.y + y / EXTENT) / 2 ** it.id.z, ax, ay, tr), tr);
+                    const [x0, y0, x1, y1] = this.iconBox(L, m.width / m.pixelRatio, m.height / m.pixelRatio, size, b.rotate ? b.rotate[i] : turn, padBy(pad, k), undefined, this.iconMove(L, (it.id.x + it.id.w * 2 ** it.id.z + x / EXTENT) / 2 ** it.id.z, (it.id.y + y / EXTENT) / 2 ** it.id.z, ax, ay, tr), tr, eastAngle(tr, it.id, x, y));
                     grid.insert(ax + x0, ay + y0, ax + x1, ay + y1);
                 }
             }

@@ -12,7 +12,7 @@ import {compileFilter, own as ownProperty, pickImage, textOf, type Feature} from
 import {overlaps} from '../tiles/tile.ts';
 import {isGeometrySource, screenTranslate, tileURL, type CompiledLayer, type SourceInfo} from '../style/style.ts';
 import {VARIANT} from '../style/markers.ts';
-import {boxAround, flatSize, groundSteps, liftOf, padBy, stretchAt} from '../labels/placement.ts';
+import {boxAround, eastAngle, flatSize, groundSteps, liftOf, padBy, stretchAt} from '../labels/placement.ts';
 import {circleCenters, circleRadius, circleTouches, featureKey, fromWorld, moveReach, movedCenter, pitchedCircles, setReach, shiftBox, tileShift, tilesUnderBox, typed, type FoundFeature, type QueriedFeature, type TileQuery} from '../tiles/query.ts';
 import {buildingDepth, groundBehind, inTile} from '../tiles/query-buildings.ts';
 import type {Command} from './engine.ts';
@@ -367,7 +367,7 @@ function underIcon(this: any, L: CompiledLayer, q: FoundFeature, box: number[], 
         // collision box of MapLibre GL JS has: see `CompiledLayer.fixedSize` (#2168).)
         const k = depth > 0 ? Math.min(4, 0.5 + 0.5 * tr.cameraDistance / depth) : 1, size = L.p.iconSize.eval(z, f) * k * tr.symbolScale;
         // (An icon is found on its collision box, with `icon-padding` times the ratio, as in MapLibre GL JS.)
-        const [x0, y0, x1, y1] = this.iconBox(L, image.width / image.pixelRatio, image.height / image.pixelRatio, size, turn, padBy(L.p.iconPadding.eval(z, f), k), f, this.iconMove(L, tr.proj.x(lng, lat), tr.proj.y(lng, lat), x, y));
+        const [x0, y0, x1, y1] = this.iconBox(L, image.width / image.pixelRatio, image.height / image.pixelRatio, size, turn, padBy(L.p.iconPadding.eval(z, f), k), f, this.iconMove(L, tr.proj.x(lng, lat), tr.proj.y(lng, lat), x, y), tr, eastAngle(tr, {z: Math.floor(z), x: 0, y: 0, w: 0, key: ''}, tr.proj.x(lng, lat) * EXTENT * 2 ** Math.floor(z), tr.proj.y(lng, lat) * EXTENT * 2 ** Math.floor(z)));
         return touches([x + x0, y + y0, x + x1, y + y1], box);
     });
 }
@@ -426,7 +426,7 @@ export function iconReach(this: any, L: CompiledLayer): [number, number, number,
     // (The answer is kept while the tiles, the images and the view are the same: a question comes with each move of the pointer.)
     const tr = this.tr, z = tr.zoom, at = `${this.tilesVersion}|${this.tiles.size}|${this.styleVersion}|${this.iconsRev}|${z}|${tr.bearing}|${tr.pitch}|${tr.roll}|${tr.symbolScale}|${tr.fov}|${tr.width}|${tr.height}|${tr.padding}`, kept = this.reaches.get(L.id);
     if (kept?.at === at) return kept.reach;
-    const names = new Set<string>(), each = L.p.iconAnchor.dd || L.p.iconOffset.dd || L.p.iconRotate.dd || L.p.iconAlign.dd;
+    const names = new Set<string>(), each = L.p.iconAnchor.dd || L.p.iconOffset.dd || L.p.iconRotate.dd || L.p.iconAlign.dd || (tr.pitch || tr.globeness) && (L.p.iconAlign.eval(z) === 'map' || L.p.textAlign.dd || L.p.textAlign.eval(z) === 'map');
     // (`icon-padding` is taken as its largest side on every side.)
     let size = L.p.iconSize.dd ? 0 : L.p.iconSize.eval(z), pad = L.p.iconPadding.dd ? 0 : Math.max(...L.p.iconPadding.eval(z));
     for (const [key, t] of this.tiles) {
@@ -440,7 +440,7 @@ export function iconReach(this: any, L: CompiledLayer): [number, number, number,
     for (const name of names) { const m = imageNamed.call(this, name); if (m) { w = Math.max(w, m.width / m.pixelRatio); h = Math.max(h, m.height / m.pixelRatio); } }
     if (w) {
         // (A tilted map can draw an icon up to four times larger. With an anchor, an offset or a turn for each
-        // feature, an icon can reach as far as its corner and its offset in each direction.)
+        // feature, or a turn with the tilted map (see `eastAngle`), an icon can reach as far as its corner and its offset in each direction.)
         // (The collision box grows with the same ratio: its `icon-padding` too, see `padBy` in placement.ts.)
         const k = tr.pitch || tr.globeness ? 4 : 1;
         size *= k; pad *= k;

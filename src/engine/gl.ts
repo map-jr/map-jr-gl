@@ -684,12 +684,14 @@ void main() {
     // must not depend on the pixel ratio of the map, which can change after the corners are written: #5035.)
     icon: [`${VS_COMMON}${TERRAIN_GLSL}
 layout(location=0) in vec4 a_v; layout(location=1) in vec3 a_d; layout(location=2) in float a_angle; layout(location=3) in vec2 a_size; layout(location=4) in float a_alpha;
-uniform float u_zt; uniform float u_size; uniform float u_north; uniform float u_persp; uniform float u_dpr; uniform float u_opacity; uniform float u_nearest;
+uniform float u_zt; uniform float u_size; uniform float u_north; uniform float u_turn; uniform float u_persp; uniform float u_dpr; uniform float u_opacity; uniform float u_nearest;
 uniform vec2 u_offset; uniform vec2 u_anchor; uniform vec2 u_translate; uniform vec2 u_tex; uniform vec4 u_clip;
 out vec2 v_uv; out vec2 v_c; out float v_alpha; out float v_sdf; flat out vec4 v_box; flat out vec2 v_half;
 void main() {
   vec4 c = toClip3(a_v.xy, ground(a_v.xy / ${EXTENT}.0));
   float s = mix(a_size.x, a_size.y, u_zt) * u_size, a = u_north + a_angle;
+  // (An icon that is aligned with the map takes the direction to the east at its point: see eastAngle in placement.ts, #5495.)
+  if (u_turn > 0.0) { vec4 e = toClip3(a_v.xy + vec2(1.0, 0.0), ground(a_v.xy / ${EXTENT}.0)); vec2 d = (e.xy / e.w - c.xy / c.w) * u_view; a += atan(-d.y, d.x); }
   // On a tilted map or the globe, far icons are smaller and near icons are larger, by half of what the perspective does (as for labels).
   if (u_persp > 0.0) s *= min(4.0, 0.5 + 0.5 * u_persp / c.w);
   // (icon-offset and the shift of icon-anchor turn with the icon, as in placeLabels.)
@@ -1528,7 +1530,8 @@ export class GLRenderer {
                     this.set(u.u_size, (p.iconSize.dd ? 1 : p.iconSize.eval(zoom)) * tr.symbolScale);
                     this.set(u.u_opacity, p.iconOpacity.dd ? 1 : p.iconOpacity.eval(zoom));
                     // (`icon-rotation-alignment`: an icon that is aligned with the map turns with the map.)
-                    this.set(u.u_north, p.iconAlign.eval(zoom) === 'map' ? -tr.turn * Math.PI / 180 : 0);
+                    const map = p.iconAlign.eval(zoom) === 'map', tilted = tr.pitch || tr.globeness;
+                    this.set(u.u_north, map && !tilted ? -tr.turn * Math.PI / 180 : 0); this.set(u.u_turn, map && tilted ? 1 : 0);
                     // (A layer with `icon-offset` has no perspective ratio: see `CompiledLayer.fixedSize`.)
                     this.set(u.u_persp, (tr.pitch || tr.globeness) && !L.fixedSize ? tr.cameraDistance : 0);
                     this.set(u.u_dpr, this.dpr);

@@ -124,6 +124,8 @@ export interface Placed {
     tdepth?: number;
     /** For a label along a line: the direction of the line on the screen at the anchor when placed (see `lineDir`, `moveLabel`). */
     line?: number;
+    /** For a symbol at a point that turns with the map and faces the screen: its `eastAngle` at the anchor when placed (see `moveLabel`). */
+    east?: number;
     /** For text that follows its line: its size without the perspective ratio, to lay it along the line again in each frame (see `moveLabel`). */
     follow?: number;
     /** On the copy that is drawn: the `view` of `moveLabel` for which its text along a line was laid out. */
@@ -299,6 +301,16 @@ const lineDir = (tr: Transform, id: TileID, l: LabelSrc, ax: number, ay: number,
     const b = tr.projectTile(id, l.x + Math.cos(l.angle!) * 64, l.y + Math.sin(l.angle!) * 64, undefined, pt);
     return Math.atan2(b[1] - ay, b[0] - ax);
 };
+/**
+ * The angle on the screen of a symbol at the point (x, y) of the tile `id` that is aligned with the map and faces the screen. As in
+ * MapLibre GL JS (`u_rotate_symbol` of its shaders, `_projectCollisionBox`), it is the direction of a step to the east at that point,
+ * which is not the turn of the map when the map is tilted (#5495).
+ */
+export const eastAngle = (tr: Transform, id: TileID, x: number, y: number, lift?: number) => {
+    if (!tr.pitch && !tr.globeness) return -tr.turn * Math.PI / 180;
+    const [ax, ay] = tr.projectTile(id, x, y, lift), b = tr.projectTile(id, x + 1, y, lift);
+    return Math.atan2(b[1] - ay, b[0] - ax);
+};
 /** No offset, from `translateAt` and `moved`: a label is drawn in each frame, and most have no translate. Never written. */
 const NO_MOVE: [number, number] = [0, 0];
 /** The point that `moveLabel` projects into, so that a frame makes no array. Each use overwrites it. */
@@ -343,10 +355,11 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
     const far = td > 0 ? pd / td : 1, k = p.fixedSize ? p.frame || p.ground ? far : 1
         : p.frame || p.ground ? flatGrow(tr, pd, td) : tg;
     d.size = p.size * k;
-    // (`st`: the turn on the screen, which is the turn of the line for a label along a line. A frame on the ground turns
+    // (`st`: the turn on the screen, which is the turn of the line for a label along a line, and of the east at a point. A frame on the ground turns
     // by the turn of the map, `turn`.)
     let st = turn;
     if (p.line !== undefined) { const a = lineDir(tr, p.tile, p.src, ax, ay) - p.line; st = Math.atan2(Math.sin(a), Math.cos(a)); }
+    else if (p.east !== undefined) st = eastAngle(tr, p.tile, p.src.x, p.src.y, liftOf(tr, p.tile, p.src)) - p.east;
     // (The places of the glyphs of text along a line keep the ratio, also where the glyphs are drawn at another size:
     // on the ground, and in a layer with `icon-offset`. Each glyph keeps its start point near its place, a fraction
     // of a pixel off until the next placement.)
@@ -1246,9 +1259,6 @@ export function* placing(
                 // (A label at a point of a line with `text-rotation-alignment: viewport` lies on the ground too when
                 // `text-pitch-alignment` is `map`, as in MapLibre GL JS (#3087).)
                 const line = l.angle !== null, flat = (!!tr.pitch || tr.globeness > 0) && l.flat && (!line || l.upright);
-                // As in MapLibre GL JS, `text-rotation-alignment` decides whether every box of the symbol, the icon's too,
-                // is turned by the bearing (#2037).
-                const bturn = line || flat || l.upright ? 0 : north;
                 // `text-padding` and `icon-padding` grow as the symbol does (see `padBy`): `tpad` is in pixels of the ground for
                 // text on the ground, `gpad` (below) is `icon-padding` for a box on the ground, and `ipad` for a box on the screen.
                 const gk = flatSize(tr, depth);
@@ -1257,6 +1267,11 @@ export function* placing(
                 // `td`): its glyphs, its offsets and its box (#4486). `tk` is the factor of its size, `tgk` on the ground.
                 const tq = !line && textMoves && (tr.pitch || tr.globeness) ? translatedTile(tr, it.id, l, tt) : null, td = tq ? tr.projectTile(it.id, tq[0], tq[1], lift, [0, 0, 0])[2] : depth;
                 const tgk = tq ? flatSize(tr, td) : gk, tk = flat ? tgk : tq ? perspective(tr, td) : persp, tpad = l.padding * tk;
+                // The angle of the map on the screen at the text (see `eastAngle`; text on the ground turns with the ground).
+                const lies = line ? l.flat && !!(tr.pitch || tr.globeness) : flat, turns = !l.upright && !lies, east = turns ? eastAngle(tr, it.id, tq ? tq[0] : l.x, tq ? tq[1] : l.y, lift) : north;
+                // As in MapLibre GL JS, `text-rotation-alignment` decides whether every box of the symbol, the icon's too,
+                // is turned with the map (#2037).
+                const bturn = line || !turns ? 0 : east;
                 // (Text that lies on the ground has its size on the ground: see `flatSize`.)
                 // (`scaleFactor` of the description scales the text and the icon of every layer: `tr.symbolScale`, #4105.)
                 let size = (L.p.size.dd ? l.size0 + (l.size1 - l.size0) * t : L.p.size.eval(tr.zoom)) * tk * tr.symbolScale, s = size / EM;
@@ -1266,7 +1281,7 @@ export function* placing(
                 // A point label outside the grown view is skipped before it is shaped when its boxes cannot reach into it. This is
                 // known for a label on the screen without a translate, once it was shaped (see `LabelSrc.reach`).
                 const quick = outside && !moved && !flat && !(l.icon?.flat && (tr.pitch || tr.globeness));
-                if (quick && l.reach && l.reach[2] === (shaper.measures ?? shaper.generation) && outOfReach(l, ox, oy, size * Math.max(1, K), tpad, north, meta, persp)) continue;
+                if (quick && l.reach && l.reach[2] === (shaper.measures ?? shaper.generation) && outOfReach(l, ox, oy, size * Math.max(1, K), tpad, east, meta, persp)) continue;
                 let shaped = l.text ? shaper.shape(l.text, l.font, line ? 1e3 : l.maxWidth, l.spacing, l.lineHeight, l.size0, size) : null;
                 // `text-writing-mode` with `vertical`: the text in columns too, as in MapLibre GL JS (see `Shaped.columns`). Text
                 // that lies on the ground of a tilted map stays horizontal.
@@ -1279,7 +1294,7 @@ export function* placing(
                 let vstart = Infinity;
                 const hasText = !!shaped && (w > 0 || (l.spacing < 0 && shaped.lines.some(ln => !!ln.text)));
                 if (!hasText && !meta) continue;
-                if (quick && shaped && outOfReach(l, ox, oy, size * Math.max(1, K), tpad, north, meta, persp, shaper.measures ?? shaper.generation, shaped, vshaped)) continue;
+                if (quick && shaped && outOfReach(l, ox, oy, size * Math.max(1, K), tpad, east, meta, persp, shaper.measures ?? shaper.generation, shaped, vshaped)) continue;
                 // Direction of the line on screen, found by projecting a second point a little way along it.
                 let lineAngle = 0;
                 if (line) lineAngle = lineDir(tr, it.id, l, ax, ay, pt);
@@ -1352,7 +1367,7 @@ export function* placing(
                     }
                     if (vshaped) { w = hw; h = hh; }
                     // At a point, text that is aligned with the map turns with the map (an arrow keeps its direction on the ground).
-                    const turned = l.rotate + (l.upright ? 0 : north);
+                    const turned = l.rotate + (l.upright ? 0 : east);
                     m = textMoves ? translateAt(tr, it.id, l, ax, ay, tt) : NO_MOVE;
                     if (flat) {
                         // Text on the ground: its offsets and its glyphs go through the ground at the anchor. Text that
@@ -1480,16 +1495,18 @@ export function* placing(
                     // (An icon that is fitted to text on a line turns over with the text when `text-keep-upright` keeps the text
                     // upright. Another icon turns over by `icon-keep-upright`.)
                     const along = (fit !== 'none' ? l.keepUpright : ic.keepUpright) && Math.abs(lineAngle) > Math.PI / 2 ? lineAngle + Math.PI : lineAngle;
-                    let angle = (ic.upright ? 0 : line ? along : north) + ic.rotate * Math.PI / 180 + (up ? Math.PI / 2 : 0);
+                    // (`ie`: the angle of the map at the icon, as `east` at the text. An icon on the ground turns with the ground.)
+                    const ie = !turns && (ic.upright || iflat) ? north : turns && !tq && !iq ? east : eastAngle(tr, it.id, iq ? iq[0] : l.x, iq ? iq[1] : l.y, lift), turnOfMap = iflat ? north : ie;
+                    let angle = (ic.upright ? 0 : line ? along : turnOfMap) + ic.rotate * Math.PI / 180 + (up ? Math.PI / 2 : 0);
                     // (Along a line, the angle from the line on the screen becomes the angle from the line on the ground.)
-                    const rot = ic.rotate * Math.PI / 180 + (up ? Math.PI / 2 : 0), ga = angle - (line && !ic.upright ? lineAngle - l.angle! : north), a0 = angle, drawn = turnTo(S, a0, ga, fit, spot.ix, spot.iy, spot.iw, spot.ih, iflat);
+                    const rot = ic.rotate * Math.PI / 180 + (up ? Math.PI / 2 : 0), ga = angle - (line && !ic.upright ? lineAngle - l.angle! : turnOfMap), a0 = angle, drawn = turnTo(S, a0, ga, fit, spot.ix, spot.iy, spot.iw, spot.ih, iflat);
                     const {bx, by, iframe, merc} = drawn;
                     angle = drawn.ang;
                     // As in MapLibre GL JS, the collision box of an icon along a line is not turned with the line: it is the box
                     // that the icon would have at a point (#1774). An icon that `icon-text-fit` stretches around text along the line
                     // has the box of the icon around the text before the text follows the line (#2462).
-                    const unturned = line, base = ic.upright ? 0 : north;
-                    const held = unturned ? turnTo(S, base + rot, base + rot - north, fit, ix, iy, iw, ih, iflat) : P === 1 ? drawn : turnTo(S, a0, ga, fit, ix, iy, iw, ih, iflat), bt = unturned ? l.upright ? 0 : north : bturn;
+                    const unturned = line, base = ic.upright ? 0 : turnOfMap;
+                    const held = unturned ? turnTo(S, base + rot, base + rot - north, fit, ix, iy, iw, ih, iflat) : P === 1 ? drawn : turnTo(S, a0, ga, fit, ix, iy, iw, ih, iflat), bt = turns ? ie : 0;
                     let {bw, bh} = held;
                     // As in MapLibre GL JS, the collision box keeps the perspective ratio where the drawn icon has none
                     // (`L.fixedSize`, a layer with `icon-offset`): the box and its offset from the anchor grow with it. An icon
@@ -1562,7 +1579,7 @@ export function* placing(
                 // Features with the same text at the same position keep separate keys, in their order in the tile.
                 const same = keys.get(key) ?? 0;
                 keys.set(key, same + 1);
-                out.push({x: tx, y: ty, angle: textAngle, frame, size, shaped: textBox ? shaped : null, src: l, icon, key: same ? key + '#' + same : key, layer: L.id, tile: it.id, ax, ay, depth, tdepth: tq && textBox ? td : undefined, line: line ? lineAngle : undefined, opacity: 1, justify, alpha, anchor, fixedSize: fixed || undefined, tt: textBox ? tt : undefined, boxes: textBox ? [textBox] : undefined, iconBox: iconBox ?? undefined});
+                out.push({x: tx, y: ty, angle: textAngle, frame, size, shaped: textBox ? shaped : null, src: l, icon, key: same ? key + '#' + same : key, layer: L.id, tile: it.id, ax, ay, depth, tdepth: tq && textBox ? td : undefined, line: line ? lineAngle : undefined, east: !line && (textBox ? turns : ic && !ic.upright && !iflat) ? turns && !tq ? east : eastAngle(tr, it.id, l.x, l.y, lift) : undefined, opacity: 1, justify, alpha, anchor, fixedSize: fixed || undefined, tt: textBox ? tt : undefined, boxes: textBox ? [textBox] : undefined, iconBox: iconBox ?? undefined});
             }
         }
         if (drawByY && out.length - first > 1) {
