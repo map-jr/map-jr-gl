@@ -1,7 +1,8 @@
 // Builds a small Next.js application (test/next-fixture/, the React adapter) and a small SvelteKit application
 // (test/sveltekit-fixture/, the Svelte attachment), renders the page of each on the server and loads the map in a browser (#701).
 // The page of test/vite-fixture/ runs in the development server of Vite, which changes the files that it serves (#5321).
-//   node test/frameworks.mjs [next] [sveltekit] [vite]   (after pnpm build; needs the network for npm)
+// webpack builds test/webpack-fixture/ (both entries), and a call that it cannot follow in a built file fails that build (#5473).
+//   node test/frameworks.mjs [next] [sveltekit] [vite] [webpack]   (after pnpm build; needs the network for npm)
 // Like test/nuxt.mjs, it installs the package from the tarball that `pnpm pack` writes, and it builds the application in a
 // folder outside the repository, so that the application finds only the packages that it installs.
 // The packages of Next.js, Svelte and their tools are installed in that folder only. They are no dependency of the package.
@@ -37,6 +38,12 @@ const apps = {
         start: port => ['npx', ['vite', '--port', String(port), '--strictPort', '--host', '127.0.0.1']],
         name: 'addProjection() in the development server of Vite',
     },
+    webpack: {
+        packages: ['webpack@^5.114', 'webpack-cli@^6'],
+        build: ['npx', ['webpack']],
+        start: port => ['node', ['serve.mjs', String(port)]],
+        name: 'a page built with webpack',
+    },
 };
 
 run('pnpm', ['pack', '--pack-destination', work], root);
@@ -46,7 +53,7 @@ try {
     browser = await launch();
     for (const key of process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(apps)) {
         const def = apps[key];
-        if (!def) throw new Error(`frameworks.mjs: unknown application "${key}". Use next, sveltekit or vite.`);
+        if (!def) throw new Error(`frameworks.mjs: unknown application "${key}". Use next, sveltekit, vite or webpack.`);
         const app = path.join(work, key);
         cpSync(path.join(root, `test/${key}-fixture`), app, {recursive: true});
         writeFileSync(path.join(app, '.npmrc'), 'fund=false\naudit=false\n');

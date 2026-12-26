@@ -28,16 +28,24 @@ test('the worker exports the short names, and a part imports them under its own 
     assert.throws(() => workerExportNames('export const a = 1;'), /exports something other than/);
 });
 
-test('no worker file has an import() of another expression than a template: the development server of Vite adds an import statement to such a file, which then does not run as a classic script (#5321)', () => {
-    const files = readdirSync(new URL('../../dist/', import.meta.url)).filter(f => /^map-jr-gl-worker.*\.js$/.test(f));
-    assert.ok(files.includes('map-jr-gl-worker-crs.js'));
+test('no built file has an import() of a variable, except the part crs of the worker, whose comments keep bundlers from following it (#5321, #5473)', () => {
+    // (webpack reads such a call as an import of the whole folder. The development server of Vite adds an import statement to a
+    // file with an import() of another expression than a template, and a worker file then does not run as a classic script.)
+    const files = readdirSync(new URL('../../dist/', import.meta.url)).filter(f => f.endsWith('.js')), found: string[] = [];
+    assert.ok(files.includes('map-jr-gl-worker-crs.js') && files.includes('map-jr-gl-standalone.js') && files.includes('server.js'));
     for (const f of files) {
-        // (Vite 5 to 8 leave an import() of `${url}` as it is, #5473. `node test/frameworks.mjs vite` runs the file in its server.)
-        const found: string[] = [];
-        const visit = (n: unknown): void => { if (Array.isArray(n)) n.forEach(visit); else if (n && typeof n === 'object') { const {type, source} = n as {type?: string; source?: {type: string}}; if (type === 'ImportExpression' && source?.type !== 'TemplateLiteral') found.push(f); Object.values(n).forEach(visit); } };
-        visit(parseAst(readFileSync(new URL(`../../dist/${f}`, import.meta.url), 'utf8')).body);
-        assert.deepEqual(found, []);
+        const code = readFileSync(new URL(`../../dist/${f}`, import.meta.url), 'utf8');
+        const visit = (n: unknown): void => {
+            if (Array.isArray(n)) return n.forEach(visit);
+            if (!n || typeof n !== 'object') return;
+            const {type, source, start, end} = n as {type?: string; source?: {type: string; expressions?: unknown[]}; start: number; end: number};
+            const fixed = source?.type === 'Literal' || source?.type === 'TemplateLiteral' && !source.expressions!.length;
+            if (type === 'ImportExpression' && (!fixed || /^map-jr-gl-worker/.test(f))) found.push(`${f}: ${code.slice(start, end)}`);
+            Object.values(n).forEach(visit);
+        };
+        visit(parseAst(code).body);
     }
+    assert.deepEqual(found, ['map-jr-gl-worker-crs.js: import(/* webpackIgnore: true *//* @vite-ignore */`${u}`)']);
 });
 
 test('the built worker file sets the short names on MapJrWorker, and no long name', () => {
