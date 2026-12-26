@@ -1630,8 +1630,9 @@ export class Map extends CoreMap {
     /** Moves a style layer below the layer `beforeId`, or to the top when `beforeId` is left out. */
     moveLayer(id: string, beforeId?: string) {
         return this.editStyle(s => {
-            const [layer] = s.layers.splice(this.layerIndex(s, id), 1);
-            s.layers.splice(beforeId ? this.layerIndex(s, beforeId) : s.layers.length, 0, layer);
+            // (Both places are found before the change: an unknown layer throws, and the style stays as it is.)
+            const from = this.layerIndex(s, id), to = beforeId ? this.layerIndex(s, beforeId) : s.layers.length, [layer] = s.layers.splice(from, 1);
+            s.layers.splice(to > from ? to - 1 : to, 0, layer);
         });
     }
     /** Returns the sprites of the style as `{id, url}` objects. A sprite that the style gives as one URL has the id `'default'`. */

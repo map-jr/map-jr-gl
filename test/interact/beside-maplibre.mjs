@@ -383,4 +383,17 @@ export default async function besideMapLibre({page, mode}) {
         });
         check(`[${mode}] maplibre-compat: isZooming() and isRotating() are false in each end event of an animation (#5321)`, same(r, r.maplibre.length === 4), JSON.stringify(r));
     }
+
+    // #5534: moveLayer() with a `beforeId` that the style does not have, or with the layer itself, keeps the order.
+    {
+        const r = await beside(page, mode, async ({ready, wait}) => {
+            const m = await ready(), out = [], order = () => m.getLayersOrder().join();
+            let errors = 0;
+            m.on('error', () => errors++);
+            for (const id of ['a', 'b', 'c']) m.addLayer({id, type: 'background', paint: {'background-opacity': 0}});
+            for (const args of [['c', 'nope'], ['b', 'b'], ['nope'], ['a', 'c'], ['c', 'a'], ['b'], ['bg', 'b']]) { m.moveLayer(...args); await wait(20); out.push([args.join(), order(), errors]); }
+            return out;
+        });
+        check(`[${mode}] maplibre-compat: moveLayer() with an unknown beforeId, or its own id, keeps the layer (#5534)`, same(r, r.maplibre[1]?.[1] === 'bg,a,b,c' && r.maplibre[1][2] === 1), JSON.stringify(r));
+    }
 }
