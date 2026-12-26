@@ -1734,12 +1734,17 @@ export class Map {
     easeTo(o: CameraInput & {duration?: number; aroundPoint?: [number, number]; offset?: PointLike; easing?: (t: number) => number; /** @internal The zoom to add to the zoom that the engine has when the ease starts (`zoom` is then the page's estimate). */ zoomBy?: number}) {
         // (A move that ends a running move or gesture does not wait for its tiles, #4114; the engine also checks its animation.)
         const fly = this.flight, chase = this._chase, wait = this.moving || this.dragging ? 0 : this.preloadMs; this.flight = this._chase = this.preloadMs = undefined;
-        const {zoom, bearing, pitch, roll, aroundPoint: around} = o;
-        let center = o.center;
+        const {zoom, bearing, pitch, roll} = o;
+        let center = o.center, around = o.aroundPoint;
         const padding = o.padding === undefined ? undefined : paddingOf(o.padding);
         if (o.offset) {
             const [ox, oy] = Array.isArray(o.offset) ? o.offset : [o.offset.x, o.offset.y];
-            if (ox || oy) {
+            // (Without a center, the place at the offset point stays there, as in MapLibre GL JS, #5492. An ease on the globe puts the old center
+            // at the offset point instead, as there.)
+            const at: [number, number] | undefined = center || around || !(ox || oy) || this.tr.globeness && !fly ? undefined : [this.tr.cx + ox, this.tr.cy + oy];
+            if (at && !padding && !fly) around = at;
+            else if (ox || oy) {
+                if (at) center = this.unproject(at);
                 // The view at the end, with the given center moved to the offset point (with bearing and pitch).
                 const to = Object.assign(new Transform(), this.tr, padding && {padding});
                 to.set(center, zoom, bearing, pitch, roll);

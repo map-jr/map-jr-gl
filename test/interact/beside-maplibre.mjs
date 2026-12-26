@@ -208,4 +208,26 @@ export default async function besideMapLibre({page, mode}) {
         check(`[${mode}] main API: a URL in data that does not load calls onError once, and the map becomes idle (#5486)`, main.errors.length === 1 && main.errors[0].includes('HTTP 404') && !main.rejected?.length && main.idled, JSON.stringify(main));
         await page.unroute(missing);
     }
+
+    // #5492: with `offset` and no center, the place at that distance from the center of the view stays there.
+    {
+        const r = await beside(page, mode, async ({ready}) => {
+            const m = await ready(), out = {}, end = f => new Promise(r => { m.once('moveend', r); f(); });
+            const calls = {
+                zoomTo: d => m.zoomTo(5, {offset: [100, 0], ...d}), rotateTo: d => m.rotateTo(60, {offset: [100, 50], ...d}), easeTo: d => m.easeTo({zoom: 4, bearing: 20, offset: [-80, 40], ...d}),
+                padded: d => m.easeTo({zoom: 4, padding: {left: 60}, offset: [50, 0], ...d}), flyTo: d => m.flyTo({zoom: 5, offset: [100, 30], ...d}), center: d => m.easeTo({center: [10, 5], offset: [50, 20], ...d}), none: d => m.zoomTo(4, {offset: [0, 0], ...d}),
+            };
+            for (const pitch of [0, 50, 'globe']) for (const name in calls) for (const duration of [0, 60]) {
+                // (On the globe only the ends of an ease and a flight: MapLibre GL JS puts the old center at the offset point in an ease there.)
+                if (pitch === 'globe') { if (!/easeTo|flyTo/.test(name)) continue; if (m.getProjection()?.type !== 'globe') { m.setProjection({type: 'globe'}); await new Promise(r => m.once('idle', r)); } }
+                m.jumpTo({center: [3, 2], zoom: 3, bearing: 0, pitch: +pitch || 0, padding: {top: 0, right: 0, bottom: 0, left: 0}});
+                await end(() => calls[name]({duration}));
+                out[`${name} ${pitch} ${duration}`] = [m.getCenter().lng, m.getCenter().lat, m.getZoom(), m.getBearing()];
+            }
+            return out;
+        });
+        // (Within 0.01 degrees, a fraction of a pixel at these zooms.)
+        const off = Object.keys(r.maplibre).filter(k => r.maplibre[k].some((v, i) => !(Math.abs(v - r.compat[k]?.[i]) < (k.includes('globe') ? 0.1 : 0.01))));
+        check(`[${mode}] maplibre-compat: offset without a center keeps the place at the offset, as in MapLibre GL JS (#5492)`, Math.abs(r.maplibre['zoomTo 0 60']?.[0] - 3) > 5 && !off.length, JSON.stringify(off.length ? off.map(k => [k, r.maplibre[k], r.compat[k]]) : r.maplibre['zoomTo 0 60']));
+    }
 }
