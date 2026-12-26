@@ -959,14 +959,18 @@ export class Engine {
     private tilesVersion = 0;
     /** 3D terrain: the tiles of an image source that the view selects, found one time for each frame. */
     private viewCovers = new Map<string, TileID[]>();
+    /** The tiles of a source that cover the view of `tr`. The elevation source of 3D terrain has tiles of twice its size (see `viewCover`), unless `size` gives a size. */
+    private coverOf(tr: Transform, source: string, size?: number) {
+        const src = this.style.sources[source], ground = !size && this.style.terrain?.source === source;
+        return tr.tileCover(src.minzoom, src.maxzoom, size ?? (ground ? src.tileSize * 2 : src.tileSize), !ground && (src.type === 'raster' || src.type === 'raster-dem'), this.lod[source]);
+    }
     private viewCover(source: string) {
         let cover = this.viewCovers.get(source);
         if (!cover) {
             // The elevation tiles of 3D terrain are one level less detailed than the map, as in MapLibre GL JS (it selects
             // them as tiles of twice the size, and without rounding up). The ground and the relief shading need no more,
             // and a view then needs about a quarter of the elevation data.
-            const src = this.style.sources[source], ground = this.style.terrain?.source === source;
-            this.viewCovers.set(source, cover = this.tr.tileCover(src.minzoom, src.maxzoom, ground ? src.tileSize * 2 : src.tileSize, !ground, this.lod[source]));
+            this.viewCovers.set(source, cover = this.coverOf(this.tr, source));
         }
         return cover;
     }
@@ -1655,7 +1659,7 @@ export class Engine {
                 if (!this.exaggeration && this.tr.width) for (const source in this.style.sources) {
                     const src = this.style.sources[source], tr = this.tr;
                     if (src.coordinates || this.style.terrain?.source === source || !this.used(source, tr.zoom)) continue;
-                    for (const id of tr.tileCover(src.minzoom, src.maxzoom, src.tileSize, src.type === 'raster' || src.type === 'raster-dem', this.lod[source])) {
+                    for (const id of this.coverOf(tr, source, src.tileSize)) {
                         const key = source + '|' + id.key;
                         if (!this.tiles.has(key)) this.request(source, id, key);
                     }
@@ -1815,7 +1819,7 @@ export class Engine {
         for (const p of at) for (const source in this.style.sources) {
             const src = this.style.sources[source];
             if (src.coordinates || src.type === 'geojson' || !this.used(source, p.zoom)) continue;
-            for (const id of p.tileCover(src.minzoom, src.maxzoom, src.tileSize * 8, src.type === 'raster' || src.type === 'raster-dem', this.lod[source])) {
+            for (const id of this.coverOf(p, source, src.tileSize * 8)) {
                 const key = source + '|' + id.key, n = counts.get(key);
                 if (!this.tiles.has(key)) counts.set(key, [source, id, key, (n?.[3] ?? 0) + 1]);
             }
@@ -1835,7 +1839,7 @@ export class Engine {
             const src = this.style.sources[source], ground = this.style.terrain?.source === source;
             if (src.coordinates || !ground && !this.used(source, to.zoom)) continue;
             // (And the coarse overview 3 levels up that a frame of that view keeps; see `frame`.)
-            for (const id of withOverview(to.tileCover(src.minzoom, src.maxzoom, ground ? src.tileSize * 2 : src.tileSize, !ground && (src.type === 'raster' || src.type === 'raster-dem'), this.lod[source]), src.minzoom)) {
+            for (const id of withOverview(this.coverOf(to, source), src.minzoom)) {
                 const key = source + '|' + id.key;
                 if (keys.length >= PRELOAD_TILES || keys.includes(key)) continue;
                 keys.push(key);
@@ -2224,7 +2228,7 @@ export class Engine {
     }
 
     private request(source: string, id: TileID, key: string, tries = 0) {
-        const src = this.style.sources[source], url = tileURL(src, id.z, id.x, id.y, this.dpr, this.tr?.proj.c?.tileMatrixSet);
+        const src = this.style.sources[source], url = this.urlOf(src, id.z, id.x, id.y);
         // Contour lines are made from elevation data, which is much work. While the zoom changes, each step would start
         // tiles that are out of date a moment later, and slow devices cannot keep up. The lines of the last zoom stay
         // on the map (they are scaled) until the zoom has been still for a moment.
@@ -2331,13 +2335,14 @@ export class Engine {
         // and spaced from the two, #2964.)
         if (!same) t.rules = this.sourceSigs.get(source)?.[1];
         // (A map that can show the globe cuts the fills and lines of a tile along a grid: see subdivide.ts.)
-        const cut = own ? undefined : t.from, f = cut ?? [id.z, id.x, id.y], n = 2 ** f[0], url = tileURL(src, f[0], f[1], f[2], this.dpr, this.tr?.proj.c?.tileMatrixSet);
+        const cut = own ? undefined : t.from, f = cut ?? [id.z, id.x, id.y], n = 2 ** f[0], url = this.urlOf(src, f[0], f[1], f[2]);
         t.bytes = source + '|' + url;
         // (A vector source with roof shapes: the URLs of the tiles around, for the frame of a building that the edge of a tile cuts, #3814.)
         const near = src.type === 'vector' && this.style.layers?.some(l => l.source === source && l.type === 'fill-extrusion' && (l.layout?.['fill-extrusion-roof-shape'] ?? 'flat') !== 'flat')
-            ? Array.from({length: 9}, (_, c) => { const x = ((f[1] + Math.floor(c / 3) - 1) % n + n) % n, y = f[2] + c % 3 - 1; return y < 0 || y >= n || this.outside(src, f[0], x, y) ? null : tileURL(src, f[0], x, y, this.dpr, this.tr?.proj.c?.tileMatrixSet); }) : undefined;
+            ? Array.from({length: 9}, (_, c) => { const x = ((f[1] + Math.floor(c / 3) - 1) % n + n) % n, y = f[2] + c % 3 - 1; return y < 0 || y >= n || this.outside(src, f[0], x, y) ? null : this.urlOf(src, f[0], x, y); }) : undefined;
         return {id: req, source, url, cut, near, at: [id.z, id.x, id.y], z: id.z, overscaled: deepest && band, high: deepest ? undefined : band % 64, shown: deepest ? undefined : band < 64 ? band : (band >> 6) - 1, maxZoom: src.type === 'vector' ? this.tr?.maxZoom : undefined, direct: true, globe: this.globeWait || this.tr?.globeStops ? globeBuild(id, deepest ? band : id.z) : undefined};
     }
+    private urlOf(src: ResolvedStyle['sources'][string], z: number, x: number, y: number) { return tileURL(src, z, x, y, this.dpr, this.tr?.proj.c?.tileMatrixSet); }
     /** The tile is outside the `bounds` of the source: it is empty, and the map does not request it (also for the tiles around a tile, for roof shapes). */
     private outside(src: ResolvedStyle["sources"][string], z: number, x: number, y: number) {
         const b = src.bounds, n = 2 ** z, P = b && this.tr.proj;
@@ -2526,9 +2531,9 @@ export class Engine {
         // A reload that answers 404 makes the tile one that the server does not have, as a first load does: a tile of a lower
         // zoom stands in (MapLibre GL JS marks it `errored`, #2124).
         (src.type === 'raster-dem'
-            ? backend.loadElevation({id: req, url: tileURL(src, id.z, id.x, id.y, this.dpr, this.tr?.proj.c?.tileMatrixSet), encoding: src.encoding ?? 'mapbox'}).then(dem => (st.expires = dem?.expires, dem ? this.elevationTile(dem, source, id, key, t, src.encoding ?? 'mapbox') : this.demGone(source, key, t)))
+            ? backend.loadElevation({id: req, url: this.urlOf(src, id.z, id.x, id.y), encoding: src.encoding ?? 'mapbox'}).then(dem => (st.expires = dem?.expires, dem ? this.elevationTile(dem, source, id, key, t, src.encoding ?? 'mapbox') : this.demGone(source, key, t)))
             : t.band === undefined
-            ? backend.loadImage({id: req, url: tileURL(src, id.z, id.x, id.y, this.dpr, this.tr?.proj.c?.tileMatrixSet)}).then(r => (st.expires = r.expires, this.tiles.get(key) === t && (t.missing = r.missing), this.imageTile(r.image, id, () => this.tiles.get(key) === t)))
+            ? backend.loadImage({id: req, url: this.urlOf(src, id.z, id.x, id.y)}).then(r => (st.expires = r.expires, this.tiles.get(key) === t && (t.missing = r.missing), this.imageTile(r.image, id, () => this.tiles.get(key) === t)))
             : backend.load({...this.build(req, source, id, t, false, fresh && !!t.from), again: !fresh, etag}).then(tile => {
                 st.expires = tile.expires; st.etag = tile.etag;
                 if (this.tiles.get(key) !== t || tile.unchanged) return null;
@@ -2818,11 +2823,10 @@ export class Engine {
             for (const key of kept.keys) { const t = this.tiles.get(key); if (t) { wanted.add(key); if (t.state === 'loading') waiting = true; else t.used = frameNo; } }
             if (!waiting && !kept.done) { kept.done = true; this.emit({type: 'result', id: kept.id, value: true}); }
         }
-        const prefetch = (source: string, ground: boolean) => {
+        const prefetch = (source: string) => {
             if (!aim) return;
-            const src = this.style.sources[source];
             let n = 0;
-            for (const id of aim.tileCover(src.minzoom, src.maxzoom, ground ? src.tileSize * 2 : src.tileSize, !ground && (src.type === 'raster' || src.type === 'raster-dem'), this.lod[source])) {
+            for (const id of this.coverOf(aim, source)) {
                 const key = source + '|' + id.key;
                 if (wanted.has(key)) continue;
                 if (++n > PREFETCH_TILES) break;
@@ -2832,10 +2836,7 @@ export class Engine {
             }
         };
         const drawn = (source: string) => this.used(source, tr.zoom, true);
-        const cover = (source: string, v = tr) => {
-            const src = this.style.sources[source], ground = this.style.terrain?.source === source;
-            return v.tileCover(src.minzoom, src.maxzoom, ground ? src.tileSize * 2 : src.tileSize, !ground && (src.type === 'raster' || src.type === 'raster-dem'), this.lod[source]);
-        };
+        const cover = (source: string, v = tr) => this.coverOf(v, source);
         const ready = (t?: TileState) => t?.state === 'ok' && !t.missing;
         // The places where a source draws nothing yet because it has no loaded tile there, not even one of a lower
         // zoom, and whose layers start at this zoom (`water_us` with `minzoom` 7, which takes over the features
@@ -2895,9 +2896,9 @@ export class Engine {
                 // over the features of another source there) has its tiles requested too, as the drawn sources do:
                 // otherwise the other source shows its tiles of that zoom first, without those features, and the
                 // background shows until the tiles of this source arrive (#3098).
-                if (aim && !src.coordinates && this.used(source, aim.zoom, true)) prefetch(source, this.style.terrain?.source === source);
+                if (aim && !src.coordinates && this.used(source, aim.zoom, true)) prefetch(source);
                 // (A source with `preload` has its tiles below.)
-                if (!src.coordinates && !this.style.preload?.includes(source) && this.layers.some(l => l.source === source)) for (const id of tr.tileCover(src.minzoom, src.maxzoom, src.tileSize, src.type === 'raster' || src.type === 'raster-dem', this.lod[source])) {
+                if (!src.coordinates && !this.style.preload?.includes(source) && this.layers.some(l => l.source === source)) for (const id of this.coverOf(tr, source, src.tileSize)) {
                     const key = source + '|' + id.key, t = this.tiles.get(key);
                     if (t) { t.used = frameNo; wanted.add(key); }
                 }
@@ -2977,7 +2978,7 @@ export class Engine {
                     }
                 }
             }
-            prefetch(source, ground);
+            prefetch(source);
             const get = (k: string) => {
                 const t = this.tiles.get(source + '|' + k);
                 if (t?.state !== 'ok' || t.missing || heldBack(source, k)) return undefined;

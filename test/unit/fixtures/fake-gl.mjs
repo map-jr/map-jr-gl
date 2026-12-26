@@ -11,3 +11,5 @@ export class GLRenderer {
         return new Proxy(this, {get: (o, k) => k in o ? o[k] : () => undefined});
     }
 }
+// (What src/engine/layers-more.ts, the part of the code for pictures, takes from gl.ts.)
+export const SHADERS = {}, VS_COMMON = '', FS_CLIP_SCREEN = '', TERRAIN_GLSL = '';
