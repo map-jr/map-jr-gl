@@ -2559,8 +2559,9 @@ for (const renderer of renderers) {
             hillshade === true && hillOnly === 0, JSON.stringify({hillshade, hillOnly, ...loadingGrid.error && {error: loadingGrid.error}}));
         // A slot that is blank at rest gets the grid 250 ms after it became blank, and one that becomes blank while the view
         // moves gets it at once (#4297). The tiles never answer. A `jumpTo` to another place makes every slot new: the grid is in
-        // each frame after it. The canvas of the main renderer is read in `render`, where the first frame gives the start of the
-        // wait. The reports of a worker come late on a slow page, so the time is not checked there.
+        // each frame after it. The canvas of the main renderer (also in a browser that cannot render in a worker) is read in
+        // `render`, where the first frame gives the start of the wait. The reports of a worker come late on a slow page, so the
+        // time is not checked there.
         await page.route(/\/t4297\//, () => {});
         const gridWait = await page.evaluate(async renderer => {
             const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:160px;z-index:200'}));
@@ -2570,8 +2571,8 @@ for (const renderer of renderers) {
             const map = t.lib.createMap(el, {style, initialView: {center: [0, 0], zoom: 5}, renderer, attribution: false, loadingGrid: '#000'}), after = [];
             let first = 0, at = 0, full = 0, moved = false, on = true;
             const read = () => { const n = lines(), now = performance.now(); first ||= now; full = n; if (n > 100) at ||= now; if (moved) after.push(n); };
-            const off = map.listen('render', () => { if (renderer === 'main') read(); });
-            if (renderer === 'worker') (async () => { while (on) { await frame(); if (el.querySelector('canvas')) read(); } })();
+            const off = map.listen('render', () => { if (map._map.renderer === 'main') read(); });
+            if (renderer === 'worker') (async () => { while (on) { await frame(); if (map._map.renderer === 'worker' && el.querySelector('canvas')) read(); } })();
             const until = async ok => { for (const end = performance.now() + 8000; !ok() && performance.now() < end;) await frame(); };
             await until(() => at && performance.now() - at > 600);
             const shown = full;
