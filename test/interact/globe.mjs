@@ -139,6 +139,40 @@ export default async function globe({page, mode, workerCan}) {
         check(`[${mode}] the globe: circle, line and fill layers of minzoom 2 are drawn at zoom 2.05, 2.5 and 3 as in MapLibre GL JS, and a query finds what is drawn (#5471)`,
             Object.values(got).every(r => r.ml > 500 && Math.abs(r.jr / r.ml - 1) < 0.03 && r.of > 10 && r.found === r.of && !r.between), JSON.stringify(got));
     }
+    // On a tilted globe, ground far from the camera has only the layers of the lower zoom that it is drawn at, as in MapLibre GL JS
+    // (from zoom 5): a symbol layer of minzoom 5 or 6 shows its labels on the near ground. The source `high` also has a building
+    // height that reads the zoom and a property (#5259).
+    {
+        const got = {};
+        for (const [lat, zoom, pitch] of [[52, 5.2, 60], [0, 6, 60], [52, 5.2, 0]]) got[`${lat} ${zoom} ${pitch}`] = await page.evaluate(async ({lat, zoom, pitch, mode}) => {
+            const features = [], step = 80 / 2 ** Math.floor(zoom), counts = {};
+            for (let x = -60 + step / 2; x < 60; x += step) for (let y = -80; y <= 80; y += step) features.push({type: 'Feature', properties: {at: x + ',' + y}, geometry: {type: 'Point', coordinates: [x, y]}});
+            for (const lib of ['ml', 'plain', 'high']) {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:700px;height:500px;z-index:50'}));
+                const m = new mod.Map({container: el, ...lib !== 'ml' && {renderer: mode}, attributionControl: false, center: [0, lat], zoom, pitch, style: {version: 8, projection: {type: 'globe'},
+                    sources: {s: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
+                    layers: lib === 'high' ? [{id: 'tall', type: 'fill-extrusion', source: 's', paint: {'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 1, 0, 9, ['to-number', ['get', 'h']]]}}] : []}});
+                await new Promise(r => { m.once('load', r); setTimeout(r, 20000); });
+                m.addImage('dot', {width: 3, height: 3, data: new Uint8Array(36).fill(255)});
+                m.addLayer({id: 'l', type: 'symbol', source: 's', minzoom: Math.floor(zoom), layout: {'icon-image': 'dot', 'icon-padding': 0}});
+                let n = -1;
+                for (let i = 0; i < 40; i++) {
+                    await new Promise(r => { m.once('idle', r); m.triggerRepaint(); setTimeout(r, 20000); });
+                    const now = new Set((await m.queryRenderedFeatures({layers: ['l']})).map(f => f.properties.at)).size;
+                    if (now && now === n) break;
+                    n = now;
+                    await new Promise(r => setTimeout(r, 200));
+                }
+                counts[lib] = n;
+                m.remove(); el.remove();
+            }
+            return counts;
+        }, {lat, zoom, pitch, mode});
+        check(`[${mode}] the globe: at pitch 60 a symbol layer of minzoom 5 or 6 shows as many labels as in MapLibre GL JS, and not those of the far ground (#5393)`,
+            Object.values(got).every(c => c.ml > 5 && Math.abs(c.plain - c.ml) <= 2 && c.high === c.plain), JSON.stringify(got));
+    }
     // The globe (#463): a map with the projection globe draws a sphere (the corners of the canvas stay empty), places
     // a point where `project` says, turns under a drag as in MapLibre GL JS, and turns into Mercator at zoom 12.
     // A second map on the page with Mercator is not affected.

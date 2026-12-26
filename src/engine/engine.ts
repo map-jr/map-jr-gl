@@ -1,6 +1,6 @@
 import {heightsChanged} from '../geo/geo.ts';
 import {EngineTransform as Transform} from '../geo/engine-transform.ts';
-import {aboveSeaLevel, EXTENT, MIN_TILE_SIZE, TILE_SIZE, bezier, flatName, flats, globenessAt, globeStops, groundHeight, clamp, demLevel, keepSize, mercX, mercY, projectionOf, type HeightGrid, type LngLatLike, type TileID} from '../geo/geo.ts';
+import {aboveSeaLevel, EXTENT, MIN_TILE_SIZE, TILE_SIZE, bezier, flatName, flats, globeStops, groundHeight, clamp, demLevel, keepSize, mercX, mercY, projectionOf, type HeightGrid, type LngLatLike, type TileID} from '../geo/geo.ts';
 import {compileFor, geo, IMAGE_OR, mergeFeatureState, parseColor, pickImage, sizeT, warnOnce, type Feature, type MapStates} from '../style/expr.ts';
 import {VARIANT, variantName} from '../style/markers.ts';
 import {layerRules} from './rules.ts';
@@ -2376,13 +2376,15 @@ export class Engine {
      *
      * The globe draws tiles of a lower level than the zoom of the map (`covering` in globe.ts), which also have the layers
      * that start between the two (`starts`, #5393, #5471). Without such a height, the zoom here is the last one at which one of
-     * them starts. (A tile that the globe does not draw itself, such as the overview, stays as it was built.)
+     * them starts, and with one it has both: 64 times that zoom plus 1, and the zoom of the map (see `build`), so that a far tile, whose
+     * layers are those of a lower zoom, is not built again by a pan. (A tile that the globe does not draw itself, such as the overview, stays as it was built.)
      */
     private buildZoom(source: string, id: TileID) {
         if (id.z >= this.style.sources[source].maxzoom) return Math.max(id.z, this.zoomBuilt.has(source) ? this.tr.zoom : Math.floor(this.tr.zoom));
         const high = this.highBuilt.has(source), at = id.at;
         if (at === undefined && (!high || this.tr.globeness)) return this.tiles.get(source + '|' + id.key)?.band ?? id.z;
-        return high ? Math.max(id.z, at ?? this.tr.zoom) : this.starts(source, id.z, at!);
+        const top = at === undefined ? id.z : this.starts(source, id.z, at);
+        return high ? (top + 1) * 64 + Math.max(id.z, this.tr.zoom) : top;
     }
     /** The last whole zoom at which a layer of the source starts that a tile of level `z` needs when the globe shows it at the zoom `at`; `z` when there is none. */
     private starts(source: string, z: number, at: number) {
@@ -2405,7 +2407,7 @@ export class Engine {
         // (A vector source with roof shapes: the URLs of the tiles around, for the frame of a building that the edge of a tile cuts, #3814.)
         const near = src.type === 'vector' && this.style.layers?.some(l => l.source === source && l.type === 'fill-extrusion' && (l.layout?.['fill-extrusion-roof-shape'] ?? 'flat') !== 'flat')
             ? Array.from({length: 9}, (_, c) => { const x = ((f[1] + Math.floor(c / 3) - 1) % n + n) % n, y = f[2] + c % 3 - 1; return y < 0 || y >= n || this.outside(src, f[0], x, y) ? null : tileURL(src, f[0], x, y, this.dpr, this.tr?.proj.c?.tileMatrixSet); }) : undefined;
-        return {id: req, source, url: tileURL(src, f[0], f[1], f[2], this.dpr, this.tr?.proj.c?.tileMatrixSet), cut, near, at: [id.z, id.x, id.y], z: id.z, overscaled: deepest && band, high: deepest ? undefined : band, shown: deepest ? undefined : globenessAt(this.globeWait?.stops ?? this.tr?.globeStops ?? null, band) ? this.starts(source, id.z, band) : id.z, maxZoom: src.type === 'vector' ? this.tr?.maxZoom : undefined, direct: true, globe: this.globeWait || this.tr?.globeStops ? globeBuild(id, deepest ? band : id.z) : undefined};
+        return {id: req, source, url: tileURL(src, f[0], f[1], f[2], this.dpr, this.tr?.proj.c?.tileMatrixSet), cut, near, at: [id.z, id.x, id.y], z: id.z, overscaled: deepest && band, high: deepest ? undefined : band % 64, shown: deepest ? undefined : band < 64 ? band : (band >> 6) - 1, maxZoom: src.type === 'vector' ? this.tr?.maxZoom : undefined, direct: true, globe: this.globeWait || this.tr?.globeStops ? globeBuild(id, deepest ? band : id.z) : undefined};
     }
     /** The tile is outside the `bounds` of the source: it is empty, and the map does not request it (also for the tiles around a tile, for roof shapes). */
     private outside(src: ResolvedStyle["sources"][string], z: number, x: number, y: number) {
@@ -2693,12 +2695,10 @@ export class Engine {
         const n = 2 ** id.z;
         if (!gl.raw) return;
         for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-            const y = id.y + dy, k = `${source}|${id.z}/${(id.x + dx + n) % n}/${y}`, t = this.tiles.get(k), o = t?.gl;
+            const y = id.y + dy, k = `${source}|${id.z}/${(id.x + dx + n) % n}/${y}`, o = this.tiles.get(k)?.gl;
             if (k === key || y < 0 || y >= n || !o?.raw) continue;
             this.renderer.backfillDem(gl, o, dx, dy);
             this.renderer.backfillDem(o, gl, -dx, -dy);
-            // (The picture of 3D terrain that shows the neighbor is found again.)
-            t!.rev = ++this.tilesVersion;
         }
     }
 
