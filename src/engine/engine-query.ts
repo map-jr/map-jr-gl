@@ -350,7 +350,7 @@ function underIcon(this: any, L: CompiledLayer, q: FoundFeature, box: number[], 
     if (!points) return !!g && !!text && labelInPolygon.call(this, g, box, shown, text.toLowerCase().replace(/\s/g, ''));
     // (A label that collision hid is not found, as in MapLibre GL JS: #1968, #2181.)
     if (!image && !text) return false;
-    if (text || !overlaps(L.p.iconOverlapMode.eval(z, f), L.p.iconOverlap.eval(z, f))) return false;
+    if (text || overlaps(L.p.iconOverlapMode.eval(z, f), L.p.iconOverlap.eval(z, f)) !== 1) return false;
     const turn = L.p.iconRotate.eval(z, f) * Math.PI / 180;
     return points.some(([lng, lat]) => {
         // (An icon behind the horizon of the globe is not drawn, and MapLibre GL JS does not place it: #5279.)

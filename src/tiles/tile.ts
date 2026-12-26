@@ -197,7 +197,7 @@ export interface LabelSrc {
     rotate: number;
     /** Line height in ems, and a fixed shift on screen in pixels. */
     lineHeight: number;
-    font: string; maxWidth: number; spacing: number; offset: [number, number]; anchor: string; padding: number; overlap: boolean;
+    font: string; maxWidth: number; spacing: number; offset: [number, number]; anchor: string; padding: number; overlap: Overlap;
     /** Text stays upright instead of following the line it is placed on (e.g. road shields). */
     upright: boolean;
     /** The text lies flat on the ground of a tilted map (`text-pitch-alignment`). */
@@ -216,7 +216,7 @@ export interface LabelSrc {
     icon?: {
         name: string; size: number; /** Size at the next zoom level, to interpolate towards. */ size1: number; offset: [number, number]; rotate: number; fit: string; fitPad: [number, number, number, number];
         opacity: number; anchor: string; color: RGBA; /** Distance-field icons: an outline in this color, this many pixels wide, blurred over this many pixels. */ halo: RGBA; haloWidth: number; haloBlur: number; ignore: boolean; /** `icon-padding`: top, right, bottom, left. */ padding: [number, number, number, number];
-        overlap: boolean; optional: boolean; upright: boolean; /** `icon-pitch-alignment` */ flat: boolean; /** `icon-keep-upright` */ keepUpright: boolean;
+        overlap: Overlap; optional: boolean; upright: boolean; /** `icon-pitch-alignment` */ flat: boolean; /** `icon-keep-upright` */ keepUpright: boolean;
         /** The feature is a line or a polygon: its icon is placed among the labels, so that a query finds it on its box (#3509). */
         area?: boolean;
     };
@@ -304,8 +304,8 @@ function mirrorRuns(at: number[]): Uint32Array | undefined {
  */
 export const batchedLayer = (p: CompiledLayer['p'], zs: number) => !p.sortKey.dd && p.sortKey.eval(zs) === 0 && p.liftFrom.eval(zs) !== 'absolute' && !p.lift.dd && !p.lift.eval(zs) &&
     !p.iconAnchor.dd && !p.iconOffset.dd && !p.iconAlign.dd && !p.iconPitch.dd && p.iconPitch.eval(zs) !== 'map' && !(p.iconPitch.eval(zs) === 'auto' && p.iconAlign.eval(zs) === 'map') && !p.iconColor.dd && !p.iconPadding.dd;
-/** Whether an icon of a layer of `batchedLayer` goes to the buffers of the tile: an icon without text of a point feature, that may overlap, does not fit text and has no halo. */
-export const batchedIcon = (ic: NonNullable<LabelSrc['icon']>, text: string, along: boolean) => !text && !along && !ic.area && ic.overlap && ic.fit === 'none' && !(ic.haloWidth > 0 && ic.halo[3] > 0);
+/** Whether an icon of a layer of `batchedLayer` goes to the buffers of the tile: an icon without text of a point feature, that overlaps each symbol, does not fit text and has no halo. */
+export const batchedIcon = (ic: NonNullable<LabelSrc['icon']>, text: string, along: boolean) => !text && !along && !ic.area && ic.overlap === 1 && ic.fit === 'none' && !(ic.haloWidth > 0 && ic.halo[3] > 0);
 
 export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: CompiledLayer[], overscaled: number | false, states?: MapStates['f'], templates?: Record<string, string[]>, /** Icons that need no place among the labels go to `icons` (see `IconBatch`). */ direct?: boolean, /** For a vector source, the `maxZoom` of the map (see `slices`). */ maxZoom?: number, /** For a vector source with `geometrySeed`: the name of the property, and the tile (zoom, x and y). See `seedParts`. */ seed?: {name: string; at: number[]}, /** The zoom that the heights of buildings are found at, when it is not that of the tile (see `buildZoom` in the engine). */ high?: number): TileIR {
     const vt: TileLayers = data instanceof Uint8Array ? decodeVectorTile(data) : data;
@@ -943,7 +943,9 @@ export function unpackLabels(packed: PackedLabels): Record<string, LabelSrc[]> {
 }
 
 /** `text-overlap` / `icon-overlap` ('never', 'always', 'cooperative') take precedence over the older allow-overlap flags. */
-export const overlaps = (mode: string, allow: unknown) => mode ? mode !== 'never' : !!allow;
+export const overlaps = (mode: string, allow: unknown): Overlap => mode === 'cooperative' ? 2 : +(mode ? mode !== 'never' : !!allow) as Overlap;
+/** 0: the symbol overlaps nothing (`never`); 1: it overlaps each symbol (`always`); 2: it overlaps the symbols that are 1 or 2 (`cooperative`, #5496). */
+export type Overlap = 0 | 1 | 2;
 
 /** `text-justify` as a number; `auto` follows the side the text is anchored on. */
 export function justification(justify: string, anchor: string): number {

@@ -960,8 +960,8 @@ function addAnchor(anchors: string[], cand: number[], n: number, a: string, ox: 
     return n + 1;
 }
 /** Whether a box of `boxes` hits a box of `grid`. */
-const hitsAny = (grid: CollisionGrid, boxes: readonly number[][]) => {
-    for (let i = 0; i < boxes.length; i++) if (grid.hitsBox(boxes[i])) return true;
+const hitsAny = (grid: CollisionGrid, boxes: readonly number[][], cooperative: boolean) => {
+    for (let i = 0; i < boxes.length; i++) if (grid.hitsBox(boxes[i], cooperative)) return true;
     return false;
 };
 
@@ -1326,13 +1326,13 @@ export function* placing(
                         const tm = textMoves ? translateAt(tr, it.id, l, ax, ay, tt) : NO_MOVE, mx = tm[0], my = tm[1];
                         if (K !== 1) for (const b of curved.boxes) { const e = ((b[2] - b[0]) / 2 - tpad) * (K - 1); b[0] -= e; b[1] -= e; b[2] += e; b[3] += e; b[4] += e; }
                         if (mx || my) for (const b of curved.boxes) { b[0] += mx; b[1] += my; b[2] += mx; b[3] += my; }
-                        if (!l.overlap && hitsAny(grid, curved.boxes)) { if (rejected) for (const b of curved.boxes) reject(b, 1, it.id); continue; }
+                        if (l.overlap !== 1 && hitsAny(grid, curved.boxes, l.overlap === 2)) { if (rejected) for (const b of curved.boxes) reject(b, 1, it.id); continue; }
                         // (Its boxes go into the grid after its icon is placed: as in MapLibre, an icon is not blocked by its own text.)
                         bentBoxes = l.ignore ? NO_CIRCLES : curved.boxes;
                         const key = labelKey(L.id, l, it.id, true);
                         bent = {x: ax + mx, y: ay + my, angle: 0, size: (curved.ground ? size / persp / persp : size) * fit, shaped, src: l, curve: curved.curve, glyphsUp: up || undefined, ground: curved.ground, second: curved.second, behind: behind || undefined, key, layer: L.id, tile: it.id, ax, ay, depth, line: lineAngle, follow: size / persp, opacity: 1, alpha, fixedSize: L.fixedSize || undefined, tt, boxes: curved.boxes};
                         // (No icon: the text is all. With an icon, the icon is found below, as for other text.)
-                        if (!meta) { if (shaper.commit?.(shaped!) === false) continue; for (let i = 0; i < bentBoxes.length; i++) grid.insertBox(bentBoxes[i]); out.push(bent); continue; }
+                        if (!meta) { if (shaper.commit?.(shaped!) === false) continue; for (let i = 0; i < bentBoxes.length; i++) grid.insertBox(bentBoxes[i], !!l.overlap); out.push(bent); continue; }
                     } else if (behind) continue;
                     else if (line && !l.upright) {
                         if (l.len * it.scale < w * 1.15) continue; // the road is shorter than its name at this zoom
@@ -1458,7 +1458,7 @@ export function* placing(
                         const box = g ? quadBox(g[0], ax + mx + g[1], ay + my + g[2], fw * kk, fh * kk, tpad * bk, cut) : flatFrames ? quadBox(flatFrames[i], ax + dx, ay + dy, fw, fh, tpad, cut)
                             : boxAround(qx, qy, w * K, h * K, textAngle, tpad, bturn, tbox, cut);
                         if (rejected) missed ??= [box[0], box[1], box[2], box[3]];
-                        if (!inView(box) || !overlap && grid.hitsBox(box)) continue;
+                        if (!inView(box) || !(overlap && l.overlap === 1) && grid.hitsBox(box, overlap)) continue;
                         if (fitted && !overlap) {
                             const up = i >= vstart, f = fitAt(S, ic.fit, qx, qy, up, w * K, h * K);
                             // (Cut as the box of the placed icon below: from the anchor, or from its center with `text-variable-anchor`.)
@@ -1539,7 +1539,7 @@ export function* placing(
                         box = groundBox(S, iw * g, ih * g, (point ? dx : ux * bc + uy * bs) * g, (point ? dy : uy * bc - ux * bs) * g);
                     }
                     if (dropped) { reject(box, 0, it.id, true); continue; }
-                    if (inView(box) && (ic.overlap || !grid.hitsBox(box))) {
+                    if (inView(box) && (ic.overlap === 1 || !grid.hitsBox(box, ic.overlap === 2))) {
                         iconBox = box;
                         icon = {x: bx, y: by, w: spot.iw, h: spot.ih, angle, frame: iframe, merc, fixedSize: L.fixedSize, img: meta, custom: meta.custom, name: ic.name, gx, gy, tt: itt, depth: iq ? idep : undefined, opacity: ic.opacity, color: meta.sdf ? ic.color : undefined, k: isize / meta.pixelRatio};
                     } else {
@@ -1564,8 +1564,8 @@ export function* placing(
                 }
                 // (The glyphs of a label that shows its text take their places in the atlas now: see `Shaper.commit`.)
                 if ((bent || textBox) && shaper.commit?.(shaped!) === false) continue;
-                if (bent) { bent.icon = icon; bent.iconBox = iconBox ?? undefined; for (let i = 0; i < bentBoxes.length; i++) grid.insertBox(bentBoxes[i]); if (iconBox && !l.icon!.ignore) grid.insertBox(iconBox); out.push(bent); continue; }
-                if (unseen) { if (iconBox && !l.icon!.ignore) grid.insertBox(iconBox); continue; }
+                if (bent) { bent.icon = icon; bent.iconBox = iconBox ?? undefined; for (let i = 0; i < bentBoxes.length; i++) grid.insertBox(bentBoxes[i], !!l.overlap); if (iconBox && !l.icon!.ignore) grid.insertBox(iconBox, !!l.icon!.overlap); out.push(bent); continue; }
+                if (unseen) { if (iconBox && !l.icon!.ignore) grid.insertBox(iconBox, !!l.icon!.overlap); continue; }
                 if (!textBox && !icon) continue;
                 if (textBox && twinned && !twin) {
                     const list = twins.get(l.text), entry: Twin = {font: l.font, size: twinSize, rx: Math.round(ax), ry: Math.round(ay), layer: L.id, group: L.group, box: textBox, x: tx, y: ty, justify, columns: !!vshaped && shaped === vshaped};
@@ -1573,8 +1573,8 @@ export function* placing(
                     const old = list?.indexOf(findTwin(list, l.font, twinSize, entry.rx, entry.ry)!) ?? -1;
                     if (!list) twins.set(l.text, [entry]); else if (old >= 0) list[old] = entry; else list.push(entry);
                 }
-                if (textBox && !l.ignore && !twin) grid.insertBox(textBox);
-                if (iconBox && !l.icon!.ignore) grid.insertBox(iconBox);
+                if (textBox && !l.ignore && !twin) grid.insertBox(textBox, !!l.overlap);
+                if (iconBox && !l.icon!.ignore) grid.insertBox(iconBox, !!l.icon!.overlap);
                 if (textBox && !line) seen.add(l.text, ax, ay, itemNo);
                 // Features with the same text at the same position keep separate keys, in their order in the tile.
                 const same = keys.get(key) ?? 0;

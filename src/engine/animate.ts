@@ -368,7 +368,7 @@ export function liveLabels(this: any, tr: Transform, live: Map<string, LiveAt[]>
             l.text = '';
             if (!ic) continue;
         }
-        if (ic) { ic.overlap = ic.ignore = true; if (a.ends) ic.rotate = turned(L.p.iconRotate, zoom, a); }
+        if (ic) { ic.overlap = 1; ic.ignore = true; if (a.ends) ic.rotate = turned(L.p.iconRotate, zoom, a); }
         if (a.ends) l.rotate = turned(L.p.rotate, zoom, a) * Math.PI / 180;
         let it = items.get(key + '/' + w);
         if (!it) {
