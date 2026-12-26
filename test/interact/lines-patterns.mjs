@@ -5,6 +5,33 @@ import {browser, check, skip, origin} from './setup.mjs';
 import {browserName, noWorkerRender} from '../launch.mjs';
 import {PNG} from 'pngjs';
 
+/**
+ * The share of the pixels of a line layer (`layout`, `paint` and the lines `features`) that differ from MapLibre GL JS by
+ * more than 30 of 255, among its pixels that are not white, and the number of those (`drawn`).
+ */
+const besideLines = async (page, mode, features, layout, paint) => {
+    const [ml, ours] = await page.evaluate(async ([mode, features, layout, paint]) => {
+        const out = [];
+        for (const lib of ['ml', mode]) {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+            const data = {type: 'FeatureCollection', features: features.map(([properties, ...coordinates]) => ({type: 'Feature', properties, geometry: {type: 'LineString', coordinates}}))};
+            const m = new mod.Map({container: el, ...lib !== 'ml' && {renderer: lib}, center: [2.8, 2.75], zoom: 6, attributionControl: false, fadeDuration: 0, pixelRatio: 1, style: {version: 8, sources: {l: {type: 'geojson', data}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'l', type: 'line', source: 'l', layout, paint: {'line-color': '#000', ...paint}}]}});
+            await new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error(`no idle of ${lib} within 30 s in a check of lines beside MapLibre GL JS`)), 30000); });
+            const c = Object.assign(document.createElement('canvas'), {width: 400, height: 300}).getContext('2d', {willReadFrequently: true});
+            if (lib === 'ml') await new Promise(r => { m.once('render', () => { c.drawImage(m.getCanvas(), 0, 0); r(); }); m.triggerRepaint(); });
+            else c.drawImage(await createImageBitmap(await m.toBlob()), 0, 0);
+            out.push(Array.from(c.getImageData(0, 0, 400, 300).data.filter((_, i) => i % 4 === 1)));
+            m.remove(); el.remove();
+        }
+        return out;
+    }, [mode, features, layout, paint]);
+    const drawn = ml.filter(g => g < 250).length;
+    return {drawn, off: Math.round(ml.filter((g, i) => Math.abs(g - ours[i]) > 30).length / drawn * 1000) / 1000};
+};
+
 export default async function linesPatterns({page, mode, canWorker}) {
     // #5092: a uniform is set only when its value changes. These calls were most of the WebGL calls of a frame. The view has
     // fills with outlines, buildings, lines, circles and several tiles, and it is drawn again without a change.
@@ -326,6 +353,14 @@ export default async function linesPatterns({page, mode, canWorker}) {
         }
         check(`[${mode}] compat: line-offset keeps sharp corners, even dashes and the ends of a ring, from the data, after setPaintProperty and on the globe, as MapLibre GL JS (#5214)`,
             Object.values(r).every(s => s.dark > 2000 && s.off < 0.15), JSON.stringify(r));
+    }
+    // #5542: with a line-cap and a line-dasharray for each feature, the dashes of a feature with a round cap have round ends, and
+    // a dash of length 0 is a dot, as in MapLibre GL JS. (Before the fix, `off` was about 0.38.)
+    {
+        const line = (cap, d, y) => [{cap, d}, [1, y], [4.4, y]];
+        const r = await besideLines(page, mode, [line('round', 'dots', 1.5), line('butt', 'dots', 2.2), line('round', 'dashes', 2.9), line('square', 'dashes', 3.6)], {'line-cap': ['get', 'cap']},
+            {'line-width': 10, 'line-dasharray': ['match', ['get', 'd'], 'dots', ['literal', [0, 2]], ['literal', [2, 2]]]});
+        check(`[${mode}] compat: line-cap and line-dasharray for each feature draw round dashes and dots for a round cap, as in MapLibre GL JS (#5542)`, r.drawn > 1000 && r.off < 0.03, JSON.stringify(r));
     }
     // #4420: a line-dasharray of more than four values draws all of them (up to 16), as in MapLibre GL JS. The middle row of
     // a line of width 2 has the share of dark pixels of the whole pattern: [4, 2, 1, 2] is 5 of 9 (0.56), and

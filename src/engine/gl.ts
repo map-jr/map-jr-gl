@@ -911,7 +911,7 @@ interface IconBuffers {
 interface GLBuffers {
     /** The walls of buildings (see `WALL` in tile.ts), which have no attributes: `count` is six indices for each wall, as in the cells. */ wall?: WebGLTexture;
     type: GLBatch['type']; vao: WebGLVertexArrayObject; count: number; /** UNSIGNED_SHORT or UNSIGNED_INT. */ indexType: number; color: boolean; /** A fill with a buffer of `Batch.opacity`. */ opacity?: boolean; scalar: boolean; /** A circle with a buffer of the stroke color (1) or of the stroke width and blur (2) for each feature, an extrusion with a buffer of `Batch.roof` (1). */ stroke?: number; bufs: WebGLBuffer[];
-    edgeVao?: WebGLVertexArrayObject; edgeCount?: number; /** The edges have the outline color of each feature (`Batch.edge`). */ edge?: boolean; /** See `Batch.pats`. */ pats?: string[]; /** See `Batch.dash`. */ dash?: number[]; /** A line whose vertices have no distance along the line (see `LINE_THIN`). */ thin?: boolean; /** See `Batch.lift`. */ lift?: boolean;
+    edgeVao?: WebGLVertexArrayObject; edgeCount?: number; /** The edges have the outline color of each feature (`Batch.edge`). */ edge?: boolean; /** See `Batch.pats`. */ pats?: string[]; /** See `Batch.dash`. */ dash?: number[]; /** See `Batch.round`. */ round?: boolean; /** A line whose vertices have no distance along the line (see `LINE_THIN`). */ thin?: boolean; /** See `Batch.lift`. */ lift?: boolean;
     /** A heatmap on a globe below zoom 6: each point is a grid of corners in sevenths (see `tessellate`). A fill that was cut for the globe: the count with the strip past the sides of its tile (see `GLBatch`). */ grid?: boolean | number;
     /** See `cellsOf` in tile.ts. */ cells?: Float32Array;
     /** See `runs` of a circle batch in tile.ts. */ runs?: number[];
@@ -1433,7 +1433,7 @@ export class GLRenderer {
                 index(b.idx);
                 count = b.idx.length;
             }
-            sent.set(b, batches[id] = {wall, type: b.type, vao, count, indexType, color: !!b.color, opacity: b.type === 'fill' && !!b.opacity, scalar, stroke: b.type === 'circle' ? (b.stroke ? 1 : 0) | (b.sb ? 2 : 0) : b.type === 'extrusion' ? (b.roof ? 1 : 0) | (b.rs ? 2 : 0) : 0, bufs, edgeVao, edgeCount: b.type === 'fill' ? b.edges?.length : undefined, edge: b.type === 'fill' && !!b.edge, pats: b.pats, dash: b.dash, thin: b.type === 'line' && b.thin, cells: b.cells, runs: b.type === 'circle' ? b.runs : undefined, tops: b.type === 'extrusion' ? b.tops : undefined, grid: b.type === 'fill' ? b.grid != null && b.idx.length : b.type === 'circle' && b.grid, lift: b.type === 'extrusion' && b.lift});
+            sent.set(b, batches[id] = {wall, type: b.type, vao, count, indexType, color: !!b.color, opacity: b.type === 'fill' && !!b.opacity, scalar, stroke: b.type === 'circle' ? (b.stroke ? 1 : 0) | (b.sb ? 2 : 0) : b.type === 'extrusion' ? (b.roof ? 1 : 0) | (b.rs ? 2 : 0) : 0, bufs, edgeVao, edgeCount: b.type === 'fill' ? b.edges?.length : undefined, edge: b.type === 'fill' && !!b.edge, pats: b.pats, dash: b.dash, round: b.round, thin: b.type === 'line' && b.thin, cells: b.cells, runs: b.type === 'circle' ? b.runs : undefined, tops: b.type === 'extrusion' ? b.tops : undefined, grid: b.type === 'fill' ? b.grid != null && b.idx.length : b.type === 'circle' && b.grid, lift: b.type === 'extrusion' && b.lift});
         }
         let icons: Record<string, IconBuffers> | undefined;
         for (const id in t.icons) {
@@ -2330,7 +2330,7 @@ export class GLRenderer {
                 const names = b.thin ? undefined : b.pats ?? patOne;
                 if (names && !patTable(u, names, tilePixels(it.id))) continue;
                 // The dasharray of a batch of a line-dasharray with a value for each feature (#1807).
-                if (b.dash) setDash(u, b.dash); else if (dashes) setDash(u, b.thin ? null : dashes);
+                if (b.dash) { setDash(u, b.dash); if (L.p.cap.dd) this.setInt(u.u_cap, b.round ? 1 : 0); } else if (dashes) setDash(u, b.thin ? null : dashes);
                 this.placeTile(u, it.id, m, sh);
                 const solid = !!this.globe && program === 'fill' && !b.color && color(L)[3] === 1;
                 if (b.type === 'fill' || b.type === 'line') clipTo(u, it, items[0], clipX, clipY, !!raised, solid ? 8 : 0, b.type === 'fill' && !!b.grid); else this.setAll(u.u_clip, it.clip);
