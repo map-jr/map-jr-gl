@@ -409,11 +409,11 @@ void main() {
   }
   gl_Position = inside ? c : vec4(2.0, 2.0, 2.0, 1.0);
 }`, `
-uniform vec4 u_color; in vec4 v_color; in vec4 v_stroke; in vec2 v_off; in float v_r; in vec2 v_sb; out vec4 o;
+uniform float u_dpr; uniform vec4 u_color; in vec4 v_color; in vec4 v_stroke; in vec2 v_off; in float v_r; in vec2 v_sb; out vec4 o;
 void main() {
   float d = length(v_off), outer = v_r + v_sb.x;
-  // As in MapLibre, the antialiased (or blurred) edge sits inside the radius.
-  float w = max(v_sb.y * outer, 1.0);
+  // As in MapLibre, the antialiased (or blurred) edge sits inside the radius. It is one pixel of the screen wide (#5543).
+  float w = max(v_sb.y * outer, 1.0 / u_dpr);
   float a = smoothstep(0.0, w, outer - d), st = v_sb.x < 0.01 ? 0.0 : smoothstep(-w, 0.0, d - v_r);
   vec4 c = v_color * u_color;
   o = a * mix(vec4(c.rgb * c.a, c.a), vec4(v_stroke.rgb * v_stroke.a, v_stroke.a), st);
@@ -2272,11 +2272,11 @@ export class GLRenderer {
                         if (img) patOne = [name];
                         this.fix(14, 0);
                     }
+                    this.set(u.u_dpr, this.dpr);
                     if (b.type === 'line') {
                         dashes = L.p.dash.dd ? null : L.p.dash.eval(zoom) as number[] | null;
                         this.set(u.u_width, L.p.width.dd ? 1 : L.p.width.eval(zoom));
                         this.set(u.u_center, tr.elevation);
-                        this.set(u.u_dpr, this.dpr);
                         this.set(u.u_floorWidth, L.p.width.dd ? 1 : L.p.width.eval(Math.floor(zoom)));
                         this.set(u.u_gap, L.p.gap.dd ? 0 : L.p.gap.eval(zoom));
                         this.set(u.u_offset, L.p.offset.dd ? 0 : L.p.offset.eval(zoom));
