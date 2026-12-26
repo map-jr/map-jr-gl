@@ -795,9 +795,9 @@ Every change goes through a pull request. The workflow `CI` (`.github/workflows/
 | `browser` | Passes when the five browser jobs below passed, or when all were skipped (always, on a pull request). This is the name of the required check. |
 | `browser-interact-main` | In Chromium: `test/interact.mjs` with `RENDERER=main`, without the three slow areas of the next row (timeout 30 minutes) |
 | `browser-interact-main-slow` | In Chromium: `test/interact.mjs` with `RENDERER=main` and `--area=compat-camera,camera-events,style-and-errors` (timeout 22 minutes) |
-| `browser-interact-worker` | In Chromium: `test/interact.mjs` with `RENDERER=worker` (timeout 20 minutes) |
-| `browser-host-main` | In Chromium: `test/host.mjs` with `RENDERER=main` (timeout 20 minutes) |
-| `browser-host-worker` | In Chromium: `test/host.mjs` with `RENDERER=worker`, `test/vue.mjs`, `test/react.mjs`, `test/loading.mjs` (timeout 20 minutes) |
+| `browser-interact-worker` | In Chromium: `test/interact.mjs` with `RENDERER=worker` (timeout 45 minutes) |
+| `browser-host-main` | In Chromium: `test/host.mjs` with `RENDERER=main` (timeout 74 minutes) |
+| `browser-host-worker` | In Chromium: `test/host.mjs` with `RENDERER=worker`, `test/vue.mjs`, `test/react.mjs`, `test/loading.mjs` (timeout 53 minutes) |
 | `render` | `pnpm test:render`: MapLibre's render tests against `test/conformance/render-tests.json`; it fails when a test is worse than its line or fewer tests match than the file has lines `match` |
 
 The five browser jobs run at the same time, and each starts its own demo server. `test/interact.mjs` and `test/host.mjs`
