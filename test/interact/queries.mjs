@@ -435,6 +435,37 @@ export default async function queries({page, mode}) {
             ours.both === 2 && ours.one === 1 && JSON.stringify(ours) === JSON.stringify(ml), JSON.stringify({ours, ml}));
     }
 
+    // A tile that cannot be read (a server that answers with a page of HTML) has no features, and a query still finds the
+    // features of the other sources, in both entries (#5487).
+    {
+        const path = `/html5487-${mode}/`;
+        await page.route(u => u.pathname.startsWith(path), r => r.fulfill({status: 200, contentType: 'text/html', body: '<!DOCTYPE html><html><body>Not found</body></html>'}));
+        const found = await page.evaluate(async ([path, mode]) => {
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.js'), main = await import('/dist/map-jr-gl.js'), out = {};
+            const style = {version: 8, sources: {
+                bad: {type: 'vector', tiles: [`${location.origin}${path}{z}/{x}/{y}.pbf`]},
+                good: {type: 'geojson', data: {type: 'Feature', id: 7, properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+            layers: [{id: 'bad', type: 'circle', source: 'bad', 'source-layer': 'a'}, {id: 'good', type: 'circle', source: 'good', paint: {'circle-radius': 8}}]};
+            for (const entry of ['compat', 'main']) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:200px'}));
+                const made = entry === 'main' ? main.createMap(el, {style, view: {center: [0, 0], zoom: 2}, renderer: mode, onError: () => {}}) : new compat.Map({container: el, style, center: [0, 0], zoom: 2, renderer: mode});
+                if (entry === 'compat') made.on('error', () => {});
+                const ask = () => entry === 'main' ? made.queryFeatures({x: 100, y: 100}) : made.queryRenderedFeatures([100, 100]);
+                let last;
+                for (let i = 0; i < 60; i++) {
+                    await new Promise(r => setTimeout(r, 100));
+                    last = await Promise.resolve(ask()).then(f => f.map(x => x.id).join(), e => String(e.message));
+                    if (last) break;
+                }
+                out[entry] = last;
+                if (entry === 'main') made.destroy(); else made.remove();
+                el.remove();
+            }
+            return out;
+        }, [path, mode]);
+        check(`[${mode}] a query finds the feature of a source while the tiles of another source are pages of HTML, in both entries (#5487)`, found.compat === '7' && found.main === '7', JSON.stringify(found));
+    }
+
     // A vector source with `sparse: true` draws the nearest tile above a tile that the server does not have (404), as MapLibre GL
     // JS 6.20 does (#2761). A 204 is empty on purpose and draws nothing. Only tile 0/0/0 has a polygon over the whole tile, and
     // the tiles of zoom 2 answer 204 or 404. A source without `sparse` leaves the map blank there.
@@ -942,4 +973,26 @@ export default async function queries({page, mode}) {
         return out;
     });
     check(`[${mode}] GeoJSON clusters: a cluster in the tiles, and its expansion zoom and points from the source`, clusters.count === 3 && clusters.zoom > 14 && clusters.leaves === 3, JSON.stringify(clusters));
+
+    // #5493: a feature of a query has `toJSON()`, and its layer has `paint` and `layout`, also when the style gives none, as in MapLibre GL JS.
+    {
+        const run = lib => page.evaluate(async ([lib, renderer]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:300px;height:200px'}));
+            const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 2, fadeDuration: 0, style: {version: 8, sources: {p: {type: 'geojson', data: {type: 'Feature', id: 3, properties: {a: 1}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+                layers: [{id: 'p', type: 'circle', source: 'p'}, {id: 'q', type: 'circle', source: 'p', layout: {visibility: 'visible'}}]}});
+            await new Promise(r => m.once('idle', r));
+            const clicked = new Promise(r => { m.once('click', 'p', e => r(e.features[0])); setTimeout(r, 5000); });
+            const drawn = await m.queryRenderedFeatures([150, 100]), source = await m.querySourceFeatures('p');
+            for (const type of ['mousedown', 'mouseup', 'click']) m.getCanvas().dispatchEvent(new (type === 'click' || lib === 'ml' ? MouseEvent : PointerEvent)(lib === 'ml' || type === 'click' ? type : type.replace('mouse', 'pointer'), {clientX: 150, clientY: 100, button: 0, bubbles: true, pointerId: 1, pointerType: 'mouse'}));
+            const event = await clicked, json = f => { const j = f.toJSON(); return [['type', 'id', 'geometry', 'properties', 'layer'].filter(k => j[k] !== undefined).join(), JSON.stringify(j.properties), j.type, j.geometry.type, Object.hasOwn(f, 'toJSON'), Object.getPrototypeOf(j) === Object.prototype].join(' '); };
+            const out = {layers: drawn.map(f => [f.layer.id, typeof f.layer.layout, typeof f.layer.paint].join()), drawn: json(drawn[0]), source: json(source[0]), event: event && json(event) + ' ' + event.layer.layout.visibility, style: 'layout' in m.getStyle().layers[0]};
+            m.remove(); el.remove();
+            return out;
+        }, [lib, mode]);
+        const ours = await run('ours'), ml = await run('ml');
+        check(`[${mode}] queryRenderedFeatures, querySourceFeatures and a layer event of maplibre-compat: toJSON() of a feature, and layout and paint of its layer, as in MapLibre GL JS (#5493)`,
+            JSON.stringify(ours) === JSON.stringify(ml), JSON.stringify({ours, ml}));
+    }
 }

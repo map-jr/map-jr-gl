@@ -260,6 +260,40 @@ export default async function popupsMarkers({page, mode}) {
         });
         check('[main] Popup: a rule of the page for .maplibregl-popup-content sets the background, color, padding, radius and shadow, before or after the map, also in a shadow root (#5123)',
             rules.length === 4 && rules.every(r => r === 'rgb(255, 0, 0)|rgb(0, 0, 255)|33px|9px|none'), JSON.stringify(rules));
+        // #5490: the elements of the app are children of the content, so that its CSS for them works, and `maxWidth` is the width of
+        // the whole popup, both as in MapLibre GL JS. The content is there again after the popup closed and opened, and content that is
+        // set or taken out during the closing animation stays so.
+        const direct = await page.evaluate(async () => {
+            const wait = t => new Promise(r => setTimeout(r, t)), out = {};
+            const css = document.head.appendChild(Object.assign(document.createElement('link'), {rel: 'stylesheet', href: '/ml/maplibre-gl.css'}));
+            const flex = document.head.appendChild(Object.assign(document.createElement('style'), {textContent: '.flex5490 .maplibregl-popup-content{display:flex}.maplibregl-popup-content > h3{color:rgb(1, 2, 3)}'}));
+            await new Promise(r => { css.onload = r; });
+            for (const lib of ['ml', 'ours']) {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') { mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href); css.disabled = false; } else css.disabled = true;
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:600px;height:400px'}));
+                const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, center: [0, 0], zoom: 2, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                await new Promise(r => m.once('load', r));
+                const p = new mod.Popup({maxWidth: '240px', closeOnClick: false}).setLngLat([0, 0]).setHTML(`<h3>Title</h3><p style="margin:0">${'word '.repeat(60)}</p>`).addTo(m), content = p.getElement().querySelector('.maplibregl-popup-content');
+                const tags = () => [...p.getElement().querySelector('.maplibregl-popup-content').children].filter(e => !/popup/.test(e.className)).map(e => e.tagName).join();
+                const one = out[lib] = {tags: tags(), color: getComputedStyle(content.querySelector('h3')).color, box: content.offsetWidth, popup: p.getElement().offsetWidth};
+                p.addClassName('flex5490');
+                const [a, b] = content.children;
+                one.row = b.getBoundingClientRect().left >= a.getBoundingClientRect().right;
+                p.setText('A <b>text'); one.text = content.firstChild.nodeType + content.firstChild.textContent;
+                p.setHTML('<i>1</i><i>2</i>'); p.remove(); p.addTo(m); one.again = tags();
+                if (lib === 'ours') {
+                    p.remove(); one.fading = tags(); p.setHTML('<u>new</u>'); one.stillFading = tags(); await wait(600); p.addTo(m); one.set = tags();
+                    const node = document.createElement('em'), other = document.createElement('div');
+                    p.setDOMContent(node); p.remove(); other.append(node); await wait(600); one.taken = node.parentNode === other; p.addTo(m); one.left = tags();
+                }
+                m.remove(); el.remove();
+            }
+            css.remove(); flex.remove();
+            return out;
+        });
+        check('[main] Popup: the elements of the app are children of .maplibregl-popup-content, and maxWidth is the width of the popup, as in MapLibre GL JS (#5490)', (({fading, stillFading, set, taken, left, ...ours}) =>
+            JSON.stringify(ours) === JSON.stringify(direct.ml) && ours.tags === 'H3,P' && ours.box === 240 && fading === 'I,I' && stillFading === 'I,I' && set === 'U' && taken && left === '')(direct.ours), JSON.stringify(direct));
         // #5123: a reset of the page for `div` (Eric Meyer's lists it) does not change the look of the box, in either entry, and a
         // rule for the class still wins over it.
         const reset = await page.evaluate(async () => {

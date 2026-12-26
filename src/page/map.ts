@@ -142,6 +142,10 @@ export class InteractionHandler {
 /** Pinch gestures. The rotation part can be turned off alone. */
 export class TouchZoomRotateHandler extends InteractionHandler {
     rotation = true;
+    /** @internal The zoom levels for each doubling of the distance of the fingers, and those that they must make before the zoom starts. The compat entry sets them. */
+    rate = 1;
+    /** @internal */
+    threshold = .1;
     disableRotation() { this.rotation = false; }
     enableRotation() { this.rotation = true; }
 }
@@ -1515,8 +1519,10 @@ export class Map {
             // `image` and the `accept` header of MapLibre GL JS (#603, #651). The protocol can answer with the bytes of the
             // file or with a decoded image, which is copied as bytes are: the copy can go to another thread. A vector tile,
             // a glyph range and a font file have the type `arrayBuffer`, as in MapLibre GL JS (#1675).
-            const {data} = await protocol({url: to, type: image ? 'image' : kind === 'Tile' || kind === 'Glyphs' || kind === 'Font' ? 'arrayBuffer' : 'json', headers: image ? {...t?.headers, accept: 'image/webp,*/*'} : t?.headers}, ac);
-            const out = image && (data instanceof ImageBitmap || data instanceof HTMLImageElement) ? await createImageBitmap(data) : toBytes(data);
+            // An answer without data (`{data: null}`) is an empty file, except for JSON (#5488).
+            const type = image ? 'image' : kind === 'Tile' || kind === 'Glyphs' || kind === 'Font' ? 'arrayBuffer' : 'json';
+            const {data} = await protocol({url: to, type, headers: image ? {...t?.headers, accept: 'image/webp,*/*'} : t?.headers}, ac);
+            const out = image && (data instanceof ImageBitmap || data instanceof HTMLImageElement) ? await createImageBitmap(data) : toBytes(type === 'json' ? data : data ?? '');
             if (ac.signal.aborted) { (out as Partial<ImageBitmap>).close?.(); throw new Error(`[map-jr-gl] E24 the request to ${to} was aborted.`); }
             return {data: out};
         } finally { this.protocolAborts.delete(ac); signal?.removeEventListener('abort', stop); }
@@ -1895,7 +1901,12 @@ export class Map {
         return Promise.race([answer, new Promise<boolean>(r => setTimeout(r, timeout, false))]);
     }
 
-    protected limits(keep?: boolean) { this.post({type: 'limits', keep, minZoom: this.tr.minZoom, maxZoom: this.tr.maxZoom, maxPitch: this.tr.maxPitch, minPitch: this.tr.minPitch, maxBounds: this.tr.maxBounds, worldCopies: this.tr.worldCopies, aniso: this.tr.aniso}); return this; }
+    protected limits(keep?: boolean) {
+        // (The engine keeps its camera inside the limits when it gets them. This is the same for the camera here, so that `getZoom()` and `getPitch()` are right at once, #5491.)
+        if (!keep) this.tr.set(undefined, this.tr.zoom, undefined, this.tr.pitch);
+        this.post({type: 'limits', keep, minZoom: this.tr.minZoom, maxZoom: this.tr.maxZoom, maxPitch: this.tr.maxPitch, minPitch: this.tr.minPitch, maxBounds: this.tr.maxBounds, worldCopies: this.tr.worldCopies, aniso: this.tr.aniso});
+        return this;
+    }
     /**
      * Sets whether copies of the world are drawn beside it, as in MapLibre GL JS. With `false`, the view stays inside
      * -180 to 180 degrees of longitude, no tiles of other copies are loaded or drawn, and markers and popups stay at the
@@ -3623,8 +3634,8 @@ export class Map {
                         // The move that crosses the threshold applies its own change, and the moves before it apply none; #2679, #2680.)
                         g.startDist ??= g.dist; g.minDist = Math.min(g.minDist ?? g.startDist, f.dist);
                         const zoomFrom = g.zooming ? g.dist : g.moveDist!;
-                        if (!g.zooming && f.dist > 0 && g.startDist > 0) g.zooming = Math.abs(Math.log2(f.dist / g.startDist)) >= 0.1;
-                        if (g.zooming && f.dist > 0 && zoomFrom > 0) { const delta = Math.log2(f.dist / zoomFrom); pinchZ = Math.max(this.tr.minZoom, Math.min(this.tr.maxZoom, pinchZ + delta)); this.post({type: 'zoom', delta, ...around}); }
+                        if (!g.zooming && f.dist > 0 && g.startDist > 0) g.zooming = Math.abs(Math.log2(f.dist / g.startDist)) >= this.touchZoomRotate.threshold;
+                        if (g.zooming && f.dist > 0 && zoomFrom > 0) { const delta = Math.log2(f.dist / zoomFrom) * this.touchZoomRotate.rate; pinchZ = Math.max(this.tr.minZoom, Math.min(this.tr.maxZoom, pinchZ + delta)); this.post({type: 'zoom', delta, ...around}); }
                         let turn = f.angle - (g.rotating ? g.angle : g.moveAngle!);
                         turn = Math.atan2(Math.sin(turn), Math.cos(turn));
                         if (!g.rotating) {
@@ -3651,7 +3662,7 @@ export class Map {
                 // and the zoom of each frame is a sample for its inertia, as for a pinch; #5286.)
                 if (moved > 6) {
                     if (!tapDrag.zoomed) { pinchZ = this.tr.zoom; pinchB = this.tr.bearing; pinchSamples = []; }
-                    const delta = (tapDrag.zoomed ? dy : p.y - tapDrag.y) / 128;
+                    const delta = (tapDrag.zoomed ? dy : p.y - tapDrag.y) / 128 * this.touchZoomRotate.rate;
                     tapDrag.zoomed = this.dragging = this.touchZoomRotate.active = true;
                     pinchZ = Math.max(this.tr.minZoom, Math.min(this.tr.maxZoom, pinchZ + delta));
                     this.post({type: 'zoom', delta, x: this.tr.cx, y: this.tr.cy});

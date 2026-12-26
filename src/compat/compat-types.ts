@@ -1,7 +1,7 @@
 // Types under the names that MapLibre GL JS uses, for TypeScript code that was written for MapLibre.
 // This file has types only, so it adds nothing to the built files.
 import type {Map} from './compat-map.ts';
-import type {Map as CoreMap, MapEvent as CoreMapEvent, MapOptions as CoreMapOptions, RenderedFeature, RenderedQueryOptions, PaddingInput, RequestTransform, GeoJSONDiff} from '../page/map.ts';
+import type {InteractionHandler, TouchZoomRotateHandler as CoreTouchZoomRotateHandler, Map as CoreMap, MapEvent as CoreMapEvent, MapOptions as CoreMapOptions, RenderedFeature, RenderedQueryOptions, PaddingInput, RequestTransform, GeoJSONDiff} from '../page/map.ts';
 import type {CameraOptions as CoreCameraOptions} from '../engine/engine.ts';
 import type {CameraInput, FlyOptions} from '../page/map.ts';
 import type {Control} from '../controls/controls.ts';
@@ -27,10 +27,24 @@ export type Geometry =
     | {type: 'LineString'; coordinates: number[][]} | {type: 'MultiLineString'; coordinates: number[][][]}
     | {type: 'Polygon'; coordinates: number[][][]} | {type: 'MultiPolygon'; coordinates: number[][][][]}
     | {type: 'GeometryCollection'; geometries: Geometry[]};
+/** The handler `map.scrollZoom`. */
+export interface ScrollZoomHandler extends InteractionHandler {
+    /** Sets how much a trackpad zooms for each pixel of its scroll (default 1/100). */
+    setZoomRate(zoomRate: number): void;
+    /** Sets how much a mouse wheel zooms for each pixel of its scroll (default 1/450). */
+    setWheelZoomRate(wheelZoomRate: number): void;
+}
+/** The handler `map.touchZoomRotate`. */
+export interface TouchZoomRotateHandler extends CoreTouchZoomRotateHandler {
+    /** Sets how fast a pinch zooms (default 1). */
+    setZoomRate(zoomRate?: number): void;
+    /** Sets the zoom levels that a pinch must make before the zoom starts (default 0.1). */
+    setZoomThreshold(zoomThreshold?: number): void;
+}
 /** A feature from `querySourceFeatures`. It has no style layer. */
-export type GeoJSONFeature = Omit<RenderedFeature, 'geometry' | 'properties' | 'layer'> & {geometry: Geometry; properties: Record<string, any>};
+export type GeoJSONFeature = Omit<RenderedFeature, 'geometry' | 'properties' | 'layer'> & {geometry: Geometry; properties: Record<string, any>; /** Returns the feature as a plain object. */ toJSON(): Record<string, any>};
 /** A feature from `queryRenderedFeatures` or from an event of one layer, with the style layer that draws it. */
-export type MapGeoJSONFeature = GeoJSONFeature & {layer: {id: string; type: string; source?: string; 'source-layer'?: string; minzoom?: number; maxzoom?: number; filter?: any; paint?: Record<string, any>; layout?: Record<string, any>; metadata?: unknown}};
+export type MapGeoJSONFeature = GeoJSONFeature & {layer: {id: string; type: string; source?: string; 'source-layer'?: string; minzoom?: number; maxzoom?: number; filter?: any; paint: Record<string, any>; layout: Record<string, any>; metadata?: unknown}};
 export type MapMouseEvent = Pointed<MouseEvent>;
 export type MapLayerMouseEvent = MapMouseEvent & {features?: MapGeoJSONFeature[]};
 export type MapTouchEvent = Pointed<TouchEvent> & {points: {x: number; y: number}[]; lngLats: LngLat[]};

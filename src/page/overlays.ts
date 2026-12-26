@@ -137,7 +137,8 @@ export class Popup extends Overlay {
     /** The pointer-events of the box while it is open: `none` while a popup of maplibre-compat follows the pointer. */
     protected clicks = 'auto';
     private tip = document.createElement('div');
-    protected content = document.createElement('div');
+    /** The element with the content: the box, or an element that is not on the page while the popup fades out (see `remove`). */
+    private content: HTMLElement = this.box;
     private closeOnMapClick = () => this.remove();
     private closeButton?: HTMLButtonElement;
     /** The main API: the layer of the shadow behind the box, in the shape of the box and its tip (see `outline`). */
@@ -155,7 +156,6 @@ export class Popup extends Overlay {
         box.className = cls(this, 'popup-content');
         // (The look is in the style sheet of the map, with the specificity of one element, so that a rule of the page for the class wins, #5123.)
         box.style.cssText = `pointer-events:auto;position:relative;max-width:${options.maxWidth ?? '240px'}`;
-        box.appendChild(this.content);
         this.tip.className = cls(this, 'popup-tip');
         box.appendChild(this.tip);
         if (options.closeButton !== false) {
@@ -223,9 +223,12 @@ export class Popup extends Overlay {
     }
 
     protected filled = false;
-    setDOMContent(node: Node) { this.content.replaceChildren(node); return this.fill(); }
-    /** The popup has content: an open popup with a position comes on the page. */
-    protected fill() { this.filled = true; this.update(); return this; }
+    /** The nodes of the content: they are children of the box itself, before its tip and its close button, as in MapLibre GL JS (#5490). */
+    private nodes() { return [...this.content.childNodes].filter(n => n !== this.tip && n !== this.closeButton); }
+    private put(nodes: Iterable<Node | string>) { for (const n of this.nodes()) n.remove(); this.content.prepend(...nodes); }
+    /** The popup gets its content: an open popup with a position comes on the page. */
+    protected fill(...nodes: (Node | string)[]) { this.put(nodes); this.filled = true; this.update(); return this; }
+    setDOMContent(node: Node) { return this.fill(node); }
     isOpen() { return !!this.map && !this.closing; }
     addTo(map: Map) {
         // (A popup that opens again during its closing animation closes now, so that the animation cannot remove it later.)
@@ -247,16 +250,20 @@ export class Popup extends Overlay {
         const map = this.map!;
         map.off('click', this.closeOnMapClick);
         // (A popup that is not on the page, because it has no position or content, has no animation.)
-        const animation = this.el.parentNode ? this.transition(true) : null, content = this.content, ghost = content.cloneNode(true) as HTMLElement;
+        const animation = this.el.parentNode ? this.transition(true) : null, nodes = this.nodes();
         // (Moving the content drops a focus inside it to `body`, so the focus is read before.)
         const root = this.el.getRootNode() as Document | ShadowRoot, focused = this.el.contains(root.activeElement);
         // (A copy of the content fades out: an application often takes its element out of the popup when it closes, and the
         // box would then shrink to its close button during the fade.)
-        content.replaceWith(ghost);
+        this.put(nodes.map(n => n.cloneNode(true)));
+        this.content = document.createElement('div');
+        this.put(nodes);
         const finish = () => {
             if (this.closing !== finish) return;
             this.closing = undefined;
-            ghost.replaceWith(content);
+            const held = this.nodes();
+            this.content = this.box;
+            this.put(held);
             // (The closing animation keeps its last frame. Without this, the popup is transparent when it opens again.)
             for (const a of this.el.getAnimations({subtree: true})) a.cancel();
             this.box.style.pointerEvents = this.clicks;

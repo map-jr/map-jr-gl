@@ -18,3 +18,14 @@ test('a query of a tile whose request fails (HTTP 500 or a network error) resolv
     assert.deepEqual(found[1], []);
     assert.deepEqual(found[2], []);
 });
+
+test('a query of a tile whose bytes are a page of HTML resolves with no features, and the other tile answers (#5487)', async () => {
+    const html = new TextEncoder().encode('<!DOCTYPE html><html><body>Not found</body></html>');
+    const b = new TileBuilder((async (url: string) => new Response(url.includes('html') ? html : bytes)) as unknown as typeof fetch);
+    const urls = ['https://example.com/ok.pbf', 'https://example.com/html.pbf'];
+    const [ok, bad] = await Promise.all(urls.map(u => b.query(u, q)));
+    assert.ok(ok.length > 0);
+    assert.deepEqual(bad, []);
+    // (As a tile that is drawn deeper than the zoom of the source, which is cut first.)
+    assert.deepEqual(await b.query(urls[1], {...q, z: 15, x: 9646, y: 12320, cut: [14, 4823, 6160]} as never), []);
+});

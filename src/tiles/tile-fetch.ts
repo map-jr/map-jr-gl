@@ -50,5 +50,8 @@ export async function fetchTile(url: string, fetchFn: Fetch = (...a) => fetch(..
         const retry = res.status >= 500 || res.status === 408 || res.status === 429, ra = retry ? res.headers?.get('retry-after') : null, at = ra ? (/^\d+$/.test(ra) ? +ra * 1e3 : Date.parse(ra) - Date.now()) : NaN;
         throw Object.assign(!retry ? httpError('tile', url, res.status) : requestError('tile', url, __DEV__ ? `HTTP ${res.status}. The tile server answered with an error. Check the server; the map requests a tile that the view needs again.` : `HTTP ${res.status}`, undefined, res.status), {final: !retry, retryAfter: at > 0 ? Math.min(at, MAX_RETRY_AFTER) : undefined});
     }
-    return res.image ?? readBody(res, MAX_TILE_BYTES, 'tile', url);
+    if (res.image) return res.image;
+    const body = await readBody(res, MAX_TILE_BYTES, 'tile', url);
+    // (An image without bytes is a tile without content, as in MapLibre GL JS: a protocol answers so with `{data: null}`, #5488.)
+    return image && !body.length ? null : body;
 }

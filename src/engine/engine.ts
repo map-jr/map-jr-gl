@@ -55,7 +55,7 @@ export type Command =
     /** Moves the map by a screen distance. With `x`, `y` (where the pointer now is) the ground first grabbed stays under the pointer, tilt, terrain and all. */
     | {type: 'pan'; dx: number; dy: number; x?: number; y?: number}
     | {type: 'zoom'; delta: number; x: number; y: number}
-    | {type: 'wheel'; delta: number; x: number; y: number; kind: 'wheel' | 'trackpad'; snap?: number; from?: number}
+    | {type: 'wheel'; delta: number; x: number; y: number; kind: 'wheel' | 'trackpad'; snap?: number; from?: number; /** The rates that the application set: of a trackpad and of a mouse wheel. */ rates?: [number?, number?]}
     | {type: 'rotate'; delta: number; pitch?: number; roll?: number; x?: number; y?: number}
     | {type: 'fling'; dx: number; dy: number; ms: number; bearing?: number}
     | {type: 'stop'}
@@ -520,7 +520,7 @@ export class Engine {
 
     private ease: Ease | null = null;
     private wheel: {
-        delta: number; kind: 'wheel' | 'trackpad'; x: number; y: number; lastEvent: number; snap?: number; from?: number;
+        delta: number; kind: 'wheel' | 'trackpad'; x: number; y: number; lastEvent: number; snap?: number; from?: number; rates?: [number?, number?];
         target?: number; start?: number; easing?: (t: number) => number; doneAt?: number;
     } | null = null;
     private prevWheelEase: {start: number; easing: (t: number) => number} | null = null;
@@ -1641,7 +1641,7 @@ export class Engine {
                 const now = this.clock(), w = this.wheel;
                 // A pause ends the gesture: later scrolling starts from the zoom actually on screen.
                 const fresh = !w || (w.doneAt !== undefined && now - w.doneAt > 200);
-                this.wheel = {...(fresh ? {} : w), delta: (fresh ? 0 : w!.delta) + c.delta, kind: c.kind, x: c.x, y: c.y, snap: c.snap, from: c.from, lastEvent: now, doneAt: undefined};
+                this.wheel = {...(fresh ? {} : w), delta: (fresh ? 0 : w!.delta) + c.delta, kind: c.kind, x: c.x, y: c.y, snap: c.snap, from: c.from, rates: c.rates, lastEvent: now, doneAt: undefined};
                 break;
             }
             case 'rotate': {
@@ -2179,7 +2179,7 @@ export class Engine {
             this.unadjust();
             if (w.delta) {
                 // Each batch of scrolling multiplies the scale by up to 2, saturating smoothly for big deltas.
-                const rate = w.kind === 'wheel' && Math.abs(w.delta) > WHEEL_STEP ? WHEEL_RATE : TRACKPAD_RATE;
+                const rate = w.kind === 'wheel' && Math.abs(w.delta) > WHEEL_STEP ? w.rates?.[1] ?? WHEEL_RATE : w.rates?.[0] ?? TRACKPAD_RATE;
                 let scale = 2 / (1 + Math.exp(-Math.abs(w.delta * rate)));
                 if (w.delta < 0) scale = 1 / scale;
                 let target = clamp((w.target ?? tr.zoom) + Math.log2(scale), tr.zoomFloor, tr.maxZoom);

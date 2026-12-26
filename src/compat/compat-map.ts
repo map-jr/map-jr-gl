@@ -15,7 +15,7 @@ import type {SpriteInput} from '../page/host.ts';
 import {Transform, demLevel, clamp, MIN_TILE_SIZE, lodZoom, sides, toLngLat, globenessAt, TILE_SIZE, FOV, EARTH_CIRCUMFERENCE, type LngLatLike} from '../geo/geo.ts';
 import {LngLat, LngLatBounds, lngLat, boundsOf, type LngLatBoundsInput} from '../geo/lnglat.ts';
 import {followClock, isTimeFrozen, now} from './clock.ts';
-import type {SetClusterOptions, AddLayerObject, CustomLayerInterface, StyleImageInterface, GeoJSONFeature, MapGeoJSONFeature, MapEventType, MapLayerEventType, Source, MapOptions, EaseToOptions, PreloadOption, AnimationOptions, StyleSwapOptions, FitBoundsOptions, QuerySourceFeatureOptions, FeatureIdentifier, StyleSpecification, Subscription} from './compat-types.ts';
+import type {ScrollZoomHandler, TouchZoomRotateHandler, SetClusterOptions, AddLayerObject, CustomLayerInterface, StyleImageInterface, GeoJSONFeature, MapGeoJSONFeature, MapEventType, MapLayerEventType, Source, MapOptions, EaseToOptions, PreloadOption, AnimationOptions, StyleSwapOptions, FitBoundsOptions, QuerySourceFeatureOptions, FeatureIdentifier, StyleSpecification, Subscription} from './compat-types.ts';
 import {templateSlots} from '../style/markers.ts';
 import type {Control, ControlPosition} from '../controls/controls.ts';
 import {operators} from '../style/style-spec-values.ts';
@@ -52,6 +52,8 @@ export class AJAXError extends Error {
 /** Makes the error of a failed request an `AJAXError`: the same object, so its message stays. Another error stays as it is. */
 /** The image draws itself with WebGL: its `data` is a `StyleImageWebGLData` (#2784). */
 const webgl = (image: unknown) => typeof (image as {data?: {renderWithWebGL?: unknown}} | undefined)?.data?.renderWithWebGL == 'function';
+// (The method is on the prototype, as in MapLibre GL JS, so that a copy of a feature and `postMessage` leave it out.)
+const featureMethods = {toJSON(this: object) { return {...this}; }}, withJSON = <T extends object>(feature: T): T => Object.setPrototypeOf(feature, featureMethods);
 const ajax = (e: any) => typeof e?.status == 'number' && !(e instanceof AJAXError) ? Object.assign(Object.setPrototypeOf(e, AJAXError.prototype), {statusText: '', body: new Blob()}) : e;
 
 // The `sprite` of a style with its relative URLs joined to `base`. (MapLibre GL JS refuses a relative URL. Here the page's go to the page
@@ -692,6 +694,12 @@ export class Map extends CoreMap {
     declare private drawn?: number[];
     /** With the main renderer, the camera that the function was given in the last frame and the camera that the frame drew. */
     declare private fed?: number[][];
+    /** The scroll wheel and the trackpad zoom the map. */
+    declare readonly scrollZoom: ScrollZoomHandler;
+    /** A pinch with two fingers zooms and turns the map. `disableRotation()` keeps only the zoom. */
+    declare readonly touchZoomRotate: TouchZoomRotateHandler;
+    /** The rates of `scrollZoom.setZoomRate` and `scrollZoom.setWheelZoomRate`. */
+    private wheelRates: [number?, number?] = [];
     /** With the main renderer, during a gesture: the camera that it asked for in the last frame and the camera that the function made of it. Empty from a step to the next frame. */
     declare private asked?: number[][];
     /** The wait for the end of a wheel zoom, and the `idle` of the engine that came during it. */
@@ -818,7 +826,7 @@ export class Map extends CoreMap {
     /** @internal As in MapLibre GL JS, the inertia of a rotate drag that ends closer to north than bearingSnap ends at bearing 0 (#1834). */
     protected override spinBearing(bearing: number) { const b = (bearing % 360 + 540) % 360 - 180; return b !== 0 && Math.abs(b) < this.bearingSnap ? 0 : bearing; }
     protected override post(c: Command, transfer?: Transferable[]) {
-        if (c.type === 'wheel') { if (this.wheelRest) this.endWheel(1000); /* (at the limit of the zoom, the map does not move again) */ if (this.zoomSnap > 0) { c.snap = this.zoomSnap; c.from = this.zoomSnapOffset; } }
+        if (c.type === 'wheel') { c.rates = this.wheelRates; if (this.wheelRest) this.endWheel(1000); /* (at the limit of the zoom, the map does not move again) */ if (this.zoomSnap > 0) { c.snap = this.zoomSnap; c.from = this.zoomSnapOffset; } }
         // (A press ends the inertia, also when the drag of that press begins before the `moveend`.)
         if (c.type === 'stop' && !this.dragging) this.asked = undefined;
         // As in MapLibre GL JS, the inertia of a pan that ends closer to north than bearingSnap ends at bearing 0 (#1834).
@@ -883,6 +891,10 @@ export class Map extends CoreMap {
             set();
             this.once('remove', () => el.classList.remove('maplibregl-' + name));
         }
+        // The rates of the zoom gestures, which the main API does not have (#5498).
+        const rates = this.wheelRates, touch = this.touchZoomRotate as TouchZoomRotateHandler;
+        Object.assign(this.scrollZoom, {setZoomRate(rate: number) { rates[0] = rate; }, setWheelZoomRate(rate: number) { rates[1] = rate; }});
+        Object.assign(touch, {setZoomRate(rate?: number) { touch.rate = rate ?? 1; }, setZoomThreshold(levels?: number) { touch.threshold = levels ?? .1; }});
         // (`instanceof DragPanHandler` and the other classes of maplibre-compat.ts read this tag.)
         for (const k of ['dragPan', 'scrollZoom', 'doubleClickZoom', 'dragRotate', 'touchZoomRotate', 'touchPitch', 'keyboard', 'boxZoom', 'cooperativeGestures'] as const) (this[k] as {_handler?: string})._handler = k;
         if (typeof o.style === 'string') this.styleUrl = o.style;
@@ -1531,7 +1543,7 @@ export class Map extends CoreMap {
     // those wrappers work: `style._loaded` tells them that sources and layers can be added, and Maputnik reads the
     // source layers of each vector source in `tileManagers[id]._source.vectorLayerIds` (`sourceCaches` in MapLibre 5).
     /**
-     * For wrappers that read the private `style` of MapLibre GL JS: `_loaded`, `updateImage`, and `tileManagers` (also
+     * For wrappers that read the private `style` of MapLibre GL JS: `_loaded`, `on`, `updateImage`, and `tileManagers` (also
      * `sourceCaches`) with the id, type and `vectorLayerIds` of each source. Before the style has resolved, `_loaded` is
      * `false` and there are no sources, as in MapLibre GL JS. `projection.subdivisionGranularity` has the values of
      * MapLibre GL JS 6.17 for the projection of the style (#1453).
@@ -1543,7 +1555,8 @@ export class Map extends CoreMap {
         const subdivisionGranularity = globe ? {fill: g(128, 2), line: g(512, 0), tile: g(128, 32), stencil: g(128, 1), circle: 3}
             : {fill: g(0, 0), line: g(0, 0), tile: g(0, 0), stencil: g(0, 0), circle: 1};
         const tileManagers = Object.fromEntries(Object.entries(this.resolved?.sources ?? {}).map(([id, s]) => [id, {_source: {id, type: s.type, vectorLayerIds: s.layerIds}}]));
-        return {getProjection: () => this.rawStyle?.projection, _loaded: this.ready, projection: {subdivisionGranularity}, tileManagers, sourceCaches: tileManagers, updateImage: (name: string, image: Parameters<CoreMap['addImage']>[1]): void => { this.updateImage(name, image); }};
+        // (`on`: maplibre-react-components listens for the errors of the style there, which the map fires here, #5489.)
+        return {on: (type: string, listener: (e: any) => void) => this.on(type, listener), getProjection: () => this.rawStyle?.projection, _loaded: this.ready, projection: {subdivisionGranularity}, tileManagers, sourceCaches: tileManagers, updateImage: (name: string, image: Parameters<CoreMap['addImage']>[1]): void => { this.updateImage(name, image); }};
     }
     /** For wrappers that read the private `transform` of MapLibre GL JS: `center`, `zoom`, `bearing`, `pitch`, `roll`, `elevation` and `isPaddingEqual`, as a copy of the camera. */
     get transform() {
@@ -1731,7 +1744,7 @@ export class Map extends CoreMap {
     querySourceFeatures(sourceId: string, options: QuerySourceFeatureOptions = {}): GeoJSONFeature[] & PromiseLike<GeoJSONFeature[]> {
         const sets = [{layer: '', source: sourceId, sourceLayer: options.sourceLayer, filter: options.filter, radius: Infinity}], box: [number, number, number, number] = [0, 0, this.tr.width, this.tr.height];
         // (A radius without end takes each feature of the tiles under the view, whatever the layers draw.)
-        const features = (found: QueriedFeature[]): Omit<RenderedFeature, 'layer'>[] => found.map(f => ({type: 'Feature', id: f.id, geometry: f.geometry!, properties: f.properties, source: f.source, sourceLayer: f.sourceLayer || undefined,
+        const features = (found: QueriedFeature[]): Omit<RenderedFeature, 'layer'>[] => found.map(f => withJSON({type: 'Feature', id: f.id, geometry: f.geometry!, properties: f.properties, source: f.source, sourceLayer: f.sourceLayer || undefined,
             state: f.id === undefined ? {} : this.getFeatureState({source: f.source, sourceLayer: f.sourceLayer || undefined, id: f.id})}));
         const spec = this.rawStyle?.sources[sourceId], data = spec?.type === 'geojson' && this.geoData(sourceId);
         // At once: the last answer of the engine for this source and these options, in any view (see `sourceAnswers`).
@@ -1757,6 +1770,19 @@ export class Map extends CoreMap {
         all.catch(() => {}); // (MapLibre's query is synchronous: a result that nobody awaits rejects nothing on the page, also after `remove()`.)
         Object.defineProperty(result, 'then', {value: (done?: (v: Omit<RenderedFeature, 'layer'>[]) => unknown, failed?: (e: unknown) => unknown) => { awaited = true; return all.then(done, failed); }});
         return result as unknown[] as GeoJSONFeature[] & PromiseLike<GeoJSONFeature[]>;
+    }
+
+    /** The features of a query with what those of MapLibre GL JS have too: `toJSON()`, and `paint` and `layout` in each layer (#5493). */
+    protected override rendered(...args: Parameters<CoreMap['rendered']>) {
+        const r = super.rendered(...args);
+        return {...r, features: (found: Parameters<typeof r.features>[0]) => {
+            const layers = new globalThis.Map<unknown, RenderedFeature['layer']>();
+            return r.features(found).map(f => {
+                let layer = layers.get(f.layer);
+                if (!layer) layers.set(f.layer, layer = {...f.layer, paint: f.layer.paint ?? {}, layout: f.layer.layout ?? {}});
+                return withJSON({...f, layer});
+            });
+        }};
     }
 
     protected override styleChanged() {

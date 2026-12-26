@@ -179,7 +179,7 @@ adds.
 | `resetNorthPitch` | `(o?: (AnimationOptions & PreloadOption) \| undefined, eventData?: EventData \| undefined) => Map` | Turns the map to bearing 0 and pitch 0 with an animation of 1000 ms unless `o` sets `duration`, as in MapLibre GL JS. |
 | `resize` | `(eventData?: EventData \| undefined) => Map` | Reads the size of the container again and resizes the map to it. |
 | `rotateTo` | `(bearing: number, o?: (AnimationOptions & PreloadOption) \| undefined, eventData?: EventData \| undefined) => Map` | Changes the bearing in degrees with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
-| `scrollZoom` (read only) | `InteractionHandler` | The scroll wheel and the trackpad zoom the map. |
+| `scrollZoom` (read only) | `ScrollZoomHandler` | The scroll wheel and the trackpad zoom the map. |
 | `setAnisotropicFilterPitch` | `(pitch?: number \| null \| undefined) => Map` | Sets the pitch in degrees above which the far part of a raster map is sharper. |
 | `setBearing` | `(bearing: number, eventData?: EventData \| undefined) => Map` | Sets the bearing in degrees without an animation, as in MapLibre GL JS. |
 | `setCenter` | `(center: LngLatLike, eventData?: EventData \| undefined) => Map` | Moves the map center to a position without an animation, as in MapLibre GL JS. |
@@ -225,7 +225,7 @@ adds.
 | `showTileBoundaries` | `boolean` | Draws a red line around each tile, to debug a source. |
 | `snapToNorth` | `(o?: (AnimationOptions & PreloadOption) \| undefined, eventData?: EventData \| undefined) => Map` | Turns the map to bearing 0 when the bearing is less than the option `bearingSnap` (7 degrees by default) from north, as in MapLibre GL JS. |
 | `stop` | `() => Map` | Stops a running movement and the current gesture. |
-| `style` (read only) | `object` | For wrappers that read the private `style` of MapLibre GL JS: `_loaded`, `updateImage`, and `tileManagers` (also `sourceCaches`) with the id, type and `vectorLayerIds` of each source. |
+| `style` (read only) | `object` | For wrappers that read the private `style` of MapLibre GL JS: `_loaded`, `on`, `updateImage`, and `tileManagers` (also `sourceCaches`) with the id, type and `vectorLayerIds` of each source. |
 | `touchPitch` (read only) | `InteractionHandler` | A drag up or down with two fingers tilts the map. |
 | `touchZoomRotate` (read only) | `TouchZoomRotateHandler` | A pinch with two fingers zooms and turns the map. |
 | `transform` (read only) | `object` | For wrappers that read the private `transform` of MapLibre GL JS: `center`, `zoom`, `bearing`, `pitch`, `roll`, `elevation` and `isPaddingEqual`, as a copy of the camera. |
