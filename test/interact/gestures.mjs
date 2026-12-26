@@ -463,12 +463,12 @@ export default async function gestures({page, mode}) {
             const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 6, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}}), out = {}, wait = t => new Promise(r => setTimeout(r, t));
             await new Promise(r => m.once('idle', r));
             const canvas = m.getCanvas(), down = new Map();
-            // (MapLibre GL JS listens to touch events, and this library to pointer events.)
+            // (MapLibre GL JS listens to touch events, and this library to pointer events. Firefox and WebKit on a desktop have no constructor of Touch, so the touches are plain objects.)
             const touch = (type, points) => {
                 if (lib === 'ml') {
-                    const list = points.map(([x, y], i) => new Touch({identifier: i, target: canvas, clientX: x, clientY: y}));
+                    const list = points.map(([x, y], i) => ({identifier: i, target: canvas, clientX: x, clientY: y}));
                     const all = type === 'touchend' ? [] : list;
-                    canvas.dispatchEvent(new TouchEvent(type, {touches: all, targetTouches: all, changedTouches: list, bubbles: true, cancelable: true}));
+                    canvas.dispatchEvent(Object.assign(new Event(type, {bubbles: true, cancelable: true}), {touches: all, targetTouches: all, changedTouches: list}));
                 } else points.forEach(([x, y], i) => canvas.dispatchEvent(new PointerEvent({touchstart: 'pointerdown', touchmove: 'pointermove', touchend: 'pointerup'}[type], {pointerId: 20 + i, pointerType: 'touch', isPrimary: !i, clientX: x, clientY: y, button: 0, bubbles: true, cancelable: true})));
             };
             const wheel = deltaY => canvas.dispatchEvent(new WheelEvent('wheel', {deltaY, clientX: 300, clientY: 200, bubbles: true, cancelable: true}));
