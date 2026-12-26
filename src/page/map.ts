@@ -915,10 +915,8 @@ export class Map {
      * image of the same name that the page has given and that still loads replaces the one given here when it is loaded.
      */
     private imagesAgain() {
-        const slots = new Set(this.templates.keys());
         this.templates.clear(); // (given as new; #882)
-        // (A template that the page has replaced by an image that still loads is not given.)
-        return Promise.all([...this.imageInputs].filter(([name, [source]]) => slots.has(name) || !(isSVG(source) && templateSlots(source).length)).map(([name, input]) => {
+        return Promise.all([...this.imageInputs].map(([name, input]) => {
             const put = this.putImage(name, input[0], input[1], undefined, undefined, input);
             this.givenAgain.set(name, put);
             return put.catch(error => {
@@ -3063,7 +3061,6 @@ export class Map {
                 this.sendTemplates(name, String(before?.slots) !== String(slots));
                 return this;
             }
-            if (this.templates.delete(name)) this.sendTemplates(name, true);
         }
         if (typeof source === 'string') {
             const img = new Image();
@@ -3151,6 +3148,8 @@ export class Map {
         if (added) { this.imageNames.add(name); this.imageInputs.set(name, [source, options]); }
         this.post({type: 'image', name, w, h, width, height, data, stretchX: options.stretchX?.map(r => scale(r) as [number, number]), stretchY: options.stretchY?.map(r => scale(r) as [number, number]),
             content: scale(options.content) as [number, number, number, number] | undefined, textFitWidth: options.textFitWidth, textFitHeight: options.textFitHeight, sdf: options.sdf, update, fromRender: this.fromRender || undefined}, [data.buffer]);
+        // (The icons of a template stay until the image that replaces it is here. It goes first: tiles that are built before it have no icon, #5532.)
+        if (added && this.templates.delete(name)) this.sendTemplates(name, true);
         return this;
     }
     /** Removes an image that `addImage` added. */

@@ -598,6 +598,22 @@ for (const renderer of renderers) {
         }).catch(e => [String(e)]);
         check(`[${renderer}] toBlob() in the task that changes an SVG image has the new image, in each of 10 runs (#5570)`, sameTask.length === 0, JSON.stringify(sameTask));
 
+        // #5532: the icons of a template stay until the image that replaces it has loaded. (`seen`: the colors of the frames until `idle`.)
+        const templateToURL = await page.evaluate(async () => {
+            const t = window.t, m = await t.iconMap(t.svgIcon('{{c}}')), seen = [];
+            try {
+                const first = await m.now();
+                m.h.patch({images: {pin: '/late-image?ms=600&c=%23ff00ff'}});
+                let idle = false;
+                const done = t.idle(m.h, 25000).then(() => { idle = true; });
+                while (!idle) { const c = await m.now(); if (c !== seen.at(-1)) seen.push(c); await new Promise(r => { requestAnimationFrame(r); setTimeout(r, 200); }); }
+                await done;
+                return {first, seen, last: await m.shot()};
+            } finally { m.end(); }
+        }).catch(e => ({error: String(e)}));
+        check(`[${renderer}] a template that is changed to a URL shows its icons until the new image is there (#5532)`,
+            templateToURL.first === '#0000ff' && templateToURL.seen[0] === '#0000ff' && templateToURL.seen.every(c => c === '#0000ff' || c === '#ff00ff') && templateToURL.last === '#ff00ff', JSON.stringify(templateToURL));
+
         // 1b2. A map in a `display: none` container fires `load` and `idle`, as in MapLibre GL JS, and `display: block`
         // later draws it and fires `idle` again (#964).
         const hidden = await page.evaluate(async renderer => {
