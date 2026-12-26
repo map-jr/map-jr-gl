@@ -161,19 +161,19 @@ After you change a feature, do these steps:
 <!-- compatibility:start -->
 These figures are written by `pnpm status`. They compare the entry `@map-jr/map-jr-gl/maplibre-compat` with MapLibre GL JS 6.23.1. The file [status.json](status.json) has the same figures.
 
-Unit tests: 2017 pass and 0 fail.
+Unit tests: 2088 pass and 0 fail.
 
 | Area | Map Jr. GL | MapLibre GL JS | Map Jr. GL / MapLibre GL JS | Details |
 |---|---:|---:|---:|---|
 | MapLibre expression tests | 582 of 583 | 582 of 583 | 100.0% | [Tests against MapLibre GL JS](#tests-against-maplibre-gl-js) |
 | Methods of the MapLibre `Map` class | 141 of 141 | — | 100.0% | [Map methods](reference/maplibre-compat.md#map) |
 | Properties of the MapLibre style specification | 245 of 256 | 244 of 256 | 99.2%, 4 more than MapLibre GL JS | [Tests against MapLibre GL JS](#tests-against-maplibre-gl-js) |
-| MapLibre plugins, run in a browser | 27 of 29 | — | 93.1% | [Plugins that were run](ecosystem.md#plugins-that-were-run) |
-| Plugins and frameworks, read from npm | 65 of 69 | — | 94.2% | [Each package](ecosystem.md#each-package) |
-| Example pages of the MapLibre documentation | 139 of 142 | — | 97.9% | [Example pages](ecosystem.md#the-example-pages-of-maplibre-gl-js) |
-| MapLibre render tests, the same | 1797 of 1871 | 1871 of 1871 | 96.0% | [Render tests](#render-tests) |
-| MapLibre render tests, the same or near | 1859 of 1871 | 1871 of 1871 | 99.4% | [Render tests](#render-tests) |
-| Server render compared with the map | 1090 of 1315 | — | 82.9% | [Server render compared with the map](reference/server.md#server-render-compared-with-the-map) |
+| MapLibre plugins, run in a browser | 28 of 30 | — | 93.3% | [Plugins that were run](ecosystem.md#plugins-that-were-run) |
+| Plugins and frameworks, read from npm | 67 of 68 | — | 98.5% | [Each package](ecosystem.md#each-package) |
+| Example pages of the MapLibre documentation | 136 of 142 | — | 95.8% | [Example pages](ecosystem.md#the-example-pages-of-maplibre-gl-js) |
+| MapLibre render tests, the same | 1809 of 1871 | 1871 of 1871 | 96.7% | [Render tests](#render-tests) |
+| MapLibre render tests, the same or near | 1865 of 1871 | 1871 of 1871 | 99.7% | [Render tests](#render-tests) |
+| Server render compared with the map | 1094 of 1315 | — | 83.2% | [Server render compared with the map](reference/server.md#server-render-compared-with-the-map) |
 
 The column "Map Jr. GL / MapLibre GL JS" is the part of the items that MapLibre GL JS passes that this library also passes, and the text "N more" counts the items that this library passes and MapLibre GL JS does not. Where MapLibre GL JS has no figure, the list is measured against MapLibre GL JS already, and the column shows the share of all items. The scripts compute each figure; the style specification count follows `sdk-support` of the specification, with the exceptions that `test/conformance/spec.mjs` lists.
 
