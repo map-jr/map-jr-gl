@@ -350,6 +350,28 @@ export default async function besideMapLibre({page, mode}) {
         check(`[${mode}] maplibre-compat: setMaxZoom() and setMinZoom() during an animation limit its end (#5321)`, same(r, r.maplibre.join() === '5,5,3'), JSON.stringify(r));
     }
 
+    // #5321: a place that an animation keeps under its pixel stays there when a new largest zoom ends it early.
+    {
+        const r = await beside(page, mode, async ({ready, wait}) => {
+            const m = await ready();
+            m.setMaxZoom(null); m.jumpTo({center: [0, 0], zoom: 4});
+            const at = m.project([15, 10]), end = new Promise(r => m.once('moveend', r));
+            m.zoomTo(9, {around: [15, 10], duration: 600}); await wait(80); m.setMaxZoom(6); await end;
+            const p = m.project([15, 10]);
+            return [m.getZoom(), Math.round(p.x - at.x), Math.round(p.y - at.y)];
+        });
+        check(`[${mode}] maplibre-compat: setMaxZoom() during a zoom around a place keeps the place under its pixel (#5321)`, same(r, r.maplibre.join() === '6,0,0'), JSON.stringify(r));
+    }
+    // #5321: `padding: null` of fitBounds() is no padding.
+    {
+        const r = await beside(page, mode, async ({ready}) => {
+            const m = await ready();
+            m.setMaxZoom(null); m.fitBounds([[-10, -10], [10, 10]], {padding: null, animate: false});
+            return [+m.getZoom().toFixed(3), +m.getCenter().lng.toFixed(3)];
+        });
+        check(`[${mode}] maplibre-compat: fitBounds() with padding: null fits with no padding (#5321)`, same(r, r.maplibre[0] > 0), JSON.stringify(r));
+    }
+
     // #5321: in the first end event of an animation, no axis moves any more.
     {
         const r = await beside(page, mode, async ({ready}) => {
