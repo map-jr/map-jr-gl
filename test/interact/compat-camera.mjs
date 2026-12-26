@@ -1229,10 +1229,14 @@ export default async function compatCamera({page, mode}) {
                 const m = new Map({container: el, renderer, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4, attributionControl: false}), log = [];
                 await new Promise(r => m.once('load', r));
                 for (const t of ['movestart', 'moveend']) m.on(t, () => log.push(t));
-                const frame = () => new Promise(r => requestAnimationFrame(r)), out = [];
+                // The inertia follows from the times of the moves, and the frames of a runner can be 3 ms or 60 ms apart. So
+                // `performance.now()` of the page goes on by 16 ms in each frame of the gesture, and the zoom at the end is known.
+                const now = performance.now;
+                let clock;
+                const frame = async () => { await new Promise(r => requestAnimationFrame(r)); clock += 16; }, out = [];
                 const send = (type, y) => m.getCanvas().dispatchEvent(new PointerEvent(type, {pointerId: 81, pointerType: 'touch', clientX: 150, clientY: y, bubbles: true, cancelable: true}));
                 for (const [snap, dy, stop] of [[0, 64], [0, -64], [0, 64, true], [1, 64], [1, -64], [1, 64, true]]) {
-                    // (A loaded machine can release so late that the drag has no inertia, or the test sees no movement: it runs again.)
+                    // (The test can miss the movement on a loaded machine: it runs again.)
                     let flung;
                     for (let i = 0; i < 6 && !flung; i++) {
                         m.setZoomSnap(0); m.jumpTo({zoom: 4, center: [10, 45]}); m.setZoomSnap(snap);
@@ -1240,10 +1244,13 @@ export default async function compatCamera({page, mode}) {
                         log.length = 0;
                         const easeTo = m.easeTo, end = new Promise(r => m.once('moveend', r));
                         m.easeTo = function (o, data) { flung ||= !!o.zoomBy; return easeTo.call(this, o, data); };
+                        clock = performance.now(); performance.now = () => clock;
                         send('pointerdown', 150); send('pointerup', 150); send('pointerdown', 150);
                         for (let i = 1; i <= 8; i++) { await frame(); send('pointermove', 150 + dy * i / 8); }
-                        if (stop) await new Promise(r => setTimeout(r, 500));
+                        if (stop) { await frame(); clock += 500; }
                         send('pointerup', 150 + dy);
+                        await frame(); await frame();
+                        performance.now = now;
                         await Promise.race([end, new Promise(r => setTimeout(r, 5000))]);
                         await frame(); await frame();
                         m.easeTo = easeTo;
@@ -1255,8 +1262,10 @@ export default async function compatCamera({page, mode}) {
                 return out;
             }, renderer);
             const [fast, up, stop, snap, snapUp, snapStop] = r.map(x => x.zoom), near = (a, b) => Math.abs(a - b) < 1e-6;
+            // (The last 48 ms zoom by 3 / 16 levels: `zoomInertia` of src/geo/geo.ts, as `HandlerInertia` of MapLibre GL JS.)
+            const glide = (3 / 16 * 300 / 48) ** 2 / 12;
             check(`[${renderer}] maplibre-compat: a tap and drag ends with inertia, on a step of zoomSnap, and with one movestart and one moveend, as in MapLibre GL JS (#5286)`,
-                fast > 4.5 && fast < 4.8 && up < 3.5 && up > 3.2 && near(stop, 4.5) && near(snap, 5) && near(snapUp, 3) && near(snapStop, 4.5)
+                near(fast, 4.5 + glide) && near(up, 3.5 - glide) && near(stop, 4.5) && near(snap, 5) && near(snapUp, 3) && near(snapStop, 4.5)
                 && r.every((x, i) => x.flung === (i % 3 !== 2) && x.log === 'movestart,moveend'), JSON.stringify(r));
         }
         // #5321: a tap and drag zooms around the center of the map, starts up to 500 ms after the tap, and pans with `touchZoomRotate`
