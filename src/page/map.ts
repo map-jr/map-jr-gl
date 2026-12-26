@@ -109,6 +109,24 @@ export interface MapOptions extends CameraOptions, LoadOptions {
     nonce?: string;
 }
 
+/** `pixelRatio`: a number above 0, or none with a warning. */
+function ratioOf(ratio: number | null | undefined) {
+    if (typeof ratio == 'number' && ratio > 0 && ratio < Infinity) return ratio;
+    if (__DEV__ && ratio != null) console.warn(`[map-jr-gl] E1621 The option pixelRatio is ${ratio}. Give a number above 0, or leave it out to follow devicePixelRatio.`);
+}
+/** The largest area of a canvas in Safari on iOS is 8192 × 8192 pixels (`maxCanvasArea` of WebKit). A bit less, because each side is rounded. */
+const MAX_AREA = 8190 ** 2;
+let side = 0;
+/** The longest side of a canvas on this device, from a context that exists only for this question. */
+function maxSide() {
+    if (!side) {
+        const gl = document.createElement('canvas').getContext('webgl2');
+        side = gl ? Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), gl.getParameter(gl.MAX_RENDERBUFFER_SIZE)) : Infinity;
+        gl?.getExtension('WEBGL_lose_context')?.loseContext();
+    }
+    return side;
+}
+
 /** `scaleFactor` (#4105): a number above 0, or 1 with a warning. */
 function scaleOf(scale: number | undefined) {
     if (scale === undefined || scale > 0 && scale < Infinity) return scale ?? 1;
@@ -516,9 +534,7 @@ export class Map {
         this.tr.minZoom = options.minZoom ?? -2;
         this.tr.maxZoom = options.maxZoom ?? 22;
         this.tr.worldCopies = !!(options.renderWorldCopies ?? true);
-        const ratio = options.pixelRatio;
-        if (ratio! > 0 && ratio! < Infinity) this.pixelRatio = ratio;
-        else if (ratio !== undefined && __DEV__) console.warn(`[map-jr-gl] E1621 The option pixelRatio is ${ratio}. Give a number above 0, or leave it out to follow devicePixelRatio.`);
+        this.pixelRatio = ratioOf(options.pixelRatio);
         this.measure();
         this.canvas.width = Math.round(this.tr.width * this.dpr);
         this.canvas.height = Math.round(this.tr.height * this.dpr);
@@ -576,7 +592,35 @@ export class Map {
 
     private pixelRatio?: number;
     /** Sets the number of canvas pixels for each CSS pixel. Without a value, the map follows the screen again. */
-    setPixelRatio(ratio?: number | null) { this.pixelRatio = ratio ?? undefined; return this.resize(); }
+    setPixelRatio(ratio?: number | null) {
+        const before = this.dpr;
+        this.pixelRatio = ratioOf(ratio);
+        this.resize();
+        // (An SVG is drawn for the ratio of the canvas, so it is drawn again: enlarged from 1 to 3 it would be blurred, #5511.)
+        if (before !== this.dpr) for (const [name, input] of this.imageInputs) {
+            const template = this.templates.get(name);
+            if (template) { template.count = 0; this.sendTemplates(name, false); } // (the engine asks for its variants again)
+            else if (isSVG(input[0])) this.putImage(name, input[0], input[1], undefined, true, input).catch(() => {}); // (its error came with the first drawing)
+        }
+        return this;
+    }
+    /** The ratio whose canvas was larger than the device allows: it warns once. */
+    private tooLarge?: number;
+    /**
+     * `ratio`, or the largest one below it whose canvas the device can draw. A browser cuts each side of a larger canvas
+     * alone, so the map would be distorted, and Safari on iOS draws nothing above its area.
+     */
+    private fitRatio(ratio: number, width: number, height: number) {
+        const long = Math.max(width, height);
+        if (long * ratio <= 4096) return ratio; // (every device with WebGL 2 in use has this side; the limit needs a context)
+        const most = Math.min(ratio, maxSide() / long, Math.sqrt(MAX_AREA / (width * height)));
+        if (most < ratio && this.tooLarge !== ratio) {
+            this.tooLarge = ratio;
+            const w = Math.round(width * ratio), h = Math.round(height * ratio), largest = Math.floor(most * 100) / 100;
+            console.warn(`[map-jr-gl] E5511 pixelRatio ${ratio}: a canvas of ${w} × ${h} pixels is larger than this device can draw, so the map uses ${largest}. Pass a smaller pixelRatio, or make the container smaller.`);
+        }
+        return most;
+    }
     private measure() {
         // The layout size, as MapLibre reads it: a bounding box would include the CSS transforms of the ancestors.
         const r = {width: this.container.clientWidth, height: this.container.clientHeight};
@@ -585,7 +629,7 @@ export class Map {
         // Space for the browser's bars at the top and bottom of the screen is only for a map that fills the screen. On a
         // map in a page, that space changes while the page scrolls (Safari hides its toolbar), and the controls would move.
         this.container.classList.toggle('map-jr-fills', r.height >= globalThis.innerHeight - 1 && document.documentElement.scrollHeight <= globalThis.innerHeight + 1);
-        this.dpr = this.pixelRatio ?? Math.min(globalThis.devicePixelRatio || 1, 3);
+        this.dpr = this.pixelRatio ? this.fitRatio(this.pixelRatio, r.width, r.height) : Math.min(globalThis.devicePixelRatio || 1, 3);
         Object.assign(this.canvas.style, {width: this.dpr * 100 + '%', height: this.dpr * 100 + '%', transform: `scale(${1 / this.dpr})`});
     }
 
