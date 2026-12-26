@@ -527,6 +527,59 @@ for (const renderer of renderers) {
         check(`[${renderer}] a changed image shows the old one until the new one is there, and once('idle') waits for it (#5520)`,
             swapped.first === '#0000ff' && swapped.reading === '#0000ff' && swapped.idle === true && swapped.after === '#ff00ff' && swapped.failed === '#ffffff' && swapped.errors === 1, JSON.stringify(swapped));
 
+        // For the checks of changed images below: t.iconMap() makes a map with the icon `pin` in the middle. `now()` gives the color there without
+        // a wait for `idle`, which toBlob() has. `/late-image` answers with an SVG of the color `c` after `ms`.
+        await page.evaluate(renderer => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), fetched = window.fetch;
+            t.svgIcon = color => `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><rect width="60" height="60" fill="${color}"/></svg>`;
+            t.iconMap = async (pin, late = {}) => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px;z-index:100'}));
+                late.answers = 0;
+                window.fetch = async function (url, ...rest) {
+                    const u = new URL(url?.url ?? url, location.href);
+                    if (u.pathname !== '/late-image') return fetched.call(this, url, ...rest);
+                    await wait(+u.searchParams.get('ms'));
+                    late.answers++;
+                    return new Response(t.svgIcon(u.searchParams.get('c')), {headers: {'content-type': 'image/svg+xml'}});
+                };
+                const h = t.lib.createMap(el, {style: {version: 8, sources: {}, state: {bg: {default: '#ffffff'}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': ['global-state', 'bg']}}]}, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false,
+                    data: {pin: {type: 'Feature', properties: {c: '#0000ff'}, geometry: {type: 'Point', coordinates: [0, 0]}}}, images: {pin}, layers: [{id: 'pin', type: 'symbol', source: 'pin', layout: {'icon-image': 'pin', 'icon-allow-overlap': true}}]});
+                const color = from => {
+                    const c = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
+                    c.canvas.width = from.width; c.canvas.height = from.height; c.drawImage(from, 0, 0);
+                    return '#' + [...c.getImageData(from.width >> 1, from.height >> 1, 1, 1).data.slice(0, 3)].map(v => v.toString(16).padStart(2, '0')).join('');
+                };
+                // (The main thread clears its drawing buffer after a frame, so the color is read in the `render` event there.)
+                const now = () => h.state.get().renderer === 'worker' ? color(el.querySelector('canvas')) : new Promise(r => { const off = h.listen('render', () => { off(); r(color(el.querySelector('canvas'))); }); h._map.triggerRepaint(); });
+                const shot = async () => color(await createImageBitmap(await h.toBlob()));
+                await t.idle(h); await shot(); await t.idle(h);
+                return {h, now, shot, late, wait, end: () => { window.fetch = fetched; h.destroy(); el.remove(); }};
+            };
+        }, renderer);
+
+        // #5531: `idle` waits for a changed image that is given by URL, also when it changes again while it loads. (The change of the
+        // background makes the engine draw, which brought an `idle` with the old image.) The map is destroyed while an image loads.
+        const byURL = await page.evaluate(async () => {
+            const t = window.t, m = await t.iconMap(t.svgIcon('#0000ff')), errors = [], failed = e => errors.push(String(e.reason ?? e.message));
+            addEventListener('unhandledrejection', failed); addEventListener('error', failed);
+            const idle = () => t.idle(m.h, 25000).then(async () => [m.late.answers, await m.now()]);
+            try {
+                const out = {};
+                m.h.patch({images: {pin: '/late-image?ms=600&c=%23ff00ff'}, globalState: {bg: '#ffff00'}});
+                out.changed = await idle();
+                m.h.patch({images: {pin: '/late-image?ms=300&c=%2300ff00'}, globalState: {bg: '#ffffff'}});
+                await m.wait(50);
+                m.h.patch({images: {pin: '/late-image?ms=900&c=%23ff0000'}});
+                out.twice = await idle();
+                m.h.patch({images: {pin: '/late-image?ms=100&c=%2300ff00'}});
+                m.end();
+                await m.wait(300);
+                return {...out, errors};
+            } finally { m.end(); removeEventListener('unhandledrejection', failed); removeEventListener('error', failed); }
+        }).catch(e => ({error: String(e)}));
+        check(`[${renderer}] idle waits for a changed image that is given by URL, and for the last one of two (#5531)`,
+            JSON.stringify(byURL) === '{"changed":[1,"#ff00ff"],"twice":[3,"#ff0000"],"errors":[]}', JSON.stringify(byURL));
+
         // 1b2. A map in a `display: none` container fires `load` and `idle`, as in MapLibre GL JS, and `display: block`
         // later draws it and fires `idle` again (#964).
         const hidden = await page.evaluate(async renderer => {
