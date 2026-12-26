@@ -148,7 +148,12 @@ const HEBREW_POINT = /^[\u0591-\u05BD\u05BF\u05C1\u05C2\u05C4\u05C5\u05C7]/;
 // The characters that take 1 em: ideographs, kana, Hangul, fullwidth forms and the vertical forms of CJK punctuation (U+FE10
 // to U+FE1F, U+FE30 to U+FE4F), which vertical text puts in place of the horizontal ones (#3463).
 const IDEOGRAPH = /[\uFE10-\uFE1F\uFE30-\uFE4F⺀-鿿가-힯豈-﫿＀-￯]/;
-const segmenter = typeof Intl !== 'undefined' && (Intl as any).Segmenter ? new (Intl as any).Segmenter(undefined, {granularity: 'grapheme'}) : null;
+/**
+ * The segmenter of the browser for graphemes or words, or null without one. It is made at its first use: the first one loads
+ * the data of the browser for it (about 9 ms), and most text needs none (see `JOINS` and `WORDLESS`).
+ */
+const segmenter = (granularity: 'grapheme' | 'word') => segmenters[granularity] ??= typeof Intl !== 'undefined' && (Intl as any).Segmenter ? new (Intl as any).Segmenter(undefined, {granularity}) : null;
+const segmenters: Record<string, any> = {};
 
 // A character that can join the one before or after it in a grapheme: CR (with LF), marks (Extend, SpacingMark), format
 // characters (ZWJ, ZWNJ, Prepend), the Thai and Lao SARA AM, halfwidth voiced marks, Hangul jamo, and every character
@@ -157,9 +162,10 @@ const JOINS = /[\r\p{M}\p{Cf}\p{Cs}\p{Cn}\u0D4E\u0E33\u0EB3\uFF9E\uFF9F\u1100-\u
 // The clusters of the segmenter, joined after a stacker (Myanmar, Khmer, ...) and before a spacing mark, as MapLibre GL JS
 // joins them (`canCombineGraphemes`, MIT): its letter spacing goes after each of these clusters (#4379).
 export function graphemes(s: string): string[] {
-    if (!segmenter || !JOINS.test(s)) return Array.from(s);
+    const by = JOINS.test(s) && segmenter('grapheme');
+    if (!by) return Array.from(s);
     const out: string[] = [];
-    for (const {segment: g} of segmenter.segment(s)) if (out.length && (/[\u1039\u17D2\u1A60\u1BAB\u200D\uAAF6]$/.test(out[out.length - 1]) || /^\p{Mc}/u.test(g))) out[out.length - 1] += g; else out.push(g);
+    for (const {segment: g} of by.segment(s)) if (out.length && (/[\u1039\u17D2\u1A60\u1BAB\u200D\uAAF6]$/.test(out[out.length - 1]) || /^\p{Mc}/u.test(g))) out[out.length - 1] += g; else out.push(g);
     return out;
 }
 
@@ -181,12 +187,11 @@ export const RTL = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/, RLM = '\u200F', 
 // words of a script that is written without spaces (Thai, Lao, Khmer, Burmese, ...), where the browser finds the words.
 const BREAK_AFTER = /[\s\-/&+)\u00AD\u00B7\u200B\u2010\u2013\u2027\uE100-\uE7FF]/, IDEO_BREAK = /[\u02EA\u02EB\u2E80-\u2FDF\u2FF0-\u303F\u3041-\u3096\u309D-\u309F\u30A1-\u30FA\u30FD-\u30FF\u3105-\u312F\u31A0-\u4DBF\u4E00-\uA48C\uA490-\uA4C6\uF900-\uFA6D\uFA70-\uFAD9\uFE10-\uFE1F\uFE30-\uFE4F\uFF00-\uFFEF]|\uD81B[\uDFE0-\uDFFF]|[\uD81C-\uD822\uD840-\uD868\uD86A-\uD86D\uD86F-\uD872\uD874-\uD879\uD880-\uD883\uD885-\uD88C][\uDC00-\uDFFF]|\uD823[\uDC00-\uDCD5\uDCFF-\uDD1E\uDD80-\uDDF2]|\uD82B[\uDFF0-\uDFFF]|\uD82C[\uDC00-\uDEFB]|\uD83C[\uDE00-\uDEFF]|\uD869[\uDC00-\uDEDF\uDF00-\uDFFF]|\uD86E[\uDC00-\uDC1D\uDC20-\uDFFF]|\uD873[\uDC00-\uDEAD\uDEB0-\uDFFF]|\uD87A[\uDC00-\uDFE0\uDFF0-\uDFFF]|\uD87B[\uDC00-\uDE5D]|\uD87E[\uDC00-\uDE1D]|\uD884[\uDC00-\uDF4A\uDF50-\uDFFF]|\uD88D[\uDC00-\uDC79]/;
 const WORDLESS = /[\u0E01-\u0E3A\u0E40-\u0E4E\u0E81-\u0EDF\u0F00-\u0FD4\u1000-\u109F\u1780-\u17DD\u1950-\u19DF\u1A20-\u1AAD\u1B00-\u1B7F\uA980-\uA9FE\uAA60-\uAADF]/;
-const wordSegmenter = segmenter && new (Intl as any).Segmenter(undefined, {granularity: 'word'});
 /** Splits a paragraph into the units between which a line can break. A style character stays with the character after it. */
 function splitWords(para: string): string[] {
     const isStyle = (k: number) => para.charCodeAt(k) >= 0xE800 && para.charCodeAt(k) <= 0xEFFF;
     const plain = para.replace(STYLE_CHARS, '');
-    const bounds: Set<number> | null = wordSegmenter && WORDLESS.test(plain) ? new Set(Array.from(wordSegmenter.segment(plain), (x: any) => x.index as number)) : null;
+    const by = WORDLESS.test(plain) && segmenter('word'), bounds: Set<number> | null = by ? new Set(Array.from(by.segment(plain), (x: any) => x.index as number)) : null;
     const words: string[] = [];
     let from = 0, prev = '', p = -1;
     for (let k = 0; k < para.length; k++) {
