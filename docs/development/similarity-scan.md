@@ -13,6 +13,9 @@ check that it contains no code of those projects without the notice that their l
 | kdbush | 4.1.0 | ISC | `npm pack kdbush@4.1.0`, file `index.js` (supercluster uses it) |
 | maplibre-contour | 0.2.0 | BSD-3-Clause | `npm pack maplibre-contour@0.2.0`, folder `src` (test files removed) and `dist/index.mjs` |
 | geojson-vt | 5.0.4 | ISC | `npm pack geojson-vt@5.0.4`, folder `src` (`ACKNOWLEDGEMENTS.md` names it) |
+| polylabel | 2.1.0 | ISC | `npm pack polylabel@2.1.0`, file `polylabel.js` |
+| tinyqueue | 3.0.0 | ISC | `npm pack tinyqueue@3.0.0`, file `index.js` |
+| MapLibre style specification | 27.7.0 | ISC | `src` of `@maplibre/maplibre-gl-style-spec` in `node_modules` (test files removed), and `dist/index.d.ts` renamed to `.ts` for the types |
 | Draft maplibre/maplibre-gl-js#9213 (roof shapes) | head `d983107d` | BSD-3-Clause | The files `src/**/*.ts` and `*.glsl` that the pull request adds or changes, without tests and benchmarks, from `gh api repos/etnav/maplibre-gl-js/contents/<file>?ref=<head>` |
 
 earcut is not compared, because the built files contain it as a library with its notice in `THIRD-PARTY-LICENSES.md`.
@@ -26,7 +29,7 @@ Copy the trees into one empty folder outside the repository, so that the paths i
 mkdir scan && cd scan
 cp -r ../map-jr-gl/src ours
 cp -r ../map-jr-gl/node_modules/maplibre-gl/src ml && find ml -name '*.test.ts' -delete
-mkdir oth && for p in supercluster@9.1.0 kdbush@4.1.0 maplibre-contour@0.2.0 geojson-vt@5.0.4; do npm pack -q $p; done
+mkdir oth && for p in supercluster@9.1.0 kdbush@4.1.0 maplibre-contour@0.2.0 geojson-vt@5.0.4 polylabel@2.1.0 tinyqueue@3.0.0; do npm pack -q $p; done
 # unpack each .tgz and copy the files named in the table above into oth/
 ```
 
@@ -59,6 +62,44 @@ them. The table has the version that the last scan used, and the scan for a rele
 project and changes the table. The version of MapLibre GL JS is the one in `package.json` (`maplibre-gl`), which is the
 version that `test/conformance` and the docs compare with. When a project of `ACKNOWLEDGEMENTS.md` is not in the table,
 add it.
+
+## Result of 2026-12-26
+
+The scan ran for the release 0.18.0 on the release branch, whose `src/` is that of the commit `af9a423f`, with 48,262
+lines of TypeScript in `src/` and 78,913 lines in the source of MapLibre GL JS 6.23.1 (test files and `.d.ts` files left
+out). The other projects were supercluster 9.1.0, kdbush 4.1.0, maplibre-contour 0.2.0 and geojson-vt 5.0.4, each the
+latest version. New in the table are polylabel 2.1.0, tinyqueue 3.0.0 and the MapLibre style specification 27.7.0. The
+draft maplibre/maplibre-gl-js#9213 was not compared, because the session that ran the scan could not read that repository
+on GitHub.
+
+- **jscpd** (25 tokens) found 12 clones between `src/` and MapLibre GL JS and the first four other projects. They are
+  declarations of types and options, `AJAXError`, the constructor of `LngLat` and the WebGL calls of a texture. The
+  longest has 94 tokens (`compat-types.ts:510-527`, the `StyleImageInterface` type).
+- **`scripts/similarity-scan.mjs`** found 143 runs of at least 40 tokens against the same projects. The longest run has
+  157 tokens (`NEUTRAL`, `src/labels/vertical.ts:7`, acknowledged). `IDEO_BREAK` now has a run of 83 tokens, because its
+  table is shorter. The same scan of `v0.17.0` was compared with this one, and the runs that are new or have another
+  length are these:
+
+| Tokens | Map Jr. GL | Other project | Decision |
+|---|---|---|---|
+| 83, 46, 43 | `src/labels/text.ts:190`, `:230-231` | MapLibre `util/unicode_properties.g.ts` | `IDEO_BREAK` is acknowledged. The other two are the bidirectional classes from the Unicode data, also acknowledged. |
+| 45 | `src/compat/custom-layers.ts:145-147` (`tileRelative`) | MapLibre `camera/vertical_perspective_camera_math.ts:95-98` | Close translation of `getTileRelativeMatrix`. `ACKNOWLEDGEMENTS.md` names it, and the notice is in `THIRD-PARTY-LICENSES.md`. |
+| 45 | `src/compat/compat-map.ts:1421-1428` | MapLibre `ui/camera.ts:749-756` | Unrelated: the signatures of `fitBounds` and `fitScreenCoordinates`, which the API defines. |
+| 45, 45, 44 | `src/geo/tile-cover.ts:64-66`, `:120-121`, `src/tiles/round-corners.ts:87-89` | MapLibre `render/subdivision.ts`, `util/util.ts:336-345` | Unrelated: the bounding box of points. The code moved to these files. |
+| 41 | `src/labels/text.ts:149-157` | MapLibre `symbol/arabic_shaping.ts:12-23` | Unrelated: constants with a range of characters. |
+| 40 to 148 | `src/index.ts`, `src/page/map.ts`, `src/engine/engine.ts`, `src/compat/compat-types.ts` and other files | MapLibre `index.ts`, `ui/map.ts`, imports and declarations | Unrelated: lists of names, imports, object literals and declarations of fields. |
+
+- **polylabel and tinyqueue:** no run of 25 tokens in `pole` of `src/tiles/tile.ts`. The function was also read next to
+  both and to `find_pole_of_inaccessibility.ts` of MapLibre GL JS. It follows their method with code of its own, and
+  `ACKNOWLEDGEMENTS.md` names them.
+- **The MapLibre style specification:** four runs of at least 60 tokens, in `src/style/expr.ts` and
+  `src/style/within.ts`, the same as in `v0.17.0` and with their notice. `src/style/style-types.ts` is new. A script
+  writes it from the data of the specification, so its names and its allowed values are those of the specification, and it
+  has runs of up to 124 tokens with the declared types. The license text of the specification is in
+  `THIRD-PARTY-LICENSES.md`, but neither that file nor `ACKNOWLEDGEMENTS.md` names `style-types.ts`.
+- **Shaders:** the text of the shaders in strings of `src/` was compared with the shaders of MapLibre GL JS at 30 tokens,
+  for `v0.17.0` and for this commit. The new runs are three in the program of the slopes and of `color-relief` (39, 30 and
+  a run of 82 tokens that is now 94), which follow the acknowledged method of `hillshade_prepare` and `color_relief`.
 
 ## Result of 2026-12-25
 
