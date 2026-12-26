@@ -1345,11 +1345,14 @@ export class Engine {
     private sentShown = '';
     /** While `buildNow` runs: how many builds for a change of feature state it has started (see `rebuildState`). */
     private stateBuilds?: {n: number};
+    /** Whether a built tile of the overview is not on the screen: a new build of it changes nothing in the picture (#5521). */
+    private unseen(t: TileState) { return t.quiet && t.band !== undefined && !(t.drawn! >= this.frameNo - 1); }
+
     /** Starts to build the tiles of a source that the last frame drew from its new data or feature state. Returns whether one is being built, which asks for a frame at its end. */
     private buildNow(source: string) {
         let some = false;
         this.stateBuilds = {n: 0};
-        for (const [key, t] of this.tiles) if (key.startsWith(source + '|') && t.state === 'ok' && t.used >= this.frameNo - 1) { this.renew(source, key.slice(source.length + 1), t); some ||= !!t.rebuilding; }
+        for (const [key, t] of this.tiles) if (key.startsWith(source + '|') && t.state === 'ok' && t.used >= this.frameNo - 1) { this.renew(source, key.slice(source.length + 1), t); some ||= !!t.rebuilding && !this.unseen(t); }
         this.stateBuilds = undefined;
         // (The page hears that the source loads, as from a frame, so that the frame with the new tiles tells it that the source has loaded.)
         const v = some && (this.versions[source] ?? 0);
@@ -2652,6 +2655,8 @@ export class Engine {
                 if (t.kept) this.renderer.destroyTile(t.kept.gl);
                 t.kept = old && keep ? {...keep, gl: old, id} : (old && this.renderer.destroyTile(old), undefined);
                 if (report && !same && this.tellLoads && !t.quiet) this.emit({type: 'tileLoaded', key});
+                // (In Firefox this tile came after the frame of the new data, and that picture was drawn a second time. A tile whose data has changed again needs a frame, which builds it.)
+                if (this.unseen(t) && !t.stale && !t.stateStale) return;
                 if (place && old && !keep && src.type === 'geojson') this.reloaded.set(key, {was: this.reloaded.get(key)?.was ?? old.labels});
                 if (place) this.invalidate(); else this.repaint();
             };

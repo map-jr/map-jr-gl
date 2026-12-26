@@ -377,6 +377,11 @@ export class Map {
         this.idleLater = undefined;
         return false;
     }
+    /**
+     * The next `addImage` of `name` counts as its first drawing: `idle` waits for it, at most 10 s (a changed image of the description, #5520).
+     * (Not while an older one is still drawn: an image that changes all the time does not hold `idle`, #4980.)
+     */
+    _redraw(name: string) { if (!this.firstDrawings.has(name)) this.engineImages.delete(name); }
     private endImageWait() {
         // (An image that the map does not have at `idle` is a new one when it comes back.)
         for (const name of this.engineImages) if (!this.imageNames.has(name.split(VARIANT)[0])) this.engineImages.delete(name);

@@ -415,6 +415,37 @@ for (const renderer of renderers) {
         check(`[${renderer}] once('idle') after a feature state, an image, a global state, live data or a new size of the container resolves when the canvas shows it (review of #5438)`,
             ['first', 'setFeatureState', 'removeFeatureState', 'images', 'globalState', 'live', 'resize', 'failed', 'again', 'quiet'].every(k => shown[k] === true), JSON.stringify(shown));
 
+        // A changed image of `images` stays on the map until the new one is there, and `once('idle')` waits for the new one (#5520). In Firefox a
+        // frame came while the browser read the new image: the map had no icon, and was idle. (Here the browser takes 300 ms to
+        // read it, so that a frame comes before in each browser.) An image that does not load takes the old one away, as before.
+        const swapped = await page.evaluate(async renderer => {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px'}));
+            const icon = color => ({image: `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><rect width="60" height="60" fill="${color}"/></svg>`}), errors = [], decode = HTMLImageElement.prototype.decode;
+            const h = window.t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}]}, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false,
+                onError: e => { errors.push(String(e.error?.message ?? e.message ?? e)); }, data: {pin: {type: 'Point', coordinates: [0, 0]}}, images: {pin: icon('#0000ff')}, layers: [{id: 'pin', type: 'symbol', source: 'pin', layout: {'icon-image': 'pin', 'icon-allow-overlap': true}}]});
+            const within = p => Promise.race([p.then(() => true), new Promise(r => setTimeout(() => r(false), 20000))]);
+            const color = async () => {
+                const c = document.createElement('canvas').getContext('2d', {willReadFrequently: true}), b = await createImageBitmap(await h.toBlob());
+                c.canvas.width = b.width; c.canvas.height = b.height; c.drawImage(b, 0, 0);
+                return '#' + [...c.getImageData(b.width >> 1, b.height >> 1, 1, 1).data.slice(0, 3)].map(v => v.toString(16).padStart(2, '0')).join('');
+            };
+            try {
+                const out = {first: await within(h.once('idle')) && await color()};
+                let read = false;
+                HTMLImageElement.prototype.decode = async function () { await new Promise(r => setTimeout(r, 300)); await decode.call(this); read = true; };
+                h.patch({images: {pin: icon('#ff00ff')}});
+                const idle = within(h.once('idle')).then(came => came && read);
+                await new Promise(r => setTimeout(r, 100));
+                out.reading = !read && await color();
+                out.idle = await idle; out.after = await color();
+                h.patch({images: {pin: '/no-such-image.png'}});
+                out.failed = await within(h.once('idle')) && await color(); out.errors = errors.length;
+                return out;
+            } finally { HTMLImageElement.prototype.decode = decode; h.destroy(); el.remove(); }
+        }, renderer).catch(e => ({error: String(e)}));
+        check(`[${renderer}] a changed image shows the old one until the new one is there, and once('idle') waits for it (#5520)`,
+            swapped.first === '#0000ff' && swapped.reading === '#0000ff' && swapped.idle === true && swapped.after === '#ff00ff' && swapped.failed === '#ffffff' && swapped.errors === 1, JSON.stringify(swapped));
+
         // 1b2. A map in a `display: none` container fires `load` and `idle`, as in MapLibre GL JS, and `display: block`
         // later draws it and fires `idle` again (#964).
         const hidden = await page.evaluate(async renderer => {
