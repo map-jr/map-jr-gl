@@ -1183,6 +1183,8 @@ export function* placing(
         // The labels of a layer with `symbol-sort-key` are placed in the order of the key over all tiles, as in MapLibre:
         // a label does not win only because its tile comes first.
         let runs: {it: typeof items[0]; labels: LabelSrc[]; no: number}[] = [];
+        /** The tiles with a text of this layer (see `unseen`). */
+        const lettered = new Set<unknown>();
         for (const it of items) {
             const labels = it.tile.labels?.[L.id]; itemNo++;
             if (labels && pause?.()) yield;
@@ -1191,6 +1193,7 @@ export function* placing(
             let along: LabelSrc[] | undefined;
             while (!(along = lineLabels(labels, shaper, icons, tr.maxZoom, k => squaresInView(tr, it.id, k, cover), tr.globeness ? Math.floor(tr.zoom) : undefined, tr.globeness ? it.id.y : undefined, it.scale, pause))) yield;
             runs.push({it, labels: along, no: itemNo});
+            if (along.some(l => l.text)) lettered.add(it);
         }
         if (runs.length > 1 && (L.p.sortKey.dd || L.p.sortKey.eval(tr.zoom) !== 0)) {
             const all: typeof runs = [];
@@ -1499,8 +1502,9 @@ export function* placing(
                 let icon: PlacedIcon | undefined, iconBox: Box | null = null;
                 // As in MapLibre GL JS, an icon that is fitted to text has its own size where the feature has no text. In a layer
                 // with `text-variable-anchor` (or `text-variable-anchor-offset`) MapLibre GL JS places that icon and does not
-                // draw it, because it moves the icon with the anchor of the text: its box keeps other labels away (#2673).
-                const unseen = !!ic && !hasText && ic.fit !== 'none' && !!(l.varAnchor?.length || l.varOffset?.length);
+                // draw it where another feature of the layer has text in the tile, because it moves the icons of the tile with the
+                // anchors of their texts: its box keeps other labels away (#2673). In a tile without text it draws them (#5539).
+                const unseen = !!ic && !hasText && ic.fit !== 'none' && !!(l.varAnchor?.length || l.varOffset?.length) && lettered.has(it);
                 if (ic) {
                     const fit = hasText && (textBox || bent) ? ic.fit : 'none';
                     const up = fit !== 'none' && shaped === vshaped, spot = fitAt(S, fit, tx, ty, up, w, h), {gx, gy} = spot;
