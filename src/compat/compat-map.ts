@@ -144,8 +144,8 @@ const skyProperty = /^(?:(?:sky|horizon|fog|space)-color|(?:fog-ground|horizon-f
 // compiler to the page script (9.8 KB). The keywords and the syntaxes that MapLibre GL JS does not read are refused first.
 const isColor = (v: unknown) => typeof v == 'string' && /^\s*(#[\da-f]+|[a-z]+|(rgba?|hsla?|oklab|oklch|color)\(.*\))\s*$/i.test(v)
     && !/text$|^\s*(accent|active|appworkspace|background|button|canvas|currentcolor|field|highlight|inactive|info|inherit|initial|mark|menu|revert|scrollbar|selecteditem|threed|unset|window)/i.test(v) && CSS.supports('color', v);
-// The properties of `light`. Group 1 is set for a property that has a transition, and group 2 for the transition.
-const lightProperty = /^(?:anchor|(position|color|ambient-color|intensity|(?:ambient|shadow)-intensity)(-transition)?)$/;
+// The properties of `light`. Group 1 is set for a transition, which `anchor` does not have.
+const lightProperty = /^(?:anchor|(?:position|(?:ambient-)?color|(?:(?:ambient|shadow)-)?intensity)(-transition)?)$/;
 // Whether the operators of an expression exist and none reads a feature (#5421). `get` and `has` with an object read that object.
 // (The labels of `match` and the kind of an `interpolate` are arrays that are no expressions.)
 const known = new Set(operators.split(' '));
@@ -169,18 +169,24 @@ const typed = (k: string, e: any): boolean => {
         : color ? /^(rgba?|to-color|step|case|match|interpolate.*|let|var|at)$/.test(op)
         : op != 'global-state' && (k == 'anchor' || !/^(string|concat|(up|down)case|to-string|typeof|join|number-format)$/.test(op));
 };
+const isObject = (v: any): v is object => !!v && typeof v == 'object' && !Array.isArray(v);
 // Whether the property `k` of the light or of the sky takes `v`, as in MapLibre GL JS. (The type of an expression is not
 // checked, except that `["literal", …]` has three numbers for the position and a value of the type of the property for another one.)
 const takes = (k: string, v: any): boolean => {
     if (Array.isArray(v) && typeof v[0] == 'string') return v[0] != 'literal' ? isConstant(v) && zoomsAtTop(k, v) : k == 'position' ? Array.isArray(v[1]) && typeof v[1][0] != 'string' && takes(k, v[1]) : k.endsWith('color') ? isColor(v[1]) : typeof v[1] == (k == 'anchor' ? 'string' : 'number');
     // (A function of the zoom. One with a `property` would read a feature.)
-    if (v && typeof v == 'object' && !Array.isArray(v)) return v.property === undefined && Array.isArray(v.stops) && v.stops.every((stop: any) => takes(k, stop?.[1]));
+    if (isObject(v)) { const {property, stops} = v as any; return property === undefined && Array.isArray(stops) && stops.every((stop: any) => takes(k, stop?.[1])); }
     if (k == 'anchor') return v === 'map' || v === 'viewport';
     if (k == 'position') return Array.isArray(v) && v.length == 3 && v.every(n => typeof n == 'number' && !Number.isNaN(n));
     return k.endsWith('color') ? isColor(v) : typeof v == 'number' && v >= 0 && v <= 1;
 };
-const isTransition = (v: unknown) => !!v && typeof v == 'object' && !Array.isArray(v)
+const isTransition = (v: unknown) => isObject(v)
     && Object.entries(v).every(([k, n]) => (k == 'duration' || k == 'delay') && (n === undefined || typeof n == 'number' && n >= 0));
+// The first property of the light or the sky `v` that has no value, and the first one that `names` does not have or that does not take its value.
+const unsetIn = (v: any) => Object.keys(v).find(k => v[k] == null);
+const wrongIn = (names: RegExp, v: any) => Object.keys(v).find(k => { const found = names.exec(k); return !found || !(found[1] ? isTransition(v[k]) : takes(k, v[k])); });
+// Whether `drawn` has each value of `v` already.
+const repeats = (v: any, drawn: any) => Object.keys(v).every(k => JSON.stringify(v[k]) === JSON.stringify(drawn[k]));
 /** The fields that a camera method copies onto the events of its move, as `eventData` in MapLibre GL JS. */
 type EventData = Record<string, unknown>;
 type XY = {x: number; y: number};
@@ -301,16 +307,12 @@ export class Map extends CoreMap {
     /** Sets the light on buildings: its anchor, position (distance, azimuth, polar angle), color and intensity, and the color and intensity of the ambient light. */
     setLight(light: {anchor?: 'map' | 'viewport'; position?: [number, number, number]; color?: string; intensity?: number; 'ambient-color'?: string; 'ambient-intensity'?: number}) {
         // As in MapLibre GL JS, a call that only repeats values of the light changes nothing and is not checked.
-        const drawn: Record<string, unknown> = this.getLight(), keys = Object.keys(light || {}) as (keyof typeof light)[];
-        if (keys.every(k => JSON.stringify(light[k]) === JSON.stringify(drawn[k]))) return this;
-        if (typeof light != 'object' || Array.isArray(light)) return this.refused('E15304 setLight(): the light is not an object. Pass an object such as {"intensity": 0.3}.');
+        if (repeats(light || {}, this.getLight())) return this;
+        if (!isObject(light)) return this.refused('E15304 setLight(): the light is not an object. Pass an object such as {"intensity": 0.3}.');
         // As in MapLibre GL JS, one property without a value (#5240) or with a wrong one (#5304) refuses the whole call.
-        const unset = keys.find(k => light[k] == null);
+        const unset = unsetIn(light);
         if (unset) return this.refused(`E5240 setLight(): "${unset}" has no value. Leave the property out, or give it a value.`);
-        const wrong = keys.find(k => {
-            const found = lightProperty.exec(k);
-            return !found || !(found[2] ? isTransition(light[k]) : takes(k, light[k]));
-        });
+        const wrong = wrongIn(lightProperty, light);
         if (wrong !== undefined) return this.refused(`E5304 setLight(): "${wrong}" is not a property of the light, or does not take this value. "anchor" is "map" or "viewport", "position" is three numbers, a property that ends in "color" takes a color, and one that ends in "intensity" takes a number from 0 to 1. An expression must not read a feature.`);
         return this.editStyle(s => { s.light = {...s.light, ...light}; });
     }
@@ -328,7 +330,7 @@ export class Map extends CoreMap {
     private drawnSky(old: any, sky: Record<string, unknown>) {
         const given: any = old && this.getSky();
         // As in MapLibre GL JS, a sky that repeats values of the last one changes nothing, also `getSky`.
-        if (given && Object.keys(sky).every(k => JSON.stringify(sky[k]) === JSON.stringify(given[k]))) return old;
+        if (given && repeats(sky, given)) return old;
         this.skyGiven = {...sky};
         return this.skyDrawn = {...(old || this.skyLeft), ...sky};
     }
@@ -337,12 +339,12 @@ export class Map extends CoreMap {
     }
     /** Sets properties of the sky above the horizon and the fog on the ground, or removes them with `null`. */
     setSky(sky?: Record<string, unknown> | null) {
-        const unset = sky && Object.keys(sky).find(k => sky[k] == null);
-        if (unset) return this.refused(`E5229 setSky(): "${unset}" has no value. Leave the property out, or give it a value.`);
         if (sky != null) {
-            if (typeof sky != 'object' || Array.isArray(sky)) return this.refused('E15239 setSky(): the sky is not an object. Pass an object such as {"sky-color": "#88c6fc"}, or call setSky() to remove it.');
+            if (!isObject(sky)) return this.refused('E15239 setSky(): the sky is not an object. Pass an object such as {"sky-color": "#88c6fc"}, or call setSky() to remove it.');
+            const unset = unsetIn(sky);
+            if (unset) return this.refused(`E5229 setSky(): "${unset}" has no value. Leave the property out, or give it a value.`);
             // As in MapLibre GL JS, one wrong property refuses the whole call (#5239).
-            const wrong = Object.keys(sky).find(k => { const found = skyProperty.exec(k); return !found || !(found[1] ? isTransition(sky[k]) : takes(k, sky[k])); });
+            const wrong = wrongIn(skyProperty, sky);
             if (wrong !== undefined) return this.refused(`E5239 setSky(): "${wrong}" is not a property of the sky, or does not take this value. A property that ends in "-color" takes a color, and one that ends in "-blend" or "-intensity" takes a number from 0 to 1. An expression must not read a feature.`);
         }
         // As in MapLibre GL JS 6.17, removing a sky leaves `sky: null` in the style, and removing none changes nothing.
@@ -1052,15 +1054,17 @@ export class Map extends CoreMap {
             (image as StyleImageInterface).onAdd?.(this as never, name);
         }
         if (!gl) return super.addImage(...args);
-        if (!this.webglImages) {
-            const moved = this.mainThread || this.toMainThread();
-            this.mainThread = true;
-            this.webglImages = Promise.resolve(moved).then(() => import('./custom-layers.ts')).then(m => { this.drawImages = m.webglImages(this, this.animated, () => this.ask(id => ({type: 'glImages', id}))); }, error => this.fire('error', {error}));
-        }
+        this.webglImages ??= this.onThisThread(m => { this.drawImages = m.webglImages(this, this.animated, () => this.ask(id => ({type: 'glImages', id}))); });
         const {width, height} = image as StyleImageInterface;
         return super.addImage(name, {width, height, data: new Uint8Array(width * height * 4)}, options);
     }
     private webglImages?: Promise<unknown>;
+    /** Moves the engine to this thread when it draws in a worker, and then runs `start` with the code of custom-layers.ts, which draws with the WebGL context of the map. */
+    private onThisThread(start: (m: typeof import('./custom-layers.ts')) => void) {
+        const moved = this.mainThread || this.toMainThread();
+        this.mainThread = true;
+        return Promise.resolve(moved).then(() => import('./custom-layers.ts')).then(start, error => this.fire('error', {error}));
+    }
     private drawImages?: (used: string[]) => void;
     /** Replaces the pixels of an image added earlier and keeps its options. An image of another size, or a name that has no image, fires an `error` event and changes nothing, as in MapLibre GL JS. Returns a promise of the map; MapLibre GL JS returns the map. */
     updateImage(name: string, image: Parameters<CoreMap['addImage']>[1] | StyleImageInterface) {
@@ -1155,10 +1159,8 @@ export class Map extends CoreMap {
             if (typeof (layer as CustomLayerInterface).render != 'function') return this.refused(`E10045 addLayer: the custom layer "${layer.id}" has no method render. Add render(gl, args).`);
             // (A map that draws in a worker moves its engine to this thread first, as after a lost context; #1730. The
             // layers start after that, so that `onAdd` gets the context of the new engine once.)
-            const moved = this.mainThread || this.toMainThread();
-            this.mainThread = true;
             if (!this.custom) this.customStarting = true;
-            this.custom ??= Promise.resolve(moved).then(() => import('./custom-layers.ts')).then(m => { this.customLayers = m.customLayers(this, draw => this.ask(id => ({type: 'custom', id, draw}))); }, error => this.fire('error', {error})).finally(() => { this.customStarting = false; if (!this.customLayers) this.triggerRepaint(); });
+            this.custom ??= this.onThisThread(m => { this.customLayers = m.customLayers(this, draw => this.ask(id => ({type: 'custom', id, draw}))); }).finally(() => { this.customStarting = false; if (!this.customLayers) this.triggerRepaint(); });
             one = Object.defineProperty({id: layer.id, type: 'custom'}, 'implementation', {value: layer});
         }
         const {id, source} = one;
@@ -1968,7 +1970,7 @@ export class Map extends CoreMap {
         // No engine could start (`cannotShow` of the core): MapLibre GL JS reports this with a GPUInitializationError (#205).
         const e = ajax(data.error) as Error | undefined;
         if (e !== data.error) data = {...data, error: e};
-        if (type === 'error' && (e?.message?.startsWith('[map-jr-gl] E20017 ') || e?.message?.startsWith('[map-jr-gl] E30017 ')) && !(e instanceof GPUInitializationError)) data = {...data, error: new GPUInitializationError(e.message, null, {cause: e.cause})};
+        if (type === 'error' && e && /^\[map-jr-gl\] E[23]0017 /.test(e.message) && !(e instanceof GPUInitializationError)) data = {...data, error: new GPUInitializationError(e.message, null, {cause: e.cause})};
         // (New data in the engine: an answer that was kept while the data loaded can be old. It is still given at once, and
         // it is asked again: if the new answer is another, `idle` fires one more time for that question.)
         if (type === 'sourcedata' || type === 'styledata') this.refired.clear();
