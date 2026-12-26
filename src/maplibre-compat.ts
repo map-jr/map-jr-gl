@@ -355,17 +355,18 @@ export class EdgeInsets {
  * `touchZoomRotate` in MapLibre GL JS that this library does not have, so `instanceof` is false for every object.
  */
 const inertWarned = new Set<string>();
-const inert = (handlerName: string, call: string) => {
+const inert = (made: object, method?: string) => {
+    const {name: handlerName} = made.constructor, call = method ? `${handlerName}.${method}()` : `new ${handlerName}()`;
     if (__DEV__ && !inertWarned.has(handlerName)) { inertWarned.add(handlerName); console.warn(`[map-jr-gl] E1925 ${call}: this class of MapLibre GL JS exists for instanceof checks only, so it has no effect. Use map.dragPan, map.scrollZoom and the other handlers of the map.`); }
 };
-const handlerClass = (handlerName: string, tag?: string) => class {
+const handlerClass = (tag?: string) => class {
     _handler = tag;
-    constructor() { inert(handlerName, `new ${handlerName}()`); }
+    constructor() { if (__DEV__) inert(this); }
     static [Symbol.hasInstance](x: any) { return !!tag && x?._handler === tag; }
-    enable() { inert(handlerName, `${handlerName}.enable()`); }
-    disable() { inert(handlerName, `${handlerName}.disable()`); }
-    isEnabled() { inert(handlerName, `${handlerName}.isEnabled()`); return false; }
-    isActive() { inert(handlerName, `${handlerName}.isActive()`); return false; }
+    enable() { if (__DEV__) inert(this, 'enable'); }
+    disable() { if (__DEV__) inert(this, 'disable'); }
+    isEnabled() { if (__DEV__) inert(this, 'isEnabled'); return false; }
+    isActive() { if (__DEV__) inert(this, 'isActive'); return false; }
 } as unknown as new () => InteractionHandler;
 export type DragPanHandler = InteractionHandler;
 export type DragRotateHandler = InteractionHandler;
@@ -378,19 +379,21 @@ export type TwoFingersTouchPitchHandler = InteractionHandler;
 export type TwoFingersTouchRotateHandler = InteractionHandler;
 export type TwoFingersTouchZoomHandler = InteractionHandler;
 export type TwoFingersTouchZoomRotateHandler = CompatMap['touchZoomRotate'];
-export const DragPanHandler = handlerClass('DragPanHandler', 'dragPan');
-export const DragRotateHandler = handlerClass('DragRotateHandler', 'dragRotate');
-export const DoubleClickZoomHandler = handlerClass('DoubleClickZoomHandler', 'doubleClickZoom');
-export const KeyboardHandler = handlerClass('KeyboardHandler', 'keyboard');
-export const ScrollZoomHandler = handlerClass('ScrollZoomHandler', 'scrollZoom');
-export const BoxZoomHandler = handlerClass('BoxZoomHandler', 'boxZoom');
-export const CooperativeGesturesHandler = handlerClass('CooperativeGesturesHandler', 'cooperativeGestures');
-export const TwoFingersTouchPitchHandler = handlerClass('TwoFingersTouchPitchHandler', 'touchPitch');
-export const TwoFingersTouchZoomRotateHandler = handlerClass('TwoFingersTouchZoomRotateHandler', 'touchZoomRotate');
-export const TwoFingersTouchRotateHandler = handlerClass('TwoFingersTouchRotateHandler');
-export const TwoFingersTouchZoomHandler = handlerClass('TwoFingersTouchZoomHandler');
+export const DragPanHandler = handlerClass('dragPan');
+export const DragRotateHandler = handlerClass('dragRotate');
+export const DoubleClickZoomHandler = handlerClass('doubleClickZoom');
+export const KeyboardHandler = handlerClass('keyboard');
+export const ScrollZoomHandler = handlerClass('scrollZoom');
+export const BoxZoomHandler = handlerClass('boxZoom');
+export const CooperativeGesturesHandler = handlerClass('cooperativeGestures');
+export const TwoFingersTouchPitchHandler = handlerClass('touchPitch');
+export const TwoFingersTouchZoomRotateHandler = handlerClass('touchZoomRotate');
+export const TwoFingersTouchRotateHandler = handlerClass();
+export const TwoFingersTouchZoomHandler = handlerClass();
 /** The style of a map in MapLibre GL JS. `map.style` is not available here, so `instanceof Style` is false for every object, and `new Style()` warns once in the development build. */
-export class Style { constructor() { inert('Style', 'new Style()'); } }
+export class Style { constructor() { if (__DEV__) inert(this); } }
+// (The messages of `inert` name the class. A class that a function returns has no name of its own.)
+if (__DEV__) for (const [name, made] of Object.entries({DragPanHandler, DragRotateHandler, DoubleClickZoomHandler, KeyboardHandler, ScrollZoomHandler, BoxZoomHandler, CooperativeGesturesHandler, TwoFingersTouchPitchHandler, TwoFingersTouchZoomRotateHandler, TwoFingersTouchRotateHandler, TwoFingersTouchZoomHandler, Style})) Object.defineProperty(made, 'name', {value: name});
 /** A source type of MapLibre GL JS is a class that the worker and the page share, and this library has no such classes, so a call warns once in the development build and adds nothing. */
 let sourceTypeWarned = 0;
 export const addSourceType = (type: string, _sourceType?: unknown): Promise<void> => {
