@@ -554,29 +554,69 @@ export function meets(points: number[][], b: ArrayLike<number>, o = 0): boolean 
 }
 
 /**
+ * With 3D terrain: the ground that can be seen in the rectangle `box` of the screen, as points in Mercator units (0 to 1) whose convex hull has
+ * it. It is the part of the lines of sight between the highest and the lowest ground in view. The ground at the corners is not
+ * enough: a corner can be on a ridge near the camera, and the ground between two corners far behind it (#5279).
+ */
+function groundIn(tr: Transform, [x0, y0, x1, y1]: number[]): number[][] {
+    const {cos, sin, cp, sp, d, mx, my, ppm} = tr.terms, [low, high] = (tr.groundRange ?? [tr.elevation, tr.elevation]).map(h => d * cp - (h - tr.elevation) * ppm);
+    // (Farther than the map draws: the tiles that are asked are those of the view.)
+    const far = 1e3, rays = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => tr.rolled(x - tr.cx, y - tr.cy, true)), line = sp ? (low / far - d * cp) / sp : -Infinity;
+    // (A side of the rectangle that crosses the line where the lowest ground is that far has a line of sight there too.)
+    for (let i = 0; i < 4; i++) {
+        const a = rays[i], b = rays[(i + 1) % 4];
+        if (a[1] < line !== b[1] < line) rays.push([a[0] + (b[0] - a[0]) * (line - a[1]) / (b[1] - a[1]), line]);
+    }
+    // (At `t` a line of sight is t * d deep in the view and `t * down` below the camera.)
+    return rays.flatMap(([sx, sy]) => {
+        const down = d * cp + sy * sp;
+        return [Math.max(0, down > 0 ? high / down : 0), down > 0 ? low / down : far].map(t => {
+            t = clamp(t, 0, far);
+            const rx = t * sx, ry = d * sp + t * (sy * cp - d * sp);
+            return [mx + (cos * rx + sin * ry) / tr.worldSize, my + (cos * ry - sin * rx) / tr.worldSize];
+        });
+    });
+}
+
+/**
  * The tiles of one source under a rectangle of the screen, each with the rectangle in its own units and the number of
  * tile units for one screen pixel. When the map is turned or tilted, the rectangle is the one around the four corners.
+ * With 3D terrain, the tiles are those that the map draws there. `exact`: the caller tests each feature on the screen, so
+ * the rectangle is then the one around all the ground that can be seen there.
  */
-export function tilesUnderBox(tr: Transform, box: number[], minzoom: number, maxzoom: number, /** The tiles are chosen under the rectangle grown by this many pixels. */ pad = 0) {
+export function tilesUnderBox(tr: Transform, box: number[], src: {minzoom: number; maxzoom: number; tileSize?: number}, /** The tiles are chosen under the rectangle grown by this many pixels. */ pad = 0, exact = false, lod?: number[]) {
+    const {minzoom, maxzoom} = src, terrain = tr.heightAt && !tr.globeness;
+    const around = (c: number[][]) => { const b = boxOf(c.flat()); return [b[0], b[2], clamp(b[1], 0, 1), clamp(b[3], 0, 1)]; };
     const span = ([x0, y0, x1, y1]: number[]) => {
         // (On the globe a corner can be off the sphere, at the horizon, and the middle of a side can show a place past
         // the corners: the rectangle is the one around points along its sides, and a pole in it, as `bounds` gives it: #2446.)
         if (tr.globeness) { const [w, s, e, n] = tr.globe!.bounds(tr, [x0, y0, x1, y1]); return [mercX(w), mercX(e), clamp(mercY(n), 0, 1), clamp(mercY(s), 0, 1)]; }
-        const c = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => { const [lng, lat] = tr.unproject(x, y); return [tr.proj.x(lng, lat), clamp(tr.proj.y(lng, lat), 0, 1)]; });
-        return [Math.min(...c.map(p => p[0])), Math.max(...c.map(p => p[0])), Math.min(...c.map(p => p[1])), Math.max(...c.map(p => p[1]))];
+        // (With 3D terrain, points inside the rectangle count too, about 100 pixels apart: the ground there can be farther than at the corners.)
+        const c: number[][] = [], nx = terrain ? clamp(Math.ceil((x1 - x0) / 100), 1, 16) : 1, ny = terrain ? clamp(Math.ceil((y1 - y0) / 100), 1, 16) : 1;
+        for (let i = 0; i <= nx; i++) for (let j = 0; j <= ny; j++) { const [lng, lat] = tr.unproject(x0 + (x1 - x0) * i / nx, y0 + (y1 - y0) * j / ny); c.push([tr.proj.x(lng, lat), tr.proj.y(lng, lat)]); }
+        return around(c);
     };
+    const tile = 512 * 2 ** (tr.zoom % 1), out: {z: number; x: number; y: number; box: [number, number, number, number]; scale: number}[] = [];
+    const [west, east, north, south] = terrain && exact ? around(groundIn(tr, box)) : span(box);
+    const add = (z: number, x: number, y: number, tx: number) => { const n = 2 ** z; out.push({z, x, y, scale: EXTENT / (512 * 2 ** (tr.zoom - z)), box: [(west * n - tx) * EXTENT, (north * n - y) * EXTENT, (east * n - tx) * EXTENT, (south * n - y) * EXTENT]}); };
     // (A reach without a bound, as a query of all features has, chooses no more tiles. A pad is at most the canvas and
     // one tile, as in `pitchedCircles`, and at most one tile when the larger pad would choose too many tiles.)
-    const tile = 512 * 2 ** (tr.zoom % 1), [west, east, north, south] = span(box), z = clamp(Math.floor(tr.zoom), minzoom, maxzoom), n = 2 ** z;
-    const range = (p: number) => { const g = span([box[0] - p, box[1] - p, box[2] + p, box[3] + p]); return [Math.floor(g[0] * n), Math.floor(g[1] * n), clamp(Math.floor(g[2] * n), 0, n - 1), clamp(Math.floor(g[3] * n), 0, n - 1)]; };
-    const count = (r: number[]) => (r[1] - r[0] + 1) * (r[3] - r[2] + 1);
     pad = pad < Infinity ? Math.min(pad, Math.max(tr.width, tr.height) + tile) : 0;
+    const grown = (p: number) => [box[0] - p, box[1] - p, box[2] + p, box[3] + p];
+    if (terrain) {
+        const ground = groundIn(tr, grown(pad));
+        for (const {z, x, y, w} of tr.tileCover(minzoom, maxzoom, src.tileSize, false, lod)) {
+            const n = 2 ** z;
+            if (meets(ground, [x / n + w, y / n, (x + 1) / n + w, (y + 1) / n])) add(z, x, y, x + w * n);
+        }
+        return out;
+    }
+    const z = clamp(Math.floor(tr.zoom), minzoom, maxzoom), n = 2 ** z;
+    const range = (p: number) => { const g = span(grown(p)); return [Math.floor(g[0] * n), Math.floor(g[1] * n), clamp(Math.floor(g[2] * n), 0, n - 1), clamp(Math.floor(g[3] * n), 0, n - 1)]; };
+    const count = (r: number[]) => (r[1] - r[0] + 1) * (r[3] - r[2] + 1);
     let r = range(pad);
     if (pad > tile && count(r) > 256) r = range(tile);
-    const [tx0, tx1, ty0, ty1] = r, scale = EXTENT / (512 * 2 ** (tr.zoom - z)), out: {z: number; x: number; y: number; box: [number, number, number, number]; scale: number}[] = [];
     if (count(r) > 256) throw new Error('The query covers too many tiles');
-    for (let tx = tx0; tx <= tx1; tx++) for (let ty = ty0; ty <= ty1; ty++) {
-        out.push({z, x: ((tx % n) + n) % n, y: ty, scale, box: [(west * n - tx) * EXTENT, (north * n - ty) * EXTENT, (east * n - tx) * EXTENT, (south * n - ty) * EXTENT]});
-    }
+    for (let tx = r[0]; tx <= r[1]; tx++) for (let ty = r[2]; ty <= r[3]; ty++) add(z, ((tx % n) + n) % n, ty, tx);
     return out;
 }

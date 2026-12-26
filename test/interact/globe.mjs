@@ -305,6 +305,29 @@ export default async function globe({page, mode, workerCan}) {
             return {ml: ml.length, ours: ours.length, same: ml.join() === ours.join(), more: ours.filter(n => !ml.includes(n)).length};
         }, mode);
         check(`[${mode}] a tilted globe: queryRenderedFeatures finds the icons that MapLibre GL JS finds, and none behind the horizon (#5279)`, beyond.ml > 50 && beyond.same, JSON.stringify(beyond));
+        // While the projection is mixed with Mercator over many zooms, a query finds each circle at the place that `project` gives, and `unproject` gives the place back.
+        const mixed = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:800px;height:600px'})), features = [];
+            for (let lng = -150; lng <= 170; lng += 20) for (let lat = -80; lat <= 80; lat += 20) features.push({type: 'Feature', properties: {n: `${lng}/${lat}`}, geometry: {type: 'Point', coordinates: [lng, lat]}});
+            const map = new mod.Map({container: el, renderer, center: [10, 20], zoom: 1.2, attributionControl: false, style: {version: 8, projection: {type: ['interpolate', ['linear'], ['zoom'], 0, 'mercator', 30, 'vertical-perspective']},
+                sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features}}}, layers: [{id: 'p', type: 'circle', source: 'p', paint: {'circle-radius': 5}}]}}), out = {};
+            await new Promise(r => { map.once('idle', r); setTimeout(r, 15000); });
+            for (const pitch of [0, 40]) {
+                map.jumpTo({pitch}); await new Promise(r => { map.once('idle', r); setTimeout(r, 5000); });
+                const o = out[pitch] = {asked: 0, found: 0, back: 0};
+                for (const f of features) {
+                    const q = map.project(f.geometry.coordinates), at = map.unproject(q);
+                    if (q.x < 5 || q.y < 5 || q.x > 795 || q.y > 595) continue;
+                    o.asked++;
+                    if (Math.hypot(at.lng - f.geometry.coordinates[0], at.lat - f.geometry.coordinates[1]) < 0.01) o.back++;
+                    if ((await map.queryRenderedFeatures(q, {layers: ['p']})).some(g => g.properties.n === f.properties.n)) o.found++;
+                }
+            }
+            map.remove(); el.remove();
+            return out;
+        }, mode);
+        check(`[${mode}] a projection between mercator and vertical-perspective: queryRenderedFeatures finds each circle at project(), and unproject() gives its place`,
+            Object.values(mixed).every(o => o.asked > 40 && o.found === o.asked && o.back === o.asked), JSON.stringify(mixed));
         // On the globe at a pitch, queryRenderedFeatures finds an icon moved by `icon-translate` where it is drawn: the point
         // moved in tile units, as in MapLibre GL JS (#1822). The place of a move in screen pixels is 27 pixels further down.
         // An icon on the ground (`icon-pitch-alignment: map`) is drawn at the same moved anchor; it stayed at the anchor (#4653).
