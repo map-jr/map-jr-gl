@@ -86,6 +86,13 @@ JS 6.23.1, so a map can look or act different in small ways where it now does th
   drawn at a wrong place ([#5364]).
 - `@map-jr/map-jr-gl/maplibre-compat`: `setData` with a URL that does not load fires `error` with the `sourceId`, and
   its promise no longer rejects. Listen to `error` in place of a `catch` ([#5522]).
+- Both entries: two taps within 500 ms are a double tap, where the limit was 300 ms, as in MapLibre GL JS. Two quick taps
+  on a map with `doubleClickZoom` can now zoom. Turn `doubleClickZoom` off if your app counts single taps ([#5474]).
+- `@map-jr/map-jr-gl/maplibre-compat`: `moveend`, `zoomend` and `idle` of a wheel zoom come 200 ms after its last frame
+  ([#5469]). `remove()` of a map with `hash` takes the view out of the URL: read `location.hash` before the call to keep it
+  ([#5522]).
+- `@map-jr/map-jr-gl/element`: setting `zoom` or `center` of `<map-jr>` to the value that it has already moves the map back
+  to it. Set them only when you want to move the map ([#5474]).
 - `@map-jr/map-jr-gl/server`: `renderToSVG` writes `xlink:href` in place of `href`, so that Inkscape 1.2 shows the roads
   and the icons. Change code that searches the SVG for ` href=`. `tiles` of a render also has the tiles of raster and
   elevation sources, so `@map-jr/map-jr-gl/nuxt` with `preload` writes links for them too ([#5527]).
