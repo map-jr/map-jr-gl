@@ -1682,7 +1682,7 @@
 "text-opacity/literal": "match",
 "text-opacity/property-function": "match",
 "text-overlap/always": "match",
-"text-overlap/cooperative": "near",
+"text-overlap/cooperative": "match",
 "text-overlap/default": "match",
 "text-overlap/never": "match",
 "text-pitch-alignment/auto-text-rotation-alignment-map": "match",

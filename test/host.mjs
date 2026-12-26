@@ -4552,6 +4552,31 @@ for (const renderer of renderers) {
         check(`[${renderer}] on a tilted map, text and icons that are aligned with the map have the angle of the ground (#5495)`,
             Object.keys(tiltedAngles).length === 3 && Object.values(tiltedAngles).every(a => a !== null && Math.abs(a + 26.6) < 2), JSON.stringify(tiltedAngles));
 
+        // "cooperative" (#5496): a symbol under one that may not be overlapped is hidden, and one under another cooperative symbol shows, as in
+        // MapLibre GL JS. The left point has a black text without overlap on top, the right one has nothing on top but a cooperative symbol.
+        const cooperative = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:200px'})), out = {};
+            const dot = Object.assign(document.createElement('canvas'), {width: 60, height: 60}); Object.assign(dot.getContext('2d'), {fillStyle: '#f00'}).fillRect(0, 0, 60, 60);
+            const at = (lng, side) => ({type: 'Feature', properties: {side}, geometry: {type: 'Point', coordinates: [lng, 0]}}), side = s => ['==', ['get', 'side'], s];
+            for (const [name, low, paint] of [['icon', {'icon-image': 'dot', 'icon-overlap': 'cooperative'}, {}], ['text', {'text-field': 'MMMM', 'text-size': 40, 'text-overlap': 'cooperative'}, {'text-color': '#f00'}]]) {
+                const host = t.lib.createMap(el, {renderer, attribution: false, initialView: {center: [0, 0], zoom: 1}, images: {dot: dot.toDataURL()},
+                    style: {version: 8, sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [at(-35, 'left'), at(35, 'right')]}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                        {id: 'low', type: 'symbol', source: 'p', layout: low, paint},
+                        {id: 'also', type: 'symbol', source: 'p', filter: side('right'), layout: {'text-field': 'x', 'text-size': 12, 'text-overlap': 'cooperative'}},
+                        {id: 'top', type: 'symbol', source: 'p', filter: side('left'), layout: {'text-field': 'x', 'text-size': 12}}]}});
+                await t.idle(host);
+                const img = await createImageBitmap(await host.toBlob()), w = img.width, c = Object.assign(document.createElement('canvas'), {width: w, height: img.height}).getContext('2d');
+                c.drawImage(img, 0, 0);
+                const red = x => { const d = c.getImageData(x, 0, w / 2, img.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 180 && d[i + 1] < 90) n++; return n > 50; };
+                out[name] = [red(0), red(w / 2)];
+                host.destroy();
+            }
+            el.remove();
+            return out;
+        }, renderer);
+        check(`[${renderer}] a cooperative icon and text are hidden by a text that may not be overlapped, and show under a cooperative one (#5496)`,
+            JSON.stringify(cooperative) === '{"icon":[false,true],"text":[false,true]}', JSON.stringify(cooperative));
+
         // #5418: with 3D terrain, the ground close in front of the camera is drawn at a high pitch. The camera looks down a slope of
         // 10 degrees from 29 m above it, and the ground within 670 m of the camera is red: the lower part of the image is red.
         await page.route(/\/t5418\//, route => {
