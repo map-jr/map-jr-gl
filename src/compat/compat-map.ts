@@ -460,11 +460,11 @@ export class Map extends CoreMap {
     calculateCameraOptionsFromTo(from: LngLatLike, altitudeFrom: number, to: LngLatLike, altitudeTo?: number) {
         altitudeTo ??= this.queryTerrainElevation(to) ?? 0;
         const P = this.tr.proj, [fl, fa] = toLngLat(from), [tl, ta] = toLngLat(to), tx = P.x(tl, ta), ty = P.y(tl, ta);
-        // On a globe and in a flat projection: from the way from the target to the camera in the east, the north and up of the target, in radii of the sphere.
-        const R = EARTH_CIRCUMFERENCE / 2 / Math.PI, r = Math.PI / 180, look = (e: number, n: number, u: number, d: number) => {
+        // From the way from the target to the camera in the east, the north and up of the target: in radii of the sphere on a globe and in a flat projection, and in worlds (`size` is TILE_SIZE) in Mercator.
+        const R = EARTH_CIRCUMFERENCE / 2 / Math.PI, r = Math.PI / 180, look = (e: number, n: number, u: number, d: number, size = TILE_SIZE / 2 / Math.PI / Math.cos(Math.min(Math.abs(ta), 85.051129) * r)) => {
             if (d < 1e-12) throw new Error("Can't calculate camera options with same From and To");
-            return {center: new LngLat(tl, ta), elevation: altitudeTo, zoom: Math.log2(this.tr.cameraDistance / d / (TILE_SIZE / 2 / Math.PI / Math.cos(Math.min(Math.abs(ta), 85.051129) * r))),
-                pitch: Math.acos(Math.max(-1, Math.min(1, u / d))) / r, bearing: Math.hypot(e, n) < d * 1e-9 ? this.tr.bearing : Math.atan2(-e, -n) / r};
+            return {center: new LngLat(tl, ta), elevation: altitudeTo, zoom: Math.log2(this.tr.cameraDistance / d / size),
+                pitch: Math.acos(clamp(u / d, -1, 1)) / r, bearing: size !== TILE_SIZE && Math.hypot(e, n) < d * 1e-9 ? this.tr.bearing : Math.atan2(-e, -n) / r};
         };
         if (this.tr.flat && this.tr.globe?.plane) {
             // In a flat projection, on its plane, with the target at sea level. The center of the map is the central meridian.
@@ -480,11 +480,8 @@ export class Map extends CoreMap {
             const c = v(fl, fa, 1 + altitudeFrom / R), t = v(tl, ta, 1), w = c.map((x, i) => x - t[i] * (1 + altitudeTo! / R)), sl = Math.sin(tl * r), cl = Math.cos(tl * r), sa = Math.sin(ta * r);
             return look(w[0] * cl - w[2] * sl, -sa * sl * w[0] + Math.cos(ta * r) * w[1] - sa * cl * w[2], w.reduce((s, x, i) => s + x * t[i], 0), Math.hypot(...w));
         }
-        const dx = tx - P.x(fl, fa), dy = ty - P.y(fl, fa), dz = altitudeTo / P.m(ta) - altitudeFrom / P.m(fa), d = Math.hypot(dx, dy, dz);
-        if (!d) throw new Error("Can't calculate camera options with same From and To");
-        const pitch = Math.acos(Math.hypot(dx, dy) / d) * 180 / Math.PI;
-        return {center: new LngLat(tl, ta), elevation: altitudeTo, zoom: Math.log2(this.tr.cameraDistance / d / TILE_SIZE),
-            pitch: dz < 0 ? 90 - pitch : 90 + pitch, bearing: Math.atan2(dx, -dy) * 180 / Math.PI};
+        const dx = tx - P.x(fl, fa), dy = ty - P.y(fl, fa), dz = altitudeTo / P.m(ta) - altitudeFrom / P.m(fa);
+        return look(-dx, dy, -dz, Math.hypot(dx, dy, dz), TILE_SIZE);
     }
     /** The camera options that put the camera at `cameraLngLat` and `cameraAlt` meters with this rotation, as in MapLibre GL JS. */
     calculateCameraOptionsFromCameraLngLatAltRotation(cameraLngLat: LngLatLike, cameraAlt: number, bearing: number, pitch: number, roll?: number) {
