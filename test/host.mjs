@@ -10308,15 +10308,19 @@ for (const renderer of renderers) {
         await page.unroute(/map-jr-gl-engine-entry/);
         check('a map destroyed while the engine file loads adds nothing to its element afterwards', held === 1 && late === 0, JSON.stringify({held, late}));
 
-        // Destroyed at once, with a style object and with a style URL: no worker stays.
+        // Destroyed at once, with a style object and with a style URL: no worker stays. The first worker starts some time after
+        // createMap(), and the tile workers live 3 s after the last map (`keepWorkers` in src/page/loader.ts). So the check waits for
+        // a worker first, and then until there is none for 4 s in a row (#4932).
+        const started = page.workers().length ? true : page.waitForEvent('worker', {timeout: 20000}).then(() => true, () => false);
         await page.evaluate(() => {
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
             for (const style of [window.style, '/style.json', window.style]) window.lib.createMap(el, {style, attribution: false}).destroy();
             el.remove();
         });
-        for (let i = 0; i < 100 && page.workers().length; i++) await page.waitForTimeout(100);
-        await page.waitForTimeout(1500); // (a worker that starts late would show now)
-        check('maps destroyed at once leave no worker', page.workers().length === 0, `${page.workers().length} workers`);
+        const seen = await started;
+        let none = Date.now();
+        for (const end = none + 20000; Date.now() < end && Date.now() - none < 4000;) { if (page.workers().length) none = Date.now(); await page.waitForTimeout(100); }
+        check('maps destroyed at once leave no worker', seen && Date.now() - none >= 4000, `${page.workers().length} workers${seen ? '' : ', and none started'}`);
 
         // A second map in an element that has a map: a warning says so. After the first map is destroyed, there is none.
         const twice = await page.evaluate(async () => {
