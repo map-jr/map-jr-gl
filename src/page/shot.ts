@@ -9,7 +9,8 @@ import type {Map, MapImageOptions} from './map.ts';
 /** The images are drawn one after the other: each needs a WebGL context and the memory of its canvas, and a browser takes the contexts of older maps away above about 16. */
 let last: Promise<unknown> = Promise.resolve();
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
-let warned = false;
+/** The maps that were told about their custom layers. */
+const told = new WeakSet<Map>();
 
 // These functions run with a map as `this`: the build shortens the name of a private member only where each use of it is `this.name`.
 /** The style, a change of it or the engine is on its way. */
@@ -65,8 +66,8 @@ export async function shoot(map: Map, view: {lng: number; lat: number; zoom: num
     if (fits < ratio) throw large(fits);
     // The state of the map now: a later change of it does not reach the image. (The data of a GeoJSON source is not copied here: a change gives the source another object.)
     const {center: _c, zoom: _z, bearing: _b, pitch: _p, roll: _r, ...raw} = src.rawStyle, layers = raw.layers.filter((l: any) => l && l.type !== 'custom');
-    if (layers.length < raw.layers.length && !warned) {
-        warned = true;
+    if (layers.length < raw.layers.length && !told.has(map)) {
+        told.add(map);
         console.warn('[map-jr-gl] E35511 toBlob(): an image with a "width", a "height" or a "pixelRatio" has no custom layers. Call toBlob() without them to have the custom layers in the image.');
     }
     const style = {...raw, layers: structuredClone(layers), sources: Object.assign(Object.create(null), raw.sources)};

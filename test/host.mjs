@@ -11664,6 +11664,13 @@ for (const renderer of renderers) {
             end(m, hidden); return out;
         });
         check(`[${renderer}] toBlob() of a size of 0 rejects, and the next call has its image (#5511)`, empty[0].includes('E55511') && empty[1].includes('E55511') && empty[2] === 40 && empty[3] === 2, JSON.stringify(empty));
+        const told = await page.evaluate(async () => {
+            const said = [], warn = console.warn; console.warn = t => { if (String(t).includes('E35511')) said.push(t); };
+            const layer = id => ({id, type: 'custom', onAdd() {}, render() {}}), maps = [make(), make()], out = [];
+            for (const m of maps) { await m.once('idle'); m._map.addLayer(layer('own')); await wait(200); await shot(m, {width: 20, height: 20, pixelRatio: 1}); out.push((await shot(m, {width: 20, height: 20, pixelRatio: 1})).w); }
+            console.warn = warn; end(...maps); return [said.length, ...out];
+        });
+        check(`[${renderer}] toBlob() with a size warns about custom layers once for each map (#5511)`, told + '' === '2,20,20', JSON.stringify(told));
     } catch (e) { check(`[${renderer}] toBlob() with a size, its state and its limit: the test run was completed (#5511)`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }
