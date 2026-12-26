@@ -24,8 +24,8 @@ export const fromPage = <T>(source: T): T => { if (source && typeof source === '
 export const baseOf = (source: any, styleBase?: string): string | undefined => fromApp.has(source) && globalThis.document?.baseURI || styleBase;
 import type {ContourConfig} from '../tiles/contour.ts';
 
-/** The fonts for labels when the style and the page name none that is available. */
-export const DEFAULT_FONT = '"Noto Sans", "Helvetica Neue", Arial, sans-serif';
+/** The font for labels when the style and the page name none that is available, as in MapLibre GL JS (the owner, 2026-12-25, #5221). */
+export const DEFAULT_FONT = 'sans-serif';
 
 /** The layer types that the library draws. (style.ts has the properties of each.) */
 export const LAYER_TYPES = new Set(['background', 'fill', 'line', 'fill-extrusion', 'circle', 'heatmap', 'raster', 'hillshade', 'color-relief', 'symbol']);

@@ -360,7 +360,7 @@ of the [description](description.md) with the same name work the same way.
 | `width` **required** | `number` | | The width in CSS pixels, at most 16384. |
 | `height` **required** | `number` | | The height in CSS pixels, at most 16384. |
 | [`images`](#images) | `Record<string, string \| {image: string; width?: number; height?: number}>` | | Images for the layers, by name: an SVG document as a string, or `{image, width, height}`. |
-| `fontFamily` | `string` | `'"Noto Sans", "Helvetica Neue", Arial, sans-serif'` | The CSS font family of labels. |
+| `fontFamily` | `string` | `'sans-serif'` | The CSS font family of labels. |
 | `fonts` | `FontFaces` | | Web fonts for labels, by their name in `text-font`. |
 | `label` | `string` | `'Map'` | What the map shows, for screen readers. |
 | `layerFilter` | `(layerId: string) => boolean` | | A function that returns `false` for the id of each layer to leave out. |

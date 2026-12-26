@@ -102,3 +102,13 @@ export function ensureFonts(origin) {
     if (existsSync(path.join(fontDir, 'noto-sans.woff2'))) for (const n of ['Noto Sans Regular', 'Noto Sans Latin']) face(n, `${origin}/fonts/noto-sans.woff2`);
     return fontFaces;
 }
+
+/**
+ * The faces of `ensureFonts` for one test of render.mjs. MapLibre GL JS gets no face in this harness. It draws text whose font has no glyph
+ * file in the sans-serif font of the system, and so do the expected images. "Open Sans Regular", the first name of the default of
+ * `text-font`, has none. So a test that names no font with glyph files gets no face, and this library draws its text in the sans-serif font of
+ * the system too, its default `fontFamily` (#5221).
+ */
+export function facesFor(style, fontFaces) {
+    return /Open Sans (Semibold|Bold)|Noto/.test(JSON.stringify(style)) ? fontFaces : {};
+}

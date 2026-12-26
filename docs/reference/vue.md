@@ -70,7 +70,7 @@ prop with the same name, and `style` is `mapStyle`.
 | `transformRequest` | `RequestTransform \| null` | | A function that changes a request before the map sends it, as `transformRequest` of MapLibre GL JS. |
 | `renderer` | `Renderer \| null` | `'auto'` | The thread that renders the map. |
 | `fonts` | `FontFaces \| null` | | Web fonts for labels, by `text-font` name: a URL, or a list of `{url, 'unicode-range'}` as in `font-faces` of the style specification. |
-| `fontFamily` | `string \| null` | `'"Noto Sans", "Helvetica Neue", Arial, sans-serif'` | The CSS font family for labels whose `text-font` names no loaded font. |
+| `fontFamily` | `string \| null` | `'sans-serif'` | The CSS font family for labels whose `text-font` names no loaded font. |
 | `interactive` | `boolean \| Gestures \| null` | `true` | Whether the user can move the map. |
 | `antialias` | `boolean \| null` | `false` | Whether the canvas uses multisample antialiasing. |
 | `nonce` | `string \| null` | | The nonce of a Content Security Policy with `style-src 'nonce-…'`, for the style sheet of the map. |

@@ -31,7 +31,7 @@ below describe only the additions and the differences. See
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `fonts` | `FontFaces` | | [Web fonts](description.md#fonts) for the labels, such as `{'Open Sans': '/fonts/open-sans.woff2'}`. |
-| `fontFamily` | `string` | `'"Noto Sans", "Helvetica Neue", Arial, sans-serif'` | The CSS font for labels without a font of their own. |
+| `fontFamily` | `string` | `'sans-serif'` | The CSS font for labels without a font of their own. |
 | `scaleFactor` | `number` | `1` | [Enlarges the labels and icons](description.md#scalefactor) of the map. |
 | `loadingGrid` | `boolean \| string` | `false` | Shows [a grid](description.md#loadinggrid) while tiles load. |
 | `nonce` | `string` | | The nonce of your [Content Security Policy](loading.md#content-security-policy). |
