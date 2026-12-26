@@ -405,8 +405,8 @@ for (const f of files.filter(f => /^(compat-|maplibre-compat)/.test(f)))
     for (const line of readSrc(f).split('\n'))
         if (!/^\s*(\*|\/\/|\/\*)/.test(line)) for (const m of line.matchAll(/\b(?:mistake|warnOnce|warn)\((\d+)\b/g)) compatRaised.add(+m[1]);
 // Codes that a shared file raises for one entry only: `updateData` of a GeoJSON source is a method of the compat entry, and
-// `live` sources are a feature of the main API (a compat map gets E1748 for `live`).
-const ENTRY_OF_CODE = new Map([[4263, 'the compat entry'], [14603, 'the main API'], [24587, 'the main API']]);
+// `live` sources and the `queryElevation` of a map with a route are features of the main API (a compat map gets E1748 for `live`).
+const ENTRY_OF_CODE = new Map([[4263, 'the compat entry'], [14603, 'the main API'], [24587, 'the main API'], [4438, 'the main API'], [14438, 'the main API']]);
 const entryOf = (code, file) => ENTRY_OF_CODE.get(code) ?? (file === 'server.ts' ? 'the server renderer' : file === 'host.ts' ? 'the main API' : file === 'mistakes.ts' && /^nuxt/.test(errorTexts.get(code)) ? 'the module for Nuxt (development build only)' : file === 'mistakes.ts' ? (sites.some(x => x.alias && x.code === code && x.file === 'host.ts') ? 'the main API' : compatCodes.has(code) ? 'the compat entry (development build only)' : compatRaised.has(code) ? 'both entries (development build only)' : 'the main API (development build only)')
     : /^(compat-|maplibre-compat)/.test(file) ? 'the compat entry' : file === 'vue.ts' ? 'the Vue component' : /^nuxt/.test(file) ? 'the module for Nuxt' : file === 'react.ts' ? 'the React component' : 'both entries');
 const plain = text => text.replace(/\n/g, ' ').replace(/^\[map-jr-gl\] E\d+ /, '').replace(/^\[map-jr-gl\] (<method>\(\): )E\d+ /, '$1').replace(/^\[map-jr-gl\] (\w+\(\): )/, '$1');

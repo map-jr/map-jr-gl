@@ -17,13 +17,13 @@ import type {QueriedFeature} from '../tiles/query.ts';
 import {cls, LAST_CSS, sanitizeAttribution, shownCredits, type Control, type ControlPosition} from '../controls/controls.ts';
 import {GLASS_CSS} from '../controls/glass-css.ts';
 import type {Checked} from './mistakes.ts';
-import {absolute as joinURL, fromPage, derefLayers, fontFaces, type FontFaces} from '../style/resolve.ts';
+import {fromPage, derefLayers, fontFaces, type FontFaces} from '../style/resolve.ts';
 import type {LngLatBoundsInput} from '../geo/lnglat.ts';
 import {sides, type PaddingInput} from '../geo/geo.ts';
 import type {LayerSpecification, LightSpecification, ProjectionSpecification, SkySpecification, SourceSpecification, StyleInput, StyleSpecification, TerrainSpecification, TransitionSpecification} from '../compat/compat-types.ts';
 import {unset, type Given} from './unset.ts';
 import {withCode} from '../tiles/requests.ts';
-import {queryElevation as elevationOf} from './tile-query-load.ts';
+import {queryMapElevation as elevationOf} from './tile-query-load.ts';
 import type {Elevations, ElevationProfile, TileRequestOptions} from '../tile-query.ts';
 
 
@@ -2112,16 +2112,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
                         });
                         if (!alive) throw ac.signal.reason;
                     }
-                    const {source, signal, ...rest} = options;
-                    const dem = Object.entries<any>(map.getStyle()?.sources ?? {}).find(([id, s]) => s.type === 'raster-dem' && (source === undefined || source === id));
-                    if (!dem) throw new Error(source === undefined
-                        ? '[map-jr-gl] E14438 queryElevation(): the style has no "raster-dem" source. Add a source of type "raster-dem" to the style.'
-                        : `[map-jr-gl] E4438 queryElevation(): the style has no "raster-dem" source "${source}". Name a source of type "raster-dem".`);
-                    // (A relative `url` or `tiles` is joined to the same base as for the map, see `baseOf`.)
-                    const base = map.sourceBase(dem[0]);
-                    const tile = (u: string) => { const a = joinURL(u, base); return a === u ? u : decodeURI(a); };
-                    const given = {...dem[1], ...dem[1].url && {url: joinURL(dem[1].url, base)}, ...Array.isArray(dem[1].tiles) && {tiles: dem[1].tiles.map((u: unknown) => typeof u === 'string' ? tile(u) : u)}};
-                    const found = await elevationOf(given, at, {...rest, signal: ac.signal, transformRequest: transform});
+                    const {signal, ...rest} = options, found = await elevationOf(map.getStyle()?.sources ?? {}, id => map.sourceBase(id), at, {...rest, signal: ac.signal, transformRequest: transform});
                     if (!alive) throw ac.signal.reason;
                     return found;
                 } finally { waiting.delete(stop); options.signal?.removeEventListener('abort', forward); }

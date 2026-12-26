@@ -4,7 +4,7 @@
 // with a map reuses the map's chunks and its `addProtocol` registry. It imports the chunk `map`, so a page that queries
 // with no map downloads that chunk too (the owner's decision on #4440: no chunk of its own for the shared files). See
 // docs/reference/exports.md (querySource, queryElevation).
-import {resolveStyle, tileURL, type SourceInfo} from './style/resolve.ts';
+import {absolute as joinURL, resolveStyle, tileURL, type SourceInfo} from './style/resolve.ts';
 import {fetchTile, newPMCache, PM_PREFIX, type PMCache, type TileFetchState} from './tiles/tile-fetch.ts';
 import {queryTile} from './tiles/query.ts';
 import {decodeVectorTile} from './tiles/mvt.ts';
@@ -415,4 +415,19 @@ export async function queryElevation(source: TileSourceInput, at: Position | rea
         for (const h of heights) if (h !== null) { if (last !== null) h > last ? ascent += h - last : descent += last - h; last = h; }
         return {positions: pts.map((p, i) => [p[0], p[1], heights[i]]), distances: dist, ascent, descent, zoom: z, zooms, ...info};
     } finally { done(); }
+}
+
+/**
+ * The heights of a route or a list of positions for `MapInstance.queryElevation` (#4438), from the `raster-dem` source `source` of the
+ * style of the map, or from its first one. `sources` has the sources of the style, and `baseOf` gives the address that the map joins the
+ * relative URLs of a source to. (It is here and not in the page script, which every map loads.)
+ */
+export async function queryMapElevation(sources: Record<string, any>, baseOf: (id: string) => string | undefined, at: readonly Position[] | {type: 'LineString'; coordinates: readonly Position[]}, {source, ...options}: ProfileOptions & {source?: string}) {
+    const dem = Object.entries(sources).find(([id, s]) => s.type === 'raster-dem' && (source === undefined || source === id));
+    if (!dem) throw new Error(source === undefined
+        ? '[map-jr-gl] E14438 queryElevation(): the style has no "raster-dem" source. Add a source of type "raster-dem" to the style.'
+        : `[map-jr-gl] E4438 queryElevation(): the style has no "raster-dem" source "${source}". Name a source of type "raster-dem".`);
+    const base = baseOf(dem[0]), {url, tiles} = dem[1];
+    const tile = (u: string) => { const a = joinURL(u, base); return a === u ? u : decodeURI(a); };
+    return queryElevation({...dem[1], ...url && {url: joinURL(url, base)}, ...Array.isArray(tiles) && {tiles: tiles.map((u: unknown) => typeof u === 'string' ? tile(u) : u)}}, at as readonly Position[], options);
 }

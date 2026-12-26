@@ -31,3 +31,6 @@ export function queryElevation(source: TileSourceInput, at: {type: 'LineString';
 export function queryElevation(source: TileSourceInput, at: Position | readonly Position[] | {type: 'LineString'; coordinates: readonly Position[]}, options?: ProfileOptions): Promise<Elevation | Elevations | ElevationProfile> {
     return load().then(m => m.queryElevation(source, at as Position, options));
 }
+
+/** `queryMapElevation` of src/tile-query.ts, for `MapInstance.queryElevation` (#4438). */
+export const queryMapElevation = (...args: Parameters<typeof import('../tile-query.ts').queryMapElevation>) => load().then(m => m.queryMapElevation(...args));
