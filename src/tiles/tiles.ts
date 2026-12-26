@@ -230,17 +230,7 @@ export class TileBuilder {
     private async slice(url: string): Promise<TileLayers>;
     /** With `kept`: the entry of `asked` with the tile, which a later query of the same data takes again (#5383). */
     private async slice(url: string, kept: true): Promise<Asked>;
-    private async slice(url: string, kept?: boolean): Promise<TileLayers | Asked> {
-        const m = /^geojson:\/\/(.*)\/(\d+)\/(\d+)\/(\d+)$/.exec(url)!, g = await part('geojson');
-        const wait = this.crsWaits.get(m[1]);
-        if (wait) await wait;
-        // A gradient along a line needs to know how far along the whole line each piece of it is.
-        const lines = this.bySource.get(m[1])?.filter(l => l.type === 'line') ?? [], metrics = lines.some(l => l.ramp);
-        // (An offset of more than 8 pixels, or one that can change with the feature or the zoom, needs a larger buffer. `layerRules` has the same test.)
-        const far = lines.some(({p: {offset: o}}) => o.dd || o.zoom || Math.abs(o.eval(0)) > 8);
-        const data = this.geojson.get(m[1]) ?? NO_DATA, cut = () => g.sliceGeoJSON(data, +m[2], +m[3], +m[4], metrics, far);
-        return kept ? this.entry(url + (metrics ? '?' : '') + (far ? '!' : ''), data, cut) : cut();
-    }
+    private async slice(url: string, kept?: boolean): Promise<TileLayers | Asked> { return (await part('geojson')).sliceURL.call(this, url, kept); }
     private fetchFn: typeof fetch;
     /** The PMTiles archives of this builder, which belongs to one map or one render. */
     readonly pm = newPMCache();
@@ -411,8 +401,6 @@ export class TileBuilder {
 
 /** A tile that a query read (see `TileBuilder.asked`): `of` is the bytes or the data of the source that it was read from. */
 type Asked = {of: object; layers: TileLayers; boxes: TileBoxes; /** The gather of the outlines of its buildings (see `layersOf`). */ near?: Promise<void>; /** A tile of a GeoJSON source gets its boxes at the second question: they cost more than one question saves. */ again?: boolean};
-/** The data of a GeoJSON source that has none yet. */
-const NO_DATA: [] = [];
 type Decoder = (bytes: Uint8Array, promoteId?: string | Record<string, string>) => TileLayers;
 
 /** Marks the error of a decode or a build as final: the same bytes would fail again (#4069). The engine reports it for each tile (`built`). */
