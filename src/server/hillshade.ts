@@ -1,6 +1,6 @@
 /**
  * The `hillshade` layer of the server render (#3210): each elevation tile is shaded on the CPU as the map's shaders shade
- * it (`demPrepare` of src/engine/gl.ts, then `hillshade` of src/engine/layers-more.ts, which follow MapLibre GL JS), and
+ * it (`demPrepare`, then `hillshade` of src/engine/layers-more.ts, which follow MapLibre GL JS), and
  * becomes one PNG image, which the SVG draws as a raster tile. A `color-relief` layer takes the same path (#647): `reliefTile`
  * colors each pixel of the tile as the map's shader `color-relief` (src/engine/layers-more.ts) does.
  */
