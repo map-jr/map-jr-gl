@@ -248,10 +248,11 @@ export default async function labelQueries({page, mode, workerCan}) {
         }
         check('[main] compat: overlapping texts with a halo cover each other as in MapLibre GL JS, with a thin halo, a wide one and a sort key, and a thin halo takes one draw call less (#5323)',
             Object.values(overlaps).every(o => o.text > 2000 && o.off < 50) && overlaps.thin.calls === overlaps.wide.calls - 1, JSON.stringify(overlaps));
-        // Text along a line looks as in MapLibre GL JS: each row of a text follows the line on the ground of a tilted map (#5535). `off` is the number
+        // Text along a line looks as in MapLibre GL JS: `text-rotate` turns each letter in its place (#5541),
+        // and each row of a text follows the line on the ground of a tilted map (#5535). `off` is the number
         // of pixels that differ by more than half, and `text` the number of dark pixels.
         const alongLine = {};
-        for (const [name, layout, camera] of [['two rows, tilted', {'text-field': 'TWO\nLINES'}, {pitch: 60, bearing: 45}]]) {
+        for (const [name, layout, camera] of [['rotate', {'text-field': 'Label', 'text-rotate': 30}, {}], ['two rows, tilted', {'text-field': 'TWO\nLINES'}, {pitch: 60, bearing: 45}]]) {
             const run = lib => page.evaluate(async ([lib, layout, camera]) => {
                 const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
                 if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
@@ -268,7 +269,7 @@ export default async function labelQueries({page, mode, workerCan}) {
             const ours = await run('ours'), ml = await run('ml');
             alongLine[name] = {off: ml.filter((v, i) => Math.abs(v - ours[i]) > 128).length, text: ml.filter(v => v < 128).length};
         }
-        check('[main] compat: text along a line looks as in MapLibre GL JS with two rows on a tilted map (#5535)',
+        check('[main] compat: text along a line looks as in MapLibre GL JS with text-rotate and with two rows on a tilted map (#5541, #5535)',
             Object.values(alongLine).every(o => o.text > 300 && o.off < o.text * 0.1), JSON.stringify(alongLine));
         // The collision box of a size that depends on the zoom has the size at the zoom of the tile plus 1, as in MapLibre GL JS
         // (#5464). Each row has two symbols, half a pixel farther apart than in the row before: `at` is the number of the first
