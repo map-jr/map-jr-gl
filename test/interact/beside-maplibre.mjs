@@ -296,4 +296,19 @@ export default async function besideMapLibre({page, mode}) {
         });
         check(`[${mode}] maplibre-compat: once() from a listener of the same type runs for each event, after the listeners of on() (#5484)`, same(r, r.maplibre[0]?.split(',').filter(n => n === 'once').length === 4), JSON.stringify(r));
     }
+
+    // #5485: a layer can be an instance of a class with getters, or inherit its fields.
+    {
+        const r = await beside(page, mode, async ({ready}) => {
+            const m = await ready();
+            m.addSource('p', {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}});
+            class Dots { constructor(id) { this.id = id; } type = 'circle'; source = 'p'; get paint() { return {'circle-radius': 7}; } get minzoom() { return 1; } }
+            const base = {type: 'circle', source: 'p', paint: Object.create({'circle-radius': 8})};
+            m.addLayer(new Dots('getter')); m.addLayer(Object.assign(Object.create(base), {id: 'inherits'}));
+            const inline = Object.assign(Object.create({type: 'circle', source: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}}), {id: 'inline'});
+            m.addLayer(inline);
+            return [...['getter', 'inherits', 'inline'].map(id => [m.getLayer(id)?.type, m.getLayer(id)?.source, m.getPaintProperty(id, 'circle-radius') ?? null]), m.getLayer('getter').minzoom, m.getLayersOrder()];
+        });
+        check(`[${mode}] maplibre-compat: addLayer reads the getters and the inherited fields of the layer (#5485)`, same(r, r.maplibre[0]?.[2] === 7), JSON.stringify(r));
+    }
 }
