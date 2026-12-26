@@ -1500,7 +1500,8 @@ export class Map {
             });
         }
         else if (e.type === 'error' && e.flat) { flats.delete(e.flat); this.projectionWarned.add('name'); void this.globeReady(); this.restyle(false); this.fire('error', {error: new Error(e.message)}); }
-        else if (e.type === 'error') {
+        // (The worker runs a moment longer than the map: an error that it sent before `remove` finds no listener, and is not logged.)
+        else if (e.type === 'error' && !this.removed) {
             if (e.message.includes('E31846')) this.partFailed = true;
             const error = Object.assign(new Error(e.message), e.status == null ? {} : {status: e.status, url: e.url});
             if (e.glyphs) this.glyphsFailed(error); else this.fire('error', {error, ...e.source && {sourceId: e.source}});

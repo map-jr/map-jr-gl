@@ -16,7 +16,7 @@ function engine(layers: unknown[]) {
     const backend = {load: (req: any) => { asked.push(req); return answer(req); }, setFeatureState() {}, cancel() {}};
     const renderer = {replaceBatches: (_: unknown, ids: string[]) => swaps.push(ids), createTile: () => ({labels: {}, batches: {}}), destroyTile() {}};
     const e: any = Object.assign(Object.create(Engine.prototype), {
-        renderer, backends: [backend], tiles: new Map(), most: new WeakMap(), nextBackend: 0, nextReq: 0, tilesVersion: 0, frameNo: 1, tap: false, dpr: 1,
+        renderer, backends: [backend], tiles: new Map(), most: new WeakMap(), nextBackend: 0, nextReq: 0, tilesVersion: 0, frameNo: 3, tap: false, dpr: 1,
         // (The signature of the layers of the source, as `sourceSignature` makes it: a new object for each style.)
         sourceSigs: new Map([['s', ['', JSON.stringify(layers)]]]), zoomBuilt: new Set(), stateLog: new Map(), stateParts: new Map(), states: {f: {}},
         style: {sources: {s: {type: 'vector', tiles: ['https://tiles.test/{z}/{x}/{y}.pbf'], minzoom: 0, maxzoom: 14}}, layers},
@@ -24,6 +24,7 @@ function engine(layers: unknown[]) {
         // (The tests start the builds themselves, with `rebuild`. That the command starts them is a check of test/host.mjs.)
         buildNow: () => false,
     });
+    // (The last frame did not draw the tile, so a change only marks it, and `rebuild` starts the build, as a frame that draws it again does.)
     const t: any = {state: 'ok', used: 1, band: 14, gl: {labels: {}, batches: {}}, stateSeen: 0, cancel() {}};
     e.tiles.set('s|14/1/2', t);
     const set = (states: Record<string, unknown>, replace?: boolean) => e.command({type: 'featureState', source: 's', states, replace});
