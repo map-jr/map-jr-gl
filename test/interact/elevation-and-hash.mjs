@@ -463,8 +463,9 @@ export default async function elevationAndHash({page, mode, workerCan}) {
             return {...out, most, pictures};
         }, [mode, kind]);
         await own.close();
+        const onPage = mode === 'main' || !workerCan; // (Where a browser cannot render in a worker, both maps draw on the page.)
         check(`[${mode}] a hillshade over a plane has one color, also at the borders of elevation tiles that arrive one after the other, with and without 3D terrain (#5394)`,
-            Object.values(plane).every(v => v.idle && v.hi < 250 && v.hi - v.lo <= 1 && v.most === (mode === 'main' ? 1 : 0)) && (mode !== 'main' || plane.pictures.pictures > 0 && plane.pictures.pictures <= 10), JSON.stringify(plane));
+            Object.values(plane).every(v => v.idle && v.hi < 250 && v.hi - v.lo <= 1 && v.most === (onPage ? 1 : 0)) && (!onPage || plane.pictures.pictures > 0 && plane.pictures.pictures <= 10), JSON.stringify(plane));
     }
 
     // #590: `encoding: 'custom'` of a `raster-dem` source. With the factors 0 and `baseShift: -500`, every elevation is
