@@ -61,8 +61,8 @@ const frames = new WeakMap<Transform, {key: number[]; f: GlobeFrame}>();
 /** The globe of a transform as it is now (kept until the camera, with its field of view, or the size changes). */
 export function frame(tr: Transform): GlobeFrame {
     const p = tr.padding, kept = frames.get(tr), k = kept?.key;
-    if (k && k[0] === tr.width && k[1] === tr.height && k[2] === tr.lng && k[3] === tr.lat && k[4] === tr.zoom && k[5] === tr.bearing && k[6] === tr.pitch && k[7] === tr.elevation && k[8] === p[0] && k[9] === p[1] && k[10] === p[2] && k[11] === p[3] && k[12] === tr.roll && k[13] === tr.fov && k[14] === tr.ground && k[15] === (tr as EngineTransform).tallest) return kept!.f;
-    const key = [tr.width, tr.height, tr.lng, tr.lat, tr.zoom, tr.bearing, tr.pitch, tr.elevation, p[0], p[1], p[2], p[3], tr.roll, tr.fov, tr.ground, (tr as EngineTransform).tallest];
+    if (k && k[0] === tr.width && k[1] === tr.height && k[2] === tr.lng && k[3] === tr.lat && k[4] === tr.zoom && k[5] === tr.bearing && k[6] === tr.pitch && k[7] === tr.elevation && k[8] === p[0] && k[9] === p[1] && k[10] === p[2] && k[11] === p[3] && k[12] === tr.roll && k[13] === tr.fov && k[14] === tr.ground && k[15] === (tr as EngineTransform).nearest) return kept!.f;
+    const key = [tr.width, tr.height, tr.lng, tr.lat, tr.zoom, tr.bearing, tr.pitch, tr.elevation, p[0], p[1], p[2], p[3], tr.roll, tr.fov, tr.ground, (tr as EngineTransform).nearest];
     // The radius in pixels: the scale at the center of the view is that of Mercator at the same zoom (as in MapLibre).
     // (Past the edge of Mercator the radius stays that of 85.05°, as MapLibre's planetScaleAtLatitude does.)
     const R = tr.worldSize / (2 * PI * Math.cos(Math.min(Math.abs(tr.lat), 85.051129) * RAD)), d = tr.cameraDistance, w = tr.width, h = tr.height;

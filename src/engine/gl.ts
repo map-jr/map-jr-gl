@@ -884,6 +884,8 @@ const wallOcclusion = (L: CompiledLayer, zoom: number): [number, number] | null 
 const ICON_VERTEX = 7;
 /** The most draw calls of a circle layer with a `circle-sort-key` (see `circleOrder`). */
 const MAX_STEPS = 1024;
+/** Buildings whose walls can be this many meters apart and look like one to the depth buffer are drawn in two passes (see `coarse`). */
+const COARSE = 0.25;
 interface IconBuffers {
     src: IconBatch; vao: WebGLVertexArrayObject; vertices: WebGLBuffer; index: WebGLBuffer; bufs: WebGLBuffer[];
     /** How many indices are for images that were added at runtime, and how many for images of the sprite of the style. They are in that order. */
@@ -904,6 +906,7 @@ interface GLBuffers {
     /** A heatmap on a globe below zoom 6: each point is a grid of corners in sevenths (see `tessellate`). A fill that was cut for the globe: the count with the strip past the sides of its tile (see `GLBatch`). */ grid?: boolean | number;
     /** See `cellsOf` in tile.ts. */ cells?: Float32Array;
     /** See `runs` of a circle batch in tile.ts. */ runs?: number[];
+    /** See `TOPS` in tile.ts. */ tops?: Float32Array;
 }
 /**
  * A tile with nothing to draw. The batches, the labels and the icons of a tile are found by the id of their layer, which
@@ -914,8 +917,6 @@ export interface GLTile {
     /** Distinguishes this tile's contents from any other's, including an earlier build of the same tile. */
     uid?: number;
     labels: Record<string, LabelSrc[]>; batches: Record<string, GLBuffers>;
-    /** The height of the tallest building in meters. */
-    top?: number;
     /** The icons that are drawn from buffers of the tile, by layer (see `IconBatch`). */
     icons?: Record<string, IconBuffers>;
     /** The zoom that the sizes of the tile were found at (see `TileIR`). */
@@ -1423,7 +1424,7 @@ export class GLRenderer {
                 index(b.idx);
                 count = b.idx.length;
             }
-            sent.set(b, batches[id] = {wall, type: b.type, vao, count, indexType, color: !!b.color, opacity: b.type === 'fill' && !!b.opacity, scalar, stroke: b.type === 'circle' ? (b.stroke ? 1 : 0) | (b.sb ? 2 : 0) : b.type === 'extrusion' ? (b.roof ? 1 : 0) | (b.rs ? 2 : 0) : 0, bufs, edgeVao, edgeCount: b.type === 'fill' ? b.edges?.length : undefined, edge: b.type === 'fill' && !!b.edge, pats: b.pats, dash: b.dash, thin: b.type === 'line' && b.thin, cells: b.cells, runs: b.type === 'circle' ? b.runs : undefined, grid: b.type === 'fill' ? b.grid != null && b.idx.length : b.type === 'circle' && b.grid, lift: b.type === 'extrusion' && b.lift});
+            sent.set(b, batches[id] = {wall, type: b.type, vao, count, indexType, color: !!b.color, opacity: b.type === 'fill' && !!b.opacity, scalar, stroke: b.type === 'circle' ? (b.stroke ? 1 : 0) | (b.sb ? 2 : 0) : b.type === 'extrusion' ? (b.roof ? 1 : 0) | (b.rs ? 2 : 0) : 0, bufs, edgeVao, edgeCount: b.type === 'fill' ? b.edges?.length : undefined, edge: b.type === 'fill' && !!b.edge, pats: b.pats, dash: b.dash, thin: b.type === 'line' && b.thin, cells: b.cells, runs: b.type === 'circle' ? b.runs : undefined, tops: b.type === 'extrusion' ? b.tops : undefined, grid: b.type === 'fill' ? b.grid != null && b.idx.length : b.type === 'circle' && b.grid, lift: b.type === 'extrusion' && b.lift});
         }
         let icons: Record<string, IconBuffers> | undefined;
         for (const id in t.icons) {
@@ -1446,7 +1447,7 @@ export class GLRenderer {
             this.fillIcons(icons[id]);
         }
         gl.bindVertexArray(null);
-        return {uid: ++this.uids, labels: t.labels, batches, icons, z: t.z, cut: t.cut, top: Object.values(t.layers).reduce((a, b) => Math.max(a, (b as {top?: number}).top ?? 0), 0)};
+        return {uid: ++this.uids, labels: t.labels, batches, icons, z: t.z, cut: t.cut};
     }
 
     /** Finds an image by name when the icons of a tile are made. The engine sets it. */
@@ -1542,6 +1543,12 @@ export class GLRenderer {
         const order = steps.length ? steps as unknown as [number, [number, number]][] : null;
         this.circleOrders.set(L, {of, steps: order});
         return order;
+    }
+    /** The heights of the buildings of the layer `id` in the tile of `it`, for each of its batches (see `TOPS`). */
+    topsOf(it: RenderItem<GLTile>, id: string): Float32Array[] {
+        const out: Float32Array[] = [], key = patternKey(id, 1);
+        for (let k = 0, b; (b = nthBatch(it, id, key, k)); k++) if (b.tops) out.push(b.tops);
+        return out;
     }
     /** See `circleOrder`. */
     private circleOrders = new WeakMap<CompiledLayer, {of: string; steps: [number, [number, number]][] | null}>();
@@ -2164,7 +2171,7 @@ export class GLRenderer {
             // (The walls of a layer have a program of their own, which gets the uniforms of the layer too.)
             let first = true, second = true;
             // Buildings are the one layer that needs depth sorting; everything else is painted back to front.
-            const extrude = L.type === 'fill-extrusion', pending: (() => void)[] = [], ao = wallOcclusion(L, zoom), hb = extrude ? [L.p.height, L.p.base].map(q => q.dd ? 0 : Math.max(0, q.eval(zoom))) : [];
+            const extrude = L.type === 'fill-extrusion', pending: (() => void)[] = [], coarse: (() => void)[] = [], ao = wallOcclusion(L, zoom), hb = extrude ? [L.p.height, L.p.base].map(q => q.dd ? 0 : Math.max(0, q.eval(zoom))) : [];
             // (The images of a line or an extrusion layer whose pattern does not depend on the feature, as a table of one; see `patTable`.)
             let patOne: string[] | undefined;
             let dashes: number[] | null | undefined;
@@ -2343,7 +2350,11 @@ export class GLRenderer {
                     gl.colorMask(false, false, false, false);
                     drawRanges(b, ranges);
                     gl.colorMask(true, true, true, true);
-                    pending.push(later(program, u, it, m, sh, names, b, ct, ranges, hb));
+                    const draw = later(program, u, it, m, sh, names, b, ct, ranges, hb);
+                    pending.push(draw);
+                    // (`w`: the farthest corner of the tile. 8 steps of the depth buffer are `8 * w * w / near / 2 ** 24` pixels there.)
+                    const near = tr.nearPlane(), w = near < tr.cameraDistance / 10 ? Infinity : Math.max(...[0, 1, 2, 3].map(c => tr.projectTile(it.id, (c & 1) * EXTENT, (c >> 1) * EXTENT)[2]));
+                    if (8 * w * w / near / 2 ** 24 > COARSE * tr.pixelsPerMetre) coarse.push(draw);
                 } else drawRanges(b, solid && this.globe!.center && b.grid ? [0, b.grid as number] : ranges);
             }
             if (L.type === 'fill' && L.p.antialias.eval(zoom) !== false) {
@@ -2376,11 +2387,12 @@ export class GLRenderer {
                 // places, and roofs and walls failed there and let the ground show through in blocks and stripes (#3738).
                 // Measured on an Apple M4 in WebKit, Chromium and Firefox: 1 step left stripes on walls in WebKit, 8 removed
                 // them, and 16 gave the same image as 8. MapLibre GL JS sets no offset here and shows the same blocks.
-                // (First without the offset when the near plane is close, which makes the steps larger: of two far walls that nearly touch,
+                // (The tiles where 8 steps are more than COARSE meters, and all tiles while the near plane is close, are drawn without the offset first: of two far walls that nearly touch,
                 // both were within 8 steps, and the first one drawn hid the nearer one, #5494. The pass with the offset draws the pixels that are still open in the stencil.)
                 gl.depthMask(false);
                 gl.enable(gl.POLYGON_OFFSET_FILL);
-                for (const pull of tr.nearPlane() < tr.cameraDistance / 10 ? [0, -8] : [-8]) { gl.polygonOffset(0, pull); for (const draw of pending) draw(); }
+                gl.polygonOffset(0, 0); for (const draw of coarse) draw();
+                gl.polygonOffset(0, -8); for (const draw of pending) draw();
                 gl.disable(gl.POLYGON_OFFSET_FILL);
                 gl.depthMask(true);
                 gl.disable(gl.STENCIL_TEST);
