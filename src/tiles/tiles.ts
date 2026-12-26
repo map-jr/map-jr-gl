@@ -9,7 +9,7 @@ import {fetchWith, requestError, withTimeout, type Ask, type RequestAnswer, type
 import {fetchTile, newPMCache, PM_PREFIX, type TileFetchState} from './tile-fetch.ts';
 import type {GeoJSONOptions, PreparedSource} from './geojson.ts';
 import {decodeVectorTile} from './mvt.ts';
-import type {ContourConfig, DEM} from './contour.ts';
+import type {ContourConfig, KeptDEM} from './contour.ts';
 import {browserDecodes, decodePixels, type ImageDecoder, type Pixels} from './exact-pixels.ts';
 import {checkEncoded, checkImage, MAX_TILE_PIXELS} from './bounds.ts';
 import {part, type PartName, type Parts} from '../engine/parts.ts';
@@ -59,11 +59,10 @@ export interface TileRequest { id: number; source: string; url: string; z: numbe
      */
     state?: {layers: string[]; changed?: string[]} }
 
-interface KeptDEM { dem: Promise<DEM | null>; expires?: number; bytes?: number }
 /** The bytes that a builder keeps of the tiles that it fetched, and of the elevation tiles that it decoded for contour lines (#5510). The fetched tiles in view can take more. */
 const KEPT_BYTES = 16 << 20;
 /** Drops the entries of `kept` that were added first, until there are at most `most`, with at most KEPT_BYTES. (The entry that was added last stays, and so do those of `shown`.) */
-function trim<T>(kept: Map<string, T>, size: (v: T) => number, most: number, shown?: (string | undefined)[]) {
+export function trim<T>(kept: Map<string, T>, size: (v: T) => number, most: number, shown?: (string | undefined)[]) {
     let sum = 0, left = kept.size;
     for (const v of kept.values()) sum += size(v);
     for (const [k, v] of kept) if (--left && (sum > KEPT_BYTES || kept.size > most) && !shown?.includes(k)) { sum -= size(v); kept.delete(k); }
@@ -115,33 +114,9 @@ export class TileBuilder {
     private ids: Record<string, string | Record<string, string>> = Object.create(null);
     private mlt = new Set<string>();
 
-    /**
-     * Elevation tiles are shared between neighboring contour tiles, so decoded ones are kept for a while. An expired one
-     * is fetched again, and `seen` gets the time at which each tile that it gives expires (#2053).
-     */
-    private loadDEM = (url: string, encoding: DemEncoding, c: Parts['dem'], seen: (expires?: number) => void): Promise<DEM | null> => {
-        let e = this.dems.get(url);
-        if (!e || e.expires! <= Date.now()) {
-            const st: TileFetchState = {}, entry: KeptDEM = {dem: fetchTile(url, this.fetchFn, undefined, st, true, undefined, this.pm).then(bytes => (entry.expires = st.expires, bytes ? this.decoder().then(d => c.decodeDEM(bytes, encoding, d, url)) : null))};
-            e = entry;
-            this.dems.delete(url);
-            this.dems.set(url, e);
-            e.dem.catch(() => this.dems.get(url) === entry && this.dems.delete(url));
-            // (By their size once they have come: a tile of 512 pixels takes 1 MB, and one tile of contour lines needs 9 of them, #5510.)
-            entry.dem.then(d => { entry.bytes = d?.data.byteLength; trim(this.dems, e => e.bytes ?? 0, 40); }, () => {});
-        }
-        const got = e;
-        return got.dem.then(d => (seen(got.expires), d));
-    };
-    /** A contour tile expires when the first of its elevation tiles does. */
-    private async contour(url: string): Promise<{layers: TileLayers; expires?: number}> {
-        const m = /^contour:\/\/(.*)\/(\d+)\/(\d+)\/(\d+)$/.exec(url)!, cfg = this.contours.get(m[1]);
-        if (!cfg) return {layers: {}};
-        const c = await part('dem');
-        let expires: number | undefined;
-        const layers = await c.contourTile(cfg, +m[2], +m[3], +m[4], u => this.loadDEM(u, cfg.encoding, c, x => { if (x && !(expires! <= x)) expires = x; }), m[1]);
-        return {layers, expires};
-    }
+
+    /** The tile `url` of contour lines (`contourURL` in contour.ts, whose part loads on demand). */
+    private async contour(url: string): Promise<{layers: TileLayers; expires?: number}> { return (await part('dem')).contourURL.call(this, url); }
 
     /**
      * An elevation tile, ready for the GPU. The costly parts (decoding the image, reading its pixels back, and sampling
@@ -405,16 +380,7 @@ export class TileBuilder {
      * alone, with a message that names the source.
      */
     private async decoderFor(source: string): Promise<Decoder> {
-        if (!this.mlt.has(source)) return decodeVectorTile;
-        const {decodeMLT} = await part('mlt');
-        return (bytes, promoteId) => {
-            try { return decodeMLT(bytes, promoteId); } catch (err) {
-                // E1436: The decoder of MapLibre Tiles rejected the bytes of a tile, which are cut off or not in the encoding "mlt".
-                // The tile is not drawn, and the other tiles of the source are not affected.
-                const reason = String((err as Error)?.message ?? err);
-                throw new Error(`[map-jr-gl] E1436 The source "${source}" has a tile that is not valid MapLibre Tiles (${reason}). The map skips this tile. Check that the tiles of the source are in the encoding "mlt".`);
-            }
-        };
+        return this.mlt.has(source) ? (await part('mlt')).decoderOf(source) : decodeVectorTile;
     }
     /** The decoded tile of `decoded` with the features cut from `cut` (the ancestor whose bytes these are) to the tile `at`. */
     private async cutEntry(key: string, bytes: Uint8Array, source: string, cut: number[], at: number[]) {
