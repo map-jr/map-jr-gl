@@ -21,6 +21,8 @@ function engine(layers: unknown[]) {
         sourceSigs: new Map([['s', ['', JSON.stringify(layers)]]]), zoomBuilt: new Set(), stateLog: new Map(), stateParts: new Map(), states: {f: {}},
         style: {sources: {s: {type: 'vector', tiles: ['https://tiles.test/{z}/{x}/{y}.pbf'], minzoom: 0, maxzoom: 14}}, layers},
         repaint() {}, invalidate() {}, emit() {},
+        // (The tests start the builds themselves, with `rebuild`. That the command starts them is a check of test/host.mjs.)
+        buildNow: () => false,
     });
     const t: any = {state: 'ok', used: 1, band: 14, gl: {labels: {}, batches: {}}, stateSeen: 0, cancel() {}};
     e.tiles.set('s|14/1/2', t);
