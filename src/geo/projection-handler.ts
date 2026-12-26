@@ -31,13 +31,10 @@ const scriptURL = (url: string) => {
     return (policy?.createScriptURL(url) ?? url) as string;
 };
 /**
- * `import()` of a URL. The call is in a script that is made at run time, and not in this file: the development server of
- * Vite adds an import statement to each file that has an `import()`, and this file, a classic script, then does not run.
+ * `import()` of a URL. The URL is in a template: the development server of Vite (5 to 8) adds an import statement to each file
+ * that has an `import()` of another expression, and this file, a classic script, then does not run (#5321, #5473).
  */
-const importModule = (url: string) => {
-    const scope = self as unknown as {importScripts(u: string): void; MapJrImport?: Promise<unknown>}, blob = URL.createObjectURL(new Blob([`self.MapJrImport=import(${JSON.stringify(url)})`], {type: 'text/javascript'}));
-    try { scope.importScripts(scriptURL(blob)); return scope.MapJrImport; } finally { URL.revokeObjectURL(blob); scope.MapJrImport = undefined; }
-};
+const importModule = (url: string) => import(/* @vite-ignore */ `${url}`);
 /**
  * Runs a script of `importScriptInWorkers` once, as MapLibre GL JS 6 does: a module (a file `.mjs`, or one with a line
  * that starts with `import` or `export`) with `import()`, and a classic script with `importScripts`.
