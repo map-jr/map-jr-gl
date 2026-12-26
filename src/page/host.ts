@@ -1340,7 +1340,9 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     const adding = new globalThis.Map<string, Promise<unknown>>();
     let drawing = 0; // the images that are loaded or drawn now
     const absolute = (faces: FontFaces | undefined) => { const out: FontFaces = {}; for (const f of fontFaces(faces, document.baseURI)) ((out[f.name!] ??= []) as {url: string; 'unicode-range'?: string[]}[]).push({url: f.src, ...(f.unicodeRange ? {'unicode-range': f.unicodeRange.split(', ')} : {})}); return out; };
-    const typeError = (id: string, type: string) => setTimeout(() => { if (alive) map.fire('error', {error: dataTypeError(id, type)}); });
+    /** An error of the map, which `onError` gets. (After `destroy()` nothing hears it.) */
+    const fail = (error: unknown) => { if (alive) map.fire('error', {error}); };
+    const typeError = (id: string, type: string) => setTimeout(() => fail(dataTypeError(id, type)));
     // `style: {light, dark}`: the scheme of the style that the map has (`colorScheme` resolved), and the last description.
     // `held`: a change of the scheme (class, state and global state) that waits for the style of the new scheme (#4113).
     let styledDark = false, latest = spec, held = false, release = () => {};
@@ -1364,9 +1366,9 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         putImages();
         styleCode = given == null ? undefined : import('../style/style-images.ts').then(m => {
             if (!alive || turn !== styleTurn) return;
-            fromStyle = m.styleImages(style, message => { if (alive) map.fire('error', {error: new Error(message)}); }, asked, map.styleBase);
+            fromStyle = m.styleImages(style, message => fail(new Error(message)), asked, map.styleBase);
             putImages();
-        }, () => { if (alive && turn === styleTurn) map.fire('error', {error: new Error('[map-jr-gl] E495 the style: the code for the images in metadata["map-jr:images"] did not load, and the map draws the style without them. Check that the files of the library are served next to it.')}); });
+        }, () => { if (turn === styleTurn) fail(new Error('[map-jr-gl] E495 the style: the code for the images in metadata["map-jr:images"] did not load, and the map draws the style without them. Check that the files of the library are served next to it.')); });
         // (The description of this moment: it can have changed while the style loaded.)
         if (wantedProjection) style = {...style, projection: copy(wantedProjection)};
         if (wantedFonts) style = {...style, 'font-faces': {...style['font-faces'], ...absolute(wantedFonts)}} as typeof style;
@@ -1412,10 +1414,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         const on = darkOf(latest);
         // (With `style: {light, dark}` the scheme changes when the style of the other scheme is applied: `restyle` calls `paint` again; #4113.)
         if (isStylePair(latest.style) && on !== styledDark && alive) { held = true; state.set({idle: false}); sent.clear(); return restyle(latest); }
-        if (held) return;
-        box.classList.toggle('map-jr-dark', on);
-        state.set({colorScheme: on ? 'dark' : 'light'});
-        if (!forced && schemeSent !== (schemeSent = on ? 'dark' : 'light')) map.setGlobalStateProperty('color-scheme', schemeSent);
+        if (!held) showScheme(on);
     };
     const watchPage = () => {
         watcher ??= new MutationObserver(records => { if (records.some(r => r.type === 'childList')) watchPage(); paint(); });
@@ -1804,7 +1803,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             const p = map.addImage(name, spec ? spec.image : v as ImageSource, spec ?? {}).catch((e: unknown) => {
                 if (had && alive && images.get(name) === key) map.removeImage(name);
                 // (The message of a mistake in the pixels, E2233, names the image and the sizes, so it goes on as it is.)
-                if (alive && images.get(name) === key) map.fire('error', {error: (e as Error)?.message?.startsWith('[map-jr-gl] E2233') ? e as Error : new Error(Object.hasOwn(wantedImages ?? {}, name) ? `[map-jr-gl] E20121 images: the image "${name}" did not load. Give an SVG document or the URL of an image that the page can read.` : `[map-jr-gl] E50121 the style: the image "${name}" did not load. Give an SVG document or the URL of an image that the page can read.`)});
+                if (images.get(name) === key) fail((e as Error)?.message?.startsWith('[map-jr-gl] E2233') ? e as Error : new Error(Object.hasOwn(wantedImages ?? {}, name) ? `[map-jr-gl] E20121 images: the image "${name}" did not load. Give an SVG document or the URL of an image that the page can read.` : `[map-jr-gl] E50121 the style: the image "${name}" did not load. Give an SVG document or the URL of an image that the page can read.`));
             }).finally(() => { drawing--; busy(); if (alive && !drawing && !state.get().idle && map._still()) map.triggerRepaint(); }); // (an image that failed sent no command: this one brings the `idle`)
             adding.set(name, p);
         }
@@ -1874,12 +1873,16 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
                 }
             }
         }
-        if ((next.loadingGrid ?? true) !== (before?.loadingGrid ?? true) && before) map.setLoadingGrid(next.loadingGrid ?? true);
-        if ((next.scaleFactor ?? 1) !== (before?.scaleFactor ?? 1) && before) map.setScaleFactor(next.scaleFactor ?? 1);
-        if ((next.pixelRatio ?? 0) !== (before?.pixelRatio ?? 0) && before) map.setPixelRatio(next.pixelRatio);
-        if (next.minZoom !== before?.minZoom && before) map.setMinZoom(next.minZoom);
-        if (next.maxZoom !== before?.maxZoom && before) map.setMaxZoom(next.maxZoom);
-        if (next.maxPitch !== before?.maxPitch && before) map.setMaxPitch(next.maxPitch);
+        // (The first description gives these fields to the map when it is made.)
+        if (before) {
+            const {loadingGrid = true, scaleFactor = 1} = next;
+            if (loadingGrid !== (before.loadingGrid ?? true)) map.setLoadingGrid(loadingGrid);
+            if (scaleFactor !== (before.scaleFactor ?? 1)) map.setScaleFactor(scaleFactor);
+            if ((next.pixelRatio ?? 0) !== (before.pixelRatio ?? 0)) map.setPixelRatio(next.pixelRatio);
+            if (next.minZoom !== before.minZoom) map.setMinZoom(next.minZoom);
+            if (next.maxZoom !== before.maxZoom) map.setMaxZoom(next.maxZoom);
+            if (next.maxPitch !== before.maxPitch) map.setMaxPitch(next.maxPitch);
+        }
         if ((next.centerElevation ?? null) !== (before?.centerElevation ?? null)) map._onward(() => map.setCenterElevation(next.centerElevation ?? null));
         if (differ(next.maxBounds, before?.maxBounds)) map.setMaxBounds(next.maxBounds as LngLatBoundsInput | null | undefined);
         if (differ(next.padding ?? 0, before?.padding ?? 0)) {
@@ -2004,7 +2007,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         let stopped = false, stop = () => { stopped = true; };
         // E4345: The last argument is the listener. The call does not throw: the map fires an "error" event, and the call returns a function that does nothing.
         (typeof args[args.length - 1] !== 'function' || args.length > 3 ? reject(4345, method, `${method}(): the last argument is not a function.`)
-            : more().then(m => { if (alive && !stopped) stop = m.watch(host, map, () => alive, source, args); })).catch(error => { if (alive) map.fire('error', {error}); });
+            : more().then(m => { if (alive && !stopped) stop = m.watch(host, map, () => alive, source, args); })).catch(fail);
         return () => stop();
     };
     const cluster = (name: string, id: string, clusterId: number, options?: {limit?: number; offset?: number}) => more().then(m => m.cluster(map, name, id, clusterId, options));
@@ -2032,15 +2035,12 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         patch(part) {
             const next: any = {...now, ...part};
             for (const k in part) if ((part as any)[k] === undefined) delete next[k];
-            // (`data` is merged by key, and a key that is `null` is removed, #1160. A spread keeps a key such as "__proto__", #3577.)
-            if (part.data && typeof part.data === 'object') {
-                next.data = {...now.data, ...part.data};
-                for (const id in part.data) if (part.data[id] == null) delete next.data[id];
-            }
-            // (`images` is merged by key in the same way, #1196.)
-            if (part.images && typeof part.images === 'object') {
-                next.images = {...now.images, ...part.images};
-                for (const id in part.images) if (part.images[id] == null) delete next.images[id];
+            // (`data` and `images` are merged by key, and a key that is `null` is removed, #1160, #1196. A spread keeps a key such as "__proto__", #3577.)
+            for (const field of ['data', 'images'] as const) {
+                const given: Record<string, unknown> | null | undefined = part[field];
+                if (!given || typeof given !== 'object') continue;
+                next[field] = {...now[field], ...given};
+                for (const id in given) if (given[id] == null) delete next[field][id];
             }
             complete(next, 'patch', 'Do not set "style" to undefined.');
             if (alive) apply(next, now);
