@@ -265,6 +265,8 @@ for (const renderer of renderers) {
                 });
                 check(`[${renderer}] the first overlay on a map with new data in each frame: the last picture of the worker goes after about a second (#5380)`, live === 'worker' && shown.gone && shown.ms < 6000, JSON.stringify({live, ...shown}));
                 // One change while the map moves to the main thread, and one tile that takes 9 s: the change shows after about a second too.
+                // (A layer, and an image whose pixels the page changes in the task in which the new canvas appears.)
+                for (const what of ['layer', 'image']) {
                 hold = 0;
                 await p.evaluate(async () => {
                     const lib = await import('/dist/map-jr-gl.dev.js'), el = document.getElementById('m5379');
@@ -274,16 +276,18 @@ for (const renderer of renderers) {
                     await new Promise(r => h.state.subscribe(s => s.idle && s.loaded, i => i && r()));
                 });
                 hold = 9000;
-                const one = await p.evaluate(async () => {
+                const one = await p.evaluate(async what => {
                     const h = h5379, el = document.getElementById('m5379'), before = el.querySelector('canvas'), wait = ms => new Promise(r => setTimeout(r, ms)), until = Date.now() + 15000;
                     h.overlay(Object.assign(document.createElement('div'), {style: 'width:10px;height:10px'}), {lngLat: [4.9, 52.37]});
                     while (el.querySelectorAll('canvas').length < 2 && Date.now() < until) await wait(1);
                     const t0 = performance.now();
-                    h.patch({layers: [{id: 'b', type: 'background', paint: {'background-color': '#f00'}}]});
+                    if (what === 'layer') h.patch({layers: [{id: 'b', type: 'background', paint: {'background-color': '#f00'}}]});
+                    else h._map.addImage('dot', {width: 2, height: 2, data: new Uint8Array(16).fill(99)});
                     while (before.isConnected && Date.now() < until) await wait(20);
                     return {gone: !before.isConnected, ms: Math.round(performance.now() - t0)};
-                });
-                check(`[${renderer}] the first overlay: a change that comes while the map moves to the main thread shows after about a second (#5380)`, one.gone && one.ms < 6000, JSON.stringify(one));
+                }, what);
+                check(`[${renderer}] the first overlay: a change of ${what === 'layer' ? 'a layer' : 'an image'} that comes while the map moves to the main thread shows after about a second (#5380)`, one.gone && one.ms < 6000, JSON.stringify(one));
+                }
             } finally { await p.close(); }
         }
 

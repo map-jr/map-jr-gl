@@ -2919,7 +2919,11 @@ export class Map {
             exact = await import('../tiles/exact-pixels.ts');
             if (late()) return this;
         }
-        const store = () => this.storeImage(name, source, options, !variant, update, drawable, width!, height!, sourceWidth, w, h);
+        const store = () => {
+            // (The images that a restart gives to the new engine again, and the variants that this engine asks for, are no change by the page.)
+            if (!again && !(variant && this.restarting)) this.uncoverSoon();
+            return this.storeImage(name, source, options, !variant, update, drawable, width!, height!, sourceWidth, w, h);
+        };
         // An image that was loaded waits for its turn to be drawn: during a zoom, the variants of templates and the
         // images of a resolver load many at once (#4541). Pixels, a canvas or a bitmap are stored in this call.
         return typeof source === 'string' ? this.budgeted(() => late() || variant?.() === false ? this : store()) : store();
@@ -2938,7 +2942,6 @@ export class Map {
         // Stretch ranges and the content box are given in the source image's pixels; the stored copy may be another size.
         const k = sourceWidth ? w / sourceWidth : 1, scale = (v?: number[]) => v?.map(n => n * k);
         if (added) { this.imageNames.add(name); this.imageInputs.set(name, [source, options]); }
-        if (!this.restarting) this.uncoverSoon();
         this.post({type: 'image', name, w, h, width, height, data, stretchX: options.stretchX?.map(r => scale(r) as [number, number]), stretchY: options.stretchY?.map(r => scale(r) as [number, number]),
             content: scale(options.content) as [number, number, number, number] | undefined, textFitWidth: options.textFitWidth, textFitHeight: options.textFitHeight, sdf: options.sdf, update, fromRender: this.fromRender || undefined}, [data.buffer]);
         return this;
