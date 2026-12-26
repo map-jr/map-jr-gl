@@ -11664,6 +11664,18 @@ for (const renderer of renderers) {
             end(m, hidden); return out;
         });
         check(`[${renderer}] toBlob() of a size of 0 rejects, and the next call has its image (#5511)`, empty[0].includes('E55511') && empty[1].includes('E55511') && empty[2] === 40 && empty[3] === 2, JSON.stringify(empty));
+        const stuck = await page.evaluate(async () => {
+            lib.addProtocol('never', () => new Promise(() => {}));
+            const m = make({style: {version: 8, sources: {roads: {type: 'raster', tiles: ['never://{z}/{x}/{y}'], tileSize: 256}}, layers: [{id: 'r', type: 'raster', source: 'roads'}]}}), other = make(); await other.once('idle'); await wait(300);
+            // (A minute passes in about 6 seconds.)
+            const every = window.setInterval; window.setInterval = (fn, ms) => every(fn, ms === 1000 ? 100 : ms);
+            const held = shot(m, {width: 50, height: 50}), next = shot(m, {width: 0.1}); await wait(100);
+            const p = await shot(other, {width: 40, height: 30, pixelRatio: 1}), out = [p.w, await Promise.race([held.then(() => 'ended'), 'held']), await held, await next, document.querySelectorAll('.map-jr-canvas').length];
+            window.setInterval = every;
+            end(m, other); return out;
+        });
+        check(`[${renderer}] toBlob() with a size that cannot end does not hold the image of another map, and rejects after a time with the name of the source (#5511)`,
+            stuck[0] === 40 && stuck[1] === 'held' && stuck[2].includes('E65511') && stuck[2].includes('"roads"') && stuck[3].includes('E55511') && stuck[4] === 2, JSON.stringify(stuck));
         const told = await page.evaluate(async () => {
             const said = [], warn = console.warn; console.warn = t => { if (String(t).includes('E35511')) said.push(t); };
             const layer = id => ({id, type: 'custom', onAdd() {}, render() {}}), maps = [make(), make()], out = [];

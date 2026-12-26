@@ -716,6 +716,22 @@ toBlob(): the arguments are one object. Write toBlob({type: '<o>', quality: 0.8}
 toBlob(): an image of <width> × <height> CSS pixels has no size. Pass a "width" and a "height" of at least 1. Without them, the image has the size of the map, which is 0 while its container is hidden.
 ```
 
+## E65511
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E65511 https://map-jr.org/e/65511 limit=… what=…
+```
+
+`Development build`
+
+```text
+toBlob(): the image is not complete after <LIMIT> seconds, because <what> is still loading. Look for its requests in the network panel of the browser, and call toBlob() again when they work.
+```
+
 ## E12
 
 `Warning` `Main API` `Development build only`

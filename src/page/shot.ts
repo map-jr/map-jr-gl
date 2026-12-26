@@ -6,9 +6,13 @@
 import {fromApp, fromPage} from '../style/resolve.ts';
 import type {Map, MapImageOptions} from './map.ts';
 
-/** The images are drawn one after the other: each needs a WebGL context and the memory of its canvas, and a browser takes the contexts of older maps away above about 16. */
-let last: Promise<unknown> = Promise.resolve();
+/** The images of a map are drawn one after the other, and at most two at once on the page: each needs a WebGL context and the memory of its canvas. */
+const last = new WeakMap<Map, Promise<unknown>>(), turns: (() => void)[] = [];
+let free = 2;
+/** The time in seconds after which an image that is not complete rejects. */
+const LIMIT = 60;
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+const late = (what: string) => new Error(`[map-jr-gl] E65511 toBlob(): the image is not complete after ${LIMIT} seconds, because ${what} is still loading. Look for its requests in the network panel of the browser, and call toBlob() again when they work.`);
 /** The maps that were told about their custom layers. */
 const told = new WeakSet<Map>();
 
@@ -54,7 +58,7 @@ export async function shoot(map: Map, view: {lng: number; lat: number; zoom: num
     if (typeof o == 'string') throw new Error(`[map-jr-gl] E45511 toBlob(): the arguments are one object. Write toBlob({type: '${o}', quality: 0.8}).`);
     const src = map as any;
     for (const field of ['width', 'height', 'pixelRatio'] as const) { const given = o[field]; if (given != null && !(given > 0 && given < Infinity)) throw new Error(`[map-jr-gl] E15511 toBlob(): "${field}" is ${given}. Pass a number above 0, or leave it out for that of the map.`); }
-    while (starting.call(src)) await sleep(20);
+    for (const end = performance.now() + LIMIT * 1000; starting.call(src); await sleep(20)) if (performance.now() > end) throw late('the style');
     if (src.removed) return map.toBlob(); // (it rejects)
     const tr = src.tr, {width: w, height: h} = tr, width = Math.round(o.width ?? w), height = Math.round(o.height ?? h), ratio = o.pixelRatio ?? src.dpr;
     if (!width || !height) throw new Error(`[map-jr-gl] E55511 toBlob(): an image of ${width} × ${height} CSS pixels has no size. Pass a "width" and a "height" of at least 1. Without them, the image has the size of the map, which is 0 while its container is hidden.`);
@@ -83,10 +87,15 @@ export async function shoot(map: Map, view: {lng: number; lat: number; zoom: num
         el.style.cssText = `position:fixed;left:0;top:0;width:${width}px;height:${height}px;visibility:hidden;pointer-events:none;contain:strict;z-index:-1`;
         el.inert = true;
         document.body.append(el);
-        let copy: any, fail!: (e: unknown) => void;
+        let copy: any, fail!: (e: unknown) => void, seconds = 0;
         const failed = new Promise<never>((_, no) => { fail = no; });
         failed.catch(() => {});
         const gone = () => copy?.remove();
+        const timer = setInterval(() => {
+            if (++seconds < LIMIT) return;
+            const waits = Object.entries(copy?._sourcesLoaded() ?? {}).filter(([, loaded]) => !loaded).map(([id]) => `"${id}"`).join(', ');
+            fail(late(waits ? 'the source ' + waits : 'the map'));
+        }, 1000);
         try {
             copy = new (classOf.call(src))({...options, ...camera, container: el, style, hash: false, bounds: undefined, maxBounds: undefined, startPadding: {top, right, bottom, left}, exactView: undefined, interactive: false, cooperativeGestures: false,
                 attributionControl: false, maplibreLogo: false, loadingGrid: false, pixelRatio: ratio, renderer: src.renderer, transformRequest});
@@ -121,11 +130,14 @@ export async function shoot(map: Map, view: {lng: number; lat: number; zoom: num
             return blob;
         } finally {
             // (The element goes first: nothing stays in the page when the end of the copy fails.)
-            map.off('remove', gone); el.remove();
+            clearInterval(timer); map.off('remove', gone); el.remove();
             if (copy && !copy.removed) copy.remove();
         }
     };
-    const mine = last.then(draw, draw);
-    last = mine.catch(() => {});
+    const mine = (last.get(map) ?? Promise.resolve()).then(async () => {
+        if (free) free--; else await new Promise<void>(r => turns.push(r));
+        try { return await draw(); } finally { const next = turns.shift(); if (next) next(); else free++; }
+    });
+    last.set(map, mine.catch(() => {}));
     return mine;
 }
