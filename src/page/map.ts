@@ -1664,11 +1664,15 @@ export class Map {
         const [lng, lat] = this.tr.unproject(x, y, true);
         return lngLat(lng, lat);
     }
-    /** @internal The center after a pan by (x, y) pixels: on the plane of the center, as in MapLibre GL JS, and not on the ground behind a center in the air (#5339). */
+    /**
+     * @internal The center after a pan by (x, y) pixels: on the plane of the center, as in MapLibre GL JS, and not on the ground behind a center in the air (#5339).
+     * The old center is then (x, y) pixels from the middle of the view the other way, as there. (Above the horizon there is no such place:
+     * the pan stops at the farthest ground, and MapLibre GL JS goes the wrong way.)
+     */
     protected beside(x: number, y: number) {
         const tr = this.tr;
         if (tr.globeness) return this.unproject([tr.cx + x, tr.cy + y]);
-        const [lng, lat] = tr.toLngLat(...tr.screenToMerc(tr.cx + x, tr.cy + y, 0, true));
+        const [mx, my] = tr.screenToMerc(tr.cx - x, tr.cy - y, 0), [lng, lat] = tr.toLngLat(2 * tr.mx - mx, 2 * tr.my - my);
         return lngLat(lng, lat);
     }
     /**

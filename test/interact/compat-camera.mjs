@@ -1193,6 +1193,30 @@ export default async function compatCamera({page, mode}) {
         });
         for (const renderer of ['main', 'worker']) check(`[${renderer}] maplibre-compat: panBy() with a center in the air moves as in MapLibre GL JS (#5339)`,
             panned.ml[0][0] > 10.01 && panned[renderer].every((r, i) => r.every((v, j) => Math.abs(v - panned.ml[i][j]) < 1e-6)), JSON.stringify(panned));
+        // On a tilted map, panBy() and the arrow keys move the center up and down as far as in MapLibre GL JS (#5321).
+        const tilted = await page.evaluate(async () => {
+            const out = {};
+            for (const lib of ['ml', 'main', 'worker']) {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99999'}));
+                const m = new mod.Map({container: el, ...lib !== 'ml' && {renderer: lib}, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [179.99, 45], zoom: 12, pitch: 60, bearing: 30, attributionControl: false});
+                await new Promise(r => m.once('load', r));
+                out[lib] = [];
+                for (const by of [[0, -50], [40, 60], 'ArrowUp', 'ArrowDown', 'ArrowRight']) {
+                    m.jumpTo({center: [179.99, 45]});
+                    await new Promise(r => {
+                        m.once('moveend', r);
+                        if (typeof by !== 'string') m.panBy(by, {duration: 50});
+                        else m.getCanvas().dispatchEvent(new KeyboardEvent('keydown', {key: by, keyCode: {ArrowUp: 38, ArrowDown: 40, ArrowRight: 39}[by], bubbles: true, cancelable: true}));
+                    });
+                    out[lib].push([(m.getCenter().lng + 360) % 360, m.getCenter().lat]);
+                }
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        for (const renderer of ['main', 'worker']) check(`[${renderer}] maplibre-compat: on a tilted map, panBy() and the arrow keys move as far as in MapLibre GL JS (#5321)`,
+            tilted.ml[0][1] > 45.005 && tilted[renderer].every((r, i) => r.every((v, j) => Math.abs(v - tilted.ml[i][j]) < 1e-5)), JSON.stringify(tilted));
         // #5286: a tap and drag has the rate (128 px for a level) and the inertia of MapLibre GL JS 6.23, one `movestart` and one `moveend`,
         // and with a zoomSnap its inertia ends on a step. (Measured with real touches of Chromium, both libraries end a drag of 96 px
         // from zoom 4 within 0.02 levels of each other, and with a zoomSnap of 1 at 5, 3 (up) and 4.75 (after a stop).)
