@@ -109,6 +109,24 @@ export interface MapOptions extends CameraOptions, LoadOptions {
     nonce?: string;
 }
 
+/** `pixelRatio`: a number above 0, or none with a warning. */
+function ratioOf(ratio: number | null | undefined) {
+    if (typeof ratio == 'number' && ratio > 0 && ratio < Infinity) return ratio;
+    if (__DEV__ && ratio != null) console.warn(`[map-jr-gl] E1621 The option pixelRatio is ${ratio}. Give a number above 0, or leave it out to follow devicePixelRatio.`);
+}
+/** The largest area of a canvas in Safari on iOS is 8192 × 8192 pixels (`maxCanvasArea` of WebKit). A bit less, because each side is rounded. */
+const MAX_AREA = 8190 ** 2;
+let side = 0;
+/** The longest side of a canvas on this device, from a context that exists only for this question. */
+function maxSide() {
+    if (!side) {
+        const gl = document.createElement('canvas').getContext('webgl2');
+        side = gl ? Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), gl.getParameter(gl.MAX_RENDERBUFFER_SIZE)) : Infinity;
+        gl?.getExtension('WEBGL_lose_context')?.loseContext();
+    }
+    return side;
+}
+
 /** `scaleFactor` (#4105): a number above 0, or 1 with a warning. */
 function scaleOf(scale: number | undefined) {
     if (scale === undefined || scale > 0 && scale < Infinity) return scale ?? 1;
@@ -521,9 +539,7 @@ export class Map {
         this.tr.minZoom = options.minZoom ?? -2;
         this.tr.maxZoom = options.maxZoom ?? 22;
         this.tr.worldCopies = !!(options.renderWorldCopies ?? true);
-        const ratio = options.pixelRatio;
-        if (ratio! > 0 && ratio! < Infinity) this.pixelRatio = ratio;
-        else if (ratio !== undefined && __DEV__) console.warn(`[map-jr-gl] E1621 The option pixelRatio is ${ratio}. Give a number above 0, or leave it out to follow devicePixelRatio.`);
+        this.pixelRatio = ratioOf(options.pixelRatio);
         this.measure();
         this.canvas.width = Math.round(this.tr.width * this.dpr);
         this.canvas.height = Math.round(this.tr.height * this.dpr);
@@ -557,6 +573,8 @@ export class Map {
         this.transformRequest = options.transformRequest ?? null;
         protocolListeners.add(this.sendRequestRules);
         this.sendRequestRules(); // before the style, so that the first requests follow the rules
+        // (The answer has the size of the drawing buffer, see `fitBuffer`. A canvas of up to 4096 pixels fits: see `fitRatio`.)
+        if (this.pixelRatio! * Math.max(this.tr.width, this.tr.height) > 4096) this.post({type: 'resize', width: this.tr.width, height: this.tr.height, dpr: this.dpr});
         this.cleanup.push(() => protocolListeners.delete(this.sendRequestRules));
         this.cleanup.push(() => c.classList.remove(...mapClass));
         document.addEventListener('visibilitychange', this.visibility);
@@ -581,7 +599,55 @@ export class Map {
 
     private pixelRatio?: number;
     /** Sets the number of canvas pixels for each CSS pixel. Without a value, the map follows the screen again. */
-    setPixelRatio(ratio?: number | null) { this.pixelRatio = ratio ?? undefined; return this.resize(); }
+    setPixelRatio(ratio?: number | null) {
+        this.pixelRatio = ratioOf(ratio);
+        this.redrawn(() => this.resize());
+        return this;
+    }
+    /** Runs `resize`, and draws the images again when it changed the ratio. */
+    private redrawn(resize: () => void) {
+        const before = this.dpr;
+        resize();
+        // (An SVG is drawn for the ratio of the canvas, so it is drawn again: enlarged from 1 to 3 it would be blurred, #5511.)
+        if (before !== this.dpr) for (const [name, input] of this.imageInputs) {
+            const template = this.templates.get(name);
+            if (template) { template.count = 0; this.sendTemplates(name, false); } // (the engine asks for its variants again)
+            else if (isSVG(input[0]) || this.svgURLs.has(input[0])) this.putImage(name, input[0], input[1], undefined, true, input).catch(() => {}); // (its error came with the first drawing)
+        }
+    }
+    /** The ratio whose canvas was larger than the device allows: it warns once. */
+    private tooLarge?: number;
+    /** The largest area of the canvas: a drawing buffer that is smaller than its canvas lowers it (see `fitBuffer`). */
+    private area = MAX_AREA;
+    /**
+     * `ratio`, or the largest one below it whose canvas the device can draw. A browser cuts each side of a larger canvas
+     * alone, so the map would be distorted, and Safari on iOS draws nothing above its area.
+     */
+    private fitRatio(ratio: number, width: number, height: number) {
+        const long = Math.max(width, height);
+        if (long * ratio <= 4096) return ratio; // (every device with WebGL 2 in use has this side; the limit needs a context)
+        return Math.min(ratio, maxSide() / long, Math.sqrt(this.area / (width * height)));
+    }
+    /**
+     * The browser can also give a drawing buffer that is smaller than the canvas (Chromium has a limit of its area), which
+     * enlarges and cuts the picture. The ratio is then lowered to that area. The warning waits for a buffer that fits: it names the ratio in use.
+     * Returns whether it resized the map.
+     */
+    private fitBuffer(e: {width: number; height: number; dpr: number; buffer: [number, number]}) {
+        const ratio = this.pixelRatio, {width, height} = this.tr, dpr = this.dpr, got = e.buffer[0] * e.buffer[1];
+        if (!ratio || e.dpr !== dpr || e.width !== width || e.height !== height) return;
+        // (A lost context has a buffer of 0. The new area is a bit less, because each side is rounded.)
+        if (got && got < Math.round(width * dpr) * Math.round(height * dpr)) {
+            this.area = got * 0.999;
+            this.redrawn(() => Map.prototype.resize.call(this)); // (the size of the container is the same: the compat entry fires no `resize`)
+            return true;
+        }
+        if (dpr < ratio && this.tooLarge !== ratio) {
+            this.tooLarge = ratio;
+            const w = Math.round(width * ratio), h = Math.round(height * ratio), largest = Math.floor(dpr * 100) / 100;
+            console.warn(`[map-jr-gl] E5511 pixelRatio ${ratio}: a canvas of ${w} × ${h} pixels is larger than this device can draw, so the map uses ${largest}. Pass a smaller pixelRatio, or make the container smaller.`);
+        }
+    }
     private measure() {
         // The layout size, as MapLibre reads it: a bounding box would include the CSS transforms of the ancestors.
         const r = {width: this.container.clientWidth, height: this.container.clientHeight};
@@ -590,7 +656,7 @@ export class Map {
         // Space for the browser's bars at the top and bottom of the screen is only for a map that fills the screen. On a
         // map in a page, that space changes while the page scrolls (Safari hides its toolbar), and the controls would move.
         this.container.classList.toggle('map-jr-fills', r.height >= globalThis.innerHeight - 1 && document.documentElement.scrollHeight <= globalThis.innerHeight + 1);
-        this.dpr = this.pixelRatio ?? Math.min(globalThis.devicePixelRatio || 1, 3);
+        this.dpr = this.pixelRatio ? this.fitRatio(this.pixelRatio, r.width, r.height) : Math.min(globalThis.devicePixelRatio || 1, 3);
         Object.assign(this.canvas.style, {width: this.dpr * 100 + '%', height: this.dpr * 100 + '%', transform: `scale(${1 / this.dpr})`});
     }
 
@@ -828,6 +894,8 @@ export class Map {
     private movingToMain = false;
     /** What addImage was given, by name: a restart sends the images again. */
     protected imageInputs = new globalThis.Map<string, [Parameters<Map['addImage']>[1], ImageOptions]>();
+    /** The URLs of images whose file was an SVG: such an image is drawn for the ratio of the canvas, as an SVG given as text is. */
+    private svgURLs = new Set<unknown>();
     /** The images that `imagesAgain` gave, without those that failed. */
     private givenAgain = new globalThis.Map<string, Promise<unknown>>();
     /**
@@ -1440,6 +1508,7 @@ export class Map {
             this.fire('stats', {fps: e.fps, frameMs: e.frameMs, labels: e.labels});
         } else if (e.type === 'resized') {
             this.buffer = [...e.buffer, performance.now() + 1000];
+            if (this.fitBuffer(e)) return;
             if (!this.fireResize) this.fire('resize');
         } else if (e.type === 'result') {
             const p = this.pending.get(e.id);
@@ -2958,6 +3027,7 @@ export class Map {
                 svg = /^\s*</.test(svg) ? svg.slice(Math.max(0, svg.search(/<svg\b/i))) : '';
                 if (bitmap) pic = bitmap, vector = false;
                 else if (svg) {
+                    this.svgURLs.add(source);
                     const [w, h] = svgSize(svg);
                     width ??= w; height ??= h;
                     try { img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(sizedSVG(svg, width, height)); } catch { img.src = URL.createObjectURL(new Blob([svg], {type: 'image/svg+xml'})); }
