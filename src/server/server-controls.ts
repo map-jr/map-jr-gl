@@ -182,11 +182,12 @@ export function controlsParts(o: FirstViewControls): {css: string; markup: strin
         const forced = o.attribution?.compact, inner = credits.replace(/<a href="([^"]*)">/g, '<a href="$1" target="_blank" rel="noopener noreferrer">');
         const form = (compact: boolean, mark = '') => `<div class="${cls(null, 'ctrl', 'ctrl-attrib')}${compact ? ' ' + cls(null, 'compact', 'compact-show') : ''}${mark}"><button class="${cls(null, 'ctrl-attrib-button')}" type="button" title="${ui('AttributionControl.ToggleAttribution', 'Map data credits')}" aria-label="${ui('AttributionControl.ToggleAttribution', 'Toggle map data credits')}"${compact ? ' aria-expanded="true"' : ''}>i</button><div class="${cls(null, 'ctrl-attrib-inner')}">${inner}</div></div>`;
         (corners['bottom-right'] ??= []).unshift(forced !== undefined ? form(forced) : form(false, ' map-jr-ssr-w') + form(true, ' map-jr-ssr-n'));
-        // (The map limits the width of the credits to that of the element less 30 pixels; a browser without `cqw` takes the width of the window.
-        // It folds them when `clientWidth`, the width rounded to a whole pixel, is 640 or less, so the query ends at 640.5. Both forms have the
+        // (The map folds them when `clientWidth`, the width rounded to a whole pixel, is 640 or less, so the query ends at 640.5. Both forms have the
         // classes of the map, whose style sheet styles them too once the map starts. The rule `:has(.map-jr-compact)` of glass-css.ts, which
         // lifts the scale beside folded credits, also sees the hidden folded form, so a wider layer puts the scale back.)
-        rule('.map-jr-ssr-layer .map-jr-ctrl-attrib{max-width:calc(100vw - 30px);max-width:calc(100cqw - 30px)}');
+        // The map ends the credits 30 pixels, their margins included, before the controls of the bottom left corner. The server does not know the
+        // width of those controls, so the two corners are in one row, in which the credits take the space that is left.
+        rule('.map-jr-ssr-row{position:absolute;inset:auto 0 0;z-index:2;display:flex;align-items:flex-end;justify-content:flex-end}.map-jr-ssr-row>.map-jr-ctrl-bottom-left{position:static;flex:none;margin-right:auto}.map-jr-ssr-row>.map-jr-ctrl-bottom-right{position:static;min-width:0}.map-jr-ssr-row .map-jr-ctrl-attrib{margin-left:20px}.map-jr-ssr-row .map-jr-compact{margin-left:10px}');
         if (forced === undefined) rule('.map-jr-ssr-n{display:none}@container (width<640.5px){.map-jr-ssr-n{display:flex}.map-jr-ssr-w{display:none}}@container (width>=640.5px){@supports (backdrop-filter:blur(1px)){.map-jr-ssr-layer .map-jr-ctrl-scale{margin-bottom:-10px;border-radius:calc(var(--map-jr-rr)/2) calc(var(--map-jr-rr)/2) 0 0}}}');
     }
     const own = ['.map-jr-ssr-layer{position:absolute;inset:0;pointer-events:none;container-type:inline-size}', '.map-jr-ssr-nav{display:flex;flex-direction:column;gap:10px;align-items:center}', '.map-jr-ssr-g{transform-origin:12px 12px}',
@@ -196,6 +197,7 @@ export function controlsParts(o: FirstViewControls): {css: string; markup: strin
     // (With a selector the layer has no class `map-jr-auto`, which the rules of the media query of another first view on the page select.)
     const key = textKey(`${o.colorScheme}${scope?.at ?? ''}`);
     const scheme = o.colorScheme === 'dark' ? ' map-jr-dark' : auto && !scope ? ' map-jr-auto' : '';
-    const layer = CORNERS.filter(c => corners[c]).map(c => `<div class="${cls(null, 'ctrl-' + c)}">${corners[c].join('')}</div>`).join('');
+    const corner = (at: string) => CORNERS.filter(c => corners[c] && c.startsWith(at)).map(c => `<div class="${cls(null, 'ctrl-' + c)}">${corners[c].join('')}</div>`).join('');
+    const layer = corner('top') + (credits ? `<div class="map-jr-ssr-row">${corner('bottom')}</div>` : corner('bottom'));
     return {css: `${sheets(auto, key, scope?.at)}\n${own.join('\n')}`, markup: `<div data-map-jr-ssr=""${scope?.attr ?? ''} class="map-jr-map map-jr-glass${scheme} map-jr-k${key} map-jr-ssr-layer">${layer}</div>`};
 }

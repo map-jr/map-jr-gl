@@ -14755,6 +14755,175 @@ for (const renderer of renderers) {
     } catch (e) { check(`[${renderer}] the text-font stack was checked`, false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }
 }
+// A builder made a story map (#5321): printing, a finger on a map without `dragPan`, the Tab key, and a move to the same view.
+for (const renderer of renderers) {
+    const phone = await browser.newContext({viewport: {width: 390, height: 700}, ...cdpTouch && {hasTouch: true}}), page = await phone.newPage();
+    try {
+        await page.route('**/story.html', r => r.fulfill({contentType: 'text/html', body: '<!doctype html><body style="margin:0;height:3000px"></body>'}));
+        await page.goto(`${origin}/story.html`);
+        await page.evaluate(async renderer => {
+            const lib = await import('/dist/map-jr-gl.js'), controls = await import('/dist/controls.js'), compat = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#00aa00'}}]};
+            window.s = {lib, controls, compat, style, async make(more = {}) {
+                s.host?.destroy();
+                document.body.replaceChildren();
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:relative;width:390px;height:400px'}));
+                s.host = lib.createMap(el, {style, renderer, initialView: {center: [10, 20], zoom: 3}, ...more});
+                await s.host.once('idle');
+                return s.host;
+            }};
+        }, renderer);
+        // The browser clears the drawing buffer after a frame, and some print that buffer. The map draws in the task of `beforeprint`.
+        if (renderer === 'main') {
+            const print = await page.evaluate(async () => {
+                const host = await s.make(), canvas = host._map.getCanvas();
+                const pixel = () => { const c = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d'); c.drawImage(canvas, 9, 9, 1, 1, 0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data].join(); };
+                await new Promise(r => setTimeout(r, 500));
+                const before = pixel();
+                await new Promise(r => setTimeout(r, 100));
+                dispatchEvent(new Event('beforeprint'));
+                return {before, printed: pixel()};
+            });
+            check('[main] a map draws its frame again in the task that prints the page (#5321)', print.printed === '0,170,0,255', JSON.stringify(print));
+        }
+        // One finger scrolls the page over a map without `dragPan`, and two fingers still zoom the map, as in MapLibre GL JS.
+        if (cdpTouch) {
+            const cdp = await phone.newCDPSession(page), out = {};
+            const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints: points.map(([x, y], id) => ({x, y, id}))});
+            const move = async at => { await touch('touchStart', at(0)); for (let i = 1; i <= 12; i++) { await touch('touchMove', at(i)); await page.waitForTimeout(16); } await touch('touchEnd', []); await page.waitForTimeout(400); };
+            const read = () => page.evaluate(() => { const o = {scroll: scrollY, zoom: s.host.state.get().view.zoom, lat: s.host.state.get().view.center[1]}; scrollTo(0, 0); return o; });
+            for (const [name, interactive] of [['off', {dragPan: false}], ['on', true]]) {
+                await page.evaluate(interactive => s.make({interactive}), interactive);
+                await move(i => [[200, 300 - i * 12]]);
+                const one = await read();
+                await move(i => [[180 - i * 6, 200], [220 + i * 6, 200]]);
+                out[name] = {one, two: await read()};
+            }
+            check(`[${renderer}] with dragPan off, one finger scrolls the page and two fingers zoom the map; with it on, one finger moves the map (#5321)`,
+                out.off.one.scroll > 50 && Math.abs(out.off.one.lat - 20) < 0.01 && out.off.two.zoom > 4 && out.on.one.scroll === 0 && out.on.one.lat < 15 && out.on.two.zoom > 4, JSON.stringify(out));
+        } else skip(`[${renderer}] with dragPan off, one finger scrolls the page (#5321)`, noCDP);
+        const tab = await page.evaluate(async () => {
+            const out = [], host = await s.make({interactive: false}), stop = () => out.push(host._map.getCanvas().tabIndex);
+            stop(); host.update({style: s.style, interactive: true}); stop(); host.update({style: s.style, interactive: false}); stop();
+            // (The object form with every gesture off is the same as `false`, from the start and after an update.)
+            const none = Object.fromEntries(['dragPan', 'scrollZoom', 'doubleClickZoom', 'dragRotate', 'touchZoomRotate', 'touchPitch', 'keyboard', 'boxZoom'].map(k => [k, false]));
+            await s.make({interactive: none}); out.push(s.host._map.getCanvas().tabIndex); s.host.update({style: s.style, interactive: {...none, keyboard: true}}); out.push(s.host._map.getCanvas().tabIndex);
+            for (const interactive of [true, false]) { const el = document.body.appendChild(document.createElement('div')), m = new s.compat.Map({container: el, style: s.style, interactive}); out.push(m.getCanvas().tabIndex); m.remove(); el.remove(); }
+            return out.join();
+        });
+        check(`[${renderer}] a map with interactive: false is not a stop of the Tab key, in both entries, as in MapLibre GL JS (#5321)`, tab === '-1,0,-1,-1,0,0,-1', tab);
+        // MapLibre GL JS fires the events of a move also for a jump that changes nothing.
+        const same = await page.evaluate(async () => {
+            const out = {}, view = {center: [10, 20], zoom: 3};
+            for (const [name, more] of [['alone', {}], ['with a plugin', {plugins: [s.compat.plugin(() => {})]}]]) {
+                const host = await s.make(more), events = [];
+                for (const type of ['movestart', 'moveend']) host.listen(type, () => events.push(type));
+                host.moveTo(view);
+                const ended = await Promise.race([host.once('moveend').then(() => true), new Promise(r => setTimeout(r, 3000, false))]);
+                await host.once('idle');
+                out[name] = {ended, events: events.join(), moving: host.state.get().moving};
+                // (A move that ends another one: `once` waits for the end of the new one.)
+                host.moveTo({zoom: 4, duration: 5000}); await new Promise(r => setTimeout(r, 200));
+                host.moveTo({...view, duration: 300}); const from = performance.now(); await host.once('moveend'); out[name].waited = performance.now() - from > 150; await host.once('idle');
+                // (A change of the description is not a call of `moveTo`.)
+                events.length = 0;
+                host.update({style: s.style, ...more, view: {...view, bearing: 0, pitch: 0}});
+                await new Promise(r => setTimeout(r, 300));
+                out[name].update = events.join();
+            }
+            return out;
+        });
+        check(`[${renderer}] moveTo() to the view that the map has fires movestart and moveend, so once('moveend') resolves (#5321)`,
+            Object.values(same).every(o => o.ended && o.events === 'movestart,moveend' && !o.moving && o.waited && !o.update), JSON.stringify(same));
+        // The names are those of `animations`, with the same curves: the middle of a move is at the value of the curve there.
+        const named = await page.evaluate(async () => {
+            const out = {}, curves = {linear: t => t, ease: t => t < 0.5 ? 4 * t ** 3 : 1 - 4 * (1 - t) ** 3, 'ease-out': t => 1 - (1 - t) ** 3};
+            for (const [name, curve] of Object.entries(curves)) {
+                // (The same curve as a name and as a function, on two maps that start in one task: they are at the same place at each time.)
+                const host = await s.make(), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:relative;width:390px;height:200px'}));
+                const other = s.lib.createMap(el, {style: s.style, renderer: 'main', initialView: {center: [10, 20], zoom: 3}});
+                await other.once('idle');
+                const track = h => { const list = []; h.listen('move', () => list.push([performance.now(), (h.state.get().view.center[0] - 10) / 20])); return list; };
+                const a = track(host), b = track(other), move = {center: [30, 20], duration: 2000};
+                const ends = [host.once('moveend'), other.once('moveend')];
+                host.moveTo({...move, easing: name}); other.moveTo({...move, easing: curve});
+                await Promise.all(ends);
+                // (The time at which each map passes a part of the way.)
+                const pass = (list, at) => { const i = list.findIndex(p => p[1] >= at), p = list[i - 1] ?? [list[0][0], 0], q = list[i]; return p[0] + (q[0] - p[0]) * (at - p[1]) / (q[1] - p[1] || 1); };
+                const share = list => (pass(list, 0.25) - pass(list, 0.1)) / (pass(list, 0.9) - pass(list, 0.1));
+                out[name] = {name: +share(a).toFixed(3), fn: +share(b).toFixed(3), end: host.state.get().view.center[0]};
+                other.destroy(); el.remove();
+            }
+            return out;
+        });
+        // (The share of the time from 10% to 90% of the way that is over at 25% of the way: 0.188, 0.252 and 0.114.)
+        check(`[${renderer}] moveTo() takes the names linear, ease and ease-out, with the curves of animations (#5321)`,
+            Object.entries({linear: 0.188, ease: 0.252, 'ease-out': 0.114}).every(([k, want]) => Math.abs(named[k].name - want) < 0.03 && Math.abs(named[k].fn - want) < 0.03 && Math.abs(named[k].end - 30) < 0.01), JSON.stringify(named));
+        const wrong = await page.evaluate(async renderer => {
+            const dev = await import('/dist/map-jr-gl.dev.js'), warn = console.warn, list = [], el = document.body.appendChild(document.createElement('div'));
+            console.warn = (...a) => { list.push(a.join(' ')); };
+            const host = dev.createMap(el, {style: s.style, renderer, initialView: {center: [10, 20], zoom: 3}});
+            await host.once('load');
+            for (const easing of ['ease', t => t, 'ease-in']) host.moveTo({zoom: 4, duration: 50, easing});
+            for (let i = 0; i < 100 && !list.some(t => t.includes('E65321')); i++) await new Promise(r => setTimeout(r, 50));
+            console.warn = warn; host.destroy(); el.remove();
+            return list.filter(t => t.includes('E65321'));
+        }, renderer);
+        check(`[${renderer}] a wrong name of an easing gets a message with the three names in the development build (#5321)`,
+            wrong.length === 1 && /"ease-in".*'linear', 'ease' or 'ease-out'/.test(wrong[0]), JSON.stringify(wrong));
+        const eased = await page.evaluate(async () => {
+            const out = {}, easing = t => t < 1 ? 0 : 1;
+            for (const [name, more] of [['ease', {}], ['fly', {fly: true}]]) {
+                const host = await s.make();
+                host.moveTo({center: [30, 20], zoom: 5, duration: 2500, easing, ...more});
+                await new Promise(r => setTimeout(r, 350));
+                const during = host.state.get().view.center[0], moving = host.state.get().moving;
+                await host.once('moveend');
+                out[name] = {during, moving, after: host.state.get().view.center[0]};
+            }
+            return out;
+        });
+        check(`[${renderer}] moveTo() takes an easing function, also with fly (#5321)`,
+            Object.values(eased).every(o => o.moving && Math.abs(o.during - 10) < 0.01 && Math.abs(o.after - 30) < 0.01), JSON.stringify(eased));
+        const credits = await page.evaluate(async () => {
+            const text = 'OpenFreeMap © OpenMapTiles Data from OpenStreetMap and more partners of the data', out = {};
+            await s.make({attribution: {compact: true, customAttribution: text}, controls: [s.controls.navigation({position: 'bottom-left'})]});
+            await new Promise(r => setTimeout(r, 200));
+            const el = s.host.container, credit = el.querySelector('.map-jr-ctrl-attrib'), compass = [...el.querySelectorAll('.map-jr-ctrl-bottom-left button')].map(b => b.getBoundingClientRect()).sort((a, b) => b.bottom - a.bottom)[0];
+            if (!credit.classList.contains('map-jr-compact-show')) credit.querySelector('button').click();
+            const box = credit.getBoundingClientRect();
+            return {open: credit.classList.contains('map-jr-compact-show'), left: box.left, right: compass.right, text: credit.innerText.includes('partners')};
+        });
+        check(`[${renderer}] the open credits of a narrow map end beside the controls of the bottom left corner (#5321)`, credits.open && credits.text && credits.left >= credits.right, JSON.stringify(credits));
+        // The first view from the server has the credits at the same place as the map, beside the controls of the other corner.
+        if (renderer === 'main') {
+            const {renderFirstView, firstViewOptions} = await import('../dist/server.js'), {navigation, scale} = await import('../dist/controls.js'), out = {};
+            const text = 'OpenFreeMap © OpenMapTiles Data from OpenStreetMap and more partners of the data', style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#00aa00'}}]};
+            for (const [name, position, width, compact] of [['navigation', 'bottom-left', 390, true], ['navigation', 'bottom-left', 390], ['scale', 'bottom-left', 390, true], ['navigation', 'top-left', 390, true], ['navigation', 'bottom-left', 700], ['scale', 'bottom-left', 700]]) {
+                const attribution = {customAttribution: text, ...compact && {compact}};
+                const {html} = await renderFirstView(firstViewOptions({style, initialView: {center: [10, 20], zoom: 3}, attribution, controls: [(name === 'scale' ? scale : navigation)({position})]}, {width, height: 400}));
+                out[[name, position, width, !!compact]] = await page.evaluate(async ([html, name, position, width, attribution]) => {
+                    s.host?.destroy(); s.host = undefined;
+                    document.body.replaceChildren();
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:relative;width:${width}px;height:400px`}));
+                    el.innerHTML = html;
+                    const seen = () => {
+                        const rect = e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round); }, shows = e => e.getClientRects().length;
+                        return {credits: rect([...el.querySelectorAll('.map-jr-ctrl-attrib')].find(shows)), control: rect([...el.querySelectorAll(`.map-jr-ctrl-${position} ${name === 'scale' ? '.map-jr-ctrl-scale' : 'button'}`)].filter(shows).at(-1))};
+                    };
+                    const server = seen();
+                    s.host = s.lib.createMap(el, {style: s.style, renderer: 'main', initialView: {center: [10, 20], zoom: 3}, attribution, controls: [s.controls[name]({position})]});
+                    await s.host.once('idle');
+                    for (let i = 0; i < 100 && el.querySelector('[data-map-jr-ssr]'); i++) await new Promise(r => setTimeout(r, 50));
+                    return {server, map: seen()};
+                }, [html, name, position, width, attribution]);
+            }
+            check('[main] the first view from the server has the credits where the map has them, beside the controls of the bottom left corner (#5321)',
+                Object.values(out).every(({server, map}) => server.credits.every((v, i) => Math.abs(v - map.credits[i]) <= 1) && server.control.every((v, i) => Math.abs(v - map.control[i]) <= 1) && (server.control[3] < 300 || server.credits[0] >= server.control[2])), JSON.stringify(out));
+        }
+    } catch (e) { check(`[${renderer}] the checks of a story map were completed (#5321)`, false, String(e.message).split('\n')[0]); }
+    finally { await phone.close(); }
+}
 // (Chromium on 2026-11-19 printed 158 results with RENDERER=main and 94 with RENDERER=worker.)
 tally((renderers.includes('main') ? 150 : 0) + (renderers.includes('worker') ? 89 : 0));
 await browser.close();

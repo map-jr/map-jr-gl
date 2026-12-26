@@ -152,8 +152,8 @@ export interface LiveTrail {
     positions: number;
 }
 
-export type {LayerAnimation} from '../style/style.ts';
-import type {LayerAnimation} from '../style/style.ts';
+export type {EasingName, LayerAnimation} from '../style/style.ts';
+import type {EasingName, LayerAnimation} from '../style/style.ts';
 
 /**
  * The field `follow` of `MapDescription`: the live point that the center of the camera follows, and how the camera moves
@@ -161,7 +161,7 @@ import type {LayerAnimation} from '../style/style.ts';
  * animation: the camera moves as `moveTo` would, aims in each frame at the place where the point is drawn, and then holds
  * the point. Without `duration` and `fly` the camera jumps to the point.
  */
-export interface FollowInput extends Omit<MoveToOptions, 'center' | 'bounds' | 'fitPadding' | 'fitMaxZoom'> {
+export interface FollowInput extends Omit<MoveToOptions, 'center' | 'bounds' | 'fitPadding' | 'fitMaxZoom' | 'easing'> {
     /** The id of a GeoJSON source with the option `live`. */
     source: string;
     /** The `id` of the feature in the data of the source. */
@@ -248,6 +248,11 @@ export interface MoveToOptions extends InitialView {
      * @default false
      */
     preload?: number | boolean;
+    /**
+     * How the speed changes: `'linear'`, `'ease'`, `'ease-out'`, or a function from the time (0 to 1) to the progress (0 to 1).
+     * @default a curve that starts fast and ends slowly
+     */
+    easing?: EasingName | ((time: number) => number);
 }
 /** Where the pointer is over the map: `point` in CSS pixels from the top left corner of the map, `lngLat` as `[lng, lat]`. */
 export interface PointerPosition {
@@ -1243,7 +1248,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     const options: MapOptions = {
         container, style: spec.style, center: first.center, zoom: first.zoom, bearing: first.bearing, pitch: first.pitch, roll: first.roll,
         // (A `view` from the state has `bounds` too: it is a view, and only `initialView` gives a box to fit.)
-        startPadding: spec.padding as PaddingInput | undefined, exactView: !!spec.view || undefined, bounds: spec.view ? undefined : bounds as LngLatBoundsInput, fitBoundsOptions: {padding: fitPadding, maxZoom: fitMaxZoom}, renderer: spec.renderer, fontFamily: spec.fontFamily, interactive: spec.interactive !== false, ...gestureFlags(spec.interactive), antialias: spec.antialias, hash: spec.hash, nonce: spec.nonce, css: GLASS_CSS + LAST_CSS,
+        startPadding: spec.padding as PaddingInput | undefined, exactView: !!spec.view || undefined, bounds: spec.view ? undefined : bounds as LngLatBoundsInput, fitBoundsOptions: {padding: fitPadding, maxZoom: fitMaxZoom}, renderer: spec.renderer, fontFamily: spec.fontFamily, interactive: gestureKey(spec.interactive).includes('1'), ...gestureFlags(spec.interactive), antialias: spec.antialias, hash: spec.hash, nonce: spec.nonce, css: GLASS_CSS + LAST_CSS,
         attributionControl: spec.attribution, minZoom: spec.minZoom, maxZoom: spec.maxZoom, maxPitch: spec.maxPitch, renderWorldCopies: spec.renderWorldCopies, loadingGrid: spec.loadingGrid ?? true, scaleFactor: spec.scaleFactor ?? undefined,
     };
     for (const k in options) if ((options as any)[k] === undefined) delete (options as any)[k];
@@ -1282,8 +1287,6 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // `cooperativeGestures`: the handler of the compat entry (cooperative-gestures.ts) loads on demand. Until it has
     // loaded, the gestures are blocked without the hint. `stop` removes the hint; `cooperating` is the wanted state.
     let cooperating = false, stop: (() => void) | undefined;
-    // (The canvas is read each time: a fall back from the worker to the main thread replaces it; #777.)
-    let touchAction = map.getCanvas().style.touchAction;
     // `interactive` changes while the map runs: every handler goes off or on, as `interactive: false` does when the map is made (#213).
     // (A handler that a plugin turned off alone is on again after `interactive: true`.)
     const interact = (value: Given['interactive']) => {
@@ -1291,13 +1294,11 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         let on = false;
         for (const k of GESTURES) { const x = flags[k] !== false; on ||= x; map[k][x ? 'enable' : 'disable'](); }
         for (const c of cls(map, 'interactive').split(' ')) canvas.classList.toggle(c, on);
-        touchAction = on ? 'none' : '';
-        if (!cooperating) canvas.style.touchAction = touchAction;
+        canvas.tabIndex = on ? 0 : -1;
     };
     const cooperate = (on: boolean) => {
         cooperating = on;
-        if (!on) { stop?.(); stop = map.gate = undefined; map.getCanvas().style.touchAction = touchAction; return; }
-        map.getCanvas().style.touchAction = 'pan-x pan-y';
+        if (!on) { stop?.(); stop = map.gate = undefined; return; }
         map.gate = (type, e) => type === 'touch_pan' || !(e as WheelEvent)[navigator.userAgent.includes('Mac') ? 'metaKey' : 'ctrlKey'];
         // (After the import, the field may be off again or the map destroyed.)
         import('../controls/cooperative-gestures.ts').then(m => { if (alive && cooperating && !stop) stop = m.cooperate(map); });
@@ -1526,7 +1527,9 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     map._cameraSet = () => moved(state.get().moving);
     map.on('movestart', () => { early = false; fresh = true; moved(true); });
     map.on('move', () => moved(true));
-    map.on('moveend', () => { early = false; moved(false); });
+    // (With `plugins`, a jump fires its events during the call of `moveTo`: `once('moveend')` in the same task still gets its end.)
+    let justEnded: unknown;
+    map.on('moveend', e => { early = false; if (map._tell) { justEnded = e; queueMicrotask(() => { justEnded = undefined; }); } moved(false); });
     map.on('resize', () => { if (!state.get().loaded) state.set({firstViewZoom: map.firstViewZoom}); moved(state.get().moving); });
     // The first view is reported once, after `createMap` has returned, unless a move has reported a view before (#1135).
     queueMicrotask(() => {
@@ -1959,9 +1962,13 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     function moveTo({duration, fly, preload, ...target}: MoveToOptions, name = 'moveTo') {
         const view = aim(target, name);
         check(4114, name + '()', preload);
+        if (target.easing) check(65321, target.easing);
         // (A jump with `preload` is an ease of 1 ms, which the engine holds until the tiles arrive; see `easeTo` of map.ts.)
         map.preloadMs = preload === true ? 1000 : typeof preload === 'number' && preload > 0 ? preload : undefined;
+        map._tell = name === 'moveTo';
         if (fly) map.flyTo({...view, duration, ...(fly === true ? {} : fly)}); else if (duration || map.preloadMs) map.easeTo({...view, duration: duration || 0}); else map.jumpTo(view);
+        map._tell = false;
+        if (map.animating()) justEnded = undefined; // (the end of the move before)
         if (name === 'moveTo') map._ends(() => aim(target, name));
         // (An animation is sent: the state says `moving` now, and not at the report of the engine, which can be late.)
         // (A jump, or an ease that reduced motion made a jump, is sent too: the state says `idle: false` from the call until the engine reports `idle`, #4538.)
@@ -2195,6 +2202,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
                 // (A map that has not drawn its last change is not idle: that change can be new data, a feature state or a new size of the container.)
                 if (type === 'idle' && state.get().idle) { map._still(true); busy(); }
                 if (type === 'load' && state.get().loaded || type === 'idle' && state.get().idle && map._shows) return resolve({type, target: host});
+                if (type === 'moveend' && justEnded) return resolve(hostEvent(justEnded));
                 // (A hidden page draws for a call that waits for `idle`, #4915.)
                 const idle = type === 'idle' ? 1 : 0;
                 const fn = (event: any) => { map.off(type, fn); map._wait(-idle); waiting.delete(drop); resolve(hostEvent(event)); };
