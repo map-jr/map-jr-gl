@@ -452,7 +452,7 @@ export default async function elevationAndHash({page, mode, workerCan}) {
                 ...kind === 'terrain' && {terrain: {source: 'dem', exaggeration: 0.0001}},
                 layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'relief', type: 'hillshade', source: 'dem'}]}});
             const out = {idle: await new Promise(r => { m.once('idle', () => r(true)); setTimeout(() => r(false), 30000); })};
-            const bmp = await createImageBitmap(await m.toBlob()), c = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+            const bmp = await createImageBitmap(await m.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
             c.drawImage(bmp, 0, 0);
             const d = c.getImageData(0, 0, bmp.width, bmp.height).data;
             out.lo = 255; out.hi = 0;
