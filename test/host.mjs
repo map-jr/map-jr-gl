@@ -14567,6 +14567,29 @@ for (const renderer of ['worker', 'main']) {
     } catch (e) { check(`[${renderer}] the frames for new data were counted (#5384)`, false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }
 }
+// The style and `sources` have a source with one id: that of `sources` counts, also when a new style has other data in its own (#5562).
+{
+    const page = await browser.newPage({viewport: {width: 400, height: 300}});
+    try {
+        await page.goto(`${origin}/bench`);
+        const r = await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js'), wait = ms => new Promise(r => setTimeout(r, ms)), n = async () => { await wait(500); return (await map.queryFeatures({layers: ['p']})).map(f => f.properties.n).join(); };
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px'}));
+            const point = n => ({type: 'geojson', data: {type: 'Feature', properties: {n}, geometry: {type: 'Point', coordinates: [11, 11]}}});
+            const style = n => ({version: 8, sources: {p: point(n)}, layers: [{id: 'p', type: 'circle', source: 'p'}]});
+            const map = lib.createMap(el, {style: style(1), sources: {p: point(5)}, initialView: {center: [11, 11], zoom: 5}, attribution: false});
+            await map.once('idle');
+            const out = [await n()];
+            map.patch({style: style(9)}); out.push(await n());
+            map.patch({sources: null}); out.push(await n());
+            map.patch({style: style(10)}); out.push(await n());
+            map.destroy(); el.remove();
+            return out;
+        });
+        check('new data in a GeoJSON source of the style leaves the source of the same id in "sources" as it is (#5562)', r.join() === '5,5,9,10', JSON.stringify(r));
+    } catch (e) { check('the source of the same id in the style and in "sources" was compared (#5562)', false, String(e.message).split('\n')[0]); }
+    finally { await page.close(); }
+}
 // The worker renderer asks its engine each second for 5 s after the start whether it still draws (`ping`, for Safari;
 // #146). An engine at rest answers in an animation frame with no drawing (#2562): before, each question drew a frame.
 {

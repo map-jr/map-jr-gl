@@ -1761,8 +1761,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // the map as edits, as `setStyle(style, {diff: true})` of MapLibre GL JS does (#858). A layer that is new or removed,
     // and a new order of the layers, are edits too (#875). It returns false, with nothing changed, when anything else
     // differs: a key of the style other than `layers` (new `data` of its GeoJSON sources goes to `setData`, #5384), a new layer whose source the map does not have, or another key of
-    // a layer that stays. `added` are the layers of the description before the change.
-    const editStyle = (next: unknown, before: unknown, added: Given['layers'], differ: (a: unknown, b: unknown) => boolean) => {
+    // a layer that stays. `added` and `given` are the layers and the sources of the description before the change.
+    const editStyle = (next: unknown, before: unknown, {layers: added, sources: given}: Given, differ: (a: unknown, b: unknown) => boolean) => {
         const a = styleFor(next, styledDark) as Record<string, unknown>, b = styleFor(before, styledDark) as Record<string, unknown>;
         if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || !Array.isArray(a.layers) || !Array.isArray(b.layers)) return false;
         // (The layers are compared after `ref` is resolved, as in MapLibre GL JS: a new `layout` of a layer reaches the layers that name it, #1814.)
@@ -1782,8 +1782,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         }
         editLayers(was, is, added, added, differ)();
         baseLayers = is;
-        // (A source whose data comes from `data` of the description keeps that data.)
-        for (const id of changed) if (!wantedData || !Object.hasOwn(wantedData, id)) (map.getSource(id) as {setData(d: unknown): void}).setData(ns[id].data);
+        // (A source whose data comes from `data` of the description keeps that data, and one of `sources` with this id counts, #5562.)
+        for (const id of changed) if (!Object.hasOwn({...wantedData, ...given}, id)) (map.getSource(id) as {setData(d: unknown): void}).setData(ns[id].data);
         return true;
     };
 
@@ -1833,7 +1833,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             else if (!Object.hasOwn(before.data ?? {}, id) && s.type !== 'geojson') typeError(id, s.type!);
         }
         // (After a new style the data waits for the `styledata` event: the engine must have the new style first.)
-        const restyled = !!before && (map.styleFailed && !styled || differ(next.style, before.style) && !(styled && editStyle(next.style, before.style, before.layers, differ)) || (['sources', 'layers', 'terrain'] as const).some(k => differ(next[k], before[k])) && !(styled && edit(parts(next), parts(before), differ)) || differ(next.sprite, before.sprite) && !styled);
+        const restyled = !!before && (map.styleFailed && !styled || differ(next.style, before.style) && !(styled && editStyle(next.style, before.style, before, differ)) || (['sources', 'layers', 'terrain'] as const).some(k => differ(next[k], before[k])) && !(styled && edit(parts(next), parts(before), differ)) || differ(next.sprite, before.sprite) && !styled);
         if (restyled) { state.set({idle: false}); sent.clear(); restyle(next); }
         else {
             // (A changed `sky`, `light` or `transition` goes to the style that the map has, without a new style. Before the
