@@ -1386,6 +1386,23 @@ test('transform: at pitch 85 the ground reaches above the horizon to the far pla
     assert.ok(t.cy - t.groundTop() < 48.5, 'row 48 is ground');
 });
 
+test('transform: at a high zoom the tile cover reaches the row where the ground ends, above the horizon (#5475)', () => {
+    // A camera lower than 100 m draws the ground above the horizon, up to the far plane. (From zoom 19 on, that ground is
+    // more than 50 times the distance to the center away.)
+    for (const zoom of [16, 17, 18, 19, 20, 22]) for (const [bearing, roll] of [[0, 0], [20, 0], [-100, 0], [20, 30]]) for (const pitch of [75, 80, 85]) {
+        const t = new Transform(); t.width = 360; t.height = 400; t.maxPitch = 85; t.set([8.5417, 47.3769], zoom, bearing, pitch, roll);
+        const tiles = t.tileCover(0, 14, 512), top = t.groundTop(), r = roll * Math.PI / 180;
+        for (const up of [top - 0.1, (top + t.horizon()) / 2, t.horizon()]) for (let u = -260; u <= 260; u += 20) {
+            const x = t.cx + Math.cos(r) * u - Math.sin(r) * up, y = t.cy - Math.sin(r) * u - Math.cos(r) * up;
+            if (x < 0 || x > 360 || y < 0 || y > 400) continue;
+            const [mx, my] = t.screenToMerc(x, y, 0, true);
+            assert.ok(tiles.some(q => { const n = 2 ** q.z; return Math.floor(mx * n) === q.x + q.w * n && Math.floor(my * n) === q.y; }),
+                `zoom ${zoom}, pitch ${pitch}, bearing ${bearing}, roll ${roll}: no tile ${up.toFixed(1)} px above the center, at ${x.toFixed(0)},${y.toFixed(0)}`);
+        }
+        assert.ok(tiles.length <= 12, `zoom ${zoom}, pitch ${pitch}: ${tiles.length} tiles`);
+    }
+});
+
 test('transform: a pitch up to 180, with a tile cover and a far plane that stop at the horizon (#886, #897)', () => {
     const t = new Transform(); t.width = 1024; t.height = 768; t.maxPitch = 180; t.set([-74.006, 40.7128], 14, 0, 85);
     assert.equal(t.pitch, 85, 'a pitch above 60 is kept');
