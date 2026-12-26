@@ -48,9 +48,9 @@ export function parseSVG(svg: string): {viewBox: string | null; inner: string} {
         if (end < 3) throw new Error('Marker template must be a single <svg> element');
         i = end;
     }
-    const m = /^<svg\b([^>]*)>([\s\S]*)<\/svg>\s*$/.exec(svg.slice(i));
+    const m = /^<svg\b([^>]*)(?:>([\s\S]*)<\/svg>|(?<=\/)>)\s*$/.exec(svg.slice(i)); // (or an element that closes itself, `<svg …/>`)
     if (!m) throw new Error('Marker template must be a single <svg> element');
-    return {viewBox: /viewBox\s*=\s*["']([^"']+)["']/.exec(m[1])?.[1] ?? null, inner: m[2]};
+    return {viewBox: /viewBox\s*=\s*["']([^"']+)["']/.exec(m[1])?.[1] ?? null, inner: m[2] ?? ''};
 }
 
 /**
