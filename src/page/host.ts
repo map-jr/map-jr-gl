@@ -1764,7 +1764,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         const is = derefLayers(a.layers) as StyleLayer[], was = derefLayers(b.layers) as StyleLayer[];
         type Sources = Record<string, {type?: string; data?: unknown}>;
         const ns = (a.sources ?? {}) as Sources, os = (b.sources ?? {}) as Sources, changed: string[] = [];
-        if (Object.keys({...a, ...b}).some(k => k !== 'layers' && k !== 'sources' && differ(a[k], b[k]))) return false;
+        if (Object.keys({...a, ...b}).some(k => k !== 'layers' && (k !== 'sources' || !a.sources || !b.sources) && differ(a[k], b[k]))) return false;
         for (const id in {...ns, ...os}) if (differ(ns[id], os[id])) {
             const n = ns[id], o = os[id];
             if (n?.type !== 'geojson' || o?.type !== 'geojson' || n.data == null || o.data == null || differ({...n, data: 0}, {...o, data: 0}) || !map.getSource(id)) return false;
