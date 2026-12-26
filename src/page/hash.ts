@@ -19,9 +19,10 @@ export function watchHash(map: Map, key: true | string, early?: boolean, apply?:
         // (The position has as many digits as the zoom can show, as in MapLibre.)
         const c = map.getCenter(), zoom = Math.round(map.getZoom() * 100) / 100, m = 10 ** Math.ceil((zoom * Math.LN2 + Math.log(512 / 360 / 0.5)) / Math.LN10), bearing = map.getBearing(), pitch = map.getPitch();
         const camera = `${zoom}/${Math.round(c.lat * m) / m}/${Math.round(c.lng * m) / m}` + (bearing || pitch ? '/' + Math.round(bearing * 10) / 10 : '') + (pitch ? '/' + Math.round(pitch) : '');
-        // Other values in the fragment stay (with a name for the camera).
-        const others = key === true ? [] : location.hash.slice(1).split('&').filter(part => part && part.split('=')[0] !== key);
-        history.replaceState(history.state, '', location.href.replace(/(#.*)?$/, '#' + [...others, key === true ? camera : `${key}=${camera}`].join('&')));
+        // Other values in the fragment stay, in their order (with a name for the camera).
+        const parts = key === true ? [] : location.hash.slice(1).split('&').filter(part => part), i = parts.findIndex(part => part.split('=')[0] === key);
+        parts[i < 0 ? parts.length : i] = key === true ? camera : `${key}=${camera}`;
+        history.replaceState(history.state, '', location.href.replace(/(#.*)?$/, '#' + parts.join('&')));
     };
     if (early) moved();
     if (apply) changed();

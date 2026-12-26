@@ -1,6 +1,7 @@
 // Checks that run one scenario with MapLibre GL JS (served at /ml/) and with the compat entry, and compare the results.
 // test/interact.mjs runs them in each renderer (see docs/development.md).
 import {check, origin} from './setup.mjs';
+import {solidPNG} from '../png.mjs';
 
 /**
  * Runs `scenario` (a function of the page that gets `{L, ready, wait}`) with MapLibre GL JS and with the compat entry in the renderer
@@ -229,5 +230,52 @@ export default async function besideMapLibre({page, mode}) {
         // (Within 0.01 degrees, a fraction of a pixel at these zooms.)
         const off = Object.keys(r.maplibre).filter(k => r.maplibre[k].some((v, i) => !(Math.abs(v - r.compat[k]?.[i]) < (k.includes('globe') ? 0.1 : 0.01))));
         check(`[${mode}] maplibre-compat: offset without a center keeps the place at the offset, as in MapLibre GL JS (#5492)`, Math.abs(r.maplibre['zoomTo 0 60']?.[0] - 3) > 5 && !off.length, JSON.stringify(off.length ? off.map(k => [k, r.maplibre[k], r.compat[k]]) : r.maplibre['zoomTo 0 60']));
+    }
+
+    // #5321: small differences that pages and wrappers read.
+    {
+        const png = `${origin}/beside-5321.png`;
+        await page.route(png, route => route.fulfill({status: 200, body: solidPNG(4, [255, 0, 0]), contentType: 'image/png', headers: {'access-control-allow-origin': '*'}}));
+        const r = await beside(page, mode, async ({L, ready, wait}) => {
+            const m = await ready(), out = {}, b = new L.LngLatBounds([[1, 2], [3, 4]]), end = f => new Promise(r => { m.once('moveend', r); f(); });
+            out.bounds = [b._sw.lng, b._ne.lat, JSON.stringify(b), typeof m.getBounds()._sw.lng, JSON.stringify(new L.LngLatBounds())];
+            // The axes that an animation changes are on in its `movestart`, and each start and end fires once.
+            const moves = {zoomTo: () => m.zoomTo(4, {duration: 50}), rotateTo: () => m.rotateTo(40, {duration: 50}), flyTo: () => m.flyTo({center: [9, 9], duration: 50}), pitch: () => m.easeTo({pitch: 30, bearing: 0, duration: 50}), panTo: () => m.panTo([1, 1], {duration: 50})};
+            const lengths = ['easeTo', 'flyTo', 'panTo', 'panBy', 'zoomTo', 'zoomIn', 'zoomOut', 'rotateTo', 'resetNorth', 'resetNorthPitch', 'snapToNorth', 'fitBounds', 'fitScreenCoordinates', 'jumpTo', 'setPadding'];
+            out.lengths = lengths.map(name => `${name} ${m[name].length}`).join();
+            const seen = [], types = ['movestart', 'zoomstart', 'rotatestart', 'pitchstart', 'moveend'], hear = e => seen.push([e.type, m.isMoving(), m.isZooming(), m.isRotating()].join());
+            for (const type of types) m.on(type, hear);
+            for (const name in moves) { seen.length = 0; await end(moves[name]); await wait(50); out[name] = seen.join(' '); }
+            // A listener of `movestart` can start another animation: each start event fires once.
+            seen.length = 0;
+            m.once('movestart', () => m.rotateTo(20, {duration: 50}));
+            m.zoomTo(5, {duration: 50});
+            for (let i = 0; i < 40 && m.isMoving(); i++) await wait(25);
+            await wait(50);
+            out.replaced = [seen.map(s => s.split(',')[0]).filter(s => /^(zoom|rotate)start/.test(s)).join(), m.getZoom(), Math.round(m.getBearing())];
+            for (const type of types) m.off(type, hear);
+            // The methods of an image source return the source.
+            const box = [[-5, 5], [5, 5], [5, -5], [-5, -5]];
+            m.addSource('i', {type: 'image', url: location.origin + '/beside-5321.png', coordinates: box});
+            const s = m.getSource('i');
+            out.image = [s.setCoordinates(box) === s, s.updateImage({url: location.origin + '/beside-5321.png'}) === s, s.updateImage({url: location.origin + '/beside-5321.png'}).setCoordinates(box) === s];
+            out.terrain = (() => { try { m.setTerrain({source: 'none'}); return 'no error'; } catch { return ['threw', m.getTerrain()]; } })();
+            // `remove()` takes the camera out of the fragment and leaves the rest.
+            const before = location.href;
+            out.hash = [];
+            for (const [hash, start] of [[true, '#3/10/20'], [true, ''], ['map', '#a=1&map=3/10/20&b=2'], ['map', '#map=3/10/20'], [false, '#keep']]) {
+                history.replaceState(history.state, '', location.pathname + location.search + start);
+                const h = await ready({hash}), zoom = h.getZoom();
+                h.jumpTo({zoom: 4}); await wait(500);
+                const during = location.hash; h.remove();
+                out.hash.push([zoom, during, location.hash]);
+            }
+            history.replaceState(history.state, '', before);
+            return out;
+        });
+        for (const key of Object.keys(r.maplibre)) if (JSON.stringify(r.maplibre[key]) === JSON.stringify(r.compat[key])) { delete r.compat[key]; if (key !== 'bounds') delete r.maplibre[key]; }
+        check(`[${mode}] maplibre-compat: LngLatBounds has _sw and _ne, an animation is zooming or rotating in its movestart, remove() clears the hash, the methods of an image source return it, and setTerrain() refuses an unknown source (#5321)`,
+            r.maplibre.bounds?.[0] === 1 && !Object.keys(r.compat).length && Object.keys(r.maplibre).length === 1, JSON.stringify(r));
+        await page.unroute(png);
     }
 }

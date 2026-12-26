@@ -476,7 +476,7 @@ export class Map {
     /** The page asked for `renderer: 'worker'` by name. Only then does a fall back to the main thread warn (#792). */
     private askedWorker: boolean;
 
-    constructor(private options: MapOptions) {
+    constructor(protected options: MapOptions) {
         if (__DEV__) this.styleNow = () => this.rawStyle && {sources: this.rawStyle.sources, layers: this.rawStyle.layers.filter((l: any) => l && l.type !== 'custom'), projection: this.rawStyle.projection};
         this.askedWorker = (options.renderer ?? loadDefaults.renderer) === 'worker';
         const c = typeof options.container === 'string' ? document.getElementById(options.container) : options.container;
@@ -1784,25 +1784,33 @@ export class Map {
     /** @internal Called when `easeTo` has sent an animation (not a jump). The compat entry starts the movement here. */
     protected easeStarted(_c: Extract<Command, {type: 'ease'}>) {}
     /**
-     * @internal Fires `zoomstart`, `rotatestart` and `pitchstart` in the call of an animation for the axes that it changes,
-     * after `movestart`, as MapLibre GL JS does (#2474). The reports of the engine then fire no second start.
+     * @internal Starts the movement of an animation with `begin`, which fires `movestart`, and fires `zoomstart`, `rotatestart`, `pitchstart` and
+     * `rollstart` for the axes that it changes in the same call, as MapLibre GL JS does (#2474). `isZooming()` and the others are
+     * true from `movestart` on (#5321). The reports of the engine then fire no second start.
      */
-    protected startAxes(c: {zoom?: number; bearing?: number; pitch?: number; roll?: number; fly?: unknown}) {
-        const zoom = c.fly ? true : c.zoom !== undefined && c.zoom !== this.tr.zoom;
-        if (zoom && !this.zooming) { this.zooming = true; this.fire('zoomstart'); }
-        if (c.bearing !== undefined && c.bearing !== this.tr.bearing && !this.rotating) { this.rotating = true; this.fire('rotatestart'); }
-        if (c.pitch !== undefined && c.pitch !== this.tr.pitch && !this.pitching) { this.pitching = true; this.fire('pitchstart'); }
-        if (c.roll !== undefined && c.roll !== this.tr.roll && !this.rolling) { this.rolling = true; this.fire('rollstart'); }
+    protected startAxes(c: Extract<Command, {type: 'ease'}>, begin: (on: () => void) => void) {
+        const {tr} = this, changes = (v: number | undefined, now: number) => v !== undefined && v !== now;
+        begin(() => {
+            const on = (axis: 'zooming' | 'rotating' | 'pitching' | 'rolling', type: string, moves: boolean) => { if (moves && !this[axis]) { this[axis] = true; this.starts.push(type); } };
+            on('zooming', 'zoomstart', !!c.fly || changes(c.zoom, tr.zoom));
+            on('rotating', 'rotatestart', changes(c.bearing, tr.bearing));
+            on('pitching', 'pitchstart', changes(c.pitch, tr.pitch));
+            on('rolling', 'rollstart', changes(c.roll, tr.roll));
+        });
+        this.fireStarts();
     }
+    /** The start events of an animation that wait for its `movestart`. A listener of that event that ends the animation gets them first, as in MapLibre GL JS. */
+    private starts: string[] = [];
+    private fireStarts() { for (let type; (type = this.starts.shift());) this.fire(type); }
     /** @internal Starts a movement now, with `movestart`, instead of at the first report of the engine. */
-    protected begin() { this.easedDuringDrag = false; this.beganAt = this.seq; if (!this.moving) { this.moving = true; this.fire('movestart'); } }
+    protected begin(on?: () => void) { this.easedDuringDrag = false; this.beganAt = this.seq; on?.(); if (!this.moving) { this.moving = true; this.fire('movestart'); } }
     /**
      * @internal An `easeTo` or `flyTo` during a drag, as in MapLibre GL JS: the drag goes on, `movestart` fires in the call
      * for the ease, and the end of the ease fires `moveend` while the pointer is still down. The release then fires
      * `dragend` and a second `moveend` (#2469).
      */
-    protected beginDuringDrag() {
-        if (!this.dragging || !this.moving) return;
+    protected beginDuringDrag(on: () => void) {
+        if (!this.dragging || !this.moving) return on();
         // (A second ease ends the first one with its end events, as in MapLibre GL JS, #2529. A report of the first ease that
         // comes after this call starts no zoom, rotate or pitch again, #3908.)
         if (this.easedDuringDrag) this.axesEnded = this.seq - 1;
@@ -1810,7 +1818,7 @@ export class Map {
         // The ease has its own zoom, rotate and pitch, and the gesture keeps its own until the release (#2530).
         this.gestureAxes = [this.zooming, this.rotating, this.pitching];
         this.zooming = this.rotating = this.pitching = false;
-        this.beganAt = this.seq; this.easedDuringDrag = true; this.fire('movestart');
+        this.beganAt = this.seq; this.easedDuringDrag = true; on(); this.fire('movestart');
     }
     /** @internal Ends an ease that runs during a gesture, with its end events: the gesture goes on (#2591). */
     protected endEase() {
@@ -3251,6 +3259,7 @@ export class Map {
     protected rested() { this.settle(); }
     /** Ends a movement: the end events of zoom, rotate, pitch and roll, then `moveend`. */
     private settle() {
+        this.fireStarts();
         this.moving = false; this.easedDuringDrag = false;
         this.eased = undefined; // (the ease, if one ran, has ended: a restart does not run it again)
         if (this.zooming) { this.zooming = false; this.fire('zoomend'); }
