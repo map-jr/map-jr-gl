@@ -817,11 +817,13 @@ export default async function compatCamera({page, mode}) {
                 m.on('dragend', () => { window.m1834drag = m.getCenter().lng; });
                 m.on('moveend', () => window.m1834ends.push(+m.getBearing().toFixed(1)));
             }, lib);
-            await page.mouse.move(100, 150); await page.mouse.down();
-            for (let i = 1; i <= 8; i++) { if (i > 1) await page.waitForTimeout(16); await page.mouse.move(100 + i * 25, 150); }
-            await page.mouse.up();
             m1834[lib] = await page.evaluate(async () => {
-                const m = window.m1834;
+                // (The page sends the moves, one in each frame: those of Playwright came too far apart on the macOS runner, and three
+                // throws in a row had no inertia, with either library.)
+                const m = window.m1834, send = (type, x, buttons) => { const o = {bubbles: true, cancelable: true, clientX: x, clientY: 150, button: 0, buttons, pointerId: 1, pointerType: 'mouse', isPrimary: true, view: window}; for (const e of [new PointerEvent('pointer' + type, o), new MouseEvent('mouse' + type, o)]) m.getCanvas().dispatchEvent(e); };
+                send('down', 100, 1);
+                for (let i = 1; i <= 8; i++) { send('move', 100 + i * 25, 1); await new Promise(requestAnimationFrame); }
+                send('up', 300, 0);
                 await new Promise(r => setTimeout(r, 2500));
                 const out = {ends: window.m1834ends, bearing: +m.getBearing().toFixed(1), glide: +(window.m1834drag - m.getCenter().lng).toFixed(2)};
                 const el = m.getContainer(); m.remove(); el.remove();
