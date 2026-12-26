@@ -6930,6 +6930,20 @@ for (const renderer of renderers) {
                 await until(() => drawn === 8 && idles.length);
                 await wait(300);
                 out.loading = {drawn, idles};
+                // (A new style while the variants load: the engine asks for them again.)
+                loads = 0;
+                show('asked');
+                await wait(400);
+                t.host.update(t.spec = {...t.spec, style: {...t.spec.style, layers: [...t.spec.style.layers, {...t.spec.style.layers.at(-1), id: 'asked too'}]}});
+                await until(() => drawn >= 8 && idles.length);
+                await wait(300);
+                out.asked = {drawn, idles};
+                // (A template that the map had before, and not at the last `idle`.)
+                loads = 0;
+                show('loading');
+                await until(() => drawn === 8 && idles.length);
+                await wait(300);
+                out.back = {drawn, idles};
                 HTMLImageElement.prototype.decode = function () { return String(this.src).includes('data-n%3D%223%22') && String(this.src).includes('waiting-4980') ? new Promise(() => {}) : decode.call(this); };
                 show('never');
                 await until(() => drawn === 7 && idles.length);
@@ -6944,6 +6958,7 @@ for (const renderer of renderers) {
         check(`[${renderer}] idle waits for the variants of a template that load or wait to be drawn, and comes when they are not needed any more (#4980)`,
             waiting.all.drawn === 8 && waiting.all.idles.length > 0 && waiting.all.idles.every(n => n === 8) && waiting.dropped.less && waiting.dropped.idle
                 && waiting.loading.drawn === 8 && waiting.loading.idles.length > 0 && waiting.loading.idles.every(n => n === 8)
+                && waiting.asked.idles.length > 0 && waiting.asked.idles.every(n => n === waiting.asked.drawn) && waiting.back.drawn === 8 && waiting.back.idles.length > 0 && waiting.back.idles.every(n => n === 8)
                 && waiting.never.drawn === 7 && waiting.never.idles.length > 0, JSON.stringify(waiting));
 
         // #4980: only the first drawing of an image holds `load` and `idle`. `still` is drawn 3 s after the others, so both

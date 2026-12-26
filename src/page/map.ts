@@ -347,7 +347,7 @@ export class Map {
     private drawnMs = 0;
     private drawPlanned = false;
     /** The images given as SVG text (also the variants of templates) whose first drawing for this engine has not ended, with their `imageTurns` then. */
-    private firstDrawings = new globalThis.Map<string, {turn: number}>();
+    private firstDrawings = new globalThis.Map<string, {turn: number; source: string}>();
     /** The names of the images that the engine that runs now was given. */
     private engineImages = new Set<string>();
     /** The `idle` of the engine that waits for them, and the end of that wait, 10 s after the first `idle` that it held (`null`: that time is over, and no `idle` has fired since). */
@@ -371,6 +371,8 @@ export class Map {
         return false;
     }
     private endImageWait() {
+        // (An image that the map does not have at `idle` is a new one when it comes back.)
+        for (const name of this.engineImages) if (!this.imageNames.has(name.split(VARIANT)[0])) this.engineImages.delete(name);
         clearTimeout(this.imageDeadline!);
         this.imageDeadline = this.idleLater = undefined;
     }
@@ -2834,11 +2836,12 @@ export class Map {
      * stop a newer one that loads, and it is too late when that one is stored.
      */
     protected putImage(name: string, source: Parameters<Map['addImage']>[1], options: ImageOptions, variant?: () => boolean, update?: boolean, again?: [unknown, unknown]): Promise<this> {
-        const first = again || !this.engineImages.has(name);
+        // (The engine asks for a variant again after a new style, also while the first drawing of it waits: that one is then too late, and this one takes its place.)
+        const waits = this.firstDrawings.get(name), first = again || !this.engineImages.has(name) || waits?.source === source && waits.turn === this.imageTurns.get(name);
         const put = this.loadImageOf(name, source, options, variant, update, again);
         this.engineImages.add(name);
         if (first && isSVG(source)) {
-            const drawing = {turn: this.imageTurns.get(name)!};
+            const drawing = {turn: this.imageTurns.get(name)!, source};
             this.firstDrawings.set(name, drawing);
             const done = () => { if (this.firstDrawings.get(name) === drawing) this.firstDrawings.delete(name); this.idleAgain(); };
             put.then(done, done);
