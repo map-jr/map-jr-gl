@@ -7,7 +7,7 @@ import {LOSE_CONTEXT} from './gl-names.ts';
 import {CELL, CELL_HEAD, LINE_THIN, LINE_VERTEX, WALL, WALL_ROW, MAX_IMAGES, WALL_OTHER, WALL_TOP, patternKey, type GLBatch, type IconBatch, type LabelSrc, type TileGL} from '../tiles/tile.ts';
 import type {Placed, RenderItem} from '../labels/placement.ts';
 import {demUnpack, type DemEncoding} from '../tiles/elevation.ts';
-import {lineMiddle, BASELINE, EM, SDF_BUFFER, SDF_RADIUS, type GlyphAtlas} from '../labels/text.ts';
+import {lineMiddle, rowGlyphs, BASELINE, EM, SDF_BUFFER, SDF_RADIUS, type GlyphAtlas} from '../labels/text.ts';
 
 // (The build writes `L(0)` for `layout(location=0) in`: scripts/minify-shaders.mjs.)
 // (`precision highp int`: a fragment shader has integers of 16 bits by default. The distance field of the glyphs and the hash of the
@@ -3152,7 +3152,7 @@ export class GLRenderer {
                     // Text along a line: an image has its own place and angle on the line, as a glyph has (see `textQuads`),
                     // and sits where it sits in horizontal text relative to the baseline (one pixel times its font-scale after its place, see below), as
                     // in MapLibre GL JS (`getGlyphQuads`); #3963.
-                    const glyphs = shaped.lines[0].glyphs!, curve = l.curve, up = EM * BASELINE * (shaped.lines[0].scale ?? 1), sec = l.second;
+                    const glyphs = rowGlyphs(shaped), curve = l.curve, up = EM * BASELINE * (shaped.lines[0].scale ?? 1), sec = l.second;
                     for (let i = 0; i < glyphs.length; i++) {
                         const g = glyphs[i], img = g.image ? lookup(g.image) : undefined, along = l.ground?.[i * 3] ?? 1;
                         if (!img || !!img.custom !== custom || !along) continue;
@@ -3278,7 +3278,7 @@ export class GLRenderer {
             if (l.curve) {
                 // Text along a line: every glyph has its own origin and rotation.
                 // (On the ground each glyph has the second order of the ground at its origin, `Placed.second`.)
-                const glyphs = shaped.lines[0].glyphs!, curve = l.curve, ground = l.ground, sec = l.second;
+                const glyphs = rowGlyphs(shaped), curve = l.curve, ground = l.ground, sec = l.second;
                 for (let i = 0; i < glyphs.length; i++) {
                     const g = glyphs[i];
                     if (!g.w) continue;

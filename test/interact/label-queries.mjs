@@ -248,6 +248,28 @@ export default async function labelQueries({page, mode, workerCan}) {
         }
         check('[main] compat: overlapping texts with a halo cover each other as in MapLibre GL JS, with a thin halo, a wide one and a sort key, and a thin halo takes one draw call less (#5323)',
             Object.values(overlaps).every(o => o.text > 2000 && o.off < 50) && overlaps.thin.calls === overlaps.wide.calls - 1, JSON.stringify(overlaps));
+        // Text along a line looks as in MapLibre GL JS: each row of a text follows the line on the ground of a tilted map (#5535). `off` is the number
+        // of pixels that differ by more than half, and `text` the number of dark pixels.
+        const alongLine = {};
+        for (const [name, layout, camera] of [['two rows, tilted', {'text-field': 'TWO\nLINES'}, {pitch: 60, bearing: 45}]]) {
+            const run = lib => page.evaluate(async ([lib, layout, camera]) => {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:300px'}));
+                const m = new mod.Map({container: el, ...lib === 'ml' ? {} : {renderer: 'main'}, center: [30, 30], zoom: 4, ...camera, attributionControl: false, fadeDuration: 0, pixelRatio: 1, style: {version: 8, glyphs: location.origin + '/test-glyphs-2942/{fontstack}/{range}.pbf',
+                    sources: {l: {type: 'geojson', data: {type: 'LineString', coordinates: [[24, 28], [36, 32]]}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                        {id: 't', type: 'symbol', source: 'l', layout: {'symbol-placement': 'line-center', 'text-size': 40, 'text-font': ['Open Sans Semibold,Arial Unicode MS Bold'], ...layout}}]}});
+                await new Promise((r, no) => { m.once('idle', r); setTimeout(() => no(new Error(`no idle of ${lib} in 30 s`)), 30000); });
+                const c = Object.assign(document.createElement('canvas'), {width: 300, height: 300}).getContext('2d', {willReadFrequently: true});
+                await new Promise(r => { m.once('render', () => { c.drawImage(m.getCanvas(), 0, 0); r(); }); m.triggerRepaint(); });
+                m.remove(); el.remove();
+                return [...c.getImageData(0, 0, 300, 300).data].filter((_, i) => i % 4 === 0);
+            }, [lib, layout, camera]);
+            const ours = await run('ours'), ml = await run('ml');
+            alongLine[name] = {off: ml.filter((v, i) => Math.abs(v - ours[i]) > 128).length, text: ml.filter(v => v < 128).length};
+        }
+        check('[main] compat: text along a line looks as in MapLibre GL JS with two rows on a tilted map (#5535)',
+            Object.values(alongLine).every(o => o.text > 300 && o.off < o.text * 0.05), JSON.stringify(alongLine));
         // The collision box of a size that depends on the zoom has the size at the zoom of the tile plus 1, as in MapLibre GL JS
         // (#5464). Each row has two symbols, half a pixel farther apart than in the row before: `at` is the number of the first
         // row that shows both. The labels are queried with their icons, on the ground and with a property in the size too.
