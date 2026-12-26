@@ -1593,7 +1593,6 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // (The listeners are on the map only while a draggable entry and `onFeatureDrag` are set: a press of another map does
     // not wait for them.)
     let drag: {f: RenderedFeature; id: number; at: {x: number; y: number}; to: {x: number; y: number}; off: {x: number; y: number}; from: [number, number]; started?: boolean; frame?: number} | undefined;
-    let tapped: {t: number; x: number; y: number} | undefined;
     const lngLatOf = (p: {x: number; y: number}): [number, number] => { const l = map.unproject(p); return [l.lng, l.lat]; };
     const send = (phase: FeatureDrag['phase']) => {
         const d = drag!, f = d.f;
@@ -1610,12 +1609,6 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         if (d.started) send('end');
         drag = undefined;
         if (d.started) { if (!now.cursor) map.setCursor(''); hover(); }
-        // (The map fires the click of this tap and takes no double tap from it, so a second tap near it within 500 ms zooms in here, as a double tap does elsewhere.)
-        else if (e?.type === 'touchend' && e.point) {
-            const t = Date.now();
-            if (tapped && t - tapped.t < 500 && Math.hypot(e.point.x - tapped.x, e.point.y - tapped.y) < 30) { tapped = undefined; if (map.doubleClickZoom.isEnabled()) map.easeTo({zoom: map.getZoom() + 1, aroundPoint: [e.point.x, e.point.y], duration: 300}); }
-            else tapped = {t, x: e.point.x, y: e.point.y};
-        }
     };
     const pressed = (e: any) => {
         const o = e.originalEvent as PointerEvent, f = (e.features as RenderedFeature[] | undefined)?.find(f => draggable(f));

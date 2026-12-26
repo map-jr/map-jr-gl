@@ -3477,7 +3477,7 @@ export class Map {
                 // (As in MapLibre, a mouse button that is down makes `dragPan` active before the pointer moves.)
                 this.dragPan.active = e.pointerType === 'mouse' && !rotating && this.dragPan.isEnabled();
                 // A second tap landing soon after and near the first starts a double-tap (or tap-and-drag zoom).
-                tapDrag = e.pointerType === 'touch' && now - lastTap.t < 500 && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < 30 ? {x: p.x, y: p.y, zoomed: false} : null;
+                tapDrag = e.pointerType === 'touch' && secondTap(p, now) ? {x: p.x, y: p.y, zoomed: false} : null;
             } else if (pointers.size === 2) {
                 const f = twoFingers();
                 tapDrag = null;
@@ -3704,6 +3704,16 @@ export class Map {
             if (pointers.size && rotating && owed) { const c = {type: 'rotate' as const, delta: aim.b - this.tr.bearing, pitch: aim.p - this.tr.pitch}; this.post(c); this.turned = (c as {seq?: number}).seq!; }
             this.canvasReplaced?.();
         };
+        /** Whether a finger that went down at `p` at the time `t` makes a second tap: soon after the first and near it. */
+        const secondTap = (p: {x: number; y: number}, t: number) => t - lastTap.t < 500 && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < 30;
+        /** The `dblclick` of two taps and its zoom. */
+        const doubleTap = (e: PointerEvent, {x, y}: {x: number; y: number}) => {
+            // (The zoom waits for the listeners of `dblclick`, which the compat entry calls later: see `mouseEvent`.)
+            // (`doubleClickZoom.isActive()` is true until the next task, as in MapLibre GL JS.)
+            if (this.doubleClickZoom.isEnabled()) { this.doubleClickZoom.active = true; setTimeout(() => { this.doubleClickZoom.active = false; }); }
+            const zoom = () => { if (this.doubleClickZoom.isEnabled()) this.easeTo({zoom: this.stepZoom(1), aroundPoint: this.aroundTap(x, y), duration: 300}); };
+            if (e.type === 'blur') zoom(); else mouseEvent('dblclick', e, {}, zoom);
+        };
         const up = (e: PointerEvent): void => {
             if (holding) { holding.then(() => { applyHeld(); if (!this.removed) up(e); }); return; }
             if (!pointers.has(e.pointerId)) return;
@@ -3721,8 +3731,13 @@ export class Map {
             if (inert) {
                 if (pointers.size) return;
                 inert = false;
-                // (As in MapLibre GL JS, a listener that prevents the press stops the pan and not the click, #5396.)
-                if (!strayed && e.type === 'pointerup' && e.button === 0 && !suppressClick) mouseEvent('click', e);
+                // (As in MapLibre GL JS, a listener that prevents the press stops the pan and not the click, #5396, nor the double tap,
+                // #5479. A mouse that comes back to where it went down clicks too; a finger that has moved away does not tap.)
+                if (e.type !== 'pointerup' || e.button !== 0 || suppressClick) return;
+                const at = pos(e), touch = e.pointerType === 'touch';
+                if (touch ? strayed : Math.hypot(at.x - pressAt.x, at.y - pressAt.y) >= 3) return;
+                mouseEvent('click', e);
+                if (touch) if (secondTap(at, touches.t)) { lastTap.t = 0; doubleTap(e, at); } else lastTap = {t: performance.now(), ...at};
                 return;
             }
             if (box) {
@@ -3775,11 +3790,7 @@ export class Map {
             if (this.dragMove) { const ev = this.dragMove; this.dragMove = undefined; if (this.moving) this.fire('move'); this.fire('drag', {originalEvent: ev}); }
             if (this.dragged) { this.dragged = false; this.fire('dragend', {originalEvent: e}); }
             if (tapDrag) {
-                // (The zoom waits for the listeners of `dblclick`, which the compat entry calls later: see `mouseEvent`.)
-                // (`doubleClickZoom.isActive()` is true until the next task, as in MapLibre GL JS.)
-                if (this.doubleClickZoom.isEnabled()) { this.doubleClickZoom.active = true; setTimeout(() => { this.doubleClickZoom.active = false; }); }
-                const {x, y} = tapDrag, zoom = () => { if (this.doubleClickZoom.isEnabled()) this.easeTo({zoom: this.stepZoom(1), aroundPoint: this.aroundTap(x, y), duration: 300}); };
-                if (e.type === 'blur') zoom(); else mouseEvent('dblclick', e, {}, zoom);
+                doubleTap(e, tapDrag);
                 tapDrag = null;
                 lastTap.t = 0;
                 if (wasDragging) { this.moving = false; this.moveEnded(); }

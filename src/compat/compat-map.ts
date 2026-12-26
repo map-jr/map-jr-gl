@@ -146,18 +146,27 @@ const known = new Set(operators.split(' '));
 const isConstant = (e: any): boolean => !Array.isArray(e) || e[0] == 'literal' || known.has(e[0]) && !/^(id|properties|geometry-type|feature-state|within|distance)$/.test(e[0])
     && (e.length > 2 || !/^(get|has)$/.test(e[0])) && e.every((a, i) => !i || (e[0] == 'match' ? i % 2 == 0 && i < e.length - 1 : i == 1 && /^interpolate/.test(e[0])) || isConstant(a));
 // Whether `e` reads the zoom, and whether it does so only where MapLibre GL JS accepts it: as the input of one `step` or `interpolate`
-// at the top, or in a top-level `let` or `coalesce`.
+// at the top, or in a top-level `let` or `coalesce`. MapLibre GL JS converts the result of a `coalesce` when one of its arguments has
+// another type than the property `k` (a color as text, a `global-state`), and the zoom is then not at the top (#5480).
 const zooms = (e: any): boolean => Array.isArray(e) && e[0] != 'literal' && (e[0] == 'zoom' || operands(e).some(zooms));
 // (The labels of a `match` are arrays that are no expressions.)
 const operands = (e: any[]) => e[0] == 'match' ? e.filter((_, i) => i % 2 || i == e.length - 1) : e;
-const zoomsAtTop = (e: any): boolean => {
+const zoomsAtTop = (k: string, e: any): boolean => {
     const inner = Array.isArray(e) ? operands(e).filter(zooms) : [], at = e[0] == 'step' ? 1 : /^interpolate/.test(e[0]) ? 2 : 0;
-    return !zooms(e) || inner.length == 1 && (at ? inner[0] === e[at] && inner[0].length == 1 : e[0] == 'coalesce' || e[0] == 'let' && inner[0] === e[e.length - 1]) && (!!at || zoomsAtTop(inner[0]));
+    return !zooms(e) || inner.length == 1 && (at ? inner[0] === e[at] && inner[0].length == 1 : e[0] == 'coalesce' ? typed(k, e) : e[0] == 'let' && inner[0] === e[e.length - 1]) && (!!at || zoomsAtTop(k, inner[0]));
+};
+// Whether `e`, in a `coalesce`, has the type of the property `k` with no conversion. (A `var` and an `at` count as if they have it.)
+const typed = (k: string, e: any): boolean => {
+    const color = k.endsWith('color'), op = Array.isArray(e) ? e[0] : 'literal', v = Array.isArray(e) ? e[1] : e;
+    return op == 'coalesce' ? e.slice(1).every((a: any) => typed(k, a))
+        : op == 'literal' ? !color && (k == 'position' ? Array.isArray(v) : typeof v == (k == 'anchor' ? 'string' : 'number'))
+        : color ? /^(rgba?|to-color|step|case|match|interpolate.*|let|var|at)$/.test(op)
+        : op != 'global-state' && (k == 'anchor' || !/^(string|concat|(up|down)case|to-string|typeof|join|number-format)$/.test(op));
 };
 // Whether the property `k` of the light or of the sky takes `v`, as in MapLibre GL JS. (The type of an expression is not
 // checked, except that `["literal", …]` has three numbers for the position and a value of the type of the property for another one.)
 const takes = (k: string, v: any): boolean => {
-    if (Array.isArray(v) && typeof v[0] == 'string') return v[0] != 'literal' ? isConstant(v) && zoomsAtTop(v) : k == 'position' ? Array.isArray(v[1]) && typeof v[1][0] != 'string' && takes(k, v[1]) : k.endsWith('color') ? isColor(v[1]) : typeof v[1] == (k == 'anchor' ? 'string' : 'number');
+    if (Array.isArray(v) && typeof v[0] == 'string') return v[0] != 'literal' ? isConstant(v) && zoomsAtTop(k, v) : k == 'position' ? Array.isArray(v[1]) && typeof v[1][0] != 'string' && takes(k, v[1]) : k.endsWith('color') ? isColor(v[1]) : typeof v[1] == (k == 'anchor' ? 'string' : 'number');
     // (A function of the zoom. One with a `property` would read a feature.)
     if (v && typeof v == 'object' && !Array.isArray(v)) return v.property === undefined && Array.isArray(v.stops) && v.stops.every((stop: any) => takes(k, stop?.[1]));
     if (k == 'anchor') return v === 'map' || v === 'viewport';
