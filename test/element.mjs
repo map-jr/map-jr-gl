@@ -1076,6 +1076,14 @@ try {
     });
     check('browser: four changes in one task give one update, one microtask later', batch.sync === 0 && batch.calls === 1 && batch.d.cursor === 'wait' && batch.d.maxZoom === 18 && batch.d.season === 'winter' && batch.d.colorScheme === 'dark' && batch.dark, JSON.stringify(batch));
 
+    // The attribute `pixel-ratio` sets the pixels of the canvas, and without it the map follows the screen again (#5511).
+    const ratios = await page.evaluate(async () => {
+        const a = document.getElementById('a'), k = async () => { await Promise.resolve(); await Promise.resolve(); return (await createImageBitmap(await a.map.toBlob())).width / a.clientWidth; };
+        a.setAttribute('pixel-ratio', '2.5'); const set = await k();
+        a.removeAttribute('pixel-ratio'); return {set, off: await k(), screen: devicePixelRatio};
+    });
+    check('browser: the attribute pixel-ratio sets the pixels of the map for each CSS pixel (#5511)', Math.abs(ratios.set - 2.5) < 0.01 && Math.abs(ratios.off - ratios.screen) < 0.01, JSON.stringify(ratios));
+
     // The event map-hover has {point, lngLat, features} when the pointer moves onto the point of the layer `dot` (#215).
     await page.evaluate(() => { window.seen.length = 0; });
     await page.mouse.move(300, 200);

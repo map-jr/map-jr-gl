@@ -561,6 +561,21 @@ try {
     for (const x of [100, 140]) { await page.mouse.move(x, 100); await page.waitForTimeout(400); }
     const lateHover = await page.evaluate(() => { const l = window.late; l.app.unmount(); l.el.remove(); return l.heard; });
     check('browser: a hover listener that the component gets after the map has started is called at each move (#5006)', lateHover.join() === '100,140', JSON.stringify(lateHover));
+    // The prop `pixelRatio` reaches the map at the start and when it changes (#5511).
+    const ratios = await page.evaluate(async () => {
+        const {createApp, h, ref} = await import('vue'), {MapJr} = await import('/dist/vue.js'), pixelRatio = ref(2), map = ref(null), widths = [];
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:150px'}));
+        const app = createApp({render: () => h(MapJr, {ref: map, mapStyle: '/style.json', style: 'height:150px', attribution: false, pixelRatio: pixelRatio.value})});
+        app.mount(el);
+        for (const next of [2, 3.125, undefined]) {
+            pixelRatio.value = next;
+            await new Promise(r => setTimeout(r, 200));
+            widths.push((await createImageBitmap(await map.value.toBlob())).width);
+        }
+        app.unmount(); el.remove();
+        return {widths, screen: devicePixelRatio};
+    });
+    check('browser: the prop pixelRatio sets the pixels of the map for each CSS pixel, and a change of it does too (#5511)', ratios.widths + '' === [400, 625, 200 * ratios.screen] + '', JSON.stringify(ratios));
     // `startOnVisible`: a map in the browser waits for the viewport, and starts when the page scrolls to it (#4743). The element
     // is 3000 px below the top, so it is out of the viewport at the mount.
     const lazy = await page.evaluate(async () => {
