@@ -31,10 +31,16 @@ const scriptURL = (url: string) => {
     return (policy?.createScriptURL(url) ?? url) as string;
 };
 /**
- * `import()` of a URL. The URL is in a template: the development server of Vite (5 to 8) adds an import statement to each file
- * that has an `import()` of another expression, and this file, a classic script, then does not run (#5321, #5473).
+ * `import()` of a URL. No module of src/ has the call, because this module is also in files of the page, and webpack reads an
+ * `import()` of a variable there as an import of the whole folder. build.mjs adds the call to the file of the worker's part, as
+ * `MapJrImport` (#5473). Where it is missing (the worker of the standalone build), a script made at run time has it.
  */
-const importModule = (url: string) => import(/* @vite-ignore */ `${url}`);
+const importModule = (url: string) => {
+    const scope = self as unknown as {importScripts(u: string): void; MapJrImport?(u: string): Promise<unknown>; MapJrModule?: Promise<unknown>};
+    if (scope.MapJrImport) return scope.MapJrImport(url);
+    const blob = URL.createObjectURL(new Blob([`self.MapJrModule=import(${JSON.stringify(url)})`], {type: 'text/javascript'}));
+    try { scope.importScripts(scriptURL(blob)); return scope.MapJrModule; } finally { URL.revokeObjectURL(blob); scope.MapJrModule = undefined; }
+};
 /**
  * Runs a script of `importScriptInWorkers` once, as MapLibre GL JS 6 does: a module (a file `.mjs`, or one with a line
  * that starts with `import` or `export`) with `import()`, and a classic script with `importScripts`.
