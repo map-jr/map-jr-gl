@@ -221,18 +221,21 @@ export default async function globe({page, mode, workerCan}) {
         await page.waitForTimeout(200);
         const held = await page.evaluate(([lng, lat]) => { const p = window.globeMap.project([lng, lat]); const c = window.globeMap.getCenter(); return [p.x, p.y, c.lng, c.lat, window.globeMap.getZoom()]; }, follow);
         await page.mouse.up();
-        // easeTo to the north without a zoom keeps the size of the globe on the screen in each frame, and the zoom
-        // changes instead (MapLibre GL JS 6.17 ends at zoom -0.048).
+        // easeTo to the north without a zoom keeps the size of the globe on the screen along the way, and the zoom
+        // changes instead (MapLibre GL JS 6.17 ends at zoom -0.048). A slow runner draws 2 or 3 frames in the time of an ease
+        // (#4997), so the check reads the ease at fixed parts of it, as it reads the flight below.
         const kept = await page.evaluate(async () => {
             const g = window.globeMap, size = () => { const c = g.getCenter(), a = g.project([c.lng, c.lat - 0.05]), b = g.project([c.lng, c.lat + 0.05]); return Math.hypot(a.x - b.x, a.y - b.y) / 0.1; };
-            // (After each jump, the map is idle first: with the worker renderer, the end of the jump comes later.)
-            g.jumpTo({center: [10, 0], zoom: 1.5});
-            await new Promise(r => { g.once('idle', r); setTimeout(r, 15000); });
-            const s0 = size(), seen = [];
-            const moved = () => seen.push(size());
-            g.on('move', moved);
-            await new Promise(r => { g.once('moveend', r); g.easeTo({center: [10, 70], duration: 400}); });
-            g.off('move', moved);
+            const sizes = [], lats = [];
+            let s0;
+            for (const part of [0.1, 0.25, 0.5, 0.75, 0.9, 1]) {
+                // (After each jump, the map is idle first: with the worker renderer, the end of the jump comes later.)
+                g.jumpTo({center: [10, 0], zoom: 1.5});
+                await new Promise(r => { g.once('idle', r); setTimeout(r, 15000); });
+                s0 ??= size();
+                await new Promise(r => { g.once('moveend', r); setTimeout(r, 15000); g.easeTo({center: [10, 70], duration: 1, easing: () => part}); });
+                sizes.push(size()); lats.push(g.getCenter().lat);
+            }
             const zoom = g.getZoom(), lat = g.getCenter().lat;
             // flyTo on the globe from New York to Tokyo at zoom 10 goes out to zoom 1.171 in MapLibre GL JS 6.17 in this view of
             // 400 by 400 pixels (the curve does not depend on the speed or the easing). The lowest zoom of the drawn frames
@@ -249,10 +252,10 @@ export default async function globe({page, mode, workerCan}) {
                 await new Promise(r => { g.once('moveend', r); setTimeout(r, 15000); g.flyTo({center: [139.7, 35.7], zoom: 10, duration: 1, easing: () => part}); });
                 zooms.push(g.getZoom());
             }
-            return {s0, min: Math.min(...seen), max: Math.max(...seen), frames: seen.length, zoom, lat, flyMin: Math.min(...zooms)};
+            return {s0, min: Math.min(...sizes), max: Math.max(...sizes), lats: lats.map(v => +v.toFixed(2)), zoom, lat, flyMin: Math.min(...zooms)};
         });
         check(`[${mode}] the globe: easeTo to the north without a zoom keeps the size of the globe, the zoom changes, and flyTo has the curve of MapLibre GL JS`,
-            kept.frames > 3 && kept.min > kept.s0 * 0.99 && kept.max < kept.s0 * 1.01 && Math.abs(kept.zoom - -0.048) < 0.002 && Math.abs(kept.lat - 70) < 1e-6 && Math.abs(kept.flyMin - 1.171) < 0.05, JSON.stringify(kept));
+            kept.lats.every((v, i) => v > (kept.lats[i - 1] ?? 0)) && kept.min > kept.s0 * 0.99 && kept.max < kept.s0 * 1.01 && Math.abs(kept.zoom - -0.048) < 0.002 && Math.abs(kept.lat - 70) < 1e-6 && Math.abs(kept.flyMin - 1.171) < 0.05, JSON.stringify(kept));
         // A label that turns behind the globe is not drawn in the next frame (not only after the next placement and its
         // fade, as before, when labels showed through the globe during a fast drag).
         await page.evaluate(async renderer => {
