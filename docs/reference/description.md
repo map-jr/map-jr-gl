@@ -411,8 +411,9 @@ Sets the light on 3D buildings and the direction of the sun around the globe. Th
 
 ## `transition`
 
-Sets how long a changed color, size or opacity of a layer takes to reach its new value, as `{duration, delay}` in
-milliseconds. The default is `{duration: 300, delay: 0}`. Set `{duration: 0}` to change the layers without an animation.
+Sets how long a changed color, size or opacity of a layer, or a changed `light`, takes to reach its new value, as
+`{duration, delay}` in milliseconds. The default is `{duration: 300, delay: 0}`. Set `{duration: 0}` to change them
+without an animation.
 
 For one property, set it in the layer, such as `'fill-color-transition': {duration: 500}`.
 
