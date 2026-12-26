@@ -454,7 +454,8 @@ export class Engine {
     private walls: {id: TileID; tops: Float32Array; height: number; pad: number}[] | null = [];
     /** See `nearest` of the transform. (Below zoom 12 the globe bends the places of the tiles.) */
     private nearestWall(tr: Transform) {
-        return !this.walls || tr.globeness && tr.zoom < 12 ? 0 : this.walls.reduce((a, w) => tr.nearestWall(w.id, w.tops, w.height, w.pad, a), Infinity);
+        // (The plane is at most a tenth of the distance to the map center away, so a building farther away than that does not count.)
+        return !this.walls || tr.globeness && tr.zoom < 12 ? 0 : this.walls.reduce((a, w) => tr.nearestWall(w.id, w.tops, w.height, w.pad, a), Math.max(tr.height / 50, tr.cameraDistance / 10));
     }
     private renderer: GLRenderer;
     private atlas: GlyphAtlas;
@@ -3142,10 +3143,11 @@ export class Engine {
         }
         // The nearest building decides on the near plane (`nearPlane`, #5494). The matrices of this frame were made with the tiles of the
         // frame before, so when these tiles give another plane, it is for the next frame.
+        const before = this.walls;
         this.walls = this.layers.some(l => l.visible && l.type === 'custom') ? null : this.layers.flatMap(l => l.type !== 'fill-extrusion' || !l.visible || tr.zoom < l.minzoom || tr.zoom >= l.maxzoom ? [] :
             (items.get(l.source!) ?? []).flatMap(it => this.renderer.topsOf(it, l.id).map(tops => ({id: it.id, tops, height: l.p.height.dd ? 0 : l.p.height.eval(tr.zoom), pad: Math.hypot(...l.p.translate.eval(tr.zoom) as [number, number])}))));
         const near = tr.nearPlane(), nearest = tr.nearest;
-        tr.nearest = this.nearestWall(tr);
+        if (this.walls?.length !== before?.length || this.walls?.some((w, i) => w.tops !== before![i].tops || w.height !== before![i].height || w.pad !== before![i].pad)) tr.nearest = this.nearestWall(tr);
         if (tr.nearPlane() !== near) complete = false, this.repaint();
         tr.nearest = nearest;
         // A source with `preload: true` that no visible layer draws has the tiles of the view and their overview, built

@@ -108,11 +108,13 @@ export class EngineTransform extends Transform {
         const {width: w, height: h, cx, cy} = this, far = Math.hypot(Math.max(cx, w - cx), Math.max(cy, h - cy)), least = h / 50, low = -this.elevation * ppm;
         // (How far the view reaches from the center: up, down and to the sides. With a roll, to its farthest corner.)
         const above = (this.roll ? far : cy) + 2, below = (this.roll ? far : h - cy) + 2, side = (this.roll ? far : Math.max(cx, w - cx)) + 2;
+        const drop = sp * d - below * cp;
         /** The distance of the box from (x0, y0) to (x1, y1), in pixels from the map center, and `top` meters high. */
         const box = (x0: number, y0: number, x1: number, y1: number, top: number) => {
             const x = (x0 + x1) / 2, y = (y0 + y1) / 2, ex = (x1 - x0) / 2 + pad, ey = (y1 - y0) / 2 + pad, rx = Math.abs(cos * x - sin * y) - Math.abs(cos) * ex - Math.abs(sin) * ey;
             const ry = sin * x + cos * y, er = Math.abs(sin) * ex + Math.abs(cos) * ey, up = low + top * ppm, depth = (p: number[]) => d - p[0] * sp - p[1] * cp;
-            if (depth([ry + er, up]) >= best) return best;
+            // (Most boxes end here: too far away, too far to the side, or below the bottom of the view.)
+            if (d - (ry + er) * sp - up * cp >= best || rx * d >= best * side || below * (d - (ry - er) * sp) - (ry - er) * cp * d + Math.max(low * drop, up * drop) < 0) return best;
             // (The section of the box along the view, as points (down the screen on the ground, up), cut by the bottom and the top of the view.)
             let ps = [[ry - er, low], [ry + er, low], [ry + er, up], [ry - er, up]];
             for (const side of [(p: number[]) => below * depth(p) / d - p[0] * cp + p[1] * sp, (p: number[]) => above * depth(p) / d + p[0] * cp - p[1] * sp, (p: number[]) => depth(p) - least]) ps = ps.flatMap((p, i) => {
