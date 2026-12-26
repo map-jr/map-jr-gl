@@ -32,10 +32,8 @@ export function addLngLatBoundsMethods() {
         const o = LngLatBounds.convert(other);
         if (!(o.getNorth() >= this.getSouth() && o.getSouth() <= this.getNorth())) return false;
         if (Math.abs(this.getEast() - this.getWest()) >= 360 || Math.abs(o.getEast() - o.getWest()) >= 360) return true;
-        const tw = wrap(this.getWest()), te = wrap(this.getEast()), ow = wrap(o.getWest()), oe = wrap(o.getEast()), tWraps = tw > te, oWraps = ow > oe;
-        if (tWraps && oWraps) return true;
-        if (tWraps) return oe >= tw || ow <= te;
-        if (oWraps) return te >= ow || tw <= oe;
-        return ow <= te && oe >= tw;
+        const tw = wrap(this.getWest()), te = wrap(this.getEast()), ow = wrap(o.getWest()), oe = wrap(o.getEast()), tWraps = tw > te, oWraps = ow > oe, west = ow <= te, east = oe >= tw;
+        // (Bounds across the antimeridian share an area with others that reach one of their sides.)
+        return tWraps && oWraps || (tWraps || oWraps ? west || east : west && east);
     };
 }

@@ -1073,12 +1073,11 @@ export class Map extends CoreMap {
         if (webgl(image) || webgl(this.animated.get(name))) return this.addImage(name, image, this.imageInputs.get(name)?.[1]);
         const size = (i?: unknown) => { const {width, height, naturalWidth, naturalHeight} = (i ?? {}) as Record<string, number>; return [naturalWidth ?? width, naturalHeight ?? height]; };
         const [width, height] = size(this.imageInputs.get(name)?.[0]), [newWidth, newHeight] = size(image);
-        if (width >= 0 && newWidth >= 0 && (width !== newWidth || height !== newHeight)) { this.fire('error', {error: ((method: string) => new Error(`[map-jr-gl] E2242 ${method}("${name}"): the image is ${width}×${height}, but the new one is ${newWidth}×${newHeight}. Pass an image of the same size, or call removeImage() and then addImage().`))('updateImage')}); return Promise.resolve(this); }
+        if (width >= 0 && newWidth >= 0 && (width !== newWidth || height !== newHeight)) { this.fire('error', {error: new Error(`[map-jr-gl] E2242 updateImage("${name}"): the image is ${width}×${height}, but the new one is ${newWidth}×${newHeight}. Pass an image of the same size, or call removeImage() and then addImage().`)}); return Promise.resolve(this); }
         // (When the new pixels have the size of the old ones, they are copied into the texture in place and the map redraws
         // without placing its icons again. Another size replaces the image as `addImage` would, #949. Pixels and drawables go
         // to the map at the end of the task: of several calls in one task, only the last is sent, #979.)
         const source = image as Parameters<CoreMap['addImage']>[1];
-        if (!this.imageNames.has(name)) throw new Error(`There is no image with ID "${name}"`);
         this.checkPixels(name, source, 'updateImage');
         if (this.templates.has(name) || typeof source === 'string' && source.trimStart().startsWith('<') && templateSlots(source).length) return this.removeImage(name).addImage(name, source, this.imageInputs.get(name)?.[1]);
         // Pixels and drawables wait for the end of the task: of several calls in one task, only the last is scaled,
