@@ -92,10 +92,10 @@ function dragCompass(map: Map, b: HTMLButtonElement, pitch: boolean) {
 
 /** Zoom buttons and a compass that shows the map's rotation and resets it when clicked. Dragging the compass rotates the map. */
 export class NavigationControl implements Control {
-    private el?: HTMLElement;
+    declare private el?: HTMLElement;
     private update = () => {};
-    private pitch: boolean;
-    private roll: boolean;
+    declare private pitch: boolean;
+    declare private roll: boolean;
     /**
      * With `visualizePitch: true`, the compass shows the pitch, dragging it also pitches the map, and a click resets the pitch and the roll, as in MapLibre GL JS (default false).
      * With `visualizeRoll: true` (the default, as in MapLibre GL JS), the compass also turns with the roll.
@@ -157,14 +157,14 @@ export type ScaleUnit = 'metric' | 'imperial' | 'nautical';
 
 /** A bar showing a round distance at the map's current scale, in `'metric'` (m, km), `'imperial'` (ft, mi) or `'nautical'` (nm) units. */
 export class ScaleControl implements Control {
-    private el?: HTMLElement;
+    declare private el?: HTMLElement;
     private update = () => {};
     /**
      * With the style sheet of MapLibre GL JS, which can load later, the scale has the line height of the map, as there (#5564). Without
      * it, the scale keeps its own (the owner's decision on #5455). Only that style sheet sets `clear`.
      */
     private lines = () => { const {el} = this; el?.classList.toggle('map-jr-scale-inherit', getComputedStyle(el).clear === 'both'); };
-    private unit: ScaleUnit;
+    declare private unit: ScaleUnit;
     constructor(private options: {maxWidth?: number; unit?: ScaleUnit} = {}) { this.unit = options.unit ?? 'metric'; }
     getDefaultPosition(): ControlPosition { return 'bottom-left'; }
     /** Changes the unit of the bar, as `setUnit` of MapLibre GL JS does. */
@@ -212,11 +212,11 @@ export class ScaleControl implements Control {
  * the window, as the "pseudo fullscreen" of MapLibre GL JS does.
  */
 export class FullscreenControl implements Control {
-    private el?: HTMLElement;
-    private pseudo: boolean;
+    declare private el?: HTMLElement;
+    declare private pseudo: boolean;
     private full = false;
     private restoreGestures = false;
-    private container?: HTMLElement;
+    declare private container?: HTMLElement;
     /** `container` is the element that goes fullscreen (default: the map's container), as in MapLibre GL JS. */
     constructor(options: {container?: HTMLElement; pseudo?: boolean} = {}) {
         this.container = options.container;
@@ -268,7 +268,7 @@ export class FullscreenControl implements Control {
 
 /** A button that turns 3D terrain on and off. The options are those of `setTerrain`, as in MapLibre. */
 export class TerrainControl implements Control {
-    private el?: HTMLElement;
+    declare private el?: HTMLElement;
     constructor(public options: {source: string; exaggeration?: number}) {}
     onAdd(map: Map) {
         const el = this.el = group(map);
@@ -291,9 +291,9 @@ export class TerrainControl implements Control {
  * `globe`.
  */
 export class GlobeControl implements Control {
-    private el?: HTMLElement;
-    private map?: Map;
-    private b?: HTMLButtonElement;
+    declare private el?: HTMLElement;
+    declare private map?: Map;
+    declare private b?: HTMLButtonElement;
     onAdd(map: Map) {
         const el = this.el = group(map);
         this.map = map;
@@ -329,7 +329,7 @@ export class GlobeControl implements Control {
  * `compact` has no effect and writes one warning.
  */
 export class LogoControl implements Control {
-    private el?: HTMLElement;
+    declare private el?: HTMLElement;
     constructor(public options: {compact?: boolean} = {}) {
         if (__DEV__ && options.compact !== undefined) noEffect('LogoControl', 'compact', ' This library has no logo. Remove the option.');
     }
@@ -359,10 +359,10 @@ export type GeolocateOptions = {zoom?: number; positionOptions?: PositionOptions
  * locked (#4364). The elements above are those of the compat entry.
  */
 export class GeolocateControl extends Evented implements Control {
-    private el?: HTMLElement;
-    private map?: Map;
-    private b?: HTMLButtonElement;
-    private t?: Promise<ReturnType<typeof import('./geolocate-track.ts').tracker>>;
+    declare private el?: HTMLElement;
+    declare private map?: Map;
+    declare private b?: HTMLButtonElement;
+    declare private t?: Promise<ReturnType<typeof import('./geolocate-track.ts').tracker>>;
     constructor(private options: GeolocateOptions = {}) {
         super();
     }

@@ -412,9 +412,9 @@ export const EXTENT = 8192;
  * writes the fragment on demand, so the fragment moves the map a moment after `addTo`. `getHashString` is not provided.
  */
 export class Hash {
-    private map?: CoreMap;
-    private token?: object;
-    private stop?: () => void;
+    declare private map?: CoreMap;
+    declare private token?: object;
+    declare private stop?: () => void;
     constructor(private hashName?: string) {}
     addTo(map: CoreMap) {
         this.remove();

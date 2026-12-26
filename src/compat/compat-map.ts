@@ -243,6 +243,8 @@ export class Point {
     _round() { return this.set(Math.round(this.x), Math.round(this.y)); }
 }
 export class Map extends CoreMap {
+    // (`declare`: a field with no value at the start is not in the built file. One that the core can set while its constructor runs has no
+    // `declare`, because the field then starts again without that value.)
     /** The elements of this map also have the `maplibregl-*` class names (see `cls`). A getter, because the base class names its elements in its constructor. */
     get _maplibreClasses() { return true; }
     /** As in MapLibre GL JS, a query answers with the old `visibility` and filter of a layer until `idle` (#2364). */
@@ -319,14 +321,14 @@ export class Map extends CoreMap {
     // MapLibre GL JS draws each value of the light that a call or a new style with `diff` gave until another replaces it, also
     // after a style with no light, and `getStyle` gives the light of the new style (#5240). `rawStyle.light` is what the map
     // draws, and `lightGiven` is the light of the new style for the light `lightDrawn`.
-    private lightDrawn?: object;
-    private lightGiven?: object;
+    declare private lightDrawn?: object;
+    declare private lightGiven?: object;
     // MapLibre GL JS draws each value of the sky that a call or a new style with `diff` gave until another replaces it, and
     // `getSky` returns the object of the last one (#5229). `rawStyle.sky` is what the map draws, `skyGiven` is the object that
     // was given for the sky `skyDrawn`, and `skyLeft` is what stays of a removed sky.
-    private skyDrawn?: object;
-    private skyGiven?: Record<string, unknown>;
-    private skyLeft?: object;
+    declare private skyDrawn?: object;
+    declare private skyGiven?: Record<string, unknown>;
+    declare private skyLeft?: object;
     private drawnSky(old: any, sky: Record<string, unknown>) {
         const given: any = old && this.getSky();
         // As in MapLibre GL JS, a sky that repeats values of the last one changes nothing, also `getSky`.
@@ -358,7 +360,7 @@ export class Map extends CoreMap {
         const text = this.uiLocale?.[key];
         return typeof text == 'string' ? text : undefined;
     }
-    private uiLocale?: Record<string, unknown>;
+    declare private uiLocale?: Record<string, unknown>;
     /** As in MapLibre, a `Point` with methods (`dist`, `sub`, …), not a plain object. */
     override project(lngLat: LngLatLike) { return Point.convert(super.project(lngLat)); }
     /** As in MapLibre GL JS: with no listener, `once` returns a promise for the event; a layer id makes it a layer event. */
@@ -430,8 +432,8 @@ export class Map extends CoreMap {
     /** `mainThread`, or the engine fell back to the main thread (E798): `renderer` of the base class says where it draws. */
     private get onMain() { return this.mainThread || this.renderer === 'main'; }
     /** The custom layers of the map start when their file has loaded. */
-    private custom?: Promise<unknown>;
-    private customLayers?: {forget(): void};
+    declare private custom?: Promise<unknown>;
+    declare private customLayers?: {forget(): void};
     /**
      * As in MapLibre GL JS, `idle` comes after a frame that drew the custom layers: while the first one waits for the move
      * to this thread and for its file, the map is not idle. Starting the layers sends a numbered command, so the next
@@ -442,7 +444,7 @@ export class Map extends CoreMap {
     protected override glyphsFailed(error: Error) { console.warn(error.message); }
     private customStarting = false;
     /** The custom layers by id. A copy of the style (made when the map restores a lost WebGL context) gets them back from here. */
-    private customs?: globalThis.Map<string, CustomLayerInterface>;
+    declare private customs?: globalThis.Map<string, CustomLayerInterface>;
     /** One warning for code that used the array of a query without `await`, when the array was not complete. */
     private incomplete(name: string, had: number, has: number) {
         if (!__DEV__ || this.warned.has(name)) return;
@@ -1058,14 +1060,14 @@ export class Map extends CoreMap {
         const {width, height} = image as StyleImageInterface;
         return super.addImage(name, {width, height, data: new Uint8Array(width * height * 4)}, options);
     }
-    private webglImages?: Promise<unknown>;
+    declare private webglImages?: Promise<unknown>;
     /** Moves the engine to this thread when it draws in a worker, and then runs `start` with the code of custom-layers.ts, which draws with the WebGL context of the map. */
     private onThisThread(start: (m: typeof import('./custom-layers.ts')) => void) {
         const moved = this.mainThread || this.toMainThread();
         this.mainThread = true;
         return Promise.resolve(moved).then(() => import('./custom-layers.ts')).then(start, error => this.fire('error', {error}));
     }
-    private drawImages?: (used: string[]) => void;
+    declare private drawImages?: (used: string[]) => void;
     /** Replaces the pixels of an image added earlier and keeps its options. An image of another size, or a name that has no image, fires an `error` event and changes nothing, as in MapLibre GL JS. Returns a promise of the map; MapLibre GL JS returns the map. */
     updateImage(name: string, image: Parameters<CoreMap['addImage']>[1] | StyleImageInterface) {
         // (An unknown name fires an `error` with the text of MapLibre GL JS and changes nothing; the main API throws; #2417.)
@@ -1144,7 +1146,7 @@ export class Map extends CoreMap {
         // (The core adds the attribution in its constructor, before the fields of this class exist: hence `??=`.)
         return (control as {onAdd?: unknown} | undefined)?.onAdd ? ((this.added ??= []).push(control as Control<any>), super.addControl(control as Control<any>, position)) : this.refused('E259 addControl(): the argument is not a control. Pass an object with onAdd and onRemove methods.');
     }
-    private warnedTypes?: Set<string>;
+    declare private warnedTypes?: Set<string>;
     /**
      * Adds a style layer below the layer `beforeId`, or on top when `beforeId` is left out, as in MapLibre GL JS.
      * A custom layer needs the map to draw on the main thread. A map that draws in a worker starts again on the main thread at its first custom layer, with its camera, style, sources, images and state.
@@ -1252,7 +1254,7 @@ export class Map extends CoreMap {
             return {...next, layers};
         }});
     }
-    private initialState?: Record<string, unknown>;
+    declare private initialState?: Record<string, unknown>;
     private applyState(state?: Record<string, unknown>) { for (const name in state) this.setGlobalStateProperty(name, state[name]); }
     /** Adds a source to the style. As in MapLibre GL JS, an `id` that the style has and a source without a `type` throw. */
     addSource(id: string, source: object) {
@@ -1441,7 +1443,7 @@ export class Map extends CoreMap {
     private moveData?: EventData;
     /** True from a gesture until its snap to north (see the constructor). */
     private byHand = false;
-    private gesturing?: () => boolean;
+    declare private gesturing?: () => boolean;
     private nested = 0;
     protected override fireResize = true;
     flyTo(o: EaseToOptions & FlyOptions, eventData?: EventData) {
@@ -1644,8 +1646,8 @@ export class Map extends CoreMap {
     // MapLibre GL JS keeps the images of a sprite that `setSprite` does not name until `removeSprite` or `setSprite(null)`, and
     // `getSprite` and `getStyle` give the new value only (#5468). `rawStyle.sprite` is what the map draws, and `spriteGiven` is what was
     // given for `spriteDrawn`, a list that has more sprites.
-    private spriteDrawn?: SpriteInput[];
-    private spriteGiven?: string | SpriteInput[] | null;
+    declare private spriteDrawn?: SpriteInput[];
+    declare private spriteGiven?: string | SpriteInput[] | null;
     private drawSprites(given: string | SpriteInput[] | null, removed?: string) {
         const next = spriteList(given), left = spriteList(spritesFrom(this.rawStyle?.sprite, this.styleBase)).filter(s => s.id !== removed && !next.some(n => n.id === s.id));
         this.spriteGiven = given;
@@ -2059,10 +2061,10 @@ export class Map extends CoreMap {
         return r;
     }
     private asking = new globalThis.Map<string, Promise<void>>();
-    private resting?: ReturnType<typeof setTimeout>;
+    declare private resting?: ReturnType<typeof setTimeout>;
     /** The last `mousemove`, and the one whose listeners run now (see `queryRenderedFeatures`). */
-    private lastMove?: {data: Record<string, unknown>; again?: boolean};
-    private inMove?: {data: Record<string, unknown>; again?: boolean};
+    declare private lastMove?: {data: Record<string, unknown>; again?: boolean};
+    declare private inMove?: {data: Record<string, unknown>; again?: boolean};
     // The map of MapLibre GL JS has a `painter`, and some code reads it to check for WebGL (#205). This map has none.
     // In the development build with `strict: true`, reading it warns once per map; the value stays `undefined`. (Without `strict` it does
     // not warn: react-map-gl reads every member of the map to find its methods, #5454.)
