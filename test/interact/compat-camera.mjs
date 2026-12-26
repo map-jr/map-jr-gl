@@ -1822,4 +1822,31 @@ export default async function compatCamera({page, mode}) {
         check(`[${mode}] maplibre-compat: getMaxBounds() is a LngLatBounds and cameraForBounds().center is a LngLat (#4263)`,
             types.bounds && types.lngLat && types.has && types.center[0] === 0 && types.arr[0] === 0, JSON.stringify(types));
     }
+
+    // #5491: a new limit moves the camera at once, as in MapLibre GL JS: getZoom() and getPitch() are inside it right after the call,
+    // the events of the movement fire, and the engine draws that camera.
+    {
+        const run = lib => page.evaluate(async ([lib, renderer]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+            const m = new mod.Map({container: el, renderer, center: [10, 20], zoom: 3, pitch: 50, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}}), out = {};
+            await new Promise(r => m.once('idle', r));
+            const see = () => [m.getZoom(), m.getPitch(), m.getCenter().lng, m.getCenter().lat].map(v => +v.toFixed(6)).join();
+            for (const [name, value] of [['setMinZoom', 5], ['setMaxZoom', 5.5], ['setMaxPitch', 20], ['setMinPitch', 10], ['setMaxZoom', 5], ['setMinPitch', 20]]) {
+                const events = new Set(), note = e => events.add(e.type), types = ['movestart', 'move', 'moveend'];
+                for (const t of types) m.on(t, note);
+                m[name](value);
+                const now = see();
+                await new Promise(r => setTimeout(r, 250));
+                for (const t of types) m.off(t, note);
+                out[`${name}(${value})`] = `${now} ${see() === now} ${[...events].sort()}`;
+            }
+            m.remove(); el.remove();
+            return out;
+        }, [lib, mode]);
+        const ours = await run('ours'), ml = await run('ml');
+        check(`[${mode}] maplibre-compat: setMinZoom, setMaxZoom, setMinPitch and setMaxPitch move the camera at once, with the events, as in MapLibre GL JS (#5491)`,
+            JSON.stringify(ours) === JSON.stringify(ml) && ours['setMinZoom(5)'].startsWith('5,50'), JSON.stringify({ours, ml}));
+    }
 }

@@ -91,3 +91,22 @@ test('a box outside the view that does not reach into the view grown by 100 pixe
     assert.equal(place({'text-variable-anchor-offset': ['left', [40, 0], 'right', [0, 0]]}).anchor, 'right');
     assert.equal(place({'text-offset': [0, -30]}), undefined);
 });
+
+test('the padding of a size by zoom is not scaled: the box is that of the size at the zoom of the tile plus 1, as in MapLibre GL JS (#5478)', () => {
+    const at = (zoom: number, pitch: number, size: unknown, anchor: string, more: Record<string, unknown>) => {
+        const layer = compileLayer({id: 'p', type: 'symbol', source: 'g', layout: {'text-field': 'Name', 'text-size': size, 'text-variable-anchor': [anchor], 'text-radial-offset': 1, 'text-padding': 10, ...more}} as any)!;
+        const labels = buildTile(data, z, [layer], false).labels, tr = new Transform(), grid = new CollisionGrid(), boxes: number[][] = [], insert = grid.insert;
+        grid.insert = function (...a: any[]) { boxes.push(a.slice(0, 4)); return (insert as any).apply(this, a); } as any;
+        tr.width = 800; tr.height = 600;
+        tr.set([lng, lat], zoom, 0, pitch);
+        assert.equal(placeLabels(tr, renderItems(tr, [id], () => ({labels})), [layer], new EstimateShaper(), grid, () => icon).length, 1);
+        assert.ok(boxes.length);
+        return boxes.flat();
+    };
+    for (const zoom of [z + 0.1, z + 0.5, z + 0.9]) for (const pitch of [0, 50]) for (const anchor of ['top', 'bottom-right', 'left'])
+        for (const more of [{}, {'text-rotate': 30}, {'text-pitch-alignment': 'map'}, {'icon-image': 'pin', 'icon-text-fit': 'both'}]) {
+            const box = at(zoom, pitch, ['interpolate', ['linear'], ['zoom'], z, 10, z + 1, 20], anchor, more), want = at(zoom, pitch, 20, anchor, more);
+            assert.equal(box.length, want.length);
+            box.forEach((v, i) => assert.ok(Math.abs(v - want[i]) < 0.01, `${zoom} ${pitch} ${anchor} ${JSON.stringify(more)}: ${box} is not ${want}`));
+        }
+});

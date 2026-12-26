@@ -11,6 +11,7 @@
 import {EXTENT, TILE_SIZE, clamp, keepSize as sizeZoom, latFromMerc, lngFromMerc, lodZoom, mercX, mercY, type TileID, Transform} from './geo.ts';
 // (Types only: the page loads this file for the camera, and an import of gl.ts or expr.ts would load the engine with it, #4839.)
 import type {HaloStyle, Scene} from '../engine/gl.ts';
+import type {EngineTransform} from './engine-transform.ts';
 
 type V3 = [number, number, number];
 const PI = Math.PI, RAD = PI / 180, EARTH = 6371008.8;
@@ -60,8 +61,8 @@ const frames = new WeakMap<Transform, {key: number[]; f: GlobeFrame}>();
 /** The globe of a transform as it is now (kept until the camera, with its field of view, or the size changes). */
 export function frame(tr: Transform): GlobeFrame {
     const p = tr.padding, kept = frames.get(tr), k = kept?.key;
-    if (k && k[0] === tr.width && k[1] === tr.height && k[2] === tr.lng && k[3] === tr.lat && k[4] === tr.zoom && k[5] === tr.bearing && k[6] === tr.pitch && k[7] === tr.elevation && k[8] === p[0] && k[9] === p[1] && k[10] === p[2] && k[11] === p[3] && k[12] === tr.roll && k[13] === tr.fov && k[14] === tr.ground) return kept!.f;
-    const key = [tr.width, tr.height, tr.lng, tr.lat, tr.zoom, tr.bearing, tr.pitch, tr.elevation, p[0], p[1], p[2], p[3], tr.roll, tr.fov, tr.ground];
+    if (k && k[0] === tr.width && k[1] === tr.height && k[2] === tr.lng && k[3] === tr.lat && k[4] === tr.zoom && k[5] === tr.bearing && k[6] === tr.pitch && k[7] === tr.elevation && k[8] === p[0] && k[9] === p[1] && k[10] === p[2] && k[11] === p[3] && k[12] === tr.roll && k[13] === tr.fov && k[14] === tr.ground && k[15] === (tr as EngineTransform).nearest) return kept!.f;
+    const key = [tr.width, tr.height, tr.lng, tr.lat, tr.zoom, tr.bearing, tr.pitch, tr.elevation, p[0], p[1], p[2], p[3], tr.roll, tr.fov, tr.ground, (tr as EngineTransform).nearest];
     // The radius in pixels: the scale at the center of the view is that of Mercator at the same zoom (as in MapLibre).
     // (Past the edge of Mercator the radius stays that of 85.05°, as MapLibre's planetScaleAtLatitude does.)
     const R = tr.worldSize / (2 * PI * Math.cos(Math.min(Math.abs(tr.lat), 85.051129) * RAD)), d = tr.cameraDistance, w = tr.width, h = tr.height;
@@ -79,9 +80,9 @@ export function frame(tr: Transform): GlobeFrame {
     // ground of the center below sea level, the sphere goes through that ground, as in MapLibre GL JS: the camera can be below the sea too, and
     // all ground was behind the horizon there (#5301).
     const m = mul(proj, view), horizon: GlobeFrame['horizon'] = [cam[0] / len, cam[1] / len, cam[2] / len, -low * low / len];
-    // (From about zoom 11 the near plane is that of Mercator, a tenth of the distance to the map center (`depthRange`): a share
+    // (From about zoom 11 the near plane is that of Mercator (`nearPlane`): a share
     // of the distance to the center of the sphere went past the map center there, and no building was drawn (#5224).)
-    const near = Math.min(0.0005 * m[15], d / 5);
+    const near = Math.min(0.0005 * m[15], 2 * ((tr as EngineTransform).nearPlane?.() ?? tr.height / 50));
     // (Rounded to a grid that is finer than the units of the tiles, so that 32 bits hold the place of each tile from here
     // without an error. With one, two tiles put their shared edge on two places, and the page showed through (#2663).)
     const grid = 2 ** (Math.floor(tr.zoom) + 16), round = (v: number) => Math.round(v * grid) / grid;

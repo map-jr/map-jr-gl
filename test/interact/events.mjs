@@ -500,9 +500,10 @@ export default async function events({page, mode, workerCan}) {
     await page.evaluate(() => { m5395.jumpTo({center: [0, 0]}); s5395.prevent = true; s5395.log.length = 0; });
     for (const kind of ['mouse', 'touch']) {
         const hand = hand5395[kind];
-        await hand.to(300); await hand.down(); await hand.up(); await page.waitForTimeout(400);
+        // (More than 500 ms between two taps: otherwise they are a double tap.)
+        await hand.to(300); await hand.down(); await hand.up(); await page.waitForTimeout(700);
         prevented[kind] = (await now5395()).log;
-        await hand.to(300); await hand.down(); await hand.to(302); await hand.up(); await page.waitForTimeout(400);
+        await hand.to(300); await hand.down(); await hand.to(302); await hand.up(); await page.waitForTimeout(700);
         prevented[kind + ' 2 px'] = (await now5395()).log;
         await hand.to(300); await hand.down(); for (let i = 1; i <= 8; i++) await hand.to(300 + i * 5); await hand.up(); await page.waitForTimeout(400);
         const far = await now5395();
@@ -510,6 +511,27 @@ export default async function events({page, mode, workerCan}) {
     }
     await page.mouse.dblclick(300, 200); await page.waitForTimeout(400);
     prevented.double = (await now5395()).log.split(',').filter(t => t !== 'moveend').join();
+    // A double tap whose touches a listener prevents, both or one of them, gives a `dblclick` and zooms in, and a prevented press that moves
+    // 40 px and comes back gives a click, as in MapLibre GL JS (#5479). (There a finger that moves away gives none.)
+    const back5479 = {};
+    for (const [name, first, second] of [['both', true, true], ['first', true, false], ['second', false, true]]) {
+        await page.evaluate(() => { m5395.jumpTo({center: [0, 0], zoom: 3}); s5395.log.length = 0; });
+        for (const prevent of [first, second]) {
+            await page.evaluate(prevent => { s5395.prevent = prevent; }, prevent);
+            await hand5395.touch.to(300); await hand5395.touch.down(); await hand5395.touch.up();
+        }
+        await page.waitForTimeout(800);
+        const log = (await now5395()).log.split(',');
+        back5479[name] = log.filter(t => t === 'dblclick').length + ' ' + await page.evaluate(() => m5395.getZoom().toFixed(2));
+    }
+    await page.evaluate(() => { s5395.prevent = true; m5395.jumpTo({center: [0, 0], zoom: 3}); s5395.log.length = 0; });
+    for (const kind of ['mouse', 'touch']) {
+        const hand = hand5395[kind];
+        await hand.to(300); await hand.down(); await hand.to(340); await hand.to(300); await hand.up(); await page.waitForTimeout(700);
+        back5479[kind] = (await now5395()).log;
+    }
+    check(`[${mode}] preventDefault() on touchstart keeps the dblclick and the zoom of a double tap, and on mousedown the click of a press that comes back (#5479)`,
+        ['both', 'first', 'second'].every(k => back5479[k] === '1 4.00') && back5479.mouse === 'click' && back5479.touch === '', JSON.stringify(back5479));
     await page.evaluate(() => { m5395.remove(); document.getElementById('map5395').remove(); });
     check(`[${mode}] preventDefault() on mousedown or touchstart keeps the click of a click and a tap, two of a double click, and none after a drag (#5396)`,
         prevented.mouse === 'click' && prevented['mouse 2 px'] === 'click' && prevented['mouse 40 px'] === '' && prevented.touch === 'click' && prevented['touch 2 px'] === 'click' && prevented['touch 40 px'] === '' && prevented.double === 'click,click,dblclick', JSON.stringify(prevented));

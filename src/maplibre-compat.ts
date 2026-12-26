@@ -98,9 +98,9 @@ export class Popup extends CorePopup {
     private focused() { if (this.isOpen() && this.options.focusAfterOpen !== false) this.focusFirst(); return this; }
     // (The members below are those of MapLibre GL JS that the main API does not use: they are here and not in the
     // popup of the core, so that the page script of the main entry does not have them, #4686.)
-    setText(text: string) { this.content.textContent = text; this.fill(); return this.focused(); }
+    setText(text: string) { this.fill(text); return this.focused(); }
     /** Sets HTML content. As in MapLibre, the caller is responsible for it being safe. */
-    setHTML(html: string) { setPageHTML(this.content, html); this.fill(); return this.focused(); }
+    setHTML(html: string) { const e = document.createElement('div'); setPageHTML(e, html); this.fill(...e.childNodes); return this.focused(); }
     getAnchor() { return this.anchor; }
     setOffset(offset?: PopupOffset) { this.options.offset = offset; this.applyAnchor(this.anchor); this.update(); return this; }
     setMaxWidth(maxWidth: string) { this.options.maxWidth = this.box.style.maxWidth = maxWidth; return this; }
@@ -371,13 +371,13 @@ export type DragPanHandler = InteractionHandler;
 export type DragRotateHandler = InteractionHandler;
 export type DoubleClickZoomHandler = InteractionHandler;
 export type KeyboardHandler = InteractionHandler;
-export type ScrollZoomHandler = InteractionHandler;
+export type ScrollZoomHandler = CompatMap['scrollZoom'];
 export type BoxZoomHandler = InteractionHandler;
 export type CooperativeGesturesHandler = InteractionHandler;
 export type TwoFingersTouchPitchHandler = InteractionHandler;
 export type TwoFingersTouchRotateHandler = InteractionHandler;
 export type TwoFingersTouchZoomHandler = InteractionHandler;
-export type TwoFingersTouchZoomRotateHandler = InteractionHandler;
+export type TwoFingersTouchZoomRotateHandler = CompatMap['touchZoomRotate'];
 export const DragPanHandler = handlerClass('DragPanHandler', 'dragPan');
 export const DragRotateHandler = handlerClass('DragRotateHandler', 'dragRotate');
 export const DoubleClickZoomHandler = handlerClass('DoubleClickZoomHandler', 'doubleClickZoom');

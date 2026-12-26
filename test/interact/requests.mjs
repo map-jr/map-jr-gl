@@ -534,4 +534,26 @@ export default async function requests({page, mode}) {
     }, mode);
     check(`[${mode}] a map made in a detached container gets position: relative and overflow: hidden once attached`,
         detached.position === 'relative' && detached.overflow === 'hidden' && !detached.after, JSON.stringify(detached));
+
+    // A protocol that answers `{data: null}` gives an empty tile: no `error`, and the map becomes idle, as in MapLibre GL JS (#5488).
+    {
+        const r = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
+            for (const type of ['vector', 'raster', 'raster-dem']) {
+                const name = 'nothing' + type.replace('-', '');
+                let asked = 0;
+                mod.addProtocol(name, async () => { asked++; return {data: null}; });
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+                const layer = {vector: {type: 'fill', 'source-layer': 'a'}, raster: {type: 'raster'}, 'raster-dem': {type: 'hillshade'}}[type], errors = [];
+                const m = new mod.Map({container: el, renderer: mode, center: [0, 0], zoom: 1, style: {version: 8, sources: {s: {type, tiles: [name + '://{z}/{x}/{y}']}}, layers: [{id: 'l', source: 's', ...layer}]}});
+                m.on('error', e => errors.push(e.error.message));
+                const idle = await Promise.race([m.once('idle').then(() => true), new Promise(r => setTimeout(r, 10000, false))]);
+                out[type] = {idle, asked: asked > 0, errors};
+                m.remove(); el.remove(); mod.removeProtocol(name);
+            }
+            return out;
+        }, mode);
+        check(`[${mode}] addProtocol: an answer without data (null) is an empty tile of a vector, a raster and an elevation source, without an error (#5488)`,
+            Object.values(r).every(x => x.idle && x.asked && !x.errors.length), JSON.stringify(r));
+    }
 }

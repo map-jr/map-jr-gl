@@ -920,4 +920,28 @@ export default async function drawing({page, mode}) {
         check(`[${mode}] compat: queryRenderedFeatures after setLayoutProperty visibility and setFilter answers with the old values until idle (#2364)`,
             stale.before > 0 && stale.hiddenNow === stale.before && stale.hiddenIdle === 0 && stale.shown === stale.before && stale.filterNow === stale.before && stale.filterIdle === 0, JSON.stringify(stale));
     }
+
+    // A labeled point that `setData` moves in each frame has text at full strength, and leaves none behind where it was: as in
+    // MapLibre GL JS, the new labels of a tile whose data changed show at once (#5477). (Each picture is of the moving map.)
+    {
+        await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'moving', style: 'position:fixed;left:0;top:0;width:400px;height:200px;z-index:99999;background:#fff'}));
+            const at = x => ({type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [x, 0]}});
+            const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 0, attributionControl: false, style: {version: 8, sources: {p: {type: 'geojson', data: at(-60)}}, layers: [
+                {id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 't', type: 'symbol', source: 'p', layout: {'text-field': 'MMMM', 'text-size': 30}, paint: {'text-color': '#000'}}]}});
+            await new Promise(r => m.once('idle', r));
+            let n = 0;
+            window.moving = {m, el, go() { const step = () => { if (!window.moving) return; n++; m.getSource('p').setData(at(-60 + n % 120)); requestAnimationFrame(step); }; step(); }};
+        }, mode);
+        // (The share of black, and how many pixels are black.)
+        const ink = async () => { const {data: d} = PNG.sync.read(await page.screenshot({clip: {x: 0, y: 0, width: 400, height: 200}})); let sum = 0, black = 0; for (let i = 0; i < d.length; i += 4) { sum += 1 - d[i] / 255; if (d[i] < 40) black++; } return {sum: Math.round(sum), black}; };
+        const still = await ink(), moved = [];
+        await page.evaluate(() => window.moving.go());
+        await page.waitForTimeout(300);
+        for (let i = 0; i < 6; i++) { moved.push(await ink()); await page.waitForTimeout(40); }
+        await page.evaluate(() => { const {m, el} = window.moving; window.moving = null; m.remove(); el.remove(); });
+        check(`[${mode}] compat: the text of a point that setData moves in each frame is at full strength, and none stays where it was, as in MapLibre GL JS (#5477)`,
+            still.black > 200 && moved.every(o => o.black > still.black * 0.8 && Math.abs(o.sum - still.sum) < still.sum * 0.1), JSON.stringify({still, moved}));
+    }
 }

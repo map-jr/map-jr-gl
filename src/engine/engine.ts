@@ -7,7 +7,7 @@ import {layerRules} from './rules.ts';
 import {EASINGS, compileLayer, compileLight, lightNow, lightTransition, transition, type EasingName, type LayerAnimation, isGeometrySource, screenTranslate, mapTranslate, loadSprite, tileURL, promoteIds, geometrySeeds, mltSources, type CompiledLayer, type FontSource, type ResolvedStyle, type Sprite, type SpriteIcon} from '../style/style.ts';
 import {AtlasSpace} from './atlas-space.ts';
 import {GLRenderer, SPRITE_ATLAS, emptyTile, type DemRef, type GLTile, type Scene, type TerrainTile} from './gl.ts';
-import {boxAround, CollisionGrid, flatSize, FULL_CLIP, groundCorners, liftOf, LineLists, moveLabel, padBy, perspective, placeLabels, placing, quadBox, waits, tooFar, renderItems, seenOf, type Placed, type Rejected, type RenderItem} from '../labels/placement.ts';
+import {boxAround, CollisionGrid, eastAngle, flatSize, FULL_CLIP, groundCorners, liftOf, LineLists, moveLabel, padBy, perspective, placeLabels, placing, quadBox, waits, tooFar, renderItems, seenOf, type Placed, type Rejected, type RenderItem} from '../labels/placement.ts';
 import {BASELINE, EM, GlyphAtlas, codeRanges, type Shaped, type Shaper} from '../labels/text.ts';
 import {fetchWith, finalFailure, httpError, withTimeout, type Ask, type RequestAnswer, type RequestRules} from '../tiles/requests.ts';
 import {checkImage, imageSize, MAX_IMAGE_PIXELS, MAX_TILE_BYTES, readBody} from '../tiles/bounds.ts';
@@ -55,7 +55,7 @@ export type Command =
     /** Moves the map by a screen distance. With `x`, `y` (where the pointer now is) the ground first grabbed stays under the pointer, tilt, terrain and all. */
     | {type: 'pan'; dx: number; dy: number; x?: number; y?: number}
     | {type: 'zoom'; delta: number; x: number; y: number}
-    | {type: 'wheel'; delta: number; x: number; y: number; kind: 'wheel' | 'trackpad'; snap?: number; from?: number}
+    | {type: 'wheel'; delta: number; x: number; y: number; kind: 'wheel' | 'trackpad'; snap?: number; from?: number; /** The rates that the application set: of a trackpad and of a mouse wheel. */ rates?: [number?, number?]}
     | {type: 'rotate'; delta: number; pitch?: number; roll?: number; x?: number; y?: number}
     | {type: 'fling'; dx: number; dy: number; ms: number; bearing?: number}
     | {type: 'stop'}
@@ -281,7 +281,7 @@ const PLACE_SLICE = 2;
  * are what its result brings, `until` is the end of the slice of this frame, and `cost` is the time of its slices so far.
  * `again` places in one piece with the same arguments.
  */
-type PlaceJob = {run: Generator<void, Placed[]>; again: (shaper: Shaper) => Placed[]; camera: string; layers: CompiledLayer[]; glyphGen: number; angle: number; fade: number; until: number; cost: number; waited: boolean; /** The boxes that collisions rejected, for `showCollisionBoxes` (see `placing`). */ rejected?: Rejected[]};
+type PlaceJob = {run: Generator<void, Placed[]>; again: (shaper: Shaper) => Placed[]; camera: string; layers: CompiledLayer[]; glyphGen: number; angle: number; fade: number; until: number; cost: number; waited: boolean; /** The tiles of `Engine.reloaded` at its start. */ reloaded: Map<string, {was: GLTile['labels']}>; /** The boxes that collisions rejected, for `showCollisionBoxes` (see `placing`). */ rejected?: Rejected[]};
 /**
  * Says whether the labels are placed again in this frame. `now` and `last` are the times of this frame and of the last
  * placement, and `cost` is how long the last placement took, all in milliseconds. While the camera moves, the time
@@ -360,7 +360,7 @@ function globeWay([lng0, lat0, dLng, dLat]: number[], t: number): [number, numbe
  * the end view (see `cover`). With `preload` of the move, the camera waits at its start until `hold` (a time of the clock)
  * while one of them loads (#4114).
  */
-type Ease = {from: number[]; to: number[]; start: number; duration: number; around?: [number, number]; anchor?: [number, number]; easing?: number[] | EasingName; fly?: number[]; globe?: boolean; way?: number[]; route?: [string, TileID, string, number][]; ahead?: string[]; hold?: number; /** See `chase` of the command `ease`. */ chase?: [string, string | number]; /** See `keep` of the command `ease`. */ keep?: boolean; /** The ease started with no place to aim at, because its point had no data yet. */ bare?: boolean; /** The distance of the camera from where the ease would put it when its point came, and the progress then (see `animate`). */ lead?: number[]; /** The camera at the end, without `around`. */ end: Transform; /** The progress in the last frame. */ k: number;
+type Ease = {/** The limits of the camera changed during the ease: each frame is kept inside them. */ limited?: boolean; from: number[]; to: number[]; start: number; duration: number; around?: [number, number]; anchor?: [number, number]; easing?: number[] | EasingName; fly?: number[]; globe?: boolean; way?: number[]; route?: [string, TileID, string, number][]; ahead?: string[]; hold?: number; /** See `chase` of the command `ease`. */ chase?: [string, string | number]; /** See `keep` of the command `ease`. */ keep?: boolean; /** The ease started with no place to aim at, because its point had no data yet. */ bare?: boolean; /** The distance of the camera from where the ease would put it when its point came, and the progress then (see `animate`). */ lead?: number[]; /** The camera at the end, without `around`. */ end: Transform; /** The progress in the last frame. */ k: number;
     /** A change of the end during the ease (see `bend`): what is added to the values of `from` and `to` (the center in degrees on the globe). It goes from `from` at the progress `k` to `to` at the end. */ bend?: {from: number[]; to: number[]; k: number};
     /** The padding of the description, when `bend` changes it on the way: a move that ends early ends with it. */ inset?: [number, number, number, number]; /** The height of the center at the progress `k`, from which it goes to the new `centerElevation`. */ rise?: {from: number; k: number}};
 /** The part of the way from the progress `from` to the end at the progress `k`. */
@@ -383,7 +383,8 @@ function pose(tr: Transform, e: Ease, k: number) {
     }
     const b = e.bend && bent(e.bend, k);
     if (b) for (const i in b) if (!e.way || +i > 1) v[i] += b[i];
-    tr.zoom = v[2];
+    // (New limits hold before the place of `around` is set, so that it stays under its pixel.)
+    tr.zoom = e.limited && !e.globe ? clamp(v[2], tr.zoomFloor, tr.maxZoom) : v[2];
     tr.padding = [v[5], v[6], v[7], v[8]];
     tr.set(undefined, undefined, v[3], v[4], v[9]);
     if (e.around && e.anchor) tr.setLocationAt(e.anchor[0], e.anchor[1], e.around[0], e.around[1]);
@@ -450,6 +451,13 @@ export const skyShows = (tr: Transform, g: Scene['globe']) => [0, 1, 2, 3].some(
 
 export class Engine {
     tr = new Transform();
+    /** The buildings of the last frame, for `nearestWall` of the transform, or null when a custom layer can draw at any place. */
+    private walls: {id: TileID; tops: Float32Array; height: number; pad: number}[] | null = [];
+    /** See `nearest` of the transform. (Below zoom 12 the globe bends the places of the tiles.) */
+    private nearestWall(tr: Transform) {
+        // (The plane is at most a tenth of the distance to the map center away, so a building farther away than that does not count.)
+        return !this.walls || tr.globeness && tr.zoom < 12 ? 0 : this.walls.reduce((a, w) => tr.nearestWall(w.id, w.tops, w.height, w.pad, a), Math.max(tr.height / 50, tr.cameraDistance / 10));
+    }
     private renderer: GLRenderer;
     private atlas: GlyphAtlas;
     private style!: ResolvedStyle;
@@ -520,7 +528,7 @@ export class Engine {
 
     private ease: Ease | null = null;
     private wheel: {
-        delta: number; kind: 'wheel' | 'trackpad'; x: number; y: number; lastEvent: number; snap?: number; from?: number;
+        delta: number; kind: 'wheel' | 'trackpad'; x: number; y: number; lastEvent: number; snap?: number; from?: number; rates?: [number?, number?];
         target?: number; start?: number; easing?: (t: number) => number; doneAt?: number;
     } | null = null;
     private prevWheelEase: {start: number; easing: (t: number) => number} | null = null;
@@ -619,6 +627,12 @@ export class Engine {
     private fade = FADE;
     /** The tiles (`TileID.key`) that arrived in the last half second, with the time: at rest, their new labels show without a fade. */
     private freshTiles = new Map<string, number>();
+    /**
+     * The tiles of GeoJSON sources that were built again since the last placement, by source and tile, with the labels that
+     * they had at that placement. As in MapLibre GL JS (`justReloaded`), a label that the data did not have shows at once and
+     * one that it has no more goes at once; a label that the data has before and after fades (#5477).
+     */
+    private reloaded = new Map<string, {was: GLTile['labels']}>();
 
     private sprite: Sprite | null = null;
     private spriteUrl = '';
@@ -1653,7 +1667,7 @@ export class Engine {
                 const now = this.clock(), w = this.wheel;
                 // A pause ends the gesture: later scrolling starts from the zoom actually on screen.
                 const fresh = !w || (w.doneAt !== undefined && now - w.doneAt > 200);
-                this.wheel = {...(fresh ? {} : w), delta: (fresh ? 0 : w!.delta) + c.delta, kind: c.kind, x: c.x, y: c.y, snap: c.snap, from: c.from, lastEvent: now, doneAt: undefined};
+                this.wheel = {...(fresh ? {} : w), delta: (fresh ? 0 : w!.delta) + c.delta, kind: c.kind, x: c.x, y: c.y, snap: c.snap, from: c.from, rates: c.rates, lastEvent: now, doneAt: undefined};
                 break;
             }
             case 'rotate': {
@@ -1693,7 +1707,7 @@ export class Engine {
             case 'many': for (const x of c.list) this.command(x); return;
             case 'limits': Object.assign(tr, {minZoom: c.minZoom, maxZoom: c.maxZoom, maxPitch: c.maxPitch, minPitch: c.minPitch ?? 0, maxBounds: c.maxBounds ?? null, worldCopies: c.worldCopies ?? true, aniso: c.aniso});
                 // (`keep`: setRenderWorldCopies does not move the view, as in MapLibre GL JS; the next camera change does.)
-                if (c.keep) { this.viewCovers.clear(); this.invalidate(); } else tr.set(undefined, tr.zoom, undefined, tr.pitch);
+                if (c.keep) { this.viewCovers.clear(); this.invalidate(); } else { tr.set(undefined, tr.zoom, undefined, tr.pitch); if (this.ease) this.ease.limited = true; }
                 break;
             case 'debug':
                 // (The part loads at the first switch that is on; a map that never turns one on does not load it.)
@@ -1804,7 +1818,7 @@ export class Engine {
                 // (The code of the queries is a part that loads on demand: engine-query.ts. A map that was removed while it loaded asks nothing.)
                 // (The question is about the camera of now: a jump in the same task, or before the tiles answer, does not change the answer, #5258.)
                 const at = Object.create(this, {tr: {value: Object.assign(Object.create(Object.getPrototypeOf(tr)), tr)}});
-                Promise.all([this.needQueries(), this.layers.some(l => l.raised) ? part('raised') : undefined]).then(([m, air]) => this.removed ? [] : c.type === 'query' ? m.queryFeatures.call(at, c) : m.queryRendered.call(at, c, m, air))
+                Promise.all([this.needQueries(), this.layers.some(l => l.raised) || at.tr.globeness ? part('raised') : undefined]).then(([m, air]) => this.removed ? [] : c.type === 'query' ? m.queryFeatures.call(at, c) : m.queryRendered.call(at, c, m, air))
                     .then(value => this.emit({type: 'result', id: c.id, value}), err => this.emit({type: 'result', id: c.id, error: String(err.message)}));
                 return; // (no frame: a question on `idle` must not make the map idle again)
             case 'elevation':
@@ -2191,7 +2205,7 @@ export class Engine {
             this.unadjust();
             if (w.delta) {
                 // Each batch of scrolling multiplies the scale by up to 2, saturating smoothly for big deltas.
-                const rate = w.kind === 'wheel' && Math.abs(w.delta) > WHEEL_STEP ? WHEEL_RATE : TRACKPAD_RATE;
+                const rate = w.kind === 'wheel' && Math.abs(w.delta) > WHEEL_STEP ? w.rates?.[1] ?? WHEEL_RATE : w.rates?.[0] ?? TRACKPAD_RATE;
                 let scale = 2 / (1 + Math.exp(-Math.abs(w.delta * rate)));
                 if (w.delta < 0) scale = 1 / scale;
                 let target = clamp((w.target ?? tr.zoom) + Math.log2(scale), tr.zoomFloor, tr.maxZoom);
@@ -2641,6 +2655,7 @@ export class Engine {
                 if (t.kept) this.renderer.destroyTile(t.kept.gl);
                 t.kept = old && keep ? {...keep, gl: old, id} : (old && this.renderer.destroyTile(old), undefined);
                 if (report && !same && this.tellLoads && !t.quiet) this.emit({type: 'tileLoaded', key});
+                if (place && old && !keep && src.type === 'geojson') this.reloaded.set(key, {was: this.reloaded.get(key)?.was ?? old.labels});
                 if (place) this.invalidate(); else this.repaint();
             };
             if (hold && keep && t.gl && !t.stale && !t.stateStale && this.frameTime - this.zoomMovedAt <= CONTOUR_WAIT) {
@@ -2792,6 +2807,7 @@ export class Engine {
         this.flushUploads(this.wentIdle && (cameraAnimating || began - this.cameraMovedAt < 200));
         this.moveCorners();
 
+        tr.nearest = this.nearestWall(tr);
         const items = new Map<string, RenderItem<GLTile>[]>(), all: RenderItem<GLTile>[] = [];
         let complete = true, unbuilt = false; const loading = new Set<string>();
         // (3D terrain: the center has an elevation tile and takes its height in the next frame; see `centreGiven` below.)
@@ -3125,6 +3141,15 @@ export class Engine {
             items.set(source, list);
             all.push(...list);
         }
+        // The nearest building decides on the near plane (`nearPlane`, #5494). The matrices of this frame were made with the tiles of the
+        // frame before, so when these tiles give another plane, it is for the next frame.
+        const before = this.walls;
+        this.walls = this.layers.some(l => l.visible && l.type === 'custom') ? null : this.layers.flatMap(l => l.type !== 'fill-extrusion' || !l.visible || tr.zoom < l.minzoom || tr.zoom >= l.maxzoom ? [] :
+            (items.get(l.source!) ?? []).flatMap(it => this.renderer.topsOf(it, l.id).map(tops => ({id: it.id, tops, height: l.p.height.dd ? 0 : l.p.height.eval(tr.zoom), pad: Math.hypot(...l.p.translate.eval(tr.zoom) as [number, number])}))));
+        const near = tr.nearPlane(), nearest = tr.nearest;
+        if (this.walls?.length !== before?.length || this.walls?.some((w, i) => w.tops !== before![i].tops || w.height !== before![i].height || w.pad !== before![i].pad)) tr.nearest = this.nearestWall(tr);
+        if (tr.nearPlane() !== near) complete = false, this.repaint();
+        tr.nearest = nearest;
         // A source with `preload: true` that no visible layer draws has the tiles of the view and their overview, built
         // for each of its layers, so that a layer that the page shows or adds later draws at once (#4862). At most
         // PRELOAD_TILES of each source, the nearest to the center first. Its requests start in the frame after the one in
@@ -3222,7 +3247,7 @@ export class Engine {
             const rejected = this.renderer.debug?.showCollisionBoxes ? [] : undefined;
             const made: PlaceJob = {
                 run: placing(at, from, layers, this.atlas, new CollisionGrid(), this.icon, reserve, shown, this.bySource, sliced ? () => performance.now() > made.until : undefined, low, rejected), rejected,
-                again: shaper => placeLabels(at, from, layers, shaper, new CollisionGrid(), this.icon, reserve, shown, this.bySource, undefined, low, rejected && (made.rejected = [])), camera, layers, glyphGen: this.atlas.resets,
+                reloaded: new Map(this.reloaded), again: shaper => placeLabels(at, from, layers, shaper, new CollisionGrid(), this.icon, reserve, shown, this.bySource, undefined, low, rejected && (made.rejected = [])), camera, layers, glyphGen: this.atlas.resets,
                 angle: -tr.turn * Math.PI / 180, fade: zooming ? ZOOMING_FADE : FADE, until: 0, cost: 0,
                 waited: layers.some(L => L.type === 'symbol' && tr.zoom >= L.minzoom && waits(L, tr.zoom, low))};
             job = this.placeJob = made;
@@ -3275,18 +3300,29 @@ export class Engine {
                 if (this.renderer.debug) this.renderer.debug.rejected = job.rejected;
                 this.fade = job.fade;
                 const keep = new Set<string>();
+                // Whether the tile of the label `p` was built again (`reloaded`) and does not have the label in `labels`: those
+                // before (`before`) or those of now. (The names of the labels of a tile are made once, so that many labels that move cost little.)
+                const sets = new Map<unknown, Set<string>>(), name = (l: Placed['src']) => `${l.x},${l.y},${l.text}`, sources = new Map(job.reloaded.size ? this.layers.map(l => [l.id, l.source]) : []);
+                const changed = (p: Placed, before: boolean) => {
+                    const k = sources.get(p.layer) + '|' + p.tile.key, was = job!.reloaded.get(k)?.was, labels = before ? was : this.tiles.get(k)?.gl?.labels;
+                    if (!was || !labels) return false;
+                    let set = sets.get(labels);
+                    if (!set) sets.set(labels, set = new Set(Object.values(labels).flatMap(list => list.map(name))));
+                    return !set.has(name(p.src));
+                };
                 for (const p of placed) {
                     keep.add(p.key);
                     const st = this.labels.get(p.key);
                     // (Each label goes to the end of the map, so that labels are drawn in the order of this placement and
                     // not in the order in which they were first seen: that order depends on which tile came first.)
                     this.labels.delete(p.key);
-                    this.labels.set(p.key, st ? (st.placed = p, st.target = 1, st) : {placed: p, opacity: this.shownBeforeReset.get(p.key) ?? (rest && this.freshTiles.has(p.tile.key) ? 1 : 0), target: 1});
+                    this.labels.set(p.key, st ? (st.placed = p, st.target = 1, st) : {placed: p, opacity: this.shownBeforeReset.get(p.key) ?? (rest && this.freshTiles.has(p.tile.key) || changed(p, true) ? 1 : 0), target: 1});
                 }
                 this.shownBeforeReset.clear();
                 // (A label of a new tile can be placed only later, when its glyphs or images have come: the tile stays new for a while.)
                 for (const [key, at] of this.freshTiles) if (now - at > 500) this.freshTiles.delete(key);
-                for (const [key, st] of this.labels) if (!keep.has(key)) st.target = 0;
+                for (const [key, st] of this.labels) if (!keep.has(key)) { st.target = 0; if (changed(st.placed, false)) st.opacity = 0; }
+                for (const [key, r] of job.reloaded) if (this.reloaded.get(key) === r) this.reloaded.delete(key);
             }
         }
         const labels: Placed[] = [];
@@ -3507,15 +3543,15 @@ export class Engine {
     /**
      * The box of an icon of a symbol layer around the point of its feature, in pixels: left, top, right and bottom.
      * `w` and `h` are the size of the image, `turn` is `icon-rotate` in radians, and `pad` is `icon-padding`, which is
-     * added before the box is turned. (The same rules as for an icon that is placed with the labels: see `placeLabels`.)
+     * added before the box is turned. `east` is the `eastAngle` at the point. (The same rules as for an icon that is placed with the labels: see `placeLabels`.)
      */
-    private iconBox(L: CompiledLayer, w: number, h: number, size: number, turn: number, pad: number | readonly number[], f?: Feature, move = screenTranslate(L.p.iconTranslate.eval(this.tr.zoom), L.p.iconTranslateAnchor.eval(this.tr.zoom), this.tr.bearing), tr = this.tr) {
+    private iconBox(L: CompiledLayer, w: number, h: number, size: number, turn: number, pad: number | readonly number[], f?: Feature, move = screenTranslate(L.p.iconTranslate.eval(this.tr.zoom), L.p.iconTranslateAnchor.eval(this.tr.zoom), this.tr.bearing), tr = this.tr, east = -tr.turn * Math.PI / 180) {
         const z = tr.zoom, anchor = L.p.iconAnchor.eval(z, f) as string, offset = L.p.iconOffset.eval(z, f) as number[];
-        const angle = (L.p.iconAlign.eval(z, f) === 'map' ? -tr.turn * Math.PI / 180 : 0) + turn, c = Math.cos(angle), s = Math.sin(angle);
+        const angle = (L.p.iconAlign.eval(z, f) === 'map' ? east : 0) + turn, c = Math.cos(angle), s = Math.sin(angle);
         // (`icon-offset` and the shift of `icon-anchor` turn with the icon; `icon-translate` does not.)
         const ox = (offset[0] + (anchor.includes('left') ? 0.5 : anchor.includes('right') ? -0.5 : 0) * w) * size, oy = (offset[1] + (anchor.includes('top') ? 0.5 : anchor.includes('bottom') ? -0.5 : 0) * h) * size;
         // (As in placement, `text-rotation-alignment` decides whether the box is turned by the bearing; #2037.)
-        const bt = L.p.placement.eval(z, f) === 'point' && L.p.textAlign.eval(z, f) === 'map' && (!tr.pitch || L.p.textPitch.eval(z, f) === 'viewport') ? -tr.turn * Math.PI / 180 : 0;
+        const bt = L.p.placement.eval(z, f) === 'point' && L.p.textAlign.eval(z, f) === 'map' && (!tr.pitch || L.p.textPitch.eval(z, f) === 'viewport') ? east : 0;
         return boxAround(ox * c - oy * s + move[0], ox * s + oy * c + move[1], w * size, h * size, turn + bt, pad, bt);
     }
 
@@ -3581,8 +3617,8 @@ export class Engine {
                     // (`icon-padding` is added before the box is turned, as for a placed icon (#1734). The box and its padding have
                     // the perspective ratio (#2592), also where the drawn icon has none (`L.fixedSize`), as in placement and in
                     // MapLibre GL JS (#2168).)
-                    const [x0, y0, x1, y1] = this.iconBox(L, m.width / m.pixelRatio, m.height / m.pixelRatio, size, b.rotate ? b.rotate[i] : turn, padBy(pad, k), undefined, this.iconMove(L, (it.id.x + it.id.w * 2 ** it.id.z + x / EXTENT) / 2 ** it.id.z, (it.id.y + y / EXTENT) / 2 ** it.id.z, ax, ay, tr), tr);
-                    grid.insert(ax + x0, ay + y0, ax + x1, ay + y1);
+                    const [x0, y0, x1, y1] = this.iconBox(L, m.width / m.pixelRatio, m.height / m.pixelRatio, size, b.rotate ? b.rotate[i] : turn, padBy(pad, k), undefined, this.iconMove(L, (it.id.x + it.id.w * 2 ** it.id.z + x / EXTENT) / 2 ** it.id.z, (it.id.y + y / EXTENT) / 2 ** it.id.z, ax, ay, tr), tr, eastAngle(tr, it.id, x, y));
+                    grid.insert(ax + x0, ay + y0, ax + x1, ay + y1, 0, true);
                 }
             }
         }

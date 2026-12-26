@@ -19,7 +19,7 @@ import {GLASS_CSS} from '../controls/glass-css.ts';
 import type {Checked} from './mistakes.ts';
 import {absolute as joinURL, fromPage, derefLayers, fontFaces, type FontFaces} from '../style/resolve.ts';
 import type {LngLatBoundsInput} from '../geo/lnglat.ts';
-import type {PaddingInput} from '../geo/geo.ts';
+import {sides, type PaddingInput} from '../geo/geo.ts';
 import type {LayerSpecification, LightSpecification, ProjectionSpecification, SkySpecification, SourceSpecification, StyleInput, StyleSpecification, TerrainSpecification, TransitionSpecification} from '../compat/compat-types.ts';
 import {unset, type Given} from './unset.ts';
 import {withCode} from '../tiles/requests.ts';
@@ -640,7 +640,7 @@ export interface MapSetup {
     renderer?: Renderer | null;
     /**
      * The CSS font family for labels that have no glyph file and no web font, after the names of `text-font`.
-     * @default '"Noto Sans", "Helvetica Neue", Arial, sans-serif'
+     * @default 'sans-serif'
      */
     fontFamily?: string | null;
     /**
@@ -1593,7 +1593,6 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // (The listeners are on the map only while a draggable entry and `onFeatureDrag` are set: a press of another map does
     // not wait for them.)
     let drag: {f: RenderedFeature; id: number; at: {x: number; y: number}; to: {x: number; y: number}; off: {x: number; y: number}; from: [number, number]; started?: boolean; frame?: number} | undefined;
-    let tapped: {t: number; x: number; y: number} | undefined;
     const lngLatOf = (p: {x: number; y: number}): [number, number] => { const l = map.unproject(p); return [l.lng, l.lat]; };
     const send = (phase: FeatureDrag['phase']) => {
         const d = drag!, f = d.f;
@@ -1610,12 +1609,6 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         if (d.started) send('end');
         drag = undefined;
         if (d.started) { if (!now.cursor) map.setCursor(''); hover(); }
-        // (The map fires the click of this tap and takes no double tap from it, so a second tap near it within 500 ms zooms in here, as a double tap does elsewhere.)
-        else if (e?.type === 'touchend' && e.point) {
-            const t = Date.now();
-            if (tapped && t - tapped.t < 500 && Math.hypot(e.point.x - tapped.x, e.point.y - tapped.y) < 30) { tapped = undefined; if (map.doubleClickZoom.isEnabled()) map.easeTo({zoom: map.getZoom() + 1, aroundPoint: [e.point.x, e.point.y], duration: 300}); }
-            else tapped = {t, x: e.point.x, y: e.point.y};
-        }
     };
     const pressed = (e: any) => {
         const o = e.originalEvent as PointerEvent, f = (e.features as RenderedFeature[] | undefined)?.find(f => draggable(f));
@@ -1881,7 +1874,11 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         if (next.maxPitch !== before?.maxPitch && before) map.setMaxPitch(next.maxPitch);
         if ((next.centerElevation ?? null) !== (before?.centerElevation ?? null)) map._onward(() => map.setCenterElevation(next.centerElevation ?? null));
         if (differ(next.maxBounds, before?.maxBounds)) map.setMaxBounds(next.maxBounds as LngLatBoundsInput | null | undefined);
-        if (differ(next.padding ?? 0, before?.padding ?? 0)) map._onward(() => map.jumpTo({padding: next.padding ?? 0}));
+        if (differ(next.padding ?? 0, before?.padding ?? 0)) {
+            // (Each side: a map with `plugins` is a map of the compat entry, whose `jumpTo` keeps a side that is left out, #5483.)
+            const [top, right, bottom, left] = sides(next.padding ?? 0);
+            map._onward(() => map.jumpTo({padding: {top, right, bottom, left}}));
+        }
         // (Before the style is there, the style gets the projection of the description when it comes: see `restyle`.)
         // (The map keeps these values across a new style; only the names whose values changed are set.)
         forced = next.globalState?.['color-scheme'] != null;

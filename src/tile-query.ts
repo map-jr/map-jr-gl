@@ -159,7 +159,7 @@ async function answer(url: string, kind: string, transform?: RequestTransform, s
         // `arrayBuffer` (#603, #1675). The protocol can answer with the bytes of the file or with a decoded image.
         const {data} = await protocol({url: to, type: image ? 'image' : type === 'Tile' ? 'arrayBuffer' : 'json', headers: image ? {...t?.headers, accept: 'image/webp,*/*'} : t?.headers}, ac);
         // (A worker has no `HTMLImageElement`, and Node has no `ImageBitmap`.)
-        const out = image && (g.ImageBitmap && data instanceof g.ImageBitmap || g.HTMLImageElement && data instanceof g.HTMLImageElement) ? await createImageBitmap(data) : toBytes(data);
+        const out = image && (g.ImageBitmap && data instanceof g.ImageBitmap || g.HTMLImageElement && data instanceof g.HTMLImageElement) ? await createImageBitmap(data) : toBytes(kind === 'Source' ? data : data ?? '');
         if (ac.signal.aborted) { (out as Partial<ImageBitmap>).close?.(); throw new Error(`[map-jr-gl] E174435 the request to ${to} was aborted.`); }
         return {data: out};
     } finally { signal?.removeEventListener('abort', stop); }

@@ -100,7 +100,8 @@ div:where(.map-jr-ctrl-scale){border:1.5px solid var(--map-control-color,#333);b
 div:where(.map-jr-popup-content:not(.maplibregl-popup-content)){font:13px/1.4 system-ui,sans-serif}
 div:where(.map-jr-popup-content[data-close]){padding-right:30px}
 button:where(.map-jr-popup-close-button){position:absolute;top:3px;right:3px;width:22px;height:22px;border:0;border-radius:4px;background:none;font:18px/22px system-ui,sans-serif;text-align:center;cursor:pointer;color:inherit;opacity:.7;padding:0;margin:0}
-div:where(.maplibregl-popup-content){border-radius:3px;padding:15px 10px;box-shadow:0 1px 2px rgba(0,0,0,.1);color:inherit}
+div:where(.maplibregl-popup-content){box-sizing:border-box;border-radius:3px;padding:15px 10px;box-shadow:0 1px 2px rgba(0,0,0,.1);color:inherit}
+div:where(.maplibregl-popup-content:is([data-side=top],[data-side=bottom])){margin:8px 0}
 button:where(.maplibregl-popup-close-button){top:0;right:0;width:auto;height:auto;border-radius:0 3px 0 0;font:13.3333px Arial,sans-serif;padding:1px 6px;opacity:1}
 ` +
 // colorScheme 'dark' (the class map-jr-dark on the container). The variables of the application still win.

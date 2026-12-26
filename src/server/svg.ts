@@ -1276,6 +1276,8 @@ export function svgParts(s: SVGScene): SVGParts {
         // (`blended`: the place in `body` of the first tile of `blends`, whose tiles add up in an isolated group.)
         let blended = -1;
         const wideAt = body.length, wideLines = lines.length, tiles: [number, RenderItem<TileIR | TileImage>][] = [], lineKeys = new Set<string>();
+        // (The circles of a layer with a `circle-sort-key` for each feature, with their keys: those of all tiles are drawn in one order, #5497.)
+        const keyed: [number, string][] = [];
         const one = (a: string) => { wide = wide === undefined || wide === a ? a : null; };
                 for (const it of s.items.get(key) ?? []) {
             if ('href' in it.tile) {
@@ -1498,7 +1500,8 @@ export function svgParts(s: SVGScene): SVGParts {
                             // pixel of a circle with its depth buffer, so the map can draw part of a circle at the edge of a ridge.
                             if (hide && depth >= tr.cameraDistance / 10 && hide(x * Q, y * Q, depth)) continue;
                             const X = x + mv[0], Y = y + mv[1], J = tr.pitch > 0 && onMap ? [tr.projectTile(it.id, tx + 1, ty), tr.projectTile(it.id, tx, ty + 1)].flatMap(q => [q[0] - x, q[1] - y].map(v => v / it.scale * (vp ? depth / tr.cameraDistance : 1))) : null;
-                            body.push(`<circle ${J ? `transform="matrix(${[...J, X, Y].map(num).join(' ')})"` : `cx="${num(X)}" cy="${num(Y)}"`} r="${num(J ? radius : radius * z)}" fill="${col}"${alpha('fill-opacity', a)}${stroke}/>`);
+                            const mark = `<circle ${J ? `transform="matrix(${[...J, X, Y].map(num).join(' ')})"` : `cx="${num(X)}" cy="${num(Y)}"`} r="${num(J ? radius : radius * z)}" fill="${col}"${alpha('fill-opacity', a)}${stroke}/>`;
+                            if (b.keys) keyed.push([b.keys[f], mark]); else body.push(mark);
                         }
                     }
                     continue;
@@ -1692,6 +1695,7 @@ export function svgParts(s: SVGScene): SVGParts {
                 if (blurId) body.push('</g>');
             }
         }
+        for (const [, mark] of keyed.sort((a, b) => a[0] - b[0])) body.push(mark);
         // (From the farthest, so that a ridge near the camera hides the ground behind it, as the depth buffer of the map does.)
         if (ground.length) body.push(ground.sort((a, b) => b[0] - a[0]).map(g => g[1]).join(''));
         if (blended >= 0) { body[blended] = '<g style="isolation:isolate">' + body[blended]; body.push('</g>'); }

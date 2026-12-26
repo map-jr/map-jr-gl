@@ -1244,6 +1244,54 @@ moveTo(): "easing" is <easing>, which is not a curve, so the camera moves with t
 geolocate(): the browser gave no position (code <code>). Check that the location service of the device is on, and try again.
 ```
 
+## E105321
+
+`Error` `Compat entry`
+
+`Production build`
+
+```text
+[map-jr-gl] E105321 https://map-jr.org/e/105321 source=…
+```
+
+`Development build`
+
+```text
+setTerrain: the style has no source with the id "<source>". Add a source of the type "raster-dem" with that id first.
+```
+
+## E115321
+
+`Error` `Compat entry`
+
+`Production build`
+
+```text
+[map-jr-gl] E115321 https://map-jr.org/e/115321 z=… maxZoom=…
+```
+
+`Development build`
+
+```text
+setMinZoom(<z>): the zoom must be between -2 and the largest zoom, <maxZoom>. Pass a value in that range, or raise the largest zoom with setMaxZoom first.
+```
+
+## E125321
+
+`Error` `Compat entry`
+
+`Production build`
+
+```text
+[map-jr-gl] E125321 https://map-jr.org/e/125321 z=… minZoom=…
+```
+
+`Development build`
+
+```text
+setMaxZoom(<z>): the zoom must not be below the smallest zoom, <minZoom>. Pass a larger value, or lower the smallest zoom with setMinZoom first.
+```
+
 ## E22
 
 `Warning` `Main API` `Development build only`

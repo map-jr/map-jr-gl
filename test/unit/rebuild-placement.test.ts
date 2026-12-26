@@ -13,7 +13,7 @@ async function rebuild(before: IR | null, next: IR, sparse = false) {
     const gl = (ir: IR) => ({labels: ir.labels, batches: {}, icons: ir.icons && Object.fromEntries(Object.entries(ir.icons).map(([k, src]) => [k, {src}]))});
     const t: any = {state: 'ok', used: 1, band: 0, gl: before && gl(before)};
     const e = Object.assign(Object.create(Engine.prototype), {
-        backends: [{load: async () => next}], nextReq: 1, nextBackend: 0, tilesVersion: 0,
+        backends: [{load: async () => next}], nextReq: 1, nextBackend: 0, tilesVersion: 0, reloaded: new Map(),
         tiles: new Map([['s|1/0/0', t]]), style: {sources: {s: {type: 'geojson', sparse}}},
         renderer: {createTile: gl, destroyTile() {}},
         build: () => ({}), sized: (_: unknown, g: unknown) => g, tapTile() {}, emit() {},

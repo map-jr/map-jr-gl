@@ -4,8 +4,9 @@
 import type {Transform} from '../geo/geo.ts';
 import {prepareSource, sliceGeoJSON, type GeoJSONOptions, type PreparedSource} from '../tiles/geojson.ts';
 import {compileProp} from '../style/expr.ts';
-import {circleCenters, circleRadius, circleTouches, featureKey, moveReach, movedCenter, pitchedCircles, queryTile, setReach, shiftBox, tileShift, tilesUnderBox, type QueriedFeature, type QuerySet, type TileBoxes, type TileQuery} from '../tiles/query.ts';
-import {buildingsAt} from '../tiles/query-buildings.ts';
+import {circleCenters, circleRadius, circleTouches, featureKey, moveReach, movedCenter, pitchedCircles, queryTile, setReach, shiftBox, sizeOf, tileShift, tilesUnderBox, touches, typed, type QueriedFeature, type QuerySet, type TileBoxes, type TileQuery} from '../tiles/query.ts';
+import {buildingsAt, place} from '../tiles/query-buildings.ts';
+import {bySight, sightQuestions, sightTouches} from '../tiles/query-screen.ts';
 
 // (By the data and the name of the projection: the features are cut in the projection of the map.)
 const prepared = new WeakMap<object, Record<string, PreparedSource>>();
@@ -47,7 +48,15 @@ export function queryGeoJSON(source: string, spec: GeoJSONOptions & {data: objec
         const t = keep(data, `${z}/${x}/${y}`, () => ({layers: sliceGeoJSON(data, z, x, y), boxes: {} as TileBoxes}));
         return queryTile(t.layers, {source, proj, z, x, y, px: 0, py: 0, radius: 0, geometry: true, ...q}, states, t.boxes);
     };
-    const out: QueriedFeature[] = [], seen = new Set<string>(), pitched = pitchedCircles(tr, box, sets);
+    const out: QueriedFeature[] = [], seen = new Set<string>(), give = (f: QueriedFeature) => { const key = featureKey(f); if (!key || !seen.has(key)) seen.add(key), out.push(f); };
+    // (On a globe each feature is tested on the screen, as `raised` of query-raised.ts does.)
+    const sight = sets.filter(s => bySight(tr, s, box));
+    if (sight.length) {
+        const tests = {circleRadius, place, setReach, sizeOf, tileShift, touches, typed};
+        for (const {t, ...q} of sightQuestions(tr, tests, box, sight, tr.tileCover(0, maxzoom))) for (const f of ask(t.z, t.x, t.y, q)) if (sightTouches(tr, tests, sight, f, box, states, t)) give(f);
+        sets = sets.filter(s => !sight.includes(s));
+    }
+    const pitched = pitchedCircles(tr, box, sets);
     // (A set with a translation is asked in each tile with the rectangle of the tile moved back; see `shiftBox`.)
     // (The tiles are chosen under the rectangle grown by the reach of the set; see `setReach`.)
     const groups = new Map<string, {box: number[]; pad: number; move?: [number, number]; sets: QuerySet[]}>();
@@ -60,15 +69,9 @@ export function queryGeoJSON(source: string, spec: GeoJSONOptions & {data: objec
         for (const f of ask(t.z, t.x, t.y, {box: shiftBox(t.box, g.move, t.scale), sets: g.sets.map(s => pitched?.circles.has(s) ? {...s, radius: 0, size: s.size && {...s.size, scale: t.scale * pitched.k}} : {...s, radius: s.radius * t.scale, size: s.size && s.radius ? {...s.size, scale: t.scale} : undefined})})) {
             const set = pitched && sets.find(s => s.layer === f.layer && pitched.circles.has(s));
             if (set && !circleCenters(f.geometry!).some(([lng, lat]) => circleTouches(tr, ...movedCenter(tr, set, tr.proj.x(lng, lat), tr.proj.y(lng, lat)), box, circleRadius(set, f, states), set.pitch!))) continue;
-            const key = featureKey(f);
-            if (key && seen.has(key)) continue;
-            seen.add(key);
-            out.push(f);
+            give(f);
         }
     }
-    for (const f of buildingsAt(tr, box, sets, zoom, ask, states)) {
-        const key = featureKey(f);
-        if (!key || !seen.has(key)) seen.add(key), out.push(f);
-    }
+    for (const f of buildingsAt(tr, box, sets, zoom, ask, states)) give(f);
     return out;
 }

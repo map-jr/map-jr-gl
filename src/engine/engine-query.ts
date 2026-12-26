@@ -12,9 +12,9 @@ import {compileFilter, own as ownProperty, pickImage, textOf, type Feature} from
 import {overlaps} from '../tiles/tile.ts';
 import {isGeometrySource, screenTranslate, tileURL, type CompiledLayer, type SourceInfo} from '../style/style.ts';
 import {VARIANT} from '../style/markers.ts';
-import {boxAround, flatSize, groundSteps, liftOf, padBy, stretchAt} from '../labels/placement.ts';
+import {boxAround, eastAngle, flatSize, groundSteps, liftOf, padBy, stretchAt} from '../labels/placement.ts';
 import {circleCenters, circleRadius, circleTouches, featureKey, fromWorld, moveReach, movedCenter, pitchedCircles, setReach, shiftBox, tileShift, tilesUnderBox, typed, type FoundFeature, type QueriedFeature, type TileQuery} from '../tiles/query.ts';
-import {buildingDepth, groundBehind, inTile} from '../tiles/query-buildings.ts';
+import {buildingDepth, groundBehind, inTile, place} from '../tiles/query-buildings.ts';
 import type {Command} from './engine.ts';
 import type {LiveShown} from './animate.ts';
 import type {Parts} from './parts.ts';
@@ -24,7 +24,7 @@ import {fetchTile} from '../tiles/tile-fetch.ts';
 import {withTimeout} from '../tiles/requests.ts';
 
 export * from '../tiles/query.ts';
-export {groundBehind};
+export {groundBehind, place};
 
 /**
  * The tile worker that answers a query about a tile: the one that loaded the tile, because it has the bytes that
@@ -71,7 +71,7 @@ function liveFound(this: any, source: string, box: number[], sets: {layer: strin
             if (L?.filter && !L.filter(ctx) || test && !test({zoom, f: now})) continue;
             // (The size is that of `drawLive`: the radius and the stroke at the zoom of the map, for this point.)
             const r = L ? L.p.radius.eval(zoom, f) + L.p.strokeWidth.eval(zoom, f) : 0;
-            if (L?.raised ? !air!.liveTouches.call(this, m!, L, s as any, x, y, z, box, r)
+            if (L && (L.raised || this.tr.globeness) ? !air!.liveTouches.call(this, m!, L, s as any, x, y, z, box, r)
                 : !circleTouches(this.tr, ...movedCenter(this.tr, s as any, x, y), box, r, s.pitch ?? [false, true])) continue;
             out.push({source, sourceLayer: '', id: f.id, type: 'Point', layer: s.layer || undefined, properties: now.properties!, ...geometry ? {geometry: {type: 'Point', coordinates: [lngFromMerc(x), latFromMerc(y)]}} : {}} as QueriedFeature);
         }
@@ -84,7 +84,7 @@ type Self = typeof import('./engine-query.ts');
 
 /**
  * The features that the given style layers draw in a rectangle of the screen, from the tiles of the present zoom. `m` is this
- * module, and `air` the part `raised` when the map has a circle or line layer of a source with `heightMode`.
+ * module, and `air` the part `raised` when the map is a globe or has a circle or line layer of a source with `heightMode`.
  */
 export async function queryRendered(this: any, c: Extract<Command, {type: 'queryRendered'}>, m: Self, air?: Parts['raised']): Promise<QueriedFeature[]> {
     c = {...c, sets: c.sets.map(s => {
@@ -98,8 +98,8 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
     const radii = new Map<string, number>(), shown = new Map<string, Shown[]>();
     // (The places in their tiles of the features whose labels are in the rectangle: see `QuerySet.at`.)
     const wants = new Map<string, Map<string, number[]>>();
-    // (The circle and line layers of the sources with `heightMode`: see query-raised.ts.)
-    const up = new Set(air && c.sets.filter(s => this.layers.find((l: CompiledLayer) => l.id === s.layer)?.raised));
+    // (The layers whose features are tested on the screen: see query-raised.ts.)
+    const up = new Set(air && c.sets.filter(s => { const L = this.layers.find((l: CompiledLayer) => l.id === s.layer); return L && (L.raised || air.bySight(this.tr, s, c.box)); }));
     // (The circle layers of a tilted map, whose features are tested on the screen with `circleTouches`.)
     const pitched = pitchedCircles(this.tr, c.box, c.sets.filter(s => !up.has(s))), circles = new Map([...pitched?.circles ?? []].map(s => [s.layer, s]));
     const live: QueriedFeature[] = [];
@@ -113,7 +113,8 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
         // comes back is then tested with its own icon (`underIcon`). Sets with the same rectangle are asked together.
         const tall = mine.filter(s => s.kind === 'fill-extrusion' && this.layers.some((l: CompiledLayer) => l.id === s.layer));
         if (tall.length) jobs.push(...buildings.call(this, src, c, tall));
-        for (const s of mine) if (up.has(s)) jobs.push(...air!.raised.call(this, m, src, c, s));
+        const seen = mine.filter(s => up.has(s)), high = (s: typeof mine[number]) => this.layers.find((l: CompiledLayer) => l.id === s.layer).raised;
+        for (const sets of [...seen.filter(high).map(s => [s]), seen.filter(s => !high(s))]) if (sets.length) jobs.push(...air!.raised.call(this, m, src, c, sets));
         const boxes = new Map<string, {box: number[]; pad: number; move?: number[]; sets: typeof mine; exact: boolean}>();
         for (const s of mine) {
             if (s.kind === 'fill-extrusion' || up.has(s)) continue;
@@ -350,7 +351,7 @@ function underIcon(this: any, L: CompiledLayer, q: FoundFeature, box: number[], 
     if (!points) return !!g && !!text && labelInPolygon.call(this, g, box, shown, text.toLowerCase().replace(/\s/g, ''));
     // (A label that collision hid is not found, as in MapLibre GL JS: #1968, #2181.)
     if (!image && !text) return false;
-    if (text || !overlaps(L.p.iconOverlapMode.eval(z, f), L.p.iconOverlap.eval(z, f))) return false;
+    if (text || overlaps(L.p.iconOverlapMode.eval(z, f), L.p.iconOverlap.eval(z, f)) !== 1) return false;
     const turn = L.p.iconRotate.eval(z, f) * Math.PI / 180;
     return points.some(([lng, lat]) => {
         // (An icon behind the horizon of the globe is not drawn, and MapLibre GL JS does not place it: #5279.)
@@ -367,7 +368,7 @@ function underIcon(this: any, L: CompiledLayer, q: FoundFeature, box: number[], 
         // collision box of MapLibre GL JS has: see `CompiledLayer.fixedSize` (#2168).)
         const k = depth > 0 ? Math.min(4, 0.5 + 0.5 * tr.cameraDistance / depth) : 1, size = L.p.iconSize.eval(z, f) * k * tr.symbolScale;
         // (An icon is found on its collision box, with `icon-padding` times the ratio, as in MapLibre GL JS.)
-        const [x0, y0, x1, y1] = this.iconBox(L, image.width / image.pixelRatio, image.height / image.pixelRatio, size, turn, padBy(L.p.iconPadding.eval(z, f), k), f, this.iconMove(L, tr.proj.x(lng, lat), tr.proj.y(lng, lat), x, y));
+        const [x0, y0, x1, y1] = this.iconBox(L, image.width / image.pixelRatio, image.height / image.pixelRatio, size, turn, padBy(L.p.iconPadding.eval(z, f), k), f, this.iconMove(L, tr.proj.x(lng, lat), tr.proj.y(lng, lat), x, y), tr, eastAngle(tr, {z: Math.floor(z), x: 0, y: 0, w: 0, key: ''}, tr.proj.x(lng, lat) * EXTENT * 2 ** Math.floor(z), tr.proj.y(lng, lat) * EXTENT * 2 ** Math.floor(z)));
         return touches([x + x0, y + y0, x + x1, y + y1], box);
     });
 }
@@ -426,7 +427,7 @@ export function iconReach(this: any, L: CompiledLayer): [number, number, number,
     // (The answer is kept while the tiles, the images and the view are the same: a question comes with each move of the pointer.)
     const tr = this.tr, z = tr.zoom, at = `${this.tilesVersion}|${this.tiles.size}|${this.styleVersion}|${this.iconsRev}|${z}|${tr.bearing}|${tr.pitch}|${tr.roll}|${tr.symbolScale}|${tr.fov}|${tr.width}|${tr.height}|${tr.padding}`, kept = this.reaches.get(L.id);
     if (kept?.at === at) return kept.reach;
-    const names = new Set<string>(), each = L.p.iconAnchor.dd || L.p.iconOffset.dd || L.p.iconRotate.dd || L.p.iconAlign.dd;
+    const names = new Set<string>(), each = L.p.iconAnchor.dd || L.p.iconOffset.dd || L.p.iconRotate.dd || L.p.iconAlign.dd || (tr.pitch || tr.globeness) && (L.p.iconAlign.eval(z) === 'map' || L.p.textAlign.dd || L.p.textAlign.eval(z) === 'map');
     // (`icon-padding` is taken as its largest side on every side.)
     let size = L.p.iconSize.dd ? 0 : L.p.iconSize.eval(z), pad = L.p.iconPadding.dd ? 0 : Math.max(...L.p.iconPadding.eval(z));
     for (const [key, t] of this.tiles) {
@@ -440,7 +441,7 @@ export function iconReach(this: any, L: CompiledLayer): [number, number, number,
     for (const name of names) { const m = imageNamed.call(this, name); if (m) { w = Math.max(w, m.width / m.pixelRatio); h = Math.max(h, m.height / m.pixelRatio); } }
     if (w) {
         // (A tilted map can draw an icon up to four times larger. With an anchor, an offset or a turn for each
-        // feature, an icon can reach as far as its corner and its offset in each direction.)
+        // feature, or a turn with the tilted map (see `eastAngle`), an icon can reach as far as its corner and its offset in each direction.)
         // (The collision box grows with the same ratio: its `icon-padding` too, see `padBy` in placement.ts.)
         const k = tr.pitch || tr.globeness ? 4 : 1;
         size *= k; pad *= k;

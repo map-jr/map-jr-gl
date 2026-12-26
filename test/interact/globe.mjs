@@ -88,7 +88,7 @@ export default async function globe({page, mode, workerCan}) {
             Object.entries(got).every(([at, [one, two, short, high]]) => one > 5 && two === one && high === one && short === (at.endsWith('2.05') ? one : 0)), JSON.stringify(got));
     }
     // #5471: the same for circle, line and fill layers of minzoom 2: they cover the pixels that they cover in MapLibre GL JS,
-    // and a query finds a feature where it is drawn and nothing between the features. (Not near the horizon, where a query is less exact.)
+    // and a query finds a feature where it is drawn and nothing between the features.
     {
         const got = {};
         for (const [lat, zoom] of [[0, 2.05], [0, 3], [52, 2.5]]) for (const lib of ['ml', 'jr']) {
@@ -391,6 +391,44 @@ export default async function globe({page, mode, workerCan}) {
             return {ml: ml.length, ours: ours.length, same: ml.join() === ours.join(), more: ours.filter(n => !ml.includes(n)).length};
         }, mode);
         check(`[${mode}] a tilted globe: queryRenderedFeatures finds the icons that MapLibre GL JS finds, and none behind the horizon (#5279)`, beyond.ml > 50 && beyond.same, JSON.stringify(beyond));
+        // #5501: on the globe, a query of a rectangle of the screen finds each feature that is drawn there and none outside it or behind the
+        // horizon, also next to the antimeridian while the globe is mixed with Mercator, and a query at a point beside the middle of a circle or a line finds it, also near the horizon.
+        const sight = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), RAD = Math.PI / 180, out = {};
+            const shape = {circle: (x, y) => ({type: 'Point', coordinates: [x, y]}), line: (x, y) => ({type: 'LineString', coordinates: [[x - 1, y], [x + 1, y]]}),
+                fill: (x, y) => ({type: 'Polygon', coordinates: [[[x - 1, y - 1], [x + 1, y - 1], [x + 1, y + 1], [x - 1, y + 1], [x - 1, y - 1]]]})};
+            const paint = {circle: {'circle-radius': 6}, line: {'line-width': 12}, fill: {}};
+            for (const view of [{center: [0, 52], zoom: 3}, {center: [0, 52], zoom: 1.5}, {center: [170, 40], zoom: 2, pitch: 50, bearing: 30}, {center: [170, 20], zoom: 2.9, mix: true}]) for (const type in shape) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:800px;height:600px'})), features = [];
+                for (let x = -175; x < 180; x += 10) for (let y = -75; y <= 80; y += 5) features.push({type: 'Feature', properties: {n: `${x}/${y}`}, geometry: shape[type](x, y)});
+                const m = new mod.Map({container: el, renderer, ...view, attributionControl: false, style: {version: 8, projection: {type: view.mix ? ['interpolate', ['linear'], ['zoom'], 0, 'mercator', 30, 'vertical-perspective'] : 'globe'}, sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features}}}, layers: [{id: 'p', type, source: 'p', paint: paint[type]}]}});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+                // (The side of the horizon: negative behind it.)
+                const limit = m.tr.globe.frame(m.tr).horizon, side = (x, y) => Math.sin(x * RAD) * Math.cos(y * RAD) * limit[0] + Math.sin(y * RAD) * limit[1] + Math.cos(x * RAD) * Math.cos(y * RAD) * limit[2] + limit[3];
+                const r = out[`${type} ${view.zoom}`] = {drawn: 0, missed: 0, wrong: 0, now: 0, beside: 0, of: 0};
+                for (const [x0, y0, x1, y1] of [[0, 0, 800, 600], [250, 60, 420, 300]]) {
+                    const q = m.queryRenderedFeatures([[x0, y0], [x1, y1]], {layers: ['p']}), now = new Set([...q].map(f => f.properties.n)), found = new Set((await q).map(f => f.properties.n));
+                    for (const {properties: {n}} of features) {
+                        const [x, y] = n.split('/').map(Number), at = [-1, 0, 1].flatMap(i => [-1, 0, 1].map(j => type === 'circle' ? [x, y] : [x + i, type === 'fill' ? y + j : y])).map(([a, b]) => { const p = m.project([a, b]); return [p.x, p.y, side(a, b)]; });
+                        const inside = at.some(([a, b, s]) => s > 0.002 && a > x0 + 1 && a < x1 - 1 && b > y0 + 1 && b < y1 - 1), away = at.every(([, , s]) => s < -0.002) || at.every(([a]) => a < x0 - 8) || at.every(([a]) => a > x1 + 8) || at.every(([, b]) => b < y0 - 8) || at.every(([, b]) => b > y1 + 8);
+                        if (inside) { r.drawn++; if (!found.has(n)) r.missed++; if (!now.has(n)) r.now++; }
+                        if (away && (found.has(n) || now.has(n))) r.wrong++;
+                    }
+                }
+                if (type === 'circle') for (const {properties: {n}} of features) {
+                    const [x, y] = n.split('/').map(Number), p = m.project([x, y]);
+                    if (side(x, y) < 0.002 || p.x < 10 || p.y < 10 || p.x > 790 || p.y > 590) continue;
+                    for (const [dx, dy] of [[4, 0], [0, 4], [-4, 0], [0, -4]].map(d => view.pitch ? d.map(v => v / 4) : d)) {
+                        const q = m.queryRenderedFeatures([p.x + dx, p.y + dy], {layers: ['p']});
+                        r.of++; if ([...q].some(f => f.properties.n === n) && (await q).some(f => f.properties.n === n)) r.beside++;
+                    }
+                }
+                m.remove(); el.remove();
+            }
+            return out;
+        }, mode);
+        check(`[${mode}] the globe: queryRenderedFeatures of a rectangle finds the circles, lines and fills that are drawn in it and no other, and a point in a circle finds it near the horizon (#5501)`,
+            Object.values(sight).every(r => r.drawn > 40 && !r.missed && !r.now && !r.wrong && r.beside === r.of), JSON.stringify(sight));
         // While the projection is mixed with Mercator over many zooms, a query finds each circle at the place that `project` gives, and `unproject` gives the place back.
         const mixed = await page.evaluate(async renderer => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:800px;height:600px'})), features = [];
