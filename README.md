@@ -122,7 +122,7 @@ terra-draw also work. See [Wrappers and plugins](docs/migrate/wrappers.md) to fi
 | Frames per second while the map moves | 49 | 40 |
 | Frames per second with 10,000 markers | 35 | 3 |
 
-Downloads are compressed with gzip. The components for Vue, React and Svelte add less than 5 KB. The speed is the average of Chromium and WebKit on a Mac with an Apple M1.
+Downloads are compressed with gzip. The components for Vue, React and Svelte add less than 6 KB. The speed is the average of Chromium and WebKit on a Mac with an Apple M1.
 
 Map Jr. GL draws 1,865 of 1,871 render tests of MapLibre GL JS the same or nearly the same. Of the browser tests with plugins for MapLibre GL JS, 28 of 30 pass. See [Plugins that were run](docs/ecosystem.md#plugins-that-were-run) for the list.
 <!-- status:end -->
