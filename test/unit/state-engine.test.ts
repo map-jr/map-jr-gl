@@ -21,8 +21,6 @@ function engine(layers: unknown[]) {
         sourceSigs: new Map([['s', ['', JSON.stringify(layers)]]]), zoomBuilt: new Set(), stateLog: new Map(), stateParts: new Map(), states: {f: {}},
         style: {sources: {s: {type: 'vector', tiles: ['https://tiles.test/{z}/{x}/{y}.pbf'], minzoom: 0, maxzoom: 14}}, layers},
         repaint() {}, invalidate() {}, emit() {},
-        // (The tests start the builds themselves, with `rebuild`. That the command starts them is a check of test/host.mjs.)
-        buildNow: () => false,
     });
     // (The last frame did not draw the tile, so a change only marks it, and `rebuild` starts the build, as a frame that draws it again does.)
     const t: any = {state: 'ok', used: 1, band: 14, gl: {labels: {}, batches: {}}, stateSeen: 0, cancel() {}};
