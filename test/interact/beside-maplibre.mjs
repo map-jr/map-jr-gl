@@ -351,4 +351,16 @@ export default async function besideMapLibre({page, mode}) {
         });
         check(`[${mode}] maplibre-compat: setMaxZoom() and setMinZoom() during an animation limit its end (#5321)`, same(r, r.maplibre.join() === '5,5,3'), JSON.stringify(r));
     }
+
+    // #5321: in the first end event of an animation, no axis moves any more.
+    {
+        const r = await beside(page, mode, async ({ready}) => {
+            const m = await ready(), out = [];
+            for (const type of ['zoomend', 'rotateend', 'pitchend', 'moveend']) m.on(type, () => out.push([type, m.isMoving(), m.isZooming(), m.isRotating()].join()));
+            const end = new Promise(r => m.once('moveend', r));
+            m.easeTo({zoom: 4, bearing: 30, pitch: 20, duration: 60}); await end;
+            return out;
+        });
+        check(`[${mode}] maplibre-compat: isZooming() and isRotating() are false in each end event of an animation (#5321)`, same(r, r.maplibre.length === 4), JSON.stringify(r));
+    }
 }

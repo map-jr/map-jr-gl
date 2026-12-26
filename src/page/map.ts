@@ -3301,10 +3301,10 @@ export class Map {
         this.fireStarts();
         this.moving = false; this.easedDuringDrag = false;
         this.eased = undefined; // (the ease, if one ran, has ended: a restart does not run it again)
-        if (this.zooming) { this.zooming = false; this.fire('zoomend'); }
-        if (this.rotating) { this.rotating = false; this.fire('rotateend'); }
-        if (this.pitching) { this.pitching = false; this.fire('pitchend'); }
-        if (this.rolling) { this.rolling = false; this.fire('rollend'); }
+        // (All of them end before the first event: isRotating() is false in zoomend, as in MapLibre GL JS, #5321.)
+        const ends = [this.zooming && 'zoomend', this.rotating && 'rotateend', this.pitching && 'pitchend', this.rolling && 'rollend'];
+        this.zooming = this.rotating = this.pitching = this.rolling = false;
+        for (const type of ends) if (type) this.fire(type);
         this.moveEnded();
         this.wheelDone?.();
     }
