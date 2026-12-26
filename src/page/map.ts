@@ -804,7 +804,8 @@ export class Map {
             // (The scripts of `importScriptInWorkers` run in the engine worker too, before the style: they set the projection handler.)
             poolStarts.f?.([w], partUrls(o));
             this.workers.push(w);
-            // (The live data that the worker got before its first report: its positions are the trail, and `resend` has only the last. An engine that takes over gets it again; #5575.)
+            // (What the worker got before its first report, for an engine that takes over: the live data, whose positions are the trail and of which
+            // `resend` has only the last (#5575), and the sizes, whose answer can warn about `pixelRatio` (#5574).)
             let early: typeof this.queue | undefined = [];
             w.onmessage = e => {
                 if (__DEV__) fullTexts(e.data);
@@ -856,7 +857,7 @@ export class Map {
             const [options, buffers] = toWorker ?? forWorker();
             try { w.postMessage({role: 'engine', canvas: off, options, ports, parts, coming, ref: pageReferrer()}, [off, ...ports, ...buffers]); }
             catch { w.postMessage({role: 'engine', canvas: off, options: plain(options), ports, parts, coming, ref: pageReferrer()}, [off, ...ports, ...buffers]); }
-            this.send = (c, transfer) => { w.postMessage(c, transfer ?? []); if (c.type === 'live' && c.ask == null) early?.push([c]); };
+            this.send = (c, transfer) => { w.postMessage(c, transfer ?? []); if (c.type === 'resize' || c.type === 'live' && c.ask == null) early?.push([c]); };
             this.renderer = 'worker';
         } else {
             await this.startMainEngine(this.canvas, engineOptions, ports);

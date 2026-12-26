@@ -10540,6 +10540,20 @@ if (!only || only === 'worker') {
             return n;
         });
         check('[worker] live data of an update right after createMap keeps the trail of its point when the engine falls back to the main thread (#5575)', red > 1000, String(red));
+        // The answer of the engine to the size of the start carries the warning: the canvas of 18,000 pixels is larger than the device can draw.
+        const large = await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js'), said = [], warn = console.warn, gl = document.createElement('canvas').getContext('webgl2'), most = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+            console.warn = (...a) => { /E5511/.test(a[0]) ? said.push(a[0]) : warn(...a); };
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:6000px;height:60px'}));
+            try {
+                const map = lib.createMap(el, {renderer: 'worker', attribution: false, pixelRatio: 3, style: {version: 8, sources: {}, layers: []}, initialView: {center: [0, 0], zoom: 2}});
+                const img = await createImageBitmap(await map.toBlob());
+                map.destroy();
+                return {most, width: img.width, said};
+            } finally { console.warn = warn; el.remove(); }
+        });
+        check('[worker] pixelRatio above the largest canvas of the device warns once when the engine falls back to the main thread (#5574)',
+            large.width === Math.round(6000 * Math.min(3, large.most / 6000)) && large.said.length === (large.most < 18000 ? 1 : 0), JSON.stringify(large));
     } catch (e) { check('[worker] what a page does right after createMap, with a fall back to the main thread: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
