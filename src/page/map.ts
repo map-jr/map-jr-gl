@@ -601,6 +601,7 @@ export class Map {
     /** Sets the number of canvas pixels for each CSS pixel. Without a value, the map follows the screen again. */
     setPixelRatio(ratio?: number | null) {
         this.pixelRatio = ratioOf(ratio);
+        this.uncoverSoon();
         this.redrawn(() => this.resize());
         return this;
     }
@@ -887,7 +888,12 @@ export class Map {
     /** When `cover` was put there. */
     private covered = 0;
     /** A change by the page (data, style, images, feature state) shows a second after the move at most: with data in each frame the tiles are never all there, and the old picture would stay (#5380). */
-    protected uncoverSoon() { if (this.cover) setTimeout(this.uncover, this.covered + 1000 - performance.now()); }
+    protected uncoverSoon() { this.drawnAll = false; if (this.cover) setTimeout(this.uncover, this.covered + 1000 - performance.now()); }
+    /**
+     * The last report of the engine says that every tile of the view is drawn, and the page has changed nothing since. Only such a picture
+     * covers the new canvas for more than a second: tiles that load must show as they arrive (#5561).
+     */
+    private drawnAll = false;
     /** A restart for a lost context ran: the next loss before a first frame is an error. A move for a custom layer does not count (#1993). */
     private retried = false;
     private restarting = false;
@@ -945,13 +951,13 @@ export class Map {
             // (The new engine counts its commands from 0: a number kept from the old one would drop the events of its reports, #5379.)
             this.silenced = this.axesEnded = this.dragSeq = 0; this.awaitingRest = false;
             this.loadedSources.clear(); this._sourcesChanged?.(); this.engineImages.clear(); // (the new engine has no tiles and no images)
-            const old = this.canvas, fresh = old.cloneNode() as HTMLCanvasElement, tr = this.tr;
+            const old = this.canvas, fresh = old.cloneNode() as HTMLCanvasElement, tr = this.tr, whole = html && this.drawnAll && !this.animations?.length;
             this.uncover();
             // (A move keeps the last picture of the worker over the new canvas until the new engine has the tiles of its
             // view, else the map is blank for about 200 ms; #4960. The picture goes when the camera moves, and after 10 s
             // at most, for a tile that never comes. With much data the tiles take more than a second, #5380. See `uncoverSoon`.
-            // A custom layer, for which the map moves without `html`, shows after a second at most.)
-            if (quiet) { old.before(fresh); old.style.pointerEvents = 'none'; old.removeAttribute('tabindex'); old.ariaHidden = 'true'; this.cover = old; this.covered = performance.now(); this.on('movestart', this.uncover); setTimeout(this.uncover, html ? 10000 : 1000); }
+            // A custom layer, for which the map moves without `html`, shows after a second at most, and so do animations and tiles that still load.)
+            if (quiet) { old.before(fresh); old.style.pointerEvents = 'none'; old.removeAttribute('tabindex'); old.ariaHidden = 'true'; this.cover = old; this.covered = performance.now(); this.on('movestart', this.uncover); setTimeout(this.uncover, whole ? 10000 : 1000); }
             else old.replaceWith(fresh);
             this.canvas = fresh;
             // (The input listens again at once: a click while the new engine starts is not lost. The constructor binds it for the first start; #4721.)
@@ -1344,6 +1350,7 @@ export class Map {
         this.contextWait = e.type === 'context';
         if (e.type === 'camera') {
             if (e.tiles) this.uncover();
+            this.drawnAll = !!e.tiles && (e.seq ?? 0) >= this.nonJumpSeq;
             // Compared with the last camera that the engine reported, not with `this.tr`: jumpTo writes `this.tr` in advance.
             const was = this.seen ?? this.tr, late = (e.seq ?? Infinity) <= this.axesEnded, zoomed = e.zoom !== was.zoom && !late;
             const turned = e.bearing !== was.bearing && !late, tilted = e.pitch !== was.pitch && !late, rolled = e.roll !== was.roll && !late;
@@ -1442,6 +1449,7 @@ export class Map {
             if (f && f.source === e.source && f.id === e.id) { this.followed = undefined; this.fire('_followend', {follow: f}); }
         } else if (e.type === 'idle') {
             this.uncover();
+            if (e.seq >= this.nonJumpSeq) this.drawnAll = true;
             // (The engine has run every command up to e.seq: a turn that left the camera as it was gets no camera report.)
             if (e.seq > this.reported) this.reported = e.seq;
             // (A report from before the last command: the engine sends another after that command.)
@@ -2009,6 +2017,7 @@ export class Map {
      */
     setScaleFactor(scale: number) {
         this.options = {...this.options, scaleFactor: scale};
+        this.uncoverSoon();
         this.post({type: 'scale', scale: scaleOf(scale)});
         return this;
     }
@@ -2494,6 +2503,7 @@ export class Map {
     /** The paint loops of `animations` (#1870), instead of the ones before. */
     _animations(list: LayerAnimation[]) {
         this.animations = list;
+        this.uncoverSoon();
         if (list.length && !this.viewWatch && typeof IntersectionObserver != 'undefined') {
             this.viewWatch = new IntersectionObserver(e => { const out = !e[e.length - 1].isIntersecting; if (out !== this.outOfView && this.animations) { this.outOfView = out; this.sendAnimations(); } });
             this.viewWatch.observe(this.container);

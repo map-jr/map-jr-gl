@@ -32,7 +32,8 @@ export default async function workerFallback({page, mode, workerCan}) {
         'a marker added and removed before the start keeps the worker, with no move (#4960)',
         'a drag, a wheel zoom and a pinch during which a marker is added end as without it, and the map then moves to the main thread (#4960)',
         'a drag during the move removes the picture of the worker at its first move, while a tile is still slow (#4960)',
-        'a wheel zoom, a pinch and a rotate drag whose reports from the worker are late end as without a marker that is added then (#5155)'];
+        'a wheel zoom, a pinch and a rotate drag whose reports from the worker are late end as without a marker that is added then (#5155)',
+        'a marker added while the first tiles load keeps the picture of the worker for about a second, and not until a slow tile is there (#5561)'];
     if (mode === 'worker' && !workerCan) for (const name of htmlNames) skip(`[worker] compat: ${name}`, noWorkerRender);
     else if (mode === 'worker') {
         const make = (kind) => page.evaluate(async kind => {
@@ -207,7 +208,23 @@ export default async function workerFallback({page, mode, workerCan}) {
         await page.mouse.up();
         const slow = {covered, ...await page.evaluate(() => ({atFirstMove: window.htmlAtMove, renderer: window.htmlMap.renderer}))};
         await done();
+        // A marker that is added while the first tiles load, one of them 5 s: the picture of the worker goes long before that tile is there.
+        const loading = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(r => setTimeout(r, ms)), until = performance.now() + 12000;
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:10'})), canvases = () => el.querySelectorAll('canvas').length;
+            const m = new mod.Map({container: el, center: [0, 0], zoom: 3, attributionControl: false, style: {version: 8, sources: {slow: {type: 'raster', tiles: [location.origin + '/no-such-slow-4960/{z}/{x}/{y}.png'], tileSize: 256}}, layers: [{id: 'slow', type: 'raster', source: 'slow'}]}});
+            await new Promise(r => { m.once('render', r); setTimeout(r, 8000); });
+            const was = m.renderer;
+            new mod.Marker().setLngLat([0, 0]).addTo(m);
+            while (canvases() < 2 && performance.now() < until) await wait(5);
+            const seen = canvases(), t0 = performance.now();
+            while (canvases() > 1 && performance.now() < until) await wait(20);
+            const out = {was, seen, ms: Math.round(performance.now() - t0), loaded: m.loaded()};
+            m.remove(); el.remove();
+            return out;
+        });
         await page.unroute('**/no-such-slow-4960/**');
+        check(`[worker] compat: ${htmlNames[9]}`, loading.was === 'worker' && loading.seen === 2 && loading.ms < 3500 && !loading.loaded, JSON.stringify(loading));
         check(`[worker] compat: ${htmlNames[7]}`, slow.covered && slow.atFirstMove === 1 && slow.renderer === 'main', JSON.stringify(slow));
 
         // A marker that is added after the input of a gesture and before the worker has reported it (every message of the
