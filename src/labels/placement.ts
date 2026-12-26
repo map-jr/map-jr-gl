@@ -53,7 +53,7 @@ export interface PlacedIcon {
     corners?: number[];
     /** Drawn without the perspective ratio (see `CompiledLayer.fixedSize`). */
     fixedSize?: boolean;
-    /** The `icon-translate` and `icon-translate-anchor` of the placement (see `moveLabel`). */
+    /** The `icon-translate` and `icon-translate-anchor` of the placement (see `moveLabel`), or undefined for an icon that moves with its text. */
     tt?: unknown[];
     /** For an icon at a point that `icon-translate` moved on a tilted map: the distance of its translated anchor from the camera when placed (see `moveLabel`). */
     depth?: number;
@@ -408,7 +408,7 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
             di = q ? tr.projectTile(p.tile, q[0], q[1], liftOf(tr, p.tile, p.src), AT)[2] : depth; pi = p.icon.depth; ir = perspective(tr, di) / perspective(tr, pi);
         }
         const ig = p.icon.fixedSize ? p.icon.frame ? (di > 0 ? pi / di : 1) : 1 : p.icon.frame ? flatGrow(tr, pi, di) : ir;
-        const m = moved(tr, p, ax, ay, p.icon.tt, now[1]);
+        const m = p.icon.tt ? moved(tr, p, ax, ay, p.icon.tt, now[1]) : t;
         d.icon.x = ax + (ix * sc - iy * ss) * ig + m[0]; d.icon.y = ay + (ix * ss + iy * sc) * ig + m[1]; d.icon.angle = p.icon.angle + (rotate ? st : 0);
         d.icon.w = p.icon.w * ig; d.icon.h = p.icon.h * ig;
         if (p.icon.frame && d.icon.frame && (rotate || turned)) turnFrame(p.icon.frame, d.icon.frame, gc, gs);
@@ -1552,7 +1552,9 @@ export function* placing(
                     if (dropped) { reject(box, 0, it.id, true); continue; }
                     if (inView(box) && (ic.overlap === 1 || !grid.hitsBox(box, ic.overlap === 2))) {
                         iconBox = box;
-                        icon = {x: bx, y: by, w: spot.iw, h: spot.ih, angle, frame: iframe, merc, fixedSize: L.fixedSize, img: meta, custom: meta.custom, name: ic.name, gx, gy, tt: itt, depth: iq ? idep : undefined, opacity: ic.opacity, color: meta.sdf ? ic.color : undefined, k: isize / meta.pixelRatio};
+                        // (At an anchor of `text-variable-anchor`, `icon-translate` moves the box of a fitted icon and not the drawn icon, which
+                        // stays around its text, as in MapLibre GL JS (`updateVariableAnchorsForBucket`, #5547).)
+                        icon = {x: mid ? bx - move[0] : bx, y: mid ? by - move[1] : by, w: spot.iw, h: spot.ih, angle, frame: iframe, merc, fixedSize: L.fixedSize, img: meta, custom: meta.custom, name: ic.name, gx, gy, tt: mid ? undefined : itt, depth: iq ? idep : undefined, opacity: ic.opacity, color: meta.sdf ? ic.color : undefined, k: isize / meta.pixelRatio};
                     } else {
                         if (rejected) reject(box, 0, it.id, true);
                         // (A required icon that is not placed drops its text too, as in MapLibre.)
