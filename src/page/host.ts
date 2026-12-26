@@ -249,7 +249,7 @@ export interface MoveToOptions extends InitialView {
      */
     preload?: number | boolean;
     /**
-     * How the speed changes during the animation: one of the names, or a function from the time (0 to 1) to the progress (0 to 1).
+     * How the speed changes: `'linear'`, `'ease'`, `'ease-out'`, or a function from the time (0 to 1) to the progress (0 to 1).
      * @default a curve that starts fast and ends slowly
      */
     easing?: EasingName | ((time: number) => number);

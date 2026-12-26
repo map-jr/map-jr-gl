@@ -140,7 +140,7 @@ test('renderFirstView and renderElement put the controls into the first view; wi
     const element = await renderElement({style, initialView: {center: [0, 0], zoom: 4}, controls: [navigation()], nonce: 'n1', locale: {'NavigationControl.ZoomOut': 'Dezoomer'}}, {width: 600, height: 400, attribution: 'Credits'});
     assert.match(element, /<style data-map-jr-ssr="" nonce="n1">/);
     assert.match(element, /title="Dezoomer"/);
-    assert.match(element, />Credits<\/span><\/span><\/span><\/span><\/map-jr>$/);
+    assert.match(element, />Credits<\/span><\/span><\/span><\/span><\/span><\/map-jr>$/);
     const none = await renderElement({style, initialView: {zoom: 4}, attribution: false}, {width: 600, height: 400});
     assert.doesNotMatch(layer(none), /ctrl-attrib/);
 });
