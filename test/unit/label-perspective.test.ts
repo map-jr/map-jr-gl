@@ -75,7 +75,7 @@ for (const align of ['viewport', 'map'] as const) test(`placeLabels: the collisi
         tr.width = 800; tr.height = 600; tr.maxPitch = 90;
         tr.set([lngOf(tx + 0.5), latOf(ty + 0.8)], z, 0, 60);
         const boxes: number[][] = [], grid = new CollisionGrid(), insert = grid.insert.bind(grid);
-        grid.insert = (...b: [number, number, number, number]) => { boxes.push(b); insert(...b); };
+        grid.insert = (...b: [number, number, number, number]) => { boxes.push(b.slice(0, 4)); insert(...b); };
         const icons = () => ({x: 0, y: 0, width: 20, height: 20, pixelRatio: 1} as any);
         (placeLabels as any)(tr, renderItems(tr, [id], () => ({labels})), [layer], new EstimateShaper(), grid, icons);
         return boxes[0];
@@ -103,7 +103,7 @@ test('placeLabels: the collision box of an icon fitted to its text is the same w
         tr.width = 800; tr.height = 600; tr.maxPitch = 90;
         tr.set([lngOf(tx + 0.5), latOf(ty + 0.8)], z, 0, 60);
         const boxes: number[][] = [], grid = new CollisionGrid(), insert = grid.insert.bind(grid);
-        grid.insert = (...b: [number, number, number, number]) => { boxes.push(b); insert(...b); };
+        grid.insert = (...b: [number, number, number, number]) => { boxes.push(b.slice(0, 4)); insert(...b); };
         const icons = () => ({x: 0, y: 0, width: 20, height: 20, pixelRatio: 1} as any);
         (placeLabels as any)(tr, renderItems(tr, [id], () => ({labels})), [layer], new EstimateShaper(), grid, icons);
         return boxes;
@@ -125,7 +125,7 @@ for (const align of ['viewport', 'map'] as const) test(`placeLabels: text of a l
         tr.width = 800; tr.height = 600; tr.maxPitch = 90;
         tr.set([lngOf(tx + 0.5), latOf(ty + 0.8)], z, 0, 60);
         const boxes: number[][] = [], grid = new CollisionGrid(), insert = grid.insert.bind(grid);
-        grid.insert = (...b: [number, number, number, number]) => { boxes.push(b); insert(...b); };
+        grid.insert = (...b: [number, number, number, number]) => { boxes.push(b.slice(0, 4)); insert(...b); };
         const icons = () => ({x: 0, y: 0, width: 20, height: 20, pixelRatio: 1} as any);
         const [p] = (placeLabels as any)(tr, renderItems(tr, [id], () => ({labels})), [layer], new EstimateShaper(), grid, icons);
         return {p, boxes, tr};
@@ -155,7 +155,7 @@ for (const align of ['viewport', 'map'] as const) test(`placeLabels: text along 
         tr.width = 800; tr.height = 600; tr.maxPitch = 90;
         tr.set([lngOf(tx + 0.5), latOf(ty + 0.8)], z, 0, 60);
         const boxes: number[][] = [], grid = new CollisionGrid(), insert = grid.insert.bind(grid);
-        grid.insert = (...b: [number, number, number, number]) => { boxes.push(b); insert(...b); };
+        grid.insert = (...b: [number, number, number, number]) => { boxes.push(b.slice(0, 4)); insert(...b); };
         const icons = () => ({x: 0, y: 0, width: 4, height: 4, pixelRatio: 1} as any);
         const [p] = (placeLabels as any)(tr, renderItems(tr, [id], () => ({labels})), [layer], new EstimateShaper(), grid, icons);
         return {p, boxes, tr};

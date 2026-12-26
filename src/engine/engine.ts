@@ -3523,7 +3523,7 @@ export class Engine {
                     // the perspective ratio (#2592), also where the drawn icon has none (`L.fixedSize`), as in placement and in
                     // MapLibre GL JS (#2168).)
                     const [x0, y0, x1, y1] = this.iconBox(L, m.width / m.pixelRatio, m.height / m.pixelRatio, size, b.rotate ? b.rotate[i] : turn, padBy(pad, k), undefined, this.iconMove(L, (it.id.x + it.id.w * 2 ** it.id.z + x / EXTENT) / 2 ** it.id.z, (it.id.y + y / EXTENT) / 2 ** it.id.z, ax, ay, tr), tr, eastAngle(tr, it.id, x, y));
-                    grid.insert(ax + x0, ay + y0, ax + x1, ay + y1);
+                    grid.insert(ax + x0, ay + y0, ax + x1, ay + y1, 0, true);
                 }
             }
         }
