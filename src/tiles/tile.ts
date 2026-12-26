@@ -77,8 +77,8 @@ export interface Batch {
     /** Lines with a gradient: for each feature, how far along the whole line it starts and ends (0 to 1). */
     progress?: Float32Array;
     /**
-     * Lines: 1 for each feature that is a polygon, whose rings are closed (see `tessellateLine`). Building extrusions: 1 for
-     * each feature that is a line, which has walls and no roof, as in MapLibre GL JS. Present when a feature has 1.
+     * Lines: 1 for each feature that is a polygon, whose rings are closed (see `tessellateLine`). Fills and building
+     * extrusions: 1 for each feature that is a line. (A building has walls and no roof there, as in MapLibre GL JS.) Present when a feature has 1.
      */
     closed?: Uint8Array;
     cap?: string;
@@ -689,7 +689,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             if (color1?.some((c, i) => c !== color[i])) batch.color1 = Uint8Array.from(color1);
             if (ddOpacity) batch.opacity = Uint8Array.from(opacity);
             if (progress) batch.progress = Float32Array.from(progress);
-            if ((line || extrude) && bcl.subarray(0, nf).includes(1)) batch.closed = bcl.slice(0, nf);
+            if (kind !== 'circle' && bcl.subarray(0, nf).includes(1)) batch.closed = bcl.slice(0, nf);
             if (caps) batch.caps = Uint8Array.from(caps);
             if (joins) batch.joins = Uint8Array.from(joins);
             if (scalarProp?.dd) batch[line ? 'width' : 'radius'] = Float32Array.from(scalar);
