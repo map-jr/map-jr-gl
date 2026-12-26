@@ -292,7 +292,8 @@ for (const renderer of renderers) {
                 const one = await p.evaluate(async what => {
                     const h = h5379, el = document.getElementById('m5379'), before = el.querySelector('canvas'), wait = ms => new Promise(r => setTimeout(r, ms)), until = Date.now() + 15000;
                     h.overlay(Object.assign(document.createElement('div'), {style: 'width:10px;height:10px'}), {lngLat: [4.9, 52.37]});
-                    while (el.querySelectorAll('canvas').length < 2 && Date.now() < until) await wait(1);
+                    // (An observer: with its files loaded, the whole restart can end before the next task, and the change would come after it.)
+                    await new Promise(r => { const seen = new MutationObserver(() => { if (el.querySelectorAll('canvas').length > 1) { seen.disconnect(); r(); } }); seen.observe(el, {childList: true, subtree: true}); setTimeout(r, 15000); });
                     const t0 = performance.now();
                     if (what === 'layer') h.patch({layers: [{id: 'b', type: 'background', paint: {'background-color': '#f00'}}]});
                     else h._map.addImage('dot', {width: 2, height: 2, data: new Uint8Array(16).fill(99)});
