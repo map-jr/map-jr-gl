@@ -343,9 +343,9 @@ function flight(tr: Transform, to: Transform, [rho, speed, screenSpeed, minZoom,
 /**
  * An animation of the camera. `route` has the coarse tiles of the path of a flight (see `route`), and `ahead` the tiles of
  * the end view (see `cover`). With `preload` of the move, the camera waits at its start until `hold` (a time of the clock)
- * while one of them loads (#4114).
+ * while one of them loads (#4114); `held`: it waited in the last frame.
  */
-type Ease = {/** The limits of the camera changed during the ease: each frame is kept inside them. */ limited?: boolean; from: number[]; to: number[]; start: number; duration: number; around?: [number, number]; anchor?: [number, number]; easing?: number[] | EasingName; fly?: number[]; globe?: boolean; way?: number[]; route?: [string, TileID, string, number][]; ahead?: string[]; hold?: number; /** See `chase` of the command `ease`. */ chase?: [string, string | number]; /** See `keep` of the command `ease`. */ keep?: boolean; /** The ease started with no place to aim at, because its point had no data yet. */ bare?: boolean; /** The distance of the camera from where the ease would put it when its point came, and the progress then (see `animate`). */ lead?: number[]; /** The camera at the end, without `around`. */ end: Transform; /** The progress in the last frame. */ k: number;
+type Ease = {/** The limits of the camera changed during the ease: each frame is kept inside them. */ limited?: boolean; from: number[]; to: number[]; start: number; duration: number; around?: [number, number]; anchor?: [number, number]; easing?: number[] | EasingName; fly?: number[]; globe?: boolean; way?: number[]; route?: [string, TileID, string, number][]; ahead?: string[]; hold?: number; held?: boolean; /** See `chase` of the command `ease`. */ chase?: [string, string | number]; /** See `keep` of the command `ease`. */ keep?: boolean; /** The ease started with no place to aim at, because its point had no data yet. */ bare?: boolean; /** The distance of the camera from where the ease would put it when its point came, and the progress then (see `animate`). */ lead?: number[]; /** The camera at the end, without `around`. */ end: Transform; /** The progress in the last frame. */ k: number;
     /** A change of the end during the ease (see `bend`): what is added to the values of `from` and `to` (the center in degrees on the globe). It goes from `from` at the progress `k` to `to` at the end. */ bend?: {from: number[]; to: number[]; k: number};
     /** The padding of the description, when `bend` changes it on the way: a move that ends early ends with it. */ inset?: [number, number, number, number]; /** The height of the center at the progress `k`, from which it goes to the new `centerElevation`. */ rise?: {from: number; k: number}};
 /** The part of the way from the progress `from` to the end at the progress `k`. */
@@ -2081,6 +2081,8 @@ export class Engine {
     /** The `idle` of the last frame, waiting for the task after the frame (see `frame`). */
     private idleSend?: () => void;
 
+    /** The only movement is one that waits for its tiles (see `hold` of `Ease`). */
+    private holding = false;
     /** Advances camera animations; returns true while any is still running. */
     private animate(now: number): boolean {
         const tr = this.tr;
@@ -2089,8 +2091,12 @@ export class Engine {
             // the table of a custom easing gives NaN.)
             const e = this.ease;
             // (With `preload` of the move, the camera starts when the tiles of the end view and the coarse tiles of the path of a
-            // flight have arrived, or at `hold`.)
-            if (e.hold! > now && [...e.ahead!, ...(e.route ?? []).map(r => r[2])].some(key => { const t = this.tiles.get(key); return t?.state === 'loading' && !t.built; })) e.start = now;
+            // flight have arrived, or at `hold`. A map that waits draws no frame for the wait: a tile that arrives asks for one, and
+            // so does the timer. With a frame in each animation frame, software WebGL on Windows left the tile workers no time,
+            // and the wait went on to its limit, #5627. The first frame after the wait is 16 ms into the move.)
+            const held = e.hold! > now && [...e.ahead!, ...(e.route ?? []).map(r => r[2])].some(key => { const t = this.tiles.get(key); return t?.state === 'loading' && !t.built; });
+            if (held) { e.start = now; this.wake(Date.now() + e.hold! - now); } else { if (e.held) e.start = now - 16; e.hold = 0; }
+            e.held = held;
             const t = Math.max(0, Math.min(1, (now - e.start) / e.duration));
             // (An ease of `follow` ends where the live point is drawn in this frame, so that the follow goes on from there with no jump; #4586.)
             // (A point that comes into the data during the move does not move the camera by a jump: the camera keeps its distance
@@ -2168,6 +2174,7 @@ export class Engine {
         const follow = this.anim?.followLive.call(this, now, tr) ?? 0, other = !!(this.ease || (this.wheel && this.wheel.doneAt === undefined) || glide);
         this.following = follow > 0;
         this.followOnly = follow > 0 && !other;
+        this.holding = !!this.ease?.held && !follow && !glide && !(w && w.doneAt === undefined);
         return follow > 1 || other;
     }
 
@@ -2270,7 +2277,7 @@ export class Engine {
             t.rev = ++this.tilesVersion;
             this.freshTiles.set(id.key, performance.now());
             // (A tile of the overview that no frame has drawn yet changes nothing in the image. From now on it ages like any other tile.)
-            if (t.used >= 0) this.invalidate(); else t.used = this.frameNo;
+            if (t.used >= 0) this.invalidate(); else { t.used = this.frameNo; if (this.ease?.held) this.repaint(); }
         }, err => {
             if (this.tiles.get(key) !== t) return;
             this.tapTile(key, 'fail', err.message);
@@ -3358,11 +3365,12 @@ export class Engine {
                 grab: this.grab ? [this.grab.lng, this.grab.lat, this.grab.seq] : undefined});
         }
         const labelWork = fading || this.placeDirty || !!this.placeJob;
-        const busy = animating && !this.followOnly || labelWork && !this.followOnly || clockAt < this.transitionEnd || this.iconsRev !== this.iconsDone || behind || this.renderer.iconsBehind || !!terrain && (this.meshBehind || this.demLoading || !this.terrainCode && !!this.terrainPart) || centreWaits;
+        const work = labelWork && !this.followOnly || clockAt < this.transitionEnd || this.iconsRev !== this.iconsDone || behind || this.renderer.iconsBehind || !!terrain && (this.meshBehind || this.demLoading || !this.terrainCode && !!this.terrainPart) || centreWaits;
+        const busy = animating && !this.followOnly || work;
         // (The first `idle` that reaches the page does not wait for the camera to settle: MapLibre GL JS fires `load` and `idle` while the page moves the camera in each frame, #4477. In a worker a jump of the page can come before the task of `send` and cancel it: the next frame sends it, #4543.)
         const idle = complete && !busy && (!settling || !this.idleSent) && !this.spritePending && !this.skyWaits && !this.contourWait && !this.atlas.loading;
         // (The frame for the map at rest comes when the 200 ms are over, not 200 ms after this frame.)
-        if (settling && !busy) setTimeout(() => this.repaint(), 200 - (began - this.cameraMovedAt));
+        if (settling && (!busy || this.holding)) setTimeout(() => this.repaint(), 200 - (began - this.cameraMovedAt));
         // (Also after a follow: its frames keep the map idle, so the timer is not one for each frame.)
         if (followed && !settling && !this.followRest) this.followRest = setTimeout(() => { this.followRest = undefined; this.repaint(); }, 200 - (began - this.followMovedAt));
         if (this.contourWait) { this.contourWait = false; setTimeout(() => this.repaint(), CONTOUR_WAIT + 20); }
@@ -3419,7 +3427,7 @@ export class Engine {
         // (`busy` first: the two extra frames below run no `render()` of images, and a busy frame must; #2279.)
         // (A frame that drew an image of the page for the first time is followed by one that calls its `render()`, which can
         // animate it: the event before a frame names the images of the frame before; #2784.)
-        if (busy || playing || labelWork || this.preFrames && this.usedImages(frameNo).some(n => !this.preImages.includes(n))) this.repaint();
+        if ((this.holding ? work : busy) || playing || labelWork || this.preFrames && this.usedImages(frameNo).some(n => !this.preImages.includes(n))) this.repaint();
         // (One more frame after the first `idle`: it requests the overview tiles.)
         // (After the first `idle`, the code of the queries starts to load here and in the tile workers, so that it does not
         // delay the first picture; #2342.)
