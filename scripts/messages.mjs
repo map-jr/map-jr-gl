@@ -285,9 +285,11 @@ for (const file of files) {
                 }
             }
         }
-        // A function that adds its name and the prefix to the error of the function that it calls.
-        if (node.type === 'NewExpression' && /Error$/.test(calleeName(node.callee)) && file === 'host.ts' && (functionOf(node) === 'cluster' || insideCall(node, 'cluster')) && stringy(node.arguments[0]) && !text(node.arguments[0]).includes('[map-jr-gl]'))
-            for (const v of render(node.arguments[0])) add(node, PREFIX + ' <method>(): ' + v, {kind: 'Error'});
+        // A function that adds its name and the prefix to the error of the function that it calls (`cluster` of host-more.ts).
+        const coded = node.type === 'NewExpression' && /Error$/.test(calleeName(node.callee)) && /^[`'"]E\d+ /.test(node.arguments[0] ? text(node.arguments[0]) : '') ? render(node.arguments[0]) : [];
+        if (coded.length && file === 'host-more.ts' && (functionOf(node) === 'cluster' || insideCall(node, 'cluster')))
+            for (const v of coded) add(node, PREFIX + ' <method>(): ' + v, {kind: 'Error'});
+        else if (coded.length) problems.push(`${file}: "${coded[0].slice(0, 60)}" has a code and no prefix, so it is in no list of messages. Start it with "${PREFIX} ", or teach scripts/messages.mjs which function adds the prefix.`);
         // `complete(spec, method, fix)` of host.ts: the message has the name of the method and the text of the call.
         if (node.type === 'CallExpression' && node.callee.type === 'Identifier' && node.callee.name === 'complete' && file === 'host.ts' && node.arguments[1]?.type === 'Literal' && stringy(node.arguments[2]))
             for (const v of render(node.arguments[2])) add(node, `${PREFIX} ${node.arguments[1].value}(): the description has no "style". ${v}`, {kind: 'Error', later: 'complete'});
@@ -406,7 +408,7 @@ for (const f of files.filter(f => /^(compat-|maplibre-compat)/.test(f)))
 // Codes that a shared file raises for one entry only: `updateData` of a GeoJSON source is a method of the compat entry, and
 // `live` sources and the `queryElevation` of a map with a route are features of the main API (a compat map gets E1748 for `live`).
 const ENTRY_OF_CODE = new Map([[4263, 'the compat entry'], [14603, 'the main API'], [24587, 'the main API'], [4438, 'the main API'], [14438, 'the main API']]);
-const entryOf = (code, file) => ENTRY_OF_CODE.get(code) ?? (file === 'server.ts' ? 'the server renderer' : file === 'host.ts' ? 'the main API' : file === 'mistakes.ts' && /^nuxt/.test(errorTexts.get(code)) ? 'the module for Nuxt (development build only)' : file === 'mistakes.ts' ? (sites.some(x => x.alias && x.code === code && x.file === 'host.ts') ? 'the main API' : compatCodes.has(code) ? 'the compat entry (development build only)' : compatRaised.has(code) ? 'both entries (development build only)' : 'the main API (development build only)')
+const entryOf = (code, file) => ENTRY_OF_CODE.get(code) ?? (file === 'server.ts' ? 'the server renderer' : /^host(-more)?\.ts$/.test(file) ? 'the main API' : file === 'mistakes.ts' && /^nuxt/.test(errorTexts.get(code)) ? 'the module for Nuxt (development build only)' : file === 'mistakes.ts' ? (sites.some(x => x.alias && x.code === code && x.file === 'host.ts') ? 'the main API' : compatCodes.has(code) ? 'the compat entry (development build only)' : compatRaised.has(code) ? 'both entries (development build only)' : 'the main API (development build only)')
     : /^(compat-|maplibre-compat)/.test(file) ? 'the compat entry' : file === 'vue.ts' ? 'the Vue component' : /^nuxt/.test(file) ? 'the module for Nuxt' : file === 'react.ts' ? 'the React component' : 'both entries');
 const plain = text => text.replace(/\n/g, ' ').replace(/^\[map-jr-gl\] E\d+ /, '').replace(/^\[map-jr-gl\] (<method>\(\): )E\d+ /, '$1').replace(/^\[map-jr-gl\] (\w+\(\): )/, '$1');
 /** The line of tags under a heading: the kind, the entry, and "Development build only". The site shows the inline code of this line as tags (website/build/messages.ts). */
