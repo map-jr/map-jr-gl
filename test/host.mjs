@@ -648,6 +648,8 @@ for (const renderer of renderers) {
             try {
                 const h = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [bg('bg', '#ffffff')]}, layers: [bg('loop', '#ff0000', {metadata})], renderer, attribution: false});
                 await t.idle(h);
+                h.update({...h.description, layers: [bg('loop', '#ff0000', {metadata})]});
+                await t.idle(h);
                 const b = await createImageBitmap(await h.toBlob()), c = Object.assign(document.createElement('canvas'), {width: b.width, height: b.height}).getContext('2d');
                 c.drawImage(b, 0, 0);
                 const out = {color: c.getImageData(b.width >> 1, b.height >> 1, 1, 1).data.slice(0, 3).join()};
