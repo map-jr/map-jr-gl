@@ -685,8 +685,10 @@ for (const renderer of renderers) {
             && Math.abs(started[200].degrees / started[300].degrees - 2 / 3) < 0.01, JSON.stringify(started));
         // raster-fade-duration in the main entry: a raster layer that gives none shows its tiles at once (the compat entry
         // fades them in over 300 ms, as MapLibre GL JS does), and a style that sets it fades them in (#1694). The check
-        // counts the frames from the answer of the held tile to `idle`: a tile that shows at once takes a few (5 on 2026-11-24), and
-        // a fade draws a frame for each step. (A time to `idle` alone says little on the worker renderer, where a loaded
+        // counts the frames from the answer of the held tile to `idle`: a tile that shows at once takes a few, and a fade draws a
+        // frame for each step. A fast system also draws more frames without a fade (14 in Linux WebKit, where the fade of 1500 ms
+        // took 95), so the limit is a fifth of the frames of the fade of this run, and at least 10 (#5270). A fade of 300 ms, the
+        // one of the compat entry, takes more than that fifth. (A time to `idle` alone says little on the worker renderer, where a loaded
         // CI runner needs more than a second also without a fade.) A tile at the edge of the view fades in over nothing.
         const fades = await page.evaluate(async renderer => {
             const t = window.t, out = {};
@@ -713,14 +715,16 @@ for (const renderer of renderers) {
             return out;
         }, renderer).catch(e => ({error: String(e)}));
         check(`[${renderer}] raster-fade-duration: in the main entry a raster layer that gives none shows a tile at once, and one that sets it fades the tile in (#1694)`,
-            fades.none?.frames <= 10 && fades[1500]?.frames >= 20 && fades[1500].ms >= 1400, JSON.stringify(fades));
+            fades.none?.frames <= Math.max(10, fades[1500]?.frames / 5) && fades[1500]?.frames >= 20 && fades[1500].ms >= 1400, JSON.stringify(fades));
         // #3535: as in MapLibre GL JS, the fade of raster tiles belongs to the source. A raster layer of the first style fades
         // its tiles in; a source that an update adds in `sources` has no fade, so the tiles of its layer show at once (the
         // first tiles, and the tiles of the next zoom level); an update that changes the raster-fade-duration of the layer
         // gives the source that fade. The tiles of zoom 2 (the first tiles) are red, deeper tiles green, and the tiles above them black. With the main
         // renderer, the middle of the map is read with readPixels in each `render` event, and a frame whose red or green is
         // between 10 and 245 is a frame of a fade. The worker renderer has no drawing buffer on the page, so its frames from
-        // the change to `idle` are counted: a few without a fade, one for each step of a fade of 3 s.
+        // the change to `idle` are counted: a few without a fade, one for each step of a fade of 3 s. A fast system also draws more
+        // frames without a fade (18 in Windows WebKit, where a fade took 887 or more), so the limit without one is a fifth of the
+        // fewest frames of a fade in this run, and at least 15 (#5270).
         // (`loadingGrid` is off: its gray lines on a tile that has not arrived would read as a frame of a fade, #3945.)
         await page.route(/\/t3535h\//, route => route.fulfill({contentType: 'image/png', body: solidPNG(256, [[0, 0, 0], [0, 0, 0], [255, 0, 0]][+route.request().url().split('/t3535h/')[1].split('/')[0]] ?? [0, 255, 0])}));
         const added3535 = {};
@@ -754,9 +758,10 @@ for (const renderer of renderers) {
                 return out;
             }, [renderer, part]).catch(e => ({error: String(e)}));
         }
+        const noFade = Math.max(15, Math.min(added3535.style.firstFrames, added3535.style.zoomFrames, added3535.set.zoomFrames) / 5);
         check(`[${renderer}] raster-fade-duration: a raster source that an update adds has no fade, so its tiles show at once until an update changes the raster-fade-duration of its layer, as in MapLibre GL JS (#3535)`,
             Object.values(added3535).every(r => r.firstIdle && r.zoomIdle) && (renderer === 'worker'
-                ? [added3535.style.firstFrames, added3535.style.zoomFrames, added3535.set.zoomFrames].every(n => n >= 25) && [added3535.added.firstFrames, added3535.added.zoomFrames, added3535.set.firstFrames].every(n => n <= 15)
+                ? [added3535.style.firstFrames, added3535.style.zoomFrames, added3535.set.zoomFrames].every(n => n >= 25) && [added3535.added.firstFrames, added3535.added.zoomFrames, added3535.set.firstFrames].every(n => n <= noFade)
                 : Object.values(added3535).every(r => r.firstDrawn > 0 && r.zoomDrawn > 0) && added3535.style.first >= 5 && added3535.style.zoom >= 5 && added3535.added.first === 0 && added3535.added.zoom === 0 && added3535.set.first === 0 && added3535.set.zoom >= 5), JSON.stringify(added3535));
 
         // 1c. The events of `listen` and `once` (#500): positions as `[lng, lat]`, a box as `[[west, south], [east, north]]`,
@@ -10583,10 +10588,13 @@ for (const renderer of renderers) {
     await page.close();
 }
 // A querySource that is asked right after createMap is answered when the engine falls back to the main thread (#3805). It is
-// the case of NO_WORKER_WEBGL=1 (WebKit on Linux and Windows); elsewhere the worker renders and the answer comes at once.
+// the case of NO_WORKER_WEBGL=1 (WebKit on Linux and Windows); elsewhere the worker renders and the answer comes at once. The fall back is that of a worker without WebGL: E22148 would
+// say that the worker does not start, for example because the patch of the test breaks it (#5611).
 for (const renderer of renderers) {
     const page = await browser.newPage({viewport: {width: 600, height: 400}});
     if (renderer === 'worker') await noWorkerWebGLOn(page); // (the engine worker gets no WebGL and the map falls back, as in WebKit on Linux)
+    const dead = [];
+    page.on('console', m => { if (m.text().includes('E22148')) dead.push(m.text()); });
     try {
         await page.goto(origin + '/bench');
         const got = await page.evaluate(async renderer => {
@@ -10598,7 +10606,7 @@ for (const renderer of renderers) {
             map.destroy(); el.remove();
             return answer;
         }, renderer);
-        check(`[${renderer}] a querySource asked right after createMap is answered, also when the engine falls back to the main thread (#3805)`, got === true, String(got));
+        check(`[${renderer}] a querySource asked right after createMap is answered, also when the engine falls back to the main thread (#3805)`, got === true && !dead.length, JSON.stringify({got, dead}));
     } finally { await page.close(); }
 }
 // The engine worker cannot get WebGL (as in WebKit on Linux), and the observer of the container reports a new size to it
@@ -11885,8 +11893,10 @@ for (const renderer of renderers) {
             // The share of the pixels that differ from the image of a map of that size.
             const against = (p, q) => { if (p.w !== q.w || p.h !== q.h) return `${p.w} by ${p.h}, and not ${q.w} by ${q.h}`; let n = 0; for (let i = 0; i < p.d.length; i += 4) if (Math.abs(p.d[i] - q.d[i]) + Math.abs(p.d[i + 1] - q.d[i + 1]) + Math.abs(p.d[i + 2] - q.d[i + 2]) > 60) n++; return +(n / p.d.length * 4).toFixed(5); };
             const colors = p => { const seen = {red: 0, green: 0, purple: 0, teal: 0, yellow: 0, blue: 0, black: 0}; for (let i = 0; i < p.d.length; i += 4) { const [r, g, b] = [p.d[i], p.d[i + 1], p.d[i + 2]]; if (r > 240 && g < 15 && b < 15) seen.red++; else if (r < 15 && g > 240 && b < 15) seen.green++; else if (Math.abs(r - 136) < 9 && g < 15 && Math.abs(b - 136) < 9) seen.purple++; else if (r < 15 && Math.abs(g - 170) < 9 && Math.abs(b - 170) < 9) seen.teal++; else if (r > 240 && Math.abs(g - 204) < 9 && b < 15) seen.yellow++; else if (r < 15 && g < 15 && b > 240) seen.blue++; else if (r < 15 && g < 15 && b < 15) seen.black++; } return Object.keys(seen).filter(k => !seen[k]); };
-            const map = make(301, 200), canvas = map._map.canvas, state = m => m.setFeatureState({source: 'dots', id: 2}, {on: true});
+            const map = make(301, 200), state = m => m.setFeatureState({source: 'dots', id: 2}, {on: true});
             state(map); await map.once('idle');
+            // (Read after the load: a map whose worker gets no WebGL has another canvas once it has moved to the main thread, #5595.)
+            const canvas = map._map.canvas;
             const events = [], before = await pixels(await map.toBlob()), size = [canvas.width, canvas.height] + '', view = JSON.stringify(map.state.get().view);
             for (const type of ['resize', 'movestart', 'move', 'moveend']) map._map.on(type, () => events.push(type));
             // (In each frame while the images are made: the canvas of the page and its size.)

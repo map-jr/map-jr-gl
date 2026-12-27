@@ -99,7 +99,8 @@ export const noWorkerRender = 'this browser cannot render in a worker';
 // Windows, so that the SKIP of the checks of the worker renderer can be seen in Chromium (#772). NO_OFFSCREENCANVAS=1
 // removes OffscreenCanvas from each page and each classic worker, as in WebKit on Windows, so that the SKIP of the
 // checks that need it can be seen in Chromium (#2875).
-const noWorkerWebGL = 'const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); };';
+// (In a block of its own: a page of noWorkerWebGLOn() in a run with NO_WORKER_WEBGL=1 gets the patch twice, #5611.)
+const noWorkerWebGL = '{ const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; }';
 const noOffscreenCanvas = 'delete self.OffscreenCanvas;';
 const workerPatchScript = ([patch, inPage]) => {
         if (inPage) delete self.OffscreenCanvas;

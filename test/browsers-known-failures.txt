@@ -18,3 +18,10 @@ firefox@darwin | maplibre-compat and createMap: renderWorldCopies: false keeps t
 firefox@darwin | maplibre-compat: a custom layer between two style layers draws in its | #4923
 firefox@darwin | sky: space-color reaches under the edge of the globe, and no pixel alo | #4923
 firefox@darwin | the globe: a line north of 85.05° N or south of 85.05° S has the width | #4923
+firefox@darwin | a tilted map draws buildings close in front of the camera, and of two far wa | #4923
+firefox@darwin | compat: a line with a color for each feature has its colors where its line- | #4923
+firefox@darwin | queryRenderedFeatures: line-offset on a polygon over several tiles with sharp | #4923
+firefox@darwin | the icon of a polygon with a hole, of a U, of a convex polygon and of each | #4923
+firefox@darwin | the globe: a building has the color of MapLibre GL JS (#5311) | #4923
+firefox@darwin | the globe: a fill is drawn on both sides of the antimeridian during the chan | #4923
+firefox@darwin | vertical-perspective: a large fill of a source with a low maxzoom covers th | #4923
