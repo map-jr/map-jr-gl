@@ -156,6 +156,8 @@ export type EngineEvent =
         /** The time of the frame at which the animations, and a camera that follows a live point, placed this camera: ms since 1970 by the clock of the system (`Date.now()`), or the time of `setNow` while it is frozen. It is not `performance.timeOrigin` plus the time of the engine: each thread fixes its `timeOrigin` when it starts, so a step of the system clock between the start of the page and the start of a worker makes the two disagree (#4492). */
         at: number}
     | {type: 'idle'; seq: number}
+    /** A turn of the wheel has ended and left the zoom as it was, at `minZoom` or `maxZoom`: no camera report tells the page (#5656). */
+    | {type: 'wheelEnd'; seq: number}
     /** A drag, an ease or a jump to a center ended the follow of a live point (#1870). */
     | {type: 'followEnd'; source: string; id: string | number}
     /** Where the frame draws each point of the last command `pins`, `[lng, lat]`, or `null` for one that the data does not have (#5352). */
@@ -2159,8 +2161,9 @@ export class Engine {
                     done = t >= 1;
                 }
                 // Trackpads report fine-grained deltas, so they are applied directly: any smoothing would feel like lag.
+                const from = tr.zoom;
                 this.zoomAround(zoom, w.x, w.y);
-                if (done) w.doneAt = now;
+                if (done) { w.doneAt = now; if (tr.zoom === from) this.emit({type: 'wheelEnd', seq: this.seq}); }
             }
         }
         // A glide after a drag counts as movement in each frame that it is applied in, also the frame that ends it. (A

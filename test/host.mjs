@@ -10988,6 +10988,30 @@ for (const renderer of renderers) {
             });
             check(`[${renderer}] a wheel zoom just before the loss of the WebGL context ends at the zoom of one without a loss (#5656)`,
                 Object.values(wheels).every(([want, ...lost]) => want.zoom > 3.1 && lost.every(l => l.fresh && Math.abs(l.zoom - want.zoom) < 0.05)), JSON.stringify(wheels));
+            // A turn of the wheel at `maxZoom` changes nothing, and a map whose tile never comes is not idle: the turn has ended all the same, and a later, higher `maxZoom` and a restart do not bring it back (#5656).
+            await page.context().route('**/hang-5656/**', () => {});
+            const limit = await page.evaluate(async url => {
+                const bg = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, hang = {version: 8, sources: {r: {type: 'raster', tiles: [url]}}, layers: [{id: 'r', type: 'raster', source: 'r'}]};
+                const spec = {style: bg, initialView: {center: [0, 0], zoom: 3}, maxZoom: 3}, wait = ms => new Promise(r => setTimeout(r, ms));
+                const {map, until, end, fresh, lose} = await start(spec);
+                let restored = false;
+                map._map.on('webglcontextrestored', () => { restored = true; });
+                map.update({...spec, style: hang});
+                await until(() => !map.state.get().idle);
+                for (let i = 0; i < 10; i++) { document.querySelector('canvas').dispatchEvent(new WheelEvent('wheel', {bubbles: true, cancelable: true, clientX: 200, clientY: 100, deltaY: -3})); await wait(30); }
+                await wait(500);
+                map.update({...spec, style: hang, maxZoom: 10});
+                await wait(500);
+                const busy = !map.state.get().idle;
+                lose();
+                await until(() => restored);
+                await wait(1500);
+                const out = {zoom: +map.state.get().view.zoom.toFixed(3), busy, fresh: fresh()};
+                end();
+                return out;
+            }, `${origin}/hang-5656/{z}/{x}/{y}.png`);
+            await page.context().unroute('**/hang-5656/**');
+            check(`[${renderer}] a turn of the wheel at maxZoom on a map that is not idle does not zoom the map after a later restart (#5656)`, limit.busy && limit.fresh && limit.zoom === 3, JSON.stringify(limit));
             // One state cannot be copied: the restart sends the others of its source, and reports no second error (#5663). The circles have a radius of 0 without the state.
             const states = await page.evaluate(async () => {
                 const errors = [], at = id => ({type: 'Feature', id, properties: {}, geometry: {type: 'Point', coordinates: [id * 10, 0]}});

@@ -1244,6 +1244,8 @@ export class Map {
             if (this.moving && !e.moving && (e.seq ?? this.beganAt) >= this.beganAt && (e.seq ?? Infinity) >= ((this.eased?.c as {seq?: number} | undefined)?.seq ?? 0) && !this.dragging && !this.awaitingInertia && !this.dragRotate.active && !this.turnPending()) this.rested();
         } else if (e.type === 'resource') {
             this.answer(e.url, e.kind).then(a => a, (err): RequestAnswer => ({error: String(err.message)})).then(a => this.post({type: 'resourceResult', id: e.id, ...a}, a.data ? [a.data] : undefined));
+        } else if (e.type === 'wheelEnd') {
+            this.wheelsTo(e.seq);
         } else if (e.type === 'contextlost') {
             this.contextLost();
         } else if (e.type === 'hidden') {
