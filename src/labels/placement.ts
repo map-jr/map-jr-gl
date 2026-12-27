@@ -55,6 +55,8 @@ export interface PlacedIcon {
     fixedSize?: boolean;
     /** The `icon-translate` and `icon-translate-anchor` of the placement (see `moveLabel`), or undefined for an icon that moves with its text. */
     tt?: unknown[];
+    /** How far `tt` moved the icon on the screen when placed (see `moveLabel`). */
+    move?: [number, number];
     /** For an icon that `icon-translate` moved on a tilted map: the distance of its translated anchor from the camera when placed (see `moveLabel`). */
     depth?: number;
     /** Set for distance-field icons, which are drawn in this color. */
@@ -111,6 +113,8 @@ export interface Placed {
     fixedSize?: boolean;
     /** The `text-translate` and `text-translate-anchor` of the placement, for text that it moved (see `moveLabel`). */
     tt?: unknown[];
+    /** How far `tt` moved the text on the screen when placed (see `moveLabel`). */
+    move?: [number, number];
     /** Identity that survives between placements (and between a tile and its parent), for fading. */
     key: string;
     /** The id of the symbol layer of the label, so that its text is drawn in the place of that layer. */
@@ -315,17 +319,8 @@ export const eastAngle = (tr: Transform, id: TileID, x: number, y: number, lift?
 const NO_MOVE: [number, number] = [0, 0];
 /** The point that `moveLabel` projects into, so that a frame makes no array. Each use overwrites it. */
 const AT: [number, number, number] = [0, 0, 0];
-/**
- * How far a translate that changed since the placement (`was`, now `t`) moves the label `p` whose anchor is at (ax, ay).
- * A transition of `text-translate` or `icon-translate` moves what is drawn in each frame, as MapLibre GL JS applies them
- * when it draws. The boxes for collisions keep the translate of the placement until the next one, as in MapLibre GL JS (#2478).
- */
-function moved(tr: Transform, p: Placed, ax: number, ay: number, was: unknown[] | undefined, t: unknown[] | undefined): [number, number] {
-    const a = was?.[0] as number[] | undefined, b = t?.[0] as number[] | undefined;
-    if (!was || !t || was[1] === t[1] && a?.[0] === b?.[0] && a?.[1] === b?.[1]) return NO_MOVE;
-    const p0 = translateAt(tr, p.tile, p.src, ax, ay, was), p1 = translateAt(tr, p.tile, p.src, ax, ay, t);
-    return [p1[0] - p0[0], p1[1] - p0[1]];
-}
+/** How far the translate `t` moves the label `p` whose anchor is at (ax, ay): see `translateAt`. */
+const moved = (tr: Transform, p: Placed, ax: number, ay: number, t: unknown[] | undefined) => t && translates(t[0]) ? translateAt(tr, p.tile, p.src, ax, ay, t) : NO_MOVE;
 /**
  * Moves the drawn copy `d` of the placed label `p` with the camera between placements: its anchor is now at (ax, ay)
  * and at the distance `depth` from the camera, and the map has turned by `turn` radians since the placement.
@@ -336,7 +331,9 @@ function moved(tr: Transform, p: Placed, ax: number, ay: number, was: unknown[] 
  * line again with `followLine` (in the lists of `F`), as MapLibre GL JS does in each frame (`updateLineLabels`). On a
  * tilted map a line on the screen does not turn by the turn of the map: a label turned by that turn left its line and
  * came back to it at the next placement, which made it see-saw while the map rotated (#3981).
- * `now` has the `text-translate` and the `icon-translate` of the layer in this frame, each with its anchor (see `moved`).
+ * `now` has the `text-translate` and the `icon-translate` of the layer in this frame, each with its anchor. Each moves what is
+ * drawn by its offset at the camera of this frame, also in a transition, as MapLibre GL JS applies them when it draws (#5662). The
+ * boxes for collisions keep the translate of the placement until the next one, as in MapLibre GL JS (#2478).
  * Returns whether the copy is turned.
  */
 export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: number, depth: number, turn: number, turned: boolean, now: (unknown[] | undefined)[] = [], F?: LineLists, view?: number): boolean {
@@ -348,9 +345,9 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
     // (Text that `text-translate` moved takes the perspective at its translated anchor, with the translate of this frame,
     // as at its placement (see `tdepth`): `td` and `pd` are its distances from the camera now and when placed.)
     let td = depth, pd = p.depth, tg = grow;
-    if (p.tdepth !== undefined) {
+    if (p.tdepth !== undefined || !p.follow && p.tt && now[0] && translates(now[0][0])) {
         const q = translatedTile(tr, p.tile, p.src, now[0] ?? p.tt!);
-        td = q ? tr.projectTile(p.tile, q[0], q[1], liftOf(tr, p.tile, p.src), AT)[2] : depth; pd = p.tdepth; tg = perspective(tr, td) / perspective(tr, pd);
+        td = q ? tr.projectTile(p.tile, q[0], q[1], liftOf(tr, p.tile, p.src), AT)[2] : depth; pd = p.tdepth ?? pd; tg = perspective(tr, td) / perspective(tr, pd);
     }
     const far = td > 0 ? pd / td : 1, k = p.fixedSize ? p.frame || p.ground ? far : 1
         : p.frame || p.ground ? flatGrow(tr, pd, td) : tg;
@@ -367,8 +364,8 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
     const rotate = !!(st || turn) && (!p.src.upright || (!p.shaped && !!p.icon && !p.src.icon!.upright));
     const sc = rotate ? Math.cos(st) : 1, ss = rotate ? Math.sin(st) : 0, gc = rotate ? Math.cos(turn) : 1, gs = rotate ? Math.sin(turn) : 0;
     const tc = sc * k, ts = ss * k;
-    const ox = p.x - p.ax, oy = p.y - p.ay;
-    const t = moved(tr, p, ax, ay, p.tt, now[0]);
+    // (The offset of the translate is not a part of the label, which turns and grows: it is taken off and added as it is now.)
+    const was = p.move ?? NO_MOVE, ox = p.x - p.ax - was[0], oy = p.y - p.ay - was[1], t = moved(tr, p, ax, ay, p.tt && (now[0] ?? p.tt));
     d.x = ax + ox * tc - oy * ts + t[0]; d.y = ay + ox * ts + oy * tc + t[1]; d.angle = p.angle + (rotate ? st : 0);
     const curve = p.curve, ground = p.ground, dc = d.curve, dg = d.ground, sh = p.shaped;
     // (Text that follows its line: its size and the shape of its glyphs as at a placement in this frame. Where the text
@@ -401,17 +398,19 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
         // (The icon's offset from the anchor grows as the icon does, which is not as its text does: see `fixedSize`.)
         // (An icon that `icon-translate` moved takes the perspective at its translated anchor, as text does above: `di` and
         // `pi` are its distances from the camera now and when placed.)
-        const ix = p.icon.x - p.ax, iy = p.icon.y - p.ay;
+        const iw = p.icon.tt ? p.icon.move ?? NO_MOVE : was, ix = p.icon.x - p.ax - iw[0], iy = p.icon.y - p.ay - iw[1];
         let di = depth, pi = p.depth, ir = grow;
         const by = now[1] ?? p.icon.tt;
-        if (p.icon.depth !== undefined && by) {
+        if (by && (p.icon.depth !== undefined || translates(by[0]))) {
             const q = translatedTile(tr, p.tile, p.src, by);
-            di = q ? tr.projectTile(p.tile, q[0], q[1], liftOf(tr, p.tile, p.src), AT)[2] : depth; pi = p.icon.depth; ir = perspective(tr, di) / perspective(tr, pi);
+            di = q ? tr.projectTile(p.tile, q[0], q[1], liftOf(tr, p.tile, p.src), AT)[2] : depth; pi = p.icon.depth ?? pi; ir = perspective(tr, di) / perspective(tr, pi);
         }
-        const ig = p.icon.fixedSize ? p.icon.frame ? (di > 0 ? pi / di : 1) : 1 : p.icon.frame ? flatGrow(tr, pi, di) : ir;
-        const m = p.icon.tt ? moved(tr, p, ax, ay, p.icon.tt, now[1]) : t;
+        // (An icon that is fitted to text on the ground grows as that text does, times its own perspective over that of the text: see `fk`.)
+        const ig = p.icon.fixedSize ? p.icon.frame ? (di > 0 ? pi / di : 1) : 1 : p.icon.frame ? flatGrow(tr, pi, di)
+            : p.frame && p.src.icon!.fit !== 'none' ? !p.icon.tt && p.src.icon!.flat ? far * flatSize(tr, di) / flatSize(tr, pi) : k * ir / tg : ir;
+        const m = p.icon.tt ? moved(tr, p, ax, ay, by) : t;
         // (An icon that moves with its text keeps its place in the text, and only its size has the perspective of its own anchor.)
-        const ik = (p.icon.depth ?? p.tdepth) !== undefined && !p.icon.tt ? k : ig;
+        const ik = !p.icon.tt && (di !== depth || td !== depth || pi !== pd) ? k : ig;
         d.icon.x = ax + (ix * sc - iy * ss) * ik + m[0]; d.icon.y = ay + (ix * ss + iy * sc) * ik + m[1]; d.icon.angle = p.icon.angle + (rotate ? st : 0);
         d.icon.w = p.icon.w * ig; d.icon.h = p.icon.h * ig;
         if (p.icon.frame && d.icon.frame && (rotate || turned)) turnFrame(p.icon.frame, d.icon.frame, gc, gs);
@@ -1331,7 +1330,7 @@ export function* placing(
                         // (Its boxes go into the grid after its icon is placed: as in MapLibre, an icon is not blocked by its own text.)
                         bentBoxes = l.ignore || twin ? NO_CIRCLES : curved.boxes;
                         const key = labelKey(L.id, l, it.id, true);
-                        bent = {x: ax + mx, y: ay + my, angle: 0, size: (curved.ground ? size / persp / persp : size) * fit, shaped, src: l, curve: curved.curve, glyphsUp: up || undefined, ground: curved.ground, second: curved.second, behind: behind || undefined, key, layer: L.id, tile: it.id, ax, ay, depth, line: lineAngle, follow: size / persp, opacity: 1, alpha, fixedSize: L.fixedSize || undefined, tt, boxes: twin ? twin.boxes : curved.boxes};
+                        bent = {x: ax + mx, y: ay + my, angle: 0, size: (curved.ground ? size / persp / persp : size) * fit, shaped, src: l, curve: curved.curve, glyphsUp: up || undefined, ground: curved.ground, second: curved.second, behind: behind || undefined, key, layer: L.id, tile: it.id, ax, ay, depth, line: lineAngle, follow: size / persp, opacity: 1, alpha, fixedSize: L.fixedSize || undefined, tt, move: tm, boxes: twin ? twin.boxes : curved.boxes};
                         // (No icon: the text is all. With an icon, the icon is found below, as for other text.)
                         if (!meta) { if (shaper.commit?.(shaped!) === false) continue; for (let i = 0; i < bentBoxes.length; i++) grid.insertBox(bentBoxes[i], !!l.overlap); if (paired && !twin) addTwin(twins, it, L, l, -1, bent.boxes, null); out.push(bent); continue; }
                     } else if (behind) continue;
@@ -1557,7 +1556,7 @@ export function* placing(
                         const follows = mid && !pinned;
                         // (At an anchor of `text-variable-anchor`, `icon-translate` moves the box of a fitted icon and not the drawn icon, which
                         // stays around its text with `text-translate`, as in MapLibre GL JS (`updateVariableAnchorsForBucket`, #5547).)
-                        icon = {x: follows ? bx - move[0] + tx - ax - fx : bx, y: follows ? by - move[1] + ty - ay - fy : by, w: spot.iw, h: spot.ih, angle, frame: iframe, merc, fixedSize: L.fixedSize, img: meta, custom: meta.custom, name: ic.name, gx, gy, tt: follows ? undefined : itt, depth: iq ? idep : undefined, opacity: ic.opacity, color: meta.sdf ? ic.color : undefined, k: S.isize / meta.pixelRatio};
+                        icon = {x: follows ? bx - move[0] + tx - ax - fx : bx, y: follows ? by - move[1] + ty - ay - fy : by, w: spot.iw, h: spot.ih, angle, frame: iframe, merc, fixedSize: L.fixedSize, img: meta, custom: meta.custom, name: ic.name, gx, gy, tt: follows ? undefined : itt, move: follows ? undefined : move, depth: iq ? idep : undefined, opacity: ic.opacity, color: meta.sdf ? ic.color : undefined, k: S.isize / meta.pixelRatio};
                     } else {
                         if (rejected && !twin) reject(box, 0, it.id, true);
                         // (A required icon that is not placed drops its text too, as in MapLibre.)
@@ -1594,7 +1593,7 @@ export function* placing(
                 // Features with the same text at the same position keep separate keys, in their order in the tile.
                 const same = keys.get(key) ?? 0;
                 keys.set(key, same + 1);
-                out.push({x: tx, y: ty, angle: textAngle, frame, size, shaped: textBox ? shaped : null, src: l, icon, key: same ? key + '#' + same : key, layer: L.id, tile: it.id, ax, ay, depth, tdepth: tq && textBox ? td : undefined, line: line ? lineAngle : undefined, east: !line && (textBox ? turns : ic && !ic.upright && !iflat) ? turns && !tq ? east : eastAngle(tr, it.id, l.x, l.y, lift) : undefined, opacity: 1, justify, alpha, anchor, fixedSize: fixed || undefined, tt: textBox ? tt : undefined, boxes: textBox ? [textBox] : undefined, iconBox: iconBox ?? undefined});
+                out.push({x: tx, y: ty, angle: textAngle, frame, size, shaped: textBox ? shaped : null, src: l, icon, key: same ? key + '#' + same : key, layer: L.id, tile: it.id, ax, ay, depth, tdepth: tq && textBox ? td : undefined, line: line ? lineAngle : undefined, east: !line && (textBox ? turns : ic && !ic.upright && !iflat) ? turns && !tq ? east : eastAngle(tr, it.id, l.x, l.y, lift) : undefined, opacity: 1, justify, alpha, anchor, fixedSize: fixed || undefined, tt: textBox ? tt : undefined, move: textBox ? m : undefined, boxes: textBox ? [textBox] : undefined, iconBox: iconBox ?? undefined});
             }
         }
         if (drawByY && out.length - first > 1) {

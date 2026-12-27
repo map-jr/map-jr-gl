@@ -15,12 +15,12 @@ const center: [number, number] = [(tx + 0.5) / n * 360 - 180, Math.atan(Math.sin
 const list = {'text-variable-anchor': ['left'], 'text-radial-offset': 1};
 
 /** The label with a fitted icon at the center of the map, and the center of its icon and of the box of the icon from the center of its text. */
-function place(layout: Record<string, unknown>, paint: Record<string, unknown> = {}, pitch = 0) {
+function place(layout: Record<string, unknown>, paint: Record<string, unknown> = {}, pitch = 0, bearing = 0) {
     const layer = compileLayer({id: 's', type: 'symbol', source: 'g', layout: {'text-field': 'Main Street', 'icon-image': 'a', 'icon-text-fit': 'both', ...layout}, paint} as any)!;
     const data = sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: 'symbol-placement' in layout ? {type: 'LineString', coordinates: [-0.008, 0.008].map(d => [center[0] + d, center[1]])} : {type: 'Point', coordinates: center}} as any), z, tx, ty);
     const tr = new Transform();
     tr.width = 800; tr.height = 600;
-    tr.set(center, z, 0, pitch);
+    tr.set(center, z, bearing, pitch);
     const [p] = placeLabels(tr, renderItems(tr, [id], () => ({labels: buildTile(data, z, [layer], false).labels})), [layer], new EstimateShaper(), new CollisionGrid(),
         () => ({x: 0, y: 0, width: 20, height: 20, pixelRatio: 1}) as any);
     assert.ok(p?.icon && p.iconBox, 'the label is placed with its icon');
@@ -123,6 +123,26 @@ test('on a tilted map, upright text on a line that text-translate moves has the 
         const upright = {...layout, 'symbol-placement': 'line-center', 'text-rotation-alignment': 'viewport'}, paint = {'text-translate': [40, -200]}, {p} = place(upright, paint, 60), {p: point} = place(layout, paint, 60);
         assert.ok(p.size < place(upright, {}, 60).p.size * 0.97, `the text is smaller: ${p.size}`);
         near(p.size, point.size, 'the size, as at a point'); near(p.x, point.x, 'the text, x'); near(p.y, point.y, 'the text, y');
+    }
+});
+
+test('a label that a translate moves stays at its place while the camera moves (#5662)', () => {
+    const paint = {'text-translate': [40, 60], 'icon-translate': [20, -200]}, line = {'symbol-placement': 'line-center'}, now = (anchor: string) => [[paint['text-translate'], anchor], [paint['icon-translate'], anchor]];
+    for (const anchor of ['map', 'viewport']) for (const layout of [{'text-anchor': 'left'}, list, {'text-anchor': 'left', 'icon-text-fit': 'none'}, line, {...line, 'icon-text-fit': 'none'}]) for (const [bearing, pitch] of [[0, 50], [20, 60]]) {
+        const what = `${anchor}, ${JSON.stringify(layout)}, bearing ${bearing}, pitch ${pitch}`, moving = {...paint, 'text-translate-anchor': anchor, 'icon-translate-anchor': anchor};
+        const {p} = place(layout, moving, 60), {tr, p: next} = place(layout, moving, pitch, bearing), d = {...p, icon: {...p.icon!}}, [ax, ay, depth] = tr.projectTile(id, p.src.x, p.src.y);
+        moveLabel(tr, p, d, ax, ay, depth, -bearing * Math.PI / 180, false, now(anchor));
+        for (const k of ['x', 'y'] as const) { near(d[k], next[k], `${what}: the text, ${k}`); near(d.icon[k], next.icon![k], `${what}: the icon, ${k}`); }
+    }
+});
+
+test('a translate that is set on a tilted map gives the label the size of its translated anchor before the next placement (#5662)', () => {
+    const paint = {'text-translate': [40, 60], 'icon-translate': [20, -200]}, ground = {...list, 'text-pitch-alignment': 'map'};
+    for (const layout of [{'text-anchor': 'left'}, list, {'symbol-placement': 'line-center'}, {'text-anchor': 'left', 'icon-text-fit': 'none'}, ground]) {
+        const what = JSON.stringify(layout), {p, tr} = place(layout, {}, 60), {p: next} = place(layout, paint, 60), d = {...p, icon: {...p.icon!}};
+        moveLabel(tr, p, d, p.ax, p.ay, p.depth, 0, false, [[paint['text-translate'], 'map'], [paint['icon-translate'], 'map']]);
+        near(d.icon.w, next.icon!.w, `${what}: the width of the icon`);
+        if (layout !== ground) { near(d.icon.x, next.icon!.x, `${what}: the icon, x`); near(d.icon.y, next.icon!.y, `${what}: the icon, y`); near(d.icon.h, next.icon!.h, `${what}: the height of the icon`); near(d.size, next.size, `${what}: the size of the text`); }
     }
 });
 
