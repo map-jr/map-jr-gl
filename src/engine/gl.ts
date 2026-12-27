@@ -1,6 +1,6 @@
 import {EXTENT, MERCATOR, clamp, tileOrder, type Proj, type TileID} from '../geo/geo.ts';
 import {type EngineTransform as Transform} from '../geo/engine-transform.ts';
-import {withFilter, mapTranslate, type CompiledLayer} from '../style/style.ts';
+import {ambientOf, withFilter, mapTranslate, type CompiledLayer} from '../style/style.ts';
 import {compileProp, colorT as colorFactors, IMAGE_OR, paintT, sizeT, type Feature, type Prop} from '../style/expr.ts';
 import type {Sky} from '../style/resolve.ts';
 import {LOSE_CONTEXT} from './gl-names.ts';
@@ -2110,7 +2110,7 @@ export class GLRenderer {
                         this.set(u.u_lightColor, lc[0], lc[1], lc[2]);
                         // Without ambient-color and ambient-intensity, the color of the light and 1 - intensity stand in, and a
                         // face keeps a lower bound of its color, as in MapLibre GL JS.
-                        const strength = light.intensity.eval(zoom) as number, ac = light.ambientColor?.eval(zoom) as number[] | undefined, ai = light.ambientIntensity?.eval(zoom) as number;
+                        const strength = light.intensity.eval(zoom) as number, ac = ambientOf(light, zoom, lc), ai = light.ambientIntensity?.eval(zoom) as number;
                         const amb = ai >= 0 ? ai : 1 - strength, ambient = (i: number) => (ac ? ac[i] * ac[3] : lc[i]) * amb, low = (i: number) => ac || ai >= 0 ? 0 : 0.3 * (1 - lc[i]);
                         this.set(u.u_lightAmbient, ambient(0), ambient(1), ambient(2));
                         this.set(u.u_lightMin, low(0), low(1), low(2));
