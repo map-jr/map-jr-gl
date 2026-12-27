@@ -2657,13 +2657,13 @@ The map could not copy data to its workers (<message>). Pass plain objects (toRa
 `Production build`
 
 ```text
-[map-jr-gl] E2242 https://map-jr.org/e/2242 method=… image=… width=… height=… newWidth=… newHeight=…
+[map-jr-gl] E2242 https://map-jr.org/e/2242 image=… width=… height=… newWidth=… newHeight=…
 ```
 
 `Development build`
 
 ```text
-<method>("<image name>"): the image is <width>×<height>, but the new one is <newWidth>×<newHeight>. Pass an image of the same size, or call removeImage() and then addImage().
+updateImage("<image name>"): the image is <width>×<height>, but the new one is <newWidth>×<newHeight>. Pass an image of the same size, or call removeImage() and then addImage().
 ```
 
 ## E10042

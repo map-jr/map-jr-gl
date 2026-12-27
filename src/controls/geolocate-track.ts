@@ -1,19 +1,11 @@
-// `trackUserLocation` of GeolocateControl, loaded on demand the first time tracking turns on (see controls-more.ts),
-// so that a map without tracking does not load it. It follows MapLibre GL JS 6.17.
+// What GeolocateControl does with a position, and its `trackUserLocation`, loaded on demand at the first click (see
+// controls-more.ts), so that a map does not load it for a button that nobody presses. It follows MapLibre GL JS 6.17.
 import type {Map} from '../page/map.ts';
 import {cls, toggleClass} from './controls.ts';
+import type {GeolocateControl, GeolocateOptions} from './controls-more.ts';
 
 /** `ONCE` and `ONCE_ERROR`: the control has no `trackUserLocation`, and the position of the last click shows. */
 type WatchState = 'OFF' | 'ONCE' | 'ONCE_ERROR' | 'WAITING_ACTIVE' | 'ACTIVE_LOCK' | 'ACTIVE_ERROR' | 'BACKGROUND' | 'BACKGROUND_ERROR';
-/** What the tracker needs from the control. */
-export interface TrackHost {
-    fire(type: string): unknown;
-    /** Checks `maxBounds` and fires `outofmaxbounds`, or `geolocate`. Returns false when the position is outside `maxBounds`. */
-    found(p: GeolocationPosition): boolean;
-    failed(err: {code: number; message: string}): void;
-    follow(p: GeolocationPosition): void;
-}
-
 // In a map of the main API (#4364), the position is a point of a live source (see animate.ts, #1870), which glides to
 // each new position in GLIDE ms, and the center of the camera follows that point while tracking is locked on it.
 const ID = 'map-jr-geolocate', GLIDE = 1000;
@@ -26,8 +18,46 @@ const LAYERS = [
     {id: ID + '-dot', paint: {'circle-radius': 7.5, 'circle-color': ['case', ['>', ['get', 'stale'], 0.5], '#aaa', '#1da1f2'], 'circle-stroke-width': 2, 'circle-stroke-color': '#fff', 'circle-pitch-scale': 'viewport'}},
 ];
 
-/** Returns `click()` (one step of the button), `once()` (the position of a control without `trackUserLocation`) and `remove()`. `live`: the map is one of the main API (see above). */
-export function tracker(host: TrackHost, map: Map, b: HTMLButtonElement, positionOptions: PositionOptions | undefined, showDot: boolean, showCircle: boolean, live: boolean) {
+/**
+ * Returns `click()` (one step of the button), `once()` and `failed()` (the position of a control without `trackUserLocation`, and
+ * the error in place of it) and `remove()`. `added` says whether the control is still on `map`.
+ */
+export function tracker(host: GeolocateControl, added: () => boolean, map: Map, b: HTMLButtonElement, o: GeolocateOptions) {
+    // Whether the map is one of the main API, whose container has the class `map-jr-glass` of host.ts: the control then draws the position as a live point (see above).
+    const live = map.getContainer().classList.contains('map-jr-glass'), showDot = o.showUserLocation !== false, showCircle = o.showAccuracyCircle !== false;
+    /** Checks `maxBounds` and fires `outofmaxbounds`, or `geolocate`. Returns false when the position is outside `maxBounds`. */
+    const found = (p: GeolocationPosition, move?: boolean) => {
+        if (!added()) return false;
+        const {longitude: x, latitude: y} = p.coords, m = map.getMaxBounds();
+        if (m && (x < m.getWest() || x > m.getEast() || y < m.getSouth() || y > m.getNorth())) { host.fire('outofmaxbounds', {coords: p.coords, timestamp: p.timestamp}); return false; }
+        if (move) moveTo(p);
+        host.fire('geolocate', {coords: p.coords, timestamp: p.timestamp});
+        map.fire('geolocate', {coords: p.coords});
+        return true;
+    };
+    const failed = (err: {code: number; message: string}) => {
+        if (!added()) return;
+        host.fire('error', {code: err.code, message: err.message});
+        // (`onError` of the main API gets it. MapLibre GL JS fires it on the control only, #5456. A browser can leave the message empty.)
+        if (!live) return;
+        const error = err.message ? new Error(err.message) : new Error(`[map-jr-gl] E95321 geolocate(): the browser gave no position (code ${err.code}). Check that the location service of the device is on, and try again.`);
+        map.fire('error', {error: Object.assign(error, {cause: err})});
+    };
+    const moveTo = (p: GeolocationPosition) => {
+        const {longitude: x, latitude: y, accuracy} = p.coords;
+        // As in MapLibre GL JS, the events of the move carry `geolocateSource`, so that the tracker does not take this move for the user's (`movestart` of the compat entry fires inside the call).
+        const data = {geolocateSource: true}, m = map as unknown as {easeTo(o: object, d: object): void, flyTo(o: object, d: object): void, fitBounds(b: object, o: object, d: object): void};
+        if (o.zoom !== undefined) { m.easeTo({duration: 1200, center: [x, y], zoom: Math.max(map.getZoom(), o.zoom)}, data); return; }
+        // As in MapLibre GL JS: with zoomToUserAccuracy false, keep the zoom and fly (or ease when linear) with fitBoundsOptions.
+        if (o.zoomToUserAccuracy === false) {
+            const {linear, maxZoom: _, ...f} = o.fitBoundsOptions ?? {}, c = {...f, center: [x, y] as [number, number], bearing: map.getBearing(), zoom: map.getZoom()};
+            if (linear) m.easeTo(c, data); else m.flyTo(c, data);
+            return;
+        }
+        // As in MapLibre GL JS: fit the accuracy circle (meters); a given fitBoundsOptions replaces the default as a whole.
+        const r = (accuracy || 0) / 111320, rx = r / Math.max(Math.cos(y * Math.PI / 180), 1e-6);
+        m.fitBounds([x - rx, y - r, x + rx, y + r], {bearing: map.getBearing(), ...(o.fitBoundsOptions ?? {maxZoom: 15})}, data);
+    };
     let state: WatchState = 'OFF', watch: number | undefined, last: GeolocationPosition | undefined, own = false, dot: HTMLElement | undefined, circle: HTMLElement | undefined, shown = false, following = false;
     const layers = live && showDot ? LAYERS.slice(showCircle ? 0 : 1) : [];
     // (A new style has none of the layers: they are added again.)
@@ -77,15 +107,15 @@ export function tracker(host: TrackHost, map: Map, b: HTMLButtonElement, positio
         place();
     };
     // `own` is set after easeTo, so that the end of an earlier move that easeTo stops does not clear it.
-    // In the main API the camera then follows the live point: the move of `follow` comes first, and the engine follows the
+    // In the main API the camera then follows the live point: the move of `moveTo` comes first, and the engine follows the
     // point once that move ends (see `followLive` in animate.ts).
-    const follow = (p: GeolocationPosition) => { host.follow(p); own = true; if (live) { following = true; map._follow({source: ID, id: 1}); } };
+    const follow = (p: GeolocationPosition) => { moveTo(p); own = true; if (live) { following = true; map._follow({source: ID, id: 1}); } };
     const stop = () => { if (watch !== undefined) navigator.geolocation.clearWatch(watch); watch = undefined; set('OFF'); };
     const bg = () => state.startsWith('BACKGROUND');
     const onPosition = (p: GeolocationPosition) => {
         if (state === 'OFF') return;
         last = p;
-        if (!host.found(p)) set(bg() ? 'BACKGROUND_ERROR' : 'ACTIVE_ERROR');
+        if (!found(p)) set(bg() ? 'BACKGROUND_ERROR' : 'ACTIVE_ERROR');
         else if (state === 'BACKGROUND_ERROR') set('BACKGROUND');
         else if (state === 'BACKGROUND' || following) place();
         else { set('ACTIVE_LOCK'); follow(p); }
@@ -94,7 +124,7 @@ export function tracker(host: TrackHost, map: Map, b: HTMLButtonElement, positio
         // As in MapLibre GL JS, a refused permission turns tracking off and disables the button.
         if (err.code === 1) { stop(); b.disabled = true; }
         else if (state !== 'OFF') set(bg() ? 'BACKGROUND_ERROR' : 'ACTIVE_ERROR');
-        host.failed(err);
+        failed(err);
     };
     // A move that the control did not start (a drag, the wheel, a call of the application) ends the lock, as in MapLibre GL JS.
     const onUserMove = () => {
@@ -110,18 +140,25 @@ export function tracker(host: TrackHost, map: Map, b: HTMLButtonElement, positio
     const onFollowEnd = (e: object) => { if (following && (e as {follow?: {source: string}}).follow?.source === ID) { following = false; onUserMove(); } };
     map.on('movestart', onMoveStart); map.on('dragstart', onUserMove); map.on('moveend', onMoveEnd);
     if (live) { map.on('styledata', onStyle); map.on('_followend', onFollowEnd); } else map.on('move', place);
+    // (As in MapLibre GL JS, the compat entry shows the dot and the circle at the position of a control without
+    // `trackUserLocation` too, #5446. `geolocate()` of the main API shows them while it tracks the position.)
+    const show = (s: WatchState) => { state = s; if (!live) place(); };
     return {
-        /** Shows the dot and the circle at `p`, or hides them with `null`. Without `p`, the request failed: a dot that shows is out of date. */
-        once(p?: GeolocationPosition | null) {
-            if (p !== undefined) last = p ?? undefined;
-            state = p === undefined ? 'ONCE_ERROR' : 'ONCE';
-            place();
+        /** Moves the map to `p` and shows it. A position outside `maxBounds` hides the dot and the circle. */
+        once(p: GeolocationPosition) {
+            last = found(p, true) ? p : undefined;
+            show('ONCE');
+        },
+        /** The request failed: a dot that shows is out of date. */
+        failed(err: GeolocationPositionError) {
+            if (err.code !== 1) show('ONCE_ERROR');
+            failed(err);
         },
         click() {
             switch (state) {
                 case 'OFF':
                     set('WAITING_ACTIVE'); host.fire('trackuserlocationstart');
-                    watch = navigator.geolocation.watchPosition(onPosition, onError, positionOptions);
+                    watch = navigator.geolocation.watchPosition(onPosition, onError, o.positionOptions);
                     break;
                 case 'BACKGROUND': case 'BACKGROUND_ERROR':
                     if (state === 'BACKGROUND' && last) { set('ACTIVE_LOCK'); follow(last); } else set('ACTIVE_ERROR');

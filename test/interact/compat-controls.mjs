@@ -118,8 +118,9 @@ export default async function compatControls({page, mode}) {
             m.on('error', () => onMap.push('error'));
             const step = f => new Promise(r => { answer = (ok, fail) => { f(ok, fail); setTimeout(r, 0); }; });
             let s = step(ok => ok({coords: {longitude: 10, latitude: 20}, timestamp: 1}));
-            const triggered = gc.trigger();
-            await s;
+            // (The code that takes the position loads at the first click, #2861.)
+            const first = new Promise(r => gc.once('geolocate', r)), triggered = gc.trigger();
+            await s; await first;
             s = step((ok, fail) => fail({code: 1, message: 'denied'}));
             gc.trigger(); await s;
             m.setMaxBounds([[-5, -5], [5, 5]]);

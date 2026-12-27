@@ -92,10 +92,10 @@ function dragCompass(map: Map, b: HTMLButtonElement, pitch: boolean) {
 
 /** Zoom buttons and a compass that shows the map's rotation and resets it when clicked. Dragging the compass rotates the map. */
 export class NavigationControl implements Control {
-    private el?: HTMLElement;
+    declare private el?: HTMLElement;
     private update = () => {};
-    private pitch: boolean;
-    private roll: boolean;
+    declare private pitch: boolean;
+    declare private roll: boolean;
     /**
      * With `visualizePitch: true`, the compass shows the pitch, dragging it also pitches the map, and a click resets the pitch and the roll, as in MapLibre GL JS (default false).
      * With `visualizeRoll: true` (the default, as in MapLibre GL JS), the compass also turns with the roll.
@@ -157,14 +157,14 @@ export type ScaleUnit = 'metric' | 'imperial' | 'nautical';
 
 /** A bar showing a round distance at the map's current scale, in `'metric'` (m, km), `'imperial'` (ft, mi) or `'nautical'` (nm) units. */
 export class ScaleControl implements Control {
-    private el?: HTMLElement;
+    declare private el?: HTMLElement;
     private update = () => {};
     /**
      * With the style sheet of MapLibre GL JS, which can load later, the scale has the line height of the map, as there (#5564). Without
      * it, the scale keeps its own (the owner's decision on #5455). Only that style sheet sets `clear`.
      */
     private lines = () => { const {el} = this; el?.classList.toggle('map-jr-scale-inherit', getComputedStyle(el).clear === 'both'); };
-    private unit: ScaleUnit;
+    declare private unit: ScaleUnit;
     constructor(private options: {maxWidth?: number; unit?: ScaleUnit} = {}) { this.unit = options.unit ?? 'metric'; }
     getDefaultPosition(): ControlPosition { return 'bottom-left'; }
     /** Changes the unit of the bar, as `setUnit` of MapLibre GL JS does. */
@@ -212,11 +212,11 @@ export class ScaleControl implements Control {
  * the window, as the "pseudo fullscreen" of MapLibre GL JS does.
  */
 export class FullscreenControl implements Control {
-    private el?: HTMLElement;
-    private pseudo: boolean;
+    declare private el?: HTMLElement;
+    declare private pseudo: boolean;
     private full = false;
     private restoreGestures = false;
-    private container?: HTMLElement;
+    declare private container?: HTMLElement;
     /** `container` is the element that goes fullscreen (default: the map's container), as in MapLibre GL JS. */
     constructor(options: {container?: HTMLElement; pseudo?: boolean} = {}) {
         this.container = options.container;
@@ -268,7 +268,7 @@ export class FullscreenControl implements Control {
 
 /** A button that turns 3D terrain on and off. The options are those of `setTerrain`, as in MapLibre. */
 export class TerrainControl implements Control {
-    private el?: HTMLElement;
+    declare private el?: HTMLElement;
     constructor(public options: {source: string; exaggeration?: number}) {}
     onAdd(map: Map) {
         const el = this.el = group(map);
@@ -291,9 +291,9 @@ export class TerrainControl implements Control {
  * `globe`.
  */
 export class GlobeControl implements Control {
-    private el?: HTMLElement;
-    private map?: Map;
-    private b?: HTMLButtonElement;
+    declare private el?: HTMLElement;
+    declare private map?: Map;
+    declare private b?: HTMLButtonElement;
     onAdd(map: Map) {
         const el = this.el = group(map);
         this.map = map;
@@ -329,7 +329,7 @@ export class GlobeControl implements Control {
  * `compact` has no effect and writes one warning.
  */
 export class LogoControl implements Control {
-    private el?: HTMLElement;
+    declare private el?: HTMLElement;
     constructor(public options: {compact?: boolean} = {}) {
         if (__DEV__ && options.compact !== undefined) noEffect('LogoControl', 'compact', ' This library has no logo. Remove the option.');
     }
@@ -338,8 +338,8 @@ export class LogoControl implements Control {
     getDefaultPosition(): ControlPosition { return 'bottom-left'; }
 }
 
-/** Whether `map` is one of the main API, whose container has the class `map-jr-glass` of host.ts: the control then draws the position as a live point (#4364). */
-const isMain = (map: Map) => map.getContainer().classList.contains('map-jr-glass');
+/** The options of `GeolocateControl`. */
+export type GeolocateOptions = {zoom?: number; positionOptions?: PositionOptions; trackUserLocation?: boolean; showUserLocation?: boolean; showAccuracyCircle?: boolean; zoomToUserAccuracy?: boolean; fitBoundsOptions?: Parameters<Map['fitBounds']>[1] & Record<string, unknown>};
 /**
  * Moves the map to the user's position (after the browser's permission prompt). It fires `geolocate`, `error` or
  * `outofmaxbounds` on itself, as MapLibre GL JS does, `geolocate` also on the map, and `error` also on a map of the main API.
@@ -352,18 +352,18 @@ const isMain = (map: Map) => map.getContainer().classList.contains('map-jr-glass
  * the current zoom and latitude, as MapLibre GL JS draws it (the element has the class
  * `map-jr-user-location-accuracy-circle`). As in MapLibre GL JS, the circle is never shown when `showUserLocation` is
  * `false`. With `zoom`, the map zooms in to it. Without it, the map fits the accuracy circle with `fitBounds`
- * and `fitBoundsOptions` (default `{maxZoom: 15}`, replaced as a whole when given), as MapLibre GL JS does. With `zoomToUserAccuracy: false` (default `true`), the map keeps its zoom and moves to the position with `flyTo`, or with `easeTo` when `fitBoundsOptions.linear` is set, and the other `fitBoundsOptions` such as `duration` and `padding`. The code of tracking (geolocate-track.ts) loads on demand at the first click, so the first step of tracking happens once that file has loaded.
+ * and `fitBoundsOptions` (default `{maxZoom: 15}`, replaced as a whole when given), as MapLibre GL JS does. With `zoomToUserAccuracy: false` (default `true`), the map keeps its zoom and moves to the position with `flyTo`, or with `easeTo` when `fitBoundsOptions.linear` is set, and the other `fitBoundsOptions` such as `duration` and `padding`. The code that shows and follows a position (geolocate-track.ts) loads on demand at the first click, so the first step of tracking happens once that file has loaded.
  *
  * In a map of the main API (`geolocate()` of `@map-jr/map-jr-gl/controls`), the dot and the accuracy circle are a point of
  * a live source in the canvas that glides to each new position, and the camera follows that point while tracking is
  * locked (#4364). The elements above are those of the compat entry.
  */
 export class GeolocateControl extends Evented implements Control {
-    private el?: HTMLElement;
-    private map?: Map;
-    private b?: HTMLButtonElement;
-    private t?: Promise<{click(): void; once(p?: GeolocationPosition | null): void; remove(): void}>;
-    constructor(private options: {zoom?: number; positionOptions?: PositionOptions; trackUserLocation?: boolean; showUserLocation?: boolean; showAccuracyCircle?: boolean; zoomToUserAccuracy?: boolean; fitBoundsOptions?: Parameters<Map['fitBounds']>[1] & Record<string, unknown>} = {}) {
+    declare private el?: HTMLElement;
+    declare private map?: Map;
+    declare private b?: HTMLButtonElement;
+    declare private t?: Promise<ReturnType<typeof import('./geolocate-track.ts').tracker>>;
+    constructor(private options: GeolocateOptions = {}) {
         super();
     }
     onAdd(map: Map) {
@@ -381,54 +381,16 @@ export class GeolocateControl extends Evented implements Control {
     trigger() {
         const map = this.map, b = this.b, o = this.options;
         if (!map || !b || !('geolocation' in navigator)) return false;
-        const live = isMain(map), track = (run: (t: Awaited<NonNullable<typeof this.t>>) => void) => {
-            const host = {
-                fire: (type: string) => this.fire(type),
-                found: (p: GeolocationPosition) => this.found(map, p, false),
-                failed: (e: {code: number; message: string}) => this.failed(map, e),
-                follow: (p: GeolocationPosition) => this.follow(map, p),
-            };
-            (this.t ??= import('./geolocate-track.ts').then(m => m.tracker(host, map, b, o.positionOptions, o.showUserLocation !== false, o.showAccuracyCircle !== false, live)))
+        const track = (run: (t: Awaited<NonNullable<typeof this.t>>) => void) => {
+            (this.t ??= import('./geolocate-track.ts').then(m => m.tracker(this, () => this.map === map, map, b, o)))
                 .then(t => { if (this.map === map) run(t); }, e => console.error('[map-jr-gl] E10042 GeolocateControl: the code of the control could not be loaded. Check that the files of the library are served.', e));
         };
         if (o.trackUserLocation) { track(t => t.click()); return true; }
-        // (As in MapLibre GL JS, the compat entry shows the dot and the circle at this position too, #5446. `geolocate()` of the main API shows them while it tracks the position.)
-        const show = (p?: GeolocationPosition | null) => { if (!live && o.showUserLocation !== false && (p || this.t)) track(t => t.once(p)); };
+        // (The code loads while the browser looks for the position, or asks the user.)
+        track(() => {});
         b.disabled = true;
-        navigator.geolocation.getCurrentPosition(p => { b.disabled = false; show(this.found(map, p, true) ? p : null); }, e => { b.disabled = false; if (e.code !== 1) show(); this.failed(map, e); }, o.positionOptions);
+        navigator.geolocation.getCurrentPosition(p => { b.disabled = false; track(t => t.once(p)); }, e => { b.disabled = false; track(t => t.failed(e)); }, o.positionOptions);
         return true;
-    }
-    private found(map: Map, p: GeolocationPosition, move: boolean) {
-        if (this.map !== map) return false;
-        const {longitude: x, latitude: y} = p.coords, m = map.getMaxBounds();
-        if (m && (x < m.getWest() || x > m.getEast() || y < m.getSouth() || y > m.getNorth())) { this.fire('outofmaxbounds', {coords: p.coords, timestamp: p.timestamp}); return false; }
-        if (move) this.follow(map, p);
-        this.fire('geolocate', {coords: p.coords, timestamp: p.timestamp});
-        map.fire('geolocate', {coords: p.coords});
-        return true;
-    }
-    private failed(map: Map, err: {code: number; message: string}) {
-        if (this.map !== map) return;
-        this.fire('error', {code: err.code, message: err.message});
-        // (`onError` of the main API gets it. MapLibre GL JS fires it on the control only, #5456. A browser can leave the message empty.)
-        if (!isMain(map)) return;
-        const error = err.message ? new Error(err.message) : new Error(`[map-jr-gl] E95321 geolocate(): the browser gave no position (code ${err.code}). Check that the location service of the device is on, and try again.`);
-        map.fire('error', {error: Object.assign(error, {cause: err})});
-    }
-    private follow(map: Map, p: GeolocationPosition) {
-        const {longitude: x, latitude: y, accuracy} = p.coords, o = this.options;
-        // As in MapLibre GL JS, the events of the move carry `geolocateSource`, so that the tracker does not take this move for the user's (`movestart` of the compat entry fires inside the call).
-        const data = {geolocateSource: true}, m = map as unknown as {easeTo(o: object, d: object): void, flyTo(o: object, d: object): void, fitBounds(b: object, o: object, d: object): void};
-        if (o.zoom !== undefined) { m.easeTo({duration: 1200, center: [x, y], zoom: Math.max(map.getZoom(), o.zoom)}, data); return; }
-        // As in MapLibre GL JS: with zoomToUserAccuracy false, keep the zoom and fly (or ease when linear) with fitBoundsOptions.
-        if (o.zoomToUserAccuracy === false) {
-            const {linear, maxZoom: _, ...f} = o.fitBoundsOptions ?? {}, c = {...f, center: [x, y] as [number, number], bearing: map.getBearing(), zoom: map.getZoom()};
-            if (linear) m.easeTo(c, data); else m.flyTo(c, data);
-            return;
-        }
-        // As in MapLibre GL JS: fit the accuracy circle (meters); a given fitBoundsOptions replaces the default as a whole.
-        const r = (accuracy || 0) / 111320, rx = r / Math.max(Math.cos(y * Math.PI / 180), 1e-6);
-        m.fitBounds([x - rx, y - r, x + rx, y + r], {bearing: map.getBearing(), ...(o.fitBoundsOptions ?? {maxZoom: 15})}, data);
     }
     onRemove() {
         this.t?.then(t => t.remove(), () => {});
