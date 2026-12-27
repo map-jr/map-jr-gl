@@ -14092,13 +14092,15 @@ for (const method of ['easeTo', 'flyTo']) {
     await page?.close();
 }
 // The coarse tiles of the path of a flight (#3936). `moveTo` with `fly` from zoom 13 to 0.3 degrees east in 20 s, whose
-// top is set by `minZoom`. The view stays above zoom 12 in the first 500 ms, so its own tiles and their overview are of
-// zoom 9 and more there. (1) With `minZoom` 7 the flight zooms out by 6 levels: tiles of zoom 7 and less are requested
-// at its start, at most 20. (2) With `minZoom` 9.5 it zooms out by 3.5 levels: nothing of zoom 8 and less is requested.
+// top is set by `minZoom`. For (1) and (2), a jump to zoom 13 in the same task ends the flight before its first frame, so
+// the view asks for no tile of a lower zoom, however slow the runner is, and a tile of a low zoom is one of the path, which
+// the flight requests at its start (#5659). (1) With `minZoom` 7 the flight zooms out by 6 levels: tiles of zoom 7 and less
+// are requested, at most 20. (2) With `minZoom` 9.5 it zooms out by 3.5 levels: nothing of zoom 8 and less is requested.
 // (3) `preload` of `moveTo` holds a flight until the coarse tiles (held back here) have arrived, (4) at most that long, and
 // (5) a newer `moveTo` ends the wait. (6) `preload: true` waits up to 1000 ms (#4114).
 const flightPage = async (late = 0) => {
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
+    if (process.env.CPU_THROTTLE) await (await page.context().newCDPSession(page)).send('Emulation.setCPUThrottlingRate', {rate: Number(process.env.CPU_THROTTLE)});
     const asked = [], released = [];
     await page.goto(`${origin}/bench`);
     await page.route(/\/tiles\/\d+\/\d+\/\d+\.pbf/, async route => {
@@ -14124,13 +14126,16 @@ for (const [minZoom, path] of [[7, true], [9.5, false]]) {
     try {
         const p = await flightPage(); page = p.page;
         const before = p.asked.length;
-        await page.evaluate(([east, lat, minZoom]) => window.host.moveTo({center: [east, lat], zoom: 13, duration: 20000, fly: {minZoom}}), [east, from[1], minZoom]);
-        await page.waitForTimeout(500);
-        const zoom = await page.evaluate(() => window.host.state.get().view.zoom);
+        await page.evaluate(([east, lat, minZoom]) => {
+            window.host.moveTo({center: [east, lat], zoom: 13, duration: 20000, fly: {minZoom}});
+            window.host.moveTo({zoom: 13});
+        }, [east, from[1], minZoom]);
+        // (Until no tile has been requested for 1 s, so that a slow runner has sent each request of the start.)
+        const start = Date.now();
+        while (Date.now() - Math.max(start, p.asked.at(-1)?.[3] ?? 0) < 1000 && Date.now() - start < 30000) await page.waitForTimeout(100);
         const coarse = p.asked.slice(before).filter(([z]) => z <= (path ? 7 : 8));
-        await page.evaluate(() => window.host.moveTo({zoom: 13}));
         check(path ? 'flight path: a flight that zooms out by 6 levels requests at most 20 coarse tiles of its path at its start (#3936)' : 'flight path: a flight that zooms out by 3.5 levels requests no coarse tiles of its path (#3936)',
-            zoom > 12 && (path ? coarse.length > 0 && coarse.length <= 20 : coarse.length === 0), JSON.stringify({zoom, coarse: coarse.length}));
+            path ? coarse.length > 0 && coarse.length <= 20 : coarse.length === 0, JSON.stringify({coarse: coarse.length}));
     } catch (e) { check(`flight path (minZoom ${minZoom}): the test run was completed`, false, String(e.message).split('\n')[0]); }
     await page?.close();
 }
