@@ -587,8 +587,10 @@ for (const renderer of renderers) {
             && Math.abs(started[200].degrees / started[300].degrees - 2 / 3) < 0.01, JSON.stringify(started));
         // raster-fade-duration in the main entry: a raster layer that gives none shows its tiles at once (the compat entry
         // fades them in over 300 ms, as MapLibre GL JS does), and a style that sets it fades them in (#1694). The check
-        // counts the frames from the answer of the held tile to `idle`: a tile that shows at once takes a few (5 on 2026-11-24), and
-        // a fade draws a frame for each step. (A time to `idle` alone says little on the worker renderer, where a loaded
+        // counts the frames from the answer of the held tile to `idle`: a tile that shows at once takes a few, and a fade draws a
+        // frame for each step. A fast system also draws more frames without a fade (14 in Linux WebKit, where the fade of 1500 ms
+        // took 95), so the limit is a fifth of the frames of the fade of this run, and at least 10 (#5270). A fade of 300 ms, the
+        // one of the compat entry, takes more than that fifth. (A time to `idle` alone says little on the worker renderer, where a loaded
         // CI runner needs more than a second also without a fade.) A tile at the edge of the view fades in over nothing.
         const fades = await page.evaluate(async renderer => {
             const t = window.t, out = {};
@@ -615,14 +617,16 @@ for (const renderer of renderers) {
             return out;
         }, renderer).catch(e => ({error: String(e)}));
         check(`[${renderer}] raster-fade-duration: in the main entry a raster layer that gives none shows a tile at once, and one that sets it fades the tile in (#1694)`,
-            fades.none?.frames <= 10 && fades[1500]?.frames >= 20 && fades[1500].ms >= 1400, JSON.stringify(fades));
+            fades.none?.frames <= Math.max(10, fades[1500]?.frames / 5) && fades[1500]?.frames >= 20 && fades[1500].ms >= 1400, JSON.stringify(fades));
         // #3535: as in MapLibre GL JS, the fade of raster tiles belongs to the source. A raster layer of the first style fades
         // its tiles in; a source that an update adds in `sources` has no fade, so the tiles of its layer show at once (the
         // first tiles, and the tiles of the next zoom level); an update that changes the raster-fade-duration of the layer
         // gives the source that fade. The tiles of zoom 2 (the first tiles) are red, deeper tiles green, and the tiles above them black. With the main
         // renderer, the middle of the map is read with readPixels in each `render` event, and a frame whose red or green is
         // between 10 and 245 is a frame of a fade. The worker renderer has no drawing buffer on the page, so its frames from
-        // the change to `idle` are counted: a few without a fade, one for each step of a fade of 3 s.
+        // the change to `idle` are counted: a few without a fade, one for each step of a fade of 3 s. A fast system also draws more
+        // frames without a fade (18 in Windows WebKit, where a fade took 887 or more), so the limit without one is a fifth of the
+        // fewest frames of a fade in this run, and at least 15 (#5270).
         // (`loadingGrid` is off: its gray lines on a tile that has not arrived would read as a frame of a fade, #3945.)
         await page.route(/\/t3535h\//, route => route.fulfill({contentType: 'image/png', body: solidPNG(256, [[0, 0, 0], [0, 0, 0], [255, 0, 0]][+route.request().url().split('/t3535h/')[1].split('/')[0]] ?? [0, 255, 0])}));
         const added3535 = {};
@@ -656,9 +660,10 @@ for (const renderer of renderers) {
                 return out;
             }, [renderer, part]).catch(e => ({error: String(e)}));
         }
+        const noFade = Math.max(15, Math.min(added3535.style.firstFrames, added3535.style.zoomFrames, added3535.set.zoomFrames) / 5);
         check(`[${renderer}] raster-fade-duration: a raster source that an update adds has no fade, so its tiles show at once until an update changes the raster-fade-duration of its layer, as in MapLibre GL JS (#3535)`,
             Object.values(added3535).every(r => r.firstIdle && r.zoomIdle) && (renderer === 'worker'
-                ? [added3535.style.firstFrames, added3535.style.zoomFrames, added3535.set.zoomFrames].every(n => n >= 25) && [added3535.added.firstFrames, added3535.added.zoomFrames, added3535.set.firstFrames].every(n => n <= 15)
+                ? [added3535.style.firstFrames, added3535.style.zoomFrames, added3535.set.zoomFrames].every(n => n >= 25) && [added3535.added.firstFrames, added3535.added.zoomFrames, added3535.set.firstFrames].every(n => n <= noFade)
                 : Object.values(added3535).every(r => r.firstDrawn > 0 && r.zoomDrawn > 0) && added3535.style.first >= 5 && added3535.style.zoom >= 5 && added3535.added.first === 0 && added3535.added.zoom === 0 && added3535.set.first === 0 && added3535.set.zoom >= 5), JSON.stringify(added3535));
 
         // 1c. The events of `listen` and `once` (#500): positions as `[lng, lat]`, a box as `[[west, south], [east, north]]`,
