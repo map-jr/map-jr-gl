@@ -9073,6 +9073,32 @@ for (const renderer of renderers) {
         }, renderer);
         check(`[${renderer}] preview.style and the default preview.firstView of styles() change the style of the pictures only, preview.firstView false draws the full style, and a style of a URL comes to preview.style with absolute URLs`,
             pictureOnly.count === 3 && pictureOnly.colors === 'rb' && pictureOnly.off === 'g' && pictureOnly.seen === 'Hidden:1,Blue:1,URL:true' && pictureOnly.mapColor === '#ff0000' && pictureOnly.entryColor === '#ff0000', JSON.stringify(pictureOnly));
+        // #5590: the `filter` of map-jr:first-view applies to the picture, also on a layer whose `metadata` refers to itself (#5579).
+        const filtered = await page.evaluate(async renderer => {
+            const t = window.t, {styles} = await import('/dist/controls.js'), out = {};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:100'}));
+            const metadata = {'map-jr:first-view': {filter: ['has', 'none']}};
+            const self = s => { const m = s.layers[1].metadata; m.self = m; }; // (an entry itself cannot: the control makes JSON of its options)
+            const red = {version: 8, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'dot', type: 'circle', source: 'p', paint: {'circle-radius': 80, 'circle-color': '#ff0000'}, metadata}]};
+            for (const firstView of [true, false]) {
+                const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: []}, renderer, attribution: false, controls: [styles({entries: [{label: 'Dot', style: red}], preview: {firstView, style: self, center: [0, 0], zoom: 2}})]});
+                const img = () => el.querySelector('.map-jr-styles-pic img');
+                for (const end = Date.now() + 30000; !img() && Date.now() < end;) await new Promise(r => setTimeout(r, 30));
+                if (img()) {
+                    await img().decode();
+                    const c = Object.assign(document.createElement('canvas'), {width: 10, height: 10}), g = c.getContext('2d');
+                    g.drawImage(img(), 0, 0, 10, 10);
+                    out[firstView] = [...g.getImageData(5, 5, 1, 1).data].slice(0, 3).map(v => v > 127 ? 'f' : '0').join('');
+                }
+                host.destroy();
+                el.replaceChildren();
+            }
+            el.remove();
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        check(`[${renderer}] a picture of styles() applies the filter of map-jr:first-view, and preview.firstView false does not (#5590)`,
+            filtered.true === 'fff' && filtered.false === 'f00', JSON.stringify(filtered));
         // Without preview, a picture of styles() shows the area of the shorter side of the map, not a small window at its center (#2822).
         const area = await page.evaluate(async renderer => {
             const t = window.t, {styles} = await import('/dist/controls.js');

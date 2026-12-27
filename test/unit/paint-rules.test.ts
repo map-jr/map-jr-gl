@@ -49,4 +49,6 @@ test('metadata is not part of the rules: a change of it builds no tiles, and it 
     const own: any = {n: 1};
     own.own = own;
     assert.ok(same({...symbol({}), metadata: own}, {...symbol({}), metadata: {n: 2}}));
+    // (The filter of `map-jr:first-view` comes in `metadata`: a change of it builds the tiles again, #5590.)
+    assert.ok(!same({...symbol({}), metadata: {'map-jr:and-filter': ['has', 'a']}}, {...symbol({}), metadata: own}));
 });

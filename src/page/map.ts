@@ -2334,11 +2334,15 @@ export class Map {
     private builtHidden(l: {id: string; source?: string}) { return this.toggled.has(l.id) || !!l.source && this.rawStyle?.sources?.[l.source]?.preload === true; }
     /**
      * Marks the layers of `style` that `builtHidden` names with `keep`, and returns the sources with `preload: true` (#4862).
-     * The engine reads no `metadata` of a layer, and gets none: it can refer to itself or have functions (#5579).
+     * Of the `metadata` of a layer the engine gets only `map-jr:and-filter` (`applySSROverrides`): the rest can refer to
+     * itself or have functions (#5579).
      */
     private keepLayers(style: ResolvedStyle) {
         const preload = Object.keys(style.sources).filter(id => this.rawStyle?.sources?.[id]?.preload === true);
-        style.layers = style.layers.map(({metadata: _, ...l}) => this.builtHidden(l) ? {...l, keep: true} : l);
+        style.layers = style.layers.map(({metadata, ...l}) => {
+            const and = metadata?.['map-jr:and-filter'];
+            return {...l, ...(and && {metadata: {'map-jr:and-filter': and}}), ...(this.builtHidden(l) && {keep: true})};
+        });
         return preload;
     }
     private resolveRestyle() {
