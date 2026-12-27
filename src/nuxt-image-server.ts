@@ -102,12 +102,26 @@ async function credits(key: string, entry: Saved): Promise<string[]> {
     }
 }
 
+/** The entry without the values that are inside themselves, for example in the `metadata` of a layer, because the storage keeps JSON (#5642). */
+function withoutCycles(entry: ImageEntry): ImageEntry {
+    const path: unknown[] = [];
+    // (`this` has the value, so the values of `path` after `this` are not around it.)
+    return JSON.parse(JSON.stringify(entry, function (this: unknown, _, v: unknown) {
+        if (!v || typeof v !== 'object') return v;
+        path.length = path.indexOf(this) + 1;
+        if (path.includes(v)) return;
+        path.push(v);
+        return v;
+    }));
+}
+
 /**
  * Writes the options of an image into the registry under the key that this function computes from them (#4082), and returns the key
  * and the attribution as HTML. In `nuxt generate`, the image files are prerendered too.
  */
 async function register(event: any, entry: ImageEntry): Promise<{key: string; credits: string[]}> {
     const storage = useStorage(STORAGE), key = await imageKey(entry);
+    entry = withoutCycles(entry);
     let saved = await storage.getItem(key) as Saved | null;
     const json = stable({...entry, credits: undefined}, 'entry');
     if (!saved || stable({...saved, credits: undefined}, 'entry') !== json) {
