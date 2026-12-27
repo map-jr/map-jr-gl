@@ -262,6 +262,12 @@ const DATA = /^(geojson|live|animations|featureState|image|frame|repaint|resourc
 const MAX_TILES = 160;
 /** Whether a frame after a pause is drawn twice (WebKit; see `lastFrameAt` in `frame`). */
 const REPEATS = !/(Chrome|Firefox)\//.test(globalThis.navigator?.userAgent ?? '');
+/**
+ * Whether the engine asks for a frame that does nothing while tiles are built from new data. With it, Chrome on a Galaxy
+ * S21 shows 10,000 new points 5 to 8 ms sooner (#5569). Safari shows them 3 to 5 ms later with it, on an M4 and an
+ * iPhone 12 mini, and Chromium on an M4 at the same time.
+ */
+const EMPTY_FRAME = /Android.*Chrome\//.test(globalThis.navigator?.userAgent ?? '');
 /** The keys of feature state whose change a source remembers, for the tiles that are built for them later (see `rebuildState`). */
 const STATE_LOG = 256;
 /** How long the zoom must be still before new contour tiles are made, in milliseconds. */
@@ -1268,6 +1274,7 @@ export class Engine {
         // (The page hears that the source loads, as from a frame, so that the frame with the new tiles tells it that the source has loaded.)
         const v = some && (this.versions[source] ?? 0);
         if (v !== false && this.sourceLoaded.get(source) !== v * 2) { this.sourceLoaded.set(source, v * 2); this.emit({type: 'source', source, loaded: false, v}); }
+        if (some && EMPTY_FRAME) raf(() => {});
         return some;
     }
 
