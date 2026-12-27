@@ -6,7 +6,7 @@
  * The adapters for the frameworks (`@map-jr/map-jr-gl/vue` and others) are thin layers over `createMap`.
  * (For the API of MapLibre GL JS, see `@map-jr/map-jr-gl/maplibre-compat`.)
  */
-import {Map, logError, type FeatureOptions, type FeaturePlace, type SourceOptions, isOptions, type ImageOptions, type MapImageOptions, type MapOptions, type FlyOptions, type RenderedFeature, type RequestTransform} from './map.ts';
+import {Map, logError, plain, type FeatureOptions, type FeaturePlace, type SourceOptions, isOptions, type ImageOptions, type MapImageOptions, type MapOptions, type FlyOptions, type RenderedFeature, type RequestTransform} from './map.ts';
 export type {PaddingInput};
 export type {FeatureOptions, FeaturePlace, SourceOptions};
 import {createStore, type Readable} from './store.ts';
@@ -1308,7 +1308,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         import('../controls/cooperative-gestures.ts').then(m => { if (alive && cooperating && !stop) stop = m.cooperate(map); });
     };
     // (The layers go to the style as copies: the map writes its edits into the style, and the description stays as the application gave it.)
-    const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+    // (`metadata` of a layer can refer to itself, #5591.)
+    const copy = <T>(v: T): T => { try { return JSON.parse(JSON.stringify(v)); } catch { return plain(v); } };
     // The sources of the base style: a source of the description with one of these ids replaces it, and only a new style gives it back.
     let baseSources: object = {};
     // The layers of the base style: a layer of the description with one of these ids replaces it, and an edit gives it back (#5367).

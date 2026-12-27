@@ -625,6 +625,28 @@ for (const renderer of renderers) {
         check(`[${renderer}] a template that is changed to a URL shows its icons until the new image is there (#5532)`,
             templateToURL.first === '#0000ff' && templateToURL.seen[0] === '#0000ff' && templateToURL.seen.every(c => c === '#0000ff' || c === '#ff00ff') && templateToURL.last === '#ff00ff', JSON.stringify(templateToURL));
 
+        // #5591, #5603: a layer of `layers` whose `metadata` refers to itself is drawn. getStyle() leaves out only the `metadata` that it
+        // cannot copy, also when a function in another layer rules out a structured clone.
+        const looped = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px;z-index:100'}));
+            const metadata = {}, bg = (id, color, more) => ({id, type: 'background', paint: {'background-color': color}, ...more});
+            metadata.self = metadata;
+            try {
+                const h = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [bg('bg', '#ffffff')]}, layers: [bg('loop', '#ff0000', {metadata})], renderer, attribution: false});
+                await t.idle(h);
+                const b = await createImageBitmap(await h.toBlob()), c = Object.assign(document.createElement('canvas'), {width: b.width, height: b.height}).getContext('2d');
+                c.drawImage(b, 0, 0);
+                const out = {color: c.getImageData(b.width >> 1, b.height >> 1, 1, 1).data.slice(0, 3).join()};
+                h._map.addLayer(bg('fn', '#000000', {metadata: {f: () => 1}}));
+                h._map.addLayer(bg('plain', '#000000', {metadata: {a: 1}}));
+                out.kept = JSON.stringify(h._map.getStyle().layers.map(l => [l.id, l.metadata]));
+                h.destroy();
+                return out;
+            } finally { el.remove(); }
+        }, renderer).catch(e => ({error: String(e)}));
+        check(`[${renderer}] createMap() draws a layer whose metadata refers to itself, and getStyle() keeps the metadata of the other layers (#5591, #5603)`,
+            looped.color === '255,0,0' && looped.kept === '[["bg",null],["loop",null],["fn",{}],["plain",{"a":1}]]', JSON.stringify(looped));
+
         // 1b2. A map in a `display: none` container fires `load` and `idle`, as in MapLibre GL JS, and `display: block`
         // later draws it and fires `idle` again (#964).
         const hidden = await page.evaluate(async renderer => {
