@@ -469,7 +469,9 @@ export function covering(tr: Transform, minzoom: number, maxzoom: number, tileSi
         // A tile far from the latitude of the center has other pixels on the sphere: Mercator tiles get smaller toward
         // the poles, by the cosine of the latitude (pts[12] is the middle of the tile).
         const cos = Math.max(1e-3, Math.sqrt(1 - pts[12][1] ** 2)) / Math.cos(Math.min(Math.abs(tr.lat), 85.051129) * RAD);
-        const want = exact + Math.log2(unit / Math.max(near, 1e-9) * cos), wanted = Math.min(maxzoom, level(want));
+        // (From level 5 the tile at the center has at least the level of the zoom. The middle of that tile can be nearer to a
+        // pole than the center, and `cos` alone then gave it one level less at a whole zoom, #5615.)
+        const own = level(exact) > 4 && has(x, y, n, [tr.mx, tr.my]) ? exact : 0, want = Math.max(own, exact + Math.log2(unit / Math.max(near, 1e-9) * cos)), wanted = Math.min(maxzoom, level(want));
         if (z >= maxzoom || z >= wanted) { if (z >= minzoom) out.push({z, x, y, w: 0, key: `${z}/${x}/${y}`, near, want}); return; }
         for (let i = 0; i < 4; i++) visit(z + 1, x * 2 + (i & 1), y * 2 + (i >> 1));
     };

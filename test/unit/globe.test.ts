@@ -166,6 +166,19 @@ test('globe: the tiles of a 1000x700 map, against those of MapLibre GL JS 6.17 (
     }
 });
 
+test('globe: from zoom 5, the tile at the center has the level of the zoom, also at a whole zoom (#5615)', () => {
+    for (const lng of [0, 10]) for (const lat of [0, 47, -47, 60]) for (const pitch of [0, 50]) for (const zoom of [5, 5.02, 6, 6.02, 8, 8.02, 10, 10.02]) {
+        const tr = make([lng, lat], zoom, 0, pitch);
+        tr.width = 1000; tr.height = 700;
+        // (At longitude 0 the center is on the side of two tiles, and on the equator on the corner of four.)
+        const levels = tr.tileCover(0, 14, 512).filter(({z, x, y}) => {
+            const px = tr.mx * 2 ** z - x, py = tr.my * 2 ** z - y;
+            return px >= 0 && px <= 1 && py >= 0 && py <= 1;
+        }).map(t => t.z);
+        assert.ok(levels.length && levels.every(z => z === Math.floor(zoom)), `lng ${lng}, lat ${lat}, pitch ${pitch}, zoom ${zoom}: the center has tiles of level ${levels}`);
+    }
+});
+
 test('globe: with 3D terrain, a tile is kept while its ground is on the screen (#1922)', () => {
     // Ground at 4500 m (the Tibetan Plateau) at zoom 11 and pitch 75: the tile 11/1524/839 covers the bottom of the
     // screen (y 579 to 692 of 700). A hull at sea level is 4500 m below the ground and outside the bottom edge.
