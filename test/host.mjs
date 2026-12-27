@@ -505,8 +505,8 @@ for (const renderer of renderers) {
             const h = window.t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}]}, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false,
                 onError: e => { errors.push(String(e.error?.message ?? e.message ?? e)); }, data: {pin: {type: 'Point', coordinates: [0, 0]}}, images: {pin: icon('#0000ff')}, layers: [{id: 'pin', type: 'symbol', source: 'pin', layout: {'icon-image': 'pin', 'icon-allow-overlap': true}}]});
             const within = p => Promise.race([p.then(() => true), new Promise(r => setTimeout(() => r(false), 20000))]);
-            const color = async () => {
-                const c = document.createElement('canvas').getContext('2d', {willReadFrequently: true}), b = await createImageBitmap(await h.toBlob());
+            const color = async drawn => {
+                const c = document.createElement('canvas').getContext('2d', {willReadFrequently: true}), b = drawn ?? await createImageBitmap(await h.toBlob());
                 c.canvas.width = b.width; c.canvas.height = b.height; c.drawImage(b, 0, 0);
                 return '#' + [...c.getImageData(b.width >> 1, b.height >> 1, 1, 1).data.slice(0, 3)].map(v => v.toString(16).padStart(2, '0')).join('');
             };
@@ -517,7 +517,9 @@ for (const renderer of renderers) {
                 h.patch({images: {pin: icon('#ff00ff')}});
                 const idle = within(h.once('idle')).then(came => came && read);
                 await new Promise(r => setTimeout(r, 100));
-                out.reading = !read && await color();
+                // (Read from the canvas in a frame: toBlob() waits for the new image, #5570.)
+                const drawn = await new Promise(r => { const off = h.listen('render', () => { off(); r(createImageBitmap(el.querySelector('canvas'))); }); h._map.triggerRepaint(); });
+                out.reading = !read && await color(drawn);
                 out.idle = await idle; out.after = await color();
                 h.patch({images: {pin: '/no-such-image.png'}});
                 out.failed = await within(h.once('idle')) && await color(); out.errors = errors.length;
@@ -526,6 +528,102 @@ for (const renderer of renderers) {
         }, renderer).catch(e => ({error: String(e)}));
         check(`[${renderer}] a changed image shows the old one until the new one is there, and once('idle') waits for it (#5520)`,
             swapped.first === '#0000ff' && swapped.reading === '#0000ff' && swapped.idle === true && swapped.after === '#ff00ff' && swapped.failed === '#ffffff' && swapped.errors === 1, JSON.stringify(swapped));
+
+        // For the checks of changed images below: t.iconMap() makes a map with the icon `pin` in the middle. `now()` gives the color there without
+        // a wait for `idle`, which toBlob() has. `/late-image` answers with an SVG of the color `c` after `ms`.
+        await page.evaluate(renderer => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), fetched = window.fetch;
+            t.svgIcon = color => `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><rect width="60" height="60" fill="${color}"/></svg>`;
+            t.iconMap = async (pin, late = {}) => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px;z-index:100'}));
+                late.answers = 0;
+                window.fetch = async function (url, ...rest) {
+                    const u = new URL(url?.url ?? url, location.href);
+                    if (u.pathname !== '/late-image') return fetched.call(this, url, ...rest);
+                    await wait(+u.searchParams.get('ms'));
+                    late.answers++;
+                    return new Response(t.svgIcon(u.searchParams.get('c')), {headers: {'content-type': 'image/svg+xml'}});
+                };
+                const h = t.lib.createMap(el, {style: {version: 8, sources: {}, state: {bg: {default: '#ffffff'}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': ['global-state', 'bg']}}]}, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false,
+                    data: {pin: {type: 'Feature', properties: {c: '#0000ff'}, geometry: {type: 'Point', coordinates: [0, 0]}}}, images: {pin}, layers: [{id: 'pin', type: 'symbol', source: 'pin', layout: {'icon-image': 'pin', 'icon-allow-overlap': true}}]});
+                const color = from => {
+                    const c = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
+                    c.canvas.width = from.width; c.canvas.height = from.height; c.drawImage(from, 0, 0);
+                    return '#' + [...c.getImageData(from.width >> 1, from.height >> 1, 1, 1).data.slice(0, 3)].map(v => v.toString(16).padStart(2, '0')).join('');
+                };
+                // (The main thread clears its drawing buffer after a frame, so the color is read in the `render` event there.)
+                const now = () => h.state.get().renderer === 'worker' ? color(el.querySelector('canvas')) : new Promise(r => { const off = h.listen('render', () => { off(); r(color(el.querySelector('canvas'))); }); h._map.triggerRepaint(); });
+                const shot = async () => color(await createImageBitmap(await h.toBlob()));
+                await t.idle(h); await shot(); await t.idle(h);
+                return {h, now, shot, late, wait, end: () => { window.fetch = fetched; h.destroy(); el.remove(); }};
+            };
+        }, renderer);
+
+        // #5531: `idle` waits for a changed image that is given by URL, also when it changes again while it loads. (The change of the
+        // background makes the engine draw, which brought an `idle` with the old image.) The map is destroyed while an image loads.
+        const byURL = await page.evaluate(async () => {
+            const t = window.t, m = await t.iconMap(t.svgIcon('#0000ff')), errors = [], failed = e => errors.push(String(e.reason ?? e.message));
+            addEventListener('unhandledrejection', failed); addEventListener('error', failed);
+            const idle = () => t.idle(m.h, 25000).then(async () => [m.late.answers, await m.now()]);
+            try {
+                const out = {};
+                m.h.patch({images: {pin: '/late-image?ms=600&c=%23ff00ff'}, globalState: {bg: '#ffff00'}});
+                out.changed = await idle();
+                m.h.patch({images: {pin: '/late-image?ms=300&c=%2300ff00'}, globalState: {bg: '#ffffff'}});
+                await m.wait(50);
+                m.h.patch({images: {pin: '/late-image?ms=900&c=%23ff0000'}});
+                out.twice = await idle();
+                // Changed two times in a row before any has loaded: `idle` and toBlob() do not wait, and do again after one has loaded.
+                const pin = (ms, c) => m.h.patch({images: {pin: `/late-image?ms=${ms}&c=%23${c}`}});
+                const answers = m.late.answers;
+                for (const c of ['ff00ff', '00ff00', '0000ff']) { pin(5000, c); await m.wait(100); }
+                await m.shot();
+                await t.idle(m.h, 25000);
+                out.often = m.late.answers - answers;
+                await m.wait(5300);
+                await t.idle(m.h, 25000);
+                pin(600, 'ff00ff');
+                out.after = await m.shot();
+                m.h.patch({images: {pin: '/late-image?ms=100&c=%2300ff00'}});
+                m.end();
+                await m.wait(300);
+                return {...out, errors};
+            } finally { m.end(); removeEventListener('unhandledrejection', failed); removeEventListener('error', failed); }
+        }).catch(e => ({error: String(e)}));
+        check(`[${renderer}] idle waits for a changed image that is given by URL, and for the last one of two, but not for one that changes again and again (#5531, #5590)`,
+            JSON.stringify(byURL) === '{"changed":[1,"#ff00ff"],"twice":[3,"#ff0000"],"often":0,"after":"#ff00ff","errors":[]}', JSON.stringify(byURL));
+
+        // #5570: toBlob() in the task that changes an SVG image has the new image. (The browser takes 60 ms to read it here.)
+        const sameTask = await page.evaluate(async () => {
+            const t = window.t, m = await t.iconMap(t.svgIcon('#0000ff')), decode = HTMLImageElement.prototype.decode, wrong = [];
+            HTMLImageElement.prototype.decode = async function () { await m.wait(60); await decode.call(this); };
+            try {
+                for (let i = 0; i < 10; i++) {
+                    const color = i % 2 ? '#0000ff' : '#ff00ff';
+                    m.h.patch({images: {pin: t.svgIcon(color)}});
+                    const got = await m.shot();
+                    if (got !== color) wrong.push([i, got]);
+                }
+                return wrong;
+            } finally { HTMLImageElement.prototype.decode = decode; m.end(); }
+        }).catch(e => [String(e)]);
+        check(`[${renderer}] toBlob() in the task that changes an SVG image has the new image, in each of 10 runs (#5570)`, sameTask.length === 0, JSON.stringify(sameTask));
+
+        // #5532: the icons of a template stay until the image that replaces it has loaded. (`seen`: the colors of the frames until `idle`.)
+        const templateToURL = await page.evaluate(async () => {
+            const t = window.t, m = await t.iconMap(t.svgIcon('{{c}}')), seen = [];
+            try {
+                const first = await m.now();
+                m.h.patch({images: {pin: '/late-image?ms=600&c=%23ff00ff'}});
+                let idle = false;
+                const done = t.idle(m.h, 25000).then(() => { idle = true; });
+                while (!idle) { const c = await m.now(); if (c !== seen.at(-1)) seen.push(c); await new Promise(r => { requestAnimationFrame(r); setTimeout(r, 200); }); }
+                await done;
+                return {first, seen, last: await m.shot()};
+            } finally { m.end(); }
+        }).catch(e => ({error: String(e)}));
+        check(`[${renderer}] a template that is changed to a URL shows its icons until the new image is there (#5532)`,
+            templateToURL.first === '#0000ff' && templateToURL.seen[0] === '#0000ff' && templateToURL.seen.every(c => c === '#0000ff' || c === '#ff00ff') && templateToURL.last === '#ff00ff', JSON.stringify(templateToURL));
 
         // 1b2. A map in a `display: none` container fires `load` and `idle`, as in MapLibre GL JS, and `display: block`
         // later draws it and fires `idle` again (#964).
@@ -8986,6 +9084,32 @@ for (const renderer of renderers) {
         }, renderer);
         check(`[${renderer}] preview.style and the default preview.firstView of styles() change the style of the pictures only, preview.firstView false draws the full style, and a style of a URL comes to preview.style with absolute URLs`,
             pictureOnly.count === 3 && pictureOnly.colors === 'rb' && pictureOnly.off === 'g' && pictureOnly.seen === 'Hidden:1,Blue:1,URL:true' && pictureOnly.mapColor === '#ff0000' && pictureOnly.entryColor === '#ff0000', JSON.stringify(pictureOnly));
+        // #5590: the `filter` of map-jr:first-view applies to the picture, also on a layer whose `metadata` refers to itself (#5579).
+        const filtered = await page.evaluate(async renderer => {
+            const t = window.t, {styles} = await import('/dist/controls.js'), out = {};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:100'}));
+            const metadata = {'map-jr:first-view': {filter: ['has', 'none']}};
+            const self = s => { const m = s.layers[1].metadata; m.self = m; }; // (an entry itself cannot: the control makes JSON of its options)
+            const red = {version: 8, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'dot', type: 'circle', source: 'p', paint: {'circle-radius': 80, 'circle-color': '#ff0000'}, metadata}]};
+            for (const firstView of [true, false]) {
+                const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: []}, renderer, attribution: false, controls: [styles({entries: [{label: 'Dot', style: red}], preview: {firstView, style: self, center: [0, 0], zoom: 2}})]});
+                const img = () => el.querySelector('.map-jr-styles-pic img');
+                for (const end = Date.now() + 30000; !img() && Date.now() < end;) await new Promise(r => setTimeout(r, 30));
+                if (img()) {
+                    await img().decode();
+                    const c = Object.assign(document.createElement('canvas'), {width: 10, height: 10}), g = c.getContext('2d');
+                    g.drawImage(img(), 0, 0, 10, 10);
+                    out[firstView] = [...g.getImageData(5, 5, 1, 1).data].slice(0, 3).map(v => v > 127 ? 'f' : '0').join('');
+                }
+                host.destroy();
+                el.replaceChildren();
+            }
+            el.remove();
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        check(`[${renderer}] a picture of styles() applies the filter of map-jr:first-view, and preview.firstView false does not (#5590)`,
+            filtered.true === 'fff' && filtered.false === 'f00', JSON.stringify(filtered));
         // Without preview, a picture of styles() shows the area of the shorter side of the map, not a small window at its center (#2822).
         const area = await page.evaluate(async renderer => {
             const t = window.t, {styles} = await import('/dist/controls.js');

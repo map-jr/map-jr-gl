@@ -317,6 +317,34 @@ export default async function besideMapLibre({page, mode}) {
         check(`[${mode}] maplibre-compat: addLayer keeps a function in metadata, and takes metadata that refers to itself (#5563)`, same(r, r.maplibre[1] === 7), JSON.stringify(r));
     }
 
+    // #5579: a layer of a source with a `metadata` that refers to itself is drawn, also after the first marker has moved the map to the main thread
+    // (with 'auto', the renderer of a map that has a marker), and it keeps its `metadata` with the functions.
+    {
+        const r = await page.evaluate(async renderer => {
+            const L = await import('/dist/map-jr-gl-maplibre-compat.js'), errors = [], metadata = {fn: () => 7};
+            metadata.own = metadata;
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px;z-index:99'}));
+            const m = new L.Map({container: el, renderer, attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8, sources: {s: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
+            const failed = e => errors.push(String(e.error?.message ?? e.message)), until = async ok => { for (const end = performance.now() + 20000; !ok() && performance.now() < end;) await new Promise(r => setTimeout(r, 50)); return ok(); };
+            m.on('error', failed); addEventListener('error', failed);
+            const color = async () => {
+                const b = await createImageBitmap(await Promise.race([m.toBlob(), new Promise((_, no) => setTimeout(() => no(Error('toBlob() gave no image')), 20000))])), c = document.createElement('canvas').getContext('2d');
+                c.canvas.width = b.width; c.canvas.height = b.height; c.drawImage(b, 0, 0);
+                return [...c.getImageData(b.width >> 1, b.height >> 1, 1, 1).data].join();
+            };
+            try {
+                await until(() => m.loaded());
+                m.addLayer({id: 'dot', type: 'circle', source: 's', metadata, paint: {'circle-radius': 20, 'circle-color': '#f00'}});
+                const before = await color();
+                new L.Marker().setLngLat([30, 0]).addTo(m);
+                const moved = await until(() => m.renderer === 'main'), after = await color(), kept = m.getLayer('dot')?.metadata;
+                return {before, moved, after, marker: !!el.querySelector('.maplibregl-marker'), kept: [kept?.fn?.(), kept?.own?.own?.fn?.()], errors};
+            } finally { removeEventListener('error', failed); m.remove(); el.remove(); }
+        }, mode === 'worker' ? 'auto' : mode).catch(e => ({error: String(e)}));
+        check(`[${mode}] maplibre-compat: a layer with a metadata that refers to itself is drawn, also after the first marker, and keeps it (#5579)`,
+            JSON.stringify(r) === '{"before":"255,0,0,255","moved":true,"after":"255,0,0,255","marker":true,"kept":[7,7],"errors":[]}', JSON.stringify(r));
+    }
+
     // #5564: the scale has the height that it has in MapLibre GL JS, on a page with the style sheet of MapLibre GL JS.
     {
         const r = await beside(page, mode, async ({L, ready, wait}) => {
