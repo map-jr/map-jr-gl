@@ -593,6 +593,20 @@ for (const renderer of renderers) {
         check(`[${renderer}] idle waits for a changed image that is given by URL, and for the last one of two, but not for one that changes again and again (#5531, #5590)`,
             JSON.stringify(byURL) === '{"changed":[1,"#ff00ff"],"twice":[3,"#ff0000"],"often":0,"after":"#ff00ff","errors":[]}', JSON.stringify(byURL));
 
+        // #5592: an image whose URL does not answer holds `idle` after update() for 10 s, as at the start, and not for the 30 s of the request: a new
+        // image, and one that replaces another. (The wait of 20 s ends before the request does.)
+        const unanswered = await page.evaluate(async () => {
+            const t = window.t, m = await t.iconMap(t.svgIcon('#0000ff')), out = {}, never = '/late-image?ms=60000&c=%23ff00ff';
+            try {
+                for (const [name, images] of [['added', {pin: t.svgIcon('#0000ff'), gone: never}], ['changed', {pin: never + '&n=2', gone: never}]]) {
+                    m.h.patch({images});
+                    out[name] = await t.idle(m.h, 20000).then(() => true, e => e.message);
+                }
+                return out;
+            } finally { m.end(); }
+        }).catch(e => ({error: String(e)}));
+        check(`[${renderer}] an image whose URL does not answer holds idle after update() for about 10 s (#5592)`, unanswered.added === true && unanswered.changed === true, JSON.stringify(unanswered));
+
         // #5570: toBlob() in the task that changes an SVG image has the new image. (The browser takes 60 ms to read it here.)
         const sameTask = await page.evaluate(async () => {
             const t = window.t, m = await t.iconMap(t.svgIcon('#0000ff')), decode = HTMLImageElement.prototype.decode, wrong = [];

@@ -1800,12 +1800,16 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             images.set(name, key);
             const spec = v && typeof v === 'object' && 'image' in v ? v : null;
             // (An image that does not load is an error of the map, and the map goes on without it.)
+            // (`idle` waits for the image at most 10 s, also when its request ends later, #5592.)
             drawing++;
+            let counts = true;
+            const uncount = () => { if (!counts) return; counts = false; clearTimeout(limit); drawing--; busy(); if (alive && !drawing && !state.get().idle && map._still()) map.triggerRepaint(); }; // (an image that failed sent no command: this one brings the `idle`)
+            const limit = setTimeout(uncount, 10000);
             const p = map.addImage(name, spec ? spec.image : v as ImageSource, spec ?? {}).catch((e: unknown) => {
                 if (had && alive && images.get(name) === key) map.removeImage(name);
                 // (The message of a mistake in the pixels, E2233, names the image and the sizes, so it goes on as it is.)
                 if (images.get(name) === key) fail((e as Error)?.message?.startsWith('[map-jr-gl] E2233') ? e as Error : new Error(Object.hasOwn(wantedImages ?? {}, name) ? `[map-jr-gl] E20121 images: the image "${name}" did not load. Give an SVG document or the URL of an image that the page can read.` : `[map-jr-gl] E50121 the style: the image "${name}" did not load. Give an SVG document or the URL of an image that the page can read.`));
-            }).finally(() => { drawing--; busy(); if (alive && !drawing && !state.get().idle && map._still()) map.triggerRepaint(); }); // (an image that failed sent no command: this one brings the `idle`)
+            }).finally(uncount);
             adding.set(name, p);
         }
         return only && adding.get(only);
