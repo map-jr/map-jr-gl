@@ -411,7 +411,7 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
         const ig = p.icon.fixedSize ? p.icon.frame ? (di > 0 ? pi / di : 1) : 1 : p.icon.frame ? flatGrow(tr, pi, di) : ir;
         const m = p.icon.tt ? moved(tr, p, ax, ay, p.icon.tt, now[1]) : t;
         // (An icon that moves with its text keeps its place in the text, and only its size has the perspective of its own anchor.)
-        const ik = p.icon.depth !== undefined && !p.icon.tt ? k : ig;
+        const ik = (p.icon.depth ?? p.tdepth) !== undefined && !p.icon.tt ? k : ig;
         d.icon.x = ax + (ix * sc - iy * ss) * ik + m[0]; d.icon.y = ay + (ix * ss + iy * sc) * ik + m[1]; d.icon.angle = p.icon.angle + (rotate ? st : 0);
         d.icon.w = p.icon.w * ig; d.icon.h = p.icon.h * ig;
         if (p.icon.frame && d.icon.frame && (rotate || turned)) turnFrame(p.icon.frame, d.icon.frame, gc, gs);
@@ -1407,16 +1407,17 @@ export function* placing(
                 // text) that `icon-translate` moves on a tilted map takes the perspective at its translated anchor `iq` (at the
                 // distance `idep`): its size, its box and, on the ground, its frame (#4545). `ip` is its perspective ratio, and
                 // `igk` its size on the ground. (An icon that `icon-text-fit` fits to text takes its size and its place in the label from the
-                // text, times `fk`, or `fgk` on the ground: from the perspective of the text to that of the icon (#5586).)
+                // text, times `fk`, or `fgk` on the ground: from the perspective of the text to that of the icon (#5586), also where only
+                // `text-translate` moves the label (#5660): `apart`.)
                 const iq = ic && (!line || ic.fit !== 'none') && iconMoves && (tr.pitch || tr.globeness) ? translatedTile(tr, it.id, l, itt) : null, idep = iq ? tr.projectTile(it.id, iq[0], iq[1], lift, [0, 0, 0])[2] : depth;
                 const ip = iq ? perspective(tr, idep) : persp, igk = iq ? flatSize(tr, idep) : gk, gpad = l.icon && padBy(l.icon.padding, igk), ipad = l.icon && padBy(l.icon.padding, ip);
                 // (`pinned`: an icon that turns with the line stays at the anchor while its text and its box go to an anchor of
                 // `text-variable-anchor` (`updateLineLabels` in MapLibre GL JS, which runs after `updateVariableAnchorsForBucket`).)
                 const pinned = anchors.length > 0 && line && !!ic && !ic.upright;
-                const fgk = iq ? igk / tgk : 1, fk = !iq ? 1 : flat && !L.fixedSize && ic!.flat && anchors.length && !pinned ? fgk : ip / (tq ? perspective(tr, td) : persp);
-                // (`bare`: the icon has no perspective ratio here. A fitted one that `icon-translate` moves has it, as its text does, until it
+                const apart = !!ic && !!(iq || tq), fgk = apart ? igk / tgk : 1, fk = !apart ? 1 : flat && !L.fixedSize && ic!.flat && anchors.length && !pinned ? fgk : ip / (tq ? perspective(tr, td) : persp);
+                // (`bare`: the icon has no perspective ratio here. A fitted one in a label that a translate moves has it, as its text does, until it
                 // drops the ratio below, so that its padding and its offset keep their size.)
-                const bare = L.fixedSize && !(iq && hasText && ic!.fit !== 'none');
+                const bare = L.fixedSize && !(apart && hasText && ic!.fit !== 'none');
                 const sz = ic ? (L.p.iconSize.dd ? ic.size + (ic.size1 - ic.size) * ti : L.p.iconSize.eval(tr.zoom)) : 0, isize = sz * (bare ? 1 : iflat ? igk : ip) * tr.symbolScale;
                 // Where the icon goes and its size: see `iconAt`, which reads the label from `S`.
                 const move = ic && iconMoves ? translateAt(tr, it.id, l, ax, ay, itt) : NO_MOVE;
@@ -1574,7 +1575,7 @@ export function* placing(
                     fixed = !!textBox;
                     if (textBox && r !== 1) { size /= r; tx = ax + (tx - ax) / r; ty = ay + (ty - ay) / r; }
                     if (ip !== 1 && icon && ic && ic.fit !== 'none') {
-                        const inText = iq && !icon.tt, cx = ax + move[0], cy = ay + move[1];
+                        const inText = apart && !icon.tt, cx = ax + move[0], cy = ay + move[1];
                         icon.x = inText ? tx + (icon.x - X) / ip : cx + (icon.x - cx) / ip; icon.y = inText ? ty + (icon.y - Y) / ip : cy + (icon.y - cy) / ip; icon.w /= ip; icon.h /= ip; if (!bare) icon.k /= ip;
                         for (const g of [icon.gx, icon.gy]) if (g) for (let i = 1; i < g.length; i += 2) g[i] /= ip;
                     }

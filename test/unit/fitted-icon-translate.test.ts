@@ -87,6 +87,17 @@ test('a fitted icon that icon-translate moved has the size of its translated anc
     }
 });
 
+test('on a tilted map, text-translate does not change the size of a fitted icon, nor of its box (#5660)', () => {
+    const paint = {'text-translate': [20, -200]}, upright = {'symbol-placement': 'line-center', 'text-rotation-alignment': 'viewport'};
+    for (const layout of [{'text-anchor': 'left'}, list, {'text-anchor': 'left', 'icon-text-fit-padding': [4, 8, 4, 8]}, {'text-anchor': 'left', 'icon-offset': [0, 10]}, {...list, 'icon-offset': [0, 10]}, {...upright, 'text-anchor': 'left'}]) {
+        const what = JSON.stringify(layout), {p: still} = place(layout, {}, 60), {p, x, y} = place(layout, paint, 60), size = (b: any) => [b[2] - b[0], b[3] - b[1]];
+        near(p.icon!.w, still.icon!.w, `${what}: the width`); near(p.icon!.h, still.icon!.h, `${what}: the height`);
+        size(p.iconBox).forEach((v, i) => near(v, size(still.iconBox)[i], `${what}: the box, ${'xy'[i]}`));
+        if (!('text-variable-anchor' in layout)) { near(p.icon!.x, still.icon!.x, `${what}: the icon, x`); near(p.icon!.y, still.icon!.y, `${what}: the icon, y`); }
+        else if (!('icon-offset' in layout)) { near(x, 0, 'the icon from the text, x'); near(y, 0, 'the icon from the text, y'); }
+    }
+});
+
 for (const pitch of [0, 60]) test(`at pitch ${pitch}, the same label in two layers has the *-translate of each layer (#5585, #5638)`, () => {
     const fit = {'icon-image': 'a', 'icon-text-fit': 'both'}, line = {'symbol-placement': 'line-center'}, upright = {...line, 'text-rotation-alignment': 'viewport'};
     for (const layout of [{}, fit, {...fit, ...list}, line, {...line, ...fit}, {...upright, ...fit, ...list}, {'icon-image': 'a', 'icon-offset': [0, 20]}]) {

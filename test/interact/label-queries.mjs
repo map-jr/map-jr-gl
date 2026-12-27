@@ -1552,7 +1552,8 @@ async function symbolOffsets(mode) {
         for (const [name, layout, paint = {}, below, pitches = [0, 60]] of [['radial', {...line, 'text-anchor': 'top', 'text-radial-offset': 1.5}], ['radial, upright', {...upright, 'text-anchor': 'top-left', 'text-radial-offset': 1.5}],
             ['anchors, upright', {...upright, 'text-variable-anchor': ['left'], 'text-radial-offset': 1, 'text-rotate': 30}], ['fitted', fit, {'text-translate': [30, 60]}],
             ['two layers', {}, {'text-translate': [60, 70]}, {}], ['two layers, fitted', list, {'text-translate': [60, 70]}, {}], ['fitted, upright', {...upright, ...list}, {'icon-translate': [-40, 30]}, undefined, [0]],
-            ['fitted, far', fit, {'icon-translate': [-40, -200]}, undefined, [60]], ['fitted, far, anchors', list, {'icon-translate': [-40, -200]}, undefined, [60]]]) for (const pitch of pitches) {
+            ['fitted, far', fit, {'icon-translate': [-40, -200]}, undefined, [60]], ['fitted, far, anchors', list, {'icon-translate': [-40, -200]}, undefined, [60]],
+            ['fitted, text far', fit, {'text-translate': [40, -200]}, undefined, [60]]]) for (const pitch of pitches) {
             // (A screenshot can come before the frame that the map drew last is on the page: it is taken again until two are the same.)
             for (const lib of ['ml', mode]) {
                 await show(lib, layout, paint, pitch, below);
@@ -1570,8 +1571,8 @@ async function symbolOffsets(mode) {
             }, mode);
         }
     } catch (e) { out.error = String(e.message).split('\n')[0]; } finally { await own.close(); }
-    check(`[${mode}] compat: text-radial-offset along a line, a list of anchors for upright text on a line, text-translate of a fitted icon, a label in two layers, and icon-translate of a fitted icon on a tilted map look as in MapLibre GL JS (#5583, #5584, #5585, #5586, #5638)`,
-        !out.error && Object.keys(out).length === 15 && Object.values(out).every(o => o.dark > 200 && o.off < o.dark * 0.1), JSON.stringify(out));
+    check(`[${mode}] compat: text-radial-offset along a line, a list of anchors for upright text on a line, text-translate of a fitted icon, a label in two layers, and a translate on a tilted map look as in MapLibre GL JS (#5583, #5584, #5585, #5586, #5638, #5660)`,
+        !out.error && Object.keys(out).length === 16 && Object.values(out).every(o => o.dark > 200 && o.off < o.dark * 0.1), JSON.stringify(out));
 }
 
 /**
