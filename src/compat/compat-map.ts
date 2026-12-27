@@ -2,7 +2,7 @@
 // These methods are here, and not in the core, because the main entry does not need them: other names for a camera
 // change, values that are fixed in this library, methods that only frameworks for MapLibre GL JS read, and query
 // results that are arrays and promises at the same time.
-import {Map as CoreMap, canvasPixels, plain, type CameraInput, type PointLike, type RenderedFeature, type RenderedQueryOptions, type PaddingInput, type ImageOptions, type FlyOptions} from '../page/map.ts';
+import {Map as CoreMap, canvasPixels, plain, type GeoJSONDiff, type Listener, type CameraInput, type PointLike, type RenderedFeature, type RenderedQueryOptions, type PaddingInput, type ImageOptions, type FlyOptions} from '../page/map.ts';
 import type {QueriedFeature} from '../tiles/query.ts';
 import type {Command, EngineEvent} from '../engine/engine.ts';
 import {GPUInitializationError} from './gpu-error.ts';
@@ -10,7 +10,7 @@ import {Evented} from '../page/evented.ts';
 import {zoomCurveErrors, unknownMapOption, fontsMistake, mistake} from '../page/mistakes.ts';
 import {httpError, withCode} from '../tiles/requests.ts';
 import {defaults as loadDefaults} from '../page/loader.ts';
-import {absolute, baseOf, fromPage, LAYER_TYPES} from '../style/resolve.ts';
+import {absolute, baseOf, fromPage, kept, LAYER_TYPES} from '../style/resolve.ts';
 import type {SpriteInput} from '../page/host.ts';
 import {coverTiles, levelsVary, lodZoom} from '../geo/tile-cover.ts';
 import {Transform, demLevel, clamp, MIN_TILE_SIZE, sides, toLngLat, globenessAt, TILE_SIZE, FOV, EARTH_CIRCUMFERENCE, type LngLatLike} from '../geo/geo.ts';
@@ -379,11 +379,74 @@ export class Map extends CoreMap {
      * loads (`e.tile`); the engine reports tiles only from then on. (The return type is in the interface above.)
      */
     override on(type: string, a: any, b?: any): any {
-        if (type === 'data' || type === 'sourcedata') this.reportTiles();
+        if ((type === 'data' || type === 'sourcedata') && !this.wantsTiles) { this.wantsTiles = true; this.post({type: 'tileLoads', on: true}); }
         // (A type with a layer id that the map never sends to layers: warn once for the type, #4873.)
         if (__DEV__ && (typeof a === 'string' || Array.isArray(a)) && !/^(click|dblclick|contextmenu|mousedown|mouseup|mousemove|mouseenter|mouseleave|touchstart|touchend)$/.test(type)) this.mistake('layer-' + type, `[map-jr-gl] E4873 on("${type}", layerId, listener): the listener is never called, because the map sends only click, dblclick, contextmenu, mousedown, mouseup, mousemove, mouseenter, mouseleave, touchstart and touchend to a layer. Use on("${type}", listener) and read queryRenderedFeatures(e.point, {layers}) in it.`);
-        super.on(type, a, b);
+        const layers = typeof a === 'string' ? [a] : Array.isArray(a) && a.every(id => typeof id === 'string') ? a.slice() : null;
+        if (typeof (layers ? b : a) !== 'function') throw new TypeError(layers ? `[map-jr-gl] E278 on("${type}"): the listener after the layer id is not a function.` : `[map-jr-gl] E10278 on("${type}"): the second argument is neither a layer id, an array of layer ids nor a listener.`);
+        // (A function that is added twice for layers is called twice, as in MapLibre GL JS.)
+        if (layers) this.layerListeners.push({type, layers, fn: b}); else super.on(type, a);
         return {unsubscribe: () => { this.off(type, a, b); }};
+    }
+    override off(type: string, a: any, b?: any) {
+        if (typeof a === 'function') return super.off(type, a);
+        const layers = [a].flat();
+        // As in MapLibre GL JS: the first listener with the same ids (in any order) and function goes, and only that one.
+        const i = this.layerListeners.findIndex(l => l.type === type && (l.fn === b || l.fn.of === b) && l.layers.length === layers.length && l.layers.every(id => layers.includes(id)));
+        if (i >= 0) this.layerListeners.splice(i, 1);
+        return this;
+    }
+    protected layerListeners: LayerListener[] = [];
+    /** The `mouseenter` and `mouseleave` listeners whose layers are under the pointer. */
+    private hovered = new WeakSet<object>();
+    private hoverBusy = false;
+    /** The last mousemove that came while a hover query ran: it runs when that query has answered, so that the pointer's last position counts. */
+    private hoverNext?: Record<string, unknown>;
+    /** Counts the times that the pointer left the canvas: a hover query sent before the last time fires nothing. */
+    private leftCount = 0;
+
+    private async dispatchLayerEvents(kind: 'click' | 'mousemove', data: Record<string, unknown>) {
+        const moves = kind === 'mousemove';
+        const wanted = moves ? ['mousemove', 'mouseenter', 'mouseleave'] : ['click'];
+        const listening = this.layerListeners.filter(l => wanted.includes(l.type)), layers = [...new Set(listening.flatMap(l => l.layers))];
+        if (!layers.length) return;
+        if (moves && this.hoverBusy) { this.hoverNext = data; return; }
+        this.hoverBusy = moves;
+        const left = this.leftCount;
+        try {
+            // One query for all the layers that have listeners. The features have the form of queryRenderedFeatures.
+            const found = await this.queryLayers(data.point as {x: number; y: number}, {layers});
+            // (The pointer left the canvas while the query ran: its layers were left, and are not entered again; #3670.)
+            if (moves && left !== this.leftCount) return;
+            // A listener hears the features of any of its layers (as in MapLibre GL JS, which takes an array of ids too).
+            for (const l of listening) {
+                if (!this.layerListeners.includes(l)) continue; // (removed by a listener before it)
+                const features = found.filter(f => l.layers.includes((f.layer as {id: string}).id)), hit = features.length > 0, {type} = l;
+                if (/^mouse[el]/.test(type)) { // (`mouseenter` and `mouseleave`)
+                    if (hit === this.hovered.has(l)) continue;
+                    if (hit) this.hovered.add(l); else this.hovered.delete(l);
+                    if (hit !== (type === 'mouseenter')) continue;
+                } else if (!hit) continue;
+                l.fn({type, target: this, ...data, features});
+            }
+        } finally {
+            if (moves) {
+                const next = this.hoverNext;
+                this.hoverBusy = false; this.hoverNext = undefined;
+                if (next) await this.dispatchLayerEvents(kind, next);
+            }
+        }
+    }
+    /** Sends the events of the pointer that need a query of the engine to the listeners of layers. */
+    protected override toLayers(type: string, data: Record<string, unknown>) {
+        // (A query that the removal of the map or the loss of the context rejects is not an error of the map.)
+        if ((type === 'click' || type === 'mousemove') && data.point) this.dispatchLayerEvents(type, data).catch(error => this.removed || this.restarting || this.fire('error', {error}));
+        // As in MapLibre GL JS, the pointer that leaves the canvas leaves the layers that it was over.
+        if (type === 'mouseout') {
+            this.leftCount++; this.hoverNext = undefined;
+            // (Only the listeners of `mouseenter` and `mouseleave` are in `hovered`.)
+            for (const l of [...this.layerListeners]) if (this.hovered.delete(l) && l.type === 'mouseleave') l.fn({type: 'mouseleave', target: this, ...data, features: []});
+        }
     }
     protected override tileLoaded(sourceId: string, z: number, x: number, y: number) {
         const canonical = {z, x, y, key: `${z}/${x}/${y}`}, tile = {tileID: {canonical, overscaledZ: z, wrap: 0, key: canonical.key}, state: 'loaded'};
@@ -1051,7 +1114,7 @@ export class Map extends CoreMap {
         // and its code draws into that place before a frame (custom-layers.ts, loaded with the first such image).
         const gl = webgl(image);
         if (gl || typeof (image as StyleImageInterface).render == 'function') {
-            if (!this.animated.size) this.setBeforeFrame(this.renderImages);
+            if (!this.animated.size) { this.post({type: 'beforeFrames', on: true}); this.beforeFrame = this.renderImages; }
             this.animated.set(name, image as StyleImageInterface);
             (image as StyleImageInterface).onAdd?.(this as never, name);
         }
@@ -1096,7 +1159,7 @@ export class Map extends CoreMap {
         const image = this.animated.get(name);
         this.sentPixels.delete(name);
         if (!image || !this.animated.delete(name)) return;
-        if (!this.animated.size) this.setBeforeFrame(null);
+        if (!this.animated.size) { this.post({type: 'beforeFrames', on: false}); this.beforeFrame = undefined; }
         if (notify) image.onRemove?.();
     }
     private renderImages = (used: string[]) => {
@@ -1333,6 +1396,21 @@ export class Map extends CoreMap {
         if (this.gesturing?.()) this.endGesture(); else this.halt();
         return this;
     }
+    /**
+     * Ends the gesture that runs, as `stop()` of MapLibre GL JS does (#2529): an ease during it ends with its end
+     * events, then `dragend` and the end events of the zoom, rotate and pitch of the gesture fire, and the pointers that stay
+     * down move nothing. The gesture has no `moveend`, as there.
+     */
+    private endGesture() {
+        if (!this.dragging) return;
+        this.endEase();
+        const axes = [this.zooming, this.rotating, this.pitching];
+        this.dragging = this.moving = this.zooming = this.rotating = this.pitching = false;
+        this.awaitingInertia = false;
+        this.dropGesture?.();
+        if (this.dragged) { this.dragged = false; this.fire('dragend'); }
+        this.endsOf(axes);
+    }
     /** The command of the last jump and its camera: the engine's reports up to that command, or with that camera after
      * other commands while the map is at rest, fire no events, because the jump fired them during the call (#2340). (After a
      * restart of the engine, whose commands count from 0 again, only the camera counts. A movement after the jump fires its
@@ -1414,6 +1492,39 @@ export class Map extends CoreMap {
         return f();
     }
     protected override easeStarted(c: Extract<Command, {type: 'ease'}>) { this.startAxes(c, on => { if (!this.gesturing?.()) this.begin(on); else this.beginDuringDrag(on); }); }
+    /**
+     * Starts the movement of an animation with `begin`, which fires `movestart`, and fires `zoomstart`, `rotatestart`, `pitchstart` and
+     * `rollstart` for the axes that it changes in the same call, as MapLibre GL JS does (#2474). `isZooming()` and the others are
+     * true from `movestart` on (#5321). The reports of the engine then fire no second start.
+     */
+    private startAxes(c: Extract<Command, {type: 'ease'}>, begin: (on: () => void) => void) {
+        // (A flight zooms out on its way. As in MapLibre GL JS, one to the center and the zoom that the map has is an `easeTo`.)
+        const {tr} = this, [lng, lat] = c.center ? toLngLat(c.center) : [tr.lng, tr.lat], away = !!c.fly && (!!c.padding || Math.hypot(lng - tr.lng, lat - tr.lat) > 1e-9);
+        begin(() => {
+            for (const [on, axis, type] of [['zooming', 'zoom', 'zoom'], ['rotating', 'bearing', 'rotate'], ['pitching', 'pitch', 'pitch'], ['rolling', 'roll', 'roll']] as const)
+                if ((axis === 'zoom' && away || c[axis] !== undefined && c[axis] !== tr[axis]) && !this[on]) { this[on] = true; this.starts.push(type + 'start'); }
+        });
+        this.fireStarts();
+    }
+    /** The start events of an animation that wait for its `movestart`. A listener of that event that ends the animation gets them first, as in MapLibre GL JS. */
+    private starts: string[] = [];
+    protected override fireStarts() { for (let type; (type = this.starts.shift());) this.fire(type); }
+    /**
+     * An `easeTo` or `flyTo` during a drag, as in MapLibre GL JS: the drag goes on, `movestart` fires in the call
+     * for the ease, and the end of the ease fires `moveend` while the pointer is still down. The release then fires
+     * `dragend` and a second `moveend` (#2469).
+     */
+    private beginDuringDrag(on: () => void) {
+        if (!this.dragging || !this.moving) return on();
+        // (A second ease ends the first one with its end events, as in MapLibre GL JS, #2529. A report of the first ease that
+        // comes after this call starts no zoom, rotate or pitch again, #3908.)
+        if (this.easedDuringDrag) this.axesEnded = this.seq - 1;
+        this.endEase();
+        // The ease has its own zoom, rotate and pitch, and the gesture keeps its own until the release (#2530).
+        this.gestureAxes = [this.zooming, this.rotating, this.pitching];
+        this.zooming = this.rotating = this.pitching = false;
+        this.beganAt = this.seq; this.easedDuringDrag = true; on(); this.fire('movestart');
+    }
     /**
      * Moves the camera to fit a box, as in MapLibre GL JS: it flies there as `flyTo` does, or eases there as `easeTo` does when `o` sets `linear`.
      * The zoom fits the box as seen from above, turned by `bearing`. As in MapLibre GL JS, `offset` moves the fitted view and then the move, so it counts twice. The other options of `o` (`pitch`, `duration`, `speed`, `curve`, `essential` and the rest) go to that move.
@@ -1671,15 +1782,27 @@ export class Map extends CoreMap {
      * A GeoJSON source has `setClusterOptions`, `getClusterOptions` and `getBounds`.
      */
     getSource(id: string): any {
-        const spec = super.getSource(id), type = spec?.type;
+        let spec = super.getSource(id);
+        const type = spec?.type;
         if (!spec) return spec;
+        // (A video or canvas source has its methods once the code of these sources has loaded.)
+        if ((type === 'video' || type === 'canvas') && this.videos) spec = this.videos.source(id, spec);
         // As in MapLibre GL JS, a source is an `Evented`: it gets `data`, `dataloading` and `error` of its own (see `dispatch`).
         // (One object per source and map keeps the listeners, because each call of getSource returns a new object.)
         let ev = this.sourceEvents.get(id);
         if (!ev) this.sourceEvents.set(id, ev = new Evented());
         const more = {loaded: () => this.isSourceLoaded(id), serialize: () => this.getStyle()?.sources[id], on: ev.on.bind(ev), once: ev.once.bind(ev), off: ev.off.bind(ev), fire: ev.fire.bind(ev)};
+        // (A URL: the answer that the map keeps for the source, and a request only when it has none for this URL.)
+        // (The source object of the map now: `setData` can have replaced it with a copy, #857.)
+        const getData = async () => {
+            const now = this.rawStyle?.sources[id] ?? spec;
+            if (typeof now.data !== 'string') return now.data;
+            const url = absolute(now.data, baseOf(now, this.styleBase));
+            return kept(now, url) ?? this.geoJSONOf(url);
+        };
         if (type === 'geojson') return {
             ...spec, ...more,
+            getData, updateData: (diff: GeoJSONDiff) => this.updateGeoJSON(id, diff),
             getClusterOptions: () => ({cluster: !!spec.cluster, clusterMaxZoom: spec.clusterMaxZoom ?? (spec.maxzoom ?? 18) - 1, clusterRadius: spec.clusterRadius ?? 50}),
             // (A promise, as in MapLibre GL JS. The map builds the clusters again with the next frame.)
             setClusterOptions: async (o: SetClusterOptions) => {
@@ -1692,13 +1815,15 @@ export class Map extends CoreMap {
                     if (typeof g?.[0] === 'number') bounds.extend([g[0], g[1]]);
                     else if (g && depth < 9) for (const x of g.features ?? g.geometries ?? (Array.isArray(g) ? g : [g.geometry ?? g.coordinates])) walk(x, depth + 1);
                 };
-                walk(await spec.getData(), 0);
+                walk(await getData(), 0);
                 return bounds;
             },
         };
         // (The methods of an image source return the source, as in MapLibre GL JS, #5321.)
         if (type === 'image') {
-            const {updateImage, setCoordinates} = spec, source = Object.assign(spec, more, {updateImage: (o: object) => (updateImage(o), source), setCoordinates: (c: unknown) => (setCoordinates(c), source)});
+            // An image source can get another image or other corners.
+            const updateImage = (o: {url?: string; coordinates?: unknown}) => { this.editStyle(() => { Object.assign(spec, o, !o.coordinates && {coordinates: spec.coordinates}); if (o.url != null) fromPage(spec); }); return source; };
+            const source: object = {...spec, id, ...more, updateImage, setCoordinates: (coordinates: unknown) => { this.editStyle(() => { spec.coordinates = coordinates; }); return source; }};
             return source;
         }
         if (!/^(vector|raster)/.test(type)) return spec === this.rawStyle?.sources[id] ? {...spec, ...more} : Object.assign(spec, more);
@@ -1711,6 +1836,34 @@ export class Map extends CoreMap {
         const source = {minzoom, maxzoom, tiles, ...spec, ...more, id, setTiles: (t: string[]) => set('tiles', t, Array.isArray(t) && t.every(x => typeof x === 'string')), setUrl: (u: string) => set('url', u, typeof u === 'string'), reload: () => { this.refreshTiles(id); }};
         return source;
     }
+    /**
+     * `updateData`: adds, removes and changes features of a GeoJSON source by their id (the `id` of the
+     * feature, or the property that `promoteId` names). The new data replaces the old in one step.
+     */
+    private updateGeoJSON(id: string, diff: GeoJSONDiff): Promise<void> {
+        const raw = this.rawStyle.sources[id], data = raw.data, call = this.dataCalls.get(id) ?? 0;
+        // (Without an id, a feature cannot be told from the others: the diff would remove every feature that has no id too.)
+        const key = typeof raw.promoteId === 'string' ? raw.promoteId : raw.promoteId?._geojsonTileLayer, bad = diff.add?.findIndex((f: any) => (key ? f?.properties?.[key] : f?.id) == null);
+        if (bad !== undefined && bad >= 0) return Promise.reject(new Error(`[map-jr-gl] E4263 updateData("${id}"): the added feature ${bad} has no id, so nothing was changed. Give each added feature an "id", or the property that the promoteId of the source names.`));
+        if (typeof data !== 'string') return this.setGeoJSON(id, applyDiff(data, diff, raw.promoteId));
+        // (A URL: the diffs that arrive while it loads are applied in order to the one answer. A newer `setData`, or
+        // the removal of the source, drops them.)
+        const queued = this.diffQueues.get(id);
+        if (queued?.call === call && queued.raw === raw) { queued.diffs.push(diff); return queued.p; }
+        const q = {call, raw, diffs: [diff], p: undefined as unknown as Promise<void>, ac: new AbortController()};
+        const url = absolute(data, baseOf(raw, this.styleBase));
+        q.p = this.geoJSONOf(url, q.ac.signal).then(d => {
+            if (this.diffQueues.get(id) === q) this.diffQueues.delete(id);
+            if (this.rawStyle?.sources[id] !== raw || this.dataCalls.get(id) !== call) return;
+            return this.setGeoJSON(id, q.diffs.reduce((d, f) => applyDiff(d, f, raw.promoteId), d));
+        }, error => { if (!q.ac.signal.aborted && !this.removed) this.fire('error', {error, sourceId: id}); });
+        this.diffQueues.set(id, q);
+        return q.p;
+    }
+    /** The diffs of `updateData` that wait for the URL of a GeoJSON source, with the call number they started from. */
+    private diffQueues = new globalThis.Map<string, {call: number, raw: object, diffs: GeoJSONDiff[], p: Promise<void>, ac: AbortController}>();
+    /** (The fetch of `updateData` for an older call is dropped too. Its promise resolves without a change.) */
+    protected override dropDiffs(id: string) { this.diffQueues.get(id)?.ac.abort(); this.diffQueues.delete(id); }
     /** Returns the `font-faces` of the style, or `null` when the style has none. */
     getFontFaces(): Record<string, unknown> | null { return this.rawStyle?.['font-faces'] || null; }
     /** Replaces the `font-faces` of the style, or removes them with `null`. */
@@ -2075,6 +2228,29 @@ export class Map extends CoreMap {
         }});
     }
 }
+
+/** A listener of `on(type, layerIds, listener)`. */
+type LayerListener = {type: string; layers: string[]; fn: Listener};
+
+/** Applies one diff of `updateData` to GeoJSON data and returns a new FeatureCollection. */
+function applyDiff(data: any, diff: GeoJSONDiff, promoteId?: string | Record<string, string>) {
+    const key = typeof promoteId === 'string' ? promoteId : promoteId?._geojsonTileLayer;
+    const idOf = (f: any) => key ? f.properties?.[key] : f.id;
+    let features: any[] = diff.removeAll ? [] : data?.type === 'FeatureCollection' ? data.features : data?.type === 'Feature' ? [data] : [];
+    // (Of two added features with one id, the last one counts, as in MapLibre GL JS.)
+    const added = new globalThis.Map((diff.add ?? []).map((f: any) => [idOf(f), f]));
+    features = [...features.filter(f => !diff.remove?.includes(idOf(f)) && !added.has(idOf(f))), ...added.values()];
+    for (const u of diff.update ?? []) {
+        const i = features.findIndex(f => idOf(f) === u.id);
+        if (i < 0) continue;
+        const f = features[i] = {...features[i], properties: u.removeAllProperties ? {} : {...features[i].properties}};
+        if (u.newGeometry) f.geometry = u.newGeometry;
+        for (const k of u.removeProperties ?? []) delete f.properties[k];
+        for (const p of u.addOrUpdateProperties ?? []) f.properties[p.key] = p.value;
+    }
+    return {type: 'FeatureCollection', features};
+}
+
 
 /** What `setTransformCameraUpdate` gives its function, as in MapLibre GL JS (a part of the transform). */
 type CameraLike = {center: {lng: number; lat: number}; zoom: number; bearing: number; pitch: number; roll: number; padding: unknown; elevation: number};
