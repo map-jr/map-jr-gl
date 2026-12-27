@@ -10859,7 +10859,9 @@ for (const renderer of renderers) {
     // (The engine worker loses its context at the message 'lose'. After 'slow' it does the same and answers a question half a second later, and at 'die' it ends with no event.)
     await patchWorkersOn(page, `if (self.OffscreenCanvas) { const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { const gl = get.call(this, kind, ...rest); if (gl && /webgl/.test(kind)) self.addEventListener('message', e => { if (e.data === 'die') self.close(); if (e.data === 'slow') { const post = self.postMessage; self.postMessage = (m, ...rest) => { if (m?.type === 'result') setTimeout(() => post.call(self, m, ...rest), 500); else post.call(self, m, ...rest); }; } if (e.data === 'lose' || e.data === 'slow') gl.getExtension('WEBGL_lose_context').loseContext(); }); return gl; }; }`);
     try {
-        await page.goto(origin + '/bench');
+        // (Not /bench: that page replaces `Worker`, so a change of `Worker.prototype` there reaches no worker.)
+        await page.route(`${origin}/blank-page`, r => r.fulfill({contentType: 'text/html', body: '<!doctype html><title>blank</title><body></body>'}));
+        await page.goto(`${origin}/blank-page`);
         if (renderer === 'worker' && !await workerRenders(page)) {
             skip('[worker] a move after the loss of the WebGL context reaches the state, onViewChange and the events (#5622)', noWorkerRender);
             skip('[worker] a live point keeps its trail when the map starts again after a lost WebGL context (#5610)', noWorkerRender);
