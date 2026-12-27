@@ -1700,6 +1700,43 @@ export default async function compatCamera({page, mode}) {
         }, mode);
         check(`[${mode}] maplibre-compat: load and idle fire while the page calls jumpTo in each frame from the start (#4477)`,
             jumping.moving.load !== undefined && jumping.moving.idle !== undefined && jumping.moving.load <= jumping.still.load + 2000 && jumping.moving.idle <= jumping.still.idle + 2000, JSON.stringify(jumping));
+        // #5690: the two orders of messages in which the first `idle` of the worker was lost for as long as the page jumped. (jump) The
+        // worker takes each jump after its frame and before the task that sends `idle`. (command) The page sends a command that is
+        // not a jump while the first `idle` is on its way. The worker or the page makes the order itself, so it does not depend on time.
+        if (mode === 'worker' && !await workerRenders(page)) skip(`[${mode}] maplibre-compat: load and idle fire with a jumpTo in each frame, whatever the order of the messages (#5690)`, noWorkerRender);
+        else if (mode === 'worker') for (const order of ['jump', 'command']) {
+            const r = await page.evaluate(async order => {
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                const probe = `(() => { let on, frames = 0; const held = [], raf = self.requestAnimationFrame.bind(self);
+                    const flush = () => { for (const e of held.splice(0)) on.call(self, e); };
+                    Object.defineProperty(self, 'onmessage', {get: () => on, set: f => { on = f; }});
+                    // (With no frame to come, the jump asks for one, so it goes at once.)
+                    self.addEventListener('message', e => { if (frames && (held.length || e.data?.type === 'jump')) held.push(e); else on?.call(self, e); });
+                    self.requestAnimationFrame = f => { frames++; return raf(t => { frames--; f(t); if (held.length) self.postMessage('held'); flush(); }); }; })();`;
+                const url = URL.createObjectURL(new Blob([`${order === 'jump' ? probe : ''} importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`], {type: 'text/javascript'}));
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
+                const at = {forced: 0}, t0 = performance.now();
+                const createWorker = () => {
+                    const w = new Worker(url);
+                    // (This listener comes before the one of the library.)
+                    w.addEventListener('message', e => {
+                        if (e.data === 'held') { at.forced++; e.stopImmediatePropagation(); }
+                        else if (order === 'command' && e.data?.type === 'idle' && !at.forced) { at.forced++; m.triggerRepaint(); }
+                    });
+                    return w;
+                };
+                const m = new mod.Map({container: el, renderer: 'worker', createWorker, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4});
+                const seen = Promise.all(['load', 'idle'].map(type => new Promise(r => m.once(type, () => { at[type] = Math.round(performance.now() - t0); r(); }))));
+                let i = 0, on = true;
+                const step = () => { if (!on) return; m.jumpTo({center: [10 + (++i) * 0.01, 45]}); requestAnimationFrame(step); };
+                step();
+                await Promise.race([seen, new Promise(r => setTimeout(r, 15000))]);
+                on = false; m.remove(); el.remove(); URL.revokeObjectURL(url);
+                return {...at, jumps: i};
+            }, order);
+            check(`[${mode}] maplibre-compat: load and idle fire with a jumpTo in each frame, ${order === 'jump' ? 'when each jump comes between a frame and its idle' : 'when the first idle crosses a command of the page'} (#5690)`,
+                r.forced > 0 && r.load !== undefined && r.idle !== undefined, JSON.stringify(r));
+        }
     }
 
     // #4431: a jumpTo in each frame over loaded data keeps loaded() true, also with new data of a GeoJSON source once in a while, as in MapLibre GL JS, where a move needs no new tile.
