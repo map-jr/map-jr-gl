@@ -904,8 +904,11 @@ export class Map {
     private movingToMain = false;
     /** What addImage was given, by name: a restart sends the images again. */
     protected imageInputs = new globalThis.Map<string, [Parameters<Map['addImage']>[1], ImageOptions]>();
-    /** The images of the page that still load, which `imageInputs` gets after that (for `_now`, #5511). */
-    private imagesComing = new globalThis.Map<string, [Parameters<Map['addImage']>[1], ImageOptions]>();
+    /**
+     * The images of the page that still load, which `imageInputs` gets after that (for `_now`, #5511). The third value:
+     * the image replaced one that still loaded.
+     */
+    private imagesComing = new globalThis.Map<string, [Parameters<Map['addImage']>[1], ImageOptions, boolean?]>();
     /** The URLs of images whose file was an SVG: such an image is drawn for the ratio of the canvas, as an SVG given as text is. */
     private svgURLs = new Set<unknown>();
     /** The images that `imagesAgain` gave, without those that failed. */
@@ -3029,18 +3032,20 @@ export class Map {
     protected putImage(name: string, source: Parameters<Map['addImage']>[1], options: ImageOptions, variant?: () => boolean, update?: boolean, again?: [unknown, unknown]): Promise<this> {
         // (The engine asks for a variant again after a new style, also while the first drawing of it waits: that one is then too late, and this one takes its place.)
         // (An image that the map has and the engine was not given is a changed one, see `_redraw`: `idle` waits for its URL too, #5531.)
-        // (So does the image that replaces it while it loads. Only SVG text that changes all the time does not hold `idle`, #4980.)
+        // (So does the image that replaces it while it loads. An image that is replaced two times in a row before one of them
+        // has loaded holds no more, so that an image that changes all the time does not hold `idle`, #4980.)
+        const before = this.imagesComing.get(name);
         const waits = this.firstDrawings.get(name), changed = !again && this.imageNames.has(name) && (!this.engineImages.has(name) || !!waits && !(isSVG(source) && isSVG(waits.source)));
         const first = again || changed || !this.engineImages.has(name) || waits?.source === source && waits.turn === this.imageTurns.get(name);
         const put = this.loadImageOf(name, source, options, variant, update, again);
         this.engineImages.add(name);
         if (!variant && !again) {
-            const coming: [typeof source, ImageOptions] = [source, options], done = () => { if (this.imagesComing.get(name) === coming) { this.imagesComing.delete(name); this.firstDrawings.delete(name); } }; // (an older one that never ends counts no more)
+            const coming: [typeof source, ImageOptions, boolean] = [source, options, !!before], done = () => { if (this.imagesComing.get(name) === coming) { this.imagesComing.delete(name); this.firstDrawings.delete(name); } }; // (an older one that never ends counts no more)
             this.imagesComing.set(name, coming);
             put.then(done, done);
         }
         // (A new engine that gets the old image again still waits for the one that replaces it.)
-        if (first && (changed || isSVG(source)) && !(again && waits && this.imagesComing.has(name))) {
+        if (first && (changed || isSVG(source)) && !(changed && before?.[2]) && !(again && waits && this.imagesComing.has(name))) {
             const drawing = {turn: this.imageTurns.get(name)!, source};
             this.firstDrawings.set(name, drawing);
             const done = () => { if (this.firstDrawings.get(name) === drawing) this.firstDrawings.delete(name); };
@@ -3048,7 +3053,7 @@ export class Map {
             put.then(done, done).then(() => this.idleAgain());
             // (The limit of 10 s starts with a report of the engine, and a request can take longer.)
             if (changed && !isSVG(source) && this.idleNow()) this.triggerRepaint();
-        }
+        } else if (changed && before?.[2] && this.idleLater) this.triggerRepaint(); // (the `idle` that waited for the one before comes now)
         return put;
     }
     private async loadImageOf(name: string, source: Parameters<Map['addImage']>[1], options: ImageOptions, variant?: () => boolean, update?: boolean, again?: [unknown, unknown]): Promise<this> {

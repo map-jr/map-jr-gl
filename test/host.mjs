@@ -573,14 +573,25 @@ for (const renderer of renderers) {
                 await m.wait(50);
                 m.h.patch({images: {pin: '/late-image?ms=900&c=%23ff0000'}});
                 out.twice = await idle();
+                // Changed two times in a row before any has loaded: `idle` and toBlob() do not wait, and do again after one has loaded.
+                const pin = (ms, c) => m.h.patch({images: {pin: `/late-image?ms=${ms}&c=%23${c}`}});
+                const answers = m.late.answers;
+                for (const c of ['ff00ff', '00ff00', '0000ff']) { pin(5000, c); await m.wait(100); }
+                await m.shot();
+                await t.idle(m.h, 25000);
+                out.often = m.late.answers - answers;
+                await m.wait(5300);
+                await t.idle(m.h, 25000);
+                pin(600, 'ff00ff');
+                out.after = await m.shot();
                 m.h.patch({images: {pin: '/late-image?ms=100&c=%2300ff00'}});
                 m.end();
                 await m.wait(300);
                 return {...out, errors};
             } finally { m.end(); removeEventListener('unhandledrejection', failed); removeEventListener('error', failed); }
         }).catch(e => ({error: String(e)}));
-        check(`[${renderer}] idle waits for a changed image that is given by URL, and for the last one of two (#5531)`,
-            JSON.stringify(byURL) === '{"changed":[1,"#ff00ff"],"twice":[3,"#ff0000"],"errors":[]}', JSON.stringify(byURL));
+        check(`[${renderer}] idle waits for a changed image that is given by URL, and for the last one of two, but not for one that changes again and again (#5531, #5590)`,
+            JSON.stringify(byURL) === '{"changed":[1,"#ff00ff"],"twice":[3,"#ff0000"],"often":0,"after":"#ff00ff","errors":[]}', JSON.stringify(byURL));
 
         // #5570: toBlob() in the task that changes an SVG image has the new image. (The browser takes 60 ms to read it here.)
         const sameTask = await page.evaluate(async () => {
