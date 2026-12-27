@@ -977,13 +977,10 @@ export class Engine {
     private terrainPart?: typeof import('./terrain.ts');
     private terrainFailed = false;
     /**
-     * The code of the layer types heatmap, hillshade and color-relief, and of `*-layer-opacity` and `*-layer-blend`
-     * (layers-more.ts), which loads on demand with the first style that has such a layer (#2215). Until it is there, these
-     * layers are not drawn and the map is not idle.
+     * The code of the layer types heatmap, hillshade and color-relief (layers-more.ts), which loads on demand with the
+     * first style that has such a layer (#2215). Until it is there, these layers are not drawn and the map is not idle.
      */
     private layerCode?: typeof import('./layers-more.ts');
-    /** While that code loads: the layers of the style before, by id. One that gets a `*-layer-opacity` is drawn without it until then. */
-    private plain?: Map<string, unknown>;
     /** The parts that the style asked for: `true` while one loads and once it has loaded, and after a failure the JSON of what asked for it (see `asksFor`). */
     private asks = new Map<PartName, string | true>();
     /** The code of space around the globe and above the horizon of Mercator (the part `space`, #4108, #4458), once a `sky` with space has asked for it. */
@@ -1181,8 +1178,9 @@ export class Engine {
         if (style.glyphs !== this.atlas.glyphsURL) { this.newGlyphs = true; this.atlas.setGlyphs(style.glyphs); this.relabel(); }
         // The layer types whose code loads on demand: it is part of the first complete picture, as the sprite is (#2215).
         // When it arrives, the pictures of the 3D terrain that were drawn without these layers are stale.
-        const rare = style.layers.filter(l => RARE_LAYERS.test(l.type) || Object.keys(l.paint ?? {}).some(k => /-layer-(opacity|blend)$/.test(k))).map(l => l.id).concat(Object.keys(style.sources).filter(name => style.sources[name].coordinates));
-        if (this.asksFor('layers', rare.length && rare, m => { if (m) { this.layerCode = m; this.plain = undefined; this.styleVersion++; } this.spritePending--; this.invalidate(); })) { this.spritePending++; this.plain = olds; }
+        // (Those of image, video and canvas sources, `loadPicture`, are in the same part.)
+        const rare = style.layers.filter(l => RARE_LAYERS.test(l.type) || style.sources[l.source!]?.coordinates).map(l => l.id);
+        if (this.asksFor('layers', rare.length && rare, m => { if (m) { this.layerCode = m; this.styleVersion++; } this.spritePending--; this.invalidate(); })) this.spritePending++;
         // Space around the globe and above the horizon of Mercator: its code loads with the first style whose `sky` has
         // space (#4108, #4458). A map whose view shows no space is idle without it, as for the sky below (#5253). (A flat projection draws no sky.)
         const skyUse = !flatName(style.projection?.type) && style.sky;
@@ -2771,9 +2769,67 @@ export class Engine {
             // ground, such as a plane with a height above sea level that is lower than the terrain, does not put the camera
             // into a hill, #4710.)
             if (held !== null) { tr.elevation = held; if (up || !high) this.terrainPart?.raiseCamera.call(this, tr, true); }
-            // (Until the code is there the center keeps its height: the frames are held, or those of an animation show flat ground, also while the program links.)
-            else if (this.terrainPart && (this.terrainCode || !cameraAnimating)) centreWaits = this.terrainPart.placeCenter.call(this, tr, now, cameraAnimating, defaultEasing);
-            else if (this.centreGiven) aboveSeaLevel(tr);
+            else {
+                // While the map is being moved the center keeps its height: the camera goes where it is sent rather than
+                // bobbing over every ridge. At rest the center is put back on the ground the camera is looking at, with
+                // the camera left exactly where it is, so nothing on screen moves when a gesture ends or heights arrive.
+                const pose = `${tr.lng},${tr.lat},${tr.zoom}`;
+                // (The first pose is not a movement: a map that starts is at rest, so the center takes the height of the
+                // ground as soon as it is known, and `idle` does not come with the center still at sea level, #793.)
+                if (pose !== this.lastPose) { if (this.lastPose) this.movedAt = now; this.lastPose = pose; }
+                const moving = cameraAnimating || now - this.movedAt < 150;
+                // (A turn or a tilt is a movement too while the camera is kept clear of the ground.)
+                const tilt = `${tr.bearing},${tr.pitch}`;
+                if (tilt !== this.lastTilt) { if (this.lastTilt) this.tiltedAt = now; this.lastTilt = tilt; }
+                const turning = moving || now - this.tiltedAt < 150;
+                const known = (mx: number, my: number) => !!this.demTile(mx - Math.floor(mx), my, 30);
+                const e = this.ease;
+                // Whether the center has the height of the ground in this frame of a movement that sets it (#5415).
+                let onGround = false;
+                // The center of a follow is the live point, on the ground there: it is not moved to the ground that the camera
+                // looks at, which changes the zoom (#5416).
+                const following = this.following;
+                if (following) this.placedAt = now;
+                if (e && !e.around && !following) {
+                    // An animation to a stated place: the center's height eases to the ground there along with everything else.
+                    if (this.easeHeights?.ease !== e) this.easeHeights = {ease: e, from: this.rawElevation};
+                    if (known(e.to[0], e.to[1])) {
+                        const k = defaultEasing(clamp((now - e.start) / e.duration, 0, 1));
+                        tr.elevation = (this.easeHeights.from + (this.rawHeightAt(e.to[0], e.to[1]) - this.easeHeights.from) * k) * this.exaggeration;
+                    }
+                } else if (moving) {
+                    // Jumps in each frame, as in MapLibre GL JS: the center takes the height of the ground at once, from the best
+                    // tile that is there, and is placed for good at rest. (A drag keeps the height that it began with.)
+                    if ((following || this.centreGiven && !cameraAnimating && !(this.grab && now - this.grab.at < 300)) && known(tr.mx, tr.my)) { tr.elevation = this.heightAt(tr.mx - Math.floor(tr.mx), tr.my); onGround = true; }
+                } else {
+                    if (this.centreGiven || following) {
+                        // The center was set outright (jumpTo, the end of an animation, terrain switched on): it stays where
+                        // it was put and takes the height of the ground there, as soon as that is known.
+                        // It waits for the elevation tile that the mesh reads (`demZoom`)
+                        // while that is loading: a height from the coarse tile of the surroundings would fix the camera at
+                        // another height for good, and the picture would depend on which tile arrived first, #820.
+                        const src = this.style.sources[terrain.source], dz = this.demZoom(src), d = this.demTile(tr.mx - Math.floor(tr.mx), tr.my, dz);
+                        // (`demLoading` is that of the frame before: the frame in which the last elevation tile of the view has
+                        // arrived is not idle, and the next frame places the center. Otherwise `idle` came with the center at
+                        // sea level, and the far ground and its tiles came after it, #3056.)
+                        // Below the `minzoom` of the source the mesh reads no elevation tile and none is requested: the ground
+                        // is flat at sea level, as in MapLibre GL JS, and the center is placed there at once (#2954).
+                        if (dz < src.minzoom) { tr.elevation = 0; this.centreGiven = false; this.placedAt = now; }
+                        else if (d && (d.z >= dz || !this.demLoading)) { tr.elevation = this.heightAt(tr.mx, tr.my); this.centreGiven = false; this.placedAt = now; }
+                        else centreWaits = !!d;
+                    } else if (this.movedAt > this.placedAt && tr.recenterOnGround()) this.lastPose = `${tr.lng},${tr.lat},${tr.zoom}`;
+                }
+                // Never inside the mountain (as MapLibre GL JS's _terrainHeightAboveCamera and _raiseCameraByPitchAndZoom,
+                // #1480, #1486): the ground under the camera and under 9 points of the near clipping plane stays below them.
+                // During a gesture or an animation the center's height rises instead, so that the pitch and the zoom that the
+                // movement edits are kept. At rest the camera rises over the same point of the ground and keeps the same
+                // center: the pitch and the zoom are solved again. Not while the center waits for its own height.
+                // While the center waits for its height the ground is not known yet, and the camera stays above sea level,
+                // as MapLibre GL JS keeps it above the terrain of height 0 where it has no elevation data.
+                const waits = this.centreGiven && !onGround;
+                if (waits) aboveSeaLevel(tr);
+                else this.terrainPart?.raiseCamera.call(this, tr, turning || following);
+            }
             this.rawElevation = tr.elevation / this.exaggeration;
         } else {
             tr.heightAt = undefined; tr.groundRange = tr.lowUnder = undefined; tr.elevation = held ?? 0;
@@ -3281,7 +3337,7 @@ export class Engine {
             this.skyWaits = skyLoads && (shows || low && tr.pitch > 60) || spaceLoads && space && shows;
         } else this.skyWaits = false;
         if (!hold) this.fenceUp();
-        const behind = hold || this.renderer.render({live, anim: this.anim, tr, layers: this.layers, items, labels, gridTiles, atlas: this.atlas, clock: clockAt, icon: this.pattern, light: this.light.p, sky, moving: settling, glide: settling || followed, globe: globeScene, layerCode: this.layerCode, plain: this.plain, spaceCode: this.spaceCode, skyCode: this.skyCode, skyWaits: this.skyWaits && skyLoads,
+        const behind = hold || this.renderer.render({live, anim: this.anim, tr, layers: this.layers, items, labels, gridTiles, atlas: this.atlas, clock: clockAt, icon: this.pattern, light: this.light.p, sky, moving: settling, glide: settling || followed, globe: globeScene, layerCode: this.layerCode, spaceCode: this.spaceCode, skyCode: this.skyCode, skyWaits: this.skyWaits && skyLoads,
             // (Past the time limit and still unplaced: draw the ground flat, with its draped layers, rather than raise
             // terrain around a camera in the wrong place; #2589.)
             terrain: ground ? {exaggeration: unplaced ? 0 : this.exaggeration, tiles: ground, dem: id => this.terrainCode!.demUnder.call(this, id), code: this.terrainCode!, noSkirt: this.noSkirt} : undefined});

@@ -15,7 +15,7 @@ import type {FoundFeature, QueriedFeature, QuerySet} from '../tiles/query.ts';
 import type {ProjectionSpecification, ResourceType} from '../compat/compat-types.ts';
 import type {TileBackend} from '../tiles/tiles.ts';
 import type {AttributionOptions, GeoJSONGeometry, Renderer} from './host.ts';
-import {acquireTileWorkers, defaults as loadDefaults, pageReferrer, partUrls, partsComing, poolStarts, prefetchParts, startWorker, workerStalled, type LoadOptions} from './loader.ts';
+import {acquireTileWorkers, defaults as loadDefaults, drawsRare, pageReferrer, partUrls, partsComing, poolStarts, prefetchParts, startWorker, workerStalled, type LoadOptions} from './loader.ts';
 import {fullTexts} from '../tiles/worker-texts.ts';
 import {fillTemplate, sizedSVG, svgSize, templateSlots, VARIANT} from '../style/markers.ts';
 import {AttributionControl, CONTROL_CSS, LAST_CSS, adoptClasses, cls, ui, maplibreNames, type Control, type ControlPosition} from '../controls/controls.ts';
@@ -727,8 +727,9 @@ export class Map {
         this.sourceFade ??= this.loadedFades(this.rawStyle);
         // The parts of the worker that the style needs load now, while the worker file loads (#79).
         prefetchParts(o, this.rawStyle, !!engine);
-        // (With the engine on this thread, 3D terrain loads its chunk now, in parallel with the chunk of the engine: #1849.)
+        // (With the engine on this thread, 3D terrain and the layers of `drawsRare` load their chunks now, in parallel with the chunk of the engine: #1849, #2861.)
         if (!engine && this.rawStyle?.terrain) void import('../engine/dem.ts').catch(() => {});
+        if (!engine && drawsRare(this.rawStyle)) void import('../engine/layers-more.ts').catch(() => {});
         this.styleChanged();
         this.firstChange = undefined; // (a restart of the engine starts from the style as it is then)
         for (const fn of this.beforeStyle.splice(0)) fn();

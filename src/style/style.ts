@@ -471,10 +471,14 @@ export function transition(l: CompiledLayer, json: LayerJSON, was: CompiledLayer
 /** The values of the `light` of a style. All but the anchor have a transition. (An ambient value that is not set has no default: it changes at once.) */
 const LIGHT: Record<string, [string, PropKind, any]> = {anchor: ['anchor', 'discrete', 'viewport'], color: ['color', 'color', '#fff'], position: ['position', 'string', [1.15, 210, 30]], intensity: ['intensity', 'number', 0.5],
     ambientColor: ['ambient-color', 'color', null], ambientIntensity: ['ambient-intensity', 'number', null]};
+/** What an ambient value that is not valid gives (by identity: see `ambientOf`). A transition from it starts at black. */
+const INVALID = [0, 0, 0, 1];
+/** The ambient color of a light, where `color` is that of the light: an `ambient-color` that is not a color gives this one, and none gives undefined. */
+export const ambientOf = (light: CompiledLayer['p'], zoom: number, color: number[]) => { const c = light.ambientColor?.eval(zoom) as number[] | undefined; return c === INVALID ? color : c; };
 /** The light of a style as a layer, whose values move to those of a new style over their transition, as in MapLibre GL JS (#5272). */
 export function compileLight(light: any): CompiledLayer {
     const p: Record<string, Prop> = {}, paint: Record<string, string> = {};
-    for (const k in LIGHT) { const [name, kind, def] = LIGHT[k], v = light?.[name] ?? def; if (v != null) { p[k] = compileProp(v, kind, def ?? '#fff'); paint[name] = JSON.stringify(v); } }
+    for (const k in LIGHT) { const [name, kind, def] = LIGHT[k], v = light?.[name] ?? def; if (v != null) { p[k] = compileProp(v, kind, def ?? INVALID); paint[name] = JSON.stringify(v); } }
     return {type: 'light', p, paint} as unknown as CompiledLayer;
 }
 export const lightTransition = (l: CompiledLayer, light: unknown, was: CompiledLayer, root: {duration?: number; delay?: number} | undefined, now: number, clock: () => number) => transition(l, {paint: light} as LayerJSON, was, root, now, clock, LIGHT);

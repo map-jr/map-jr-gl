@@ -140,20 +140,22 @@ let warnedParts = false;
  * as the style is there, in parallel with the worker file, and not when a tile worker first needs the part (#79).
  */
 const partCode = new globalThis.Map<string, Promise<string | null>>();
+/** Whether a style (as written) has a layer that the part `layers` draws: a heatmap, hillshade or color-relief, or the picture of an image, video or canvas source. */
+export const drawsRare = (style: {sources?: Record<string, {coordinates?: unknown}>; layers?: unknown} | undefined) =>
+    Array.isArray(style?.layers) && style.layers.some(l => RARE_LAYERS.test(l?.type) || style.sources?.[l?.source]?.coordinates);
 /**
  * Starts to fetch the parts that a style (as written) needs: see `partsFor` in engine.ts. 3D terrain needs the part
  * `dem` too, and a globe the part `globe`, in the engine worker (`engineWorker`; #1849, #2006). An engine on the page loads the chunk of that part instead.
- * A globe also needs the part `subdivide` in the tile workers (#2075), and a layer of the type heatmap, hillshade or
- * color-relief the part `layers` in the engine worker (#2215). A map whose `sky` has `space-color`, `star-intensity` or
+ * A globe also needs the part `subdivide` in the tile workers (#2075), and the layers of `drawsRare` the part `layers` in the engine worker (#2215). A map whose `sky` has `space-color`, `star-intensity` or
  * `milky-way-intensity` needs the part `space` there, on the globe and in Mercator, and any `sky` the part `sky` (#5190), and not in a flat projection (#4108, #4458).
  */
-export function prefetchParts(o: LoadOptions, style: {sources?: Record<string, {type?: string; url?: unknown; tiles?: unknown; encoding?: unknown}>; terrain?: unknown; projection?: {type?: unknown}; layers?: unknown; sky?: Record<string, unknown>}, engineWorker: boolean) {
+export function prefetchParts(o: LoadOptions, style: {sources?: Record<string, {type?: string; url?: unknown; tiles?: unknown; encoding?: unknown; coordinates?: unknown}>; terrain?: unknown; projection?: {type?: unknown}; layers?: unknown; sky?: Record<string, unknown>}, engineWorker: boolean) {
     const urls = partUrls(o);
     if (!urls) return;
     const names: string[] = Object.values(style?.sources ?? {}).map(s => s?.type === 'geojson' ? 'geojson' : s?.type === 'contour' ? 'dem'
         : typeof s?.url === 'string' && isPmtiles(s.url) || (Array.isArray(s?.tiles) ? s.tiles : []).some(u => typeof u === 'string' && u.startsWith('pmtiles://')) ? 'pmtiles' : s?.encoding === 'mlt' ? 'mlt' : '');
     if (style?.terrain && engineWorker) names.push('dem');
-    if (engineWorker && Array.isArray(style?.layers) && style.layers.some(l => RARE_LAYERS.test(l?.type))) names.push('layers');
+    if (engineWorker && drawsRare(style)) names.push('layers');
     // (The tile workers cut the tiles of a globe with the part `subdivide`, also when the engine is on the page.)
     const type = typeOf(style?.projection);
     if (globeStops(type)) names.push('subdivide', ...engineWorker ? ['globe', ...flatName(type) ? ['reproject'] : []] : []);

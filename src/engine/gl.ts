@@ -1,6 +1,6 @@
 import {EXTENT, MERCATOR, clamp, tileOrder, type Proj, type TileID} from '../geo/geo.ts';
 import {type EngineTransform as Transform} from '../geo/engine-transform.ts';
-import {withFilter, mapTranslate, type CompiledLayer} from '../style/style.ts';
+import {ambientOf, withFilter, mapTranslate, type CompiledLayer} from '../style/style.ts';
 import {compileProp, colorT as colorFactors, IMAGE_OR, paintT, sizeT, type Feature, type Prop} from '../style/expr.ts';
 import type {Sky} from '../style/resolve.ts';
 import {LOSE_CONTEXT} from './gl-names.ts';
@@ -131,7 +131,53 @@ flat in vec4 v_rect; flat in vec4 v_ps; uniform sampler2D u_img2; uniform vec2 u
 vec4 tile(vec2 p) { vec2 t = v_rect.xy + clamp(fract(p) * v_rect.zw, vec2(0.5), v_rect.zw - 0.5); return v_ps.x < 0.0 ? texture(u_img2, t / u_tex2) : texture(u_img, t / u_tex); }
 #endif`;
 
+/** The values of `*-layer-blend` that the shader `composite` computes from a copy of the colors underneath (u_mode). */
+const BLEND_MODES = ['overlay', 'color', 'luminosity', 'multiply', 'difference', 'exclusion', 'soft-light', 'hard-light', 'darken', 'lighten', 'color-dodge', 'color-burn', 'hue', 'saturation'];
+
 const BUILTIN = {
+    // Draws a whole layer, rendered separately, onto the map in one go (layer-wide opacity and blending).
+    composite: [`layout(location=0) in vec2 a_pos; out vec2 v_uv;
+void main() { v_uv = a_pos; gl_Position = vec4(a_pos * 2.0 - 1.0, 0.0, 1.0); }`, `
+uniform sampler2D u_layer; uniform sampler2D u_below; uniform float u_opacity; uniform int u_mode; in vec2 v_uv; out vec4 o;
+// Blend modes that cannot be expressed as a GPU blend function work from a copy of what is underneath
+// (formulas from the W3C Compositing specification). u_mode is 1 + the index in BLEND_MODES.
+float lum(vec3 c) { return dot(c, vec3(0.3, 0.59, 0.11)); }
+float sat(vec3 c) { return max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b)); }
+vec3 setSat(vec3 c, float s) { float lo = min(c.r, min(c.g, c.b)), d = sat(c); return d > 0.0 ? (c - lo) * s / d : vec3(0.0); }
+vec3 setLum(vec3 c, float l) {
+  c += l - lum(c);
+  float lo = min(c.r, min(c.g, c.b)), hi = max(c.r, max(c.g, c.b)), m = lum(c);
+  if (lo < 0.0) c = m + (c - m) * m / (m - lo);
+  if (hi > 1.0) c = m + (c - m) * (1.0 - m) / (hi - m);
+  return c;
+}
+vec3 overlay(vec3 b, vec3 s) { return mix(2.0 * b * s, 1.0 - 2.0 * (1.0 - b) * (1.0 - s), step(0.5, b)); }
+vec3 mixed(vec3 b, vec3 s) {
+  if (u_mode == 1) return overlay(b, s);
+  if (u_mode == 2) return setLum(s, lum(b));
+  if (u_mode == 3) return setLum(b, lum(s));
+  if (u_mode == 4) return s * b;
+  if (u_mode == 5) return abs(b - s);
+  if (u_mode == 6) return b + s - 2.0 * b * s;
+  if (u_mode == 7) {
+    vec3 d = mix(sqrt(b), ((16.0 * b - 12.0) * b + 4.0) * b, step(b, vec3(0.25)));
+    return mix(b - (1.0 - 2.0 * s) * b * (1.0 - b), b + (2.0 * s - 1.0) * (d - b), step(0.5, s));
+  }
+  if (u_mode == 8) return overlay(s, b);
+  if (u_mode == 9) return min(b, s);
+  if (u_mode == 10) return max(b, s);
+  if (u_mode == 11) return mix(min(vec3(1.0), b / max(1.0 - s, 1e-6)), vec3(0.0), step(b, vec3(0.0)));
+  if (u_mode == 12) return mix(1.0 - min(vec3(1.0), (1.0 - b) / max(s, 1e-6)), vec3(1.0), step(1.0, b));
+  if (u_mode == 13) return setLum(setSat(s, sat(b)), lum(b));
+  return setLum(setSat(b, sat(s)), lum(b));
+}
+void main() {
+  vec4 s = texture(u_layer, v_uv) * u_opacity;
+  if (u_mode == 0) { o = s; return; }
+  vec4 b = texture(u_below, v_uv);
+  vec3 sc = s.a > 0.0 ? s.rgb / s.a : vec3(0.0), bc = b.a > 0.0 ? b.rgb / b.a : vec3(0.0);
+  o = vec4((1.0 - s.a) * b.rgb + (1.0 - b.a) * s.rgb + s.a * b.a * mixed(bc, sc), s.a + b.a - s.a * b.a);
+}`],
     // The grid of `loadingGrid` (#3945) on a tile: lines on the edges of 16 by 16 cells, u_width pixels wide,
     // which the fragment shader finds from its distance to the nearest edge (fwidth: in pixels).
     grid: [`${VS_COMMON}
@@ -675,7 +721,7 @@ type ExtrusionProgram = 'extrusion' | 'extrusionWalls' | 'extrusionPattern';
  * the atmosphere of the globe, which the renderer adds from the part of the globe (see `linkGlobe`), `space` and `stars`,
  * the space around it, which it adds from the part `space` (see space.ts), `sky` and `fog` of the part `sky` (see sky.ts), or one of the layer types that the part `layers` adds (see layers-more.ts).
  */
-type ProgramName = keyof typeof BUILTIN | 'glyphRow' | 'lineStep' | 'linePattern' | 'patternOne' | 'extrusionPattern' | 'extrusionWalls' | `${ExtrusionProgram}Ao` | 'sphere' | 'sky' | 'fog' | 'terrain' | 'halo' | 'space' | 'stars' | 'heat' | 'heatColor' | 'composite' | 'demPrepare' | 'hillshade' | 'color-relief' | 'debug';
+type ProgramName = keyof typeof BUILTIN | 'glyphRow' | 'lineStep' | 'linePattern' | 'patternOne' | 'extrusionPattern' | 'extrusionWalls' | `${ExtrusionProgram}Ao` | 'sphere' | 'sky' | 'fog' | 'terrain' | 'halo' | 'space' | 'stars' | 'heat' | 'heatColor' | 'demPrepare' | 'hillshade' | 'color-relief' | 'debug';
 /**
  * The second order of a frame on the globe (see `groundFrame` in placement.ts) at the point (u, v) of a symbol: for
  * x on the screen with k = 0, for y with k = 1. Without it (Mercator, a frame of four numbers, no frame) it is 0.
@@ -887,7 +933,7 @@ export interface Scene {
     /** The time of the frame (`performance.now()`, or the time of `setNow` of the compat entry): raster tiles fade in on it (#3513). */
     clock: number;
     /** The code of the layer types heatmap, hillshade and color-relief, which loads on demand (layers-more.ts). */
-    layerCode?: typeof import('./layers-more.ts'); /** The layers of the style before (by id), while that code loads. */ plain?: Map<string, unknown>;
+    layerCode?: typeof import('./layers-more.ts');
     /** The code of space around the globe and above the horizon of Mercator, which loads on demand (space.ts). */
     spaceCode?: typeof import('../geo/space.ts');
     /** The code of the sky and of the fog, which loads on demand (sky.ts). */
@@ -1114,11 +1160,11 @@ export class GLRenderer {
      * compile runs while the tiles load and the first draw with a program waits less for it (#3861, #3880).
      * - First, those that the layers of the scene draw with. In Safari with a cold shader cache the links of all 14
      *   built-in programs took 550 ms together, and the programs of the first frames waited for programs that the
-     *   style does not draw with (circle, raster).
+     *   style does not draw with (composite, circle, raster).
      * - Once those have linked, the other built-in programs, so that a layer that the map adds later finds its program
      *   linked.
      * - A program that a part has added (terrain, hillshade, heatmap) at once: the part loads because a layer needs it.
-     *   `composite` and those of the part `sky` start with the other built-in programs or at their first use: at a low pitch no frame needs them.
+     *   Those of the part `sky` start with the other built-in programs or at their first use: at a low pitch no frame needs them.
      * The engine waits for `terrain` with `linked`.
      *
      * Without KHR_parallel_shader_compile (Firefox) only the programs of the layers start here. The others, the programs
@@ -1137,7 +1183,7 @@ export class GLRenderer {
         }
         // (0x91B1 is COMPLETION_STATUS_KHR, which does not wait for the compile.)
         this.linkedAll ||= this.parallel && Object.values(this.programs).every(p => !p.shaders || this.gl.getProgramParameter(p.prog, 0x91B1));
-        for (const n in SHADERS) if ((this.linkedAll || this.parallel && !(n in BUILTIN) && !/^(sky|fog|composite)$/.test(n)) && !n.endsWith('Ao') && !['lineStep', 'linePattern', 'patternOne', 'extrusionPattern', 'extrusionWalls', 'sphere', 'glyphRow', s.sky ? '' : 'sky', s.sky && s.sky['fog-ground-blend'] !== 1 ? '' : 'fog'].includes(n)) this.start(n as ProgramName);
+        for (const n in SHADERS) if ((this.linkedAll || this.parallel && !(n in BUILTIN) && n !== 'sky' && n !== 'fog') && !n.endsWith('Ao') && !['lineStep', 'linePattern', 'patternOne', 'extrusionPattern', 'extrusionWalls', 'sphere', 'glyphRow', s.sky ? '' : 'sky', s.sky && s.sky['fog-ground-blend'] !== 1 ? '' : 'fog'].includes(n)) this.start(n as ProgramName);
         // (A map whose style has the globe and that shows Mercator at this zoom: the variants are linked when it zooms out.)
         if (this.linkedAll && s.tr.globe) this.linkGlobe(s.tr.globe);
     }
@@ -1426,21 +1472,29 @@ export class GLRenderer {
         if (kept?.of === of) return kept.steps;
         // (A tile that was built before the layer got its keys is one run, until it is built again.)
         const runs = items.map(it => { const b = it.tile.batches[L.id]; return b ? b.runs ?? [b.count, 0] : []; });
-        // The runs of all the tiles in the order of their keys, as [key, tile, start, end]: circles with one key have the order of the tiles.
-        const all = runs.flatMap((r, n) => r.flatMap((to, i) => i % 2 || to === (r[i - 2] ?? 0) ? [] : [[r[i + 1], n, r[i - 2] ?? 0, to]])).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-        // Each step is a draw call. `band` runs with neighboring keys are drawn together, tile by tile.
+        // The runs of a tile are in the order of their keys, so a merge gives the order of all: circles with one key have the
+        // order of the tiles. Each step is a draw call. `band` runs with neighboring keys are drawn together, tile by tile,
+        // and the merge stops when it has more than MAX_STEPS steps.
         const merge = (band: number) => {
-            const steps: [number, [number, number]][] = [];
-            for (let i = 0; i < all.length; i += band) for (const [, n, from, to] of all.slice(i, i + band).sort((a, b) => a[1] - b[1])) {
-                const last = steps[steps.length - 1];
-                if (last?.[0] === n) last[1][1] = to; else steps.push([n, [from, to]]);
+            const steps: [number, [number, number]][] = [], at = runs.map(() => 0), drawn = runs.map(() => 0);
+            for (let next = 0; next >= 0 && steps.length <= MAX_STEPS;) {
+                for (let j = 0; j < band && next >= 0; j++) {
+                    next = -1;
+                    for (let n = 0, key = 0; n < runs.length; n++) if (at[n] < runs[n].length && (next < 0 || runs[n][at[n] + 1] < key)) key = runs[next = n][at[n] + 1];
+                    if (next >= 0) at[next] += 2;
+                }
+                for (let n = 0; n < runs.length; n++) {
+                    const last = steps[steps.length - 1], to = at[n] ? runs[n][at[n] - 2] : 0;
+                    if (to > drawn[n]) { if (last?.[0] === n) last[1][1] = to; else steps.push([n, [drawn[n], to]]); drawn[n] = to; }
+                }
             }
             return steps;
         };
         let order: [number, [number, number]][] | null = null;
-        if (all.length && items.some(it => it.tile.batches[L.id]?.runs)) {
+        if (items.some(it => it.tile.batches[L.id]?.runs)) {
             order = merge(1);
-            if (order.length > MAX_STEPS) order = merge(Math.ceil(all.length * items.length / MAX_STEPS));
+            if (order.length > MAX_STEPS) order = merge(Math.ceil(runs.reduce((n, r) => n + r.length / 2, 0) * items.length / MAX_STEPS));
+            if (!order.length) order = null;
         }
         this.circleOrders.set(L, {of, steps: order});
         return order;
@@ -1856,9 +1910,8 @@ export class GLRenderer {
                 // form one surface, and that surface is then put onto the map once.
                 const opacity = L.p.layerOpacity?.eval(zoom) ?? 1, blend = L.p.layerBlend.eval(zoom) as string;
                 if (opacity < 1 || blend !== 'normal') {
-                    if (s.layerCode && opacity > 0) s.layerCode.compositeLayer.call(this, s, tr, bySource, target, pass, L, opacity, blend);
-                    // (While that code loads, a layer that the map had before is drawn as before, without the opacity, and a new one is not drawn.)
-                    if (s.layerCode || !s.plain?.has(L.id)) continue;
+                    if (opacity > 0) this.compositeLayer(s, tr, bySource, target, pass, L, opacity, blend);
+                    continue;
                 }
             }
             // A layer with the opacity 0 is not drawn, as in MapLibre GL JS: many styles hold a layer there until a zoom at which it fades in.
@@ -2102,7 +2155,7 @@ export class GLRenderer {
                         this.set(u.u_lightColor, lc[0], lc[1], lc[2]);
                         // Without ambient-color and ambient-intensity, the color of the light and 1 - intensity stand in, and a
                         // face keeps a lower bound of its color, as in MapLibre GL JS.
-                        const strength = light.intensity.eval(zoom) as number, ac = light.ambientColor?.eval(zoom) as number[] | undefined, ai = light.ambientIntensity?.eval(zoom) as number;
+                        const strength = light.intensity.eval(zoom) as number, ac = ambientOf(light, zoom, lc), ai = light.ambientIntensity?.eval(zoom) as number;
                         const amb = ai >= 0 ? ai : 1 - strength, ambient = (i: number) => (ac ? ac[i] * ac[3] : lc[i]) * amb, low = (i: number) => ac || ai >= 0 ? 0 : 0.3 * (1 - lc[i]);
                         this.set(u.u_lightAmbient, ambient(0), ambient(1), ambient(2));
                         this.set(u.u_lightMin, low(0), low(1), low(2));
@@ -2394,6 +2447,51 @@ export class GLRenderer {
     /** The grid of the globe (`globeMesh` in globe.ts), made at its first use. */
     private globeGrid() {
         return this.globeMesh ??= this.globeCode!.globeMesh(this.gl);
+    }
+
+    private compositeLayer(s: Scene, tr: Transform, bySource: Map<string, RenderItem<GLTile>[]>, target: [number, number], pass: 'all' | 'ground' | 'buildings', L: CompiledLayer, opacity: number, blend: string) {
+        const gl = this.gl, [w, h] = target, back = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
+        let t = this.layerTarget;
+        if (!t || t.w !== w || t.h !== h) {
+            if (t) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fb); }
+            const tex = this.newTexture(), fb = gl.createFramebuffer()!;
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+            gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+            gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+            t = this.layerTarget = {fb, tex, w, h};
+        }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        // The texture that is drawn into must not stay bound: a layer that binds no texture of its own (a plain line)
+        // would then read from the texture it draws to, and WebGL refuses the draw.
+        gl.bindTexture(gl.TEXTURE_2D, null);
+        this.drawLayers(s, tr, bySource, target, pass, L);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, back);
+        const u = this.use('composite', tr), mode = BLEND_MODES.indexOf(blend) + 1;
+        this.setInt(u.u_mode, mode);
+        if (mode) {
+            // These modes compute the result from the colors underneath, so those are copied and the output replaces them.
+            this.belowTex ??= this.newTexture();
+            gl.activeTexture(gl.TEXTURE1);
+            gl.bindTexture(gl.TEXTURE_2D, this.belowTex);
+            gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 0, 0, w, h, 0);
+            this.setInt(u.u_below, 1);
+            gl.disable(gl.BLEND);
+        }
+        // Colors are premultiplied. Multiply works from the copy too: a blend function (DST_COLOR, ONE_MINUS_SRC_ALPHA)
+        // is exact only over opaque pixels and draws nothing over a transparent backdrop (#2720).
+        if (blend === 'screen') gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_COLOR);
+        else if (blend === 'plus-lighter') gl.blendFunc(gl.ONE, gl.ONE);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, t.tex);
+        this.setInt(u.u_layer, 0);
+        this.set(u.u_opacity, opacity);
+        gl.bindVertexArray(this.quad);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.enable(gl.BLEND);
+        this.current = null;
     }
 
     /** The density picture of a heatmap (see `drawHeatmap` in layers-more.ts). */
