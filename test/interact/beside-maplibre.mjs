@@ -472,17 +472,24 @@ export default async function besideMapLibre({page, mode}) {
                 padding: m => m.setPadding({top: 20}), paddingBack: m => { m.setPadding({top: 20}); m.setPadding({top: 0}); },
                 noChange: m => { m.jumpTo({center: [0, 0], zoom: 0}); m.setPadding({top: 0, bottom: 0, left: 0, right: 0}); },
             };
+            // (A resize that only the limits of the zoom answer is no camera call: the map is higher than the world at zoom 0.)
+            const tall = (m, ...heights) => { for (const h of heights) { m.getContainer().style.height = h + 'px'; m.resize(); } };
+            after.resized = m => tall(m, 1200, 300);
+            after.limited = async m => { m.setMinZoom(2); await wait(300); };
             for (const name in after) {
                 const m = await ready(none);
-                after[name](m);
+                await after[name](m);
                 const loaded = new Promise(r => m.once('style.load', r));
                 m.setStyle(second, {diff: false}); await loaded; await wait(100);
                 out[name] = at(m);
             }
+            const early = await ready({...none, style: second}, m => tall(m, 600, 500));
+            await wait(500);
+            out.resizedEarly = at(early);
             return out;
         });
         check(`[${mode}] maplibre-compat: setStyle() keeps a camera that a call set, also back at the default, as in MapLibre GL JS (#5551)`,
-            same(r, r.maplibre.movedBack === '0,0,0,0,0,0' && r.maplibre.noChange === '30,20,3,30,40,0'), JSON.stringify(r));
+            same(r, r.maplibre.movedBack === '0,0,0,0,0,0' && r.maplibre.noChange === '30,20,3,30,40,0' && r.maplibre.resized === '30,20,3,30,40,0' && r.maplibre.resizedEarly === '30,20,3,30,40,0' && r.maplibre.limited === '30,20,3,30,40,0'), JSON.stringify(r));
     }
 
     // #5552: a call before the first style keeps its camera, and the style gives none.

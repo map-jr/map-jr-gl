@@ -900,20 +900,21 @@ export class Map extends CoreMap {
         this.getCanvas().classList.add('maplibregl-canvas');
         this.keepListeners();
         // As in MapLibre GL JS, a map takes the camera of each new style until something sets its camera: an option, a call, an
-        // input or a style (#5536, #5551). A call that changes nothing does not count. Before the first style too (#5552).
-        const touched = () => {
-            if (this.cameraChanged || !this.forMapLibre) return;
+        // input or a style (#5536, #5551), also before the first style (#5552). A resize and a limit of the camera set none.
+        if (this.forMapLibre) {
             const tr = this.tr, start = Object.assign(new Transform(), tr);
             start.set([0, 0], 0, 0, 0, 0);
-            if (Object.values(this.getPadding()).some(Number) || (['lng', 'lat', 'zoom', 'bearing', 'pitch', 'roll'] as const).some(k => tr[k] !== start[k])) this.cameraChanged = true;
-        };
-        touched();
-        this.on('move', touched);
+            if ((['lng', 'lat', 'zoom', 'bearing', 'pitch', 'roll'] as const).some(k => tr[k] !== start[k])) this.cameraChanged = true;
+        }
+        // (A movement of a call or of the user. `jumpTo` counts for itself.)
+        let last = this.view();
+        this.on('move', () => { if (!this.cameraChanged && this.forMapLibre && last !== (last = this.view()) && this.ofMovement && this.isMoving()) this.cameraChanged = true; });
         this.on('style.load', () => {
             const s = this.rawStyle;
-            touched();
-            if (this.forMapLibre && !this.cameraChanged && (s.center?.some(Number) || s.zoom || s.bearing || s.pitch || s.roll) && !this.isMoving())
+            if (this.forMapLibre && !this.cameraChanged && (s.center?.some(Number) || s.zoom || s.bearing || s.pitch || s.roll) && !this.isMoving()) {
                 this.jumpTo({center: s.center, zoom: s.zoom, bearing: s.bearing, pitch: s.pitch, roll: s.roll});
+                this.cameraChanged = true; // (the first style can have set this camera already)
+            }
         });
         // As in MapLibre GL JS, the element of getCanvasContainer() has `maplibregl-touch-drag-pan` while dragPan is
         // enabled and `maplibregl-touch-zoom-rotate` while touchZoomRotate is enabled. Wrappers read them; the library does not.
@@ -996,7 +997,9 @@ export class Map extends CoreMap {
             const fit = o.bounds && this.cameraForBounds(o.bounds, {bearing: o.bearing, ...o.fitBoundsOptions});
             this.zoomSnap = o.zoomSnap;
             this.zoomSnapOffset = o.zoomSnapOffset || 0;
+            const given = this.cameraChanged; // (a snap of the start camera is no camera call)
             this.jumpTo(this.snapped({zoom: this.tr.zoom}, fit && Math.abs(fit.zoom - this.tr.zoom) < 1e-9 ? -1 : 0));
+            this.cameraChanged = given;
         }
         if (typeof o.bearingSnap == 'number') this.bearingSnap = o.bearingSnap;
         // As in MapLibre GL JS, a gesture (a drag, a wheel zoom, a pinch, a rotate or a tilt) that ends with the map
@@ -1305,11 +1308,13 @@ export class Map extends CoreMap {
         // As in MapLibre GL JS, the events of the jump fire during the call (#2340). A movement that runs ends first, with
         // its end events, unless it is a gesture. A jump of easeTo or flyTo (with no duration) fires the start events of
         // zoom, rotate and pitch before `move`, as a movement of MapLibre GL JS does; jumpTo fires each one after `move`.
-        const ease = this.nested, data = ease ? this.moveData : eventData, cam = () => [this.tr.lng, this.tr.lat, this.tr.zoom, this.tr.bearing, this.tr.pitch, this.tr.roll], was = cam(), parts = ['start', '', 'end'];
+        const ease = this.nested, data = ease ? this.moveData : eventData, cam = () => [this.tr.lng, this.tr.lat, this.tr.zoom, this.tr.bearing, this.tr.pitch, this.tr.roll], was = cam(), view = this.view(), parts = ['start', '', 'end'];
         // (During a gesture, an ease ends and the gesture goes on, as in MapLibre GL JS, #2529.)
         if (!this.gesturing?.()) this.halt(); else this.endEase();
         const own = !!this.cameraUpdate && !this.onMain && !this.correcting;
         this.camera(eventData, () => { const to = this.snapped(this.padded(o)); return super.jumpTo(own ? this.corrected(to) : to); });
+        // (A call that changes nothing does not count, nor does one that names no part of the camera.)
+        if (this.forMapLibre && (o.center ?? o.zoom ?? o.bearing ?? o.pitch ?? o.roll ?? o.padding) != null && view !== this.view()) this.cameraChanged = true;
         const now = this.hushedAt = cam(), axes = ['zoom', 'rotate', 'pitch', 'roll'].filter((_, i) => was[i + 2] !== now[i + 2]);
         // (A later report compares its camera with the camera of the jump, which the page has.)
         this.hushed = this.jumped; this.seen = undefined;
@@ -1317,6 +1322,10 @@ export class Map extends CoreMap {
         this.moved((ease ? parts.flatMap((s, i) => i > 1 ? [...axes.map(a => a + s), 'moveend'] : ['move' + s, ...axes.map(a => a + s)]) : ['movestart', 'move', ...axes.flatMap(a => parts.map(s => a + s)), 'moveend']).map(t => [t, data, own]));
         return this;
     }
+    /** Whether the last report of the camera belongs to a movement. */
+    declare private ofMovement?: boolean;
+    /** The camera and the padding, to compare. */
+    private view() { const t = this.tr; return String([t.lng, t.lat, t.zoom, t.bearing, t.pitch, t.roll, t.padding]); }
     /**
      * With the worker renderer, the camera of a jump after the function of `setTransformCameraUpdate`, which MapLibre GL
      * JS applies inside the jump: the jump fires one `moveend`, and its `move` and `moveend` do not call the function
@@ -1350,6 +1359,8 @@ export class Map extends CoreMap {
     private hushedAt?: number[];
     protected override loud(e: Extract<EngineEvent, {type: 'camera'}>) {
         if (e.moving) { clearTimeout(this.wheelRest); this.wheelRest = undefined; }
+        // (The report of a limit of the camera, such as setMaxBounds, moves the map at rest.)
+        this.ofMovement = e.moving || this.isMoving();
         if (!super.loud(e)) return false;
         const at = [e.lng, e.lat, e.zoom, e.bearing, e.pitch, e.roll];
         if (this.hushed <= this.jumped && e.seq! <= this.hushed || !e.moving && this.hushedAt?.every((v, i) => v === at[i])) return false;
