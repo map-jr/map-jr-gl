@@ -11675,8 +11675,10 @@ for (const renderer of renderers) {
             // The share of the pixels that differ from the image of a map of that size.
             const against = (p, q) => { if (p.w !== q.w || p.h !== q.h) return `${p.w} by ${p.h}, and not ${q.w} by ${q.h}`; let n = 0; for (let i = 0; i < p.d.length; i += 4) if (Math.abs(p.d[i] - q.d[i]) + Math.abs(p.d[i + 1] - q.d[i + 1]) + Math.abs(p.d[i + 2] - q.d[i + 2]) > 60) n++; return +(n / p.d.length * 4).toFixed(5); };
             const colors = p => { const seen = {red: 0, green: 0, purple: 0, teal: 0, yellow: 0, blue: 0, black: 0}; for (let i = 0; i < p.d.length; i += 4) { const [r, g, b] = [p.d[i], p.d[i + 1], p.d[i + 2]]; if (r > 240 && g < 15 && b < 15) seen.red++; else if (r < 15 && g > 240 && b < 15) seen.green++; else if (Math.abs(r - 136) < 9 && g < 15 && Math.abs(b - 136) < 9) seen.purple++; else if (r < 15 && Math.abs(g - 170) < 9 && Math.abs(b - 170) < 9) seen.teal++; else if (r > 240 && Math.abs(g - 204) < 9 && b < 15) seen.yellow++; else if (r < 15 && g < 15 && b > 240) seen.blue++; else if (r < 15 && g < 15 && b < 15) seen.black++; } return Object.keys(seen).filter(k => !seen[k]); };
-            const map = make(301, 200), canvas = map._map.canvas, state = m => m.setFeatureState({source: 'dots', id: 2}, {on: true});
+            const map = make(301, 200), state = m => m.setFeatureState({source: 'dots', id: 2}, {on: true});
             state(map); await map.once('idle');
+            // (Read after the load: a map whose worker gets no WebGL has another canvas once it has moved to the main thread, #5595.)
+            const canvas = map._map.canvas;
             const events = [], before = await pixels(await map.toBlob()), size = [canvas.width, canvas.height] + '', view = JSON.stringify(map.state.get().view);
             for (const type of ['resize', 'movestart', 'move', 'moveend']) map._map.on(type, () => events.push(type));
             // (In each frame while the images are made: the canvas of the page and its size.)
