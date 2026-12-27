@@ -529,7 +529,7 @@ export class Map extends CoreMap {
         const P = this.tr.proj, [fl, fa] = toLngLat(from), [tl, ta] = toLngLat(to), tx = P.x(tl, ta), ty = P.y(tl, ta);
         // From the way from the target to the camera in the east, the north and up of the target: in radii of the sphere on a globe and in a flat projection, and in worlds (`size` is TILE_SIZE) in Mercator.
         const R = EARTH_CIRCUMFERENCE / 2 / Math.PI, r = Math.PI / 180, look = (e: number, n: number, u: number, d: number, size = TILE_SIZE / 2 / Math.PI / Math.cos(Math.min(Math.abs(ta), 85.051129) * r)) => {
-            if (d < 1e-12) throw new Error("Can't calculate camera options with same From and To");
+            if (size === TILE_SIZE ? !d : d < 1e-12) throw new Error("Can't calculate camera options with same From and To");
             return {center: new LngLat(tl, ta), elevation: altitudeTo, zoom: Math.log2(this.tr.cameraDistance / d / size),
                 pitch: Math.acos(clamp(u / d, -1, 1)) / r, bearing: size !== TILE_SIZE && Math.hypot(e, n) < d * 1e-9 ? this.tr.bearing : Math.atan2(-e, -n) / r};
         };
