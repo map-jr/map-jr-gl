@@ -317,6 +317,8 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
     // lists, and its geometry is a range of them: two lists of its own for each feature were about a fourth of what the
     // line layers of a tile allocated (#3362).
     const geomCache = new Map<TileFeature, Geometry>(), allCoords: number[] = [], allEnds: number[] = [], search = {left: 3e7};
+    // The places of the labels of each feature, one for each outer ring: each layer has the same place, and the search is done once (#5550).
+    const poles = new Map<TileFeature, number[][]>();
     const geometry = (f: TileFeature) => {
         let g = geomCache.get(f);
         if (!g) {
@@ -390,7 +392,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
 
         if (L.type === 'symbol') {
             const labels: LabelSrc[] = [], keys: number[] = [], sorted = p.sortKey.dd || p.sortKey.eval(zl) !== 0;
-            type Piece = {base: any; /** What the labels have behind them: `base`, or the values of the feature in front of those of the layer (see `alikeBehind`). */ behind: object; ring: number[]; /** The rings of a polygon with a label at a point: the outer one and its holes. */ ends: number[]; type: number; along: boolean | 'center'; spacing: number; key: number; sizeMax: number; /** The larger `text-size` at `zl` and at `zl1` (see `window`). */ wide: number};
+            type Piece = {base: any; /** What the labels have behind them: `base`, or the values of the feature in front of those of the layer (see `alikeBehind`). */ behind: object; ring: number[]; /** The rings of a polygon with a label at a point: the outer one and its holes. */ ends: number[]; type: number; along: boolean | 'center'; spacing: number; key: number; sizeMax: number; /** Which outer ring of its feature a polygon is, also when the feature is in parts (see `poles`). */ nth: number; /** The larger `text-size` at `zl` and at `zl1` (see `window`). */ wide: number};
             const pieces: Piece[] = [];
             // (The icons of `IconBatch`. The layer gives them one anchor, offset, alignment and color, and no order.)
             // (`symbol-height-offset` and `symbol-height-anchor` at a point: see `LabelSrc.lift`.)
@@ -427,7 +429,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                     const g = geometry(f), spacing = p.symbolSpacing.eval(zl, f) * EXTENT / 512 * 2 ** (tz - z), key = sorted ? +p.sortKey.eval(zl, f) || 0 : 0;
                     // (`text-size` at zoom 18, which MapLibre GL JS lays out the anchors along a line with: see `LabelSrc.sizeMax`.)
                     const sizeMax = along ? p.size.eval(18, f) : 0, wide = Math.max(p.size.eval(zl, f), p.size.eval(zl1, f));
-                    let start = g.p0, outer = 0;
+                    let start = g.p0, outer = 0, nth = j;
                     for (let r = g.r0; r < g.r1; r++) {
                         const end = g.ringEnds[r];
                         const ring = g.coords.slice(start * 2, end * 2);
@@ -442,7 +444,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                         }
                         // A ring of a polygon comes without its closing edge. As in MapLibre GL JS, a label along it follows the whole ring (#3091).
                         if (f.type === 3 && along && ring.length > 2 && (ring[0] !== ring[ring.length - 2] || ring[1] !== ring[ring.length - 1])) ring.push(ring[0], ring[1]);
-                        const piece: Piece = {base, behind: base, ring, ends: [ring.length / 2], type: f.type, along: along && (placement === 'line' || 'center'), spacing, key, sizeMax, wide};
+                        const piece: Piece = {base, behind: base, ring, ends: [ring.length / 2], type: f.type, along: along && (placement === 'line' || 'center'), spacing, key, sizeMax, nth: nth++, wide};
                         pieces.push(piece);
                         // (Lines with the same text that meet end to end are joined when the labels are placed: see `squareLines`.)
                         start = end;
@@ -450,7 +452,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 }
             }
             if (pieces.length > 1) alikeBehind(pieces);
-            for (const {base, behind, ring, ends, type, along, spacing, key, sizeMax, wide} of pieces) {
+            for (const {base, behind, ring, ends, type, along, spacing, key, sizeMax, nth, wide} of pieces) {
                 // (As in MapLibre GL JS, a point has no anchor along a line: `line` and `line-center` place nothing at it.)
                 if (!ring.length || along && type === 1) continue;
                 const text = base.text;
@@ -470,8 +472,14 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                     if (sorted) keys.push(label.key = key);
                     continue;
                 }
+                let place = ring;
+                if (type === 3 && !along) {
+                    let own = poles.get(all[base.at]);
+                    if (!own) poles.set(all[base.at], own = []);
+                    place = own[nth] ??= pole(ring, ends, 8 / slices, search);
+                }
                 // (An icon alone at the middle of a line, `line-center`. A point label of a line sits at its first point, as in MapLibre GL JS.)
-                for (const a of along ? anchors(ring, 0) : [type === 3 ? pole(ring, ends, 8 / slices, search) : ring]) {
+                for (const a of along ? anchors(ring, 0) : [place]) {
                     if (a[0] < 0 || a[0] >= EXTENT || a[1] < 0 || a[1] >= EXTENT) continue;
                     // Everything a feature's labels have in common lives on a shared object behind each label, so a
                     // road with twenty anchors does not carry twenty copies of its text, colors and fonts.
