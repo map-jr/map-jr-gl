@@ -58,12 +58,23 @@ test('text-translate does not move a fitted icon whose text has a fixed anchor, 
     near(l.bx, -30, 'the box from the text, x'); near(l.by, -60, 'the box from the text, y');
 });
 
-test('the same label in two layers has the text-translate of each layer (#5585)', () => {
-    const layers = [{}, {'text-translate': [40, 50]}].map((paint, i) => compileLayer({id: 's' + i, type: 'symbol', source: 'g', layout: {'text-field': 'Main Street'}, paint} as any)!);
-    const data = sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: center}}), z, tx, ty), tr = new Transform();
-    tr.width = 800; tr.height = 600;
-    tr.set(center, z, 0, 0);
-    const placed = placeLabels(tr, renderItems(tr, [id], () => ({labels: buildTile(data, z, layers, false).labels})), layers, new EstimateShaper(), new CollisionGrid());
-    assert.equal(placed.length, 2);
-    for (const p of placed) { const by = p.layer === 's1' ? [40, 50] : [0, 0]; near(p.x - p.ax, by[0], `${p.layer}, x`); near(p.y - p.ay, by[1], `${p.layer}, y`); }
+for (const pitch of [0, 60]) test(`at pitch ${pitch}, the same label in two layers has the *-translate of each layer (#5585, #5638)`, () => {
+    const fit = {'icon-image': 'a', 'icon-text-fit': 'both'}, line = {'symbol-placement': 'line-center'}, upright = {...line, 'text-rotation-alignment': 'viewport'};
+    for (const layout of [{}, fit, {...fit, ...list}, line, {...line, ...fit}, {...upright, ...fit, ...list}, {'icon-image': 'a', 'icon-offset': [0, 20]}]) {
+        const what = JSON.stringify(layout), layers = [{'text-translate': [40, 50], 'icon-translate': [7, 5]}, {}].map((paint, i) => compileLayer({id: 's' + i, type: 'symbol', source: 'g', layout: {'text-field': 'Main Street', ...layout}, paint} as any)!);
+        const geometry = 'symbol-placement' in layout ? {type: 'LineString', coordinates: [-0.008, 0.008].map(d => [center[0] + d, center[1]])} : {type: 'Point', coordinates: center};
+        const data = sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry} as any), z, tx, ty), tr = new Transform();
+        tr.width = 800; tr.height = 600;
+        tr.set(center, z, 0, pitch);
+        const shown = (layers: any[]) => placeLabels(tr, renderItems(tr, [id], () => ({labels: buildTile(data, z, layers, false).labels})), layers, new EstimateShaper(), new CollisionGrid(),
+            () => ({x: 0, y: 0, width: 20, height: 20, pixelRatio: 1}) as any);
+        const placed = shown(layers);
+        assert.equal(placed.length, 2, `${what}: both layers show the label`);
+        // (Each layer draws the label as it does alone, and the second one takes no space of its own.)
+        for (const L of layers) {
+            const p = placed.find(p => p.layer === L.id)!, [alone] = shown([L]), at = (p: any) => [p.x, p.y, p.size, p.icon?.x, p.icon?.y, p.icon?.w, p.icon?.h, ...p.curve ?? []];
+            assert.deepEqual(at(p), at(alone), `${what}: ${L.id}`);
+        }
+        assert.deepEqual(placed[0].boxes, placed[1].boxes, `${what}: the box of the text`); assert.deepEqual(placed[0].iconBox, placed[1].iconBox, `${what}: the box of the icon`);
+    }
 });
