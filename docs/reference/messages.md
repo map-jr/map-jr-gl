@@ -3452,6 +3452,22 @@ styles(): preview has "zoom" without "center", so the pictures show the view of 
 styles(): preview has "center" without "zoom", so the pictures show the view of the map. Give both "center" and "zoom", or neither.
 ```
 
+## E2861
+
+`Error` `Main API`
+
+`Production build`
+
+```text
+[map-jr-gl] E2861 https://map-jr.org/e/2861
+```
+
+`Development build`
+
+```text
+The code of this method of the map did not load. Check that the files of the library are served next to it, and call the method again.
+```
+
 ## E3261
 
 `Warning` `Compat entry`

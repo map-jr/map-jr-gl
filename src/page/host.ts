@@ -2001,13 +2001,18 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         return map.querySource(id, at as FeaturePlace | undefined, o);
     };
     // (The code of the methods that few maps call and that answer later in any case.)
-    const more = () => import('./host-more.ts');
+    const more = () => import('./host-more.ts').catch(cause => { throw new Error('[map-jr-gl] E2861 The code of this method of the map did not load. Check that the files of the library are served next to it, and call the method again.', {cause}); });
     /** `watchFeatures`, or `watchSource` for a `source`. */
     const watch = (method: string, source: string | undefined, args: unknown[]) => {
         let stopped = false, stop = () => { stopped = true; };
+        const start = (again?: unknown) => more().then(m => { if (alive && !stopped) stop = m.watch(host, map, () => alive, source, args); }, error => {
+            // (The next `idle`, when a watch asks its question again, tries to load the code again.)
+            if (!again && !stopped) fail(error);
+            map.once('idle', () => { if (!stopped) start(true); });
+        });
         // E4345: The last argument is the listener. The call does not throw: the map fires an "error" event, and the call returns a function that does nothing.
         (typeof args[args.length - 1] !== 'function' || args.length > 3 ? reject(4345, method, `${method}(): the last argument is not a function.`)
-            : more().then(m => { if (alive && !stopped) stop = m.watch(host, map, () => alive, source, args); })).catch(fail);
+            : start()).catch(fail);
         return () => stop();
     };
     const cluster = (name: string, id: string, clusterId: number, options?: {limit?: number; offset?: number}) => more().then(m => m.cluster(map, name, id, clusterId, options));
