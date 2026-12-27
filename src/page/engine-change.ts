@@ -185,7 +185,8 @@ export function resend(this: any, trails?: Moving['live']) {
     if (this.followed) this.post({type: 'follow', ...this.followed});
     if (this.pins.size) this.sendPins();
     // (The padding and the height of the camera, the fonts of `addFonts` and the report of the benchmark page are set by calls; #1050.)
-    if (this.centreHeld != null || this.tr.padding.some(Boolean)) { this.post({type: 'jump', padding: this.tr.padding, elevation: this.centreHeld ?? undefined}); this.jumped = this.seq; }
+    // (`on`: a wheel zoom that the engine got before goes on, #5609.)
+    if (this.centreHeld != null || this.tr.padding.some(Boolean)) { this.post({type: 'jump', padding: this.tr.padding, elevation: this.centreHeld ?? undefined, on: true}); this.jumped = this.seq; }
     if (this.fontsAdded.length) this.post({type: 'fonts', fonts: this.fontsAdded});
     if (this.tapped) this.post({type: 'tileReport', on: true});
     this.resend(); // (what a class that extends the map has)
@@ -212,7 +213,8 @@ export function leaveWorker(this: any, w: Worker, why: string, engineOptions: En
     startMainEngine.call(this, fresh, {...engineOptions, style: {...this.resolved, ...this.fades()}, width: this.tr.width, height: this.tr.height, dpr: this.dpr, center: [this.tr.lng, this.tr.lat], zoom: this.tr.zoom, bearing: this.tr.bearing, pitch: this.tr.pitch, roll: this.tr.roll, grid: this.options.loadingGrid}, this.tilePool?.connect() ?? []).then(() => {
         if (this.removed) return;
         this.ready = true;
-        for (const [c, t] of this.queue.splice(0)) this.deliver(c, t);
+        let wheel = 0;
+        for (const [c, t] of this.queue.splice(0)) { this.deliver(c, t); if (c.type === 'wheel') wheel = c.seq; }
         resend.call(this);
         for (const p of asked) if (p.sent && [...this.pending.values()].includes(p)) this.post(p.sent);
         // (The data of GeoJSON sources and changes of the style since the start. It is also a numbered command:
@@ -223,8 +225,8 @@ export function leaveWorker(this: any, w: Worker, why: string, engineOptions: En
         // (The new engine can build tiles before it has the slots of the templates: they are given as new,
         // so that those tiles are built again; #882.)
         imagesAgain.call(this);
-        // (The worker drew nothing, so an animation that the page started went nowhere; #777.)
-        resumeEase.call(this);
+        // (The worker drew nothing, so an animation that the page started went nowhere; #777. A wheel after it has ended it.)
+        if (!(wheel > this.eased?.c.seq)) resumeEase.call(this);
     }, (error: unknown) => this.fire('error', {error}));
 }
 
