@@ -1980,7 +1980,7 @@ function followLine(
                 // viewport` does, and as in MapLibre GL JS (its label plane with `rotateToLine` false, #2915).)
                 const r = tr.turn * Math.PI / 180, [gu, gv, gx, gy] = groundSteps(sm && stretchIn(tr, it, pu, pv), Math.cos(r), Math.sin(r)), d = e / k;
                 const [rx, ry] = tr.projectTile(it.id, pu + gu * d, pv + gv * d, m), [sx, sy] = tr.projectTile(it.id, pu + gx * d, pv + gy * d, m);
-                upright = [(rx - px) * f, (ry - py) * f, (sx - px) * f, (sy - py) * f];
+                upright = [(rx - px) * 2 * f, (ry - py) * 2 * f, (sx - px) * 2 * f, (sy - py) * 2 * f];
             }
         }
         if (!k) { bx = -dy; by = dx; }

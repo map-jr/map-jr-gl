@@ -42,3 +42,11 @@ test('text on the screen follows a line that goes on behind the camera (#5676)',
         long.curve.forEach((v, i) => near(v, short.curve![i], `bearing ${bearing}, number ${i}`));
     }
 });
+
+test('a glyph that stays upright on the ground has the size of a glyph that follows its line (#5645)', () => {
+    // (The line is level on the screen, so that both glyphs have the same direction.)
+    const ground = {'text-pitch-alignment': 'map'}, up = place('AAAA', {...ground, 'text-rotation-alignment': 'viewport-glyph'}), along = place('AAAA', ground);
+    assert.equal(up.ground?.length, 12);
+    up.ground!.forEach((v, i) => near(v, along.ground![i], `number ${i} of the frames`, 0.01));
+    up.curve!.forEach((v, i) => near(v, along.curve![i], `number ${i} of the places`, 0.2));
+});
