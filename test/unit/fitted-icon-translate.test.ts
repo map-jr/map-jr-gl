@@ -98,6 +98,15 @@ test('on a tilted map, text-translate does not change the size of a fitted icon,
     }
 });
 
+test('on a tilted map, text-translate moves the text of a layer with icon-offset as in another layer (#5661)', () => {
+    const paint = {'text-translate': [40, -200]};
+    for (const layout of [{'text-anchor': 'center'}, {'text-anchor': 'center', 'text-pitch-alignment': 'map'}, list, {...list, 'text-pitch-alignment': 'map'}]) {
+        const {p} = place({...layout, 'icon-offset': [0, 10]}, paint, 60), {p: plain} = place(layout, paint, 60);
+        assert.ok(p.ay - plain.y > 50, `the text moves up: ${p.ay - plain.y}`);
+        near(p.x, plain.x, `${JSON.stringify(layout)}: the text, x`); near(p.y, plain.y, `${JSON.stringify(layout)}: the text, y`);
+    }
+});
+
 for (const pitch of [0, 60]) test(`at pitch ${pitch}, the same label in two layers has the *-translate of each layer (#5585, #5638)`, () => {
     const fit = {'icon-image': 'a', 'icon-text-fit': 'both'}, line = {'symbol-placement': 'line-center'}, upright = {...line, 'text-rotation-alignment': 'viewport'};
     for (const layout of [{}, fit, {...fit, ...list}, line, {...line, ...fit}, {...upright, ...fit, ...list}, {'icon-image': 'a', 'icon-offset': [0, 20]}]) {

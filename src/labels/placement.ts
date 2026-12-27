@@ -1566,16 +1566,18 @@ export function* placing(
                 }
                 // As in MapLibre GL JS (`u_is_offset`), the text of a layer with `icon-offset` is drawn without the perspective
                 // ratio, and so is an icon that `icon-text-fit` stretches around it. Their collision boxes above keep the ratio:
-                // the drawn text, its offset from the anchor and the fitted icon shrink toward the anchor by the ratio (#2057).
+                // the drawn text, its offset from the anchor and the fitted icon shrink toward the anchor by the ratio (#2057),
+                // which `text-translate` moves without the ratio (#5661). (As in MapLibre GL JS, the shift from the point to an anchor of a list
+                // keeps the ratio: `updateVariableAnchorsForBucket`.)
                 let fixed = false;
                 if (L.fixedSize && (textBox || bent && !bare)) {
                     // (A fitted icon faces the screen, also around text on the ground, so it drops the ratio of the screen.)
                     // (It shrinks toward its anchor moved by `icon-translate`, or in its text when it moves with the text.)
                     const r = tk, X = tx, Y = ty;
                     fixed = !!textBox;
-                    if (textBox && r !== 1) { size /= r; tx = ax + (tx - ax) / r; ty = ay + (ty - ay) / r; }
+                    if (textBox && r !== 1) { size /= r; if (!anchors.length) { const x = ax + m[0], y = ay + m[1]; tx = x + (tx - x) / r; ty = y + (ty - y) / r; } }
                     if (ip !== 1 && icon && ic && ic.fit !== 'none') {
-                        const inText = apart && !icon.tt, cx = ax + move[0], cy = ay + move[1];
+                        const inText = !icon.tt, cx = ax + move[0], cy = ay + move[1];
                         icon.x = inText ? tx + (icon.x - X) / ip : cx + (icon.x - cx) / ip; icon.y = inText ? ty + (icon.y - Y) / ip : cy + (icon.y - cy) / ip; icon.w /= ip; icon.h /= ip; if (!bare) icon.k /= ip;
                         for (const g of [icon.gx, icon.gy]) if (g) for (let i = 1; i < g.length; i += 2) g[i] /= ip;
                     }
