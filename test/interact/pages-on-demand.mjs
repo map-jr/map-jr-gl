@@ -1,6 +1,7 @@
 // After the renderers, on pages of their own: a file of the library that loads on demand and does not load (#2861). The map
 // says so, and the next use asks for the file again. test/interact.mjs runs these checks once (see docs/development.md).
-import {browser, origin, check} from './setup.mjs';
+import {browser, origin, check, skip} from './setup.mjs';
+import {workerRenders, noWorkerRender} from '../launch.mjs';
 
 /** Runs `f` on a page where the first `times` requests for the file `name` fail. `f` gets the two entries. Returns its result with the errors that nobody caught. */
 async function without(name, times, f) {
@@ -10,7 +11,7 @@ async function without(name, times, f) {
     await page.addInitScript(() => {
         const Real = window.Worker, all = [];
         window.Worker = class extends Real { constructor(...a) { super(...a); all.push(this); } };
-        window.loseWorkerContext = () => { const w = all.findLast(w => w.onmessage); w.onmessage({data: {type: 'contextlost'}}); w.terminate(); return !!w; };
+        window.loseWorkerContext = () => { const w = all.findLast(w => w.onmessage); if (!w) throw new Error('loseWorkerContext(): no worker has onmessage, so no worker draws the map'); w.onmessage({data: {type: 'contextlost'}}); w.terminate(); };
         window.wait = ms => new Promise(r => setTimeout(r, ms));
         window.until = async (ok, ms = 15000) => { for (const end = performance.now() + ms; !ok() && performance.now() < end;) await wait(30); return !!ok(); };
         window.box = () => document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:99'}));
@@ -27,8 +28,14 @@ async function without(name, times, f) {
 }
 
 export default async function pagesOnDemand() {
+    // The next three checks need a worker that draws. Without one the map draws on the main thread, and they would hang (#5641).
+    const probe = await browser.newPage();
+    let workerCan;
+    try { await probe.goto(origin + '/bench'); workerCan = await workerRenders(probe); } finally { await probe.close(); }
+
     // A map that moves from its start on has not been idle. The first frame has asked for the file.
-    const early = await without('engine-change', 0, async () => {
+    const earlyName = '[worker] the code for a lost WebGL context loads after the first frame, before the map is idle, and webglcontextlost fires at the loss, which rejects the queries that wait; a query after it is answered';
+    const early = workerCan && await without('engine-change', 0, async () => {
         const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js'), log = [], loaded = () => performance.getEntriesByType('resource').some(e => e.name.includes('engine-change'));
         const map = new Map({container: box(), style, renderer: 'worker', attributionControl: false, bearing: 1});
         for (const type of ['idle', 'webglcontextlost', 'webglcontextrestored']) map.on(type, () => log.push(type));
@@ -42,9 +49,11 @@ export default async function pagesOnDemand() {
         map.remove();
         return {there, idle, atOnce, restored, answers};
     });
-    check('[worker] the code for a lost WebGL context loads after the first frame, before the map is idle, and webglcontextlost fires at the loss, which rejects the queries that wait; a query after it is answered', early.there && !early.idle && early.atOnce === 'webglcontextlost' && early.restored && JSON.stringify(early.answers) === '["[map-jr-gl] E10022 h",1]', JSON.stringify(early));
+    if (!workerCan) skip(earlyName, noWorkerRender);
+    else check(earlyName, early.there && !early.idle && early.atOnce === 'webglcontextlost' && early.restored && JSON.stringify(early.answers) === '["[map-jr-gl] E10022 h",1]', JSON.stringify(early));
 
-    const lost = await without('engine-change', 2, async () => {
+    const lostName = '[worker] a lost WebGL context while the code for it does not load: one error, no query stays without an answer, and the map comes back when it loads';
+    const lost = workerCan && await without('engine-change', 2, async () => {
         const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js'), log = [];
         const map = new Map({container: box(), style, renderer: 'worker', attributionControl: false});
         for (const type of ['webglcontextlost', 'webglcontextrestored', 'error']) map.on(type, () => log.push(type));
@@ -60,9 +69,11 @@ export default async function pagesOnDemand() {
         map.remove();
         return {log: log.join(), found, rejected};
     });
-    check('[worker] a lost WebGL context while the code for it does not load: one error, no query stays without an answer, and the map comes back when it loads', lost.log === 'webglcontextlost,error,webglcontextrestored' && lost.found === 1 && lost.rejected === 'before E10022,after E10022' && lost.asked >= 3, JSON.stringify(lost));
+    if (!workerCan) skip(lostName, noWorkerRender);
+    else check(lostName, lost.log === 'webglcontextlost,error,webglcontextrestored' && lost.found === 1 && lost.rejected === 'before E10022,after E10022' && lost.asked >= 3, JSON.stringify(lost));
 
-    const custom = await without('engine-change', 2, async () => {
+    const customName = '[worker] a custom layer whose move to the page does not load: one error and no layer in the worker, and the next layer moves the map';
+    const custom = workerCan && await without('engine-change', 2, async () => {
         const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js'), errors = [], added = [];
         const map = new Map({container: box(), style, renderer: 'worker', attributionControl: false});
         map.on('error', e => errors.push(String(e.error?.message)));
@@ -78,7 +89,8 @@ export default async function pagesOnDemand() {
         map.remove();
         return {before, after};
     });
-    check('[worker] a custom layer whose move to the page does not load: one error and no layer in the worker, and the next layer moves the map', JSON.stringify([custom.before, custom.after]) === '[{"errors":1,"added":"","renderer":"worker"},{"errors":1,"added":"one,two","renderer":"main"}]' && !custom.uncaught.length, JSON.stringify(custom));
+    if (!workerCan) skip(customName, noWorkerRender);
+    else check(customName, JSON.stringify([custom.before, custom.after]) === '[{"errors":1,"added":"","renderer":"worker"},{"errors":1,"added":"one,two","renderer":"main"}]' && !custom.uncaught.length, JSON.stringify(custom));
 
     const watched = await without('host-more', 1, async () => {
         const {createMap} = await import('/dist/map-jr-gl.dev.js'), errors = [], calls = [], source = [];
