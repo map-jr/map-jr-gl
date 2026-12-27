@@ -106,7 +106,8 @@ const sizes = [
     ...readdirSync('dist').filter(f => /^nuxt-[\w-]+\.js$/.test(f)).map(f => [f, gz([f]), 8]),
     ['svelte.js', gz(['svelte.js']), 1],
     // (6 KB for the query chunk: the owner's decision of 2026-12-25 in #5319. It had 3 bytes left under 5 KB after #5310.)
-    ...readdirSync('dist').filter(f => /^map-jr-gl-(geojson|query)-[\w-]+\.js$/.test(f)).map(f => [`${f}, on demand`, gz([f]), f.startsWith('map-jr-gl-query-') ? 6 : 5]),
+    // (5.5 KB for the GeoJSON chunk: the owner's decision of 2026-12-27 in #5616. The dashes of #5650 put it 30 bytes over 5 KB.)
+    ...readdirSync('dist').filter(f => /^map-jr-gl-(geojson|query)-[\w-]+\.js$/.test(f)).map(f => [`${f}, on demand`, gz([f]), f.startsWith('map-jr-gl-query-') ? 6 : 5.5]),
     ...readdirSync('dist').filter(f => /^map-jr-gl-sync-query-[\w-]+\.js$/.test(f)).map(f => [`${f}, on demand`, gz([f]), 1.5]),
     // The other chunks of the page and of the engine on the main thread that load on demand (#4299). The ceiling is 12 KB
     // for each, the same as for a part of the worker (the owner's decision of 2026-12-12 in #4299), and 20 KB for the

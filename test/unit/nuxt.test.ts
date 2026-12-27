@@ -460,3 +460,26 @@ test('a nested sky or light that is null does not change the hash of <MapJrImage
     assert.notEqual(await imageKey(entry({style: {version: 8}, sky: null})), a);
     assert.notEqual(await imageKey(entry({style: {version: 8}, light: null})), a);
 });
+
+test('<MapJrImage> makes a key of a description that refers to itself, and only a cycle changes the JSON of the key (#5642)', async () => {
+    const {imageKey, stable} = await import('../../src/nuxt-image-key.ts');
+    const entry = (metadata: unknown) => ({description: {style: 's', layers: [{id: 'a', metadata}]}, width: 800, height: 500, format: 'jpeg' as const, quality: 75, pixelRatios: [1]});
+    const toItself: Record<string, unknown> = {n: 1};
+    toItself.self = toItself;
+    const toParent: Record<string, unknown> = {n: 1};
+    toParent.self = [toParent];
+    const list: unknown[] = [1];
+    list.push(list);
+    const key = await imageKey(entry(toItself));
+    assert.match(key, /^[0-9a-f]{32}$/);
+    assert.equal(await imageKey(entry(toItself)), key);
+    const layer = entry(null);
+    (layer.description.layers[0] as any).metadata = {n: 1, self: layer.description.layers[0]};
+    const others = [entry(toParent), entry(list), layer, entry({n: 1}), entry({n: 1, self: '^4'}), entry({n: 1, self: 4}), entry({n: 1, self: {n: 1}})];
+    const keys = await Promise.all(others.map(imageKey));
+    assert.equal(new Set([key, ...keys]).size, others.length + 1);
+    // An object that is twice in a value and not inside itself is written twice, as two equal objects are.
+    const twice = {b: 2, a: null};
+    assert.equal(stable({y: [twice, twice], x: twice}), '{"x":{"b":2},"y":[{"b":2},{"b":2}]}');
+    assert.equal(await imageKey(entry([twice, twice])), await imageKey(entry([{b: 2}, {b: 2}])));
+});

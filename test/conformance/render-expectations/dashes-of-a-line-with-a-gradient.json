@@ -1,0 +1,7 @@
+{
+  "label": "dashes of a line with a gradient",
+  "decision": "wontfix",
+  "issue": 5616,
+  "reason": "MapLibre GL JS measures a line of a source with lineMetrics as one fixed length, so its dashes change with the zoom and with the length of the line. This library draws the dashes at the size that the style asks for, with a gradient too. The owner decided on 2026-12-27 to keep that (documented in maplibre-behavior.md).",
+  "pattern": "^(line-gradient-dasharray/(color-interpolation-hcl-lab|gradient-shared-source|gradient-tile-boundaries|gradient-with-dash|property-function|step-gradient|translucent)|line-offset/sharp-corners-dasharray-gradient)$"
+}

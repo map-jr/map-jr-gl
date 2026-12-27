@@ -15,10 +15,18 @@ export interface ImageEntry {
 /**
  * The JSON of a value with the keys of each object sorted and the fields that are `null` or `undefined` left out, except `sky`,
  * `light`, `terrain` and `transition` of the description of an entry (`entry.description`): `null` removes that of the style (#4157, #4266). `at` says that `v` is an entry or its description.
+ * A value that is inside itself is written as `^` and its depth, which is no JSON, so it is like no other value (#5642). `path` has the values around `v`.
  */
-export const stable = (v: unknown, at?: 'entry' | 'description'): string => Array.isArray(v) ? `[${v.map(x => stable(x)).join(',')}]`
-    : v && typeof v === 'object' ? `{${Object.keys(v).sort().filter(k => (v as any)[k] != null || (v as any)[k] === null && at === 'description' && (k === 'sky' || k === 'light' || k === 'terrain' || k === 'transition')).map(k => JSON.stringify(k) + ':' + stable((v as any)[k], k === 'description' && at === 'entry' ? 'description' : undefined)).join(',')}}`
-    : JSON.stringify(v) ?? 'null';
+export const stable = (v: unknown, at?: 'entry' | 'description', path: unknown[] = []): string => {
+    if (!v || typeof v !== 'object') return JSON.stringify(v) ?? 'null';
+    const depth = path.indexOf(v);
+    if (depth >= 0) return '^' + depth;
+    path.push(v);
+    const json = Array.isArray(v) ? `[${v.map(x => stable(x, undefined, path)).join(',')}]`
+        : `{${Object.keys(v).sort().filter(k => (v as any)[k] != null || (v as any)[k] === null && at === 'description' && (k === 'sky' || k === 'light' || k === 'terrain' || k === 'transition')).map(k => JSON.stringify(k) + ':' + stable((v as any)[k], k === 'description' && at === 'entry' ? 'description' : undefined, path)).join(',')}}`;
+    path.pop();
+    return json;
+};
 
 /**
  * The key of an entry: the first 128 bits of the SHA-256 of its JSON, as 32 hexadecimal digits (#4082). The server computes the key

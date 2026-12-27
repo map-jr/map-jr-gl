@@ -5,7 +5,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {compileLayer} from '../../src/style/style.ts';
-import {buildTile, tessellate} from '../../src/tiles/tile.ts';
+import {buildTile, tessellate, LINE_VERTEX} from '../../src/tiles/tile.ts';
 import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
 
 const gradient = ['step', ['line-progress'], 'rgba(0, 0, 255, 0.5)', 0.03, '#f00', 0.4, '#0f0'];
@@ -31,4 +31,39 @@ test('line-gradient step: a vertex carries its place along the line in 24 bits',
     for (let i = 0; i < out.color!.length; i += 4) places.add((out.color![i] * 65536 + out.color![i + 1] * 256 + out.color![i + 2]) / 16777215);
     const sorted = [...places].sort((a, b) => a - b);
     assert.ok(Math.abs(sorted[0] - 0.000001) < 1e-7 && Math.abs(sorted[sorted.length - 1] - 0.000004) < 1e-7, `the places ${sorted}`);
+});
+
+test('line-gradient with dashes: the distance along the line goes on from tile to tile, at the size of the zoom (#5616)', () => {
+    const L = compileLayer({id: 'l', type: 'line', source: 'g', paint: {'line-dasharray': [3, 2], 'line-gradient': gradient}})!;
+    const wave = (from: number, to: number, lat: number) => Array.from({length: 2001}, (_, i) => { const lng = from + (to - from) * i / 2000; return [lng, lat + Math.sin(lng * 40) * 0.01 + Math.sin(lng * 900) * 0.0003]; });
+    // (A line that comes back through the same tiles, and two lines of a MultiLineString, each of which starts at 0.)
+    const there = wave(0.01, 3, 0.05), back = wave(3, 0.01, 0.03);
+    const data = [{type: 'LineString', coordinates: [...there, ...back]}, {type: 'MultiLineString', coordinates: [there, wave(3, 0.01, 0.03)]}];
+    for (const geometry of data) for (const [z, maxzoom] of [[7, 18], [9, 18], [12, 18], [12, 12], [16, 18]]) {
+        const source = prepareGeoJSON({type: 'Feature', properties: {}, geometry} as any), n = 2 ** z, top = Math.floor((0.5 - 0.065 / 360) * n), bottom = Math.floor((0.5 - 0.015 / 360) * n);
+        const sliced = {features: source as any, tolerance: 0.375, maxzoom};
+        /** The distances where the lines cross the `x` of the tile, in the order of the features. */
+        const at = (tx: number, x: number) => {
+            const out: number[] = [];
+            for (let ty = top; ty <= bottom; ty++) {
+                const layers = sliceGeoJSON(sliced as any, z, tx, ty, true);
+                if (!Object.keys(layers).length) continue;
+                const v = tessellate(buildTile(layers, z, [L], false).layers.l)!.v, view = new DataView(v.buffer, v.byteOffset, v.byteLength);
+                const pts = Array.from({length: v.length / LINE_VERTEX}, (_, i) => [view.getInt16(i * LINE_VERTEX, true) / 2, view.getInt16(i * LINE_VERTEX + 2, true) / 2, view.getFloat32(i * LINE_VERTEX + 12, true)]);
+                for (let i = 1; i < pts.length; i++) {
+                    const [a, b] = [pts[i - 1], pts[i]], l = Math.hypot(b[0] - a[0], b[1] - a[1]), t = (x - a[0]) / (b[0] - a[0]);
+                    // (Two vertices of one line: their distances are as far apart as their points.)
+                    if (l && Math.abs(Math.abs(b[2] - a[2]) - l) < 1 && t >= 0 && t < 1 && a[1] + (b[1] - a[1]) * t >= 0 && a[1] + (b[1] - a[1]) * t < 4096) out.push(a[2] + (b[2] - a[2]) * t);
+                }
+            }
+            return out.sort((a, b) => a - b);
+        };
+        for (const lng of [0.7, 1.5, 2.9]) {
+            const tx = Math.floor((0.5 + lng / 360) * n);
+            if (tx === Math.floor((0.5 + 0.01 / 360) * n)) continue;
+            const left = at(tx - 1, 4096), right = at(tx, 0);
+            assert.ok(left.length >= 2 && left.length === right.length, `z${z}: ${left.length} and ${right.length} crossings`);
+            left.forEach((d, i) => assert.ok(Math.abs(d - right[i]) < 2, `z${z}, maxzoom ${maxzoom}, ${geometry.type}: ${d} and ${right[i]}`));
+        }
+    }
 });

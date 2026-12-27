@@ -795,12 +795,12 @@ export class Map {
 
         // (An engine in a worker gets the GeoJSON data as JSON: the page encodes it while the workers start; #2891. A map
         // that already knows that it runs on this thread does not encode it: #3903.)
-        const forWorker = (): [import('../engine/engine.ts').EngineOptions, ArrayBuffer[]] => {
+        const forWorker = (): import('../engine/engine.ts').EngineOptions => {
             const data: Record<string, unknown> = Object.create(null), sources = {...engineOptions.style.sources};
             for (const name in sources) if (sources[name].type === 'geojson') data[name] = sources[name].data;
-            const [bytes, buffers] = geoBytes(data);
-            for (const name in bytes) sources[name] = {...sources[name], data: undefined};
-            return [{...engineOptions, style: {...engineOptions.style, sources}, bytes}, buffers];
+            const json = geoText(data);
+            for (const name in json) sources[name] = {...sources[name], data: undefined};
+            return {...engineOptions, style: {...engineOptions.style, sources}, json};
         };
         const toWorker = engine && !down && !this.mainOnly() ? forWorker() : undefined;
         const tiles = await pool;
@@ -847,9 +847,9 @@ export class Map {
             // (A style with a Vue reactive proxy in it cannot be cloned: the engine then gets a JSON copy, #242.)
             // (The engine loads the part for 3D terrain, #1849: the page sends the code that it fetches, see `partsComing`.)
             const parts = partUrls(o), coming = partsComing(o, [w]);
-            const [options, buffers] = toWorker ?? forWorker();
-            try { w.postMessage({role: 'engine', canvas: off, options, ports, parts, coming, ref: pageReferrer()}, [off, ...ports, ...buffers]); }
-            catch { w.postMessage({role: 'engine', canvas: off, options: plain(options), ports, parts, coming, ref: pageReferrer()}, [off, ...ports, ...buffers]); }
+            const options = toWorker ?? forWorker();
+            try { w.postMessage({role: 'engine', canvas: off, options, ports, parts, coming, ref: pageReferrer()}, [off, ...ports]); }
+            catch { w.postMessage({role: 'engine', canvas: off, options: plain(options), ports, parts, coming, ref: pageReferrer()}, [off, ...ports]); }
             this.send = (c, transfer) => { w.postMessage(c, transfer ?? []); if (c.type === 'stop' || c.type === 'jump' && !c.on && !c.fov && !c.wheel) early = early?.filter(([e]) => e.type !== 'wheel'); if (c.type === 'resize' || c.type === 'wheel' || c.type === 'live' && c.ask == null) early?.push([c]); };
             this.renderer = 'worker';
         } else {
@@ -2180,8 +2180,8 @@ export class Map {
             this.restyled = turn;
             this.checkProjection();
             const preload = this.keepLayers(style);
-            const [bytes, buffers] = this.renderer === 'worker' ? geoBytes(data) : [];
-            this.post({type: 'style', style: {...style, sources, ...this.fades(), preload, flat: flatSpec(style.projection?.type)}, reload, versions, data, bytes, instant: this.newStyle && this.instant, turn}, buffers);
+            const json = this.renderer === 'worker' ? geoText(data) : undefined;
+            this.post({type: 'style', style: {...style, sources, ...this.fades(), preload, flat: flatSpec(style.projection?.type)}, reload, versions, data, json, instant: this.newStyle && this.instant, turn});
             this.sendGeo();
             // (Reset first: a listener of `style.load` can set another style.)
             const whole = this.newStyle;
@@ -2642,13 +2642,13 @@ export class Map {
             this.geoPending.delete(source);
             if (!this.rawStyle?.sources[source]) continue;
             this.geoBusy.add(source);
-            // (An engine in a worker gets the data as the bytes of its JSON and passes them on to the tile workers. A
-            // structured clone of the objects would be read in the engine and encoded there again; #2981. The bytes are
-            // transferred: a new engine, after a fall back or a restart, gets the objects from `resolved` below. Data that
+            // (An engine in a worker gets the data as JSON text and passes it on to the tile workers. A
+            // structured clone of the objects would be read in the engine and written as text there again; #2981.
+            // A new engine, after a fall back or a restart, gets the objects from `resolved` below. Data that
             // JSON refuses, as a cycle or a BigInt, is reported here: the tile workers could not get it either.)
-            let bytes: Uint8Array | undefined;
-            if (this.renderer === 'worker' && d && typeof d === 'object') try { bytes = new TextEncoder().encode(JSON.stringify(d)); } catch (e) { this.notCopied({type: 'geojson', source, data: d}, e, e); continue; }
-            if (bytes) this.post({type: 'geojson', source, bytes}, [bytes.buffer]); else this.post({type: 'geojson', source, data: d});
+            let json: string | undefined;
+            if (this.renderer === 'worker' && d && typeof d === 'object') try { json = JSON.stringify(d); } catch (e) { this.notCopied({type: 'geojson', source, data: d}, e, e); continue; }
+            this.post(json ? {type: 'geojson', source, json} : {type: 'geojson', source, data: d});
             const old = sent.get(source), src = this.resolved?.sources[source];
             if (old) old.data = d;
             // (A new engine, after a fall back or a restart, starts with `resolved`: it must have this data; #852.)
@@ -3998,28 +3998,27 @@ const sheets = new WeakMap<Document, CSSStyleSheet[]>();
 const flatSpec = (type: unknown) => { const name = flatName(type), P = flats.get(name); return P && {name: name!, pre: P.pre, glsl: P.glsl, d: P.d}; };
 export const projectionName = (type: unknown): string => flatName(type) ?? (Array.isArray(type) ? 'globe' : type === 'globe' || type === 'vertical-perspective' || projectionWait(type) ? type as string : projectionOf(type).name);
 /**
- * For an engine in a worker: the data of each GeoJSON source of `data` as the bytes of its JSON, which the engine passes
+ * For an engine in a worker: the data of each GeoJSON source of `data` as JSON text, which the engine passes
  * on to the tile workers (#2891, as `sendGeo` does since #2981). A structured clone of a large FeatureCollection costs
- * the page and the engine worker more time than the JSON, and the engine would encode it again. The value in `data`
+ * the page and the engine worker more time than the JSON, and the engine would write it again. The value in `data`
  * becomes `undefined`, and its key stays. Data that JSON refuses stays an object: the message then reports it.
  */
-function geoBytes(data: Record<string, unknown>): [Record<string, Uint8Array>, ArrayBuffer[]] {
-    const bytes: Record<string, Uint8Array> = Object.create(null), buffers: ArrayBuffer[] = [];
+function geoText(data: Record<string, unknown>): Record<string, string> {
+    const json: Record<string, string> = Object.create(null);
     for (const name in data) {
         const d = data[name];
-        if (d && typeof d === 'object') try { buffers.push((bytes[name] = new TextEncoder().encode(JSON.stringify(d))).buffer as ArrayBuffer); data[name] = undefined; } catch { /* (see above) */ }
+        if (d && typeof d === 'object') try { json[name] = JSON.stringify(d); data[name] = undefined; } catch { /* (see above) */ }
     }
-    return [bytes, buffers];
+    return json;
 }
 /**
  * A deep copy. Structured clone refuses a proxy (a Vue reactive object, #242), and JSON reads through one. The field
- * `bytes` of a command or of the options of an engine (the JSON of GeoJSON data, see `geoBytes`) stays as it is.
+ * `json` of a command or of the options of an engine (the text of GeoJSON data, see `geoText`) stays as it is.
  */
 export function plain<T>(v: T): T {
     try { return structuredClone(v); } catch {
-        const {bytes} = v as {bytes?: object};
-        const json = (v: unknown) => { try { return JSON.stringify(v); } catch { return JSON.stringify(v, (k, x) => { if (k === 'metadata') try { JSON.stringify(x); } catch { return; } return x; }); } }; // (`metadata` of a layer can refer to itself, #5563; only that one is left out, #5603)
-        return bytes ? {...JSON.parse(json({...v, bytes: 0})), bytes} : JSON.parse(json(v));
+        const {json} = v as {json?: unknown}, text = (v: unknown) => { try { return JSON.stringify(v); } catch { return JSON.stringify(v, (k, x) => { if (k === 'metadata') try { JSON.stringify(x); } catch { return; } return x; }); } }; // (`metadata` of a layer can refer to itself, #5563; only that one is left out, #5603)
+        return json ? {...JSON.parse(text({...v, json: 0})), json} : JSON.parse(text(v));
     }
 }
 
