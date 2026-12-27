@@ -824,7 +824,7 @@ export class Map {
             poolStarts.f?.([w], partUrls(o));
             this.workers.push(w);
             // (What the worker got before its first report, for an engine that takes over: the live data, whose positions are the trail and of which
-            // `resend` has only the last (#5575), and the sizes, whose answer can warn about `pixelRatio` (#5574).)
+            // `resend` has only the last (#5575), the sizes, whose answer can warn about `pixelRatio` (#5574), and a wheel zoom with the jumps and stops that end it (#5609).)
             let early: typeof this.queue | undefined = [];
             w.onmessage = e => {
                 if (__DEV__) fullTexts(e.data);
@@ -850,7 +850,7 @@ export class Map {
             const [options, buffers] = toWorker ?? forWorker();
             try { w.postMessage({role: 'engine', canvas: off, options, ports, parts, coming, ref: pageReferrer()}, [off, ...ports, ...buffers]); }
             catch { w.postMessage({role: 'engine', canvas: off, options: plain(options), ports, parts, coming, ref: pageReferrer()}, [off, ...ports, ...buffers]); }
-            this.send = (c, transfer) => { w.postMessage(c, transfer ?? []); if (c.type === 'resize' || c.type === 'live' && c.ask == null) early?.push([c]); };
+            this.send = (c, transfer) => { w.postMessage(c, transfer ?? []); if (/^(resize|wheel|jump|stop)$/.test(c.type) || c.type === 'live' && c.ask == null) early?.push([c]); };
             this.renderer = 'worker';
         } else {
             // (Both files load at the same time; usually `preload` has asked for them.)

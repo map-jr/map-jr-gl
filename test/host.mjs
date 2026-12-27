@@ -10803,6 +10803,33 @@ if (!only || only === 'worker') {
         });
         check('[worker] a new map that falls back to the main thread reports the view of a point that it follows, and fires the events of a move for it and for a new minZoom or maxBounds (#5573)',
             Object.values(views).every(v => v.ok), JSON.stringify(views));
+        // The worker gets the wheel before it says that it has no WebGL. The map ends at the zoom of a wheel after the start, and a jump after the wheel ends the zoom.
+        const wheel = await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js'), out = {};
+            for (const name of ['after', 'before', 'jump']) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:200px'}));
+                const post = Worker.prototype.postMessage;
+                let started, got = 0;
+                const starts = new Promise(r => { started = r; });
+                Worker.prototype.postMessage = function (m, ...rest) { if (m?.role === 'engine') setTimeout(started); if (m?.type === 'wheel') got++; return post.call(this, m, ...rest); };
+                try {
+                    const map = lib.createMap(el, {renderer: 'worker', attribution: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, initialView: {center: [0, 0], zoom: 3}});
+                    const idle = async () => { for (const end = Date.now() + 15000; !map.state.get().idle && Date.now() < end;) await new Promise(r => setTimeout(r, 50)); };
+                    if (name === 'after') await idle(); else await Promise.race([starts, new Promise(r => setTimeout(r, 5000))]);
+                    el.querySelector('canvas').dispatchEvent(new WheelEvent('wheel', {bubbles: true, cancelable: true, clientX: 200, clientY: 100, deltaY: -4.000244140625 * 60}));
+                    if (name === 'jump') map.moveTo({center: [20, 0]});
+                    await new Promise(r => setTimeout(r, 500));
+                    await idle();
+                    await new Promise(r => setTimeout(r, 300));
+                    out[name] = {zoom: map.state.get().view.zoom, lng: map.state.get().view.center[0], got};
+                    map.destroy();
+                } finally { Worker.prototype.postMessage = post; el.remove(); }
+            }
+            return {...out, falls: typeof OffscreenCanvas !== 'undefined'};
+        });
+        // (Without OffscreenCanvas no engine starts in the worker, so no worker gets the wheel.)
+        check('[worker] a wheel zoom just before the engine falls back to the main thread zooms the map as one after it, and a jump after the wheel ends it (#5609)',
+            wheel.after.zoom > 3.1 && Math.abs(wheel.before.zoom - wheel.after.zoom) < 0.01 && Math.abs(wheel.jump.zoom - 3) < 0.01 && Math.round(wheel.jump.lng) === 20 && (!wheel.falls || wheel.before.got > 0 && wheel.jump.got > 0), JSON.stringify(wheel));
     } catch (e) { check('[worker] what a page does right after createMap, with a fall back to the main thread: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
