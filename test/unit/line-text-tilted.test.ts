@@ -6,7 +6,7 @@ import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 import {compileLayer} from '../../src/style/style.ts';
 import {buildTile} from '../../src/tiles/tile.ts';
 import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
-import {CollisionGrid, placeLabels, renderItems} from '../../src/labels/placement.ts';
+import {CollisionGrid, lineLabels, placeLabels, renderItems} from '../../src/labels/placement.ts';
 import {EstimateShaper} from '../../src/labels/text.ts';
 
 const z = 14, tx = 8000, ty = 5000, n = 2 ** z, id = {z, x: tx, y: ty, w: 0, key: `${z}/${tx}/${ty}`};
@@ -61,4 +61,25 @@ test('each row of a text on the ground has the perspective of its own place (#55
             one.ground!.forEach((v, i) => near(two.ground![row * 12 + i], v, `${rotation}, row ${row}, frame ${i}`, 0.005));
         }
     }
+});
+
+test('the work for text that faces the screen does not grow with the line times its anchors', () => {
+    // (A line of 20,000 points from west to east and back up, 8 times across the tile.)
+    const POINTS = 20000, ring = Array.from({length: POINTS}, (_, i) => { const t = i / POINTS * 8, r = Math.floor(t); return at(0.05 + 0.9 * (r % 2 ? 1 - t + r : t - r), 0.3 + 0.05 * r); });
+    const layer = compileLayer({id: 'r', type: 'symbol', source: 'g', layout: {'symbol-placement': 'line', 'symbol-spacing': 50, 'text-field': 'Contour', 'text-size': 12, 'text-pitch-alignment': 'viewport'}} as any)!;
+    const data = sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: ring}} as any, {tolerance: 0} as any), z, tx, ty);
+    const tile = buildTile(data, z, [layer], false), shaper = new EstimateShaper(), labels = lineLabels(tile.labels.r, shaper)!;
+    assert.ok(labels.length > 20, `${labels.length} labels`);
+    const kept = [...new Set(labels.map(l => l.path!))].reduce((sum, p) => sum + p.length / 2, 0);
+    assert.ok(kept < 2 * POINTS, `${kept} points are kept for ${labels.length} labels`);
+    const tr = new Transform();
+    tr.width = 420; tr.height = 420;
+    tr.set(at(0.5, 0.5), z, 20, 45);
+    let projected = 0;
+    const one = tr.projectTile.bind(tr), many = tr.projectPoints.bind(tr);
+    tr.projectTile = (...a: Parameters<typeof one>) => (projected++, one(...a));
+    tr.projectPoints = (...a: Parameters<typeof many>) => { projected += a[2]; many(...a); };
+    const placed = placeLabels(tr, renderItems(tr, [id], () => ({labels: tile.labels})), [layer], shaper, new CollisionGrid());
+    assert.ok(placed.length > 5, `${placed.length} labels are placed`);
+    assert.ok(projected < 1000 * labels.length, `${projected} points are projected for ${labels.length} labels`);
 });
