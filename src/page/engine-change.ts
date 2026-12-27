@@ -46,8 +46,8 @@ async function restart(this: any, main?: boolean, quiet?: boolean, html?: boolea
     this.watchTurn++;
     // (A move for a custom layer keeps the queries that the old engine has not answered: the new engine answers them
     // when it has the style and the images, as MapLibre GL JS, which has no move, answers them; #1998.)
-    const asked: any[] = quiet ? [...this.pending.values()] : [];
-    if (!quiet) this.drop('lost its WebGL context. Ask again');
+    // (After a lost context these are the queries since the loss: the map has rejected the ones before it.)
+    const asked: any[] = [...this.pending.values()];
     try {
         // (An engine on the main thread does not end with a worker. It must stop: it can still have a context when
         // the restart is for an engine that reported no frame.)

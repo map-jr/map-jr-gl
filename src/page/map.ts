@@ -276,6 +276,8 @@ const engineFiles: string[] = ['ENGINE_FILES'].filter(f => f.endsWith('.js'));
 const engineChange = () => import('./engine-change.ts');
 const loadMainEngine = () => { for (const load of [import('../engine/engine-entry.ts'), engineChange()]) load.catch(() => {}); };
 
+/** Why a query gets no answer when the browser has taken the WebGL context away (see `drop`). */
+const LOST = 'lost its WebGL context. Ask again';
 /** The commands that change neither the view nor what is loaded. */
 const QUIET = /^(query|elevation|queryRendered|frames|beforeFrames|snapshot|tileReport|tileLoads|live|animations|pause|online)$/;
 
@@ -997,11 +999,12 @@ export class Map {
             this.restarting = true;
             this.watchTurn++; // (one report of a loss: the watch does not add its own)
             // (Not for an engine that fails again before its first frame: that is an error.)
-            if (this.drew && !silent || this.renderer === 'worker' || !this.retried) this.fire('webglcontextlost');
+            if (this.drew && !silent || this.renderer === 'worker' || !this.retried) { this.fire('webglcontextlost'); this.drop(LOST); }
         }
         // (Without the file the map has no picture: it asks for the file until it is there.)
         engineChange().then(m => m.contextLost.call(this, silent), error => {
             if (!again) this.fire('error', {error});
+            this.drop(LOST); // (the queries since the loss)
             setTimeout(() => this.contextLost(silent, true), 3000);
         });
     }

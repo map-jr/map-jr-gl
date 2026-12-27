@@ -6,11 +6,11 @@ import {browser, origin, check} from './setup.mjs';
 async function without(name, times, f) {
     const page = await browser.newPage({viewport: {width: 600, height: 400}}), uncaught = [];
     page.on('pageerror', e => uncaught.push(String(e.message)));
-    // (The worker that draws the map gets a message as if the browser had taken its WebGL context.)
+    // (The page hears that the worker that draws the map has lost its WebGL context, and that worker answers nothing more.)
     await page.addInitScript(() => {
         const Real = window.Worker, all = [];
         window.Worker = class extends Real { constructor(...a) { super(...a); all.push(this); } };
-        window.loseWorkerContext = () => { const w = all.findLast(w => w.onmessage); w.onmessage({data: {type: 'contextlost'}}); return !!w; };
+        window.loseWorkerContext = () => { const w = all.findLast(w => w.onmessage); w.onmessage({data: {type: 'contextlost'}}); w.terminate(); return !!w; };
         window.wait = ms => new Promise(r => setTimeout(r, ms));
         window.until = async (ok, ms = 15000) => { for (const end = performance.now() + ms; !ok() && performance.now() < end;) await wait(30); return !!ok(); };
         window.box = () => document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:99'}));
@@ -34,12 +34,15 @@ export default async function pagesOnDemand() {
         for (const type of ['idle', 'webglcontextlost', 'webglcontextrestored']) map.on(type, () => log.push(type));
         map.easeTo({bearing: 170, duration: 60000});
         const there = await until(loaded), idle = log.includes('idle');
+        const query = () => map.queryRenderedFeatures([150, 100]).then(f => f.length, e => String(e.message).slice(0, 20)), old = query();
         loseWorkerContext();
-        const atOnce = log.join(), restored = await until(() => log.includes('webglcontextrestored'));
+        // (The query before the loss is rejected at the loss, and the new engine answers the one after it.)
+        const next = query(), atOnce = log.join(), restored = await until(() => log.includes('webglcontextrestored'));
+        const answers = [await old, await next];
         map.remove();
-        return {there, idle, atOnce, restored};
+        return {there, idle, atOnce, restored, answers};
     });
-    check('[worker] the code for a lost WebGL context loads after the first frame, before the map is idle, and webglcontextlost fires at the loss', early.there && !early.idle && early.atOnce === 'webglcontextlost' && early.restored, JSON.stringify(early));
+    check('[worker] the code for a lost WebGL context loads after the first frame, before the map is idle, and webglcontextlost fires at the loss, which rejects the queries that wait; a query after it is answered', early.there && !early.idle && early.atOnce === 'webglcontextlost' && early.restored && JSON.stringify(early.answers) === '["[map-jr-gl] E10022 h",1]', JSON.stringify(early));
 
     const lost = await without('engine-change', 2, async () => {
         const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js'), log = [];
@@ -47,13 +50,17 @@ export default async function pagesOnDemand() {
         for (const type of ['webglcontextlost', 'webglcontextrestored', 'error']) map.on(type, () => log.push(type));
         await new Promise(r => map.once('idle', r));
         await wait(500); // (the first request, which fails)
-        loseWorkerContext();
+        const waits = [];
+        const ask = name => map.queryRenderedFeatures([150, 100]).then(() => waits.push(name + ' answered'), e => waits.push(name + ' ' + /E\d+/.exec(e.message)));
+        ask('before'); loseWorkerContext(); ask('after');
+        await until(() => log.includes('error')); await wait(50);
+        const rejected = waits.join();
         await until(() => log.includes('webglcontextrestored'));
         const found = (await map.queryRenderedFeatures([150, 100])).length;
         map.remove();
-        return {log: log.join(), found};
+        return {log: log.join(), found, rejected};
     });
-    check('[worker] a lost WebGL context while the code for it does not load: one error, and the map comes back when it loads', lost.log === 'webglcontextlost,error,webglcontextrestored' && lost.found === 1 && lost.asked >= 3, JSON.stringify(lost));
+    check('[worker] a lost WebGL context while the code for it does not load: one error, no query stays without an answer, and the map comes back when it loads', lost.log === 'webglcontextlost,error,webglcontextrestored' && lost.found === 1 && lost.rejected === 'before E10022,after E10022' && lost.asked >= 3, JSON.stringify(lost));
 
     const custom = await without('engine-change', 2, async () => {
         const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js'), errors = [], added = [];
