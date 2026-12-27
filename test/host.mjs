@@ -13987,6 +13987,10 @@ for (const how of ['waits', 'bounded', 'replaced', 'true']) {
 const preloadPage = async (renderer, raster = false) => {
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
     const p = {page, late: 600, asked: [], released: [], gates: [], open() { for (const g of p.gates.splice(0)) g(); }};
+    // (`clears`: the calls of `clear` of WebGL, at least one for each frame that the map draws, in the page and in the workers.)
+    const count = tell => `{ const G = self.WebGL2RenderingContext?.prototype, clear = G?.clear; if (G) G.clear = function (...a) { ${tell}; return clear.apply(this, a); }; }`;
+    await patchWorkersOn(page, `const clears5627 = new BroadcastChannel('clears5627'); ${count('clears5627.postMessage(1)')}`);
+    await page.addInitScript(`window.clears = 0; new BroadcastChannel('clears5627').onmessage = () => window.clears++; ${count('window.clears++')}`);
     await page.goto(`${origin}/bench`);
     const hold = async () => { await new Promise(r => { if (p.late === Infinity) p.gates.push(r); else setTimeout(r, p.late); }); p.released.push(Date.now()); };
     await page.route(/\/tiles\/\d+\/\d+\/\d+\.pbf/, async route => { p.asked.push(['pbf', Date.now()]); await hold(); route.continue().catch(() => {}); });
@@ -14045,6 +14049,24 @@ for (const renderer of ['main', 'worker']) {
             const at = await poll4114(page, () => window.arrived);
             const r = {arrived: at && at - t0, released: p.released.length - r0};
             check(`preload (${renderer}): preload true of moveTo waits 1000 ms when the tiles do not arrive (#4114)`, at - t0 >= 900 && !r.released, JSON.stringify(r));
+        }
+        // (6c) A map that waits draws no frame until a tile arrives. With a frame in each animation frame, software WebGL on Windows
+        // left the tile workers no time, and each wait went on to its limit (#5627). The count starts 600 ms into the wait,
+        // when the labels are placed, and the tiles arrive after it.
+        {
+            const t = {center: [from[0] + 12, from[1]], zoom: 13, preload: 10000}, n0 = asked.length;
+            await page.evaluate(t => { window.watch(t.center[0]); window.host.moveTo(t); }, t);
+            await page.waitForTimeout(600);
+            const d0 = await page.evaluate(() => window.clears);
+            await page.waitForTimeout(1000);
+            const r = await page.evaluate(d0 => ({frames: window.clears - d0, drawn: d0, moved: window.moved}), d0);
+            r.asked = asked.length - n0;
+            const opened = Date.now();
+            p.late = 0; p.open();
+            r.arrived = await poll4114(page, () => window.arrived) - opened;
+            check(`preload (${renderer}): a map that waits for the tiles of a moveTo draws no frame, and moves when they arrive (#5627)`, r.asked > 0 && r.drawn > 0 && !r.moved && !r.frames && r.arrived > 0 && r.arrived < 8000, JSON.stringify(r));
+            await page.evaluate(t => window.there(t), t);
+            p.late = Infinity;
         }
         // (6b) A value that is not true, false or a number does not wait, as its warning says.
         {
