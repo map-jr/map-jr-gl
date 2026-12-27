@@ -804,7 +804,9 @@ export function lineLabels(labels: LabelSrc[], shaper: Shaper, icons?: IconLooku
                 // `reach`). On the globe a tile unit is shorter on the sphere by the cosine of its latitude, so text near a pole
                 // needs more of the line than that (#2508). The path grows by 1 / cos of the latitude of the part nearest a pole,
                 // which is enough for any center of the map.
-                let win = l.window! * reach;
+                // Text with a `text-anchor` left or right has its whole length on one side of the anchor. Text that faces the screen
+                // follows the whole line, as in MapLibre GL JS: on a tilted map its length covers many times as much of the ground (#5676).
+                let win = l.window! && (l.flat ? l.window! * reach * (side(l.anchor, 1, false) ? 2 : 1) : Infinity);
                 if (row !== undefined && win) {
                     let far = 0;
                     for (let i = 1; i < part.length; i += 2) far = Math.max(far, Math.abs(1 - 2 * (row + part[i] / EXTENT) / 2 ** l.tz!));
@@ -1806,6 +1808,16 @@ function followLine(
     };
     for (let i = 0; i < n; i++) { us[i] = path[i * 2]; vs[i] = path[i * 2 + 1]; }
     project(us, vs, xs, ys);
+    // (On a tilted map the line of text on the screen can go on behind the camera. From the first such point on, its points move to
+    // the place just in front of the camera on the piece that ends there: `projectTruncatedLineSegmentToLabelPlane` of MapLibre GL JS.)
+    if (!flat) for (const step of [1, -1]) {
+        const e = tr.cameraDistance / 100;
+        let i = pathIndex + step;
+        while (i >= 0 && i < n && O[i * 3 + 2] >= e) i += step;
+        if (i < 0 || i >= n) continue;
+        const j = i - step, t = (O[j * 3 + 2] - e) / (O[j * 3 + 2] - O[i * 3 + 2]), u = us[j] + (us[i] - us[j]) * t, v = vs[j] + (vs[i] - vs[j]) * t, [x, y] = tr.projectTile(it.id, u, v);
+        for (; i >= 0 && i < n; i += step) { us[i] = u; vs[i] = v; xs[i] = x; ys[i] = y; }
+    }
     let anchorIndex = pathIndex;
     // Distances along the line. Flat text is measured on the ground, in pixels of the map without tilt: each glyph then
     // takes the length on the screen that its piece of ground has.

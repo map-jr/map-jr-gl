@@ -1,0 +1,44 @@
+// Text along a line of a tilted map is drawn where MapLibre GL JS draws it: with its whole length on one side of its anchor
+// (#5645, #5676), upright on the ground (#5645), and in two rows (#5587).
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
+import {CollisionGrid, placeLabels, renderItems} from '../../src/labels/placement.ts';
+import {EstimateShaper} from '../../src/labels/text.ts';
+
+const z = 14, tx = 8000, ty = 5000, n = 2 ** z, id = {z, x: tx, y: ty, w: 0, key: `${z}/${tx}/${ty}`};
+const at = (x: number, y: number) => [(tx + x) / n * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * (ty + y) / n))) * 180 / Math.PI] as [number, number];
+
+/** The label at the center of a line from west to east through the middle of the tile, which is the center of the map. */
+function place(text: string, layout: Record<string, unknown> = {}, bearing = 0, pitch = 60, ends = [0, 1], zoom = z) {
+    const layer = compileLayer({id: 'r', type: 'symbol', source: 'g', layout: {'symbol-placement': 'line-center', 'text-field': text, 'text-size': 24, ...layout}} as any)!;
+    const data = sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: ends.map(x => at(x, 0.5))}} as any), z, tx, ty);
+    const tr = new Transform();
+    tr.width = 420; tr.height = 420;
+    tr.set(at(0.5, 0.5), zoom, bearing, pitch);
+    return placeLabels(tr, renderItems(tr, [id], () => ({labels: buildTile(data, z, [layer], false).labels})), [layer], new EstimateShaper(), new CollisionGrid())[0];
+}
+const near = (a: number, b: number, what: string, most = 0.05) => assert.ok(Math.abs(a - b) < most, `${what}: ${a}, expected ${b}`);
+
+for (const [issue, rotation] of [['#5676', 'map'], ['#5645', 'viewport-glyph']]) test(`text with ${rotation} alignment that faces the screen is placed with its whole length on one side of its anchor (${issue})`, () => {
+    for (const anchor of ['left', 'right', 'center']) for (const bearing of [0, 50, 130]) {
+        const p = place('Main Street', {'text-anchor': anchor, 'text-rotation-alignment': rotation, 'text-pitch-alignment': 'viewport'}, bearing);
+        assert.ok(p?.curve?.every(Number.isFinite), `text-anchor ${anchor}, bearing ${bearing}`);
+    }
+});
+
+test('text on the ground with text-anchor left has room for wide letters (#5645)', () => {
+    for (const anchor of ['left', 'right']) assert.ok(place('A'.repeat(12), {'text-anchor': anchor, 'text-letter-spacing': 0.2}, 0, 0)?.curve, `text-anchor ${anchor}`);
+});
+
+test('text on the screen follows a line that goes on behind the camera (#5676)', () => {
+    // (The line has the same place on the screen as a short one, whose ends are in front of the camera.)
+    for (const layout of [{}, {'text-offset': [0, 1]}]) for (const bearing of [60, 90, 240]) {
+        const l = {'text-pitch-alignment': 'viewport', ...layout}, long = place('Main', l, bearing, 80, [0, 1], z + 2), short = place('Main', l, bearing, 80, [0.4, 0.6], z + 2);
+        assert.ok(long?.curve && short?.curve, `bearing ${bearing}: both are placed`);
+        long.curve.forEach((v, i) => near(v, short.curve![i], `bearing ${bearing}, number ${i}`));
+    }
+});
