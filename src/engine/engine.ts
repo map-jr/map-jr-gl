@@ -44,8 +44,8 @@ export interface EngineOptions extends CameraOptions {
     noSkirt?: boolean;
     /** The height of the center in an engine before this one, for 3D terrain: a drag that goes on keeps it. */
     centerHeight?: number;
-    /** The data of GeoJSON sources of `style` as the bytes of its JSON, from a page whose engine is in a worker (#2891). */
-    bytes?: Record<string, Uint8Array>;
+    /** The data of GeoJSON sources of `style` as JSON text, from a page whose engine is in a worker (#2891). */
+    json?: Record<string, string>;
 }
 export interface FeatureQuery { radius: number; zoom?: number; sources?: string[]; sourceLayers?: string[]; filter?: unknown; geometry?: boolean }
 export type Command =
@@ -78,7 +78,7 @@ export type Command =
     | {type: 'now'; at: number | null}
     | {type: 'style'; style: ResolvedStyle; reload: boolean; /** A number for each source that changes when the page changes what its tiles are built from. */ versions?: Record<string, number>;
         /** The data of the GeoJSON sources that are new or changed since the last style (the sources in `style` carry no data). */ data?: Record<string, unknown>;
-        /** The data of some of the sources of `data` as the bytes of its JSON, from a page whose engine is in a worker (#2891). */ bytes?: Record<string, Uint8Array>;
+        /** The data of some of the sources of `data` as JSON text, from a page whose engine is in a worker (#2891). */ json?: Record<string, string>;
         /** A whole new style (`setStyle` without `diff`): its paint values do not transition from the style before. */ instant?: boolean; /** The number of the change that the page resolved: `imagemissing` carries the number of the style that it asked for (#3290). */ turn?: number}
     /**
      * The images that are SVG templates: the slots of each one by name. `changed` has the names whose template is new,
@@ -90,7 +90,7 @@ export type Command =
     | {type: 'removeImage'; name: string}
     /** A new frame of a video or canvas source (the page makes it). The engine closes the bitmap. */
     | {type: 'frame'; source: string; image: ImageBitmap}
-    | {type: 'geojson'; source: string; data?: unknown; /** The JSON of the data, from a page whose engine is in a worker. */ bytes?: Uint8Array}
+    | {type: 'geojson'; source: string; data?: unknown; /** The JSON of the data, from a page whose engine is in a worker. */ json?: string}
     /** Replaces the feature state of one source ("sourceLayer|id" -> state); its tiles are rebuilt in place. */
     /** The states of the features that changed (`null`: no state), or all states of the source with `replace`. */
     | {type: 'featureState'; source: string; states: FeatureStates; replace?: boolean}
@@ -395,12 +395,6 @@ const background = (t: TileState) => t.state === 'loading' && t.tries! > TILE_RE
 /** The tiles `ideal` of a view and their coarse overview, up to 3 levels above and not below `minzoom`, as a frame keeps them (see `frame`). */
 const withOverview = (ideal: TileID[], minzoom: number, dz = Math.min(3, ideal.length ? ideal[0].z - minzoom : 0)): TileID[] =>
     [...ideal, ...dz > 0 ? ideal.map(i => { const z = Math.max(minzoom, i.z - dz), x = i.x >> i.z - z, y = i.y >> i.z - z; return {z, x, y, w: i.w, key: `${z}/${x}/${y}`}; }) : []];
-/** Encodes GeoJSON data as JSON bytes on the first call, so that several tile workers cost one encoding and a copy of bytes each, not one structured clone each (#878). Data that is not an object is sent as it is. */
-function packGeoJSON(data: unknown): () => Uint8Array | null {
-    let bytes: Uint8Array | null | undefined;
-    return () => bytes !== undefined ? bytes : (bytes = data && typeof data === 'object' ? new TextEncoder().encode(JSON.stringify(data)) : null);
-}
-
 /** Says whether a tile has something that the placement of labels reads: labels, icons that labels avoid, or elevation data. */
 function changesLabels(gl: GLTile) {
     for (const k in gl.labels) if (gl.labels[k].length) return true;
@@ -687,7 +681,7 @@ export class Engine {
         const hub: Hub = new Map();
         for (const b of backends) b.hub = hub;
         this.answered = o.early;
-        this.setStyle(o.style, true, undefined, undefined, o.bytes);
+        this.setStyle(o.style, true, undefined, undefined, o.json);
         this.answered = undefined;
         if (o.fonts?.length) this.loadFonts(o.fonts);
     }
@@ -1070,7 +1064,7 @@ export class Engine {
     /** The `turn` of the last whole style that the page sent (see `imagemissing`). */
     private styleTurn?: number;
 
-    private setStyle(style: ResolvedStyle, reload: boolean, data?: Record<string, unknown>, instant?: boolean, bytes?: Record<string, Uint8Array>) {
+    private setStyle(style: ResolvedStyle, reload: boolean, data?: Record<string, unknown>, instant?: boolean, json?: Record<string, string>) {
         // (A new style can have an image that the style before did not have: the engine asks the page again, #628.)
         if (reload) this.missing.clear();
         // (The record of the changes of feature state of a source goes with the source.)
@@ -1195,7 +1189,7 @@ export class Engine {
             const parts = partsFor(style).filter(n => !this.partsSent.has(n));
             if (parts.length) { for (const n of parts) this.partsSent.add(n); for (const b of this.backends) b.need(parts); if (parts.includes('pmtiles')) part('pmtiles').catch(() => {}); }
             // Only the GeoJSON sources whose data or options changed are indexed again (#8).
-            for (const name in data) { const src = style.sources[name]; if (src?.type === 'geojson') { const b = bytes?.[name], packed = b ? () => b : packGeoJSON(data[name]); Promise.resolve(this.backends[this.geoHome(name)].setGeoJSON(name, data[name], src.options, src.maxzoom, packed)).catch(err => this.emit({type: 'error', message: String(err.message), source: name})); } }
+            for (const name in data) { const src = style.sources[name]; if (src?.type === 'geojson') Promise.resolve(this.backends[this.geoHome(name)].setGeoJSON(name, data[name], src.options, src.maxzoom, json?.[name])).catch(err => this.emit({type: 'error', message: String(err.message), source: name})); }
             // The page has read the first bytes of each PMTiles archive: the readers of the tiles do not fetch them again.
             for (const {head} of Object.values(style.sources)) if (head && !this.pm.heads.has(head.url)) { this.pm.heads.set(head.url, head.bytes); for (const b of this.backends) b.setHead(head.url, head.bytes); }
             const contours = Object.fromEntries(Object.entries(style.sources).filter(([, s]) => s.contour).map(([name, s]) => [name, s.contour!])), ids = promoteIds(style), mlt = mltSources(style), seeds = geometrySeeds(style), text = JSON.stringify([contours, ids, mlt, seeds]);
@@ -1641,7 +1635,7 @@ export class Engine {
                 this.versions = Object.setPrototypeOf(c.versions ?? {}, null);
                 Object.setPrototypeOf(c.style.sources, null);
                 if (c.reload) this.styleTurn = c.turn;
-                this.setStyle(c.style, c.reload, c.data ?? {}, c.instant, c.bytes);
+                this.setStyle(c.style, c.reload, c.data ?? {}, c.instant, c.json);
                 // The tiles that the changed style needs are asked for now, not in the next frame: a page can show a
                 // layer for a moment only (to load one layer after another), and a frame can come later than that.
                 if (!this.exaggeration && this.tr.width) for (const source in this.style.sources) {
@@ -1700,8 +1694,7 @@ export class Engine {
                 break;
             case 'geojson': {
                 const done = () => this.emit({type: 'geojsonDone', source: c.source});
-                const bytes = c.bytes, packed = bytes ? () => bytes : packGeoJSON(c.data);
-                Promise.resolve(this.backends[this.geoHome(c.source)].setGeoJSON(c.source, c.data, this.style.sources[c.source]?.options, this.style.sources[c.source]?.maxzoom, packed)).then(done, done);
+                Promise.resolve(this.backends[this.geoHome(c.source)].setGeoJSON(c.source, c.data, this.style.sources[c.source]?.options, this.style.sources[c.source]?.maxzoom, c.json)).then(done, done);
                 this.newData(c.source);
                 // (The tiles in view are built now, and the frame comes when one of them is there: a frame now would draw the old picture again, #5384.)
                 if (this.buildNow(c.source)) return;
