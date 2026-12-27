@@ -41,7 +41,7 @@ const isChunk = f => /^map-jr-gl-(?!worker-).*-[\w-]{8}\.js$/.test(f);
 const distJs = readdirSync('dist').filter(f => f.endsWith('.js'));
 const loadedWithEntries = new Set();
 for (const f of distJs) if (!isChunk(f) || f.startsWith('map-jr-gl-engine-entry')) withStaticImports(f, loadedWithEntries);
-const KNOWN_CHUNKS = new Set(['animate', 'clusters', 'contour-source', 'color-scheme-control', 'compat-style-images', 'cooperative-gestures', 'crs', 'crs-page', 'custom-layers', 'debug-draw', 'dem', 'embed-images', 'engine-change', 'engine-query', 'flat-of', 'geolocate-track', 'globe', 'hash', 'host-more', 'layers-more', 'mlt', 'pmtiles', 'pmtiles-info', 'pmtiles-shared', 'projection-handler', 'query-raised', 'reproject', 'roof-shapes', 'shot', 'round-corners', 'sky', 'space', 'style-images', 'styles-control', 'subdivide', 'vertical', 'video', 'vue-host', 'webp', 'within']);
+const KNOWN_CHUNKS = new Set(['animate', 'clusters', 'color-scheme-control', 'compat-style-images', 'cooperative-gestures', 'crs', 'crs-page', 'custom-layers', 'debug-draw', 'dem', 'embed-images', 'engine-change', 'engine-query', 'flat-of', 'geolocate-track', 'globe', 'hash', 'host-more', 'layers-more', 'mlt', 'pmtiles', 'pmtiles-info', 'pmtiles-shared', 'projection-handler', 'query-raised', 'reproject', 'roof-shapes', 'shot', 'round-corners', 'sky', 'space', 'style-images', 'styles-control', 'subdivide', 'vertical', 'video', 'vue-host', 'webp', 'within']);
 const chunkName = f => f.slice('map-jr-gl-'.length, -'-XXXXXXXX.js'.length);
 const hasOwnLine = f => /^map-jr-gl-(geojson|query|sync-query)-/.test(f);
 const onDemandChunks = distJs.filter(f => isChunk(f) && !loadedWithEntries.has(f) && !hasOwnLine(f));

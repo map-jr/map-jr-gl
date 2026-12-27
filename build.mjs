@@ -133,8 +133,8 @@ const globalNames = {
 
 /**
  * For a built file that contains everything (the worker, the server renderer): the style resolver loads the PMTiles
- * reader and the code for contour sources on demand, which is correct for the page script only. Here they are in the file
- * anyway, so the imports become normal ones and the code that loads a module on demand is not needed.
+ * reader on demand, which is correct for the page script only. Here the reader is in the file anyway, so the import
+ * becomes a normal one and the code that loads a module on demand is not needed.
  */
 const allInOne = {
     name: 'all-in-one',
@@ -149,14 +149,10 @@ const allInOne = {
             }
             return withMap(edited, id);
         }
-        if (srcBase(id) !== 'resolve.ts') return null;
+        const lazy = /await import\('((?:\.\.?\/)+(?:[\w-]+\/)*pmtiles-info\.ts)'\)/.exec(code);
+        if (srcBase(id) !== 'resolve.ts' || !lazy) return null;
         const edited = new MagicString(code);
-        // (Each `import()` has to be there: a file that keeps one contains the code of it, also when nothing calls it.)
-        for (const [file, name] of [['pmtiles-info', 'pmtilesInfo'], ['contour-source', 'contourSource']]) {
-            const lazy = new RegExp(`import\\('((?:\\.\\.?/)+(?:[\\w-]+/)*${file}\\.ts)'\\)`).exec(code);
-            if (!lazy) throw new Error(`build.mjs: src/style/resolve.ts has no import() of ${file}.ts.`);
-            edited.overwrite(lazy.index, lazy.index + lazy[0].length, `Promise.resolve(${name})`).append(`\nimport * as ${name} from '${lazy[1]}';\n`);
-        }
+        edited.overwrite(lazy.index, lazy.index + lazy[0].length, 'pmtilesInfo').append(`\nimport * as pmtilesInfo from '${lazy[1]}';\n`);
         return withMap(edited, id);
     },
 };

@@ -164,6 +164,8 @@ export function derefLayers(layers: any[]) {
 
 /** What the network gave for a source of a style (its TileJSON, its GeoJSON, the header of its archive), by source object. */
 const told = new WeakSet<object>();
+// Contour sources that were warned about for a missing `thresholds`, one time for each source object (#1229).
+const noThresholds = new WeakSet<object>();
 const noMissing = new WeakSet<object>();
 /**
  * The network data of the sources of the maps of the page, by source object, for as long as that object lives (a
@@ -237,9 +239,6 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
     }
     // The sources are asked for at the same time: each TileJSON, GeoJSON file or archive header is a request of its own.
     const sources: Record<string, SourceInfo> = Object.create(null), raws = Object.entries<any>(style.sources ?? {});
-    // (The code for contour sources loads at the same time as the TileJSON of the sources.)
-    const contours = raws.some(([, raw]) => raw.type === 'contour') ? import('./contour-source.ts') : undefined;
-    contours?.catch(() => {}); // (it is reported below)
     const made = await Promise.all(raws.map(async ([name, raw]): Promise<SourceInfo | undefined> => {
         const from = baseOf(raw, base);
         if (raw.type === 'geojson') {
@@ -317,7 +316,21 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
     // (In the order of the style, whichever answer came first.)
     raws.forEach(([name], i) => { if (made[i]) sources[name] = made[i]!; });
     // Contour sources (an extension to the style specification) are resolved last: each needs its elevation source.
-    if (contours) await contours.then(m => m.contourSources(style, sources, bad)).catch(bad);
+    for (const [sourceId, raw] of Object.entries<any>(style.sources ?? {})) {
+        if (raw.type !== 'contour') continue;
+        const dem = sources[raw.source];
+        if (!dem || dem.type !== 'raster-dem') { bad(new Error(`Contour source "${sourceId}" needs "source" to name a raster-dem source`)); continue; }
+        const zooms = Object.keys(raw.thresholds ?? {}).map(Number);
+        // (A style can come from the compat entry or a URL, so this is not a check of `src/page/mistakes.ts`.)
+        if (!zooms.length && !noThresholds.has(raw)) { noThresholds.add(raw); console.warn(`[map-jr-gl] E1612 The contour source "${sourceId}" has no "thresholds", so it draws no lines. Give it intervals for each zoom level, for example "thresholds": {"11": [200, 1000], "14": [50, 200]}.`); }
+        sources[sourceId] = {
+            type: 'contour', tiles: [`contour://${sourceId}/{z}/{x}/{y}`], minzoom: Math.max(0, Math.min(...zooms, 24)), maxzoom: raw.maxzoom ?? 15, tileSize: 512, attribution: dem.attribution,
+            contour: {
+                tiles: dem.tiles, tms: dem.tms, encoding: dem.encoding ?? 'mapbox', demMaxzoom: dem.maxzoom, demMinzoom: dem.minzoom, thresholds: raw.thresholds ?? {}, multiplier: raw.multiplier ?? 1,
+                overzoom: raw.overzoom ?? 1, contourLayer: raw.contourLayer ?? 'contours', elevationKey: raw.elevationKey ?? 'ele', levelKey: raw.levelKey ?? 'level',
+            },
+        };
+    }
     const unsupported = new Set<string>();
     // (A layer whose `ref` names no layer, or a layer with `ref`, is left out with a message, one time for each map and layer object, #1814.)
     const layers: LayerJSON[] = derefLayers(style.layers).filter(l => {
