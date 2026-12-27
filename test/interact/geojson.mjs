@@ -315,18 +315,18 @@ export default async function geojson({page, mode, canWorker}) {
         } finally { protos.forEach((p, i) => { p.postMessage = real[i]; }); }
     });
     check(`[${mode}] GeoJSON source: 50 calls of setData in a loop send only the last data`, many.one > 0 && many.fifty === many.one && many.drawn.join() === 'n49', JSON.stringify(many));
-    // The page sends the data of setData to an engine in a worker as the bytes of its JSON, not as a clone of its
-    // objects, which the engine would read and encode again (#2981). Data that JSON refuses (a cycle, a BigInt) still
+    // The page sends the data of setData to an engine in a worker as the text of its JSON, not as a clone of its
+    // objects, which the engine would read and write as text again (#2981). Data that JSON refuses (a cycle, a BigInt) still
     // gives one error each, and data after it is drawn. (A browser that cannot render in a worker has no engine worker.)
-    const asBytes = await page.evaluate(async () => {
+    const asText = await page.evaluate(async () => {
         const m = window.map, source = m.getSource('zones'), wait = ms => new Promise(r => setTimeout(r, ms));
         const point = name => ({type: 'Feature', properties: {name}, geometry: {type: 'Point', coordinates: [-74.008, 40.7085]}});
         const posts = [], errors = [], onError = e => errors.push(String(e.error?.message ?? e.error).slice(0, 60));
         const real = Worker.prototype.postMessage;
-        Worker.prototype.postMessage = function (msg, ...rest) { if (msg?.type === 'geojson') posts.push({bytes: msg.bytes instanceof Uint8Array, data: msg.data !== undefined}); return real.call(this, msg, ...rest); };
+        Worker.prototype.postMessage = function (msg, ...rest) { if (msg?.type === 'geojson') posts.push({json: typeof msg.json === 'string', data: msg.data !== undefined}); return real.call(this, msg, ...rest); };
         m.on('error', onError);
         try {
-            await source.setData({type: 'FeatureCollection', features: [point('bytes')]});
+            await source.setData({type: 'FeatureCollection', features: [point('text')]});
             await wait(300);
             const drawn = (await m.querySource('zones', [-74.008, 40.7085], {radius: 5})).map(f => f.properties.name).join();
             const sent = posts.splice(0);
@@ -341,19 +341,19 @@ export default async function geojson({page, mode, canWorker}) {
             return {sent, drawn, errors, after};
         } finally { Worker.prototype.postMessage = real; m.off('error', onError); }
     });
-    check(`[${mode}] GeoJSON source: setData sends the bytes of its JSON to an engine worker, and data that JSON refuses gives an error (#2981)`,
-        asBytes.drawn === 'bytes' && asBytes.after === 'after' && asBytes.errors.length === 2 && (mode !== 'worker' || !canWorker || asBytes.sent.length > 0 && asBytes.sent.every(p => p.bytes && !p.data)), JSON.stringify(asBytes));
+    check(`[${mode}] GeoJSON source: setData sends the text of its JSON to an engine worker, and data that JSON refuses gives an error (#2981)`,
+        asText.drawn === 'text' && asText.after === 'after' && asText.errors.length === 2 && (mode !== 'worker' || !canWorker || asText.sent.length > 0 && asText.sent.every(p => p.json && !p.data)), JSON.stringify(asText));
     // The data of a GeoJSON source in the first style, and of a source that `addSource` adds, also goes to an engine
-    // worker as the bytes of its JSON: a structured clone of a large FeatureCollection held back the first frame of the
+    // worker as the text of its JSON: a structured clone of a large FeatureCollection held back the first frame of the
     // worker renderer by about 300 ms (#2891). Data in a proxy (a Vue reactive object, #242) goes the same way.
-    const startBytes = await page.evaluate(async mode => {
+    const startText = await page.evaluate(async mode => {
         const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
         const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
         const point = name => ({type: 'FeatureCollection', features: [{type: 'Feature', properties: {name}, geometry: {type: 'Point', coordinates: [0, 0]}}]});
         const posts = [], real = Worker.prototype.postMessage;
         Worker.prototype.postMessage = function (msg, ...rest) {
-            if (msg?.role === 'engine') posts.push({role: 'engine', bytes: Object.keys(msg.options.bytes ?? {}).join(), data: msg.options.style.sources.p?.data !== undefined});
-            else if (msg?.type === 'style' && 'q' in (msg.data ?? {})) posts.push({type: 'style', bytes: Object.keys(msg.bytes ?? {}).join(), data: msg.data.q !== undefined});
+            if (msg?.role === 'engine') posts.push({role: 'engine', json: Object.keys(msg.options.json ?? {}).join(), data: msg.options.style.sources.p?.data !== undefined});
+            else if (msg?.type === 'style' && 'q' in (msg.data ?? {})) posts.push({type: 'style', json: Object.keys(msg.json ?? {}).join(), data: msg.data.q !== undefined});
             return real.call(this, msg, ...rest);
         };
         let m;
@@ -369,9 +369,9 @@ export default async function geojson({page, mode, canWorker}) {
             return {first, second, p: await names('p'), q: await names('q'), renderer: m.renderer, posts};
         } finally { Worker.prototype.postMessage = real; m?.remove(); el.remove(); }
     }, mode);
-    check(`[${mode}] GeoJSON source: the data of the first style and of addSource goes to an engine worker as the bytes of its JSON (#2891)`,
-        startBytes.first && startBytes.second && startBytes.p === 'first' && startBytes.q === 'added' && (startBytes.renderer !== 'worker'
-            || startBytes.posts.length === 2 && startBytes.posts.every(p => p.bytes === (p.role ? 'p' : 'q') && !p.data)), JSON.stringify(startBytes));
+    check(`[${mode}] GeoJSON source: the data of the first style and of addSource goes to an engine worker as the text of its JSON (#2891)`,
+        startText.first && startText.second && startText.p === 'first' && startText.q === 'added' && (startText.renderer !== 'worker'
+            || startText.posts.length === 2 && startText.posts.every(p => p.json === (p.role ? 'p' : 'q') && !p.data)), JSON.stringify(startText));
     // setData in the same task as addSource and addLayer is not lost: the data arrives before the engine knows the source (#244).
     const early = await page.evaluate(async () => {
         const m = window.map, point = name => ({type: 'Feature', properties: {name}, geometry: {type: 'Point', coordinates: [-74.008, 40.7085]}});

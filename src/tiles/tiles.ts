@@ -425,7 +425,7 @@ export interface TileBackend {
     /** Fetches and decodes a raster tile. */
     loadImage(req: ImageRequest): Promise<ImageTile>;
     /** Sets the data of a GeoJSON source. A worker answers once it has indexed the data (see `geojsonDone` of the engine). */
-    setGeoJSON(source: string, data: unknown, options?: GeoJSONOptions, maxzoom?: number, packed?: () => Uint8Array | null): Promise<unknown> | void;
+    setGeoJSON(source: string, data: unknown, options?: GeoJSONOptions, maxzoom?: number, /** The data as JSON text, when the page has written it. */ json?: string): Promise<unknown> | void;
     /** Changes the feature state of one source ("sourceLayer|id" -> state, `null` removes it); `replace` drops the other states. */
     setFeatureState(source: string, states: FeatureStates, replace?: boolean): void;
     /** The slots of each image that is an SVG template. Tiles that are built later give each icon the name of its variant. */
@@ -469,7 +469,7 @@ export class LocalBackend implements TileBackend {
     loadImage(req: ImageRequest) { return this.builder.loadImage(req); }
     setRequests(rules: RequestRules, ask: Ask) { this.builder.setFetch(fetchWith(() => rules, ask)); }
     setStyle(layers: LayerJSON[], state?: Record<string, unknown>) { this.builder.setStyle(layers, state); }
-    setGeoJSON(source: string, data: unknown, options?: GeoJSONOptions, maxzoom?: number, packed?: () => Uint8Array | null) { const bytes = data === undefined ? packed?.() : null; return this.builder.setGeoJSON(source, bytes ? JSON.parse(new TextDecoder().decode(bytes)) : data, options, maxzoom); }
+    setGeoJSON(source: string, data: unknown, options?: GeoJSONOptions, maxzoom?: number, json?: string) { return this.builder.setGeoJSON(source, json ? JSON.parse(json) : data, options, maxzoom); }
     setFeatureState(source: string, states: FeatureStates, replace?: boolean) { this.builder.setFeatureState(source, states, replace); }
     setTemplates(templates: Record<string, string[]>) { this.builder.setTemplates(templates); }
     setContours(sources: Record<string, ContourConfig>, ids?: Record<string, string | Record<string, string>>, mlt?: string[], seeds?: Record<string, string>) { this.builder.setContours(sources, ids, mlt, seeds); }
@@ -540,12 +540,11 @@ export class PortBackend implements TileBackend {
     }
     /** Sends a message whose answer has this id. */
     private send(id: number, m: object) { return new Promise<any>((resolve, reject) => { this.pending.set(id, {resolve, reject}); this.port.postMessage(m); }); }
-    setGeoJSON(source: string, data: unknown, options?: GeoJSONOptions, maxzoom?: number, packed?: () => Uint8Array | null) {
+    setGeoJSON(source: string, data: unknown, options?: GeoJSONOptions, maxzoom?: number, json = data && typeof data === 'object' ? JSON.stringify(data) : undefined) {
         // (Data that cannot be copied throws here, before the promise, so that the engine reports it as before.)
-        // (The bytes of `packGeoJSON` are encoded once for all tile workers; each worker gets its own copy and parses it, #878.)
-        const id = this.nextQuery--, bytes = packed?.()?.slice();
-        if (bytes) this.port.postMessage({type: 'geojson', id, source, bytes, options, maxzoom}, [bytes.buffer]);
-        else this.port.postMessage({type: 'geojson', id, source, data, options, maxzoom});
+        // (Text, and not a clone or the bytes of the text: on a Galaxy S21, 10,000 points took the page 10 ms in place of 21 or 22.)
+        const id = this.nextQuery--;
+        this.port.postMessage({type: 'geojson', id, source, json, data: json ? undefined : data, options, maxzoom});
         return new Promise((resolve, reject) => this.pending.set(id, {resolve, reject}));
     }
     setFeatureState(source: string, states: FeatureStates, replace?: boolean) { this.port.postMessage({type: 'featureState', source, states, replace}); }
@@ -613,7 +612,7 @@ export function serveTiles(port: Port) {
         else if (m.type === 'style') builder.setStyle(m.layers, m.state);
         // (A failure, as of the part of the GeoJSON code, goes back to the engine, which reports it: #79.)
         else if (m.type === 'geojson') {
-            try { await builder.setGeoJSON(m.source, m.bytes ? JSON.parse(new TextDecoder().decode(m.bytes)) : m.data, m.options, m.maxzoom); port.postMessage({id: m.id, result: null}); }
+            try { await builder.setGeoJSON(m.source, m.json ? JSON.parse(m.json) : m.data, m.options, m.maxzoom); port.postMessage({id: m.id, result: null}); }
             catch (err) { port.postMessage({id: m.id, error: String((err as Error).message)}); }
         }
         else if (m.type === 'need') builder.need(m.names);
