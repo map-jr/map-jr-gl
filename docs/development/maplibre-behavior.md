@@ -229,6 +229,11 @@ each layer, are not supported.
 - **MapLibre GL JS:** The features of a layer are drawn in the order of the tile, or of `line-sort-key`.
 - **This library:** A line layer whose `line-dasharray` differs between features draws the features of each value together. Without a sort key, overlapping lines that have different values can therefore be drawn in another order than in MapLibre GL JS. A pattern that differs between features keeps the order of the features.
 
+### Dashes on a source with `lineMetrics: true`
+
+- **MapLibre GL JS:** The size of the dashes depends on the zoom and on the length of the line, with or without `line-gradient` (6.23.1). Dashes that should repeat every 40 px repeat every 17.8 px at zoom 4 and every 284 px at zoom 8.
+- **This library:** The dashes have the size that the style asks for, with `line-gradient` too.
+
 ### `line-dasharray` with more than 16 values
 
 - **MapLibre GL JS:** A dash pattern of any length is drawn, as far as its line atlas has room.

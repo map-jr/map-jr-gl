@@ -1470,7 +1470,7 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
     // (A line with heights: the height of the point that `walk` is at, and the height of each vertex.)
     const heights = b.geom.heights;
     let h = 0, hv = new Float32Array(heights ? feats.length : 0);
-    // (For `gainsOf`: the first vertex of each line, and the units of its distances in a tile unit.)
+    // (For `gainsOf`: the first vertex of each line.)
     const lines: number[] = [];
     const vert = (x: number, y: number, nx: number, ny: number, side: number, dist: number) => {
         if (heights) { if (count === hv.length) { const more = new Float32Array(hv.length * 2); more.set(hv); hv = more; } hv[count] = h; }
@@ -1484,9 +1484,8 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
                 if (c + 4 > color1.length) { const more = new Uint8Array(color.length); more.set(color1); color1 = more; }
                 color1[c] = t >> 16; color1[c + 1] = t >> 8 & 255; color1[c + 2] = t & 255; color1[c + 3] = b.color1[f * 4 + 3];
             }
-            // The dashes of a line with a gradient: MapLibre measures such a line as 16383 tile units from end to
-            // end, whatever its length. The same is done here, so that the dashes are those of MapLibre.
-            if (span) dist = part * 16383.5;
+            // (`dist` stays in tile units, so that the dashes have the size of the style. MapLibre GL JS measures the line as
+            // 16383.5 units from end to end, whatever its length: its dashes grow with the zoom, #5616.)
         }
         const o = count * LINE_VERTEX;
         if (o + LINE_VERTEX > packed.byteLength) { const more = new ArrayBuffer(packed.byteLength * 2); new Uint8Array(more).set(new Uint8Array(packed)); packed = more; view = new DataView(packed); }
@@ -1575,8 +1574,7 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
     /** Tessellates the line through the `n` points of (xs, ys), whose distance starts at `d0`, with the cap `capA` at its start and `capB` at its end. */
     const walk = (xs: ArrayLike<number>, ys: ArrayLike<number>, n: number, d0: number, capA?: string, capB?: string, hs?: ArrayLike<number>) => {
         if (b.progress) { ringLength = 0; for (let i = 0; i < n - 1; i++) ringLength += hypot(xs[i + 1] - xs[i], ys[i + 1] - ys[i]) / 2; }
-        // (A line with a gradient is measured in parts of the whole line.)
-        if (b.moved) lines.push(count, b.progress && (b.progress[f * 2 + 1] - b.progress[f * 2]) * 16383.5 / ringLength || 1);
+        if (b.moved) lines.push(count);
         // As in MapLibre GL JS, the dashes of a polygon ring start with the length of its closing segment counted.
         last = -1; mid1 = mid2 = -1;
         let dist = closed ? hypot(xs[n - 1] - xs[n - 2], ys[n - 1] - ys[n - 2]) / 2 : d0, pdx = 0, pdy = 0, plen = 0;
@@ -1691,21 +1689,21 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
 }
 
 /**
- * `gain` of the `count` vertices of `v`; `lines` has the first vertex of each line and the units of its distances in a tile
- * unit. A segment gets longer by how much further the offset moves its end along it than its start. The vectors are read back
- * from the vertices, as MapLibre GL JS does (`addOffsetDistances`), so that other lines do no work for them.
+ * `gain` of the `count` vertices of `v`; `lines` has the first vertex of each line. A segment gets longer by how much
+ * further the offset moves its end along it than its start. The vectors are read back from the vertices, as MapLibre GL JS
+ * does (`addOffsetDistances`), so that other lines do no work for them.
  */
 function gainsOf(v: DataView, count: number, lines: number[]) {
     const out = new Float32Array(count);
-    for (let i = 0, l = 0, g = 0, scale = 1, x = 0, y = 0, ox = 0, oy = 0; i < count; i++) {
+    for (let i = 0, l = 0, g = 0, x = 0, y = 0, ox = 0, oy = 0; i < count; i++) {
         const o = i * LINE_VERTEX, at = (j: number) => v.getInt16(o + j * 2, true), px = at(0), py = at(1), nx = at(2) / LINE_NORMAL, ny = at(3) / LINE_NORMAL, side = at(4), s = Math.abs(side);
         // (`k` and `c` as in the shader of a line, src/engine/gl.ts.)
         let k = 2 / Math.max(hypot(nx, ny), 2), c = 0;
         if (s > 15360 && s < 16384) { const u = s - 15872; k = (Math.abs(u) - 1) / 510; c = Math.sign(u) * (1 - k) * 2 / hypot(nx, ny); } else if (s === 2 || s === 3) { k = 0.5; c = 2.5 - s; } else if (s > 1 && s < 16384) c = (s - 2) / 4096 - 2;
         if (side < 0) k = -k;
         const qx = nx * k + ny * c, qy = ny * k - nx * c, dx = px - x, dy = py - y;
-        if (i === lines[l]) { g = 0; scale = lines[l + 1]; l += 2; } else if (dx || dy) g += ((qx - ox) * dx + (qy - oy) * dy) / hypot(dx, dy);
-        out[i] = g * scale;
+        if (i === lines[l]) { g = 0; l++; } else if (dx || dy) g += ((qx - ox) * dx + (qy - oy) * dy) / hypot(dx, dy);
+        out[i] = g;
         x = px; y = py; ox = qx; oy = qy;
     }
     return out;
