@@ -832,7 +832,7 @@ export class Map {
                     if (this.removed) return;
                     this.ready = true;
                     // (As after a restart, the first report is no movement, unless the page or the user has moved the camera; #5573.)
-                    if (!this.jumped && !this.eased && !this.inputSeq) this.atRest = this.seq;
+                    if (!this.jumped && !this.eased && !this.inputSeq && !this.limited) this.atRest = this.seq;
                     for (const [c, t] of this.queue.splice(0)) this.deliver(c, t);
                     this.resend();
                     for (const p of asked) if (p.sent && [...this.pending.values()].includes(p)) this.post(p.sent);
@@ -1027,6 +1027,8 @@ export class Map {
      * ease ended just before the loss (#3012).
      */
     private atRest?: number;
+    /** The page has changed a limit of the camera. */
+    private limited = false;
     /** The engine of the last start has drawn a frame. */
     private drew = false;
     /** The number of the last `ping` that the engine has answered. */
@@ -1366,6 +1368,8 @@ export class Map {
             this.seen = {zoom: e.zoom, bearing: e.bearing, pitch: e.pitch, roll: e.roll};
             if (e.seq !== undefined) this.reported = e.seq;
             this.cameraAt = e.at;
+            // (The engine can have moved before its first report, to a point that the camera follows.)
+            if (this.atRest !== undefined && (['lng', 'lat', 'zoom', 'bearing', 'pitch', 'roll'] as const).some(k => Math.abs(e[k] - this.tr[k]) > 1e-9)) this.atRest = undefined;
             // (A report from before the last jumpTo would move the camera back for a frame: the needle of the compass and
             // getBearing() stepped back during a fast drag of the compass with the worker renderer, #548.)
             if ((e.seq ?? this.jumped) >= this.jumped) Object.assign(this.tr, {lng: e.lng, lat: e.lat, zoom: e.zoom, bearing: e.bearing, pitch: e.pitch, roll: e.roll, elevation: e.elevation, padding: e.padding});
@@ -2031,6 +2035,8 @@ export class Map {
         // (The engine keeps its camera inside the limits when it gets them. This is the same for the camera here, so that `getZoom()` and `getPitch()` are right at once, #5491.)
         if (!keep) this.tr.set(undefined, this.tr.zoom, undefined, this.tr.pitch);
         if (!again) this.uncoverSoon();
+        // (The camera here can have moved, and the events come with the report of the engine: that report is a movement, #5573.)
+        if (!keep && !again) { this.limited = true; this.atRest = undefined; }
         this.post({type: 'limits', keep, minZoom: this.tr.minZoom, maxZoom: this.tr.maxZoom, maxPitch: this.tr.maxPitch, minPitch: this.tr.minPitch, maxBounds: this.tr.maxBounds, worldCopies: this.tr.worldCopies, aniso: this.tr.aniso});
         return this;
     }

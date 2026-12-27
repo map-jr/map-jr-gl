@@ -10576,6 +10576,26 @@ if (!only || only === 'worker') {
         // (Without OffscreenCanvas no engine starts in the worker, so there is no switch to click in.)
         check('[worker] a new map at rest fires no event of a move when the engine falls back to the main thread, a click during the switch reaches it, and a jump right after createMap fires them (#5573)',
             moves.rest === (moves.falls ? 'click,load' : 'load') && moves.jump === 'movestart,move,moveend,load', JSON.stringify(moves));
+        // A first report with another camera is a movement. The code of live points has loaded for the second map with `follow`, so that its first frame is at the point.
+        const views = await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js'), out = {};
+            const data = {bus: {type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [40, 5]}}}, round = v => [...v.center, v.zoom].map(Math.round).join();
+            const follow = {sources: {bus: {type: 'geojson', live: {glide: 0}}}, layers: [{id: 'bus', type: 'circle', source: 'bus'}], data, follow: {source: 'bus', id: 1}};
+            for (const [name, spec, change] of [['first', follow], ['later', follow], ['minZoom', {}, {minZoom: 5}], ['maxBounds', {}, {maxBounds: [[50, 20], [70, 40]]}]]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:200px'})), log = [];
+                let told = '';
+                const all = {renderer: 'worker', attribution: false, initialView: {center: [10, 20], zoom: 3}, style: {version: 8, sources: {}, layers: []}, onViewChange: v => { told = round(v); }, ...spec}, map = lib.createMap(el, all);
+                for (const type of ['movestart', 'moveend', 'load']) map.listen(type, () => log.push(type));
+                if (change) map.update({...all, ...change});
+                const want = name === 'minZoom' ? '10,20,5' : name === 'maxBounds' ? '60,25,4' : '40,5,3', now = () => round(map.state.get().view);
+                for (const end = Date.now() + 15000; !(log.includes('load') && log.includes('moveend') && now() === want && told === want) && Date.now() < end;) await new Promise(r => setTimeout(r, 50));
+                out[name] = {ok: now() === want && told === want && log.includes('movestart') && log.includes('moveend'), view: now(), told, log: log.join()};
+                map.destroy(); el.remove();
+            }
+            return out;
+        });
+        check('[worker] a new map that falls back to the main thread reports the view of a point that it follows, and fires the events of a move for it and for a new minZoom or maxBounds (#5573)',
+            Object.values(views).every(v => v.ok), JSON.stringify(views));
     } catch (e) { check('[worker] what a page does right after createMap, with a fall back to the main thread: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
