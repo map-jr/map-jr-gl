@@ -137,6 +137,37 @@ export function crossings(v: Float32Array, n: number, interval: number): number 
 }
 
 /**
+ * The heights at the corners of a grid of `G` x `G` cells over the square of `size` pixels at (`x0`, `y0`) of the elevation
+ * data, by a uniform cubic B-spline. Unlike an interpolation in straight lines, it has no corner at the pixels of the data,
+ * which make the lines of a steep slope zigzag (#5651). It lowers a sharp peak a little. The rows come first, then the columns.
+ */
+export function smoothHeights(pixel: (x: number, y: number) => number, x0: number, y0: number, size: number, G: number): Float32Array {
+    const n = G + 1, firstRow = Math.floor(y0 - 0.5) - 1, rows = Math.floor(y0 + size - 0.5) + 3 - firstRow, across = new Float32Array(rows * n), heights = new Float32Array(n * n);
+    // For the corner `i`: the first of the four pixels that count, and their weights.
+    const at = (i: number, from: number) => {
+        const f = from + i * size / G - 0.5, p = Math.floor(f), t = f - p, u = 1 - t;
+        return [p - 1, u * u * u / 6, (4 - 6 * t * t + 3 * t * t * t) / 6, (4 - 6 * u * u + 3 * u * u * u) / 6, t * t * t / 6];
+    };
+    for (let i = 0; i < n; i++) {
+        const [x, a, b, c, d] = at(i, x0);
+        for (let r = 0; r < rows; r++) { const y = firstRow + r; across[r * n + i] = pixel(x, y) * a + pixel(x + 1, y) * b + pixel(x + 2, y) * c + pixel(x + 3, y) * d; }
+    }
+    for (let j = 0; j < n; j++) {
+        const [y, a, b, c, d] = at(j, y0), o = (y - firstRow) * n;
+        for (let i = 0; i < n; i++) heights[j * n + i] = across[o + i] * a + across[o + n + i] * b + across[o + 2 * n + i] * c + across[o + 3 * n + i] * d;
+    }
+    return heights;
+}
+
+/** The line without the points that are less than one cell from the point before. The ends stay: the lines of two tiles meet there. */
+function thin(line: number[]): number[] {
+    const out = line.slice(0, 2), end = line.length - 2;
+    for (let i = 2; i < end; i += 2) if (Math.min(Math.hypot(line[i] - out[out.length - 2], line[i + 1] - out[out.length - 1]), Math.hypot(line[i] - line[end], line[i + 1] - line[end + 1])) >= 1) out.push(line[i], line[i + 1]);
+    out.push(line[end], line[end + 1]);
+    return out;
+}
+
+/**
  * Builds one contour tile of the source named `source`. `loadDEM` fetches and decodes (and should cache) elevation tiles
  * by URL.
  */
@@ -156,6 +187,8 @@ export async function contourTile(cfg: ContourConfig, z: number, x: number, y: n
     };
     const tx = Math.floor(x / 2 ** k), ty = Math.floor(y / 2 ** k), centre = await loadDEM(url(tx, ty)!);
     if (!centre) return {};
+    // Past the deepest zoom of the data, the lines are curves between its pixels (`smoothHeights`), which reads one pixel more on each side.
+    const smooth = z - cfg.overzoom > cfg.demMaxzoom, M = smooth ? 2 : 1;
     const P = centre.width, S = P / 2 ** k, X0 = (x - tx * 2 ** k) * S, Y0 = (y - ty * 2 ** k) * S;
     // Lines must meet across tile edges, so heights along an edge are sampled from the neighboring elevation
     // tile too whenever this tile reaches the edge of its own.
@@ -163,7 +196,7 @@ export async function contourTile(cfg: ContourConfig, z: number, x: number, y: n
     const need: [number, number][] = [];
     for (const oy of [-1, 0, 1]) for (const ox of [-1, 0, 1]) {
         if (!ox && !oy) continue;
-        if ((ox < 0 && X0 >= 1) || (ox > 0 && X0 + S <= P - 1) || (oy < 0 && Y0 >= 1) || (oy > 0 && Y0 + S <= P - 1)) continue;
+        if ((ox < 0 && X0 >= M) || (ox > 0 && X0 + S <= P - M) || (oy < 0 && Y0 >= M) || (oy > 0 && Y0 + S <= P - M)) continue;
         need.push([ox, oy]);
     }
     await Promise.all(need.map(async ([ox, oy]) => { const u = url(tx + ox, ty + oy); tiles.set(`${ox},${oy}`, u ? await loadDEM(u).catch(() => null) : null); }));
@@ -172,9 +205,11 @@ export async function contourTile(cfg: ContourConfig, z: number, x: number, y: n
         if (!t) return centre.data[Math.max(0, Math.min(P - 1, py)) * P + Math.max(0, Math.min(P - 1, px))];
         return t.data[(py - oy * P) * P + (px - ox * P)];
     };
-    // A grid of at most 256 cells a side; small source areas (deep overzoom) are interpolated up to at least 64.
-    const G = Math.min(256, Math.max(64, Math.round(S))), n = G + 1, heights = new Float32Array(n * n);
-    for (let j = 0; j < n; j++) {
+    // A grid of at most 256 cells a side; small source areas (deep overzoom) are interpolated up to at least 64. A smooth line has
+    // up to four cells for each pixel of the data.
+    const G = Math.min(256, Math.max(64, Math.round(smooth ? S * 4 : S))), n = G + 1, heights = smooth ? smoothHeights(pixel, X0, Y0, S, G) : new Float32Array(n * n);
+    if (smooth) for (let i = 0; i < heights.length; i++) heights[i] *= cfg.multiplier;
+    else for (let j = 0; j < n; j++) {
         for (let i = 0; i < n; i++) {
             const fx = X0 + i * S / G - 0.5, fy = Y0 + j * S / G - 0.5, px = Math.floor(fx), py = Math.floor(fy), ax = fx - px, ay = fy - py;
             heights[j * n + i] = ((pixel(px, py) * (1 - ax) + pixel(px + 1, py) * ax) * (1 - ay) + (pixel(px, py + 1) * (1 - ax) + pixel(px + 1, py + 1) * ax) * ay) * cfg.multiplier;
@@ -190,8 +225,11 @@ export async function contourTile(cfg: ContourConfig, z: number, x: number, y: n
         let level = 0;
         for (let i = 1; i < levels.length; i++) if (Math.abs(ele / levels[i] - Math.round(ele / levels[i])) < 1e-6) level = i;
         const properties = {[cfg.elevationKey]: ele, [cfg.levelKey]: level};
-        for (const line of lines) {
+        for (let line of lines) {
             if (line.length < 4) continue;
+            // (A smooth line has pieces of nearly no length. Their directions are those of the rounding, and `text-max-angle` would refuse a label there.)
+            if (smooth) line = thin(line);
+            if (line.length === 4 && line[0] === line[2] && line[1] === line[3]) continue; // (a ring smaller than a cell)
             features.push({type: 2, properties, geometry(extent, coords, ringEnds) {
                 const m = scale * extent / EXTENT;
                 for (let i = 0; i < line.length; i++) coords.push(Math.round(line[i] * m));
