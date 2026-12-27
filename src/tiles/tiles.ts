@@ -576,13 +576,13 @@ let made = 0, rest: ReturnType<typeof setTimeout> | undefined;
  * vector tiles with contour lines left tens of megabytes in each worker for as long as the page was open, and so did each map
  * that was destroyed. No API asks for a collection. But V8 collects all that it can before it refuses an array buffer
  * that it has no memory for, and Chromium refuses each one of 16 GB: this takes no memory, and 50 to 100 ms of this thread.
- * Firefox and Safari have a lower limit for the length, so they refuse it at once and collect nothing.
+ * No other browser is asked: the others collect nothing for it, and WebKit on Windows crashed in every test run with it (#5593).
  *
  * V8 also drops the compiled code of the worker, so with the engine in a worker the next map is idle 300 to 400 ms later. The
  * owner chose the memory (2026-12-26, #5510): 145 MB in place of 250 for a map at rest.
  */
 export function collect(ms: number, least: number) {
-    if (made < least) return;
+    if (made < least || !/Chrome\//.test(globalThis.navigator?.userAgent ?? '')) return;
     clearTimeout(rest);
     rest = setTimeout(() => { made = 0; try { spare = new ArrayBuffer(2 ** 34); } catch { /* as intended */ } spare = undefined; }, ms);
 }
