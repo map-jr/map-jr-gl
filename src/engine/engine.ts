@@ -3421,7 +3421,8 @@ export class Engine {
             if (typeof document !== 'undefined' && !this.inResize) { this.idleSent = true; this.rest = !moved; this.emit({type: 'idle', seq: this.seq}); }
             else {
                 const seq = this.seq;
-                const send = this.idleSend = () => { if (this.idleSend === send) { this.idleSend = undefined; if (this.wasIdle && seq === this.seq) { this.idleSent = this.rest = true; this.emit({type: 'idle', seq}); } } };
+                // (Not after the loss of the context: the page would fire `idle` before the new engine has the images, #5631.)
+                const send = this.idleSend = () => { if (this.idleSend === send) { this.idleSend = undefined; if (this.wasIdle && !this.lost && seq === this.seq) { this.idleSent = this.rest = true; this.emit({type: 'idle', seq}); } } };
                 setTimeout(send);
             }
         }

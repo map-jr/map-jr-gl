@@ -10920,14 +10920,15 @@ if (!only || only === 'worker') {
 // A lost WebGL context: what the page does before the map starts again, and the trail of a live point, are in the new engine and in the state.
 for (const renderer of renderers) {
     const page = await browser.newPage({viewport: {width: 600, height: 400}});
-    // (The engine worker loses its context at the message 'lose'. After 'slow' it does the same and answers a question half a second later, and at 'die' it ends with no event.)
-    await patchWorkersOn(page, `if (self.OffscreenCanvas) { const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { const gl = get.call(this, kind, ...rest); if (gl && /webgl/.test(kind)) self.addEventListener('message', e => { if (e.data === 'die') self.close(); if (e.data === 'slow') { const post = self.postMessage; self.postMessage = (m, ...rest) => { if (m?.type === 'result') setTimeout(() => post.call(self, m, ...rest), 500); else post.call(self, m, ...rest); }; } if (e.data === 'lose' || e.data === 'slow') gl.getExtension('WEBGL_lose_context').loseContext(); }); return gl; }; }`);
+    // (The engine worker loses its context at the message 'lose'. After 'slow' it does the same and answers a question half a second later, and at 'die' it ends with no event. After 'lose-draw' it draws one more frame before it hears of the loss, and reports the loss just before the `idle` of that frame, or after a second.)
+    await patchWorkersOn(page, `if (self.OffscreenCanvas) { const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { const gl = get.call(this, kind, ...rest); if (gl && /webgl/.test(kind)) self.addEventListener('message', e => { if (e.data === 'die') self.close(); if (e.data === 'slow') { const post = self.postMessage; self.postMessage = (m, ...rest) => { if (m?.type === 'result') setTimeout(() => post.call(self, m, ...rest), 500); else post.call(self, m, ...rest); }; } if (/^lose/.test(e.data) || e.data === 'slow') gl.getExtension('WEBGL_lose_context').loseContext(); if (e.data === 'lose-draw') { const post = self.postMessage, later = self.setTimeout; let lost; const say = () => { if (lost) post.call(self, lost); lost = undefined; }; self.postMessage = (m, ...rest) => { if (m?.type === 'contextlost') { lost = m; later(say, 1000); return; } if (m?.type === 'idle') say(); post.call(self, m, ...rest); }; self.setTimeout = (f, ms = 0, ...rest) => later(f, ms + 50, ...rest); self.dispatchEvent(new MessageEvent('message', {data: {type: 'repaint', now: true}})); self.setTimeout = later; } }); return gl; }; }`);
     try {
         // (Not /bench: that page replaces `Worker`, so a change of `Worker.prototype` there reaches no worker.)
         await page.route(`${origin}/blank-page`, r => r.fulfill({contentType: 'text/html', body: '<!doctype html><title>blank</title><body></body>'}));
         await page.goto(`${origin}/blank-page`);
         if (renderer === 'worker' && !await workerRenders(page)) {
             skip('[worker] a move after the loss of the WebGL context reaches the state, onViewChange and the events (#5622)', noWorkerRender);
+            skip('[worker] a frame of the engine after the loss of its WebGL context fires no idle (#5631)', noWorkerRender);
             skip('[worker] a live point keeps its trail when the map starts again after a lost WebGL context (#5610)', noWorkerRender);
             skip('[worker] a wheel zoom and the live positions during a restart reach the new engine, also when the old worker answers late or not at all (#5610)', noWorkerRender);
         } else {
@@ -10965,6 +10966,19 @@ for (const renderer of renderers) {
                 return out;
             });
             check(`[${renderer}] a move after the loss of the WebGL context reaches the state, onViewChange and the events (#5622)`, Object.values(moved).every(v => v.ok), JSON.stringify(moved));
+            // The page can get an `idle` of the old engine directly after the loss, before the map starts again (#5631).
+            if (renderer === 'worker') {
+                const early = await page.evaluate(async () => {
+                    const {map, until, end, fresh, lose} = await start({style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, initialView: {center: [0, 0], zoom: 3}}), log = [];
+                    await new Promise(r => setTimeout(r, 500));
+                    for (const type of ['webglcontextlost', 'idle']) map._map.on(type, () => log.push(type + (fresh() ? '' : ' before')));
+                    lose('lose-draw');
+                    await until(() => log.includes('idle'));
+                    end();
+                    return log;
+                });
+                check('[worker] a frame of the engine after the loss of its WebGL context fires no idle (#5631)', early.join() === 'webglcontextlost before,idle', JSON.stringify(early));
+            }
             // `red` counts the pixels of the trail: about 1,200 with it, and 0 without.
             moves.expect(page); // (the map whose worker ends moves to the main thread on purpose)
             const trails = await page.evaluate(async renderer => {
