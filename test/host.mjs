@@ -593,6 +593,20 @@ for (const renderer of renderers) {
         check(`[${renderer}] idle waits for a changed image that is given by URL, and for the last one of two, but not for one that changes again and again (#5531, #5590)`,
             JSON.stringify(byURL) === '{"changed":[1,"#ff00ff"],"twice":[3,"#ff0000"],"often":0,"after":"#ff00ff","errors":[]}', JSON.stringify(byURL));
 
+        // #5592: an image whose URL does not answer holds `idle` after update() for 10 s, as at the start, and not for the 30 s of the request: a new
+        // image, and one that replaces another. (The wait of 20 s ends before the request does.)
+        const unanswered = await page.evaluate(async () => {
+            const t = window.t, m = await t.iconMap(t.svgIcon('#0000ff')), out = {}, never = '/late-image?ms=60000&c=%23ff00ff';
+            try {
+                for (const [name, images] of [['added', {pin: t.svgIcon('#0000ff'), gone: never}], ['changed', {pin: never + '&n=2', gone: never}]]) {
+                    m.h.patch({images});
+                    out[name] = await t.idle(m.h, 20000).then(() => true, e => e.message);
+                }
+                return out;
+            } finally { m.end(); }
+        }).catch(e => ({error: String(e)}));
+        check(`[${renderer}] an image whose URL does not answer holds idle after update() for about 10 s (#5592)`, unanswered.added === true && unanswered.changed === true, JSON.stringify(unanswered));
+
         // #5570: toBlob() in the task that changes an SVG image has the new image. (The browser takes 60 ms to read it here.)
         const sameTask = await page.evaluate(async () => {
             const t = window.t, m = await t.iconMap(t.svgIcon('#0000ff')), decode = HTMLImageElement.prototype.decode, wrong = [];
@@ -624,6 +638,30 @@ for (const renderer of renderers) {
         }).catch(e => ({error: String(e)}));
         check(`[${renderer}] a template that is changed to a URL shows its icons until the new image is there (#5532)`,
             templateToURL.first === '#0000ff' && templateToURL.seen[0] === '#0000ff' && templateToURL.seen.every(c => c === '#0000ff' || c === '#ff00ff') && templateToURL.last === '#ff00ff', JSON.stringify(templateToURL));
+
+        // #5591, #5603: a layer of `layers` whose `metadata` refers to itself is drawn. getStyle() leaves out only the `metadata` that it
+        // cannot copy, also when a function in another layer rules out a structured clone.
+        const looped = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px;z-index:100'}));
+            const metadata = {}, bg = (id, color, more) => ({id, type: 'background', paint: {'background-color': color}, ...more});
+            metadata.self = metadata;
+            try {
+                const h = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [bg('bg', '#ffffff')]}, layers: [bg('loop', '#ff0000', {metadata})], renderer, attribution: false});
+                await t.idle(h);
+                h.update({...h.description, layers: [bg('loop', '#ff0000', {metadata})]});
+                await t.idle(h);
+                const b = await createImageBitmap(await h.toBlob()), c = Object.assign(document.createElement('canvas'), {width: b.width, height: b.height}).getContext('2d');
+                c.drawImage(b, 0, 0);
+                const out = {color: c.getImageData(b.width >> 1, b.height >> 1, 1, 1).data.slice(0, 3).join()};
+                h._map.addLayer(bg('fn', '#000000', {metadata: {f: () => 1}}));
+                h._map.addLayer(bg('plain', '#000000', {metadata: {a: 1}}));
+                out.kept = JSON.stringify(h._map.getStyle().layers.map(l => [l.id, l.metadata]));
+                h.destroy();
+                return out;
+            } finally { el.remove(); }
+        }, renderer).catch(e => ({error: String(e)}));
+        check(`[${renderer}] createMap() draws a layer whose metadata refers to itself, and getStyle() keeps the metadata of the other layers (#5591, #5603)`,
+            looped.color === '255,0,0' && looped.kept === '[["bg",null],["loop",null],["fn",{}],["plain",{"a":1}]]', JSON.stringify(looped));
 
         // 1b2. A map in a `display: none` container fires `load` and `idle`, as in MapLibre GL JS, and `display: block`
         // later draws it and fires `idle` again (#964).
@@ -9157,6 +9195,32 @@ for (const renderer of renderers) {
         }, renderer).catch(e => ({error: String(e)}));
         check(`[${renderer}] a picture of styles() applies the filter of map-jr:first-view, and preview.firstView false does not (#5590)`,
             filtered.true === 'fff' && filtered.false === 'f00', JSON.stringify(filtered));
+        // #5620: styles() takes an entry whose style refers to itself, draws its picture, and a choice sets it.
+        const cyclic = await page.evaluate(async renderer => {
+            const t = window.t, {styles} = await import('/dist/controls.js'), errors = [], out = {};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:100'}));
+            const metadata = {};
+            metadata.self = metadata;
+            const red = {version: 8, metadata, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ff0000'}, metadata}]};
+            const until = async (f, ms = 30000) => { for (const end = Date.now() + ms; !f() && Date.now() < end;) await new Promise(r => setTimeout(r, 30)); return !!f(); };
+            const failed = e => errors.push(e.message);
+            addEventListener('error', failed);
+            try {
+                const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: []}, renderer, attribution: false, onError: e => errors.push(e.message), controls: [styles({entries: [{label: 'Red', style: red}]})]});
+                out.picture = await until(() => el.querySelector('.map-jr-styles-pic img'));
+                el.querySelector('.map-jr-ctrl-styles').click();
+                el.querySelector('.map-jr-styles-list button').click();
+                out.chosen = await until(() => host._map.getStyle()?.layers[0]?.id === 'bg' && host.state.get().idle);
+                el.querySelector('.map-jr-ctrl-styles').click();
+                out.pressed = el.querySelector('.map-jr-styles-list button').getAttribute('aria-pressed');
+                host.destroy();
+            } catch (e) { out.threw = e.message; }
+            removeEventListener('error', failed);
+            el.remove();
+            return {...out, errors};
+        }, renderer).catch(e => ({error: String(e)}));
+        check(`[${renderer}] styles() draws the picture of a style that refers to itself, and a choice sets it (#5620)`,
+            cyclic.picture === true && cyclic.chosen === true && cyclic.pressed === 'true' && cyclic.errors?.length === 0, JSON.stringify(cyclic));
         // Without preview, a picture of styles() shows the area of the shorter side of the map, not a small window at its center (#2822).
         const area = await page.evaluate(async renderer => {
             const t = window.t, {styles} = await import('/dist/controls.js');

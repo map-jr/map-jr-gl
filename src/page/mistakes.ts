@@ -521,7 +521,8 @@ const rootValues = {
 };
 /** The sources, layers and projection of the style that the map has. (A map of the production compat entry, which `plugin()` gives the description, has no `styleNow`.) */
 export const styleOf = (map: Map) => map.styleNow ? map.styleNow() : map.getStyle() as ReturnType<NonNullable<Map['styleNow']>>;
-const differ = (a: unknown, b: unknown) => a !== b && JSON.stringify(a) !== JSON.stringify(b);
+// (A value that refers to itself has no JSON and counts as different, #5620.)
+const differ = (a: unknown, b: unknown) => { try { return a !== b && JSON.stringify(a) !== JSON.stringify(b); } catch { return true; } };
 /** The properties of the style specification that the map does not read (and so are not in `SPEC` of src/style/style.ts), by layer type. */
 const unread: Record<string, string> = {line: 'line-gradient', symbol: 'symbol-avoid-edges', heatmap: 'heatmap-color heatmap-geometry-mode',
     'color-relief': 'color-relief-color', 'fill-extrusion': 'fill-extrusion-ambient-occlusion-ground-intensity fill-extrusion-ambient-occlusion-ground-radius'};

@@ -4013,7 +4013,7 @@ function geoBytes(data: Record<string, unknown>): [Record<string, Uint8Array>, A
 export function plain<T>(v: T): T {
     try { return structuredClone(v); } catch {
         const {bytes} = v as {bytes?: object};
-        const json = (v: unknown) => { try { return JSON.stringify(v); } catch { return JSON.stringify(v, (k, x) => k === 'metadata' ? undefined : x); } }; // (`metadata` of a layer can refer to itself, #5563)
+        const json = (v: unknown) => { try { return JSON.stringify(v); } catch { return JSON.stringify(v, (k, x) => { if (k === 'metadata') try { JSON.stringify(x); } catch { return; } return x; }); } }; // (`metadata` of a layer can refer to itself, #5563; only that one is left out, #5603)
         return bytes ? {...JSON.parse(json({...v, bytes: 0})), bytes} : JSON.parse(json(v));
     }
 }

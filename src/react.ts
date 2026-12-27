@@ -150,7 +150,13 @@ export const MapJr = forwardRef<MapInstance | null, MapJrProps>(function MapJr(p
     // kept as text, so that a change made in place shows. A function member other than the three wrappers is compared by identity.
     useEffect(() => {
         if (!made.current) { keep(spec); return; }
-        const text = JSON.stringify(spec), fns = Object.keys(spec).filter(k => typeof (spec as any)[k] === 'function' && k !== 'onViewChange' && k !== 'onClick' && k !== 'onFeatureDrag' && k !== 'onError' && k !== 'onFollowEnd').flatMap(k => [k, (spec as any)[k]]);
+        let text;
+        try { text = JSON.stringify(spec); } catch {
+            // (A `metadata` or a style can refer to itself: only then is an object that was written before 0, #5620.)
+            const seen = new Set<unknown>();
+            text = JSON.stringify(spec, (_, v) => v && typeof v === 'object' ? seen.has(v) ? 0 : (seen.add(v), v) : v);
+        }
+        const fns = Object.keys(spec).filter(k => typeof (spec as any)[k] === 'function' && k !== 'onViewChange' && k !== 'onClick' && k !== 'onFeatureDrag' && k !== 'onError' && k !== 'onFollowEnd').flatMap(k => [k, (spec as any)[k]]);
         if (sent.current && sent.current[0] === text && sent.current[1].length === fns.length && fns.every((f, i) => f === sent.current![1][i])) return;
         sent.current = [text, fns];
         made.current.update(spec);
