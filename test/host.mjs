@@ -7916,6 +7916,42 @@ for (const renderer of renderers) {
         });
         check(`[${renderer}] custom controls go into their corner, follow the description by key, and move to a new position`, custom.inCorner && custom.objIn && custom.kept && custom.moved && custom.gone, JSON.stringify(custom));
 
+        // A control written for MapLibre GL JS gets a map that has the listeners of layers from onAdd on, and sources with the
+        // methods to read and change their data (#2861).
+        const written = await page.evaluate(async renderer => {
+            const {createMap} = await import('/dist/map-jr-gl.js'), {custom} = await import('/dist/controls.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:99'}));
+            const point = (id, lng) => ({type: 'Feature', id, properties: {}, geometry: {type: 'Point', coordinates: [lng, 0]}}), box = [[-60, 40], [-50, 40], [-50, 30], [-60, 30]];
+            const image = c => { const o = Object.assign(document.createElement('canvas'), {width: 4, height: 4}), g = o.getContext('2d'); g.fillStyle = c; g.fillRect(0, 0, 4, 4); return o.toDataURL(); };
+            const log = [], errors = [], hear = e => log.push(`${e.type}:${e.features.map(f => f.id).join('+')}`), gone = () => log.push('removed listener');
+            let m;
+            const map = createMap(el, {renderer, attribution: false, initialView: {center: [0, 0], zoom: 1}, onError: e => errors.push(e.message),
+                style: {version: 8, sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [point(1, 0)]}}, i: {type: 'image', url: image('red'), coordinates: box}},
+                    layers: [{id: 'i', type: 'raster', source: 'i'}, {id: 'p', type: 'circle', source: 'p', paint: {'circle-radius': 10}}]},
+                controls: [custom({key: 'written', onAdd(given) {
+                    m = given;
+                    for (const type of ['click', 'mouseenter', 'mouseleave']) m.on(type, 'p', hear);
+                    m.on('click', ['p'], gone); m.off('click', 'p', gone);
+                    return document.createElement('div');
+                }, onRemove() {}})]});
+            const until = async ok => { for (let i = 0; i < 200 && !await ok(); i++) await new Promise(r => setTimeout(r, 50)); };
+            await map.once('idle');
+            const canvas = m.getCanvas(), send = (type, x, buttons = 0) => canvas.dispatchEvent(new PointerEvent(type, {bubbles: true, pointerId: 1, pointerType: 'mouse', button: type === 'pointermove' ? -1 : 0, buttons, clientX: x, clientY: 100}));
+            send('pointermove', 150); await until(() => log.length === 1);
+            send('pointerdown', 150, 1); send('pointerup', 150); await until(() => log.length === 2);
+            send('pointermove', 250); await until(() => log.length === 3);
+            const source = m.getSource('p');
+            await source.updateData({add: [point(2, 20)], remove: [1]});
+            const ids = (await source.getData()).features.map(f => f.id).join();
+            const picture = m.getSource('i');
+            picture.updateImage({url: image('blue')}); picture.setCoordinates(box.map(([x, y]) => [x + 1, y]));
+            const {url, coordinates} = m.getStyle().sources.i;
+            map.destroy(); el.remove();
+            return {log: log.join(), ids, image: url === image('blue') && coordinates[0][0] === -59, errors};
+        }, renderer);
+        check(`[${renderer}] a custom() control hears click, mouseenter and mouseleave of a layer from onAdd on, and its sources have getData, updateData, updateImage and setCoordinates`,
+            written.log === 'mouseenter:1,click:1,mouseleave:' && written.ids === '2' && written.image && !written.errors.length, JSON.stringify(written));
+
         // Plugins for MapLibre GL JS (#267): a map whose first description has a plugin of plugin() gives each plugin a map
         // with the members of the compat entry and the defaults of the main entry. The plugins follow the description by
         // key, and a second map without plugins on the page does not see them and refuses a later plugin.

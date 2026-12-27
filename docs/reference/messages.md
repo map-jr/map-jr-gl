@@ -4424,7 +4424,7 @@ PMTiles <url>: the server ignores Range requests, so each tile would download th
 
 ## E278
 
-`Error` `Compat entry`
+`Error` `Both entries`
 
 `Production build`
 
@@ -4440,7 +4440,7 @@ on("<type>"): the listener after the layer id is not a function.
 
 ## E10278
 
-`Error` `Compat entry`
+`Error` `Both entries`
 
 `Production build`
 
