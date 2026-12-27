@@ -199,3 +199,23 @@ test('in a layer with icon-offset, the shift to an anchor of a list has the pers
         near(d.icon.x, next.icon!.x, `${what}: the icon, x`); near(d.icon.y, next.icon!.y, `${what}: the icon, y`);
     }
 });
+
+test('a symbol whose translated anchor is behind the camera is not placed or drawn', () => {
+    // (At pitch 70, an anchor north of the center moved 800 pixels toward the bottom of the map is behind the camera.)
+    const look: [number, number] = [center[0], center[1] + 0.006], far = [0, 800], still = [0, 0];
+    const line = {'symbol-placement': 'line-center', 'text-anchor': 'left', 'text-pitch-alignment': 'viewport', 'text-rotation-alignment': 'map'};
+    for (const layout of [line, {...line, 'text-rotation-alignment': 'viewport'}, {'text-anchor': 'left'}]) {
+        const what = JSON.stringify(layout), {p} = place(layout, {}, 70, 0, look);
+        for (const paint of [{'text-translate': far}, {'icon-translate': far}, {'text-translate': far, 'icon-translate': far}]) assert.throws(() => place(layout, paint, 70, 0, look), /the label is placed/, `${what} ${Object.keys(paint)}`);
+        const tr = new Transform();
+        tr.width = 800; tr.height = 600;
+        tr.set(look, z, 0, 70);
+        const [ax, ay, depth] = tr.projectTile(id, p.src.x, p.src.y), d = {...p, icon: {...p.icon!}};
+        moveLabel(tr, p, d, ax, ay, depth, 0, false, [[far, 'map'], [still, 'map']]);
+        assert.equal(d.size, 0, `${what}: the text`);
+        moveLabel(tr, p, d, ax, ay, depth, 0, false, [[still, 'map'], [far, 'map']]);
+        assert.ok(d.size > 0 && d.icon.w === 0 && d.icon.h === 0, `${what}: the icon`);
+        moveLabel(tr, p, d, ax, ay, depth, 0, false, [[still, 'map'], [still, 'map']]);
+        assert.ok(d.size > 0 && d.icon.w > 0, `${what}: back in front of the camera`);
+    }
+});
