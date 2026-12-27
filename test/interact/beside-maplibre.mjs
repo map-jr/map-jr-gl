@@ -636,6 +636,19 @@ export default async function besideMapLibre({page, mode}) {
                 wheelFirst: [first, wheel], wheelFrame: [none, , async m => { wheel(m); await frame(); m.setStyle(next); }], wheelFrameWhole: [none, , async m => { wheel(m); await frame(); m.setStyle(next, whole); }],
                 wheelThenDiff: [none, , m => { wheel(m); m.setStyle(next); }], diffThenWheel: [none, , m => { m.setStyle(next); wheel(m); }],
             };
+            // (A camera call of the page in a listener, during a style with a projection whose code loads later.)
+            const inListener = (type, call, isUrl) => [none, , async m => {
+                const done = new Promise(r => m.once('style.load', r));
+                m.once(type, () => m[call]({center: [-50, 10], zoom: 1, duration: 300, essential: true}));
+                m.setStyle(isUrl ? url + '?globe' : {...next, projection: {type: 'globe'}});
+                if (isUrl) { await asked(); answer(); }
+                await done;
+            }];
+            const listened = [];
+            for (const type of ['movestart', 'move', 'moveend', 'zoomend', 'styledata']) for (const call of ['jumpTo', 'easeTo']) for (const isUrl of [false, true]) {
+                const name = `${type} ${call}${isUrl ? ' url' : ''}`;
+                listened.push(name); cases[name] = inListener(type, call, isUrl);
+            }
             const out = {};
             try {
                 for (const name in cases) {
@@ -658,6 +671,9 @@ export default async function besideMapLibre({page, mode}) {
             agree(['easeThenDiff', to], ['diffThenZoom', '50,20,3,30,40'], ['diffAtOnce', to + ',5'], ['twoDiffs', to], ['globe', '0,60,0.5,0,0'], ['pageThenGlobe', '5,5,1,0,0']), says('easeThenDiff', 'diffThenZoom', 'diffAtOnce', 'twoDiffs', 'globe', 'pageThenGlobe'));
         check(`[${mode}] maplibre-compat: a style from a URL gives its camera with the answer, and a style object of the same frame gives its camera first, as in MapLibre GL JS (#5647)`,
             agree(['replaced', of], ['replacedEase', of], ['replacedByGlobe', of], ['replacedWhole', to], ['objectReplaces', '1,2,5,30,40'], ['easeWithAnswer', to], ['easeBeforeAnswer', eased]), says('replaced', 'replacedEase', 'replacedByGlobe', 'replacedWhole', 'objectReplaces', 'easeWithAnswer', 'easeBeforeAnswer'));
+        const listened = Object.keys(r.maplibre).filter(name => /^(move|zoom|style)/.test(name)), mine = '-50,10,1,30,40';
+        check(`[${mode}] maplibre-compat: a camera call in a listener during setStyle() wins over the camera of the style, also with a projection that loads later, as in MapLibre GL JS (#5647)`,
+            listened.length === 20 && agree(...listened.map(name => [name, mine])), says(...listened.filter(name => !agree([name, mine]))));
         check(`[${mode}] maplibre-compat: a padding that is a number counts as a camera of the page, as in MapLibre GL JS (#5647)`, agree(['paddingNumber', page0], ['jumpPadding', page0]), says('paddingNumber', 'jumpPadding'));
         check(`[${mode}] maplibre-compat: a style that comes a frame after a wheel event keeps the zoom of the user, as in MapLibre GL JS (#5623)`, agree(['wheelFrame', '0,0,0.18,0,0'], ['wheelFrameWhole', '0,0,0.18,0,0']), says('wheelFrame', 'wheelFrameWhole'));
         check(`[${mode}] maplibre-compat: a wheel zoom goes on from the camera of a style that comes during it, also of the first style, as in MapLibre GL JS (#5624)`,

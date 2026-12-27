@@ -1255,12 +1255,13 @@ export class Map extends CoreMap {
     private takeCamera(s: any) {
         if (!this.forMapLibre || this.cameraChanged || !(s.center?.some(Number) || s.zoom || s.bearing || s.pitch || s.roll)) return;
         // (The first style can have set this camera already, and a map with the image from the server shows it at its own zoom.)
-        if (!this.atStart()) { this.ofStyle = true; try { this.jumpTo({center: s.center, zoom: s.zoom, bearing: s.bearing, pitch: s.pitch, roll: s.roll}); } finally { this.ofStyle = false; } }
+        if (this.atStart()) this.place(s);
+        else { this.ofStyle = s; try { this.jumpTo({center: s.center, zoom: s.zoom, bearing: s.bearing, pitch: s.pitch, roll: s.roll}); } finally { this.ofStyle = undefined; } }
         this.cameraChanged = true;
-        this.placed = [s, this.view(), this.tr.proj, this.tr.globe];
     }
-    /** True during the jump to the camera of a style, which keeps a wheel zoom that runs, as in MapLibre GL JS (#5624). */
-    declare private ofStyle?: boolean;
+    private place(s: any) { this.placed = [s, this.view(), this.tr.proj, this.tr.globe]; }
+    /** The style during the jump to its camera, which keeps a wheel zoom that runs, as in MapLibre GL JS (#5624). */
+    declare private ofStyle?: any;
     declare private initialState?: Record<string, unknown>;
     private applyState(state?: Record<string, unknown>) { for (const name in state) this.setGlobalStateProperty(name, state[name]); }
     /** Adds a source to the style. As in MapLibre GL JS, an `id` that the style has and a source without a `type` throw. */
@@ -1311,6 +1312,8 @@ export class Map extends CoreMap {
         // (A call that changes nothing does not count, nor does one that names no part of the camera. As in MapLibre GL JS, a padding that leaves out a side counts, #5625, and so does a number, #5647.)
         const {padding} = o, some = typeof padding === 'number' || !!padding && (['top', 'right', 'bottom', 'left'] as const).some(side => padding[side] === undefined);
         if (this.forMapLibre && (some || (o.center ?? o.zoom ?? o.bearing ?? o.pitch ?? o.roll ?? padding) != null && view !== this.view())) this.cameraChanged = true;
+        // (Here, before the events: a camera call of a listener is not the camera that the style made. It keeps no wheel zoom either.)
+        if (this.ofStyle) { this.place(this.ofStyle); this.ofStyle = undefined; }
         const now = this.hushedAt = pose(this.tr), axes = ['zoom', 'rotate', 'pitch', 'roll'].filter((_, i) => was[i + 2] !== now[i + 2]);
         // (A later report compares its camera with the camera of the jump, which the page has.)
         this.hushed = this.jumped; this.seen = undefined;
