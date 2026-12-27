@@ -806,10 +806,13 @@ export class Map {
             // (The scripts of `importScriptInWorkers` run in the engine worker too, before the style: they set the projection handler.)
             poolStarts.f?.([w], partUrls(o));
             this.workers.push(w);
+            // (What the worker got before its first report, for an engine that takes over: the live data, whose positions are the trail and of which
+            // `resend` has only the last (#5575), and the sizes, whose answer can warn about `pixelRatio` (#5574).)
+            let early: typeof this.queue | undefined = [];
             w.onmessage = e => {
                 if (__DEV__) fullTexts(e.data);
                 if (e.data.type === 'warn') return pageWarn(e.data.msg);
-                if (e.data.type !== 'fatal') return this.onEngineEvent(e.data);
+                if (e.data.type !== 'fatal') { if (e.data.type !== 'context') early = undefined; return this.onEngineEvent(e.data); }
                 // The worker could not create a WebGL2 context. A transferred canvas cannot be taken back, so swap in a new one.
                 this.fellBack(e.data.message);
                 const fresh = this.canvas.cloneNode() as HTMLCanvasElement;
@@ -817,6 +820,7 @@ export class Map {
                 this.canvas = fresh;
                 // (The input listens again at once: a click while the engine chunk loads is not lost. The commands that it sends wait in the queue.)
                 this.ready = false;
+                if (early) this.queue = early;
                 this.engineImages.clear();
                 this.moveInput();
                 // The commands that the page sent so far went to the worker, which does not answer them. Until the new
@@ -829,6 +833,8 @@ export class Map {
                 this.startMainEngine(fresh, {...engineOptions, style: {...this.resolved, ...this.fades()}, width: this.tr.width, height: this.tr.height, dpr: this.dpr, center: [this.tr.lng, this.tr.lat], zoom: this.tr.zoom, bearing: this.tr.bearing, pitch: this.tr.pitch, roll: this.tr.roll, grid: this.options.loadingGrid}, this.tilePool?.connect() ?? []).then(() => {
                     if (this.removed) return;
                     this.ready = true;
+                    // (As after a restart, the first report is no movement, unless the page or the user has moved the camera; #5573.)
+                    if (!this.jumped && !this.eased && !this.inputSeq && !this.limited) this.atRest = this.seq;
                     for (const [c, t] of this.queue.splice(0)) this.deliver(c, t);
                     this.resend();
                     for (const p of asked) if (p.sent && [...this.pending.values()].includes(p)) this.post(p.sent);
@@ -855,7 +861,7 @@ export class Map {
             const [options, buffers] = toWorker ?? forWorker();
             try { w.postMessage({role: 'engine', canvas: off, options, ports, parts, coming, ref: pageReferrer()}, [off, ...ports, ...buffers]); }
             catch { w.postMessage({role: 'engine', canvas: off, options: plain(options), ports, parts, coming, ref: pageReferrer()}, [off, ...ports, ...buffers]); }
-            this.send = (c, transfer) => w.postMessage(c, transfer ?? []);
+            this.send = (c, transfer) => { w.postMessage(c, transfer ?? []); if (c.type === 'resize' || c.type === 'live' && c.ask == null) early?.push([c]); };
             this.renderer = 'worker';
         } else {
             await this.startMainEngine(this.canvas, engineOptions, ports);
@@ -1024,6 +1030,8 @@ export class Map {
      * ease ended just before the loss (#3012).
      */
     private atRest?: number;
+    /** The page has changed a limit of the camera. */
+    private limited = false;
     /** The engine of the last start has drawn a frame. */
     private drew = false;
     /** The number of the last `ping` that the engine has answered. */
@@ -1363,6 +1371,8 @@ export class Map {
             this.seen = {zoom: e.zoom, bearing: e.bearing, pitch: e.pitch, roll: e.roll};
             if (e.seq !== undefined) this.reported = e.seq;
             this.cameraAt = e.at;
+            // (The engine can have moved before its first report, to a point that the camera follows.)
+            if (this.atRest !== undefined && (['lng', 'lat', 'zoom', 'bearing', 'pitch', 'roll'] as const).some(k => Math.abs(e[k] - this.tr[k]) > 1e-9)) this.atRest = undefined;
             // (A report from before the last jumpTo would move the camera back for a frame: the needle of the compass and
             // getBearing() stepped back during a fast drag of the compass with the worker renderer, #548.)
             if ((e.seq ?? this.jumped) >= this.jumped) Object.assign(this.tr, {lng: e.lng, lat: e.lat, zoom: e.zoom, bearing: e.bearing, pitch: e.pitch, roll: e.roll, elevation: e.elevation, padding: e.padding});
@@ -2030,6 +2040,8 @@ export class Map {
         // (The engine keeps its camera inside the limits when it gets them. This is the same for the camera here, so that `getZoom()` and `getPitch()` are right at once, #5491.)
         if (!keep) this.tr.set(undefined, this.tr.zoom, undefined, this.tr.pitch);
         if (!again) this.uncoverSoon();
+        // (The camera here can have moved, and the events come with the report of the engine: that report is a movement, #5573.)
+        if (!keep && !again) { this.limited = true; this.atRest = undefined; }
         this.post({type: 'limits', keep, minZoom: this.tr.minZoom, maxZoom: this.tr.maxZoom, maxPitch: this.tr.maxPitch, minPitch: this.tr.minPitch, maxBounds: this.tr.maxBounds, worldCopies: this.tr.worldCopies, aniso: this.tr.aniso});
         return this;
     }
