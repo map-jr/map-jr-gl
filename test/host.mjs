@@ -10931,6 +10931,7 @@ for (const renderer of renderers) {
             skip('[worker] a feature state that cannot be copied does not keep the other states of its source from the engine after a lost WebGL context, and is not reported again (#5663)', noWorkerRender);
             skip('[worker] a frame of the engine after the loss of its WebGL context fires no idle (#5631)', noWorkerRender);
             skip('[worker] a live point keeps its trail when the map starts again after a lost WebGL context (#5610)', noWorkerRender);
+            skip('[worker] the trail of a live point has each position that comes while the map starts again (#5657)', noWorkerRender);
             skip('[worker] a wheel zoom and the live positions during a restart reach the new engine, also when the old worker answers late or not at all (#5610)', noWorkerRender);
         } else {
             await page.evaluate(async renderer => {
@@ -11003,28 +11004,41 @@ for (const renderer of renderers) {
             // `red` counts the pixels of the trail: about 1,200 with it, and 0 without.
             moves.expect(page); // (the map whose worker ends moves to the main thread on purpose)
             const trails = await page.evaluate(async renderer => {
-                const bus = lng => ({bus: {type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [lng, 0]}}}), out = {};
+                const bus = (lng, lat = 0) => ({bus: {type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [lng, lat]}}}), out = {};
                 const spec = {initialView: {center: [0, 0], zoom: 4}, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
                     sources: {bus: {type: 'geojson', live: {glide: 0, trail: {positions: 20}}}}, layers: [{id: 'trail', type: 'line', source: 'bus', paint: {'line-color': '#f00', 'line-width': 6}}]};
+                const red = async (map, least) => {
+                    let n = 0;
+                    for (const stop = performance.now() + 10000; n < least && performance.now() < stop;) {
+                        const img = await map.toBlob().then(createImageBitmap, () => null);
+                        if (img) {
+                            const c = Object.assign(document.createElement('canvas'), {width: img.width, height: img.height}).getContext('2d');
+                            c.drawImage(img, 0, 0);
+                            const d = c.getImageData(0, 0, img.width, img.height).data;
+                            n = 0;
+                            for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] < 60) n++;
+                        }
+                        if (n < least) await new Promise(r => setTimeout(r, 100));
+                    }
+                    return n;
+                };
+                // `all` has the pixels of a trail that goes up and down, and `more` those of the trail when three of its positions come while the map starts again.
+                // (Before the worker that ends: the page starts no worker after it.)
+                for (const name of ['all', 'more']) {
+                    const {map, until, end, lose} = await start({...spec, data: bus(-6, -2)});
+                    let restored = name === 'all';
+                    const move = () => { for (const at of [[-2, 2], [2, -2], [6, 2]]) map.update({...spec, data: bus(...at)}); };
+                    map._map.on('webglcontextrestored', () => { restored = true; });
+                    if (restored) move(); else { new MutationObserver((_, o) => { o.disconnect(); move(); }).observe(document.querySelector('canvas').parentNode, {childList: true}); lose(); } // (the new canvas comes while the map starts again)
+                    await until(() => restored && map.state.get().idle);
+                    if (name === 'all') { await red(map, 1000); await new Promise(r => setTimeout(r, 300)); }
+                    out[name] = await red(map, name === 'all' ? 1000 : out.all * 0.95);
+                    end();
+                }
                 for (const how of renderer === 'worker' ? ['lose', 'slow', 'die'] : ['lose']) {
                     const {map, until, end, fresh, lose} = await start({...spec, data: bus(-6)}), least = how === 'die' ? 300 : 1000;
-                    const red = async least => {
-                        let n = 0;
-                        for (const stop = performance.now() + 10000; n < least && performance.now() < stop;) {
-                            const img = await map.toBlob().then(createImageBitmap, () => null);
-                            if (img) {
-                                const c = Object.assign(document.createElement('canvas'), {width: img.width, height: img.height}).getContext('2d');
-                                c.drawImage(img, 0, 0);
-                                const d = c.getImageData(0, 0, img.width, img.height).data;
-                                n = 0;
-                                for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] < 60) n++;
-                            }
-                            if (n < least) await new Promise(r => setTimeout(r, 100));
-                        }
-                        return n;
-                    };
                     for (const lng of [-3, 0, 3]) map.update({...spec, data: bus(lng)});
-                    const before = await red(1000), later = window.setTimeout;
+                    const before = await red(map, 1000), later = window.setTimeout;
                     let restored = false;
                     map._map.on('webglcontextrestored', () => { restored = true; });
                     map._map.on('webglcontextlost', () => {
@@ -11039,13 +11053,14 @@ for (const renderer of renderers) {
                     lose(how);
                     await until(() => restored && (how === 'lose' || map.state.get().view.zoom > 4.1));
                     window.setTimeout = later;
-                    out[how] = {before, after: await red(least), zoom: +map.state.get().view.zoom.toFixed(2), restored, fresh: fresh()};
+                    out[how] = {before, after: await red(map, least), zoom: +map.state.get().view.zoom.toFixed(2), restored, fresh: fresh()};
                     end();
                 }
                 return out;
             }, renderer);
             const trail = trails.lose;
             check(`[${renderer}] a live point keeps its trail when the map starts again after a lost WebGL context (#5610)`, trail.fresh && trail.before > 1000 && Math.abs(trail.after - trail.before) < 100, JSON.stringify(trail));
+            check(`[${renderer}] the trail of a live point has each position that comes while the map starts again (#5657)`, trails.more > trails.all * 0.95 && trails.more < trails.all * 1.05, JSON.stringify(trails));
             // (A worker that ended takes its trail with it: the trail then starts with the positions of the restart.)
             if (renderer === 'worker') check('[worker] a wheel zoom and the live positions during a restart reach the new engine, also when the old worker answers late or not at all (#5610)',
                 [trails.slow, trails.die].every(t => t.fresh && t.restored && t.zoom > 4.1) && trails.slow.after > 1000 && trails.die.after > 300, JSON.stringify(trails));

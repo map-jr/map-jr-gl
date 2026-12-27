@@ -6,7 +6,6 @@
  * The functions run with a map as `this`: the build shortens the name of a private member only where each use of it is `this.name`.
  */
 import {ui} from '../controls/controls.ts';
-import type {Moving} from '../engine/animate.ts';
 import type {Command, EngineOptions} from '../engine/engine.ts';
 import type {TileBackend} from '../tiles/tiles.ts';
 import {workerStalled} from './loader.ts';
@@ -66,6 +65,7 @@ async function restart(this: any, main?: boolean, quiet?: boolean, html?: boolea
         this.silenced = this.axesEnded = this.dragSeq = 0; this.awaitingRest = false;
         this.loadedSources.clear(); this._sourcesChanged?.(); this.engineImages.clear(); // (the new engine has no tiles and no images)
         const old = this.canvas, fresh = old.cloneNode() as HTMLCanvasElement, tr = this.tr, whole = html && this.drawnAll && !this.animations?.length;
+        const live = {...this.livePoints};
         this.uncover();
         // (A move keeps the last picture of the worker over the new canvas until the new engine has the tiles of its
         // view, else the map is blank for about 200 ms; #4960. The picture goes when the camera moves, and after 10 s
@@ -80,8 +80,13 @@ async function restart(this: any, main?: boolean, quiet?: boolean, html?: boolea
         for (const w of workers) w.terminate();
         if (this.removed) return;
         this.options = {...this.options, style: this.rawStyle, center: [tr.lng, tr.lat], zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, ...(main && {renderer: 'main' as const})};
+        // (The live points as they were at the loss come first, with their trails: the positions that came since then wait in the queue, and each one goes into the trail, #5657.)
+        for (const source in live) {
+            const p = live[source], past = new Map<unknown, unknown>((p.trail && trails || undefined)?.live[source]?.features.map((f: any) => [f.id, f.trail])), add = (f: any) => past.has(f?.id) ? {...f, trail: past.get(f.id)} : f;
+            this.queue.unshift([{type: 'live', source, ...p, data: p.data.features ? {...p.data, features: p.data.features.map(add)} : add(p.data)}]);
+        }
         await this.start();
-        resend.call(this, trails && trails.live);
+        resend.call(this);
         // The engine got the style without what `restyle` adds: the number of each source (without it the page does not
         // accept the report that a source is loaded), the layers that the page has hidden, and the global state.
         this.restyle(true, false, undefined, true);
@@ -166,8 +171,8 @@ function stalled(this: any) {
     this.send = () => {};
 }
 
-/** Sends again what an engine gets through commands, and not through the style. A new engine needs it. `trails`: the live sources of the old engine. */
-export function resend(this: any, trails?: Moving['live']) {
+/** Sends again what an engine gets through commands, and not through the style. A new engine needs it. */
+export function resend(this: any) {
     this.geoSent = undefined;
     // (The answers for data sent to the old engine do not come: the data that waits goes to the new one.)
     this.geoBusy.clear();
@@ -181,12 +186,7 @@ export function resend(this: any, trails?: Moving['live']) {
     for (const source of Object.keys(this.featureStates)) this.post({type: 'featureState', source, states: this.featureStates[source], replace: true});
     if (this.asleep) this.post({type: 'pause', on: true});
     if (this.animations) this.sendAnimations();
-    for (const source in this.livePoints) {
-        const p = this.livePoints[source], past = new Map<unknown, unknown>(p.trail && (trails?.[source] as any)?.features.map((f: any) => [f.id, f.trail])), add = (f: any) => past.has(f?.id) ? {...f, trail: past.get(f.id)} : f;
-        // (A trail starts with a new point: data that the page sent during the start of the engine has made one already.)
-        if (past.size) this.post({type: 'live', source, data: null, glide: 0});
-        this.post({type: 'live', source, ...p, ...past.size && {data: p.data.features ? {...p.data, features: p.data.features.map(add)} : add(p.data)}});
-    }
+    for (const source in this.livePoints) this.post({type: 'live', source, ...this.livePoints[source]});
     if (this.followed) this.post({type: 'follow', ...this.followed});
     if (this.pins.size) this.sendPins();
     // (The padding and the height of the camera, the fonts of `addFonts` and the report of the benchmark page are set by calls; #1050.)
