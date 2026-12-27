@@ -538,7 +538,7 @@ export class Map extends CoreMap {
     setVerticalFieldOfView(fov: number, eventData?: EventData) {
         if (!Number.isFinite(fov)) { console.warn(`[map-jr-gl] E1709 setVerticalFieldOfView(${fov}): the field of view is not a number. Pass degrees from 0.1 to 150.`); return this; }
         const r = Math.min(150, Math.max(0.1, fov)) * Math.PI / 180;
-        if (r !== this.tr.fov) { this.post({type: 'jump', fov: this.tr.fov = r}); for (const t of ['movestart', 'move', 'moveend']) this.fire(t, {...eventData}); }
+        if (r !== this.tr.fov) { if (this.forMapLibre) this.cameraChanged = true; this.post({type: 'jump', fov: this.tr.fov = r}); for (const t of ['movestart', 'move', 'moveend']) this.fire(t, {...eventData}); }
         return this;
     }
     /** Returns the vertical field of view of the camera in degrees (36.87 by default). */
