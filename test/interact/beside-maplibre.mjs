@@ -633,6 +633,7 @@ export default async function besideMapLibre({page, mode}) {
                 replacedWhole: [first, async m => { m.setStyle(url, whole); await asked(); await frame(); await frame(); answer(); }],
                 easeWithAnswer: [none, , async m => { m.setStyle(url); await asked(); await frame(); ease(m); answer(); }], easeBeforeAnswer: [none, , async m => { m.setStyle(url); await asked(); ease(m); for (let i = 0; i < 4; i++) await frame(); answer(); }],
                 paddingNumber: [first, m => m.setPadding(0)], jumpPadding: [first, m => m.jumpTo({padding: 0})],
+                earlyFly: [none, m => m.flyTo({center: [-30, 10], zoom: 3, duration: 600, essential: true})], earlyEase: [none, m => ease(m)],
                 wheelFirst: [first, wheel], wheelFrame: [none, , async m => { wheel(m); await frame(); m.setStyle(next); }], wheelFrameWhole: [none, , async m => { wheel(m); await frame(); m.setStyle(next, whole); }],
                 wheelThenDiff: [none, , m => { wheel(m); m.setStyle(next); }], diffThenWheel: [none, , m => { m.setStyle(next); wheel(m); }],
                 refused: [{version: 8, sources: {}, center: [30, 20], zoom: 3}, async m => { await frame(); await frame(); await wait(100); m.setStyle(next); }],
@@ -677,6 +678,8 @@ export default async function besideMapLibre({page, mode}) {
         check(`[${mode}] maplibre-compat: a camera call in a listener during setStyle() wins over the camera of the style, also with a projection that loads later, as in MapLibre GL JS (#5647)`,
             listened.length === 20 && agree(...listened.map(name => [name, mine])), says(...listened.filter(name => !agree([name, mine]))));
         check(`[${mode}] maplibre-compat: a first style that the map refuses gives no camera, and the next style gives its own, as in MapLibre GL JS (#5647)`, agree(['refused', to]), says('refused'));
+        // (Unlike MapLibre GL JS, which stops them when the style loads: the decision of #5634.)
+        check(`[${mode}] maplibre-compat: a flyTo() and an easeTo() before a first style without a camera run to their end (#5634)`, r.compat.earlyFly === eased && r.compat.earlyEase === eased, says('earlyFly', 'earlyEase'));
         check(`[${mode}] maplibre-compat: a padding that is a number counts as a camera of the page, as in MapLibre GL JS (#5647)`, agree(['paddingNumber', page0], ['jumpPadding', page0]), says('paddingNumber', 'jumpPadding'));
         check(`[${mode}] maplibre-compat: a style that comes a frame after a wheel event keeps the zoom of the user, as in MapLibre GL JS (#5623)`, agree(['wheelFrame', '0,0,0.18,0,0'], ['wheelFrameWhole', '0,0,0.18,0,0']), says('wheelFrame', 'wheelFrameWhole'));
         check(`[${mode}] maplibre-compat: a wheel zoom goes on from the camera of a style that comes during it, also of the first style, as in MapLibre GL JS (#5624)`,
