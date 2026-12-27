@@ -923,13 +923,11 @@ export class Map {
     protected pressed?: globalThis.Map<number, {x: number; y: number}>;
 
     /**
-     * The `seq` at a restart without an ease to run. The first report of the new engine has the camera that the page
-     * has: it is no movement and fires no `movestart` and `moveend` unless a jump or an ease came after it, also when an
-     * ease ended just before the loss (#3012).
+     * The number of the last command before which the page and the user have not moved the camera: 0 for a new map, and the `seq` at a
+     * restart without an ease to run. The first report of the engine is then no movement, whatever other commands came before it (#5608), also
+     * when an ease ended just before a loss (#3012). It is one after a jump, an ease or a gesture, or when it has another camera than the page.
      */
-    private atRest?: number;
-    /** The page has changed a limit of the camera. */
-    private limited = false;
+    private atRest?: number = 0;
     /** The engine of the last start has drawn a frame. */
     private drew = false;
     /** The number of the last `ping` that the engine has answered. */
@@ -1210,7 +1208,7 @@ export class Map {
             // first frame arrives. Movement has not ended until the inertia has been seen to start and then stop.
             if (e.moving) this.awaitingInertia = false;
             this.engineMoving = !!e.moving;
-            const still = this.atRest !== undefined && !e.moving && !this.moving && !this.eased && this.jumped <= this.atRest;
+            const still = this.atRest !== undefined && !e.moving && !this.moving && !this.eased && Math.max(this.jumped, this.inputSeq) <= this.atRest;
             this.atRest = undefined;
             if (!still && this.loud(e)) {
                 // (An ease during a drag that goes on after the release continues the movement: the release has fired the `moveend` of the drag, #2469.)
@@ -1809,13 +1807,15 @@ export class Map {
         return Promise.race([answer, new Promise<boolean>(r => setTimeout(r, timeout, false))]);
     }
 
-    /** (`again`: `resend` gives a new engine the limits that the map has.) */
-    protected limits(keep?: boolean, again?: boolean) {
+    /** The part of the camera that a limit can change. */
+    private at() { const t = this.tr; return [t.lng, t.lat, t.zoom, t.pitch].join(); }
+    /** (`again`: `resend` gives a new engine the limits that the map has. `was`: the camera before the change.) */
+    protected limits(keep?: boolean, again?: boolean, was = this.at()) {
         // (The engine keeps its camera inside the limits when it gets them. This is the same for the camera here, so that `getZoom()` and `getPitch()` are right at once, #5491.)
         if (!keep) this.tr.set(undefined, this.tr.zoom, undefined, this.tr.pitch);
         if (!again) this.uncoverSoon();
-        // (The camera here can have moved, and the events come with the report of the engine: that report is a movement, #5573.)
-        if (!keep && !again) { this.limited = true; this.atRest = undefined; }
+        // (When the camera here has moved, the events come with the report of the engine: that report is a movement, #5573.)
+        if (!again && was !== this.at()) this.atRest = undefined;
         this.post({type: 'limits', keep, minZoom: this.tr.minZoom, maxZoom: this.tr.maxZoom, maxPitch: this.tr.maxPitch, minPitch: this.tr.minPitch, maxBounds: this.tr.maxBounds, worldCopies: this.tr.worldCopies, aniso: this.tr.aniso});
         return this;
     }
@@ -1911,10 +1911,11 @@ export class Map {
         const flat = bounds && (bounds instanceof LngLatBounds ? bounds.toArray().flat()
             : bounds.length === 4 ? bounds : [...LngLat.convert(bounds[0]).toArray(), ...LngLat.convert(bounds[1]).toArray()]);
         const k = this.atStart() && this.container.querySelector('svg[data-map-jr-ssr]') && this.kept;
+        const was = this.at();
         this.tr.maxBounds = flat ? [flat[0], flat[1], flat[2], flat[3]] : null;
         // The engine clamps its own camera when it gets the limits. This clamps the copy here, so that `getCenter()` is right at once.
         this.tr.constrain();
-        this.limits();
+        this.limits(false, false, was);
         // (The server keeps the view of its render inside the box, and not that of the element, so the map takes the camera of the first view again, #5180.)
         if (k) this.startAgain(k);
         return this;

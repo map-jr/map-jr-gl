@@ -683,6 +683,39 @@ for (const renderer of renderers) {
         check(`[${renderer}] a new map fires no resize and no move event when its container keeps its size, and takes a size that changes before the first call of the observer (#5332)`,
             started[300]?.log === 'load' && started[300].width === started[300].want && started[200].log.includes('resize') && started[200].width === started[200].want
             && Math.abs(started[200].degrees / started[300].degrees - 2 / 3) < 0.01, JSON.stringify(started));
+        // A command that does not move the camera fires no event of a move either when it comes before the first frame (#5608). The pages of the
+        // compat entry send it at `style.load`, where MapLibre GL JS fires only `load` for each of them, and the events of a move for a limit that moves the camera.
+        const quiet = await page.evaluate(async renderer => {
+            const {createMap} = await import('/dist/map-jr-gl.js'), {Map} = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {}, warn = console.warn;
+            const point = {type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [10, 20]}}, types = ['movestart', 'move', 'moveend', 'load'];
+            const style = () => ({version: 8, sources: {s: {type: 'geojson', data: point}}, layers: [{id: 'bg', type: 'background'}, {id: 'c', type: 'circle', source: 's'}]});
+            const run = async (name, width, make) => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:fixed;left:0;top:0;width:${width}px;height:60px`})), log = [], end = make(el, log);
+                for (const until = Date.now() + 15000; !log.includes('load') && Date.now() < until;) await new Promise(r => setTimeout(r, 20));
+                await new Promise(r => setTimeout(r, 300));
+                out[name] = log.join(); end(); el.remove();
+            };
+            const commands = {
+                setData: m => m.getSource('s').setData(point), setFeatureState: m => m.setFeatureState({source: 's', id: 1}, {on: true}), setPaintProperty: m => m.setPaintProperty('bg', 'background-color', '#f00'),
+                addImage: m => m.addImage('x', {width: 1, height: 1, data: new Uint8Array(4)}), setMinZoom: m => m.setMinZoom(1), setMaxBounds: m => m.setMaxBounds([[-80, -60], [80, 60]]), moves: m => m.setMinZoom(5),
+            };
+            for (const [name, command] of Object.entries(commands)) await run(name, 300, (el, log) => {
+                const m = new Map({container: el, style: style(), center: [10, 20], zoom: 4, renderer, attributionControl: false});
+                for (const type of types) m.on(type, () => log.push(type));
+                m.once('style.load', () => command(m));
+                return () => m.remove();
+            });
+            console.warn = (...a) => { if (!/E5511/.test(a[0])) warn(...a); };
+            await run('pixelRatio', 6000, (el, log) => {
+                const h = createMap(el, {style: style(), initialView: {center: [10, 20], zoom: 4}, renderer, attribution: false, pixelRatio: 3});
+                for (const type of types) h.listen(type, () => log.push(type));
+                return () => h.destroy();
+            });
+            console.warn = warn;
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        check(`[${renderer}] a new map fires no event of a move when a command that does not move the camera comes before the first frame (#5608)`,
+            Object.keys(quiet).length === 8 && Object.entries(quiet).every(([k, v]) => v === (k === 'moves' ? 'movestart,move,moveend,load' : 'load')), JSON.stringify(quiet));
         // raster-fade-duration in the main entry: a raster layer that gives none shows its tiles at once (the compat entry
         // fades them in over 300 ms, as MapLibre GL JS does), and a style that sets it fades them in (#1694). The check
         // counts the frames from the answer of the held tile to `idle`: a tile that shows at once takes a few, and a fade draws a
