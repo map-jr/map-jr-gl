@@ -10464,10 +10464,13 @@ for (const renderer of renderers) {
     await page.close();
 }
 // A querySource that is asked right after createMap is answered when the engine falls back to the main thread (#3805). It is
-// the case of NO_WORKER_WEBGL=1 (WebKit on Linux and Windows); elsewhere the worker renders and the answer comes at once.
+// the case of NO_WORKER_WEBGL=1 (WebKit on Linux and Windows); elsewhere the worker renders and the answer comes at once. The fall back is that of a worker without WebGL: E22148 would
+// say that the worker does not start, for example because the patch of the test breaks it (#5611).
 for (const renderer of renderers) {
     const page = await browser.newPage({viewport: {width: 600, height: 400}});
     if (renderer === 'worker') await noWorkerWebGLOn(page); // (the engine worker gets no WebGL and the map falls back, as in WebKit on Linux)
+    const dead = [];
+    page.on('console', m => { if (m.text().includes('E22148')) dead.push(m.text()); });
     try {
         await page.goto(origin + '/bench');
         const got = await page.evaluate(async renderer => {
@@ -10479,7 +10482,7 @@ for (const renderer of renderers) {
             map.destroy(); el.remove();
             return answer;
         }, renderer);
-        check(`[${renderer}] a querySource asked right after createMap is answered, also when the engine falls back to the main thread (#3805)`, got === true, String(got));
+        check(`[${renderer}] a querySource asked right after createMap is answered, also when the engine falls back to the main thread (#3805)`, got === true && !dead.length, JSON.stringify({got, dead}));
     } finally { await page.close(); }
 }
 // The engine worker cannot get WebGL (as in WebKit on Linux), and the observer of the container reports a new size to it
