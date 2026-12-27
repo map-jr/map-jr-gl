@@ -2420,8 +2420,8 @@ export class Map {
         const spec = this.rawStyle?.sources[id];
         if (!spec || spec.type !== 'geojson') return spec;
         const clusters = async () => {
-            const {data} = this.rawStyle.sources[id]; // (at the call: it can change while the file loads)
-            const index = (await (await import('./clusters.ts')).clusterIndex.call(this, id, data)).clusters;
+            const now = this.rawStyle.sources[id], {data} = now; // (at the call: they can change while the file loads)
+            const index = (await (await import('./clusters.ts')).clusterIndex.call(this, id, now, data)).clusters;
             if (!index) throw new Error(`Source "${id}" has no clusters.`);
             return index;
         };
