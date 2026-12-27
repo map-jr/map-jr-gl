@@ -66,6 +66,8 @@ async function restart(this: any, main?: boolean, quiet?: boolean, html?: boolea
         this.loadedSources.clear(); this._sourcesChanged?.(); this.engineImages.clear(); // (the new engine has no tiles and no images)
         const old = this.canvas, fresh = old.cloneNode() as HTMLCanvasElement, tr = this.tr, whole = html && this.drawnAll && !this.animations?.length;
         const live = {...this.livePoints};
+        // (The zoom of the wheel that the old engine had not ended goes on in the new one, before the commands from now on, #5656.)
+        for (const c of this.wheels.splice(0)) this.post(c);
         this.uncover();
         // (A move keeps the last picture of the worker over the new canvas until the new engine has the tiles of its
         // view, else the map is blank for about 200 ms; #4960. The picture goes when the camera moves, and after 10 s
@@ -120,9 +122,10 @@ export async function toMainThread(this: any, html?: boolean) {
  * A new engine (after a fall back or a restart) runs the last `easeTo` for the time that is left; #777, #807. An
  * `easeTo` that has not ended (`settle` forgets it) and whose time ran out ends at its target at once, and not where
  * the old engine stopped: the time can run out during a slow start, or before the loss is seen, while the page is
- * blocked (#1757).
+ * blocked (#1757). A turn of the wheel after the ease has ended it: `wheels` has only the turns since the last ease.
  */
 function resumeEase(this: any) {
+    if (this.wheels.length) this.eased = undefined;
     const ease = this.eased;
     if (ease) this.post({...ease.c, duration: Math.max(1, ease.at + (ease.c as {duration: number}).duration - performance.now())});
 }
@@ -218,8 +221,7 @@ export function leaveWorker(this: any, w: Worker, why: string, engineOptions: En
     startMainEngine.call(this, fresh, {...engineOptions, style: {...this.resolved, ...this.fades()}, width: this.tr.width, height: this.tr.height, dpr: this.dpr, center: [this.tr.lng, this.tr.lat], zoom: this.tr.zoom, bearing: this.tr.bearing, pitch: this.tr.pitch, roll: this.tr.roll, grid: this.options.loadingGrid}, this.tilePool?.connect() ?? []).then(() => {
         if (this.removed) return;
         this.ready = true;
-        let wheel = 0;
-        for (const [c, t] of this.queue.splice(0)) { this.deliver(c, t); if (c.type === 'wheel') wheel = c.seq; }
+        for (const [c, t] of this.queue.splice(0)) this.deliver(c, t);
         resend.call(this);
         for (const p of asked) if (p.sent && [...this.pending.values()].includes(p)) this.post(p.sent);
         // (The data of GeoJSON sources and changes of the style since the start. It is also a numbered command:
@@ -230,8 +232,8 @@ export function leaveWorker(this: any, w: Worker, why: string, engineOptions: En
         // (The new engine can build tiles before it has the slots of the templates: they are given as new,
         // so that those tiles are built again; #882.)
         imagesAgain.call(this);
-        // (The worker drew nothing, so an animation that the page started went nowhere; #777. A wheel after it has ended it.)
-        if (!(wheel > this.eased?.c.seq)) resumeEase.call(this);
+        // (The worker drew nothing, so an animation that the page started went nowhere; #777.)
+        resumeEase.call(this);
     }, (error: unknown) => this.fire('error', {error}));
 }
 

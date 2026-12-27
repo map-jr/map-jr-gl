@@ -55,7 +55,7 @@ export type Command =
     /** Moves the map by a screen distance. With `x`, `y` (where the pointer now is) the ground first grabbed stays under the pointer, tilt, terrain and all. */
     | {type: 'pan'; dx: number; dy: number; x?: number; y?: number}
     | {type: 'zoom'; delta: number; x: number; y: number}
-    | {type: 'wheel'; delta: number; x: number; y: number; kind: 'wheel' | 'trackpad'; snap?: number; from?: number; /** The rates that the application set: of a trackpad and of a mouse wheel. */ rates?: [number?, number?]}
+    | {type: 'wheel'; delta: number; x: number; y: number; kind: 'wheel' | 'trackpad'; /** The zoom where a turn that the engine before had begun ends (see `wheel` of the event `camera`). */ target?: number; snap?: number; from?: number; /** The rates that the application set: of a trackpad and of a mouse wheel. */ rates?: [number?, number?]}
     | {type: 'rotate'; delta: number; pitch?: number; roll?: number; x?: number; y?: number}
     | {type: 'fling'; dx: number; dy: number; ms: number; bearing?: number}
     | {type: 'stop'}
@@ -148,7 +148,7 @@ export type Command =
     /** A function that changes the camera before each frame (`setTransformCameraUpdate` of the compat entry; main thread only). With `step`, a step of a gesture comes: the function puts the camera that the gesture asked for back. */
     | {type: 'cameraUpdate'; fn: ((tr: Transform, step?: boolean, last?: boolean) => void) | null};
 export type EngineEvent =
-    | {type: 'camera'; lng: number; lat: number; zoom: number; bearing: number; pitch: number; roll: number; /** Ground height at the center with 3D terrain, else 0. */ elevation: number; exaggeration: number; /** The level of the elevation tiles that the camera heights read (see `demZoom`). */ dem: number; groundRange?: [number, number]; padding: [number, number, number, number]; moving: boolean; /** The camera moves only because it follows a live point (#1870): the page keeps `idle`. */ follow?: boolean; /** Every tile of the view has loaded and the sprite and the glyphs are ready: a page that has only jumped since `idle` keeps `loaded()` true (#4431). */ tiles?: boolean;
+    | {type: 'camera'; lng: number; lat: number; zoom: number; bearing: number; pitch: number; roll: number; /** Ground height at the center with 3D terrain, else 0. */ elevation: number; exaggeration: number; /** The level of the elevation tiles that the camera heights read (see `demZoom`). */ dem: number; groundRange?: [number, number]; padding: [number, number, number, number]; moving: boolean; /** The zoom where the turn of the wheel that runs ends: a new engine goes on to it (#5656). */ wheel?: number; /** The camera moves only because it follows a live point (#1870): the page keeps `idle`. */ follow?: boolean; /** Every tile of the view has loaded and the sprite and the glyphs are ready: a page that has only jumped since `idle` keeps `loaded()` true (#4431). */ tiles?: boolean;
         /** During a drag: the ground that it grabbed, and the number of the command that grabbed it (#38). */
         grab?: [number, number, number];
         /** The number of the last command that the engine has applied (see `seq` in map.ts). */
@@ -1576,6 +1576,7 @@ export class Engine {
                 // A pause ends the gesture: later scrolling starts from the zoom actually on screen.
                 const fresh = !w || (w.doneAt !== undefined && now - w.doneAt > 200);
                 this.wheel = {...(fresh ? {} : w), delta: (fresh ? 0 : w!.delta) + c.delta, kind: c.kind, x: c.x, y: c.y, snap: c.snap, from: c.from, rates: c.rates, lastEvent: now, doneAt: undefined};
+                if (c.target !== undefined) this.wheel!.target = c.target;
                 break;
             }
             case 'rotate': {
@@ -3362,7 +3363,7 @@ export class Engine {
         if (cameraChanged || animating !== this.moving || proposed || this.easeSent) {
             this.lastCamera = camera; this.easeSent = false;
             this.moving = animating;
-            this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, dem: terrain ? this.demZoom(this.style.sources[terrain.source]) : 0, groundRange: tr.groundRange, padding: tr.padding, moving: animating, follow: this.followOnly || undefined, tiles: complete && !this.spritePending && !this.skyWaits && !this.atlas.loading, seq: this.seq, at: Date.now() - performance.now() + (frozen ?? now),
+            this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, dem: terrain ? this.demZoom(this.style.sources[terrain.source]) : 0, groundRange: tr.groundRange, padding: tr.padding, moving: animating, wheel: this.wheel && this.wheel.doneAt === undefined ? this.wheel.target : undefined, follow: this.followOnly || undefined, tiles: complete && !this.spritePending && !this.skyWaits && !this.atlas.loading, seq: this.seq, at: Date.now() - performance.now() + (frozen ?? now),
                 grab: this.grab ? [this.grab.lng, this.grab.lat, this.grab.seq] : undefined});
         }
         const labelWork = fading || this.placeDirty || !!this.placeJob;

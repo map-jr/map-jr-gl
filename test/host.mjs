@@ -10928,6 +10928,7 @@ for (const renderer of renderers) {
         await page.goto(`${origin}/blank-page`);
         if (renderer === 'worker' && !await workerRenders(page)) {
             skip('[worker] a move after the loss of the WebGL context reaches the state, onViewChange and the events (#5622)', noWorkerRender);
+            skip('[worker] a wheel zoom just before the loss of the WebGL context ends at the zoom of one without a loss (#5656)', noWorkerRender);
             skip('[worker] a feature state that cannot be copied does not keep the other states of its source from the engine after a lost WebGL context, and is not reported again (#5663)', noWorkerRender);
             skip('[worker] a frame of the engine after the loss of its WebGL context fires no idle (#5631)', noWorkerRender);
             skip('[worker] a live point keeps its trail when the map starts again after a lost WebGL context (#5610)', noWorkerRender);
@@ -10968,6 +10969,25 @@ for (const renderer of renderers) {
                 return out;
             });
             check(`[${renderer}] a move after the loss of the WebGL context reaches the state, onViewChange and the events (#5622)`, Object.values(moved).every(v => v.ok), JSON.stringify(moved));
+            // A turn of the wheel, and one that ends an `easeTo`, whose zoom has not ended at the loss: the new engine goes on to the zoom of the map without a loss (#5656).
+            const wheels = await page.evaluate(async () => {
+                const out = {}, wait = ms => new Promise(r => setTimeout(r, ms));
+                for (const act of ['wheel', 'ease,wheel']) for (const ms of [undefined, 0, 60]) {
+                    const {map, until, end, fresh, lose} = await start({style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, initialView: {center: [0, 0], zoom: 3}});
+                    let restored = false;
+                    map._map.on('webglcontextrestored', () => { restored = true; });
+                    if (act !== 'wheel') map.moveTo({center: [20, 0], zoom: 5, duration: 3000});
+                    document.querySelector('canvas').dispatchEvent(new WheelEvent('wheel', {bubbles: true, cancelable: true, clientX: 200, clientY: 100, deltaY: -4.000244140625 * 60}));
+                    if (ms !== undefined) { if (ms) await wait(ms); lose(); await until(() => restored); }
+                    let zoom = 0;
+                    await until(() => { const was = zoom; zoom = map.state.get().view.zoom; return zoom > 3.1 && zoom === was && map.state.get().idle; });
+                    (out[act] ??= []).push({zoom: +zoom.toFixed(2), fresh: fresh()});
+                    end();
+                }
+                return out;
+            });
+            check(`[${renderer}] a wheel zoom just before the loss of the WebGL context ends at the zoom of one without a loss (#5656)`,
+                Object.values(wheels).every(([want, ...lost]) => want.zoom > 3.1 && lost.every(l => l.fresh && Math.abs(l.zoom - want.zoom) < 0.05)), JSON.stringify(wheels));
             // One state cannot be copied: the restart sends the others of its source, and reports no second error (#5663). The circles have a radius of 0 without the state.
             const states = await page.evaluate(async () => {
                 const errors = [], at = id => ({type: 'Feature', id, properties: {}, geometry: {type: 'Point', coordinates: [id * 10, 0]}});
