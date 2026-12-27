@@ -366,7 +366,10 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
     const tc = sc * k, ts = ss * k;
     // (The offset of the translate is not a part of the label, which turns and grows: it is taken off and added as it is now.)
     const was = p.move ?? NO_MOVE, ox = p.x - p.ax - was[0], oy = p.y - p.ay - was[1], t = moved(tr, p, ax, ay, p.tt && (now[0] ?? p.tt));
-    d.x = ax + ox * tc - oy * ts + t[0]; d.y = ay + ox * ts + oy * tc + t[1]; d.angle = p.angle + (rotate ? st : 0);
+    // (In a layer with `icon-offset`, the text keeps its size, and its shift to an anchor of a list has the perspective ratio,
+    // as at its placement: `o` is the factor of that shift, and `k` of another offset.)
+    const shifted = p.fixedSize && p.anchor, o = shifted ? k * (p.frame ? grow : tg) : k, os = rotate ? ss * o : 0, oc = rotate ? sc * o : o;
+    d.x = ax + ox * oc - oy * os + t[0]; d.y = ay + ox * os + oy * oc + t[1]; d.angle = p.angle + (rotate ? st : 0);
     const curve = p.curve, ground = p.ground, dc = d.curve, dg = d.ground, sh = p.shaped;
     // (Text that follows its line: its size and the shape of its glyphs as at a placement in this frame. Where the text
     // does not fit its line in this frame, or a glyph is behind the horizon, the copy has no text in this frame, as MapLibre
@@ -411,7 +414,9 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
         const m = p.icon.tt ? moved(tr, p, ax, ay, by) : t;
         // (An icon that moves with its text keeps its place in the text, and only its size has the perspective of its own anchor.)
         const ik = !p.icon.tt && (di !== depth || td !== depth || pi !== pd) ? k : ig;
-        d.icon.x = ax + (ix * sc - iy * ss) * ik + m[0]; d.icon.y = ay + (ix * ss + iy * sc) * ik + m[1]; d.icon.angle = p.icon.angle + (rotate ? st : 0);
+        // (A fitted icon around text at an anchor of a list goes with the shift of that text.)
+        const g = shifted && !p.icon.tt ? o - ik : 0, sx = ox * g, sy = oy * g;
+        d.icon.x = ax + (ix * sc - iy * ss) * ik + sx * sc - sy * ss + m[0]; d.icon.y = ay + (ix * ss + iy * sc) * ik + sx * ss + sy * sc + m[1]; d.icon.angle = p.icon.angle + (rotate ? st : 0);
         d.icon.w = p.icon.w * ig; d.icon.h = p.icon.h * ig;
         if (p.icon.frame && d.icon.frame && (rotate || turned)) turnFrame(p.icon.frame, d.icon.frame, gc, gs);
         // (A stretched icon: the odd entries of its pairs are screen pixels.)

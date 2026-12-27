@@ -15,12 +15,12 @@ const center: [number, number] = [(tx + 0.5) / n * 360 - 180, Math.atan(Math.sin
 const list = {'text-variable-anchor': ['left'], 'text-radial-offset': 1};
 
 /** The label with a fitted icon at the center of the map, and the center of its icon and of the box of the icon from the center of its text. */
-function place(layout: Record<string, unknown>, paint: Record<string, unknown> = {}, pitch = 0, bearing = 0) {
+function place(layout: Record<string, unknown>, paint: Record<string, unknown> = {}, pitch = 0, bearing = 0, look = center) {
     const layer = compileLayer({id: 's', type: 'symbol', source: 'g', layout: {'text-field': 'Main Street', 'icon-image': 'a', 'icon-text-fit': 'both', ...layout}, paint} as any)!;
     const data = sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: 'symbol-placement' in layout ? {type: 'LineString', coordinates: [-0.008, 0.008].map(d => [center[0] + d, center[1]])} : {type: 'Point', coordinates: center}} as any), z, tx, ty);
     const tr = new Transform();
     tr.width = 800; tr.height = 600;
-    tr.set(center, z, bearing, pitch);
+    tr.set(look, z, bearing, pitch);
     const [p] = placeLabels(tr, renderItems(tr, [id], () => ({labels: buildTile(data, z, [layer], false).labels})), [layer], new EstimateShaper(), new CollisionGrid(),
         () => ({x: 0, y: 0, width: 20, height: 20, pixelRatio: 1}) as any);
     assert.ok(p?.icon && p.iconBox, 'the label is placed with its icon');
@@ -183,4 +183,19 @@ test('around upright text on a line, a fitted icon that turns with the line stay
 for (const [angle, expected] of [[plain.angle, 0], [at({}, {}, 30).angle, -Math.PI / 6], [at({'icon-pitch-alignment': 'viewport'}, {}, 30).angle, 0]]) assert.ok(Math.abs(angle - expected) < 1e-6, `the angle: ${angle}, expected ${expected}`);
     const up = at({'icon-rotation-alignment': 'viewport'});
     near(up.x, up.text, 'an upright icon is around its text');
+});
+
+test('in a layer with icon-offset, the shift to an anchor of a list has the perspective ratio while the camera moves', () => {
+    // (The label is away from the center of the map, where the ratio of its anchor changes with the pitch.)
+    const away: [number, number] = [center[0] - 0.008, center[1] - 0.008], layout = {'text-variable-anchor': ['left'], 'text-radial-offset': 8, 'icon-offset': [0, 10]};
+    for (const extra of [{'icon-text-fit': 'none'}, {'icon-text-fit': 'both'}, {'text-pitch-alignment': 'map', 'text-rotation-alignment': 'map'}]) {
+        const what = JSON.stringify(extra), {tr, p} = place({...layout, ...extra}, {}, 30, 0, away), d = {...p, icon: {...p.icon!}};
+        const {p: next} = place({...layout, ...extra}, {}, 60, 0, away);
+        tr.set(away, z, 0, 60);
+        const [ax, ay, depth] = tr.projectTile(id, p.src.x, p.src.y);
+        assert.ok(Math.abs(next.x - next.ax - (p.x - p.ax)) > 3, `${what}: the shift changes with the pitch`);
+        moveLabel(tr, p, d, ax, ay, depth, 0, false, []);
+        near(d.x, next.x, `${what}: the text, x`); near(d.y, next.y, `${what}: the text, y`);
+        near(d.icon.x, next.icon!.x, `${what}: the icon, x`); near(d.icon.y, next.icon!.y, `${what}: the icon, y`);
+    }
 });
