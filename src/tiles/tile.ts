@@ -142,6 +142,8 @@ export interface Batch {
     pats?: string[]; pi?: Uint8Array;
     /** A `line-dasharray` with a value for each feature: the dasharray of the features of this batch (see `patternKey`; empty for a solid line). */
     dash?: number[];
+    /** With `dash`: the dashes of this batch have round ends, by the `line-cap` of its features. */
+    round?: boolean;
     /** The points of a heatmap layer. */
     heat?: boolean;
 }
@@ -251,7 +253,7 @@ export interface IconBatch {
  */
 export interface TileIR { layers: Record<string, Batch>; labels: Record<string, LabelSrc[]>; icons?: Record<string, IconBatch>; z?: number; /** A build of the layers that read feature state (`TileRequest.state`) for a tile that has none of the changed features: nothing was built. */ same?: boolean; /** When the fetched tile is out of date, and its `ETag` (see `TileFetchState`). */ expires?: number; etag?: string; /** A reload of the tile with the `ETag` that `TileRequest.etag` names: nothing was built, and the built tile stays (#2238). */ unchanged?: true; /** The server has no tile (404, or none in a PMTiles archive): a `sparse` source shows an ancestor in its place (#2761). */ empty?: true; /** The tile is of a vector source, which MapLibre GL JS cuts into slices when it is over-zoomed (see `slices`). A GeoJSON tile is not cut (#4639). */ cut?: true }
 
-export type GLBatch = {/** See `Batch.pats` and `Batch.dash`. */ pats?: string[]; /** See `Batch.pi`, for each vertex (fills, lines and extrusions). */ pi?: Uint8Array; dash?: number[]; /** See `cellsOf`. */ cells?: Float32Array; /** See `Batch.color1`, for each vertex. */ color1?: Uint8Array} & (
+export type GLBatch = {/** See `Batch.pats` and `Batch.dash`. */ pats?: string[]; /** See `Batch.pi`, for each vertex (fills, lines and extrusions). */ pi?: Uint8Array; dash?: number[]; /** See `Batch.round`. */ round?: boolean; /** See `cellsOf`. */ cells?: Float32Array; /** See `Batch.color1`, for each vertex. */ color1?: Uint8Array} & (
     | {type: 'fill'; /** A fill that was cut for the globe: how many indices end at the sides of the tile. The rest is the strip past them (see `cutFill`). */ grid?: number; /** Whole tile units, or floats where a GeoJSON polygon has halves of a unit. */ pos: Int16Array | Float32Array; idx: Uint32Array; color?: Uint8Array; /** See `Batch.opacity`, for each vertex. */ opacity?: Uint8Array; /** Polygon edges as vertex index pairs, drawn as one-pixel antialiased lines. */ edges?: Uint32Array; /** See `Batch.edge` and `Batch.edge1`: for each vertex. */ edge?: Uint8Array; edge1?: Uint8Array}
     | {type: 'extrusion'; /** See `TOPS`. */ tops?: Float32Array; /** Whole tile units, or floats (see the end of `tessellateExtrusion`). */ pos: Int16Array | Float32Array; /** Two numbers a vertex: its height in meters, and what it is (see `WALL_OTHER`). */ v: Float32Array; /** The walls, which `toGL` makes a batch of their own. */ walls?: {batch: GLBatch; groups?: Groups}; /** A batch of walls: how many it has, and their numbers (see `WALL`). */ n?: number; w?: Int16Array; idx: Uint32Array; /** fill-extrusion-roof-shape, four numbers a vertex: the part of the roof height at the vertex (0 at the eaves, 1 at the top; below 0 where the vertex keeps its height), the roof height (see `tessellateExtrusion`), and the normal of a roof face at a roof height of 1 m (see `RoofMesh` of roof-shapes.ts). */ rs?: Float32Array; color?: Uint8Array; /** Distance along the ring per vertex, for a pattern. */ ed?: Float32Array; /** See `Batch.lift`. */ lift?: boolean; /** See `Batch.roof`, for each vertex (the walls ignore it). */ roof?: Uint8Array; /** The centroid of each vertex's polygon, in tile units: on 3D terrain the ground under it lifts the polygon. */ c: Int16Array}
     | {type: 'line'; /** Packed vertices, LINE_VERTEX bytes each: see tessellateLine. */ v: Uint8Array; /** The vertices are LINE_THIN bytes each. */ thin?: boolean; idx: Uint32Array; /**
@@ -548,7 +550,8 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             for (const f of features) {
                 ctx.f = f;
                 seedOf(f);
-                const name = JSON.stringify(p.dash.eval(zs, f) ?? []), last = groups[groups.length - 1];
+                // (A line-cap with a value for each feature: the dashes with round ends are batches of their own, marked with a space, #5542.)
+                const dash = p.dash.eval(zs, f) ?? [], name = JSON.stringify(dash) + (p.cap.dd && dash.length && p.cap.eval(zs, f) === 'round' ? ' ' : ''), last = groups[groups.length - 1];
                 byName.get(name)?.push(f) ?? byName.set(name, [f]);
                 if (sortKey) last?.[0] === name ? last[1].push(f) : groups.push([name, [f]]);
             }
@@ -709,7 +712,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             if (ddEdge) batch.edge = Uint8Array.from(edge);
             if (edge1?.some((c, i) => c !== edge[i])) batch.edge1 = Uint8Array.from(edge1);
             if (L.type === 'fill') { batch.outline = p.outline.dd || !!L.outlined && p.outline.eval(zs)[3] > 0; batch.antialias = p.antialias.eval(zs) !== false; }
-            if (byDash) batch.dash = JSON.parse(pat);
+            if (byDash) { batch.dash = JSON.parse(pat); batch.round = pat.endsWith(' '); }
             if (names) { batch.pats = pats; batch.pi = Uint8Array.from(pi); }
             // (Triangles of two images overlap in the order of the features, as one image over another.)
             if (sortKey || pats.length > 1 || line && (names || p.pattern.zoom || p.pattern.eval(zs))) batch.ordered = true;
@@ -1525,11 +1528,13 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
      * `c` is for the other vertex of a bevel, whose partner is moved to the inner miter point: `line-offset` moves
      * it along the miter, as MapLibre GL JS does, and not along its normal. The shader adds c times the offset
      * along the line; c goes into the side as 2 + (c + 2) * 4096, so that a side of -1, 0 or 1 still has c = 0.
+     * `end` is the side of both vertices: 2 at the start and 3 at the end of a line with a square cap, whose vertices
+     * `line-offset` moves along the normal of the line and not along their own direction (#5548).
      */
-    const pair = (dist: number, x: number, y: number, nx: number, ny: number, ox = 0, oy = 0, only = 0, c = 0) => {
+    const pair = (dist: number, x: number, y: number, nx: number, ny: number, ox = 0, oy = 0, only = 0, c = 0, end = 1) => {
         const k = c ? 2 + Math.round((c + 2) * 4096) : 1;
-        const a = vert(x, y, nx + (only < 0 ? 0 : ox), ny + (only < 0 ? 0 : oy), only < 0 ? k : 1, dist);
-        vert(x, y, -nx + (only > 0 ? 0 : ox), -ny + (only > 0 ? 0 : oy), only > 0 ? -k : -1, dist);
+        const a = vert(x, y, nx + (only < 0 ? 0 : ox), ny + (only < 0 ? 0 : oy), only < 0 ? k : end, dist);
+        vert(x, y, -nx + (only > 0 ? 0 : ox), -ny + (only > 0 ? 0 : oy), only > 0 ? -k : -end, dist);
         quad(a);
         last = a;
     };
@@ -1582,7 +1587,7 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
             const dx = ex / len2, dy = ey / len2, nx = -dy, ny = dx;
             if (i === 0 && !closed) {
                 const square = capA === 'square';
-                pair(dist, x, y, nx, ny, square ? -dx : 0, square ? -dy : 0);
+                pair(dist, x, y, nx, ny, square ? -dx : 0, square ? -dy : 0, 0, 0, square ? 2 : 1);
                 if (capA === 'round') fan(x, y, Math.atan2(ny, nx), Math.PI, dist, nx, ny, mid1 = vert(x, y, nx, ny, 0, dist), last, last + 1);
             } else {
                 const pnx = -pdy, pny = pdx, mx = pnx + nx, my = pny + ny, ml = hypot(mx, my);
@@ -1641,7 +1646,7 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
                 if (hs) h = hs[n - 1];
                 const px = xs[n - 1], py = ys[n - 1], square = capB === 'square';
                 const centre = capB === 'round' ? mid2 = vert(px, py, nx, ny, 0, dist) : -1;
-                pair(dist, px, py, nx, ny, square ? dx : 0, square ? dy : 0);
+                pair(dist, px, py, nx, ny, square ? dx : 0, square ? dy : 0, 0, 0, square ? 3 : 1);
                 if (centre >= 0) fan(px, py, Math.atan2(ny, nx), -Math.PI, dist, nx, ny, centre, last, last + 1);
             }
         }
@@ -1686,7 +1691,7 @@ function gainsOf(v: DataView, count: number, lines: number[]) {
         const o = i * LINE_VERTEX, at = (j: number) => v.getInt16(o + j * 2, true), px = at(0), py = at(1), nx = at(2) / LINE_NORMAL, ny = at(3) / LINE_NORMAL, side = at(4), s = Math.abs(side);
         // (`k` and `c` as in the shader of a line, src/engine/gl.ts.)
         let k = 2 / Math.max(hypot(nx, ny), 2), c = 0;
-        if (s > 15360 && s < 16384) { const u = s - 15872; k = (Math.abs(u) - 1) / 510; c = Math.sign(u) * (1 - k) * 2 / hypot(nx, ny); } else if (s > 1 && s < 16384) c = (s - 2) / 4096 - 2;
+        if (s > 15360 && s < 16384) { const u = s - 15872; k = (Math.abs(u) - 1) / 510; c = Math.sign(u) * (1 - k) * 2 / hypot(nx, ny); } else if (s === 2 || s === 3) { k = 0.5; c = 2.5 - s; } else if (s > 1 && s < 16384) c = (s - 2) / 4096 - 2;
         if (side < 0) k = -k;
         const qx = nx * k + ny * c, qy = ny * k - nx * c, dx = px - x, dy = py - y;
         if (i === lines[l]) { g = 0; scale = lines[l + 1]; l += 2; } else if (dx || dy) g += ((qx - ox) * dx + (qy - oy) * dy) / hypot(dx, dy);
@@ -1848,7 +1853,7 @@ export function toGL(ir: TileIR, globe?: GlobeCut): {tile: TileGL; transfer: Arr
             cellsOf(g, groups, true);
         } else if (cells) { cellsOf(g, groups, b.ordered); if (walls) cellsOf(walls.batch, walls.groups!, b.ordered); }
         if (b.pats) g.pats = b.pats;
-        if (b.dash) g.dash = b.dash;
+        if (b.dash) { g.dash = b.dash; g.round = b.round; }
         if (g.type === 'line' && !b.dist) {
             const from = new Uint32Array(g.v.buffer), n = from.length / 4, to = new Uint32Array(n * 3);
             for (let i = 0, o = 0, k = 0; i < n; i++, o += 4) { to[k++] = from[o]; to[k++] = from[o + 1]; to[k++] = from[o + 2]; }
