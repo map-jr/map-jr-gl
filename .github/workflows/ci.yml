@@ -57,7 +57,7 @@ jobs:
             {"part": "interact-main", "renderer": "main", "suites": "\"test/interact.mjs .cache/shots --except=compat-camera,camera-events,style-and-errors --floor=61\"", "timeout": 30},
             {"part": "interact-main-slow", "renderer": "main", "suites": "\"test/interact.mjs .cache/shots --area=compat-camera,camera-events,style-and-errors --floor=138\"", "timeout": 22},
             {"part": "interact-worker", "renderer": "worker", "suites": "\"test/interact.mjs .cache/shots\"", "timeout": 45},
-            {"part": "host-main", "renderer": "main", "suites": "test/host.mjs", "timeout": 74},
+            {"part": "host-main", "renderer": "main", "suites": "test/host.mjs", "timeout": 109},
             {"part": "host-worker", "renderer": "worker", "suites": "test/host.mjs test/vue.mjs test/element.mjs test/react.mjs test/loading.mjs", "timeout": 53}
           ]
           EOF
@@ -140,7 +140,9 @@ jobs:
   # cancelled at the limit, so the rerun is taken as 26.5, the slowest full run. Of the 15 reruns, 10 came from
   # raster-fade-duration, 3 from the check of colorScheme (#4207, removed in #4342) and 2 from the example pages of the
   # harness. The limit of host-main was (1.6 + 2 * 26.5) * 1.2 = 66 minutes. In the 99 runs of 2026-12-11 to 2026-12-15,
-  # the seven runs of host-main with a rerun took 52.0 to 61.2 minutes, and 61.2 * 1.2 = 73.4, so the limit is 74 minutes (#4633).
+  # the seven runs of host-main with a rerun took 52.0 to 61.2 minutes, and 61.2 * 1.2 = 73.4, which was 74 minutes (#4633).
+  # On 2026-12-27 four runs of the merge queue without a rerun took 45.0 to 47.1 minutes, of which the setup is 3.8, and a run
+  # with a rerun was cancelled at the limit, so the limit is (3.8 + 2 * 43.3) * 1.2 = 108.5, which is 109 minutes (#5695).
   # The other parts hold their longest run plus 20 percent (interact-worker 19.8 * 1.2 = 23.8 against 30, interact-main
   # 20.3 * 1.2 = 24.4 against 30, interact-main-slow 12.4 * 1.2 = 14.9 against 22), so they stay. A limit of that length is a long wait for one job: splitting
   # host.mjs as interact-main was split would let a rerun cover only the area that failed. Measure again when a suite
