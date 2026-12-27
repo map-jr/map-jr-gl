@@ -7,6 +7,59 @@ number, and its entry starts with a section "Breaking changes". See
 `#12` is a link to pull request 12. A change without a number comes from before 2026-11-11, when the repository had
 no pull requests.
 
+## 0.18.1 (2026-12-27)
+
+This entry covers the changes after 0.18.0 (the tag `v0.18.0`). It has only fixes, and no breaking changes. A map can
+look or act different where it now does the same as MapLibre GL JS 6.23.1: some labels and lines are drawn at another
+place, and a map of `@map-jr/map-jr-gl/maplibre-compat` can start with another camera.
+
+### Fixed
+
+- Both entries, WebKit on Windows: the page no longer crashes. In 0.18.0, a worker of the map asked for an array buffer of
+  16 GB, which makes Chromium free memory, and the WebKit that Playwright installs on Windows crashed. Now only Chromium
+  gets this request. Safari 27.2 on macOS and iOS refuses it and was not affected ([#5594]).
+- `@map-jr/map-jr-gl/maplibre-compat`, the camera: a camera call before the first style has loaded, such as `jumpTo` or
+  `setPadding`, now keeps the whole camera, as in MapLibre GL JS. Before, the map took the values that the call left out
+  from the style. A map with only `jumpTo({center})` there now starts at zoom 0. Pass the `zoom` too, or make the call
+  after `load` ([#5604]).
+- `@map-jr/map-jr-gl/maplibre-compat`, the camera: `setStyle` no longer moves a map to the camera of the new style when
+  your code or the user has moved the map back to its default camera, or when your code has only set a padding
+  ([#5604]).
+- `@map-jr/map-jr-gl/maplibre-compat`: the scale control has its full height as soon as `maplibre-gl.css` has loaded, where
+  it waited for the next `idle` ([#5604]).
+- Both entries, text that follows a line: `text-justify` has no effect, and the rows of the text are centered.
+  `text-offset` has no effect in a layer with `text-variable-anchor` or `text-variable-anchor-offset` ([#5582]).
+- Both entries, labels at a point: with `text-variable-anchor` or `text-variable-anchor-offset`, an icon that
+  `icon-text-fit` fits to its text stays around the text, where `icon-translate` moved it away ([#5582]).
+- Both entries, lines: a line with a square cap and a `line-offset` has straight ends, and its dashes start at the right
+  place. Dashes have round ends when a `line-cap` of `round` and the `line-dasharray` both come from the data. A line with
+  a `line-gap-width` and a `line-blur` larger than its width is no longer too faint ([#5589]).
+- `@map-jr/map-jr-gl`, images: `idle` and `toBlob` wait for a changed image of `images`, for at most 10 s, so a picture of
+  the map has the new image. `idle` can come later for this. An image that changes again and again does not hold them
+  ([#5590]).
+- `@map-jr/map-jr-gl`, images: when a URL replaces an image that is a template, the old icons stay until the new image has
+  loaded ([#5590]).
+- `@map-jr/map-jr-gl/maplibre-compat`: `addLayer` with a `metadata` that refers to itself no longer stops the changes of
+  the style, or the map when its first marker moves it to the main thread. In both entries, a change of only the
+  `metadata` of a layer does not build the tiles again ([#5590]).
+- Both entries, a new map whose worker gets no WebGL and that falls back to the main thread, as in WebKit on Linux and
+  Windows: it no longer fires `movestart`, `move` and `moveend` before `load` when nothing has moved it. It warns
+  about a `pixelRatio` that is too large for the device. In `@map-jr/map-jr-gl`, the `trail` of a live point stays when
+  your code updates the point directly after `createMap` ([#5607]).
+- Both entries, speed: a tile with labels on many long, winding polygons no longer takes seconds to build. In one test
+  with 60 polygons of 800 points, it takes 443 ms, where it took 4,566. In a tile with very many such polygons, the
+  labels of the last ones can be at a less exact place ([#5601]).
+- `@map-jr/map-jr-gl/server`: the SVG turns the letters of text along a line by `text-rotate`, as the map does
+  ([#5601]).
+
+[#5582]: https://github.com/map-jr/map-jr-gl/pull/5582
+[#5589]: https://github.com/map-jr/map-jr-gl/pull/5589
+[#5590]: https://github.com/map-jr/map-jr-gl/pull/5590
+[#5594]: https://github.com/map-jr/map-jr-gl/pull/5594
+[#5601]: https://github.com/map-jr/map-jr-gl/pull/5601
+[#5604]: https://github.com/map-jr/map-jr-gl/pull/5604
+[#5607]: https://github.com/map-jr/map-jr-gl/pull/5607
+
 ## 0.18.0 (2026-12-26)
 
 This entry covers the changes after 0.17.0 (the tag `v0.17.0`). Many of the fixes come from comparisons with MapLibre GL
