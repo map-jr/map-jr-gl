@@ -497,7 +497,7 @@ const contourOnly = {
 const serverDrops = {
     'geo.ts': {Transform: ['perspectiveAt', 'screenToGround', 'project', 'unproject', 'setLocationAt']},
     'engine-transform.ts': {EngineTransform: ['panned', 'recenterOnGround']},
-    'tiles.ts': {TileBuilder: ['loadImage', 'find', 'query']},
+    'tiles.ts': {TileBuilder: ['loadImage', 'query']},
     'geojson.ts': {ClusterIndex: ['expansionZoom']},
 };
 const browserOnly = () => {
