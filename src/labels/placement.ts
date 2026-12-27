@@ -1909,7 +1909,7 @@ function followLine(
     const v = side(l.anchor, .5, true);
     // (A line of rich text puts its baseline where the same line at a point has it (`lineMiddle`): a line with a larger
     // "font-scale" is taller, and its baseline is lower, as in MapLibre GL JS (`shapeLines`, `align`; #4143).)
-    let drop = 0, row = 0, next = 0;
+    let drop = 0, away = 0, row = 0, next = 0;
     // (The first `nc`, `ng`, `nm` and `ns` numbers of these lists: `mids` has the center of each glyph, and `at` its distance along the line.)
     const curve = F.curve, ground = F.ground, second = F.second, mids = F.mids, at = F.at;
     let nc = 0, ng = 0, nm = 0, ns = 0;
@@ -1919,7 +1919,8 @@ function followLine(
         for (; i === next && row < rows.length; row++) {
             const r = rows[row];
             seg = 1; pen = start + (rows[0].width - r.width) * shift * size; next += r.advances.length;
-            drop = (lineMiddle(sh, row) + v * sh.height + BASELINE * EM * (r.scale ?? 1)) * size;
+            away = k && !col && (up || !bend) ? (lineMiddle(sh, row) + v * sh.height) * size : 0;
+            drop = (lineMiddle(sh, row) + v * sh.height + BASELINE * EM * (r.scale ?? 1)) * size - away;
         }
         const a = ad[i] * size, mid = pen + a / 2;
         // (A glyph at a point of the line takes the direction of the piece that ends there, as in MapLibre GL JS
@@ -1931,9 +1932,10 @@ function followLine(
         let upright: number[] | undefined;
         const sl = hypot(xs[seg] - xs[seg - 1], ys[seg] - ys[seg - 1]) || 1;
         let dx = (xs[seg] - xs[seg - 1]) / sl, dy = (ys[seg] - ys[seg - 1]) / sl, cx = px[seg - 1] + (px[seg] - px[seg - 1]) * t / len, cy = py[seg - 1] + (py[seg] - py[seg - 1]) * t / len;
-        const pu = mu[seg - 1] + (mu[seg] - mu[seg - 1]) * t / len, pv = mv[seg - 1] + (mv[seg] - mv[seg - 1]) * t / len;
+        let pu = mu[seg - 1] + (mu[seg] - mu[seg - 1]) * t / len, pv = mv[seg - 1] + (mv[seg] - mv[seg - 1]) * t / len;
         const hidden = !!tr.globeness && hiddenAt(tr, it.id, pu, pv);
         if (hidden && !k) return null;
+        const mx = cx, my = cy;
         run = hidden ? 0 : run + 1;
         if (run > most) most = run, from = nm / 2 - run + 1;
         if (k) {
@@ -1954,7 +1956,13 @@ function followLine(
             // Elsewhere the steps go to one side, toward the camera across the line: at a high pitch MapLibre GL JS draws the
             // glyphs lower and taller than the mean step gives, and at pitch 85 the mean step had 24% less ink than MapLibre
             // GL JS and the one-sided step 0.4% less, #4798.)
-            const m = heightAt(tr, it, pu, pv);
+            const m = heightAt(tr, it, pu, pv), L = round ? 1 + round * (anchorCos / cosLat(it.id, pv) - 1) : 1;
+            // (The middle of a row away from the line, `away`, is a point of the ground of its own, with the perspective there: with that
+            // of the line, the second row was a pixel or two off at a pitch of 60, #5587. On the globe the second order below has it.)
+            if (away) {
+                const b = tr.turn * Math.PI / 180, U = up ? groundSteps(sm && stretchIn(tr, it, pu, pv), Math.cos(b), Math.sin(b)) : undefined, d = away * fit * L / (U ? k : e);
+                pu += (U ? U[2] : vx * j) * d; pv += (U ? U[3] : vy * j) * d;
+            }
             I[0] = pu; I[1] = pv; I[2] = pu + tu * e; I[3] = pv + tv * e; I[4] = pu + vx * j; I[5] = pv + vy * j;
             if (sphere) { I[6] = pu - tu * e; I[7] = pv - tv * e; I[8] = pu - vx * j; I[9] = pv - vy * j; }
             tr.projectPoints(it.id, I, sphere ? 5 : 3, O, m);
@@ -1962,7 +1970,7 @@ function followLine(
             const lx = sphere ? O[9] : 2 * px - fx, ly = sphere ? O[10] : 2 * py - fy, ox = sphere ? O[12] : 2 * px - qx, oy = sphere ? O[13] : 2 * py - qy;
             // (On the globe a step in the tile is shorter on the sphere where the latitude is higher. Each glyph keeps the
             // size at the anchor, as in MapLibre GL JS, also when the text spans many degrees of latitude.)
-            const L = round ? 1 + round * (anchorCos / cosLat(it.id, pv) - 1) : 1, f = L / e / 2;
+            const f = L / e / 2;
             cx = px; cy = py; dx = (fx - lx) * f; dy = (fy - ly) * f; bx = (qx - ox) * f; by = (qy - oy) * f;
             // (The second order of the ground at the glyph, for x and y on the screen: `Q[0..1]` along², `Q[2..3]` along times
             // across, `Q[4..5]` across², in pixels of the glyph. MapLibre GL JS projects each corner of a glyph on the
@@ -2008,7 +2016,7 @@ function followLine(
         }
         if (k && !(col && F.vu[i])) { ground[ng++] = hidden ? 0 : hypot(gx, gy); ground[ng++] = hx; ground[ng++] = hy; }
         if (bend && !(col && F.vu[i])) for (let q = 6; q < 12; q++) second[ns++] = upright || hidden ? 0 : SG[q];
-        mids[nm++] = cx; mids[nm++] = cy; at[i] = mid;
+        mids[nm++] = away ? mx : cx; mids[nm++] = away ? my : cy; at[i] = mid;
         pen += a + spacing;
     }
     // (Here `text-padding` stays in pixels of the screen, as MapLibre GL JS adds it to the radius of the circles.)

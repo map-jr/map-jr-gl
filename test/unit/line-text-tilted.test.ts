@@ -50,3 +50,15 @@ test('a glyph that stays upright on the ground has the size of a glyph that foll
     up.ground!.forEach((v, i) => near(v, along.ground![i], `number ${i} of the frames`, 0.01));
     up.curve!.forEach((v, i) => near(v, along.curve![i], `number ${i} of the places`, 0.2));
 });
+
+test('each row of a text on the ground has the perspective of its own place (#5587)', () => {
+    // (The middle of the rows is 0.6 em before and after the line, where `text-offset` puts a text of one row.)
+    for (const rotation of ['map', 'viewport-glyph']) {
+        const l = {'text-rotation-alignment': rotation, 'text-pitch-alignment': 'map'}, two = place('AAAA\nAAAA', l);
+        for (const [row, y] of [[0, -0.6], [1, 0.6]] as const) {
+            const one = place('AAAA', {...l, 'text-offset': [0, y]});
+            one.curve!.forEach((v, i) => near(two.curve![row * 12 + i], v, `${rotation}, row ${row}, place ${i}`));
+            one.ground!.forEach((v, i) => near(two.ground![row * 12 + i], v, `${rotation}, row ${row}, frame ${i}`, 0.005));
+        }
+    }
+});
