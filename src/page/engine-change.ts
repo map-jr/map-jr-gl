@@ -7,10 +7,8 @@
  */
 import {ui} from '../controls/controls.ts';
 import type {Command, EngineOptions} from '../engine/engine.ts';
-import {templateSlots} from '../style/markers.ts';
 import type {TileBackend} from '../tiles/tiles.ts';
 import {workerStalled} from './loader.ts';
-import {isSVG} from './map.ts';
 
 /** True in the development build (`dist/*.dev.js`). Code behind it is not in the production build. */
 declare const __DEV__: boolean;
@@ -20,10 +18,8 @@ declare const __DEV__: boolean;
  * image of the same name that the page has given and that still loads replaces the one given here when it is loaded.
  */
 function imagesAgain(this: any): Promise<unknown> {
-    const slots = new Set(this.templates.keys());
     this.templates.clear(); // (given as new; #882)
-    // (A template that the page has replaced by an image that still loads is not given.)
-    return Promise.all(([...this.imageInputs] as [string, [unknown, unknown]][]).filter(([name, [source]]) => slots.has(name) || !(isSVG(source) && templateSlots(source).length)).map(([name, input]) => {
+    return Promise.all(([...this.imageInputs] as [string, [unknown, unknown]][]).map(([name, input]) => {
         const put = this.putImage(name, input[0], input[1], undefined, undefined, input);
         this.givenAgain.set(name, put);
         return put.catch((error: unknown) => {
@@ -205,6 +201,8 @@ export function leaveWorker(this: any, w: Worker, why: string, engineOptions: En
     startMainEngine.call(this, fresh, {...engineOptions, style: {...this.resolved, ...this.fades()}, width: this.tr.width, height: this.tr.height, dpr: this.dpr, center: [this.tr.lng, this.tr.lat], zoom: this.tr.zoom, bearing: this.tr.bearing, pitch: this.tr.pitch, roll: this.tr.roll, grid: this.options.loadingGrid}, this.tilePool?.connect() ?? []).then(() => {
         if (this.removed) return;
         this.ready = true;
+        // (As after a restart, the first report is no movement, unless the page or the user has moved the camera; #5573.)
+        if (!this.jumped && !this.eased && !this.inputSeq && !this.limited) this.atRest = this.seq;
         for (const [c, t] of this.queue.splice(0)) this.deliver(c, t);
         resend.call(this);
         for (const p of asked) if (p.sent && [...this.pending.values()].includes(p)) this.post(p.sent);

@@ -1387,6 +1387,8 @@ export class Engine {
         }).finally(() => { this.spritePending--; this.invalidate(); });
     }
 
+    /** The variants of templates that the map has no more: the tiles draw them until they are built again, so they go at the next `idle` (#5532). */
+    private oldVariants: string[] = [];
     /** The slots of each SVG template (see the command `templates`). */
     private slots: Record<string, string[]> = {};
     /** An image for a pattern: the name of a template with `params` names one of its variants (see `variantName`). */
@@ -1685,7 +1687,12 @@ export class Engine {
             case 'templates':
                 this.slots = c.slots;
                 for (const b of this.backends) b.setTemplates(c.slots);
-                for (const name of [...this.images.keys(), ...this.missing]) if (c.changed.includes(name.split(VARIANT)[0])) { this.dropImage(name); this.missing.delete(name); }
+                for (const name of [...this.images.keys(), ...this.missing]) {
+                    const image = name.split(VARIANT)[0];
+                    if (!c.changed.includes(image)) continue;
+                    this.missing.delete(name);
+                    if (Object.hasOwn(c.slots, image)) this.dropImage(name); else { this.oldVariants.push(name); this.iconsAll = true; }
+                }
                 // (Only tiles with shapes are built again: `band` is the zoom that such a tile was built for.)
                 if (c.rebuild) for (const t of this.tiles.values()) if (t.band !== undefined) { t.stale = true; t.rev = ++this.tilesVersion; }
                 this.styleVersion++;
@@ -3386,6 +3393,7 @@ export class Engine {
         // while the page jumps in each frame, #4477; another one follows for the new view.)
         const moved = this.cameraCalls !== calls;
         if (idle && !this.wasIdle && !(moved && this.idleSent)) {
+            for (const name of this.oldVariants.splice(0)) if (name.includes(VARIANT) && !Object.hasOwn(this.slots, name.split(VARIANT)[0])) this.dropImage(name);
             // The fallback fonts of the scripts on the map are looked up for every font of the labels, at every zoom, before a
             // zoom needs them, in tasks after `idle` and only while the map stays idle (#4532).
             setTimeout(() => {

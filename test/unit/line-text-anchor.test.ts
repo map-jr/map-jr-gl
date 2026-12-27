@@ -12,9 +12,9 @@ import {EstimateShaper} from '../../src/labels/text.ts';
 
 const id = {z: 0, x: 0, y: 0, w: 0, key: '0/0/0'};
 
-/** The label of a level line along the equator, on a view of 256 pixels at zoom 0, with `text-anchor` `anchor`. */
-function place(anchor: string): any {
-    const layer = compileLayer({id: 't', type: 'symbol', source: 'g', layout: {'symbol-placement': 'line', 'text-field': 'AAAA', 'text-size': 20, 'text-anchor': anchor} as any})!;
+/** The label of a level line along the equator, on a view of 256 pixels at zoom 0, with `text-anchor` `anchor` and `layout`. */
+function place(anchor: string, layout = {}): any {
+    const layer = compileLayer({id: 't', type: 'symbol', source: 'g', layout: {'symbol-placement': 'line', 'text-field': 'AAAA', 'text-size': 20, 'text-anchor': anchor, ...layout} as any})!;
     const data = sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-60, 0], [60, 0]]}} as any), 0, 0, 0);
     const labels = buildTile(data, 0, [layer], false).labels;
     const tr = new Transform();
@@ -34,4 +34,14 @@ test('text-anchor bottom and top move a line label across the line by half a lin
         assert.ok(Math.abs(ys(top)[i] - (y + 12)) < 1e-6, `top: ${ys(top)[i]} is 12 px below ${y}`);
     }
     assert.deepEqual(bottom.boxes, center.boxes, 'the collision circles stay on the line');
+});
+
+test('text along a line takes text-anchor and no text-offset with a list of anchors, as in MapLibre GL JS (#5546)', () => {
+    const offset = {'text-offset': [0.5, 1]}, plain = place('top'), moved = place('top', offset);
+    for (const [i, y] of ys(plain).entries()) assert.ok(Math.abs(ys(moved)[i] - (y + 20)) < 1e-6, `without a list: ${ys(moved)[i]} is 20 px below ${y}`);
+    for (const list of [{'text-variable-anchor': ['bottom', 'left']}, {'text-variable-anchor-offset': ['left', [1, 2]]}]) {
+        const p = place('top', {...offset, ...list});
+        assert.deepEqual(p.curve, plain.curve, `${JSON.stringify(list)}: the text is where it is without text-offset`);
+        assert.deepEqual(p.boxes, plain.boxes, 'and so are its circles');
+    }
 });

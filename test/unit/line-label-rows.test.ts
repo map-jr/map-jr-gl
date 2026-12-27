@@ -26,13 +26,23 @@ function place(text: string, layout = {}, pitch = 0, back = false) {
 }
 const near = (a: number, b: number, what: string) => assert.ok(Math.abs(a - b) < 0.05, `${what}: ${a}, expected ${b}`);
 
-test('each row of text along a line follows the line, one line height apart and justified (#5535)', () => {
+test('each row of text along a line follows the line, one line height apart and centered (#5535)', () => {
     const one = place('AAAA').glyphs, two = place('AAAA\nAA', {'text-line-height': 1.5}).glyphs;
     assert.equal(two.length, 6);
     for (let i = 0; i < 4; i++) { near(two[i].x, one[i].x, `glyph ${i} of row 1, x`); near(two[i].y, one[i].y - 18, `glyph ${i} of row 1, y`); near(two[i].angle, 0, 'its angle'); }
     for (let i = 0; i < 2; i++) { near(two[i + 4].x, one[i + 1].x, `glyph ${i} of row 2, x`); near(two[i + 4].y, one[i].y + 18, `glyph ${i} of row 2, y`); }
-    const right = place('AAAA\nAA', {'text-justify': 'right'}).glyphs, short = place('AA\nAAAA', {'text-justify': 'left'}).glyphs;
-    near(right[4].x, one[2].x, 'row 2 with text-justify right'); near(short[0].x, one[0].x, 'a short row 1 with text-justify left'); near(short[2].x, one[0].x, 'row 2 below it');
+});
+
+test('text-justify has no effect on the rows of text along a line, as in MapLibre GL JS (#5556)', () => {
+    for (const anchor of ['center', 'top', 'left']) {
+        const at = (justify: string) => place('AAAA\nAA', {'text-anchor': anchor, 'text-justify': justify}).glyphs, center = at('center');
+        near(center[4].x, center[1].x, `text-anchor ${anchor}: row 2 is centered`);
+        for (const justify of ['left', 'right', 'auto']) assert.deepEqual(at(justify), center, `text-anchor ${anchor}, text-justify ${justify}`);
+    }
+    // (Text that stays upright on its line is laid out as at a point, with its justification.)
+    const layer = (justify: string) => compileLayer({id: 'r', type: 'symbol', source: 'g', layout: {'symbol-placement': 'line-center', 'text-field': 'AAAA\nAA', 'text-rotation-alignment': 'viewport', 'text-justify': justify}})!;
+    const data = sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [at(0.1, 0.5), at(0.9, 0.5)]}} as any), z, tx, ty);
+    assert.deepEqual(['left', 'center', 'right'].map(j => buildTile(data, z, [layer(j)], false).labels.r[0].justify), [-1, 0, 1]);
 });
 
 test('text of two rows reads the same way on a line that runs back, and lies on the ground of a tilted map (#5535)', () => {
