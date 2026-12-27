@@ -10928,6 +10928,7 @@ for (const renderer of renderers) {
         await page.goto(`${origin}/blank-page`);
         if (renderer === 'worker' && !await workerRenders(page)) {
             skip('[worker] a move after the loss of the WebGL context reaches the state, onViewChange and the events (#5622)', noWorkerRender);
+            skip('[worker] a feature state that cannot be copied does not keep the other states of its source from the engine after a lost WebGL context, and is not reported again (#5663)', noWorkerRender);
             skip('[worker] a frame of the engine after the loss of its WebGL context fires no idle (#5631)', noWorkerRender);
             skip('[worker] a live point keeps its trail when the map starts again after a lost WebGL context (#5610)', noWorkerRender);
             skip('[worker] a wheel zoom and the live positions during a restart reach the new engine, also when the old worker answers late or not at all (#5610)', noWorkerRender);
@@ -10966,6 +10967,26 @@ for (const renderer of renderers) {
                 return out;
             });
             check(`[${renderer}] a move after the loss of the WebGL context reaches the state, onViewChange and the events (#5622)`, Object.values(moved).every(v => v.ok), JSON.stringify(moved));
+            // One state cannot be copied: the restart sends the others of its source, and reports no second error (#5663). The circles have a radius of 0 without the state.
+            const states = await page.evaluate(async () => {
+                const errors = [], at = id => ({type: 'Feature', id, properties: {}, geometry: {type: 'Point', coordinates: [id * 10, 0]}});
+                const {map, until, end, fresh, lose} = await start({onError: e => errors.push(String(e.message ?? e).slice(0, 20)), initialView: {center: [20, 0], zoom: 2}, style: {version: 8, sources: {s: {type: 'geojson', data: {type: 'FeatureCollection', features: [1, 2, 3].map(at)}}},
+                    layers: [{id: 'c', type: 'circle', source: 's', paint: {'circle-radius': ['case', ['boolean', ['feature-state', 'on'], false], 10, 0]}}]}});
+                const bad = {on: () => {}}, found = async () => { const seen = []; for (const id of [1, 2, 3]) if ((await map.queryFeatures({x: 200 + (id - 2) * 10 * 2048 / 360, y: 107}, {layers: ['c']})).length) seen.push(id); return seen.join(); };
+                bad.self = bad;
+                let restored = false;
+                map._map.on('webglcontextrestored', () => { restored = true; });
+                map._map.setFeatureState({source: 's', id: 1}, bad);
+                for (const id of [2, 3]) map._map.setFeatureState({source: 's', id}, {on: true});
+                const before = await found(), told = errors.length;
+                lose();
+                await until(() => restored && map.state.get().idle);
+                const out = {before, after: await found(), told, errors, fresh: fresh()};
+                end();
+                return out;
+            });
+            check(`[${renderer}] a feature state that cannot be copied does not keep the other states of its source from the engine after a lost WebGL context, and is not reported again (#5663)`,
+                states.fresh && states.before === '2,3' && states.after === '2,3' && states.told === 1 && states.errors.length === 1, JSON.stringify(states));
             // The page can get an `idle` of the old engine directly after the loss, before the map starts again (#5631).
             if (renderer === 'worker') {
                 const early = await page.evaluate(async () => {

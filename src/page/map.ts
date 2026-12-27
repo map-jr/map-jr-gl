@@ -1095,8 +1095,11 @@ export class Map {
             catch (error) {
                 // (One state that cannot be copied does not take the other states of its task with it.)
                 const keys = c.type === 'featureState' ? Object.keys(c.states) : [];
-                if (c.type === 'featureState' && !c.replace && keys.length > 1) for (const k of keys) this.deliver({...c, states: {[k]: c.states[k]}});
-                else this.notCopied(c, e, error);
+                // (The states of a `replace` were sent before, and the one that cannot be copied was reported then: the others go without a second report, #5663.)
+                if (c.type === 'featureState' && keys.length > (c.replace ? 0 : 1)) {
+                    if (c.replace) this.deliver({...c, states: {}});
+                    for (const k of keys) this.deliver({...c, states: {[k]: c.states[k]}, replace: c.replace && false});
+                } else if (c.type !== 'featureState' || c.replace !== false) this.notCopied(c, e, error);
             }
         }
     }
