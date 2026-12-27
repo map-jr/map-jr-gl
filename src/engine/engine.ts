@@ -2093,9 +2093,10 @@ export class Engine {
             // (With `preload` of the move, the camera starts when the tiles of the end view and the coarse tiles of the path of a
             // flight have arrived, or at `hold`. A map that waits draws no frame for the wait: a tile that arrives asks for one, and
             // so does the timer. With a frame in each animation frame, software WebGL on Windows left the tile workers no time,
-            // and the wait went on to its limit, #5627. The first frame after the wait is 16 ms into the move.)
+            // and the wait went on to its limit, #5627. The first frame after the wait is 16 ms into the move, unless `setNow`
+            // freezes the time: a frame at the same time moves nothing, #3141.)
             const held = e.hold! > now && [...e.ahead!, ...(e.route ?? []).map(r => r[2])].some(key => { const t = this.tiles.get(key); return t?.state === 'loading' && !t.built; });
-            if (held) { e.start = now; this.wake(Date.now() + e.hold! - now); } else { if (e.held) e.start = now - 16; e.hold = 0; }
+            if (held) { e.start = now; this.wake(Date.now() + e.hold! - now); } else { if (e.held && this.frozen === null) e.start = now - 16; e.hold = 0; }
             e.held = held;
             const t = Math.max(0, Math.min(1, (now - e.start) / e.duration));
             // (An ease of `follow` ends where the live point is drawn in this frame, so that the follow goes on from there with no jump; #4586.)
