@@ -22,6 +22,8 @@ import {fullTexts} from './worker-texts.ts';
  */
 /** The decoded tiles that a tile worker keeps for queries (see `TileBuilder.asked`). */
 const ASKED_TILES = 6;
+/** How long in milliseconds a tile worker keeps them after the last build or query that read one: they take 4 to 5 MB for each worker in a city. */
+const ASKED_MS = 10000;
 /** The longest time in milliseconds that a vector tile build waits for the decodes of raster tiles (see `TileBuilder.imagesFirst`). */
 const IMAGES_FIRST_MS = 100;
 async function finish(ir: TileIR, req: TileRequest) {
@@ -362,6 +364,7 @@ export class TileBuilder {
      * tile that was loaded again, or a source with another `promoteId`, is decoded again.
      */
     private asked = new Map<string, Asked>();
+    private letGo?: ReturnType<typeof setTimeout>;
     /** (The filters of a question are compiled when it is answered: for the states of this map.) */
     private find(queryTile: Parts['query']['queryTile'], data: TileLayers, q: TileQuery, boxes?: TileBoxes) { compileFor(this.states); geo.tile = [q.z, q.x, q.y]; return queryTile(data, q, this.states.f[q.source], boxes); }
     /** Queries a tile's raw features (`queryURL` in engine-query.ts, whose part loads on demand). The tile is fetched if it is not already at hand; it need not be on screen. */
@@ -395,6 +398,10 @@ export class TileBuilder {
         // (The entry that was asked last is the last of the map; the one asked longest ago goes.)
         this.asked.set(key, entry);
         if (this.asked.size > ASKED_TILES) this.asked.delete(this.asked.keys().next().value!);
+        // (The bytes of the tiles stay, so that a later query decodes its tile again without a request. The timer does not keep a process of Node alive.)
+        clearTimeout(this.letGo);
+        this.letGo = setTimeout(() => this.asked.clear(), ASKED_MS);
+        (this.letGo as {unref?(): void}).unref?.();
         return entry;
     }
 }

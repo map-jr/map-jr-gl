@@ -1,5 +1,5 @@
 // What a tile worker keeps of the tiles that it fetched and of the elevation tiles that it decoded has a limit in bytes, and not only in tiles (#5510).
-import {test} from 'node:test';
+import {mock, test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {loadDEM} from '../../src/tiles/contour.ts';
@@ -62,4 +62,27 @@ test('the decoded elevation tiles of contour lines stay within 16 MB, and small 
     assert.equal(dems.size, 16);
     await load(256, 40, 'https://example.com/b');
     assert.equal(dems.size, 40);
+});
+
+test('the decoded tiles go 10 s after the last build or query, and a later query needs no request', async () => {
+    const tile = readFileSync(new URL('../fixtures/14-4823-6160.pbf', import.meta.url));
+    let requests = 0;
+    const b = new TileBuilder((async () => (requests++, new Response(tile))) as unknown as typeof fetch), decoded = (b as unknown as {asked: Map<string, unknown>}).asked;
+    b.setStyle([{id: 'b', type: 'fill', source: 's', 'source-layer': 'building'}]);
+    const ask = () => b.query('https://example.com/a.pbf', {source: 's', sourceLayers: ['building'], z: 14, x: 4823, y: 6160, px: 2048, py: 2048, radius: 4096} as Parameters<TileBuilder['query']>[1]);
+    const first = await ask();
+    mock.timers.enable({apis: ['setTimeout']});
+    try {
+        await ask();
+        mock.timers.tick(9000);
+        assert.equal(decoded.size, 1);
+        await ask();
+        mock.timers.tick(9000);
+        assert.equal(decoded.size, 1);
+        mock.timers.tick(1000);
+        assert.equal(decoded.size, 0);
+        assert.deepEqual(await ask(), first);
+        assert.ok(first.length > 0);
+        assert.equal(requests, 1);
+    } finally { mock.timers.reset(); }
 });
