@@ -270,7 +270,7 @@ const engineFiles: string[] = ['ENGINE_FILES'].filter(f => f.endsWith('.js'));
 
 /**
  * The code that starts an engine on this thread, and that gives a map another engine (a lost context, a worker that cannot
- * draw, a move to this thread). It loads with the engine of this thread, and in every map after its first `idle`, so that it is there
+ * draw, a move to this thread). It loads with the engine of this thread, and in every map after its first frame, so that it is there
  * when the browser takes the context away.
  */
 const engineChange = () => import('./engine-change.ts');
@@ -986,11 +986,23 @@ export class Map {
 
     /**
      * The engine has no WebGL context: the browser says so, or (`silent`) the engine did not draw in the time that
-     * `watch` gave it. See engine-change.ts, which is there since the first `idle`.
+     * `watch` gave it. See engine-change.ts, which is there since the first frame. (`again`: the file did not load.)
      */
-    private contextLost(silent?: boolean) {
-        this.watchTurn++; // (one report of a loss: the watch does not add its own)
-        engineChange().then(m => m.contextLost.call(this, silent)).catch(error => this.fire('error', {error}));
+    private contextLost(silent?: boolean, again?: boolean) {
+        if (this.removed) return;
+        if (!again) {
+            // (The new engine lost its context while `restart` still waits, for the images for example.)
+            if (this.restarting) return void setTimeout(() => this.contextLost(silent), 1000);
+            this.restarting = true;
+            this.watchTurn++; // (one report of a loss: the watch does not add its own)
+            // (Not for an engine that fails again before its first frame: that is an error.)
+            if (this.drew && !silent || this.renderer === 'worker' || !this.retried) this.fire('webglcontextlost');
+        }
+        // (Without the file the map has no picture: it asks for the file until it is there.)
+        engineChange().then(m => m.contextLost.call(this, silent), error => {
+            if (!again) this.fire('error', {error});
+            setTimeout(() => this.contextLost(silent, true), 3000);
+        });
     }
 
     /** Says that the engine goes to the main thread: a warning for `renderer: 'worker'`, and with `'auto'` only a note of the development build. */
@@ -1218,7 +1230,7 @@ export class Map {
                 try { this.sendUpdates(); } finally { this.fromRender = false; }
             }
         } else if (e.type === 'frame') {
-            if (!this.drew) this.firstRead();
+            if (!this.drew) { this.firstRead(); setTimeout(() => engineChange().catch(() => {})); } // (after the picture is on the screen)
             this.drew = true; // (an engine reports its first frame also when the page did not ask for frames)
             this.fire('render');
             // (The engine worker sends the next `frame` after this answer, #4063: see `emit` in worker.ts. The answer is the time
@@ -1294,7 +1306,6 @@ export class Map {
             // (As in MapLibre GL JS, a video that plays, or a canvas source that plays, keeps the map from `idle`. A pause sends a frame, and then `idle` fires.)
             if (this.queryStale.size) { this.queryStale.clear(); this.staleCleared(); }
             if (!this.videos || !this.videos.playing()) { this.endImageWait(); this.fire('idle'); }
-            if (!this.settled) engineChange().catch(() => {});
             this.settled = true; this.pause();
         } else if (e.type === 'heights') {
             if (e.grid) this.heights.set(e.key, e.grid); else this.heights.delete(e.key);
