@@ -93,7 +93,7 @@ export interface Placed {
     ground?: number[];
     /**
      * With `ground`, for each glyph: the second order of the ground in pixels of the glyph from its origin, as x, y pairs
-     * on the screen for x², x times y and y² (six numbers; see `glyphSecond`).
+     * on the screen for x², x times y and y² (six numbers; see `glyphSecond` in globe.ts).
      */
     second?: number[];
     /** Text on the ground along a line whose anchor was behind the horizon of the globe at placement (#2686). */
@@ -420,32 +420,6 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
 /** The pairs of a stretched icon (`PlacedIcon.gx`, `gy`) of `from` in `to`, with the screen pixels (the odd entries) times `k`. */
 function stretch(from: number[] | undefined, to: number[] | undefined, k: number) {
     if (from && to) for (let i = 1; i < from.length; i += 2) to[i] = from[i] * k;
-}
-/**
- * The corners of the icon of the placed label `p` on the ground of the globe, whose anchor is now at the distance
- * `depth`: x, y on the screen, w (the distance from the camera) and the side of the horizon times w, for the top left,
- * top right, bottom left and bottom right corner. As in MapLibre GL JS each corner goes through the sphere on its own,
- * and the horizon cuts the icon where the side is negative (#2297). The side times w is what MapLibre GL JS's clipping
- * puts into clip space (`globeComputeClippingZ`, with its limit of 0.5 radii), and it changes linearly along an edge
- * there, not on the screen: the cut is where it is 0 (#2575). Between placements the icon keeps its size on the ground (`flatSize`).
- */
-export function groundCorners(tr: Transform, p: Placed, depth: number, t?: unknown[]): number[] {
-    const i = p.icon!, m = i.merc!, n = 2 ** p.tile.z, ax = (p.tile.x + p.src.x / EXTENT) / n, ay = (p.tile.y + p.src.y / EXTENT) / n;
-    // (As in MapLibre GL JS, `icon-translate` moves the anchor on the ground before the corners are projected: the icon
-    // is at the anchor translated by `t`, the `icon-translate` of this frame, and takes the perspective there (#4653).)
-    const tt = t ?? i.tt, q = tt ? translatedTile(tr, p.tile, p.src, tt) : null, tx = q ? (p.tile.x + q[0] / EXTENT) / n : ax, ty = q ? (p.tile.y + q[1] / EXTENT) / n : ay;
-    const di = q && i.depth !== undefined ? tr.projectTile(p.tile, q[0], q[1], liftOf(tr, p.tile, p.src), AT)[2] : depth, pi = i.depth ?? p.depth;
-    const k = i.fixedSize ? 1 : flatSize(tr, di) / flatSize(tr, pi), cx = tx + (m[0] - m[6]) * k, cy = ty + (m[1] - m[7]) * k, out: number[] = [];
-    // (The corners take the height of the anchor, as the points of `groundFrame` do.)
-    const h = liftOf(tr, p.tile, p.src) ?? tr.heightAt?.(ax, ay), hz = tr.globe!.frame(tr).horizon, side = tr.globe!.side;
-    // (A plain icon has a border of one pixel of the image on each side, as in MapLibre GL JS: see `groundBorder`.)
-    const [ex, ey] = groundBorder(i), w = i.w * (1 + 2 * ex), hh = i.h * (1 + 2 * ey);
-    for (let c = 0; c < 4; c++) {
-        const x = (c & 1 ? w : -w) / 2 * k, y = (c & 2 ? hh : -hh) / 2 * k, mx = cx + x * m[2] + y * m[4], my = cy + x * m[3] + y * m[5];
-        const [sx, sy, cw] = tr.projectTile(p.tile, (mx * n - p.tile.x) * EXTENT, (my * n - p.tile.y) * EXTENT, h);
-        out.push(sx, sy, cw, Math.min(side(tr, mx, my, hz), 0.5) * cw);
-    }
-    return out;
 }
 /**
  * The border of the quad of an icon on the ground of the globe, as fractions of its width and its height: one pixel of
@@ -1636,7 +1610,7 @@ export class LineLists {
     /** The points of the line on the screen moved across it by `text-offset`, and in the tile for text on the ground (see `followLine`). */
     ox: number[] = []; oy: number[] = []; ou: number[] = []; ov: number[] = [];
     curve: number[] = []; ground: number[] = []; second: number[] = []; mids: number[] = []; at: number[] = []; path: number[] = []; along: number[] = [];
-    /** The second order of the ground at the glyph in work, and the frame of the glyph from it (see `glyphSecond`). */
+    /** The second order of the ground at the glyph in work, and the frame of the glyph from it (see `glyphSecond` in globe.ts). */
     q = new Float64Array(6); sg = new Float64Array(12);
     /** Text in a column (see `columnSteps`): the step of each glyph down the column, and 1 for a glyph that stands upright. */
     va: number[] = []; vu: number[] = [];
@@ -1741,44 +1715,6 @@ const hiddenAt = (tr: Transform, id: TileID, u: number, v: number) => {
 };
 
 /**
- * The path of the label `l` of a tile of the zoom `z`, divided as MapLibre GL JS divides the line of a symbol on the
- * globe (`subdivideVertexLine` with the granularity of lines of the globe, 512 cells across a tile of zoom 0 and half as
- * many for each further zoom level): a point is added where the line crosses a side of a cell. And the index of the
- * anchor in it. Text that `text-offset` moves follows the moved line, which bends at each point, so near a corner of
- * the line MapLibre GL JS places the glyphs along the moved pieces of the divided line (#4790). Kept on the label.
- */
-function globePath(l: LabelSrc, z: number): [number[], number] {
-    if (l.globePath) return l.globePath;
-    const path = l.path!, n = path.length / 2, cell = EXTENT / Math.max(Math.floor(512 / 2 ** z), 1), out = [path[0], path[1]];
-    let index = 0;
-    for (let i = 1; i < n; i++) {
-        const x0 = path[i * 2 - 2], y0 = path[i * 2 - 1], x1 = path[i * 2], y1 = path[i * 2 + 1], at: number[][] = [];
-        // (A point on a side of a cell has the coordinate of that side, as in MapLibre GL JS.)
-        for (let g = Math.floor(Math.min(x0, x1) / cell) + 1; g * cell < Math.max(x0, x1); g++) { const t = (g * cell - x0) / (x1 - x0); at.push([t, g * cell, y0 + (y1 - y0) * t]); }
-        for (let g = Math.floor(Math.min(y0, y1) / cell) + 1; g * cell < Math.max(y0, y1); g++) { const t = (g * cell - y0) / (y1 - y0); at.push([t, x0 + (x1 - x0) * t, g * cell]); }
-        at.sort((a, b) => a[0] - b[0]);
-        for (const [, x, y] of at) out.push(x, y);
-        out.push(x1, y1);
-        if (i === l.pathIndex) index = out.length / 2 - 1;
-    }
-    return l.globePath = [out, index];
-}
-/**
- * Puts the second order `q` of the ground at a point of a line (see `followLine`) into the frame of a glyph whose origin
- * is (oa, ob) pixels along and across the line from that point, where (gx, gy) and (hx, hy) are the steps of one pixel
- * along and across on the screen. Writes into `out` the move of the origin on the screen, the steps along and across at
- * the origin, and the second order in the pixels of the glyph (x², xy and y², each for x and y on the screen), as
- * `second` of gl.ts reads it. The x of a glyph that stands upright in a column (`col`) runs against the step across,
- * and its y runs along the step along.
- */
-function glyphSecond(q: Float64Array, oa: number, ob: number, gx: number, gy: number, hx: number, hy: number, col: boolean, out: Float64Array) {
-    out[0] = q[0] * oa * oa + q[2] * oa * ob + q[4] * ob * ob; out[1] = q[1] * oa * oa + q[3] * oa * ob + q[5] * ob * ob;
-    out[2] = gx + 2 * q[0] * oa + q[2] * ob; out[3] = gy + 2 * q[1] * oa + q[3] * ob;
-    out[4] = hx + q[2] * oa + 2 * q[4] * ob; out[5] = hy + q[3] * oa + 2 * q[5] * ob;
-    const a = col ? 4 : 0, c = col ? 0 : 4, t = col ? -1 : 1;
-    out[6] = q[a]; out[7] = q[a + 1]; out[8] = t * q[2]; out[9] = t * q[3]; out[10] = q[c]; out[11] = q[c + 1];
-}
-/**
  * Lays one line of text along a label's path. Returns each glyph's start point (relative to the anchor) and angle, plus
  * collision circles, or null when the text does not fit. As in MapLibre GL JS, `text-max-angle` is tested only where the
  * anchors are found (`anchorDistances`), and not here (#1017). `fit` scales each glyph about its place on the line, for a
@@ -1790,10 +1726,10 @@ function followLine(
     tr: Transform, it: RenderItem<unknown>, l: LabelSrc, sh: Shaped, s: number, ax: number, ay: number, w: number, flat = 0, fit = 1, up = false,
     F = new LineLists(), circles = true,
 ): {curve: number[]; ground?: number[]; second?: number[]; boxes: Circle[]; nc?: number; ng?: number; col: boolean} | null {
-    // (On the globe, and not in a flat projection, the path of the text is divided as in MapLibre GL JS: see `globePath`.
+    // (On the globe, and not in a flat projection, the path of the text is divided as in MapLibre GL JS: see `globePath` in globe.ts.
     // Text on the screen is then spaced along the curve of the sphere, and not along the chords between the points of the
-    // line (#4799). The glyphs of text on the ground also have the second order of the sphere: see `glyphSecond`.)
-    const sphere = tr.globeness > 0 && !tr.globe!.stretch, [path, pathIndex] = sphere ? globePath(l, it.id.z) : [l.path!, l.pathIndex!], n = path.length / 2;
+    // line (#4799). The glyphs of text on the ground also have the second order of the sphere: see `glyphSecond` in globe.ts.)
+    const sphere = tr.globeness > 0 && !tr.globe!.stretch, [path, pathIndex] = sphere ? tr.globe!.globePath(l, it.id.z) : [l.path!, l.pathIndex!], n = path.length / 2;
     // On the globe the ground has the scale of the sphere at the anchor (MapLibre GL JS's `getPitchedTextCorrection`):
     // the cosine of the latitude of the anchor over that of the center, mixed with Mercator by the globeness.
     const round = flat ? tr.globeness : 0, anchorCos = cosLat(it.id, l.y);
@@ -2008,13 +1944,13 @@ function followLine(
             // and 0.12 em gave 35% and 70% more pixels that differ.)
             const half = line.advances[i] * size / 2, dn = drop - EM / 12 * size;
             curve[nc++] = cx + (gx * dn + hx * half) * fit - ax; curve[nc++] = cy + (gy * dn + hy * half) * fit - ay;
-            if (bend) { glyphSecond(Q, dn * fit, half * fit, gx, gy, hx, hy, true, SG); curve[nc - 2] += SG[0]; curve[nc - 1] += SG[1]; gx = SG[2]; gy = SG[3]; hx = SG[4]; hy = SG[5]; }
+            if (bend) { tr.globe!.glyphSecond(Q, dn * fit, half * fit, gx, gy, hx, hy, true, SG); curve[nc - 2] += SG[0]; curve[nc - 1] += SG[1]; gx = SG[2]; gy = SG[3]; hx = SG[4]; hy = SG[5]; }
             curve[nc++] = Math.atan2(-hy, -hx);
             if (k) { ground[ng++] = hidden ? 0 : hypot(hx, hy); ground[ng++] = gx; ground[ng++] = gy; }
             if (bend) for (let q = 6; q < 12; q++) second[ns++] = hidden ? 0 : SG[q];
         } else {
             curve[nc++] = cx + (hx * drop - gx * a / 2) * fit - ax; curve[nc++] = cy + (hy * drop - gy * a / 2) * fit - ay;
-            if (bend && !upright) { glyphSecond(Q, -a / 2 * fit, drop * fit, gx, gy, hx, hy, false, SG); curve[nc - 2] += SG[0]; curve[nc - 1] += SG[1]; gx = SG[2]; gy = SG[3]; hx = SG[4]; hy = SG[5]; }
+            if (bend && !upright) { tr.globe!.glyphSecond(Q, -a / 2 * fit, drop * fit, gx, gy, hx, hy, false, SG); curve[nc - 2] += SG[0]; curve[nc - 1] += SG[1]; gx = SG[2]; gy = SG[3]; hx = SG[4]; hy = SG[5]; }
             curve[nc++] = Math.atan2(gy, gx);
         }
         if (k && !(col && F.vu[i])) { ground[ng++] = hidden ? 0 : hypot(gx, gy); ground[ng++] = hx; ground[ng++] = hy; }
@@ -2097,3 +2033,6 @@ export function renderItems<T>(tr: Transform, ideal: TileID[], get: (key: string
     }
     return items;
 }
+
+/** What `groundCorners` of globe.ts takes from this file. */
+export const GROUND = {translatedTile, liftOf, flatSize, groundBorder};

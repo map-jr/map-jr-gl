@@ -2653,13 +2653,13 @@ The map could not copy data to its workers (<message>). Pass plain objects (toRa
 `Production build`
 
 ```text
-[map-jr-gl] E2242 https://map-jr.org/e/2242 method=… image=… width=… height=… newWidth=… newHeight=…
+[map-jr-gl] E2242 https://map-jr.org/e/2242 image=… width=… height=… newWidth=… newHeight=…
 ```
 
 `Development build`
 
 ```text
-<method>("<image name>"): the image is <width>×<height>, but the new one is <newWidth>×<newHeight>. Pass an image of the same size, or call removeImage() and then addImage().
+updateImage("<image name>"): the image is <width>×<height>, but the new one is <newWidth>×<newHeight>. Pass an image of the same size, or call removeImage() and then addImage().
 ```
 
 ## E10042
@@ -3450,6 +3450,22 @@ styles(): preview has "zoom" without "center", so the pictures show the view of 
 
 ```text
 styles(): preview has "center" without "zoom", so the pictures show the view of the map. Give both "center" and "zoom", or neither.
+```
+
+## E2861
+
+`Error` `Main API`
+
+`Production build`
+
+```text
+[map-jr-gl] E2861 https://map-jr.org/e/2861
+```
+
+`Development build`
+
+```text
+The code of this method of the map did not load. Check that the files of the library are served next to it, and call the method again.
 ```
 
 ## E3261

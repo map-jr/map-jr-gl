@@ -1,6 +1,6 @@
 import {EXTENT, MERCATOR, clamp, tileOrder, type Proj, type TileID} from '../geo/geo.ts';
 import {type EngineTransform as Transform} from '../geo/engine-transform.ts';
-import {withFilter, mapTranslate, type CompiledLayer, type Light} from '../style/style.ts';
+import {ambientOf, withFilter, mapTranslate, type CompiledLayer} from '../style/style.ts';
 import {compileProp, colorT as colorFactors, IMAGE_OR, paintT, sizeT, type Feature, type Prop} from '../style/expr.ts';
 import type {Sky} from '../style/resolve.ts';
 import {LOSE_CONTEXT} from './gl-names.ts';
@@ -90,35 +90,7 @@ export function clipIn(ref: TileID, id: TileID, clip: ArrayLike<number>, out: nu
     return out;
 }
 
-const SQUARE = [0, 0, EXTENT, 0, EXTENT, EXTENT, 0, EXTENT], ONES = [1, 1, 1, 1, 0], NO_SCREEN = new Float32Array(9);
-/**
- * Perspective weights for a quadrilateral's corners, from where its diagonals cross (all equal for a parallelogram).
- * A quadrilateral that is not convex (concave, or crossing itself) has none, because no perspective view gives it.
- * The fifth number is how far the picture is blended toward the bilinear stretch, as in MapLibre GL JS
- * (`calculateImageWarp`): 0 up to a foreshortening (the largest weight over the smallest) of 4, rising to 1 at 512.
- */
-export function cornerWeights(c: number[]): number[] | undefined {
-    const [x0, y0, x1, y1, x2, y2, x3, y3] = c, den = (x2 - x0) * (y3 - y1) - (y2 - y0) * (x3 - x1);
-    // t and s are where the diagonals cross, on the diagonal 0-2 and on the diagonal 1-3: the shape is convex when both are inside.
-    const t = ((x1 - x0) * (y3 - y1) - (y1 - y0) * (x3 - x1)) / den, s = ((x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)) / den;
-    if (Math.abs(den) < 1e-9 || !(t > 0 && t < 1 && s > 0 && s < 1)) return;
-    const ix = x0 + (x2 - x0) * t, iy = y0 + (y2 - y0) * t, d = [0, 1, 2, 3].map(i => Math.hypot(c[i * 2] - ix, c[i * 2 + 1] - iy));
-    const q = [(d[0] + d[2]) / d[2], (d[1] + d[3]) / d[3], (d[0] + d[2]) / d[0], (d[1] + d[3]) / d[1]];
-    return [...q, Math.min(1, Math.max(0, (1 - 4 * Math.min(...q) / Math.max(...q)) / (1 - 4 / 512)))];
-}
-/**
- * A quadrilateral that is not convex is drawn as MapLibre GL JS 6.17 draws it (`calculateImageWarp`): the picture is
- * stretched bilinearly between the corners on a grid of 16 x 16 cells, and the parts where that stretch turns the
- * picture over are not drawn (back faces are culled, with the turn of the corners 0, 1, 2 as the front). The turn at a
- * point (u, v) of the picture is the determinant of the stretch there, j0 + j1 u + j2 v, which is linear in u and v;
- * this gives j0, j1 and j2 with the sign of the front, scaled to at most 1. The fragment shader discards where it is negative.
- * Corners 0, 1, 2 on one line count as not turned over, as in `hasWrongWindingOrder`.
- */
-function foldOf(c: number[]): number[] {
-    const [x0, y0, x1, y1, x2, y2, x3, y3] = c, bx = x1 - x0, by = y1 - y0, cx = x3 - x0, cy = y3 - y0, dx = x0 - x1 + x2 - x3, dy = y0 - y1 + y2 - y3;
-    const j = [bx * cy - by * cx, bx * dy - by * dx, dx * cy - dy * cx], k = (bx * (y2 - y0) - by * (x2 - x0) < 0 ? -1 : 1) / Math.max(...j.map(Math.abs));
-    return j.map(v => v * k);
-}
+const SQUARE = [0, 0, EXTENT, 0, EXTENT, EXTENT, 0, EXTENT], ONES = [1, 1, 1, 1], NO_SCREEN = new Float32Array(9);
 const FLAT = [1, 0, 0];
 /** The paint values of a layer that has none in `paint` (see `GLRenderer.paint`): never written. */
 const NO_PAINT: readonly any[] = [];
@@ -635,14 +607,14 @@ void main() {
 #endif
   // A point of the picture is the mix of the corners divided by their weights, so that the grid of the globe follows the
   // perspective too: a straight line of the picture stays straight in Mercator, as in MapLibre GL JS.
-  // A strongly foreshortened picture is blended toward the bilinear stretch (u_blend, see cornerWeights). The weight is
+  // A strongly foreshortened picture is blended toward the bilinear stretch (u_blend, see cornerWeights in layers-more.ts). The weight is
   // mixed with the constant u_q.x, the weight of the first corner, so that an unblended picture keeps the exact weight q.
   vec4 w = vec4((1.0 - ap.x) * (1.0 - ap.y), ap.x * (1.0 - ap.y), ap.x * ap.y, (1.0 - ap.x) * ap.y), b = w / u_q;
   float q = 1.0 / (b.x + b.y + b.z + b.w), r = mix(q, u_q.x, u_blend);
   v_uvq = vec3(ap * r, r);
   v_tile = mix((b.x * u_corners[0] + b.y * u_corners[1] + b.z * u_corners[2] + b.w * u_corners[3]) * q,
     w.x * u_corners[0] + w.y * u_corners[1] + w.z * u_corners[2] + w.w * u_corners[3], u_blend);
-  v_fold = dot(u_fold, vec3(1.0, ap)); // (see foldOf)
+  v_fold = dot(u_fold, vec3(1.0, ap)); // (see foldOf in layers-more.ts)
 #ifdef GLOBE
   // (A point of the rows to the poles past the side of the tile keeps its place and takes the color of the side.)
   gl_Position = toClip(isPole(a_pos) ? vec2(v_tile.x, a_pos.y) : v_tile + u - clamp(u, 0.0, ${EXTENT}.0));
@@ -661,33 +633,6 @@ void main() {
   rgb = (rgb - 0.5) * u_adjust.z + 0.5;
   rgb = mix(vec3(u_bright.x), vec3(u_bright.y), rgb);
   o = vec4(rgb * c.a, c.a) * u_adjust.x;
-}`],
-
-    // Turns encoded elevation into slope (dz/dx, dz/dy), so shading can sample it smoothly (see `prepareSlopes`).
-    demPrepare: [`layout(location=0) in vec2 a_pos;
-void main() { gl_Position = vec4(a_pos * 2.0 - 1.0, 0.0, 1.0); }`, `
-uniform sampler2D u_dem; uniform float u_zoom; uniform float u_world; uniform vec4 u_unpack; uniform vec4 u_known; uniform vec4 u_corners; out vec4 o;
-float elev(ivec2 p) {
-  vec4 c = texelFetch(u_dem, p, 0) * 255.0;
-  c.a = -1.0;
-  return dot(c, u_unpack);
-}
-void main() {
-  // (The image has a border of 2 pixels, and the slopes have one of 1 pixel, as in MapLibre GL JS.)
-  // At an edge whose neighbor is not there, a pixel has the slope of the nearest one whose heights are all known. (With the height
-  // of the edge repeated, the slope there was half of what it is, a pale line. A picture of 3D terrain that is made before the neighbor
-  // arrives keeps these slopes: to make it again for each neighbor took a third of the time to load a view.)
-  ivec2 p = clamp(ivec2(gl_FragCoord.xy) + 1, ivec2(u_known.xy) + 1, ivec2(u_known.zw) - 1), e = clamp(p, ivec2(3), textureSize(u_dem, 0) - 4);
-  if (p.x != e.x && p.y != e.y && u_corners[(p.x < 3 ? 0 : 1) + (p.y < 3 ? 0 : 2)] == 0.0) p = e;
-  float a = elev(p + ivec2(-1, -1)), b = elev(p + ivec2(0, -1)), c = elev(p + ivec2(1, -1));
-  float d = elev(p + ivec2(-1, 0)), f = elev(p + ivec2(1, 0));
-  float g = elev(p + ivec2(-1, 1)), h = elev(p + ivec2(0, 1)), i = elev(p + ivec2(1, 1));
-  float factor = u_zoom < 2.0 ? 0.4 : u_zoom < 4.5 ? 0.35 : 0.3;
-  float exaggeration = u_zoom < 15.0 ? (u_zoom - 15.0) * factor : 0.0;
-  // Elevation differences over 8 pixel widths; the mercator world is 2^25.2562 meters wide.
-  vec2 deriv = vec2((c + f + f + i) - (a + d + d + g), (g + h + h + i) - (a + b + b + c)) * float(textureSize(u_dem, 0).x - 4) / pow(2.0, exaggeration + (u_world - u_zoom));
-  // Flat ground is stored as 128/255, which 8 bits hold exactly.
-  o = clamp(vec4(deriv / 8.0 + 128.0 / 255.0, 1.0, 1.0), 0.0, 1.0);
 }`],
 
     // The icons of a tile that need no place among the labels (see `IconBatch`). The GPU finds the place of each one
@@ -779,7 +724,7 @@ type ExtrusionProgram = 'extrusion' | 'extrusionWalls' | 'extrusionPattern';
  * the atmosphere of the globe, which the renderer adds from the part of the globe (see `linkGlobe`), `space` and `stars`,
  * the space around it, which it adds from the part `space` (see space.ts), `sky` and `fog` of the part `sky` (see sky.ts), or one of the layer types that the part `layers` adds (see layers-more.ts).
  */
-type ProgramName = keyof typeof BUILTIN | 'glyphRow' | 'lineStep' | 'linePattern' | 'patternOne' | 'extrusionPattern' | 'extrusionWalls' | `${ExtrusionProgram}Ao` | 'sphere' | 'sky' | 'fog' | 'terrain' | 'halo' | 'space' | 'stars' | 'heat' | 'heatColor' | 'hillshade' | 'color-relief' | 'debug';
+type ProgramName = keyof typeof BUILTIN | 'glyphRow' | 'lineStep' | 'linePattern' | 'patternOne' | 'extrusionPattern' | 'extrusionWalls' | `${ExtrusionProgram}Ao` | 'sphere' | 'sky' | 'fog' | 'terrain' | 'halo' | 'space' | 'stars' | 'heat' | 'heatColor' | 'demPrepare' | 'hillshade' | 'color-relief' | 'debug';
 /**
  * The second order of a frame on the globe (see `groundFrame` in placement.ts) at the point (u, v) of a symbol: for
  * x on the screen with k = 0, for y with k = 1. Without it (Mercator, a frame of four numbers, no frame) it is 0.
@@ -884,8 +829,6 @@ const nthBatch = (it: RenderItem<GLTile>, id: string, key1: string, k: number): 
 interface Uniform extends WebGLUniformLocation { x?: number; y?: number; z?: number; w?: number; m?: ArrayLike<number> }
 export type Uniforms = Record<string, Uniform | undefined>;
 interface Program { prog: WebGLProgram; u: Uniforms; shaders?: WebGLShader[]; /** The globe variant: the frame whose globe it has. */ frame?: number }
-/** The programs that have a globe variant (see `GLOBE_GLSL`). */
-const GLOBE_PROGRAMS = new Set(['grid', 'sphere', 'fog', 'fill', 'pattern', 'patternOne', 'edge', 'line', 'lineStep', 'linePattern', 'circle', 'heat', 'raster', 'hillshade', 'color-relief', 'icon', 'extrusion', 'extrusionPattern', 'extrusionWalls', 'extrusionAo', 'extrusionPatternAo', 'extrusionWallsAo', 'terrain']);
 /** The intensity and the radius of the ambient occlusion on the walls of a layer, or null when it draws none. */
 const wallOcclusion = (L: CompiledLayer, zoom: number): [number, number] | null => {
     if (L.type !== 'fill-extrusion') return null;
@@ -943,7 +886,7 @@ export interface GLTile {
     lat?: [number, number];
     /** Elevation tiles: the encoded heights as downloaded, their size in pixels and how to decode them. */
     raw?: WebGLTexture; rawSize?: number; unpack?: number[]; /** The elevation image is square, so neighbor tiles can fill its border (see `backfillDem`). */ square?: boolean;
-    /** Elevation tiles: the zoom of the tile and the size of `tex`, whose slopes `prepareSlopes` computes. */
+    /** Elevation tiles: the zoom of the tile and the size of `tex`, whose slopes `prepareSlopes` of layers-more.ts computes. */
     slopes?: [number, number, number]; /** 2: all slopes are to be computed, 1: only those at the edges. */ flat?: number; /** The first and the last column and row of `raw` with heights of this tile or of a neighbor (x0, y0, x1, y1), and 1 for each corner that a neighbor filled (top left, top right, and the bottom ones). */ known?: number[]; corners?: number[];
 }
 
@@ -1002,8 +945,8 @@ export interface Scene {
     skyWaits?: boolean;
     /** 3D terrain: the ground tiles to draw, and a lookup of the heights under any tile (for buildings). */
     terrain?: {exaggeration: number; tiles: TerrainTile[]; dem(id: TileID): DemRef | null; /** The code of 3D terrain, which loads on demand (terrain.ts). */ code: typeof import('./terrain.ts'); /** No skirts (`terrainSkirtLength: "none"` of the compat entry). */ noSkirt?: boolean};
-    /** The light on buildings. */
-    light?: Light;
+    /** The light on buildings, compiled (see `compileLight`). */
+    light: CompiledLayer['p'];
     /** The sky above the horizon, and the fog on the ground. */
     sky?: Sky;
     /** True while the camera moves. */
@@ -1028,8 +971,6 @@ export interface Scene {
  * The values of the `sky` of a style at a zoom, with the defaults of the specification: the colors (RGBA, not
  * premultiplied) and the blends. Fog has an opacity of 0 below a pitch of 60 that rises to 1 at 70, as in MapLibre GL JS.
  */
-/** Whether the light of the style turns with the map (`anchor` is `map`) at a zoom. `anchor` can be a zoom expression (#1699). */
-export const lightOnMap = (light: {anchor?: unknown}, zoom: number) => compileProp(light.anchor, 'string', 'viewport').eval(zoom) === 'map';
 
 export function skyValues(sky: Sky, zoom: number, pitch: number) {
     const at = (k: keyof Sky, kind: 'number' | 'color', def: unknown) => compileProp(sky[k], kind, def).eval(zoom) as any;
@@ -1042,7 +983,7 @@ export function skyValues(sky: Sky, zoom: number, pitch: number) {
 }
 
 /** The functions that `drawHalo` of globe.ts reads the style with: globe.ts does not import them, because the page loads it without the engine (#4839). */
-export const HALO_STYLE = {skyValues, lightOnMap, compileProp};
+export const HALO_STYLE = {skyValues};
 export type HaloStyle = typeof HALO_STYLE;
 
 export const SPRITE_ATLAS = 2048;
@@ -1092,8 +1033,8 @@ export class GLRenderer {
     /** The grid that raster, hillshade and background tiles are drawn on with the globe, in tile units: see `globeGrid`. */
     private globeMesh?: {vao: WebGLVertexArrayObject; main: number; side: number; pole: number};
     private quad: WebGLVertexArrayObject;
-    /** The grid of an image source that is not convex, in Mercator: see `drawSheet`. */
-    private sheet?: WebGLVertexArrayObject;
+    /** The grid of an image source that is not convex, in Mercator: see `drawSheet` in layers-more.ts. */
+    private declare sheet?: WebGLVertexArrayObject;
     private textVao: WebGLVertexArrayObject;
     private textBuf: WebGLBuffer;
     private spriteVao: WebGLVertexArrayObject;
@@ -1222,7 +1163,7 @@ export class GLRenderer {
      * compile runs while the tiles load and the first draw with a program waits less for it (#3861, #3880).
      * - First, those that the layers of the scene draw with. In Safari with a cold shader cache the links of all 14
      *   built-in programs took 550 ms together, and the programs of the first frames waited for programs that the
-     *   style does not draw with (composite, circle, raster, demPrepare).
+     *   style does not draw with (composite, circle, raster).
      * - Once those have linked, the other built-in programs, so that a layer that the map adds later finds its program
      *   linked.
      * - A program that a part has added (terrain, hillshade, heatmap) at once: the part loads because a layer needs it.
@@ -1263,7 +1204,7 @@ export class GLRenderer {
             this.globePrograms = {};
             SHADERS.halo = (this.globeCode = code).HALO;
         }
-        for (const n in this.programs) if (GLOBE_PROGRAMS.has(n) && !this.programs[n as ProgramName]!.shaders) this.globePrograms[n as ProgramName] ??= this.link(SHADERS[n as ProgramName]![0], SHADERS[n as ProgramName]![1], code.GLOBE_GLSL);
+        for (const n in this.programs) if (code.GLOBE_PROGRAMS.has(n) && !this.programs[n as ProgramName]!.shaders) this.globePrograms[n as ProgramName] ??= this.link(SHADERS[n as ProgramName]![0], SHADERS[n as ProgramName]![1], code.GLOBE_GLSL);
     }
 
     /** Whether the globe variants that `linkGlobe` started and the program `halo` have linked, without a wait (see `linked`). */
@@ -1288,7 +1229,7 @@ export class GLRenderer {
         const gl = this.gl;
         // (The links start in `linkNew`, at the start of each frame. A program that it has not started links here.)
         let p = this.start(name);
-        if (this.globe && GLOBE_PROGRAMS.has(name)) p = this.globePrograms[name] ??= this.link(SHADERS[name]![0], SHADERS[name]![1], this.globeCode!.GLOBE_GLSL);
+        if (this.globe && this.globeCode!.GLOBE_PROGRAMS.has(name)) p = this.globePrograms[name] ??= this.link(SHADERS[name]![0], SHADERS[name]![1], this.globeCode!.GLOBE_GLSL);
         const {prog, shaders} = p;
         if (shaders) {
             p.shaders = undefined;
@@ -1696,41 +1637,6 @@ export class GLRenderer {
     }
 
     /**
-     * Computes the slopes of the elevation tiles that the hillshade layers of the frame draw and that are new, or that got
-     * the edge of a neighbor (see `backfillDem`) since: once for each tile in a frame, before the frame draws anything. An
-     * edge changes the 2 pixels of the slopes along it, and only these are computed then: without a GPU, the slopes of all
-     * the pixels of a tile for each neighbor took a third of the time to load a view.
-     */
-    private prepareSlopes(s: Scene) {
-        const gl = this.gl;
-        for (const L of s.layers) if (L.type === 'hillshade' && L.visible) for (const items of [s.items, ...s.terrain?.tiles.map(t => t.items) ?? []]) for (const {tile: t} of items.get(L.source!) ?? []) {
-            if (!t.flat) continue;
-            const all = t.flat > 1;
-            t.flat = 0;
-            const {prog, u} = this.ready('demPrepare'), [z, w, h] = t.slopes!, P = this.proj;
-            gl.useProgram(prog);
-            gl.activeTexture(gl.TEXTURE0);
-            gl.bindTexture(gl.TEXTURE_2D, t.raw!);
-            gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
-            gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.tex!, 0);
-            gl.viewport(0, 0, w, h);
-            gl.disable(gl.BLEND);
-            this.setInt(u.u_dem, 0);
-            this.set(u.u_zoom, z);
-            // (The log2 of the width of the world at zoom 0 in meters, and 3 for the 8 of the slope kernel. Mercator
-            // keeps the 25.2562 of MapLibre GL JS; another projection takes its own meters, as in MapLibre GL JS 6.)
-            this.set(u.u_world, P.wraps ? 28.2562 : Math.log2(P.m(0)) + 3);
-            this.setAll(u.u_unpack, t.unpack!);
-            this.setAll(u.u_known, t.known!); this.setAll(u.u_corners, t.corners!);
-            gl.bindVertexArray(this.quad);
-            if (!all) gl.enable(gl.SCISSOR_TEST);
-            for (const [x, y, dx, dy] of all ? [[0, 0, w, h]] : [[0, 0, 2, h], [w - 2, 0, 2, h], [0, 0, w, 2], [0, h - 2, w, 2]]) { gl.scissor(x, y, dx, dy); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }
-            gl.disable(gl.SCISSOR_TEST);
-            gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        }
-    }
-
-    /**
      * Copies the edge of the elevation tile `from`, the neighbor at (dx, dy) of `to` (each -1, 0 or 1), into the border
      * of `to`, as MapLibre GL JS does (`backfillBorder`). The heights of `to` then go on past its edge.
      */
@@ -1997,7 +1903,7 @@ export class GLRenderer {
             // (A custom layer draws on the screen, also with 3D terrain and on the globe. On the globe it gets the matrices
             // of the globe, #1431. With 3D terrain, a layer that has `renderToTerrainTile` draws into the pictures of the
             // ground tiles instead, as in MapLibre GL JS; custom-layers.ts decides, #1787.)
-            if (L.type === 'custom') { if (this.custom?.(L.id, s, pass === 'ground' ? this.groundTile : undefined, target[0], () => this.sphereDepth(tr))) this.extrusionDepth = true; this.current = null; this.fixed = []; continue; }
+            if (L.type === 'custom') { if (this.custom?.(L.id, s, pass === 'ground' ? this.groundTile : undefined, target[0], () => this.globe && this.globeCode!.sphereDepth.call(this, tr))) this.extrusionDepth = true; this.current = null; this.fixed = []; continue; }
             // (The code of the layer types heatmap, hillshade and color-relief loads on demand: until it is there, they are not drawn.)
             // (With 3D terrain a heatmap is drawn on the screen with the buildings, and not into the ground pictures, as in
             // MapLibre GL JS: see drawHeatmap.)
@@ -2145,14 +2051,15 @@ export class GLRenderer {
                     // tiles of the edge discarded them and the page showed through (#2663).
                     this.setAll(u.u_clip, this.globe ? it.clip.map((v, i) => v === (i < 2 ? 0 : EXTENT) ? (i < 2 ? -1e9 : 1e9) : v) : !tr.pitch || !ref ? it.clip : clipIn(ref.id, it.id, it.clip, this.clip));
                     if (it.tile.lat) this.setAll(u.u_latrange, it.tile.lat);
-                    const q = it.corners ? cornerWeights(it.corners) : ONES;
-                    if (L.type === 'raster') { gl.uniform2fv(u.u_corners!, it.corners ?? SQUARE); this.setAll(u.u_q, (q ?? ONES).slice(0, 4)); this.set(u.u_blend, (q ?? ONES)[4]); this.setAll(u.u_fold, q ? FLAT : foldOf(it.corners!)); }
+                    // (`sheet`: a picture that one quad does not draw, see layers-more.ts, which made the picture.)
+                    const sheet = it.corners && s.layerCode!.setCorners.call(this, u, it.corners);
+                    if (raster && !it.corners) { gl.uniform2fv(u.u_corners!, SQUARE); this.setAll(u.u_q, ONES); this.set(u.u_blend, 0); this.setAll(u.u_fold, FLAT); }
                     if (L.relief) this.setAll(u.u_unpack, it.tile.unpack!);
                     gl.bindTexture(gl.TEXTURE_2D, L.relief ? it.tile.raw! : it.tile.tex);
                     // Above the pitch of `setAnisotropicFilterPitch` (20 by default), a tile of a raster source is filtered
                     // anisotropically, as in MapLibre GL JS: the far part of the map is sharper. (0x84FE is TEXTURE_MAX_ANISOTROPY_EXT.)
                     if (it.tile.mip && this.aniso) gl.texParameterf(gl.TEXTURE_2D, 0x84FE, tr.pitch > tr.aniso ? this.aniso : 1);
-                    withFilter(gl, filter, () => this.globe ? this.globeCode!.drawGrid.call(this, it.id, keys, !it.corners, raster && op * o >= 1) : q && !q[4] ? gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4) : this.drawSheet(), it.tile.mip ? gl.LINEAR_MIPMAP_NEAREST : gl.LINEAR);
+                    withFilter(gl, filter, () => this.globe ? this.globeCode!.drawGrid.call(this, it.id, keys, !it.corners, raster && op * o >= 1) : sheet ? s.layerCode!.drawSheet.call(this) : gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4), it.tile.mip ? gl.LINEAR_MIPMAP_NEAREST : gl.LINEAR);
                 }
                 continue;
             }
@@ -2243,23 +2150,15 @@ export class GLRenderer {
                         // The position of the light is a distance, an azimuth and a polar angle. With the `viewport`
                         // anchor (the default) the light turns with the view; with `map` it stays at one compass direction.
                         // (The values of the light can be functions of zoom. A color is multiplied by its alpha, as in MapLibre GL JS.)
-                        const light = s.light ?? {}, at = (v: unknown, kind: 'number' | 'color' | 'string', def: unknown) => compileProp(v, kind, def).eval(zoom);
-                        const [r, az, polar] = at(light.position, 'string', [1.15, 210, 30]) as number[], lc = (at(light.color, 'color', '#fff') as number[]).map((v, i, c) => i < 3 ? v * c[3] : 1);
-                        const a = (az + 90) * Math.PI / 180 + (lightOnMap(light, zoom) ? 0 : LIGHT_TURN * tr.bearing * Math.PI / 180), p = polar * Math.PI / 180;
+                        const light = s.light, [r, az, polar] = light.position.eval(zoom) as number[], lc = (light.color.eval(zoom) as number[]).map((v, i, c) => i < 3 ? v * c[3] : 1);
+                        const a = (az + 90) * Math.PI / 180 + (light.anchor.eval(zoom) === 'map' ? 0 : LIGHT_TURN * tr.bearing * Math.PI / 180), p = polar * Math.PI / 180;
                         const lx = LIGHT_X * r * Math.cos(a) * Math.sin(p), ly = LIGHT_Y * r * Math.sin(a) * Math.sin(p), lz = r * Math.cos(p);
                         this.set(u.u_lightPos, lx, ly, lz);
-                        // On the globe, the light turned from east, south and up at the center of the map to the axes of
-                        // the sphere (MapLibre's transformLightDirection). Here x and y of the light and of the normals have the opposite sign
-                        // of MapLibre's (LIGHT_X, LIGHT_Y), and the shader turns them back. The light has the length 1 there: its distance counts in Mercator only.
-                        if (this.globe) {
-                            const sl = Math.sin(tr.lng * Math.PI / 180), cl = Math.cos(tr.lng * Math.PI / 180), sp = Math.sin(tr.lat * Math.PI / 180), cp = Math.cos(tr.lat * Math.PI / 180);
-                            const len = Math.abs(r) || 1;
-                            this.set(u.u_lightGlobe, (-lx * cl - ly * sl * sp + lz * sl * cp) / len, (ly * cp + lz * sp) / len, (lx * sl - ly * cl * sp + lz * cl * cp) / len);
-                        }
+                        if (this.globe) this.set(u.u_lightGlobe, ...this.globeCode!.lightGlobe(tr, lx, ly, lz, r));
                         this.set(u.u_lightColor, lc[0], lc[1], lc[2]);
                         // Without ambient-color and ambient-intensity, the color of the light and 1 - intensity stand in, and a
                         // face keeps a lower bound of its color, as in MapLibre GL JS.
-                        const strength = at(light.intensity, 'number', 0.5) as number, ac = light['ambient-color'] == null ? undefined : at(light['ambient-color'], 'color', lc) as number[], ai = at(light['ambient-intensity'], 'number', NaN) as number;
+                        const strength = light.intensity.eval(zoom) as number, ac = ambientOf(light, zoom, lc), ai = light.ambientIntensity?.eval(zoom) as number;
                         const amb = ai >= 0 ? ai : 1 - strength, ambient = (i: number) => (ac ? ac[i] * ac[3] : lc[i]) * amb, low = (i: number) => ac || ai >= 0 ? 0 : 0.3 * (1 - lc[i]);
                         this.set(u.u_lightAmbient, ambient(0), ambient(1), ambient(2));
                         this.set(u.u_lightMin, low(0), low(1), low(2));
@@ -2545,56 +2444,12 @@ export class GLRenderer {
         }
     }
 
-    /**
-     * Writes the depth of the sphere of the globe, as `_renderTilesDepthBuffer` of MapLibre GL JS does before the 3D
-     * layers of a globe without 3D terrain, so that the sphere hides a '3d' custom layer behind it (#3955). The depth is
-     * that of the buildings (toClip3D), which the custom layers get too (see `inputs` in custom-layers.ts).
-     */
-    private sphereDepth(tr: Transform) {
-        const gl = this.gl;
-        if (!this.globe) return;
-        const u = this.use('sphere', tr);
-        // (50 m under the ground up to zoom 12, and less above: a layer that computes places on the ground in 32 bits, as those of deck.gl
-        // do, is up to some meters off, and the sphere hid parts of it, #5391. The ground of MapLibre GL JS sinks more between its points.)
-        this.set(u.u_sink, 50 * Math.min(1, 2 ** (12 - tr.zoom)));
-        gl.colorMask(false, false, false, false);
-        gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
-        // (Pushed back, or the fog, whose depth is that of the true sphere, loses to these cells in flecks near the horizon. The base state turns it off.)
-        gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(2, 2);
-        this.drawSphere(u, tr, true);
-        gl.colorMask(true, true, true, true);
-    }
-
     /** The last visible layer on the ground, which the fog is drawn over (`drawFog` of sky.ts; the mesh of 3D terrain draws the fog itself). -1 when the frame has no fog. */
     private fogAt = -1;
-
-    /** Draws the tiles of the sphere with the program of `u`. */
-    private drawSphere(u: Uniforms, tr: Transform, overlap = false) {
-        const tiles = this.globeCode!.gridTiles(tr), keys = new Set(tiles.map(t => `${t.z}/${t.x}/${t.y}`));
-        this.gl.bindVertexArray(this.globeGrid().vao);
-        for (const id of tiles) { this.placeTile(u, id, tr.tileMatrix4(id)); this.globeCode!.drawGrid.call(this, id, keys, true, overlap); }
-    }
 
     /** The grid of the globe (`globeMesh` in globe.ts), made at its first use. */
     private globeGrid() {
         return this.globeMesh ??= this.globeCode!.globeMesh(this.gl);
-    }
-
-    /** Draws a picture that is not convex, or is blended toward bilinear, in Mercator on a grid of 16 x 16 cells (see foldOf), made at its first use. */
-    private drawSheet() {
-        const gl = this.gl;
-        if (!this.sheet) {
-            const v: number[] = [];
-            for (let i = 0; i < 256; i++) for (const k of [0, 1, 16, 16, 1, 17]) v.push((i % 16 + k % 16) / 16, ((i >> 4) + (k >> 4)) / 16);
-            gl.bindVertexArray(this.sheet = gl.createVertexArray()!);
-            gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW);
-            gl.enableVertexAttribArray(0);
-            gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-        }
-        gl.bindVertexArray(this.sheet);
-        gl.drawArrays(gl.TRIANGLES, 0, 1536);
-        gl.bindVertexArray(this.quad);
     }
 
     private compositeLayer(s: Scene, tr: Transform, bySource: Map<string, RenderItem<GLTile>[]>, target: [number, number], pass: 'all' | 'ground' | 'buildings', L: CompiledLayer, opacity: number, blend: string) {
@@ -2722,7 +2577,7 @@ export class GLRenderer {
         this.linkNew(s);
         this.frame++;
         this.dropRamps(s.layers);
-        this.prepareSlopes(s);
+        s.layerCode?.prepareSlopes.call(this, s);
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         this.debug?.code.begin.call(this);
@@ -2766,24 +2621,7 @@ export class GLRenderer {
         let above = 0, first = -1;
         s.layers.forEach((L, i) => { if (L.type === 'symbol' && shown(L)) { if (first < 0) first = i; if (s.live?.has(L.source!) || s.items.get(L.source!)?.some(it => it.tile.labels[L.id]?.length)) above = i + 1; } });
         if (first >= above) first = -1;
-        // MapLibre GL JS draws an opaque fill or background (one color, opacity 1, no pattern) in its opaque pass before
-        // the other layers, and a heatmap ignores the depth buffer there, so a heatmap is drawn over the opaque layers
-        // above it, up to the first fill extrusion or layer blend. The heatmap is drawn here after the last of them, in
-        // the same part of the labels (#3076). With 3D terrain MapLibre GL JS has no opaque pass.
-        this.heatLate = undefined;
-        if (!s.terrain) s.layers.forEach((H, i) => {
-            if (H.type !== 'heatmap' || !shown(H)) return;
-            let last = -1;
-            for (let j = i + 1; j < s.layers.length; j++) {
-                const M = s.layers[j], p = M.p, z = tr.zoom;
-                if (M.type === 'fill-extrusion' || M.type === 'symbol' && shown(M) || p.layerBlend && p.layerBlend.eval(z) !== 'normal') break;
-                if (!shown(M) || M.type !== 'fill' && M.type !== 'background' || p.color.dd || p.opacity.dd || p.pattern.dd || p.pattern.eval(z) || (p.layerOpacity?.eval(z) ?? 1) < 1) continue;
-                if (p.color.eval(z)[3] === 1 && p.opacity.eval(z) === 1) last = j;
-            }
-            if (last < 0) return;
-            const m = this.heatLate ??= new Map();
-            m.set(-1 - i, []).set(last, [...m.get(last) ?? [], H]);
-        });
+        this.heatLate = s.terrain ? undefined : s.layerCode?.heatLate(s, shown);
         // The paint values of each symbol layer that are the same for the whole layer, at the zoom of the map in this frame,
         // so that they transition as in MapLibre GL JS and a change needs no new tiles (#972). A value for each feature is in the tile.
         const at = (q: Prop) => q.dd ? undefined : q.eval(tr.zoom);

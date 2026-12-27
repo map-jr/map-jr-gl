@@ -6,7 +6,7 @@
 // every file (scripts/private-names.mjs).
 import {EXTENT, TILE_SIZE, clamp, demLevel, latFromMerc, lngFromMerc, touches, type HeightGrid, type TileID} from '../geo/geo.ts';
 import {EngineTransform as Transform} from '../geo/engine-transform.ts';
-import {SHADERS, VS_COMMON, type GLTile, type Scene, type TerrainTile} from './gl.ts';
+import {SHADERS, VS_COMMON, type DemRef, type GLTile, type Scene, type TerrainTile} from './gl.ts';
 import {renderItems, type RenderItem} from '../labels/placement.ts';
 import type {CompiledLayer} from '../style/style.ts';
 
@@ -87,6 +87,16 @@ export function raiseCamera(this: any, tr: Transform, moves: unknown) {
     }
 }
 
+/** The heights under a tile, for the GPU. (From the level that the mesh of the ground reads, see `demLevel`, so that circles, symbols and extrusions stand on the drawn surface.) */
+export function demUnder(this: any, id: TileID): DemRef | null {
+    const source = this.style.terrain?.source, src = source && this.style.sources[source];
+    const z = src ? demLevel(id, src) : id.z;
+    const n = 2 ** id.z, found = this.demTile((id.x + 0.5) / n, (id.y + 0.5) / n, z);
+    if (!found) return null;
+    const k = 2 ** (id.z - found.z), gl = found.t.gl!;
+    return {tex: gl.raw!, rect: [(id.x % k) / k, (id.y % k) / k, 1 / k, gl.rawSize!], unpack: gl.unpack!};
+}
+
 /** True if elevation data that touches a ground tile arrived after `version`. */
 export function groundChanged(this: any, id: TileID, version: number) {
     if (version === this.demVersion) return false;
@@ -144,7 +154,7 @@ export function groundSources(this: any, id: TileID, zt: number, stamp: string) 
     for (const source in this.style.sources) {
         const src = this.style.sources[source];
         if (!this.layers.some((l: CompiledLayer) => l.source === source && l.type !== 'symbol' && l.type !== 'fill-extrusion' && l.type !== 'circle' && l.type !== 'heatmap' && !l.raised && l.visible && zt >= l.minzoom && zt < l.maxzoom)) continue;
-        if (src.coordinates) { const list = this.pictureItems(source, view); items.set(source, list); signature += `,${source}:${list[0]?.tile.uid ?? ''}`; continue; }
+        if (src.coordinates) { const list = this.layerCode?.pictureItems.call(this, source, view) ?? []; items.set(source, list); signature += `,${source}:${list[0]?.tile.uid ?? ''}`; continue; }
         // Vector tiles are of the level of the ground tile. Image tiles (raster, elevation) are those that the view
         // itself selects, by the rule of MapLibre for each image tile: the ones that touch this ground tile are drawn
         // into it. (Near the camera they are finer than the ground tile, far away they can be coarser.)
@@ -331,7 +341,7 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
         // Relief shading that is lit from the viewer's side turns with the map: the picture is drawn again when the
         // map has turned a dozen degrees (the renderer waits until the map is still, see updateDrapes).
         const base = fine.has(tkey) && big-- > 0 ? 2048 : 1024;
-        out.push({id, key: tkey, base, size: pictureSize(base, zt, this.dpr), matrix: tr.tileMatrix4(id), view, items, signature, labels, light: viewLit ? Math.round(tr.bearing / 12) : 0, around, shift: around.size ? shift : '', complete, dem: this.demRef(id), heights: mesh.data, heightsVersion: mesh.version});
+        out.push({id, key: tkey, base, size: pictureSize(base, zt, this.dpr), matrix: tr.tileMatrix4(id), view, items, signature, labels, light: viewLit ? Math.round(tr.bearing / 12) : 0, around, shift: around.size ? shift : '', complete, dem: demUnder.call(this, id), heights: mesh.data, heightsVersion: mesh.version});
     }
     return out;
 }

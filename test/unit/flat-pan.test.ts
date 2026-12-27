@@ -1,4 +1,5 @@
 // `Transform.panned` in the flat projections moves the map by the pixels of the gesture, as in Mercator (#2976).
+import * as globe from '../../src/geo/globe.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {globeStops, flats} from '../../src/geo/geo.ts';
@@ -8,7 +9,7 @@ import {of, PROJECTIONS} from '../../src/geo/reproject.ts';
 const make = (name: string | undefined, lat: number, zoom = 3) => {
     const tr = new Transform();
     tr.width = 1000; tr.height = 640;
-    if (name) { tr.globeStops = globeStops(name); tr.flat = name; tr.globe = of(name, PROJECTIONS[name] ?? flats.get(name)) as unknown as Transform['globe']; }
+    if (name) { tr.globeStops = globeStops(name); tr.flat = name; tr.globe = {...globe, ...of(name, PROJECTIONS[name] ?? flats.get(name))} as unknown as Transform['globe']; }
     tr.set([10, lat], zoom);
     return tr;
 };

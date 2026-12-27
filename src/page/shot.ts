@@ -4,6 +4,7 @@
  * workers and the answers in the cache of the browser. The file loads with the first call that gives a size.
  */
 import type {Map, MapImageOptions} from './map.ts';
+import {resend} from './engine-change.ts';
 
 /** The images of a map are drawn one after the other, and at most two at once on the page: each needs a WebGL context and the memory of its canvas. */
 const last = new WeakMap<Map, Promise<unknown>>(), turns: (() => void)[] = [];
@@ -59,7 +60,7 @@ function give(this: any, [globalState, ...state]: ReturnType<Map['_now']>['set']
     // (In place of the players: the map waits for its other sources, which it does not while a video plays.)
     const frame = () => { for (const [source, picture] of videos) job(createImageBitmap(picture).then(image => { if (!this.removed) this.post({type: 'frame', source, image}, [image]); })); };
     this.videos = {sync: frame, frame, playing: () => false};
-    this.once('style.load', () => this.resend()); // (what a new engine gets through commands: the feature state, the live data and others)
+    this.once('style.load', () => resend.call(this)); // (what a new engine gets through commands: the feature state, the live data and others)
     // (The first frame of a large image can take longer than the 5 seconds after which a map takes its worker for one that hangs.)
     const watch = this.watch;
     this.watch = (seconds: number) => watch.call(this, seconds && 60);

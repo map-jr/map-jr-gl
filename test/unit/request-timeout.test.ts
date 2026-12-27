@@ -67,7 +67,7 @@ test('request timeout: each request of the engine that never answers fails after
             fonts: [{family: 'F', src: 'https://fonts.test/f.woff2'}]} as never, [new LocalBackend()], (e: any) => { if (e.type === 'error') errors.push(e.message); });
         const failures: string[] = [];
         engine.atlas.fetchGlyphs('https://glyphs.test/F/0-255.pbf').catch((e: Error) => failures.push(e.message));
-        engine.pictureItems('picture', engine.tr);
+        engine.loadPicture('picture');
         queryElevation.call(engine, {type: 'elevation', lng: 0, lat: 0, source: 'dem', zoom: 1}).catch((e: Error) => failures.push(e.message));
         // (The engine asks for the tiles in its first frames, which a timer starts. A raster tile is fetched by the tile builder, #2068.)
         await settle();

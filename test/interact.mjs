@@ -18,7 +18,7 @@ const areas = ['drawing', 'globe', 'globe-drawing', 'camera-events', 'demo-map',
     'worker-fallback', 'compat-warnings', 'terrain-queries', 'cooperative-gestures', 'controls', 'compat-projection',
     'compat-controls', 'compat-camera', 'popups-markers', 'elevation-and-hash', 'beside-maplibre'];
 // The areas that run once after the renderers, with RENDERER=main or without RENDERER. Their checks open pages of their own.
-const after = ['pages-compat', 'pages-terrain', 'pages-restart'];
+const after = ['pages-compat', 'pages-terrain', 'pages-restart', 'pages-on-demand'];
 
 const option = prefix => process.argv.findLast(a => a.startsWith(prefix))?.slice(prefix.length).split(',');
 const chosen = option('--area='), except = option('--except=');
