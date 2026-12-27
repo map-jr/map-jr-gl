@@ -174,13 +174,14 @@ export default async function compatControls({page, mode}) {
                 const gc = new mod.GeolocateControl({...options, fitBoundsOptions: {maxZoom: 15, duration: 0}});
                 m.addControl(gc);
                 await new Promise(r => m.once('load', r));
-                const wait = async want => { for (let i = 0; i < 40 && count() !== want; i++) await new Promise(r => setTimeout(r, 25)); return count(); };
+                // (The first position also waits for the code of the control, which a slow runner can take seconds to load. 'none' waits 1 s for no element.)
+                const wait = async want => { for (let i = 0; i < (want === 'none' ? 40 : 400) && count() !== want; i++) await new Promise(r => setTimeout(r, 25)); return count(); };
                 answer = ok => ok({coords: {longitude: 3, latitude: 50, accuracy: 300}, timestamp: 1});
                 gc.trigger();
                 out[name] = [await wait(name === 'default' ? '1,1' : name === 'no circle' ? '1,0' : 'none')];
                 if (name === 'default') {
-                    const c = m.getCanvasContainer().getBoundingClientRect(), d = el.querySelector('.maplibregl-user-location-dot').getBoundingClientRect();
-                    out.middle = [d.left + d.width / 2 - c.left, d.top + d.height / 2 - c.top].map(Math.round).join();
+                    const c = m.getCanvasContainer().getBoundingClientRect(), d = el.querySelector('.maplibregl-user-location-dot')?.getBoundingClientRect();
+                    out.middle = d && [d.left + d.width / 2 - c.left, d.top + d.height / 2 - c.top].map(Math.round).join();
                     answer = (ok, fail) => fail({code: 2, message: 'unavailable'});
                     gc.trigger(); await new Promise(r => setTimeout(r, 200));
                     out.stale = !!el.querySelector('.maplibregl-user-location-dot-stale');
