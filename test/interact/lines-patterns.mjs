@@ -405,7 +405,7 @@ export default async function linesPatterns({page, mode, canWorker}) {
     }
     // #5616: a line-dasharray [3, 2] at width 8 repeats every 40 px, with and without line-gradient, at zoom 4 and 8 and on a
     // line of 120 px. Each line is in one tile. `periods` are the distances between the starts of the dashes in the middle row,
-    // from the last light and the first dark pixel. (Before the fix, a gradient gave 17.8, 284 and 2 px, as in MapLibre GL JS.)
+    // from the last light and the first dark pixel. (Before the fix, a gradient gave 78 px, 78 px and about 2 px.)
     {
         const periods = await page.evaluate(async mode => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
