@@ -1601,7 +1601,9 @@ export function svgParts(s: SVGScene): SVGParts {
                     const single = fv && !dash, pieces = tr.pitch > 0 && !fill ? tiltPieces(tr, it.id, b, f, it.scale, dash ? dash.reduce((t, d) => t + d, 0) * Math.max(w, 0.5) / it.scale : 0, single) : null;
                     if (b.progress && L.ramp) {
                         // (One width for the whole line, the mean of its pieces.)
-                        const kt = pieces?.length ? r32(pieces.reduce((t, q) => t + q[3], 0) / pieces.reduce((t, q) => t + q[4], 0) / it.scale) : 1, [pat, da, , sk, sh] = look(kt, kt);
+                        const kt = pieces?.length ? r32(pieces.reduce((t, q) => t + q[3], 0) / pieces.reduce((t, q) => t + q[4], 0) / it.scale) : 1, [pat, da, , sk, shift] = look(kt, kt), per = pat.reduce((t, v) => t + v, 0);
+                        // (The dashes go on from the tile before: `ahead`.)
+                        const sh = per > 0 ? (shift + (b.ahead?.[f] ?? 0) * it.scale * kt) % per : 0;
                         wide = null;
                         // `line-gradient` (#3181): each ring is drawn in pieces of one color, at most 64 for the whole line and none
                         // shorter than 4 pixels, cut at the stops of a `step` gradient where they are far enough apart. The pieces

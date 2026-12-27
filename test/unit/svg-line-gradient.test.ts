@@ -102,3 +102,13 @@ test('a line-opacity of each feature is the opacity of its gradient line (#3504)
     assert.match(out, /stroke-opacity="0\.2"/);
     assert.match(out, /<path stroke="#[0-9a-f]{6}" stroke-width="[^"]*" vector-effect/);
 });
+
+test('the dashes of a gradient line go on from tile to tile (#5616)', async () => {
+    // (Two tiles of zoom 2 side by side, 512 pixels wide each: a dash and its gap of 30 pixels do not fit into 512.)
+    const out = (await renderToSVG({center: [0, 20], zoom: 2, width: 400, height: 300, style: {version: 8,
+        sources: {l: {type: 'geojson', lineMetrics: true, data: {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-120, 20], [120, 20]]}}}},
+        layers: [{id: 'l', type: 'line', source: 'l', paint: {'line-width': 6, 'line-dasharray': [3, 2], 'line-gradient': step(0.5)}}]}})).svg;
+    // The place on the screen where the pattern of each path starts, from the start of the line at x = 200 - 120 / 360 * 2048.
+    const at = paths(out).map(p => (((p.xs[0] - +/dashoffset="([\d.]+)"/.exec(p.attrs)![1] - (200 - 2048 / 3)) % 30) + 30) % 30);
+    assert.ok(at.length >= 2 && at.every(v => Math.min(v, 30 - v) < 0.2), String(at));
+});

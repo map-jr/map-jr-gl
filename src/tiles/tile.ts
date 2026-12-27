@@ -80,6 +80,8 @@ export interface Batch {
     most?: number[];
     /** Lines with a gradient: for each feature, how far along the whole line it starts and ends (0 to 1). */
     progress?: Float32Array;
+    /** With `progress`: `TileFeature.ahead` of each feature, where its dashes start. */
+    ahead?: Float32Array;
     /**
      * Lines: 1 for each feature that is a polygon, whose rings are closed (see `tessellateLine`). Fills and building
      * extrusions: 1 for each feature that is a line. (A building has walls and no roof there, as in MapLibre GL JS.) Present when a feature has 1.
@@ -285,6 +287,8 @@ export type TileLayers = Record<string, {features: TileFeature[]}>;
 export interface TileFeature extends Feature { /** See `SlicedFeature`. */ index?: number; geometry(extent: number, coords: number[], ringEnds: number[]): number; /** A polygon of a feature of a source with `geometrySeed`: the feature, and the seed of the polygon (see `seedParts` in round-corners.ts). */ whole?: TileFeature; seed?: number;
     /** A polygon that the edge of the tile cut: the points of the whole building in the units of this tile, for the frame of its roof shape (see `roof` of roof-shapes.ts), when the tile knows them. */
     outline?: () => number[] | undefined;
+    /** A piece of a GeoJSON line that a gradient measures (`mapbox_clip_start`): the length of the line before it, in units of this tile. */
+    ahead?: number;
     /** A line or a point of a GeoJSON source with `heightMode`: the height of each point of `geometry` in meters. */
     heights?: number[] }
 
@@ -611,7 +615,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             const ddRoof = extrude && !!L.roofed && p.roof.dd, roofColors: number[] = [];
             let grows = false;
             const most = [0, 0, 0];
-            const progress: number[] | null = line && L.ramp ? [] : null, caps: number[] | null = line && p.cap.dd ? [] : null, joins: number[] | null = line && p.join.dd ? [] : null;
+            const progress: number[] | null = line && L.ramp ? [] : null, ahead: number[] = [], caps: number[] | null = line && p.cap.dd ? [] : null, joins: number[] | null = line && p.join.dd ? [] : null;
             const scalarProp = line ? p.width : heat ? p.weight : L.type === 'circle' ? p.radius : null;
             // fill-extrusion-rounded-corner-distance and fill-rounded-corner-distance, in units of the tile.
             const round = (extrude || L.type === 'fill') && corners.code && geo.tile ? corners.code.units(p.round.eval(zs), geo.tile) : 0;
@@ -685,7 +689,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 if (ddSb) sb.push(heat ? r : sw, heat ? (moves(p.radius) ? p.radius.eval(z1, f) - r : 0) : cb);
                 if (circle) { dz(0, sw); dz(1, cb); }
                 // (A ring of a polygon has no progress, as in MapLibre GL JS: it takes the first color of the gradient, and its dashes are those of a line without one.)
-                if (progress) progress.push(f.properties.mapbox_clip_start ?? 0, f.type === 3 ? 0 : f.properties.mapbox_clip_end ?? 1);
+                if (progress) ahead.push(f.ahead ?? 0), progress.push(f.properties.mapbox_clip_start ?? 0, f.type === 3 ? 0 : f.properties.mapbox_clip_end ?? 1);
                 // (As in MapLibre GL JS, a negative height or base is 0.)
                 if (extrude) heights.push(lift ? 1 : Math.max(0, p.height.eval(high ?? zs, f))), bases.push(lift ? 0 : Math.max(0, p.base.eval(high ?? zs, f)));
                 // fill-extrusion-roof-height: NaN when the style does not set it (the height then follows the pitch of the shape), -1
@@ -703,7 +707,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             if (ddColor) batch.color = Uint8Array.from(color);
             if (color1?.some((c, i) => c !== color[i])) batch.color1 = Uint8Array.from(color1);
             if (ddOpacity) batch.opacity = Uint8Array.from(opacity);
-            if (progress) batch.progress = Float32Array.from(progress);
+            if (progress) batch.progress = Float32Array.from(progress), batch.ahead = Float32Array.from(ahead);
             if (kind !== 'circle' && bcl.subarray(0, nf).includes(1)) batch.closed = bcl.slice(0, nf);
             if (caps) batch.caps = Uint8Array.from(caps);
             if (joins) batch.joins = Uint8Array.from(joins);
@@ -1466,7 +1470,7 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
     let round = false, minCos = 1;
     const joinOf = (join?: string) => { round = join === 'round'; minCos = 1 / Math.max(1, round ? b.roundLimit ?? 1.05 : join === 'bevel' ? 1.05 : b.miterLimit ?? 2); };
     joinOf(b.join);
-    let count = 0, f = 0, ringLength = 1;
+    let count = 0, f = 0, ringLength = 1, startAt = 0;
     // (A line with heights: the height of the point that `walk` is at, and the height of each vertex.)
     const heights = b.geom.heights;
     let h = 0, hv = new Float32Array(heights ? feats.length : 0);
@@ -1477,15 +1481,15 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
         if (b.progress) {
             // The place along the whole line goes in the color's red, green and blue bytes, as one 24-bit number, so that
             // the steps of a `step` gradient a millionth of the line apart stay apart (#1808).
-            const from = b.progress[f * 2], span = b.progress[f * 2 + 1] - from, part = Math.min(1, Math.max(0, from + span * dist / ringLength)), t = Math.round(part * 16777215), c = count * 4;
+            const from = b.progress[f * 2], span = b.progress[f * 2 + 1] - from, part = Math.min(1, Math.max(0, from + span * (dist - startAt) / ringLength)), t = Math.round(part * 16777215), c = count * 4;
             if (c + 4 > color.length) { const more = new Uint8Array(color.length * 2); more.set(color); color = more; }
             color[c] = t >> 16; color[c + 1] = t >> 8 & 255; color[c + 2] = t & 255; color[c + 3] = b.color ? b.color[f * 4 + 3] : 255;
             if (b.color1) {
                 if (c + 4 > color1.length) { const more = new Uint8Array(color.length); more.set(color1); color1 = more; }
                 color1[c] = t >> 16; color1[c + 1] = t >> 8 & 255; color1[c + 2] = t & 255; color1[c + 3] = b.color1[f * 4 + 3];
             }
-            // (`dist` stays in tile units, so that the dashes have the size of the style. MapLibre GL JS measures the line as
-            // 16383.5 units from end to end, whatever its length: its dashes grow with the zoom, #5616.)
+            // (`dist` stays in tile units and starts at `ahead`, so that the dashes have the size of the style and go on from tile
+            // to tile. MapLibre GL JS measures the line as 16383.5 units from end to end, whatever its length, #5616.)
         }
         const o = count * LINE_VERTEX;
         if (o + LINE_VERTEX > packed.byteLength) { const more = new ArrayBuffer(packed.byteLength * 2); new Uint8Array(more).set(new Uint8Array(packed)); packed = more; view = new DataView(packed); }
@@ -1573,7 +1577,7 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
     };
     /** Tessellates the line through the `n` points of (xs, ys), whose distance starts at `d0`, with the cap `capA` at its start and `capB` at its end. */
     const walk = (xs: ArrayLike<number>, ys: ArrayLike<number>, n: number, d0: number, capA?: string, capB?: string, hs?: ArrayLike<number>) => {
-        if (b.progress) { ringLength = 0; for (let i = 0; i < n - 1; i++) ringLength += hypot(xs[i + 1] - xs[i], ys[i + 1] - ys[i]) / 2; }
+        if (b.progress) { startAt = d0; ringLength = 0; for (let i = 0; i < n - 1; i++) ringLength += hypot(xs[i + 1] - xs[i], ys[i + 1] - ys[i]) / 2; }
         if (b.moved) lines.push(count);
         // As in MapLibre GL JS, the dashes of a polygon ring start with the length of its closing segment counted.
         last = -1; mid1 = mid2 = -1;
@@ -1680,7 +1684,7 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
             // (A line with heights is a GeoJSON line, whose tile is not cut into slices.)
             if (closed) { xs[n] = xs[1]; ys[n] = ys[1]; }
             if (b.slices && !closed && !b.progress && !heights) for (const s of slices(xs, ys, n, b.slices)) walk(s.xs, s.ys, s.xs.length, s.d0, s.cutA ? 'butt' : cap, s.cutB ? 'butt' : cap);
-            else walk(xs, ys, n, b.trail?.[f * 3] ?? 0, b.trail?.[f * 3 + 1] ? 'butt' : cap, b.trail?.[f * 3 + 2] ? 'butt' : cap, heights ? zs : undefined);
+            else walk(xs, ys, n, b.trail?.[f * 3] ?? b.ahead?.[f] ?? 0, b.trail?.[f * 3 + 1] ? 'butt' : cap, b.trail?.[f * 3 + 2] ? 'butt' : cap, heights ? zs : undefined);
         }
     }
     if (!used) return null;
