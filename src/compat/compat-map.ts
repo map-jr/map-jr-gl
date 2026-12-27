@@ -902,9 +902,11 @@ export class Map extends CoreMap {
         // As in MapLibre GL JS, a map takes the camera of each new style until something sets its camera: an option, a call, an
         // input or a style (#5536, #5551), also before the first style (#5552). A resize and a limit of the camera set none.
         if (this.forMapLibre) {
-            const tr = this.tr, start = Object.assign(new Transform(), tr);
+            const start = Object.assign(new Transform(), this.tr), tr = Object.assign(new Transform(), this.tr), image = this.atStart();
             start.set([0, 0], 0, 0, 0, 0);
-            if ((['lng', 'lat', 'zoom', 'bearing', 'pitch', 'roll'] as const).some(k => tr[k] !== start[k])) this.cameraChanged = true;
+            // (With a first view from the server, the camera is that of the image: only the options count.)
+            if (image) tr.set(o.center ?? [0, 0], o.zoom ?? 0, o.bearing ?? 0, o.pitch ?? 0, o.roll ?? 0);
+            if (image && o.bounds || (['lng', 'lat', 'zoom', 'bearing', 'pitch', 'roll'] as const).some(k => tr[k] !== start[k])) this.cameraChanged = true;
         }
         // (A movement of a call or of the user. `jumpTo` counts for itself.)
         let last = this.view();
@@ -912,8 +914,9 @@ export class Map extends CoreMap {
         this.on('style.load', () => {
             const s = this.rawStyle;
             if (this.forMapLibre && !this.cameraChanged && (s.center?.some(Number) || s.zoom || s.bearing || s.pitch || s.roll) && !this.isMoving()) {
-                this.jumpTo({center: s.center, zoom: s.zoom, bearing: s.bearing, pitch: s.pitch, roll: s.roll});
-                this.cameraChanged = true; // (the first style can have set this camera already)
+                // (The first style can have set this camera already, and a map with the image from the server shows it at its own zoom.)
+                if (!this.atStart()) this.jumpTo({center: s.center, zoom: s.zoom, bearing: s.bearing, pitch: s.pitch, roll: s.roll});
+                this.cameraChanged = true;
             }
         });
         // As in MapLibre GL JS, the element of getCanvasContainer() has `maplibregl-touch-drag-pan` while dragPan is

@@ -12606,6 +12606,8 @@ for (const entry of ['main API', 'maplibre-compat']) {
             inGlobe: {size: [500, 300], want: zoom, maxBounds, style: {...style, projection: {type: 'globe'}}},
             hash: {size: [1400, 700], want: 4, hash: '#4/20/10'}, none: {size: [1400, 700], want: zoom, bare: true},
             ...entry === 'main API' && {padding: {size: [1400, 700], want: zoom + more, padding: {left: 80, top: 40}}},
+            // (A `jumpTo` before the style keeps its center, and the map keeps the zoom of the image.)
+            ...entry === 'maplibre-compat' && {jumped: {size: [1400, 700], want: zoom + more, style: {...style, center, zoom}, own: true, jump: [1, 2]}},
         };
         for (const [name, c] of Object.entries(cases)) {
             const {html} = await renderFirstView({style: c.style ?? style, ...c.bounds ? {bounds: c.bounds} : {center, zoom: c.zoom ?? zoom}, width: 800, height: 400, viewPadding: c.padding, maxZoom: c.maxZoom, maxBounds: c.maxBounds});
@@ -12623,12 +12625,13 @@ for (const entry of ['main API', 'maplibre-compat']) {
                 const zoomNow = () => main ? map.state.get().view.zoom : map.getZoom(), bounds = () => main ? map.state.get().view.bounds + '' : map.getBounds().toArray() + '';
                 const until = async f => { for (let i = 0; i < 300 && !f(); i++) await new Promise(r => setTimeout(r, 100)); return !!f(); };
                 const start = zoomNow();
+                if (c.jump) map.jumpTo({center: c.jump});
                 if (!c.size) el.style.display = '';
                 if (c.then) { size(c.then); map.resize?.(); } // (The main API sees the new size in the next frame, long before the first image of the map.)
                 // (The image and the element are read in one task, while the image shows.)
                 const box = el.getBoundingClientRect(), r = el.querySelector('svg[data-map-jr-ssr] [fill="#123456"]')?.getBoundingClientRect(), image = !!el.querySelector('svg[data-map-jr-ssr]');
                 const loaded = await until(() => (main ? map.state.get().loaded : map.loaded()) && !el.querySelector('[data-map-jr-ssr]'));
-                const p = map.project(dot), o = {loaded, image, start, zoom: zoomNow(), off: r ? +Math.hypot(r.x + r.width / 2 - box.x - p.x, r.y + r.height / 2 - box.y - p.y).toFixed(1) : 0};
+                const p = map.project(dot), o = {loaded, image, start, zoom: zoomNow(), ...c.jump && {center: map.getCenter().toArray().map(v => +v.toFixed(2))}, off: r ? +Math.hypot(r.x + r.width / 2 - box.x - p.x, r.y + r.height / 2 - box.y - p.y).toFixed(1) : 0};
                 if (c.after) {
                     if (main) { map.update({...description, initialView: {...camera}}); await new Promise(r => setTimeout(r, 300)); o.updated = zoomNow(); }
                     const before = bounds();
@@ -12642,7 +12645,7 @@ for (const entry of ['main API', 'maplibre-compat']) {
         }
         const near = (a, b) => Math.abs(a - b) < 1e-6;
         check(`ssr with center and zoom (${entry}): the map starts at the view of the first view at each size of the element, and an update and a new size after the hand-off keep it (#5105, #5179, #5180)`,
-            Object.entries(cases).every(([k, c]) => out[k].loaded && (out[k].image || c.bare) && near(out[k].zoom, c.want) && (c.maxZoom || c.minZoom || c.hash || out[k].off <= 2)) && near(out.larger.start, zoom + more) && out.none.start === zoom
+            Object.entries(cases).every(([k, c]) => out[k].loaded && (out[k].image || c.bare) && near(out[k].zoom, c.want) && (c.maxZoom || c.minZoom || c.hash || c.jump || out[k].off <= 2) && (!c.jump || out[k].center + '' === c.jump + '')) && near(out.larger.start, zoom + more) && out.none.start === zoom
             && (entry !== 'main API' || near(out.larger.updated, zoom + more)) && out.larger.resized && near(out.larger.kept, zoom + more), JSON.stringify(out));
     } catch (e) { check(`ssr with center and zoom (${entry}): the test run was completed (#5105)`, false, String(e.message).split('\n')[0]); }
     await page.close();

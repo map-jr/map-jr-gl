@@ -733,7 +733,9 @@ export class Map {
         // the camera: with a zoom in the options and no center, the center is [0, 0], not that of the style.
         const sc = this.rawStyle;
         this.tr.proj = projectionOf(sc.projection?.type);
-        if (!this.cameraChanged && o.center === undefined && o.zoom === undefined && o.bearing === undefined && o.pitch === undefined && o.roll === undefined && !o.bounds) {
+        // (With a first view from the server, a part of the camera that no call set is that of the style, as the image shows it.)
+        const styles = !this.cameraChanged || !!this.kept;
+        if (styles && o.center === undefined && o.zoom === undefined && o.bearing === undefined && o.pitch === undefined && o.roll === undefined && !o.bounds) {
             this.tr.set(sc.center, sc.zoom, sc.bearing, sc.pitch, sc.roll as number | undefined);
             if (sc.center || sc.zoom !== undefined) this.fitStart(sc as MapOptions);
         }
@@ -746,7 +748,7 @@ export class Map {
         // poles: the camera of the options is set again now that the map knows its projection (as MapLibre waits for the
         // style before it constrains the camera).
         if ((this.tr.globe || !this.tr.proj.wraps) && !this.restarting && !o.bounds) {
-            const c = !this.cameraChanged && o.center === undefined && o.zoom === undefined && o.bearing === undefined && o.pitch === undefined && o.roll === undefined ? sc : o;
+            const c = styles && o.center === undefined && o.zoom === undefined && o.bearing === undefined && o.pitch === undefined && o.roll === undefined ? sc : o;
             if (c.center !== undefined || c.zoom !== undefined) {
                 this.tr.set(c.center ?? [0, 0], c.zoom ?? 0, c.bearing ?? 0, c.pitch ?? 0, c.roll as number | undefined ?? 0);
                 this.fitStart(c as MapOptions);
@@ -2177,12 +2179,14 @@ export class Map {
         return this;
     }
     /** The map still has the camera that it took from the first view from the server. */
-    private atStart() { const k = this.kept, tr = this.tr; return !!k && k[2] === tr.lng && k[3] === tr.lat && k[4] === tr.zoom; }
+    protected atStart() { const k = this.kept, tr = this.tr; return !!k && k[2] === tr.lng && k[3] === tr.lat && k[4] === tr.zoom; }
     /** Takes the camera of the start again, for a map that had the camera `k`. (An engine that has not started gets the camera when it starts.) */
     private startAgain(k: number[]) {
         const tr = this.tr;
         this.fitStart(this.keptFrom!);
+        const changed = this.cameraChanged; // (the map places itself here: this is no camera call)
         if (this.resolved && (k[2] !== tr.lng || k[3] !== tr.lat || k[4] !== tr.zoom)) this.jumpTo({center: [tr.lng, tr.lat], zoom: tr.zoom});
+        this.cameraChanged = changed;
     }
     /** The size of the map and the camera when the map took the camera of the first view from the server (#4744). */
     private kept?: number[];
