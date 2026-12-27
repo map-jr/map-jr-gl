@@ -10856,13 +10856,14 @@ if (!only || only === 'worker') {
 // A lost WebGL context: what the page does before the map starts again, and the trail of a live point, are in the new engine and in the state.
 for (const renderer of renderers) {
     const page = await browser.newPage({viewport: {width: 600, height: 400}});
-    // (The engine worker loses its context at the message 'lose'.)
-    await patchWorkersOn(page, `if (self.OffscreenCanvas) { const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { const gl = get.call(this, kind, ...rest); if (gl && /webgl/.test(kind)) self.addEventListener('message', e => { if (e.data === 'lose') gl.getExtension('WEBGL_lose_context').loseContext(); }); return gl; }; }`);
+    // (The engine worker loses its context at the message 'lose'. After 'slow' it does the same and answers a question half a second later, and at 'die' it ends with no event.)
+    await patchWorkersOn(page, `if (self.OffscreenCanvas) { const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { const gl = get.call(this, kind, ...rest); if (gl && /webgl/.test(kind)) self.addEventListener('message', e => { if (e.data === 'die') self.close(); if (e.data === 'slow') { const post = self.postMessage; self.postMessage = (m, ...rest) => { if (m?.type === 'result') setTimeout(() => post.call(self, m, ...rest), 500); else post.call(self, m, ...rest); }; } if (e.data === 'lose' || e.data === 'slow') gl.getExtension('WEBGL_lose_context').loseContext(); }); return gl; }; }`);
     try {
         await page.goto(origin + '/bench');
         if (renderer === 'worker' && !await workerRenders(page)) {
             skip('[worker] a move after the loss of the WebGL context reaches the state, onViewChange and the events (#5622)', noWorkerRender);
             skip('[worker] a live point keeps its trail when the map starts again after a lost WebGL context (#5610)', noWorkerRender);
+            skip('[worker] a wheel zoom and the live positions during a restart reach the new engine, also when the old worker answers late or not at all (#5610)', noWorkerRender);
         } else {
             await page.evaluate(async renderer => {
                 const lib = await import('/dist/map-jr-gl.js'), post = Worker.prototype.postMessage;
@@ -10874,7 +10875,7 @@ for (const renderer of renderers) {
                     const until = async f => { for (const end = Date.now() + 15000; !f() && Date.now() < end;) await new Promise(r => setTimeout(r, 20)); };
                     await until(() => map.state.get().idle);
                     return {map, until, end: () => { map.destroy(); el.remove(); }, fresh: () => el.querySelector('canvas') !== canvas,
-                        lose: () => renderer === 'worker' ? engine.postMessage('lose') : canvas.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()};
+                        lose: (how = 'lose') => renderer === 'worker' ? engine.postMessage(how) : canvas.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()};
                 };
             }, renderer);
             // `once`: the change comes directly after the loss. `told`: it comes when the map says that the context is lost. A map at rest fires nothing.
@@ -10899,37 +10900,54 @@ for (const renderer of renderers) {
             });
             check(`[${renderer}] a move after the loss of the WebGL context reaches the state, onViewChange and the events (#5622)`, Object.values(moved).every(v => v.ok), JSON.stringify(moved));
             // `red` counts the pixels of the trail: about 1,200 with it, and 0 without.
-            const trail = await page.evaluate(async () => {
-                const bus = lng => ({bus: {type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [lng, 0]}}});
+            moves.expect(page); // (the map whose worker ends moves to the main thread on purpose)
+            const trails = await page.evaluate(async renderer => {
+                const bus = lng => ({bus: {type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [lng, 0]}}}), out = {};
                 const spec = {initialView: {center: [0, 0], zoom: 4}, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
                     sources: {bus: {type: 'geojson', live: {glide: 0, trail: {positions: 20}}}}, layers: [{id: 'trail', type: 'line', source: 'bus', paint: {'line-color': '#f00', 'line-width': 6}}]};
-                const {map, until, end, fresh, lose} = await start({...spec, data: bus(-6)});
-                const red = async () => {
-                    let n = 0;
-                    for (const stop = performance.now() + 10000; n < 1000 && performance.now() < stop;) {
-                        const img = await map.toBlob().then(createImageBitmap, () => null);
-                        if (img) {
-                            const c = Object.assign(document.createElement('canvas'), {width: img.width, height: img.height}).getContext('2d');
-                            c.drawImage(img, 0, 0);
-                            const d = c.getImageData(0, 0, img.width, img.height).data;
-                            n = 0;
-                            for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] < 60) n++;
+                for (const how of renderer === 'worker' ? ['lose', 'slow', 'die'] : ['lose']) {
+                    const {map, until, end, fresh, lose} = await start({...spec, data: bus(-6)}), least = how === 'die' ? 300 : 1000;
+                    const red = async least => {
+                        let n = 0;
+                        for (const stop = performance.now() + 10000; n < least && performance.now() < stop;) {
+                            const img = await map.toBlob().then(createImageBitmap, () => null);
+                            if (img) {
+                                const c = Object.assign(document.createElement('canvas'), {width: img.width, height: img.height}).getContext('2d');
+                                c.drawImage(img, 0, 0);
+                                const d = c.getImageData(0, 0, img.width, img.height).data;
+                                n = 0;
+                                for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] < 60) n++;
+                            }
+                            if (n < least) await new Promise(r => setTimeout(r, 100));
                         }
-                        if (n < 1000) await new Promise(r => setTimeout(r, 100));
-                    }
-                    return n;
-                };
-                for (const lng of [-3, 0, 3]) map.update({...spec, data: bus(lng)});
-                const before = await red();
-                let restored = false;
-                map._map.on('webglcontextrestored', () => { restored = true; });
-                lose();
-                await until(() => restored);
-                const out = {before, after: await red(), fresh: fresh()};
-                end();
+                        return n;
+                    };
+                    for (const lng of [-3, 0, 3]) map.update({...spec, data: bus(lng)});
+                    const before = await red(1000), later = window.setTimeout;
+                    let restored = false;
+                    map._map.on('webglcontextrestored', () => { restored = true; });
+                    map._map.on('webglcontextlost', () => {
+                        window.setTimeout = later;
+                        if (how !== 'lose') setTimeout(() => {
+                            document.querySelector('canvas').dispatchEvent(new WheelEvent('wheel', {bubbles: true, cancelable: true, clientX: 200, clientY: 100, deltaY: -4.000244140625 * 60}));
+                            if (how === 'die') for (const lng of [0, -3]) map.update({...spec, data: bus(lng)});
+                        }, 100);
+                    });
+                    // (The map asks a worker each second whether it lives, and gives one up after ten questions: here a second is 50 ms until then.)
+                    if (how === 'die') { window.setTimeout = (f, ms, ...rest) => later(f, ms === 1000 ? 50 : ms, ...rest); await new Promise(r => later(r, 1100)); }
+                    lose(how);
+                    await until(() => restored && (how === 'lose' || map.state.get().view.zoom > 4.1));
+                    window.setTimeout = later;
+                    out[how] = {before, after: await red(least), zoom: +map.state.get().view.zoom.toFixed(2), restored, fresh: fresh()};
+                    end();
+                }
                 return out;
-            });
+            }, renderer);
+            const trail = trails.lose;
             check(`[${renderer}] a live point keeps its trail when the map starts again after a lost WebGL context (#5610)`, trail.fresh && trail.before > 1000 && Math.abs(trail.after - trail.before) < 100, JSON.stringify(trail));
+            // (A worker that ended takes its trail with it: the trail then starts with the positions of the restart.)
+            if (renderer === 'worker') check('[worker] a wheel zoom and the live positions during a restart reach the new engine, also when the old worker answers late or not at all (#5610)',
+                [trails.slow, trails.die].every(t => t.fresh && t.restored && t.zoom > 4.1) && trails.slow.after > 1000 && trails.die.after > 300, JSON.stringify(trails));
         }
     } catch (e) { check(`[${renderer}] what a page does after a lost WebGL context: the test run was completed`, false, String(e.message).split('\n')[0]); }
     await page.close();

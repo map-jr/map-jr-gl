@@ -41,19 +41,21 @@ async function restart(this: any, main?: boolean, quiet?: boolean, html?: boolea
     this.movingToMain = !!quiet;
     if (__DEV__) this.note('restart()', {main: !!main, quiet: !!quiet, renderer: this.renderer});
     this.watchTurn++;
-    // (The old engine still has the trails of the live points, also without its context. The new engine starts with them, #5610. One that hangs does not answer.)
-    const trails = this.ready && Object.values(this.livePoints).some((p: any) => p.trail) && await Promise.race([this.ask((ask: number) => ({type: 'live', source: '', data: 0, glide: 0, at: 0, ask})), new Promise(r => setTimeout(r, 1000))]).catch(() => {});
-    if (this.removed) return;
     // (A move for a custom layer keeps the queries that the old engine has not answered: the new engine answers them
     // when it has the style and the images, as MapLibre GL JS, which has no move, answers them; #1998.)
     // (After a lost context these are the queries since the loss: the map has rejected the ones before it.)
     const asked: any[] = [...this.pending.values()];
     try {
+        // (The old engine still has the trails of the live points, also without its context, and the new engine starts with them, #5610. A worker
+        // that `stalled` took away does not answer. The commands from now on wait for the new engine, and no other report of the old one counts.)
+        const workers = this.workers.splice(0);
+        let id: number;
+        const answer = this.ready && (workers[0] || this.renderer === 'main') && Object.values(this.livePoints).some((p: any) => p.trail) && this.ask((ask: number) => ({type: 'live', source: '', data: 0, glide: 0, at: 0, ask: id = ask})).catch(() => {});
+        for (const w of workers) { const hear = w.onmessage; w.onmessage = (e: MessageEvent) => { if (e.data.type === 'result' && e.data.id === id) hear.call(w, e); }; }
         // (An engine on the main thread does not end with a worker. It must stop: it can still have a context when
         // the restart is for an engine that reported no frame.)
-        if (this.ready) this.send({type: 'destroy'});
+        if (this.ready && !workers[0]) this.send({type: 'destroy'});
         this.observer?.disconnect();
-        for (const w of this.workers.splice(0)) w.terminate();
         this.tilePool?.release();
         this.tilePool = undefined; // (a `remove` during the start below must not give the same workers back again)
         const owed = this.turnPending(); // (before the numbers start again, #5078)
@@ -74,9 +76,12 @@ async function restart(this: any, main?: boolean, quiet?: boolean, html?: boolea
         this.canvas = fresh;
         // (The input listens again at once: a click while the new engine starts is not lost. The constructor binds it for the first start; #4721.)
         this.moveInput(owed);
+        const trails = answer && await Promise.race([answer, new Promise(r => setTimeout(r, 1000))]);
+        for (const w of workers) w.terminate();
+        if (this.removed) return;
         this.options = {...this.options, style: this.rawStyle, center: [tr.lng, tr.lat], zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, ...(main && {renderer: 'main' as const})};
         await this.start();
-        resend.call(this, trails?.live);
+        resend.call(this, trails && trails.live);
         // The engine got the style without what `restyle` adds: the number of each source (without it the page does not
         // accept the report that a source is loaded), the layers that the page has hidden, and the global state.
         this.restyle(true, false, undefined, true);
