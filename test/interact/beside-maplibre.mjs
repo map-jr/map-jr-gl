@@ -542,6 +542,74 @@ export default async function besideMapLibre({page, mode}) {
             same(r, r.maplibre.jumpTo === '1,2,0,0,0,0' && r.maplibre.setStyle === '30,20,3,30,40,0'), JSON.stringify(r));
     }
 
+    // #5605, #5606, #5619, #5625: which calls give the map a camera that a style then leaves alone.
+    {
+        const slow = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ccc'}}], center: [30, 20], zoom: 3, bearing: 30, pitch: 40};
+        await page.route('**/slow-camera-style.json', async route => { await new Promise(r => setTimeout(r, 400)); await route.fulfill({json: slow}); });
+        const r = await beside(page, mode, async ({ready, wait}) => {
+            const layers = [{id: 'bg', type: 'background', paint: {'background-color': '#ccc'}}], empty = {version: 8, sources: {}, layers};
+            const second = {...empty, center: [30, 20], zoom: 3, bearing: 30, pitch: 40}, none = {center: undefined, zoom: undefined, style: empty}, first = {...none, style: second};
+            const other = {...empty, layers: [{...layers[0], paint: {'background-color': '#cdc'}}], center: [30, 20], zoom: 3}, third = {...other, center: [50, 40], layers: [{...layers[0], paint: {'background-color': '#ddf'}}]};
+            const ease = m => m.easeTo({center: [1, 2], zoom: 1, duration: 400, essential: true}), whole = {diff: false};
+            const at = m => [m.getCenter().lng, m.getCenter().lat, m.getZoom(), m.getBearing(), m.getPitch(), m.getPadding().top].map(v => +v.toFixed(3) + 0).join();
+            // (Each case: the options, the calls before the first style, and the calls after `load`.)
+            const cases = {
+                easeFirst: [first, ease], flyFirst: [first, m => m.flyTo({center: [1, 2], zoom: 1, duration: 400, essential: true})],
+                easeSlow: [{...none, style: '/slow-camera-style.json'}, ease], easeSameSlow: [{...none, style: '/slow-camera-style.json'}, m => m.easeTo({center: [0, 0], zoom: 0, duration: 400, essential: true})],
+                easeAfter: [none, , m => { m.setStyle(second, whole); ease(m); }], easeBefore: [none, , m => { ease(m); m.setStyle(second, whole); }],
+                // (With the default `diff`, MapLibre GL JS changes a loaded style during the call. A key of a layer that it does not know makes it load the style as a whole.)
+                diffEase: [none, , m => { m.setStyle(other); ease(m); }], diffFly: [none, , m => { m.setStyle(other); m.flyTo({center: [1, 2], zoom: 1, duration: 400, essential: true}); }],
+                diffFit: [none, , m => { m.setStyle(other); m.fitBounds([[-10, -10], [10, 10]], {duration: 400, essential: true}); }], diffTwice: [none, , m => { m.setStyle(third); m.setStyle(other); ease(m); }],
+                wholeThenDiff: [none, , m => { m.setStyle(third, whole); m.setStyle(other); ease(m); }], noDiff: [none, , m => { m.setStyle({...other, layers: [{...layers[0], slot: 'x'}]}); ease(m); }],
+                easeStyleLess: [none, , async m => { m.setStyle({...empty}); ease(m); await wait(1000); m.jumpTo({center: [0, 0], zoom: 0}); m.setStyle(second, whole); }],
+                sameZoom: [first, m => m.jumpTo({zoom: 0})], sameZoomSlow: [{...none, style: '/slow-camera-style.json'}, m => m.jumpTo({zoom: 0})], sameCenter: [first, m => m.jumpTo({center: [0, 0]})],
+                fovFirst: [first, m => m.setVerticalFieldOfView(50)], fov: [none, , m => { m.setVerticalFieldOfView(50); m.setStyle(second, whole); }],
+                sameFov: [none, , m => { m.setVerticalFieldOfView(m.getVerticalFieldOfView()); m.setStyle(second, whole); }],
+                paddingTop: [first, m => m.setPadding({top: 0})], paddingLater: [none, , m => { m.setPadding({top: 0}); m.setStyle(second, whole); }],
+                paddingAll: [first, m => m.setPadding({top: 0, bottom: 0, left: 0, right: 0})],
+            };
+            const out = {};
+            for (const name in cases) {
+                const [options, early, later] = cases[name], m = await ready(options, early);
+                if (later) { let loads = 0; m.on('style.load', () => loads++); await later(m); for (let i = 0; i < 200 && !loads; i++) await wait(50); }
+                // (At rest: no movement for 300 ms.)
+                for (let i = 0, still = 0; i < 200 && still < 6; i++) { await wait(50); still = m.isMoving() ? 0 : still + 1; }
+                out[name] = at(m);
+            }
+            return out;
+        });
+        await page.unroute('**/slow-camera-style.json');
+        const agree = (...cases) => cases.every(([name, want]) => r.maplibre[name] === want && r.compat[name] === want), of = '30,20,3,30,40,0', page0 = '0,0,0,0,0,0', eased = '1,2,1,0,0,0';
+        const says = (...names) => JSON.stringify(names.map(n => [n, r.maplibre[n], r.compat[n]]));
+        check(`[${mode}] maplibre-compat: a style object ends an ease that starts after it in the same frame, and another ease keeps its camera, as in MapLibre GL JS (#5605)`,
+            agree(['easeFirst', of], ['flyFirst', of], ['easeSlow', eased], ['easeSameSlow', page0], ['easeAfter', of], ['easeBefore', eased], ['easeStyleLess', page0]), says('easeFirst', 'flyFirst', 'easeSlow', 'easeSameSlow', 'easeAfter', 'easeBefore', 'easeStyleLess'));
+        check(`[${mode}] maplibre-compat: an ease in the same task after setStyle() with the default diff keeps its camera, and a style that loads as a whole ends it, as in MapLibre GL JS (#5605)`,
+            agree(['diffEase', eased], ['diffFly', eased], ['diffTwice', eased], ['wholeThenDiff', '30,20,3,0,0,0'], ['noDiff', '30,20,3,0,0,0']) && r.maplibre.diffFit === r.compat.diffFit && r.compat.diffFit.startsWith('0,0,'), says('diffEase', 'diffFly', 'diffFit', 'diffTwice', 'wholeThenDiff', 'noDiff'));
+        // (MapLibre GL JS throws for `padding: null`.)
+        const nothing = await page.evaluate(async ([renderer, of]) => {
+            const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js'), out = [], wait = ms => new Promise(r => setTimeout(r, ms));
+            for (const call of ['easeTo', 'flyTo']) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
+                const layers = [{id: 'bg', type: 'background', paint: {'background-color': '#ccc'}}], m = new Map({container: el, renderer, attributionControl: false, style: {version: 8, sources: {}, layers}});
+                await m.once('load');
+                m[call]({padding: null, duration: 400, essential: true});
+                await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); // (a frame of the ease)
+                for (let i = 0; i < 200 && m.isMoving(); i++) await wait(50);
+                const loaded = m.once('style.load');
+                m.setStyle({version: 8, sources: {}, layers, ...of}, {diff: false});
+                await loaded; await wait(100);
+                out.push([m.getCenter().lng, m.getCenter().lat, m.getZoom()].map(v => +v.toFixed(3) + 0).join());
+                m.remove(); el.remove();
+            }
+            return out;
+        }, [mode, {center: [30, 20], zoom: 3}]);
+        check(`[${mode}] maplibre-compat: easeTo() and flyTo() with padding: null leave the camera to the next style (#5605)`, nothing.every(v => v === '30,20,3'), JSON.stringify(nothing));
+        check(`[${mode}] maplibre-compat: a jumpTo() that changes nothing before the first style leaves the camera to the style, as in MapLibre GL JS (#5606)`,
+            agree(['sameZoom', of], ['sameZoomSlow', of], ['sameCenter', of]), says('sameZoom', 'sameZoomSlow', 'sameCenter'));
+        check(`[${mode}] maplibre-compat: setVerticalFieldOfView() counts as a camera of the page, as in MapLibre GL JS (#5619)`, agree(['fovFirst', page0], ['fov', page0], ['sameFov', of]), says('fovFirst', 'fov', 'sameFov'));
+        check(`[${mode}] maplibre-compat: setPadding() with one side counts as a camera of the page, as in MapLibre GL JS (#5625)`, agree(['paddingTop', page0], ['paddingLater', page0], ['paddingAll', of]), says('paddingTop', 'paddingLater', 'paddingAll'));
+    }
+
     // #5580: the scale takes the height of the style sheet of MapLibre GL JS also when that loads while the map rests.
     {
         const r = await beside(page, mode, async ({L, ready, wait}) => {

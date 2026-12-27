@@ -196,6 +196,10 @@ export class Point {
     }
     _round() { return this.set(Math.round(this.x), Math.round(this.y)); }
 }
+/** Whether MapLibre GL JS loads `next` as a whole also with `diff`: it cannot change a key of a layer that it does not know, nor `centerAltitude`. */
+const noDiff = (previous: any, next: any) => next.centerAltitude !== undefined || !!next.layers?.some((l: any) =>
+    Object.keys(l ?? {}).some(k => !/^(id|type|source(-layer)?|metadata|m(in|ax)zoom|filter|layout|paint)$/.test(k)) && previous.layers?.some((p: any) => p.id === l.id && p.type === l.type && p.source === l.source && p['source-layer'] === l['source-layer']));
+
 export class Map extends CoreMap {
     // (`declare`: a field with no value at the start is not in the built file. One that the core can set while its constructor runs has no
     // `declare`, because the field then starts again without that value.)
@@ -497,7 +501,7 @@ export class Map extends CoreMap {
     setVerticalFieldOfView(fov: number, eventData?: EventData) {
         if (!Number.isFinite(fov)) { console.warn(`[map-jr-gl] E1709 setVerticalFieldOfView(${fov}): the field of view is not a number. Pass degrees from 0.1 to 150.`); return this; }
         const r = Math.min(150, Math.max(0.1, fov)) * Math.PI / 180;
-        if (r !== this.tr.fov) { this.post({type: 'jump', fov: this.tr.fov = r}); for (const t of ['movestart', 'move', 'moveend']) this.fire(t, {...eventData}); }
+        if (r !== this.tr.fov) { if (this.forMapLibre) this.cameraChanged = true; this.post({type: 'jump', fov: this.tr.fov = r}); for (const t of ['movestart', 'move', 'moveend']) this.fire(t, {...eventData}); }
         return this;
     }
     /** Returns the vertical field of view of the camera in degrees (36.87 by default). */
@@ -870,15 +874,17 @@ export class Map extends CoreMap {
         }
         // (A movement of a call or of the user. `jumpTo` counts for itself.)
         let last = this.view();
-        this.on('move', () => { if (!this.cameraChanged && this.forMapLibre && last !== (last = this.view()) && this.ofMovement && this.isMoving()) this.cameraChanged = true; });
+        this.on('move', () => { if (!this.cameraChanged && !this.yields && this.forMapLibre && last !== (last = this.view()) && this.ofMovement && this.isMoving()) this.cameraChanged = true; });
         this.on('style.load', () => {
             const s = this.rawStyle;
-            if (this.forMapLibre && !this.cameraChanged && (s.center?.some(Number) || s.zoom || s.bearing || s.pitch || s.roll) && !this.isMoving()) {
+            if (this.forMapLibre && !this.cameraChanged && (s.center?.some(Number) || s.zoom || s.bearing || s.pitch || s.roll) && (!this.isMoving() || this.yields)) {
                 // (The first style can have set this camera already, and a map with the image from the server shows it at its own zoom.)
                 if (!this.atStart()) this.jumpTo({center: s.center, zoom: s.zoom, bearing: s.bearing, pitch: s.pitch, roll: s.roll});
                 this.cameraChanged = true;
             }
+            this.yields = this.anew = false;
         });
+        this.styleGiven(o.style);
         // As in MapLibre GL JS, the element of getCanvasContainer() has `maplibregl-touch-drag-pan` while dragPan is
         // enabled and `maplibregl-touch-zoom-rotate` while touchZoomRotate is enabled. Wrappers read them; the library does not.
         for (const [handler, name] of [[this.dragPan, 'touch-drag-pan'], [this.touchZoomRotate, 'touch-zoom-rotate']] as const) {
@@ -1188,6 +1194,7 @@ export class Map extends CoreMap {
     setStyle(style: unknown, options: StyleSwapOptions = {}) {
         this.applyState(options.globalState ?? this.initialState);
         this.styleUrl = typeof style === 'string' ? style : null;
+        this.styleGiven(style, options.diff === false);
         // (Development build) As in MapLibre GL JS, `validate` of this call wins over the option `validateStyle` of `new Map()` (#1748).
         if (__DEV__) this.noValidate = options.validate === undefined ? this.noValidateMap : !options.validate;
         this.unsupported('The option localIdeographFontFamily of setStyle', options.localIdeographFontFamily === undefined || options.localIdeographFontFamily === 'sans-serif');
@@ -1209,6 +1216,7 @@ export class Map extends CoreMap {
             // (Before the first style, there is nothing to keep. A restyle of the main API, for a map with `plugins`,
             // replaces the whole sky and the whole light, as its fields `sky` and `light` do.)
             if (!previous || (options as {wholeSky?: boolean}).wholeSky) return next;
+            if (typeof style !== 'string' && noDiff(previous, next)) this.styleGiven(style, true);
             if (next.sky) next = {...next, sky: this.drawnSky(sky, next.sky)};
             else if (sky) this.removedSky(sky);
             if (light) {
@@ -1275,8 +1283,9 @@ export class Map extends CoreMap {
         if (!this.gesturing?.()) this.halt(); else this.endEase();
         const own = !!this.cameraUpdate && !this.onMain && !this.correcting;
         this.camera(eventData, () => { const to = this.snapped(this.padded(o)); return super.jumpTo(own ? this.corrected(to) : to); });
-        // (A call that changes nothing does not count, nor does one that names no part of the camera.)
-        if (this.forMapLibre && (o.center ?? o.zoom ?? o.bearing ?? o.pitch ?? o.roll ?? o.padding) != null && view !== this.view()) this.cameraChanged = true;
+        // (A call that changes nothing does not count, nor does one that names no part of the camera. As in MapLibre GL JS, a padding that leaves out a side counts, #5625.)
+        const {padding} = o, some = !!padding && typeof padding === 'object' && (['top', 'right', 'bottom', 'left'] as const).some(side => padding[side] === undefined);
+        if (this.forMapLibre && (some || (o.center ?? o.zoom ?? o.bearing ?? o.pitch ?? o.roll ?? padding) != null && view !== this.view())) this.cameraChanged = true;
         const now = this.hushedAt = pose(this.tr), axes = ['zoom', 'rotate', 'pitch', 'roll'].filter((_, i) => was[i + 2] !== now[i + 2]);
         // (A later report compares its camera with the camera of the jump, which the page has.)
         this.hushed = this.jumped; this.seen = undefined;
@@ -1382,8 +1391,9 @@ export class Map extends CoreMap {
      * Sets how long the next ease waits for its tiles from `preload` of the outer call (#4114), before `interrupting` ends a
      * running move: a move that ends a running move or a gesture does not wait.
      */
-    private preloading({preload}: PreloadOption, call: string) {
+    private preloading({preload, padding}: PreloadOption & {padding?: unknown}, call: string) {
         if (this.nested) return;
+        this.nullPadding = padding === null;
         // E14114: `preload` of a camera method of the compat entry is not a number of milliseconds of 0 or more, `true` or `false`. The camera does not wait.
         if (__DEV__ && preload !== undefined && typeof preload !== 'boolean' && !(typeof preload === 'number' && preload >= 0)) console.warn(`[map-jr-gl] E14114 ${call}(): "preload" is ${JSON.stringify(preload)}, which is not a number of milliseconds of 0 or more, true or false, so the camera does not wait for the tiles. Write for example preload: 1000, or preload: true for up to 1000 ms.`);
         this.preloadMs = this.isMoving() || this.gesturing?.() ? undefined : preload === true ? 1000 : typeof preload === 'number' && preload > 0 ? preload : undefined;
@@ -1410,7 +1420,30 @@ export class Map extends CoreMap {
         this.halt();
         return f();
     }
-    protected override easeStarted(c: Extract<Command, {type: 'ease'}>) { this.startAxes(c, on => { if (!this.gesturing?.()) this.begin(on); else this.beginDuringDrag(on); }); }
+    protected override easeStarted(c: Extract<Command, {type: 'ease'}>) {
+        this.yields = this.forMapLibre && this.fresh && !this.nullPadding && !this.atStart();
+        if (this.forMapLibre && !this.yields && !this.nullPadding) requestAnimationFrame(() => { if (this.isMoving() && !this.yields) this.cameraChanged = true; });
+        this.startAxes(c, on => { if (!this.gesturing?.()) this.begin(on); else this.beginDuringDrag(on); });
+    }
+    /** The last ease has `padding: null`, which throws in MapLibre GL JS: it counts as a camera of the page only when it moves the map. */
+    declare private nullPadding?: boolean;
+    /**
+     * MapLibre GL JS loads a style object in the next frame, before the first frame of an ease that starts after it: the camera
+     * of the style then ends that ease. Any other ease counts as a camera of the page from its first frame (#5605). A `setStyle`
+     * with `diff` on a loaded style changes the style during the call there, so an ease after it keeps its camera.
+     */
+    private styleGiven(style: unknown, whole?: boolean) {
+        if (this.yields) this.cameraChanged = true; // (no style came for that ease)
+        this.yields = false;
+        this.anew = whole || this.anew || !this.rawStyle;
+        if (this.fresh = this.anew && !!style && typeof style === 'object') requestAnimationFrame(() => { if (this.fresh) this.fresh = this.anew = false; });
+    }
+    /** True while a style loads as a whole, where MapLibre GL JS has no loaded style to change with `diff`. */
+    declare private anew?: boolean;
+    /** True in the frame in which the map got a style object that loads as a whole. */
+    declare private fresh?: boolean;
+    /** True while an ease of that frame waits for the camera of the style. */
+    declare private yields?: boolean;
     /**
      * Starts the movement of an animation with `begin`, which fires `movestart`, and fires `zoomstart`, `rotatestart`, `pitchstart` and
      * `rollstart` for the axes that it changes in the same call, as MapLibre GL JS does (#2474). `isZooming()` and the others are
