@@ -981,8 +981,21 @@ export function svgParts(s: SVGScene): SVGParts {
                 if (l.curve) {
                     // Text along a line: one position and rotation per character, which SVG text supports directly.
                     // A CJK glyph of a glyph file moves down by its `drops` in its own frame, as in a horizontal line (#3768).
-                    const c = l.curve, g = l.ground, line = joined(shaped), chars = line.chars, gs = rich(line), d = (i: number) => (line.drops?.[i] ?? 0) * k * (gs?.[i].scale ?? 1),
+                    let c = l.curve, g = l.ground;
+                    const line = joined(shaped), chars = line.chars, gs = rich(line), d = (i: number) => (line.drops?.[i] ?? 0) * k * (gs?.[i].scale ?? 1),
                         at = (j: number) => chars.map((_, i) => (j ? Y : X)(c[i * 3 + j] + (j ? l.y + d(i) * Math.cos(c[i * 3 + 2]) : l.x - d(i) * Math.sin(c[i * 3 + 2])))).join(' ');
+                    // `text-rotate` turns each glyph about the middle of its advance, 17/24 em above the middle of the line, as the map does (`textQuads`; #5557).
+                    if (src.rotate) {
+                        const rc = Math.cos(src.rotate), rs = Math.sin(src.rotate), b = -(17 + BASELINE * EM) * k;
+                        c = [...c]; g &&= [...g];
+                        for (let i = 0, j = 0; i < chars.length; i++, j += 3) {
+                            const along = g ? g[j] : 1, x = Math.cos(c[j + 2]) * along, y = Math.sin(c[j + 2]) * along, px = g ? g[j + 1] : -y, py = g ? g[j + 2] : x;
+                            const a = line.advances[i] * k / 2, u = a - rc * a + rs * b, v = b - rs * a - rc * b, ax = x * rc + px * rs, ay = y * rc + py * rs;
+                            if (!along) continue;
+                            c[j] += x * u + px * v; c[j + 1] += y * u + py * v; c[j + 2] = Math.atan2(ay, ax);
+                            if (g) { g[j] = Math.hypot(ax, ay); g[j + 1] = px * rc - x * rs; g[j + 2] = py * rc - y * rs; }
+                        }
+                    }
                     // On the ground of a tilted map each glyph has its own frame on the screen (`Placed.ground`), as the map draws it.
                     // (A glyph behind the horizon of the globe has the scale 0 and is not drawn.)
                     // On the globe the ground also has a second order at each glyph (`Placed.second`), which the map adds at each
@@ -1003,9 +1016,9 @@ export function svgParts(s: SVGScene): SVGParts {
                     else body.push(`<text text-anchor="start" xml:space="preserve" x="${at(0)}" y="${at(1)}"${framed('')} rotate="${chars.map((_, i) => num(c[i * 3 + 2] * 180 / Math.PI)).join(' ')}" ${common}>${sections(line, true)}</text>`);
                     soften();
                     // An image inside the text has the place and the angle of its glyph on the line, one unit after its place and
-                    // centered on the middle of the line, as the map draws it (see `iconQuads`; #3963).
+                    // centered on the middle of the line, as the map draws it (see `iconQuads`; #3963), which does not turn it by `text-rotate`.
                     if (shaped.images) chars.forEach((ch, i) => {
-                        const name = shaped.images![ch.charCodeAt(0) - 0xE100] ?? '', d = s.images?.get(name), r = s.sprite?.icons[name], along = g ? g[i * 3] : 1;
+                        const c = l.curve!, g = l.ground, name = shaped.images![ch.charCodeAt(0) - 0xE100] ?? '', d = s.images?.get(name), r = s.sprite?.icons[name], along = g ? g[i * 3] : 1;
                         if (!(d || r) || !along) return;
                         const a = c[i * 3 + 2], ax = Math.cos(a) * along, ay = Math.sin(a) * along, px = g ? g[i * 3 + 1] : -ay, py = g ? g[i * 3 + 2] : ax;
                         const w = line.advances[i] * k, h = d ? w * d.height / d.width : w * r!.height / r!.width, gl = line.glyphs?.[i];
