@@ -63,6 +63,15 @@ test('each row of a text on the ground has the perspective of its own place (#55
     }
 });
 
+test('text in a column reaches along the line as far as its upright digits with text-letter-spacing need (#5676)', () => {
+    // (Many points, so that the stretch of the line does not end at the ends of the line. At a bearing of 90 the line goes down the screen, and the text is a column.)
+    const ends = Array.from({length: 201}, (_, i) => i / 200);
+    for (const spacing of [0, 0.5, 1]) for (const anchor of ['center', 'left']) {
+        const p = place('国道123456789号', {'text-letter-spacing': spacing, 'text-anchor': anchor, 'text-size': 10, 'text-pitch-alignment': 'viewport'}, 90, 0, ends);
+        assert.ok(p?.curve, `text-letter-spacing ${spacing}, text-anchor ${anchor}`);
+    }
+});
+
 test('the work for text that faces the screen does not grow with the line times its anchors', () => {
     // (A line of 20,000 points from west to east and back up, 8 times across the tile.)
     const POINTS = 20000, ring = Array.from({length: POINTS}, (_, i) => { const t = i / POINTS * 8, r = Math.floor(t); return at(0.05 + 0.9 * (r % 2 ? 1 - t + r : t - r), 0.3 + 0.05 * r); });

@@ -1804,8 +1804,8 @@ function followLine(
     const sphere = tr.globeness > 0 && !tr.globe!.stretch;
     // (Text that faces the screen has the whole line: here it takes the stretch that it can reach. That is half of the text on
     // each side of the anchor, or all of it with `text-anchor` left or right, a glyph that stands upright in a column being an
-    // em long; then `text-offset` along the line, the bends of a line that `text-offset` moves, and an em to spare. In pixels.)
-    const cut = l.spot && stretchOf(tr, it.id, l, ((UPRIGHT.test(l.text!) ? Math.max(sh.width, EM * l.text!.length) : sh.width) * (side(l.anchor, 1, false) ? 1 : .5) + EM * (1 + Math.abs(l.offset[0]) + 4 * Math.abs(l.offset[1]))) * s);
+    // em long, and `text-letter-spacing`; then `text-offset` along the line, the bends of a line that `text-offset` moves, and an em to spare. In pixels.)
+    const cut = l.spot && stretchOf(tr, it.id, l, ((UPRIGHT.test(l.text!) ? Math.max(sh.width, EM * l.text!.length * (1 + Math.max(0, l.spacing))) : sh.width) * (side(l.anchor, 1, false) ? 1 : .5) + EM * (1 + Math.abs(l.offset[0]) + 4 * Math.abs(l.offset[1]))) * s);
     const of = cut ? {path: cut[0], pathIndex: cut[1]} as LabelSrc : l;
     const [path, pathIndex] = sphere ? tr.globe!.globePath(of, it.id.z) : [of.path!, of.pathIndex!], n = path.length / 2;
     // On the globe the ground has the scale of the sphere at the anchor (MapLibre GL JS's `getPitchedTextCorrection`):
