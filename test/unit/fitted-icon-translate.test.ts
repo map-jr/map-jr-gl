@@ -15,12 +15,12 @@ const center: [number, number] = [(tx + 0.5) / n * 360 - 180, Math.atan(Math.sin
 const list = {'text-variable-anchor': ['left'], 'text-radial-offset': 1};
 
 /** The label with a fitted icon at the center of the map, and the center of its icon and of the box of the icon from the center of its text. */
-function place(layout: Record<string, unknown>, paint: Record<string, unknown> = {}, pitch = 0) {
+function place(layout: Record<string, unknown>, paint: Record<string, unknown> = {}, pitch = 0, bearing = 0, look = center) {
     const layer = compileLayer({id: 's', type: 'symbol', source: 'g', layout: {'text-field': 'Main Street', 'icon-image': 'a', 'icon-text-fit': 'both', ...layout}, paint} as any)!;
     const data = sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: 'symbol-placement' in layout ? {type: 'LineString', coordinates: [-0.008, 0.008].map(d => [center[0] + d, center[1]])} : {type: 'Point', coordinates: center}} as any), z, tx, ty);
     const tr = new Transform();
     tr.width = 800; tr.height = 600;
-    tr.set(center, z, 0, pitch);
+    tr.set(look, z, bearing, pitch);
     const [p] = placeLabels(tr, renderItems(tr, [id], () => ({labels: buildTile(data, z, [layer], false).labels})), [layer], new EstimateShaper(), new CollisionGrid(),
         () => ({x: 0, y: 0, width: 20, height: 20, pixelRatio: 1}) as any);
     assert.ok(p?.icon && p.iconBox, 'the label is placed with its icon');
@@ -87,6 +87,65 @@ test('a fitted icon that icon-translate moved has the size of its translated anc
     }
 });
 
+test('on a tilted map, text-translate does not change the size of a fitted icon, nor of its box (#5660)', () => {
+    const paint = {'text-translate': [20, -200]}, upright = {'symbol-placement': 'line-center', 'text-rotation-alignment': 'viewport'};
+    for (const layout of [{'text-anchor': 'left'}, list, {'text-anchor': 'left', 'icon-text-fit-padding': [4, 8, 4, 8]}, {'text-anchor': 'left', 'icon-offset': [0, 10]}, {...list, 'icon-offset': [0, 10]}, {...upright, 'text-anchor': 'left'}]) {
+        const what = JSON.stringify(layout), {p: still} = place(layout, {}, 60), {p, x, y} = place(layout, paint, 60), size = (b: any) => [b[2] - b[0], b[3] - b[1]];
+        near(p.icon!.w, still.icon!.w, `${what}: the width`); near(p.icon!.h, still.icon!.h, `${what}: the height`);
+        size(p.iconBox).forEach((v, i) => near(v, size(still.iconBox)[i], `${what}: the box, ${'xy'[i]}`));
+        if (!('text-variable-anchor' in layout)) { near(p.icon!.x, still.icon!.x, `${what}: the icon, x`); near(p.icon!.y, still.icon!.y, `${what}: the icon, y`); }
+        else if (!('icon-offset' in layout)) { near(x, 0, 'the icon from the text, x'); near(y, 0, 'the icon from the text, y'); }
+    }
+});
+
+test('on a tilted map, text-translate moves the text of a layer with icon-offset as in another layer (#5661)', () => {
+    const paint = {'text-translate': [40, -200]};
+    for (const layout of [{'text-anchor': 'center'}, {'text-anchor': 'center', 'text-pitch-alignment': 'map'}, list, {...list, 'text-pitch-alignment': 'map'}]) {
+        const {p} = place({...layout, 'icon-offset': [0, 10]}, paint, 60), {p: plain} = place(layout, paint, 60);
+        assert.ok(p.ay - plain.y > 50, `the text moves up: ${p.ay - plain.y}`);
+        near(p.x, plain.x, `${JSON.stringify(layout)}: the text, x`); near(p.y, plain.y, `${JSON.stringify(layout)}: the text, y`);
+    }
+});
+
+test('on a tilted map, an icon on a line that icon-translate moves has the size of its translated anchor (#5664)', () => {
+    const paint = {'icon-translate': [40, -200]}, line = {'symbol-placement': 'line-center', 'icon-text-fit': 'none'};
+    for (const layout of [line, {...line, 'text-field': ''}, {...line, 'icon-rotation-alignment': 'viewport'}]) {
+        const what = JSON.stringify(layout), {p: still} = place({...layout, 'icon-pitch-alignment': 'viewport'}, {}, 60), {tr, p} = place({...layout, 'icon-pitch-alignment': 'viewport'}, paint, 60), icon = p.icon!;
+        const k = perspective(tr, icon.depth!) / perspective(tr, p.depth), size = (b: any) => b[2] - b[0];
+        assert.ok(k < 0.97, `${what}: the translated anchor is farther away: ${k}`);
+        assert.ok(Math.abs(icon.w / still.icon!.w - k) < 1e-6 && Math.abs(icon.h / still.icon!.h - k) < 1e-6, `${what}: the size: ${icon.w}, expected ${still.icon!.w * k}`);
+        near(size(p.iconBox), size(still.iconBox) * k, `${what}: the width of the box`);
+    }
+});
+
+test('on a tilted map, upright text on a line that text-translate moves has the size of its translated anchor (#5664)', () => {
+    for (const layout of [{'text-anchor': 'left'}, list]) {
+        const upright = {...layout, 'symbol-placement': 'line-center', 'text-rotation-alignment': 'viewport'}, paint = {'text-translate': [40, -200]}, {p} = place(upright, paint, 60), {p: point} = place(layout, paint, 60);
+        assert.ok(p.size < place(upright, {}, 60).p.size * 0.97, `the text is smaller: ${p.size}`);
+        near(p.size, point.size, 'the size, as at a point'); near(p.x, point.x, 'the text, x'); near(p.y, point.y, 'the text, y');
+    }
+});
+
+test('a label that a translate moves stays at its place while the camera moves (#5662)', () => {
+    const paint = {'text-translate': [40, 60], 'icon-translate': [20, -200]}, line = {'symbol-placement': 'line-center'}, now = (anchor: string) => [[paint['text-translate'], anchor], [paint['icon-translate'], anchor]];
+    for (const anchor of ['map', 'viewport']) for (const layout of [{'text-anchor': 'left'}, list, {'text-anchor': 'left', 'icon-text-fit': 'none'}, line, {...line, 'icon-text-fit': 'none'}]) for (const [bearing, pitch] of [[0, 50], [20, 60]]) {
+        const what = `${anchor}, ${JSON.stringify(layout)}, bearing ${bearing}, pitch ${pitch}`, moving = {...paint, 'text-translate-anchor': anchor, 'icon-translate-anchor': anchor};
+        const {p} = place(layout, moving, 60), {tr, p: next} = place(layout, moving, pitch, bearing), d = {...p, icon: {...p.icon!}}, [ax, ay, depth] = tr.projectTile(id, p.src.x, p.src.y);
+        moveLabel(tr, p, d, ax, ay, depth, -bearing * Math.PI / 180, false, now(anchor));
+        for (const k of ['x', 'y'] as const) { near(d[k], next[k], `${what}: the text, ${k}`); near(d.icon[k], next.icon![k], `${what}: the icon, ${k}`); }
+    }
+});
+
+test('a translate that is set on a tilted map gives the label the size of its translated anchor before the next placement (#5662)', () => {
+    const paint = {'text-translate': [40, 60], 'icon-translate': [20, -200]}, ground = {...list, 'text-pitch-alignment': 'map'};
+    for (const layout of [{'text-anchor': 'left'}, list, {'symbol-placement': 'line-center'}, {'text-anchor': 'left', 'icon-text-fit': 'none'}, ground]) {
+        const what = JSON.stringify(layout), {p, tr} = place(layout, {}, 60), {p: next} = place(layout, paint, 60), d = {...p, icon: {...p.icon!}};
+        moveLabel(tr, p, d, p.ax, p.ay, p.depth, 0, false, [[paint['text-translate'], 'map'], [paint['icon-translate'], 'map']]);
+        near(d.icon.w, next.icon!.w, `${what}: the width of the icon`);
+        if (layout !== ground) { near(d.icon.x, next.icon!.x, `${what}: the icon, x`); near(d.icon.y, next.icon!.y, `${what}: the icon, y`); near(d.icon.h, next.icon!.h, `${what}: the height of the icon`); near(d.size, next.size, `${what}: the size of the text`); }
+    }
+});
+
 for (const pitch of [0, 60]) test(`at pitch ${pitch}, the same label in two layers has the *-translate of each layer (#5585, #5638)`, () => {
     const fit = {'icon-image': 'a', 'icon-text-fit': 'both'}, line = {'symbol-placement': 'line-center'}, upright = {...line, 'text-rotation-alignment': 'viewport'};
     for (const layout of [{}, fit, {...fit, ...list}, line, {...line, ...fit}, {...upright, ...fit, ...list}, {'icon-image': 'a', 'icon-offset': [0, 20]}]) {
@@ -124,4 +183,39 @@ test('around upright text on a line, a fitted icon that turns with the line stay
 for (const [angle, expected] of [[plain.angle, 0], [at({}, {}, 30).angle, -Math.PI / 6], [at({'icon-pitch-alignment': 'viewport'}, {}, 30).angle, 0]]) assert.ok(Math.abs(angle - expected) < 1e-6, `the angle: ${angle}, expected ${expected}`);
     const up = at({'icon-rotation-alignment': 'viewport'});
     near(up.x, up.text, 'an upright icon is around its text');
+});
+
+test('in a layer with icon-offset, the shift to an anchor of a list has the perspective ratio while the camera moves', () => {
+    // (The label is away from the center of the map, where the ratio of its anchor changes with the pitch.)
+    const away: [number, number] = [center[0] - 0.008, center[1] - 0.008], layout = {'text-variable-anchor': ['left'], 'text-radial-offset': 8, 'icon-offset': [0, 10]};
+    for (const extra of [{'icon-text-fit': 'none'}, {'icon-text-fit': 'both'}, {'text-pitch-alignment': 'map', 'text-rotation-alignment': 'map'}]) {
+        const what = JSON.stringify(extra), {tr, p} = place({...layout, ...extra}, {}, 30, 0, away), d = {...p, icon: {...p.icon!}};
+        const {p: next} = place({...layout, ...extra}, {}, 60, 0, away);
+        tr.set(away, z, 0, 60);
+        const [ax, ay, depth] = tr.projectTile(id, p.src.x, p.src.y);
+        assert.ok(Math.abs(next.x - next.ax - (p.x - p.ax)) > 3, `${what}: the shift changes with the pitch`);
+        moveLabel(tr, p, d, ax, ay, depth, 0, false, []);
+        near(d.x, next.x, `${what}: the text, x`); near(d.y, next.y, `${what}: the text, y`);
+        near(d.icon.x, next.icon!.x, `${what}: the icon, x`); near(d.icon.y, next.icon!.y, `${what}: the icon, y`);
+    }
+});
+
+test('a symbol whose translated anchor is behind the camera is not placed or drawn', () => {
+    // (At pitch 70, an anchor north of the center moved 800 pixels toward the bottom of the map is behind the camera.)
+    const look: [number, number] = [center[0], center[1] + 0.006], far = [0, 800], still = [0, 0];
+    const line = {'symbol-placement': 'line-center', 'text-anchor': 'left', 'text-pitch-alignment': 'viewport', 'text-rotation-alignment': 'map'};
+    for (const layout of [line, {...line, 'text-rotation-alignment': 'viewport'}, {'text-anchor': 'left'}]) {
+        const what = JSON.stringify(layout), {p} = place(layout, {}, 70, 0, look);
+        for (const paint of [{'text-translate': far}, {'icon-translate': far}, {'text-translate': far, 'icon-translate': far}]) assert.throws(() => place(layout, paint, 70, 0, look), /the label is placed/, `${what} ${Object.keys(paint)}`);
+        const tr = new Transform();
+        tr.width = 800; tr.height = 600;
+        tr.set(look, z, 0, 70);
+        const [ax, ay, depth] = tr.projectTile(id, p.src.x, p.src.y), d = {...p, icon: {...p.icon!}};
+        moveLabel(tr, p, d, ax, ay, depth, 0, false, [[far, 'map'], [still, 'map']]);
+        assert.equal(d.size, 0, `${what}: the text`);
+        moveLabel(tr, p, d, ax, ay, depth, 0, false, [[still, 'map'], [far, 'map']]);
+        assert.ok(d.size > 0 && d.icon.w === 0 && d.icon.h === 0, `${what}: the icon`);
+        moveLabel(tr, p, d, ax, ay, depth, 0, false, [[still, 'map'], [still, 'map']]);
+        assert.ok(d.size > 0 && d.icon.w > 0, `${what}: back in front of the camera`);
+    }
 });
