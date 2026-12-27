@@ -87,6 +87,17 @@ test('line-offset: a query finds the first corner of a polygon ring where it is 
     assert.deepEqual([found(-200, 1000, 1000), found(200, 1000, 1200), found(200, 1000, 1000)], [0, 0, 0]);
 });
 
+test('a line-gradient does not change the distances of the dashes along the line, with and without an offset (#5616)', () => {
+    // (The piece of the tile is the part from 0.25 to 0.5 of the line. MapLibre GL JS measures it as 4096 units, whatever its length.)
+    const line = tile(2, angle(90)), gradient = ['interpolate', ['linear'], ['line-progress'], 0, '#f00', 1, '#00f'];
+    line.road.features[0].properties = {mapbox_clip_start: 0.25, mapbox_clip_end: 0.5};
+    for (const paint of [{'line-dasharray': [2, 1]}, dashed]) {
+        const [plain, colored] = [paint, {...paint, 'line-gradient': gradient}].map(p => decode(tessellate(buildTile(line, 14, [compileLayer({id: 'l', type: 'line', source: 's', 'source-layer': 'road', paint: p} as any)!], false).layers.l)));
+        assert.equal(colored.at(-1)!.dist, 3600);
+        assert.deepEqual(colored, plain);
+    }
+});
+
 test('line-offset: a line with dashes needs new tiles when its offset changes from or to 0, and each line when it passes 8 pixels (#5312)', () => {
     const rules = (paint: object) => JSON.stringify(layerRules({id: 'l', type: 'line', source: 's', paint}));
     assert.equal(rules({'line-offset': 5}), rules({}));

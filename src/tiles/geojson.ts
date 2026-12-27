@@ -43,6 +43,8 @@ export interface SlicedFeature {
     geometry(extent: number, coords: number[], ringEnds: number[]): number;
     /** See `TileFeature.outline` in tile.ts. */
     outline?: () => number[] | undefined;
+    /** See `TileFeature.ahead` in tile.ts. */
+    ahead?: number;
     /** See `TileFeature.heights` in tile.ts. */
     heights?: number[];
 }
@@ -431,8 +433,8 @@ export function sliceGeoJSON(source: Prepared[] | PreparedSource, z: number, x: 
         const f = features[index];
         if (f.bbox[2] + w < x0 || f.bbox[0] + w > x1 || f.bbox[3] < y0 || f.bbox[1] > y1) continue;
         const rings: number[][] = [], heights: number[][] | undefined = f.z && [];
-        const feature = (rings: number[][], properties: Record<string, unknown>, hs?: number[][]) => out.push({
-            type: f.type, id: f.id, index, properties, heights: hs?.flat(),
+        const feature = (rings: number[][], properties: Record<string, unknown>, hs?: number[][], ahead?: number) => out.push({
+            type: f.type, id: f.id, index, properties, heights: hs?.flat(), ahead,
             geometry(extent, coords, ringEnds) {
                 const k = extent / EXTENT;
                 for (const r of rings) { for (const v of r) coords.push(v * k); ringEnds.push(coords.length / 2); }
@@ -483,7 +485,13 @@ export function sliceGeoJSON(source: Prepared[] | PreparedSource, z: number, x: 
             if (d) {
                 const ranges: number[] = [], zOut: number[][] = [], pieces = clipLine(pts, -BUFFER, EXTENT + BUFFER, ranges, d, skip, f.z?.[ri], zOut), total = d[d.length - 1];
                 // Each piece is a feature of its own that knows which part of the line it is, as in MapLibre.
-                if (metrics) pieces.forEach((p, i) => feature([p], {...f.properties, mapbox_clip_start: ranges[i * 2] / total, mapbox_clip_end: ranges[i * 2 + 1] / total}, heights && [zOut[i]]));
+                // The length of the line before it is that of the vertices that this zoom keeps, so that the pieces of two tiles agree.
+                let v = 0, last = 0, long = 0;
+                const step = (x: number, y: number) => Math.hypot(x - pts[last * 2], y - pts[last * 2 + 1]);
+                if (metrics) pieces.forEach((p, i) => {
+                    for (; d[v] <= ranges[i * 2]; v++) if (!skip[v]) { long += step(pts[v * 2], pts[v * 2 + 1]); last = v; }
+                    feature([p], {...f.properties, mapbox_clip_start: ranges[i * 2] / total, mapbox_clip_end: ranges[i * 2 + 1] / total}, heights && [zOut[i]], (long + step(p[0], p[1])) % AHEAD);
+                });
                 else pieces.forEach((p, i) => { if (p.length >= 4) { rings.push(p); heights!.push(zOut[i]); } });
                 continue;
             }
@@ -495,6 +503,12 @@ export function sliceGeoJSON(source: Prepared[] | PreparedSource, z: number, x: 
     }
     return out.length ? {[GEOJSON_LAYER]: {features: out}} : {};
 }
+
+/**
+ * The `ahead` of a feature starts again at each multiple of this many tile units (2048 tiles), so that the distance of a
+ * vertex, a 32-bit float, is right to half a unit. The dashes of a longer line have one cut there.
+ */
+const AHEAD = 2 ** 23;
 
 /** The data of a source that has none yet. */
 const NO_DATA: [] = [];

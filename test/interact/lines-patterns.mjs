@@ -403,6 +403,64 @@ export default async function linesPatterns({page, mode, canWorker}) {
         check('[main] compat: a line-dasharray of six values draws all six, not the first four (#4420)',
             Math.abs(share[4] - 5 / 9) < 0.06 && Math.abs(share[6] - 9 / 21) < 0.06, JSON.stringify(share));
     }
+    // #5616: a line-dasharray [3, 2] at width 8 repeats every 40 px, with and without line-gradient, at zoom 4 and 8 and on a
+    // line of 120 px. Each line is in one tile. `periods` are the distances between the starts of the dashes in the middle row,
+    // from the last light and the first dark pixel. (Before the fix, a gradient gave 78 px, 78 px and about 2 px.)
+    {
+        const periods = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
+            // (The center is in the middle of a tile at zoom 8, and near the middle of one at zoom 4.)
+            const lng = 11.953125, lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * 120.5 / 256))) * 180 / Math.PI;
+            for (const [name, zoom, px] of [['zoom 4', 4, 4000], ['zoom 8', 8, 4000], ['short', 8, 120]]) for (const gradient of [false, true]) {
+                const half = px / 2 * 360 / 512 / 2 ** zoom, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:100px'}));
+                const m = new mod.Map({container: el, renderer: mode, attributionControl: false, fadeDuration: 0, pixelRatio: 1, center: [lng, lat], zoom, style: {version: 8,
+                    sources: {l: {type: 'geojson', lineMetrics: true, data: {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[lng - half, lat], [lng + half, lat]]}}}}, layers: [
+                        {id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                        {id: 'l', type: 'line', source: 'l', paint: {'line-width': 8, 'line-dasharray': [3, 2], ...gradient ? {'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, '#f00', 1, '#00f']} : {'line-color': '#f00'}}}]}});
+                await new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error(`no idle within 30 s at "${name}" of the check of the dashes of a gradient (#5616)`)), 30000); });
+                const c = Object.assign(document.createElement('canvas'), {width: 300, height: 100}).getContext('2d');
+                c.drawImage(await createImageBitmap(await m.toBlob()), 0, 0);
+                // (The green is 255 beside the line and 0 on it, in each color of the gradient.)
+                const d = c.getImageData(0, 50, 300, 1).data, starts = [];
+                for (let x = 1; x < 300; x++) { const a = d[x * 4 - 3], b = d[x * 4 + 1]; if (a >= 128 && b < 128) starts.push(x - 1 + (a - 128) / (a - b)); }
+                out[name + (gradient ? ', gradient' : '')] = starts.slice(1).map((x, i) => Math.round((x - starts[i]) * 10) / 10);
+                m.remove(); el.remove();
+            }
+            return out;
+        }, mode);
+        check(`[${mode}] compat: the dashes of a line have the size of the style with line-gradient too, at two zooms and on a short line (#5616)`,
+            Object.values(periods).every(p => p.length >= 2 && p.every(v => Math.abs(v - 40) < 1)), JSON.stringify(periods));
+    }
+    // #5616: the dashes of a line with line-gradient go on across the edges of the tiles: along a line of 120 degrees each period is
+    // 40 px in three views of 1000 px, each across an edge or two, at zoom 5, 12 and 16, in a tile past the maxzoom of the source, and
+    // with a round cap. (Without the distance of the line before the tile, a period at an edge was up to 8 px off.)
+    {
+        const cuts = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
+            for (const [zoom, source, layout] of [[5, {}, {}], [12, {}, {}], [16, {}, {}], [12, {maxzoom: 11}, {}], [12, {}, {'line-cap': 'round'}]]) {
+                const name = JSON.stringify([zoom, source, layout]), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:1000px;height:100px'}));
+                const m = new mod.Map({container: el, renderer: mode, attributionControl: false, fadeDuration: 0, pixelRatio: 1, center: [10, 10], zoom, style: {version: 8,
+                    sources: {l: {type: 'geojson', lineMetrics: true, ...source, data: {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-60, 10], [60, 10]]}}}}, layers: [
+                        {id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                        {id: 'l', type: 'line', source: 'l', layout, paint: {'line-width': 8, 'line-dasharray': [3, 2], 'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, '#f00', 1, '#00f']}}]}});
+                out[name] = [];
+                for (const k of [0, 1, 2]) {
+                    const idle = new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error(`no idle within 30 s at ${name}, view ${k}, of the check of the dashes across tiles (#5616)`)), 30000); });
+                    if (k) m.jumpTo({center: [10 + k * 700 * 360 / 512 / 2 ** zoom, 10]});
+                    await idle;
+                    const c = Object.assign(document.createElement('canvas'), {width: 1000, height: 100}).getContext('2d');
+                    c.drawImage(await createImageBitmap(await m.toBlob()), 0, 0);
+                    const d = c.getImageData(0, 50, 1000, 1).data, starts = [];
+                    for (let x = 1; x < 1000; x++) { const a = d[x * 4 - 3], b = d[x * 4 + 1]; if (a >= 128 && b < 128) starts.push(x - 1 + (a - 128) / (a - b)); }
+                    out[name].push(starts.length, ...starts.slice(1).map((x, i) => Math.round((x - starts[i]) * 10) / 10).filter(v => Math.abs(v - 40) > 1));
+                }
+                m.remove(); el.remove();
+            }
+            return out;
+        }, mode);
+        check(`[${mode}] compat: the dashes of a line with line-gradient are not cut where two tiles meet (#5616)`,
+            Object.values(cuts).every(v => v.length === 3 && v.every(n => n === 24 || n === 25)), JSON.stringify(cuts));
+    }
     // #2443: on a pitched map, each pixel of a line across a tile edge is drawn by one tile, as with the stencil of
     // MapLibre GL JS. Six lines of width 16 and opacity 0.5 cross several tiles at zoom 4, DPR 2, in four views of pitch
     // 50 to 60. A pixel inside a line (as gray as the line 3 pixels away in all four directions) that is lighter is a
