@@ -50,16 +50,16 @@ const OTHER = [
     // (Only an `interpolate` expression gives stops; see `relief` in src/style/style.ts.)
     ['color-relief', 'color-relief-color', ['elevation'], 'style.ts', /l\.paint\?\.\['color-relief-color'\]/],
     ...['sky-color', 'horizon-color', 'fog-color', 'sky-horizon-blend', 'horizon-fog-blend', 'fog-ground-blend', 'atmosphere-blend'].map(n => ['sky', n, ['zoom', 'global-state'], 'gl.ts', new RegExp(`at\\('${n}'`)]),
-    ['light', 'anchor', ['zoom', 'global-state'], 'gl.ts', /lightOnMap\(light/],
-    ['light', 'position', ['zoom', 'global-state'], 'gl.ts', /at\(light\.position/],
-    ['light', 'color', ['zoom', 'global-state'], 'gl.ts', /at\(light\.color/],
-    ['light', 'intensity', ['zoom', 'global-state'], 'gl.ts', /at\(light\.intensity/],
+    ['light', 'anchor', ['zoom', 'global-state'], 'gl.ts', /light\.anchor\.eval\(zoom\)/],
+    ['light', 'position', ['zoom', 'global-state'], 'gl.ts', /light\.position\.eval\(zoom\)/],
+    ['light', 'color', ['zoom', 'global-state'], 'gl.ts', /light\.color\.eval\(zoom\)/],
+    ['light', 'intensity', ['zoom', 'global-state'], 'gl.ts', /light\.intensity\.eval\(zoom\)/],
     ['terrain', 'source', [], 'engine.ts', /terrain/],
     ['terrain', 'exaggeration', [], 'engine.ts', /exaggeration/],
     // (`globeStops` takes a name or an `interpolate` on zoom.)
     ['projection', 'type', ['zoom'], 'geo.ts', /type\[0\] === 'interpolate' && type\[2\]\?\.\[0\] === 'zoom'/],
     // (The lines of a GeoJSON source are measured when a line-gradient layer uses it, whatever `lineMetrics` says, #1698.)
-    ['source geojson', 'lineMetrics', [], 'tiles.ts', /lines\.some\(l => l\.ramp\)/],
+    ['source geojson', 'lineMetrics', [], 'geojson.ts', /lines\.some\(l => l\.ramp\)/],
     ['transition', 'duration', [], 'style.ts', /duration: 300/],
     ['transition', 'delay', [], 'style.ts', /delay: 0/],
     // (Not read here, as in MapLibre GL JS 6.17, which declares it and does not read it: the development build says so, #1692.)
