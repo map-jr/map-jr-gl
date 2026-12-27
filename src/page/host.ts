@@ -1819,7 +1819,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         const next = unset(input);
         // (A description that is made again each time, as in a template of a framework, has new objects with the same
         // content. So where the identity is different, the content is compared before the map does work.)
-        const differ = (a: unknown, b: unknown) => a !== b && JSON.stringify(a) !== JSON.stringify(b);
+        // (A value that refers to itself has no JSON and counts as different, #5620.)
+        const differ = (a: unknown, b: unknown) => { try { return a !== b && JSON.stringify(a) !== JSON.stringify(b); } catch { return true; } };
         wantedProjection = next.projection;
         wantedData = next.data;
         latest = next;

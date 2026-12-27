@@ -9179,6 +9179,32 @@ for (const renderer of renderers) {
         }, renderer).catch(e => ({error: String(e)}));
         check(`[${renderer}] a picture of styles() applies the filter of map-jr:first-view, and preview.firstView false does not (#5590)`,
             filtered.true === 'fff' && filtered.false === 'f00', JSON.stringify(filtered));
+        // #5620: styles() takes an entry whose style refers to itself, draws its picture, and a choice sets it.
+        const cyclic = await page.evaluate(async renderer => {
+            const t = window.t, {styles} = await import('/dist/controls.js'), errors = [], out = {};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:100'}));
+            const metadata = {};
+            metadata.self = metadata;
+            const red = {version: 8, metadata, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ff0000'}, metadata}]};
+            const until = async (f, ms = 30000) => { for (const end = Date.now() + ms; !f() && Date.now() < end;) await new Promise(r => setTimeout(r, 30)); return !!f(); };
+            const failed = e => errors.push(e.message);
+            addEventListener('error', failed);
+            try {
+                const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: []}, renderer, attribution: false, onError: e => errors.push(e.message), controls: [styles({entries: [{label: 'Red', style: red}]})]});
+                out.picture = await until(() => el.querySelector('.map-jr-styles-pic img'));
+                el.querySelector('.map-jr-ctrl-styles').click();
+                el.querySelector('.map-jr-styles-list button').click();
+                out.chosen = await until(() => host._map.getStyle()?.layers[0]?.id === 'bg' && host.state.get().idle);
+                el.querySelector('.map-jr-ctrl-styles').click();
+                out.pressed = el.querySelector('.map-jr-styles-list button').getAttribute('aria-pressed');
+                host.destroy();
+            } catch (e) { out.threw = e.message; }
+            removeEventListener('error', failed);
+            el.remove();
+            return {...out, errors};
+        }, renderer).catch(e => ({error: String(e)}));
+        check(`[${renderer}] styles() draws the picture of a style that refers to itself, and a choice sets it (#5620)`,
+            cyclic.picture === true && cyclic.chosen === true && cyclic.pressed === 'true' && cyclic.errors?.length === 0, JSON.stringify(cyclic));
         // Without preview, a picture of styles() shows the area of the shorter side of the map, not a small window at its center (#2822).
         const area = await page.evaluate(async renderer => {
             const t = window.t, {styles} = await import('/dist/controls.js');
