@@ -1,17 +1,19 @@
 // New data or feature state draws no frame before a tile with it is there (#5384). In Chrome on Android the engine asks for
-// one frame that does nothing while the tiles are built: the new points show sooner there, and later in Safari (#5569).
+// one frame that does nothing while the tiles are built: the new points show sooner there, and later in Safari and in a worker (#5569).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 
 const asked: (() => void)[] = [];
 (globalThis as any).requestAnimationFrame = (cb: () => void) => asked.push(cb);
-/** The engine as a browser with this `userAgent` loads it. */
-const load = async (userAgent: string) => {
+/** The engine as a browser with this `userAgent` loads it, on the page or in a worker. */
+const load = async (userAgent: string, worker = false) => {
+    if (worker) delete (globalThis as any).document; else (globalThis as any).document = {};
     Object.defineProperty(globalThis, 'navigator', {value: {userAgent}, configurable: true});
-    return (await import(`../../src/engine/engine.ts?${encodeURIComponent(userAgent)}`)).Engine;
+    return (await import(`../../src/engine/engine.ts?${worker}${encodeURIComponent(userAgent)}`)).Engine;
 };
-const android = await load('Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36');
+const ANDROID = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36', android = await load(ANDROID);
 const others = [
+    await load(ANDROID, true),
     await load('Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1'),
     await load('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36'),
     await load('Mozilla/5.0 (Android 15; Mobile; rv:150.0) Gecko/150.0 Firefox/150.0'),
@@ -43,7 +45,7 @@ test('Chrome on Android: without a tile to build, no such frame is asked for', (
     assert.equal(asked.length, 0);
 });
 
-test('other browsers: no such frame is asked for', () => {
+test('other browsers, and an engine in a worker: no such frame is asked for', () => {
     for (const Engine of others) {
         const {e} = engine(Engine, true);
         assert.equal(e.buildNow('p'), true);

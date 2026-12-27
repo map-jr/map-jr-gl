@@ -265,9 +265,9 @@ const REPEATS = !/(Chrome|Firefox)\//.test(globalThis.navigator?.userAgent ?? ''
 /**
  * Whether the engine asks for a frame that does nothing while tiles are built from new data. With it, Chrome on a Galaxy
  * S21 shows 10,000 new points 5 to 8 ms sooner (#5569). Safari shows them 3 to 5 ms later with it, on an M4 and an
- * iPhone 12 mini, and Chromium on an M4 at the same time.
+ * iPhone 12 mini, and Chromium on an M4 at the same time. An engine in a worker shows them 2 to 3 ms later with it on the S21.
  */
-const EMPTY_FRAME = /Android.*Chrome\//.test(globalThis.navigator?.userAgent ?? '');
+const EMPTY_FRAME = typeof document !== 'undefined' && /Android.*Chrome\//.test(globalThis.navigator?.userAgent ?? '');
 /** The keys of feature state whose change a source remembers, for the tiles that are built for them later (see `rebuildState`). */
 const STATE_LOG = 256;
 /** How long the zoom must be still before new contour tiles are made, in milliseconds. */
