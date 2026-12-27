@@ -901,6 +901,12 @@ const away = (a: string, size: number, r: number, y: boolean) => a.includes(y ? 
 /** `r` in the direction of the anchor `a` across (or down, with `y`). */
 const side = (a: string, r: number, y: boolean) => a.includes(y ? 'top' : 'left') ? r : a.includes(y ? 'bottom' : 'right') ? -r : 0;
 /**
+ * The offset in ems that `text-radial-offset` (`r`) gives to text with the fixed `text-anchor` `a`, at a point and along a line, in
+ * place of `text-offset`: as at an anchor of `text-variable-anchor`, also with the 7/24 em of the baseline at a top or bottom
+ * anchor (`evaluateVariableOffset` in MapLibre GL JS, #2699, #5583).
+ */
+export const radialOffset = (a: string, r: number): [number, number] => { r = rx_(a, Math.max(0, r)); return [side(a, r, false), side(a, r, true) - side(a, 7 / 24, true)]; };
+/**
  * Adds the candidates of `text-variable-anchor` (or `text-variable-anchor-offset`) of the label `l`, for text of `w` by
  * `h` pixels at `size`, to `anchors` and to `cand` (x, y pairs) after the first `n`, and returns their number then.
  * Each has its own offset: given with the anchor, pushed out from the point by the radial offset, or `text-offset`
@@ -1328,13 +1334,8 @@ export function* placing(
                         turnAll(cand, nc, -l.rotate);
                     }
                     else {
-                        const a = l.anchor;
-                        if (l.radial && !line) {
-                            // A fixed `text-anchor` takes `text-radial-offset` as the first of `text-variable-anchor` does, also with the
-                            // 7/24 em of the baseline at a top or bottom anchor (`evaluateVariableOffset` in MapLibre GL JS, #2699).
-                            const r = rx_(a, Math.max(0, l.radial));
-                            addAnchor([], cand, 0, a, side(a, r, false), side(a, r, true), w, h, 0, size);
-                        } else { cand[0] = l.offset[0] * size + (line ? 0 : away(a, w, 0, false)); cand[1] = l.offset[1] * size + (line ? 0 : away(a, h, 0, true)); }
+                        // (`l.offset` has `text-radial-offset`: see `radialOffset`. Upright text at a point of a line has its anchor too.)
+                        cand[0] = l.offset[0] * size + away(l.anchor, w, 0, false); cand[1] = l.offset[1] * size + away(l.anchor, h, 0, true);
                         nc = 1;
                         if (vshaped) {
                             // MapLibre GL JS lays out the columns as a line of text with `text-anchor` and `text-offset`, and turns

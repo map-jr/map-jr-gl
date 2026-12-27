@@ -45,3 +45,16 @@ test('text along a line takes text-anchor and no text-offset with a list of anch
         assert.deepEqual(p.boxes, plain.boxes, 'and so are its circles');
     }
 });
+
+test('text along a line takes text-radial-offset in place of text-offset, as in MapLibre GL JS (#5583)', () => {
+    const near = (a: number, b: number, what: string) => assert.ok(Math.abs(a - b) < 1e-6, `${what}: ${a}, expected ${b}`);
+    // (Half an em of 20 px text, and 7/24 em towards the line at a top or bottom anchor. A corner anchor shares the half em between both axes.)
+    for (const [anchor, x, y] of [['center', 0, 0], ['top', 0, 10 - 35 / 6], ['bottom', 0, 35 / 6 - 10], ['left', 10, 0], ['top-right', -10 / Math.SQRT2, 10 / Math.SQRT2 - 35 / 6]] as const) {
+        const plain = place(anchor), moved = place(anchor, {'text-radial-offset': 0.5, 'text-offset': [1, 1]});
+        near(moved.curve[0] - plain.curve[0], x, `${anchor}, along the line`); near(moved.curve[1] - plain.curve[1], y, `${anchor}, across the line`);
+        // (Upright text at a point of the line has its anchor and its offset as at a point.)
+        const upright = {'text-rotation-alignment': 'viewport'}, up = place(anchor, {...upright, 'text-radial-offset': 0.5}), point = place(anchor, {'symbol-placement': 'point', 'text-radial-offset': 0.5});
+        near(up.x - up.ax, point.x - point.ax, `${anchor}, upright, x`); near(up.y - up.ay, point.y - point.ay, `${anchor}, upright, y`);
+    }
+    assert.deepEqual(place('top', {'text-variable-anchor': ['top'], 'text-radial-offset': 0.5}).curve, place('top').curve, 'a list of anchors turns it off');
+});
