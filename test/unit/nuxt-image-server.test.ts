@@ -46,6 +46,20 @@ test('the sky, the light and the projection of an entry reach renderToImage (#41
     assert.deepEqual([o.sky, o.light, o.projection], [description.sky, description.light, description.projection]);
 });
 
+test('an entry that refers to itself is registered, and the storage gets it as JSON (#5642)', async () => {
+    items.clear();
+    const metadata: Record<string, unknown> = {n: 1};
+    metadata.self = metadata;
+    const e = entry(1, {description: {style: 's', layers: [{id: 'a', metadata}, {id: 'b', metadata: {list: [metadata, metadata]}}]}});
+    const {key} = await request().register(e);
+    assert.equal(key, await imageKey(e));
+    assert.equal(JSON.stringify((items.get(key) as any).description.layers), '[{"id":"a","metadata":{"n":1}},{"id":"b","metadata":{"list":[{"n":1},{"n":1}]}}]');
+    // (A second server render finds the entry that it registered, and keeps its images.)
+    await request(`/_map-jr/${key}.jpg`).serve();
+    await request().register(e);
+    assert.ok(items.has(`${key}:1`));
+});
+
 test('the credit SVG of the route .json and of a server render waits in the queue of the images (#4071 L12)', async () => {
     items.clear(); most = 0;
     const keys = await Promise.all(Array.from({length: 8}, async (_, i) => (await request().register(entry(100 + i))).key));
