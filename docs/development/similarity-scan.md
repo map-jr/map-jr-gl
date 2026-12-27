@@ -65,22 +65,17 @@ add it.
 
 ## Result of 2026-12-27
 
-The scan ran for the release 0.18.1 on the release branch, with 48,680 lines of TypeScript in `src/` and 78,913 lines in
-the source of MapLibre GL JS 6.23.1 (test files and `.d.ts` files left out). The other projects are those of 2026-12-26, each
-still at the latest version, so the table does not change. The draft maplibre/maplibre-gl-js#9213 was not compared,
-because the session that ran the scan could not read that repository on GitHub. The same scan of `v0.18.0` was
-compared with this one.
+The scan ran for the release 0.18.1 on `main` at the commit `1d7511d2`, with 48,687 lines of TypeScript in `src/` and
+78,913 lines in the source of MapLibre GL JS 6.23.1 (test files and `.d.ts` files left out). The other projects are
+those of 2026-12-26, each still at the latest version, so the table does not change. The draft
+maplibre/maplibre-gl-js#9213 was not compared, because the session that ran the scan could not read that repository on
+GitHub. The same scan of `v0.18.0` was compared with this one.
 
 - **jscpd** (25 tokens) found 12 clones between `src/` and the other projects. They are the clones of 2026-12-26 at
   their new lines. The longest has 94 tokens (`compat-types.ts:510-527`, the `StyleImageInterface` type).
-- **`scripts/similarity-scan.mjs`** found 145 runs of at least 40 tokens. The longest run has 157 tokens (`NEUTRAL`,
-  `src/labels/vertical.ts:7`, acknowledged). 144 of them are the runs of `v0.18.0` with the same lengths, and the decisions
-  of 2026-12-26 hold. This run is new:
-
-| Tokens | Map Jr. GL | Other project | Decision |
-|---|---|---|---|
-| 40 | `src/compat/compat-map.ts:914-915` (#5604) | MapLibre `ui/map.ts:908-914` | Unrelated: the arguments of `jumpTo`, whose names the API defines. |
-
+- **`scripts/similarity-scan.mjs`** found 144 runs of at least 40 tokens. The longest run has 157 tokens (`NEUTRAL`,
+  `src/labels/vertical.ts:7`, acknowledged). They are the runs of `v0.18.0` with the same lengths, some of them at new
+  lines, and the decisions of 2026-12-26 hold.
 - **polylabel, tinyqueue and the MapLibre style specification:** the runs are those of `v0.18.0`. `pole` of
   `src/tiles/tile.ts`, which #5601 changed, still has no run of 25 tokens with polylabel or tinyqueue.
 - **Shaders:** the text of the shaders in strings of `src/` has the same 12 runs of at least 30 tokens with the shaders of
