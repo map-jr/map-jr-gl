@@ -250,27 +250,32 @@ export default async function labelQueries({page, mode, workerCan}) {
         check('[main] compat: overlapping texts with a halo cover each other as in MapLibre GL JS, with a thin halo, a wide one and a sort key, and a thin halo takes one draw call less (#5323)',
             Object.values(overlaps).every(o => o.text > 2000 && o.off < 50) && overlaps.thin.calls === overlaps.wide.calls - 1, JSON.stringify(overlaps));
         // Text along a line looks as in MapLibre GL JS: `text-rotate` turns each letter in its place (#5541),
-        // and each row of a text follows the line on the ground of a tilted map (#5535). `off` is the number
-        // of pixels that differ by more than half, and `text` the number of dark pixels.
+        // each row of a text follows the line on the ground of a tilted map (#5535), and a list of anchors turns
+        // `text-offset` off (#5546) and `text-justify` has no effect (#5556). An icon that is fitted to text with a list of anchors stays around it with
+        // `icon-translate` (#5547). `off` is the number of pixels that differ by more than half, and `text` the number of dark pixels.
         const alongLine = {};
-        for (const [name, layout, camera] of [['rotate', {'text-field': 'Label', 'text-rotate': 30}, {}], ['two rows, tilted', {'text-field': 'TWO\nLINES'}, {pitch: 60, bearing: 45}]]) {
-            const run = lib => page.evaluate(async ([lib, layout, camera]) => {
+        for (const [name, layout, camera, paint = {}] of [['rotate', {'text-field': 'Label', 'text-rotate': 30}, {}], ['two rows, tilted', {'text-field': 'TWO\nLINES'}, {pitch: 60, bearing: 45}],
+            ['anchors', {'text-field': 'Label', 'text-variable-anchor': ['top'], 'text-offset': [0.5, 1.5]}, {}],
+            ['justified', {'text-field': 'LINES\nA', 'text-justify': 'left', 'text-anchor': 'top'}, {}],
+            ['fitted', {'symbol-placement': 'point', 'text-field': 'Label', 'text-size': 24, 'text-variable-anchor': ['left'], 'text-radial-offset': 1, 'icon-image': 'blue', 'icon-text-fit': 'both'}, {}, {'icon-translate': [30, 60]}]]) {
+            const run = lib => page.evaluate(async ([lib, layout, camera, paint]) => {
                 const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
                 if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:300px'}));
                 const m = new mod.Map({container: el, ...lib === 'ml' ? {} : {renderer: 'main'}, center: [30, 30], zoom: 4, ...camera, attributionControl: false, fadeDuration: 0, pixelRatio: 1, style: {version: 8, glyphs: location.origin + '/test-glyphs-2942/{fontstack}/{range}.pbf',
                     sources: {l: {type: 'geojson', data: {type: 'LineString', coordinates: [[24, 28], [36, 32]]}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
-                        {id: 't', type: 'symbol', source: 'l', layout: {'symbol-placement': 'line-center', 'text-size': 40, 'text-font': ['Open Sans Semibold,Arial Unicode MS Bold'], ...layout}}]}});
+                        {id: 't', type: 'symbol', source: 'l', layout: {'symbol-placement': 'line-center', 'text-size': 40, 'text-font': ['Open Sans Semibold,Arial Unicode MS Bold'], ...layout}, paint}]}});
+                m.once('style.load', () => { m.addImage('blue', {width: 10, height: 10, data: new Uint8Array(400).map((_, i) => i % 4 > 1 ? 255 : 0)}); });
                 await new Promise((r, no) => { m.once('idle', r); setTimeout(() => no(new Error(`no idle of ${lib} in 30 s`)), 30000); });
                 const c = Object.assign(document.createElement('canvas'), {width: 300, height: 300}).getContext('2d', {willReadFrequently: true});
                 await new Promise(r => { m.once('render', () => { c.drawImage(m.getCanvas(), 0, 0); r(); }); m.triggerRepaint(); });
                 m.remove(); el.remove();
                 return [...c.getImageData(0, 0, 300, 300).data].filter((_, i) => i % 4 === 0);
-            }, [lib, layout, camera]);
+            }, [lib, layout, camera, paint]);
             const ours = await run('ours'), ml = await run('ml');
             alongLine[name] = {off: ml.filter((v, i) => Math.abs(v - ours[i]) > 128).length, text: ml.filter(v => v < 128).length};
         }
-        check('[main] compat: text along a line looks as in MapLibre GL JS with text-rotate and with two rows on a tilted map (#5541, #5535)',
+        check('[main] compat: text along a line looks as in MapLibre GL JS with text-rotate, with two rows on a tilted map, with a list of anchors and with text-justify, and so does an icon fitted to text with such a list (#5541, #5535, #5546, #5547, #5556)',
             Object.values(alongLine).every(o => o.text > 300 && o.off < o.text * 0.1), JSON.stringify(alongLine));
         // The collision box of a size that depends on the zoom has the size at the zoom of the tile plus 1, as in MapLibre GL JS
         // (#5464). Each row has two symbols, half a pixel farther apart than in the row before: `at` is the number of the first
