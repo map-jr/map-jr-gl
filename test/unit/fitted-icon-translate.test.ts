@@ -107,6 +107,25 @@ test('on a tilted map, text-translate moves the text of a layer with icon-offset
     }
 });
 
+test('on a tilted map, an icon on a line that icon-translate moves has the size of its translated anchor (#5664)', () => {
+    const paint = {'icon-translate': [40, -200]}, line = {'symbol-placement': 'line-center', 'icon-text-fit': 'none'};
+    for (const layout of [line, {...line, 'text-field': ''}, {...line, 'icon-rotation-alignment': 'viewport'}]) {
+        const what = JSON.stringify(layout), {p: still} = place({...layout, 'icon-pitch-alignment': 'viewport'}, {}, 60), {tr, p} = place({...layout, 'icon-pitch-alignment': 'viewport'}, paint, 60), icon = p.icon!;
+        const k = perspective(tr, icon.depth!) / perspective(tr, p.depth), size = (b: any) => b[2] - b[0];
+        assert.ok(k < 0.97, `${what}: the translated anchor is farther away: ${k}`);
+        assert.ok(Math.abs(icon.w / still.icon!.w - k) < 1e-6 && Math.abs(icon.h / still.icon!.h - k) < 1e-6, `${what}: the size: ${icon.w}, expected ${still.icon!.w * k}`);
+        near(size(p.iconBox), size(still.iconBox) * k, `${what}: the width of the box`);
+    }
+});
+
+test('on a tilted map, upright text on a line that text-translate moves has the size of its translated anchor (#5664)', () => {
+    for (const layout of [{'text-anchor': 'left'}, list]) {
+        const upright = {...layout, 'symbol-placement': 'line-center', 'text-rotation-alignment': 'viewport'}, paint = {'text-translate': [40, -200]}, {p} = place(upright, paint, 60), {p: point} = place(layout, paint, 60);
+        assert.ok(p.size < place(upright, {}, 60).p.size * 0.97, `the text is smaller: ${p.size}`);
+        near(p.size, point.size, 'the size, as at a point'); near(p.x, point.x, 'the text, x'); near(p.y, point.y, 'the text, y');
+    }
+});
+
 for (const pitch of [0, 60]) test(`at pitch ${pitch}, the same label in two layers has the *-translate of each layer (#5585, #5638)`, () => {
     const fit = {'icon-image': 'a', 'icon-text-fit': 'both'}, line = {'symbol-placement': 'line-center'}, upright = {...line, 'text-rotation-alignment': 'viewport'};
     for (const layout of [{}, fit, {...fit, ...list}, line, {...line, ...fit}, {...upright, ...fit, ...list}, {'icon-image': 'a', 'icon-offset': [0, 20]}]) {

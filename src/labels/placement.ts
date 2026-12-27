@@ -55,7 +55,7 @@ export interface PlacedIcon {
     fixedSize?: boolean;
     /** The `icon-translate` and `icon-translate-anchor` of the placement (see `moveLabel`), or undefined for an icon that moves with its text. */
     tt?: unknown[];
-    /** For an icon at a point, or fitted to text, that `icon-translate` moved on a tilted map: the distance of its translated anchor from the camera when placed (see `moveLabel`). */
+    /** For an icon that `icon-translate` moved on a tilted map: the distance of its translated anchor from the camera when placed (see `moveLabel`). */
     depth?: number;
     /** Set for distance-field icons, which are drawn in this color. */
     color?: number[];
@@ -877,7 +877,7 @@ class IconInput {
     meta!: SpriteIcon;
     /**
      * The anchor on the screen, the offset of `icon-translate`, and the distance of the anchor from the camera. For an icon
-     * at a point that `icon-translate` moves on a tilted map, `depth` is that of its translated anchor `q` in the tile.
+     * that `icon-translate` moves on a tilted map, `depth` is that of its translated anchor `q` in the tile.
      */
     ax = 0; ay = 0; move = NO_MOVE; depth = 0; q: [number, number] | null = null;
     /** See `liftOf`. */
@@ -1261,10 +1261,10 @@ export function* placing(
                 // `text-padding` and `icon-padding` grow as the symbol does (see `padBy`): `tpad` is in pixels of the ground for
                 // text on the ground, `gpad` (below) is `icon-padding` for a box on the ground, and `ipad` for a box on the screen.
                 const gk = flatSize(tr, depth);
-                // As in MapLibre GL JS (`translated_a_pos` in its shaders, `placeCollisionBox`), text at a point that
-                // `text-translate` moves on a tilted map takes the perspective at its translated anchor `tq` (at the distance
+                // As in MapLibre GL JS (`translated_a_pos` in its shaders, `placeCollisionBox`), text at a point (also upright text
+                // at a point of a line) that `text-translate` moves on a tilted map takes the perspective at its translated anchor `tq` (at the distance
                 // `td`): its glyphs, its offsets and its box (#4486). `tk` is the factor of its size, `tgk` on the ground.
-                const tq = !line && textMoves && (tr.pitch || tr.globeness) ? translatedTile(tr, it.id, l, tt) : null, td = tq ? tr.projectTile(it.id, tq[0], tq[1], lift, [0, 0, 0])[2] : depth;
+                const tq = (!line || l.upright) && textMoves && (tr.pitch || tr.globeness) ? translatedTile(tr, it.id, l, tt) : null, td = tq ? tr.projectTile(it.id, tq[0], tq[1], lift, [0, 0, 0])[2] : depth;
                 const tgk = tq ? flatSize(tr, td) : gk, tk = flat ? tgk : tq ? perspective(tr, td) : persp, tpad = l.padding * tk;
                 // The angle of the map on the screen at the text (see `eastAngle`; text on the ground turns with the ground).
                 const lies = line ? l.flat && !!(tr.pitch || tr.globeness) : flat, turns = !l.upright && !lies, east = turns ? eastAngle(tr, it.id, tq ? tq[0] : l.x, tq ? tq[1] : l.y, lift) : north;
@@ -1403,13 +1403,13 @@ export function* placing(
                 }
                 const key = labelKey(L.id, l, it.id, false);
                 const ic = meta && l.icon, iflat = (!!tr.pitch || tr.globeness > 0) && !!ic && ic.flat && ic.fit === 'none';
-                // As in MapLibre GL JS (`translated_a_pos` in its symbolIcon shader, `placeCollisionBox`), an icon (at a point, or fitted to
-                // text) that `icon-translate` moves on a tilted map takes the perspective at its translated anchor `iq` (at the
+                // As in MapLibre GL JS (`translated_a_pos` in its symbolIcon shader, `placeCollisionBox`), an icon that
+                // `icon-translate` moves on a tilted map takes the perspective at its translated anchor `iq` (at the
                 // distance `idep`): its size, its box and, on the ground, its frame (#4545). `ip` is its perspective ratio, and
                 // `igk` its size on the ground. (An icon that `icon-text-fit` fits to text takes its size and its place in the label from the
                 // text, times `fk`, or `fgk` on the ground: from the perspective of the text to that of the icon (#5586), also where only
                 // `text-translate` moves the label (#5660): `apart`.)
-                const iq = ic && (!line || ic.fit !== 'none') && iconMoves && (tr.pitch || tr.globeness) ? translatedTile(tr, it.id, l, itt) : null, idep = iq ? tr.projectTile(it.id, iq[0], iq[1], lift, [0, 0, 0])[2] : depth;
+                const iq = ic && iconMoves && (tr.pitch || tr.globeness) ? translatedTile(tr, it.id, l, itt) : null, idep = iq ? tr.projectTile(it.id, iq[0], iq[1], lift, [0, 0, 0])[2] : depth;
                 const ip = iq ? perspective(tr, idep) : persp, igk = iq ? flatSize(tr, idep) : gk, gpad = l.icon && padBy(l.icon.padding, igk), ipad = l.icon && padBy(l.icon.padding, ip);
                 // (`pinned`: an icon that turns with the line stays at the anchor while its text and its box go to an anchor of
                 // `text-variable-anchor` (`updateLineLabels` in MapLibre GL JS, which runs after `updateVariableAnchorsForBucket`).)
