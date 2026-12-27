@@ -14,10 +14,11 @@ const beside = async (page, mode, scenario) => {
             const L = lib === 'ml' ? await import('/ml/maplibre-gl.mjs') : await import('/dist/map-jr-gl-maplibre-compat.js');
             if (lib === 'ml') L.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
             const made = [], wait = ms => new Promise(r => setTimeout(r, ms));
-            const ready = async (options = {}) => {
+            const ready = async (options = {}, early) => {
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
                 const m = new L.Map({container: el, ...lib !== 'ml' && {renderer: lib}, attributionControl: false, center: [0, 0], zoom: 3, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ccc'}}]}, ...options});
                 made.push([m, el]);
+                early?.(m); // (calls before the style is there)
                 await new Promise((r, no) => { m.once('load', r); setTimeout(() => no(Error(`${lib}: the map did not load`)), 20000); });
                 return m;
             };
@@ -486,6 +487,85 @@ export default async function besideMapLibre({page, mode}) {
             return out;
         });
         check(`[${mode}] maplibre-compat: setStyle() takes the camera of the new style while nothing has set the camera (#5536)`, same(r, r.maplibre.diff?.join('|') === '30,20,3,30,40|30,20,3,30,40'), JSON.stringify(r));
+    }
+
+    // #5551: a camera or padding call counts also when the map is back at the default.
+    {
+        const r = await beside(page, mode, async ({ready, wait}) => {
+            const out = {}, layers = [{id: 'bg', type: 'background', paint: {'background-color': '#ccc'}}], empty = {version: 8, sources: {}, layers};
+            const second = {...empty, center: [30, 20], zoom: 3, bearing: 30, pitch: 40}, none = {center: undefined, zoom: undefined, style: empty};
+            const at = m => [m.getCenter().lng, m.getCenter().lat, m.getZoom(), m.getBearing(), m.getPitch(), m.getPadding().top].map(v => +v.toFixed(3) + 0).join();
+            const after = {
+                movedBack: m => { m.jumpTo({center: [1, 2]}); m.jumpTo({center: [0, 0]}); }, turnedBack: m => { m.setBearing(20); m.setBearing(0); },
+                padding: m => m.setPadding({top: 20}), paddingBack: m => { m.setPadding({top: 20}); m.setPadding({top: 0}); },
+                noChange: m => { m.jumpTo({center: [0, 0], zoom: 0}); m.setPadding({top: 0, bottom: 0, left: 0, right: 0}); },
+            };
+            // (A resize that only the limits of the zoom answer is no camera call: the map is higher than the world at zoom 0.)
+            const tall = (m, ...heights) => { for (const h of heights) { m.getContainer().style.height = h + 'px'; m.resize(); } };
+            after.resized = m => tall(m, 1200, 300);
+            after.limited = async m => { m.setMinZoom(2); await wait(300); };
+            for (const name in after) {
+                const m = await ready(none);
+                await after[name](m);
+                const loaded = new Promise(r => m.once('style.load', r));
+                m.setStyle(second, {diff: false}); await loaded; await wait(100);
+                out[name] = at(m);
+            }
+            const early = await ready({...none, style: second}, m => tall(m, 600, 500));
+            await wait(500);
+            out.resizedEarly = at(early);
+            return out;
+        });
+        check(`[${mode}] maplibre-compat: setStyle() keeps a camera that a call set, also back at the default, as in MapLibre GL JS (#5551)`,
+            same(r, r.maplibre.movedBack === '0,0,0,0,0,0' && r.maplibre.noChange === '30,20,3,30,40,0' && r.maplibre.resized === '30,20,3,30,40,0' && r.maplibre.resizedEarly === '30,20,3,30,40,0' && r.maplibre.limited === '30,20,3,30,40,0'), JSON.stringify(r));
+    }
+
+    // #5552: a call before the first style keeps its camera, and the style gives none.
+    {
+        const r = await beside(page, mode, async ({ready, wait}) => {
+            const out = {}, layers = [{id: 'bg', type: 'background', paint: {'background-color': '#ccc'}}], empty = {version: 8, sources: {}, layers};
+            const second = {...empty, center: [30, 20], zoom: 3, bearing: 30, pitch: 40}, none = {center: undefined, zoom: undefined, style: empty};
+            const at = m => [m.getCenter().lng, m.getCenter().lat, m.getZoom(), m.getBearing(), m.getPitch(), m.getPadding().top].map(v => +v.toFixed(3) + 0).join();
+            const early = {
+                jumpTo: [{...none, style: second}, m => m.jumpTo({center: [1, 2]})], setPadding: [{...none, style: second}, m => m.setPadding({top: 20})],
+                back: [{...none, style: second}, m => { m.jumpTo({center: [1, 2]}); m.jumpTo({center: [0, 0]}); }],
+                setStyleJumpTo: [{...none, style: undefined}, m => { m.setStyle(second); m.jumpTo({center: [1, 2]}); }], setStyle: [{...none, style: undefined}, m => m.setStyle(second)],
+            };
+            for (const name in early) {
+                const m = await ready(...early[name]);
+                await wait(500);
+                out[name] = at(m);
+            }
+            return out;
+        });
+        check(`[${mode}] maplibre-compat: the first style gives no camera after a call that set it, as in MapLibre GL JS (#5552)`,
+            same(r, r.maplibre.jumpTo === '1,2,0,0,0,0' && r.maplibre.setStyle === '30,20,3,30,40,0'), JSON.stringify(r));
+    }
+
+    // #5580: the scale takes the height of the style sheet of MapLibre GL JS also when that loads while the map rests.
+    {
+        const r = await beside(page, mode, async ({L, ready, wait}) => {
+            const m = await ready();
+            m.addControl(new L.ScaleControl());
+            await wait(500);
+            const css = document.head.appendChild(Object.assign(document.createElement('link'), {rel: 'stylesheet', href: '/ml/maplibre-gl.css'}));
+            try {
+                await new Promise((r, no) => { css.onload = r; css.onerror = () => no(Error('no style sheet')); });
+                await wait(500);
+                const scale = m.getContainer().querySelector('.maplibregl-ctrl-scale'), height = scale.offsetHeight;
+                // A zoom, which changes the length of the bar in each frame, asks for no style.
+                const real = window.getComputedStyle;
+                let asked = 0;
+                window.getComputedStyle = (el, pseudo) => { if (el === scale) asked++; return real(el, pseudo); };
+                try {
+                    const done = new Promise(r => m.once('moveend', r));
+                    m.easeTo({zoom: 6, duration: 1000, essential: true});
+                    await done; await wait(500);
+                } finally { window.getComputedStyle = real; }
+                return [height, asked];
+            } finally { css.remove(); }
+        });
+        check(`[${mode}] maplibre-compat: the scale is as high as in MapLibre GL JS when its style sheet loads late, and a zoom asks for no style (#5580)`, same(r, r.maplibre[0] > 15), JSON.stringify(r));
     }
 
     // #5544: of two features with one id in `add` of updateData(), the last one counts.
