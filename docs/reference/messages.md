@@ -202,15 +202,7 @@ server render: "allowHosts" refuses <url>, because only an http: or https: URL o
 
 ## E5304
 
-`Error` `Compat entry`
-
-`Production build`
-
-```text
-[map-jr-gl] E5304 https://map-jr.org/e/5304 wrong=…
-```
-
-`Development build`
+`Error` `Compat entry` `Development build only`
 
 ```text
 setLight(): "<wrong>" is not a property of the light, or does not take this value. "anchor" is "map" or "viewport", "position" is three numbers, a property that ends in "color" takes a color, and one that ends in "intensity" takes a number from 0 to 1. An expression must not read a feature.
@@ -226,15 +218,7 @@ setLight(): "<wrong>" is not a property of the light, or does not take this valu
 
 ## E15304
 
-`Error` `Compat entry`
-
-`Production build`
-
-```text
-[map-jr-gl] E15304 https://map-jr.org/e/15304
-```
-
-`Development build`
+`Error` `Compat entry` `Development build only`
 
 ```text
 setLight(): the light is not an object. Pass an object such as {"intensity": 0.3}.
@@ -2452,15 +2436,7 @@ The style has no list "layers". Give a style object with "version", "sources" an
 
 ## E5239
 
-`Error` `Compat entry`
-
-`Production build`
-
-```text
-[map-jr-gl] E5239 https://map-jr.org/e/5239 wrong=…
-```
-
-`Development build`
+`Error` `Compat entry` `Development build only`
 
 ```text
 setSky(): "<wrong>" is not a property of the sky, or does not take this value. A property that ends in "-color" takes a color, and one that ends in "-blend" or "-intensity" takes a number from 0 to 1. An expression must not read a feature.
@@ -2480,15 +2456,7 @@ setSky(): "<wrong>" is not a property of the sky, or does not take this value. A
 
 ## E15239
 
-`Error` `Compat entry`
-
-`Production build`
-
-```text
-[map-jr-gl] E15239 https://map-jr.org/e/15239
-```
-
-`Development build`
+`Error` `Compat entry` `Development build only`
 
 ```text
 setSky(): the sky is not an object. Pass an object such as {"sky-color": "#88c6fc"}, or call setSky() to remove it.

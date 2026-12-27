@@ -116,10 +116,10 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
         check(`${mode}: maplibre-compat setStyle with an object replaces the sources and the layers at once, as MapLibre GL JS does (#5466)`,
             ml === 'b,old l-b,mine|b,old l-b,mine|d l-d|d l-d' && ours === ml, JSON.stringify({ml, ours}));
     }
-    // #5239: a setSky call with a wrong value or an unknown property fires `error` and changes nothing, as in MapLibre GL JS.
+    // #5239: a setSky call with a wrong value or an unknown property fires `error` and changes nothing, as in MapLibre GL JS. (The development build: the production build has no such check, #2861.)
     {
         const r = await page.evaluate(async renderer => {
-            const compat = await import('/dist/map-jr-gl-maplibre-compat.js'), ml = await import('/ml/maplibre-gl.mjs');
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.dev.js'), ml = await import('/ml/maplibre-gl.mjs');
             const sky = {'sky-color': '#0000ff', 'horizon-color': '#00ff00'};
             const wrong = [{'sky-color': 'nope'}, {'sky-color': 'currentcolor'}, {'fog-color': 'hwb(0 0% 0%)'}, {'sky-color': 5}, {'sky-color': [1, 2, 3]}, {'fog-ground-blend': 2}, {'atmosphere-blend': '1'}, {'sky-color': '#ff0000', 'sky-colour': '#ff0000'}, {'sky-color-transition': 5}, 'blue', [1], false,
                 // #5421: an operator that does not exist, a transition that is none, and an expression that reads a feature.
@@ -214,10 +214,10 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
             r.out.length === 0, JSON.stringify(r.out));
         check(`${mode}: the light of the main API with plugins replaces the whole light (#5240)`, r.replaced === JSON.stringify({color: '#0000ff'}), r.replaced);
     }
-    // #5304: a setLight call with a wrong value or an unknown property fires `error` and changes nothing, as in MapLibre GL JS.
+    // #5304: a setLight call with a wrong value or an unknown property fires `error` and changes nothing, as in MapLibre GL JS. (The development build: the production build has no such check, #2861.)
     {
         const r = await page.evaluate(async renderer => {
-            const compat = await import('/dist/map-jr-gl-maplibre-compat.js'), ml = await import('/ml/maplibre-gl.mjs');
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.dev.js'), ml = await import('/ml/maplibre-gl.mjs');
             const light = {anchor: 'map', color: '#ff0000', intensity: 0.8, position: [1.5, 90, 40]};
             const sources = {s: {type: 'geojson', data: {type: 'Polygon', coordinates: [[[-10, -10], [10, -10], [10, 10], [-10, 10], [-10, -10]]]}}};
             const style = {version: 8, sources, light, transition: {duration: 0}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
@@ -275,6 +275,39 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
             return out;
         }, mode);
         check(`${mode}: maplibre-compat setLight refuses a wrong value or an unknown property with an error and changes nothing, as MapLibre GL JS does (#5304)`, r.length === 0, JSON.stringify(r).slice(0, 2000));
+    }
+    // #2861: the production build does not refuse a wrong value of setSky and setLight (only undefined and null). It must not stop the map: no call throws, the
+    // map still draws, and the next correct value is drawn.
+    {
+        const r = await page.evaluate(async renderer => {
+            const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js'), out = [];
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+            const sources = {s: {type: 'geojson', data: {type: 'Polygon', coordinates: [[[-10, -10], [10, -10], [10, 10], [-10, 10], [-10, -10]]]}}};
+            const map = new Map({container: el, renderer, center: [0, 0], zoom: 2, pitch: 80, maxPitch: 85, attributionControl: false, fadeDuration: 0, style: {version: 8, sources, transition: {duration: 0}, layers: [
+                {id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'x', type: 'fill-extrusion', source: 's', paint: {'fill-extrusion-color': '#808080', 'fill-extrusion-height': 800000}}]}});
+            map.on('error', () => {}); // (A value of null fires `error` in this build too.)
+            await new Promise(res => { map.once('idle', res); setTimeout(res, 15000); });
+            const draw = async () => {
+                const blob = await Promise.race([map.toBlob(), new Promise((_, no) => setTimeout(no, 5000, new Error('toBlob() did not end')))]), img = await createImageBitmap(blob);
+                const x = Object.assign(document.createElement('canvas'), {width: img.width, height: img.height}).getContext('2d');
+                x.drawImage(img, 0, 0);
+                return [2, 100].map(y => [...x.getImageData(img.width / 2, y * img.height / 200, 1, 1).data].join(',')).join(' ');
+            };
+            const sky = {'sky-color': '#0000ff', 'horizon-color': '#0000ff', 'fog-color': '#0000ff', 'fog-ground-blend': 1, 'sky-horizon-blend': 0.5}, light = {anchor: 'viewport', color: '#ff0000', intensity: 0.5, position: [1.15, 210, 30]};
+            const right = async () => { map.setSky(sky); map.setLight(light); return draw(); }, want = await right();
+            const wrong = {
+                setSky: [{'sky-color': 'nope'}, {'sky-color': 5}, {'sky-color': [1, 2, 3]}, {'sky-color': null}, {'fog-ground-blend': 2}, {'fog-ground-blend': NaN}, {'fog-ground-blend': ['nope']}, {'sky-color': ['get', 'x']}, {'fog-ground-blend': {}}, {'sky-colour': 'red'}, {'sky-color-transition': 5}, 'blue', [1], 5],
+                setLight: [{anchor: 'screen'}, {position: [1, 2]}, {position: 'up'}, {position: null}, {position: ['literal', [1, 2]]}, {color: 'nope'}, {color: 5}, {color: undefined}, {intensity: 'x'}, {intensity: {}}, {intensity: ['nope']}, {color: ['get', 'x']}, {colour: 'red'}, 'blue', [1], 5],
+            };
+            for (const method in wrong) for (const value of wrong[method]) {
+                const name = method + ' ' + JSON.stringify(value);
+                try { map[method](value); await draw(); const have = await right(); if (have !== want) out.push({name, want, have}); } catch (error) { out.push({name, error: String(error)}); }
+            }
+            const same = map.renderer === renderer;
+            map.remove(); el.remove();
+            return {out, same, want};
+        }, mode);
+        check(`${mode}: maplibre-compat, production build: a wrong value of setSky or setLight does not stop the map, and the next correct value is drawn (#2861)`, r.same && !r.out.length, JSON.stringify(r).slice(0, 2000));
     }
     // #4062: getCanvas().clientWidth and clientHeight are the size of the container at a pixel ratio of 2, as in MapLibre GL JS.
     {
