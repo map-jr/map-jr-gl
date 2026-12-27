@@ -50,3 +50,15 @@ test('an image source that no layer uses does not load the part, and does not ke
         assert.equal(pending, waits);
     }
 });
+
+test('a layer opacity and a layer blend need no part, so a drawn layer that gets one is drawn with it in the next frame', async () => {
+    const asked: string[] = [];
+    setPartLoader(name => { asked.push(name); return new Promise(() => {}); });
+    for (const paint of [{'fill-layer-opacity': 0.5}, {'fill-layer-blend': 'multiply'}]) {
+        const style = {version: 8, sources: {g: {type: 'vector', tiles: ['https://t.test/{z}/{x}/{y}']}}, layers: [{id: 'f', type: 'fill', source: 'g', 'source-layer': 'a', paint}]} as any;
+        const engine: any = new Engine(new EventTarget() as never, {style: await resolveStyle(style), width: 100, height: 100, dpr: 1, fontFamily: 'sans-serif', center: [0, 0], zoom: 1} as never, [new LocalBackend()], () => {});
+        const pending = engine.spritePending;
+        engine.command({type: 'destroy'});
+        assert.deepEqual([asked, pending], [[], 0]);
+    }
+});

@@ -1,8 +1,7 @@
 /**
- * The layer types that only some maps have (#2215), `heatmap`, `hillshade` and `color-relief`, and the opacity and the
- * blending of whole layers (`*-layer-opacity`, `*-layer-blend`), and the pictures of image, video and canvas sources. Their
- * shaders and the code that draws them are a part of the library that loads on demand (see parts.ts): the engine loads it when the
- * style has one of these, and the renderer draws such a layer once it is there. The functions run as
+ * The layer types that only some maps have (#2215), `heatmap`, `hillshade` and `color-relief`, and the pictures of image,
+ * video and canvas sources. Their shaders and the code that draws them are a part of the library that loads on demand (see
+ * parts.ts): the engine loads it when a layer of the style needs it, and the renderer draws such a layer once it is there. The functions run as
  * methods of the renderer: each is called with `fn.call(this, ...)` and reads the members of the renderer (see
  * terrain.ts).
  */
@@ -29,56 +28,9 @@ void main() { vec2 u = unpole(a_pos); v_uv = clamp(u / ${EXTENT}.0, 0.0, 1.0); v
 void main() { v_uv = a_pos * (1.0 + 2.0 * u_pad) - u_pad; v_tile = v_uv * ${EXTENT}.0; gl_Position = toClip(v_tile); }
 #endif`;
 
-/** The values of `*-layer-blend` that the shader `composite` computes from a copy of the colors underneath (u_mode). */
-const BLEND_MODES = ['overlay', 'color', 'luminosity', 'multiply', 'difference', 'exclusion', 'soft-light', 'hard-light', 'darken', 'lighten', 'color-dodge', 'color-burn', 'hue', 'saturation'];
-
 /** Adds the programs of this part to `SHADERS`. `part()` calls it once the module has loaded, so that no order of evaluation matters (#3284). */
 export function registerShaders() {
     Object.assign(SHADERS, {
-    // Draws a whole layer, rendered separately, onto the map in one go (layer-wide opacity and blending).
-    composite: [`layout(location=0) in vec2 a_pos; out vec2 v_uv;
-void main() { v_uv = a_pos; gl_Position = vec4(a_pos * 2.0 - 1.0, 0.0, 1.0); }`, `
-uniform sampler2D u_layer; uniform sampler2D u_below; uniform float u_opacity; uniform int u_mode; in vec2 v_uv; out vec4 o;
-// Blend modes that cannot be expressed as a GPU blend function work from a copy of what is underneath
-// (formulas from the W3C Compositing specification). u_mode is 1 + the index in BLEND_MODES.
-float lum(vec3 c) { return dot(c, vec3(0.3, 0.59, 0.11)); }
-float sat(vec3 c) { return max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b)); }
-vec3 setSat(vec3 c, float s) { float lo = min(c.r, min(c.g, c.b)), d = sat(c); return d > 0.0 ? (c - lo) * s / d : vec3(0.0); }
-vec3 setLum(vec3 c, float l) {
-  c += l - lum(c);
-  float lo = min(c.r, min(c.g, c.b)), hi = max(c.r, max(c.g, c.b)), m = lum(c);
-  if (lo < 0.0) c = m + (c - m) * m / (m - lo);
-  if (hi > 1.0) c = m + (c - m) * (1.0 - m) / (hi - m);
-  return c;
-}
-vec3 overlay(vec3 b, vec3 s) { return mix(2.0 * b * s, 1.0 - 2.0 * (1.0 - b) * (1.0 - s), step(0.5, b)); }
-vec3 mixed(vec3 b, vec3 s) {
-  if (u_mode == 1) return overlay(b, s);
-  if (u_mode == 2) return setLum(s, lum(b));
-  if (u_mode == 3) return setLum(b, lum(s));
-  if (u_mode == 4) return s * b;
-  if (u_mode == 5) return abs(b - s);
-  if (u_mode == 6) return b + s - 2.0 * b * s;
-  if (u_mode == 7) {
-    vec3 d = mix(sqrt(b), ((16.0 * b - 12.0) * b + 4.0) * b, step(b, vec3(0.25)));
-    return mix(b - (1.0 - 2.0 * s) * b * (1.0 - b), b + (2.0 * s - 1.0) * (d - b), step(0.5, s));
-  }
-  if (u_mode == 8) return overlay(s, b);
-  if (u_mode == 9) return min(b, s);
-  if (u_mode == 10) return max(b, s);
-  if (u_mode == 11) return mix(min(vec3(1.0), b / max(1.0 - s, 1e-6)), vec3(0.0), step(b, vec3(0.0)));
-  if (u_mode == 12) return mix(1.0 - min(vec3(1.0), (1.0 - b) / max(s, 1e-6)), vec3(1.0), step(1.0, b));
-  if (u_mode == 13) return setLum(setSat(s, sat(b)), lum(b));
-  return setLum(setSat(b, sat(s)), lum(b));
-}
-void main() {
-  vec4 s = texture(u_layer, v_uv) * u_opacity;
-  if (u_mode == 0) { o = s; return; }
-  vec4 b = texture(u_below, v_uv);
-  vec3 sc = s.a > 0.0 ? s.rgb / s.a : vec3(0.0), bc = b.a > 0.0 ? b.rgb / b.a : vec3(0.0);
-  o = vec4((1.0 - s.a) * b.rgb + (1.0 - b.a) * s.rgb + s.a * b.a * mixed(bc, sc), s.a + b.a - s.a * b.a);
-}`],
-
     // Heatmap, step one: every point adds a soft bump (a Gaussian, scaled by its weight) to a density picture.
     heat: [`${VS_COMMON}${TERRAIN_GLSL}
 layout(location=0) in vec2 a_corner; layout(location=2) in vec2 a_pos; layout(location=3) in float a_weight; layout(location=5) in float a_weight1; layout(location=6) in vec2 a_radius;
@@ -318,55 +270,6 @@ function heatPass(this: any, L: CompiledLayer, tr: Transform, items: RenderItem<
     this.set(u.u_opacity, L.p.opacity.eval(zoom));
     gl.bindVertexArray(this.quad);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    this.current = null;
-}
-
-/**
- * Draws the layer `L` of a style with `*-layer-opacity` or `*-layer-blend` into a picture of its own, and puts that onto
- * the map with the opacity and the blending.
- */
-export function compositeLayer(this: any, s: Scene, tr: Transform, bySource: Map<string, RenderItem<GLTile>[]>, target: [number, number], pass: 'all' | 'ground' | 'buildings', L: CompiledLayer, opacity: number, blend: string) {
-    const gl: WebGL2RenderingContext = this.gl, [w, h] = target, back = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
-    let t = this.layerTarget;
-    if (!t || t.w !== w || t.h !== h) {
-        if (t) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fb); }
-        const tex = this.newTexture(), fb = gl.createFramebuffer()!;
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
-        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-        t = this.layerTarget = {fb, tex, w, h};
-    }
-    gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
-    gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    // The texture that is drawn into must not stay bound: a layer that binds no texture of its own (a plain line)
-    // would then read from the texture it draws to, and WebGL refuses the draw.
-    gl.bindTexture(gl.TEXTURE_2D, null);
-    this.drawLayers(s, tr, bySource, target, pass, L);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, back);
-    const u = this.use('composite', tr), mode = BLEND_MODES.indexOf(blend) + 1;
-    this.setInt(u.u_mode, mode);
-    if (mode) {
-        // These modes compute the result from the colors underneath, so those are copied and the output replaces them.
-        this.belowTex ??= this.newTexture();
-        gl.activeTexture(gl.TEXTURE1);
-        gl.bindTexture(gl.TEXTURE_2D, this.belowTex);
-        gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 0, 0, w, h, 0);
-        this.setInt(u.u_below, 1);
-        gl.disable(gl.BLEND);
-    }
-    // Colors are premultiplied. Multiply works from the copy too: a blend function (DST_COLOR, ONE_MINUS_SRC_ALPHA)
-    // is exact only over opaque pixels and draws nothing over a transparent backdrop (#2720).
-    if (blend === 'screen') gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_COLOR);
-    else if (blend === 'plus-lighter') gl.blendFunc(gl.ONE, gl.ONE);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, t.tex);
-    this.setInt(u.u_layer, 0);
-    this.set(u.u_opacity, opacity);
-    gl.bindVertexArray(this.quad);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    gl.enable(gl.BLEND);
     this.current = null;
 }
 
