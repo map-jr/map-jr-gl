@@ -4,7 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import {readFileSync} from 'node:fs';
 import {PNG} from 'pngjs';
-import {launch} from './launch.mjs';
+import {launch, noWorkerWebGLOn} from './launch.mjs';
 import {watchdog} from './watchdog.mjs';
 import makeStyle from '../demo/style.mjs';
 import {renderElement, renderFirstView, renderToSVG} from '../dist/server.js';
@@ -204,8 +204,9 @@ const server = http.createServer((req, res) => {
 }).listen(0);
 const origin = `http://localhost:${server.address().port}`, browser = await launch();
 finished = watchdog(browser, message => { console.log(`FAIL  ${message}`); failed++; });
-const open = async (p, options = {}) => {
+const open = async (p, {noWorkerWebGL, ...options} = {}) => {
     const page = await browser.newPage({viewport: {width: 900, height: 700}, ...options});
+    if (noWorkerWebGL && !process.env.NO_WORKER_WEBGL) await noWorkerWebGLOn(page); // (the variable already does it)
     page.errors = []; page.warnings = [];
     page.on('pageerror', e => page.errors.push(e.message));
     page.on('console', m => { if (m.type() === 'warning' || m.type() === 'error') page.warnings.push(m.text()); });
@@ -715,11 +716,14 @@ try {
         page = await open('/' + name, {javaScriptEnabled: false});
         const drawn = await page.evaluate(() => { const r = document.querySelector('map-jr [data-map-jr-ssr] svg [fill="#123456"]')?.getBoundingClientRect(); return r && [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)]; });
         await page.close();
-        page = await open('/' + name);
-        await page.waitForFunction(() => window.idle && !document.querySelector('map-jr [data-map-jr-ssr]'), null, {timeout: 60000});
-        const live = await page.evaluate(() => { const a = document.querySelector('map-jr'), p = a.map.project([-74.0065, 40.7085]), r = a.getBoundingClientRect(); return [Math.round(r.x + p.x), Math.round(r.y + p.y)]; });
-        check(`browser: with ${JSON.stringify(fields).slice(0, 200)}, the dot is at the same place in the first view and in the map`, !!drawn && Math.hypot(drawn[0] - live[0], drawn[1] - live[1]) <= 2 && Math.abs(live[0] - x) <= 2 && !page.errors.length, JSON.stringify({drawn, live, errors: page.errors}));
-        await page.close();
+        // (The map also falls back from a worker without WebGL, as in WebKit on Linux: the jumps that the worker got do not move the view again, #5609.)
+        for (const noWorkerWebGL of [false, true]) {
+            page = await open('/' + name, {noWorkerWebGL});
+            await page.waitForFunction(() => window.idle && !document.querySelector('map-jr [data-map-jr-ssr]'), null, {timeout: 60000});
+            const live = await page.evaluate(() => { const a = document.querySelector('map-jr'), p = a.map.project([-74.0065, 40.7085]), r = a.getBoundingClientRect(); return [Math.round(r.x + p.x), Math.round(r.y + p.y)]; });
+            check(`browser: with ${JSON.stringify(fields).slice(0, 200)}, the dot is at the same place in the first view and in the map${noWorkerWebGL ? ' that falls back to the main thread' : ''}`, !!drawn && Math.hypot(drawn[0] - live[0], drawn[1] - live[1]) <= 2 && Math.abs(live[0] - x) <= 2 && !page.errors.length, JSON.stringify({drawn, live, errors: page.errors}));
+            await page.close();
+        }
     }
 
     // With a pitch, the first view draws the view as the map does, so that nothing moves when the map takes over (#395): the pixels of a

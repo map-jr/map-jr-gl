@@ -721,6 +721,39 @@ for (const renderer of renderers) {
         check(`[${renderer}] a new map fires no resize and no move event when its container keeps its size, and takes a size that changes before the first call of the observer (#5332)`,
             started[300]?.log === 'load' && started[300].width === started[300].want && started[200].log.includes('resize') && started[200].width === started[200].want
             && Math.abs(started[200].degrees / started[300].degrees - 2 / 3) < 0.01, JSON.stringify(started));
+        // A command that does not move the camera fires no event of a move either when it comes before the first frame (#5608). The pages of the
+        // compat entry send it at `style.load`, where MapLibre GL JS fires only `load` for each of them, and the events of a move for a limit that moves the camera.
+        const quiet = await page.evaluate(async renderer => {
+            const {createMap} = await import('/dist/map-jr-gl.js'), {Map} = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {}, warn = console.warn;
+            const point = {type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [10, 20]}}, types = ['movestart', 'move', 'moveend', 'load'];
+            const style = () => ({version: 8, sources: {s: {type: 'geojson', data: point}}, layers: [{id: 'bg', type: 'background'}, {id: 'c', type: 'circle', source: 's'}]});
+            const run = async (name, width, make) => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:fixed;left:0;top:0;width:${width}px;height:60px`})), log = [], end = make(el, log);
+                for (const until = Date.now() + 15000; !log.includes('load') && Date.now() < until;) await new Promise(r => setTimeout(r, 20));
+                await new Promise(r => setTimeout(r, 300));
+                out[name] = log.join(); end(); el.remove();
+            };
+            const commands = {
+                setData: m => m.getSource('s').setData(point), setFeatureState: m => m.setFeatureState({source: 's', id: 1}, {on: true}), setPaintProperty: m => m.setPaintProperty('bg', 'background-color', '#f00'),
+                addImage: m => m.addImage('x', {width: 1, height: 1, data: new Uint8Array(4)}), setMinZoom: m => m.setMinZoom(1), setMaxBounds: m => m.setMaxBounds([[-80, -60], [80, 60]]), moves: m => m.setMinZoom(5),
+            };
+            for (const [name, command] of Object.entries(commands)) await run(name, 300, (el, log) => {
+                const m = new Map({container: el, style: style(), center: [10, 20], zoom: 4, renderer, attributionControl: false});
+                for (const type of types) m.on(type, () => log.push(type));
+                m.once('style.load', () => command(m));
+                return () => m.remove();
+            });
+            console.warn = (...a) => { if (!/E5511/.test(a[0])) warn(...a); };
+            await run('pixelRatio', 6000, (el, log) => {
+                const h = createMap(el, {style: style(), initialView: {center: [10, 20], zoom: 4}, renderer, attribution: false, pixelRatio: 3});
+                for (const type of types) h.listen(type, () => log.push(type));
+                return () => h.destroy();
+            });
+            console.warn = warn;
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        check(`[${renderer}] a new map fires no event of a move when a command that does not move the camera comes before the first frame (#5608)`,
+            Object.keys(quiet).length === 8 && Object.entries(quiet).every(([k, v]) => v === (k === 'moves' ? 'movestart,move,moveend,load' : 'load')), JSON.stringify(quiet));
         // raster-fade-duration in the main entry: a raster layer that gives none shows its tiles at once (the compat entry
         // fades them in over 300 ms, as MapLibre GL JS does), and a style that sets it fades them in (#1694). The check
         // counts the frames from the answer of the held tile to `idle`: a tile that shows at once takes a few, and a fade draws a
@@ -10756,7 +10789,9 @@ if (!only || only === 'worker') {
     const page = await browser.newPage({viewport: {width: 600, height: 400}});
     if (!process.env.NO_WORKER_WEBGL) await noWorkerWebGLOn(page); // (the variable already does it)
     try {
-        await page.goto(origin + '/bench');
+        // (Not /bench: that page replaces `Worker`, so a change of `Worker.prototype` there reaches no worker.)
+        await page.route(`${origin}/blank-page`, r => r.fulfill({contentType: 'text/html', body: '<!doctype html><title>blank</title><body></body>'}));
+        await page.goto(`${origin}/blank-page`);
         // The update in the task of createMap reaches the worker before it says that it has no WebGL. `red` counts the pixels of the trail: about 1,200 with it, and 0 without.
         const red = await page.evaluate(async () => {
             const lib = await import('/dist/map-jr-gl.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:200px'}));
@@ -10834,7 +10869,153 @@ if (!only || only === 'worker') {
         });
         check('[worker] a new map that falls back to the main thread reports the view of a point that it follows, and fires the events of a move for it and for a new minZoom or maxBounds (#5573)',
             Object.values(views).every(v => v.ok), JSON.stringify(views));
+        // The worker gets the wheel in the task that starts its engine, so before it says that it has no WebGL. The map ends at the zoom of a wheel after
+        // the start. A jump before the wheel, and the padding, do not stop the zoom, and a jump after it does. The wheel ends an `easeTo` of the compat entry that came before it.
+        const wheelName = '[worker] a wheel zoom just before the engine falls back to the main thread zooms the map as one after it, and a jump after the wheel ends it (#5609)';
+        // (Without OffscreenCanvas no engine starts in the worker, so no worker gets the wheel.)
+        if (await page.evaluate(() => typeof OffscreenCanvas === 'undefined')) skip(wheelName, 'no OffscreenCanvas in the page');
+        else {
+            const wheel = await page.evaluate(async () => {
+                const lib = await import('/dist/map-jr-gl.js'), {Map} = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {}, post = Worker.prototype.postMessage;
+                for (const name of ['after', 'before', 'padding', 'ease', 'jump,wheel', 'wheel,jump']) {
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:200px'}));
+                    let got = 0, map;
+                    const wheel = () => el.querySelector('canvas').dispatchEvent(new WheelEvent('wheel', {bubbles: true, cancelable: true, clientX: 200, clientY: 100, deltaY: -4.000244140625 * 60}));
+                    const act = () => {
+                        if (name === 'jump,wheel') map.moveTo({center: [20, 0]});
+                        if (name === 'ease') map.easeTo({center: [20, 0], duration: 400});
+                        wheel();
+                        if (name === 'wheel,jump') map.moveTo({center: [20, 0]});
+                    };
+                    const acted = new Promise(r => {
+                        Worker.prototype.postMessage = function (m, ...rest) { if (m?.role === 'engine' && name !== 'after') queueMicrotask(() => { act(); r(); }); if (m?.type === 'wheel') got++; return post.call(this, m, ...rest); };
+                    });
+                    try {
+                        const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]};
+                        let rest = false;
+                        if (name === 'ease') {
+                            map = new Map({container: el, renderer: 'worker', attributionControl: false, style, center: [0, 0], zoom: 3});
+                            map.on('movestart', () => { rest = false; });
+                            map.on('idle', () => { rest = true; });
+                        } else map = lib.createMap(el, {renderer: 'worker', attribution: false, style, initialView: {center: [0, 0], zoom: 3}, ...name === 'padding' && {padding: {top: 1, bottom: 1}}});
+                        const idle = async () => { for (const end = Date.now() + 15000; !(map.state ? map.state.get().idle : rest) && Date.now() < end;) await new Promise(r => setTimeout(r, 50)); };
+                        if (name === 'after') { await idle(); act(); } else await Promise.race([acted, new Promise(r => setTimeout(r, 15000))]);
+                        await new Promise(r => setTimeout(r, 700));
+                        await idle();
+                        await new Promise(r => setTimeout(r, 300));
+                        const {zoom, center} = map.state?.get().view ?? {zoom: map.getZoom(), center: map.getCenter().toArray()};
+                        out[name] = {zoom: +zoom.toFixed(3), lng: Math.round(center[0]), got};
+                        map[map.state ? 'destroy' : 'remove']();
+                    } finally { Worker.prototype.postMessage = post; el.remove(); }
+                }
+                return out;
+            });
+            const {after: late, 'wheel,jump': ended, ...zoomed} = wheel;
+            check(wheelName, late.zoom > 3.1 && ended.zoom === 3 && ended.lng === 20 && ended.got > 0
+                && Object.entries(zoomed).every(([k, v]) => v.got > 0 && Math.abs(v.zoom - late.zoom) < 0.01 && v.lng === (k === 'jump,wheel' ? 20 : 0)), JSON.stringify(wheel));
+        }
     } catch (e) { check('[worker] what a page does right after createMap, with a fall back to the main thread: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+// A lost WebGL context: what the page does before the map starts again, and the trail of a live point, are in the new engine and in the state.
+for (const renderer of renderers) {
+    const page = await browser.newPage({viewport: {width: 600, height: 400}});
+    // (The engine worker loses its context at the message 'lose'. After 'slow' it does the same and answers a question half a second later, and at 'die' it ends with no event.)
+    await patchWorkersOn(page, `if (self.OffscreenCanvas) { const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { const gl = get.call(this, kind, ...rest); if (gl && /webgl/.test(kind)) self.addEventListener('message', e => { if (e.data === 'die') self.close(); if (e.data === 'slow') { const post = self.postMessage; self.postMessage = (m, ...rest) => { if (m?.type === 'result') setTimeout(() => post.call(self, m, ...rest), 500); else post.call(self, m, ...rest); }; } if (e.data === 'lose' || e.data === 'slow') gl.getExtension('WEBGL_lose_context').loseContext(); }); return gl; }; }`);
+    try {
+        // (Not /bench: that page replaces `Worker`, so a change of `Worker.prototype` there reaches no worker.)
+        await page.route(`${origin}/blank-page`, r => r.fulfill({contentType: 'text/html', body: '<!doctype html><title>blank</title><body></body>'}));
+        await page.goto(`${origin}/blank-page`);
+        if (renderer === 'worker' && !await workerRenders(page)) {
+            skip('[worker] a move after the loss of the WebGL context reaches the state, onViewChange and the events (#5622)', noWorkerRender);
+            skip('[worker] a live point keeps its trail when the map starts again after a lost WebGL context (#5610)', noWorkerRender);
+            skip('[worker] a wheel zoom and the live positions during a restart reach the new engine, also when the old worker answers late or not at all (#5610)', noWorkerRender);
+        } else {
+            await page.evaluate(async renderer => {
+                const lib = await import('/dist/map-jr-gl.js'), post = Worker.prototype.postMessage;
+                let engine;
+                Worker.prototype.postMessage = function (m, ...rest) { if (m?.role === 'engine') engine = this; return post.call(this, m, ...rest); };
+                window.start = async spec => {
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:200px'}));
+                    const map = lib.createMap(el, {renderer, attribution: false, ...spec}), canvas = el.querySelector('canvas');
+                    const until = async f => { for (const end = Date.now() + 15000; !f() && Date.now() < end;) await new Promise(r => setTimeout(r, 20)); };
+                    await until(() => map.state.get().idle);
+                    return {map, until, end: () => { map.destroy(); el.remove(); }, fresh: () => el.querySelector('canvas') !== canvas,
+                        lose: (how = 'lose') => renderer === 'worker' ? engine.postMessage(how) : canvas.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()};
+                };
+            }, renderer);
+            // `once`: the change comes directly after the loss. `told`: it comes when the map says that the context is lost. A map at rest fires nothing.
+            const moved = await page.evaluate(async () => {
+                const out = {}, round = v => [...v.center, v.zoom].map(Math.round).join(), jump = m => m.moveTo({center: [30, 5]});
+                const cases = {rest: ['once', () => {}, '10,20,3'], once: ['once', jump, '30,5,3'], told: ['told', jump, '30,5,3'], minZoom: ['once', (m, spec) => m.update({...spec, minZoom: 5}), '10,20,5']};
+                for (const [name, [when, change, want]] of Object.entries(cases)) {
+                    let told = '', restored = false;
+                    const log = [], spec = {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, initialView: {center: [10, 20], zoom: 3}, onViewChange: v => { told = round(v); }};
+                    const {map, until, end, fresh, lose} = await start(spec);
+                    for (const type of ['movestart', 'moveend']) map.listen(type, () => log.push(type));
+                    map._map.on('webglcontextlost', () => { if (when === 'told') change(map, spec); });
+                    map._map.on('webglcontextrestored', () => { restored = true; });
+                    lose();
+                    if (when === 'once') change(map, spec);
+                    await until(() => restored && map.state.get().idle && round(map.state.get().view) === want);
+                    await new Promise(r => setTimeout(r, 300));
+                    out[name] = {ok: fresh() && round(map.state.get().view) === want && told === want && log.join() === (name === 'rest' ? '' : 'movestart,moveend'), view: round(map.state.get().view), told, log: log.join()};
+                    end();
+                }
+                return out;
+            });
+            check(`[${renderer}] a move after the loss of the WebGL context reaches the state, onViewChange and the events (#5622)`, Object.values(moved).every(v => v.ok), JSON.stringify(moved));
+            // `red` counts the pixels of the trail: about 1,200 with it, and 0 without.
+            moves.expect(page); // (the map whose worker ends moves to the main thread on purpose)
+            const trails = await page.evaluate(async renderer => {
+                const bus = lng => ({bus: {type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [lng, 0]}}}), out = {};
+                const spec = {initialView: {center: [0, 0], zoom: 4}, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                    sources: {bus: {type: 'geojson', live: {glide: 0, trail: {positions: 20}}}}, layers: [{id: 'trail', type: 'line', source: 'bus', paint: {'line-color': '#f00', 'line-width': 6}}]};
+                for (const how of renderer === 'worker' ? ['lose', 'slow', 'die'] : ['lose']) {
+                    const {map, until, end, fresh, lose} = await start({...spec, data: bus(-6)}), least = how === 'die' ? 300 : 1000;
+                    const red = async least => {
+                        let n = 0;
+                        for (const stop = performance.now() + 10000; n < least && performance.now() < stop;) {
+                            const img = await map.toBlob().then(createImageBitmap, () => null);
+                            if (img) {
+                                const c = Object.assign(document.createElement('canvas'), {width: img.width, height: img.height}).getContext('2d');
+                                c.drawImage(img, 0, 0);
+                                const d = c.getImageData(0, 0, img.width, img.height).data;
+                                n = 0;
+                                for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] < 60) n++;
+                            }
+                            if (n < least) await new Promise(r => setTimeout(r, 100));
+                        }
+                        return n;
+                    };
+                    for (const lng of [-3, 0, 3]) map.update({...spec, data: bus(lng)});
+                    const before = await red(1000), later = window.setTimeout;
+                    let restored = false;
+                    map._map.on('webglcontextrestored', () => { restored = true; });
+                    map._map.on('webglcontextlost', () => {
+                        window.setTimeout = later;
+                        if (how !== 'lose') setTimeout(() => {
+                            document.querySelector('canvas').dispatchEvent(new WheelEvent('wheel', {bubbles: true, cancelable: true, clientX: 200, clientY: 100, deltaY: -4.000244140625 * 60}));
+                            if (how === 'die') for (const lng of [0, -3]) map.update({...spec, data: bus(lng)});
+                        }, 100);
+                    });
+                    // (The map asks a worker each second whether it lives, and gives one up after ten questions: here a second is 50 ms until then.)
+                    if (how === 'die') { window.setTimeout = (f, ms, ...rest) => later(f, ms === 1000 ? 50 : ms, ...rest); await new Promise(r => later(r, 1100)); }
+                    lose(how);
+                    await until(() => restored && (how === 'lose' || map.state.get().view.zoom > 4.1));
+                    window.setTimeout = later;
+                    out[how] = {before, after: await red(least), zoom: +map.state.get().view.zoom.toFixed(2), restored, fresh: fresh()};
+                    end();
+                }
+                return out;
+            }, renderer);
+            const trail = trails.lose;
+            check(`[${renderer}] a live point keeps its trail when the map starts again after a lost WebGL context (#5610)`, trail.fresh && trail.before > 1000 && Math.abs(trail.after - trail.before) < 100, JSON.stringify(trail));
+            // (A worker that ended takes its trail with it: the trail then starts with the positions of the restart.)
+            if (renderer === 'worker') check('[worker] a wheel zoom and the live positions during a restart reach the new engine, also when the old worker answers late or not at all (#5610)',
+                [trails.slow, trails.die].every(t => t.fresh && t.restored && t.zoom > 4.1) && trails.slow.after > 1000 && trails.die.after > 300, JSON.stringify(trails));
+        }
+    } catch (e) { check(`[${renderer}] what a page does after a lost WebGL context: the test run was completed`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }
 // The tile workers serve every map of the page. A warning of a live map still comes after another map was removed (#1141).
