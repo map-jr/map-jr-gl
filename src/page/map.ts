@@ -372,13 +372,15 @@ export class Map {
     /** The time in ms that the drawings of images have taken since the last frame, and whether the next frame is awaited (`drawPlanned`). */
     private drawnMs = 0;
     private drawPlanned = false;
-    /** The images given as SVG text (also the variants of templates) whose first drawing for this engine has not ended, with their `imageTurns` then. */
-    private firstDrawings = new globalThis.Map<string, {turn: number; source: string}>();
+    /** The images given as SVG text (also the variants of templates) whose first drawing for this engine has not ended, and changed images (`_redraw`), with their `imageTurns` then. */
+    private firstDrawings = new globalThis.Map<string, {turn: number; source: unknown}>();
     /** The names of the images that the engine that runs now was given. */
     private engineImages = new Set<string>();
     /** The `idle` of the engine that waits for them, and the end of that wait, 10 s after the first `idle` that it held (`null`: that time is over, and no `idle` has fired since). */
     private idleLater?: EngineEvent;
     private imageDeadline?: ReturnType<typeof setTimeout> | null;
+    /** Whether an image of `firstDrawings` still counts: no other one has its name, and the 10 s of `holdsForImages` are not over. */
+    private awaitsImages() { return this.imageDeadline !== null && [...this.firstDrawings].some(([name, {turn}]) => this.imageTurns.get(name) === turn); }
     /**
      * Whether the report `e` waits for the first drawing of an image; it is then run again by `idleAgain` (#4980). A new
      * engine (a restart, a fall back) draws each image for the first time again. A later change of the image does not count
@@ -388,7 +390,7 @@ export class Map {
      * reports, when commands follow each other.
      */
     private holdsForImages(e: EngineEvent) {
-        if (this.imageDeadline !== null) for (const [name, {turn}] of this.firstDrawings) if (this.imageTurns.get(name) === turn) {
+        if (this.awaitsImages()) {
             this.idleLater = e;
             this.imageDeadline ??= setTimeout(() => { this.imageDeadline = null; this.firstDrawings.clear(); this.idleAgain(); }, 10000);
             return true;
@@ -491,6 +493,8 @@ export class Map {
     _sourcesChanged?: () => void;
     /** @internal The host reads the camera when the start has set it again for the projection of the style, which fires no event (#5332). */
     _cameraSet?: () => void;
+    /** @internal The compat entry sets it once something has set the camera: a style then gives none (#5551, #5552). */
+    protected declare cameraChanged?: boolean;
     /** @internal Whether each source of the style has loaded its tiles for the view, or its data. */
     _sourcesLoaded(): Record<string, boolean> { return Object.fromEntries(Object.keys(this.rawStyle?.sources ?? {}).map(id => [id, this.loadedSources.has(id)])); }
     private sourceRules = new globalThis.Map<string, {text: string; data: unknown; v: number}>();
@@ -731,7 +735,9 @@ export class Map {
         // the camera: with a zoom in the options and no center, the center is [0, 0], not that of the style.
         const sc = this.rawStyle;
         this.tr.proj = projectionOf(sc.projection?.type);
-        if (o.center === undefined && o.zoom === undefined && o.bearing === undefined && o.pitch === undefined && o.roll === undefined && !o.bounds) {
+        // (With a first view from the server, a part of the camera that no call set is that of the style, as the image shows it.)
+        const styles = !this.cameraChanged || !!this.kept;
+        if (styles && o.center === undefined && o.zoom === undefined && o.bearing === undefined && o.pitch === undefined && o.roll === undefined && !o.bounds) {
             this.tr.set(sc.center, sc.zoom, sc.bearing, sc.pitch, sc.roll as number | undefined);
             if (sc.center || sc.zoom !== undefined) this.fitStart(sc as MapOptions);
         }
@@ -744,7 +750,7 @@ export class Map {
         // poles: the camera of the options is set again now that the map knows its projection (as MapLibre waits for the
         // style before it constrains the camera).
         if ((this.tr.globe || !this.tr.proj.wraps) && !this.restarting && !o.bounds) {
-            const c = o.center === undefined && o.zoom === undefined && o.bearing === undefined && o.pitch === undefined && o.roll === undefined ? sc : o;
+            const c = styles && o.center === undefined && o.zoom === undefined && o.bearing === undefined && o.pitch === undefined && o.roll === undefined ? sc : o;
             if (c.center !== undefined || c.zoom !== undefined) {
                 this.tr.set(c.center ?? [0, 0], c.zoom ?? 0, c.bearing ?? 0, c.pitch ?? 0, c.roll as number | undefined ?? 0);
                 this.fitStart(c as MapOptions);
@@ -804,10 +810,13 @@ export class Map {
             // (The scripts of `importScriptInWorkers` run in the engine worker too, before the style: they set the projection handler.)
             poolStarts.f?.([w], partUrls(o));
             this.workers.push(w);
+            // (What the worker got before its first report, for an engine that takes over: the live data, whose positions are the trail and of which
+            // `resend` has only the last (#5575), and the sizes, whose answer can warn about `pixelRatio` (#5574).)
+            let early: typeof this.queue | undefined = [];
             w.onmessage = e => {
                 if (__DEV__) fullTexts(e.data);
                 if (e.data.type === 'warn') return pageWarn(e.data.msg);
-                if (e.data.type !== 'fatal') return this.onEngineEvent(e.data);
+                if (e.data.type !== 'fatal') { if (e.data.type !== 'context') early = undefined; return this.onEngineEvent(e.data); }
                 // The worker could not create a WebGL2 context. A transferred canvas cannot be taken back, so swap in a new one.
                 this.fellBack(e.data.message);
                 const fresh = this.canvas.cloneNode() as HTMLCanvasElement;
@@ -815,6 +824,7 @@ export class Map {
                 this.canvas = fresh;
                 // (The input listens again at once: a click while the engine chunk loads is not lost. The commands that it sends wait in the queue.)
                 this.ready = false;
+                if (early) this.queue = early;
                 this.engineImages.clear();
                 this.moveInput();
                 // The commands that the page sent so far went to the worker, which does not answer them. Until the new
@@ -827,6 +837,8 @@ export class Map {
                 this.startMainEngine(fresh, {...engineOptions, style: {...this.resolved, ...this.fades()}, width: this.tr.width, height: this.tr.height, dpr: this.dpr, center: [this.tr.lng, this.tr.lat], zoom: this.tr.zoom, bearing: this.tr.bearing, pitch: this.tr.pitch, roll: this.tr.roll, grid: this.options.loadingGrid}, this.tilePool?.connect() ?? []).then(() => {
                     if (this.removed) return;
                     this.ready = true;
+                    // (As after a restart, the first report is no movement, unless the page or the user has moved the camera; #5573.)
+                    if (!this.jumped && !this.eased && !this.inputSeq && !this.limited) this.atRest = this.seq;
                     for (const [c, t] of this.queue.splice(0)) this.deliver(c, t);
                     this.resend();
                     for (const p of asked) if (p.sent && [...this.pending.values()].includes(p)) this.post(p.sent);
@@ -853,7 +865,7 @@ export class Map {
             const [options, buffers] = toWorker ?? forWorker();
             try { w.postMessage({role: 'engine', canvas: off, options, ports, parts, coming, ref: pageReferrer()}, [off, ...ports, ...buffers]); }
             catch { w.postMessage({role: 'engine', canvas: off, options: plain(options), ports, parts, coming, ref: pageReferrer()}, [off, ...ports, ...buffers]); }
-            this.send = (c, transfer) => w.postMessage(c, transfer ?? []);
+            this.send = (c, transfer) => { w.postMessage(c, transfer ?? []); if (c.type === 'resize' || c.type === 'live' && c.ask == null) early?.push([c]); };
             this.renderer = 'worker';
         } else {
             await this.startMainEngine(this.canvas, engineOptions, ports);
@@ -902,8 +914,11 @@ export class Map {
     private movingToMain = false;
     /** What addImage was given, by name: a restart sends the images again. */
     protected imageInputs = new globalThis.Map<string, [Parameters<Map['addImage']>[1], ImageOptions]>();
-    /** The images of the page that still load, which `imageInputs` gets after that (for `_now`, #5511). */
-    private imagesComing = new globalThis.Map<string, [Parameters<Map['addImage']>[1], ImageOptions]>();
+    /**
+     * The images of the page that still load, which `imageInputs` gets after that (for `_now`, #5511). The third value:
+     * the image replaced one that still loaded.
+     */
+    private imagesComing = new globalThis.Map<string, [Parameters<Map['addImage']>[1], ImageOptions, boolean?]>();
     /** The URLs of images whose file was an SVG: such an image is drawn for the ratio of the canvas, as an SVG given as text is. */
     private svgURLs = new Set<unknown>();
     /** The images that `imagesAgain` gave, without those that failed. */
@@ -913,10 +928,8 @@ export class Map {
      * image of the same name that the page has given and that still loads replaces the one given here when it is loaded.
      */
     private imagesAgain() {
-        const slots = new Set(this.templates.keys());
         this.templates.clear(); // (given as new; #882)
-        // (A template that the page has replaced by an image that still loads is not given.)
-        return Promise.all([...this.imageInputs].filter(([name, [source]]) => slots.has(name) || !(isSVG(source) && templateSlots(source).length)).map(([name, input]) => {
+        return Promise.all([...this.imageInputs].map(([name, input]) => {
             const put = this.putImage(name, input[0], input[1], undefined, undefined, input);
             this.givenAgain.set(name, put);
             return put.catch(error => {
@@ -1021,6 +1034,8 @@ export class Map {
      * ease ended just before the loss (#3012).
      */
     private atRest?: number;
+    /** The page has changed a limit of the camera. */
+    private limited = false;
     /** The engine of the last start has drawn a frame. */
     private drew = false;
     /** The number of the last `ping` that the engine has answered. */
@@ -1360,6 +1375,8 @@ export class Map {
             this.seen = {zoom: e.zoom, bearing: e.bearing, pitch: e.pitch, roll: e.roll};
             if (e.seq !== undefined) this.reported = e.seq;
             this.cameraAt = e.at;
+            // (The engine can have moved before its first report, to a point that the camera follows.)
+            if (this.atRest !== undefined && (['lng', 'lat', 'zoom', 'bearing', 'pitch', 'roll'] as const).some(k => Math.abs(e[k] - this.tr[k]) > 1e-9)) this.atRest = undefined;
             // (A report from before the last jumpTo would move the camera back for a frame: the needle of the compass and
             // getBearing() stepped back during a fast drag of the compass with the worker renderer, #548.)
             if ((e.seq ?? this.jumped) >= this.jumped) Object.assign(this.tr, {lng: e.lng, lat: e.lat, zoom: e.zoom, bearing: e.bearing, pitch: e.pitch, roll: e.roll, elevation: e.elevation, padding: e.padding});
@@ -1760,13 +1777,15 @@ export class Map {
             // (A video or canvas source that plays keeps the map from `idle`: the image then shows the frame of the moment,
             // also when the source starts to play while the image waits.)
             const playing = () => !!this.videos && this.videos.playing();
-            if (this.loaded() || playing()) return shoot();
+            const images = this.awaitsImages();
+            if (this.loaded() && !images || playing()) return shoot();
             const done = () => {
                 this.off('idle', done); this.off('render', check);
                 // (After the other listeners of this `idle`: the repaint of `shoot` makes `loaded()` false; #1454.)
                 queueMicrotask(shoot);
             }, check = () => { if (playing()) done(); };
             this.on('idle', done); this.on('render', check);
+            if (images && this.loaded()) this.triggerRepaint(); // (the engine has nothing to do while the image loads: this brings the `idle` that waits for it, #5570)
         }).finally(() => this._wait(-1));
     }
     /** @internal For shot.ts: the style, and what calls have set, as copies that a later change of the map does not reach. */
@@ -2025,6 +2044,8 @@ export class Map {
         // (The engine keeps its camera inside the limits when it gets them. This is the same for the camera here, so that `getZoom()` and `getPitch()` are right at once, #5491.)
         if (!keep) this.tr.set(undefined, this.tr.zoom, undefined, this.tr.pitch);
         if (!again) this.uncoverSoon();
+        // (The camera here can have moved, and the events come with the report of the engine: that report is a movement, #5573.)
+        if (!keep && !again) { this.limited = true; this.atRest = undefined; }
         this.post({type: 'limits', keep, minZoom: this.tr.minZoom, maxZoom: this.tr.maxZoom, maxPitch: this.tr.maxPitch, minPitch: this.tr.minPitch, maxBounds: this.tr.maxBounds, worldCopies: this.tr.worldCopies, aniso: this.tr.aniso});
         return this;
     }
@@ -2175,12 +2196,14 @@ export class Map {
         return this;
     }
     /** The map still has the camera that it took from the first view from the server. */
-    private atStart() { const k = this.kept, tr = this.tr; return !!k && k[2] === tr.lng && k[3] === tr.lat && k[4] === tr.zoom; }
+    protected atStart() { const k = this.kept, tr = this.tr; return !!k && k[2] === tr.lng && k[3] === tr.lat && k[4] === tr.zoom; }
     /** Takes the camera of the start again, for a map that had the camera `k`. (An engine that has not started gets the camera when it starts.) */
     private startAgain(k: number[]) {
         const tr = this.tr;
         this.fitStart(this.keptFrom!);
+        const changed = this.cameraChanged; // (the map places itself here: this is no camera call)
         if (this.resolved && (k[2] !== tr.lng || k[3] !== tr.lat || k[4] !== tr.zoom)) this.jumpTo({center: [tr.lng, tr.lat], zoom: tr.zoom});
+        this.cameraChanged = changed;
     }
     /** The size of the map and the camera when the map took the camera of the first view from the server (#4744). */
     private kept?: number[];
@@ -2330,10 +2353,17 @@ export class Map {
     private restyleQueued = false;
     /** Whether the tiles build the layer `l` also while it is hidden: the page changes its visibility, or its source has `preload: true` (#4862; see `layerRules`). */
     private builtHidden(l: {id: string; source?: string}) { return this.toggled.has(l.id) || !!l.source && this.rawStyle?.sources?.[l.source]?.preload === true; }
-    /** Marks the layers of `style` that `builtHidden` names with `keep`, and returns the sources with `preload: true` (#4862). */
+    /**
+     * Marks the layers of `style` that `builtHidden` names with `keep`, and returns the sources with `preload: true` (#4862).
+     * Of the `metadata` of a layer the engine gets only `map-jr:and-filter` (`applySSROverrides`): the rest can refer to
+     * itself or have functions (#5579).
+     */
     private keepLayers(style: ResolvedStyle) {
         const preload = Object.keys(style.sources).filter(id => this.rawStyle?.sources?.[id]?.preload === true);
-        if (this.toggled.size || preload.length) style.layers = style.layers.map(l => this.builtHidden(l) ? {...l, keep: true} : l);
+        style.layers = style.layers.map(({metadata, ...l}) => {
+            const and = metadata?.['map-jr:and-filter'];
+            return {...l, ...(and && {metadata: {'map-jr:and-filter': and}}), ...(this.builtHidden(l) && {keep: true})};
+        });
         return preload;
     }
     private resolveRestyle() {
@@ -2644,10 +2674,12 @@ export class Map {
      */
     /** A copy of a style that is not a URL. */
     private ownStyle(style: unknown) {
-        const made: any = plain(style);
+        const made = this.checkedStyle(plain(style));
         // (A restart gives the style as an object: the copies of its sources keep their mark.)
-        for (const id in made?.sources) if (fromApp.has((style as any).sources[id])) fromPage(made.sources[id]);
-        return this.checkedStyle(made);
+        for (const id in made.sources) if (fromApp.has((style as any).sources[id])) fromPage(made.sources[id]);
+        // (And its layers keep their `metadata`: a copy has no functions, and one that refers to itself has none at all, #5579.)
+        if (this.restarting) made.layers.forEach((l: any, i: number) => { const own = (style as any).layers[i]?.metadata; if (own) l.metadata = own; });
+        return made;
     }
     private checkedStyle(made: any) {
         if (!Array.isArray(made?.layers)) throw new Error('[map-jr-gl] E539 The style has no list "layers". Give a style object with "version", "sources" and "layers", or its URL.');
@@ -3017,20 +3049,29 @@ export class Map {
      */
     protected putImage(name: string, source: Parameters<Map['addImage']>[1], options: ImageOptions, variant?: () => boolean, update?: boolean, again?: [unknown, unknown]): Promise<this> {
         // (The engine asks for a variant again after a new style, also while the first drawing of it waits: that one is then too late, and this one takes its place.)
-        const waits = this.firstDrawings.get(name), first = again || !this.engineImages.has(name) || waits?.source === source && waits.turn === this.imageTurns.get(name);
+        // (An image that the map has and the engine was not given is a changed one, see `_redraw`: `idle` waits for its URL too, #5531.)
+        // (So does the image that replaces it while it loads. An image that is replaced two times in a row before one of them
+        // has loaded holds no more, so that an image that changes all the time does not hold `idle`, #4980.)
+        const before = this.imagesComing.get(name);
+        const waits = this.firstDrawings.get(name), changed = !again && this.imageNames.has(name) && (!this.engineImages.has(name) || !!waits && !(isSVG(source) && isSVG(waits.source)));
+        const first = again || changed || !this.engineImages.has(name) || waits?.source === source && waits.turn === this.imageTurns.get(name);
         const put = this.loadImageOf(name, source, options, variant, update, again);
         this.engineImages.add(name);
         if (!variant && !again) {
-            const coming: [typeof source, ImageOptions] = [source, options], done = () => { if (this.imagesComing.get(name) === coming) this.imagesComing.delete(name); };
+            const coming: [typeof source, ImageOptions, boolean] = [source, options, !!before], done = () => { if (this.imagesComing.get(name) === coming) { this.imagesComing.delete(name); this.firstDrawings.delete(name); } }; // (an older one that never ends counts no more)
             this.imagesComing.set(name, coming);
             put.then(done, done);
         }
-        if (first && isSVG(source)) {
+        // (A new engine that gets the old image again still waits for the one that replaces it.)
+        if (first && (changed || isSVG(source)) && !(changed && before?.[2]) && !(again && waits && this.imagesComing.has(name))) {
             const drawing = {turn: this.imageTurns.get(name)!, source};
             this.firstDrawings.set(name, drawing);
-            const done = () => { if (this.firstDrawings.get(name) === drawing) this.firstDrawings.delete(name); this.idleAgain(); };
-            put.then(done, done);
-        }
+            const done = () => { if (this.firstDrawings.get(name) === drawing) this.firstDrawings.delete(name); };
+            // (After the caller has removed an image that failed: the `idle` that waited is then old.)
+            put.then(done, done).then(() => this.idleAgain());
+            // (The limit of 10 s starts with a report of the engine, and a request can take longer.)
+            if (changed && !isSVG(source) && this.idleNow()) this.triggerRepaint();
+        } else if (changed && before?.[2] && this.idleLater) this.triggerRepaint(); // (the `idle` that waited for the one before comes now)
         return put;
     }
     private async loadImageOf(name: string, source: Parameters<Map['addImage']>[1], options: ImageOptions, variant?: () => boolean, update?: boolean, again?: [unknown, unknown]): Promise<this> {
@@ -3047,7 +3088,6 @@ export class Map {
                 this.sendTemplates(name, String(before?.slots) !== String(slots));
                 return this;
             }
-            if (this.templates.delete(name)) this.sendTemplates(name, true);
         }
         if (typeof source === 'string') {
             const img = new Image();
@@ -3135,6 +3175,8 @@ export class Map {
         if (added) { this.imageNames.add(name); this.imageInputs.set(name, [source, options]); }
         this.post({type: 'image', name, w, h, width, height, data, stretchX: options.stretchX?.map(r => scale(r) as [number, number]), stretchY: options.stretchY?.map(r => scale(r) as [number, number]),
             content: scale(options.content) as [number, number, number, number] | undefined, textFitWidth: options.textFitWidth, textFitHeight: options.textFitHeight, sdf: options.sdf, update, fromRender: this.fromRender || undefined}, [data.buffer]);
+        // (The icons of a template stay until the image that replaces it is here. It goes first: tiles that are built before it have no icon, #5532.)
+        if (added && this.templates.delete(name)) this.sendTemplates(name, true);
         return this;
     }
     /** Removes an image that `addImage` added. */

@@ -164,6 +164,13 @@ export class ScaleControl implements Control {
      * it, the scale keeps its own (the owner's decision on #5455). Only that style sheet sets `clear`.
      */
     private lines = () => { const {el} = this; el?.classList.toggle('map-jr-scale-inherit', getComputedStyle(el).clear === 'both'); };
+    /**
+     * The style sheet changes the size of the scale, so this also sees one that loads while the map rests (#5580). Only a new
+     * height or a new border and padding asks for the style, because each new length of the bar reports a size too. (In forced
+     * colors the height stays.) The class is set in the next frame: a change of the size inside the callback is a
+     * "ResizeObserver loop" error of the page.
+     */
+    private sized?: ResizeObserver;
     private unit: ScaleUnit;
     constructor(private options: {maxWidth?: number; unit?: ScaleUnit} = {}) { this.unit = options.unit ?? 'metric'; }
     getDefaultPosition(): ControlPosition { return 'bottom-left'; }
@@ -198,12 +205,16 @@ export class ScaleControl implements Control {
         };
         map.on('move', this.update);
         map.on('projectiontransition', this.update);
-        map.on('idle', this.lines);
-        requestAnimationFrame(this.lines);
+        let size: string | undefined;
+        this.sized = new ResizeObserver(([e]) => {
+            const box = e.borderBoxSize?.[0];
+            if (size !== (size = box ? box.blockSize + ' ' + Math.round(box.inlineSize - e.contentRect.width) : '')) requestAnimationFrame(this.lines);
+        });
+        this.sized.observe(el);
         this.update();
         return el;
     }
-    onRemove(map: Map) { map.off('move', this.update); map.off('projectiontransition', this.update); map.off('idle', this.lines); this.el?.remove(); }
+    onRemove(map: Map) { map.off('move', this.update); map.off('projectiontransition', this.update); this.sized?.disconnect(); this.el?.remove(); }
 }
 
 /**

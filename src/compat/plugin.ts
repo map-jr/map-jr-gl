@@ -18,6 +18,8 @@ class PluginMap extends Map {
     protected override keepsOldQuery = false;
     protected override liftedOnly = false;
     protected override forMapLibre = false;
+    /** (A map of the main API takes the camera of its style as without plugins, also with a padding.) */
+    protected override cameraChanged = false;
     protected override geojsonBuffer() { return undefined; }
     protected override sparse() { return true; }
     protected override rasterFade() { return 0; }

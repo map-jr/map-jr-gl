@@ -44,3 +44,11 @@ test('fill-extrusion: a height for the whole layer is drawn by the page, and the
     assert.ok(!each.lift);
     assert.ok(Array.from(each.v as Float32Array).some((z, i) => i % 4 === 2 && z === 30), 'a height for each feature is in the vertices');
 });
+
+test('metadata is not part of the rules: a change of it builds no tiles, and it can refer to itself (#5579)', () => {
+    const own: any = {n: 1};
+    own.own = own;
+    assert.ok(same({...symbol({}), metadata: own}, {...symbol({}), metadata: {n: 2}}));
+    // (The filter of `map-jr:first-view` comes in `metadata`: a change of it builds the tiles again, #5590.)
+    assert.ok(!same({...symbol({}), metadata: {'map-jr:and-filter': ['has', 'a']}}, {...symbol({}), metadata: own}));
+});
