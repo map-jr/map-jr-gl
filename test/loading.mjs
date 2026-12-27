@@ -104,10 +104,12 @@ for (const [what, file, query] of [['the worker file', /map-jr-gl-worker\.js/, '
 // files are those of the library that the entry imports: the chunks with a hash in their name, and the file of the classes
 // of the controls (map-jr-gl-controls-more.js, an entry of the build since #2861). The map is a chunk of its own, which the
 // entry imports (and not code inside the entry): the check names it, so that a build that has no chunk to wait for does not pass.
+// (Not the engine for the main thread, which only a map without the worker renderer needs, and not map-jr-gl-engine-change.js, which
+// the map asks for after its first frame: the next check is for that file.)
 {
     const page = await browser.newPage({viewport: {width: 800, height: 500}});
     const asked = {}, answered = {};
-    await page.route(/\/map-jr-gl-(?!worker|engine-entry|maplibre-compat[.-])[\w-]+\.js$/, async r => {
+    await page.route(/\/map-jr-gl-(?!worker|engine-entry|engine-change|maplibre-compat[.-])[\w-]+\.js$/, async r => {
         const name = r.request().url().split('/').pop();
         asked[name] ??= Date.now();
         await new Promise(res => setTimeout(res, 400));
@@ -118,6 +120,34 @@ for (const [what, file, query] of [['the worker file', /map-jr-gl-worker\.js/, '
     const ok = await page.waitForFunction(() => window.mapLoaded, null, {timeout: 30000}).then(() => true, () => false);
     const names = Object.keys(asked), last = Math.max(...Object.values(asked)), first = Math.min(...Object.values(answered));
     check('start-up: the chunks of the page script are asked for in one round', ok && names.some(n => /^map-jr-gl-map-[\w-]{8}\.js$/.test(n)) && last < first, `loaded=${ok} chunks=${names.map(n => n.replace(/-[\w-]{8}\.js$/, '')).join(', ')}; the last was asked ${last - first} ms after the first answer`);
+    await page.close();
+}
+
+// With the worker renderer, the code for a change of the engine (a lost WebGL context, a move to the page) is no file of the
+// start: the map asks for it after its first frame, and it becomes idle without it (#2861). The file is held back here until
+// the map is idle, or for 10 s.
+{
+    const page = await browser.newPage({viewport: {width: 800, height: 500}}), file = /map-jr-gl-engine-change-[\w-]{8}\.js/;
+    let release, asked = 0;
+    const held = new Promise(res => { release = res; });
+    await page.route(file, async r => { asked++; await held; r.continue().catch(() => {}); });
+    await page.goto(`http://localhost:${port}/style.json`);
+    await page.evaluate(async () => {
+        const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js'), t = window.times = {};
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
+        const map = window.map = new Map({container: el, renderer: 'worker', attributionControl: false, style: await (await fetch('/style.json')).json()});
+        map.once('render', () => { t.frame = performance.now(); });
+        map.once('idle', () => { t.idle = performance.now(); });
+    });
+    await page.waitForFunction(() => window.times.idle, null, {timeout: 10000}).catch(() => {});
+    const idle = await page.evaluate(() => !!window.times.idle);
+    release();
+    // (The browser gives the time of the request once the file has arrived.)
+    const start = () => page.evaluate(f => performance.getEntriesByType('resource').find(e => new RegExp(f).test(e.name))?.startTime, file.source);
+    for (let i = 0; i < 100 && !await start(); i++) await page.waitForTimeout(100);
+    const at = await start(), {frame} = await page.evaluate(() => window.times), renderer = await page.evaluate(() => window.map.renderer);
+    check('start-up: with the worker renderer, map-jr-gl-engine-change.js is asked for after the first frame, and the map is idle without it',
+        renderer === 'worker' && idle && asked === 1 && at >= frame, `renderer=${renderer} idle while the file was held back=${idle} requests=${asked}; asked ${Math.round(at - frame)} ms after the first frame`);
     await page.close();
 }
 
