@@ -4139,10 +4139,12 @@ for (const renderer of renderers) {
         check(`[${renderer}] a live point fed at 1 Hz with speed, heading and extrapolate is within 1 m of its true position at each frame, follow keeps it at the center, and a wrong extrapolate or a speed without heading warns (#4363)`,
             extrapolated.frames > 30 && extrapolated.most < 1 && extrapolated.centre[1] > 150 && extrapolated.centre[0] < 100 && extrapolated.wrong && extrapolated.half && !extrapolated.car, JSON.stringify(extrapolated));
         // `follow` with the options of `moveTo` (#4586): a follow with `duration` that starts about 200 km from a point that
-        // drives east at 250 m/s eases to it with no jump: no step of the reported center is longer than a quarter of the way,
+        // drives east at 250 m/s eases to it with no jump: no step of the reported center is faster than 1 km/ms,
         // and the camera holds the point (within 50 m of its true place) from the end of the duration, at the zoom that the
         // follow gives. The follow goes on after the move, so `onFollowEnd` is not called. A follow with `fly` of a point at rest
-        // flies to it with no jump, also when the engine is in a worker and draws a frame between two commands.
+        // flies to it with no jump, also when the engine is in a worker and draws a frame between two commands. A late frame
+        // makes a longer step, so both moves are judged by the speed of each step, as in the check of a late point below
+        // (#4779). No step is nine tenths of the way, which catches a jump also when its frame comes late.
         const followMove = await page.evaluate(async renderer => {
             const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
             const LNG = 10, LAT = 40, SPEED = 250, DURATION = 2000, K = 360 / 40075016.686, M = 1 / K, cos = Math.cos(LAT * Math.PI / 180);
@@ -4156,7 +4158,8 @@ for (const renderer of renderers) {
             await t.idle(host);
             const timer = setInterval(() => host.patch({data: {jet: located()}}), 1000), seen = [];
             // (The time of each report is the time of its frame, by the clock that the page and a worker share; #4492.)
-            const off = host.state.subscribe(s => s.view, v => seen.push({at: host._map.cameraAt - Date.now() + performance.now(), c: v.center, zoom: v.zoom}));
+            const at = () => host._map.cameraAt - Date.now() + performance.now();
+            const off = host.state.subscribe(s => s.view, v => seen.push({at: at(), c: v.center, zoom: v.zoom}));
             // (The first step is from the view before the follow.)
             const T1 = performance.now();
             seen.push({at: T1, c: host.state.get().view.center, zoom: 7});
@@ -4168,21 +4171,24 @@ for (const renderer of renderers) {
             const spot = {...located(), properties: {}}, other = t.lib.createMap(el, {...desc, data: {jet: spot}});
             await t.idle(other);
             await new Promise(r => setTimeout(r, 1000));
-            const still = other.state.get().view.center, rest = [], fly = other.state.subscribe(s => s.view.center, c => rest.push(c));
+            const still = other.state.get().view.center, rest = [], fly = other.state.subscribe(s => s.view.center, c => rest.push({c, at: other._map.cameraAt - Date.now() + performance.now()}));
+            const T2 = performance.now();
             other.patch({follow: {source: 'jet', id: 'jet', fly: true}});
             await new Promise(r => setTimeout(r, 4000));
             fly();
             other.destroy(); el.remove();
             const km = (a, b) => Math.hypot((a[0] - b[0]) * cos, a[1] - b[1]) * M / 1000;
-            const flown = {way: +km(still, spot.geometry.coordinates).toFixed(1), longest: +Math.max(...rest.map((c, i) => km(c, i ? rest[i - 1] : still))).toFixed(1), end: rest.length && +(km(rest.at(-1), spot.geometry.coordinates) * 1000).toFixed(1)};
+            // (The highest speed of the steps of `list` in km per ms, between the times of the two frames, at least 16 ms.)
+            const fastest = list => +list.slice(1).reduce((most, s, i) => Math.max(most, km(s.c, list[i].c) / Math.max(16, s.at - list[i].at)), 0).toFixed(2);
+            const longest = list => +list.slice(1).reduce((most, s, i) => Math.max(most, km(s.c, list[i].c)), 0).toFixed(1);
+            const flown = {way: +km(still, spot.geometry.coordinates).toFixed(1), frames: rest.length, fastest: fastest([{c: still, at: T2}, ...rest]), longest: longest([{c: still}, ...rest]), end: rest.length && +(km(rest.at(-1).c, spot.geometry.coordinates) * 1000).toFixed(1)};
             const moving = seen.filter(s => s.at >= T1 && s.at < T1 + DURATION - 50), after = seen.filter(s => s.at > T1 + DURATION + 100);
-            const steps = moving.slice(1).map((s, i) => km(s.c, moving[i].c));
-            return {start: +km([LNG - 2.4, LAT], [truth(T1), LAT]).toFixed(1), frames: moving.length, longest: +Math.max(...steps).toFixed(1),
+            return {start: +km([LNG - 2.4, LAT], [truth(T1), LAT]).toFixed(1), frames: moving.length, fastest: fastest(moving), longest: longest(moving),
                 held: after.length, most: +Math.max(...after.map(s => km(s.c, [truth(s.at), LAT]) * 1000)).toFixed(1), zoom: after.at(-1)?.zoom, ended, flown};
         }, renderer);
         check(`[${renderer}] follow with duration and zoom eases from 200 km to a moving point with no jump and then holds it at that zoom (#4586)`,
-            followMove.start > 190 && followMove.frames >= 5 && followMove.longest < followMove.start / 4 && followMove.held >= 5 && followMove.most < 50 && Math.abs(followMove.zoom - 8) < 1e-6 && followMove.ended === 0
-            && followMove.flown.way > 190 && followMove.flown.longest < followMove.flown.way / 4 && followMove.flown.end < 50, JSON.stringify(followMove));
+            followMove.start > 190 && followMove.frames >= 5 && followMove.fastest < 1 && followMove.longest < followMove.start * 0.9 && followMove.held >= 5 && followMove.most < 50 && Math.abs(followMove.zoom - 8) < 1e-6 && followMove.ended === 0
+            && followMove.flown.way > 190 && followMove.flown.frames >= 5 && followMove.flown.fastest < 1 && followMove.flown.longest < followMove.flown.way * 0.9 && followMove.flown.end < 50, JSON.stringify(followMove));
         // #5346: during a glide from a heading of 350 to one of 10, a query gives the properties of the newest data, and no heading
         // between the two (the drawn icon turns the short way). The size of the circle, a paint value, still glides.
         const glideQuery = await page.evaluate(async renderer => {
