@@ -1119,7 +1119,7 @@ export class Map extends CoreMap {
             (image as StyleImageInterface).onAdd?.(this as never, name);
         }
         if (!gl) return super.addImage(...args);
-        this.webglImages ??= this.onThisThread(m => { this.drawImages = m.webglImages(this, this.animated, () => this.ask(id => ({type: 'glImages', id}))); });
+        this.webglImages ??= this.onThisThread(m => { this.drawImages = m.webglImages(this, this.animated, () => this.ask(id => ({type: 'glImages', id}))); }).then(() => { if (!this.drawImages) this.webglImages = undefined; });
         const {width, height} = image as StyleImageInterface;
         return super.addImage(name, {width, height, data: new Uint8Array(width * height * 4)}, options);
     }
@@ -1128,7 +1128,7 @@ export class Map extends CoreMap {
     private onThisThread(start: (m: typeof import('./custom-layers.ts')) => void) {
         const moved = this.mainThread || this.toMainThread();
         this.mainThread = true;
-        return Promise.resolve(moved).then(() => import('./custom-layers.ts')).then(start, error => this.fire('error', {error}));
+        return Promise.resolve(moved).then(() => import('./custom-layers.ts')).then(start, error => { this.mainThread = this.renderer === 'main'; this.fire('error', {error}); }); // (the next such layer or image tries again)
     }
     declare private drawImages?: (used: string[]) => void;
     /** Replaces the pixels of an image added earlier and keeps its options. An image of another size, or a name that has no image, fires an `error` event and changes nothing, as in MapLibre GL JS. Returns a promise of the map; MapLibre GL JS returns the map. */
@@ -1225,7 +1225,7 @@ export class Map extends CoreMap {
             // (A map that draws in a worker moves its engine to this thread first, as after a lost context; #1730. The
             // layers start after that, so that `onAdd` gets the context of the new engine once.)
             if (!this.custom) this.customStarting = true;
-            this.custom ??= this.onThisThread(m => { this.customLayers = m.customLayers(this, draw => this.ask(id => ({type: 'custom', id, draw}))); }).finally(() => { this.customStarting = false; if (!this.customLayers) this.triggerRepaint(); });
+            this.custom ??= this.onThisThread(m => { this.customLayers = m.customLayers(this, draw => this.ask(id => ({type: 'custom', id, draw}))); }).finally(() => { this.customStarting = false; if (!this.customLayers) { this.custom = undefined; this.triggerRepaint(); } });
             one = Object.defineProperty({id: layer.id, type: 'custom'}, 'implementation', {value: layer});
         }
         const {id, source} = one;

@@ -898,11 +898,11 @@ export class Map {
     /** @internal Fires `webglcontextrestored` when a restart for a lost context has ended. The compat entry resizes first, as MapLibre GL JS does (#3159). */
     protected contextRestored() { this.fire('webglcontextrestored'); }
 
-    /** @internal Moves the engine of a map that draws in a worker to this thread (see engine-change.ts), for a custom layer or for an HTML marker (`html`). */
+    /** @internal Moves the engine of a map that draws in a worker to this thread (see engine-change.ts), for a custom layer or for an HTML marker (`html`). It rejects when that file does not load. */
     protected toMainThread(html?: boolean): Promise<unknown> {
         // (The restart copies the style: it waits for a task, so that the custom layer and the other changes of the
         // task of the caller are in the copy.)
-        return Promise.all([engineChange(), new Promise(r => setTimeout(r, 50))]).then(([m]) => m.toMainThread.call(this, html)).catch(error => this.fire('error', {error}));
+        return Promise.all([engineChange(), new Promise(r => setTimeout(r, 50))]).then(([m]) => m.toMainThread.call(this, html));
     }
     /** The pointers that are down on the canvas (see `bindInput`). */
     protected pressed?: globalThis.Map<number, {x: number; y: number}>;
@@ -1118,7 +1118,7 @@ export class Map {
         if (this.askedWorker || this.renderer === 'main' || this.htmlMove) return;
         // (Before the engine starts, its chunk loads now, in parallel with the style, as for `renderer: 'main'`; #325.)
         if (!this.ready) loadMainEngine();
-        this.htmlMove = this.toMainThread(true).finally(() => { this.htmlMove = undefined; });
+        this.htmlMove = this.toMainThread(true).catch(this.sourceFailed).finally(() => { this.htmlMove = undefined; });
     }
     /** The `idle` report of the worker that waited for the page to show its frame (see `onEngineEvent`). */
     private shown?: EngineEvent;
@@ -2150,7 +2150,7 @@ export class Map {
         const t = this.projectionType, said = this.projectionWarned;
         // (A map in a worker moves to this thread for a projection of `addProjection` that the engine worker cannot make, as for a custom layer.)
         const own = this.renderer === 'worker' && this.ready && !this.restarting && this.mainOnly();
-        if (own) { if (typeof own == 'string') this.fellBack(own); void this.toMainThread(); }
+        if (own) { if (typeof own == 'string') this.fellBack(own); this.toMainThread().catch(this.sourceFailed); }
         if (t === undefined || t === 'mercator' || projectionOf(t) !== MERCATOR || globeStops(t) || said.has('name')) return;
         said.add('name');
         console.warn(`[map-jr-gl] E238 The style has the projection ${JSON.stringify(t)}, which is not supported, so the map uses "mercator".`);
