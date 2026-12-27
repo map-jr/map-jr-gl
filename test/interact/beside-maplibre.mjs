@@ -4,7 +4,7 @@ import {check, origin} from './setup.mjs';
 import {solidPNG} from '../png.mjs';
 
 /**
- * Runs `scenario` (a function of the page that gets `{L, ready, wait}`) with MapLibre GL JS and with the compat entry in the renderer
+ * Runs `scenario` (a function of the page that gets `{L, lib, ready, wait}`) with MapLibre GL JS and with the compat entry in the renderer
  * `mode`, and returns the two results. `ready(options)` makes a map of 400 x 300 pixels with a gray background and waits for its `load`.
  */
 const beside = async (page, mode, scenario) => {
@@ -22,7 +22,7 @@ const beside = async (page, mode, scenario) => {
                 await new Promise((r, no) => { m.once('load', r); setTimeout(() => no(Error(`${lib}: the map did not load`)), 20000); });
                 return m;
             };
-            try { return await (0, eval)(`(${code})`)({L, ready, wait}); }
+            try { return await (0, eval)(`(${code})`)({L, lib, ready, wait}); }
             catch (e) { return `threw ${e.message}`; }
             finally { for (const [m, el] of made) { try { m.remove(); } catch {} el.remove(); } }
         }, [lib, String(scenario)]);
@@ -608,6 +608,60 @@ export default async function besideMapLibre({page, mode}) {
             agree(['sameZoom', of], ['sameZoomSlow', of], ['sameCenter', of]), says('sameZoom', 'sameZoomSlow', 'sameCenter'));
         check(`[${mode}] maplibre-compat: setVerticalFieldOfView() counts as a camera of the page, as in MapLibre GL JS (#5619)`, agree(['fovFirst', page0], ['fov', page0], ['sameFov', of]), says('fovFirst', 'fov', 'sameFov'));
         check(`[${mode}] maplibre-compat: setPadding() with one side counts as a camera of the page, as in MapLibre GL JS (#5625)`, agree(['paddingTop', page0], ['paddingLater', page0], ['paddingAll', of]), says('paddingTop', 'paddingLater', 'paddingAll'));
+    }
+
+    // #5647, #5623, #5624: when a map takes the camera of a style.
+    {
+        const r = await beside(page, mode, async ({L, lib, wait}) => {
+            const frame = () => new Promise(r => requestAnimationFrame(r)), real = window.fetch;
+            const style = (color, camera) => ({version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': color}}], ...camera}), whole = {diff: false};
+            const none = style('#ccc'), first = style('#ccc', {center: [30, 20], zoom: 3, bearing: 30, pitch: 40}), next = style('#cdc', {center: [50, 20], zoom: 5, bearing: 30, pitch: 40});
+            const ease = (m, o = {center: [-30, 10], zoom: 3}) => m.easeTo({...o, duration: 300, essential: true});
+            const wheel = m => { const r = m.getCanvas().getBoundingClientRect(); m.getCanvas().dispatchEvent(new WheelEvent('wheel', {deltaY: -120.00732421875, clientX: r.x + 200, clientY: r.y + 150, bubbles: true, cancelable: true})); };
+            // (The style of the URL answers when the case says so.)
+            let answer; const url = new URL('/camera-of-style.json', location.href).href;
+            window.fetch = async (u, ...rest) => { const at = String(u.url ?? u); if (!at.startsWith(url)) return real.call(window, u, ...rest); await new Promise(r => answer = r); return new Response(JSON.stringify(at === url ? next : {...next, projection: {type: 'globe'}}), {headers: {'content-type': 'application/json'}}); };
+            const asked = async () => { for (let i = 0; i < 400 && !answer; i++) await wait(25); };
+            // (Each case: the first style, the calls before it has loaded, and the calls after `load`.)
+            const cases = {
+                easeThenDiff: [none, , m => { ease(m); m.setStyle(next); }], diffThenZoom: [none, , m => { m.setStyle(next); ease(m, {zoom: 3}); }], diffAtOnce: [none, , m => { m.setStyle(next); return m.getZoom(); }],
+                twoDiffs: [none, , m => { m.setStyle(next); m.setStyle(first); }], pageThenGlobe: [none, , m => { m.jumpTo({center: [5, 5], zoom: 1}); m.setStyle({...next, projection: {type: 'globe'}}); }],
+                globe: [none, , m => { m.setStyle(style('#cdc', {center: [0, 60], zoom: 0.5, projection: {type: 'globe'}})); }],
+                replaced: [first, async m => { m.setStyle(url); await asked(); await frame(); await frame(); answer(); }], replacedEase: [first, async m => { m.setStyle(url); ease(m); await asked(); await frame(); await frame(); answer(); }],
+                replacedByGlobe: [first, async m => { m.setStyle(url + '?globe'); await asked(); await frame(); await frame(); answer(); }],
+                objectReplaces: [url, async m => { m.setStyle(next); await wait(200); await frame(); m.jumpTo({center: [1, 2]}); answer?.(); }], // (MapLibre GL JS does not send the first request.)
+                replacedWhole: [first, async m => { m.setStyle(url, whole); await asked(); await frame(); await frame(); answer(); }],
+                easeWithAnswer: [none, , async m => { m.setStyle(url); await asked(); await frame(); ease(m); answer(); }], easeBeforeAnswer: [none, , async m => { m.setStyle(url); await asked(); ease(m); for (let i = 0; i < 4; i++) await frame(); answer(); }],
+                paddingNumber: [first, m => m.setPadding(0)], jumpPadding: [first, m => m.jumpTo({padding: 0})],
+                wheelFirst: [first, wheel], wheelFrame: [none, , async m => { wheel(m); await frame(); m.setStyle(next); }], wheelFrameWhole: [none, , async m => { wheel(m); await frame(); m.setStyle(next, whole); }],
+                wheelThenDiff: [none, , m => { wheel(m); m.setStyle(next); }], diffThenWheel: [none, , m => { m.setStyle(next); wheel(m); }],
+            };
+            const out = {};
+            try {
+                for (const name in cases) {
+                    const [given, early, later] = cases[name], el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
+                    answer = undefined;
+                    const m = new L.Map({container: el, ...lib !== 'ml' && {renderer: lib}, attributionControl: false, style: given}), loaded = new Promise((r, no) => { m.once('load', r); setTimeout(() => no(Error(`${name}: the map did not load`)), 20000); });
+                    await early?.(m); await loaded;
+                    const now = await later?.(m);
+                    // (At rest: no movement for 400 ms.)
+                    for (let i = 0, still = 0; i < 200 && still < 8; i++) { await wait(50); still = m.isMoving() ? 0 : still + 1; }
+                    out[name] = [m.getCenter().lng, m.getCenter().lat, m.getZoom(), m.getBearing(), m.getPitch(), ...now === undefined ? [] : [now]].map(v => +v.toFixed(2) + 0).join();
+                    m.remove(); el.remove();
+                }
+            } finally { window.fetch = real; }
+            return out;
+        });
+        const agree = (...cases) => cases.every(([name, want]) => r.maplibre[name] === want && r.compat[name] === want), says = (...names) => [r.maplibre, r.compat].find(o => typeof o === 'string') ?? JSON.stringify(names.map(n => [n, r.maplibre[n], r.compat[n]]));
+        const of = '30,20,3,30,40', to = '50,20,5,30,40', page0 = '0,0,0,0,0', eased = '-30,10,3,0,0';
+        check(`[${mode}] maplibre-compat: setStyle() with diff takes the camera of a style object during the call, as in MapLibre GL JS (#5647)`,
+            agree(['easeThenDiff', to], ['diffThenZoom', '50,20,3,30,40'], ['diffAtOnce', to + ',5'], ['twoDiffs', to], ['globe', '0,60,0.5,0,0'], ['pageThenGlobe', '5,5,1,0,0']), says('easeThenDiff', 'diffThenZoom', 'diffAtOnce', 'twoDiffs', 'globe', 'pageThenGlobe'));
+        check(`[${mode}] maplibre-compat: a style from a URL gives its camera with the answer, and a style object of the same frame gives its camera first, as in MapLibre GL JS (#5647)`,
+            agree(['replaced', of], ['replacedEase', of], ['replacedByGlobe', of], ['replacedWhole', to], ['objectReplaces', '1,2,5,30,40'], ['easeWithAnswer', to], ['easeBeforeAnswer', eased]), says('replaced', 'replacedEase', 'replacedByGlobe', 'replacedWhole', 'objectReplaces', 'easeWithAnswer', 'easeBeforeAnswer'));
+        check(`[${mode}] maplibre-compat: a padding that is a number counts as a camera of the page, as in MapLibre GL JS (#5647)`, agree(['paddingNumber', page0], ['jumpPadding', page0]), says('paddingNumber', 'jumpPadding'));
+        check(`[${mode}] maplibre-compat: a style that comes a frame after a wheel event keeps the zoom of the user, as in MapLibre GL JS (#5623)`, agree(['wheelFrame', '0,0,0.18,0,0'], ['wheelFrameWhole', '0,0,0.18,0,0']), says('wheelFrame', 'wheelFrameWhole'));
+        check(`[${mode}] maplibre-compat: a wheel zoom goes on from the camera of a style that comes during it, also of the first style, as in MapLibre GL JS (#5624)`,
+            agree(['wheelFirst', '30,20,3.18,30,40'], ['wheelThenDiff', '50,20,5.18,30,40'], ['diffThenWheel', '50,20,5.18,30,40']), says('wheelFirst', 'wheelThenDiff', 'diffThenWheel'));
     }
 
     // #5580: the scale takes the height of the style sheet of MapLibre GL JS also when that loads while the map rests.

@@ -850,7 +850,7 @@ export class Map {
             const [options, buffers] = toWorker ?? forWorker();
             try { w.postMessage({role: 'engine', canvas: off, options, ports, parts, coming, ref: pageReferrer()}, [off, ...ports, ...buffers]); }
             catch { w.postMessage({role: 'engine', canvas: off, options: plain(options), ports, parts, coming, ref: pageReferrer()}, [off, ...ports, ...buffers]); }
-            this.send = (c, transfer) => { w.postMessage(c, transfer ?? []); if (c.type === 'stop' || c.type === 'jump' && !c.on && !c.fov) early = early?.filter(([e]) => e.type !== 'wheel'); if (c.type === 'resize' || c.type === 'wheel' || c.type === 'live' && c.ask == null) early?.push([c]); };
+            this.send = (c, transfer) => { w.postMessage(c, transfer ?? []); if (c.type === 'stop' || c.type === 'jump' && !c.on && !c.fov && !c.wheel) early = early?.filter(([e]) => e.type !== 'wheel'); if (c.type === 'resize' || c.type === 'wheel' || c.type === 'live' && c.ask == null) early?.push([c]); };
             this.renderer = 'worker';
         } else {
             // (Both files load at the same time; usually `preload` has asked for them.)
