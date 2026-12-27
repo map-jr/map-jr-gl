@@ -911,15 +911,17 @@ export class Map extends CoreMap {
         }
         // (A movement of a call or of the user. `jumpTo` counts for itself.)
         let last = this.view();
-        this.on('move', () => { if (!this.cameraChanged && this.forMapLibre && last !== (last = this.view()) && this.ofMovement && this.isMoving()) this.cameraChanged = true; });
+        this.on('move', () => { if (!this.cameraChanged && !this.yields && this.forMapLibre && last !== (last = this.view()) && this.ofMovement && this.isMoving()) this.cameraChanged = true; });
         this.on('style.load', () => {
             const s = this.rawStyle;
-            if (this.forMapLibre && !this.cameraChanged && (s.center?.some(Number) || s.zoom || s.bearing || s.pitch || s.roll) && !this.isMoving()) {
+            if (this.forMapLibre && !this.cameraChanged && (s.center?.some(Number) || s.zoom || s.bearing || s.pitch || s.roll) && (!this.isMoving() || this.yields)) {
                 // (The first style can have set this camera already, and a map with the image from the server shows it at its own zoom.)
                 if (!this.atStart()) this.jumpTo({center: s.center, zoom: s.zoom, bearing: s.bearing, pitch: s.pitch, roll: s.roll});
                 this.cameraChanged = true;
             }
+            this.yields = false;
         });
+        this.styleGiven(o.style);
         // As in MapLibre GL JS, the element of getCanvasContainer() has `maplibregl-touch-drag-pan` while dragPan is
         // enabled and `maplibregl-touch-zoom-rotate` while touchZoomRotate is enabled. Wrappers read them; the library does not.
         for (const [handler, name] of [[this.dragPan, 'touch-drag-pan'], [this.touchZoomRotate, 'touch-zoom-rotate']] as const) {
@@ -1229,6 +1231,7 @@ export class Map extends CoreMap {
     setStyle(style: unknown, options: StyleSwapOptions = {}) {
         this.applyState(options.globalState ?? this.initialState);
         this.styleUrl = typeof style === 'string' ? style : null;
+        this.styleGiven(style);
         // (Development build) As in MapLibre GL JS, `validate` of this call wins over the option `validateStyle` of `new Map()` (#1748).
         if (__DEV__) this.noValidate = options.validate === undefined ? this.noValidateMap : !options.validate;
         this.unsupported('The option localIdeographFontFamily of setStyle', options.localIdeographFontFamily === undefined || options.localIdeographFontFamily === 'sans-serif');
@@ -1452,7 +1455,24 @@ export class Map extends CoreMap {
         this.halt();
         return f();
     }
-    protected override easeStarted(c: Extract<Command, {type: 'ease'}>) { this.startAxes(c, on => { if (!this.gesturing?.()) this.begin(on); else this.beginDuringDrag(on); }); }
+    protected override easeStarted(c: Extract<Command, {type: 'ease'}>) {
+        this.yields = this.forMapLibre && this.fresh && !this.atStart();
+        if (this.forMapLibre && !this.yields) requestAnimationFrame(() => { if (this.isMoving() && !this.yields) this.cameraChanged = true; });
+        this.startAxes(c, on => { if (!this.gesturing?.()) this.begin(on); else this.beginDuringDrag(on); });
+    }
+    /**
+     * MapLibre GL JS loads a style object in the next frame, before the first frame of an ease that starts after it: the camera
+     * of the style then ends that ease. Any other ease counts as a camera of the page from its first frame (#5605).
+     */
+    private styleGiven(style: unknown) {
+        if (this.yields) this.cameraChanged = true; // (no style came for that ease)
+        this.yields = false;
+        if (this.fresh = !!style && typeof style === 'object') requestAnimationFrame(() => { this.fresh = false; });
+    }
+    /** True in the frame in which the map got a style object. */
+    declare private fresh?: boolean;
+    /** True while an ease of that frame waits for the camera of the style. */
+    declare private yields?: boolean;
     /**
      * Starts the movement of an animation with `begin`, which fires `movestart`, and fires `zoomstart`, `rotatestart`, `pitchstart` and
      * `rollstart` for the axes that it changes in the same call, as MapLibre GL JS does (#2474). `isZooming()` and the others are
