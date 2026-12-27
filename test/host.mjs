@@ -10806,6 +10806,54 @@ if (!only || only === 'worker') {
     } catch (e) { check('[worker] what a page does right after createMap, with a fall back to the main thread: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// A lost WebGL context: what the page does before the map starts again is in the new engine and in the state.
+for (const renderer of renderers) {
+    const page = await browser.newPage({viewport: {width: 600, height: 400}});
+    // (The engine worker loses its context at the message 'lose'.)
+    await patchWorkersOn(page, `if (self.OffscreenCanvas) { const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { const gl = get.call(this, kind, ...rest); if (gl && /webgl/.test(kind)) self.addEventListener('message', e => { if (e.data === 'lose') gl.getExtension('WEBGL_lose_context').loseContext(); }); return gl; }; }`);
+    try {
+        await page.goto(origin + '/bench');
+        if (renderer === 'worker' && !await workerRenders(page)) {
+            skip('[worker] a move after the loss of the WebGL context reaches the state, onViewChange and the events (#5622)', noWorkerRender);
+        } else {
+            await page.evaluate(async renderer => {
+                const lib = await import('/dist/map-jr-gl.js'), post = Worker.prototype.postMessage;
+                let engine;
+                Worker.prototype.postMessage = function (m, ...rest) { if (m?.role === 'engine') engine = this; return post.call(this, m, ...rest); };
+                window.start = async spec => {
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:200px'}));
+                    const map = lib.createMap(el, {renderer, attribution: false, ...spec}), canvas = el.querySelector('canvas');
+                    const until = async f => { for (const end = Date.now() + 15000; !f() && Date.now() < end;) await new Promise(r => setTimeout(r, 20)); };
+                    await until(() => map.state.get().idle);
+                    return {map, until, end: () => { map.destroy(); el.remove(); }, fresh: () => el.querySelector('canvas') !== canvas,
+                        lose: () => renderer === 'worker' ? engine.postMessage('lose') : canvas.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()};
+                };
+            }, renderer);
+            // `once`: the change comes directly after the loss. `told`: it comes when the map says that the context is lost. A map at rest fires nothing.
+            const moved = await page.evaluate(async () => {
+                const out = {}, round = v => [...v.center, v.zoom].map(Math.round).join(), jump = m => m.moveTo({center: [30, 5]});
+                const cases = {rest: ['once', () => {}, '10,20,3'], once: ['once', jump, '30,5,3'], told: ['told', jump, '30,5,3'], minZoom: ['once', (m, spec) => m.update({...spec, minZoom: 5}), '10,20,5']};
+                for (const [name, [when, change, want]] of Object.entries(cases)) {
+                    let told = '', restored = false;
+                    const log = [], spec = {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, initialView: {center: [10, 20], zoom: 3}, onViewChange: v => { told = round(v); }};
+                    const {map, until, end, fresh, lose} = await start(spec);
+                    for (const type of ['movestart', 'moveend']) map.listen(type, () => log.push(type));
+                    map._map.on('webglcontextlost', () => { if (when === 'told') change(map, spec); });
+                    map._map.on('webglcontextrestored', () => { restored = true; });
+                    lose();
+                    if (when === 'once') change(map, spec);
+                    await until(() => restored && map.state.get().idle && round(map.state.get().view) === want);
+                    await new Promise(r => setTimeout(r, 300));
+                    out[name] = {ok: fresh() && round(map.state.get().view) === want && told === want && log.join() === (name === 'rest' ? '' : 'movestart,moveend'), view: round(map.state.get().view), told, log: log.join()};
+                    end();
+                }
+                return out;
+            });
+            check(`[${renderer}] a move after the loss of the WebGL context reaches the state, onViewChange and the events (#5622)`, Object.values(moved).every(v => v.ok), JSON.stringify(moved));
+        }
+    } catch (e) { check(`[${renderer}] what a page does after a lost WebGL context: the test run was completed`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // The tile workers serve every map of the page. A warning of a live map still comes after another map was removed (#1141).
 for (const renderer of renderers) {
     const page = await browser.newPage({viewport: {width: 600, height: 400}});

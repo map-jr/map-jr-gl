@@ -53,6 +53,8 @@ async function restart(this: any, main?: boolean, quiet?: boolean, html?: boolea
         this.tilePool?.release();
         this.tilePool = undefined; // (a `remove` during the start below must not give the same workers back again)
         const owed = this.turnPending(); // (before the numbers start again, #5078)
+        // (Without a report of the old engine, a move that it did not report is known only from its command.)
+        const still = this.told || Math.max(this.jumped, this.inputSeq) <= this.atRest;
         this.ready = false; this.queue = []; this.tilesLoaded = this.onlyJumps = false; this.seq = this.nonJumpSeq = 0; this.lastIdle = this.buffer = undefined; this.jumped = 0; this.beganAt = 0; this.turned = this.reported = this.inputSeq = 0;
         // (The new engine counts its commands from 0: a number kept from the old one would drop the events of its reports, #5379.)
         this.silenced = this.axesEnded = this.dragSeq = 0; this.awaitingRest = false;
@@ -74,7 +76,7 @@ async function restart(this: any, main?: boolean, quiet?: boolean, html?: boolea
         // The engine got the style without what `restyle` adds: the number of each source (without it the page does not
         // accept the report that a source is loaded), the layers that the page has hidden, and the global state.
         this.restyle(true, false, undefined, true);
-        this.atRest = this.eased ? undefined : this.seq;
+        this.atRest = this.eased || !still ? undefined : this.seq;
         resumeEase.call(this);
         // (An image that does not finish loading ends the wait after 5 s, and it is stored if it loads later, #5075.)
         await Promise.race([imagesAgain.call(this), new Promise(r => setTimeout(r, 5000))]);

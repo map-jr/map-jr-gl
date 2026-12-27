@@ -925,9 +925,11 @@ export class Map {
     /**
      * The number of the last command before which the page and the user have not moved the camera: 0 for a new map, and the `seq` at a
      * restart without an ease to run. The first report of the engine is then no movement, whatever other commands came before it (#5608), also
-     * when an ease ended just before a loss (#3012). It is one after a jump, an ease or a gesture, or when it has another camera than the page.
+     * when an ease ended just before a loss (#3012). It is one after a jump, an ease or a gesture, or when it has another camera than `told`.
      */
     private atRest?: number = 0;
+    /** The last report of the camera. A move while the context is lost, which no engine reports, differs from it at the first report of the next engine (#5622). */
+    private told?: Extract<EngineEvent, {type: 'camera'}>;
     /** The engine of the last start has drawn a frame. */
     private drew = false;
     /** The number of the last `ping` that the engine has answered. */
@@ -1184,7 +1186,9 @@ export class Map {
             if (e.seq !== undefined) this.reported = e.seq;
             this.cameraAt = e.at;
             // (The engine can have moved before its first report, to a point that the camera follows.)
-            if (this.atRest !== undefined && (['lng', 'lat', 'zoom', 'bearing', 'pitch', 'roll'] as const).some(k => Math.abs(e[k] - this.tr[k]) > 1e-9)) this.atRest = undefined;
+            const told = this.told ?? this.tr;
+            if (this.atRest !== undefined && ((['lng', 'lat', 'zoom', 'bearing', 'pitch', 'roll'] as const).some(k => Math.abs(e[k] - told[k]) > 1e-9) || e.padding + '' !== told.padding + '')) this.atRest = undefined;
+            this.told = e;
             // (A report from before the last jumpTo would move the camera back for a frame: the needle of the compass and
             // getBearing() stepped back during a fast drag of the compass with the worker renderer, #548.)
             if ((e.seq ?? this.jumped) >= this.jumped) Object.assign(this.tr, {lng: e.lng, lat: e.lat, zoom: e.zoom, bearing: e.bearing, pitch: e.pitch, roll: e.roll, elevation: e.elevation, padding: e.padding});
