@@ -221,9 +221,11 @@ const splitParts = {
     transform(code, id) {
         if (srcBase(id) !== 'parts.ts') return null;
         const edited = new MagicString(code);
-        // (One function gives the error for each part, so that the worker file does not repeat its text.)
-        for (const m of code.matchAll(partImport)) edited.overwrite(m.index, m.index + m[0].length, `noPartUrl('${m[2]}')`);
-        edited.append('\nfunction noPartUrl(file: string) { return Promise.reject(Error(`[map-jr-gl] The page sent no URL for the part ${file} of the worker.`)); }\n');
+        // (The table of the parts goes: the worker loads a part from its URL, see `fromUrl` of src/worker.ts, and before the page has sent the URLs it has only this error.)
+        const table = /^const loaders\b[^]*?^};$/m.exec(code), use = code.indexOf('loaders[name]()');
+        if (!table || use < 0) throw new Error(`build.mjs: ${partsFile} has no table "loaders" that "loaders[name]()" reads.`);
+        edited.remove(table.index, table.index + table[0].length);
+        edited.overwrite(use, use + 'loaders[name]()'.length, 'Promise.reject(Error(`[map-jr-gl] The page sent no URL for the part ${name} of the worker.`))');
         return withMap(edited, id);
     },
 };
