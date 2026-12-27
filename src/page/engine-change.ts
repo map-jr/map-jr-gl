@@ -1,7 +1,7 @@
 /**
  * What happens when a map gets another engine: it starts again after a lost WebGL context, an engine worker cannot draw, or the
  * map moves to this thread. It also starts each engine on this thread. The file loads with the code of that engine, and in every
- * other map after its first `idle` (see `engineChange` of map.ts).
+ * other map after its first frame (see `engineChange` of map.ts).
  *
  * The functions run with a map as `this`: the build shortens the name of a private member only where each use of it is `this.name`.
  */
@@ -44,7 +44,6 @@ async function restart(this: any, main?: boolean, quiet?: boolean, html?: boolea
     this.movingToMain = !!quiet;
     if (__DEV__) this.note('restart()', {main: !!main, quiet: !!quiet, renderer: this.renderer});
     this.watchTurn++;
-    if (!quiet) this.fire('webglcontextlost');
     // (A move for a custom layer keeps the queries that the old engine has not answered: the new engine answers them
     // when it has the style and the images, as MapLibre GL JS, which has no move, answers them; #1998.)
     const asked: any[] = quiet ? [...this.pending.values()] : [];
@@ -126,8 +125,7 @@ function resumeEase(this: any) {
 export function contextLost(this: any, silent?: boolean): void {
     if (__DEV__) this.note('contextLost()', {silent: !!silent, removed: this.removed, restarting: this.restarting, retried: this.retried, renderer: this.renderer, drew: this.drew, sinceLastLoss: Date.now() - this.lostAt});
     if (this.removed) return;
-    // (The new engine lost its context while `restart` still waits, for the images for example.)
-    if (this.restarting) return void setTimeout(() => this.contextLost(silent), 1000);
+    this.restarting = false; // (the map has set it at the loss)
     const worker = this.renderer === 'worker', now = Date.now(), drew = this.drew && !silent, toMain = worker && (!drew || now - this.lostAt < 10000);
     this.lostAt = now;
     if (__DEV__) this.note('decision', drew || worker || !this.retried ? toMain ? 'restart on the main thread' : 'restart with the same renderer' : 'error, no restart');

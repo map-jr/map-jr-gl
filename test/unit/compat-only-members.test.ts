@@ -16,6 +16,14 @@ test('the chunk of the map has no member of Marker or Popup that only the compat
     }
 });
 
+test('the chunk of the map has no listeners of layers and no updateData(), which only the compat entry has (#2861)', () => {
+    const shared = readdirSync(dist).filter(f => /^map-jr-gl-map-[\w-]+\.js$/.test(f)), compat = read('map-jr-gl-maplibre-compat.js');
+    for (const name of ['updateData', 'updateImage']) {
+        for (const f of shared) assert.ok(!read(f).includes(name), `${f} has ${name}`);
+        assert.ok(compat.includes(name), `map-jr-gl-maplibre-compat.js has no ${name}`);
+    }
+});
+
 test('the compat Popup has no getBox, which MapLibre GL JS does not have (#4689)', () => {
     assert.ok(!read('map-jr-gl-maplibre-compat.js').includes('getBox('), 'map-jr-gl-maplibre-compat.js has getBox');
 });

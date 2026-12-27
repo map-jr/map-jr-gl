@@ -133,8 +133,8 @@ const globalNames = {
 
 /**
  * For a built file that contains everything (the worker, the server renderer): the style resolver loads the PMTiles
- * reader on demand, which is correct for the page script only. Here the reader is in the file anyway, so the import
- * becomes a normal one and the code that loads a module on demand is not needed.
+ * reader and the code for contour sources on demand, which is correct for the page script only. Here they are in the file
+ * anyway, so the imports become normal ones and the code that loads a module on demand is not needed.
  */
 const allInOne = {
     name: 'all-in-one',
@@ -149,10 +149,14 @@ const allInOne = {
             }
             return withMap(edited, id);
         }
-        const lazy = /await import\('((?:\.\.?\/)+(?:[\w-]+\/)*pmtiles-info\.ts)'\)/.exec(code);
-        if (srcBase(id) !== 'resolve.ts' || !lazy) return null;
+        if (srcBase(id) !== 'resolve.ts') return null;
         const edited = new MagicString(code);
-        edited.overwrite(lazy.index, lazy.index + lazy[0].length, 'pmtilesInfo').append(`\nimport * as pmtilesInfo from '${lazy[1]}';\n`);
+        // (Each `import()` has to be there: a file that keeps one contains the code of it, also when nothing calls it.)
+        for (const [file, name] of [['pmtiles-info', 'pmtilesInfo'], ['contour-source', 'contourSource']]) {
+            const lazy = new RegExp(`import\\('((?:\\.\\.?/)+(?:[\\w-]+/)*${file}\\.ts)'\\)`).exec(code);
+            if (!lazy) throw new Error(`build.mjs: src/style/resolve.ts has no import() of ${file}.ts.`);
+            edited.overwrite(lazy.index, lazy.index + lazy[0].length, `Promise.resolve(${name})`).append(`\nimport * as ${name} from '${lazy[1]}';\n`);
+        }
         return withMap(edited, id);
     },
 };
@@ -217,9 +221,11 @@ const splitParts = {
     transform(code, id) {
         if (srcBase(id) !== 'parts.ts') return null;
         const edited = new MagicString(code);
-        // (One function gives the error for each part, so that the worker file does not repeat its text.)
-        for (const m of code.matchAll(partImport)) edited.overwrite(m.index, m.index + m[0].length, `noPartUrl('${m[2]}')`);
-        edited.append('\nfunction noPartUrl(file: string) { return Promise.reject(Error(`[map-jr-gl] The page sent no URL for the part ${file} of the worker.`)); }\n');
+        // (The table of the parts goes: the worker loads a part from its URL, see `fromUrl` of src/worker.ts, and before the page has sent the URLs it has only this error.)
+        const table = /^const loaders\b[^]*?^};$/m.exec(code), use = code.indexOf('loaders[name]()');
+        if (!table || use < 0) throw new Error(`build.mjs: ${partsFile} has no table "loaders" that "loaders[name]()" reads.`);
+        edited.remove(table.index, table.index + table[0].length);
+        edited.overwrite(use, use + 'loaders[name]()'.length, 'Promise.reject(Error(`[map-jr-gl] The page sent no URL for the part ${name} of the worker.`))');
         return withMap(edited, id);
     },
 };
@@ -491,7 +497,7 @@ const contourOnly = {
 const serverDrops = {
     'geo.ts': {Transform: ['perspectiveAt', 'screenToGround', 'project', 'unproject', 'setLocationAt']},
     'engine-transform.ts': {EngineTransform: ['panned', 'recenterOnGround']},
-    'tiles.ts': {TileBuilder: ['loadImage', 'find', 'query']},
+    'tiles.ts': {TileBuilder: ['loadImage', 'query']},
     'geojson.ts': {ClusterIndex: ['expansionZoom']},
 };
 const browserOnly = () => {

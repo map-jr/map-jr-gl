@@ -383,7 +383,12 @@ export class GeolocateControl extends Evented implements Control {
         if (!map || !b || !('geolocation' in navigator)) return false;
         const track = (run: (t: Awaited<NonNullable<typeof this.t>>) => void) => {
             (this.t ??= import('./geolocate-track.ts').then(m => m.tracker(this, () => this.map === map, map, b, o)))
-                .then(t => { if (this.map === map) run(t); }, e => console.error('[map-jr-gl] E10042 GeolocateControl: the code of the control could not be loaded. Check that the files of the library are served.', e));
+                .then(t => { if (this.map === map) run(t); }, cause => {
+                    this.t = undefined; // (the next click loads it again)
+                    const error = new Error('[map-jr-gl] E10042 GeolocateControl: the code of the control could not be loaded. Check that the files of the library are served.', {cause});
+                    this.fire('error', {message: error.message, error});
+                    map.fire('error', {error});
+                }).catch(error => queueMicrotask(() => { throw error; })); // (a listener of the application that throws)
         };
         if (o.trackUserLocation) { track(t => t.click()); return true; }
         // (The code loads while the browser looks for the position, or asks the user.)

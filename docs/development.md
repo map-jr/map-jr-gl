@@ -892,6 +892,7 @@ camera, a layer or a route sets it up. A new area is a new file and its name in 
 | `pages-compat.mjs` | After the renderers, on pages of their own: `pixelRatio`, unsupported layer types, a null source, `loseContext()` twice |
 | `pages-terrain.mjs` | After the renderers, on pages of their own: 3D terrain (the camera over a plateau, `getBounds`, buildings on slopes, `idle` and the pictures of the ground) |
 | `pages-restart.mjs` | After the renderers, on pages of their own: a restart after a lost context, `refreshExpiredTiles`, the server-rendered SVG |
+| `pages-on-demand.mjs` | After the renderers, on pages of their own: a file of the library that loads on demand and does not load, and what a call that waits for such a file keeps |
 
 The five browser jobs and `render` run only in the merge queue (`merge_group`), not on a pull request (#2902, #3558) and
 not on a push to `main` (#3213). A pull request runs `changes`, `checks` and `nuxt`. Run the suites that your change

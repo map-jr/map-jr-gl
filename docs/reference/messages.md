@@ -94,8 +94,6 @@ queryFeatures(): the style has no layer "<layer id>". In "layers" of the query, 
 
 ## E503
 
-Removed after 0.18.0.
-
 `Error` `Main API`
 
 `Production build`
@@ -1003,8 +1001,6 @@ addProtocol("pmtiles"): the library reads pmtiles:// URLs itself and does not us
 ```
 
 ## E217
-
-Removed after 0.18.0.
 
 `Error` `Main API`
 
@@ -2396,7 +2392,7 @@ queryElevation(): the style has no "raster-dem" source. Add a source of type "ra
 
 ## E24438
 
-`Error` `Both entries`
+`Error` `Main API`
 
 `Production build`
 
@@ -2412,7 +2408,7 @@ queryElevation(): the map was removed before the heights were read.
 
 ## E34438
 
-`Error` `Both entries`
+`Error` `Main API`
 
 `Production build`
 
@@ -3456,6 +3452,22 @@ styles(): preview has "zoom" without "center", so the pictures show the view of 
 styles(): preview has "center" without "zoom", so the pictures show the view of the map. Give both "center" and "zoom", or neither.
 ```
 
+## E2861
+
+`Error` `Main API`
+
+`Production build`
+
+```text
+[map-jr-gl] E2861 https://map-jr.org/e/2861
+```
+
+`Development build`
+
+```text
+The code of this method of the map did not load. Check that the files of the library are served next to it, and call the method again.
+```
+
 ## E3261
 
 `Warning` `Compat entry`
@@ -4412,7 +4424,7 @@ PMTiles <url>: the server ignores Range requests, so each tile would download th
 
 ## E278
 
-`Error` `Both entries`
+`Error` `Compat entry`
 
 `Production build`
 
@@ -4428,7 +4440,7 @@ on("<type>"): the listener after the layer id is not a function.
 
 ## E10278
 
-`Error` `Both entries`
+`Error` `Compat entry`
 
 `Production build`
 
