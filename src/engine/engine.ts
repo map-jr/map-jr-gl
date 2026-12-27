@@ -1181,7 +1181,7 @@ export class Engine {
         if (style.glyphs !== this.atlas.glyphsURL) { this.newGlyphs = true; this.atlas.setGlyphs(style.glyphs); this.relabel(); }
         // The layer types whose code loads on demand: it is part of the first complete picture, as the sprite is (#2215).
         // When it arrives, the pictures of the 3D terrain that were drawn without these layers are stale.
-        const rare = style.layers.filter(l => RARE_LAYERS.test(l.type) || Object.keys(l.paint ?? {}).some(k => /-layer-(opacity|blend)$/.test(k))).map(l => l.id).concat(Object.keys(style.sources).filter(name => style.sources[name].coordinates));
+        const rare = style.layers.filter(l => RARE_LAYERS.test(l.type) || style.sources[l.source!]?.coordinates || Object.keys(l.paint ?? {}).some(k => /-layer-(opacity|blend)$/.test(k))).map(l => l.id);
         if (this.asksFor('layers', rare.length && rare, m => { if (m) { this.layerCode = m; this.plain = undefined; this.styleVersion++; } this.spritePending--; this.invalidate(); })) { this.spritePending++; this.plain = olds; }
         // Space around the globe and above the horizon of Mercator: its code loads with the first style whose `sky` has
         // space (#4108, #4458). A map whose view shows no space is idle without it, as for the sky below (#5253). (A flat projection draws no sky.)
