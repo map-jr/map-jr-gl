@@ -2452,7 +2452,7 @@ export class Map {
         if (this.restarting) made.layers.forEach((l: any, i: number) => { const own = (style as any).layers[i]?.metadata; if (own) l.metadata = own; });
         return made;
     }
-    private checkedStyle(made: any) {
+    protected checkedStyle(made: any) {
         if (!Array.isArray(made?.layers)) throw new Error('[map-jr-gl] E539 The style has no list "layers". Give a style object with "version", "sources" and "layers", or its URL.');
         return made;
     }

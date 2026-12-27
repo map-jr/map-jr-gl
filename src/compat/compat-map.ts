@@ -1472,7 +1472,8 @@ export class Map extends CoreMap {
             if (this.fresh !== object || this.removed) return;
             this.fresh = undefined; this.anew = false;
             // (Without a style, the map still waits for the URL that the object replaced.)
-            if (this.replaced || !this.rawStyle) { this.takeCamera(object); if (this.yields) this.cameraChanged = true; this.replaced = this.yields = false; }
+            // (A style that the map refuses gives no camera, as in MapLibre GL JS.)
+            if (this.replaced || !this.rawStyle) { try { this.takeCamera(this.checkedStyle(object)); } catch { /* the load reports it */ } if (this.yields) this.cameraChanged = true; this.replaced = this.yields = false; }
         });
     }
     /** True when a style from a URL replaced the object of `fresh` in the same frame. */
