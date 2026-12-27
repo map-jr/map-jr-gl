@@ -7,7 +7,7 @@ import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 import {compileLayer} from '../../src/style/style.ts';
 import {buildTile} from '../../src/tiles/tile.ts';
 import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
-import {CollisionGrid, moveLabel, placeLabels, renderItems} from '../../src/labels/placement.ts';
+import {CollisionGrid, moveLabel, perspective, placeLabels, renderItems} from '../../src/labels/placement.ts';
 import {EstimateShaper} from '../../src/labels/text.ts';
 
 const z = 14, tx = 8000, ty = 5000, n = 2 ** z, id = {z, x: tx, y: ty, w: 0, key: `${z}/${tx}/${ty}`};
@@ -17,7 +17,7 @@ const list = {'text-variable-anchor': ['left'], 'text-radial-offset': 1};
 /** The label with a fitted icon at the center of the map, and the center of its icon and of the box of the icon from the center of its text. */
 function place(layout: Record<string, unknown>, paint: Record<string, unknown> = {}, pitch = 0) {
     const layer = compileLayer({id: 's', type: 'symbol', source: 'g', layout: {'text-field': 'Main Street', 'icon-image': 'a', 'icon-text-fit': 'both', ...layout}, paint} as any)!;
-    const data = sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: center}}), z, tx, ty);
+    const data = sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: 'symbol-placement' in layout ? {type: 'LineString', coordinates: [-0.008, 0.008].map(d => [center[0] + d, center[1]])} : {type: 'Point', coordinates: center}} as any), z, tx, ty);
     const tr = new Transform();
     tr.width = 800; tr.height = 600;
     tr.set(center, z, 0, pitch);
@@ -56,6 +56,35 @@ test('text-translate does not move a fitted icon whose text has a fixed anchor, 
     const l = place(list, paint);
     near(l.x, 0, 'the icon from the text, x'); near(l.y, 0, 'the icon from the text, y');
     near(l.bx, -30, 'the box from the text, x'); near(l.by, -60, 'the box from the text, y');
+});
+
+test('on a tilted map, a fitted icon that icon-translate moves and its box have the size of the translated anchor (#5586)', () => {
+    const paint = {'icon-translate': [20, -200]}, line = {'symbol-placement': 'line-center'}, upright = {...line, 'text-rotation-alignment': 'viewport'};
+    for (const layout of [{'text-anchor': 'left'}, list, {'text-anchor': 'left', 'icon-text-fit-padding': [4, 8, 4, 8]}, line, {...upright, 'text-anchor': 'left'}, {...upright, ...list}]) {
+        const what = JSON.stringify(layout), still = place(layout, {}, 60), {tr, p, ...l} = place(layout, paint, 60), icon = p.icon!;
+        const k = perspective(tr, icon.depth!) / perspective(tr, p.depth), size = (b: any) => [b[2] - b[0], b[3] - b[1]];
+        assert.ok(icon.depth! > p.depth * 1.1 && k < 0.97, `${what}: the translated anchor is farther away: ${k}`);
+        near(icon.w, still.p.icon!.w * k, `${what}: the width`); near(icon.h, still.p.icon!.h * k, `${what}: the height`);
+        // (The sides of a box are cut to whole tile units, 1/16 pixel here.)
+        const [w, h] = size(p.iconBox), [w0, h0] = size(still.p.iconBox);
+        near(w, w0 * k, `${what}: the width of the box`);
+        // (The box around text that follows its line lies on the ground, where a far box is lower.)
+        if (layout === line) assert.ok(h < h0 * k, `${what}: the height of the box: ${h}`); else near(h, h0 * k, `${what}: the height of the box`);
+        assert.equal(p.size, still.p.size, `${what}: the size of the text`);
+        if ('text-variable-anchor' in layout && !('symbol-placement' in layout)) { near(l.x, 0, 'the icon from the text, x'); near(l.y, 0, 'the icon from the text, y'); }
+    }
+});
+
+test('a fitted icon that icon-translate moved has the size of its translated anchor when the map moves, and stays in its text with a list of anchors (#5586)', () => {
+    const paint = {'icon-translate': [20, -200]};
+    for (const layout of [{'text-anchor': 'left'}, list, {'text-anchor': 'left', 'icon-offset': [0, 10]}, {...list, 'icon-offset': [0, 10]}]) {
+        const {tr, p} = place(layout, paint, 60), d = {...p, icon: {...p.icon!}};
+        tr.set(center, z, 0, 50);
+        const [ax, ay, depth] = tr.projectTile(id, p.src.x, p.src.y), next = place(layout, paint, 50).p;
+        moveLabel(tr, p, d, ax, ay, depth, 0, false, [[[0, 0], 'map'], [paint['icon-translate'], 'map']]);
+        for (const k of ['w', 'h'] as const) near(d.icon[k], next.icon![k], `${JSON.stringify(layout)}: ${k}`);
+        if ('text-variable-anchor' in layout) for (const k of ['x', 'y'] as const) near(d.icon[k] - d[k], next.icon![k] - next[k], `${JSON.stringify(layout)}: ${k} from the text`);
+    }
 });
 
 for (const pitch of [0, 60]) test(`at pitch ${pitch}, the same label in two layers has the *-translate of each layer (#5585, #5638)`, () => {

@@ -1022,8 +1022,10 @@ export function tessellate(b: Batch, globe?: GlobeCut, /** Gets the groups of th
                 const i = ringEnds[r] - 1, o = r * v;
                 feats.fill(f, o, o + v);
                 h?.fill(hs![i], o, o + v);
-                for (let c = 0; c < v; c++) pos.set([coords[i * 2] / k, coords[i * 2 + 1] / k, e[c % g], e[c / g | 0]], (o + c) * 4);
-                if (!grid) idx.set([o, o + 1, o + 2, o + 1, o + 3, o + 2], r * 6);
+                // (Number by number: a list for each corner took more than half of the time of this loop.)
+                const x = coords[i * 2] / k, y = coords[i * 2 + 1] / k;
+                for (let c = 0, q = o * 4; c < v; c++) { pos[q++] = x; pos[q++] = y; pos[q++] = e[c % g]; pos[q++] = e[c / g | 0]; }
+                if (!grid) { const q = r * 6; idx[q] = o; idx[q + 1] = idx[q + 3] = o + 1; idx[q + 2] = idx[q + 5] = o + 2; idx[q + 4] = o + 3; }
                 else for (let c = 0; c < 9; c++) { const q = o + (c / 3 | 0) * 4 + c % 3; idx.set([q, q + 5, q + 1, q, q + 4, q + 5], (r * 9 + c) * 6); }
             }
         }

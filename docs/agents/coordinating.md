@@ -275,15 +275,15 @@ Keep out of: `src/compat/compat-map.ts` (another worker, #7).
 ## Merging
 
 - **Merge through the merge queue of `main`** (since 2026-11-28, #2579). The ruleset `main` has a queue that takes
-  groups of 1 to 4 pull requests, builds 3 entries at once, waits 5 minutes to fill a group, times out after 120 minutes
+  groups of 1 to 4 pull requests, builds 3 entries at once, waits 5 minutes to fill a group, times out after 240 minutes
   and merges with squash. A pull request runs only `changes`, `checks` and `nuxt` (#3558); `browser` and `render` are
   skipped on it and count as passed. The queue runs `CI` on `main` with the pull requests ahead of it, and merges a
   group when `checks`, `browser` and `render` pass on it. After #3558 merges, the owner raises `max_entries_to_build`
   from 3 to 5. A push to `main` runs `checks` and `nuxt` and skips the browser and render jobs (#3213), so the queue run is the
   evidence for the browser and render jobs of a commit.
 - **To merge, turn on auto-merge** once the worker's last push is in and you have read the source diff at that head
-  (the tool `enable_pr_auto_merge` of the GitHub MCP server; `gh` cannot, because GraphQL is blocked in a cloud
-  session). The pull request enters the queue when its own checks pass. The answer names the method "merge", but the
+  (`gh api -X PUT repos/map-jr/map-jr-gl/pulls/N/ccr/auto_merge -f merge_method=squash -f expected_head_sha=<sha>` in a
+  cloud session, or the tool `enable_pr_auto_merge` of the GitHub MCP server). The pull request enters the queue when its own checks pass. The answer names the method "merge", but the
   queue squashes: #2598 landed on 2026-11-28 as 602e4d5 with one parent.
 - **Turn auto-merge off before you send a pull request back** (`disable_pr_auto_merge`), so that a new push does not
   merge before you have read it, and turn it on again for the new head.
@@ -553,8 +553,7 @@ sessions from #2255, and archive the cloud sessions if the owner agrees.
     (the issues endpoint also lists pull requests).
   - Search: `gh api -X GET search/issues -f q='repo:map-jr/map-jr-gl is:issue <words>'`. The query needs `is:issue` or
     `is:pull-request`, or the answer is HTTP 422.
-  - Merge: turn on auto-merge with the tool `enable_pr_auto_merge` of the GitHub MCP server (see "Merging"); the queue
-    merges.
+  - Merge: turn on auto-merge with the REST path of "Merging"; the queue merges.
   - Re-run one job: `gh api -X POST repos/map-jr/map-jr-gl/actions/jobs/ID/rerun`.
 - `gh pr edit` and `gh issue view --comments` fail on this repository with an error about Projects (classic). Use
   `gh api -X PATCH repos/map-jr/map-jr-gl/pulls/N -F body=@file` and `gh issue view N --json body,comments`.
