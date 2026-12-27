@@ -6,6 +6,7 @@ import {fontKey, type CompiledLayer} from '../style/style.ts';
 import {IMAGE_CLOSE, IMAGE_IN_TEXT, IMAGE_OPEN, IMAGE_OR, own, textOf, type Feature, type Prop, type RGBA} from '../style/expr.ts';
 import {VARIANT, variantName} from '../style/markers.ts';
 import {justification, overlaps, type LabelSrc} from '../tiles/tile.ts';
+import {radialOffset} from './placement.ts';
 
 /** A letter of a cursive script (Arabic, Syriac, Mongolian, ...) turns `text-letter-spacing` off for the whole label, also for the Latin letters in it, as in MapLibre GL JS (#1791). Only the letters of the basic plane count. */
 const CURSIVE = /(?![\u{10000}-\u{10FFFF}])[\p{sc=Arab}\p{sc=Syrc}\p{sc=Nkoo}\p{sc=Mand}\p{sc=Mong}\p{sc=Phag}]/u;
@@ -58,15 +59,15 @@ export function symbolSrc(p: CompiledLayer['p'], f: Feature, zl: number, zs: num
     const flat = (pitch: unknown, alignment: unknown) => pitch === 'map' || (pitch !== 'viewport' && alignment !== 'viewport-glyph' && !turns(alignment));
     // Text that follows its line: as in MapLibre GL JS, a list of anchors turns `text-offset` off (#5546), and
     // the rows are centered whatever `text-justify` is (#5556).
-    const upright = turns(p.textAlign.eval(zl, f)), follows = along && !upright, varAnchor = p.varAnchor.eval(zl, f), varOffset = p.varOffset.eval(zl, f);
+    const upright = turns(p.textAlign.eval(zl, f)), follows = along && !upright, varAnchor = p.varAnchor.eval(zl, f), varOffset = p.varOffset.eval(zl, f), list = varAnchor || varOffset, radial = p.radial.eval(zl, f), anchor = p.anchor.eval(zl, f);
     return {
         text, size0: p.size.eval(zs, f), size1: p.size.eval(z1, f), op,
         color: [color[0], color[1], color[2], color[3] * op] as RGBA,
-        halo: [haloColor[0], haloColor[1], haloColor[2], haloColor[3] * op] as RGBA, haloWidth: p.haloWidth.eval(zl, f), haloBlur: p.haloBlur.eval(zl, f), rotate: p.rotate.eval(zl, f) * Math.PI / 180, justify: follows ? 0 : justification(p.justify.eval(zl, f), p.anchor.eval(zl, f)), font: fontKey(p.font.eval(zl, f)),
-        maxWidth: p.maxWidth.eval(zl, f), spacing: CURSIVE.test(text) ? 0 : p.spacing.eval(zl, f), offset: follows && (varAnchor || varOffset) ? [0, 0] : p.offset.eval(zl, f), anchor: p.anchor.eval(zl, f),
+        halo: [haloColor[0], haloColor[1], haloColor[2], haloColor[3] * op] as RGBA, haloWidth: p.haloWidth.eval(zl, f), haloBlur: p.haloBlur.eval(zl, f), rotate: p.rotate.eval(zl, f) * Math.PI / 180, justify: follows ? 0 : justification(p.justify.eval(zl, f), anchor), font: fontKey(p.font.eval(zl, f)),
+        maxWidth: p.maxWidth.eval(zl, f), spacing: CURSIVE.test(text) ? 0 : p.spacing.eval(zl, f), offset: follows && list ? [0, 0] : radial && !list ? radialOffset(anchor, radial) : p.offset.eval(zl, f), anchor,
         padding: p.padding.eval(zl, f), overlap: overlaps(p.overlapMode.eval(zl, f), p.overlap.eval(zl, f)), lineHeight: p.lineHeight.eval(zl, f),
         upright, flat: flat(p.textPitch.eval(zl, f), p.textAlign.eval(zl, f)), keepUpright: p.keepUpright.eval(zl, f) !== false, textOptional: !!p.textOptional.eval(zl, f), ignore: !!p.ignore.eval(zl, f),
-        varAnchor, radial: p.radial.eval(zl, f), writing: along ? undefined : vertical(p.writing.eval(zl, f)), varOffset, maxAngle: p.maxAngle.eval(zl, f), justifyAuto: p.justify.eval(zl, f) === 'auto',
+        varAnchor, radial, writing: along ? undefined : vertical(p.writing.eval(zl, f)), varOffset, maxAngle: p.maxAngle.eval(zl, f), justifyAuto: p.justify.eval(zl, f) === 'auto',
         icon: iconName ? {
             name: iconName, size: p.iconSize.eval(zs, f), size1: p.iconSize.eval(z1, f), opacity: p.iconOpacity.dd ? p.iconOpacity.eval(zl, f) : 1, anchor: p.iconAnchor.eval(zl, f), color: p.iconColor.eval(zl, f), halo: p.iconHalo.eval(zl, f), haloWidth: p.iconHaloWidth.eval(zl, f), haloBlur: p.iconHaloBlur.eval(zl, f), offset: p.iconOffset.eval(zl, f), rotate: p.iconRotate.eval(zl, f),
             fit: p.iconFit.eval(zl, f), fitPad: p.iconFitPad.eval(zl, f), overlap: overlaps(p.iconOverlapMode.eval(zl, f), p.iconOverlap.eval(zl, f)), ignore: !!p.iconIgnore.eval(zl, f), padding: p.iconPadding.eval(zl, f),

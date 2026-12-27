@@ -166,6 +166,7 @@ export default async function labelQueries({page, mode, workerCan}) {
     // canvas in the event: it must show the new picture. A source is not loaded directly after its data changed.
     await overzoomedVector(mode);
     await polygonLabels(mode);
+    await symbolOffsets(mode);
     if (mode === 'main') {
         const late = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
@@ -1514,6 +1515,62 @@ async function overzoomedVector(mode) {
         }
     } catch (e) { out.error = String(e.message).split('\n')[0]; } finally { await own.close(); }
     check(`[${mode}] the labels of an over-zoomed vector tile collide as in MapLibre GL JS, with and without a tile worker (#5528)`, !out.error && ['ours', 'no worker', 'ml'].every(k => out[k] === '1,1,2 1,1,2'), JSON.stringify(out));
+}
+
+/**
+ * Text and fitted icons look as in MapLibre GL JS with `text-radial-offset` along a line (#5583), with a list of anchors for upright
+ * text on a line (#5584), with `text-translate` and `icon-text-fit` (#5585), and in two layers with the same layout (#5638), on a flat and on a tilted map. `off` is the number of
+ * pixels that differ, and `dark` the number of dark pixels of MapLibre GL JS. (On a page of its own, because it takes screenshots.)
+ */
+async function symbolOffsets(mode) {
+    const own = await browser.newPage({viewport: {width: 400, height: 400}}), out = {};
+    try {
+        await own.route(/\/test-glyphs-5583\//, route => route.fulfill({status: 200, contentType: 'application/x-protobuf', body: readFileSync(new URL('../fixtures/glyphs/open-sans-semibold-0-255.pbf', import.meta.url))}));
+        await own.route(/\/blank-5583$/, route => route.fulfill({status: 200, contentType: 'text/html', body: '<!doctype html><body style="margin:0"></body>'}));
+        await own.goto(`${origin}/blank-5583`);
+        const show = (lib, layout, paint, pitch, below) => own.evaluate(async ([lib, layout, paint, pitch, below]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:400px;height:400px'}));
+            const geometry = layout['symbol-placement'] ? {type: 'LineString', coordinates: [[24, 28], [36, 32]]} : {type: 'Point', coordinates: [30, 30]};
+            const m = new mod.Map({container: el, ...lib === 'ml' ? {} : {renderer: lib}, center: [30, 30], zoom: 4, pitch, attributionControl: false, fadeDuration: 0, pixelRatio: 1, style: {version: 8, glyphs: location.origin + '/test-glyphs-5583/{fontstack}/{range}.pbf',
+                sources: {l: {type: 'geojson', data: geometry}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                    // (`below`: the paint of a layer with the same layout under it.)
+                    ...(below ? [below, paint] : [paint]).map((paint, i) => ({id: 't' + i, type: 'symbol', source: 'l', layout: {'text-field': 'Label', 'text-size': 30, 'text-font': ['Open Sans Semibold,Arial Unicode MS Bold'], ...layout}, paint}))]}});
+            m.once('style.load', () => { m.addImage('blue', {width: 10, height: 10, data: new Uint8Array(400).map((_, i) => i % 4 > 1 ? 255 : 0)}); });
+            window.done = () => { m.remove(); el.remove(); };
+            await new Promise((r, no) => { m.once('idle', r); setTimeout(() => no(new Error(`no idle of ${lib} in 30 s`)), 30000); });
+        }, [lib, layout, paint, pitch, below]);
+        // Keeps the red and the blue of each pixel of the page in `window[lib]`, and returns whether they are as in the read before.
+        const read = async lib => own.evaluate(async ([lib, png]) => {
+            const c = Object.assign(document.createElement('canvas'), {width: 400, height: 400}).getContext('2d', {willReadFrequently: true}), was = window[lib];
+            c.drawImage(await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), 0, 0);
+            const now = window[lib] = c.getImageData(0, 0, 400, 400).data.filter((_, i) => i % 2 === 0);
+            return !!was && now.some(v => v < 128) && now.every((v, i) => v === was[i]);
+        }, [lib, (await own.screenshot()).toString('base64')]);
+        const line = {'symbol-placement': 'line-center'}, upright = {...line, 'text-rotation-alignment': 'viewport'}, fit = {'icon-image': 'blue', 'icon-text-fit': 'both', 'text-anchor': 'left'}, list = {...fit, 'text-variable-anchor': ['left']};
+        for (const [name, layout, paint = {}, below, pitches = [0, 60]] of [['radial', {...line, 'text-anchor': 'top', 'text-radial-offset': 1.5}], ['radial, upright', {...upright, 'text-anchor': 'top-left', 'text-radial-offset': 1.5}],
+            ['anchors, upright', {...upright, 'text-variable-anchor': ['left'], 'text-radial-offset': 1, 'text-rotate': 30}], ['fitted', fit, {'text-translate': [30, 60]}],
+            ['two layers', {}, {'text-translate': [60, 70]}, {}], ['two layers, fitted', list, {'text-translate': [60, 70]}, {}], ['fitted, upright', {...upright, ...list}, {'icon-translate': [-40, 30]}, undefined, [0]]]) for (const pitch of pitches) {
+            // (A screenshot can come before the frame that the map drew last is on the page: it is taken again until two are the same.)
+            for (const lib of ['ml', mode]) {
+                await show(lib, layout, paint, pitch, below);
+                let same = false;
+                for (let i = 0; i < 20 && !same; i++) { same = await read(lib); if (!same) await own.waitForTimeout(100); }
+                if (!same) throw new Error(`the page of ${lib} does not settle (${name}, pitch ${pitch})`);
+                await own.evaluate(() => window.done());
+            }
+            out[`${name}, pitch ${pitch}`] = await own.evaluate(mode => {
+                const ml = window.ml, ours = window[mode];
+                let off = 0, dark = 0;
+                for (let i = 0; i < ml.length; i += 2) { if (ml[i] < 128) dark++; if (Math.abs(ml[i] - ours[i]) > 128 || Math.abs(ml[i + 1] - ours[i + 1]) > 128) off++; }
+                delete window.ml; delete window[mode];
+                return {off, dark};
+            }, mode);
+        }
+    } catch (e) { out.error = String(e.message).split('\n')[0]; } finally { await own.close(); }
+    check(`[${mode}] compat: text-radial-offset along a line, a list of anchors for upright text on a line, text-translate of a fitted icon, and a label in two layers look as in MapLibre GL JS (#5583, #5584, #5585, #5638)`,
+        !out.error && Object.keys(out).length === 13 && Object.values(out).every(o => o.dark > 200 && o.off < o.dark * 0.1), JSON.stringify(out));
 }
 
 /**

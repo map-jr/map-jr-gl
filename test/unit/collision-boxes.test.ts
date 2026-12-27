@@ -30,7 +30,7 @@ test('placement: the box of a label that a collision hides is in `rejected`, and
     // (A label along a line of one glyph that is rejected is a circle, as in MapLibre GL JS: #3962.)
     const lineKinds = (() => {
         const line = sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[lng - 0.01, lat], [lng + 0.01, lat]]}}), z, tx, ty);
-        const ls = ['a', 'b'].map(name => compileLayer({id: name, type: 'symbol', source: 's', layout: {'text-field': 'A', 'symbol-placement': 'line-center'}})!);
+        const ls = ['a', 'b'].map(name => compileLayer({id: name, type: 'symbol', source: 's', layout: {'text-field': name.toUpperCase(), 'symbol-placement': 'line-center'}})!);
         const lb = buildTile(line, z, ls, false).labels, rj: Rejected[] = [];
         placeLabels(tr, renderItems(tr, [id], () => ({labels: lb})), ls, new EstimateShaper(), new CollisionGrid(), undefined, undefined, undefined, undefined, undefined, undefined, rj);
         return rj.map(b => b.kind);
