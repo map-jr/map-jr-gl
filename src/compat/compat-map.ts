@@ -1316,8 +1316,9 @@ export class Map extends CoreMap {
         if (!this.gesturing?.()) this.halt(); else this.endEase();
         const own = !!this.cameraUpdate && !this.onMain && !this.correcting;
         this.camera(eventData, () => { const to = this.snapped(this.padded(o)); return super.jumpTo(own ? this.corrected(to) : to); });
-        // (A call that changes nothing does not count, nor does one that names no part of the camera.)
-        if (this.forMapLibre && (o.center ?? o.zoom ?? o.bearing ?? o.pitch ?? o.roll ?? o.padding) != null && view !== this.view()) this.cameraChanged = true;
+        // (A call that changes nothing does not count, nor does one that names no part of the camera. As in MapLibre GL JS, a padding that leaves out a side counts, #5625.)
+        const {padding} = o, some = !!padding && typeof padding === 'object' && (['top', 'right', 'bottom', 'left'] as const).some(side => padding[side] === undefined);
+        if (this.forMapLibre && (some || (o.center ?? o.zoom ?? o.bearing ?? o.pitch ?? o.roll ?? padding) != null && view !== this.view())) this.cameraChanged = true;
         const now = this.hushedAt = pose(this.tr), axes = ['zoom', 'rotate', 'pitch', 'roll'].filter((_, i) => was[i + 2] !== now[i + 2]);
         // (A later report compares its camera with the camera of the jump, which the page has.)
         this.hushed = this.jumped; this.seen = undefined;
