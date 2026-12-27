@@ -3287,7 +3287,7 @@ export class Map {
                 pinchFrom = undefined; pinchMoved.clear(); pinchSamples = [];
                 // With `cooperativeGestures`, three fingers tilt, as in MapLibre GL JS, which measures the first two (#1762). The
                 // fingers of a hand land one after the other, so the gesture is decided again from where the first two are now.
-                if (three) rest(); else { pinchZ = this.tr.zoom; pinchB = this.tr.bearing; }
+                if (three) { samples = []; rest(); } else { pinchZ = this.tr.zoom; pinchB = this.tr.bearing; }
                 gesture = {mode: 'undecided', dist: f.dist, angle: f.angle, startAngle: f.angle, rotating: false, mid: f.mid, sum: {x: 0, y: 0}, start: [{...f.a}, {...f.b}], t0: now, travel: 0, three};
             } else if (gesture) gesture.three = true; // (a tap of three fingers does not zoom out, as in MapLibre GL JS)
         };
