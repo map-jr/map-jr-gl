@@ -243,6 +243,7 @@ export default async function events({page, mode, workerCan}) {
         const rest = await ask();
         for (const [p, post] of was) p.postMessage = post;
         const to = posts[0]?.[0], first = posts.filter(p => p[0] === to).slice(0, 3).map(p => p.slice(1));
+        for (const source of [s, s + '2']) m.removeFeatureState({source}); // (a later restart of this map does not send them again, #5663)
         m.removeLayer(s); m.removeSource(s); m.removeSource(s + '2');
         return {first, found: found.length, state: found.every(f => f.state.on && f.state.id === f.id), left: left.map(f => f.id), rest: rest.map(f => f.id).sort(), error};
     });
