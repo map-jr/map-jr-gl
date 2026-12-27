@@ -1486,17 +1486,21 @@ export function* placing(
                     // As in MapLibre GL JS, `text-translate` (`m`) does not move the icon that is fitted to the text (#5585): `fx` and `fy` are the
                     // center of the text from the anchor without it.
                     const fx = textBox ? tx - ax - m[0] : 0, fy = textBox ? ty - ay - m[1] : 0;
-                    const up = fit !== 'none' && shaped === vshaped, spot = fitAt(S, fit, ax + fx, ay + fy, up, w, h), {gx, gy} = spot;
+                    // (`pinned`: an icon that turns with the line stays at the anchor while its text and its box go to an anchor of
+                    // `text-variable-anchor` (`updateLineLabels` in MapLibre GL JS, which runs after `updateVariableAnchorsForBucket`).)
+                    const pinned = S.centered && line && !ic.upright;
+                    const up = fit !== 'none' && shaped === vshaped, spot = fitAt(S, fit, pinned ? ax : ax + fx, pinned ? ay : ay + fy, up, w, h), {gx, gy} = spot;
                     // (`ix`, `iy`, `iw` and `ih` are those of the collision box: the drawn ones grown about the anchor, or an icon around the
                     // text of the box. See `K`.)
                     const P = fit !== 'none' ? K : L.p.iconSize.dd ? sz ? ic.size1 / sz : 1 : igrown, X = ax + move[0], Y = ay + move[1];
-                    const {ix, iy, iw, ih} = P === 1 ? spot : fit !== 'none' ? fitAt(S, fit, ax + fx * K + vx, ay + fy * K + vy, up, w * K, h * K) : {ix: X + (spot.ix - X) * P, iy: Y + (spot.iy - Y) * P, iw: spot.iw * P, ih: spot.ih * P};
+                    const {ix, iy, iw, ih} = P === 1 && !pinned ? spot : fit !== 'none' ? fitAt(S, fit, ax + fx * K + vx, ay + fy * K + vy, up, w * K, h * K) : {ix: X + (spot.ix - X) * P, iy: Y + (spot.iy - Y) * P, iw: spot.iw * P, ih: spot.ih * P};
                     // (An icon that is fitted to text on a line turns over with the text when `text-keep-upright` keeps the text
-                    // upright. Another icon turns over by `icon-keep-upright`.)
+                    // upright. Another icon turns over by `icon-keep-upright`. Around upright text the icon does not turn with the line (`rotateToLine`
+                    // in MapLibre GL JS), and it turns with the map where `icon-pitch-alignment` is `map`.)
                     const along = (fit !== 'none' ? l.keepUpright : ic.keepUpright) && Math.abs(lineAngle) > Math.PI / 2 ? lineAngle + Math.PI : lineAngle;
                     // (`ie`: the angle of the map at the icon, as `east` at the text. An icon on the ground turns with the ground.)
                     const ie = !turns && (ic.upright || iflat) ? north : turns && !tq && !iq ? east : eastAngle(tr, it.id, iq ? iq[0] : l.x, iq ? iq[1] : l.y, lift), turnOfMap = iflat ? north : ie;
-                    let angle = (ic.upright ? 0 : line ? along : turnOfMap) + ic.rotate * Math.PI / 180 + (up ? Math.PI / 2 : 0);
+                    let angle = (ic.upright ? 0 : !line ? turnOfMap : fit === 'none' || !l.upright ? along : ic.flat ? north : 0) + ic.rotate * Math.PI / 180 + (up ? Math.PI / 2 : 0);
                     // (Along a line, the angle from the line on the screen becomes the angle from the line on the ground.)
                     const rot = ic.rotate * Math.PI / 180 + (up ? Math.PI / 2 : 0), ga = angle - (line && !ic.upright ? lineAngle - l.angle! : turnOfMap), a0 = angle, drawn = turnTo(S, a0, ga, fit, spot.ix, spot.iy, spot.iw, spot.ih, iflat);
                     const {bx, by, iframe, merc} = drawn;
@@ -1540,9 +1544,10 @@ export function* placing(
                     if (dropped) { reject(box, 0, it.id, true); continue; }
                     if (twin ? twin.icon : inView(box) && (ic.overlap === 1 || !grid.hitsBox(box, ic.overlap === 2))) {
                         iconBox = twin ? twin.icon : box;
+                        const follows = mid && !pinned;
                         // (At an anchor of `text-variable-anchor`, `icon-translate` moves the box of a fitted icon and not the drawn icon, which
                         // stays around its text with `text-translate`, as in MapLibre GL JS (`updateVariableAnchorsForBucket`, #5547).)
-                        icon = {x: mid ? bx - move[0] + m[0] : bx, y: mid ? by - move[1] + m[1] : by, w: spot.iw, h: spot.ih, angle, frame: iframe, merc, fixedSize: L.fixedSize, img: meta, custom: meta.custom, name: ic.name, gx, gy, tt: mid ? undefined : itt, depth: iq ? idep : undefined, opacity: ic.opacity, color: meta.sdf ? ic.color : undefined, k: isize / meta.pixelRatio};
+                        icon = {x: follows ? bx - move[0] + m[0] : bx, y: follows ? by - move[1] + m[1] : by, w: spot.iw, h: spot.ih, angle, frame: iframe, merc, fixedSize: L.fixedSize, img: meta, custom: meta.custom, name: ic.name, gx, gy, tt: follows ? undefined : itt, depth: iq ? idep : undefined, opacity: ic.opacity, color: meta.sdf ? ic.color : undefined, k: isize / meta.pixelRatio};
                     } else {
                         if (rejected && !twin) reject(box, 0, it.id, true);
                         // (A required icon that is not placed drops its text too, as in MapLibre.)

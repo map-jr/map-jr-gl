@@ -78,3 +78,21 @@ for (const pitch of [0, 60]) test(`at pitch ${pitch}, the same label in two laye
         assert.deepEqual(placed[0].boxes, placed[1].boxes, `${what}: the box of the text`); assert.deepEqual(placed[0].iconBox, placed[1].iconBox, `${what}: the box of the icon`);
     }
 });
+
+test('around upright text on a line, a fitted icon that turns with the line stays at the anchor, and its box goes with the text (#5584)', () => {
+    const at = (layout: object, paint = {}, bearing = 0) => {
+        const layer = compileLayer({id: 's', type: 'symbol', source: 'g', layout: {'symbol-placement': 'line-center', 'text-rotation-alignment': 'viewport', 'text-field': 'Main Street', 'icon-image': 'a', 'icon-text-fit': 'both', ...list, ...layout}, paint} as any)!;
+        const data = sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [-0.008, 0.008].map(d => [center[0] + d, center[1] + d / 2])}} as any), z, tx, ty), tr = new Transform();
+        tr.width = 800; tr.height = 600;
+        tr.set(center, z, bearing, 0);
+        const [p] = placeLabels(tr, renderItems(tr, [id], () => ({labels: buildTile(data, z, [layer], false).labels})), [layer], new EstimateShaper(), new CollisionGrid(), () => ({x: 0, y: 0, width: 20, height: 20, pixelRatio: 1}) as any);
+        return {x: p.icon!.x - p.ax, y: p.icon!.y - p.ay, angle: p.icon!.angle, text: p.x - p.ax, box: (p.iconBox![0] + p.iconBox![2]) / 2 - p.ax};
+    };
+    const plain = at({}), moved = at({}, {'icon-translate': [-40, 30], 'text-translate': [5, 6]});
+    near(plain.x, 0, 'the icon, x'); near(plain.y, 0, 'the icon, y'); assert.ok(plain.text > 20, `the text is at an anchor of the list: ${plain.text}`); near(plain.box, plain.text, 'the box, x');
+    near(moved.x, -40, 'icon-translate, x'); near(moved.y, 30, 'icon-translate, y');
+    // (The icon does not turn with the line around upright text. It turns with the map where `icon-pitch-alignment` is `map`.)
+for (const [angle, expected] of [[plain.angle, 0], [at({}, {}, 30).angle, -Math.PI / 6], [at({'icon-pitch-alignment': 'viewport'}, {}, 30).angle, 0]]) assert.ok(Math.abs(angle - expected) < 1e-6, `the angle: ${angle}, expected ${expected}`);
+    const up = at({'icon-rotation-alignment': 'viewport'});
+    near(up.x, up.text, 'an upright icon is around its text');
+});
