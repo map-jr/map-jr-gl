@@ -1322,8 +1322,8 @@ export function* placing(
                         // (No icon: the text is all. With an icon, the icon is found below, as for other text.)
                         if (!meta) { if (shaper.commit?.(shaped!) === false) continue; for (let i = 0; i < bentBoxes.length; i++) grid.insertBox(bentBoxes[i], !!l.overlap); out.push(bent); continue; }
                     } else if (behind) continue;
-                    else if (!line && (l.varOffset?.length || l.varAnchor?.length)) {
-                        // Several anchors to try in order (see `variableAnchors`).
+                    else if ((!line || l.upright) && (l.varOffset?.length || l.varAnchor?.length)) {
+                        // Several anchors to try in order (see `variableAnchors`), also for upright text at a point of a line (#5584).
                         const list: string[] = [];
                         anchors = list;
                         nc = variableAnchors(l, list, cand, 0, w, h, tpad, size);
@@ -1378,7 +1378,7 @@ export function* placing(
                         // shift). The glyphs keep the frame and the size above.)
                         if (anchors.length) { boxFrame = frame; bk = 1 / tgk; }
                     }
-                    if (!flat && !line && turned) {
+                    if (!flat && (!line || l.upright) && turned) {
                         // text-rotate turns the label about its anchor point, so the offset from the anchor turns with it.
                         turnAll(cand, nc, textAngle = turned);
                     }

@@ -58,3 +58,13 @@ test('text along a line takes text-radial-offset in place of text-offset, as in 
     }
     assert.deepEqual(place('top', {'text-variable-anchor': ['top'], 'text-radial-offset': 0.5}).curve, place('top').curve, 'a list of anchors turns it off');
 });
+
+test('upright text at a point of a line tries the anchors of a list, and text-rotate turns it in its place (#5584)', () => {
+    const upright = {'text-rotation-alignment': 'viewport'};
+    for (const list of [{'text-variable-anchor': ['left', 'top'], 'text-radial-offset': 1}, {'text-variable-anchor-offset': ['bottom', [1, 2]]}]) for (const rotate of [0, 30]) {
+        const layout = {...list, 'text-rotate': rotate}, up = place('center', {...upright, ...layout}), point = place('center', {...layout, 'symbol-placement': 'point'});
+        const at = (p: any) => [p.x - p.ax, p.y - p.ay, p.angle].map(v => +v.toFixed(6));
+        assert.ok(up.anchor, 'an anchor of the list is chosen'); assert.equal(up.anchor, point.anchor);
+        assert.deepEqual(at(up), at(point), `${JSON.stringify(layout)}: as at a point`);
+    }
+});
