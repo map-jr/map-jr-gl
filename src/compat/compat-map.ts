@@ -6,6 +6,7 @@ import {Map as CoreMap, canvasPixels, plain, type CameraInput, type PointLike, t
 import type {QueriedFeature} from '../tiles/query.ts';
 import type {Command, EngineEvent} from '../engine/engine.ts';
 import {GPUInitializationError} from './gpu-error.ts';
+import {isObject, lightProperty, skyProperty, wrongIn} from './light-sky-check.ts';
 import {Evented} from '../page/evented.ts';
 import {zoomCurveErrors, unknownMapOption, fontsMistake, mistake} from '../page/mistakes.ts';
 import {httpError, withCode} from '../tiles/requests.ts';
@@ -19,7 +20,6 @@ import {followClock, isTimeFrozen, now} from './clock.ts';
 import type {ScrollZoomHandler, TouchZoomRotateHandler, SetClusterOptions, AddLayerObject, CustomLayerInterface, StyleImageInterface, GeoJSONFeature, MapGeoJSONFeature, MapEventType, MapLayerEventType, Source, MapOptions, EaseToOptions, PreloadOption, AnimationOptions, StyleSwapOptions, FitBoundsOptions, QuerySourceFeatureOptions, FeatureIdentifier, StyleSpecification, Subscription} from './compat-types.ts';
 import {templateSlots} from '../style/markers.ts';
 import type {Control, ControlPosition} from '../controls/controls.ts';
-import {operators} from '../style/style-spec-values.ts';
 
 // (The queries at once use it, src/compat/sync-query.ts.)
 Transform.prototype.tileCover = function (...args) { return coverTiles(this, ...args); };
@@ -137,54 +137,8 @@ const cooperativeGestures = (map: CoreMap) => {
 };
 declare const __MAPLIBRE_VERSION__: string; // the version of the installed maplibre-gl, set by the build
 declare const __DEV__: boolean;
-// The properties of `sky`: those of the style specification, and `space-color`, `star-intensity` and `milky-way-intensity`
-// of this library. Group 1 is set for a transition.
-const skyProperty = /^(?:(?:sky|horizon|fog|space)-color|(?:fog-ground|horizon-fog|sky-horizon|atmosphere)-blend|(?:star|milky-way)-intensity)(-transition)?$/;
-// Whether `v` is a color that the sky takes. It asks the browser, because `parseColor` of expr.ts would add the expression
-// compiler to the page script (9.8 KB). The keywords and the syntaxes that MapLibre GL JS does not read are refused first.
-const isColor = (v: unknown) => typeof v == 'string' && /^\s*(#[\da-f]+|[a-z]+|(rgba?|hsla?|oklab|oklch|color)\(.*\))\s*$/i.test(v)
-    && !/text$|^\s*(accent|active|appworkspace|background|button|canvas|currentcolor|field|highlight|inactive|info|inherit|initial|mark|menu|revert|scrollbar|selecteditem|threed|unset|window)/i.test(v) && CSS.supports('color', v);
-// The properties of `light`. Group 1 is set for a transition, which `anchor` does not have.
-const lightProperty = /^(?:anchor|(?:position|(?:ambient-)?color|(?:(?:ambient|shadow)-)?intensity)(-transition)?)$/;
-// Whether the operators of an expression exist and none reads a feature (#5421). `get` and `has` with an object read that object.
-// (The labels of `match` and the kind of an `interpolate` are arrays that are no expressions.)
-const known = new Set(operators.split(' '));
-const isConstant = (e: any): boolean => !Array.isArray(e) || e[0] == 'literal' || known.has(e[0]) && !/^(id|properties|geometry-type|feature-state|within|distance)$/.test(e[0])
-    && (e.length > 2 || !/^(get|has)$/.test(e[0])) && e.every((a, i) => !i || (e[0] == 'match' ? i % 2 == 0 && i < e.length - 1 : i == 1 && /^interpolate/.test(e[0])) || isConstant(a));
-// Whether `e` reads the zoom, and whether it does so only where MapLibre GL JS accepts it: as the input of one `step` or `interpolate`
-// at the top, or in a top-level `let` or `coalesce`. MapLibre GL JS converts the result of a `coalesce` when one of its arguments has
-// another type than the property `k` (a color as text, a `global-state`), and the zoom is then not at the top (#5480).
-const zooms = (e: any): boolean => Array.isArray(e) && e[0] != 'literal' && (e[0] == 'zoom' || operands(e).some(zooms));
-// (The labels of a `match` are arrays that are no expressions.)
-const operands = (e: any[]) => e[0] == 'match' ? e.filter((_, i) => i % 2 || i == e.length - 1) : e;
-const zoomsAtTop = (k: string, e: any): boolean => {
-    const inner = Array.isArray(e) ? operands(e).filter(zooms) : [], at = e[0] == 'step' ? 1 : /^interpolate/.test(e[0]) ? 2 : 0;
-    return !zooms(e) || inner.length == 1 && (at ? inner[0] === e[at] && inner[0].length == 1 : e[0] == 'coalesce' ? typed(k, e) : e[0] == 'let' && inner[0] === e[e.length - 1]) && (!!at || zoomsAtTop(k, inner[0]));
-};
-// Whether `e`, in a `coalesce`, has the type of the property `k` with no conversion. (A `var` and an `at` count as if they have it.)
-const typed = (k: string, e: any): boolean => {
-    const color = k.endsWith('color'), op = Array.isArray(e) ? e[0] : 'literal', v = Array.isArray(e) ? e[1] : e;
-    return op == 'coalesce' ? e.slice(1).every((a: any) => typed(k, a))
-        : op == 'literal' ? !color && (k == 'position' ? Array.isArray(v) : typeof v == (k == 'anchor' ? 'string' : 'number'))
-        : color ? /^(rgba?|to-color|step|case|match|interpolate.*|let|var|at)$/.test(op)
-        : op != 'global-state' && (k == 'anchor' || !/^(string|concat|(up|down)case|to-string|typeof|join|number-format)$/.test(op));
-};
-const isObject = (v: any): v is object => !!v && typeof v == 'object' && !Array.isArray(v);
-// Whether the property `k` of the light or of the sky takes `v`, as in MapLibre GL JS. (The type of an expression is not
-// checked, except that `["literal", …]` has three numbers for the position and a value of the type of the property for another one.)
-const takes = (k: string, v: any): boolean => {
-    if (Array.isArray(v) && typeof v[0] == 'string') return v[0] != 'literal' ? isConstant(v) && zoomsAtTop(k, v) : k == 'position' ? Array.isArray(v[1]) && typeof v[1][0] != 'string' && takes(k, v[1]) : k.endsWith('color') ? isColor(v[1]) : typeof v[1] == (k == 'anchor' ? 'string' : 'number');
-    // (A function of the zoom. One with a `property` would read a feature.)
-    if (isObject(v)) { const {property, stops} = v as any; return property === undefined && Array.isArray(stops) && stops.every((stop: any) => takes(k, stop?.[1])); }
-    if (k == 'anchor') return v === 'map' || v === 'viewport';
-    if (k == 'position') return Array.isArray(v) && v.length == 3 && v.every(n => typeof n == 'number' && !Number.isNaN(n));
-    return k.endsWith('color') ? isColor(v) : typeof v == 'number' && v >= 0 && v <= 1;
-};
-const isTransition = (v: unknown) => isObject(v)
-    && Object.entries(v).every(([k, n]) => (k == 'duration' || k == 'delay') && (n === undefined || typeof n == 'number' && n >= 0));
-// The first property of the light or the sky `v` that has no value, and the first one that `names` does not have or that does not take its value.
+// The first property of the light or the sky `v` that has no value.
 const unsetIn = (v: any) => Object.keys(v).find(k => v[k] == null);
-const wrongIn = (names: RegExp, v: any) => Object.keys(v).find(k => { const found = names.exec(k); return !found || !(found[1] ? isTransition(v[k]) : takes(k, v[k])); });
 // Whether `drawn` has each value of `v` already.
 const repeats = (v: any, drawn: any) => Object.keys(v).every(k => JSON.stringify(v[k]) === JSON.stringify(drawn[k]));
 /** The fields that a camera method copies onto the events of its move, as `eventData` in MapLibre GL JS. */
@@ -242,6 +196,10 @@ export class Point {
     }
     _round() { return this.set(Math.round(this.x), Math.round(this.y)); }
 }
+/** Whether MapLibre GL JS loads `next` as a whole also with `diff`: it cannot change a key of a layer that it does not know, nor `centerAltitude`. */
+const noDiff = (previous: any, next: any) => next.centerAltitude !== undefined || !!next.layers?.some((l: any) =>
+    Object.keys(l ?? {}).some(k => !/^(id|type|source(-layer)?|metadata|m(in|ax)zoom|filter|layout|paint)$/.test(k)) && previous.layers?.some((p: any) => p.id === l.id && p.type === l.type && p.source === l.source && p['source-layer'] === l['source-layer']));
+
 export class Map extends CoreMap {
     // (`declare`: a field with no value at the start is not in the built file. One that the core can set while its constructor runs has no
     // `declare`, because the field then starts again without that value.)
@@ -310,12 +268,15 @@ export class Map extends CoreMap {
     setLight(light: {anchor?: 'map' | 'viewport'; position?: [number, number, number]; color?: string; intensity?: number; 'ambient-color'?: string; 'ambient-intensity'?: number}) {
         // As in MapLibre GL JS, a call that only repeats values of the light changes nothing and is not checked.
         if (repeats(light || {}, this.getLight())) return this;
-        if (!isObject(light)) return this.refused('E15304 setLight(): the light is not an object. Pass an object such as {"intensity": 0.3}.');
+        if (__DEV__ && !isObject(light)) return this.refused('E15304 setLight(): the light is not an object. Pass an object such as {"intensity": 0.3}.');
         // As in MapLibre GL JS, one property without a value (#5240) or with a wrong one (#5304) refuses the whole call.
+        // (The production build does not look for a wrong one: that costs each map about 1.4 KB, #2861.)
         const unset = unsetIn(light);
         if (unset) return this.refused(`E5240 setLight(): "${unset}" has no value. Leave the property out, or give it a value.`);
-        const wrong = wrongIn(lightProperty, light);
-        if (wrong !== undefined) return this.refused(`E5304 setLight(): "${wrong}" is not a property of the light, or does not take this value. "anchor" is "map" or "viewport", "position" is three numbers, a property that ends in "color" takes a color, and one that ends in "intensity" takes a number from 0 to 1. An expression must not read a feature.`);
+        if (__DEV__) {
+            const wrong = wrongIn(lightProperty, light);
+            if (wrong !== undefined) return this.refused(`E5304 setLight(): "${wrong}" is not a property of the light, or does not take this value. "anchor" is "map" or "viewport", "position" is three numbers, a property that ends in "color" takes a color, and one that ends in "intensity" takes a number from 0 to 1. An expression must not read a feature.`);
+        }
         return this.editStyle(s => { s.light = {...s.light, ...light}; });
     }
     // MapLibre GL JS draws each value of the light that a call or a new style with `diff` gave until another replaces it, also
@@ -342,12 +303,14 @@ export class Map extends CoreMap {
     /** Sets properties of the sky above the horizon and the fog on the ground, or removes them with `null`. */
     setSky(sky?: Record<string, unknown> | null) {
         if (sky != null) {
-            if (!isObject(sky)) return this.refused('E15239 setSky(): the sky is not an object. Pass an object such as {"sky-color": "#88c6fc"}, or call setSky() to remove it.');
+            if (__DEV__ && !isObject(sky)) return this.refused('E15239 setSky(): the sky is not an object. Pass an object such as {"sky-color": "#88c6fc"}, or call setSky() to remove it.');
             const unset = unsetIn(sky);
             if (unset) return this.refused(`E5229 setSky(): "${unset}" has no value. Leave the property out, or give it a value.`);
-            // As in MapLibre GL JS, one wrong property refuses the whole call (#5239).
-            const wrong = wrongIn(skyProperty, sky);
-            if (wrong !== undefined) return this.refused(`E5239 setSky(): "${wrong}" is not a property of the sky, or does not take this value. A property that ends in "-color" takes a color, and one that ends in "-blend" or "-intensity" takes a number from 0 to 1. An expression must not read a feature.`);
+            // As in MapLibre GL JS, one wrong property refuses the whole call (#5239). (In the development build only, as for setLight.)
+            if (__DEV__) {
+                const wrong = wrongIn(skyProperty, sky);
+                if (wrong !== undefined) return this.refused(`E5239 setSky(): "${wrong}" is not a property of the sky, or does not take this value. A property that ends in "-color" takes a color, and one that ends in "-blend" or "-intensity" takes a number from 0 to 1. An expression must not read a feature.`);
+            }
         }
         // As in MapLibre GL JS 6.17, removing a sky leaves `sky: null` in the style, and removing none changes nothing.
         return this.editStyle(s => { if (sky) s.sky = this.drawnSky(s.sky, sky); else if (s.sky !== undefined) { if (s.sky) this.removedSky(s.sky); s.sky = null; } });
@@ -538,7 +501,7 @@ export class Map extends CoreMap {
     setVerticalFieldOfView(fov: number, eventData?: EventData) {
         if (!Number.isFinite(fov)) { console.warn(`[map-jr-gl] E1709 setVerticalFieldOfView(${fov}): the field of view is not a number. Pass degrees from 0.1 to 150.`); return this; }
         const r = Math.min(150, Math.max(0.1, fov)) * Math.PI / 180;
-        if (r !== this.tr.fov) { this.post({type: 'jump', fov: this.tr.fov = r}); for (const t of ['movestart', 'move', 'moveend']) this.fire(t, {...eventData}); }
+        if (r !== this.tr.fov) { if (this.forMapLibre) this.cameraChanged = true; this.post({type: 'jump', fov: this.tr.fov = r}); for (const t of ['movestart', 'move', 'moveend']) this.fire(t, {...eventData}); }
         return this;
     }
     /** Returns the vertical field of view of the camera in degrees (36.87 by default). */
@@ -911,15 +874,17 @@ export class Map extends CoreMap {
         }
         // (A movement of a call or of the user. `jumpTo` counts for itself.)
         let last = this.view();
-        this.on('move', () => { if (!this.cameraChanged && this.forMapLibre && last !== (last = this.view()) && this.ofMovement && this.isMoving()) this.cameraChanged = true; });
+        this.on('move', () => { if (!this.cameraChanged && !this.yields && this.forMapLibre && last !== (last = this.view()) && this.ofMovement && this.isMoving()) this.cameraChanged = true; });
         this.on('style.load', () => {
             const s = this.rawStyle;
-            if (this.forMapLibre && !this.cameraChanged && (s.center?.some(Number) || s.zoom || s.bearing || s.pitch || s.roll) && !this.isMoving()) {
+            if (this.forMapLibre && !this.cameraChanged && (s.center?.some(Number) || s.zoom || s.bearing || s.pitch || s.roll) && (!this.isMoving() || this.yields)) {
                 // (The first style can have set this camera already, and a map with the image from the server shows it at its own zoom.)
                 if (!this.atStart()) this.jumpTo({center: s.center, zoom: s.zoom, bearing: s.bearing, pitch: s.pitch, roll: s.roll});
                 this.cameraChanged = true;
             }
+            this.yields = this.anew = false;
         });
+        this.styleGiven(o.style);
         // As in MapLibre GL JS, the element of getCanvasContainer() has `maplibregl-touch-drag-pan` while dragPan is
         // enabled and `maplibregl-touch-zoom-rotate` while touchZoomRotate is enabled. Wrappers read them; the library does not.
         for (const [handler, name] of [[this.dragPan, 'touch-drag-pan'], [this.touchZoomRotate, 'touch-zoom-rotate']] as const) {
@@ -1229,6 +1194,7 @@ export class Map extends CoreMap {
     setStyle(style: unknown, options: StyleSwapOptions = {}) {
         this.applyState(options.globalState ?? this.initialState);
         this.styleUrl = typeof style === 'string' ? style : null;
+        this.styleGiven(style, options.diff === false);
         // (Development build) As in MapLibre GL JS, `validate` of this call wins over the option `validateStyle` of `new Map()` (#1748).
         if (__DEV__) this.noValidate = options.validate === undefined ? this.noValidateMap : !options.validate;
         this.unsupported('The option localIdeographFontFamily of setStyle', options.localIdeographFontFamily === undefined || options.localIdeographFontFamily === 'sans-serif');
@@ -1250,6 +1216,7 @@ export class Map extends CoreMap {
             // (Before the first style, there is nothing to keep. A restyle of the main API, for a map with `plugins`,
             // replaces the whole sky and the whole light, as its fields `sky` and `light` do.)
             if (!previous || (options as {wholeSky?: boolean}).wholeSky) return next;
+            if (typeof style !== 'string' && noDiff(previous, next)) this.styleGiven(style, true);
             if (next.sky) next = {...next, sky: this.drawnSky(sky, next.sky)};
             else if (sky) this.removedSky(sky);
             if (light) {
@@ -1316,8 +1283,9 @@ export class Map extends CoreMap {
         if (!this.gesturing?.()) this.halt(); else this.endEase();
         const own = !!this.cameraUpdate && !this.onMain && !this.correcting;
         this.camera(eventData, () => { const to = this.snapped(this.padded(o)); return super.jumpTo(own ? this.corrected(to) : to); });
-        // (A call that changes nothing does not count, nor does one that names no part of the camera.)
-        if (this.forMapLibre && (o.center ?? o.zoom ?? o.bearing ?? o.pitch ?? o.roll ?? o.padding) != null && view !== this.view()) this.cameraChanged = true;
+        // (A call that changes nothing does not count, nor does one that names no part of the camera. As in MapLibre GL JS, a padding that leaves out a side counts, #5625.)
+        const {padding} = o, some = !!padding && typeof padding === 'object' && (['top', 'right', 'bottom', 'left'] as const).some(side => padding[side] === undefined);
+        if (this.forMapLibre && (some || (o.center ?? o.zoom ?? o.bearing ?? o.pitch ?? o.roll ?? padding) != null && view !== this.view())) this.cameraChanged = true;
         const now = this.hushedAt = pose(this.tr), axes = ['zoom', 'rotate', 'pitch', 'roll'].filter((_, i) => was[i + 2] !== now[i + 2]);
         // (A later report compares its camera with the camera of the jump, which the page has.)
         this.hushed = this.jumped; this.seen = undefined;
@@ -1423,8 +1391,9 @@ export class Map extends CoreMap {
      * Sets how long the next ease waits for its tiles from `preload` of the outer call (#4114), before `interrupting` ends a
      * running move: a move that ends a running move or a gesture does not wait.
      */
-    private preloading({preload}: PreloadOption, call: string) {
+    private preloading({preload, padding}: PreloadOption & {padding?: unknown}, call: string) {
         if (this.nested) return;
+        this.nullPadding = padding === null;
         // E14114: `preload` of a camera method of the compat entry is not a number of milliseconds of 0 or more, `true` or `false`. The camera does not wait.
         if (__DEV__ && preload !== undefined && typeof preload !== 'boolean' && !(typeof preload === 'number' && preload >= 0)) console.warn(`[map-jr-gl] E14114 ${call}(): "preload" is ${JSON.stringify(preload)}, which is not a number of milliseconds of 0 or more, true or false, so the camera does not wait for the tiles. Write for example preload: 1000, or preload: true for up to 1000 ms.`);
         this.preloadMs = this.isMoving() || this.gesturing?.() ? undefined : preload === true ? 1000 : typeof preload === 'number' && preload > 0 ? preload : undefined;
@@ -1451,7 +1420,30 @@ export class Map extends CoreMap {
         this.halt();
         return f();
     }
-    protected override easeStarted(c: Extract<Command, {type: 'ease'}>) { this.startAxes(c, on => { if (!this.gesturing?.()) this.begin(on); else this.beginDuringDrag(on); }); }
+    protected override easeStarted(c: Extract<Command, {type: 'ease'}>) {
+        this.yields = this.forMapLibre && this.fresh && !this.nullPadding && !this.atStart();
+        if (this.forMapLibre && !this.yields && !this.nullPadding) requestAnimationFrame(() => { if (this.isMoving() && !this.yields) this.cameraChanged = true; });
+        this.startAxes(c, on => { if (!this.gesturing?.()) this.begin(on); else this.beginDuringDrag(on); });
+    }
+    /** The last ease has `padding: null`, which throws in MapLibre GL JS: it counts as a camera of the page only when it moves the map. */
+    declare private nullPadding?: boolean;
+    /**
+     * MapLibre GL JS loads a style object in the next frame, before the first frame of an ease that starts after it: the camera
+     * of the style then ends that ease. Any other ease counts as a camera of the page from its first frame (#5605). A `setStyle`
+     * with `diff` on a loaded style changes the style during the call there, so an ease after it keeps its camera.
+     */
+    private styleGiven(style: unknown, whole?: boolean) {
+        if (this.yields) this.cameraChanged = true; // (no style came for that ease)
+        this.yields = false;
+        this.anew = whole || this.anew || !this.rawStyle;
+        if (this.fresh = this.anew && !!style && typeof style === 'object') requestAnimationFrame(() => { if (this.fresh) this.fresh = this.anew = false; });
+    }
+    /** True while a style loads as a whole, where MapLibre GL JS has no loaded style to change with `diff`. */
+    declare private anew?: boolean;
+    /** True in the frame in which the map got a style object that loads as a whole. */
+    declare private fresh?: boolean;
+    /** True while an ease of that frame waits for the camera of the style. */
+    declare private yields?: boolean;
     /**
      * Starts the movement of an animation with `begin`, which fires `movestart`, and fires `zoomstart`, `rotatestart`, `pitchstart` and
      * `rollstart` for the axes that it changes in the same call, as MapLibre GL JS does (#2474). `isZooming()` and the others are

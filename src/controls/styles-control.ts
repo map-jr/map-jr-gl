@@ -110,7 +110,8 @@ function addSheet(container: HTMLElement, nonce?: string | null) {
     ((root as Document).head ?? root).appendChild(s);
 }
 
-const sameStyle = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
+// (A style that refers to itself has no JSON: it is the same only as itself, #5620.)
+const sameStyle = (a: unknown, b: unknown) => { try { return a === b || JSON.stringify(a) === JSON.stringify(b); } catch { return false; } };
 /** Whether the description shows the entry: its style, and the terrain and the global state that it sets (#1505). */
 const shows = (e: StyleEntry, d: MapDescription) => sameStyle(e.style, d.style) && (e.terrain === undefined || sameStyle(e.terrain, d.terrain))
     && Object.keys(e.globalState ?? {}).every(k => sameStyle(e.globalState![k], d.globalState?.[k]));

@@ -474,6 +474,21 @@ try {
         return {errors: errs.length, requests: performance.getEntriesByType('resource').filter(r => r.name.includes('no-such-style-2949')).length};
     });
     check('browser: a failed style gives one error and one request when the component renders again with the same props (#2949)', rerender.errors === 1 && rerender.requests === 1, JSON.stringify(rerender));
+    // #5620: the component takes layers whose `metadata` refers to itself, and new objects of them in a later render.
+    const looped = await page.evaluate(async () => {
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:150px'})), metadata = {}, ref = {current: null};
+        const wait = async test => { for (let i = 0; i < 200 && !test(); i++) await new Promise(r => setTimeout(r, 100)); return test(); };
+        metadata.self = metadata;
+        const layers = color => [{id: 'loop', type: 'background', paint: {'background-color': color}, metadata}];
+        const color = () => ref.current?._map.getStyle()?.layers.find(l => l.id === 'loop')?.paint['background-color'];
+        const root = window.t.mountLazy(el, {ref, layers: layers('#f00')});
+        const first = await wait(() => color() === '#f00');
+        root.again({ref, layers: layers('#00f')});
+        const second = await wait(() => color() === '#00f');
+        root.unmount(); el.remove();
+        return {first, second};
+    });
+    check('browser: the component takes a layer whose metadata refers to itself, and a change of it (#5620)', looped.first && looped.second, JSON.stringify(looped));
     check('browser: no page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
     await page.close();
 

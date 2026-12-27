@@ -6,6 +6,7 @@
  * The functions run with a map as `this`: the build shortens the name of a private member only where each use of it is `this.name`.
  */
 import {ui} from '../controls/controls.ts';
+import type {Moving} from '../engine/animate.ts';
 import type {Command, EngineOptions} from '../engine/engine.ts';
 import type {TileBackend} from '../tiles/tiles.ts';
 import {workerStalled} from './loader.ts';
@@ -45,14 +46,21 @@ async function restart(this: any, main?: boolean, quiet?: boolean, html?: boolea
     // (After a lost context these are the queries since the loss: the map has rejected the ones before it.)
     const asked: any[] = [...this.pending.values()];
     try {
+        // (The old engine still has the trails of the live points, also without its context, and the new engine starts with them, #5610. A worker
+        // that `stalled` took away does not answer. The commands from now on wait for the new engine, and no other report of the old one counts.)
+        const workers = this.workers.splice(0);
+        let id: number;
+        const answer = this.ready && (workers[0] || this.renderer === 'main') && Object.values(this.livePoints).some((p: any) => p.trail) && this.ask((ask: number) => ({type: 'live', source: '', data: 0, glide: 0, at: 0, ask: id = ask})).catch(() => {});
+        for (const w of workers) { const hear = w.onmessage; w.onmessage = (e: MessageEvent) => { if (e.data.type === 'result' && e.data.id === id) hear.call(w, e); }; }
         // (An engine on the main thread does not end with a worker. It must stop: it can still have a context when
         // the restart is for an engine that reported no frame.)
-        if (this.ready) this.send({type: 'destroy'});
+        if (this.ready && !workers[0]) this.send({type: 'destroy'});
         this.observer?.disconnect();
-        for (const w of this.workers.splice(0)) w.terminate();
         this.tilePool?.release();
         this.tilePool = undefined; // (a `remove` during the start below must not give the same workers back again)
         const owed = this.turnPending(); // (before the numbers start again, #5078)
+        // (Without a report of the old engine, a move that it did not report is known only from its command.)
+        const still = this.told || Math.max(this.jumped, this.inputSeq) <= this.atRest;
         this.ready = false; this.queue = []; this.tilesLoaded = this.onlyJumps = false; this.seq = this.nonJumpSeq = 0; this.lastIdle = this.buffer = undefined; this.jumped = 0; this.beganAt = 0; this.turned = this.reported = this.inputSeq = 0;
         // (The new engine counts its commands from 0: a number kept from the old one would drop the events of its reports, #5379.)
         this.silenced = this.axesEnded = this.dragSeq = 0; this.awaitingRest = false;
@@ -68,13 +76,16 @@ async function restart(this: any, main?: boolean, quiet?: boolean, html?: boolea
         this.canvas = fresh;
         // (The input listens again at once: a click while the new engine starts is not lost. The constructor binds it for the first start; #4721.)
         this.moveInput(owed);
+        const trails = answer && await Promise.race([answer, new Promise(r => setTimeout(r, 1000))]);
+        for (const w of workers) w.terminate();
+        if (this.removed) return;
         this.options = {...this.options, style: this.rawStyle, center: [tr.lng, tr.lat], zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, ...(main && {renderer: 'main' as const})};
         await this.start();
-        resend.call(this);
+        resend.call(this, trails && trails.live);
         // The engine got the style without what `restyle` adds: the number of each source (without it the page does not
         // accept the report that a source is loaded), the layers that the page has hidden, and the global state.
         this.restyle(true, false, undefined, true);
-        this.atRest = this.eased ? undefined : this.seq;
+        this.atRest = this.eased || !still ? undefined : this.seq;
         resumeEase.call(this);
         // (An image that does not finish loading ends the wait after 5 s, and it is stored if it loads later, #5075.)
         await Promise.race([imagesAgain.call(this), new Promise(r => setTimeout(r, 5000))]);
@@ -155,8 +166,8 @@ function stalled(this: any) {
     this.send = () => {};
 }
 
-/** Sends again what an engine gets through commands, and not through the style. A new engine needs it. */
-export function resend(this: any) {
+/** Sends again what an engine gets through commands, and not through the style. A new engine needs it. `trails`: the live sources of the old engine. */
+export function resend(this: any, trails?: Moving['live']) {
     this.geoSent = undefined;
     // (The answers for data sent to the old engine do not come: the data that waits goes to the new one.)
     this.geoBusy.clear();
@@ -170,11 +181,17 @@ export function resend(this: any) {
     for (const source of Object.keys(this.featureStates)) this.post({type: 'featureState', source, states: this.featureStates[source], replace: true});
     if (this.asleep) this.post({type: 'pause', on: true});
     if (this.animations) this.sendAnimations();
-    for (const source in this.livePoints) this.post({type: 'live', source, ...this.livePoints[source]});
+    for (const source in this.livePoints) {
+        const p = this.livePoints[source], past = new Map<unknown, unknown>(p.trail && (trails?.[source] as any)?.features.map((f: any) => [f.id, f.trail])), add = (f: any) => past.has(f?.id) ? {...f, trail: past.get(f.id)} : f;
+        // (A trail starts with a new point: data that the page sent during the start of the engine has made one already.)
+        if (past.size) this.post({type: 'live', source, data: null, glide: 0});
+        this.post({type: 'live', source, ...p, ...past.size && {data: p.data.features ? {...p.data, features: p.data.features.map(add)} : add(p.data)}});
+    }
     if (this.followed) this.post({type: 'follow', ...this.followed});
     if (this.pins.size) this.sendPins();
     // (The padding and the height of the camera, the fonts of `addFonts` and the report of the benchmark page are set by calls; #1050.)
-    if (this.centreHeld != null || this.tr.padding.some(Boolean)) { this.post({type: 'jump', padding: this.tr.padding, elevation: this.centreHeld ?? undefined}); this.jumped = this.seq; }
+    // (`on`: a wheel zoom that the engine got before goes on, #5609.)
+    if (this.centreHeld != null || this.tr.padding.some(Boolean)) { this.post({type: 'jump', padding: this.tr.padding, elevation: this.centreHeld ?? undefined, on: true}); this.jumped = this.seq; }
     if (this.fontsAdded.length) this.post({type: 'fonts', fonts: this.fontsAdded});
     if (this.tapped) this.post({type: 'tileReport', on: true});
     this.resend(); // (what a class that extends the map has)
@@ -201,9 +218,8 @@ export function leaveWorker(this: any, w: Worker, why: string, engineOptions: En
     startMainEngine.call(this, fresh, {...engineOptions, style: {...this.resolved, ...this.fades()}, width: this.tr.width, height: this.tr.height, dpr: this.dpr, center: [this.tr.lng, this.tr.lat], zoom: this.tr.zoom, bearing: this.tr.bearing, pitch: this.tr.pitch, roll: this.tr.roll, grid: this.options.loadingGrid}, this.tilePool?.connect() ?? []).then(() => {
         if (this.removed) return;
         this.ready = true;
-        // (As after a restart, the first report is no movement, unless the page or the user has moved the camera; #5573.)
-        if (!this.jumped && !this.eased && !this.inputSeq && !this.limited) this.atRest = this.seq;
-        for (const [c, t] of this.queue.splice(0)) this.deliver(c, t);
+        let wheel = 0;
+        for (const [c, t] of this.queue.splice(0)) { this.deliver(c, t); if (c.type === 'wheel') wheel = c.seq; }
         resend.call(this);
         for (const p of asked) if (p.sent && [...this.pending.values()].includes(p)) this.post(p.sent);
         // (The data of GeoJSON sources and changes of the style since the start. It is also a numbered command:
@@ -214,8 +230,8 @@ export function leaveWorker(this: any, w: Worker, why: string, engineOptions: En
         // (The new engine can build tiles before it has the slots of the templates: they are given as new,
         // so that those tiles are built again; #882.)
         imagesAgain.call(this);
-        // (The worker drew nothing, so an animation that the page started went nowhere; #777.)
-        resumeEase.call(this);
+        // (The worker drew nothing, so an animation that the page started went nowhere; #777. A wheel after it has ended it.)
+        if (!(wheel > this.eased?.c.seq)) resumeEase.call(this);
     }, (error: unknown) => this.fire('error', {error}));
 }
 

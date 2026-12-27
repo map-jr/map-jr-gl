@@ -6,7 +6,7 @@
  * The adapters for the frameworks (`@map-jr/map-jr-gl/vue` and others) are thin layers over `createMap`.
  * (For the API of MapLibre GL JS, see `@map-jr/map-jr-gl/maplibre-compat`.)
  */
-import {Map, logError, type FeatureOptions, type FeaturePlace, type SourceOptions, isOptions, type ImageOptions, type MapImageOptions, type MapOptions, type FlyOptions, type RenderedFeature, type RequestTransform} from './map.ts';
+import {Map, logError, plain, type FeatureOptions, type FeaturePlace, type SourceOptions, isOptions, type ImageOptions, type MapImageOptions, type MapOptions, type FlyOptions, type RenderedFeature, type RequestTransform} from './map.ts';
 export type {PaddingInput};
 export type {FeatureOptions, FeaturePlace, SourceOptions};
 import {createStore, type Readable} from './store.ts';
@@ -1308,7 +1308,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         import('../controls/cooperative-gestures.ts').then(m => { if (alive && cooperating && !stop) stop = m.cooperate(map); });
     };
     // (The layers go to the style as copies: the map writes its edits into the style, and the description stays as the application gave it.)
-    const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+    // (`metadata` of a layer can refer to itself, #5591.)
+    const copy = <T>(v: T): T => { try { return JSON.parse(JSON.stringify(v)); } catch { return plain(v); } };
     // The sources of the base style: a source of the description with one of these ids replaces it, and only a new style gives it back.
     let baseSources: object = {};
     // The layers of the base style: a layer of the description with one of these ids replaces it, and an edit gives it back (#5367).
@@ -1799,12 +1800,16 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             images.set(name, key);
             const spec = v && typeof v === 'object' && 'image' in v ? v : null;
             // (An image that does not load is an error of the map, and the map goes on without it.)
+            // (`idle` waits for the image at most 10 s, also when its request ends later, #5592.)
             drawing++;
+            let counts = true;
+            const uncount = () => { if (!counts) return; counts = false; clearTimeout(limit); drawing--; busy(); if (alive && !drawing && !state.get().idle && map._still()) map.triggerRepaint(); }; // (an image that failed sent no command: this one brings the `idle`)
+            const limit = setTimeout(uncount, 10000);
             const p = map.addImage(name, spec ? spec.image : v as ImageSource, spec ?? {}).catch((e: unknown) => {
                 if (had && alive && images.get(name) === key) map.removeImage(name);
                 // (The message of a mistake in the pixels, E2233, names the image and the sizes, so it goes on as it is.)
                 if (images.get(name) === key) fail((e as Error)?.message?.startsWith('[map-jr-gl] E2233') ? e as Error : new Error(Object.hasOwn(wantedImages ?? {}, name) ? `[map-jr-gl] E20121 images: the image "${name}" did not load. Give an SVG document or the URL of an image that the page can read.` : `[map-jr-gl] E50121 the style: the image "${name}" did not load. Give an SVG document or the URL of an image that the page can read.`));
-            }).finally(() => { drawing--; busy(); if (alive && !drawing && !state.get().idle && map._still()) map.triggerRepaint(); }); // (an image that failed sent no command: this one brings the `idle`)
+            }).finally(uncount);
             adding.set(name, p);
         }
         return only && adding.get(only);
@@ -1818,7 +1823,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         const next = unset(input);
         // (A description that is made again each time, as in a template of a framework, has new objects with the same
         // content. So where the identity is different, the content is compared before the map does work.)
-        const differ = (a: unknown, b: unknown) => a !== b && JSON.stringify(a) !== JSON.stringify(b);
+        // (A value that refers to itself has no JSON and counts as different, #5620.)
+        const differ = (a: unknown, b: unknown) => { try { return a !== b && JSON.stringify(a) !== JSON.stringify(b); } catch { return true; } };
         wantedProjection = next.projection;
         wantedData = next.data;
         latest = next;

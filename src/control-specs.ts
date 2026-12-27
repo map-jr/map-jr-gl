@@ -41,7 +41,10 @@ const spec = <O extends object, M = typeof More>(name: string, make: (m: M, opti
         };
     };
     // (The key sorts the properties of each object, so that the order in which they are written does not matter; #1236.)
-    const key = name + JSON.stringify(options, (_, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a < b ? -1 : 1)) : v);
+    const text = (seen?: Set<unknown>) => JSON.stringify(options, (_, v) => v && typeof v === 'object' && !Array.isArray(v) ? seen?.has(v) ? 0 : (seen?.add(v), Object.fromEntries(Object.entries(v).sort(([a], [b]) => a < b ? -1 : 1))) : v);
+    // (A style can refer to itself: only then is an object that was written before 0, #5620.)
+    let key = name;
+    try { key += text(); } catch { key += text(new Set()); }
     return {key, position, create, options: rest} as ControlSpec;
 };
 /**

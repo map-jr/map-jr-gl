@@ -824,7 +824,7 @@ export class Map {
             poolStarts.f?.([w], partUrls(o));
             this.workers.push(w);
             // (What the worker got before its first report, for an engine that takes over: the live data, whose positions are the trail and of which
-            // `resend` has only the last (#5575), and the sizes, whose answer can warn about `pixelRatio` (#5574).)
+            // `resend` has only the last (#5575), the sizes, whose answer can warn about `pixelRatio` (#5574), and a wheel zoom until a jump or a stop ends it (#5609): the engine that takes over starts with the camera of the jumps.)
             let early: typeof this.queue | undefined = [];
             w.onmessage = e => {
                 if (__DEV__) fullTexts(e.data);
@@ -850,7 +850,7 @@ export class Map {
             const [options, buffers] = toWorker ?? forWorker();
             try { w.postMessage({role: 'engine', canvas: off, options, ports, parts, coming, ref: pageReferrer()}, [off, ...ports, ...buffers]); }
             catch { w.postMessage({role: 'engine', canvas: off, options: plain(options), ports, parts, coming, ref: pageReferrer()}, [off, ...ports, ...buffers]); }
-            this.send = (c, transfer) => { w.postMessage(c, transfer ?? []); if (c.type === 'resize' || c.type === 'live' && c.ask == null) early?.push([c]); };
+            this.send = (c, transfer) => { w.postMessage(c, transfer ?? []); if (c.type === 'stop' || c.type === 'jump' && !c.on && !c.fov) early = early?.filter(([e]) => e.type !== 'wheel'); if (c.type === 'resize' || c.type === 'wheel' || c.type === 'live' && c.ask == null) early?.push([c]); };
             this.renderer = 'worker';
         } else {
             // (Both files load at the same time; usually `preload` has asked for them.)
@@ -923,13 +923,13 @@ export class Map {
     protected pressed?: globalThis.Map<number, {x: number; y: number}>;
 
     /**
-     * The `seq` at a restart without an ease to run. The first report of the new engine has the camera that the page
-     * has: it is no movement and fires no `movestart` and `moveend` unless a jump or an ease came after it, also when an
-     * ease ended just before the loss (#3012).
+     * The number of the last command before which the page and the user have not moved the camera: 0 for a new map, and the `seq` at a
+     * restart without an ease to run. The first report of the engine is then no movement, whatever other commands came before it (#5608), also
+     * when an ease ended just before a loss (#3012). It is one after a jump, an ease or a gesture, or when it has another camera than `told`.
      */
-    private atRest?: number;
-    /** The page has changed a limit of the camera. */
-    private limited = false;
+    private atRest?: number = 0;
+    /** The last report of the camera. A move while the context is lost, which no engine reports, differs from it at the first report of the next engine (#5622). */
+    private told?: Extract<EngineEvent, {type: 'camera'}>;
     /** The engine of the last start has drawn a frame. */
     private drew = false;
     /** The number of the last `ping` that the engine has answered. */
@@ -1186,7 +1186,9 @@ export class Map {
             if (e.seq !== undefined) this.reported = e.seq;
             this.cameraAt = e.at;
             // (The engine can have moved before its first report, to a point that the camera follows.)
-            if (this.atRest !== undefined && (['lng', 'lat', 'zoom', 'bearing', 'pitch', 'roll'] as const).some(k => Math.abs(e[k] - this.tr[k]) > 1e-9)) this.atRest = undefined;
+            const told = this.told ?? this.tr;
+            if (this.atRest !== undefined && ((['lng', 'lat', 'zoom', 'bearing', 'pitch', 'roll'] as const).some(k => Math.abs(e[k] - told[k]) > 1e-9) || e.padding + '' !== told.padding + '')) this.atRest = undefined;
+            this.told = e;
             // (A report from before the last jumpTo would move the camera back for a frame: the needle of the compass and
             // getBearing() stepped back during a fast drag of the compass with the worker renderer, #548.)
             if ((e.seq ?? this.jumped) >= this.jumped) Object.assign(this.tr, {lng: e.lng, lat: e.lat, zoom: e.zoom, bearing: e.bearing, pitch: e.pitch, roll: e.roll, elevation: e.elevation, padding: e.padding});
@@ -1210,7 +1212,7 @@ export class Map {
             // first frame arrives. Movement has not ended until the inertia has been seen to start and then stop.
             if (e.moving) this.awaitingInertia = false;
             this.engineMoving = !!e.moving;
-            const still = this.atRest !== undefined && !e.moving && !this.moving && !this.eased && this.jumped <= this.atRest;
+            const still = this.atRest !== undefined && !e.moving && !this.moving && !this.eased && Math.max(this.jumped, this.inputSeq) <= this.atRest;
             this.atRest = undefined;
             if (!still && this.loud(e)) {
                 // (An ease during a drag that goes on after the release continues the movement: the release has fired the `moveend` of the drag, #2469.)
@@ -1809,13 +1811,15 @@ export class Map {
         return Promise.race([answer, new Promise<boolean>(r => setTimeout(r, timeout, false))]);
     }
 
-    /** (`again`: `resend` gives a new engine the limits that the map has.) */
-    protected limits(keep?: boolean, again?: boolean) {
+    /** The part of the camera that a limit can change. */
+    private at() { const t = this.tr; return [t.lng, t.lat, t.zoom, t.pitch].join(); }
+    /** (`again`: `resend` gives a new engine the limits that the map has. `was`: the camera before the change.) */
+    protected limits(keep?: boolean, again?: boolean, was = this.at()) {
         // (The engine keeps its camera inside the limits when it gets them. This is the same for the camera here, so that `getZoom()` and `getPitch()` are right at once, #5491.)
         if (!keep) this.tr.set(undefined, this.tr.zoom, undefined, this.tr.pitch);
         if (!again) this.uncoverSoon();
-        // (The camera here can have moved, and the events come with the report of the engine: that report is a movement, #5573.)
-        if (!keep && !again) { this.limited = true; this.atRest = undefined; }
+        // (When the camera here has moved, the events come with the report of the engine: that report is a movement, #5573.)
+        if (!again && was !== this.at()) this.atRest = undefined;
         this.post({type: 'limits', keep, minZoom: this.tr.minZoom, maxZoom: this.tr.maxZoom, maxPitch: this.tr.maxPitch, minPitch: this.tr.minPitch, maxBounds: this.tr.maxBounds, worldCopies: this.tr.worldCopies, aniso: this.tr.aniso});
         return this;
     }
@@ -1911,10 +1915,11 @@ export class Map {
         const flat = bounds && (bounds instanceof LngLatBounds ? bounds.toArray().flat()
             : bounds.length === 4 ? bounds : [...LngLat.convert(bounds[0]).toArray(), ...LngLat.convert(bounds[1]).toArray()]);
         const k = this.atStart() && this.container.querySelector('svg[data-map-jr-ssr]') && this.kept;
+        const was = this.at();
         this.tr.maxBounds = flat ? [flat[0], flat[1], flat[2], flat[3]] : null;
         // The engine clamps its own camera when it gets the limits. This clamps the copy here, so that `getCenter()` is right at once.
         this.tr.constrain();
-        this.limits();
+        this.limits(false, false, was);
         // (The server keeps the view of its render inside the box, and not that of the element, so the map takes the camera of the first view again, #5180.)
         if (k) this.startAgain(k);
         return this;
@@ -4013,7 +4018,7 @@ function geoBytes(data: Record<string, unknown>): [Record<string, Uint8Array>, A
 export function plain<T>(v: T): T {
     try { return structuredClone(v); } catch {
         const {bytes} = v as {bytes?: object};
-        const json = (v: unknown) => { try { return JSON.stringify(v); } catch { return JSON.stringify(v, (k, x) => k === 'metadata' ? undefined : x); } }; // (`metadata` of a layer can refer to itself, #5563)
+        const json = (v: unknown) => { try { return JSON.stringify(v); } catch { return JSON.stringify(v, (k, x) => { if (k === 'metadata') try { JSON.stringify(x); } catch { return; } return x; }); } }; // (`metadata` of a layer can refer to itself, #5563; only that one is left out, #5603)
         return bytes ? {...JSON.parse(json({...v, bytes: 0})), bytes} : JSON.parse(json(v));
     }
 }

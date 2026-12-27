@@ -1788,6 +1788,19 @@ export default async function compatCamera({page, mode}) {
                 const at = await poll(() => window.arrived, 5000);
                 check(`[${mode}] maplibre-compat: fitBounds with preload during an easeTo starts at once (#4114)`, at > 0 && released.length === r0, JSON.stringify({arrived: at && at - t0, released: released.length - r0}));
             }
+            {
+                // #5627: the camera does not move when the tiles of a move with preload arrive while setNow freezes the time.
+                const n0 = asked.length;
+                await p.evaluate(async () => { (await import('/dist/map-jr-gl-maplibre-compat.js')).setNow(performance.now()); window.watch(-60); window.m4114.easeTo({center: [-60, 40.7085], duration: 300, preload: 10000}); });
+                await p.waitForTimeout(300);
+                late = 0;
+                for (const g of gates.splice(0)) g();
+                await p.waitForTimeout(1000);
+                const frozen = await p.evaluate(() => [window.moved, window.m4114.getCenter().lng]);
+                await p.evaluate(async () => (await import('/dist/map-jr-gl-maplibre-compat.js')).restoreNow());
+                const at = await poll(() => window.arrived, 5000);
+                check(`[${mode}] maplibre-compat: a move with preload stays at its start while setNow freezes the time, also when its tiles arrive (#5627)`, asked.length > n0 && !frozen[0] && at > 0, JSON.stringify({asked: asked.length - n0, frozen, arrived: at}));
+            }
         } catch (e) { check(`[${mode}] maplibre-compat: the checks of preload were completed (#4114)`, false, String(e.message).split('\n')[0]); }
         for (const g of gates.splice(0)) g();
         await p.close();
