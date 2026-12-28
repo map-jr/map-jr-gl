@@ -168,6 +168,7 @@ export default async function labelQueries({page, mode, workerCan}) {
     await polygonLabels(mode);
     await symbolOffsets(mode);
     await symbolUnits(mode);
+    await emptyText(mode);
     if (mode === 'main') {
         const late = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
@@ -1647,6 +1648,62 @@ async function symbolUnits(mode) {
     } catch (e) { out.error = String(e.message).split('\n')[0]; } finally { await own.close(); }
     check(`[${mode}] compat: symbol layers with the same layout are placed as one unit in the turn of the lowest of them, and a query finds them, as in MapLibre GL JS (#5654)`,
         !out.error && Object.keys(out).length === 16 && Object.values(out).every(o => o.ink > 150 && o.off < o.ink * 0.05 && o.found > 5 && o.other <= 1), JSON.stringify(out));
+}
+
+/**
+ * Text of size 0 is placed as in MapLibre GL JS (#5716): its box is `text-padding` around the anchor. Of two labels whose icons collide,
+ * `icon-optional` keeps the second without its icon, a label whose text collides goes with its icon, and the box has the size at the next zoom level.
+ * (On a page of its own, because it takes screenshots.)
+ */
+async function emptyText(mode) {
+    const own = await browser.newPage({viewport: {width: 300, height: 300}}), out = {};
+    try {
+        await own.route(/\/test-glyphs-5716\//, route => route.fulfill({status: 200, contentType: 'application/x-protobuf', body: readFileSync(new URL('../fixtures/glyphs/open-sans-semibold-0-255.pbf', import.meta.url))}));
+        await own.route(/\/blank-5716$/, route => route.fulfill({status: 200, contentType: 'text/html', body: '<!doctype html><body style="margin:0"></body>'}));
+        await own.goto(`${origin}/blank-5716`);
+        // (The pixels between the two points, the labels that show, and the layout. The icon is 30 pixels wide.)
+        const cases = {'icon-optional': [22, 'one two', {'text-size': 0, 'icon-optional': true}], 'both optional': [22, 'one two', {'text-size': ['step', ['zoom'], 0, 6, 20], 'icon-optional': true, 'text-optional': true}],
+            'none optional': [22, 'one', {'text-size': 0}], 'the text collides': [3, 'one', {'text-size': 0, 'icon-allow-overlap': true}], 'the size of the next level': [32, 'one', {'text-size': ['interpolate', ['linear'], ['zoom'], 4, 0, 5, 30]}]};
+        for (const [name, [apart, want, layout]] of Object.entries(cases)) for (const pitch of [0, 60]) {
+            const r = out[`${name}, pitch ${pitch}`] = {want};
+            for (const lib of ['ml', mode]) {
+                r[lib === 'ml' ? 'ml' : 'ours'] = await own.evaluate(async ([lib, layout, apart, pitch]) => {
+                    const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                    if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:300px;height:300px'}));
+                    const m = new mod.Map({container: el, ...lib === 'ml' ? {} : {renderer: lib}, center: [0, 0], zoom: 4, pitch, attributionControl: false, fadeDuration: 0, pixelRatio: 1, style: {version: 8, glyphs: location.origin + '/test-glyphs-5716/{fontstack}/{range}.pbf',
+                        sources: {s: {type: 'geojson', data: {type: 'FeatureCollection', features: ['one', 'two'].map((n, i) => ({type: 'Feature', properties: {n}, geometry: {type: 'Point', coordinates: [i * apart * 360 / 8192, 0]}}))}}},
+                        layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 't', type: 'symbol', source: 's', layout: {'text-field': ['get', 'n'], 'text-font': ['Open Sans Semibold,Arial Unicode MS Bold'], 'icon-image': 'blue', 'icon-size': 3, ...layout}}]}});
+                    m.once('style.load', () => { m.addImage('blue', {width: 10, height: 10, data: new Uint8Array(400).map((_, i) => i % 4 > 1 ? 255 : 0)}); });
+                    await new Promise((r, no) => { m.once('idle', r); setTimeout(() => no(new Error(`no idle of ${lib} in 30 s`)), 30000); });
+                    window.done = () => { m.remove(); el.remove(); };
+                    return [...new Set((await m.queryRenderedFeatures({layers: ['t']})).map(f => f.properties.n))].sort().join(' ');
+                }, [lib, layout, apart, pitch]);
+                // (A screenshot can come before the frame that the map drew last is on the page: it is taken again until two are the same.)
+                let same = false;
+                for (let i = 0; i < 20 && !same; i++) {
+                    same = await own.evaluate(async ([lib, png]) => {
+                        const c = Object.assign(document.createElement('canvas'), {width: 300, height: 300}).getContext('2d', {willReadFrequently: true}), was = window[lib];
+                        c.drawImage(await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), 0, 0);
+                        const now = window[lib] = c.getImageData(0, 0, 300, 300).data;
+                        return !!was && now.some(v => v < 128) && now.every((v, i) => v === was[i]);
+                    }, [lib, (await own.screenshot()).toString('base64')]);
+                    if (!same) await own.waitForTimeout(100);
+                }
+                if (!same) throw new Error(`the page of ${lib} does not settle (${name}, pitch ${pitch})`);
+                await own.evaluate(() => window.done());
+            }
+            Object.assign(r, await own.evaluate(mode => {
+                const ml = window.ml, ours = window[mode];
+                let off = 0, ink = 0;
+                for (let i = 0; i < ml.length; i += 4) { if (ml[i] < 128) ink++; if ([0, 1, 2].some(k => Math.abs(ml[i + k] - ours[i + k]) > 128)) off++; }
+                delete window.ml; delete window[mode];
+                return {off, ink};
+            }, mode));
+        }
+    } catch (e) { out.error = String(e.message).split('\n')[0]; } finally { await own.close(); }
+    check(`[${mode}] compat: a label with a text-size of 0 is placed by the box of its text-padding, and icon-optional keeps it without its icon, as in MapLibre GL JS (#5716)`,
+        !out.error && Object.keys(out).length === 10 && Object.values(out).every(o => o.ml === o.want && o.ours === o.want && o.ink > 300 && o.off < o.ink * 0.05), JSON.stringify(out));
 }
 
 /**

@@ -872,6 +872,13 @@ function outOfReach(l: LabelSrc, ox: number, oy: number, size: number, pad: numb
     return ox > (t ? x + y : x) * size + px || oy > (t ? x + y : y) * size + px;
 }
 
+/**
+ * The size in pixels that stands for a `text-size` of 0. As in MapLibre GL JS, such text is placed and nothing of it is drawn: its
+ * box is `text-padding` around the anchor, which keeps the label where `icon-optional` allows it without its icon, and
+ * takes that space (#5716). It is above 0 because the box can have the size of another zoom (see `K` in `placing`), and so small
+ * that `units` cuts nothing off the padding for it.
+ */
+const NO_SIZE = 1e-10;
 const PAUSE_EVERY = 4;
 /** How far past the level of its `minzoom` a moving camera zooms before a symbol layer shows (see `low` of `placing`; #3057). */
 const MINZOOM_WAIT = 0.25;
@@ -1259,7 +1266,7 @@ export function* placing(
             const tz = it.tile.z ?? it.id.z, t = sizeT(L.p.size, tz, tr.zoom), ti = sizeT(L.p.iconSize, tz, tr.zoom);
             // As in MapLibre GL JS (`layoutTextSize`, `layoutIconSize`), the collision boxes have the size at the zoom of the tile plus
             // 1: each is this many times the drawn one, with its offset from the anchor (#5464).
-            const grown = (p: Prop) => p.dd || !p.zoom ? 1 : p.eval(Math.floor(tz) + 1) / p.eval(tr.zoom) || 1, tgrown = grown(L.p.size), igrown = grown(L.p.iconSize);
+            const grown = (p: Prop, none = 0) => p.dd || !p.zoom ? 1 : (p.eval(Math.floor(tz) + 1) || none) / (p.eval(tr.zoom) || none) || 1, tgrown = grown(L.p.size, NO_SIZE), igrown = grown(L.p.iconSize);
             // The pixels of a tile unit of MapLibre GL JS (8192 a tile) at the size of the layout (see `Cut`): 1/16 times the
             // over-scaling of the tile, which MapLibre GL JS cuts into tiles 4 levels above the `maxZoom` of the map for a vector
             // source only (`TileIR.cut`, see `squares`): a GeoJSON tile keeps its whole over-scaling (#4639).
@@ -1322,8 +1329,9 @@ export function* placing(
                 const bturn = line || !turns ? 0 : east;
                 // (Text that lies on the ground has its size on the ground: see `flatSize`.)
                 // (`scaleFactor` of the description scales the text and the icon of every layer: `tr.symbolScale`, #4105.)
-                let size = (L.p.size.dd ? l.size0 + (l.size1 - l.size0) * t : L.p.size.eval(tr.zoom)) * tk * tr.symbolScale, s = size / EM;
-                const K = L.p.size.dd && l.size1 ? l.size1 / (l.size0 + (l.size1 - l.size0) * t) : tgrown;
+                const px = (L.p.size.dd ? l.size0 + (l.size1 - l.size0) * t : L.p.size.eval(tr.zoom)) || NO_SIZE;
+                let size = px * tk * tr.symbolScale, s = size / EM;
+                const K = L.p.size.dd ? (l.size1 || NO_SIZE) / px : tgrown;
                 const alpha = L.p.opacity.dd ? 1 : L.p.opacity.eval(tr.zoom);
                 const meta = l.icon ? icons?.(l.icon.name) : undefined;
                 // A point label outside the grown view is skipped before it is shaped when its boxes cannot reach into it. This is
@@ -1340,7 +1348,8 @@ export function* placing(
                 // The size of the horizontal text (`hw`, `hh`) and of the columns (`vw`, `vh`), and the first candidate of the columns (see below).
                 const hw = w, hh = h, vw = vshaped ? vshaped.width * s : 0, vh = vshaped ? vshaped.height * s : 0;
                 let vstart = Infinity;
-                const hasText = !!shaped && (w > 0 || (l.spacing < 0 && shaped.lines.some(ln => !!ln.text)));
+                // (An image in text of size 0 has no width that can be used: it is no text.)
+                const hasText = !!shaped && (w > 0 && w < Infinity || (l.spacing < 0 && shaped.lines.some(ln => !!ln.text)));
                 if (!hasText && !meta) continue;
                 if (quick && shaped && outOfReach(l, ox, oy, size * Math.max(1, K), tpad, east, meta, persp, shaper.measures ?? shaper.generation, shaped, vshaped)) continue;
                 // Direction of the line on screen, found by projecting a second point a little way along it.

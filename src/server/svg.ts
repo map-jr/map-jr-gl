@@ -918,7 +918,7 @@ export function svgParts(s: SVGScene): SVGParts {
             body.push(`<g font-family="${escapeXML(s.fontFamily)}" text-anchor="middle" paint-order="stroke" stroke-linejoin="round"${s.firstView ? ' text-rendering="geometricPrecision"' : ''}>`);
             for (const l of labels) {
                 const shaped = l.shaped;
-                if (!shaped) continue;
+                if (!shaped || l.size < 0.01) continue; // (text of size 0: see `NO_SIZE` in placement.ts)
                 const src = l.src, k = l.size / EM, [variant, family, stack] = splitFontKey(src.font), list = cssFamilies(stack ?? family);
                 // In the first view, the text is drawn at 24 px (`font-size`, the size at which the map draws its glyphs; see `GlyphAtlas`) and
                 // scaled to the size of the label about its anchor (`grow`), because a font whose width changes with the size (San Francisco,

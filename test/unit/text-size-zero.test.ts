@@ -1,0 +1,53 @@
+// Text of size 0 is placed with a box of `text-padding` around its anchor and is not drawn, as in MapLibre GL JS (#5716).
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
+import {CollisionGrid, placeLabels, renderItems} from '../../src/labels/placement.ts';
+import {EstimateShaper} from '../../src/labels/text.ts';
+
+const z = 14, n = 2 ** z, tx = n / 2, ty = n / 2, id = {z, x: tx, y: ty, w: 0, key: `${z}/${tx}/${ty}`};
+const center: [number, number] = [(tx + 0.5) / n * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * (ty + 0.5) / n))) * 180 / Math.PI];
+const px = 360 / (512 * n);
+
+/** Two points `apart` pixels from each other, with an icon of 20 pixels: `name:text+icon` for each label that shows, and its boxes. */
+function shown(layout: object, apart: number, pitch = 0, zoom = z) {
+    const features = ['one', 'two'].map((name, i) => ({type: 'Feature', properties: {name, zero: 0, big: 24}, geometry: {type: 'Point', coordinates: [center[0] + i * apart * px, center[1]]}}));
+    const data = sliceGeoJSON(prepareGeoJSON({type: 'FeatureCollection', features} as any), z, tx, ty), tr = new Transform();
+    tr.width = 800; tr.height = 600;
+    tr.set(center, zoom, 0, pitch);
+    const layer = compileLayer({id: 's', type: 'symbol', source: 'g', layout: {'text-field': ['get', 'name'], 'icon-image': 'a', ...layout}} as any)!;
+    const placed = placeLabels(tr, renderItems(tr, [id], () => ({labels: buildTile(data, z, [layer], false).labels})), [layer], new EstimateShaper(), new CollisionGrid(), () => ({x: 0, y: 0, width: 20, height: 20, pixelRatio: 1}) as any);
+    return {placed, list: placed.map(p => `${features[p.src.at].properties.name}:${[p.shaped && 'text', p.icon && 'icon'].filter(Boolean).join('+')}`).join(' ')};
+}
+
+const sizes = {'0': 0, 'by the zoom': ['step', ['zoom'], 0, 17, 12], 'by the data': ['get', 'zero'], 'by both': ['interpolate', ['linear'], ['zoom'], 17, ['get', 'zero'], 18, 12]};
+
+for (const [name, size] of Object.entries(sizes)) for (const pitch of [0, 60]) test(`text-size ${name}, pitch ${pitch}: a label keeps its place without its icon where icon-optional allows it`, () => {
+    assert.equal(shown({'text-size': size, 'icon-optional': true}, 18, pitch).list, 'one:text+icon two:text');
+    assert.equal(shown({'text-size': size, 'icon-optional': true, 'text-optional': true}, 18, pitch).list, 'one:text+icon two:text');
+    assert.equal(shown({'text-size': size}, 18, pitch).list, 'one:text+icon', 'without icon-optional the label goes with its icon');
+    assert.equal(shown({'text-size': size, 'icon-optional': true}, 3, pitch).list, 'one:text+icon', 'the anchor is under the box of the other text');
+    assert.equal(shown({'text-size': size, 'icon-allow-overlap': true}, 3, pitch).list, 'one:text+icon', 'text that collides takes its icon with it');
+});
+
+test('the box of text of size 0 is text-padding around the anchor, whatever the offset', () => {
+    const {placed: [p]} = shown({'text-size': 0, 'text-padding': 5, 'text-offset': [3, 4], 'text-anchor': 'top'}, 100);
+    for (const [i, v] of [-5, -5, 5, 5].entries()) assert.ok(Math.abs(p.boxes![0][i] - (i % 2 ? p.ay : p.ax) - v) < 1e-6, `side ${i} of ${p.boxes![0]} around ${p.ax}, ${p.ay}`);
+    assert.ok(p.size < 0.01, 'the renderers draw nothing of it');
+});
+
+test('a size that is 0 at one end of the zoom level only: the box has the size at the next level', () => {
+    const width = (size: unknown) => { const b = shown({'text-size': size}, 200).placed[0].boxes![0]; return b[2] - b[0]; };
+    const full = width(24);
+    for (const big of [24, ['get', 'big']]) {
+        assert.ok(Math.abs(width(['interpolate', ['linear'], ['zoom'], 14, 0, 15, big]) - full) < 0.01, `0 to ${big}`);
+        assert.ok(Math.abs(width(['interpolate', ['linear'], ['zoom'], 14, big, 15, 0]) - 4) < 0.01, `${big} to 0`);
+    }
+});
+
+test('an image in text of size 0 is no text', () => {
+    assert.equal(shown({'text-field': ['format', ['image', 'a'], {}], 'text-size': 0}, 100).list, 'one:icon two:icon');
+});
