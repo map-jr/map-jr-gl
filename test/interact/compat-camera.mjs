@@ -2,10 +2,61 @@
 // coveringTiles, zoomIn, bearingSnap, zoomSnap, inertia, eventData. test/interact.mjs runs them in each renderer,
 // on the page of the demo (see docs/development.md).
 import {browser, check, skip, origin} from './setup.mjs';
-import {workerRenders, noWorkerRender} from '../launch.mjs';
+import {workerRenders, noWorkerRender, patchWorkersOn} from '../launch.mjs';
 import {solidPNG} from '../png.mjs';
 
 export default async function compatCamera({page, mode}) {
+    // #5624, #5656: a wheel zoom that goes on from the camera of a style survives a lost context that comes before the next report.
+    {
+        const lost = await browser.newPage({viewport: {width: 600, height: 400}});
+        // (The engine worker loses its context at the message 'lose'.)
+        await patchWorkersOn(lost, `if (self.OffscreenCanvas) { const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { const gl = get.call(this, kind, ...rest); if (gl && /webgl/.test(kind)) self.addEventListener('message', e => { if (e.data === 'lose') gl.getExtension('WEBGL_lose_context').loseContext(); }); return gl; }; }`);
+        try {
+            await lost.route(`${origin}/blank-page`, r => r.fulfill({contentType: 'text/html', body: '<!doctype html><title>blank</title><body></body>'}));
+            await lost.goto(`${origin}/blank-page`);
+            if (mode === 'worker' && !await workerRenders(lost)) skip('[worker] maplibre-compat: a wheel zoom and the camera of a style survive a lost WebGL context (#5656)', noWorkerRender);
+            else {
+                const r = await lost.evaluate(async mode => {
+                    let engine; const post = Worker.prototype.postMessage;
+                    Worker.prototype.postMessage = function (m, ...rest) { if (m?.role === 'engine') engine = this; return post.call(this, m, ...rest); };
+                    const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
+                    const wait = ms => new Promise(r => setTimeout(r, ms)), frame = () => new Promise(r => requestAnimationFrame(r));
+                    const style = (color, camera) => ({version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': color}}], ...camera});
+                    // (A turn of the wheel: `deltaY` below 0 zooms in. `between` comes after it, then a style with a camera, then the loss.)
+                    const run = async (deltaY, between, zoom, lose, options) => {
+                        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+                        const m = new Map({container: el, renderer: mode, style: style('#ccc'), ...options});
+                        await new Promise(r => m.once('load', r));
+                        await wait(300);
+                        let restored = false;
+                        m.on('webglcontextrestored', () => { restored = true; });
+                        const canvas = m.getCanvas();
+                        canvas.dispatchEvent(new WheelEvent('wheel', {deltaY, clientX: 200, clientY: 150, bubbles: true, cancelable: true}));
+                        await between?.(m);
+                        m.setStyle(style('#cdc', {center: [50, 20], zoom}));
+                        if (lose === 'later') await wait(800);
+                        if (lose) {
+                            if (mode === 'main') canvas.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
+                            else engine.postMessage('lose');
+                            for (let i = 0; i < 300 && !restored; i++) await wait(50);
+                        }
+                        for (let i = 0, still = 0, was; i < 200 && still < 10; i++) { await wait(50); still = !m.isMoving() && was === (was = m.getZoom()) ? still + 1 : 0; }
+                        const out = [m.getCenter().lng, m.getCenter().lat, m.getZoom()].map(v => +v.toFixed(2)).join() + (lose && !restored ? ' not restored' : '');
+                        m.remove(); el.remove();
+                        return out;
+                    };
+                    const up = -120.00732421875, moved = m => new Promise(r => m.once('move', r)), frames = async () => { await frame(); await frame(); };
+                    return {
+                        atOnce: [await run(up, null, 5), await run(up, null, 5, 'now')],
+                        reported: [await run(up, moved, 5), await run(up, moved, 5, 'now')],
+                        atLimit: [await run(-up, frames, 2, undefined, {minZoom: 0}), await run(-up, frames, 2, 'later', {minZoom: 0})],
+                    };
+                }, mode);
+                check(`[${mode}] maplibre-compat: a wheel zoom just before a style with a camera and a lost WebGL context ends at the zoom of one without a loss, and a turn at minZoom stays gone (#5656)`,
+                    r.atOnce.every(v => v === '50,20,5.18') && r.reported.every(v => v === '0,0,0.18') && r.atLimit.every(v => v === '50,20,2'), JSON.stringify(r));
+            }
+        } finally { await lost.close(); }
+    }
     if (mode === 'main') {
         // #246: an animated move and fitBounds end where jumpTo would, inside maxBounds and the edge of the world.
         const cam = await page.evaluate(async () => {

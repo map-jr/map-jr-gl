@@ -1501,7 +1501,7 @@ export class Engine {
                     const w = c.wheel && this.wheel, by = w && c.zoom !== undefined ? c.zoom - (w.start ?? tr.zoom) : 0;
                     this.stop();
                     // (The page gives a style's camera only in the frame of the wheel event. A worker can have drawn a part of that zoom, so the whole step counts from the new zoom.)
-                    if (w) this.wheel = {...w, start: w.start! + by, target: w.target === undefined ? undefined : w.target + by};
+                    if (w) this.wheel = {...w, start: w.start === undefined ? undefined : w.start + by, target: w.target === undefined ? undefined : w.target + by};
                 }
                 if (c.center) this.unfollow();
                 if (c.tell) this.easeSent = true;
