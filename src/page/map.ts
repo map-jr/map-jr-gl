@@ -850,7 +850,7 @@ export class Map {
             const options = toWorker ?? forWorker();
             try { w.postMessage({role: 'engine', canvas: off, options, ports, parts, coming, ref: pageReferrer()}, [off, ...ports]); }
             catch { w.postMessage({role: 'engine', canvas: off, options: plain(options), ports, parts, coming, ref: pageReferrer()}, [off, ...ports]); }
-            this.send = (c, transfer) => { w.postMessage(c, transfer ?? []); if (c.type === 'stop' || c.type === 'jump' && !c.on && !c.fov) early = early?.filter(([e]) => e.type !== 'wheel'); if (c.type === 'resize' || c.type === 'wheel' || c.type === 'live' && c.ask == null) early?.push([c]); };
+            this.send = (c, transfer) => { w.postMessage(c, transfer ?? []); if (c.type === 'stop' || c.type === 'jump' && !c.on && !c.fov && c.wheel === undefined) early = early?.filter(([e]) => e.type !== 'wheel'); if (c.type === 'resize' || c.type === 'wheel' || c.type === 'live' && c.ask == null) early?.push([c]); };
             this.renderer = 'worker';
         } else {
             // (Both files load at the same time; usually `preload` has asked for them.)
@@ -1059,8 +1059,12 @@ export class Map {
     private fromRender = false;
     /** The turns of the wheel whose zoom has not ended, for a new engine: those that no report has, after one with the `target` of those before (#5656). */
     private wheels: (Extract<Command, {type: 'wheel'}> & {seq?: number})[] = [];
+    /** The jumps to the camera of a style: the `seq` and what the jump adds to the zoom. */
+    private wheelSteps: [number, number][] = [];
     /** The engine has run the commands up to `seq`, and the zoom of the wheel among them goes on to `target`, or has ended. */
     private wheelsTo(seq: number, target?: number) {
+        // (A worker can have sent the report before it had the jump to the camera of a style, which moves the end of the turn, #5624.)
+        if (target !== undefined) for (const [at, by] of this.wheelSteps) if (at > seq) target += by;
         const last = this.wheels.filter(c => c.seq! <= seq).pop();
         if (last) this.wheels = [...target === undefined ? [] : [{...last, delta: 0, target}], ...this.wheels.filter(c => c.seq! > seq)];
     }
@@ -1077,7 +1081,13 @@ export class Map {
         if (c.type === 'style' || c.type === 'templates' || c.type === 'removeImage' || c.type === 'snapshot' || c.type === 'image' && !c.update) this.sendUpdates();
         if (!QUIET.test(c.type)) { this.flushRelease(); this.drawnAll = false; if (c.type !== 'stop') this.awaitingRest = false; if (c.type === 'jump' && !this.jumpDirty) { this.jumpDirty = true; this.jumpFrame = false; requestAnimationFrame(() => { this.jumpFrame = true; this.jumpEnd(); }); setTimeout(() => this.jumpEnd(true), 250); }
         if ((c.type === 'jump' || c.type === 'geojson') && (this.tilesLoaded || this.onlyJumps)) { this.onlyJumps = true; if (c.type === 'geojson') { this.tilesLoaded = false; this.dataSeq = this.seq + 1; } } else this.tilesLoaded = this.onlyJumps = false; (c as {seq?: number}).seq = ++this.seq; if (c.type !== 'jump') this.nonJumpSeq = this.seq; if (/^(wheel|pan|fling|zoom|rotate)$/.test(c.type)) this.inputSeq = this.seq; }
-        if (c.type === 'wheel') this.wheels.push(c); else if (/^(ease|zoom|stop)$/.test(c.type) || c.type === 'jump' && !c.on && !c.fov) this.wheels = [];
+        if (c.type === 'wheel') this.wheels.push(c); else if (/^(ease|zoom|stop)$/.test(c.type) || c.type === 'jump' && !c.on && !c.fov && c.wheel === undefined) this.wheels = [];
+        else if (c.type === 'jump' && c.wheel !== undefined) {
+            // (A copy: the queue can still have the turn itself, and the new engine adds the step to that one.)
+            const by = c.wheel;
+            this.wheelSteps.push([this.seq, by]);
+            this.wheels = this.wheels.map(w => w.target === undefined ? w : {...w, target: w.target + by});
+        }
         if (c.type === 'query' || c.type === 'queryRendered') this.tilePool?.wake(); // (#824)
         if (states) {
             if (!this.heldStates.size) queueMicrotask(() => this.sendStates());
@@ -2467,7 +2477,7 @@ export class Map {
         if (this.restarting) made.layers.forEach((l: any, i: number) => { const own = (style as any).layers[i]?.metadata; if (own) l.metadata = own; });
         return made;
     }
-    private checkedStyle(made: any) {
+    protected checkedStyle(made: any) {
         if (!Array.isArray(made?.layers)) throw new Error('[map-jr-gl] E539 The style has no list "layers". Give a style object with "version", "sources" and "layers", or its URL.');
         return made;
     }
