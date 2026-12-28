@@ -21,7 +21,6 @@ import type {Parts} from './parts.ts';
 import {sampleElevation} from '../tiles/elevation.ts';
 import {imagePixels} from '../tiles/exact-pixels.ts';
 import {fetchTile} from '../tiles/tile-fetch.ts';
-import {withTimeout} from '../tiles/requests.ts';
 
 export * from '../tiles/query.ts';
 export {groundBehind, place};
@@ -256,7 +255,7 @@ export async function queryElevation(this: any, c: Extract<Command, {type: 'elev
     let pixels = dem.get(url);
     if (!pixels) {
         pixels = (async () => {
-            const bytes = await fetchTile(url, withTimeout(this.fetchAs('Tile')), undefined, undefined, true, undefined, this.pm);
+            const bytes = await fetchTile(url, this.fetchAs('Tile'), undefined, undefined, true, undefined, this.pm);
             if (!bytes) return null;
             const image = 'length' in bytes ? await createImageBitmap(new Blob([bytes as BlobPart]), {premultiplyAlpha: 'none', colorSpaceConversion: 'none'}) : bytes;
             const {width, height} = image, data = imagePixels(image, width, height);
