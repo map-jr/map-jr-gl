@@ -9,6 +9,7 @@ export default async function compatCamera({page, mode}) {
     // #5624, #5656: a wheel zoom that goes on from the camera of a style survives a lost context that comes before the next report.
     {
         const lost = await browser.newPage({viewport: {width: 600, height: 400}});
+        if (process.env.CPU_THROTTLE) await (await lost.context().newCDPSession(lost)).send('Emulation.setCPUThrottlingRate', {rate: Number(process.env.CPU_THROTTLE)});
         // (The engine worker loses its context at the message 'lose'.)
         await patchWorkersOn(lost, `if (self.OffscreenCanvas) { const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { const gl = get.call(this, kind, ...rest); if (gl && /webgl/.test(kind)) self.addEventListener('message', e => { if (e.data === 'lose') gl.getExtension('WEBGL_lose_context').loseContext(); }); return gl; }; }`);
         try {
@@ -17,8 +18,20 @@ export default async function compatCamera({page, mode}) {
             if (mode === 'worker' && !await workerRenders(lost)) skip('[worker] maplibre-compat: a wheel zoom and the camera of a style survive a lost WebGL context (#5656)', noWorkerRender);
             else {
                 const r = await lost.evaluate(async mode => {
-                    let engine; const post = Worker.prototype.postMessage;
-                    Worker.prototype.postMessage = function (m, ...rest) { if (m?.role === 'engine') engine = this; return post.call(this, m, ...rest); };
+                    // (`held` keeps the jump to the camera of the style, and what the page posts after it, from the worker: the report of a turn from before the
+                    // jump then comes after it, as on a busy page. A report from after the jump does not reach the page: the worker lost its context first.
+                    // With `held`, only the first report of the turn reaches the page, so that a slow page does not also read the end of the turn.)
+                    let engine, held, jump, drop, told; const post = Worker.prototype.postMessage;
+                    Worker.prototype.postMessage = function (m, ...rest) {
+                        if (m?.role === 'engine') {
+                            engine = this; drop = false;
+                            const hear = this.onmessage;
+                            this.onmessage = e => { const {type, seq, wheel} = e.data; if (drop && (drop === 'all' ? /^(camera|wheelEnd|idle)$/.test(type) : type === 'camera' && seq >= jump)) return; hear.call(this, e); if (type === 'camera' && wheel !== undefined) { told?.(); if (held) drop = 'all'; } };
+                        }
+                        if (m?.type === 'jump') jump = m.seq;
+                        if (held && (held.length || m?.type === 'jump')) { held.push([this, m, ...rest]); return; }
+                        return post.call(this, m, ...rest);
+                    };
                     const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
                     const wait = ms => new Promise(r => setTimeout(r, ms)), frame = () => new Promise(r => requestAnimationFrame(r));
                     const style = (color, camera) => ({version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': color}}], ...camera});
@@ -30,11 +43,14 @@ export default async function compatCamera({page, mode}) {
                         await wait(300);
                         let restored = false;
                         m.on('webglcontextrestored', () => { restored = true; });
-                        const canvas = m.getCanvas();
+                        const canvas = m.getCanvas(), report = mode === 'worker' && new Promise((r, no) => { told = r; setTimeout(() => no(new Error('no report of the turn in 10 s')), 10000); });
+                        jump = undefined; drop = lose === 'now' || lose === 'late';
+                        if (lose === 'late') held = [];
                         canvas.dispatchEvent(new WheelEvent('wheel', {deltaY, clientX: 200, clientY: 150, bubbles: true, cancelable: true}));
-                        await between?.(m);
+                        await between?.(m, report);
                         m.setStyle(style('#cdc', {center: [50, 20], zoom}));
                         if (lose === 'later') await wait(800);
+                        if (lose === 'late') { await report; const all = held; held = undefined; for (const [w, ...args] of all) post.call(w, ...args); }
                         if (lose) {
                             if (mode === 'main') canvas.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
                             else engine.postMessage('lose');
@@ -45,15 +61,16 @@ export default async function compatCamera({page, mode}) {
                         m.remove(); el.remove();
                         return out;
                     };
-                    const up = -120.00732421875, moved = m => new Promise(r => m.once('move', r)), frames = async () => { await frame(); await frame(); };
+                    const up = -120.00732421875, moved = m => new Promise(r => m.once('move', r)), frames = async (m, report) => { if (report) await report; else { await frame(); await frame(); } };
                     return {
                         atOnce: [await run(up, null, 5), await run(up, null, 5, 'now')],
                         reported: [await run(up, moved, 5), await run(up, moved, 5, 'now')],
-                        atLimit: [await run(-up, frames, 2, undefined, {minZoom: 0}), await run(-up, frames, 2, 'later', {minZoom: 0})],
+                        atLimit: [await run(-up, frames, 2, undefined, {minZoom: 0}), await run(-up, frames, 2, 'later', {minZoom: 0}), await run(-up, frames, 2, 'now', {minZoom: 0})],
+                        late: mode === 'worker' ? [await run(up, null, 5, 'late'), await run(-up, null, 5, 'late')] : [],
                     };
                 }, mode);
-                check(`[${mode}] maplibre-compat: a wheel zoom just before a style with a camera and a lost WebGL context ends at the zoom of one without a loss, and a turn at minZoom stays gone (#5656)`,
-                    r.atOnce.every(v => v === '50,20,5.18') && r.reported.every(v => v === '0,0,0.18') && r.atLimit.every(v => v === '50,20,2'), JSON.stringify(r));
+                check(`[${mode}] maplibre-compat: a wheel zoom just before a style with a camera and a lost WebGL context ends at the zoom of one without a loss, a turn at minZoom stays gone, and a late report of the turn does not bring back the zoom before the style (#5656)`,
+                    r.atOnce.every(v => v === '50,20,5.18') && r.reported.every(v => v === '0,0,0.18') && r.atLimit.every(v => v === '50,20,2') && (mode === 'main' || r.late.join(' ') === '50,20,5.18 50,20,4.82'), JSON.stringify(r));
             }
         } finally { await lost.close(); }
     }

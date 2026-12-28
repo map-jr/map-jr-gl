@@ -809,7 +809,7 @@ export class Map extends CoreMap {
     protected override spinBearing(bearing: number) { const b = (bearing % 360 + 540) % 360 - 180; return b !== 0 && Math.abs(b) < this.bearingSnap ? 0 : bearing; }
     protected override post(c: Command, transfer?: Transferable[]) {
         if (c.type === 'wheel') { c.rates = this.wheelRates; if (this.wheelRest) this.endWheel(1000); /* (at the limit of the zoom, the map does not move again) */ if (this.zoomSnap > 0) { c.snap = this.zoomSnap; c.from = this.zoomSnapOffset; } }
-        if (c.type === 'jump' && this.ofStyle) c.wheel = true;
+        if (c.type === 'jump' && this.ofStyle) c.wheel = this.tr.zoom - this.ofStyle[1];
         // (The report of a worker comes later than the frame, and a style before it must not replace the camera of the user, #5623. At the limit of the zoom, a wheel moves nothing.)
         if (this.forMapLibre && !this.cameraChanged && (c.type === 'pan' || c.type === 'rotate' || (c.type === 'wheel' || c.type === 'zoom') && (c.delta > 0 ? this.tr.zoom < this.tr.maxZoom : this.tr.zoom > this.tr.zoomFloor))) requestAnimationFrame(() => { this.cameraChanged = true; });
         // (A press ends the inertia, also when the drag of that press begins before the `moveend`.)
@@ -1256,12 +1256,12 @@ export class Map extends CoreMap {
         if (!this.forMapLibre || this.cameraChanged || !(s.center?.some(Number) || s.zoom || s.bearing || s.pitch || s.roll)) return;
         // (The first style can have set this camera already, and a map with the image from the server shows it at its own zoom.)
         if (this.atStart()) this.place(s);
-        else { this.ofStyle = s; try { this.jumpTo({center: s.center, zoom: s.zoom, bearing: s.bearing, pitch: s.pitch, roll: s.roll}); } finally { this.ofStyle = undefined; } }
+        else { this.ofStyle = [s, this.tr.zoom]; try { this.jumpTo({center: s.center, zoom: s.zoom, bearing: s.bearing, pitch: s.pitch, roll: s.roll}); } finally { this.ofStyle = undefined; } }
         this.cameraChanged = true;
     }
     private place(s: any) { this.placed = [s, this.view(), this.tr.proj, this.tr.globe]; }
-    /** The style during the jump to its camera, which keeps a wheel zoom that runs, as in MapLibre GL JS (#5624). */
-    declare private ofStyle?: any;
+    /** The style and the zoom before, during the jump to its camera, which keeps a wheel zoom that runs, as in MapLibre GL JS (#5624). */
+    declare private ofStyle?: [any, number];
     declare private initialState?: Record<string, unknown>;
     private applyState(state?: Record<string, unknown>) { for (const name in state) this.setGlobalStateProperty(name, state[name]); }
     /** Adds a source to the style. As in MapLibre GL JS, an `id` that the style has and a source without a `type` throw. */
@@ -1313,7 +1313,7 @@ export class Map extends CoreMap {
         const {padding} = o, some = typeof padding === 'number' || !!padding && (['top', 'right', 'bottom', 'left'] as const).some(side => padding[side] === undefined);
         if (this.forMapLibre && (some || (o.center ?? o.zoom ?? o.bearing ?? o.pitch ?? o.roll ?? padding) != null && view !== this.view())) this.cameraChanged = true;
         // (Here, before the events: a camera call of a listener is not the camera that the style made. It keeps no wheel zoom either.)
-        if (this.ofStyle) { this.place(this.ofStyle); this.ofStyle = undefined; }
+        if (this.ofStyle) { this.place(this.ofStyle[0]); this.ofStyle = undefined; }
         const now = this.hushedAt = pose(this.tr), axes = ['zoom', 'rotate', 'pitch', 'roll'].filter((_, i) => was[i + 2] !== now[i + 2]);
         // (A later report compares its camera with the camera of the jump, which the page has.)
         this.hushed = this.jumped; this.seen = undefined;
