@@ -116,8 +116,8 @@ terra-draw also work. See [Wrappers and plugins](docs/migrate/wrappers.md) to fi
 <!-- status:start -->
 |  | Map Jr. GL | MapLibre GL JS 6.23.1 |
 |---|---:|---:|
-| Download with `createMap` | 198.2 KB | 417.6 KB |
-| Download with the MapLibre compat entry | 212.9 KB | 417.6 KB |
+| Download with `createMap` | 193.2 KB | 417.6 KB |
+| Download with the MapLibre compat entry | 207.2 KB | 417.6 KB |
 | Time to show a complete map | 652 ms | 1,730 ms |
 | Frames per second while the map moves | 49 | 40 |
 | Frames per second with 10,000 markers | 35 | 3 |

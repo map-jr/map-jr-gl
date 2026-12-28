@@ -7,6 +7,100 @@ number, and its entry starts with a section "Breaking changes". See
 `#12` is a link to pull request 12. A change without a number comes from before 2026-11-11, when the repository had
 no pull requests.
 
+## 0.18.2 (2026-12-28)
+
+This entry covers the changes after 0.18.1 (the tag `v0.18.1`). It has only fixes, and no breaking changes. A map can
+look or act different where it now does the same as MapLibre GL JS 6.23.1: some labels are drawn at another place, other
+labels win a collision, and a map of `@map-jr/map-jr-gl/maplibre-compat` takes the camera of a style earlier. The dashes of a
+line with `line-gradient` also change.
+
+### Fixed
+
+- Both entries: a map that draws in a worker no longer waits for `load` and `idle` until your code stops calling `jumpTo`
+  in each frame. 0.18.0 and 0.18.1 have this fault in some runs. When your code also calls `setData` or `triggerRepaint`
+  in each frame, `load` can still wait until the jumps stop ([#5697]).
+- Both entries: a new style that replaces the first one, with `setStyle` or `update`, loads at once when the URL of the
+  first is slow. Before, it waited for the answer of that URL, for up to 30 s ([#5722]).
+- `@map-jr/map-jr-gl/maplibre-compat`, the camera: `setStyle` with a style object moves the map to the camera of the style
+  during the call, and with a URL when the answer arrives. Before, the map moved at `style.load`. The `move` events come
+  at that time too, so add their listeners before you call `setStyle`. A wheel zoom that runs goes on from the new camera
+  ([#5678]).
+- `@map-jr/map-jr-gl/maplibre-compat`, the camera: `setVerticalFieldOfView`, and `setPadding` with a number or with only
+  some of the sides, now count as a camera that your code has set. After such a call before a style loads, the map does
+  not take the camera of the style. To get that camera, make the call after `load` ([#5633], [#5678]).
+- `@map-jr/map-jr-gl/maplibre-compat`, the camera: a `flyTo` or `easeTo` in the same task as `new Map()` with a style
+  object, or as `setStyle` with `diff: false`, ends at the camera of the style, when the style has one and your code has
+  set none. To see the movement, start it after `style.load` ([#5633]).
+- `@map-jr/map-jr-gl/maplibre-compat`: only the development build checks the values of `setSky` and `setLight`. In the
+  production build, a wrong value or an unknown property no longer fires `error`, and the map takes the value. Test your
+  values with the development build ([#5653]).
+- Both entries, labels: symbol layers with the same source, filter, zoom range and layout are placed as one unit. All of
+  them draw a label at the same place, where the upper layers often lost it. The unit has the priority of its lowest
+  layer, where it had that of its highest, so another label can now win a collision. To give the unit a higher
+  priority, move its layers up in the style ([#5637], [#5709]).
+- Both entries, text along a line: more labels with a `text-anchor` of `left` or `right` are drawn, and they take space, so
+  another label can disappear. On a tilted map, text that faces the screen is no longer missing where its line is long
+  enough. Text with a `text-rotation-alignment` of `viewport-glyph` that lies on the ground has its full size on a tilted
+  map and on the globe, where it had half ([#5688]).
+- Both entries, text along a line: `text-radial-offset` has an effect. Upright text (`text-rotation-alignment: viewport`)
+  follows `text-anchor`, `text-rotate` and `text-variable-anchor`, which had no effect. Remove these properties from the
+  layer to keep its labels where they were ([#5637]).
+- Both entries, labels with `text-translate` or `icon-translate`: on a tilted map and on the globe, they have the size and
+  the place that they have in MapLibre GL JS, and they stay there while the map tilts or turns ([#5667], [#5675]).
+  `text-translate` no longer moves an icon that `icon-text-fit` fits to a text with a fixed anchor ([#5637]).
+- Both entries, lines: the dashes of a line with `line-gradient` have the size that `line-dasharray` asks for, as those of
+  other lines do. Before, their size depended on the zoom and on the length of the line, as in MapLibre GL JS. If you
+  chose the values of `line-dasharray` to correct for this, set them again, in line widths ([#5650]).
+- Both entries, contour lines: past the deepest zoom of the elevation data, the lines are smooth curves, where they had
+  corners and zigzags. A sharp peak or ridge is a little lower in them ([#5658]).
+- Both entries, waiting for tiles: a map with 3D terrain that waits for elevation tiles, and a move that waits for its
+  `preload`, draw no frames for the wait. On Windows without a GPU, the tiles arrive sooner. `render` no longer fires in
+  each frame of the wait: use `requestAnimationFrame` for code that must run in each frame ([#5635], [#5711]).
+- Both entries, 3D terrain: `setTerrain` on a map that already has a hillshade puts the center of the map on the ground,
+  where it could be some hundred meters below it ([#5621]).
+- Both entries, a new map: a command that does not move the camera, such as `setMinZoom` below the current zoom, no
+  longer fires `movestart`, `move` and `moveend` before `load` ([#5630]).
+- Both entries, a map that loses its WebGL context: it keeps a wheel zoom that was running, and it fires no early
+  `idle`. One feature state that cannot be copied no longer removes the other states of its source. A move during the loss fires its events. In
+  `@map-jr/map-jr-gl`, the `trail` of a live point stays ([#5630], [#5674]). A wheel zoom also goes on when a new map falls
+  back from the worker to the main thread ([#5630]).
+- `@map-jr/map-jr-gl`: `createMap`, `update` and the `styles` control take a layer or a style whose `metadata` refers to
+  itself. After `update`, `idle` waits at most 10 s for an image whose URL does not answer, where it waited 30 s
+  ([#5629]).
+- `@map-jr/map-jr-gl/maplibre-compat`: `getStyle` leaves out only the `metadata` that it cannot copy ([#5629]).
+- `@map-jr/map-jr-gl/nuxt`: `<MapJrImage>` takes a description that refers to itself, where the render failed ([#5671]).
+- Both entries, speed: new GeoJSON data shows sooner. In one test with 10,000 points on a Galaxy S21, with the map on the
+  main thread, it takes 38 ms, where it took 48 before these changes ([#5668], [#5669], [#5672]).
+- Both entries, memory: the workers of a map at rest free their decoded tiles after 10 s. In one test, four workers
+  have 19 MB after a tour of 8 views, where they had 42 ([#5670]).
+- Both entries, size: a map downloads about 5 KB less, and almost 6 KB less with
+  `@map-jr/map-jr-gl/maplibre-compat`. Some features load a small file at their first use, such as the cluster methods and
+  the button of `GeolocateControl`. If you host the files yourself, copy the whole `dist` folder ([#5621]).
+
+[#5621]: https://github.com/map-jr/map-jr-gl/pull/5621
+[#5629]: https://github.com/map-jr/map-jr-gl/pull/5629
+[#5630]: https://github.com/map-jr/map-jr-gl/pull/5630
+[#5633]: https://github.com/map-jr/map-jr-gl/pull/5633
+[#5635]: https://github.com/map-jr/map-jr-gl/pull/5635
+[#5637]: https://github.com/map-jr/map-jr-gl/pull/5637
+[#5650]: https://github.com/map-jr/map-jr-gl/pull/5650
+[#5653]: https://github.com/map-jr/map-jr-gl/pull/5653
+[#5658]: https://github.com/map-jr/map-jr-gl/pull/5658
+[#5667]: https://github.com/map-jr/map-jr-gl/pull/5667
+[#5668]: https://github.com/map-jr/map-jr-gl/pull/5668
+[#5669]: https://github.com/map-jr/map-jr-gl/pull/5669
+[#5670]: https://github.com/map-jr/map-jr-gl/pull/5670
+[#5671]: https://github.com/map-jr/map-jr-gl/pull/5671
+[#5672]: https://github.com/map-jr/map-jr-gl/pull/5672
+[#5674]: https://github.com/map-jr/map-jr-gl/pull/5674
+[#5675]: https://github.com/map-jr/map-jr-gl/pull/5675
+[#5678]: https://github.com/map-jr/map-jr-gl/pull/5678
+[#5688]: https://github.com/map-jr/map-jr-gl/pull/5688
+[#5697]: https://github.com/map-jr/map-jr-gl/pull/5697
+[#5709]: https://github.com/map-jr/map-jr-gl/pull/5709
+[#5711]: https://github.com/map-jr/map-jr-gl/pull/5711
+[#5722]: https://github.com/map-jr/map-jr-gl/pull/5722
+
 ## 0.18.1 (2026-12-27)
 
 This entry covers the changes after 0.18.0 (the tag `v0.18.0`). It has only fixes, and no breaking changes. A map can
