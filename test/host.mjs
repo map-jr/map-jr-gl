@@ -16591,6 +16591,35 @@ for (const renderer of renderers) for (const kind of ['tiles', 'files']) {
     await page.close();
     server.closeAllConnections(); server.close();
 }
+// Two maps with one source object whose URL has a protocol of `addProtocol`: the first is destroyed during the request, and the second gets
+// the data (#5746). The handler ends when both are destroyed.
+for (const renderer of renderers) {
+    const page = await browser.newPage();
+    try {
+        await page.goto(`${origin}/bench`);
+        const out = await page.evaluate(async renderer => {
+            const lib = await import('/dist/map-jr-gl.js'), wait = ms => new Promise(r => setTimeout(r, ms)), out = {};
+            for (const both of [false, true]) {
+                const errors = [], signals = [], answers = [];
+                lib.addProtocol('slow5746', (_, ac) => { signals.push(ac.signal); return new Promise((ok, fail) => { answers.push(() => ok({data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}})); ac.signal.addEventListener('abort', () => fail(new Error('ended'))); }); });
+                const sources = {s: {type: 'geojson', data: 'slow5746://data.json'}}, maps = ['a', 'b'].map(() => lib.createMap(document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:200px'})),
+                    {style: {version: 8, sources: {}, layers: []}, sources, layers: [{id: 'p', type: 'circle', source: 's'}], renderer, attribution: false, initialView: {center: [0, 0], zoom: 1}, onError: e => errors.push(e.message)}));
+                for (let i = 0; i < 200 && !signals.length; i++) await wait(50);
+                await wait(300); // (the second map waits for the same request)
+                maps[0].destroy(); if (both) maps[1].destroy();
+                await wait(100);
+                const ended = signals.map(s => s.aborted);
+                if (!both) { answers[0]?.(); await Promise.race([maps[1].once('idle'), wait(8000)]); }
+                out[both ? 'both' : 'first'] = {ended, errors, features: both ? 0 : (await maps[1].queryFeatures()).length};
+                if (!both) maps[1].destroy();
+            }
+            return out;
+        }, renderer);
+        check(`[${renderer}] two maps share a source of addProtocol: the second draws its data when the first is destroyed during the request, and the request ends with both (#5746)`,
+            out.first.ended.join() === 'false' && out.first.features === 1 && !out.first.errors.length && out.both.ended.join() === 'true' && !out.both.errors.length, JSON.stringify(out));
+    } catch (e) { check(`[${renderer}] the check of a shared source of addProtocol ran (#5746)`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // (Chromium on 2026-11-19 printed 158 results with RENDERER=main and 94 with RENDERER=worker.)
 tally((renderers.includes('main') ? 150 : 0) + (renderers.includes('worker') ? 89 : 0));
 await browser.close();
