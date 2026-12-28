@@ -2064,8 +2064,12 @@ export default async function compatCamera({page, mode}) {
             for (const [name, value] of [['setMinZoom', 5], ['setMaxZoom', 5.5], ['setMaxPitch', 20], ['setMinPitch', 10], ['setMaxZoom', 5], ['setMinPitch', 20]]) {
                 const events = new Set(), note = e => events.add(e.type), types = ['movestart', 'move', 'moveend'];
                 for (const t of types) m.on(t, note);
+                const before = see();
                 m[name](value);
                 const now = see();
+                // (This library fires the events with the report of the engine, which a slow runner gets late: a call that
+                // moved the camera waits for its `moveend` (#5730). A call that moved nothing has no event to wait for.)
+                for (let i = 0; i < 500 && now !== before && !events.has('moveend'); i++) await new Promise(r => setTimeout(r, 20));
                 await new Promise(r => setTimeout(r, 250));
                 for (const t of types) m.off(t, note);
                 out[`${name}(${value})`] = `${now} ${see() === now} ${[...events].sort()}`;
