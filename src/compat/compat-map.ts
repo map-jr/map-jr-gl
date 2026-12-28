@@ -809,6 +809,9 @@ export class Map extends CoreMap {
     protected override spinBearing(bearing: number) { const b = (bearing % 360 + 540) % 360 - 180; return b !== 0 && Math.abs(b) < this.bearingSnap ? 0 : bearing; }
     protected override post(c: Command, transfer?: Transferable[]) {
         if (c.type === 'wheel') { c.rates = this.wheelRates; if (this.wheelRest) this.endWheel(1000); /* (at the limit of the zoom, the map does not move again) */ if (this.zoomSnap > 0) { c.snap = this.zoomSnap; c.from = this.zoomSnapOffset; } }
+        if (c.type === 'jump' && this.ofStyle) c.wheel = this.tr.zoom - this.ofStyle[1];
+        // (The report of a worker comes later than the frame, and a style before it must not replace the camera of the user, #5623. At the limit of the zoom, a wheel moves nothing.)
+        if (this.forMapLibre && !this.cameraChanged && (c.type === 'pan' || c.type === 'rotate' || (c.type === 'wheel' || c.type === 'zoom') && (c.delta > 0 ? this.tr.zoom < this.tr.maxZoom : this.tr.zoom > this.tr.zoomFloor))) requestAnimationFrame(() => { this.cameraChanged = true; });
         // (A press ends the inertia, also when the drag of that press begins before the `moveend`.)
         if (c.type === 'stop' && !this.dragging) this.asked = undefined;
         // As in MapLibre GL JS, the inertia of a pan that ends closer to north than bearingSnap ends at bearing 0 (#1834).
@@ -876,12 +879,10 @@ export class Map extends CoreMap {
         let last = this.view();
         this.on('move', () => { if (!this.cameraChanged && !this.yields && this.forMapLibre && last !== (last = this.view()) && this.ofMovement && this.isMoving()) this.cameraChanged = true; });
         this.on('style.load', () => {
-            const s = this.rawStyle;
-            if (this.forMapLibre && !this.cameraChanged && (s.center?.some(Number) || s.zoom || s.bearing || s.pitch || s.roll) && (!this.isMoving() || this.yields)) {
-                // (The first style can have set this camera already, and a map with the image from the server shows it at its own zoom.)
-                if (!this.atStart()) this.jumpTo({center: s.center, zoom: s.zoom, bearing: s.bearing, pitch: s.pitch, roll: s.roll});
-                this.cameraChanged = true;
-            }
+            const p = this.placed, again = p && !this.isMoving() && p[1] === this.view() && (p[2] !== this.tr.proj || p[3] !== this.tr.globe);
+            if (again) this.cameraChanged = false; // (the style placed the map before the projection was there)
+            if (!this.isMoving() || this.yields) this.takeCamera(again ? p[0] : this.rawStyle);
+            this.placed = undefined;
             this.yields = this.anew = false;
         });
         this.styleGiven(o.style);
@@ -1204,7 +1205,9 @@ export class Map extends CoreMap {
         if (!diff) for (const name of [...this.imageInputs.keys()]) if (!this.styleImageNames.has(name)) { this.dropAnimated(name, false); super.removeImage(name); }
         // (As in MapLibre GL JS, with `diff` the next line of the page sees the sources and the layers of a style object; #5466. A restyle of
         // the main API waits, as in a map without plugins.)
-        return super.setStyle(style, {diff, now: diff && !(options as {wholeSky?: boolean}).wholeSky, transformStyle: (previous: any, next: any) => {
+        let was: unknown;
+        const set = super.setStyle(style, {diff, now: diff && !(options as {wholeSky?: boolean}).wholeSky, transformStyle: (previous: any, next: any) => {
+            was = this.rawStyle;
             const sky = previous?.sky, light = previous?.light;
             if (own) {
                 // (Read before the function runs, which can change the objects.)
@@ -1235,7 +1238,30 @@ export class Map extends CoreMap {
             });
             return {...next, layers};
         }});
+        // (As in MapLibre GL JS, the camera of the style comes with the style: with `diff` during the call, and from a URL with the answer.
+        // The style of an object that loads as a whole gives it at `style.load`, #5647.)
+        const place = () => {
+            if (!was || was === this.rawStyle || this.fresh || this.removed || this.nullPadding && this.isMoving()) return;
+            this.takeCamera(this.rawStyle);
+        };
+        if (!this.forMapLibre) return set;
+        if (typeof style === 'string') return set.then(place);
+        place();
+        return set;
     }
+    /** The style that gave the camera, the view that it made and the projection at that time, until `style.load`. */
+    declare private placed?: [any, string, unknown, unknown];
+    /** Moves the map to the camera of the style `s`, if it has one and nothing has set the camera of the map. */
+    private takeCamera(s: any) {
+        if (!this.forMapLibre || this.cameraChanged || !(s.center?.some(Number) || s.zoom || s.bearing || s.pitch || s.roll)) return;
+        // (The first style can have set this camera already, and a map with the image from the server shows it at its own zoom.)
+        if (this.atStart()) this.place(s);
+        else { this.ofStyle = [s, this.tr.zoom]; try { this.jumpTo({center: s.center, zoom: s.zoom, bearing: s.bearing, pitch: s.pitch, roll: s.roll}); } finally { this.ofStyle = undefined; } }
+        this.cameraChanged = true;
+    }
+    private place(s: any) { this.placed = [s, this.view(), this.tr.proj, this.tr.globe]; }
+    /** The style and the zoom before, during the jump to its camera, which keeps a wheel zoom that runs, as in MapLibre GL JS (#5624). */
+    declare private ofStyle?: [any, number];
     declare private initialState?: Record<string, unknown>;
     private applyState(state?: Record<string, unknown>) { for (const name in state) this.setGlobalStateProperty(name, state[name]); }
     /** Adds a source to the style. As in MapLibre GL JS, an `id` that the style has and a source without a `type` throw. */
@@ -1283,9 +1309,11 @@ export class Map extends CoreMap {
         if (!this.gesturing?.()) this.halt(); else this.endEase();
         const own = !!this.cameraUpdate && !this.onMain && !this.correcting;
         this.camera(eventData, () => { const to = this.snapped(this.padded(o)); return super.jumpTo(own ? this.corrected(to) : to); });
-        // (A call that changes nothing does not count, nor does one that names no part of the camera. As in MapLibre GL JS, a padding that leaves out a side counts, #5625.)
-        const {padding} = o, some = !!padding && typeof padding === 'object' && (['top', 'right', 'bottom', 'left'] as const).some(side => padding[side] === undefined);
+        // (A call that changes nothing does not count, nor does one that names no part of the camera. As in MapLibre GL JS, a padding that leaves out a side counts, #5625, and so does a number, #5647.)
+        const {padding} = o, some = typeof padding === 'number' || !!padding && (['top', 'right', 'bottom', 'left'] as const).some(side => padding[side] === undefined);
         if (this.forMapLibre && (some || (o.center ?? o.zoom ?? o.bearing ?? o.pitch ?? o.roll ?? padding) != null && view !== this.view())) this.cameraChanged = true;
+        // (Here, before the events: a camera call of a listener is not the camera that the style made. It keeps no wheel zoom either.)
+        if (this.ofStyle) { this.place(this.ofStyle[0]); this.ofStyle = undefined; }
         const now = this.hushedAt = pose(this.tr), axes = ['zoom', 'rotate', 'pitch', 'roll'].filter((_, i) => was[i + 2] !== now[i + 2]);
         // (A later report compares its camera with the camera of the jump, which the page has.)
         this.hushed = this.jumped; this.seen = undefined;
@@ -1421,7 +1449,7 @@ export class Map extends CoreMap {
         return f();
     }
     protected override easeStarted(c: Extract<Command, {type: 'ease'}>) {
-        this.yields = this.forMapLibre && this.fresh && !this.nullPadding && !this.atStart();
+        this.yields = this.forMapLibre && !!this.fresh && !this.nullPadding && !this.atStart();
         if (this.forMapLibre && !this.yields && !this.nullPadding) requestAnimationFrame(() => { if (this.isMoving() && !this.yields) this.cameraChanged = true; });
         this.startAxes(c, on => { if (!this.gesturing?.()) this.begin(on); else this.beginDuringDrag(on); });
     }
@@ -1433,15 +1461,27 @@ export class Map extends CoreMap {
      * with `diff` on a loaded style changes the style during the call there, so an ease after it keeps its camera.
      */
     private styleGiven(style: unknown, whole?: boolean) {
+        // (MapLibre GL JS loads the object before it changes that style to the one of the URL: the object gives the camera, #5647.)
+        if (this.fresh && !whole && typeof style === 'string') { this.replaced = true; return; }
+        this.replaced = false;
         if (this.yields) this.cameraChanged = true; // (no style came for that ease)
         this.yields = false;
         this.anew = whole || this.anew || !this.rawStyle;
-        if (this.fresh = this.anew && !!style && typeof style === 'object') requestAnimationFrame(() => { if (this.fresh) this.fresh = this.anew = false; });
+        const object = this.fresh = this.anew && style && typeof style === 'object' ? style : undefined;
+        if (object) requestAnimationFrame(() => {
+            if (this.fresh !== object || this.removed) return;
+            this.fresh = undefined; this.anew = false;
+            // (Without a style, the map still waits for the URL that the object replaced.)
+            // (A style that the map refuses gives no camera, as in MapLibre GL JS.)
+            if (this.replaced || !this.rawStyle) { try { this.takeCamera(this.checkedStyle(object)); } catch { /* the load reports it */ } if (this.yields) this.cameraChanged = true; this.replaced = this.yields = false; }
+        });
     }
+    /** True when a style from a URL replaced the object of `fresh` in the same frame. */
+    declare private replaced?: boolean;
     /** True while a style loads as a whole, where MapLibre GL JS has no loaded style to change with `diff`. */
     declare private anew?: boolean;
-    /** True in the frame in which the map got a style object that loads as a whole. */
-    declare private fresh?: boolean;
+    /** The style object that loads as a whole, in the frame in which the map got it. */
+    declare private fresh?: object;
     /** True while an ease of that frame waits for the camera of the style. */
     declare private yields?: boolean;
     /**

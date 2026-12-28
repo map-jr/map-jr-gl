@@ -86,14 +86,17 @@ await map.setStyle('https://tiles.openfreemap.org/styles/dark');
 map.addSource('stops', {type: 'geojson', data: '/stops.geojson'});
 ```
 
+A `flyTo` or `easeTo` before the first style has loaded runs to its end when that style sets no camera. MapLibre GL JS
+stops it when the style loads.
+
 If the map already has an image with the same name, `addImage` replaces it. MapLibre GL JS keeps the old image and fires
 an `error` event.
 
 ## Reset global state
 
 A value that you set with `setGlobalStateProperty` stays when you change to a style that has another `state`. MapLibre
-GL JS replaces the value with the default of the new style. To use the default of the new style, set the value to `null`
-before you call `setStyle`:
+GL JS replaces the value with the default of the new style. To use that default, set the value to `null` before you call
+`setStyle`:
 
 ```js uses=map
 map.setGlobalStateProperty('language', null);
@@ -151,7 +154,7 @@ Map Jr. GL draws the map in a worker. Three features of MapLibre GL JS need a ma
 - **`setTransformConstrain`** does not limit the camera of a map that draws in a worker.
 - **`setTransformCameraUpdate`** changes the camera only at the end of a movement on a map that draws in a worker.
 
-If your app uses one of these features, set `renderer` to `'main'` when you create the map:
+To use one of these features, set `renderer` to `'main'`:
 
 ```js
 import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
@@ -167,8 +170,8 @@ const map = new Map({
 
 ## Show a message in a browser without WebGL2
 
-In a browser without WebGL2, the constructor of `Map` does not throw an error, and the map shows a short message to the
-user. To show your own message, call `supported` before you create the map.
+In a browser without WebGL2, the constructor of `Map` does not throw, and the map shows a short message. To show your
+own message, call `supported` before you create the map.
 
 MapLibre GL JS:
 
@@ -247,7 +250,7 @@ options.
 
 ## What Map Jr. GL adds
 
-These features work with the MapLibre compat entry and with the main API:
+These features work with both entries:
 
 - [Contour lines](../guide/terrain.md#draw-contour-lines) and
   [stars around the globe](../guide/globe.md#show-the-stars-around-the-globe)
@@ -259,4 +262,4 @@ You can also show an image of the map while the page loads. See [Render on the s
 add it.
 
 Points that move smoothly, dark mode and the components for Vue, React and Svelte need the main API. See
-[Move to the main API](compat-to-main-api.md) to change to it.
+[Move to the main API](compat-to-main-api.md).

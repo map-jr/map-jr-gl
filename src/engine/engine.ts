@@ -50,7 +50,7 @@ export interface EngineOptions extends CameraOptions {
 export interface FeatureQuery { radius: number; zoom?: number; sources?: string[]; sourceLayers?: string[]; filter?: unknown; geometry?: boolean }
 export type Command =
     | {type: 'resize'; width: number; height: number; dpr: number}
-    | ({type: 'jump'; /** The vertical field of view in radians. */ fov?: number; /** The jump is a step of a gesture, which keeps the pitch and the zoom that it edits over 3D terrain. */ gesture?: boolean; /** A change of `padding` or `centerElevation` of the description: a running move, a glide or a wheel zoom goes on (#5339). A center and a zoom are the new end of the move. */ on?: boolean; /** The page gets a report of the camera also when the jump changes nothing. */ tell?: boolean} & CameraOptions)
+    | ({type: 'jump'; /** The vertical field of view in radians. */ fov?: number; /** The jump is a step of a gesture, which keeps the pitch and the zoom that it edits over 3D terrain. */ gesture?: boolean; /** A change of `padding` or `centerElevation` of the description: a running move, a glide or a wheel zoom goes on (#5339). A center and a zoom are the new end of the move. */ on?: boolean; /** The page gets a report of the camera also when the jump changes nothing. */ tell?: boolean; /** The camera of a style (compat entry): a wheel zoom goes on from it (#5624). The number is what the jump adds to the zoom. */ wheel?: number} & CameraOptions)
     | ({type: 'ease'; duration: number; /** The time of the call on the page (`Date.now()`): the ease starts then and not when the engine handles the command, which a busy worker does late (#4765). Not `performance.timeOrigin` plus a time: each thread fixes its `timeOrigin` at its start (#4524). */ at?: number; around?: [number, number]; easing?: number[] | EasingName; fly?: number[]; /** `preload` of the move, in milliseconds: the camera waits at the start for the tiles of the end view and the coarse tiles of the path of a flight, at most this long (#4114). */ wait?: number; /** The zoom to add to the zoom that the engine has when it starts the ease (the inertia of a pinch, #2812). It replaces `zoom`. */ zoomBy?: number; /** The live point (source and id) that the ease aims at in each frame, for `follow` with the options of `moveTo` (#4586). It does not end the follow. */ chase?: [string, string | number]; /** The ease sets no center and does not end the follow of a live point, which places the center in each frame: a zoom, a turn or a tilt while the camera follows (#4697, #4698). */ keep?: boolean} & CameraOptions)
     /** Moves the map by a screen distance. With `x`, `y` (where the pointer now is) the ground first grabbed stays under the pointer, tilt, terrain and all. */
     | {type: 'pan'; dx: number; dy: number; x?: number; y?: number}
@@ -1503,7 +1503,10 @@ export class Engine {
                 else if (Object.keys(c).some(k => k !== 'type' && k !== 'seq' && k !== 'fov')) {
                     // (A height of the center that still changes comes with the jump, which keeps the zoom that it does not give, #5339.)
                     if (this.ease?.rise) { this.ease.rise = undefined; if (c.elevation === undefined) c.elevation = this.heldElevation; }
+                    const w = c.wheel !== undefined && this.wheel, by = c.wheel!;
                     this.stop();
+                    // (The page gives a style's camera only in the frame of the wheel event. A worker can have drawn a part of that zoom, so the whole step counts from the new zoom.)
+                    if (w) this.wheel = {...w, start: w.start === undefined ? undefined : w.start + by, target: w.target === undefined ? undefined : w.target + by};
                 }
                 if (c.center) this.unfollow();
                 if (c.tell) this.easeSent = true;
@@ -3375,12 +3378,15 @@ export class Engine {
                 grab: this.grab ? [this.grab.lng, this.grab.lat, this.grab.seq] : undefined});
         }
         const labelWork = fading || this.placeDirty || !!this.placeJob;
-        const work = labelWork && !this.followOnly || clockAt < this.transitionEnd || this.iconsRev !== this.iconsDone || behind || this.renderer.iconsBehind || !!terrain && (this.meshBehind || this.demLoading || !this.terrainCode && !!this.terrainPart) || centreWaits;
-        const busy = animating && !this.followOnly || work;
+        // (A map that only waits for elevation tiles is not idle, and it draws no frame for the wait: each tile that arrives or
+        // fails asks for one. With a frame in each animation frame, software WebGL can leave the tile workers no time, #5703.)
+        const demWaits = !!terrain && this.demLoading;
+        const work = labelWork && !this.followOnly || clockAt < this.transitionEnd || this.iconsRev !== this.iconsDone || behind || this.renderer.iconsBehind || !!terrain && (this.meshBehind || !this.terrainCode && !!this.terrainPart) || centreWaits && !demWaits;
+        const draws = work || animating && !this.followOnly && !this.holding, busy = draws || this.holding || demWaits;
         // (The first `idle` that reaches the page does not wait for the camera to settle: MapLibre GL JS fires `load` and `idle` while the page moves the camera in each frame, #4477. In a worker a jump of the page can come before the task of `send` and cancel it: the next frame sends it, #4543.)
         const idle = complete && !busy && (!settling || !this.idleSent) && !this.spritePending && !this.skyWaits && !this.contourWait && !this.atlas.loading;
         // (The frame for the map at rest comes when the 200 ms are over, not 200 ms after this frame.)
-        if (settling && (!busy || this.holding)) setTimeout(() => this.repaint(), 200 - (began - this.cameraMovedAt));
+        if (settling && !draws) setTimeout(() => this.repaint(), 200 - (began - this.cameraMovedAt));
         // (Also after a follow: its frames keep the map idle, so the timer is not one for each frame.)
         if (followed && !settling && !this.followRest) this.followRest = setTimeout(() => { this.followRest = undefined; this.repaint(); }, 200 - (began - this.followMovedAt));
         if (this.contourWait) { this.contourWait = false; setTimeout(() => this.repaint(), CONTOUR_WAIT + 20); }
@@ -3438,7 +3444,7 @@ export class Engine {
         // (`busy` first: the two extra frames below run no `render()` of images, and a busy frame must; #2279.)
         // (A frame that drew an image of the page for the first time is followed by one that calls its `render()`, which can
         // animate it: the event before a frame names the images of the frame before; #2784.)
-        if ((this.holding ? work : busy) || playing || labelWork || this.preFrames && this.usedImages(frameNo).some(n => !this.preImages.includes(n))) this.repaint();
+        if (draws || playing || labelWork || this.preFrames && this.usedImages(frameNo).some(n => !this.preImages.includes(n))) this.repaint();
         // (One more frame after the first `idle`: it requests the overview tiles.)
         // (After the first `idle`, the code of the queries starts to load here and in the tile workers, so that it does not
         // delay the first picture; #2342.)
