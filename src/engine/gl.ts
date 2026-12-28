@@ -3103,7 +3103,8 @@ export class GLRenderer {
         for (let j = 0, c = 0; j < labels.length; j++) {
             const l = labels[j];
             if (j === cuts[c]) { starts.push(o / 36); c++; }
-            if (!l.shaped) continue;
+            // (Text of size 0 is placed and not drawn: see `NO_SIZE` in placement.ts.)
+            if (!l.shaped || l.size < 0.01) continue;
             const shaped = l.shaped;
             // (Text on the ground of a tilted map has a frame in the place of its angle: see `Placed.frame`.)
             const s = l.size / EM, fr = l.frame, cos = fr ? fr[0] : Math.cos(l.angle), sin = fr ? fr[1] : Math.sin(l.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, src = l.src;

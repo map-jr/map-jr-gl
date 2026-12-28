@@ -605,20 +605,24 @@ export function tilesUnderBox(tr: Transform, box: number[], src: {minzoom: numbe
     // one tile, as in `pitchedCircles`, and at most one tile when the larger pad would choose too many tiles.)
     pad = pad < Infinity ? Math.min(pad, Math.max(tr.width, tr.height) + tile) : 0;
     const grown = (p: number) => [box[0] - p, box[1] - p, box[2] + p, box[3] + p];
-    if (terrain) {
-        const ground = groundIn(tr, grown(pad));
-        for (const {z, x, y, w} of tr.tileCover!(minzoom, maxzoom, src.tileSize, false, lod)) {
-            const n = 2 ** z;
-            if (meets(ground, [x / n + w, y / n, (x + 1) / n + w, (y + 1) / n])) add(z, x, y, x + w * n);
-        }
-        return out;
-    }
     const z = clamp(Math.floor(tr.zoom), minzoom, maxzoom), n = 2 ** z;
-    const range = (p: number) => { const g = span(grown(p)); return [Math.floor(g[0] * n), Math.floor(g[1] * n), clamp(Math.floor(g[2] * n), 0, n - 1), clamp(Math.floor(g[3] * n), 0, n - 1)]; };
+    const range = (g: number[]) => [Math.floor(g[0] * n), Math.floor(g[1] * n), clamp(Math.floor(g[2] * n), 0, n - 1), clamp(Math.floor(g[3] * n), 0, n - 1)];
     const count = (r: number[]) => (r[1] - r[0] + 1) * (r[3] - r[2] + 1);
-    let r = range(pad);
-    if (pad > tile && count(r) > 256) r = range(tile);
-    if (count(r) > 256) throw new Error('The query covers too many tiles');
-    for (let tx = r[0]; tx <= r[1]; tx++) for (let ty = r[2]; ty <= r[3]; ty++) add(z, ((tx % n) + n) % n, ty, tx);
+    let r: number[] | undefined, ground: number[][];
+    if (terrain) ground = groundIn(tr, grown(pad));
+    else {
+        let g = span(grown(pad));
+        r = range(g);
+        if (pad > tile && count(r) > 256) r = range(g = span(grown(tile)));
+        // (A rectangle that reaches near the horizon of a tilted map, as a reach of labels or circles can make it, has more
+        // ground than the map draws: the tiles are then those of the view that it touches, as with 3D terrain: #5723.)
+        if (count(r) > 256) { const [w, e, t, b] = g; r = undefined; ground = [[w, t], [e, t], [e, b], [w, b]]; }
+    }
+    if (r) for (let tx = r[0]; tx <= r[1]; tx++) for (let ty = r[2]; ty <= r[3]; ty++) add(z, ((tx % n) + n) % n, ty, tx);
+    else for (const {z, x, y, w} of tr.tileCover!(minzoom, maxzoom, src.tileSize, false, lod)) {
+        const n = 2 ** z;
+        if (meets(ground!, [x / n + w, y / n, (x + 1) / n + w, (y + 1) / n])) add(z, x, y, x + w * n);
+    }
+    if (out.length > 256) throw new Error('The query covers too many tiles');
     return out;
 }

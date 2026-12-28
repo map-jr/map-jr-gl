@@ -385,7 +385,7 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
     const size = (p.follow ?? 0) * persp, s = size / EM;
     const it = F?.it;
     if (it) { it.id = p.tile; it.scale = tr.tileScale(p.tile.z); }
-    const along = p.follow && F && sh, c = along ? followLine(tr, it as RenderItem<unknown>, l, sh, s, ax, ay, Math.max(0, sh.width * s), flat ? s / persp / persp : 0, fit, !!p.glyphsUp, F, false) : null;
+    const along = p.follow && F && sh, c = along ? followLine(tr, it as RenderItem<unknown>, l, sh, s, ax, ay, Math.max(0, sh.width * s), flat ? s / persp / persp : 0, fit, !!p.glyphsUp, F, 0) : null;
     if (along) d.shaped = c && (c.col && sh.column || sh);
     if (c) {
         // (Into the arrays of the copy, so that a frame makes none.)
@@ -872,6 +872,13 @@ function outOfReach(l: LabelSrc, ox: number, oy: number, size: number, pad: numb
     return ox > (t ? x + y : x) * size + px || oy > (t ? x + y : y) * size + px;
 }
 
+/**
+ * The size in pixels that stands for a `text-size` of 0. As in MapLibre GL JS, such text is placed and nothing of it is drawn: its
+ * box is `text-padding` around the anchor, which keeps the label where `icon-optional` allows it without its icon, and
+ * takes that space (#5716). It is above 0 because the box can have the size of another zoom (see `K` in `placing`), and so small
+ * that `units` cuts nothing off the padding for it.
+ */
+const NO_SIZE = 1e-10;
 const PAUSE_EVERY = 4;
 /** How far past the level of its `minzoom` a moving camera zooms before a symbol layer shows (see `low` of `placing`; #3057). */
 const MINZOOM_WAIT = 0.25;
@@ -1259,7 +1266,7 @@ export function* placing(
             const tz = it.tile.z ?? it.id.z, t = sizeT(L.p.size, tz, tr.zoom), ti = sizeT(L.p.iconSize, tz, tr.zoom);
             // As in MapLibre GL JS (`layoutTextSize`, `layoutIconSize`), the collision boxes have the size at the zoom of the tile plus
             // 1: each is this many times the drawn one, with its offset from the anchor (#5464).
-            const grown = (p: Prop) => p.dd || !p.zoom ? 1 : p.eval(Math.floor(tz) + 1) / p.eval(tr.zoom) || 1, tgrown = grown(L.p.size), igrown = grown(L.p.iconSize);
+            const grown = (p: Prop, none = 0) => p.dd || !p.zoom ? 1 : (p.eval(Math.floor(tz) + 1) || none) / (p.eval(tr.zoom) || none) || 1, tgrown = grown(L.p.size, NO_SIZE), igrown = grown(L.p.iconSize);
             // The pixels of a tile unit of MapLibre GL JS (8192 a tile) at the size of the layout (see `Cut`): 1/16 times the
             // over-scaling of the tile, which MapLibre GL JS cuts into tiles 4 levels above the `maxZoom` of the map for a vector
             // source only (`TileIR.cut`, see `squares`): a GeoJSON tile keeps its whole over-scaling (#4639).
@@ -1322,8 +1329,9 @@ export function* placing(
                 const bturn = line || !turns ? 0 : east;
                 // (Text that lies on the ground has its size on the ground: see `flatSize`.)
                 // (`scaleFactor` of the description scales the text and the icon of every layer: `tr.symbolScale`, #4105.)
-                let size = (L.p.size.dd ? l.size0 + (l.size1 - l.size0) * t : L.p.size.eval(tr.zoom)) * tk * tr.symbolScale, s = size / EM;
-                const K = L.p.size.dd && l.size1 ? l.size1 / (l.size0 + (l.size1 - l.size0) * t) : tgrown;
+                const px = (L.p.size.dd ? l.size0 + (l.size1 - l.size0) * t : L.p.size.eval(tr.zoom)) || NO_SIZE;
+                let size = px * tk * tr.symbolScale, s = size / EM;
+                const K = L.p.size.dd ? (l.size1 || NO_SIZE) / px : tgrown;
                 const alpha = L.p.opacity.dd ? 1 : L.p.opacity.eval(tr.zoom);
                 const meta = l.icon ? icons?.(l.icon.name) : undefined;
                 // A point label outside the grown view is skipped before it is shaped when its boxes cannot reach into it. This is
@@ -1340,7 +1348,8 @@ export function* placing(
                 // The size of the horizontal text (`hw`, `hh`) and of the columns (`vw`, `vh`), and the first candidate of the columns (see below).
                 const hw = w, hh = h, vw = vshaped ? vshaped.width * s : 0, vh = vshaped ? vshaped.height * s : 0;
                 let vstart = Infinity;
-                const hasText = !!shaped && (w > 0 || (l.spacing < 0 && shaped.lines.some(ln => !!ln.text)));
+                // (An image in text of size 0 has no width that can be used: it is no text.)
+                const hasText = !!shaped && (w > 0 && w < Infinity || (l.spacing < 0 && shaped.lines.some(ln => !!ln.text)));
                 if (!hasText && !meta) continue;
                 if (quick && shaped && outOfReach(l, ox, oy, size * Math.max(1, K), tpad, east, meta, persp, shaper.measures ?? shaper.generation, shaped, vshaped)) continue;
                 // Direction of the line on screen, found by projecting a second point a little way along it.
@@ -1367,12 +1376,11 @@ export function* placing(
                         // (`u_is_offset`), and keeps its place on the line, which has the ratio (#2188). On the ground the
                         // glyph has the size of the text then, and else the size of the text without the ratio.)
                         const ground = !!(tr.pitch || tr.globeness) && l.flat, up = glyphsUp, fit = ground ? persp * (L.fixedSize ? 1 : gk) : L.fixedSize ? 1 / persp : 1;
-                        const curved = followLine(tr, it, l, shaped!, s, ax, ay, w, ground ? s / persp / persp : 0, fit, up, lines);
+                        const curved = followLine(tr, it, l, shaped!, s, ax, ay, w, ground ? s / persp / persp : 0, fit, up, lines, K);
                         if (!curved) continue;
                         // (`text-translate` moves the whole text and its boxes, as MapLibre GL JS moves each point of the line by it.)
                         if (textMoves && behindCamera(tr, it.id, l, tt)) continue;
                         const tm = textMoves ? translateAt(tr, it.id, l, ax, ay, tt) : NO_MOVE, mx = tm[0], my = tm[1];
-                        if (K !== 1) for (const b of curved.boxes) { const e = ((b[2] - b[0]) / 2 - tpad) * (K - 1); b[0] -= e; b[1] -= e; b[2] += e; b[3] += e; b[4] += e; }
                         if (mx || my) for (const b of curved.boxes) { b[0] += mx; b[1] += my; b[2] += mx; b[3] += my; }
                         if (!twin && l.overlap !== 1 && hitsAny(grid, curved.boxes, l.overlap === 2)) { if (rejected) for (const b of curved.boxes) reject(b, 1, it.id); continue; }
                         // (Its boxes go into the grid after its icon is placed: as in MapLibre, an icon is not blocked by its own text.)
@@ -1653,19 +1661,27 @@ export function* placing(
     return out;
 }
 
+/** See `lineCircles`: the radius of default `text-padding` is 2, and text of 5 pixels without padding has 3. */
+const MIN_PITCH_RADIUS = 3, MAX_CIRCLES = 256;
 /**
  * As in MapLibre GL JS (`placeCollisionCircles`), text along a line takes space as circles of the height of the text and
  * `text-padding` (the radius `r`), on a path (`mids`, x and y pairs: the center of the first glyph, the points of the line
  * under the text, and the center of the last glyph), inset by a quarter of the radius at each end, with their centers 2.5
  * radii apart. Each circle is its box and its radius. `len` is the count of numbers of `mids` that make the path, and
  * `along` a list that this may write into.
+ *
+ * The count of the circles has a bound, because `r` and the path can have the sizes of two zoom levels (see `K` in
+ * `placing`): text whose size is 0 at the next level has a path of its full width and a radius of `text-padding`, which can
+ * be 0. MapLibre GL JS lays out both at one size, so its count does not depend on the size. Here circles are never closer
+ * than those of the radius `MIN_PITCH_RADIUS`, which keeps their radius, and a label has at most `MAX_CIRCLES`: a label
+ * reaches that only when it is some 300 times as wide as it is tall (some 600 characters).
  */
 export function lineCircles(mids: readonly number[], r: number, len = mids.length, along: number[] = []): Circle[] {
     const boxes: Circle[] = [], m = len / 2;
     along[0] = 0;
     for (let i = 1; i < m; i++) along[i] = along[i - 1] + Math.hypot(mids[i * 2] - mids[i * 2 - 2], mids[i * 2 + 1] - mids[i * 2 - 1]);
     const length = along[m - 1], inset = Math.min(r / 4, length / 2), padded = length - inset * 2;
-    const count = length <= r / 2 ? 1 : Math.ceil(padded / (r * 2.5)) + 1;
+    const count = length <= r / 2 ? 1 : Math.min(MAX_CIRCLES, Math.ceil(padded / (Math.max(r, MIN_PITCH_RADIUS) * 2.5)) + 1);
     for (let i = 0, j = 1; i < count; i++) {
         const d = inset + padded * i / Math.max(count - 1, 1);
         while (j < m - 1 && along[j] < d) j++;
@@ -1821,12 +1837,13 @@ function stretchOf(tr: Transform, id: TileID, l: LabelSrc, need: number): [numbe
  * collision circles, or null when the text does not fit. As in MapLibre GL JS, `text-max-angle` is tested only where the
  * anchors are found (`anchorDistances`), and not here (#1017). `fit` scales each glyph about its place on the line, for a
  * glyph drawn at another size than the one that places it. `F` has the lists that it writes into (see `LineLists`).
- * Without `circles` the result has no circles (a frame between placements, see `moveLabel`). Where the text stands in a
- * column, it is `line.column` when there is one (the text with the vertical form of its punctuation), and `col` is true.
+ * `circles` is how many times as large as `s` the text of the circles is (see `K` in `placing`): with 0 the result has no
+ * circles (a frame between placements, see `moveLabel`). Where the text stands in a column, it is `line.column` when there is one
+ * (the text with the vertical form of its punctuation), and `col` is true.
  */
 function followLine(
     tr: Transform, it: RenderItem<unknown>, l: LabelSrc, sh: Shaped, s: number, ax: number, ay: number, w: number, flat = 0, fit = 1, up = false,
-    F = new LineLists(), circles = true,
+    F = new LineLists(), circles = 1,
 ): {curve: number[]; ground?: number[]; second?: number[]; boxes: Circle[]; nc?: number; ng?: number; col: boolean} | null {
     // (On the globe, and not in a flat projection, the path of the text is divided as in MapLibre GL JS: see `globePath` in globe.ts.
     // Text on the screen is then spaced along the curve of the sphere, and not along the chords between the points of the
@@ -2121,7 +2138,7 @@ function followLine(
         for (let i = from * 2; i < (from + most) * 2; i++) P[np++] = mids[i];
         if (most === 1) { P[np++] = P[0]; P[np++] = P[1]; }
     }
-    const boxes = lineCircles(P, sh.height * s / 2 + l.padding, np, F.along);
+    const boxes = lineCircles(P, sh.height * s / 2 * circles + l.padding, np, F.along);
     return {curve: curve.slice(0, nc), ground: k ? ground.slice(0, ng) : undefined, second: bend ? second.slice(0, ns) : undefined, boxes, col};
 }
 

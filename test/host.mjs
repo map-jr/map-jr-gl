@@ -16461,13 +16461,16 @@ for (const renderer of renderers) {
                 const host = await s.make(), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:relative;width:390px;height:200px'}));
                 const other = s.lib.createMap(el, {style: s.style, renderer: 'main', initialView: {center: [10, 20], zoom: 3}});
                 await other.once('idle');
-                const track = h => { const list = []; h.listen('move', () => list.push([performance.now(), (h.state.get().view.center[0] - 10) / 20])); return list; };
+                // (The time of each sample is that of the frame that placed the camera, and not of its `move` event: a slow drawing
+                // makes the event late, by more than the check allows (#5715). Both are on the clock of `Date.now()`.)
+                const track = h => { const list = []; h.listen('move', () => list.push([h._map.cameraAt, (h.state.get().view.center[0] - 10) / 20])); return list; };
                 const a = track(host), b = track(other), move = {center: [30, 20], duration: 2000};
                 const ends = [host.once('moveend'), other.once('moveend')];
+                const called = Date.now(); // (the start of both moves)
                 host.moveTo({...move, easing: name}); other.moveTo({...move, easing: curve});
                 await Promise.all(ends);
                 // (The time at which each map passes a part of the way.)
-                const pass = (list, at) => { const i = list.findIndex(p => p[1] >= at), p = list[i - 1] ?? [list[0][0], 0], q = list[i]; return p[0] + (q[0] - p[0]) * (at - p[1]) / (q[1] - p[1] || 1); };
+                const pass = (list, at) => { const i = list.findIndex(p => p[1] >= at), p = list[i - 1] ?? [called, 0], q = list[i]; return p[0] + (q[0] - p[0]) * (at - p[1]) / (q[1] - p[1] || 1); };
                 const share = list => (pass(list, 0.25) - pass(list, 0.1)) / (pass(list, 0.9) - pass(list, 0.1));
                 out[name] = {name: +share(a).toFixed(3), fn: +share(b).toFixed(3), end: host.state.get().view.center[0]};
                 other.destroy(); el.remove();

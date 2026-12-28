@@ -15,6 +15,8 @@ export default async function cooperativeGestures({page, mode}) {
             const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, cooperativeGestures: true, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [0, 0], zoom: 3});
             console.warn = warn;
             await new Promise(r => m.once('load', r));
+            // (The hint comes with the code of cooperativeGestures, which loads on demand (#5729): a wheel before it would reach no handler.)
+            for (let i = 0; i < 1000 && !el.querySelector('.maplibregl-cooperative-gesture-screen'); i++) await wait(20);
             await wait(100);
             const c = m.getCanvas(), prevented = [];
             m.on('cooperativegestureprevented', e => prevented.push(e.gestureType));
