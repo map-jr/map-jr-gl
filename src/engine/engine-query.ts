@@ -449,12 +449,12 @@ function labelInPolygon(this: any, g: NonNullable<QueriedFeature['geometry']>, b
  * it for a point in the middle of the screen (#5735).
  */
 export function iconReach(this: any, L: CompiledLayer, box: number[], least: number): number[] {
-    const tr = this.tr, z = tr.zoom, p = L.p, plain = !(tr.pitch || tr.globeness || tr.bearing || tr.roll || tr.heightAt);
-    // (The size of the icons is kept while the tiles, the images and the view are the same: a question comes with each move of the pointer.)
-    const at = `${this.tilesVersion}|${this.tiles.size}|${this.styleVersion}|${this.iconsRev}|${z}|${plain}|${tr.symbolScale}`;
-    let kept: {at: string; reach: number[]; /** Two lengths along the ground of a tilted map: `far` is the same on the ground, and `near` on the screen. */ far: number; near: number} = this.reaches.get(L.id);
+    const tr = this.tr, z = tr.zoom, p = L.p;
+    // (The size of the icons is kept while the tiles, the images and the zoom are the same: a question comes with each move of the pointer.)
+    const at = `${this.tilesVersion}|${this.tiles.size}|${this.styleVersion}|${this.iconsRev}|${z}|${tr.symbolScale}`;
+    let kept: {at: string; /** The distance to the farthest corner of an icon, in each direction: an icon can turn with the map. */ far: number; move: number; /** 1: the icons lie on the ground. */ ground: number} = this.reaches.get(L.id);
     if (kept?.at !== at) {
-        const names = new Set<string>(), own = p.iconAnchor.dd || p.iconOffset.dd || p.iconRotate.dd;
+        const names = new Set<string>(), map = (a: typeof p.iconAlign) => a.dd || a.eval(z) === 'map';
         // (`icon-padding` is taken as its largest side on every side. `off`: the longest `icon-offset` that comes from the data.)
         let size = p.iconSize.dd ? 0 : p.iconSize.eval(z), pad = p.iconPadding.dd ? 0 : Math.max(...p.iconPadding.eval(z)), off = 0, w = 0, h = 0;
         for (const [key, t] of this.tiles) {
@@ -465,36 +465,34 @@ export function iconReach(this: any, L: CompiledLayer, box: number[], least: num
         }
         size *= tr.symbolScale;
         for (const name of names) { const m = imageNamed.call(this, name); if (m) { w = Math.max(w, m.width / m.pixelRatio); h = Math.max(h, m.height / m.pixelRatio); } }
-        const t = p.iconTranslate.eval(z), move = Math.hypot(...t as [number, number]), b = this.iconBox(L, w, h, size, p.iconRotate.dd ? 0 : p.iconRotate.eval(z) * Math.PI / 180, pad, undefined, plain ? t : [0, 0], tr, 0);
-        // (An icon that turns with the map, or that takes its anchor, its offset or its turn from the data, can reach as far
-        // in each direction as the farthest corner.)
-        const all = Math.hypot(Math.max(b[2], -b[0]), Math.max(b[3], -b[1])) + (own ? (Math.hypot(w, h) + off) * size : 0), map = (...a: typeof p.iconAlign[]) => a.some(a => a.dd || a.eval(z) === 'map');
-        const near = map(p.textAlign, p.textPitch) ? all / 2 : 0;
-        // (`reach` is in the order of the sides of `box`: an icon that reaches to the right is found to the left of its point.)
-        kept = {at, reach: own || !plain && map(p.iconAlign, p.textAlign, p.textPitch) ? [all, all, all, all] : [b[2], b[3], -b[0], -b[1]], far: near + move, near};
-        this.reaches.set(L.id, kept);
+        const b = this.iconBox(L, w, h, size, p.iconRotate.dd ? 0 : p.iconRotate.eval(z) * Math.PI / 180, pad, undefined, [0, 0], tr, 0);
+        // (An anchor, an offset or a turn that comes from the data is not in that box.)
+        const far = Math.hypot(Math.max(b[2], -b[0]), Math.max(b[3], -b[1])) + (p.iconAnchor.dd || p.iconOffset.dd || p.iconRotate.dd ? (Math.hypot(w, h) + off) * size : 0);
+        this.reaches.set(L.id, kept = {at, far, move: Math.hypot(...p.iconTranslate.eval(z) as [number, number]), ground: +(map(p.textAlign) || map(p.textPitch))});
     }
-    const {cp, sp, d, ppm} = tr.terms;
+    const {far, ground} = kept, {cp, sp, d, ppm, ws} = tr.terms;
+    // (`icon-translate` moves an icon along Mercator, and on the globe such a step is longest at the equator, which is 4.01e7 meters long.)
+    const move = kept.move * (tr.globeness ? 4.01e7 * ppm / ws : 1);
     // (The height of the camera above the highest ground in view. The perspective of flat ground at that height is the
     // largest one along a line of sight: other ground and the sphere of the globe are behind it.)
     const high = Math.max(1e-6, d * cp - ((tr.groundRange?.[1] ?? tr.ground) - tr.elevation) * ppm);
+    // (How much deeper in the view a step along the ground can go: not at all on a flat map without pitch.)
+    const lean = (tr.globeness || tr.heightAt ? 1 : sp) / d;
     // Each side takes the largest perspective in the part of `out` on its side of `box`, which is at a corner of that part.
     // With a smaller `out` the parts are smaller, so a few rounds come near the smallest rectangle.
     let out = [-1e9, -1e9, 1e9, 1e9];
     for (let n = 0; n < 5; n++) out = box.map((side, i) => {
-        let r = Math.max(0, kept.reach[i]);
-        if (!plain) {
-            const part = [...out];
-            part[(i + 2) % 4] = side;
-            let p = 0, away = 1;
-            for (let c = 0; c < 4; c++) {
-                const [sx, sy] = tr.rolled(part[c & 2] - tr.cx, part[c % 2 * 2 + 1] - tr.cy, true);
-                p = Math.max(p, (d * cp + sy * sp) / high); away = Math.max(away, 1 + Math.hypot(sx, sy) / d);
-            }
-            // (An icon on the ground, and a move by `icon-translate`, also grow toward the camera and away from the center of the view.)
-            const g = kept.far * p + kept.near;
-            r = r * Math.min(4, 0.5 + 0.5 * p) + Math.min(12 * kept.far, g * away / Math.max(0, 1 - g / d));
+        const part = [...out];
+        part[(i + 2) % 4] = side;
+        let p = 0, away = 1;
+        for (let c = 0; c < 4; c++) {
+            const [sx, sy] = tr.rolled(part[c & 2] - tr.cx, part[c % 2 * 2 + 1] - tr.cy, true);
+            p = Math.max(p, (d * cp + sy * sp) / high); away = Math.max(away, 1 + Math.hypot(sx, sy) * lean);
         }
+        // (An icon on the ground, and a move by `icon-translate`, also grow toward the camera and away from the center of the
+        // view. Without pitch an icon has its own size at each height of the ground.)
+        const k = far * (tr.pitch ? 0.5 + 0.5 * p : Math.max(1, p)), g = move * p + ground * k;
+        const r = (1 - ground) * Math.min(4 * far, k) + Math.min(12 * (far + move), g * away / Math.max(0, 1 - g * lean));
         return side + (i < 2 ? -1 : 1) * Math.max(least, r);
     });
     return out;
