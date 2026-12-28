@@ -3012,7 +3012,7 @@ export class Engine {
                 // (A tile that is drawn from old data, or that is being built again, is not complete: `idle` waits for it.
                 // Only a tile of geometry is built again; see `refresh`.)
                 if (!t || t.state === 'loading' && !background(t) || t.retryAt && t.tries! < TILE_RETRIES) complete = false;
-                else if (t.rebuilding || (t.stale || t.stateStale) && t.state === 'ok' && t.band !== undefined) { if (this.dataOwed && src.type === 'geojson' && t.gl) dataSeq = Math.min(dataSeq, t.asked!); else complete = false; }
+                else if (t.rebuilding || (t.stale || t.stateStale) && t.state === 'ok' && t.band !== undefined) { if (this.dataOwed && !this.idleSent && src.type === 'geojson' && t.gl) dataSeq = Math.min(dataSeq, t.asked!); else complete = false; }
                 if (!t || t.state === 'loading' && !background(t) || t.stale || t.stateStale || t.rebuilding) loading.add(source);
                 if (t?.stale || t?.stateStale || t?.rebuilding) unbuilt = true;
                 // The server does not have this tile: the nearest tile above it that the server has is drawn in its place (as in

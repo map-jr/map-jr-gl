@@ -1851,6 +1851,39 @@ export default async function compatCamera({page, mode}) {
             r.calls > 0 && r.during === true && r.load[0] < 50 && r.load[1] > 200 && r.idle === true, JSON.stringify(r));
     }
 
+    // #5698: data that comes at intervals is no stream: `load` waits for the newest data that the page set before it, also when a build takes longer than
+    // the interval. The color of the square in the middle is the number of the call. The squares under it make the build slow.
+    // (Fewer calls than the 15 that make a stream: on a slow runner, whose frames are as far apart as the calls, they would be one.)
+    if (mode === 'worker' && !await workerRenders(page)) skip(`[${mode}] maplibre-compat: load waits for data that comes at intervals (#5698)`, noWorkerRender);
+    else for (const [ms, features, calls] of [[150, 15000, 14], [300, 30000, 8], [500, 50000, 5]]) {
+        const r = await page.evaluate(async ([renderer, ms, features, calls]) => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
+            const square = (x, y, size, c) => ({type: 'Feature', properties: {c}, geometry: {type: 'Polygon', coordinates: [[[x, y], [x + size, y], [x + size, y + size], [x, y + size], [x, y]]]}});
+            const under = Array.from({length: features}, (_, i) => square(-60 + i % 200 * 0.6, -40 + Math.floor(i / 200) * 0.3, 0.2, '#00f'));
+            const data = i => ({type: 'FeatureCollection', features: i ? [...under, square(-20, -20, 40, `rgb(${i * 10},0,0)`)] : []});
+            const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 2, fadeDuration: 0, canvasContextAttributes: {preserveDrawingBuffer: true},
+                style: {version: 8, sources: {g: {type: 'geojson', data: data(0)}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'f', type: 'fill', source: 'g', paint: {'fill-color': ['get', 'c'], 'fill-antialias': false}}]}});
+            const at = {set: 0};
+            const load = new Promise(r => m.once('load', () => {
+                const c = Object.assign(document.createElement('canvas'), {width: 400, height: 300}).getContext('2d');
+                c.drawImage(m.getCanvas(), 0, 0, 400, 300);
+                at.pixel = [...c.getImageData(200, 150, 1, 1).data.slice(0, 3)];
+                at.load = at.set;
+                r();
+            }));
+            const act = () => { if (at.pixel || at.set === calls) return clearInterval(timer); m.getSource('g')?.setData(data(++at.set)); };
+            const timer = setInterval(act, ms);
+            m.once('styledata', act);
+            await Promise.race([load, new Promise(r => setTimeout(r, 30000))]);
+            clearInterval(timer);
+            m.remove(); el.remove();
+            return at;
+        }, [mode, ms, features, calls]);
+        check(`[${mode}] maplibre-compat: load waits for the newest data of a setData call each ${ms} ms (#5698)`,
+            r.load > 0 && Math.abs(r.pixel[0] - r.load * 10) < 4 && r.pixel[2] < 4, JSON.stringify(r));
+    }
+
     // #5690: on the page, the first `idle` does not fire inside a call of the application. A `resize()` draws a frame whose `idle`
     // waits for a task, and a jump in the same task must not send it: the jump would then replace one that a `load` listener made.
     if (mode === 'main') {
