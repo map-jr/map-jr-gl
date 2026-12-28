@@ -2337,10 +2337,12 @@ export class Map {
         return this.editStyle(s => {
             const was = projectionName(typeOf(s.projection));
             if (projection) s.projection = projection; else delete s.projection;
-            // (`project` and `unproject` take the new projection at once, as in MapLibre GL JS.)
-            // (The code of a globe, of a flat projection or of a projection of `addProjection` loads on demand: `move` fires
+            // (`project` and `unproject` of Mercator and `identity` take the new projection at once, as in MapLibre GL JS.
+            // The code of a globe, of a flat projection or of a projection of `addProjection` loads on demand: `move` fires
             // when it has, because `project` and `unproject` change then and a control that reads them, as the scale
-            // control does, must read them again.)
+            // control does, must read them again. MapLibre GL JS changes them within the call and fires no `move`, so a
+            // call at `style.load` gives a `move` before `load` here only. It is on purpose, #2793 and #5632: a listener
+            // that was added by then has no other event that tells it about the change.)
             const type = typeOf(s.projection), crs = projectionWait(type), load = this.globeReady(), code = this.globeName;
             if (crs || this.tr.globeStops && !this.tr.globe) load.then(() => { if (!this.removed && (crs ? this.projectionType === type : this.tr.globe && this.globeName === code)) this.fire('move'); });
             this.tr.constrain();
