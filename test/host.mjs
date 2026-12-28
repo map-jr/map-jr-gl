@@ -15048,6 +15048,42 @@ for (const mode of renderers) {
     } catch (e) { check(`[${mode}] the check of a failed or slow elevation tile of the center ran (#2589)`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// 3D terrain whose elevation tiles do not arrive: the map is not idle, and after the hold of 3 s it draws no frame until a tile
+// arrives. With a frame in each animation frame, software WebGL can leave the tile workers no time (#5703). The count
+// starts when the map has drawn after the hold and is over when a second had no frame, or after 15 s.
+for (const mode of renderers) {
+    const page = await browser.newPage({viewport: {width: 600, height: 400}});
+    try {
+        const count = tell => `{ const G = self.WebGL2RenderingContext?.prototype, clear = G?.clear; if (G) G.clear = function (...a) { ${tell}; return clear.apply(this, a); }; }`;
+        await patchWorkersOn(page, `const clears5703 = new BroadcastChannel('clears5703'); ${count('clears5703.postMessage(1)')}`);
+        await page.addInitScript(`window.clears = 0; new BroadcastChannel('clears5703').onmessage = () => window.clears++; ${count('window.clears++')}`);
+        await page.goto(`${origin}/bench`);
+        const gates = [];
+        let open = false;
+        await page.route(/\/dem5703\//, async route => {
+            if (!open) await new Promise(r => gates.push(r));
+            return route.fulfill({status: 200, contentType: 'image/png', body: solidPNG(256, [131, 232, 0]), headers: {'access-control-allow-origin': '*'}}).catch(() => {});
+        });
+        await page.evaluate(async renderer => {
+            const lib = await import('/dist/map-jr-gl.js');
+            const style = {version: 8, sources: {dem: {type: 'raster-dem', tiles: [location.origin + '/dem5703/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 6}}, terrain: {source: 'dem'},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#00f'}}]};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99'}));
+            window.host5703 = lib.createMap(el, {style, initialView: {center: [10, 45], zoom: 6, pitch: 60}, renderer, attribution: false});
+        }, mode);
+        await page.waitForTimeout(3500);
+        const clears = () => page.evaluate(() => window.clears), seconds = [];
+        for (let last = await clears(), i = 0; i < 15 && (!last || seconds.at(-1) !== 0); i++) { await page.waitForTimeout(1000); const n = await clears(); seconds.push(n - last); last = n; }
+        const waited = await page.evaluate(() => ({drawn: window.clears, idle: window.host5703.state.get().idle})), asked = gates.length;
+        open = true;
+        for (const go of gates.splice(0)) go();
+        const idle = await page.waitForFunction(() => window.host5703.state.get().idle, null, {timeout: 20000}).then(() => true, () => false);
+        const height = await page.evaluate(() => { const h = Math.round(window.host5703._map.getCenterElevation()); window.host5703.destroy(); return h; });
+        check(`[${mode}] 3D terrain: a map that waits for elevation tiles draws no frame for the wait, and is idle on the ground when they arrive (#5703)`,
+            asked > 0 && waited.drawn > 0 && !waited.idle && seconds.at(-1) === 0 && idle && height === 1000, JSON.stringify({asked, ...waited, seconds, arrived: idle, height}));
+    } catch (e) { check(`[${mode}] the check of the frames of a map that waits for elevation tiles ran (#5703)`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // The same failed tile, with the fence of a worker engine in Firefox (#4931), where the driver passes a fence only when
 // something after it sends the queue to the GPU, as Direct3D does under Firefox on Windows. A frame of the hold of 3D
 // terrain draws nothing, so its fence did not pass, and the next frame came when the fence was dropped after 1 s (#4991).
@@ -15145,10 +15181,11 @@ for (const mode of renderers) {
             host.moveTo({center: [20, 47], zoom: 6, pitch: 50});
         }, mode);
         // The hold starts in the first frame of the new style and lasts 3 s: the window from 0.5 to 2.5 s is inside it.
+        // (After it, a map that still waits for elevation tiles draws one frame and no more, #5703.)
         await page.waitForTimeout(4500);
         const events = await page.evaluate(() => window.events3946);
         await page.evaluate(() => window.host3946.destroy());
-        const held = events.filter(([, t]) => t > 500 && t < 2500), after = events.filter(([k, t]) => k === 'render' && t > 3200);
+        const held = events.filter(([, t]) => t > 500 && t < 2500), after = events.filter(([k, t]) => k === 'render' && t >= 2500);
         check(`[${mode}] 3D terrain: while the map keeps the old picture for a slow elevation tile, it fires no render and no idle, and it draws again after the hold (#3946)`, held.length === 0 && after.length > 0, JSON.stringify({held: held.length, kinds: [...new Set(held.map(([k]) => k))], after: after.length}));
     } catch (e) { check(`[${mode}] the check of render during the hold of 3D terrain ran (#3946)`, false, String(e.message).split('\n')[0]); }
     await page.close();
