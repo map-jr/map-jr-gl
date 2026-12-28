@@ -620,7 +620,16 @@ export default async function besideMapLibre({page, mode}) {
             const wheel = m => { const r = m.getCanvas().getBoundingClientRect(); m.getCanvas().dispatchEvent(new WheelEvent('wheel', {deltaY: -120.00732421875, clientX: r.x + 200, clientY: r.y + 150, bubbles: true, cancelable: true})); };
             // (The style of the URL answers when the case says so.)
             let answer; const url = new URL('/camera-of-style.json', location.href).href;
-            window.fetch = async (u, ...rest) => { const at = String(u.url ?? u); if (!at.startsWith(url)) return real.call(window, u, ...rest); await new Promise(r => answer = r); return new Response(JSON.stringify(at === url ? next : {...next, projection: {type: 'globe'}}), {headers: {'content-type': 'application/json'}}); };
+            // (Both libraries read the answer in microtasks: `easeWithAnswer` needs the style before the next frame, and a
+            // frame between the answer and a body that takes a task ends MapLibre GL JS at the ease instead (#5731).)
+            window.fetch = async (u, ...rest) => {
+                const at = String(u.url ?? u); if (!at.startsWith(url)) return real.call(window, u, ...rest);
+                await new Promise(r => answer = r);
+                const data = at === url ? next : {...next, projection: {type: 'globe'}}, bytes = new TextEncoder().encode(JSON.stringify(data));
+                const res = new Response(new ReadableStream({start(c) { c.enqueue(bytes); c.close(); }}), {headers: {'content-type': 'application/json'}});
+                res.json = async () => data; // (MapLibre GL JS calls this; this library reads the stream.)
+                return res;
+            };
             const asked = async () => { for (let i = 0; i < 400 && !answer; i++) await wait(25); };
             // (Each case: the first style, the calls before it has loaded, and the calls after `load`.)
             const cases = {
