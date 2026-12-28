@@ -1546,7 +1546,7 @@ async function overzoomedVector(mode) {
 /**
  * Text and fitted icons look as in MapLibre GL JS with `text-radial-offset` along a line (#5583), with a list of anchors for upright
  * text on a line (#5584), with `text-translate` and `icon-text-fit` (#5585), and in two layers with the same layout (#5638), on a flat and on a tilted map,
- * and so does text along a line of a turned and tilted map (#5645, #5676, #5587). `off` is the number of
+ * and so do text along a line of a turned and tilted map (#5645, #5676, #5587) and a fitted icon on the ground (#5618). `off` is the number of
  * pixels that differ, and `dark` the number of dark pixels of MapLibre GL JS. (On a page of its own, because it takes screenshots.)
  */
 async function symbolOffsets(mode) {
@@ -1575,7 +1575,7 @@ async function symbolOffsets(mode) {
             const now = window[lib] = c.getImageData(0, 0, 400, 400).data.filter((_, i) => i % 2 === 0);
             return !!was && now.some(v => v < 128) && now.every((v, i) => v === was[i]);
         }, [lib, (await own.screenshot()).toString('base64')]);
-        const long = [[15, 25], [45, 35]], line = {'symbol-placement': 'line-center'}, upright = {...line, 'text-rotation-alignment': 'viewport'}, fit = {'icon-image': 'blue', 'icon-text-fit': 'both', 'text-anchor': 'left'}, list = {...fit, 'text-variable-anchor': ['left']};
+        const long = [[15, 25], [45, 35]], line = {'symbol-placement': 'line-center'}, upright = {...line, 'text-rotation-alignment': 'viewport'}, fit = {'icon-image': 'blue', 'icon-text-fit': 'both', 'text-anchor': 'left'}, list = {...fit, 'text-variable-anchor': ['left']}, ground = {'text-pitch-alignment': 'map', 'text-rotation-alignment': 'map', 'icon-pitch-alignment': 'map', 'icon-rotation-alignment': 'map'};
         for (const [name, layout, paint = {}, below, pitches = [0, 60], view = {}] of [['radial', {...line, 'text-anchor': 'top', 'text-radial-offset': 1.5}], ['radial, upright', {...upright, 'text-anchor': 'top-left', 'text-radial-offset': 1.5}],
             ['anchors, upright', {...upright, 'text-variable-anchor': ['left'], 'text-radial-offset': 1, 'text-rotate': 30}], ['fitted', fit, {'text-translate': [30, 60]}],
             ['two layers', {}, {'text-translate': [60, 70]}, {}], ['two layers, fitted', list, {'text-translate': [60, 70]}, {}], ['fitted, upright', {...upright, ...list}, {'icon-translate': [-40, 30]}, undefined, [0]],
@@ -1585,7 +1585,12 @@ async function symbolOffsets(mode) {
             ['icon on a line, far', {...line, 'text-field': '', 'icon-image': 'blue', 'icon-size': 5, 'icon-pitch-alignment': 'viewport'}, {'icon-translate': [40, -200]}, undefined, [60]],
             // (Text on one side of its anchor, on a line that is steep on the screen; text upright on the ground; and two rows on the ground.)
             ['left, turned', {...line, 'text-anchor': 'left', 'text-pitch-alignment': 'viewport', 'icon-image': 'blue'}, {}, undefined, [60], {bearing: 50, line: long}],
+            // (Around text along a line the offset of the text turns with the icon: #5617, #5710.)
+            ['fitted, on a line', {...line, ...fit, 'text-offset': [0, 1], 'icon-pitch-alignment': 'viewport'}],
             ...['mercator', 'globe'].flatMap(projection => [
+                // (A fitted icon that is aligned with the map lies on the ground: #5618, #5558.)
+                ...Object.entries({'at a point': {...ground, ...fit}, 'with anchors': {...ground, ...list, 'icon-rotate': 30}, 'icon-offset': {...ground, ...fit, 'icon-offset': [20, 15]}, 'without text': {...ground, ...fit, 'text-field': '', 'icon-size': 5},
+                    'on a line': {...line, ...fit}, 'two rows on a line': {...line, ...fit, 'text-field': 'TWO\nLINES', 'text-anchor': 'top', 'icon-text-fit-padding': [2, 20, 2, 0]}}).map(([name, layout]) => [`fitted, on the ground, ${name}, ${projection}`, layout, {}, undefined, [50], {bearing: 40, projection}]),
                 [`left, glyphs upright, ${projection}`, {...line, 'text-anchor': 'left', 'text-rotation-alignment': 'viewport-glyph'}, {}, undefined, [60], {bearing: 50, projection, line: long}],
                 [`glyphs upright on the ground, ${projection}`, {...line, 'text-rotation-alignment': 'viewport-glyph', 'text-pitch-alignment': 'map'}, {}, undefined, [60], {projection}],
                 [`two rows, ${projection}`, {...line, 'text-field': 'TWO\nLINES', 'text-anchor': 'top'}, {}, undefined, [60], {projection}]])]) for (const pitch of pitches) {
@@ -1606,8 +1611,8 @@ async function symbolOffsets(mode) {
             }, mode);
         }
     } catch (e) { out.error = String(e.message).split('\n')[0]; } finally { await own.close(); }
-    check(`[${mode}] compat: text-radial-offset along a line, a list of anchors for upright text on a line, text-translate of a fitted icon, a label in two layers, a translate on a tilted map, and text along a line of a turned and tilted map look as in MapLibre GL JS (#5583, #5584, #5585, #5586, #5638, #5660, #5661, #5664, #5645, #5676, #5587)`,
-        !out.error && Object.keys(out).length === 25 && Object.values(out).every(o => o.dark > 200 && o.off < o.dark * 0.1), JSON.stringify(out));
+    check(`[${mode}] compat: text-radial-offset along a line, a list of anchors for upright text on a line, text-translate of a fitted icon, a label in two layers, a translate on a tilted map, text along a line of a turned and tilted map, and a fitted icon on the ground look as in MapLibre GL JS (#5583, #5584, #5585, #5586, #5638, #5660, #5661, #5664, #5645, #5676, #5587, #5617, #5618, #5558, #5710)`,
+        !out.error && Object.keys(out).length === 39 && Object.values(out).every(o => o.dark > 200 && o.off < o.dark * 0.1), JSON.stringify(out));
 }
 
 /**

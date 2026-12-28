@@ -946,7 +946,8 @@ export function groundCorners(tr: EngineTransform, p: Placed, depth: number, t: 
     // (As in MapLibre GL JS, `icon-translate` moves the anchor on the ground before the corners are projected: the icon
     // is at the anchor translated by `t`, the `icon-translate` of this frame, and takes the perspective there (#4653).)
     const tt = t ?? i.tt, q = tt ? translatedTile(tr, p.tile, p.src, tt) : null, tx = q ? (p.tile.x + q[0] / EXTENT) / n : ax, ty = q ? (p.tile.y + q[1] / EXTENT) / n : ay;
-    const di = q && i.depth !== undefined ? tr.projectTile(p.tile, q[0], q[1], liftOf(tr, p.tile, p.src))[2] : depth, pi = i.depth ?? p.depth;
+    // (An icon that moves with its text has no translate of its own, `i.tt`: `t` is that of the text then.)
+    const di = q && i.tt && i.depth !== undefined ? tr.projectTile(p.tile, q[0], q[1], liftOf(tr, p.tile, p.src))[2] : depth, pi = i.tt && i.depth || p.depth;
     const k = i.fixedSize ? 1 : flatSize(tr, di) / flatSize(tr, pi), cx = tx + (m[0] - m[6]) * k, cy = ty + (m[1] - m[7]) * k, out: number[] = [];
     // (The corners take the height of the anchor, as the points of `groundFrame` do.)
     const h = liftOf(tr, p.tile, p.src) ?? tr.heightAt?.(ax, ay), hz = tr.globe!.frame(tr).horizon, side = tr.globe!.side;
