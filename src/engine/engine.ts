@@ -1458,6 +1458,9 @@ export class Engine {
 
     command(c: Command) {
         const tr = this.tr;
+        // (The page jumps in each frame: a jump that comes between a frame and the task of its `idle` would cancel the first `idle` each time, #5690.
+        // In a worker only: on the page, `idle` would fire inside the call of the application, and there the next animation frame sends it.)
+        if (c.type === 'jump' && !this.idleSent && typeof document === 'undefined') this.idleSend?.();
         // Whatever was asked, report when the map has settled again, so callers can wait on any change.
         // (A resize to the size that the canvas has changes nothing: `resize()` of the page and the observer of its
         // container both send the size after one change. It gets no new canvas and no frame at once.)
@@ -1468,6 +1471,8 @@ export class Engine {
         // about a state from before its last command.)
         const seq = (c as {seq?: number}).seq;
         if (seq) this.seq = seq;
+        // (The page has not taken an `idle` yet: it drops one from before its last command that is not a jump, and waits for another, #5690.)
+        if ((c as {first?: boolean}).first) this.idleSent = false;
         if (c.type === 'jump' || c.type === 'ease') this.cameraCalls++;
         switch (c.type) {
             case 'resize':
