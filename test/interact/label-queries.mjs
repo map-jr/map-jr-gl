@@ -167,6 +167,7 @@ export default async function labelQueries({page, mode, workerCan}) {
     await overzoomedVector(mode);
     await polygonLabels(mode);
     await symbolOffsets(mode);
+    await symbolUnits(mode);
     if (mode === 'main') {
         const late = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
@@ -1582,6 +1583,65 @@ async function symbolOffsets(mode) {
     } catch (e) { out.error = String(e.message).split('\n')[0]; } finally { await own.close(); }
     check(`[${mode}] compat: text-radial-offset along a line, a list of anchors for upright text on a line, text-translate of a fitted icon, a label in two layers, a translate on a tilted map, and text along a line of a turned and tilted map look as in MapLibre GL JS (#5583, #5584, #5585, #5586, #5638, #5660, #5661, #5664, #5645, #5676, #5587)`,
         !out.error && Object.keys(out).length === 25 && Object.values(out).every(o => o.dark > 200 && o.off < o.dark * 0.1), JSON.stringify(out));
+}
+
+/**
+ * Symbol layers with the same source, filter, zoom range and layout are placed as one unit, in the turn of the lowest of them, as in
+ * MapLibre GL JS (#5654): the map and the layers that a query finds at a grid of points are the same, on a flat and on a tilted map.
+ * (On a page of its own, because it takes screenshots.)
+ */
+async function symbolUnits(mode) {
+    const own = await browser.newPage({viewport: {width: 300, height: 300}}), out = {};
+    try {
+        await own.route(/\/test-glyphs-5654\//, route => route.fulfill({status: 200, contentType: 'application/x-protobuf', body: readFileSync(new URL('../fixtures/glyphs/open-sans-semibold-0-255.pbf', import.meta.url))}));
+        await own.route(/\/blank-5654$/, route => route.fulfill({status: 200, contentType: 'text/html', body: '<!doctype html><body style="margin:0"></body>'}));
+        await own.goto(`${origin}/blank-5654`);
+        const text = {'text-field': 'Label', 'text-size': 30, 'text-font': ['Open Sans Semibold,Arial Unicode MS Bold']}, icon = {'icon-image': 'blue', 'icon-size': 3}, line = {...text, 'symbol-placement': 'line-center'};
+        const a = {layout: text, paint: {'text-color': '#d00'}}, b = {layout: text, paint: {'text-color': '#00c', 'text-translate': [12, 9]}}, z = {layout: {...text, 'text-padding': 3}, paint: {'text-color': '#080'}}, on = (l, layout) => ({...l, layout});
+        const turned = Object.fromEntries(Object.entries(text).reverse()), icons = [{layout: icon, paint: {}}, {layout: icon, paint: {'icon-translate': [12, 9]}}];
+        const cases = {'a layer between the two': [a, z, b], 'along a line': [a, z, b].map(l => on(l, {...line, 'text-padding': l === z ? 3 : 2})), 'the lowest has a translate': [b, a], 'keys in another order': [a, on(b, turned)], icons, 'a layer under the two': [z, a, b]};
+        for (const [name, layers] of Object.entries(cases)) for (const pitch of [0, 60]) {
+            for (const lib of ['ml', mode]) {
+                await own.evaluate(async ([lib, layers, pitch, along]) => {
+                    const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                    if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:300px;height:300px'}));
+                    const m = new mod.Map({container: el, ...lib === 'ml' ? {} : {renderer: lib}, center: [30, 30], zoom: 4, pitch, attributionControl: false, fadeDuration: 0, pixelRatio: 1, style: {version: 8, glyphs: location.origin + '/test-glyphs-5654/{fontstack}/{range}.pbf',
+                        sources: {s: {type: 'geojson', data: along ? {type: 'LineString', coordinates: [[24, 28], [36, 32]]} : {type: 'Point', coordinates: [30, 30]}}},
+                        layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, ...layers.map((l, i) => ({id: 't' + i, type: 'symbol', source: 's', ...l}))]}});
+                    m.once('style.load', () => { m.addImage('blue', {width: 10, height: 10, data: new Uint8Array(400).map((_, i) => i % 4 > 1 ? 255 : 0)}); });
+                    await new Promise((r, no) => { m.once('idle', r); setTimeout(() => no(new Error(`no idle of ${lib} in 30 s`)), 30000); });
+                    const found = [];
+                    for (let y = 5; y < 300; y += 10) for (let x = 5; x < 300; x += 10) found.push(m.queryRenderedFeatures([x, y], {layers: layers.map((_, i) => 't' + i)}));
+                    (window.found ??= {})[lib] = (await Promise.all(found)).map(f => [...f].map(f => f.layer.id).sort().join());
+                    window.done = () => { m.remove(); el.remove(); };
+                }, [lib, layers, pitch, name === 'along a line']);
+                // (A screenshot can come before the frame that the map drew last is on the page: it is taken again until two are the same.)
+                let same = false;
+                for (let i = 0; i < 20 && !same; i++) {
+                    same = await own.evaluate(async ([lib, png]) => {
+                        const c = Object.assign(document.createElement('canvas'), {width: 300, height: 300}).getContext('2d', {willReadFrequently: true}), was = window[lib];
+                        c.drawImage(await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), 0, 0);
+                        const now = window[lib] = c.getImageData(0, 0, 300, 300).data;
+                        return !!was && now.some(v => v < 128) && now.every((v, i) => v === was[i]);
+                    }, [lib, (await own.screenshot()).toString('base64')]);
+                    if (!same) await own.waitForTimeout(100);
+                }
+                if (!same) throw new Error(`the page of ${lib} does not settle (${name}, pitch ${pitch})`);
+                await own.evaluate(() => window.done());
+            }
+            out[`${name}, pitch ${pitch}`] = await own.evaluate(mode => {
+                const ml = window.ml, ours = window[mode], found = window.found;
+                let off = 0, ink = 0;
+                for (let i = 0; i < ml.length; i += 4) { if (Math.min(ml[i], ml[i + 1], ml[i + 2]) < 128) ink++; if ([0, 1, 2].some(k => Math.abs(ml[i + k] - ours[i + k]) > 128)) off++; }
+                const r = {off, ink, found: found.ml.filter(f => f).length, other: found.ml.filter((f, i) => f !== found[mode][i]).length};
+                delete window.ml; delete window[mode];
+                return r;
+            }, mode);
+        }
+    } catch (e) { out.error = String(e.message).split('\n')[0]; } finally { await own.close(); }
+    check(`[${mode}] compat: symbol layers with the same layout are placed as one unit in the turn of the lowest of them, and a query finds them, as in MapLibre GL JS (#5654)`,
+        !out.error && Object.keys(out).length === 12 && Object.values(out).every(o => o.ink > 150 && o.off < o.ink * 0.05 && o.found > 5 && o.other <= 1), JSON.stringify(out));
 }
 
 /**
