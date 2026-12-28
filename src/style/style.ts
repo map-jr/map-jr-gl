@@ -345,6 +345,9 @@ export function compileLayer(l: LayerJSON): CompiledLayer | null {
     }
 }
 
+/** For `JSON.stringify`: the keys of each object in one order, so that two equal objects give the same text. */
+const sortKeys = (_: string, v: unknown) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort()) : v;
+
 function compileOne(l: LayerJSON): CompiledLayer | null {
     const spec = SPEC[l.type];
     if (!spec) return null;
@@ -376,7 +379,7 @@ function compileOne(l: LayerJSON): CompiledLayer | null {
     return {
         only: filterOnly(l.filter) ?? filterOnly(l.metadata?.['map-jr:and-filter']) ?? undefined,
         ssr: l.metadata?.[FIRST_VIEW_KEY],
-        group: l.type === 'symbol' ? JSON.stringify([l.source, l['source-layer'], l.minzoom, l.maxzoom, l.filter, l.layout]) : undefined,
+        group: l.type === 'symbol' ? JSON.stringify([l.source, l['source-layer'], l.minzoom, l.maxzoom, l.filter, l.layout, l.metadata?.['map-jr:and-filter']], sortKeys) : undefined,
         fixedSize: l.layout?.['icon-offset'] != null,
         relief, steps, ramp: ramp ?? (l.type === 'heatmap' ? colorRamp(l.paint?.['heatmap-color'] ?? HEATMAP_COLORS) : g ? colorRamp(g) : undefined),
         id: l.id, type: l.type, source: l.source, sourceLayer: l['source-layer'], camera, cameraGeometry,
