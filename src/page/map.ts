@@ -1043,7 +1043,7 @@ export class Map {
             if (typeof sheet !== 'string') continue;
             const url = new URL(sheet, this.styleBase).href + dense;
             for (const [ext, kind] of [['.json', 'SpriteJSON'], ['.png', 'SpriteImage']]) {
-                const answer = this.fetchAs(kind)(url + ext);
+                const answer = this.fetchAs(kind, this.gone.signal)(url + ext);
                 answer.catch(() => {}); // (the engine reports a failure when it takes the answer)
                 files.set(url + ext, answer);
             }
@@ -1473,8 +1473,10 @@ export class Map {
     }
     /** The controllers of the protocol requests that run: `remove()` aborts them. */
     private protocolAborts = new Set<AbortController>();
-    /** A `fetch` for requests that this thread makes itself (the style, its sources, GeoJSON data), with the timeout of `withTimeout`. */
-    protected fetchAs = (kind: string) => withTimeout(fetchWith(() => ({transform: !!this.transformRequest, protocols: [...protocols.keys()]}), (url, k, signal) => this.answer(url, k, signal), kind));
+    /** `remove()` aborts it, and the requests of the map for its style, its sources and its sprite end (#5742). */
+    private gone = new AbortController();
+    /** A `fetch` for requests that this thread makes itself (the style, its sources, GeoJSON data), with the timeout of `withTimeout`. The signal `gone` ends them with the map: a request whose promise the page has, as that of `loadImage`, goes on. */
+    protected fetchAs = (kind: string, gone?: AbortSignal) => withTimeout(fetchWith(() => ({transform: !!this.transformRequest, protocols: [...protocols.keys()]}), (url, k, signal) => this.answer(url, k, signal), kind), undefined, gone);
     /** (For the control `styles()`, which loads the styles of its pictures as the map loads its style.) @internal */
     _fetch = (kind: string) => this.fetchAs(kind);
     protected layerListeners: {type: string; layers: string[]; fn: Listener}[] = [];
@@ -2218,7 +2220,7 @@ export class Map {
     }
     /** The style resolved for the engine. A projection of `addProjection` comes first: its code loads on demand (projection-stubs.ts). */
     private resolveNow(partial?: Parameters<typeof resolveStyle>[3]) {
-        const resolve = () => resolveStyle(this.rawStyle, this.fetchAs('Source'), this.styleBase, partial, this.sourceFailed, this.geojsonBuffer(), this.sparse()), wait = projectionWait(this.projectionType);
+        const resolve = () => resolveStyle(this.rawStyle, this.fetchAs('Source'), this.styleBase, partial, this.sourceFailed, this.geojsonBuffer(), this.sparse(), undefined, this.gone.signal), wait = projectionWait(this.projectionType);
         return wait ? wait.then(resolve) : resolve();
     }
     /**
@@ -2465,7 +2467,7 @@ export class Map {
     /** @internal Replaces the `sky`, `light`, `transition` or `sprite` of the style, or removes it with `null` or `undefined`: the fields of the description of the same names (#4136). */
     setStyleRoot(key: 'sky' | 'light' | 'transition' | 'sprite', value: unknown) { return this.editStyle(s => { if (value == null) delete s[key]; else s[key] = value; }); }
     /** A source or a style that cannot be used: the map reports it, and draws the rest of the style or keeps its style. */
-    private sourceFailed = (error: unknown) => { const sourceId = (error as {sourceId?: string})?.sourceId; this.fire('error', {error, ...sourceId && {sourceId}}); };
+    private sourceFailed = (error: unknown) => { if (this.removed) return; const sourceId = (error as {sourceId?: string})?.sourceId; this.fire('error', {error, ...sourceId && {sourceId}}); };
     /**
      * The JSON of a style: a copy of an object, or the answer of a URL. A style comes from another party: one without a
      * list of layers is an error here, before the map and the engine read the layers (#539).
@@ -2485,7 +2487,7 @@ export class Map {
     }
     private async loadStyle(style: unknown, signal?: AbortSignal) {
         if (typeof style !== 'string') return this.ownStyle(style);
-        const res = await this.fetchAs('Style')(style, {signal});
+        const res = await this.fetchAs('Style', this.gone.signal)(style, {signal});
         // E63: The map reads the style from the URL that the option `style` (or `setStyle()`) gives, and the server answered with a
         // status that is not 2xx. The error has the fields `status` and `url`. A request that gets no answer at all (for example
         // a timeout, which is E415) has another code.
@@ -2613,9 +2615,9 @@ export class Map {
     private sourceLoading(id: string) {
         for (const type of ['sourcedataloading', 'dataloading']) this.fire(type, {dataType: 'source', sourceId: id, isSourceLoaded: false, source: this.rawStyle.sources[id]});
     }
-    /** The GeoJSON of a URL. */
+    /** The GeoJSON of a URL. (Without a signal, the page waits for the answer: `getData`.) */
     private async geoJSONOf(url: string, signal?: AbortSignal) {
-        const res = await this.fetchAs('Source')(url, {signal});
+        const res = await this.fetchAs('Source', signal && this.gone.signal)(url, {signal});
         if (!res.ok) throw httpError('GeoJSON', url, res.status);
         return readJSON(res, MAX_GEOJSON_BYTES, 'GeoJSON', url);
     }
@@ -3949,7 +3951,7 @@ export class Map {
     remove() {
         this.removed = true;
         this.styleTurn++; // (no answer for a style counts from now on)
-        this.firstRequest?.abort();
+        this.gone.abort();
         this.uncover();
         for (const ac of this.protocolAborts) ac.abort();
         this.fire('remove');

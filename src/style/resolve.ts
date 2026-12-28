@@ -171,7 +171,7 @@ const noMissing = new WeakSet<object>();
  * The network data of the sources of the maps of the page, by source object, for as long as that object lives (a
  * WeakMap). A render of the server passes a map of its own to `resolveStyle`, so that its limits hold (#3219).
  */
-export type Fetched = WeakMap<object, {url: string; p: Promise<any>; v?: any; err?: any; told?: WeakSet<object>; late?: () => void}>;
+export type Fetched = WeakMap<object, {url: string; p: Promise<any>; v?: any; err?: any; told?: WeakSet<object>; late?: () => void; ac?: AbortController; maps?: Set<AbortSignal>}>;
 const fetched: Fetched = new WeakMap();
 /** Puts data that the map fetched itself (`setData` with a URL) in the place of the kept result of a source. */
 export function keep(raw: object, url: string, v: unknown) { fetched.set(raw, {url, p: Promise.resolve(v), v}); }
@@ -182,14 +182,22 @@ export interface Partial { late(): void; fail(error: unknown): void }
 const SKIP = Symbol();
 /**
  * The network data of a source, fetched one time for the source object and its URL. A change of the style then
- * resolves without a request. With `partial`, a source that is still on its way gives SKIP.
+ * resolves without a request. With `partial`, a source that is still on its way gives SKIP. Maps with the same source
+ * object share its request: it ends when `gone` of each map that waits for it has aborted, and a later map asks again (#5742).
  */
-function once(fetched: Fetched, raw: object, url: string, load: () => Promise<any>, partial?: Partial, fail?: (error: unknown) => void): any {
+function once(fetched: Fetched, raw: object, url: string, load: (signal: AbortSignal) => Promise<any>, partial?: Partial, fail?: (error: unknown) => void, gone?: AbortSignal): any {
     let m = fetched.get(raw);
     if (m?.url !== url) {
-        const made: NonNullable<typeof m> = m = {url, p: load()};
+        const ac = new AbortController(), made: NonNullable<typeof m> = m = {url, p: load(ac.signal), ac, maps: new Set()};
         fetched.set(raw, m);
         m.p.then(v => { made.v = v; made.late?.(); }, e => { made.err = e ?? 1; made.late?.(); });
+    }
+    const {ac, maps, p} = m;
+    if (gone && maps && m.v === undefined && !m.err && !maps.has(gone)) {
+        const end = () => { maps.delete(gone); if (!maps.size) { if (fetched.get(raw)?.ac === ac) fetched.delete(raw); ac!.abort(); } }, off = () => gone.removeEventListener('abort', end);
+        maps.add(gone);
+        if (gone.aborted) end(); else gone.addEventListener('abort', end);
+        p.then(off, off); // (the map does not hold data that a later style no longer has)
     }
     // A failed request is not made again for the same source object, and each map hears of it one time, as in MapLibre
     // GL JS (#809). A new source object (a new style) makes a new request. Without `fail`, the whole style fails, and
@@ -205,7 +213,7 @@ function once(fetched: Fetched, raw: object, url: string, load: () => Promise<an
  * With `fail`, a source that cannot be used (its request failed, or it has no tiles) is reported to that function and
  * left out: the other sources and their layers are drawn. Without it, such a source makes the whole style fail.
  */
-export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) => fetch(...a), base?: string, partial?: Partial, fail = partial?.fail, geojsonBuffer?: number, sparse = true, cache = fetched): Promise<ResolvedStyle> {
+export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) => fetch(...a), base?: string, partial?: Partial, fail = partial?.fail, geojsonBuffer?: number, sparse = true, cache = fetched, gone?: AbortSignal): Promise<ResolvedStyle> {
     const bad = (error: unknown): typeof SKIP => { if (!fail) throw error; fail(error); return SKIP; };
     // A source that cannot be used: each map (its `fail`) hears of it one time for the source object.
     const badOnce = (raw: object, error: () => Error) => {
@@ -217,9 +225,9 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
     };
     // (With `partial` or `fail`, `once` reports a failure itself, one time for each map.)
     // (A failure names its source in `sourceId`: the map gives it to the `error` event, as MapLibre GL JS does.)
-    const get = (raw: object, url: string, load: () => Promise<any>, sourceId: string) => {
-        const named = () => load().catch(e => { throw e instanceof Error ? Object.assign(e, {sourceId}) : e; });
-        return partial || fail ? once(cache, raw, url, named, partial, fail) : once(cache, raw, url, named);
+    const get = (raw: object, url: string, load: (fetchFn: typeof fetch) => Promise<any>, sourceId: string) => {
+        const named = (signal: AbortSignal) => load((u, init) => fetchFn(u, {...init, signal})).catch(e => { throw e instanceof Error ? Object.assign(e, {sourceId}) : e; });
+        return partial || fail ? once(cache, raw, url, named, partial, fail, gone) : once(cache, raw, url, named);
     };
     if (typeof style === 'string') {
         const url = absolute(style, base);
@@ -245,7 +253,7 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
             let data = raw.data;
             if (typeof data === 'string') {
                 const url = absolute(data, from);
-                data = await get(raw, url, async () => {
+                data = await get(raw, url, async fetchFn => {
                     const res = await fetchFn(url);
                     if (!res.ok) throw httpError('GeoJSON', url, res.status);
                     return readJSON(res, MAX_GEOJSON_BYTES, 'GeoJSON', url);
@@ -276,12 +284,12 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
         if (typeof src.url === 'string' && isPmtiles(src.url)) {
             // A PMTiles archive: its header supplies the zoom range, and tiles are addressed inside the archive.
             const at = src.url.startsWith(PM_PREFIX) ? src.url.slice(PM_PREFIX.length) : src.url, file = from ? new URL(at, from).href : at;
-            const info = await get(raw, file, async () => (await import('../tiles/pmtiles-info.ts')).archive(file, fetchFn).info(), name);
+            const info = await get(raw, file, async fetchFn => (await import('../tiles/pmtiles-info.ts')).archive(file, fetchFn).info(), name);
             if (info === SKIP) return;
             src = {minzoom: info.minzoom, maxzoom: info.maxzoom, ...info.bounds && {bounds: info.bounds}, attribution: info.attribution, ...raw, tiles: [`${PM_PREFIX}${file}/{z}/{x}/{y}`], head: info.head && {url: file, bytes: info.head}};
         } else if (!src.tiles && src.url) {
             const url = absolute(src.url, from);
-            const json = await get(raw, url, async () => {
+            const json = await get(raw, url, async fetchFn => {
                 const res = await fetchFn(url);
                 if (!res.ok) throw httpError('source', url, res.status);
                 const j = await readJSON(res, MAX_JSON_BYTES, 'source', url);

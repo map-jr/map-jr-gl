@@ -82,6 +82,7 @@ export default async function terrain({page, mode}) {
         const v = new RegExp('/tiles/0/0/0\\.pbf\\?v' + tag + '$'), u = new RegExp('/tiles/0/0/0\\.pbf\\?u' + tag + '$'), never = new RegExp('/never/' + tag + '/');
         const later = async route => { await held; route.continue().catch(() => {}); }, laterU = async route => { await heldU; route.continue().catch(() => {}); }, none = () => {};
         await page.route(v, later); await page.route(u, laterU); await page.route(never, none);
+        const ended = page.waitForEvent('requestfailed', {predicate: r => never.test(r.url()), timeout: 40000}).catch(() => {});
         const run = page.evaluate(async ([mode, tag]) => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:100'}));
@@ -125,6 +126,8 @@ export default async function terrain({page, mode}) {
         releaseU(); await new Promise(r => setTimeout(r, 150)); release();
         const result = await run.catch(e => String(e)), frames = result?.frames ?? result;
         await page.evaluate(() => { window.go4300 = false; });
+        // (The removal of the map ends the request that has no answer, #5742. Without a route it would go to the server.)
+        await Promise.race([ended, new Promise(r => setTimeout(r, 5000))]);
         await page.unroute(v, later); await page.unroute(u, laterU); await page.unroute(never, none);
         const bad = Array.isArray(frames) ? frames.filter(([water, text]) => text > 20 && water < 50).length : -1, last = Array.isArray(frames) ? frames.at(-1) : frames;
         check(`[${mode}] 3D terrain: the labels of a vector tile that arrives show in the same frame as its fills, also while the picture of the ground tile waits for more data (#4300)`,
