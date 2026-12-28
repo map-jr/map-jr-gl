@@ -107,8 +107,8 @@ test('a query finds icons with an anchor or an offset from the data, on a map wi
     const cases: [string, object, Parameters<typeof make>[2], number[], number, object?, object?][] = [
         ['anchor', {'icon-anchor': ['get', 'v']}, {pitch: 0}, [400, 300], 64, {v: 'bottom-right'}],
         ['offset', {'icon-offset': ['get', 'v']}, {pitch: 0}, [400, 300], 32, {v: [150, 0]}, {name: 'a', size: 1, size1: 1, padding: [2, 2, 2, 2], offset: [150, 0]}],
-        ['roll', {'icon-offset': [60, 0]}, {pitch: 70, roll: 90}, [700, 300], 8],
-        ['roll back', {'icon-offset': [60, 0]}, {pitch: 70, roll: -90}, [100, 300], 8],
+        ['roll', {'icon-offset': [30, 0]}, {pitch: 85, roll: 90}, [780, 300], 8],
+        ['roll back', {'icon-offset': [-30, 0]}, {pitch: 85, roll: -90}, [20, 300], 8],
         ['a move on the globe', {}, {pitch: 0, kind: 'globe', zoom: 2, center: [0, 75], paint: {'icon-translate': [60, 0]}}, [400, 590], 8],
         ['terrain', {}, {pitch: 60, kind: 'ridge', zoom: 13}, [400, 500], 64],
         ['terrain without pitch, icons on the ground', {'text-pitch-alignment': 'map', 'icon-offset': [20, 0]}, {pitch: 0, kind: 'ridge', zoom: 14}, [400, 300], 8],
