@@ -113,6 +113,7 @@ test('request timeout: each request of the map that never answers fails after 30
     const fetched = globalThis.fetch, asked: string[] = [];
     globalThis.fetch = neverFetch(asked);
     t.mock.timers.enable({apis: ['setTimeout']});
+    (globalThis as any).requestAnimationFrame = () => 0; // (Node has none: before `load`, the map counts the frames of the page from the first new data.)
     try {
         // The map is taken from its constructor once its members are set, before it measures the page (Node has none).
         let map: any;
@@ -139,7 +140,7 @@ test('request timeout: each request of the map that never answers fails after 30
         await settle();
         const all = failures.join('\n');
         for (const url of urls) assert.match(all, timedOut(url), `the request to ${url} has no timeout:\n${all}`);
-    } finally { globalThis.fetch = fetched; }
+    } finally { globalThis.fetch = fetched; delete (globalThis as any).requestAnimationFrame; }
 });
 
 test('request timeout: the timer is cleared when the request settles (#415)', async () => {
