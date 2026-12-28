@@ -683,11 +683,13 @@ export class Map {
     /** The first style is on its way (see `start`). */
     private starting = false;
     private firstChange?: StyleChange;
+    /** Ends the request for the first style, when `setStyle` replaces that style or the map is removed (#5679). */
+    private firstRequest?: AbortController;
     private async start() {
         const o = this.options;
         this.endImageWait(); // (of the engine before, when this is a restart)
         if (!o.style) return; // the style comes later, with setStyle
-        // (`setStyle` during this request gives another style: that one is fetched, and this answer is not used.)
+        // (`setStyle` during this request ends it and gives another style, which loads at once.)
         // The workers start now, at the same time as the request for the style: each is a download of its own.
         // Tile workers come from a pool shared by all maps. If workers cannot be started at all (the file is missing,
         // or a security policy forbids them), everything still works on this thread, just less smoothly.
@@ -723,7 +725,7 @@ export class Map {
         this.starting = true;
         do {
             turn = this.styleTurn;
-            try { raw = await this.loadStyle(o.style); } catch (error) { if (turn === this.styleTurn) { this.starting = false; this.styleFailed = true; giveBack(); throw error; } }
+            try { raw = await this.loadStyle(o.style, (this.firstRequest = new AbortController()).signal); } catch (error) { if (turn === this.styleTurn) { this.starting = false; this.styleFailed = true; giveBack(); throw error; } }
         } while (turn !== this.styleTurn && !this.removed);
         this.starting = false;
         // (The map can be removed during each `await` of this method. What this start acquired is then given back.)
@@ -2481,9 +2483,9 @@ export class Map {
         if (!Array.isArray(made?.layers)) throw new Error('[map-jr-gl] E539 The style has no list "layers". Give a style object with "version", "sources" and "layers", or its URL.');
         return made;
     }
-    private async loadStyle(style: unknown) {
+    private async loadStyle(style: unknown, signal?: AbortSignal) {
         if (typeof style !== 'string') return this.ownStyle(style);
-        const res = await this.fetchAs('Style')(style);
+        const res = await this.fetchAs('Style')(style, {signal});
         // E63: The map reads the style from the URL that the option `style` (or `setStyle()`) gives, and the server answered with a
         // status that is not 2xx. The error has the fields `status` and `url`. A request that gets no answer at all (for example
         // a timeout, which is E415) has another code.
@@ -2508,7 +2510,7 @@ export class Map {
         const turn = ++this.styleTurn;
         this.styleFailed = false;
         // Before the first style has come, the new style takes its place.
-        if (!this.rawStyle) { this.options.style = style; this.firstChange = options?.transformStyle; return this.starting ? undefined : this.start().catch(this.sourceFailed); }
+        if (!this.rawStyle) { this.options.style = style; this.firstChange = options?.transformStyle; this.firstRequest?.abort(); return this.starting ? undefined : this.start().catch(this.sourceFailed); }
         // (A style that cannot be loaded is an `error` event, as a failure of the first style is. The map keeps its style.)
         let next: any;
         this.styleLoading = true;
@@ -3946,6 +3948,8 @@ export class Map {
 
     remove() {
         this.removed = true;
+        this.styleTurn++; // (no answer for a style counts from now on)
+        this.firstRequest?.abort();
         this.uncover();
         for (const ac of this.protocolAborts) ac.abort();
         this.fire('remove');
