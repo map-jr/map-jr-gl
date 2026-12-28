@@ -1072,7 +1072,7 @@ function frameOf(S: IconInput, angle: number): number[] {
 function turnTo(S: IconInput, ang: number, ga: number, fit: string, ix: number, iy: number, iw: number, ih: number, iflat: boolean) {
     const tr = S.tr, it = S.it, l = S.l, ax = S.ax, ay = S.ay, move = S.move;
     let bx = ix, by = iy, bw = iw, bh = ih, iframe: number[] | undefined, merc: number[] | undefined;
-    if (fit === 'none') {
+    if (fit === 'none' || iflat) {
         // As in MapLibre GL JS, `icon-offset` and the shift of `icon-anchor` belong to the picture: they turn
         // with it (`icon-rotate`, the line, the map) and, on the ground, go through the ground with it.
         // (`icon-translate` is already on the screen.)
@@ -1419,7 +1419,7 @@ export function* placing(
                     if (!twin && !line && seen.near(l.text, ax, ay, 1, itemNo)) continue;
                 }
                 const key = labelKey(L.id, l, it.id, false);
-                const ic = meta && l.icon, iflat = (!!tr.pitch || tr.globeness > 0) && !!ic && ic.flat && ic.fit === 'none';
+                const ic = meta && l.icon, iflat = (!!tr.pitch || tr.globeness > 0) && !!ic && ic.flat;
                 // As in MapLibre GL JS (`translated_a_pos` in its symbolIcon shader, `placeCollisionBox`), an icon that
                 // `icon-translate` moves on a tilted map takes the perspective at its translated anchor `iq` (at the
                 // distance `idep`): its size, its box and, on the ground, its frame (#4545). `ip` is its perspective ratio, and
@@ -1517,7 +1517,11 @@ export function* placing(
                     // center of the text from the anchor without it, at the size of the icon.
                     const fx = textBox ? (tx - ax - m[0]) * fk : 0, fy = textBox ? (ty - ay - m[1]) * fk : 0;
                     if (fit === 'none' && L.fixedSize && !bare) S.isize /= ip;
-                    const up = fit !== 'none' && shaped === vshaped, spot = fitAt(S, fit, pinned ? ax : ax + fx, pinned ? ay : ay + fy, up, w * fk, h * fk), {gx, gy} = spot;
+                    const up = fit !== 'none' && shaped === vshaped, onGround = iflat && fit !== 'none' && !anchors.length;
+                    // PROTOTYPE #5618: the text of a fitted icon on the ground, in pixels of the ground.
+                    const tw = flat && !bent ? fw : w, th = flat && !bent ? fh : h, gg = flat && !bent ? igk / tgk : igk / persp;
+                    const px = textBox ? l.offset[0] * size + away(l.anchor, tw, 0, false) : 0, py = textBox ? l.offset[1] * size + away(l.anchor, th, 0, true) : 0;
+                    const spot = onGround ? fitAt(S, fit, ax + px * gg, ay + py * gg, up, tw * gg, th * gg) : fitAt(S, fit, pinned ? ax : ax + fx, pinned ? ay : ay + fy, up, w * fk, h * fk), {gx, gy} = spot;
                     // (`ix`, `iy`, `iw` and `ih` are those of the collision box: the drawn ones grown about the anchor, or an icon around the
                     // text of the box. See `K`.)
                     const P = fit !== 'none' ? K : L.p.iconSize.dd ? sz ? ic.size1 / sz : 1 : igrown, X = ax + move[0], Y = ay + move[1];
