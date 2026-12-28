@@ -26,6 +26,9 @@ importers:
       '@arethetypeswrong/cli':
         specifier: ^0.18.5
         version: 0.18.5
+      '@fontsource-variable/open-sans':
+        specifier: 5.3.1
+        version: 5.3.1
       '@maplibre/mlt':
         specifier: 1.3.0
         version: 1.3.0(patch_hash=2d0cbb1599110bd9b8d921fb65f8c8886dafa33cfc0d73fddc38180afc32aa35)
@@ -335,6 +338,9 @@ packages:
     engines: {node: '>=18'}
     cpu: [x64]
     os: [win32]
+
+  '@fontsource-variable/open-sans@5.3.1':
+    resolution: {integrity: sha512-RUh85+SXmZSgMMB6oNyjmGtJPPaaYOlgvgMGtty+W8XDvJ/Pq9b5Pdt2sdEkEP65kkRiaIFS/P49hHs4TQgj8w==}
 
   '@img/colour@1.1.0':
     resolution: {integrity: sha512-Td76q7j57o/tLVdgS746cYARfSyxk8iEfRxewL9h4OMzYhbW4TAcppl0mT4eyqXddh6L/jwoM75mo7ixa/pCeQ==}
@@ -1780,6 +1786,8 @@ snapshots:
 
   '@esbuild/win32-x64@0.28.2':
     optional: true
+
+  '@fontsource-variable/open-sans@5.3.1': {}
 
   '@img/colour@1.1.0': {}
 
