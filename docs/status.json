@@ -7,17 +7,17 @@
   "sizes": [
     {
       "file": "Page script and worker file of `@map-jr/map-jr-gl`",
-      "bytes": 197834,
+      "bytes": 198088,
       "maplibreBytes": 427650
     },
     {
       "file": "Page script and worker file of `@map-jr/map-jr-gl/maplibre-compat`",
-      "bytes": 212168,
+      "bytes": 212349,
       "maplibreBytes": 427650
     },
     {
       "file": "Server renderer",
-      "bytes": 171690,
+      "bytes": 171693,
       "maplibreBytes": null
     }
   ],

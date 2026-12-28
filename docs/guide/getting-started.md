@@ -238,11 +238,11 @@ A page without a build step can load the library from a URL.
 <meta charset="utf-8" />
 <link
   rel="modulepreload"
-  href="https://unpkg.com/@map-jr/map-jr-gl@0.18.2/dist/map-jr-gl-host-DDwb-AdB.js"
+  href="https://unpkg.com/@map-jr/map-jr-gl@0.18.2/dist/map-jr-gl-host-CO3KUgK2.js"
 />
 <link
   rel="modulepreload"
-  href="https://unpkg.com/@map-jr/map-jr-gl@0.18.2/dist/map-jr-gl-map-qHVbbMbh.js"
+  href="https://unpkg.com/@map-jr/map-jr-gl@0.18.2/dist/map-jr-gl-map-DaD-GVmM.js"
 />
 <div id="map" style="height: 400px"></div>
 <script type="module">

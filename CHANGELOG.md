@@ -49,8 +49,9 @@ line with `line-gradient` also change.
   the place that they have in MapLibre GL JS, and they stay there while the map tilts or turns ([#5667], [#5675]).
   `text-translate` no longer moves an icon that `icon-text-fit` fits to a text with a fixed anchor ([#5637]).
 - Both entries, lines: the dashes of a line with `line-gradient` have the size that `line-dasharray` asks for, as those of
-  other lines do. Before, their size depended on the zoom and on the length of the line, as in MapLibre GL JS. If you
-  chose the values of `line-dasharray` to correct for this, set them again, in line widths ([#5650]).
+  other lines do. Before, their size depended on the zoom and on the length of the line. This differs from MapLibre GL JS,
+  where the size still depends on them. If you chose the values of `line-dasharray` to correct for this, set them again,
+  in line widths ([#5650]).
 - Both entries, contour lines: past the deepest zoom of the elevation data, the lines are smooth curves, where they had
   corners and zigzags. A sharp peak or ridge is a little lower in them ([#5658]).
 - Both entries, waiting for tiles: a map with 3D terrain that waits for elevation tiles, and a move that waits for its
@@ -73,7 +74,7 @@ line with `line-gradient` also change.
   main thread, it takes 38 ms, where it took 48 before these changes ([#5668], [#5669], [#5672]).
 - Both entries, memory: the workers of a map at rest free their decoded tiles after 10 s. In one test, four workers
   have 19 MB after a tour of 8 views, where they had 42 ([#5670]).
-- Both entries, size: a map downloads about 5 KB less, and almost 6 KB less with
+- Both entries, size: a map downloads about 5 KB less, and about 5.5 KB less with
   `@map-jr/map-jr-gl/maplibre-compat`. Some features load a small file at their first use, such as the cluster methods and
   the button of `GeolocateControl`. If you host the files yourself, copy the whole `dist` folder ([#5621]).
 

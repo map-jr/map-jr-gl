@@ -65,9 +65,8 @@ add it.
 
 ## Result of 2026-12-28
 
-The scan ran for the release 0.18.2 on `main` at the commit `2407d718` with #5722 (`25d5c84a`) merged into it, with
-49,269 lines of TypeScript in `src/` and 78,913 lines in the source of MapLibre GL JS 6.23.1 (test files and `.d.ts`
-files left out). The other projects are those of 2026-12-27, each still at the latest version, so the table does not
+The scan ran for the release 0.18.2 on the source of `main` at the commit `6396e4c2`, with 49,269 lines of
+TypeScript in `src/` and 78,913 lines in the source of MapLibre GL JS 6.23.1 (test files and `.d.ts` files left out). The other projects are those of 2026-12-27, each still at the latest version, so the table does not
 change. The draft maplibre/maplibre-gl-js#9213 was not compared. The same scan of `v0.18.1` was compared with this one.
 
 - **jscpd** (25 tokens) found 12 clones between `src/` and the other projects. They are those of `v0.18.1` with the same
