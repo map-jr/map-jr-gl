@@ -1661,19 +1661,27 @@ export function* placing(
     return out;
 }
 
+/** See `lineCircles`: the radius of default `text-padding` is 2, and text of 5 pixels without padding has 3. */
+const MIN_PITCH_RADIUS = 3, MAX_CIRCLES = 256;
 /**
  * As in MapLibre GL JS (`placeCollisionCircles`), text along a line takes space as circles of the height of the text and
  * `text-padding` (the radius `r`), on a path (`mids`, x and y pairs: the center of the first glyph, the points of the line
  * under the text, and the center of the last glyph), inset by a quarter of the radius at each end, with their centers 2.5
  * radii apart. Each circle is its box and its radius. `len` is the count of numbers of `mids` that make the path, and
  * `along` a list that this may write into.
+ *
+ * The count of the circles has a bound, because `r` and the path can have the sizes of two zoom levels (see `K` in
+ * `placing`): text whose size is 0 at the next level has a path of its full width and a radius of `text-padding`, which can
+ * be 0. MapLibre GL JS lays out both at one size, so its count does not depend on the size. Here circles are never closer
+ * than those of the radius `MIN_PITCH_RADIUS`, which keeps their radius, and a label has at most `MAX_CIRCLES`: a label
+ * reaches that only when it is some 300 times as wide as it is tall (some 600 characters).
  */
 export function lineCircles(mids: readonly number[], r: number, len = mids.length, along: number[] = []): Circle[] {
     const boxes: Circle[] = [], m = len / 2;
     along[0] = 0;
     for (let i = 1; i < m; i++) along[i] = along[i - 1] + Math.hypot(mids[i * 2] - mids[i * 2 - 2], mids[i * 2 + 1] - mids[i * 2 - 1]);
     const length = along[m - 1], inset = Math.min(r / 4, length / 2), padded = length - inset * 2;
-    const count = length <= r / 2 ? 1 : Math.ceil(padded / (r * 2.5)) + 1;
+    const count = length <= r / 2 ? 1 : Math.min(MAX_CIRCLES, Math.ceil(padded / (Math.max(r, MIN_PITCH_RADIUS) * 2.5)) + 1);
     for (let i = 0, j = 1; i < count; i++) {
         const d = inset + padded * i / Math.max(count - 1, 1);
         while (j < m - 1 && along[j] < d) j++;

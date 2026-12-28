@@ -166,6 +166,7 @@ export default async function labelQueries({page, mode, workerCan}) {
     // canvas in the event: it must show the new picture. A source is not loaded directly after its data changed.
     await overzoomedVector(mode);
     await polygonLabels(mode);
+    await circlesOfNoSize(mode);
     await symbolOffsets(mode);
     await symbolUnits(mode);
     await emptyText(mode);
@@ -1704,6 +1705,34 @@ async function emptyText(mode) {
     } catch (e) { out.error = String(e.message).split('\n')[0]; } finally { await own.close(); }
     check(`[${mode}] compat: a label with a text-size of 0 is placed by the box of its text-padding, and icon-optional keeps it without its icon, as in MapLibre GL JS (#5716)`,
         !out.error && Object.keys(out).length === 10 && Object.values(out).every(o => o.ml === o.want && o.ours === o.want && o.ink > 300 && o.off < o.ink * 0.05), JSON.stringify(out));
+}
+
+/**
+ * A size that is 0 at the next zoom level, along a line without `text-padding`, gives circles of no size on a path of the width of the
+ * text: their count has a bound, so the tab does not run out of memory (#5716). (On a page of its own for each case, which a crash ends.)
+ */
+async function circlesOfNoSize(mode) {
+    const zoom = ['zoom'], fall = from => ['interpolate', ['linear'], zoom, 5, from, 6, 0];
+    const cases = {interpolate: [fall(12)], 'from the data': [fall(['get', 's'])], step: [['step', zoom, 12, 6, 0]], 'legacy stops': [{stops: [[5, 12], [6, 0]]}], 'on a tilted globe': [fall(12), true]}, out = {};
+    for (const [name, [size, globe]] of Object.entries(cases)) {
+        const own = await browser.newPage({viewport: {width: 400, height: 300}});
+        let timer;
+        try {
+            await own.route(/\/blank-5716$/, route => route.fulfill({status: 200, contentType: 'text/html', body: '<!doctype html><body style="margin:0"></body>'}));
+            await own.goto(`${origin}/blank-5716`);
+            out[name] = await Promise.race([own.evaluate(async ([renderer, size, globe]) => {
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:400px;height:300px'}));
+                const m = new mod.Map({container: el, renderer, center: [5, 0], zoom: 5.5, pitch: globe ? 45 : 0, attributionControl: false, fadeDuration: 0, style: {version: 8, ...globe && {projection: {type: 'globe'}},
+                    sources: {s: {type: 'geojson', data: {type: 'Feature', properties: {s: 12}, geometry: {type: 'LineString', coordinates: [[1, 0], [9, 0]]}}}},
+                    layers: [{id: 't', type: 'symbol', source: 's', layout: {'symbol-placement': 'line-center', 'text-field': 'A long road name', 'text-size': size, 'text-padding': 0}}]}});
+                await new Promise(r => m.once('idle', r));
+                return (await m.queryRenderedFeatures({layers: ['t']})).length;
+            }, [mode, size, !!globe]), new Promise((_, no) => { timer = setTimeout(() => no(new Error('no idle in 30 s')), 30000); })]);
+        } catch (e) { out[name] = String(e.message).split('\n')[0]; } finally { clearTimeout(timer); await own.close(); }
+    }
+    check(`[${mode}] compat: a label along a line whose size is 0 at the next zoom level shows without text-padding, and the page lives (#5716)`,
+        Object.values(out).every(found => found === 1), JSON.stringify(out));
 }
 
 /**

@@ -5,7 +5,7 @@ import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 import {compileLayer} from '../../src/style/style.ts';
 import {buildTile} from '../../src/tiles/tile.ts';
 import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
-import {CollisionGrid, placeLabels, renderItems} from '../../src/labels/placement.ts';
+import {CollisionGrid, lineCircles, placeLabels, renderItems} from '../../src/labels/placement.ts';
 import {EstimateShaper} from '../../src/labels/text.ts';
 
 const z = 14, n = 2 ** z, tx = n / 2, ty = n / 2, id = {z, x: tx, y: ty, w: 0, key: `${z}/${tx}/${ty}`};
@@ -58,4 +58,45 @@ test('along a line, the circles have the size at the next level too, also on a t
 
 test('an image in text of size 0 is no text', () => {
     assert.equal(shown({'text-field': ['format', ['image', 'a'], {}], 'text-size': 0}, 100).list, 'one:icon two:icon');
+});
+
+/** Runs `run`, and fails it once it has made more than 10,000 circles, in place of a run out of memory. */
+function limited<T>(run: () => T): T {
+    const push = Array.prototype.push;
+    let made = 0;
+    Array.prototype.push = function (this: unknown[], ...items: unknown[]) {
+        if (Array.isArray(items[0]) && items[0].length === 5 && ++made > 10000) throw new Error('more than 10,000 circles');
+        return push.apply(this, items);
+    };
+    try { return run(); } finally { Array.prototype.push = push; }
+}
+
+const toNothing = (from: unknown) => ['interpolate', ['linear'], ['zoom'], 14, from, 15, 0];
+for (const [name, layout] of Object.entries({
+    'a step to 0, padding 0': {'text-size': ['step', ['zoom'], 12, 15, 0], 'text-padding': 0},
+    'a size that shrinks to 0, padding 0': {'text-size': toNothing(12), 'text-padding': 0},
+    'legacy stops to 0, padding 0': {'text-size': {stops: [[14, 12], [15, 0]]}, 'text-padding': 0},
+    'a size from the data that shrinks to 0': {'text-size': toNothing(['get', 'big']), 'text-padding': 0},
+    'a size from the data near 0 at the next level': {'text-size': ['interpolate', ['linear'], ['zoom'], 14, ['get', 'big'], 15, 1e-6], 'text-padding': 0},
+    'a size from the data near 0': {'text-size': ['+', ['get', 'zero'], 1e-6], 'text-padding': 0},
+    'a tiny padding': {'text-size': toNothing(12), 'text-padding': 1e-6},
+    'a negative padding': {'text-size': toNothing(12), 'text-padding': -1},
+    'a line height of 0': {'text-size': 12, 'text-line-height': 0, 'text-padding': 0},
+})) for (const pitch of [0, 60]) test(`along a line, ${name}, pitch ${pitch}: a short label has a few circles`, () => {
+    const {placed} = limited(() => shown({'symbol-placement': 'line-center', 'icon-image': '', ...layout}, 200, pitch));
+    assert.ok(placed.length > 0);
+    for (const p of placed) assert.ok(p.boxes!.length <= 8, `${p.boxes!.length} circles`);
+});
+
+test('a path of any length has at most 256 circles, from its start to its end', () => {
+    for (const r of [0, 1e-10, 0.1, 8]) {
+        const boxes = limited(() => lineCircles([0, 0, 1e7, 0], r));
+        assert.equal(boxes.length, 256, `radius ${r}`);
+        assert.ok(boxes[0][0] <= r && boxes.at(-1)![2] >= 1e7 - r, `radius ${r}`);
+    }
+});
+
+test('the circles of a usual label are 2.5 radii apart', () => {
+    const boxes = lineCircles([0, 0, 200, 0], 8);
+    assert.equal(boxes.length, Math.ceil(196 / 20) + 1);
 });
