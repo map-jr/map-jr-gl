@@ -124,8 +124,8 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
     const radii = new Map<string, number>(), shown = new Map<string, Shown[]>();
     // (The places in their tiles of the features whose labels are in the rectangle: see `QuerySet.at`.)
     const wants = new Map<string, Map<string, number[]>>();
-    // (The layers whose features are tested on the screen: see query-raised.ts.)
-    const up = new Set(air && c.sets.filter(s => { const L = this.layers.find((l: CompiledLayer) => l.id === s.layer); return L && (L.raised || air.bySight(this.tr, s, c.box)); }));
+    // (The layers whose features are tested on the screen, and on the globe the sets that ask for data: see query-raised.ts.)
+    const up = new Set(air && c.sets.filter(s => { const L = this.layers.find((l: CompiledLayer) => l.id === s.layer); return L ? L.raised || air.bySight(this.tr, s, c.box) : !s.layer && this.tr.globeness; }));
     // (The circle layers of a tilted map, whose features are tested on the screen with `circleTouches`.)
     const pitched = pitchedCircles(this.tr, c.box, c.sets.filter(s => !up.has(s))), circles = new Map([...pitched?.circles ?? []].map(s => [s.layer, s]));
     const live: QueriedFeature[] = [];
@@ -138,7 +138,7 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
         // comes back is then tested with its own icon (`underIcon`). Sets with the same rectangle are asked together.
         const tall = mine.filter(s => s.kind === 'fill-extrusion' && this.layers.some((l: CompiledLayer) => l.id === s.layer));
         if (tall.length) jobs.push(...buildings.call(this, src, c, tall));
-        const seen = mine.filter(s => up.has(s)), high = (s: typeof mine[number]) => this.layers.find((l: CompiledLayer) => l.id === s.layer).raised;
+        const seen = mine.filter(s => up.has(s)), high = (s: typeof mine[number]) => this.layers.find((l: CompiledLayer) => l.id === s.layer)?.raised;
         for (const sets of [...seen.filter(high).map(s => [s]), seen.filter(s => !high(s))]) if (sets.length) jobs.push(...air!.raised.call(this, m, src, c, sets));
         const boxes = new Map<string, {box: number[]; pad: number; move?: number[]; sets: typeof mine; exact: boolean}>();
         for (const s of mine) {

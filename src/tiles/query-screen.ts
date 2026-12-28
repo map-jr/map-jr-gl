@@ -48,6 +48,23 @@ export function sightQuestions(tr: Transform, q: Pick<Tests, 'tileShift' | 'setR
     });
 }
 
+/**
+ * The questions of a query of the data of a source on a globe (`querySourceFeatures`): each of the `tiles`, which are those that the map
+ * draws, with the rectangle `box` of the screen in its units, once for each turn around the world in which the rectangle reaches it.
+ * (Below zoom 5 the map draws tiles of a lower level than its zoom, so the tiles of `tilesUnderBox` are not those of the map: #5759.)
+ */
+export function dataQuestions(tr: Transform, box: number[], sets: QuerySet[], tiles: TileID[]) {
+    let [w, s, e, n] = tr.globe!.bounds(tr, box as [number, number, number, number]);
+    // (Points on the two sides of the meridian opposite the center leave a gap there: all longitudes count then.)
+    if (e - w > 180) e = (w = tr.lng - 180) + 360;
+    const west = mercX(w), east = mercX(e), north = clamp(mercY(n), 0, 1), south = clamp(mercY(s), 0, 1);
+    return tiles.flatMap(t => {
+        const c = 2 ** t.z, out: {t: TileID; box: [number, number, number, number]; sets: QuerySet[]}[] = [];
+        for (let k = Math.ceil(west - (t.x + 1) / c); k <= east - t.x / c; k++) out.push({t, box: [((west - k) * c - t.x) * EXTENT, (north * c - t.y) * EXTENT, ((east - k) * c - t.x) * EXTENT, (south * c - t.y) * EXTENT], sets});
+        return out;
+    });
+}
+
 /** Whether the map does not draw the Mercator position (x, y) at the height `h`, because it is on the far side of the globe. */
 function beyond(tr: Transform, x: number, y: number, h: number, raised?: string): boolean {
     const G = tr.globe!, t = tr.globeness;

@@ -6,7 +6,7 @@ import {prepareSource, sliceGeoJSON, type GeoJSONOptions, type PreparedSource} f
 import {compileProp} from '../style/expr.ts';
 import {circleCenters, circleRadius, circleTouches, featureKey, moveReach, movedCenter, pitchedCircles, queryTile, setReach, shiftBox, sizeOf, tileShift, tilesUnderBox, touches, typed, type QueriedFeature, type QuerySet, type TileBoxes, type TileQuery} from '../tiles/query.ts';
 import {buildingsAt, place} from '../tiles/query-buildings.ts';
-import {bySight, sightQuestions, sightTouches} from '../tiles/query-screen.ts';
+import {bySight, dataQuestions, sightQuestions, sightTouches} from '../tiles/query-screen.ts';
 
 // (By the data and the name of the projection: the features are cut in the projection of the map.)
 const prepared = new WeakMap<object, Record<string, PreparedSource>>();
@@ -49,7 +49,11 @@ export function queryGeoJSON(source: string, spec: GeoJSONOptions & {data: objec
         return queryTile(t.layers, {source, proj, z, x, y, px: 0, py: 0, radius: 0, geometry: true, ...q}, states, t.boxes);
     };
     const out: QueriedFeature[] = [], seen = new Set<string>(), give = (f: QueriedFeature) => { const key = featureKey(f); if (!key || !seen.has(key)) seen.add(key), out.push(f); };
-    // (On a globe each feature is tested on the screen, as `raised` of query-raised.ts does.)
+    // (On a globe the data of a source is asked from the tiles that the map draws, and each drawn feature is tested on the screen, as `raised` of query-raised.ts does.)
+    if (tr.globeness && !sets[0].layer) {
+        for (const {t, ...q} of dataQuestions(tr, box, sets, tr.tileCover!(0, maxzoom))) ask(t.z, t.x, t.y, q).forEach(give);
+        return out;
+    }
     const sight = sets.filter(s => bySight(tr, s, box));
     if (sight.length) {
         const tests = {circleRadius, place, setReach, sizeOf, tileShift, touches, typed};
