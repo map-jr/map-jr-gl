@@ -1768,6 +1768,76 @@ export default async function compatCamera({page, mode}) {
         }, mode);
         check(`[${mode}] maplibre-compat: load and idle fire while the page calls jumpTo in each frame from the start (#4477)`,
             jumping.moving.load !== undefined && jumping.moving.idle !== undefined && jumping.moving.load <= jumping.still.load + 2000 && jumping.moving.idle <= jumping.still.idle + 2000, JSON.stringify(jumping));
+        // #5690: the two orders of messages in which the first `idle` of the worker was lost for as long as the page jumped. (jump) The
+        // worker takes each jump after its frame and before the task that sends `idle`. (command) The page sends a command that is
+        // not a jump while an `idle` before `load` is on its way. The worker or the page makes the order itself, so it does not depend on time.
+        if (mode === 'worker' && !await workerRenders(page)) skip(`[${mode}] maplibre-compat: load and idle fire with a jumpTo in each frame, whatever the order of the messages (#5690)`, noWorkerRender);
+        else if (mode === 'worker') for (const order of ['jump', 'command']) {
+            const r = await page.evaluate(async order => {
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                const probe = `(() => { let on, frames = 0; const held = [], raf = self.requestAnimationFrame.bind(self);
+                    const flush = () => { for (const e of held.splice(0)) on.call(self, e); };
+                    Object.defineProperty(self, 'onmessage', {get: () => on, set: f => { on = f; }});
+                    // (With no frame to come, the jump asks for one, so it goes at once.)
+                    self.addEventListener('message', e => { if (frames && (held.length || e.data?.type === 'jump')) held.push(e); else on?.call(self, e); });
+                    self.requestAnimationFrame = f => { frames++; return raf(t => { frames--; f(t); if (held.length) self.postMessage('held'); flush(); }); }; })();`;
+                const url = URL.createObjectURL(new Blob([`${order === 'jump' ? probe : ''} importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`], {type: 'text/javascript'}));
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
+                const at = {forced: 0}, t0 = performance.now();
+                const createWorker = () => {
+                    const w = new Worker(url);
+                    // (This listener comes before the one of the library. Five times: before its first frame of a jump, the engine sends another `idle` by itself.)
+                    w.addEventListener('message', e => {
+                        if (e.data === 'held') { at.forced++; e.stopImmediatePropagation(); }
+                        else if (order === 'command' && e.data?.type === 'idle' && at.forced < 5) { at.forced++; m.triggerRepaint(); }
+                    });
+                    return w;
+                };
+                const m = new mod.Map({container: el, renderer: 'worker', createWorker, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4});
+                const seen = Promise.all(['load', 'idle'].map(type => new Promise(r => m.once(type, () => { at[type] = Math.round(performance.now() - t0); r(); }))));
+                let i = 0, on = true;
+                const step = () => { if (!on) return; m.jumpTo({center: [10 + (++i) * 0.01, 45]}); requestAnimationFrame(step); };
+                step();
+                await Promise.race([seen, new Promise(r => setTimeout(r, 15000))]);
+                on = false; m.remove(); el.remove(); URL.revokeObjectURL(url);
+                return {...at, jumps: i};
+            }, order);
+            check(`[${mode}] maplibre-compat: load and idle fire with a jumpTo in each frame, ${order === 'jump' ? 'when each jump comes between a frame and its idle' : 'when the first idle crosses a command of the page'} (#5690)`,
+                r.forced > 0 && r.load !== undefined && r.idle !== undefined, JSON.stringify(r));
+        }
+    }
+
+    // #5690: on the page, the first `idle` does not fire inside a call of the application. A `resize()` draws a frame whose `idle`
+    // waits for a task, and a jump in the same task must not send it: the jump would then replace one that a `load` listener made.
+    if (mode === 'main') {
+        // (The map is the first of its page: only then does the frame of a `resize()` draw the first complete picture.)
+        const p = await browser.newPage(), errors = [];
+        p.on('pageerror', e => errors.push(e.message));
+        await p.goto(`${origin}/no-such-5690`);
+        const r = await p.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:400px;height:300px'}));
+            const half = (a, b) => ({type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[a, -60], [b, -60], [b, 60], [a, 60], [a, -60]]]}});
+            const m = new mod.Map({container: el, renderer: 'main', center: [10, 0], zoom: 4, style: {version: 8, sources: {half: {type: 'geojson', data: half(90, 180)}}, layers: [{id: 'bg', type: 'background'}, {id: 'half', type: 'fill', source: 'half'}]}});
+            const at = {inside: [], fired: []};
+            let inCall = false, n = 0;
+            for (const type of ['load', 'idle']) m.on(type, () => { at.fired.push(type); if (inCall) at.inside.push(type); });
+            m.once('load', () => m.jumpTo({center: [135, 0]}));
+            while (!at.fired.includes('load') && n < 200) {
+                el.style.width = `${400 + ++n % 2}px`;
+                inCall = true; m.resize(); m.jumpTo({center: [10 + n * 0.01, 0]}); inCall = false;
+                if (!at.fired.includes('load')) await new Promise(r => requestAnimationFrame(r));
+            }
+            await new Promise(r => m.loaded() ? r() : m.once('idle', r));
+            at.center = m.getCenter().lng;
+            at.drawn = (await m.queryRenderedFeatures([200, 150], {layers: ['half']})).length;
+            m.remove();
+            return at;
+        });
+        await p.close();
+        r.errors = errors;
+        check(`[${mode}] maplibre-compat: resize() and jumpTo() before load fire no load and no idle inside the call (#5690)`, r.fired.includes('load') && !r.inside.length && !errors.length, JSON.stringify(r));
+        check(`[${mode}] maplibre-compat: a jumpTo in a load listener is the camera at the end, with resize() and jumpTo() before load (#5690)`, Math.abs(r.center - 135) < 0.01 && r.drawn > 0, JSON.stringify(r));
     }
 
     // #4431: a jumpTo in each frame over loaded data keeps loaded() true, also with new data of a GeoJSON source once in a while, as in MapLibre GL JS, where a move needs no new tile.

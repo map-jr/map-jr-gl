@@ -1072,6 +1072,7 @@ export class Map {
 
     protected post(c: Command, transfer?: Transferable[]) {
         if (c.type === 'live' || c.type === 'animations') this._shows = false;
+        if (c.type === 'jump' && !this.isLoaded) (c as {first?: boolean}).first = true; // (the engine owes the first `idle`, #5690)
         // (The changes of feature state of this task go before any other command, so that a query after them sees them.)
         const states = c.type === 'featureState' && !c.replace;
         if (!states) this.sendStates();
