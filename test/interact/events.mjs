@@ -644,24 +644,28 @@ export default async function events({page, mode, workerCan}) {
         await new Promise(f => setTimeout(f, 1000)); window.popup?.remove(); return r;
     });
     check(`[${mode}] a tap whose features come after 700 ms: the click waits for them (#5059)`, lateTap.ms > 600 && lateTap.found > 0, JSON.stringify(lateTap));
-    // (The first click asks about a new place, and the answer for the place of the second one is there. A double click waits 300 ms.)
+    // (No question gets an answer until `release`. The first click asks about a new place, and the answer for the place of the second
+    // one is there. A timer of 1 s that starts with the double click says whether its wait is the short one, also on a slow machine.)
     const lateOrder = await page.evaluate(async () => {
-        const m = window.map, c = m.getCanvas(), sleep = ms => new Promise(f => setTimeout(f, ms)), r = {order: []}, w = c.clientWidth, h = c.clientHeight, kept = [MessagePort, Worker].map(C => [C, C.prototype.postMessage]);
+        const m = window.map, c = m.getCanvas(), r = {order: []}, w = c.clientWidth, h = c.clientHeight, held = [], kept = [MessagePort, Worker].map(C => [C, C.prototype.postMessage]);
         const send = (type, x, y) => c.dispatchEvent(type.startsWith('pointer') ? new PointerEvent(type, {pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: x, clientY: y, buttons: type === 'pointerup' ? 0 : 1, bubbles: true}) : new MouseEvent(type, {clientX: x, clientY: y, bubbles: true, cancelable: true}));
         const click = (x, y) => { for (const type of ['pointerdown', 'pointerup', 'click']) send(type, x, y); };
-        click(w * 0.7, h * 0.6); await sleep(900);
-        for (const [C, post] of kept) C.prototype.postMessage = function (d, ...rest) { if (d?.type === 'query' || d?.type === 'queryRendered') setTimeout(() => post.call(this, d, ...rest), 900); else post.call(this, d, ...rest); };
-        const seen = e => r.order.push(e.type + (e.point.x < w / 2 ? ' first' : ' second')), zoom = () => r.zoom = Math.round(performance.now() - r.t0);
-        m.on('click', seen); m.on('dblclick', seen); m.on('zoomstart', zoom);
-        click(w * 0.31, h * 0.37); await sleep(100); click(w * 0.7, h * 0.6); await sleep(1300);
-        r.t0 = performance.now(); click(w * 0.33, h * 0.41); click(w * 0.33, h * 0.41); send('dblclick', w * 0.33, h * 0.41); await sleep(1300);
-        m.off('click', seen); m.off('dblclick', seen); m.off('zoomstart', zoom); delete r.t0;
+        const next = (type, n = 1) => new Promise(f => { const on = () => { if (!--n) { m.off(type, on); f(true); } }; m.on(type, on); setTimeout(f, 20000, false); });
+        const release = () => { for (const go of held.splice(0)) go(); };
+        let done = next('click'); click(w * 0.7, h * 0.6); await done;
+        for (const [C, post] of kept) C.prototype.postMessage = function (d, ...rest) { if (d?.type === 'query' || d?.type === 'queryRendered') held.push(() => post.call(this, d, ...rest)); else post.call(this, d, ...rest); };
+        let over = false; const seen = e => { r.order.push(e.type + (e.point.x < w / 2 ? ' first' : ' second')); if (e.type === 'dblclick') r.short = !over; };
+        m.on('click', seen); m.on('dblclick', seen);
+        done = next('click', 2); click(w * 0.31, h * 0.37); click(w * 0.7, h * 0.6); setTimeout(release, 200); r.clicks = await done;
+        done = next('zoomstart'); click(w * 0.33, h * 0.41); click(w * 0.33, h * 0.41); send('dblclick', w * 0.33, h * 0.41); setTimeout(() => over = true, 1000);
+        r.zoom = await done; r.held = held.length > 0;
+        m.off('click', seen); m.off('dblclick', seen);
         for (const [C, post] of kept) C.prototype.postMessage = post;
-        window.popup?.remove(); m.jumpTo({center: [-74.0065, 40.7085], zoom: 14}); return r;
+        release(); window.popup?.remove(); m.jumpTo({center: [-74.0065, 40.7085], zoom: 14}); return r;
     });
     await settle(page);
-    check(`[${mode}] clicks whose features come late keep their order, and a double click zooms after 300 ms at most (#5059)`,
-        lateOrder.order.join() === 'click first,click second,click first,click first,dblclick first' && lateOrder.zoom >= 250 && lateOrder.zoom < 800, JSON.stringify(lateOrder));
+    check(`[${mode}] clicks whose features come late keep their order, and a double click zooms after the short wait (#5059)`,
+        lateOrder.order.join() === 'click first,click second,click first,click first,dblclick first' && lateOrder.clicks && lateOrder.zoom && lateOrder.held && lateOrder.short, JSON.stringify(lateOrder));
     // #5444: a listener that reads the features of a box around the click at once, as maplibre-gl-inspect does. The map learns the
     // box from the first click (whose array can be incomplete), and the later clicks, at other places, have all its features.
     const boxed = await page.evaluate(async () => {
