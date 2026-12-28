@@ -487,20 +487,17 @@ export class Map {
     /** The number of the last new data of a GeoJSON source. */
     private geoSeq = 0;
     /**
-     * The new data of each GeoJSON source before `load`: the number of the last data that went to the engine (`seq`), the frame of the page and the time of
-     * the last updates (`sets`, one for each frame), and the first data that went to the engine since the source streams (`from`; `Infinity` until then).
+     * The new data of each GeoJSON source before `load`: the number of the last data that went to the engine (`seq`), the last 15 frames of the page with
+     * new data (`frames`), and the first data that went to the engine since the source streams (`from`; `Infinity` until then).
      */
-    private geoSets?: globalThis.Map<string, {seq: number; from?: number; sets: [frame: number, time: number][]}>;
-    /** The frames of the page since the first new data. */
+    private geoSets?: globalThis.Map<string, {seq: number; from?: number; frames: number[]}>;
+    /** The number of frames of the page since the first new data. */
     private geoFrame = 0;
     /**
-     * Whether a source streams: new data in nearly each of the last frames of the page, now too (or each 40 ms, for a fast display). The map can never
-     * draw its newest data. The count is of frames and not of time, because on a slow device the frames are far apart.
+     * Whether a source streams: it had new data in 15 of the last 17 frames of the page or fewer, and has it now. The map then may never draw the newest
+     * data. The count is of frames and not of time, because on a slow device the frames are far apart.
      */
-    private streams(sets: [number, number][]) {
-        const now = performance.now(), last = sets[sets.length - 1];
-        return sets.length === 15 && (this.geoFrame - sets[0][0] < 17 || now - sets[0][1] < 600) && (this.geoFrame - last[0] < 2 || now - last[1] < 50);
-    }
+    private streams(frames: number[]) { return frames.length === 15 && this.geoFrame - frames[0] < 17 && this.geoFrame - frames[14] < 2; }
     /** New data of a GeoJSON source before `load`. */
     private geoSet(id: string) {
         if (this.isLoaded) return;
@@ -510,22 +507,16 @@ export class Map {
             requestAnimationFrame(count);
         }
         let g = this.geoSets.get(id);
-        if (!g) this.geoSets.set(id, g = {seq: 0, sets: []});
-        const {sets} = g, last = sets[sets.length - 1], now = performance.now();
-        if (last?.[0] === this.geoFrame) last[1] = now;
-        else {
-            if (last && this.geoFrame - last[0] > 2 && now - last[1] > 50) sets.length = 0; // (after a pause, the count starts again)
-            sets.push([this.geoFrame, now]);
-            if (sets.length > 15) sets.shift();
-        }
-        g.from = this.streams(sets) ? g.from ?? Infinity : undefined;
+        if (!g) this.geoSets.set(id, g = {seq: 0, frames: []});
+        if (g.frames.at(-1) !== this.geoFrame && g.frames.push(this.geoFrame) > 15) g.frames.shift();
+        g.from = this.streams(g.frames) ? g.from ?? Infinity : undefined;
     }
     /**
      * Whether `load` waits for newer data than that of a report. It waits for all the data that the page has set, except that of a source that streams:
      * there an update of the stream is enough, as MapLibre GL JS fires `load` between two updates (#5698).
      */
     private dataLate(seq: number) {
-        for (const [id, g] of this.geoSets ?? []) if (g.from !== undefined && this.streams(g.sets) ? seq < g.from : seq < g.seq || this.geoPending.has(id)) return true;
+        for (const [id, g] of this.geoSets ?? []) if (g.from !== undefined && this.streams(g.frames) ? seq < g.from : seq < g.seq || this.geoPending.has(id)) return true;
         return false;
     }
     /** The `seq` of the last jumpTo, which wrote `this.tr` in advance: an older camera report does not overwrite it (#548). */
