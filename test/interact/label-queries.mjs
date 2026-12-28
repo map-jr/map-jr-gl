@@ -43,6 +43,29 @@ export default async function labelQueries({page, mode, workerCan}) {
     }, mode);
     check(`[${mode}] the filter of a symbol layer reads ["distance-from-camera"] flat, tilted, after a move of the center or the zoom alone and on 3D terrain, as in MapLibre GL JS (#4500)`,
         Object.keys(distance.ml).every(k => distance.ours[k] === distance.ml[k]) && new Set(Object.values(distance.ml)).size === 6 && distance.ml.zoom.split(' | ').every(s => s.includes(',')), JSON.stringify(distance));
+    // The labels of a layer with `map` alignment on a tilted map reach some hundred pixels, so a query of the whole map is
+    // asked with a rectangle that reaches near the horizon. The query gives the labels that MapLibre GL JS gives, and
+    // does not throw "The query covers too many tiles" (#5723).
+    const wide = await page.evaluate(async renderer => {
+        const run = async lib => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:800px;height:600px'}));
+            const features = [];
+            for (let i = -60; i <= 60; i += 2) for (let j = -20; j <= 60; j += 2) features.push({type: 'Feature', id: features.length + 1, properties: {}, geometry: {type: 'Point', coordinates: [i, j]}});
+            const m = new mod.Map({container: el, ...lib === 'ml' ? {} : {renderer}, center: [0, 10], zoom: 5, pitch: 60, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
+                layers: [{id: 's', type: 'symbol', source: 'p', layout: {'icon-image': 'dot', 'icon-rotation-alignment': 'map', 'icon-pitch-alignment': 'map', 'icon-allow-overlap': true}}]}});
+            m.once('style.load', () => m.addImage('dot', {width: 32, height: 32, data: new Uint8Array(4096).fill(200)}));
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 30000); });
+            try { return (await m.queryRenderedFeatures({layers: ['s']})).map(f => f.id).sort((a, b) => a - b).join(); }
+            catch (e) { return e.message; }
+            finally { m.remove(); el.remove(); }
+        };
+        return {ml: await run('ml'), ours: await run('ours')};
+    }, mode);
+    check(`[${mode}] queryRenderedFeatures of the whole tilted map answers for labels that reach near the horizon, as MapLibre GL JS does (#5723)`,
+        wide.ours === wide.ml && wide.ml.split(',').length > 100, JSON.stringify({ml: wide.ml.split(',').length, ours: wide.ours.slice(0, 200)}));
     // The first answer to a question that the array lacked fires `idle` again, in a timer. A jumpTo before that timer got this
     // `idle`, and its listener read the labels of the view before (#5278). Now the `idle` after a jumpTo is the one of the engine: it has
     // the labels of the new view, and it comes once, also for a jump to the same camera, with new data, and after a move to this thread.
