@@ -313,6 +313,43 @@ export default async function styleAndErrors({page, mode, errors}) {
         }
         check(`[${mode}] a style that is not a style gives no error of the page`, !out.thrown.length && errors.length === errorsBefore, JSON.stringify({thrown: out.thrown, page: errors.slice(errorsBefore)}));
     }
+    // setStyle() while the URL of the first style has not answered: the new style loads at once, and the late answer of the first URL changes nothing (#5679).
+    // The first URL answers only once the second style is there, or once the map is removed, so no time is measured.
+    {
+        const errorsBefore = errors.length;
+        const out = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(r => setTimeout(r, ms)), real = window.fetch, out = {};
+            const style = (name, center) => ({version: 8, name, center, zoom: 3, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#abc'}}]}), next = style('next', [50, 10]);
+            const answers = {ok: () => new Response(JSON.stringify(style('slow', [30, 20]))), missing: () => new Response('', {status: 404}), broken: () => new Response('{"version": 8}')};
+            const loud = [], log = console.error;
+            console.error = (...a) => { loud.push(a.join(' ')); };
+            try {
+                for (const answer in answers) for (const [how, act] of Object.entries({
+                    object: m => m.setStyle(next), url: m => m.setStyle('/next-5679.json'), whole: m => m.setStyle(next, {diff: false}),
+                    three: m => { m.setStyle('/slow-5679.json?2'); m.setStyle(next); }, remove: m => m.remove(),
+                })) {
+                    const held = [];
+                    window.fetch = async (u, init) => { const at = String(u.url ?? u); if (at.endsWith('/next-5679.json')) return new Response(JSON.stringify(next)); if (!at.includes('/slow-5679.json')) return real.call(window, u, init); return new Promise(r => held.push({signal: init?.signal, answer: () => r(answers[answer]())})); };
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:200px;height:150px'})), seen = [];
+                    const m = new mod.Map({container: el, style: '/slow-5679.json', renderer: mode, attributionControl: false});
+                    for (const type of ['error', 'style.load', 'load']) m.on(type, e => seen.push(type === 'error' ? 'error: ' + e.error?.message : type));
+                    await wait(50);
+                    const loaded = Promise.race([new Promise(r => m.once('idle', () => r('idle'))), wait(15000).then(() => 'no idle in 15 s')]);
+                    act(m);
+                    const removed = how === 'remove', r = [removed ? 'removed' : await loaded, held.every(h => h.signal?.aborted)];
+                    for (const h of held) h.answer();
+                    await wait(200);
+                    if (!removed) { const {lng, lat} = m.getCenter(); r.push(m.getStyle()?.name, lng.toFixed(1), lat.toFixed(1)); m.remove(); }
+                    out[`${answer} ${how}`] = [...r, ...seen].join();
+                    el.remove();
+                }
+            } finally { window.fetch = real; console.error = log; }
+            return {out, loud};
+        }, mode);
+        const wrong = Object.entries(out.out).filter(([name, r]) => r !== (name.endsWith('remove') ? 'removed,true' : 'idle,true,next,50.0,10.0,style.load,load'));
+        check(`[${mode}] maplibre-compat: setStyle() or remove() while the first style URL has not answered ends that request, the new style loads at once, and the late answer changes nothing (#5679)`,
+            Object.keys(out.out).length === 15 && !wrong.length && !out.loud.length && errors.length === errorsBefore, JSON.stringify({wrong, loud: out.loud, page: errors.slice(errorsBefore)}));
+    }
     // A container under a CSS transform (#189): the map takes the layout size, as MapLibre does, and event.point is in
     // element pixels. One container is scaled itself, the other sits in a scaled parent.
     {

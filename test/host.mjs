@@ -1830,6 +1830,37 @@ for (const renderer of renderers) {
         });
         check(`[${renderer}] a style URL that fails: onError has the URL and the status, the state has no "error", and no promise is left rejected`, /Style \/no-such-style\.json: HTTP 404/.test(badStyle.message ?? '') && badStyle.inState === false && !errors.length, JSON.stringify({badStyle, errors}));
 
+        // 3b. An update() with another style while the URL of the first one has not answered: the new style loads at once, and the answer of the first URL changes
+        // nothing, in the other map of the page too (#5679). The first URL answers only once the second style is there, so no time is measured.
+        const slowStyle = await page.evaluate(async renderer => {
+            const t = window.t, real = window.fetch, wait = ms => new Promise(r => setTimeout(r, ms)), out = {}, slow = '/slow-5679.json', next = '/next-5679.json';
+            const style = (name, center) => ({version: 8, name, center, zoom: 3, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#abc'}}]});
+            const json = s => new Response(JSON.stringify(s), {headers: {'content-type': 'application/json'}});
+            let held = [];
+            window.fetch = async (u, init) => { const at = String(u.url ?? u); if (at.endsWith(next)) return json(style('next', [50, 10])); if (!at.endsWith(slow)) return real.call(window, u, init); return new Promise(r => held.push({signal: init?.signal, answer: () => r(json(style('slow', [30, 20])))})); };
+            try {
+                for (const [name, second] of [['object', style('next', [50, 10])], ['url', next]]) {
+                    held = [];
+                    const made = [0, 1].map(() => {
+                        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'})), errors = [];
+                        return {el, errors, host: t.lib.createMap(el, {style: slow, renderer, attribution: false, onError: e => errors.push(e.message)})};
+                    }), [a, b] = made, is = m => [m.host._map.getStyle()?.name, m.host.state.get().view.center.map(v => Math.round(v)).join(), m.errors.join()].join(' ');
+                    await wait(50);
+                    const idle = m => Promise.race([new Promise(r => { const stop = m.host.listen('idle', () => { stop(); r('idle'); }); }), wait(15000).then(() => 'no idle in 15 s')]);
+                    const first = idle(a);
+                    a.host.update({style: second, renderer, attribution: false, onError: e => a.errors.push(e.message)});
+                    const r = out[name] = {idle: await first, aborted: held.map(h => !!h.signal?.aborted).join(), before: is(a)};
+                    const other = idle(b);
+                    for (const h of held) h.answer();
+                    r.other = await other; r.after = is(a); r.b = is(b);
+                    for (const m of made) { m.host.destroy(); m.el.remove(); }
+                }
+            } finally { window.fetch = real; }
+            return out;
+        }, renderer);
+        check(`[${renderer}] update() with another style while the first style URL has not answered: the new style loads at once, and the late answer changes nothing (#5679)`,
+            ['object', 'url'].every(k => { const r = slowStyle[k]; return r.idle === 'idle' && r.aborted === 'true,false' && r.before === 'next 50,10 ' && r.after === r.before && r.other === 'idle' && r.b === 'slow 30,20 '; }), JSON.stringify(slowStyle));
+
         // The first `idle` does not wait for a camera that has just stopped (#436): the first camera of a map is not a
         // movement. The time from the first frame to the first `idle` of a map with a background only is compared with
         // the time from the first frame after a `moveTo` to the next `idle`, which has the wait of 200 ms for a camera
