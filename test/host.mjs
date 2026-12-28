@@ -7128,8 +7128,10 @@ for (const renderer of renderers) {
         await page.route(/\/test-2827\//, route => route.request().url().includes('gone') ? route.fulfill({status: 404, body: ''}) : route.fulfill({contentType: 'image/png', body: solidPNG(40, [0x00, 0xff, 0x00])}));
         const fallback = {}, requested = [], seen = request => { if (request.url().includes('/test-2827/')) requested.push(new URL(request.url()).pathname); };
         page.on('request', seen);
+        // (The two templates have different colours: the layer of the style before can draw its own template for a moment after
+        // the change, and the wait then ended before the last style had asked for its image, #5705.)
         for (const [first, second, colour] of [['not-in-the-style', ['image', 'plate'], '#0af'], ['gone', ['image', 'plate'], '#a0f'],
-            ['drop', ['image', 'tpl', {params: {c: '#f60'}}], '#0f0'], ['gone', ['image', 'tpl', {params: {c: '#f60'}}], '#f60']]) {
+            ['drop', ['image', 'tpl', {params: {c: '#f60'}}], '#0f0'], ['gone', ['image', 'tpl', {params: {c: '#f06'}}], '#f06']]) {
             await page.evaluate(([first, second, colour]) => {
                 const t = window.t, c = t.host.unproject({x: 450, y: 300});
                 t.host.update(t.spec = {...t.spec, style: {...t.style, metadata: {...t.style.metadata, 'map-jr:images': {plate: t.square(colour), tpl: t.square('{{c}}'), gone: '/test-2827/gone.png', drop: '/test-2827/drop.png'}},
@@ -7139,12 +7141,14 @@ for (const renderer of renderers) {
             // (A template is drawn while the image of the style loads, so the wait for the image is long: #3109.)
             fallback[first + (second.length > 2 ? '+template' : '')] = await shows(colour, second.length > 2 ? 200 : 40);
         }
+        // (Playwright can report a request later than the picture of the template that is drawn meanwhile, #5705.)
+        for (let i = 0; i < 100 && requested.length < 3; i++) await page.waitForTimeout(100);
         page.off('request', seen);
         await page.evaluate(() => { const t = window.t; t.host.update(t.spec = {...t.spec, style: t.style}); });
         check(`[${renderer}] coalesce of images draws an image of metadata["map-jr:images"] that only its second part names, after a missing image and after an image that does not load (#2827)`,
             fallback['not-in-the-style'] === '#0af' && fallback.gone === '#a0f', JSON.stringify(fallback));
         check(`[${renderer}] coalesce of images with a template with params second requests the image of the style from a URL first and draws it, and draws the template when that image does not load (#2827)`,
-            fallback['drop+template'] === '#0f0' && fallback['gone+template'] === '#f60' && requested.includes('/test-2827/drop.png'), JSON.stringify({fallback, requested}));
+            fallback['drop+template'] === '#0f0' && fallback['gone+template'] === '#f06' && requested.includes('/test-2827/drop.png'), JSON.stringify({fallback, requested}));
         // (One request for each style that names an image: the style that replaced one asks for nothing that the old one named, #3290.)
         check(`[${renderer}] each style that names an image of metadata["map-jr:images"] requests it once, and a style that replaces it requests nothing for the old one (#3290)`,
             requested.join() === '/test-2827/gone.png,/test-2827/drop.png,/test-2827/gone.png', JSON.stringify(requested));
