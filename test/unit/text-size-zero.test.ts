@@ -13,11 +13,11 @@ const center: [number, number] = [(tx + 0.5) / n * 360 - 180, Math.atan(Math.sin
 const px = 360 / (512 * n);
 
 /** Two points `apart` pixels from each other, with an icon of 20 pixels: `name:text+icon` for each label that shows, and its boxes. */
-function shown(layout: object, apart: number, pitch = 0, zoom = z) {
-    const features = ['one', 'two'].map((name, i) => ({type: 'Feature', properties: {name, zero: 0, big: 24}, geometry: {type: 'Point', coordinates: [center[0] + i * apart * px, center[1]]}}));
+function shown(layout: object, apart: number, pitch = 0) {
+    const features = ['one', 'two'].map((name, i) => ({type: 'Feature', properties: {name, zero: 0, big: 24}, geometry: 'symbol-placement' in layout ? {type: 'LineString', coordinates: [-200, 200].map(x => [center[0] + x * px, center[1] + i * apart * px])} : {type: 'Point', coordinates: [center[0] + i * apart * px, center[1]]}}));
     const data = sliceGeoJSON(prepareGeoJSON({type: 'FeatureCollection', features} as any), z, tx, ty), tr = new Transform();
     tr.width = 800; tr.height = 600;
-    tr.set(center, zoom, 0, pitch);
+    tr.set(center, z, 0, pitch);
     const layer = compileLayer({id: 's', type: 'symbol', source: 'g', layout: {'text-field': ['get', 'name'], 'icon-image': 'a', ...layout}} as any)!;
     const placed = placeLabels(tr, renderItems(tr, [id], () => ({labels: buildTile(data, z, [layer], false).labels})), [layer], new EstimateShaper(), new CollisionGrid(), () => ({x: 0, y: 0, width: 20, height: 20, pixelRatio: 1}) as any);
     return {placed, list: placed.map(p => `${features[p.src.at].properties.name}:${[p.shaped && 'text', p.icon && 'icon'].filter(Boolean).join('+')}`).join(' ')};
@@ -45,6 +45,14 @@ test('a size that is 0 at one end of the zoom level only: the box has the size a
     for (const big of [24, ['get', 'big']]) {
         assert.ok(Math.abs(width(['interpolate', ['linear'], ['zoom'], 14, 0, 15, big]) - full) < 0.01, `0 to ${big}`);
         assert.ok(Math.abs(width(['interpolate', ['linear'], ['zoom'], 14, big, 15, 0]) - 4) < 0.01, `${big} to 0`);
+    }
+});
+
+test('along a line, the circles have the size at the next level too, also on a tilted map', () => {
+    for (const pitch of [0, 60]) {
+        const radius = (size: unknown) => shown({'text-size': size, 'symbol-placement': 'line-center', 'icon-image': ''}, 200, pitch).placed[0].boxes![0][4];
+        assert.ok(Math.abs(radius(['interpolate', ['linear'], ['zoom'], 14, 0, 15, 24]) - radius(24)) < 0.01, `pitch ${pitch}, 0 to 24`);
+        assert.ok(Math.abs(radius(['interpolate', ['linear'], ['zoom'], 14, 24, 15, 0]) - 2) < 0.01, `pitch ${pitch}, 24 to 0`);
     }
 });
 

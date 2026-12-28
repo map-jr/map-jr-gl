@@ -385,7 +385,7 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
     const size = (p.follow ?? 0) * persp, s = size / EM;
     const it = F?.it;
     if (it) { it.id = p.tile; it.scale = tr.tileScale(p.tile.z); }
-    const along = p.follow && F && sh, c = along ? followLine(tr, it as RenderItem<unknown>, l, sh, s, ax, ay, Math.max(0, sh.width * s), flat ? s / persp / persp : 0, fit, !!p.glyphsUp, F, false) : null;
+    const along = p.follow && F && sh, c = along ? followLine(tr, it as RenderItem<unknown>, l, sh, s, ax, ay, Math.max(0, sh.width * s), flat ? s / persp / persp : 0, fit, !!p.glyphsUp, F, 0) : null;
     if (along) d.shaped = c && (c.col && sh.column || sh);
     if (c) {
         // (Into the arrays of the copy, so that a frame makes none.)
@@ -1376,12 +1376,11 @@ export function* placing(
                         // (`u_is_offset`), and keeps its place on the line, which has the ratio (#2188). On the ground the
                         // glyph has the size of the text then, and else the size of the text without the ratio.)
                         const ground = !!(tr.pitch || tr.globeness) && l.flat, up = glyphsUp, fit = ground ? persp * (L.fixedSize ? 1 : gk) : L.fixedSize ? 1 / persp : 1;
-                        const curved = followLine(tr, it, l, shaped!, s, ax, ay, w, ground ? s / persp / persp : 0, fit, up, lines);
+                        const curved = followLine(tr, it, l, shaped!, s, ax, ay, w, ground ? s / persp / persp : 0, fit, up, lines, K);
                         if (!curved) continue;
                         // (`text-translate` moves the whole text and its boxes, as MapLibre GL JS moves each point of the line by it.)
                         if (textMoves && behindCamera(tr, it.id, l, tt)) continue;
                         const tm = textMoves ? translateAt(tr, it.id, l, ax, ay, tt) : NO_MOVE, mx = tm[0], my = tm[1];
-                        if (K !== 1) for (const b of curved.boxes) { const e = ((b[2] - b[0]) / 2 - tpad) * (K - 1); b[0] -= e; b[1] -= e; b[2] += e; b[3] += e; b[4] += e; }
                         if (mx || my) for (const b of curved.boxes) { b[0] += mx; b[1] += my; b[2] += mx; b[3] += my; }
                         if (!twin && l.overlap !== 1 && hitsAny(grid, curved.boxes, l.overlap === 2)) { if (rejected) for (const b of curved.boxes) reject(b, 1, it.id); continue; }
                         // (Its boxes go into the grid after its icon is placed: as in MapLibre, an icon is not blocked by its own text.)
@@ -1830,12 +1829,13 @@ function stretchOf(tr: Transform, id: TileID, l: LabelSrc, need: number): [numbe
  * collision circles, or null when the text does not fit. As in MapLibre GL JS, `text-max-angle` is tested only where the
  * anchors are found (`anchorDistances`), and not here (#1017). `fit` scales each glyph about its place on the line, for a
  * glyph drawn at another size than the one that places it. `F` has the lists that it writes into (see `LineLists`).
- * Without `circles` the result has no circles (a frame between placements, see `moveLabel`). Where the text stands in a
- * column, it is `line.column` when there is one (the text with the vertical form of its punctuation), and `col` is true.
+ * `circles` is how many times as large as `s` the text of the circles is (see `K` in `placing`): with 0 the result has no
+ * circles (a frame between placements, see `moveLabel`). Where the text stands in a column, it is `line.column` when there is one
+ * (the text with the vertical form of its punctuation), and `col` is true.
  */
 function followLine(
     tr: Transform, it: RenderItem<unknown>, l: LabelSrc, sh: Shaped, s: number, ax: number, ay: number, w: number, flat = 0, fit = 1, up = false,
-    F = new LineLists(), circles = true,
+    F = new LineLists(), circles = 1,
 ): {curve: number[]; ground?: number[]; second?: number[]; boxes: Circle[]; nc?: number; ng?: number; col: boolean} | null {
     // (On the globe, and not in a flat projection, the path of the text is divided as in MapLibre GL JS: see `globePath` in globe.ts.
     // Text on the screen is then spaced along the curve of the sphere, and not along the chords between the points of the
@@ -2130,7 +2130,7 @@ function followLine(
         for (let i = from * 2; i < (from + most) * 2; i++) P[np++] = mids[i];
         if (most === 1) { P[np++] = P[0]; P[np++] = P[1]; }
     }
-    const boxes = lineCircles(P, sh.height * s / 2 + l.padding, np, F.along);
+    const boxes = lineCircles(P, sh.height * s / 2 * circles + l.padding, np, F.along);
     return {curve: curve.slice(0, nc), ground: k ? ground.slice(0, ng) : undefined, second: bend ? second.slice(0, ns) : undefined, boxes, col};
 }
 
