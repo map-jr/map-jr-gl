@@ -13,7 +13,7 @@ import {overlaps} from '../tiles/tile.ts';
 import {isGeometrySource, screenTranslate, tileURL, type CompiledLayer, type SourceInfo} from '../style/style.ts';
 import {VARIANT} from '../style/markers.ts';
 import {boxAround, eastAngle, flatSize, groundSteps, liftOf, padBy, stretchAt} from '../labels/placement.ts';
-import {circleCenters, circleRadius, circleTouches, featureKey, fromWorld, moveReach, movedCenter, pitchedCircles, queryTile, setReach, shiftBox, tileShift, tilesUnderBox, typed, type FoundFeature, type QueriedFeature, type TileQuery} from '../tiles/query.ts';
+import {boxOf, circleCenters, circleRadius, circleTouches, featureKey, fromWorld, moveReach, movedCenter, pitchedCircles, queryTile, setReach, shiftBox, tileShift, tilesUnderBox, typed, type FoundFeature, type QueriedFeature, type TileQuery} from '../tiles/query.ts';
 import {buildingDepth, groundBehind, inTile, place} from '../tiles/query-buildings.ts';
 import type {Command} from './engine.ts';
 import type {LiveShown} from './animate.ts';
@@ -134,8 +134,7 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
         if (!mine.length || !isGeometrySource(src)) continue;
         if (this.live?.has(name)) { live.push(...liveFound.call(this, name, c.box, mine, c.geometry, m, air)); continue; }
         // A feature of a symbol layer is found where its icon is drawn. The tiles are asked with a rectangle that
-        // has grown by the farthest reach of an icon of the layer, in the other direction (an icon that reaches 30
-        // pixels up from its point is under a pointer that is 30 pixels above the point). Each feature that
+        // has grown by the farthest reach of an icon of the layer there (see `iconReach`). Each feature that
         // comes back is then tested with its own icon (`underIcon`). Sets with the same rectangle are asked together.
         const tall = mine.filter(s => s.kind === 'fill-extrusion' && this.layers.some((l: CompiledLayer) => l.id === s.layer));
         if (tall.length) jobs.push(...buildings.call(this, src, c, tall));
@@ -145,28 +144,24 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
         for (const s of mine) {
             if (s.kind === 'fill-extrusion' || up.has(s)) continue;
             const L = this.layers.find((l: CompiledLayer) => l.id === s.layer), r = s.radius;
-            let reach: [number, number, number, number] | null = L?.type === 'symbol' ? iconReach.call(this, L) : null;
-            // (The text of a label can reach farther than its icon: the reach covers both. Text along a line is not
-            // counted: its label names its feature below.)
-            const texts = L?.type === 'symbol' ? labelBoxes.call(this, L.id) : [];
-            for (const t of texts) {
-                if (t.line) continue;
-                const d = [t.box[0] - t.x, t.box[1] - t.y, t.box[2] - t.x, t.box[3] - t.y];
-                reach = reach ? [Math.min(reach[0], d[0]), Math.min(reach[1], d[1]), Math.max(reach[2], d[2]), Math.max(reach[3], d[3])] : [d[0], d[1], d[2], d[3]];
-            }
-            // (A symbol layer with no icon and no shown text is still tested with `underIcon`, so that a line whose
-            // label is hidden is not found along its geometry: #1916.)
-            if (L?.type === 'symbol') reach ??= [0, 0, 0, 0];
+            // (`reach`: the rectangle that the points of the icons under the question lie in. A symbol layer with no icon and no shown
+            // text has one too: its features are still tested with `underIcon`, so that a line whose label is hidden is not found along its geometry, #1916.)
+            let reach = L?.type === 'symbol' ? iconReach.call(this, L, c.box, r) : null;
             if (reach) {
+                const texts = labelBoxes.call(this, L.id);
                 radii.set(s.layer, r), shown.set(s.layer, texts);
                 // (A label with a box in the rectangle names its feature, as it does in MapLibre GL JS, and the tile gives that
                 // feature whether or not its geometry is near.)
                 const want = new Map<string, number[]>(), add = (of: string) => { const i = of.lastIndexOf('/'), k = of.slice(0, i); (want.get(k) ?? want.set(k, []).get(k)!).push(+of.slice(i + 1)); };
-                for (const t of texts) if (touches(t.box, c.box)) add(t.of);
+                // (The rectangle also has the point of that label: a polygon that has the point and the same text is found too, see `labelInPolygon`.)
+                for (const t of texts) if (touches(t.box, c.box)) {
+                    add(t.of);
+                    if (!t.line) reach = boxOf([...reach!, t.x, t.y]);
+                }
                 wants.set(s.layer, want);
             }
             const circle = circles.get(s.layer) === s;
-            const box = reach ? [c.box[0] - Math.max(reach[2], r), c.box[1] - Math.max(reach[3], r), c.box[2] - Math.min(reach[0], -r), c.box[3] - Math.min(reach[1], -r)] : circle ? pitched!.box : c.box, pad = reach || circle ? 0 : setReach(s) + moveReach(this.tr, c.box, s);
+            const box = reach ?? (circle ? pitched!.box : c.box), pad = reach || circle ? 0 : setReach(s) + moveReach(this.tr, c.box, s);
             // (A fill, line or extrusion that is drawn moved is asked in each tile with the tile's rectangle moved back, in tile units: #2438.)
             const move = reach || circle ? undefined : tileShift(this.tr, s), key = box.join() + ',' + pad + ',' + move;
             const group = boxes.get(key) ?? {box, pad, move, sets: [], exact: !!reach || circle};
@@ -444,46 +439,60 @@ function labelInPolygon(this: any, g: NonNullable<QueriedFeature['geometry']>, b
 }
 
 /**
- * How far from the point of a feature the icons of a symbol layer can reach on the screen: to the left, up, to the
- * right and down, in pixels (left and up are negative). It is found from the images that the tiles of the layer use
- * now, and it is the reach of the largest one in each direction: a question asks the tiles with it, and tests each
- * feature that comes back with its own icon. Null: the tiles have no icon of the layer.
+ * The rectangle of the screen that has the point of each feature whose icon in the symbol layer can touch the rectangle `box`
+ * of a question: a question asks the tiles with it, and tests each feature that comes back with its own icon. It is at
+ * least `least` pixels larger than `box` on each side.
+ *
+ * The largest icon that the tiles of the layer use now gives the reach. On a tilted map or the globe an icon near the
+ * camera is up to four times larger, and one near the horizon is smaller. The reach on each side of `box` is therefore
+ * the one of the nearest ground on that side, and not one reach for the whole view, which had most of the tiles of the view in
+ * it for a point in the middle of the screen (#5735).
  */
-export function iconReach(this: any, L: CompiledLayer): [number, number, number, number] | null {
-    // (The answer is kept while the tiles, the images and the view are the same: a question comes with each move of the pointer.)
-    const tr = this.tr, z = tr.zoom, at = `${this.tilesVersion}|${this.tiles.size}|${this.styleVersion}|${this.iconsRev}|${z}|${tr.bearing}|${tr.pitch}|${tr.roll}|${tr.symbolScale}|${tr.fov}|${tr.width}|${tr.height}|${tr.padding}`, kept = this.reaches.get(L.id);
-    if (kept?.at === at) return kept.reach;
-    const names = new Set<string>(), each = L.p.iconAnchor.dd || L.p.iconOffset.dd || L.p.iconRotate.dd || L.p.iconAlign.dd || (tr.pitch || tr.globeness) && (L.p.iconAlign.eval(z) === 'map' || L.p.textAlign.dd || L.p.textAlign.eval(z) === 'map');
-    // (`icon-padding` is taken as its largest side on every side.)
-    let size = L.p.iconSize.dd ? 0 : L.p.iconSize.eval(z), pad = L.p.iconPadding.dd ? 0 : Math.max(...L.p.iconPadding.eval(z));
-    for (const [key, t] of this.tiles) {
-        if (!t.gl || !key.startsWith(L.source + '|')) continue;
-        const b = t.gl.icons?.[L.id]?.src;
-        if (b) { for (const name of b.names) names.add(name); if (b.size) for (const s of b.size) if (s > size) size = s; }
-        for (const l of t.gl.labels[L.id] ?? []) if (l.icon) { names.add(l.icon.name); if (L.p.iconSize.dd) size = Math.max(size, l.icon.size, l.icon.size1); if (L.p.iconPadding.dd) pad = Math.max(pad, ...l.icon.padding); }
-    }
-    size *= tr.symbolScale;
-    let w = 0, h = 0, reach: [number, number, number, number] | null = null;
-    for (const name of names) { const m = imageNamed.call(this, name); if (m) { w = Math.max(w, m.width / m.pixelRatio); h = Math.max(h, m.height / m.pixelRatio); } }
-    if (w) {
-        // (A tilted map can draw an icon up to four times larger. With an anchor, an offset or a turn for each
-        // feature, or a turn with the tilted map (see `eastAngle`), an icon can reach as far as its corner and its offset in each direction.)
-        // (The collision box grows with the same ratio: its `icon-padding` too, see `padBy` in placement.ts.)
-        const k = tr.pitch || tr.globeness ? 4 : 1;
-        size *= k; pad *= k;
-        // (On the globe or a pitched map icon-translate moves each icon by its own amount on the screen (see
-        // `iconMove`): the reach covers no move, twice the move in pixels and, on a pitched map, the move at the
-        // bottom corners of the view, where the ground is nearest and a move is largest.)
-        const move = screenTranslate(L.p.iconTranslate.eval(z), L.p.iconTranslateAnchor.eval(z), tr.bearing);
-        const moves = !tr.globeness && !tr.pitch ? [move] : [[0, 0], move.map(v => 2 * v), ...(tr.globeness ? [] : [0, tr.width].map(px => this.iconMove(L, ...tr.screenToMerc(px, tr.height), px, tr.height)))];
-        let far = 0, r = [Infinity, Infinity, -Infinity, -Infinity];
-        for (const m of moves) {
-            const [x0, y0, x1, y1] = this.iconBox(L, w, h, size, L.p.iconRotate.dd ? 0 : L.p.iconRotate.eval(z) * Math.PI / 180, pad, undefined, m as [number, number]);
-            far = Math.max(far, Math.hypot(w, h) * size + Math.hypot(x0 + x1, y0 + y1) / 2 + 64 * size + 2 * pad);
-            r = [Math.min(r[0], x0), Math.min(r[1], y0), Math.max(r[2], x1), Math.max(r[3], y1)];
+export function iconReach(this: any, L: CompiledLayer, box: number[], least: number): number[] {
+    const tr = this.tr, z = tr.zoom, p = L.p;
+    // (The size of the icons is kept while the tiles, the images and the zoom are the same: a question comes with each move of the pointer.)
+    const at = `${this.tilesVersion}|${this.tiles.size}|${this.styleVersion}|${this.iconsRev}|${z}|${tr.symbolScale}`;
+    let kept: {at: string; /** The distance to the farthest corner of an icon, in each direction: an icon can turn with the map. */ far: number; move: number} = this.reaches.get(L.id);
+    if (kept?.at !== at) {
+        const names = new Set<string>();
+        // (`icon-padding` is taken as its largest side on every side. `off`: the longest `icon-offset` of a label.)
+        let size = p.iconSize.dd ? 0 : p.iconSize.eval(z), pad = p.iconPadding.dd ? 0 : Math.max(...p.iconPadding.eval(z)), off = 0, w = 0, h = 0;
+        for (const [key, t] of this.tiles) {
+            if (!t.gl || !key.startsWith(L.source + '|')) continue;
+            const b = t.gl.icons?.[L.id]?.src;
+            if (b) { for (const name of b.names) names.add(name); if (b.size) for (const s of b.size) if (s > size) size = s; }
+            for (const {icon} of t.gl.labels[L.id] ?? []) if (icon) { names.add(icon.name); size = Math.max(size, icon.size, icon.size1); pad = Math.max(pad, ...icon.padding); off = Math.max(off, Math.hypot(...icon.offset as [number, number])); }
         }
-        reach = each ? [-far, -far, far, far] : r as [number, number, number, number];
+        size *= tr.symbolScale;
+        for (const name of names) { const m = imageNamed.call(this, name); if (m) { w = Math.max(w, m.width / m.pixelRatio); h = Math.max(h, m.height / m.pixelRatio); } }
+        const b = this.iconBox(L, w, h, size, p.iconRotate.dd ? 0 : p.iconRotate.eval(z) * Math.PI / 180, pad, undefined, [0, 0], tr, 0);
+        // (An anchor, an offset or a turn that comes from the data is not in that box.)
+        const far = Math.hypot(Math.max(b[2], -b[0]), Math.max(b[3], -b[1])) + (p.iconAnchor.dd || p.iconOffset.dd || p.iconRotate.dd ? (Math.hypot(w, h) + off) * size : 0);
+        this.reaches.set(L.id, kept = {at, far, move: Math.hypot(...p.iconTranslate.eval(z) as [number, number])});
     }
-    this.reaches.set(L.id, {at, reach});
-    return reach;
+    const {far} = kept, {cp, sp, d, ppm, ws} = tr.terms;
+    // (`icon-translate` moves an icon along Mercator, and on the globe such a step is longest at the equator, which is 4.01e7 meters long.)
+    const move = kept.move * (tr.globeness ? 4.01e7 * ppm / ws : 1);
+    // (The height of the camera above the highest ground in view. The perspective of flat ground at that height is the
+    // largest one along a line of sight: other ground and the sphere of the globe are behind it.)
+    const high = Math.max(1e-6, d * cp - ((tr.groundRange?.[1] ?? tr.ground) - tr.elevation) * ppm);
+    // (How much deeper in the view a step along the ground can go: not at all on a flat map without pitch.)
+    const lean = (tr.globeness || tr.heightAt ? 1 : sp) / d;
+    // Each side takes the largest perspective in the part of `out` on its side of `box`, which is at a corner of that part.
+    // With a smaller `out` the parts are smaller, so a few rounds come near the smallest rectangle.
+    let out = [-1e9, -1e9, 1e9, 1e9];
+    for (let n = 0; n < 5; n++) out = box.map((side, i) => {
+        const part = [...out];
+        part[(i + 2) % 4] = side;
+        let p = 0, away = 1;
+        for (let c = 0; c < 4; c++) {
+            const [sx, sy] = tr.rolled(part[c & 2] - tr.cx, part[c % 2 * 2 + 1] - tr.cy, true);
+            p = Math.max(p, (d * cp + sy * sp) / high); away = Math.max(away, 1 + Math.hypot(sx, sy) * lean);
+        }
+        // (An icon that lies on the ground, and a move by `icon-translate`, also grow toward the camera and away from the center of
+        // the view. An upright icon grows less. Without pitch an icon has its own size at each height of the ground.)
+        const g = move * p + far * (tr.pitch ? 0.5 + 0.5 * p : Math.max(1, p)), r = Math.min(12 * (far + move), g * away / Math.max(0, 1 - g * lean));
+        return side + (i < 2 ? -1 : 1) * Math.max(least, r);
+    });
+    return out;
 }
