@@ -333,7 +333,8 @@ export class TileBuilder {
         return (req.cut ? await this.cutEntry(key, bytes, req.source, req.cut, req.at!) : this.decoded(key, bytes, req.source, await this.decoderFor(req.source))).layers;
     }
 
-    cancel(id: number) { this.aborts.get(id)?.abort(); }
+    /** Ends the request of a tile, or without an id every request of the map (it was removed, #5742). */
+    cancel(id?: number) { for (const [i, ac] of this.aborts) if (i === (id ?? i)) ac.abort(); }
 
     /**
      * Drops the kept tiles of one source, or of every source: the next load or query fetches them again.
@@ -595,7 +596,7 @@ export function collect(ms: number, least: number) {
 /** (Read by nothing. Without it the build would leave the allocation out.) */
 export let spare: ArrayBuffer | undefined;
 
-/** Worker side of PortBackend. */
+/** Worker side of PortBackend. The result ends the requests of the map. */
 export function serveTiles(port: Port) {
     // Questions about requests go over the port, to the engine, which asks the page.
     let rules: RequestRules | undefined, nextAsk = 0;
@@ -640,4 +641,5 @@ export function serveTiles(port: Port) {
             collect(2000, 1e6);
         }
     };
+    return () => builder.cancel();
 }

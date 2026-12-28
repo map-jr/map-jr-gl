@@ -77,7 +77,7 @@ const fromUrl = async (partName: PartName) => {
 /** The URL and the referrer policy of the page that started this worker (see `ref` below). */
 let referrer = '', policy = '' as ReferrerPolicy;
 /** The ports of the maps that this worker serves tiles for, by the id that the page gave each. */
-const tilePorts = new Map<number, MessagePort>();
+const tilePorts = new Map<number, MessagePort & {end?: () => void}>();
 /**
  * A tile worker without a 2d canvas (Safari before 16.4, WebKit on Windows) cannot ask the browser for a color name: it
  * loads the table first, and the messages of a port wait in the port until then (#72). Without the table a name is
@@ -131,13 +131,13 @@ scope.onmessage = e => {
     if (m.role === 'import') part('crs').then(p => p.run(m.url)).then(() => scope.postMessage({imported: m.id}), (err: Error) => scope.postMessage({imported: m.id, error: String(err?.message ?? err)}));
     // A warning goes through the port of any map that is still open: the page prints each once, whichever map it came from.
     if (m.role === 'tiles') {
-        const port = m.port;
+        const port: MessagePort & {end?: () => void} = m.port;
         tilePorts.set(m.id, port);
         relayWarnings(msg => tilePorts.values().next().value?.postMessage({type: 'warn', msg}));
-        if (browserColors()) serveTiles(port);
+        if (browserColors()) port.end = serveTiles(port);
         // (The text of a failed part starts with the prefix, which the page adds again: `isPartFailure`.)
         else tryNames().then(() => {
-            serveTiles(port);
+            port.end = serveTiles(port);
             // A tile that is asked for after a failed load tries the part again first, and the messages after it wait (#2449).
             const serve = port.onmessage!;
             let gate: Promise<unknown> | undefined;
@@ -148,8 +148,8 @@ scope.onmessage = e => {
             };
         });
     }
-    // The page drops the port of a map that it no longer uses (its engine worker ended, or the map was removed; #838).
-    else if (m.role === 'drop') { const p = tilePorts.get(m.id); tilePorts.delete(m.id); if (p) { p.onmessage = null; p.close(); } if (!tilePorts.size) collect(0, 4e6); }
+    // The page drops the port of a map that it no longer uses (its engine worker ended, or the map was removed; #838), and its requests end (#5742).
+    else if (m.role === 'drop') { const p = tilePorts.get(m.id); tilePorts.delete(m.id); if (p) { p.end?.(); p.onmessage = null; p.close(); } if (!tilePorts.size) collect(0, 4e6); }
     else if (m.role === 'engine') {
         relayWarnings(msg => scope.postMessage({type: 'warn', msg}));
         // The page fires `render` for each `frame` and then answers with the message 0. While a `frame` has no answer, the

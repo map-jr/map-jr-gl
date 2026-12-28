@@ -29,11 +29,12 @@ test('derefLayers gives the layer its own layout and does not change its input',
 test('a ref to a layer that does not exist leaves the layer out with one message for each map', async () => {
     const errors: string[] = [];
     const style = {version: 8, sources, layers: [{id: 'a', type: 'line', source: 's'}, {id: 'b', ref: 'nope'}]};
+    const cache = new WeakMap(); // (a map has one for its whole life)
     const fail = (e: unknown) => errors.push((e as Error).message);
-    const r = await resolveStyle(style, undefined, undefined, undefined, fail);
+    const r = await resolveStyle(style, undefined, undefined, undefined, fail, undefined, undefined, cache);
     assert.deepEqual(r.layers.map(l => l.id), ['a']);
     // (A map resolves its style again after each change: the message comes one time.)
-    await resolveStyle(style, undefined, undefined, undefined, fail);
+    await resolveStyle(style, undefined, undefined, undefined, fail, undefined, undefined, cache);
     assert.deepEqual(errors, ['[map-jr-gl] E2033 The layer "b": "ref" names "nope", which is not a layer that has no "ref" of its own. Name such a layer, or give "type" and "source".']);
 });
 

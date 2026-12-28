@@ -54,14 +54,16 @@ const withHeaders = (own?: Record<string, string>, init?: Record<string, string>
 
 /**
  * A `fetch` that fails when the response, its body included, has not arrived after `ms` milliseconds. The request is
- * aborted, and the promise rejects as a failed request does, so the map goes on without the file.
+ * aborted, and the promise rejects as a failed request does, so the map goes on without the file. The signal `gone` also
+ * ends it: the map was removed (#5742).
  */
-export function withTimeout(f: typeof fetch, ms = 30000): typeof fetch {
+export function withTimeout(f: typeof fetch, ms = 30000, gone?: AbortSignal): typeof fetch {
     return (input, init) => {
         const ac = new AbortController(), outer = init?.signal;
-        const timer = setTimeout(() => ac.abort(new Error(`[map-jr-gl] E415 the request to ${input} did not finish within ${ms} ms.`)), ms), done = () => clearTimeout(timer);
+        const timer = setTimeout(() => ac.abort(new Error(`[map-jr-gl] E415 the request to ${input} did not finish within ${ms} ms.`)), ms), end = () => ac.abort(gone!.reason), done = () => { clearTimeout(timer); gone?.removeEventListener('abort', end); };
         ac.signal.addEventListener('abort', done);
         // An abort by the caller (a tile that is no longer needed) still ends the request.
+        if (gone) gone.aborted ? end() : gone.addEventListener('abort', end);
         if (outer) outer.aborted ? ac.abort(outer.reason) : outer.addEventListener('abort', () => ac.abort(outer.reason));
         return Promise.race([f(input, {...init, signal: ac.signal}), new Promise<never>((_, fail) => ac.signal.addEventListener('abort', () => fail(ac.signal.reason)))]).then(res => {
             // The timer runs on until the body has been read (an abort also ends a body that never finishes), and stops then (#415).

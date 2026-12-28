@@ -4,6 +4,7 @@ import {watchdog} from './watchdog.mjs';
 import {guard} from './suite-guard.mjs';
 import {trackMoves} from './worker-moves.mjs';
 import {readdirSync, readFileSync, existsSync} from 'node:fs';
+import {createServer} from 'node:http';
 import {PNG} from 'pngjs';
 import pixelmatch from 'pixelmatch';
 import {halvesPNG, rgbaPNG, sdfSheetPNG, solidPNG} from './png.mjs';
@@ -16554,6 +16555,41 @@ const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 1), narrow = k =>
         }
     } catch (e) { check(`[${renderer}] the checks of a story map were completed (#5321)`, false, String(e.message).split('\n')[0]); }
     finally { await phone.close(); }
+}
+// The requests of a map that is removed end, and those of another map of the page go on (#5742). The server never answers, and it sees
+// when the browser gives a request up. (Three requests for each map: a browser opens six connections to a host.)
+for (const renderer of renderers) for (const kind of ['tiles', 'files']) {
+    const open = new Map(), server = createServer((req, res) => { open.set(req, req.url); res.on('close', () => open.delete(req)); });
+    await new Promise(r => server.listen(0, r));
+    const page = await browser.newPage(), logs = [], count = map => [...open.values()].filter(u => u.startsWith(`/${map}/`)).length;
+    const until = async fine => { for (const end = Date.now() + 10000; !fine() && Date.now() < end;) await new Promise(r => setTimeout(r, 50)); return {a: count('a'), b: count('b')}; };
+    page.on('console', m => m.text().includes('[map-jr-gl]') && logs.push(m.text()));
+    page.on('pageerror', e => logs.push(String(e)));
+    try {
+        await page.goto(`${origin}/bench`);
+        logs.length = 0;
+        await page.evaluate(async ([renderer, port, kind]) => {
+            const lib = await import('/dist/map-jr-gl.js');
+            window.said5742 = [];
+            window.maps5742 = ['a', 'b'].map(name => {
+                const source = (type, more) => ({type, tiles: [`http://localhost:${port}/${name}/${type}/{z}/{x}/{y}`], maxzoom: 0, ...more});
+                const file = type => `http://localhost:${port}/${name}/${type}.json`;
+                const sources = kind === 'tiles' ? {v: source('vector'), r: source('raster', {tileSize: 256}), d: source('raster-dem', {tileSize: 256, encoding: 'terrarium'})}
+                    : {v: {type: 'vector', url: file('v')}, r: {type: 'raster', url: file('r')}, g: {type: 'geojson', data: file('g')}};
+                const style = {version: 8, sources, layers: [{id: 'bg', type: 'background'},
+                    {id: 'v', type: 'line', source: 'v', 'source-layer': 'x'}, {id: 'r', type: 'raster', source: 'r'}, kind === 'tiles' ? {id: 'd', type: 'hillshade', source: 'd'} : {id: 'g', type: 'line', source: 'g'}]};
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
+                return lib.createMap(el, {style, renderer, attribution: false, initialView: {center: [0, 0], zoom: 0}, onError: e => window.said5742.push(String(e?.message ?? e))});
+            });
+        }, [renderer, server.address().port, kind]);
+        const asked = await until(() => count('a') === 3 && count('b') === 3);
+        await page.evaluate(() => window.maps5742[0].destroy());
+        const left = await until(() => !count('a')), said = [...logs, ...await page.evaluate(() => window.said5742)];
+        check(`[${renderer}] destroy() ends the requests of the map for ${kind === 'tiles' ? 'tiles' : 'the files of its sources'} that have no answer, and another map of the page keeps its own (#5742)`,
+            asked.a === 3 && asked.b === 3 && left.a === 0 && left.b === 3 && !said.length, JSON.stringify({asked, left, said}));
+    } catch (e) { check(`[${renderer}] the check of the requests of a removed map ran (#5742)`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+    server.closeAllConnections(); server.close();
 }
 // (Chromium on 2026-11-19 printed 158 results with RENDERER=main and 94 with RENDERER=worker.)
 tally((renderers.includes('main') ? 150 : 0) + (renderers.includes('worker') ? 89 : 0));

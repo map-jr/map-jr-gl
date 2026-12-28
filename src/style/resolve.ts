@@ -168,15 +168,14 @@ const told = new WeakSet<object>();
 const noThresholds = new WeakSet<object>();
 const noMissing = new WeakSet<object>();
 /**
- * The network data of the sources of the maps of the page, by source object, for as long as that object lives (a
- * WeakMap). A render of the server passes a map of its own to `resolveStyle`, so that its limits hold (#3219).
+ * The network data of the sources of a map, by source object, for as long as that object lives (a WeakMap). Each map, and
+ * each render of the server, has its own: `remove()` ends the requests of one map only (#5742), and the limits of a render hold (#3219).
  */
 export type Fetched = WeakMap<object, {url: string; p: Promise<any>; v?: any; err?: any; told?: WeakSet<object>; late?: () => void}>;
-const fetched: Fetched = new WeakMap();
 /** Puts data that the map fetched itself (`setData` with a URL) in the place of the kept result of a source. */
-export function keep(raw: object, url: string, v: unknown) { fetched.set(raw, {url, p: Promise.resolve(v), v}); }
+export function keep(fetched: Fetched, raw: object, url: string, v: unknown) { fetched.set(raw, {url, p: Promise.resolve(v), v}); }
 /** The kept result of a source for this URL, or undefined when the map has none (yet) or has it for another URL. */
-export function kept(raw: object, url: string): unknown { const m = fetched.get(raw); return m?.url === url ? m.v : undefined; }
+export function kept(fetched: Fetched, raw: object, url: string): unknown { const m = fetched.get(raw); return m?.url === url ? m.v : undefined; }
 /** For a change of a style that is in use: a source whose data is not there yet is left out, and `late` is called when it is. */
 export interface Partial { late(): void; fail(error: unknown): void }
 const SKIP = Symbol();
@@ -205,7 +204,7 @@ function once(fetched: Fetched, raw: object, url: string, load: () => Promise<an
  * With `fail`, a source that cannot be used (its request failed, or it has no tiles) is reported to that function and
  * left out: the other sources and their layers are drawn. Without it, such a source makes the whole style fail.
  */
-export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) => fetch(...a), base?: string, partial?: Partial, fail = partial?.fail, geojsonBuffer?: number, sparse = true, cache = fetched): Promise<ResolvedStyle> {
+export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) => fetch(...a), base?: string, partial?: Partial, fail = partial?.fail, geojsonBuffer?: number, sparse = true, cache: Fetched = new WeakMap()): Promise<ResolvedStyle> {
     const bad = (error: unknown): typeof SKIP => { if (!fail) throw error; fail(error); return SKIP; };
     // A source that cannot be used: each map (its `fail`) hears of it one time for the source object.
     const badOnce = (raw: object, error: () => Error) => {
