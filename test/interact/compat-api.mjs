@@ -1131,6 +1131,38 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
         check(`[${mode}${fall ? ', fell back' : ''}${late ? ', the code of the images late' : ''}] compat: the images in metadata["map-jr:images"] of the style are drawn (a template with params, an image on demand), an image of the style wins over the sprite image of the same name (#1199), an image of addImage wins, a resolver of the page gets only other names, and setStyle without the key removes them (#759)`,
             (!fall || r.renderer === 'main') && r.pin === '255,0,0' && r.box === '255,0,255' && r.other === '0,255,0' && r.had.join() === 'true,true,false' && r.after.join() === 'false,true,true' && r.resolved.join() === 'other', JSON.stringify(r));
     }
+    // #5718: the images of the old style stay until the new style is drawn, and go then. The new style waits 600 ms for a source, and the color in the
+    // middle is read in each frame: a frame of the old style without its image has the white of its background.
+    await page.route(/\/test-5718\/slow\.json/, async r => { await new Promise(res => setTimeout(res, 600)); await r.fulfill({json: {tiles: [origin + '/test-5718/{z}/{x}/{y}.pbf'], maxzoom: 0}}); });
+    await page.route('**/test-5718/0/**', r => r.fulfill({status: 204, body: ''}));
+    const swaps = await page.evaluate(async mode => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(res => setTimeout(res, ms)), icon = c => `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><rect width="60" height="60" fill="${c}"/></svg>`, out = {};
+        const style = (color, images, name) => ({version: 8, metadata: {'map-jr:images': images}, sources: {spot: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}, ...color !== '#ffffff' && {slow: {type: 'vector', url: location.origin + '/test-5718/slow.json?' + Math.random()}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': color, 'background-color-transition': {duration: 0}}}, {id: 'spot', type: 'symbol', source: 'spot', layout: {'icon-image': name, 'icon-allow-overlap': true}}]});
+        for (const name of ['next', 'old']) {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px;z-index:100'})), seen = [];
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style: style('#ffffff', {old: icon('#ff0000')}, 'old')});
+            const g = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d', {willReadFrequently: true}), c = m.getCanvas();
+            let on = false;
+            // (The main thread clears its drawing buffer after a frame, so the color is read in the `render` event there.)
+            const read = () => { if (!on) return; g.clearRect(0, 0, 1, 1); g.drawImage(c, c.width >> 1, c.height >> 1, 1, 1, 0, 0, 1, 1); const d = g.getImageData(0, 0, 1, 1).data, v = '#' + [...d.slice(0, 3)].map(n => n.toString(16).padStart(2, '0')).join(''); if (d[3] === 255 && seen.at(-1) !== v) seen.push(v); };
+            // (A map at rest draws no frame, and the main thread has cleared its picture: there the page asks for each frame.)
+            const frame = () => { if (m.renderer === 'worker') read(); else m.triggerRepaint(); if (on) requestAnimationFrame(frame); };
+            m.on('render', read);
+            await m.once('idle'); await m.toBlob();
+            on = true; frame();
+            for (let i = 0; i < 100 && !seen.length; i++) await wait(100);
+            m.setStyle(style('#dddddd', {[name]: icon('#0000ff')}, name));
+            for (let i = 0; i < 200 && seen.at(-1) !== '#0000ff'; i++) await wait(100);
+            on = false;
+            for (let i = 0; i < 200 && !m.loaded(); i++) await wait(100);
+            out[name] = [seen[0], seen.includes('#ffffff'), seen.at(-1), m.loaded(), m.hasImage('old')].join(' ');
+            m.remove(); el.remove();
+        }
+        return out;
+    }, mode).catch(e => ({error: String(e)}));
+    check(`[${mode}] compat: a new style that waits for a source leaves the old one its images until it is drawn, and removes them then (#5718)`,
+        JSON.stringify(swaps) === '{"next":"#ff0000 false #0000ff true false","old":"#ff0000 false #0000ff true true"}', JSON.stringify(swaps));
     // #4073: a picture that a template takes in through a slot (`<image href="{{u}}">`, the URL from a feature) is fetched
     // through transformRequest with the kind `Image`, as the other images of the map are.
     {

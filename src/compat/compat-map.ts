@@ -1104,10 +1104,17 @@ export class Map extends CoreMap {
         if (given === this.imagesSeen) return;
         const turn = ++this.imagesTurn, live = () => turn === this.imagesTurn;
         this.imagesSeen = given;
-        for (const name of this.styleImageNames) this.removeImage(name);
-        this.styleImageNames.clear();
-        this.imagesFor = given == null ? undefined : import('./compat-style-images.ts').then(m => live() ? m.compatImages({hasImage: n => this.imageNames.has(n), fire: (t: string, e: Record<string, unknown>) => this.fire(t, e)}, this.rawStyle, this.styleImageNames, live, (n, s, o) => super.addImage(n, s, o), this.styleBase) : undefined,
-            () => { if (live()) this.fire('error', {error: new Error('[map-jr-gl] E764 the style: the code for metadata["map-jr:images"] did not load, so the map has no images of the style. Serve the files of the library together.')}); });
+        // (The images of the style before stay until the engine has the new style: the map draws the old one until then, #5718.)
+        const names = this.styleImageNames, has = (n: string) => this.imageNames.has(n), engineHasStyle = names.size ? new Promise(r => { this.once('styledata', r); }) : undefined;
+        const drop = (n: string) => { names.delete(n); this.removeImage(n); }, dropAll = () => { if (live()) for (const n of [...names]) drop(n); };
+        if (given == null) { this.imagesFor = undefined; void engineHasStyle?.then(dropAll); return; }
+        this.imagesFor = Promise.all([import('./compat-style-images.ts'), engineHasStyle]).then(([m]) => {
+            if (!live()) return;
+            // (An image that did not load, or not yet, is asked for again by the layers of the new style.)
+            for (const n of [...names]) if (!has(n)) drop(n);
+            return m.compatImages({hasImage: has, removeImage: drop, given: n => this.imageInputs.get(n), fire: (t: string, e: Record<string, unknown>) => this.fire(t, e)}, this.rawStyle, names, live, (n, s, o) => { if (has(n)) this._redraw(n); return super.addImage(n, s, o); }, this.styleBase);
+        },
+            () => { dropAll(); if (live()) this.fire('error', {error: new Error('[map-jr-gl] E764 the style: the code for metadata["map-jr:images"] did not load, so the map has no images of the style. Serve the files of the library together.')}); });
     }
 
     // ---- Changes of the style that MapLibre GL JS refuses ----
