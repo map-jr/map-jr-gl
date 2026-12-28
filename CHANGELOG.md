@@ -38,6 +38,12 @@ line with `line-gradient` also change.
   them draw a label at the same place, where the upper layers often lost it. The unit has the priority of its lowest
   layer, where it had that of its highest, so another label can now win a collision. To give the unit a higher
   priority, move its layers up in the style ([#5637], [#5709]).
+- Both entries, text along a line: a style with `text-line-height: 0` and `text-padding: 0` no longer crashes the tab, or
+  `renderToSVG` of `@map-jr/map-jr-gl/server`. 0.18.1 has this fault too ([#5728]).
+- Both entries, labels with a `text-size` of 0: the text is still not drawn, but it now takes the space of its
+  `text-padding`, so labels and icons near it can disappear. With `icon-optional`, the label stays when its icon collides,
+  and `queryRenderedFeatures` returns it, so a query can return more features. For the old result, use an empty
+  `text-field` in place of the size of 0. To let other labels show over the text, set `text-ignore-placement` ([#5728]).
 - Both entries, text along a line: more labels with a `text-anchor` of `left` or `right` are drawn, and they take space, so
   another label can disappear. On a tilted map, text that faces the screen is no longer missing where its line is long
   enough. Text with a `text-rotation-alignment` of `viewport-glyph` that lies on the ground has its full size on a tilted
@@ -48,6 +54,9 @@ line with `line-gradient` also change.
 - Both entries, labels with `text-translate` or `icon-translate`: on a tilted map and on the globe, they have the size and
   the place that they have in MapLibre GL JS, and they stay there while the map tilts or turns ([#5667], [#5675]).
   `text-translate` no longer moves an icon that `icon-text-fit` fits to a text with a fixed anchor ([#5637]).
+- Both entries, queries: `queryRenderedFeatures` of the whole map or of a large box no longer fails with "The query covers
+  too many tiles" on a tilted map that has a symbol or circle layer with a pitch alignment of `map`. Code that divided the
+  box for this can ask for the whole map again ([#5734]).
 - Both entries, lines: the dashes of a line with `line-gradient` have the size that `line-dasharray` asks for, as those of
   other lines do. Before, their size depended on the zoom and on the length of the line. This differs from MapLibre GL JS,
   where the size still depends on them. If you chose the values of `line-dasharray` to correct for this, set them again,
@@ -74,7 +83,7 @@ line with `line-gradient` also change.
   main thread, it takes 38 ms, where it took 48 before these changes ([#5668], [#5669], [#5672]).
 - Both entries, memory: the workers of a map at rest free their decoded tiles after 10 s. In one test, four workers
   have 19 MB after a tour of 8 views, where they had 42 ([#5670]).
-- Both entries, size: a map downloads about 5 KB less, and about 5.5 KB less with
+- Both entries, size: a map downloads about 5 KB less, and about 6 KB less with
   `@map-jr/map-jr-gl/maplibre-compat`. Some features load a small file at their first use, such as the cluster methods and
   the button of `GeolocateControl`. If you host the files yourself, copy the whole `dist` folder ([#5621]).
 
@@ -101,6 +110,8 @@ line with `line-gradient` also change.
 [#5709]: https://github.com/map-jr/map-jr-gl/pull/5709
 [#5711]: https://github.com/map-jr/map-jr-gl/pull/5711
 [#5722]: https://github.com/map-jr/map-jr-gl/pull/5722
+[#5728]: https://github.com/map-jr/map-jr-gl/pull/5728
+[#5734]: https://github.com/map-jr/map-jr-gl/pull/5734
 
 ## 0.18.1 (2026-12-27)
 

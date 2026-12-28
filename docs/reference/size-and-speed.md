@@ -11,8 +11,8 @@ Sizes in KB, compressed with gzip, next to MapLibre GL JS 6.23.1. The page scrip
 
 | File | Map Jr. GL | MapLibre GL JS | Share |
 |---|---:|---:|---:|
-| Page script and worker file of `@map-jr/map-jr-gl` | 193.4 | 417.6 | 46.3% |
-| Page script and worker file of `@map-jr/map-jr-gl/maplibre-compat` | 207.4 | 417.6 | 49.7% |
+| Page script and worker file of `@map-jr/map-jr-gl` | 193.0 | 417.6 | 46.2% |
+| Page script and worker file of `@map-jr/map-jr-gl/maplibre-compat` | 207.0 | 417.6 | 49.6% |
 | Server renderer | 167.7 |  |  |
 <!-- sizes:end -->
 
