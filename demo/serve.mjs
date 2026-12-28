@@ -67,9 +67,10 @@ const map = window.map = new Map({container: 'map', style: q.get('style') || ('/
   ...(q.has('zoom') ? {zoom: +q.get('zoom')} : {}), ...(q.has('bearing') ? {bearing: +q.get('bearing')} : {}), ...(q.has('pitch') ? {pitch: +q.get('pitch'), maxPitch: Math.max(60, +q.get('pitch'))} : {}),
   ...(q.has('center') ? {center: q.get('center').split(',').map(Number)} : {}), renderer: q.get('renderer') || 'auto', antialias: q.has('msaa'),
   // Styles naming Open Sans get the real font; it loads on the rendering thread, so it works with worker rendering.
-  // (One variable font file for each style gives every weight; the checks of test/interact.mjs measure labels in it.)
+  // (One variable font file for each style gives every weight; the checks of test/interact.mjs measure labels in it. The files
+  // are those of a pinned npm package: jsDelivr answered some requests of CI with a challenge, and its version "latest" changed.)
   fonts: q.has('nofonts') ? {} : Object.fromEntries(['Light', 'Regular', 'Medium', 'Semibold', 'Bold', 'Extrabold'].flatMap(w => ['normal', 'italic'].map(style =>
-    ['Open Sans ' + w + (style === 'italic' ? ' Italic' : ''), 'https://cdn.jsdelivr.net/fontsource/fonts/open-sans:vf@latest/latin-wght-' + style + '.woff2'])))});
+    ['Open Sans ' + w + (style === 'italic' ? ' Italic' : ''), location.origin + '/fonts/open-sans-latin-wght-' + style + '.woff2'])))});
 // ?sky draws the sky of the style specification with its default colours (for a look at a pitch above about 64).
 if (q.has('sky')) map.on('style.load', () => map.setSky({'sky-color': '#88c6fc', 'horizon-color': '#ffffff', 'sky-horizon-blend': 0.8}));
 map.setMissingStyleImageResolver(id => { const s = shield(id); if (s) return map.addImage(id, s.svg, s); });
@@ -153,6 +154,8 @@ async function handle(req, res) {
             return send(200, url.pathname === '/ca.crt' ? 'application/x-x509-ca-cert' : 'application/x-apple-aspen-config', await readFile(file),
                 {'content-disposition': `attachment; filename="map-jr-dev-ca.${url.pathname === '/ca.crt' ? 'crt' : 'mobileconfig'}"`});
         }
+        // The web font of the demo page (see `fonts` in `client`).
+        if (/^\/fonts\/open-sans-latin-wght-(normal|italic)\.woff2$/.test(url.pathname)) return send(200, 'font/woff2', await readFile(path.join(root, 'node_modules/@fontsource-variable/open-sans/files', path.basename(url.pathname))));
         // MapLibre GL JS itself, for the side-by-side benchmark page.
         if (url.pathname.startsWith('/ml/')) {
             const file = path.join(root, 'node_modules/maplibre-gl/dist', path.basename(url.pathname));
