@@ -554,7 +554,9 @@ export class Engine {
     private ask: Ask = (url, kind) => new Promise(done => { this.asked.set(++this.nextAsk, done); this.emit({type: 'resource', id: this.nextAsk, url, kind}); });
     /** The PMTiles archives of this map (for the queries of the page; the tile threads have their own). */
     readonly pm = newPMCache();
-    private fetchAs = (kind: string) => fetchWith(() => this.rules, this.ask, kind);
+    /** `destroy` aborts it, and the requests of the engine end (#5744). */
+    private gone = new AbortController();
+    private fetchAs = (kind: string) => withTimeout(fetchWith(() => this.rules, this.ask, kind), undefined, this.gone.signal);
     /** When the camera last changed. A short time after that still counts as movement, so that a pause in a gesture does not start costly work. */
     private cameraMovedAt = -1e9;
     /**
@@ -673,7 +675,7 @@ export class Engine {
         // opacity back, so that they do not fade in again.)
         this.atlas.onReset = () => { for (const [key, st] of this.labels) this.shownBeforeReset.set(key, st.opacity); this.labels.clear(); };
         this.atlas.flush = () => this.renderer.glyphs(this.atlas);
-        this.atlas.fetchGlyphs = withTimeout(this.fetchAs('Glyphs'));
+        this.atlas.fetchGlyphs = this.fetchAs('Glyphs');
         this.atlas.onGlyphs = () => this.glyphsArrived();
         this.atlas.onPartError = err => this.emit({type: 'error', message: String(err.message)});
         // (A glyph file that failed is reported once, and the atlas requests it again (#2951).)
@@ -938,7 +940,7 @@ export class Engine {
             if (st.gl) st.kept = [st.at!, String(src.coordinates)];
             st.url = url;
             st.loading = true;
-            withTimeout(this.fetchAs('Image'))(url!).then(async res => {
+            this.fetchAs('Image')(url!).then(async res => {
                 if (!res.ok) throw httpError('image', url!, res.status);
                 const image = await this.boundedImage(res, 'image', url!);
                 if (this.pictures.get(source) === st && st.url === url) { if (st.gl) this.renderer.destroyTile(st.gl); st.kept = undefined; st.gl = this.renderer.createImageTile(image, undefined, {z: 0, x: 0, y: 0, w: 0, key: '0/0/0'}); this.styleVersion++; this.invalidate(); }
@@ -1293,7 +1295,7 @@ export class Engine {
             const sheet = before.get(key) ?? next.get(key) ?? (async () => {
                 // (An answer that the page requested before the engine started is taken once; see `early` of the options.)
                 const early = this.answered, got = (f: typeof fetch): typeof fetch => u => early?.get(String(u)) ?? f(u);
-                const [sprite, res] = await Promise.all([loadSprite(url, dense, got(withTimeout(this.fetchAs('SpriteJSON')))), got(withTimeout(this.fetchAs('SpriteImage')))(key + '.png')]);
+                const [sprite, res] = await Promise.all([loadSprite(url, dense, got(this.fetchAs('SpriteJSON'))), got(this.fetchAs('SpriteImage'))(key + '.png')]);
                 if (!res.ok) throw httpError('sprite image', key + '.png', res.status);
                 return {sprite, image: await this.boundedImage(res, 'sprite image', key + '.png')};
             })();
@@ -1368,7 +1370,7 @@ export class Engine {
             try {
                 // The font file is fetched here and given to the browser as bytes. WebKit (Safari) does not load a font from a
                 // URL inside a worker, and the labels then used a fallback font.
-                const res = await withTimeout(this.fetchAs('Font'))(f.src);
+                const res = await this.fetchAs('Font')(f.src);
                 if (!res.ok) throw httpError('font', f.src, res.status);
                 const bytes = await res.arrayBuffer();
                 const key = f.family.toLowerCase();
@@ -1769,7 +1771,7 @@ export class Engine {
                 part('animate').then(m => { if (this.removed) return; this.anim = m; m.animate.call(this, c); this.repaint(); }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); });
                 break;
             case 'destroy':
-                this.lost = this.removed = true; clearTimeout(this.wakeTimer); clearTimeout(this.restTimer);
+                this.lost = this.removed = true; this.gone.abort(); clearTimeout(this.wakeTimer); clearTimeout(this.restTimer);
                 this.atlas.setGlyphs(); // (and a glyph file that failed is not requested again)
                 // The uploads that wait end with nothing, and their decoded images are closed (no tile is wanted any more).
                 this.tiles.clear();
