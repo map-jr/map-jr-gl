@@ -482,8 +482,43 @@ export class Map {
     _still(fit?: boolean) { if (fit) this.observed(true); return !!this.idleNow() && this.restyled === this.restyles && !this.geoPending.size; }
     /** @internal Live data or animations went to the engine after its last `idle`. They do not end `state.idle` (#1870), but `once('idle')` waits for the frame that shows them. */
     _shows = true;
-    /** The number of the last command that is not a camera jump. Until the first `load`, a report of this number or later counts as current: MapLibre GL JS fires `load` while the page jumps in each frame (#4477). */
+    /** The number of the last command that is not a camera jump, a repaint or new data of a GeoJSON source. Until the first `load`, a report of this number or later counts as current: MapLibre GL JS fires `load` while the page jumps in each frame (#4477). */
     private nonJumpSeq = 0;
+    /** The number of the last new data of a GeoJSON source. */
+    private geoSeq = 0;
+    /**
+     * The new data of each GeoJSON source before `load`: the number of the last data that went to the engine (`seq`), the last 15 frames of the page with
+     * new data (`frames`), and the first data that went to the engine since the source streams (`from`; `Infinity` until then).
+     */
+    private geoSets?: globalThis.Map<string, {seq: number; from?: number; frames: number[]}>;
+    /** The number of frames of the page since the first new data. */
+    private geoFrame = 0;
+    /**
+     * Whether a source streams: it had new data in 15 of the last 17 frames of the page or fewer, and has it now. The map then may never draw the newest
+     * data. The count is of frames and not of time, because on a slow device the frames are far apart.
+     */
+    private streams(frames: number[]) { return frames.length === 15 && this.geoFrame - frames[0] < 17 && this.geoFrame - frames[14] < 2; }
+    /** New data of a GeoJSON source before `load`. */
+    private geoSet(id: string) {
+        if (this.isLoaded) return;
+        if (!this.geoSets) {
+            this.geoSets = new globalThis.Map();
+            const count = () => { this.geoFrame++; if (!this.isLoaded && !this.removed) requestAnimationFrame(count); };
+            requestAnimationFrame(count);
+        }
+        let g = this.geoSets.get(id);
+        if (!g) this.geoSets.set(id, g = {seq: 0, frames: []});
+        if (g.frames.at(-1) !== this.geoFrame && g.frames.push(this.geoFrame) > 15) g.frames.shift();
+        g.from = this.streams(g.frames) ? g.from ?? Infinity : undefined;
+    }
+    /**
+     * Whether `load` waits for newer data than that of a report. It waits for all the data that the page has set, except that of a source that streams:
+     * there an update of the stream is enough, as MapLibre GL JS fires `load` between two updates (#5698).
+     */
+    private dataLate(seq: number) {
+        for (const [id, g] of this.geoSets ?? []) if (g.from !== undefined && this.streams(g.frames) ? seq < g.from : seq < g.seq || this.geoPending.has(id)) return true;
+        return false;
+    }
     /** The `seq` of the last jumpTo, which wrote `this.tr` in advance: an older camera report does not overwrite it (#548). */
     protected jumped = 0;
     /** Whether a report of the camera fires the events of a move. The compat entry fires those of its jumps during the call instead (#2340). */
@@ -1074,7 +1109,7 @@ export class Map {
 
     protected post(c: Command, transfer?: Transferable[]) {
         if (c.type === 'live' || c.type === 'animations') this._shows = false;
-        if (c.type === 'jump' && !this.isLoaded) (c as {first?: boolean}).first = true; // (the engine owes the first `idle`, #5690)
+        if (/^(jump|geojson|repaint)$/.test(c.type) && !this.isLoaded) (c as {first?: boolean}).first = true; // (the engine owes the first `idle`, #5690, #5698)
         // (The changes of feature state of this task go before any other command, so that a query after them sees them.)
         const states = c.type === 'featureState' && !c.replace;
         if (!states) this.sendStates();
@@ -1082,7 +1117,7 @@ export class Map {
         // (A command that changes or reads the images goes after the updates of this task. A repaint does not wait.)
         if (c.type === 'style' || c.type === 'templates' || c.type === 'removeImage' || c.type === 'snapshot' || c.type === 'image' && !c.update) this.sendUpdates();
         if (!QUIET.test(c.type)) { this.flushRelease(); this.drawnAll = false; if (c.type !== 'stop') this.awaitingRest = false; if (c.type === 'jump' && !this.jumpDirty) { this.jumpDirty = true; this.jumpFrame = false; requestAnimationFrame(() => { this.jumpFrame = true; this.jumpEnd(); }); setTimeout(() => this.jumpEnd(true), 250); }
-        if ((c.type === 'jump' || c.type === 'geojson') && (this.tilesLoaded || this.onlyJumps)) { this.onlyJumps = true; if (c.type === 'geojson') { this.tilesLoaded = false; this.dataSeq = this.seq + 1; } } else this.tilesLoaded = this.onlyJumps = false; (c as {seq?: number}).seq = ++this.seq; if (c.type !== 'jump') this.nonJumpSeq = this.seq; if (/^(wheel|pan|fling|zoom|rotate)$/.test(c.type)) this.inputSeq = this.seq; }
+        if ((c.type === 'jump' || c.type === 'geojson') && (this.tilesLoaded || this.onlyJumps)) { this.onlyJumps = true; if (c.type === 'geojson') { this.tilesLoaded = false; this.dataSeq = this.seq + 1; } } else this.tilesLoaded = this.onlyJumps = false; (c as {seq?: number}).seq = ++this.seq; if (c.type === 'geojson') this.geoSeq = this.seq; else if (c.type !== 'jump' && c.type !== 'repaint') this.nonJumpSeq = this.seq; if (/^(wheel|pan|fling|zoom|rotate)$/.test(c.type)) this.inputSeq = this.seq; }
         if (c.type === 'wheel') this.wheels.push(c); else if (/^(ease|zoom|stop)$/.test(c.type) || c.type === 'jump' && !c.on && !c.fov && c.wheel === undefined) this.wheels = [];
         else if (c.type === 'jump' && c.wheel !== undefined) {
             // (A copy: the queue can still have the turn itself, and the new engine adds the step to that one.)
@@ -1301,16 +1336,18 @@ export class Map {
             if (f && f.source === e.source && f.id === e.id) { this.followed = undefined; this.fire('_followend', {follow: f}); }
         } else if (e.type === 'idle') {
             this.uncover();
-            if (e.seq === this.seq) this.drawnAll = true;
+            if (e.seq === this.seq && !e.part) this.drawnAll = true;
             // (The engine has run every command up to e.seq: a turn that left the camera as it was gets no camera report.)
             if (e.seq > this.reported) this.reported = e.seq;
             this.wheelsTo(e.seq);
             // (A report from before the last command: the engine sends another after that command.)
             // (While a style of `setStyle` loads, the map is not idle: its `idle` comes after that style; #1167.)
-            if (e.seq !== this.seq && (this.isLoaded || e.seq < this.nonJumpSeq) || this.restyled !== this.restyles || this.resolved?.waiting || this.styleLoading || this.holdIdle(e)) return;
+            // (`part`: the engine has newer data than it draws. That can be enough for `load`, and is not for `idle`.)
+            const part = !this.isLoaded && (e.part || e.seq < this.geoSeq);
+            if ((e.part || e.seq !== this.seq) && (this.isLoaded || e.seq < this.nonJumpSeq) || this.restyled !== this.restyles || this.resolved?.waiting || this.styleLoading || this.holdIdle(e)) return;
             // (Images are part of the picture. With slow frames, `idle` fired after each of them. This line holds `load` and
             // `idle`; the map does not wait for the file of an image that has a URL.)
-            if (this.holdsForImages(e)) return;
+            if (this.holdsForImages(e) || part && this.dataLate(e.seq)) return;
             // An engine in a worker sends `idle` in a task after the one that sent its frame to the page (see `frame` in
             // engine.ts; #555). The page does not wait for its own next frame: those frames can come 100 to 1,500 ms late
             // (WebGL in software on a loaded machine), and a timer of 100 ms then fired `idle` (#3901). The canvas of the page
@@ -1333,7 +1370,7 @@ export class Map {
                 go(); if (!done) { requestAnimationFrame(frame); setTimeout(timer, 100); }
                 return;
             }
-            this.tilesLoaded = this._shows = true; this.dataSeq = 0; this.lastIdle = e; this.jumpEnd();
+            this.tilesLoaded = this._shows = true; this.dataSeq = 0; if (!part) this.lastIdle = e; this.jumpEnd();
             const before = this.seq;
             // The data of each source is complete now. As in MapLibre, `sourcedata` and `data` tell listeners so, and
             // they come before the first `load`, as MapLibre fires `load` once every source has loaded (#4774).
@@ -1344,13 +1381,15 @@ export class Map {
             }
             if (this.removed) return;
             if (!this.isLoaded) {
-                this.isLoaded = true;
+                this.isLoaded = true; this.geoSets = undefined;
                 for (const el of this.container.querySelectorAll('[data-map-jr-ssr]')) el.remove();
                 this.canvas.style.visibility = '';
                 this.fire('load');
                 // A listener (of `sourcedata` or `load`) that changed the style or the camera made this report old: wait for the next one.
                 // (Not the jumps of the page since the report came: the engine sends no second first `idle` while the camera jumps, #4543.)
                 if (before !== this.seq || this.restyled !== this.restyles || this.resolved?.waiting) return;
+                // (Newer data is on its way: `idle` comes once the map draws it, and `loaded()` is false until then, #5698.)
+                if (part) { this.tilesLoaded = false; this.onlyJumps = true; this.dataSeq = this.geoPending.size ? Infinity : this.seq; return; }
             }
             // (As in MapLibre GL JS, a video that plays, or a canvas source that plays, keeps the map from `idle`. A pause sends a frame, and then `idle` fires.)
             if (this.queryStale.size) { this.queryStale.clear(); this.staleCleared(); }
@@ -2658,6 +2697,7 @@ export class Map {
         // older data: the data waits and is sent after that change.)
         if (!this.geoQueued) { this.geoQueued = true; queueMicrotask(() => { this.geoQueued = false; if (this.restyled === this.restyles) this.sendGeo(); }); }
         this.geoPending.set(id, data);
+        this.geoSet(id);
         this.geoTurns.set(id, this.restyles);
     }
     private sendGeo() {
@@ -2678,6 +2718,8 @@ export class Map {
             let json: string | undefined;
             if (this.renderer === 'worker' && d && typeof d === 'object') try { json = JSON.stringify(d); } catch (e) { this.notCopied({type: 'geojson', source, data: d}, e, e); continue; }
             this.post(json ? {type: 'geojson', source, json} : {type: 'geojson', source, data: d});
+            const set = this.geoSets?.get(source);
+            if (set) { set.seq = this.geoSeq; if (set.from === Infinity) set.from = this.geoSeq; }
             const old = sent.get(source), src = this.resolved?.sources[source];
             if (old) old.data = d;
             // (A new engine, after a fall back or a restart, starts with `resolved`: it must have this data; #852.)
