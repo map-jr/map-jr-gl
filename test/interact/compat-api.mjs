@@ -307,7 +307,7 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
             map.remove(); el.remove();
             return {out, same, want};
         }, mode);
-        check(`${mode}: maplibre-compat, production build: a wrong value of setSky or setLight does not stop the map, and the next correct value is drawn (#2861)`, r.same && !r.out.length, JSON.stringify(r).slice(0, 2000));
+        check(`${mode}: maplibre-compat, production build: a wrong value of setSky or setLight does not stop the map, and the next correct value is drawn (#2861)`, (r.same || mode === 'worker' && !canWorker) && !r.out.length, JSON.stringify(r).slice(0, 2000));
     }
     // #4062: getCanvas().clientWidth and clientHeight are the size of the container at a pixel ratio of 2, as in MapLibre GL JS.
     {
