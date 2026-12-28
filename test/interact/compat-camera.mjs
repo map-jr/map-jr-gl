@@ -1739,6 +1739,39 @@ export default async function compatCamera({page, mode}) {
         }
     }
 
+    // #5690: on the page, the first `idle` does not fire inside a call of the application. A `resize()` draws a frame whose `idle`
+    // waits for a task, and a jump in the same task must not send it: the jump would then replace one that a `load` listener made.
+    if (mode === 'main') {
+        // (The map is the first of its page: only then does the frame of a `resize()` draw the first complete picture.)
+        const p = await browser.newPage(), errors = [];
+        p.on('pageerror', e => errors.push(e.message));
+        await p.goto(`${origin}/no-such-5690`);
+        const r = await p.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:400px;height:300px'}));
+            const half = (a, b) => ({type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[a, -60], [b, -60], [b, 60], [a, 60], [a, -60]]]}});
+            const m = new mod.Map({container: el, renderer: 'main', center: [10, 0], zoom: 4, style: {version: 8, sources: {half: {type: 'geojson', data: half(90, 180)}}, layers: [{id: 'bg', type: 'background'}, {id: 'half', type: 'fill', source: 'half'}]}});
+            const at = {inside: [], fired: []};
+            let inCall = false, n = 0;
+            for (const type of ['load', 'idle']) m.on(type, () => { at.fired.push(type); if (inCall) at.inside.push(type); });
+            m.once('load', () => m.jumpTo({center: [135, 0]}));
+            while (!at.fired.includes('load') && n < 200) {
+                el.style.width = `${400 + ++n % 2}px`;
+                inCall = true; m.resize(); m.jumpTo({center: [10 + n * 0.01, 0]}); inCall = false;
+                if (!at.fired.includes('load')) await new Promise(r => requestAnimationFrame(r));
+            }
+            await new Promise(r => m.loaded() ? r() : m.once('idle', r));
+            at.center = m.getCenter().lng;
+            at.drawn = (await m.queryRenderedFeatures([200, 150], {layers: ['half']})).length;
+            m.remove();
+            return at;
+        });
+        await p.close();
+        r.errors = errors;
+        check(`[${mode}] maplibre-compat: resize() and jumpTo() before load fire no load and no idle inside the call (#5690)`, r.fired.includes('load') && !r.inside.length && !errors.length, JSON.stringify(r));
+        check(`[${mode}] maplibre-compat: a jumpTo in a load listener is the camera at the end, with resize() and jumpTo() before load (#5690)`, Math.abs(r.center - 135) < 0.01 && r.drawn > 0, JSON.stringify(r));
+    }
+
     // #4431: a jumpTo in each frame over loaded data keeps loaded() true, also with new data of a GeoJSON source once in a while, as in MapLibre GL JS, where a move needs no new tile.
     for (const labels of [false, true]) {
         const r = await page.evaluate(async ([renderer, labels]) => {
