@@ -973,7 +973,27 @@ const hitsAny = (grid: CollisionGrid, boxes: readonly number[][], cooperative: b
  */
 interface Twin { i: number; boxes: Placed['boxes']; icon: Box | null }
 /** The labels of a tile that are placed one after another, with the same labels of the lowest layer of the unit (`of`). */
-interface Run { it: RenderItem<{labels: Record<string, LabelSrc[]>; z?: number; cut?: true}>; labels: LabelSrc[]; no: number; of?: LabelSrc[] }
+interface Run { it: RenderItem<{labels: Record<string, LabelSrc[]>; icons?: Record<string, unknown>; z?: number; cut?: true}>; labels: LabelSrc[]; no: number; of?: (LabelSrc | undefined)[] }
+/** For the labels of a layer of a unit in one tile: the labels `all` that they were compared with, and the result (see `sameLabels`). */
+const samePlaces = new WeakMap<LabelSrc[], {all: LabelSrc[]; of: Run['of']}>();
+/**
+ * For each label of `list`, the same label (the feature and its point) in `all`, the list of the lowest layer of the unit. The two
+ * lists differ where the paint puts icons of one layer only into the buffers of the tile (see `batchedLayer`), and for one placement
+ * where a glyph file arrives between the two layers. The result is kept, so that a placement of a moving map does not compare again.
+ */
+function sameLabels(all: LabelSrc[], list: LabelSrc[]): Run['of'] {
+    const known = samePlaces.get(list);
+    if (known?.all === all) return known.of;
+    let of: Run['of'] = all;
+    if (all.length !== list.length || all.some((l, i) => l.at !== list[i].at || l.x !== list[i].x || l.y !== list[i].y)) {
+        const left = new Map<string, LabelSrc[]>(), key = (l: LabelSrc) => l.at + ' ' + l.x + ' ' + l.y;
+        // (Two labels of one feature can have the same point: they keep their order.)
+        for (const l of [...all].reverse()) { const same = left.get(key(l)); if (same) same.push(l); else left.set(key(l), [l]); }
+        of = list.map(l => left.get(key(l))?.pop());
+    }
+    samePlaces.set(list, {all, of});
+    return of;
+}
 /** A run for each label of `runs`, for a sort of the labels over all tiles. */
 const single = (runs: Run[]) => runs.flatMap(r => r.labels.map((l, i): Run => ({it: r.it, labels: [l], no: r.no, of: r.of && [r.of[i]]})));
 /**
@@ -1120,7 +1140,7 @@ export function placeLabels(...args: Parameters<typeof placing>): Placed[] {
  * (#2982). The arguments, `tr` included, must not change until it ends.
  */
 export function* placing(
-    tr: Transform, items: RenderItem<{labels: Record<string, LabelSrc[]>; z?: number; cut?: true}>[], layers: CompiledLayer[], shaper: Shaper, shared: CollisionGrid,
+    tr: Transform, items: RenderItem<{labels: Record<string, LabelSrc[]>; icons?: Record<string, unknown>; z?: number; cut?: true}>[], layers: CompiledLayer[], shaper: Shaper, shared: CollisionGrid,
     icons?: IconLookup,
     /** Called when the placement comes to a symbol layer, before its labels: for what takes space with that layer and is not placed here, in `grid`. */
     before?: (layer: CompiledLayer, grid: CollisionGrid) => void,
@@ -1178,9 +1198,11 @@ export function* placing(
         // (`text-rotation-alignment: viewport-glyph` keeps each glyph upright on the screen while the glyphs follow a line, as
         // in MapLibre GL JS (#2716).)
         const glyphsUp = L.p.textAlign.eval(tr.zoom) === 'viewport-glyph';
-        if (!lead) before?.(L, grid);
-        // (The icons of the layer that the tiles have in buffers are drawn and keep their space while its labels wait.)
-        if (waits(L, tr.zoom, low)) continue;
+        // (The icons of the layer that the tiles have in buffers are drawn and keep their space while its labels wait. The other layers of
+        // a unit can have icons in buffers that the lowest has among its labels, so each of them keeps its space then.)
+        const wait = waits(L, tr.zoom, low);
+        if (!lead || wait) before?.(L, grid);
+        if (wait) continue;
         // The same text is a duplicate only in its own layer (the same feature from two tiles, or a road name that
         // repeats). Two layers can show the same text at one point, as in MapLibre.
         seen.clear();
@@ -1203,11 +1225,11 @@ export function* placing(
             // (The line labels of a tile are shaped in slices too: see `pause` of `lineLabels`.)
             let along: LabelSrc[] | undefined;
             while (!(along = lineLabels(labels, shaper, icons, tr.maxZoom, k => squaresInView(tr, it.id, k, cover), tr.globeness ? Math.floor(tr.zoom) : undefined, tr.globeness ? it.id.y : undefined, it.scale, pause))) yield;
-            // (The lists of two layers of a unit are the same, except where the paint puts icons of one of them into the buffers of the
-            // tile (see `batchedLayer`): the labels of the other are placed on their own then.)
-            const of = lead && lists.get(it)?.all;
-            if (paired) lists.set(it, {all: along, twins: new Map()});
-            runs.push({it, labels: along, no: itemNo, of: of?.length === along.length ? of : undefined});
+            // (A tile that was built before the lowest layer was added has no labels of it: the next layer of the unit is placed in
+            // its turn there. Where all icons of the lowest layer are in buffers, it has no labels either.)
+            const of = lead && (lists.get(it)?.all ?? (it.tile.icons?.[lead.id] ? [] : undefined));
+            if (!of && (lead || paired)) lists.set(it, {all: along, twins: new Map()});
+            runs.push({it, labels: along, no: itemNo, of: of && sameLabels(of, along)});
             if (along.some(l => l.text)) lettered.add(it);
         }
         if (runs.length > 1 && (L.p.sortKey.dd || L.p.sortKey.eval(tr.zoom) !== 0)) {
@@ -1250,11 +1272,13 @@ export function* placing(
             // (An indexed loop, and no function and no array for each label that the placement does not keep: this runs for
             // each label in each frame of a moving map, #3380. The candidates, the tries and the box of a candidate are in the
             // lists of this run.)
+            const twins = lists.get(it)?.twins;
             for (let ln = 0; ln < labels.length; ln++) {
                 const l = labels[ln];
                 if (pause && ++count % PAUSE_EVERY === 0 && pause()) yield;
-                const twin = of && lists.get(it)!.twins.get(of[ln]);
-                if (of && !twin) continue;
+                // (An icon that the lowest layer has in the buffers of the tile always shows and has its space already.)
+                const mate = of?.[ln], twin = mate && twins!.get(mate);
+                if (of && !twin && (mate || l.text)) continue;
                 if (l.x < it.clip[0] || l.y < it.clip[1] || l.x >= it.clip[2] || l.y >= it.clip[3]) continue;
                 const lift = liftOf(tr, it.id, l), pa = tr.projectTile(it.id, l.x, l.y, lift, pt), ax = pa[0], ay = pa[1], depth = pa[2];
                 // (`ox` and `oy`: how far the anchor is outside the grown view.)
@@ -1356,7 +1380,7 @@ export function* placing(
                         const key = labelKey(L.id, l, it.id, true);
                         bent = {x: ax + mx, y: ay + my, angle: 0, size: (curved.ground ? size / persp / persp : size) * fit, shaped, src: l, curve: curved.curve, glyphsUp: up || undefined, ground: curved.ground, second: curved.second, behind: behind || undefined, key, layer: L.id, tile: it.id, ax, ay, depth, line: lineAngle, follow: size / persp, opacity: 1, alpha, fixedSize: L.fixedSize || undefined, tt, move: tm, boxes: twin ? twin.boxes : curved.boxes};
                         // (No icon: the text is all. With an icon, the icon is found below, as for other text.)
-                        if (!meta) { if (shaper.commit?.(shaped!) === false) continue; for (let i = 0; i < bentBoxes.length; i++) grid.insertBox(bentBoxes[i], !!l.overlap); if (paired) lists.get(it)!.twins.set(l, {i: -1, boxes: bent.boxes, icon: null}); out.push(bent); continue; }
+                        if (!meta) { if (shaper.commit?.(shaped!) === false) continue; for (let i = 0; i < bentBoxes.length; i++) grid.insertBox(bentBoxes[i], !!l.overlap); if (!of) twins?.set(l, {i: -1, boxes: bent.boxes, icon: null}); out.push(bent); continue; }
                     } else if (behind) continue;
                     else if ((!line || l.upright) && (l.varOffset?.length || l.varAnchor?.length)) {
                         // Several anchors to try in order (see `variableAnchors`), also for upright text at a point of a line (#5584).
@@ -1608,12 +1632,12 @@ export function* placing(
                 }
                 // (The glyphs of a label that shows its text take their places in the atlas now: see `Shaper.commit`.)
                 if ((bent || textBox) && shaper.commit?.(shaped!) === false) continue;
-                if (paired && (bent || textBox || icon)) lists.get(it)!.twins.set(l, {i: chosen, boxes: bent ? bent.boxes : textBox ? [textBox] : undefined, icon: iconBox});
-                if (bent) { bent.icon = icon; bent.iconBox = iconBox ?? undefined; for (let i = 0; i < bentBoxes.length; i++) grid.insertBox(bentBoxes[i], !!l.overlap); if (iconBox && !twin && !l.icon!.ignore) grid.insertBox(iconBox, !!l.icon!.overlap); out.push(bent); continue; }
-                if (unseen) { if (iconBox && !twin && !l.icon!.ignore) grid.insertBox(iconBox, !!l.icon!.overlap); continue; }
+                if (!of && (bent || textBox || icon)) twins?.set(l, {i: chosen, boxes: bent ? bent.boxes : textBox ? [textBox] : undefined, icon: iconBox});
+                if (bent) { bent.icon = icon; bent.iconBox = iconBox ?? undefined; for (let i = 0; i < bentBoxes.length; i++) grid.insertBox(bentBoxes[i], !!l.overlap); if (iconBox && !of && !l.icon!.ignore) grid.insertBox(iconBox, !!l.icon!.overlap); out.push(bent); continue; }
+                if (unseen) { if (iconBox && !of && !l.icon!.ignore) grid.insertBox(iconBox, !!l.icon!.overlap); continue; }
                 if (!textBox && !icon) continue;
                 if (textBox && !l.ignore && !twin) grid.insertBox(textBox, !!l.overlap);
-                if (iconBox && !twin && !l.icon!.ignore) grid.insertBox(iconBox, !!l.icon!.overlap);
+                if (iconBox && !of && !l.icon!.ignore) grid.insertBox(iconBox, !!l.icon!.overlap);
                 if (textBox && !line) seen.add(l.text, ax, ay, itemNo);
                 // Features with the same text at the same position keep separate keys, in their order in the tile.
                 const same = keys.get(key) ?? 0;
