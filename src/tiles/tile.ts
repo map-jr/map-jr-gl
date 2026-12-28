@@ -181,6 +181,8 @@ export interface LabelSrc {
     /** For text that follows a line: the nearby stretch of line as flat tile coordinates, and which of its points is the anchor. */
     path?: number[];
     pathIndex?: number;
+    /** For text that faces the screen: `path` is the whole line, which the labels of the line share, with this anchor of the label before the point `pathIndex` (see `stretchOf` of placement.ts). */
+    spot?: [number, number];
     /** `path` divided as on the globe, for the zoom of its tile, and the index of the anchor in it (see `globePath` of placement.ts). */
     globePath?: [number[], number];
     /** `symbol-placement: line`, and `line-center` with text: the whole line in tile units. The map finds the anchors
@@ -806,7 +808,7 @@ export function pole(c: number[], ends: number[], precision: number, tile = {lef
  * of the path are rounded to `1 / grid` of a tile unit: an over-zoomed tile keeps the precision of the deeper tile that
  * MapLibre GL JS makes of it, or a gentle slope becomes flat steps.
  */
-export function anchors(c: number[], window: number, ds?: number[], grid = 1): number[][] {
+export function anchors(c: number[], window: number, ds?: number[], grid = 1): number[][] & {line?: number[]} {
     // (The distance along the line at each point, so that a place on a long line is found by a binary search.)
     const run = [0];
     for (let i = 1; i < c.length / 2; i++) run.push(run[run.length - 1] + hypot(c[i * 2] - c[i * 2 - 2], c[i * 2 + 1] - c[i * 2 - 1]));
@@ -826,12 +828,16 @@ export function anchors(c: number[], window: number, ds?: number[], grid = 1): n
     };
     // (An empty list of distances stands for the middle of the line, for `line-center`.)
     if (!ds?.length) ds = [len / 2];
-    const out: number[][] = [];
+    const out: number[][] & {line?: number[]} = [], snap = (v: number) => Math.round(v * grid) / grid;
     for (const d of ds) {
         const span = Math.min(d, len - d, 250);
         const [x, y] = at(d), [ax, ay] = at(d - span), [bx, by] = at(d + span);
         const anchor = [x, y, Math.atan2(by - ay, bx - ax), len];
-        if (window > 0) {
+        if (window === Infinity) {
+            // The whole line, once for all its anchors, and no copy for each: then the first point past the anchor, and the anchor.
+            out.line ??= c.map(snap);
+            anchor.push(after(d), snap(x), snap(y));
+        } else if (window > 0) {
             // The stretch of line around the anchor, for text that follows the curve: its points, then the index of the anchor among them.
             // (Not `Math.max(0, d - window)`: JavaScriptCore compiles that for whole numbers when most anchors are near the
             // start of their line, and throws the code away at each fraction, again and again (#3488).)
@@ -843,7 +849,7 @@ export function anchors(c: number[], window: number, ds?: number[], grid = 1): n
             }
             if (index < 0) { index = path.length / 2; path.push(x, y); }
             path.push(...at(d1));
-            anchor.push(index, ...path.map(v => Math.round(v * grid) / grid));
+            anchor.push(index, ...path.map(snap));
         }
         out.push(anchor);
     }

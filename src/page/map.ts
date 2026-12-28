@@ -1057,6 +1057,13 @@ export class Map {
     protected beforeFrame?: (images: string[]) => void;
     /** Set while the pixels of `render()` are sent: they do not repaint (#2279). */
     private fromRender = false;
+    /** The turns of the wheel whose zoom has not ended, for a new engine: those that no report has, after one with the `target` of those before (#5656). */
+    private wheels: (Extract<Command, {type: 'wheel'}> & {seq?: number})[] = [];
+    /** The engine has run the commands up to `seq`, and the zoom of the wheel among them goes on to `target`, or has ended. */
+    private wheelsTo(seq: number, target?: number) {
+        const last = this.wheels.filter(c => c.seq! <= seq).pop();
+        if (last) this.wheels = [...target === undefined ? [] : [{...last, delta: 0, target}], ...this.wheels.filter(c => c.seq! > seq)];
+    }
     /** @internal Sends a command to the engine. */
 
     protected post(c: Command, transfer?: Transferable[]) {
@@ -1069,6 +1076,7 @@ export class Map {
         if (c.type === 'style' || c.type === 'templates' || c.type === 'removeImage' || c.type === 'snapshot' || c.type === 'image' && !c.update) this.sendUpdates();
         if (!QUIET.test(c.type)) { this.flushRelease(); this.drawnAll = false; if (c.type !== 'stop') this.awaitingRest = false; if (c.type === 'jump' && !this.jumpDirty) { this.jumpDirty = true; this.jumpFrame = false; requestAnimationFrame(() => { this.jumpFrame = true; this.jumpEnd(); }); setTimeout(() => this.jumpEnd(true), 250); }
         if ((c.type === 'jump' || c.type === 'geojson') && (this.tilesLoaded || this.onlyJumps)) { this.onlyJumps = true; if (c.type === 'geojson') { this.tilesLoaded = false; this.dataSeq = this.seq + 1; } } else this.tilesLoaded = this.onlyJumps = false; (c as {seq?: number}).seq = ++this.seq; if (c.type !== 'jump') this.nonJumpSeq = this.seq; if (/^(wheel|pan|fling|zoom|rotate)$/.test(c.type)) this.inputSeq = this.seq; }
+        if (c.type === 'wheel') this.wheels.push(c); else if (/^(ease|zoom|stop)$/.test(c.type) || c.type === 'jump' && !c.on && !c.fov) this.wheels = [];
         if (c.type === 'query' || c.type === 'queryRendered') this.tilePool?.wake(); // (#824)
         if (states) {
             if (!this.heldStates.size) queueMicrotask(() => this.sendStates());
@@ -1095,8 +1103,11 @@ export class Map {
             catch (error) {
                 // (One state that cannot be copied does not take the other states of its task with it.)
                 const keys = c.type === 'featureState' ? Object.keys(c.states) : [];
-                if (c.type === 'featureState' && !c.replace && keys.length > 1) for (const k of keys) this.deliver({...c, states: {[k]: c.states[k]}});
-                else this.notCopied(c, e, error);
+                // (The states of a `replace` were sent before, and the one that cannot be copied was reported then: the others go without a second report, #5663.)
+                if (c.type === 'featureState' && keys.length > (c.replace ? 0 : 1)) {
+                    if (c.replace) this.deliver({...c, states: {}});
+                    for (const k of keys) this.deliver({...c, states: {[k]: c.states[k]}, replace: c.replace && false});
+                } else if (c.type !== 'featureState' || c.replace !== false) this.notCopied(c, e, error);
             }
         }
     }
@@ -1183,7 +1194,7 @@ export class Map {
             const was = this.seen ?? this.tr, late = (e.seq ?? Infinity) <= this.axesEnded;
             const axes = ([['zoom', 'zooming', 'zoom'], ['bearing', 'rotating', 'rotate'], ['pitch', 'pitching', 'pitch'], ['roll', 'rolling', 'roll']] as const).map(([of, on, type]) => [!late && e[of] !== was[of], on, type] as const);
             this.seen = {zoom: e.zoom, bearing: e.bearing, pitch: e.pitch, roll: e.roll};
-            if (e.seq !== undefined) this.reported = e.seq;
+            if (e.seq !== undefined) this.wheelsTo(this.reported = e.seq, e.wheel);
             this.cameraAt = e.at;
             // (The engine can have moved before its first report, to a point that the camera follows.)
             const told = this.told ?? this.tr;
@@ -1233,6 +1244,8 @@ export class Map {
             if (this.moving && !e.moving && (e.seq ?? this.beganAt) >= this.beganAt && (e.seq ?? Infinity) >= ((this.eased?.c as {seq?: number} | undefined)?.seq ?? 0) && !this.dragging && !this.awaitingInertia && !this.dragRotate.active && !this.turnPending()) this.rested();
         } else if (e.type === 'resource') {
             this.answer(e.url, e.kind).then(a => a, (err): RequestAnswer => ({error: String(err.message)})).then(a => this.post({type: 'resourceResult', id: e.id, ...a}, a.data ? [a.data] : undefined));
+        } else if (e.type === 'wheelEnd') {
+            this.wheelsTo(e.seq);
         } else if (e.type === 'contextlost') {
             this.contextLost();
         } else if (e.type === 'hidden') {
@@ -1278,6 +1291,7 @@ export class Map {
             if (e.seq === this.seq) this.drawnAll = true;
             // (The engine has run every command up to e.seq: a turn that left the camera as it was gets no camera report.)
             if (e.seq > this.reported) this.reported = e.seq;
+            this.wheelsTo(e.seq);
             // (A report from before the last command: the engine sends another after that command.)
             // (While a style of `setStyle` loads, the map is not idle: its `idle` comes after that style; #1167.)
             if (e.seq !== this.seq && (this.isLoaded || e.seq < this.nonJumpSeq) || this.restyled !== this.restyles || this.resolved?.waiting || this.styleLoading || this.holdIdle(e)) return;
