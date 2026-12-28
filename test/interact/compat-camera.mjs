@@ -1807,6 +1807,50 @@ export default async function compatCamera({page, mode}) {
         }
     }
 
+    // #5698: `load` comes while the page sends new data or asks for a repaint in each frame. In a worker, the page makes the call just before the library
+    // takes each `idle`, and on the page each frame of the page starts before the frame of the engine: the map then never shows the newest data.
+    // With one call (`once`), `load` waits for its data: a green square that covers the map, over red.
+    if (mode === 'worker' && !await workerRenders(page)) skip(`[${mode}] maplibre-compat: load fires while the page calls setData or triggerRepaint in each frame (#5698)`, noWorkerRender);
+    else for (const call of ['setData', 'triggerRepaint', 'once']) {
+        const r = await page.evaluate(async ([renderer, call]) => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
+            const data = x => ({type: 'FeatureCollection', features: x === undefined ? [] : [{type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-60 + x, -60], [80, -60], [80, 80], [-60 + x, 80], [-60 + x, -60]]]}}]});
+            const at = {calls: 0};
+            let on = true;
+            const act = () => {
+                if (!on || !m?.getSource('g') || call === 'once' && at.calls) return;
+                at.calls++;
+                if (call === 'triggerRepaint') m.triggerRepaint(); else m.getSource('g').setData(data(at.calls % 10));
+            };
+            const createWorker = renderer !== 'worker' ? undefined : () => {
+                const w = new Worker('/dist/map-jr-gl-worker.js');
+                w.addEventListener('message', e => { if (e.data?.type === 'idle') act(); });
+                return w;
+            };
+            const m = new mod.Map({container: el, renderer, createWorker, center: [10, 45], zoom: 4, fadeDuration: 0, canvasContextAttributes: {preserveDrawingBuffer: true},
+                style: {version: 8, sources: {g: {type: 'geojson', data: data(call === 'once' ? undefined : 0)}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f00'}}, {id: 'f', type: 'fill', source: 'g', paint: {'fill-color': '#0f0'}}]}});
+            const load = new Promise(r => m.once('load', () => {
+                at.during = on;
+                const c = Object.assign(document.createElement('canvas'), {width: 400, height: 300}).getContext('2d');
+                c.drawImage(m.getCanvas(), 0, 0, 400, 300);
+                at.load = [...c.getImageData(200, 150, 1, 1).data.slice(0, 2)];
+                r();
+            }));
+            const step = () => { if (!on) return; requestAnimationFrame(step); if (renderer === 'main' || call !== 'once') act(); if (call !== 'once') m.jumpTo({center: [10 + at.calls % 10 * 0.01, 45]}); };
+            step();
+            await Promise.race([load, new Promise(r => setTimeout(r, 8000))]);
+            on = false;
+            const idle = new Promise(r => m.once('idle', () => r(true)));
+            m.triggerRepaint();
+            at.idle = await Promise.race([idle, new Promise(r => setTimeout(r, 8000))]);
+            m.remove(); el.remove();
+            return at;
+        }, [mode, call]);
+        check(`[${mode}] maplibre-compat: ${call === 'once' ? 'load waits for the data of a setData before it' : `load fires while the page calls ${call} and jumpTo in each frame, and idle after that`} (#5698)`,
+            r.calls > 0 && r.during === true && r.load[0] < 50 && r.load[1] > 200 && r.idle === true, JSON.stringify(r));
+    }
+
     // #5690: on the page, the first `idle` does not fire inside a call of the application. A `resize()` draws a frame whose `idle`
     // waits for a task, and a jump in the same task must not send it: the jump would then replace one that a `load` listener made.
     if (mode === 'main') {

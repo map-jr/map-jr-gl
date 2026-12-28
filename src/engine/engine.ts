@@ -155,7 +155,8 @@ export type EngineEvent =
         seq?: number;
         /** The time of the frame at which the animations, and a camera that follows a live point, placed this camera: ms since 1970 by the clock of the system (`Date.now()`), or the time of `setNow` while it is frozen. It is not `performance.timeOrigin` plus the time of the engine: each thread fixes its `timeOrigin` when it starts, so a step of the system clock between the start of the page and the start of a worker makes the two disagree (#4492). */
         at: number}
-    | {type: 'idle'; seq: number}
+    /** `part`: the map waits only for newer data of GeoJSON sources, and draws all their data up to `seq`. The page can fire `load` for it, and not `idle` (#5698). */
+    | {type: 'idle'; seq: number; part?: boolean}
     /** A turn of the wheel has ended and left the zoom as it was, at `minZoom` or `maxZoom`: no camera report tells the page (#5656). */
     | {type: 'wheelEnd'; seq: number}
     /** A drag, an ease or a jump to a center ended the follow of a live point (#1870). */
@@ -224,7 +225,7 @@ interface RuleSet { /** What the text has after the rules of the layers: the glo
 /** More of `TileState`: the layers whose rules changed since the tile was built, when they can be built again alone (see `changedLayers`); `stateStale` is set with it. */
 /** The picture of an image, video or canvas source. */
 export type Picture = {url?: string; gl?: GLTile; /** The picture is on its way: the map is not idle (as in MapLibre GL JS, a picture that fails to load no longer holds it). */ loading?: boolean; /** Until the picture of a new URL has loaded: the corners of the one that is drawn, and the corners (as text) that came with the new URL. */ kept?: [[number, number][], string]; /** The corners that it was drawn at last. */ at?: [number, number][]; /** Corners that came with new GeoJSON data and wait for its tiles (see `moveCorners`), and the corners until then. */ due?: [number, number][]; queue?: {at: [number, number][]; sources: string[]; version: number; until: number; frame: number}[]};
-export interface TileState { part?: string[]; /** Shows a build that arrived and that waits for the other tiles of a moved picture (see `moveCorners`), with the `tilesVersion` when it began. */ ready?: {began: number; go(): void}; /** The `tilesVersion` when the build that is drawn began (see `moveCorners`). */ began?: number; /** The last frame that drew the tile (`used` counts the overview too). */ drawn?: number }
+export interface TileState { part?: string[]; /** Shows a build that arrived and that waits for the other tiles of a moved picture (see `moveCorners`), with the `tilesVersion` when it began. */ ready?: {began: number; go(): void}; /** The `tilesVersion` when the build that is drawn began (see `moveCorners`). */ began?: number; /** The last command (`seq`) when that build began: it has the data of the commands up to it (#5698). */ asked?: number; /** The last frame that drew the tile (`used` counts the overview too). */ drawn?: number }
 /** The types of the layers whose buffers in a tile can be built again alone (see `rebuildState`). */
 const ALONE = /^(fill|line|circle|heatmap|fill-extrusion)$/;
 /**
@@ -486,6 +487,8 @@ export class Engine {
     private wentIdle = false;
     /** Whether an `idle` has gone to the page. A first `idle` that a command of the page canceled in its task (`send` below) is owed to it (#4543). */
     private idleSent = false;
+    /** The page has no `load` yet and has sent new data of a GeoJSON source: a frame that waits only for newer data is reported too (`part` of `idle`, #5698). */
+    private dataOwed = false;
     /** The count of the commands `jump` and `ease`. */
     private cameraCalls = 0;
     /** When the previous frame began (performance.now()). */
@@ -1459,8 +1462,9 @@ export class Engine {
     command(c: Command) {
         const tr = this.tr;
         // (The page jumps in each frame: a jump that comes between a frame and the task of its `idle` would cancel the first `idle` each time, #5690.
-        // In a worker only: on the page, `idle` would fire inside the call of the application, and there the next animation frame sends it.)
-        if (c.type === 'jump' && !this.idleSent && typeof document === 'undefined') this.idleSend?.();
+        // New data and `triggerRepaint` in each frame do the same, #5698.)
+        // (In a worker only: on the page, `idle` would fire inside the call of the application, and there the next animation frame sends it.)
+        if (/^(jump|geojson|repaint)$/.test(c.type) && !this.idleSent && typeof document === 'undefined') this.idleSend?.();
         // Whatever was asked, report when the map has settled again, so callers can wait on any change.
         // (A resize to the size that the canvas has changes nothing: `resize()` of the page and the observer of its
         // container both send the size after one change. It gets no new canvas and no frame at once.)
@@ -1711,6 +1715,7 @@ export class Engine {
                 this.placeDirty = true; this.iconsRev++;
                 break;
             case 'geojson': {
+                this.dataOwed = !!(c as {first?: boolean}).first;
                 const done = () => this.emit({type: 'geojsonDone', source: c.source});
                 Promise.resolve(this.backends[this.geoHome(c.source)].setGeoJSON(c.source, c.data, this.style.sources[c.source]?.options, this.style.sources[c.source]?.maxzoom, c.json)).then(done, done);
                 this.newData(c.source);
@@ -2251,6 +2256,7 @@ export class Engine {
         this.tiles.set(key, t);
         this.tapTile(key, 'req');
         t.rev = t.began = ++this.tilesVersion;
+        t.asked = this.seq;
         let load: Promise<GLTile>;
         // A tile outside the bounds of the source is empty, without a request.
         if (this.outside(src, id.z, id.x, id.y)) load = Promise.resolve(emptyTile());
@@ -2532,7 +2538,7 @@ export class Engine {
         const backend = this.backends[t.backend ?? this.nextBackend++ % this.backends.length], req = this.nextReq++, st: {expires?: number; etag?: string} = {};
         this.tapTile(key, fresh ? 'expired' : 'rebuild');
         t.rebuilding = true; // one rebuild at a time per tile; data that changes meanwhile marks it stale again
-        const wasStale = t.stale, began = this.tilesVersion;
+        const wasStale = t.stale, began = this.tilesVersion, asked = this.seq;
         if (fresh) t.stale = false;
         // A reload of new data or of an expired tile reports the tile once it is there; a rebuild for another zoom or style does not.
         const report = fresh || t.reload;
@@ -2582,6 +2588,7 @@ export class Engine {
                 const old = t.gl;
                 t.gl = gl;
                 t.began = began;
+                t.asked = asked;
                 this.backfill(source, id, key, gl);
                 t.rev = ++this.tilesVersion;
                 // The labels are placed again only when this tile changes what the placement reads: its labels, the icons
@@ -2748,7 +2755,8 @@ export class Engine {
 
         tr.nearest = this.nearestWall(tr);
         const items = new Map<string, RenderItem<GLTile>[]>(), all: RenderItem<GLTile>[] = [];
-        let complete = true, unbuilt = false; const loading = new Set<string>();
+        // (`dataSeq`: the last command whose data each GeoJSON tile in view shows, when a tile waits only for newer data.)
+        let complete = true, unbuilt = false, dataSeq = Infinity; const loading = new Set<string>();
         // (3D terrain: the center has an elevation tile and takes its height in the next frame; see `centreGiven` below.)
         let centreWaits = false;
         const wanted = new Set<string>();
@@ -3003,7 +3011,8 @@ export class Engine {
                 if (t) t.quiet = t.pre = false;
                 // (A tile that is drawn from old data, or that is being built again, is not complete: `idle` waits for it.
                 // Only a tile of geometry is built again; see `refresh`.)
-                if (!t || t.state === 'loading' && !background(t) || t.retryAt && t.tries! < TILE_RETRIES || t.rebuilding || (t.stale || t.stateStale) && t.state === 'ok' && t.band !== undefined) complete = false;
+                if (!t || t.state === 'loading' && !background(t) || t.retryAt && t.tries! < TILE_RETRIES) complete = false;
+                else if (t.rebuilding || (t.stale || t.stateStale) && t.state === 'ok' && t.band !== undefined) { if (this.dataOwed && src.type === 'geojson' && t.gl) dataSeq = Math.min(dataSeq, t.asked!); else complete = false; }
                 if (!t || t.state === 'loading' && !background(t) || t.stale || t.stateStale || t.rebuilding) loading.add(source);
                 if (t?.stale || t?.stateStale || t?.rebuilding) unbuilt = true;
                 // The server does not have this tile: the nearest tile above it that the server has is drawn in its place (as in
@@ -3042,7 +3051,7 @@ export class Engine {
                     // (Between its first retries, it waits for its next request, as a tile of the view does (#1644).)
                     if (failed && t && (t.state === 'loading' && !background(t) || t.retryAt && t.tries! < TILE_RETRIES)) { complete = false; if (t.used < 0) t.used = frameNo; }
                     // (During an animation, the overview of a tile that the view at the arrival draws is requested as at other times.)
-                    if (!t) { if (failed || (this.wentIdle || complete && performance.now() - this.born > 3000) && (!soon || later.has(id.key))) { this.request(source, oid, key); const made = this.tiles.get(key); if (made) made.used = failed ? frameNo : -1, made.quiet = true; if (failed) complete = false; } } else {
+                    if (!t) { if (failed || (this.wentIdle || complete && dataSeq === Infinity && performance.now() - this.born > 3000) && (!soon || later.has(id.key))) { this.request(source, oid, key); const made = this.tiles.get(key); if (made) made.used = failed ? frameNo : -1, made.quiet = true; if (failed) complete = false; } } else {
                         if (t.state !== 'loading') t.used = frameNo;
                         // Keep the overview current too, or it would flash old data when it stands in for a missing tile.
                         this.refresh(source, oid, key, t);
@@ -3374,7 +3383,7 @@ export class Engine {
         if (cameraChanged || animating !== this.moving || proposed || this.easeSent) {
             this.lastCamera = camera; this.easeSent = false;
             this.moving = animating;
-            this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, dem: terrain ? this.demZoom(this.style.sources[terrain.source]) : 0, groundRange: tr.groundRange, padding: tr.padding, moving: animating, wheel: this.wheel && this.wheel.doneAt === undefined ? this.wheel.target : undefined, follow: this.followOnly || undefined, tiles: complete && !this.spritePending && !this.skyWaits && !this.atlas.loading, seq: this.seq, at: Date.now() - performance.now() + (frozen ?? now),
+            this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, dem: terrain ? this.demZoom(this.style.sources[terrain.source]) : 0, groundRange: tr.groundRange, padding: tr.padding, moving: animating, wheel: this.wheel && this.wheel.doneAt === undefined ? this.wheel.target : undefined, follow: this.followOnly || undefined, tiles: complete && dataSeq === Infinity && !this.spritePending && !this.skyWaits && !this.atlas.loading, seq: this.seq, at: Date.now() - performance.now() + (frozen ?? now),
                 grab: this.grab ? [this.grab.lng, this.grab.lat, this.grab.seq] : undefined});
         }
         const labelWork = fading || this.placeDirty || !!this.placeJob;
@@ -3384,7 +3393,7 @@ export class Engine {
         const work = labelWork && !this.followOnly || clockAt < this.transitionEnd || this.iconsRev !== this.iconsDone || behind || this.renderer.iconsBehind || !!terrain && (this.meshBehind || !this.terrainCode && !!this.terrainPart) || centreWaits && !demWaits;
         const draws = work || animating && !this.followOnly && !this.holding, busy = draws || this.holding || demWaits;
         // (The first `idle` that reaches the page does not wait for the camera to settle: MapLibre GL JS fires `load` and `idle` while the page moves the camera in each frame, #4477. In a worker a jump of the page can come before the task of `send` and cancel it: the next frame sends it, #4543.)
-        const idle = complete && !busy && (!settling || !this.idleSent) && !this.spritePending && !this.skyWaits && !this.contourWait && !this.atlas.loading;
+        const settledDraw = complete && !busy && (!settling || !this.idleSent) && !this.spritePending && !this.skyWaits && !this.contourWait && !this.atlas.loading, idle = settledDraw && dataSeq === Infinity;
         // (The frame for the map at rest comes when the 200 ms are over, not 200 ms after this frame.)
         if (settling && !draws) setTimeout(() => this.repaint(), 200 - (began - this.cameraMovedAt));
         // (Also after a follow: its frames keep the map idle, so the timer is not one for each frame.)
@@ -3440,6 +3449,11 @@ export class Engine {
                 const send = this.idleSend = () => { if (this.idleSend === send) { this.idleSend = undefined; if (this.wasIdle && !this.lost && seq === this.seq) { this.idleSent = this.rest = true; this.emit({type: 'idle', seq}); } } };
                 setTimeout(send);
             }
+        }
+        // (The page sets data in each frame before `load`: the tiles are never those of the newest data. The page decides whether this picture is enough, #5698.)
+        if (settledDraw && !idle && !this.inResize) {
+            const send = () => { if (!this.lost && this.dataOwed) this.emit({type: 'idle', seq: dataSeq, part: true}); };
+            if (typeof document !== 'undefined') send(); else setTimeout(send);
         }
         // (`busy` first: the two extra frames below run no `render()` of images, and a busy frame must; #2279.)
         // (A frame that drew an image of the page for the first time is followed by one that calls its `render()`, which can
