@@ -2045,7 +2045,8 @@ export class Map extends CoreMap {
      * (`click`, `dblclick` and `contextmenu` must have the features at their place when a listener reads
      * `queryRenderedFeatures(e.point)` at once. The map asks the engine at `mousedown` and `touchstart`, which come
      * before these events, and where a pointer rests. An event fires at once when the answer is there, and else waits
-     * for it for at most 300 ms. Listeners for a layer get their features from the core map.)
+     * for it for at most 1.1 s: a worker of WebKit that rested for 2 s sometimes takes no message for one second (#5059).
+     * Listeners for a layer get their features from the core map.)
      */
     private zoomErrors?: Set<string>;
     /** The sources whose new data (`setData`, `updateData`) has not loaded yet. */
@@ -2116,7 +2117,7 @@ export class Map extends CoreMap {
         // (The descriptors are copied, so that the getter `defaultPrevented` stays live.)
         const send = () => { this.clicked = point; try { return this.fireWithLayers(type, Object.defineProperties({asked: true}, Object.getOwnPropertyDescriptors(data))); } finally { this.clicked = undefined; } };
         if (!pending) return send();
-        return Promise.race([pending, new Promise(r => setTimeout(r, 300))]).then(send);
+        return Promise.race([pending, new Promise(r => setTimeout(r, 1100))]).then(send);
     }
     /** False on a map of the main API with plugins, which does not throw for a source of the terrain that is missing and keeps the camera in the URL. */
     protected forMapLibre = true;

@@ -632,6 +632,18 @@ export default async function events({page, mode, workerCan}) {
         window.popup?.remove(); return r;
     });
     check(`[${mode}] a touch tap with no hover: a click listener reads the features of tiles at once`, tap.found > 0, JSON.stringify(tap));
+    // #5059: a worker of WebKit that rested sometimes takes no message for one second. Here each question goes out 700 ms late.
+    const lateTap = await page.evaluate(async () => {
+        const m = window.map, c = m.getCanvas(), r = {}, kept = [MessagePort, Worker].map(C => [C, C.prototype.postMessage]);
+        // (A place with a feature of a tile, next to the one that the map was asked about: its own answer is not there yet.)
+        let x, y; for (x = 200; x < c.clientWidth - 200; x += 40) { y = 200 + x % 170; if ((await m.queryRenderedFeatures([x, y])).some(f => f.sourceLayer && f.geometry.type.endsWith('Polygon'))) break; } x += 2;
+        for (const [C, post] of kept) C.prototype.postMessage = function (d, ...rest) { if (d?.type === 'query' || d?.type === 'queryRendered') setTimeout(() => post.call(this, d, ...rest), 700); else post.call(this, d, ...rest); };
+        const clicked = new Promise(f => m.once('click', e => { r.ms = Math.round(performance.now() - t0); r.found = [...m.queryRenderedFeatures(e.point)].filter(f => f.sourceLayer).length; f(); })), t0 = performance.now();
+        window.touch('pointerdown', 11, x, y); await new Promise(f => setTimeout(f, 80)); window.touch('pointerup', 11, x, y); await clicked;
+        for (const [C, post] of kept) C.prototype.postMessage = post;
+        await new Promise(f => setTimeout(f, 1000)); window.popup?.remove(); return r;
+    });
+    check(`[${mode}] a tap whose features come after 700 ms: the click waits for them (#5059)`, lateTap.ms > 600 && lateTap.found > 0, JSON.stringify(lateTap));
     // #5444: a listener that reads the features of a box around the click at once, as maplibre-gl-inspect does. The map learns the
     // box from the first click (whose array can be incomplete), and the later clicks, at other places, have all its features.
     const boxed = await page.evaluate(async () => {
