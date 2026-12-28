@@ -56,9 +56,7 @@ test('a source that cannot be used is reported one time to each map that uses th
     const style = {version: 8, sources: {none: {type: 'vector'}, other: {type: 'raster'}}, layers: []};
     const a: string[] = [], b: string[] = [];
     const failA = (e: unknown) => a.push(String((e as Error).message)), failB = (e: unknown) => b.push(String((e as Error).message));
-    // (Each map has its own cache, #5742.)
-    const mapA = [failA, new WeakMap()] as const, mapB = [failB, new WeakMap()] as const;
-    for (const [fail, cache] of [mapA, mapB, mapA, mapB]) await resolveStyle(style, undefined, undefined, undefined, fail, undefined, undefined, cache);
+    for (const fail of [failA, failB, failA, failB]) await resolveStyle(style, undefined, undefined, undefined, fail);
     const expected = ['[map-jr-gl] E10063 The source "none" has no "tiles" and no "url". Give it one of them.', '[map-jr-gl] E10063 The source "other" has no "tiles" and no "url". Give it one of them.'];
     assert.deepEqual(a, expected);
     assert.deepEqual(b, expected);

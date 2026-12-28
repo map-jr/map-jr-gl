@@ -5,7 +5,7 @@ import {LngLat, LngLatBounds, lngLat, boundsOf, type LngLatBoundsInput} from '..
 import type {FilterSpecification} from '../compat/compat-types.ts';
 import {projectionWait} from './projection-stubs.ts';
 import {MAX_PITCH, aboveSeaLevel, MERCATOR, Transform, bezier, fitBox, addTurnSample, turnInertia, flatName, flats, globeStops, typeOf, groundHeight, inertiaSpan, pinchInertia, heightsChanged, mercX, mercY, projectionOf, sides, toLngLat, type HeightGrid, type LngLatLike} from '../geo/geo.ts';
-import {DEFAULT_FONT, absolute, baseOf, fromApp, fromPage, derefLayers, fontFaces, keep, kept, resolveStyle, type Fetched, type FontFaces, type ResolvedStyle} from '../style/resolve.ts';
+import {DEFAULT_FONT, absolute, baseOf, fromApp, fromPage, derefLayers, fontFaces, keep, kept, resolveStyle, type FontFaces, type ResolvedStyle} from '../style/resolve.ts';
 import {layerRules} from '../engine/rules.ts';
 import {canvasDistorted} from '../tiles/distorted.ts';
 import type {CameraOptions, Command, EngineEvent, FontSource} from '../engine/engine.ts';
@@ -1475,8 +1475,6 @@ export class Map {
     private protocolAborts = new Set<AbortController>();
     /** `remove()` aborts it, and the requests of the map for its style, its sources and its sprite end (#5742). */
     private gone = new AbortController();
-    /** The network data of the sources of the map (see `Fetched`). */
-    private fetched: Fetched = new WeakMap();
     /** A `fetch` for requests that this thread makes itself (the style, its sources, GeoJSON data), with the timeout of `withTimeout`. The signal `gone` ends them with the map: a request whose promise the page has, as that of `loadImage`, goes on. */
     protected fetchAs = (kind: string, gone?: AbortSignal) => withTimeout(fetchWith(() => ({transform: !!this.transformRequest, protocols: [...protocols.keys()]}), (url, k, signal) => this.answer(url, k, signal), kind), undefined, gone);
     /** (For the control `styles()`, which loads the styles of its pictures as the map loads its style.) @internal */
@@ -2222,7 +2220,7 @@ export class Map {
     }
     /** The style resolved for the engine. A projection of `addProjection` comes first: its code loads on demand (projection-stubs.ts). */
     private resolveNow(partial?: Parameters<typeof resolveStyle>[3]) {
-        const resolve = () => resolveStyle(this.rawStyle, this.fetchAs('Source', this.gone.signal), this.styleBase, partial, this.sourceFailed, this.geojsonBuffer(), this.sparse(), this.fetched), wait = projectionWait(this.projectionType);
+        const resolve = () => resolveStyle(this.rawStyle, this.fetchAs('Source'), this.styleBase, partial, this.sourceFailed, this.geojsonBuffer(), this.sparse(), undefined, this.gone.signal), wait = projectionWait(this.projectionType);
         return wait ? wait.then(resolve) : resolve();
     }
     /**
@@ -2568,7 +2566,7 @@ export class Map {
                 const now = this.rawStyle?.sources[id] ?? spec;
                 if (typeof now.data !== 'string') return now.data;
                 const url = absolute(now.data, baseOf(now, this.styleBase));
-                return kept(this.fetched, now, url) ?? this.geoJSONOf(url);
+                return kept(now, url) ?? this.geoJSONOf(url);
             },
             updateData: (diff: GeoJSONDiff) => this.updateGeoJSON(id, diff),
             // The cluster methods give promises, as in MapLibre. The page makes its own copy of the cluster index for them.
@@ -2653,7 +2651,7 @@ export class Map {
             // the data that it has once more, so that the source counts as loaded and the map becomes idle.)
             if (failed) { data = (this.geoSent ??= geoOf(this.resolved)).get(id)?.data ?? {type: 'FeatureCollection', features: []}; this.fire('error', failed); if (this.dataCalls.get(id) !== call) return; }
             // A later change of the style sends the data of the source again: it must be this data, not the first answer.
-            keep(this.fetched, raw, url, data);
+            keep(raw, url, data);
         }
         // (Calls in the same task send only the last data of each source: the tile workers index it once.)
         // (While a change of the style is on its way, the engine may not know the source yet, and that change carries
