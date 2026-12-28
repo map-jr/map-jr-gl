@@ -1702,7 +1702,7 @@ export default async function compatCamera({page, mode}) {
             jumping.moving.load !== undefined && jumping.moving.idle !== undefined && jumping.moving.load <= jumping.still.load + 2000 && jumping.moving.idle <= jumping.still.idle + 2000, JSON.stringify(jumping));
         // #5690: the two orders of messages in which the first `idle` of the worker was lost for as long as the page jumped. (jump) The
         // worker takes each jump after its frame and before the task that sends `idle`. (command) The page sends a command that is
-        // not a jump while the first `idle` is on its way. The worker or the page makes the order itself, so it does not depend on time.
+        // not a jump while an `idle` before `load` is on its way. The worker or the page makes the order itself, so it does not depend on time.
         if (mode === 'worker' && !await workerRenders(page)) skip(`[${mode}] maplibre-compat: load and idle fire with a jumpTo in each frame, whatever the order of the messages (#5690)`, noWorkerRender);
         else if (mode === 'worker') for (const order of ['jump', 'command']) {
             const r = await page.evaluate(async order => {
@@ -1718,10 +1718,10 @@ export default async function compatCamera({page, mode}) {
                 const at = {forced: 0}, t0 = performance.now();
                 const createWorker = () => {
                     const w = new Worker(url);
-                    // (This listener comes before the one of the library.)
+                    // (This listener comes before the one of the library. Five times: before its first frame of a jump, the engine sends another `idle` by itself.)
                     w.addEventListener('message', e => {
                         if (e.data === 'held') { at.forced++; e.stopImmediatePropagation(); }
-                        else if (order === 'command' && e.data?.type === 'idle' && !at.forced) { at.forced++; m.triggerRepaint(); }
+                        else if (order === 'command' && e.data?.type === 'idle' && at.forced < 5) { at.forced++; m.triggerRepaint(); }
                     });
                     return w;
                 };
