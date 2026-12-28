@@ -3378,12 +3378,15 @@ export class Engine {
                 grab: this.grab ? [this.grab.lng, this.grab.lat, this.grab.seq] : undefined});
         }
         const labelWork = fading || this.placeDirty || !!this.placeJob;
-        const work = labelWork && !this.followOnly || clockAt < this.transitionEnd || this.iconsRev !== this.iconsDone || behind || this.renderer.iconsBehind || !!terrain && (this.meshBehind || this.demLoading || !this.terrainCode && !!this.terrainPart) || centreWaits;
-        const busy = animating && !this.followOnly || work;
+        // (A map that only waits for elevation tiles is not idle, and it draws no frame for the wait: each tile that arrives or
+        // fails asks for one. With a frame in each animation frame, software WebGL can leave the tile workers no time, #5703.)
+        const demWaits = !!terrain && this.demLoading;
+        const work = labelWork && !this.followOnly || clockAt < this.transitionEnd || this.iconsRev !== this.iconsDone || behind || this.renderer.iconsBehind || !!terrain && (this.meshBehind || !this.terrainCode && !!this.terrainPart) || centreWaits && !demWaits;
+        const draws = work || animating && !this.followOnly && !this.holding, busy = draws || this.holding || demWaits;
         // (The first `idle` that reaches the page does not wait for the camera to settle: MapLibre GL JS fires `load` and `idle` while the page moves the camera in each frame, #4477. In a worker a jump of the page can come before the task of `send` and cancel it: the next frame sends it, #4543.)
         const idle = complete && !busy && (!settling || !this.idleSent) && !this.spritePending && !this.skyWaits && !this.contourWait && !this.atlas.loading;
         // (The frame for the map at rest comes when the 200 ms are over, not 200 ms after this frame.)
-        if (settling && (!busy || this.holding)) setTimeout(() => this.repaint(), 200 - (began - this.cameraMovedAt));
+        if (settling && !draws) setTimeout(() => this.repaint(), 200 - (began - this.cameraMovedAt));
         // (Also after a follow: its frames keep the map idle, so the timer is not one for each frame.)
         if (followed && !settling && !this.followRest) this.followRest = setTimeout(() => { this.followRest = undefined; this.repaint(); }, 200 - (began - this.followMovedAt));
         if (this.contourWait) { this.contourWait = false; setTimeout(() => this.repaint(), CONTOUR_WAIT + 20); }
@@ -3441,7 +3444,7 @@ export class Engine {
         // (`busy` first: the two extra frames below run no `render()` of images, and a busy frame must; #2279.)
         // (A frame that drew an image of the page for the first time is followed by one that calls its `render()`, which can
         // animate it: the event before a frame names the images of the frame before; #2784.)
-        if ((this.holding ? work : busy) || playing || labelWork || this.preFrames && this.usedImages(frameNo).some(n => !this.preImages.includes(n))) this.repaint();
+        if (draws || playing || labelWork || this.preFrames && this.usedImages(frameNo).some(n => !this.preImages.includes(n))) this.repaint();
         // (One more frame after the first `idle`: it requests the overview tiles.)
         // (After the first `idle`, the code of the queries starts to load here and in the tile workers, so that it does not
         // delay the first picture; #2342.)
