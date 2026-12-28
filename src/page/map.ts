@@ -5,7 +5,7 @@ import {LngLat, LngLatBounds, lngLat, boundsOf, type LngLatBoundsInput} from '..
 import type {FilterSpecification} from '../compat/compat-types.ts';
 import {projectionWait} from './projection-stubs.ts';
 import {MAX_PITCH, aboveSeaLevel, MERCATOR, Transform, bezier, fitBox, addTurnSample, turnInertia, flatName, flats, globeStops, typeOf, groundHeight, inertiaSpan, pinchInertia, heightsChanged, mercX, mercY, projectionOf, sides, toLngLat, type HeightGrid, type LngLatLike} from '../geo/geo.ts';
-import {DEFAULT_FONT, absolute, baseOf, fromApp, fromPage, derefLayers, fontFaces, keep, kept, resolveStyle, type FontFaces, type ResolvedStyle} from '../style/resolve.ts';
+import {DEFAULT_FONT, absolute, baseOf, before, fromApp, fromPage, derefLayers, fontFaces, kept, share, resolveStyle, type FontFaces, type ResolvedStyle} from '../style/resolve.ts';
 import {layerRules} from '../engine/rules.ts';
 import {canvasDistorted} from '../tiles/distorted.ts';
 import type {CameraOptions, Command, EngineEvent, FontSource} from '../engine/engine.ts';
@@ -2644,6 +2644,8 @@ export class Map {
     private dataCalls = new globalThis.Map<string, number>();
     /** The request of the newest `setData` with a URL of each GeoJSON source, while it loads. */
     private dataAborts = new globalThis.Map<string, AbortController>();
+    /** The URL that had not answered when the newest `setData` with a URL replaced it, with the request of the style for it, of each source. */
+    private geoLast = new globalThis.Map<string, {url: string; p?: Promise<unknown>}>();
     /** The source objects that the map copied from the description and may change (#857). */
     private ownSources = new WeakSet<object>();
     /** Fires `sourcedata` and `data` when a source has loaded. (The compat entry fires MapLibre's `sourceDataType` events before them.) */
@@ -2661,8 +2663,7 @@ export class Map {
         return readJSON(res, MAX_GEOJSON_BYTES, 'GeoJSON', url);
     }
     private async setGeoJSON(id: string, data: unknown) {
-        const call = (this.dataCalls.get(id) ?? 0) + 1;
-        this.dataCalls.set(id, call);
+        this.dataCalls.set(id, (this.dataCalls.get(id) ?? 0) + 1);
         // (The fetch of `updateData` for an older call is dropped too. Its promise resolves without a change.)
         this.diffQueues.get(id)?.ac.abort();
         this.diffQueues.delete(id);
@@ -2670,6 +2671,7 @@ export class Map {
         // (A copy: the source object can be the application's own, from the description, and the map does not change it (#857).)
         // (Copied once: later calls write into the map's copy, so that requests keyed by the source object stay valid.)
         let src = this.rawStyle.sources[id];
+        const was = src.data, from = typeof was === 'string' ? absolute(was, baseOf(src, this.styleBase)) : '', had = from ? before(src, from) : {old: was as unknown, done: true, p: undefined};
         if (!this.ownSources.has(src)) { const copy = {...src}; if (fromApp.has(src)) fromPage(copy); this.ownSources.add(src = this.rawStyle.sources[id] = copy); }
         src.data = data;
         if (typeof data === 'string') fromPage(src);
@@ -2679,18 +2681,28 @@ export class Map {
         this.dataAborts.get(id)?.abort();
         this.dataAborts.delete(id);
         if (typeof data === 'string') {
-            const raw = this.rawStyle.sources[id], url = absolute(data, baseOf(raw, this.styleBase)), ac = new AbortController();
-            this.dataAborts.set(id, ac);
-            let failed: {error: unknown; sourceId: string} | undefined;
-            try { data = await this.geoJSONOf(url, ac.signal); } catch (error) { if (ac.signal.aborted || this.removed) return; failed = {error, sourceId: id}; }
-            if (this.dataAborts.get(id) === ac) this.dataAborts.delete(id);
+            const raw = src, url = absolute(data, baseOf(raw, this.styleBase)), ac = new AbortController(), old = had.old ?? {type: 'FeatureCollection', features: []};
             // (The source was removed, or its data was set again since, also to the same URL: this answer is old.)
-            if (this.rawStyle?.sources[id] !== raw || this.dataCalls.get(id) !== call) return;
-            // (A file that does not load is an `error` event, as in MapLibre GL JS, and not a promise that rejects, #5486. The engine gets
-            // the data that it has once more, so that the source counts as loaded and the map becomes idle.)
-            if (failed) { data = (this.geoSent ??= geoOf(this.resolved)).get(id)?.data ?? {type: 'FeatureCollection', features: []}; this.fire('error', failed); if (this.dataCalls.get(id) !== call) return; }
-            // A later change of the style sends the data of the source again: it must be this data, not the first answer.
-            keep(raw, url, data);
+            const stale = () => ac.signal.aborted || this.removed || this.rawStyle?.sources[id] !== raw;
+            this.dataAborts.set(id, ac);
+            // The URL that had not answered yet when this one replaced it: its data is what the source has when this one fails.
+            const last = had.done ? undefined : from === url ? this.geoLast.get(id) : {url: from, p: had.p};
+            if (last) this.geoLast.set(id, last); else this.geoLast.delete(id);
+            // (A file that does not load is an `error` event, as in MapLibre GL JS, and not a promise that rejects, #5486. The source keeps
+            // its data, which the engine gets once more, so that the source counts as loaded and the map becomes idle; #5745.)
+            const load = async () => {
+                try { return await this.geoJSONOf(url, ac.signal); } catch (error) { if (!stale()) this.fire('error', {error, sourceId: id}); }
+                // (The request of the style reports its own failure.)
+                if (last && !stale()) try { return await (last.p ?? this.geoJSONOf(last.url, ac.signal)); } catch (error) { if (!last.p && !stale()) this.fire('error', {error, sourceId: id}); }
+                return old;
+            };
+            const p = new Promise<unknown>(done => { ac.signal.onabort = () => done(old); load().then(done); });
+            // A change of the style sends the data of the source again: it must be this data, and it makes no second request.
+            share(raw, url, p, had.old);
+            data = await p;
+            if (stale()) return;
+            this.dataAborts.delete(id);
+            this.geoLast.delete(id);
         }
         // (Calls in the same task send only the last data of each source: the tile workers index it once.)
         // (While a change of the style is on its way, the engine may not know the source yet, and that change carries
