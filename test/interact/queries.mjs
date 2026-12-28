@@ -611,19 +611,21 @@ export default async function queries({page, mode}) {
 
     // A sparse vector tile that stands in for a 404 tile asks the server for its own URL when it expires, and draws the real
     // tile when the server has it by then (#2936). Tile 0/0/0 has layer `a` (red) and `max-age=1`, which the tiles cut from it
-    // inherit. Each tile of zoom 2 answers 404 once, and then answers with layer `b` (blue). The pixel is red first and blue
-    // after the reload.
+    // inherit. Each tile of zoom 2 answers 404 until the check has read the red pixel, and then answers with layer `b` (blue).
+    // (With one 404 for each tile, the tile expired and the blue one came before that read on a slow runner, #5707.)
     {
         const v = n => { const o = []; while (n > 127) { o.push(n & 127 | 128); n >>>= 7; } o.push(n); return o; };
         const zz = n => (n << 1) ^ (n >> 31), len = a => [...v(a.length), ...a];
         const feature = [0x18, 3, 0x22, ...len([9, ...v(zz(0)), ...v(zz(0)), 26, ...v(zz(4096)), ...v(zz(0)), ...v(zz(0)), ...v(zz(4096)), ...v(zz(-4096)), ...v(zz(0)), 15])];
         const tileOf = name => Buffer.from([0x1a, ...len([0x78, 2, 0x0a, 1, name.charCodeAt(0), 0x12, ...len(feature), 0x28, 0x80, 0x20])]);
-        const path = `/sparse2936-${mode}/`, missed = new Set();
+        const path = `/sparse2936-${mode}/`;
+        let redRead = false;
+        await page.exposeFunction(`redRead2936_${mode}`, () => { redRead = true; });
         await page.route(u => u.pathname.startsWith(path), r => {
             const url = r.request().url();
             if (url.includes('/0/0/0.')) return r.fulfill({status: 200, contentType: 'application/x-protobuf', body: tileOf('a'), headers: {'cache-control': 'max-age=1'}});
             if (!url.includes('/2/')) return r.fulfill({status: 404});
-            if (!missed.has(url)) { missed.add(url); return r.fulfill({status: 404}); }
+            if (!redRead) return r.fulfill({status: 404});
             return r.fulfill({status: 200, contentType: 'application/x-protobuf', body: tileOf('b')});
         });
         const out = await page.evaluate(async ([path, mode]) => {
@@ -639,6 +641,7 @@ export default async function queries({page, mode}) {
             };
             await new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "a sparse stand-in tile asks for its own URL"')), 30000); });
             const before = await pixel();
+            await window[`redRead2936_${mode}`]();
             let after = before;
             for (let i = 0; i < 100 && !(after[2] > 200 && after[0] < 50); i++) { await new Promise(r => setTimeout(r, 300)); m.triggerRepaint(); after = await pixel(); }
             m.remove(); el.remove();
