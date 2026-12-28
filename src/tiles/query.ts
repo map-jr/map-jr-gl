@@ -600,8 +600,8 @@ export function tilesUnderBox(tr: Transform, box: number[], src: {minzoom: numbe
         return around(c);
     };
     const tile = 512 * 2 ** (tr.zoom % 1), out: {z: number; x: number; y: number; box: [number, number, number, number]; scale: number}[] = [];
-    // (The sides of a rectangle over the edge of the globe do not bound the ground in it: the tiles are all those of the view.)
-    const off = exact && tr.globeness && [0, 1, 2, 3].some(i => { const x = box[i & 2], y = box[i % 2 * 2 + 1], p = tr.project(...tr.unproject(x, y)); return !(Math.hypot(p[0] - x, p[1] - y) < 1); });
+    // (On the globe the points along the sides of a large rectangle are too far apart to bound the ground in it: the tiles are all those of the view.)
+    const off = exact && tr.globeness && Math.hypot(box[2] - box[0], box[3] - box[1]) > 512;
     // (On a map with a roll the corners of a rectangle over the horizon do not bound it: `exact` takes the ground in sight.)
     const area = (b: number[]) => off ? [-9, 9, 0, 1] : exact && !tr.globeness ? around(groundIn(tr, b)) : span(b), [west, east, north, south] = area(box);
     const add = (z: number, x: number, y: number, tx: number) => { const n = 2 ** z; out.push({z, x, y, scale: EXTENT / (512 * 2 ** (tr.zoom - z)), box: [(west * n - tx) * EXTENT, (north * n - y) * EXTENT, (east * n - tx) * EXTENT, (south * n - y) * EXTENT]}); };

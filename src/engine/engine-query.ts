@@ -455,13 +455,13 @@ export function iconReach(this: any, L: CompiledLayer, box: number[], least: num
     let kept: {at: string; /** The distance to the farthest corner of an icon, in each direction: an icon can turn with the map. */ far: number; move: number} = this.reaches.get(L.id);
     if (kept?.at !== at) {
         const names = new Set<string>();
-        // (`icon-padding` is taken as its largest side on every side. `off`: the longest `icon-offset` that comes from the data.)
+        // (`icon-padding` is taken as its largest side on every side. `off`: the longest `icon-offset` of a label.)
         let size = p.iconSize.dd ? 0 : p.iconSize.eval(z), pad = p.iconPadding.dd ? 0 : Math.max(...p.iconPadding.eval(z)), off = 0, w = 0, h = 0;
         for (const [key, t] of this.tiles) {
             if (!t.gl || !key.startsWith(L.source + '|')) continue;
             const b = t.gl.icons?.[L.id]?.src;
             if (b) { for (const name of b.names) names.add(name); if (b.size) for (const s of b.size) if (s > size) size = s; }
-            for (const {icon} of t.gl.labels[L.id] ?? []) if (icon) { names.add(icon.name); if (p.iconSize.dd) size = Math.max(size, icon.size, icon.size1); if (p.iconPadding.dd) pad = Math.max(pad, ...icon.padding); if (p.iconOffset.dd) off = Math.max(off, Math.hypot(...icon.offset as [number, number])); }
+            for (const {icon} of t.gl.labels[L.id] ?? []) if (icon) { names.add(icon.name); size = Math.max(size, icon.size, icon.size1); pad = Math.max(pad, ...icon.padding); off = Math.max(off, Math.hypot(...icon.offset as [number, number])); }
         }
         size *= tr.symbolScale;
         for (const name of names) { const m = imageNamed.call(this, name); if (m) { w = Math.max(w, m.width / m.pixelRatio); h = Math.max(h, m.height / m.pixelRatio); } }

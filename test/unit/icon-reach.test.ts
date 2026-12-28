@@ -63,9 +63,7 @@ test('a query finds each icon at its own place, also with an offset, a move, a t
     const looks: [object, object?][] = [[{}], [onMap], [{'icon-offset': [-90, 30], 'icon-rotate': 30, 'icon-anchor': 'top-left'}], [{...onMap, 'icon-offset': [70, 60]}, {'icon-translate': [50, -40]}], [{'text-pitch-alignment': 'map', 'icon-offset': [0, -80]}], [{'icon-padding': 40}]];
     let hits = 0;
     for (const view of views) for (const [layout, paint] of looks) for (const [x, y] of [[400, 300], [100, 200], [700, 590]]) {
-        const {tr} = make([], layout, view), around: number[][] = [];
-        for (let i = -20; i <= 20; i++) for (let j = -20; j <= 20; j++) { const [lng, lat] = tr.unproject(x + i * 15, y + j * 15); if (Math.abs(lat) < 80) around.push([lng, lat]); }
-        const map = make(around, layout, {...view, paint});
+        const map = make(around(make([], layout, view).tr, x, y, 15), layout, {...view, paint});
         // (Then with another field of view and padding: the map keeps the size of the icons, and not their reach in a view.)
         for (const change of [{}, {fov: 0.3, padding: [0, 0, 120, 0]}]) {
             Object.assign(map.tr, change);
