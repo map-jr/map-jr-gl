@@ -133,8 +133,12 @@ test('a query of a part of the view finds each icon in it, over the horizon and 
     }
 });
 
-test('an icon much larger than the view gives a flat map with a bearing a reach of its own size (#5735)', () => {
-    const {e} = make([], {'icon-size': 16, 'text-rotation-alignment': 'map'}, {pitch: 0, bearing: 40}, 64);
-    const [x0, y0, x1, y1] = part.iconReach.call(e, e.layers[0], [400, 300, 400, 300], 0);
-    assert.ok(Math.max(400 - x0, 300 - y0, x1 - 400, y1 - 300) < 1024, `${[x0, y0, x1, y1]}`);
+test('the reach is larger toward the near side of the ground, also with a roll, and is of the size of the icon without pitch (#5735)', () => {
+    /** The reach to the left, up, to the right and down of the center of the view. */
+    const reach = (layout: object, view: object, px: number) => { const {e} = make([], layout, view, px), [x0, y0, x1, y1] = part.iconReach.call(e, e.layers[0], [400, 300, 400, 300], 0); return [400 - x0, 300 - y0, x1 - 400, y1 - 300]; };
+    const [left, up, right, down] = reach({}, {pitch: 70}, 64), rolled = reach({}, {pitch: 70, roll: 90}, 64), back = reach({}, {pitch: 70, roll: -90}, 64);
+    assert.ok(down > up * 1.1 && Math.abs(left - right) < 1, `${[left, up, right, down]}`);
+    assert.ok(rolled[2] > rolled[0] * 1.1 && back[0] > back[2] * 1.1, `${rolled} and ${back}`);
+    const large = reach({'icon-size': 16, 'text-rotation-alignment': 'map'}, {pitch: 0, bearing: 40}, 64);
+    assert.ok(Math.max(...large) < 1024, `${large}`);
 });

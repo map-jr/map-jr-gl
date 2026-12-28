@@ -612,16 +612,16 @@ export function tilesUnderBox(tr: Transform, box: number[], src: {minzoom: numbe
     const z = clamp(Math.floor(tr.zoom), minzoom, maxzoom), n = 2 ** z;
     const range = (g: number[]) => [Math.floor(g[0] * n), Math.floor(g[1] * n), clamp(Math.floor(g[2] * n), 0, n - 1), clamp(Math.floor(g[3] * n), 0, n - 1)];
     const count = (r: number[]) => (r[1] - r[0] + 1) * (r[3] - r[2] + 1);
-    // (With 3D terrain the tiles are always those of the view.)
-    let g = terrain ? [0, 0, 0, 0] : area(grown(pad)), r = range(g);
-    if (pad > tile && count(r) > 256) r = range(g = area(grown(pad = tile)));
+    let r = terrain || off ? null : range(area(grown(pad)));
+    if (r && pad > tile && count(r) > 256) r = range(area(grown(pad = tile)));
     // (A rectangle that reaches near the horizon of a tilted map, as a reach of labels or circles can make it, has more
     // ground than the map draws: the tiles are then those of the view that it touches, as with 3D terrain: #5723.)
-    const wide = terrain || off || count(r) > 256, [w, e, t, b] = g, ground = tr.globeness ? [[w, t], [e, t], [e, b], [w, b]] : groundIn(tr, grown(pad));
-    if (!wide) for (let tx = r[0]; tx <= r[1]; tx++) for (let ty = r[2]; ty <= r[3]; ty++) add(z, ((tx % n) + n) % n, ty, tx);
+    const ground = groundIn(tr, grown(pad));
+    if (r && count(r) <= 256) for (let tx = r[0]; tx <= r[1]; tx++) for (let ty = r[2]; ty <= r[3]; ty++) add(z, ((tx % n) + n) % n, ty, tx);
     else for (const {z, x, y, w} of tr.tileCover!(minzoom, maxzoom, src.tileSize, false, lod)) {
         const n = 2 ** z;
-        if (meets(ground, [x / n + w, y / n, (x + 1) / n + w, (y + 1) / n])) add(z, x, y, x + w * n);
+        // (`groundIn` is for a flat map: on the globe all tiles of the view are asked.)
+        if (tr.globeness || meets(ground, [x / n + w, y / n, (x + 1) / n + w, (y + 1) / n])) add(z, x, y, x + w * n);
     }
     if (!exact && out.length > 256) throw new Error('The query covers too many tiles');
     return out;
