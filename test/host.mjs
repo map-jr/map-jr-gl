@@ -7207,6 +7207,33 @@ for (const renderer of renderers) {
             return {after, all: ghosts.length};
         });
         check(`[${renderer}] a style that replaces another one does not ask for the images that the old style named (#3290)`, stale.after === 0, JSON.stringify(stale));
+        // #5822: the images of the old style go when the view has the new style. The overview tile can still wait for its build then, and its icons
+        // name the images of the old style. Here it has 40,000 points that the view does not have, and only their icons name the missing image.
+        const overview = await page.evaluate(async renderer => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), icon = c => `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><rect width="60" height="60" fill="${c}"/></svg>`;
+            const point = (x, y, i) => ({type: 'Feature', properties: {i}, geometry: {type: 'Point', coordinates: [x, y]}}), kept = icon('#0000ff');
+            const data = {type: 'FeatureCollection', features: [point(20, 20, 'old'), ...Array.from({length: 40000}, (_, i) => point(-170 + i % 200 / 10, -60 + Math.floor(i / 200) / 10, 'ghost-5822'))]};
+            const style = (images, name) => ({version: 8, metadata: {'map-jr:images': images}, sources: {spot: {type: 'geojson', data}}, layers: [{id: 'spot', type: 'symbol', source: 'spot', layout: {'icon-image': name, 'icon-allow-overlap': true}}]});
+            const first = style({old: icon('#ff0000'), kept}, ['get', 'i']), next = style({kept}, 'kept');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px'}));
+            const base = {renderer, attribution: false, initialView: {center: [20, 20], zoom: 3}, onError: () => {}}, h = t.lib.createMap(el, {...base, style: first});
+            let ghosts = 0, asked = 0, late = 0;
+            h.listen('styleimagemissing', e => { if (e.id === 'ghost-5822') ghosts++; });
+            for (let i = 0; i < 4; i++) {
+                if (i) h.update({...base, style: first});
+                // (The old style asks for the image when its overview tile is built.)
+                for (let j = 0; j < 300 && !ghosts; j++) await wait(100);
+                if (ghosts) asked++;
+                await t.idle(h, 20000);
+                ghosts = 0;
+                h.update({...base, style: next});
+                await t.idle(h, 20000); await wait(500);
+                late += ghosts; ghosts = 0;
+            }
+            h.destroy(); el.remove();
+            return {asked, late};
+        }, renderer).catch(e => ({error: String(e)}));
+        check(`[${renderer}] a new style does not ask for the images that only an overview tile of the old style names (#5822)`, overview.asked === 4 && overview.late === 0, JSON.stringify(overview));
         // #3290: after a style that fails to load, the map keeps its style and still asks for the images that this style names.
         const kept = await page.evaluate(async () => {
             const t = window.t, ids = [], off = t.host.listen('styleimagemissing', e => ids.push(e.id));

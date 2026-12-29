@@ -1418,11 +1418,11 @@ export class Engine {
         for (const list of Object.values(tile.labels ?? {})) for (const l of list) if (l.icon) this.icon(l.icon.name);
         for (const b of Object.values(tile.icons ?? {})) for (const name of b.names) this.icon(name);
     }
-    /** The names of the images that the tiles drawn in the frame `frameNo` and the patterns of the visible layers use (#2236). */
-    private usedImages(frameNo: number) {
+    /** The names of the images that the tiles of the frame `frameNo` and the patterns of the visible layers use (#2236). With `built`, not those of a tile that waits for its build: it has the names of the style before (#5822). */
+    private usedImages(frameNo: number, built = false) {
         const names = new Set<string>(), add = (n: unknown) => { if (n) names.add(pickImage(String(n), m => this.images.has(m))); };
-        for (const t of this.tiles.values()) {
-            if (t.used !== frameNo || !t.gl) continue;
+        for (const [key, t] of this.tiles) {
+            if (t.used !== frameNo || !t.gl || built && this.outdated(key, t)) continue;
             for (const list of Object.values(t.gl.labels)) for (const l of list) add(l.icon?.name);
             for (const b of Object.values(t.gl.icons ?? {})) b.src.names.forEach(add);
             for (const b of Object.values(t.gl.batches)) b.pats?.forEach(add);
@@ -3414,7 +3414,7 @@ export class Engine {
         if (this.oldImages.size && (complete && !hold && !behind && !fading && !this.placeDirty && !this.placeJob && this.iconsRev === this.iconsDone && !this.renderer.iconsBehind || performance.now() - this.oldSince >= 1e4)) {
             this.dropOld();
             // (A layer of the new style can name one of them: the page is asked for it before the map is idle.)
-            for (const name of this.usedImages(frameNo)) this.icon(name);
+            for (const name of this.usedImages(frameNo, true)) this.icon(name);
         }
         const labelWork = fading || this.placeDirty || !!this.placeJob;
         // (A map that only waits for elevation tiles is not idle, and it draws no frame for the wait: each tile that arrives or
