@@ -689,8 +689,9 @@ export default async function events({page, mode, workerCan}) {
         // (The second press waits again when its turn comes, because no answer comes in time. The double click stays after it.)
         late = 600; click(w * 0.33, h * 0.36); click(w * 0.34, h * 0.36); send('dblclick', w * 0.34, h * 0.36); r.slow = await until('dblclick'); late = 150;
         // (A press on a feature of a layer, 40 ms after a click elsewhere whose press waits: its question goes out when it comes.)
-        let layer, x, y; for (x = 200; x < w - 200 && !layer; x += 40) { y = 200 + x % 170; layer = (await m.queryRenderedFeatures([x, y])).find(f => f.sourceLayer && f.geometry.type.endsWith('Polygon'))?.layer.id; } x -= 38;
-        const pressed = [], hear = e => { pressed.push(e.features.length > 0); e.preventDefault(); }; m.on('mousedown', layer, hear);
+        let layer, x, y; for (x = 200; x < w - 200 && !layer; x += 40) { y = 200 + x % 170; layer = (await m.queryRenderedFeatures([x, y])).find(f => f.sourceLayer && f.geometry.type.endsWith('Polygon'))?.layer.id; } x -= 40;
+        // (Only the press at `x` counts: the click before it can be on the layer too.)
+        const pressed = [], hear = e => { if (Math.abs(e.point.x - x) < 1) pressed.push(e.features.length > 0); e.preventDefault(); }; m.on('mousedown', layer, hear);
         late = 220; click(w * 0.35, h * 0.31); await wait(40); const p0 = pressed.length; send('pointerdown', x, y); r.early = pressed.length === p0; await wait(900); r.pressed = pressed.slice(p0); send('pointerup', x, y, 0); m.off('mousedown', layer, hear); await until('click second'); late = 150;
         // (The waits of ten presses do not add up: each waits for 300 ms from its own time, also when no answer comes in time.)
         let ten = 0; const count = () => { ten++; }; m.on('click', count);
