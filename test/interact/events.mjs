@@ -710,6 +710,24 @@ export default async function events({page, mode, workerCan}) {
         latePress.two === 'click first,click second' && latePress.drag.replace(/click first,?|,click first$| second/g, '') === 'dragstart,dragend' && latePress.drag.includes('click first') && latePress.moved && latePress.double === 'click first,click first,dblclick first'
         && ['mouseup first,mousemove second', 'click first,contextmenu first'].every(o => latePress.after.split(',').filter(e => o.includes(e)).join() === o)
         && latePress.slow === 'click first,click first,dblclick first' && latePress.early && latePress.pressed.join() === 'true' && latePress.pan < 1500 && latePress.ten === 10, JSON.stringify(latePress));
+    // #5770: a `click` listener that moves the camera makes each press that waits ask again for the new view. The waits still do not add up:
+    // an event that is older than its own wait does not wait again. (Twenty clicks, 60 ms apart, with answers that come after 600 ms.)
+    const piled = await page.evaluate(async () => {
+        const m = window.map, c = m.getCanvas(), w = c.clientWidth, h = c.clientHeight, kept = [MessagePort, Worker].map(C => [C, C.prototype.postMessage]), wait = ms => new Promise(f => setTimeout(f, ms)), none = () => {};
+        const send = (type, x, y, buttons) => c.dispatchEvent(new PointerEvent(type, {pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: x, clientY: y, button: 0, buttons, bubbles: true}));
+        m.addLayer({id: 'none5770', type: 'line', source: 'omt', 'source-layer': 'building', filter: ['==', 1, 2]}); await new Promise(f => m.once('idle', f));
+        let n = 0; const came = [], took = [], up = () => { took.push(performance.now() - came[took.length]); }, ease = () => { m.easeTo({center: [-74.0065 + (++n % 2 ? .01 : -.01), 40.7085], duration: 4000}); };
+        m.on('mousedown', 'none5770', none); m.on('mouseup', up); m.on('click', ease);
+        for (const [C, post] of kept) C.prototype.postMessage = function (d, ...rest) { if (d?.type === 'query' || d?.type === 'queryRendered') setTimeout(() => post.call(this, d, ...rest), 600); else post.call(this, d, ...rest); };
+        for (let i = 0; i < 20; i++) { const x = w * (0.3 + i * 0.02); came.push(performance.now()); send('pointerdown', x, h * 0.4, 1); send('pointerup', x, h * 0.4, 0); await wait(60); }
+        for (let i = 0; i < 200 && took.length < 20; i++) await wait(50);
+        m.off('click', ease); await wait(1500);
+        for (const [C, post] of kept) C.prototype.postMessage = post;
+        m.off('mouseup', up); m.off('mousedown', 'none5770', none); m.stop(); m.removeLayer('none5770'); window.popup?.remove(); m.jumpTo({center: [-74.0065, 40.7085], zoom: 14});
+        return {releases: took.length, longest: Math.round(Math.max(...took))};
+    });
+    await settle(page);
+    check(`[${mode}] the waits of presses do not add up when a click listener moves the camera (#5770)`, piled.releases === 20 && piled.longest < 1500, JSON.stringify(piled));
     // #5444: a listener that reads the features of a box around the click at once, as maplibre-gl-inspect does. The map learns the
     // box from the first click (whose array can be incomplete), and the later clicks, at other places, have all its features.
     const boxed = await page.evaluate(async () => {

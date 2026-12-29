@@ -3368,8 +3368,9 @@ export class Map {
     private viewNow() { const t = this.tr; return [t.lng, t.lat, t.zoom, t.bearing, t.pitch, t.roll] + ''; }
     /** The entry of an event in `late`, or nothing when the view has changed since it came: its question is then asked again. */
     private early(e: unknown) { const a = this.late.get(e as object); return a?.view === this.viewNow() ? a : undefined; }
-    /** What is left of a wait of `ms` for the features of an event. The wait starts when the event came, also when it waited for a press before it. */
-    protected left(e: unknown, ms: number) { const a = this.early(e); return a ? ms - performance.now() + a.t : ms; }
+    /** What is left of a wait of `ms` for the features of an event. The wait starts when the event came, also when it waited for a press before it.
+     * An event that is older than `ms` does not wait, also when its question is asked again: the waits of a series of events do not add up. */
+    protected left(e: unknown, ms: number) { const a = this.late.get(e as object), age = a ? performance.now() - a.t : 0; return age >= ms ? 0 : this.early(e) ? ms - age : ms; }
     /** Asks for the features under a press that has to wait for one before it: the answer can be there when its turn comes. */
     protected askEarly(point: {x: number; y: number}) { return this.pressFeatures?.(point); }
     private bindInput() {
