@@ -16569,6 +16569,8 @@ for (const renderer of renderers) for (const [kind, n, what] of [['tiles', 3, 't
     page.on('pageerror', e => logs.push(String(e)));
     try {
         await page.goto(`${origin}/bench`);
+        // Where no worker can draw (WebKit on Linux and Windows), the map with the worker renderer says E798 for its fallback (#5773).
+        const falls = renderer === 'worker' && !await workerRenders(page);
         logs.length = 0;
         await page.evaluate(async ([renderer, port, kind]) => {
             const lib = await import('/dist/map-jr-gl.js');
@@ -16588,7 +16590,7 @@ for (const renderer of renderers) for (const [kind, n, what] of [['tiles', 3, 't
         }, [renderer, server.address().port, kind]);
         const asked = await until(() => count('a') === n && count('b') === n);
         await page.evaluate(() => window.maps5742[0].destroy());
-        const left = await until(() => !count('a')), said = [...logs, ...await page.evaluate(() => window.said5742)];
+        const left = await until(() => !count('a')), said = [...logs.filter(l => !(falls && l.startsWith('[map-jr-gl] E798 '))), ...await page.evaluate(() => window.said5742)];
         check(`[${renderer}] destroy() ends the requests of the map for ${what} that have no answer, and another map of the page keeps its own (#5742, #5744)`,
             asked.a === n && asked.b === n && left.a === 0 && left.b === n && !said.length, JSON.stringify({asked, left, said}));
     } catch (e) { check(`[${renderer}] the check of the requests of a removed map for ${what} ran (#5742, #5744)`, false, String(e.message).split('\n')[0]); }
