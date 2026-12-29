@@ -1572,17 +1572,20 @@ export function* placing(
                     // (Around text along a line the offset of that text turns with the icon (`turning`), as in MapLibre GL JS (#5617).)
                     const around = fit !== 'none' && !!bent, turning = around ? 'none' : fit;
                     const fx = textBox ? (tx - ax - m[0]) * fk : around ? (l.offset[0] * size + away(l.anchor, w, 0, false)) * fk : 0, fy = textBox ? (ty - ay - m[1]) * fk : around ? (l.offset[1] * size + away(l.anchor, h, 0, true)) * fk : 0;
-                    // (An icon that was to be fitted to text that is not placed, as an icon without text.)
-                    if (fit === 'none' && ic.fit !== 'none') { iflat = onGround; S.isize = sz * (L.fixedSize ? 1 : iflat ? igk : ip) * tr.symbolScale; }
-                    const up = fit !== 'none' && shaped === vshaped, spot = fitAt(S, fit, pinned ? ax : ax + fx, pinned ? ay : ay + fy, up, w * fk, h * fk), {gx, gy} = spot;
-                    // (`ix`, `iy`, `iw` and `ih` are those of the collision box: the drawn ones grown about the anchor, or an icon around the
-                    // text of the box. See `K`.)
-                    const P = fit !== 'none' ? K : L.p.iconSize.dd ? sz ? ic.size1 / sz : 1 : igrown, X = ax + move[0], Y = ay + move[1];
-                    const {ix, iy, iw, ih} = P === 1 && !pinned ? spot : fit !== 'none' ? fitAt(S, fit, ax + fx * K + vx * fk, ay + fy * K + vy * fk, up, w * K * fk, h * K * fk) : {ix: X + (spot.ix - X) * P, iy: Y + (spot.iy - Y) * P, iw: spot.iw * P, ih: spot.ih * P};
                     // (An icon that is fitted to text on a line turns over with the text when `text-keep-upright` keeps the text
                     // upright. Another icon turns over by `icon-keep-upright`. Around upright text the icon does not turn with the line (`rotateToLine`
                     // in MapLibre GL JS), and it turns with the map where `icon-pitch-alignment` is `map`.)
                     const along = (fit !== 'none' ? l.keepUpright : ic.keepUpright) && Math.abs(lineAngle) > Math.PI / 2 ? lineAngle + Math.PI : lineAngle;
+                    // (`text-offset` along a line keeps its side and its direction when the text turns over (`followLine`): an icon that turns over
+                    // takes it back, to stay around the text (#5618). `sx` and `sy` are the center of the drawn icon; the box keeps `fx` and `fy`.)
+                    const over = around && !ic.upright && along !== lineAngle ? 2 * size * fk : 0, sx = fx - over * l.offset[0], sy = fy - over * l.offset[1];
+                    // (An icon that was to be fitted to text that is not placed, as an icon without text.)
+                    if (fit === 'none' && ic.fit !== 'none') { iflat = onGround; S.isize = sz * (L.fixedSize ? 1 : iflat ? igk : ip) * tr.symbolScale; }
+                    const up = fit !== 'none' && shaped === vshaped, spot = fitAt(S, fit, pinned ? ax : ax + sx, pinned ? ay : ay + sy, up, w * fk, h * fk), {gx, gy} = spot;
+                    // (`ix`, `iy`, `iw` and `ih` are those of the collision box: the drawn ones grown about the anchor, or an icon around the
+                    // text of the box. See `K`.)
+                    const P = fit !== 'none' ? K : L.p.iconSize.dd ? sz ? ic.size1 / sz : 1 : igrown, X = ax + move[0], Y = ay + move[1];
+                    const {ix, iy, iw, ih} = P === 1 && !pinned && !over ? spot : fit !== 'none' ? fitAt(S, fit, ax + fx * K + vx * fk, ay + fy * K + vy * fk, up, w * K * fk, h * K * fk) : {ix: X + (spot.ix - X) * P, iy: Y + (spot.iy - Y) * P, iw: spot.iw * P, ih: spot.ih * P};
                     // (`ie`: the angle of the map at the icon, as `east` at the text. An icon on the ground turns with the ground.)
                     const ie = !turns && (ic.upright || iflat) ? north : turns && !tq && !iq ? east : eastAngle(tr, it.id, iq ? iq[0] : l.x, iq ? iq[1] : l.y, lift), turnOfMap = iflat ? north : ie;
                     let angle = (ic.upright ? 0 : !line ? turnOfMap : fit === 'none' || !l.upright ? along : ic.flat ? north : 0) + ic.rotate * Math.PI / 180 + (up ? Math.PI / 2 : 0);
@@ -1641,7 +1644,7 @@ export function* placing(
                             let cx = 0, cy = 0;
                             // (At an anchor of a list the shift has the perspective ratio of the screen, as that of the text: see `dk`.)
                             if (textBox && !pinned) { const v = list ? ratio / tk : u; cx = gcand[chosen * 2] * v; cy = gcand[chosen * 2 + 1] * v; }
-                            else if (bent) { cx = fx / fk * u; cy = fy / fk * u; }
+                            else if (bent) { cx = sx / fk * u; cy = sy / fk * u; }
                             S.isize = sz * gs * tr.symbolScale;
                             if (follows) { S.q = tq; S.move = m; }
                             // (As in MapLibre GL JS, an icon around upright text on a line does not turn with the line.)
