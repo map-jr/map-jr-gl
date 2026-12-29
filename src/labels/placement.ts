@@ -1036,6 +1036,11 @@ function iconAt(S: IconInput, fit: string, tx: number, ty: number, w: number, h:
         // icon's own anchor is not used: an axis that is not fitted has the size of the icon, centered on the text. The
         // content box fills that size too, and the size and place of the icon where there is no text (#5540).
         const unit = isize / meta.pixelRatio;
+        // (The icon is fitted to its text at any `icon-size` above 0, also from 0.01 to 0.03, where MapLibre GL JS
+        // draws almost none: #5769.)
+        // (A negative `icon-text-fit-padding` that is larger than the text gives `cw` and `ch` below 0, and an image
+        // without `stretchX` and `stretchY` gets no length from `fitAxis`: it is not drawn. MapLibre GL JS does not bound
+        // the box in `fitIconToText` and draws it mirrored. Here a box with no room holds no icon: #5779.)
         // The box the content must fill, from the point of the layout: the anchor, or the center of the text for
         // `text-variable-anchor`, which MapLibre GL JS lays out at the center.
         const bx = S.centered ? tx : ax, by = S.centered ? ty : ay;
@@ -1121,6 +1126,9 @@ function turnTo(S: IconInput, ang: number, ga: number, ix: number, iy: number, i
     // As in MapLibre GL JS, `icon-offset` and the shift of `icon-anchor` belong to the picture: they turn
     // with it (`icon-rotate`, the line, the map) and, on the ground, go through the ground with it.
     // (`icon-translate` is already on the screen.)
+    // (Here `icon-offset` moves an icon once, at a point and along a line. For an icon that turns with a line, MapLibre GL JS
+    // takes it as the line offset too (`placeGlyphsAlongLine`, scaled like that of text by the size over 24), and moves
+    // the icon by 1/24 of the offset once more, along and across the line: #5768.)
     const ox = ix - move[0] - ax, oy = iy - move[1] - ay;
     let a = Math.cos(ang), b = Math.sin(ang), c = -b, d = a;
     if (iflat) {
@@ -1278,6 +1286,9 @@ export function* placing(
             const tz = it.tile.z ?? it.id.z, t = sizeT(L.p.size, tz, tr.zoom), ti = sizeT(L.p.iconSize, tz, tr.zoom);
             // As in MapLibre GL JS (`layoutTextSize`, `layoutIconSize`), the collision boxes have the size at the zoom of the tile plus
             // 1: each is this many times the drawn one, with its offset from the anchor (#5464).
+            // (For a `text-size` of the zoom alone, MapLibre GL JS also draws the text no larger than that size
+            // (`evaluateCameraSize`). Here the text has the size that the style says at this zoom, so where the size gets
+            // smaller with the zoom, the boxes are smaller than the text, and other labels along a line can show: #5726.)
             const grown = (p: Prop, none = 0) => p.dd || !p.zoom ? 1 : (p.eval(Math.floor(tz) + 1) || none) / (p.eval(tr.zoom) || none) || 1, tgrown = grown(L.p.size, NO_SIZE), igrown = grown(L.p.iconSize);
             // The pixels of a tile unit of MapLibre GL JS (8192 a tile) at the size of the layout (see `Cut`): 1/16 times the
             // over-scaling of the tile, which MapLibre GL JS cuts into tiles 4 levels above the `maxZoom` of the map for a vector
@@ -1561,6 +1572,10 @@ export function* placing(
                 if (ic) {
                     const fit = hasText && (textBox || bent) ? ic.fit : 'none';
                     const fitted = fit !== 'none', around = fitted && !!bent, list = anchors.length > 0;
+                    // (Text that follows its line has no anchor of `text-variable-anchor`, and its fitted icon is drawn around
+                    // it. MapLibre GL JS hides one with `icon-rotation-alignment: viewport` there: `updateVariableAnchorsForBucket`
+                    // hides each fitted icon whose text has no chosen anchor, and `updateLineLabels` writes only the icons that
+                    // turn with the line again. The icon is of more use shown: #5648.)
                     // As in MapLibre GL JS, `text-translate` (`m`) does not move the icon that is fitted to the text (#5585): `fx` and `fy` are the
                     // center of the text in its layout, from the anchor, at the size of the text. At an anchor of a list, the icon goes with the shift of the text.
                     // (Around text along a line the offset of that text turns with the icon, as in MapLibre GL JS (#5617).)
@@ -1627,12 +1642,16 @@ export function* placing(
                         if (fitted) {
                             // The icon is fitted to the size that the text has in its layout, times `u` for the size of the icon (`tk`: that of the text).
                             // MapLibre GL JS draws it so whether the text and the icon lie on the ground or face the screen.
+                            // (`w` and `h` are the size of the text at this zoom, so the icon fits the text that is drawn. MapLibre GL
+                            // JS fits it to the `text-size` at the next zoom level of the tile (`layoutTextSize` in `fitIconToText`): #5724.)
                             const gs = L.fixedSize ? 1 : iflat ? igk : ip, u = gs / tk, tw = w * u, th = h * u;
                             let v = u, back = up ? Math.PI / 2 : 0;
                             S.isize = sz * gs * tr.symbolScale;
                             if (list) {
                                 // (On the ground the shift to the anchor has the perspective ratio of the screen, as that of the text: see `dk`. An icon that
-                                // faces the screen is around the drawn text: MapLibre GL JS draws it far away when that text lies on the ground, #5649.)
+                                // faces the screen is around the drawn text: MapLibre GL JS draws it far away when that text lies on the ground, #5649.
+                                // So is an icon on the ground around text that faces the screen: MapLibre GL JS takes the place of the
+                                // shifted text in the plane of the text and draws the icon there in its own plane, far from the text, #5648.)
                                 v = follows && iflat ? ratio / tk : 0; back = ga - l.rotate - (l.upright ? -north : 0);
                                 if (follows) { S.q = tq; S.move = m; if (!iflat) { S.ax = tx; S.ay = ty; S.move = NO_MOVE; } }
                             }
