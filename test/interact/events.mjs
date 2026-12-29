@@ -686,14 +686,13 @@ export default async function events({page, mode, workerCan}) {
         click(w * 0.36, h * 0.47); send('contextmenu', w * 0.36, h * 0.47); send('pointermove', w * 0.72, h * 0.47, 0); r.after = await until('mousemove');
         for (const t of ['mousemove', 'contextmenu']) m.off(t, seen);
         // (The waits of ten presses do not add up: each waits for 300 ms from its own time, also when no answer comes in time.)
+        let ten = 0; const count = () => { ten++; }; m.on('click', count);
         late = 600; for (let i = 0; i < 10; i++) click(w * (0.3 + i * 0.03), h * (0.3 + i * 0.03));
         const t0 = performance.now(), pan = new Promise(f => m.once('dragstart', () => f(Math.round(performance.now() - t0))));
         send('pointerdown', w * 0.7, h * 0.55); for (let i = 1; i <= 5; i++) send('pointermove', w * 0.7 - i * 20, h * 0.55);
         r.pan = await pan; send('pointerup', w * 0.7 - 100, h * 0.55, 0); await until('dragend');
-        // (Taps count from the time of the finger, not from the end of their wait: two taps 800 ms apart are no double tap.)
-        late = 250; m.on('touchstart', 'none5770', none); await wait(700); m.stop(); const zoom = m.getZoom(), tap = (x, y) => { window.touch('pointerdown', 21, x, y); window.touch('pointerup', 21, x, y); };
-        for (let i = 0; i < 8; i++) { tap(w * (i % 2 ? 0.3 : 0.6), h * (0.3 + i * 0.04)); await wait(40); }
-        tap(w * 0.45, h * 0.7); await wait(800); tap(w * 0.45, h * 0.7); await wait(1500); r.zoomed = m.getZoom() - zoom; m.off('touchstart', 'none5770', none);
+        for (let i = 0; i < 100 && ten < 10; i++) await wait(50);
+        await wait(300); r.ten = ten; m.off('click', count);
         for (const t of ['click', 'dblclick', 'dragstart', 'dragend']) m.off(t, seen);
         for (const [C, post] of kept) C.prototype.postMessage = post;
         m.off('mousedown', 'none5770', none); m.stop(); m.removeLayer('none5770'); window.popup?.remove(); m.jumpTo({center: [-74.0065, 40.7085], zoom: 14}); return r;
@@ -701,7 +700,7 @@ export default async function events({page, mode, workerCan}) {
     await settle(page);
     check(`[${mode}] clicks, a drag and a double click that come while a press waits for the features of a layer keep their order (#5770)`,
         latePress.two === 'click first,click second' && latePress.drag.replaceAll(' second', '') === 'click first,dragstart,dragend' && latePress.moved && latePress.double === 'click first,click first,dblclick first'
-        && latePress.after === 'click first,contextmenu first,mousemove second' && latePress.pan < 1500 && latePress.zoomed === 0, JSON.stringify(latePress));
+        && latePress.after === 'click first,contextmenu first,mousemove second' && latePress.pan < 1500 && latePress.ten === 10, JSON.stringify(latePress));
     // #5444: a listener that reads the features of a box around the click at once, as maplibre-gl-inspect does. The map learns the
     // box from the first click (whose array can be incomplete), and the later clicks, at other places, have all its features.
     const boxed = await page.evaluate(async () => {

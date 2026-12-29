@@ -4783,6 +4783,29 @@ for (const renderer of renderers) {
             out.seen = await page.evaluate(() => { const c = window.pressCheck, seen = c.seen; c.host.destroy(); c.el.remove(); return seen; });
             check(name, out.free > 0.5 && out.held === 0 && out.beside > 0.5 && out.seen.length === 3 && out.seen[0].names.join() === 'dot' && out.seen[1].names.join() === 'dot' && out.seen[2].names.length === 0, JSON.stringify(out));
         }
+        // Presses that wait for their features keep the time of the finger: two taps 800 ms apart at one place are no double tap, also
+        // when quick taps before them make them wait, and two taps 200 ms apart are one (#5770). Each question goes out 250 ms late.
+        {
+            const taps = await page.evaluate(async renderer => {
+                const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:1000'}));
+                const m = t.lib.createMap(el, {renderer, attribution: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 3},
+                    sources: {d: {type: 'geojson'}}, data: {d: {type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}},
+                    layers: [{id: 'dot', type: 'circle', source: 'd', paint: {'circle-radius': 20}}], interactiveLayers: ['dot']});
+                const out = {presses: 0}; m.listen('touchstart', () => { out.presses++; });
+                await t.idle(m);
+                const kept = [MessagePort, Worker].map(C => [C, C.prototype.postMessage]), c = el.querySelector('canvas');
+                for (const [C, post] of kept) C.prototype.postMessage = function (d, ...rest) { if (d?.type === 'query' || d?.type === 'queryRendered') setTimeout(() => post.call(this, d, ...rest), 250); else post.call(this, d, ...rest); };
+                const tap = (x, y) => { for (const type of ['pointerdown', 'pointerup']) c.dispatchEvent(new PointerEvent(type, {pointerId: 21, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y, buttons: type === 'pointerup' ? 0 : 1, bubbles: true, cancelable: true})); };
+                for (const gap of [800, 200]) {
+                    for (let i = 0; i < 5; i++) { tap(i % 2 ? 150 : 450, 50 + i * 40); await wait(40); }
+                    tap(300, 300); await wait(gap); tap(300, 300); await wait(2500);
+                    out[gap] = Math.round(m.state.get().view.zoom * 100) / 100;
+                }
+                for (const [C, post] of kept) C.prototype.postMessage = post;
+                m.destroy(); el.remove(); return out;
+            }, renderer);
+            check(`[${renderer}] taps that wait for their features: two taps 800 ms apart are no double tap, and two taps 200 ms apart are one (#5770)`, taps.presses === 14 && taps[800] === 3 && taps[200] === 4, JSON.stringify(taps));
+        }
         // A draggable entry of `interactiveLayers` lets the user drag its features with a mouse and with a finger (#4875): `onFeatureDrag`
         // has `start`, `move` and `end` with the id, the source, the layer and the new position, the application moves the point with
         // `patch`, and the map does not pan. A press without a move is a click, and the cursor is `grab` over the feature.
