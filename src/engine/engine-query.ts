@@ -108,7 +108,7 @@ function liveFound(this: any, source: string, box: number[], sets: {layer: strin
 type Self = typeof import('./engine-query.ts');
 
 /**
- * The features that the given style layers draw in a rectangle of the screen, from the tiles of the present zoom. `m` is this
+ * The features that the given style layers draw in a rectangle of the screen, from the tiles that the map draws. `m` is this
  * module, and `air` the part `raised` when the map is a globe or has a circle or line layer of a source with `heightMode`.
  */
 export async function queryRendered(this: any, c: Extract<Command, {type: 'queryRendered'}>, m: Self, air?: Parts['raised']): Promise<QueriedFeature[]> {

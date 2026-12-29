@@ -126,9 +126,10 @@ export default async function queries({page, mode}) {
     // A circle whose size comes from the data reaches as far as its largest size in the data, as MapLibre takes the largest
     // value of each bucket (`getMaximumPaintValue`; #2190). A circle of 700 pixels from `get`, and one of 10 pixels with
     // a stroke of 690 pixels from `get`, and one of 700 pixels from the state of a promoted id, 600 pixels east of a tile edge, are queried 15 pixels west of it, flat and with pitch 45.
+    // (The map is 1400 pixels wide, so that it draws the tile of the point: it draws no feature of another tile, and a query finds none, #5772.)
     const farData = await page.evaluate(async renderer => {
         const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
-        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:800px;height:600px'}));
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:1400px;height:600px'}));
         const m = new mod.Map({container: el, renderer, attributionControl: false, center: [0, 0], zoom: 3, style: {version: 8, sources: {}, layers: []}});
         await new Promise(r => m.once('load', r));
         const b = m.project([0, 0]), pt = m.unproject([b.x + 600, b.y]);
@@ -155,10 +156,10 @@ export default async function queries({page, mode}) {
     // A line whose `line-width`, `line-gap-width` or `line-offset` comes from the data reaches as far as its largest value
     // in the data, as MapLibre takes the largest value of each bucket (`getMaximumPaintValue`; #2268). A line 600 pixels
     // east of a tile edge, 1300 pixels wide, with a gap of 1300 pixels, or moved 600 pixels west by its offset, is queried
-    // 15 pixels west of the edge, flat and with pitch 45.
+    // 15 pixels west of the edge, flat and with pitch 45, on a map that is wide enough to draw the tile of the line.
     const farLine = await page.evaluate(async renderer => {
         const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
-        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:800px;height:600px'}));
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:1400px;height:600px'}));
         const m = new mod.Map({container: el, renderer, attributionControl: false, center: [0, 0], zoom: 3, style: {version: 8, sources: {}, layers: []}});
         await new Promise(r => m.once('load', r));
         const b = m.project([0, 0]), s = m.unproject([b.x + 600, b.y + 200]), n = m.unproject([b.x + 600, b.y - 200]);
