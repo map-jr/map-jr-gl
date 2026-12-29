@@ -1,0 +1,105 @@
+<!doctype html><meta charset="utf-8"><title>Label triage 2026-12-29</title><body style="margin:0;font:12px sans-serif">
+<!-- One page with all cases. By hand: /page?case=<name> shows MapLibre GL JS | renderer main | renderer worker. Without a case: the list. -->
+<script type="module">
+const N = 300, both = {'icon-image': 'blue', 'icon-text-fit': 'both'}, left = {...both, 'text-anchor': 'left'};
+const ln = {'symbol-placement': 'line-center'}, up = {...ln, 'text-rotation-alignment': 'viewport'}, va = {'text-variable-anchor': ['left'], 'text-radial-offset': 1};
+const slant = [[24, 28], [36, 32]], back = [[36, 32], [24, 28]], long = [[-10, 18], [70, 42]];
+const zoomed = (...s) => ['interpolate', ['linear'], ['zoom'], ...s];
+const L = c => ({type: 'LineString', coordinates: c}), P = c => ({type: 'Point', coordinates: c});
+const F = (geometry, properties = {}) => ({type: 'Feature', properties, geometry});
+const pts = (n, step, lng = 30, lat = 30) => ({type: 'FeatureCollection', features: Array.from({length: n * n}, (_, i) => F(P([lng + (i % n - (n - 1) / 2) * step * (1 + (i * 7 % 5) / 20), lat + (Math.floor(i / n) - (n - 1) / 2) * step * 0.7]), {n: 'P' + i}))});
+const spiral = Array.from({length: 160}, (_, i) => { const a = i / 9, r = 1 + i * 0.045; return [30 + r * Math.cos(a), 30 + r * Math.sin(a) * 0.87]; });
+const hairpin = [[24, 30.6], [35.6, 30.6], [36, 30.3], [35.6, 30], [24, 30]];
+// layout, paint, view {pitch, bearing, zoom, projection}, data, below: layers placed first (on top)
+const cases = {};
+const add = (name, layout, view = {}, more = {}) => { cases[name] = {layout, view, ...more}; };
+for (const pitch of [0, 50]) {
+  for (const [k, a] of Object.entries({auto: {}, vv: {'icon-pitch-alignment': 'viewport', 'icon-rotation-alignment': 'viewport'}, vm: {'icon-pitch-alignment': 'viewport', 'icon-rotation-alignment': 'map'}, mm: {'icon-pitch-alignment': 'map', 'icon-rotation-alignment': 'map'}}))
+    add(`5646-${k}-p${pitch}`, {...up, ...left, ...a, 'text-offset': [1, 0.5]}, {pitch, bearing: 30});
+  add(`5648-line-p${pitch}`, {...ln, ...both, ...va, 'icon-rotation-alignment': 'viewport'}, {pitch});
+  add(`5648-point-p${pitch}`, {...both, ...va, 'icon-rotation-alignment': 'map'}, {pitch});
+  add(`5648-point-b30-p${pitch}`, {...both, ...va, 'icon-rotation-alignment': 'map'}, {pitch, bearing: 30});
+  for (const [k, a] of Object.entries({auto: {}, map: {'icon-rotation-alignment': 'map'}})) add(`5655-${k}-p${pitch}`, {...up, 'icon-image': 'blue', 'icon-size': 3, 'text-offset': [0, 2.5], ...a}, {pitch});
+  add(`5655-list-p${pitch}`, {...up, 'icon-image': 'blue', 'icon-size': 3, ...va, 'text-radial-offset': 2}, {pitch});
+  for (const [k, a] of Object.entries({fixed: {}, list: {'text-variable-anchor': ['center']}})) add(`5665-${k}-p${pitch}`, {...both, 'text-optional': true, 'icon-allow-overlap': true, ...a}, {pitch}, {top: {'text-field': 'X', 'text-size': 12, 'text-offset': [1.5, 0]}});
+  for (const size of [0, 0.01, 0.5]) add(`5769-${size}-p${pitch}`, {...both, 'icon-size': size}, {pitch});
+  for (const pad of [-8, -20, -60]) add(`5779-${pad}-p${pitch}`, {...both, 'icon-text-fit-padding': [pad, pad, pad, pad]}, {pitch});
+  for (const [k, a] of Object.entries({plain: {}, rot: {'icon-rotate': 30}, viewport: {'icon-rotation-alignment': 'viewport'}})) add(`5768-${k}-p${pitch}`, {...ln, 'text-field': '', 'icon-image': 'blue', 'icon-size': 2, 'icon-offset': [15, 10], ...a}, {pitch, bearing: 20});
+  add(`5768-turned-p${pitch}`, {...ln, 'text-field': '', 'icon-image': 'blue', 'icon-size': 2, 'icon-offset': [15, 10]}, {pitch}, {data: L(back)});
+  add(`5768-spaced-p${pitch}`, {'symbol-placement': 'line', 'symbol-spacing': 80, 'text-field': '', 'icon-image': 'blue', 'icon-size': 2, 'icon-offset': [15, 10]}, {pitch}, {data: L(long)});
+  add(`5787-p${pitch}`, {...ln, ...left}, {pitch}, {data: L(back), query: true});
+  add(`5787-text-p${pitch}`, {...ln, 'text-anchor': 'left'}, {pitch}, {data: L(back), query: true});
+  add(`5602-p${pitch}`, {...ln, 'text-field': ['format', 'AB', {}, ['image', 'blue'], {}, 'CD', {}], 'text-rotate': 45}, {pitch});
+  add(`5808-p${pitch}`, {'text-field': '日本語東京', 'text-writing-mode': ['vertical'], 'text-pitch-alignment': 'map'}, {pitch});
+  add(`5808-viewport-p${pitch}`, {'text-field': '日本語東京', 'text-writing-mode': ['vertical'], 'text-pitch-alignment': 'viewport'}, {pitch});
+}
+add('5768-globe', {...ln, 'text-field': '', 'icon-image': 'blue', 'icon-size': 2, 'icon-offset': [15, 10]}, {projection: 'globe', bearing: 20});
+add('5665-required-p0', {...both, 'icon-allow-overlap': true}, {}, {top: {'text-field': 'X', 'text-size': 12, 'text-offset': [1.5, 0]}});
+add('5724-grow', {...both, 'text-size': zoomed(4, 12, 5, 30)}, {});
+add('5724-grow-z4.5', {...both, 'text-size': zoomed(4, 12, 5, 30)}, {zoom: 4.5});
+add('5724-from0', {...both, 'text-size': zoomed(4, 0, 5, 30)}, {});
+add('5724-shrink', {...both, 'text-size': zoomed(4, 30, 5, 12)}, {});
+for (const [k, t] of Object.entries({x: [30, 0], y: [0, 40], up: [0, -60]})) for (const anchor of ['map', 'viewport']) add(`5713-${k}-${anchor}`, {...ln}, {pitch: 60, bearing: 20}, {data: L(long), paint: {'text-translate': t, 'text-translate-anchor': anchor}});
+add('5713-none', {...ln}, {pitch: 60, bearing: 20}, {data: L(long)});
+{ const two = o => ({type: 'FeatureCollection', features: o.map(p => F(P([30, 30]), p))}), lay = {'text-field': ['get', 'n'], 'icon-image': 'blue', 'icon-size': 2, 'icon-allow-overlap': true};
+  const halo = {'icon-halo-width': ['case', ['==', ['get', 'k'], 1], 2, 0], 'icon-halo-color': '#000'};
+  add('5719-halo', lay, {}, {data: two([{n: 'Name'}, {k: 1}]), paint: halo});
+  add('5719-nohalo', lay, {}, {data: two([{n: 'Name'}, {k: 1}])});
+  add('5719-order', lay, {}, {data: two([{k: 1}, {n: 'Name'}]), paint: halo});
+  add('5719-order-nohalo', lay, {}, {data: two([{k: 1}, {n: 'Name'}])});
+  add('5719-beside', {...lay, 'text-anchor': 'top', 'text-offset': [0, 1]}, {}, {data: two([{n: 'Name'}, {k: 1}]), paint: halo}); }
+for (const zoom of [5, 5.001, 5.2, 6]) for (const projection of ['globe', 'mercator']) add(`5725-${projection}-z${zoom}`, {'text-field': ['get', 'n'], 'text-size': zoomed(4, 8, 7, 44)}, {zoom, projection}, {data: pts(7, 2)});
+for (const [k, s] of Object.entries({shrink: [4, 28, 7, 8], fixed: [4, 18, 7, 18], grow: [4, 8, 7, 28]})) for (const zoom of [5, 5.5]) add(`5726-${k}-z${zoom}`, {'symbol-placement': 'line', 'symbol-spacing': 100, 'text-field': 'Street', 'text-size': zoomed(...s)}, {zoom}, {data: {type: 'FeatureCollection', features: [0, 1, 2, 3, 4].map(i => F(L([[20, 26 + i * 1.6], [30, 27.5 + i * 1.4], [40, 26.5 + i * 1.7]])))}});
+for (const bearing of [0, 40]) for (const [k, s] of Object.entries({grow: [3, 1, 8, 14], fixed: [3, 9, 8, 9]})) add(`5727-${k}-b${bearing}`, {'text-field': ['get', 'n'], 'text-size': zoomed(...s), 'text-variable-anchor': ['left', 'right', 'top', 'bottom'], 'text-radial-offset': 0.5}, {zoom: 5, bearing}, {data: pts(9, 1.1)});
+add('5689-spiral-off4', {...ln, 'text-field': 'Long text here', 'text-size': 14, 'text-pitch-alignment': 'viewport', 'text-max-angle': 180, 'text-offset': [0, 4]}, {zoom: 5}, {data: L(spiral)});
+add('5689-spiral-off0', {...ln, 'text-field': 'Long text here', 'text-size': 14, 'text-pitch-alignment': 'viewport', 'text-max-angle': 180}, {zoom: 5}, {data: L(spiral)});
+add('5689-spiral-inner', {...ln, 'text-field': 'Long text here', 'text-size': 14, 'text-pitch-alignment': 'viewport', 'text-max-angle': 180, 'text-offset': [0, 4]}, {zoom: 5}, {data: L(spiral.slice(0, 90))});
+add('5689-hairpin', {...ln, 'text-field': 'Long text here', 'text-size': 14, 'text-pitch-alignment': 'viewport', 'text-max-angle': 180, 'text-radial-offset': -4}, {zoom: 5, pitch: 85}, {data: L(hairpin)});
+for (const lng of [0, 30]) for (const zoom of [2, 2.5, 3]) for (const projection of ['globe', 'mercator']) {
+  const data = L([[lng - 70, 10], [lng + 70, 45]]), view = {zoom, projection, center: [lng, 30]};
+  add(`5588-l${lng}-z${zoom}-${projection}`, {...ln}, view, {data});
+  add(`5806-l${lng}-z${zoom}-${projection}`, {...ln, 'text-offset': [0, 1.5]}, view, {data});
+}
+add('5809-p50', {...up, ...left, 'text-offset': [1, 0]}, {pitch: 50, bearing: 0});
+add('5809-p0', {...up, ...left, 'text-offset': [1, 0]}, {pitch: 0, bearing: 0});
+// (Second round: closer cases for the rows that the first ones did not settle.)
+{ const lay = {'text-field': ['get', 'n'], 'icon-image': 'blue', 'icon-size': 2, 'icon-allow-overlap': true}, fc = o => ({type: 'FeatureCollection', features: o.map(([x, p]) => F(P([30 + x, 30]), p))});
+  add('5719-near', lay, {}, {data: fc([[0, {n: 'Name'}], [2.5, {}]])}); add('5719-near-first', lay, {}, {data: fc([[2.5, {}], [0, {n: 'Name'}]])}); }
+add('5768-big', {...ln, 'text-field': '', 'icon-image': 'blue', 'icon-size': 2, 'icon-offset': [48, 0]}, {}, {data: L([[15, 30], [45, 30]])});
+add('5768-bigy', {...ln, 'text-field': '', 'icon-image': 'blue', 'icon-size': 2, 'icon-offset': [0, 48]}, {}, {data: L([[15, 30], [45, 30]])});
+add('5768-fitted', {...ln, ...both, 'icon-size': 2, 'icon-offset': [24, 0]}, {}, {data: L([[15, 30], [45, 30]])});
+for (const size of [0.02, 0.03, 0.05]) add(`5769-${size}-p0`, {...both, 'icon-size': size});
+add('5769-0-plain', {'icon-image': 'blue', 'icon-size': 0}); add('5769-0-optional', {...both, 'icon-size': 0, 'icon-optional': true}); add('5769-zoom', {...both, 'icon-size': zoomed(4, 0, 6, 1)});
+for (const lat of [0, 30, 60]) for (const zoom of [5, 5.001, 5.2, 6]) add(`5725-steep-l${lat}-z${zoom}`, {'text-field': ['get', 'n'], 'text-size': zoomed(4, 2, 5, 14, 6, 60, 7, 60)}, {zoom, projection: 'globe', center: [30, lat]}, {data: pts(15, 1, 30, lat)});
+for (const bearing of [0, 40]) for (const zoom of [4, 5, 5.5]) add(`5727-dense-z${zoom}-b${bearing}`, {'text-field': ['get', 'n'], 'text-size': zoomed(0, 1, 10, 14), 'text-variable-anchor': ['left', 'right', 'top', 'bottom'], 'text-radial-offset': 0.5}, {zoom, bearing}, {data: pts(9, 0.45)});
+for (const bearing of [0, 40]) add(`5727-densefixed-b${bearing}`, {'text-field': ['get', 'n'], 'text-size': 8, 'text-variable-anchor': ['left', 'right', 'top', 'bottom'], 'text-radial-offset': 0.5}, {zoom: 5, bearing}, {data: pts(9, 0.45)});
+for (const [k, pitch] of [['flat', 0], ['tilt', 50]]) for (const o of [0, 2, 4, 6]) { const sp = Array.from({length: 240}, (_, i) => { const a = i / 14, r = 2 + i * 0.03; return [30 + r * Math.cos(a), 30 + r * Math.sin(a) * 0.87]; });
+  add(`5689-sp${o}-${k}`, {'symbol-placement': 'line', 'symbol-spacing': 60, 'text-field': 'Spiral', 'text-size': 14, 'text-pitch-alignment': 'viewport', 'text-max-angle': 180, 'text-offset': [0, o], 'text-allow-overlap': true}, {zoom: 4.6, pitch}, {data: L(sp)}); }
+{ let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647, cloud = {type: 'FeatureCollection', features: Array.from({length: 80}, (_, i) => F(P([30 + (rnd() - 0.5) * 11, 30 + (rnd() - 0.5) * 9]), {n: 'Name ' + i}))};
+  for (const bearing of [0, 20, 40, 130]) for (const zoom of [4.7, 5, 5.3]) for (const [k, size] of [['grow', zoomed(3, 1, 8, 14)], ['fixed', 9]]) add(`5727-cloud-${k}-z${zoom}-b${bearing}`, {'text-field': ['get', 'n'], 'text-size': size, 'text-variable-anchor': ['left', 'right', 'top', 'bottom'], 'text-radial-offset': 0.5}, {zoom, bearing}, {data: cloud}); }
+{ const lay = {'text-field': ['get', 'n'], 'icon-image': 'blue', 'icon-size': 2, 'icon-allow-overlap': true}, fc = o => ({type: 'FeatureCollection', features: o.map(([x, p]) => F(P([30 + x, 30]), p))});
+  add('5719-close', lay, {}, {data: fc([[0, {n: 'Name'}], [1.5, {}]])}); add('5719-close-first', lay, {}, {data: fc([[1.5, {}], [0, {n: 'Name'}]])}); }
+for (const [k, size] of [['grow', zoomed(3, 1, 8, 14)], ['fixed', 9]]) add(`5727-pad20-${k}`, {'text-size': size, 'text-padding': 20, 'text-variable-anchor': ['left']}, {zoom: 5});
+add('5809-turn', {...up, ...left, 'text-offset': [1, 0]}, {pitch: 50}); add('5680-tilt', {'text-pitch-alignment': 'map', 'text-variable-anchor': ['top'], 'text-radial-offset': 2}, {pitch: 30}); add('5680-tilt-fixed', {'text-pitch-alignment': 'map', 'text-anchor': 'top', 'text-offset': [0, 2]}, {pitch: 30});
+window.cases = Object.keys(cases);
+window.show = async (name, lib, x = 0) => {
+  const c = cases[name], v = c.view, ml = lib === 'ml', mod = await import(ml ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+  if (ml) mod.setWorkerUrl(location.origin + '/ml/maplibre-gl-worker.mjs');
+  const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:absolute;left:${x * N}px;top:0;width:${N}px;height:${N}px`}));
+  const line = c.layout['symbol-placement'], base = {'text-field': 'Label', 'text-size': 24, 'text-font': ['Open Sans Semibold']};
+  const layer = (id, layout, paint = {}) => ({id, type: 'symbol', source: 's', layout: {...base, ...layout}, paint});
+  const m = new mod.Map({container: el, ...ml ? {} : {renderer: lib}, center: v.center ?? [30, 30], zoom: v.zoom ?? 4, pitch: v.pitch ?? 0, bearing: v.bearing ?? 0, maxPitch: 85, attributionControl: false, fadeDuration: 0, pixelRatio: 1,
+    style: {version: 8, projection: {type: v.projection ?? 'mercator'}, glyphs: location.origin + '/glyphs/{fontstack}/{range}.pbf', sources: {s: {type: 'geojson', data: c.data ?? (line ? L(slant) : P([30, 30]))}},
+      layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, layer('t', c.layout, c.paint), ...c.top ? [{...layer('top', c.top), paint: {'text-color': '#c00'}}] : []]}});
+  m.once('style.load', () => m.addImage('blue', {width: 10, height: 10, data: new Uint8Array(400).map((_, i) => { const px = (i >> 2) % 10, py = Math.floor(i / 40); return i % 4 > 1 ? 255 : i % 4 === 0 ? (py < 3 ? 160 : 0) : px < 3 ? 160 : 0; })}));
+  (window.errs ??= []); m.on('error', e => window.errs.push(name + ' ' + lib + ': ' + (e.error?.message ?? e.message)));
+  (window.maps ??= {})[lib] = m; (window.els ??= {})[lib] = el;
+  await new Promise((r, no) => { m.once('idle', r); setTimeout(() => no(new Error(`no idle: ${name} ${lib}`)), 25000); });
+};
+window.clear = () => { for (const k in window.maps) { maps[k].remove(); els[k].remove(); } window.maps = {}; window.els = {}; };
+window.query = async lib => { const m = maps[lib], f = []; for (let y = 5; y < N; y += 10) for (let x = 5; x < N; x += 10) f.push(m.queryRenderedFeatures([x, y], {layers: ['t']})); return (await Promise.all(f)).map(f => f.length > 0); };
+const want = new URLSearchParams(location.search).get('case');
+if (want) for (const [i, lib] of ['ml', 'main', 'worker'].entries()) window.show(want, lib, i);
+else if (!new URLSearchParams(location.search).has('run')) document.body.innerHTML = window.cases.map(n => `<a href="?case=${n}">${n}</a>`).join('<br>');
+window.ready = true;
+</script>
