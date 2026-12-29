@@ -343,9 +343,18 @@ export default async function linesPatterns({page, mode, canWorker}) {
             for (const [step, change] of start === 14 ? [['set', null]] : Object.entries(steps)) {
                 const still = idle(step); change?.(); await still;
                 const c = Object.assign(document.createElement('canvas'), {width: 400, height: 300}).getContext('2d', {willReadFrequently: true});
-                if (lib === 'ml') await new Promise(r => { m.once('render', () => { c.drawImage(m.getCanvas(), 0, 0); r(); }); m.triggerRepaint(); });
-                else c.drawImage(await createImageBitmap(await m.toBlob()), 0, 0);
-                out[step] = Array.from(c.getImageData(0, 0, 400, 300).data.filter((_, i) => i % 4 === 1));
+                const pixels = () => Array.from(c.getImageData(0, 0, 400, 300).data.filter((_, i) => i % 4 === 1));
+                if (lib === 'ml') {
+                    // (On a slow machine MapLibre GL JS can fire `idle` before its tiles have the new offset. So the picture
+                    // counts when three reads in a row, 150 ms apart, are the same, #5599.)
+                    for (let same = 0, last = '', t0 = performance.now(); same < 2 && performance.now() - t0 < 15000;) {
+                        await new Promise(r => { m.once('render', () => { c.drawImage(m.getCanvas(), 0, 0); r(); }); m.triggerRepaint(); });
+                        const now = pixels().join();
+                        same = now === last && m.loaded() ? same + 1 : 0; last = now;
+                        if (same < 2) await new Promise(r => setTimeout(r, 150));
+                    }
+                } else c.drawImage(await createImageBitmap(await m.toBlob()), 0, 0);
+                out[step] = pixels();
             }
             m.remove(); el.remove();
             return out;
@@ -355,7 +364,7 @@ export default async function linesPatterns({page, mode, canWorker}) {
         const ours = await run('ours', ['get', 'o']), ml = {...await run('ml', ['get', 'o']), ...await run('ml', 14)}, r = {};
         for (const step in ml) {
             const dark = ml[step].filter(g => g < 128).length;
-            r[step] = {dark, off: Math.round(ml[step].filter((g, i) => Math.abs(g - ours[step][i]) > 100).length / dark * 1000) / 1000};
+            r[step] = {dark, ours: ours[step].filter(g => g < 128).length, off: Math.round(ml[step].filter((g, i) => Math.abs(g - ours[step][i]) > 100).length / dark * 1000) / 1000};
         }
         check(`[${mode}] compat: line-offset keeps sharp corners, even dashes and the ends of a ring, from the data, after setPaintProperty and on the globe, as MapLibre GL JS (#5214)`,
             Object.values(r).every(s => s.dark > 2000 && s.off < 0.15), JSON.stringify(r));
