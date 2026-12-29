@@ -27,6 +27,10 @@ than before. A map downloads between 2 and 3 KB more.
   longer misses them when the map has rested for some seconds. In every browser, `click` and `contextmenu` now wait up
   to 1.1 s for these features when the tiles of the view have loaded, where they waited 0.3 s. A click whose features
   are there comes at once. Clicks that wait keep their order, and none comes after `remove()` ([#5757]).
+- Both entries, clicks: a second click is no longer lost when it comes while the map still looks for the features under
+  the first one. `dblclick` comes after its two clicks, where it could come before them, and the other events of the
+  mouse keep their order too. If your code handles `click` and `dblclick`, expect both clicks before each `dblclick`
+  ([#5802]).
 - Both entries, queries on the globe: `querySourceFeatures`, and `querySource` without a place, read the tiles that the
   map draws. Before, a query below zoom 5 loaded other tiles and left out data that was on the map. Below the `minzoom`
   of the source, they now return nothing ([#5771]).
@@ -91,6 +95,7 @@ than before. A map downloads between 2 and 3 KB more.
 [#5792]: https://github.com/map-jr/map-jr-gl/pull/5792
 [#5794]: https://github.com/map-jr/map-jr-gl/pull/5794
 [#5799]: https://github.com/map-jr/map-jr-gl/pull/5799
+[#5802]: https://github.com/map-jr/map-jr-gl/pull/5802
 [#5803]: https://github.com/map-jr/map-jr-gl/pull/5803
 [#5805]: https://github.com/map-jr/map-jr-gl/pull/5805
 
