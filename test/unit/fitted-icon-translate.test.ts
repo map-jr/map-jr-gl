@@ -4,6 +4,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
+import * as globe from '../../src/geo/globe.ts';
 import {compileLayer} from '../../src/style/style.ts';
 import {buildTile} from '../../src/tiles/tile.ts';
 import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
@@ -15,11 +16,12 @@ const center: [number, number] = [(tx + 0.5) / n * 360 - 180, Math.atan(Math.sin
 const list = {'text-variable-anchor': ['left'], 'text-radial-offset': 1};
 
 /** The label with a fitted icon at the center of the map, and the center of its icon and of the box of the icon from the center of its text. */
-function place(layout: Record<string, unknown>, paint: Record<string, unknown> = {}, pitch = 0, bearing = 0, look = center) {
+function place(layout: Record<string, unknown>, paint: Record<string, unknown> = {}, pitch = 0, bearing = 0, look = center, sphere = false) {
     const layer = compileLayer({id: 's', type: 'symbol', source: 'g', layout: {'text-field': 'Main Street', 'icon-image': 'a', 'icon-text-fit': 'both', ...layout}, paint} as any)!;
     const data = sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: 'symbol-placement' in layout ? {type: 'LineString', coordinates: [-0.008, 0.008].map(d => [center[0] + d, center[1]])} : {type: 'Point', coordinates: center}} as any), z, tx, ty);
     const tr = new Transform();
     tr.width = 800; tr.height = 600;
+    if (sphere) { tr.globe = globe; tr.globeStops = [0, 1]; }
     tr.set(look, z, bearing, pitch);
     const [p] = placeLabels(tr, renderItems(tr, [id], () => ({labels: buildTile(data, z, [layer], false).labels})), [layer], new EstimateShaper(), new CollisionGrid(),
         () => ({x: 0, y: 0, width: 20, height: 20, pixelRatio: 1}) as any);
@@ -279,6 +281,19 @@ test('a fitted icon turns by its own alignment, about the anchor, and not by tha
             for (const k of ['x', 'y'] as const) near(d.icon[k], next.icon![k], `${what}, while the map turns at pitch ${pitch}: ${k}`);
             assert.ok(Math.abs(d.icon.angle - next.icon!.angle) < 1e-3, `${what}, while the map turns at pitch ${pitch}: the angle: ${d.icon.angle}, expected ${next.icon!.angle}`);
         }
+    }
+});
+
+test('a fitted icon on the ground around upright text on a line turns with the map between placements (#5649)', () => {
+    const turn = 20 * Math.PI / 180, line = {'symbol-placement': 'line-center', 'text-rotation-alignment': 'viewport'};
+    for (const sphere of [false, true]) for (const layout of [{'text-anchor': 'left', 'text-offset': [1, 1]}, {'icon-offset': [0, 20]}]) {
+        const all = {...line, ...layout}, what = `${JSON.stringify(layout)}${sphere ? ' on the globe' : ''}`, {p} = place(all, {}, 0, 0, center, sphere), {tr, p: next} = place(all, {}, 0, 20, center, sphere);
+        const d = {...p, icon: {...p.icon!, frame: p.icon!.frame?.slice()}}, [ax, ay, depth] = tr.projectTile(id, p.src.x, p.src.y);
+        assert.ok(Math.hypot(p.icon!.x - p.ax, p.icon!.y - p.ay) > 15, `${what}: the icon is off its anchor`);
+        moveLabel(tr, p, d, ax, ay, depth, -turn, false);
+        for (const k of ['x', 'y'] as const) near(d.icon[k], next.icon![k], `${what}: ${k}`);
+        assert.ok(Math.abs(d.icon.angle - next.icon!.angle) < 0.02, `${what}: the angle: ${d.icon.angle}, expected ${next.icon!.angle}`);
+        for (let i = 0; i < 4 && sphere; i++) assert.ok(Math.abs(d.icon.frame![i] - next.icon!.frame![i]) < 0.02, `${what}: the frame: ${d.icon.frame}, expected ${next.icon!.frame}`);
     }
 });
 

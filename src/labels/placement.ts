@@ -370,8 +370,8 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
     const kc = p.curve ? p.ground ? far / tg : tg : k;
     const turns = !!(st || turn), rotate = turns && (!p.src.upright || (!p.shaped && !!p.icon && !p.src.icon!.upright));
     // (`own`: whether the icon turns. It turns by its own alignment, which can differ from that of its text (#5649). Around upright text on a line
-    // it does not turn with the line.)
-    const c0 = p.icon && p.src.icon!, own = turns && !!c0 && !c0.upright && !(p.shaped && p.src.upright && p.line !== undefined && c0.fit !== 'none'), any = rotate || own;
+    // it does not turn with the line, but one with `icon-pitch-alignment: map` turns with the map, as at its placement.)
+    const c0 = p.icon && p.src.icon!, own = turns && !!c0 && !c0.upright && !(p.shaped && p.src.upright && p.line !== undefined && c0.fit !== 'none' && !c0.flat), any = rotate || own;
     const ca = any ? Math.cos(st) : 1, sa = any ? Math.sin(st) : 0, gc = any ? Math.cos(turn) : 1, gs = any ? Math.sin(turn) : 0, sc = rotate ? ca : 1, ss = rotate ? sa : 0;
     const tc = sc * k, ts = ss * k;
     // (The offset of the translate is not a part of the label, which turns and grows: it is taken off and added as it is now.)
