@@ -166,6 +166,45 @@ test('globe: the tiles of a 1000x700 map, against those of MapLibre GL JS 6.17 (
     }
 });
 
+test('globe: from zoom 3 to 4 the tiles have the level of the zoom, and no place goes to a lower level while the map zooms in (#5758)', () => {
+    const cover = (center: [number, number], zoom: number, pitch = 0, size = 512, elevation = 0) => {
+        const tr = make(center, 0);
+        tr.width = 1000; tr.height = 700; tr.maxPitch = 85;
+        if (elevation) { tr.elevation = elevation; tr.groundRange = [elevation, elevation]; }
+        tr.set(center, zoom, 0, pitch);
+        return tr.tileCover(0, 14, size, size === 256);
+    };
+    const levels = (...of: Parameters<typeof cover>) => cover(...of).reduce((o: Record<number, number>, t) => ({...o, [t.z]: (o[t.z] ?? 0) + 1}), {});
+    // MapLibre GL JS 6.23.1 has 16 tiles of level 3 in the first view, and `main` had 4 of level 1.
+    assert.deepEqual(levels([10, 0], 3), {3: 16});
+    // Only the tiles past latitude 66.5 keep level 2, which they also have at zoom 4.
+    assert.deepEqual(cover([10, 45], 3).filter(t => t.z < 3).map(t => t.key).sort(), ['2/1/0', '2/2/0']);
+    // (A tile at the horizon can also keep level 2: 2/2/1 in the view of -95, 45.)
+    for (const lng of [-95, 10, 179.9]) for (const lat of [-30, 0, 30]) for (const zoom of [3, 3.1, 3.2, 3.5, 3.9]) {
+        for (const t of cover([lng, lat], zoom)) assert.ok(t.z >= 3 || t.z === 2 && (t.y === 0 || t.y === 3), `${lng},${lat} zoom ${zoom}: ${t.key}`);
+    }
+    // Image tiles of 256 pixels: MapLibre GL JS has 36 tiles of level 4, and `main` had 10 of level 3 and 24 of level 4.
+    assert.deepEqual(levels([10, 0], 3, 0, 256), {3: 2, 4: 40});
+    // Below zoom 3 and from zoom 4 on, the levels are lower on purpose.
+    assert.deepEqual(levels([10, 0], 2.99), {1: 4});
+    assert.deepEqual(levels([10, 45], 4, 60), {2: 2, 3: 3, 4: 3});
+    // The level of each place of a grid, from one zoom to the next.
+    const bad: string[] = [];
+    for (const size of [512, 256]) for (const pitch of [0, 60, 85]) for (const center of [[10, 0], [179.9, 45], [10, 60], [-95, 84]] as [number, number][]) for (const elevation of [0, 4000]) {
+        let before = new Map<number, number>();
+        for (let i = 0; i <= 24; i++) {
+            const zoom = 2.9 + i / 20, now = new Map<number, number>();
+            for (const t of cover(center, zoom, pitch, size, elevation)) {
+                const n = 2 ** (5 - Math.min(t.z, 5)), d = Math.max(0, t.z - 5);
+                for (let x = 0; x < n; x++) for (let y = 0; y < n; y++) { const at = ((t.x >> d) * n + x) * 32 + (t.y >> d) * n + y; now.set(at, Math.min(t.z, 5)); }
+            }
+            for (const [at, z] of now) if (z < (before.get(at) ?? 0)) bad.push(`${size} px, pitch ${pitch}, ${center}, ${elevation} m, zoom ${zoom}: ${before.get(at)} to ${z}`);
+            before = now;
+        }
+    }
+    assert.deepEqual(bad, []);
+});
+
 test('globe: with 3D terrain, a tile is kept while its ground is on the screen (#1922)', () => {
     // Ground at 4500 m (the Tibetan Plateau) at zoom 11 and pitch 75: the tile 11/1524/839 covers the bottom of the
     // screen (y 579 to 692 of 700). A hull at sea level is 4500 m below the ground and outside the bottom edge.
