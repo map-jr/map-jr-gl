@@ -89,21 +89,29 @@ export default async function besideMapLibre({page, mode}) {
                 // A camera call of the page from a listener of the user's input is a move by code.
                 click: () => { m.once('dblclick', e => { e.preventDefault(); m.easeTo({zoom: 5, duration: 100}); }); acts.doubleClick(); },
             };
+            let late = 0;
             for (const name in acts) {
                 m.setMaxZoom(22); m.jumpTo({center: [0, 0], zoom: 3, bearing: 30, pitch: 20});
                 await wait(100);
                 seen = {};
                 await acts[name]();
-                for (let i = 0; i < 100 && !(seen.moveend && !m.isMoving()); i++) await wait(50);
+                // (The `moveend` of the act can come seconds late on a loaded runner (#5796). After two acts without one, a map gets less time, so that the run ends.)
+                for (const end = Date.now() + (late < 2 ? 10000 : 2000); Date.now() < end && !(seen.moveend && !m.isMoving());) await wait(50);
                 await wait(150);
+                if (!seen.moveend) late++;
                 out[name] = Object.fromEntries(Object.entries(seen).sort().map(([type, set]) => [type, [...set].join()]));
             }
             return out;
         });
-        // (Which axes move is not compared here: only whether the events of an act have the field.)
-        const kinds = lib => Object.fromEntries(Object.entries(r[lib]).map(([name, seen]) => [name, [...new Set(Object.values(seen))].join('|')]));
-        const [ml, compat] = [kinds('maplibre'), kinds('compat')];
-        check(`[${mode}] maplibre-compat: the events of a move by the user have originalEvent, and those of a move by code have none (#5482)`, ml.drag === 'true' && ml.easeTo === 'false' && JSON.stringify(ml) === JSON.stringify(compat), JSON.stringify(r));
+        // (Which axes move is not compared here: only whether the events of an act have the field. An act of which MapLibre GL JS gives
+        // no `moveend` is no reading of MapLibre GL JS (#5796): this library is judged by the list below, as in each other act.)
+        const user = ['drag', 'turn', 'box', 'wheel', 'doubleClick', 'arrow', 'plus', 'zoomButton', 'compass'], code = ['easeTo', 'jumpTo', 'click'];
+        const silent = lib => [...user, ...code].filter(name => !r[lib]?.[name]?.moveend);
+        const bad = (lib, name) => [...new Set(Object.values(r[lib]?.[name] ?? {}))].join() !== String(user.includes(name));
+        const wrong = names => names.filter(name => bad('compat', name) || (r.maplibre[name]?.moveend && bad('maplibre', name)));
+        const [unread, mute, differ] = [silent('maplibre'), silent('compat'), wrong([...user, ...code])];
+        check(`[${mode}] maplibre-compat: the events of a move by the user have originalEvent, and those of a move by code have none (#5482)${unread.length ? ` (MapLibre GL JS gave no moveend for: ${unread.join(', ')})` : ''}`,
+            !mute.length && !differ.length, JSON.stringify({noMoveendHere: mute, wrongOriginalEvent: differ, ...r}));
     }
 
     // #5483: a side that `padding` leaves out keeps its value, in a jump, an ease and a flight.
