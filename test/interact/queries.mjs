@@ -126,9 +126,10 @@ export default async function queries({page, mode}) {
     // A circle whose size comes from the data reaches as far as its largest size in the data, as MapLibre takes the largest
     // value of each bucket (`getMaximumPaintValue`; #2190). A circle of 700 pixels from `get`, and one of 10 pixels with
     // a stroke of 690 pixels from `get`, and one of 700 pixels from the state of a promoted id, 600 pixels east of a tile edge, are queried 15 pixels west of it, flat and with pitch 45.
+    // (The map is 1400 pixels wide, so that it draws the tile of the point: it draws no feature of another tile, and a query finds none, #5772.)
     const farData = await page.evaluate(async renderer => {
         const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
-        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:800px;height:600px'}));
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:1400px;height:600px'}));
         const m = new mod.Map({container: el, renderer, attributionControl: false, center: [0, 0], zoom: 3, style: {version: 8, sources: {}, layers: []}});
         await new Promise(r => m.once('load', r));
         const b = m.project([0, 0]), pt = m.unproject([b.x + 600, b.y]);
@@ -155,10 +156,10 @@ export default async function queries({page, mode}) {
     // A line whose `line-width`, `line-gap-width` or `line-offset` comes from the data reaches as far as its largest value
     // in the data, as MapLibre takes the largest value of each bucket (`getMaximumPaintValue`; #2268). A line 600 pixels
     // east of a tile edge, 1300 pixels wide, with a gap of 1300 pixels, or moved 600 pixels west by its offset, is queried
-    // 15 pixels west of the edge, flat and with pitch 45.
+    // 15 pixels west of the edge, flat and with pitch 45, on a map that is wide enough to draw the tile of the line.
     const farLine = await page.evaluate(async renderer => {
         const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
-        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:800px;height:600px'}));
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:1400px;height:600px'}));
         const m = new mod.Map({container: el, renderer, attributionControl: false, center: [0, 0], zoom: 3, style: {version: 8, sources: {}, layers: []}});
         await new Promise(r => m.once('load', r));
         const b = m.project([0, 0]), s = m.unproject([b.x + 600, b.y + 200]), n = m.unproject([b.x + 600, b.y - 200]);
@@ -178,6 +179,29 @@ export default async function queries({page, mode}) {
     }, mode);
     check(`[${mode}] queryRenderedFeatures: a line whose width, gap or offset from the data reaches past its tile is found, flat and tilted, also in the array at once (#2268)`,
         [0, 45].every(p => farLine[p].now === 'gap,offset,width' && farLine[p].later === 'gap,offset,width'), JSON.stringify(farLine));
+
+    // A circle of a steep or rolled map grows toward the camera: the circle of a feature below the screen covers points far up,
+    // also above the horizon, and the query finds it there, at once and from the tiles. A point of the sky that no circle covers
+    // has nothing. (MapLibre GL JS draws these circles and finds none of them at these points.)
+    const fromBelow = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = [];
+        // (The middle of a tile: the features lie below the screen.)
+        const at = (x, y, z) => [(x + 0.5) / 2 ** z * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + 0.5) / 2 ** z))) * 180 / Math.PI];
+        for (const [view, places, radius, points] of [
+            [{center: [8, 47], zoom: 12, pitch: 85}, [at(8555, 5768, 14), at(8556, 5768, 14)], 100, [[10, 110, '0'], [10, 160, '0'], [730, 130, '1'], [10, 300, '0'], [400, 40, '']]],
+            [{center: [8, 47], zoom: 8, pitch: 85, roll: 25}, [at(1069, 732, 11), at(1070, 732, 11)], 60, [[250, 510, '0'], [330, 470, '0'], [710, 290, '1'], [790, 230, '1'], [100, 100, '']]]]) {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:800px;height:600px'}));
+            const m = new mod.Map({container: el, renderer, attributionControl: false, maxPitch: 85, ...view, style: {version: 8, sources: {s: {type: 'geojson', data: {type: 'FeatureCollection',
+                features: places.map((coordinates, i) => ({type: 'Feature', properties: {i}, geometry: {type: 'Point', coordinates}}))}}}, layers: [{id: 'c', type: 'circle', source: 's', paint: {'circle-radius': radius}}]}});
+            await new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "queryRenderedFeatures: the circle of a feature below the screen"')), 30000); });
+            const names = found => [...found].map(f => f.properties.i).sort().join();
+            for (const [x, y, want] of points) out.push({x, y, want, now: names(m.queryRenderedFeatures([x, y])), later: names(await m.queryRenderedFeatures([x, y]))});
+            m.remove(); el.remove();
+        }
+        return out;
+    }, mode);
+    check(`[${mode}] queryRenderedFeatures: the circle of a feature below the screen is found where it is drawn on a steep or rolled map, also above the horizon (#5772)`,
+        fromBelow.length === 10 && fromBelow.every(p => p.now === p.want && p.later === p.want), JSON.stringify(fromBelow));
 
     // The reach of a circle whose size comes from the data follows the paint of the tiles held now, as MapLibre takes the
     // largest value of the buckets it has (#2269). The circle grows from 7 to 700 pixels with `setPaintProperty` and

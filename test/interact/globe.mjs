@@ -468,6 +468,89 @@ export default async function globe({page, mode, workerCan}) {
             check(`[${mode}] the globe: querySourceFeatures and querySource at zoom 2 read the tiles that the map draws and request no other (#5759)`,
                 !beyond.length && [got.all, got.data].every(a => a.length >= 4 && a.every(t => drawn.includes(t))) && got.middle.join() === '1/0/0,1/0/1,1/1/0,1/1/1' && got.geojson.join() === '1,1', JSON.stringify({drawn, beyond, got}));
         }
+        // #5772, #5737: a query took its tiles from the zoom of the map. Here each tile has one polygon, named after the tile. The tiles that the map
+        // requests are those that it draws and its overview (tiles above those), and a query gives the first alone. At points of the
+        // screen, the answer is the drawn tile that has the place.
+        {
+            const v = n => { const o = []; while (n > 127) { o.push(n & 127 | 128); n >>>= 7; } o.push(n); return o; };
+            const zz = n => (n << 1) ^ (n >> 31), len = a => [...v(a.length), ...a], text = s => [...s].map(c => c.charCodeAt(0));
+            const square = [0x12, ...len([0, 0]), 0x18, 3, 0x22, ...len([9, ...v(zz(0)), ...v(zz(0)), 26, ...v(zz(4096)), ...v(zz(0)), ...v(zz(0)), ...v(zz(4096)), ...v(zz(-4096)), ...v(zz(0)), 15])];
+            const above = (a, b) => { const [z, x, y] = a.split('/').map(Number), [Z, X, Y] = b.split('/').map(Number); return z < Z && X >> Z - z === x && Y >> Z - z === y; };
+            for (const [name, view, minzoom, points] of [
+                ['the globe at zoom 2', {projection: 'globe', center: [10, 20], zoom: 2}, 0, 5], ['the globe at zoom 13, tilted', {projection: 'globe', center: [8, 47], zoom: 13, pitch: 70}, 0, 5],
+                ['Mercator with pitch 75', {center: [8, 47], zoom: 10, pitch: 75, bearing: 30}, 0, 5], ['Mercator with pitch 85', {center: [8, 47], zoom: 10, pitch: 85}, 0, 5], ['Mercator with pitch 78 and a minzoom', {center: [8, 47], zoom: 10.2, pitch: 78}, 9, 1],
+                ['Mercator below the minzoom', {center: [8, 47], zoom: 4}, 6, 0]]) {
+                const path = `/tiles5772-${mode}-${name.replace(/\W/g, '')}/`, requests = [];
+                await page.route(u => u.pathname.startsWith(path), r => {
+                    const tile = r.request().url().split(path)[1].replace('.pbf', '');
+                    requests.push(tile);
+                    return r.fulfill({status: 200, contentType: 'application/x-protobuf', body: Buffer.from([0x1a, ...len([0x78, 2, 0x0a, 1, 0x61, 0x12, ...len(square), 0x1a, 1, 0x74, 0x22, ...len([0x0a, ...len(text(tile))]), 0x28, 0x80, 0x20])])});
+                });
+                const idle = await page.evaluate(async ([path, renderer, {projection = 'mercator', ...view}, minzoom]) => {
+                    const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:800px;height:600px'}));
+                    const m = window.map5772 = new Map({container: el, renderer, maxPitch: 85, attributionControl: false, ...view, style: {version: 8, projection: {type: projection},
+                        sources: {v: {type: 'vector', tiles: [location.origin + path + '{z}/{x}/{y}.pbf'], minzoom, maxzoom: 14}}, layers: [{id: 'f', type: 'fill', source: 'v', 'source-layer': 'a'}]}});
+                    return Promise.race([new Promise(r => m.once('idle', () => r(true))), new Promise(r => setTimeout(r, 30000, false))]);
+                }, [path, mode, view, minzoom]);
+                // (A map that is idle late has asked for the overview too.)
+                const drawn = requests.filter((t, _, all) => !all.some(d => above(t, d)));
+                const count = requests.length;
+                const got = await page.evaluate(async () => {
+                    const m = window.map5772, names = found => [...new Set(found.map(f => f.properties.t))], points = [];
+                    for (let x = 80; x < 800; x += 160) for (let y = 20; y < 600; y += 80) {
+                        const {lng, lat} = m.unproject([x, y]), at = m.project([lng, lat]);
+                        // (A point in the sky, or beside the globe, has no place.)
+                        if (Math.hypot(at.x - x, at.y - y) > 1) continue;
+                        points.push({x, y, mx: lng / 360 + 0.5, my: 0.5 - Math.asinh(Math.tan(lat * Math.PI / 180)) / 2 / Math.PI, found: names(await m.queryRenderedFeatures([x, y], {layers: ['f']}))});
+                    }
+                    const out = {view: names(await m.queryRenderedFeatures({layers: ['f']})), data: names(await m.querySourceFeatures('v', {sourceLayer: 'a'})), points};
+                    m.remove(); m.getContainer().remove(); delete window.map5772;
+                    return out;
+                });
+                const beyond = requests.slice(count).filter(t => !drawn.includes(t) && !drawn.some(d => above(t, d))), stray = [...got.view, ...got.data].filter(t => !drawn.includes(t));
+                // (Far ground whose tile would be below the `minzoom` has no tile, and the answer there is empty.)
+                const wrong = got.points.filter(({mx, my, found}) => { const has = drawn.filter(t => { const [z, x, y] = t.split('/').map(Number), n = 2 ** z; return Math.floor((mx % 1 + 1) % 1 * n) === x && Math.floor(my * n) === y; }); return found.length > 1 || (found.length ? !has.includes(found[0]) || !got.view.includes(found[0]) || !got.data.includes(found[0]) : has.length); });
+                check(`[${mode}] ${name}: queryRenderedFeatures and querySourceFeatures give the features of the tiles that the map draws and request no other (#5772, #5737)`,
+                    idle && !beyond.length && !stray.length && !wrong.length && got.points.filter(p => p.found.length).length >= points && (points ? got.view.length > 0 : !drawn.length && !requests.length), JSON.stringify({idle, drawn, beyond, stray, wrong: wrong.slice(0, 5), points: got.points.length}));
+            }
+            // A new projection can leave the camera as it is: a query then gives what a map that starts with that projection gives.
+            const path = `/tiles5772-${mode}-switch/`;
+            await page.route(u => u.pathname.startsWith(path), r => {
+                const tile = r.request().url().split(path)[1].replace('.pbf', '');
+                return r.fulfill({status: 200, contentType: 'application/x-protobuf', body: Buffer.from([0x1a, ...len([0x78, 2, 0x0a, 1, 0x61, 0x12, ...len(square), 0x1a, 1, 0x74, 0x22, ...len([0x0a, ...len(text(tile))]), 0x28, 0x80, 0x20])])});
+            });
+            const switched = await page.evaluate(async ([path, renderer]) => {
+                const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
+                const idle = m => Promise.race([new Promise(r => m.once('idle', () => r(true))), new Promise(r => setTimeout(r, 30000, false))]);
+                const make = async type => {
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:800px;height:600px'}));
+                    const m = new Map({container: el, renderer, attributionControl: false, center: [10, 0], zoom: 3, style: {version: 8, projection: {type},
+                        sources: {v: {type: 'vector', tiles: [location.origin + path + '{z}/{x}/{y}.pbf'], maxzoom: 14}}, layers: [{id: 'f', type: 'fill', source: 'v', 'source-layer': 'a'}]}});
+                    await idle(m);
+                    return m;
+                };
+                const answers = async m => {
+                    const out = [];
+                    for (const at of [[400, 300], [60, 60], [740, 300], [200, 500]]) out.push((await m.queryRenderedFeatures(at)).map(f => f.properties.t).sort().join());
+                    return out.join(' ');
+                };
+                const remove = m => { const el = m.getContainer(); m.remove(); el.remove(); };
+                const m = await make('equal-earth'), out = [];
+                await answers(m);
+                for (const type of ['globe', 'equal-earth', 'equirectangular', 'globe']) {
+                    const done = idle(m);
+                    m.setProjection({type});
+                    await done;
+                    const got = await answers(m), fresh = await make(type);
+                    out.push({type, got, want: await answers(fresh)});
+                    remove(fresh);
+                }
+                remove(m);
+                return out;
+            }, [path, mode]);
+            check(`[${mode}] setProjection with the camera still: queryRenderedFeatures reads the tiles of the new projection (#5772)`, switched.every(a => a.got === a.want && a.want.trim()), JSON.stringify(switched));
+        }
         // #5566: on the globe, a query at a point finds the round end and the round corner of a line, at once on the page and from the tiles, and a flat end stays exact.
         const capped = await page.evaluate(async renderer => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
