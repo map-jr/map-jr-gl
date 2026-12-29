@@ -669,12 +669,12 @@ export default async function events({page, mode, workerCan}) {
     // #5770: a press waits for the features of a layer with a `mousedown` listener. The clicks, the double click and the drag that come in that
     // time wait too, and keep their order. (The layer has no feature, so the press waits for the answers, which come after 150 ms.)
     const latePress = await page.evaluate(async () => {
-        const m = window.map, c = m.getCanvas(), r = {}, w = c.clientWidth, h = c.clientHeight, kept = [MessagePort, Worker].map(C => [C, C.prototype.postMessage]), wait = ms => new Promise(f => setTimeout(f, ms)), none = () => {};
+        const m = window.map, c = m.getCanvas(), r = {}, w = c.clientWidth, h = c.clientHeight, kept = [MessagePort, Worker].map(C => [C, C.prototype.postMessage]), wait = ms => new Promise(f => setTimeout(f, ms)), none = () => {}; let late = 150;
         const send = (type, x, y, buttons = 1) => c.dispatchEvent(type.startsWith('pointer') ? new PointerEvent(type, {pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: x, clientY: y, button: type === 'pointermove' ? -1 : 0, buttons, bubbles: true}) : new MouseEvent(type, {clientX: x, clientY: y, bubbles: true, cancelable: true}));
         const click = (x, y) => { send('pointerdown', x, y); send('pointerup', x, y, 0); send('click', x, y); };
         m.addLayer({id: 'none5770', type: 'line', source: 'omt', 'source-layer': 'building', filter: ['==', 1, 2]}); await new Promise(f => m.once('idle', f));
         m.on('mousedown', 'none5770', none);
-        for (const [C, post] of kept) C.prototype.postMessage = function (d, ...rest) { if (d?.type === 'query' || d?.type === 'queryRendered') setTimeout(() => post.call(this, d, ...rest), 150); else post.call(this, d, ...rest); };
+        for (const [C, post] of kept) C.prototype.postMessage = function (d, ...rest) { if (d?.type === 'query' || d?.type === 'queryRendered') setTimeout(() => post.call(this, d, ...rest), late); else post.call(this, d, ...rest); };
         let order = []; const seen = e => { order.push(e.type + (e.point ? e.point.x < w / 2 ? ' first' : ' second' : '')); };
         for (const t of ['click', 'dblclick', 'dragstart', 'dragend']) m.on(t, seen);
         const until = async type => { for (let i = 0; i < 200 && !order.some(o => o.startsWith(type)); i++) await wait(50); await wait(300); const o = order.join(); order = []; return o; };
@@ -682,13 +682,26 @@ export default async function events({page, mode, workerCan}) {
         const from = m.getCenter().lng;
         click(w * 0.32, h * 0.39); send('pointerdown', w * 0.7, h * 0.59); for (let i = 1; i <= 5; i++) send('pointermove', w * 0.7 - i * 20, h * 0.59); send('pointerup', w * 0.7 - 100, h * 0.59, 0); r.drag = await until('dragend'); r.moved = m.getCenter().lng > from;
         click(w * 0.34, h * 0.43); click(w * 0.34, h * 0.43); send('dblclick', w * 0.34, h * 0.43); r.double = await until('dblclick');
+        for (const t of ['mousemove', 'contextmenu']) m.on(t, seen);
+        click(w * 0.36, h * 0.47); send('contextmenu', w * 0.36, h * 0.47); send('pointermove', w * 0.72, h * 0.47, 0); r.after = await until('mousemove');
+        for (const t of ['mousemove', 'contextmenu']) m.off(t, seen);
+        // (The waits of ten presses do not add up: each waits for 300 ms from its own time, also when no answer comes in time.)
+        late = 600; for (let i = 0; i < 10; i++) click(w * (0.3 + i * 0.03), h * (0.3 + i * 0.03));
+        const t0 = performance.now(), pan = new Promise(f => m.once('dragstart', () => f(Math.round(performance.now() - t0))));
+        send('pointerdown', w * 0.7, h * 0.55); for (let i = 1; i <= 5; i++) send('pointermove', w * 0.7 - i * 20, h * 0.55);
+        r.pan = await pan; send('pointerup', w * 0.7 - 100, h * 0.55, 0); await until('dragend');
+        // (Taps count from the time of the finger, not from the end of their wait: two taps 800 ms apart are no double tap.)
+        late = 250; m.on('touchstart', 'none5770', none); await wait(700); m.stop(); const zoom = m.getZoom(), tap = (x, y) => { window.touch('pointerdown', 21, x, y); window.touch('pointerup', 21, x, y); };
+        for (let i = 0; i < 8; i++) { tap(w * (i % 2 ? 0.3 : 0.6), h * (0.3 + i * 0.04)); await wait(40); }
+        tap(w * 0.45, h * 0.7); await wait(800); tap(w * 0.45, h * 0.7); await wait(1500); r.zoomed = m.getZoom() - zoom; m.off('touchstart', 'none5770', none);
         for (const t of ['click', 'dblclick', 'dragstart', 'dragend']) m.off(t, seen);
         for (const [C, post] of kept) C.prototype.postMessage = post;
         m.off('mousedown', 'none5770', none); m.stop(); m.removeLayer('none5770'); window.popup?.remove(); m.jumpTo({center: [-74.0065, 40.7085], zoom: 14}); return r;
     });
     await settle(page);
     check(`[${mode}] clicks, a drag and a double click that come while a press waits for the features of a layer keep their order (#5770)`,
-        latePress.two === 'click first,click second' && latePress.drag.replaceAll(' second', '') === 'click first,dragstart,dragend' && latePress.moved && latePress.double === 'click first,click first,dblclick first', JSON.stringify(latePress));
+        latePress.two === 'click first,click second' && latePress.drag.replaceAll(' second', '') === 'click first,dragstart,dragend' && latePress.moved && latePress.double === 'click first,click first,dblclick first'
+        && latePress.after === 'click first,contextmenu first,mousemove second' && latePress.pan < 1500 && latePress.zoomed === 0, JSON.stringify(latePress));
     // #5444: a listener that reads the features of a box around the click at once, as maplibre-gl-inspect does. The map learns the
     // box from the first click (whose array can be incomplete), and the later clicks, at other places, have all its features.
     const boxed = await page.evaluate(async () => {
@@ -752,13 +765,15 @@ export default async function events({page, mode, workerCan}) {
     // are in flight or sent later (a removed map's tiles) reach the server, which answers 404 and gives a page error in WebKit (#3916).
     let slow718 = true;
     await page.route('**/slow-718/**', async r => { if (slow718) await new Promise(t => setTimeout(t, 2000)); await r.fulfill({status: 200, contentType: 'image/png', body: slowPng}).catch(() => {}); });
+    // (A vector source too: a question about its tiles waits for them, and a raster source has no question, #5059.)
+    await page.route('**/slow-718v/**', async r => { if (slow718) await new Promise(t => setTimeout(t, 2000)); await r.fulfill({status: 200, contentType: 'application/x-protobuf', body: ''}).catch(() => {}); });
     const make = () => page.evaluate(async renderer => {
         const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
         const el = Object.assign(document.createElement('div'), {id: 'map718'});
         el.style.cssText = 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99999';
         document.body.appendChild(el);
         window.m718 = new Map({container: el, renderer, center: [0, 0], zoom: 2, fadeDuration: 0, attributionControl: false, style: {version: 8,
-            sources: {r: {type: 'raster', tiles: [location.origin + '/slow-718/{z}/{x}/{y}.png'], tileSize: 256}}, layers: [{id: 'r', type: 'raster', source: 'r'}]}});
+            sources: {r: {type: 'raster', tiles: [location.origin + '/slow-718/{z}/{x}/{y}.png'], tileSize: 256}, v: {type: 'vector', tiles: [location.origin + '/slow-718v/{z}/{x}/{y}.pbf'], maxzoom: 14}}, layers: [{id: 'r', type: 'raster', source: 'r'}, {id: 'v', type: 'line', source: 'v', 'source-layer': 'v'}]}});
         await new Promise(r => m718.once('style.load', r));
         window.s718 = {errors: [], click: undefined, ref: undefined, clicks: 0};
         window.addEventListener('error', e => window.s718.errors.push(e.message));

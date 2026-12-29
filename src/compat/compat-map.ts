@@ -2046,7 +2046,8 @@ export class Map extends CoreMap {
      * `queryRenderedFeatures(e.point)` at once. The map asks the engine at `mousedown` and `touchstart`, which come
      * before these events, and where a pointer rests. An event fires at once when the answer is there, and else waits
      * for it for at most 1.1 s: a worker of WebKit that rested for 2 s sometimes takes no message for one second (#5059).
-     * `dblclick` waits for at most 300 ms, because it holds the zoom. The events keep their order (see `lateClicks`).
+     * It waits for at most 300 ms while tiles load, because the answer then waits for the tiles, and so does `dblclick`,
+     * because it holds the zoom. The events keep their order (see `lateClicks`).
      * Listeners for a layer get their features from the core map.)
      */
     private zoomErrors?: Set<string>;
@@ -2124,7 +2125,7 @@ export class Map extends CoreMap {
             const next = (all?: boolean) => { while (q[0]?.ready || all && q.includes(mine)) q.shift()!.go(); };
             q.push(mine);
             pending?.then(() => { mine.ready = true; next(); });
-            setTimeout(next, type === 'dblclick' ? 300 : 1100, true);
+            setTimeout(next, (type !== 'dblclick' && this.areTilesLoaded() ? 1100 : 300) - this.waited, true);
         });
     }
     /** The clicks that wait for their features, in their order: a later click whose answer is there does not go before them. */
@@ -2171,7 +2172,7 @@ export class Map extends CoreMap {
         const empty = call([...this.layerListeners]);
         // A press without an answer of the engine yet (the pointer did not rest here): the map waits for it, for 300 ms at most,
         // before the press starts a drag (#4877). The listeners with no features then ask again.
-        if (empty.length && pending && !(data as {defaultPrevented?: boolean}).defaultPrevented) return Promise.race([pending, new Promise(r => setTimeout(r, 300))]).then(() => { if (!this.removed) call(empty); });
+        if (empty.length && pending && !(data as {defaultPrevented?: boolean}).defaultPrevented) return Promise.race([pending, new Promise(r => setTimeout(r, 300 - this.waited))]).then(() => { if (!this.removed) call(empty); });
         return r;
     }
     private asking = new globalThis.Map<string, Promise<void>>();
