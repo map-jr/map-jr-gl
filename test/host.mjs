@@ -7221,6 +7221,56 @@ for (const renderer of renderers) {
             return ids;
         });
         check(`[${renderer}] after a style that fails to load, the map still asks for the images of the style that it keeps (#3290)`, kept.includes('kept-3290'), JSON.stringify(kept));
+        // #5718: the images of the old style stay until the new style is drawn, and go then. The new style waits 600 ms for a source, and the color
+        // in the middle is read in each frame: a frame of the old style without its image has the white of its background.
+        await page.route(/\/test-5718\/slow\.json/, async route => { await new Promise(r => setTimeout(r, 600)); await route.fulfill({json: {tiles: [origin + '/test-5718/{z}/{x}/{y}.pbf'], maxzoom: 0}}); });
+        await page.route('**/test-5718/0/**', route => route.fulfill({status: 204, body: ''}));
+        const swaps = await page.evaluate(async renderer => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), icon = c => `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><rect width="60" height="60" fill="${c}"/></svg>`, out = {};
+            const style = (color, images, name) => ({version: 8, ...images && {metadata: {'map-jr:images': images}}, sources: {spot: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}, ...color !== '#ffffff' && {slow: {type: 'vector', url: '/test-5718/slow.json?' + Math.random()}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': color}}, {id: 'spot', type: 'symbol', source: 'spot', layout: {'icon-image': name, 'icon-allow-overlap': true}}]});
+            const first = {style: style('#ffffff', {old: icon('#ff0000')}, 'old')}, blue = icon('#0000ff'), next = {style: style('#dddddd', {next: blue}, 'next')};
+            for (const [name, from, ...to] of [['other name', first, next], ['same name', first, {style: style('#dddddd', {old: blue}, 'old')}], ['three styles', first, {style: style('#dddddd', {old: icon('#00ff00')}, 'old')}, next],
+                ['after a style that fails', first, {style: '/test-5718/no-such-style.json'}, next], ['of the description', {style: style('#ffffff', null, 'old'), images: {old: icon('#ff0000')}}, {style: style('#dddddd', null, 'next'), images: {next: blue}}]]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px;z-index:100'})), events = [], seen = [];
+                const base = {renderer, attribution: false, initialView: {center: [0, 0], zoom: 1}, onError: () => {}}, h = t.lib.createMap(el, {...base, ...from});
+                const g = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d', {willReadFrequently: true}), c = () => el.querySelector('canvas');
+                let on = false;
+                // (The main thread clears its drawing buffer after a frame, so the color is read in the `render` event there.)
+                const read = () => { if (!on) return; g.clearRect(0, 0, 1, 1); g.drawImage(c(), c().width >> 1, c().height >> 1, 1, 1, 0, 0, 1, 1); const d = g.getImageData(0, 0, 1, 1).data, v = '#' + [...d.slice(0, 3)].map(n => n.toString(16).padStart(2, '0')).join(''); if (d[3] === 255 && seen.at(-1) !== v) seen.push(v); };
+                h.listen('render', read); h.listen('load', () => events.push('load'));
+                await t.idle(h, 20000); await h.toBlob(); await t.idle(h, 20000);
+                on = true;
+                // (A map at rest draws no frame, and the main thread has cleared its picture: there the page asks for each frame.)
+                const frame = () => { if (h.state.get().renderer === 'worker') read(); else h._map.triggerRepaint(); if (on) requestAnimationFrame(frame); };
+                frame();
+                for (let i = 0; i < 100 && !seen.length; i++) await wait(100);
+                for (const d of to) { h.update({...base, ...d}); await wait(150); }
+                for (let i = 0; i < 200 && seen.at(-1) !== '#0000ff'; i++) await wait(100);
+                on = false;
+                const idle = await Promise.race([h.once('idle').then(() => true), wait(20000)]);
+                out[name] = [seen[0], seen.includes('#ffffff'), seen.at(-1), events.join(), idle, h._map.hasImage('old')].join(' ');
+                h.destroy(); el.remove();
+            }
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        check(`[${renderer}] a new style that waits for a source leaves the old one its images until it is drawn, and removes them then (#5718)`,
+            Object.keys(swaps).length === 5 && Object.entries(swaps).every(([name, v]) => v === `#ff0000 false #0000ff load true ${name === 'same name'}`), JSON.stringify(swaps));
+        // (A new style that fails keeps no image of the description that the same or a later update() takes out.)
+        const failed = await page.evaluate(async renderer => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), icon = '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><rect width="60" height="60" fill="#ff0000"/></svg>', out = {};
+            const style = {version: 8, sources: {spot: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}}, layers: [{id: 'spot', type: 'symbol', source: 'spot', layout: {'icon-image': 'old', 'icon-allow-overlap': true}}]};
+            for (const [name, ...updates] of [['later', {old: icon}, {}], ['same', {}]]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px'}));
+                const base = {renderer, attribution: false, initialView: {center: [0, 0], zoom: 1}, onError: () => {}}, h = t.lib.createMap(el, {...base, style, images: {old: icon}});
+                await t.idle(h, 20000);
+                for (const images of updates) { h.update({...base, style: '/test-5718/no-such-style.json', images}); await wait(500); }
+                out[name] = [h._map.hasImage('old'), (await h.queryFeatures({layers: ['spot']})).length].join(' ');
+                h.destroy(); el.remove();
+            }
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        check(`[${renderer}] after a new style that fails, an image that update() took out of images is gone (#5718)`, failed.later === 'false 0' && failed.same === 'false 0', JSON.stringify(failed));
         // #3109: the template is drawn while the image of the style is held back. The image is released after the template
         // shows, and the icon must change to it (an icon buffer that drew a later name of a `coalesce` waits for the earlier ones).
         let release;

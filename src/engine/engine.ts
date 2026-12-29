@@ -87,7 +87,7 @@ export type Command =
     | {type: 'templates'; slots: Record<string, string[]>; changed: string[]; rebuild: boolean}
     | {type: 'fonts'; fonts: FontSource[]}
     | {type: 'image'; name: string; w: number; h: number; width: number; height: number; data: Uint8Array; stretchX?: [number, number][]; stretchY?: [number, number][]; content?: [number, number, number, number]; textFitWidth?: 'stretchOrShrink' | 'stretchOnly' | 'proportional'; textFitHeight?: 'stretchOrShrink' | 'stretchOnly' | 'proportional'; sdf?: boolean; update?: boolean; fromRender?: boolean}
-    | {type: 'removeImage'; name: string}
+    | {type: 'removeImage'; name: string; later?: boolean}
     /** A new frame of a video or canvas source (the page makes it). The engine closes the bitmap. */
     | {type: 'frame'; source: string; image: ImageBitmap}
     | {type: 'geojson'; source: string; data?: unknown; /** The JSON of the data, from a page whose engine is in a worker. */ json?: string}
@@ -1397,6 +1397,11 @@ export class Engine {
 
     /** The variants of templates that the map has no more: the tiles draw them until they are built again, so they go at the next `idle` (#5532). */
     private oldVariants: string[] = [];
+    /** The images that a new style took away, until its tiles are built: the tiles of the style before still draw them (#5718). */
+    private oldImages = new Set<string>();
+    /** When the first of `oldImages` came, and the timer that brings a frame 10 s later, also to a map at rest. */
+    private oldSince = 0;
+    private oldTimer?: ReturnType<typeof setTimeout>;
     /** The slots of each SVG template (see the command `templates`). */
     private slots: Record<string, string[]> = {};
     /** An image for a pattern: the name of a template with `params` names one of its variants (see `variantName`). */
@@ -1673,6 +1678,7 @@ export class Engine {
                 break;
             case 'fonts': this.loadFonts(c.fonts); break;
             case 'image': {
+                this.oldImages.delete(c.name);
                 // (`updateImage` with pixels of the same size: the texture changes in place, and the icons keep their places.)
                 const old = c.update && this.images.get(c.name);
                 if (old && old.width === c.w && old.height === c.h) {
@@ -1701,7 +1707,14 @@ export class Engine {
                 c.image.close();
                 break;
             }
-            case 'removeImage': this.dropImage(c.name); this.placeDirty = true; this.iconsRev++; break;
+            case 'removeImage':
+                if (c.later) {
+                    if (!this.images.has(c.name)) break;
+                    if (!this.oldImages.size) { this.oldSince = performance.now(); clearTimeout(this.oldTimer); this.oldTimer = setTimeout(() => this.repaint(), 1e4); }
+                    this.oldImages.add(c.name);
+                    break;
+                }
+                this.oldImages.delete(c.name); this.dropImage(c.name); this.placeDirty = true; this.iconsRev++; break;
             case 'templates':
                 this.slots = c.slots;
                 for (const b of this.backends) b.setTemplates(c.slots);
@@ -1771,7 +1784,7 @@ export class Engine {
                 part('animate').then(m => { if (this.removed) return; this.anim = m; m.animate.call(this, c); this.repaint(); }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); });
                 break;
             case 'destroy':
-                this.lost = this.removed = true; this.gone.abort(); clearTimeout(this.wakeTimer); clearTimeout(this.restTimer);
+                this.lost = this.removed = true; this.gone.abort(); clearTimeout(this.wakeTimer); clearTimeout(this.restTimer); clearTimeout(this.oldTimer);
                 this.atlas.setGlyphs(); // (and a glyph file that failed is not requested again)
                 // The uploads that wait end with nothing, and their decoded images are closed (no tile is wanted any more).
                 this.tiles.clear();
@@ -1957,10 +1970,19 @@ export class Engine {
         this.images.delete(name);
         this.atlasFull = false;
     }
+    /** Takes the `oldImages` from the map. */
+    private dropOld() {
+        const old = [...this.oldImages];
+        this.oldImages.clear();
+        clearTimeout(this.oldTimer);
+        for (const name of old) { this.dropImage(name); this.placeDirty = true; this.iconsRev++; }
+        return old.length;
+    }
     /** Copies an image into the dynamic atlas shared by markers and runtime-added icons. */
     private addSprite(w: number, h: number, data: Uint8Array): [number, number, number, number] | null {
         // (When the texture is full, the images stay as they are until one goes: placing all of them again for each further image takes hundreds of milliseconds, #642.)
-        const at = this.space.take(w, h) ?? (this.atlasFull ? null : this.repack(w, h));
+        // (The images of the style before give their places first.)
+        const at = this.space.take(w, h) ?? (this.dropOld() ? this.space.take(w, h) : null) ?? (this.atlasFull ? null : this.repack(w, h));
         if (!at) {
             // (One message, not one for each image that follows.)
             if (!this.atlasFull) this.emit({type: 'error', message: '[map-jr-gl] E10121 The texture of the images is full, so this image and the images after it are not drawn. Use fewer or smaller images. (An SVG template is drawn one time for each different set of values.)'});
@@ -3387,6 +3409,12 @@ export class Engine {
             this.moving = animating;
             this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, dem: terrain ? this.demZoom(this.style.sources[terrain.source]) : 0, groundRange: tr.groundRange, padding: tr.padding, moving: animating, wheel: this.wheel && this.wheel.doneAt === undefined ? this.wheel.target : undefined, follow: this.followOnly || undefined, tiles: complete && dataSeq === Infinity && !this.spritePending && !this.skyWaits && !this.atlas.loading, seq: this.seq, at: Date.now() - performance.now() + (frozen ?? now),
                 grab: this.grab ? [this.grab.lng, this.grab.lat, this.grab.seq] : undefined});
+        }
+        // (Not at `idle`, which an animation can keep away; and after 10 s in any case, so that no image stays for good.)
+        if (this.oldImages.size && (complete && !hold && !behind && !fading && !this.placeDirty && !this.placeJob && this.iconsRev === this.iconsDone && !this.renderer.iconsBehind || performance.now() - this.oldSince >= 1e4)) {
+            this.dropOld();
+            // (A layer of the new style can name one of them: the page is asked for it before the map is idle.)
+            for (const name of this.usedImages(frameNo)) this.icon(name);
         }
         const labelWork = fading || this.placeDirty || !!this.placeJob;
         // (A map that only waits for elevation tiles is not idle, and it draws no frame for the wait: each tile that arrives or
