@@ -666,6 +666,79 @@ export default async function events({page, mode, workerCan}) {
     await settle(page);
     check(`[${mode}] clicks whose features come late keep their order, and a double click zooms after the short wait (#5059)`,
         lateOrder.order.join() === 'click first,click second,click first,click first,dblclick first' && lateOrder.clicks && lateOrder.zoom && lateOrder.held && lateOrder.short, JSON.stringify(lateOrder));
+    // #5770: a press waits for the features of a layer with a `mousedown` listener. The clicks, the double click and the drag that come in that
+    // time wait too, and keep their order. (The layer has no feature, so the press waits for the answers, which come after 150 ms.)
+    const latePress = await page.evaluate(async () => {
+        const m = window.map, c = m.getCanvas(), r = {}, w = c.clientWidth, h = c.clientHeight, kept = [MessagePort, Worker].map(C => [C, C.prototype.postMessage]), wait = ms => new Promise(f => setTimeout(f, ms)), none = () => {}; let late = 150, held;
+        const send = (type, x, y, buttons = 1) => c.dispatchEvent(type.startsWith('pointer') ? new PointerEvent(type, {pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: x, clientY: y, button: type === 'pointermove' ? -1 : 0, buttons, bubbles: true}) : new MouseEvent(type, {clientX: x, clientY: y, bubbles: true, cancelable: true}));
+        const click = (x, y) => { send('pointerdown', x, y); send('pointerup', x, y, 0); send('click', x, y); };
+        m.addLayer({id: 'none5770', type: 'line', source: 'omt', 'source-layer': 'building', filter: ['==', 1, 2]}); await new Promise(f => m.once('idle', f));
+        m.on('mousedown', 'none5770', none);
+        for (const [C, post] of kept) C.prototype.postMessage = function (d, ...rest) { const go = () => post.call(this, d, ...rest); if (d?.type !== 'query' && d?.type !== 'queryRendered') go(); else if (held) held.push(go); else setTimeout(go, late); };
+        let order = []; const seen = e => { order.push(e.type + (e.point ? e.point.x < w / 2 ? ' first' : ' second' : '')); };
+        for (const t of ['click', 'dblclick', 'dragstart', 'dragend']) m.on(t, seen);
+        const until = async (...types) => { for (let i = 0; i < 200 && !types.every(t => order.some(o => o.startsWith(t))); i++) await wait(50); await wait(300); const o = order.join(); order = []; return o; };
+        click(w * 0.3, h * 0.35); click(w * 0.71, h * 0.61); await wait(1200); r.two = await until('click second');
+        const from = m.getCenter().lng;
+        click(w * 0.32, h * 0.39); send('pointerdown', w * 0.7, h * 0.59); for (let i = 1; i <= 5; i++) send('pointermove', w * 0.7 - i * 20, h * 0.59); send('pointerup', w * 0.7 - 100, h * 0.59, 0); r.drag = await until('dragend', 'click'); r.moved = m.getCenter().lng > from;
+        click(w * 0.34, h * 0.43); click(w * 0.34, h * 0.43); send('dblclick', w * 0.34, h * 0.43); r.double = await until('dblclick');
+        // (A click can wait longer than its release, and a move and a drag do not wait for it: so the move is compared with the release.)
+        for (const t of ['mouseup', 'mousemove', 'contextmenu']) m.on(t, seen);
+        click(w * 0.36, h * 0.47); send('contextmenu', w * 0.36, h * 0.47); send('pointermove', w * 0.72, h * 0.47, 0); r.after = await until('contextmenu');
+        for (const t of ['mouseup', 'mousemove', 'contextmenu']) m.off(t, seen);
+        // (The second press waits again when its turn comes, because no answer comes in time. The double click stays after it.)
+        late = 600; click(w * 0.33, h * 0.36); click(w * 0.34, h * 0.36); send('dblclick', w * 0.34, h * 0.36); r.slow = await until('dblclick'); late = 150;
+        // (A press on a feature of a layer, right after a click elsewhere whose press waits: its question goes out when it comes, and
+        // not at its turn. The check holds the questions back until it has seen that, so it does not depend on how long an answer takes.)
+        // (The double clicks before it zoomed the map. While its tiles load, a query reads the tiles that the map draws until then, and a
+        // building that it finds there can be gone at the press. So the point is looked for on a map at rest.)
+        const atRest = () => !m.isMoving() && m.areTilesLoaded();
+        for (let i = 0; i < 300 && !atRest(); i++) await wait(100);
+        r.rest = atRest();
+        let layer, x, y; for (x = 200; x < w - 200 && !layer; x += 40) { y = 200 + x % 170; layer = (await m.queryRenderedFeatures([x, y])).find(f => f.sourceLayer && f.geometry.type.endsWith('Polygon'))?.layer.id; } x -= 40;
+        // (Only the press at `x` counts: the click before it can be on the layer too.)
+        const pressed = [], hear = e => { if (Math.abs(e.point.x - x) < 1) pressed.push(e.features.length > 0); e.preventDefault(); }; m.on('mousedown', layer, hear);
+        held = []; click(w * 0.35, h * 0.31); await wait(50); const p0 = pressed.length, n = held.length; send('pointerdown', x, y); r.early = pressed.length === p0;
+        // (The new question can go out a task after the press. Without the early question it goes out after the 300 ms of the click before
+        // it. With the main renderer the messages are those of the engine to its tile workers, so the check counts them.)
+        for (const sent = performance.now(); held.length === n && performance.now() - sent < 100;) await wait(5);
+        r.early &&= n > 0 && held.length > n;
+        const asked = held; held = undefined; for (const go of asked) go(); await wait(900); r.pressed = pressed.slice(p0); send('pointerup', x, y, 0); m.off('mousedown', layer, hear); await until('click second');
+        // (The waits of ten presses do not add up: each waits for 300 ms from its own time, also when no answer comes in time.)
+        let ten = 0; const count = () => { ten++; }; m.on('click', count);
+        late = 600; for (let i = 0; i < 10; i++) click(w * (0.3 + i * 0.03), h * (0.3 + i * 0.03));
+        const t0 = performance.now(), pan = new Promise(f => m.once('dragstart', () => f(Math.round(performance.now() - t0))));
+        send('pointerdown', w * 0.7, h * 0.55); for (let i = 1; i <= 5; i++) send('pointermove', w * 0.7 - i * 20, h * 0.55);
+        r.pan = await pan; send('pointerup', w * 0.7 - 100, h * 0.55, 0); await until('dragend');
+        for (let i = 0; i < 100 && ten < 10; i++) await wait(50);
+        await wait(300); r.ten = ten; m.off('click', count);
+        for (const t of ['click', 'dblclick', 'dragstart', 'dragend']) m.off(t, seen);
+        for (const [C, post] of kept) C.prototype.postMessage = post;
+        m.off('mousedown', 'none5770', none); m.stop(); m.removeLayer('none5770'); window.popup?.remove(); m.jumpTo({center: [-74.0065, 40.7085], zoom: 14}); return r;
+    });
+    await settle(page);
+    check(`[${mode}] clicks, a drag and a double click that come while a press waits for the features of a layer keep their order (#5770)`,
+        latePress.two === 'click first,click second' && latePress.drag.replace(/click first,?|,click first$| second/g, '') === 'dragstart,dragend' && latePress.drag.includes('click first') && latePress.moved && latePress.double === 'click first,click first,dblclick first'
+        && ['mouseup first,mousemove second', 'click first,contextmenu first'].every(o => latePress.after.split(',').filter(e => o.includes(e)).join() === o)
+        && latePress.slow === 'click first,click first,dblclick first' && latePress.rest && latePress.early && latePress.pressed.join() === 'true' && latePress.pan < 1500 && latePress.ten === 10, JSON.stringify(latePress));
+    // #5770: a `click` listener that moves the camera makes each press that waits ask again for the new view. The waits still do not add up:
+    // an event that is older than its own wait does not wait again. (Twenty clicks, 60 ms apart, with answers that come after 600 ms.)
+    const piled = await page.evaluate(async () => {
+        const m = window.map, c = m.getCanvas(), w = c.clientWidth, h = c.clientHeight, kept = [MessagePort, Worker].map(C => [C, C.prototype.postMessage]), wait = ms => new Promise(f => setTimeout(f, ms)), none = () => {};
+        const send = (type, x, y, buttons) => c.dispatchEvent(new PointerEvent(type, {pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: x, clientY: y, button: 0, buttons, bubbles: true}));
+        m.addLayer({id: 'none5770', type: 'line', source: 'omt', 'source-layer': 'building', filter: ['==', 1, 2]}); await new Promise(f => m.once('idle', f));
+        let n = 0; const came = [], took = [], up = () => { took.push(performance.now() - came[took.length]); }, ease = () => { m.easeTo({center: [-74.0065 + (++n % 2 ? .01 : -.01), 40.7085], duration: 4000}); };
+        m.on('mousedown', 'none5770', none); m.on('mouseup', up); m.on('click', ease);
+        for (const [C, post] of kept) C.prototype.postMessage = function (d, ...rest) { if (d?.type === 'query' || d?.type === 'queryRendered') setTimeout(() => post.call(this, d, ...rest), 600); else post.call(this, d, ...rest); };
+        for (let i = 0; i < 20; i++) { const x = w * (0.3 + i * 0.02); came.push(performance.now()); send('pointerdown', x, h * 0.4, 1); send('pointerup', x, h * 0.4, 0); await wait(60); }
+        for (let i = 0; i < 200 && took.length < 20; i++) await wait(50);
+        m.off('click', ease); await wait(1500);
+        for (const [C, post] of kept) C.prototype.postMessage = post;
+        m.off('mouseup', up); m.off('mousedown', 'none5770', none); m.stop(); m.removeLayer('none5770'); window.popup?.remove(); m.jumpTo({center: [-74.0065, 40.7085], zoom: 14});
+        return {releases: took.length, longest: Math.round(Math.max(...took))};
+    });
+    await settle(page);
+    check(`[${mode}] the waits of presses do not add up when a click listener moves the camera (#5770)`, piled.releases === 20 && piled.longest < 1500, JSON.stringify(piled));
     // #5444: a listener that reads the features of a box around the click at once, as maplibre-gl-inspect does. The map learns the
     // box from the first click (whose array can be incomplete), and the later clicks, at other places, have all its features.
     const boxed = await page.evaluate(async () => {

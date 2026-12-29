@@ -1592,9 +1592,9 @@ export class Map {
         // (as the compat entry does for a layer listener, #4879), and the press holds the drag until they are done. For a late answer, the features are those of `state.hover` there (#5419), or none.
         const press = this.pressFeatures;
         if (press && list?.length && data.point && (type === 'mousedown' || type === 'touchstart')) {
-            const found = press(data.point as {x: number; y: number});
+            const found = this.early(data.originalEvent)?.found ?? press(data.point as {x: number; y: number});
             if (!found) call({features: []});
-            else return Promise.race([found, new Promise<RenderedFeature[]>(r => setTimeout(() => r(this.hoverFeatures?.(data.point as {x: number; y: number}) ?? []), 300))]).then(features => { if (!this.removed) call({features}); });
+            else return Promise.race([found, new Promise<RenderedFeature[]>(r => setTimeout(() => r(this.hoverFeatures?.(data.point as {x: number; y: number}) ?? []), this.left(data.originalEvent, 300)))]).then(features => { if (!this.removed) call({features}); });
         } else call();
         // (A query that the removal of the map or the loss of the context rejects is not an error of the map.)
         if ((type === 'click' || type === 'mousemove') && data.point) this.dispatchLayerEvents(type, data).catch(error => this.removed || this.restarting || this.fire('error', {error}));
@@ -3366,6 +3366,16 @@ export class Map {
     protected canvasReplaced?(): void;
     /** Moves the input from the canvas that it listens on to `this.canvas` (see `bindInput`). `owed`: the old engine has not reported the last turn of a rotate drag. */
     private moveInput!: (owed?: boolean) => void;
+    /** The input events that wait, or waited, for a press before them (see `later`): when each came, the view then, and the features that a press asked for at once. */
+    private late = new WeakMap<object, {t: number; view: string; found?: Promise<RenderedFeature[]>}>();
+    private viewNow() { const t = this.tr; return [t.lng, t.lat, t.zoom, t.bearing, t.pitch, t.roll] + ''; }
+    /** The entry of an event in `late`, or nothing when the view has changed since it came: its question is then asked again. */
+    private early(e: unknown) { const a = this.late.get(e as object); return a?.view === this.viewNow() ? a : undefined; }
+    /** What is left of a wait of `ms` for the features of an event. The wait starts when the event came, also when it waited for a press before it.
+     * An event that is older than `ms` does not wait, also when its question is asked again: the waits of a series of events do not add up. */
+    protected left(e: unknown, ms: number) { const a = this.late.get(e as object), age = a ? performance.now() - a.t : 0; return age >= ms ? 0 : this.early(e) ? ms - age : ms; }
+    /** Asks for the features under a press that has to wait for one before it: the answer can be there when its turn comes. */
+    protected askEarly(point: {x: number; y: number}) { return this.pressFeatures?.(point); }
     private bindInput() {
         /** The canvas that the input listens on, and the one before it. */
         let el = this.canvas, replaced: HTMLCanvasElement | undefined;
@@ -3393,6 +3403,17 @@ export class Map {
         /** The last move of each pointer since a press that waits for its listeners. */
         const heldMoves = new globalThis.Map<number, PointerEvent>();
         const applyHeld = () => { const moves = [...heldMoves.values()]; heldMoves.clear(); if (!this.removed) for (const m of moves) move(m); startPan(); };
+        /** How many events wait for the press that holds them: a release, and what comes after it. */
+        let late = 0;
+        const later = (e: MouseEvent, f: () => void, press?: boolean) => {
+            if (!this.late.has(e)) this.late.set(e, {t: performance.now(), view: this.viewNow(), found: press ? this.askEarly(pos(e)) : undefined});
+            late++;
+            holding!.then(() => { late--; applyHeld(); if (!this.removed) f(); });
+        };
+        /** When an event came. */
+        const came = (e: MouseEvent) => this.late.get(e)?.t ?? performance.now();
+        /** Calls `f` at once, or after the release that waits: the events keep their order. (A press before it in the line can wait again.) */
+        const inTurn = (e: MouseEvent, f: () => void) => { if (holding && late) later(e, () => inTurn(e, f)); else f(); };
         const mouseEvent = (type: string, e: MouseEvent, extra = {}, act?: () => void) => {
             const point = pos(e);
             let prevented = false;
@@ -3538,7 +3559,9 @@ export class Map {
             endPan();
             this.flushRelease();
             try { if (capture) el.setPointerCapture(e.pointerId); } catch { /* synthetic events have no capturable pointer */ }
-            const p = pos(e), now = performance.now();
+            // (A press after a release that waits is a new gesture: it waits too, and so do its moves and a double click.)
+            if (holding && late) return later(e, () => down(e, false), true);
+            const p = pos(e), now = came(e);
             lastPointerType = e.pointerType;
             pointers.set(e.pointerId, p);
             if (e.pointerType === 'touch') fingers.add(e.pointerId);
@@ -3580,6 +3603,7 @@ export class Map {
             } else if (gesture) gesture.three = true; // (a tap of three fingers does not zoom out, as in MapLibre GL JS)
         };
         const move = (e: PointerEvent): void => {
+            if (holding && late) return later(e, () => move(e));
             startPan();
             // A mouse button released where we could not see it (outside the window, over a native dialog) leaves a
             // pointer we still think is down. No buttons pressed means the drag is over.
@@ -3803,7 +3827,7 @@ export class Map {
             if (e.type === 'blur') zoom(); else if (quiet) this.actOn(e, zoom); else mouseEvent('dblclick', e, {}, zoom);
         };
         const up = (e: PointerEvent): void => {
-            if (holding) { holding.then(() => { applyHeld(); if (!this.removed) up(e); }); return; }
+            if (holding) return later(e, () => up(e));
             if (!pointers.has(e.pointerId)) return;
             // (The pan of the moves of this frame comes before the end of the drag, as in MapLibre GL JS.)
             endPan();
@@ -3825,7 +3849,7 @@ export class Map {
                 const at = pos(e), touch = e.pointerType === 'touch';
                 if (touch ? strayed : Math.hypot(at.x - pressAt.x, at.y - pressAt.y) >= 3) return;
                 mouseEvent('click', e);
-                if (touch) if (secondTap(at, touches.t)) { lastTap.t = 0; doubleTap(e, at); } else lastTap = {t: performance.now(), ...at, taken: true};
+                if (touch) if (secondTap(at, touches.t)) { lastTap.t = 0; doubleTap(e, at); } else lastTap = {t: came(e), ...at, taken: true};
                 return;
             }
             if (box) {
@@ -3849,7 +3873,7 @@ export class Map {
             if (gesture && gesture.mode !== 'undecided' && pointers.size === 1 && this.dragged) axesFrame = requestAnimationFrame(() => { axesFrame = 0; if (pointers.size === 1 && this.dragging && !this.removed) this.endAxes(); });
             if (gesture) {
                 // Two fingers down and up again quickly, without moving: zoom out.
-                if (gesture.mode === 'undecided' && !gesture.three && now - gesture.t0 < 300 && gesture.travel < 12 && this.touchZoomRotate.isEnabled()) this.actOn(e, () => zoomStep(-1, gesture!.mid.x, gesture!.mid.y));
+                if (gesture.mode === 'undecided' && !gesture.three && came(e) - gesture.t0 < 300 && gesture.travel < 12 && this.touchZoomRotate.isEnabled()) this.actOn(e, () => zoomStep(-1, gesture!.mid.x, gesture!.mid.y));
                 lastMid = gesture.mid; lastFollow = !!gesture.follow;
                 gesture = null;
                 pinched = true;
@@ -3916,7 +3940,7 @@ export class Map {
             } else if (wasDragging && this.moving) this.released(wasPinch);
             if (moved <= 3 && e.type === 'pointerup' && e.button === 0 && !suppressClick) {
                 const at = pos(e);
-                if (e.pointerType === 'touch') lastTap = {t: now, x: at.x, y: at.y};
+                if (e.pointerType === 'touch') lastTap = {t: came(e), x: at.x, y: at.y};
                 mouseEvent('click', e);
             }
         };
@@ -3967,7 +3991,8 @@ export class Map {
         };
         for (const type of ['touchstart', 'touchend', 'touchcancel'] as const) listen(type, count, {passive: true});
         this.inputCleanup.push(() => clearTimeout(recount));
-        const blur = () => { for (const id of [...pointers.keys()]) up({pointerId: id, type: 'blur'} as PointerEvent); };
+        // (In turn: a press that waits in the line has its pointer only after its turn, and the pointer ends there.)
+        const blur = (e: Event) => inTurn(e as MouseEvent, () => { for (const id of [...pointers.keys()]) up({pointerId: id, type: 'blur'} as PointerEvent); });
         window.addEventListener('blur', blur);
         this.inputCleanup.push(() => window.removeEventListener('blur', blur));
         listen('wheel', e => {
@@ -3999,8 +4024,8 @@ export class Map {
             if (e.shiftKey) value /= 4;
             if (wheelKind && value) send(value);
         }, {passive: false});
-        listen('dblclick', e => { if (lastPointerType === 'touch') return; /* touch double-taps are handled above, uniformly across browsers */ const p = pos(e); mouseEvent('dblclick', e, {}, () => { if (this.doubleClickZoom.isEnabled()) zoomStep(e.shiftKey ? -1 : 1, p.x, p.y); }); });
-        listen('contextmenu', e => { e.preventDefault(); mouseEvent('contextmenu', e); });
+        listen('dblclick', e => inTurn(e, () => { if (lastPointerType === 'touch') return; /* touch double-taps are handled above, uniformly across browsers */ const p = pos(e); mouseEvent('dblclick', e, {}, () => { if (this.doubleClickZoom.isEnabled()) zoomStep(e.shiftKey ? -1 : 1, p.x, p.y); }); }));
+        listen('contextmenu', e => { e.preventDefault(); inTurn(e, () => mouseEvent('contextmenu', e)); });
         // A marker: it lies in the container above the canvas, so a gesture that starts on it reaches these handlers here,
         // as in MapLibre GL JS, where the handlers listen on the canvas container (#4310). A draggable marker stops its own
         // `pointerdown`, so its drag stays its own. The pointer is not captured at the start, because a capture would send the
@@ -4025,8 +4050,8 @@ export class Map {
             if (forward) handlers[type](e);
         }, window);
         for (const type of ['wheel', 'dblclick', 'contextmenu'] as const) near(type, e => { if (onMarker(e.target)) handlers[type](e); });
-        listen('pointerenter', e => { if (e.pointerType === 'mouse') mouseEvent('mouseover', e); });
-        listen('pointerleave', e => { if (e.pointerType === 'mouse') mouseEvent('mouseout', e); });
+        listen('pointerenter', e => { if (e.pointerType === 'mouse') inTurn(e, () => mouseEvent('mouseover', e)); });
+        listen('pointerleave', e => { if (e.pointerType === 'mouse') inTurn(e, () => mouseEvent('mouseout', e)); });
         // The keyboard focus shows on the frame of the map. (The canvas has no outline of its own: it is scaled.)
         const ring = (on: boolean) => { this.container.style.outline = on ? '2px solid var(--map-control-focus,#2f7fd1)' : ''; this.container.style.outlineOffset = on ? '-2px' : ''; };
         listen('focus', () => ring(this.canvas.matches(':focus-visible')));
