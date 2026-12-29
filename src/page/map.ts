@@ -3325,6 +3325,9 @@ export class Map {
         /** The last move of each pointer since a press that waits for its listeners. */
         const heldMoves = new globalThis.Map<number, PointerEvent>();
         const applyHeld = () => { const moves = [...heldMoves.values()]; heldMoves.clear(); if (!this.removed) for (const m of moves) move(m); startPan(); };
+        /** How many events wait for the press that holds them: a release, and what comes after it. */
+        let late = 0;
+        const later = (f: () => void) => { late++; holding!.then(() => { late--; applyHeld(); if (!this.removed) f(); }); };
         const mouseEvent = (type: string, e: MouseEvent, extra = {}, act?: () => void) => {
             const point = pos(e);
             let prevented = false;
@@ -3470,6 +3473,8 @@ export class Map {
             endPan();
             this.flushRelease();
             try { if (capture) el.setPointerCapture(e.pointerId); } catch { /* synthetic events have no capturable pointer */ }
+            // (A press after a release that waits is a new gesture: it waits too, and so do its moves and a double click.)
+            if (holding && late) return later(() => down(e, false));
             const p = pos(e), now = performance.now();
             lastPointerType = e.pointerType;
             pointers.set(e.pointerId, p);
@@ -3512,6 +3517,7 @@ export class Map {
             } else if (gesture) gesture.three = true; // (a tap of three fingers does not zoom out, as in MapLibre GL JS)
         };
         const move = (e: PointerEvent): void => {
+            if (holding && late && (e.pointerType !== 'mouse' || e.buttons)) return later(() => move(e));
             startPan();
             // A mouse button released where we could not see it (outside the window, over a native dialog) leaves a
             // pointer we still think is down. No buttons pressed means the drag is over.
@@ -3735,7 +3741,7 @@ export class Map {
             if (e.type === 'blur') zoom(); else if (quiet) this.actOn(e, zoom); else mouseEvent('dblclick', e, {}, zoom);
         };
         const up = (e: PointerEvent): void => {
-            if (holding) { holding.then(() => { applyHeld(); if (!this.removed) up(e); }); return; }
+            if (holding) return later(() => up(e));
             if (!pointers.has(e.pointerId)) return;
             // (The pan of the moves of this frame comes before the end of the drag, as in MapLibre GL JS.)
             endPan();
@@ -3931,7 +3937,7 @@ export class Map {
             if (e.shiftKey) value /= 4;
             if (wheelKind && value) send(value);
         }, {passive: false});
-        listen('dblclick', e => { if (lastPointerType === 'touch') return; /* touch double-taps are handled above, uniformly across browsers */ const p = pos(e); mouseEvent('dblclick', e, {}, () => { if (this.doubleClickZoom.isEnabled()) zoomStep(e.shiftKey ? -1 : 1, p.x, p.y); }); });
+        listen('dblclick', e => { if (holding && late) return later(() => handlers.dblclick(e)); if (lastPointerType === 'touch') return; /* touch double-taps are handled above, uniformly across browsers */ const p = pos(e); mouseEvent('dblclick', e, {}, () => { if (this.doubleClickZoom.isEnabled()) zoomStep(e.shiftKey ? -1 : 1, p.x, p.y); }); });
         listen('contextmenu', e => { e.preventDefault(); mouseEvent('contextmenu', e); });
         // A marker: it lies in the container above the canvas, so a gesture that starts on it reaches these handlers here,
         // as in MapLibre GL JS, where the handlers listen on the canvas container (#4310). A draggable marker stops its own
