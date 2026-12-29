@@ -3042,7 +3042,7 @@ export class Map {
         this.imageTurn(name); this.givenAgain.delete(name); this.imageNames.delete(name); this.imageInputs.delete(name); this.imagesComing.delete(name);
     }
     // A new style takes its images from the page at once, and from the picture later (#5718). `_held`: the names that the new style has
-    // too, with what the page gave: the engine keeps their pixels. `_retired`: the others, which the engine gets with the new style.
+    // too, with what the page gave: the engine keeps their pixels. `retired`: the others, which the engine gets with the new style.
     /** @internal */ _held = new globalThis.Map<string, [Parameters<Map['addImage']>[1], ImageOptions]>();
     private retired = new Set<string>();
     /** @internal */
