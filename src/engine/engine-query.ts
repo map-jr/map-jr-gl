@@ -108,7 +108,7 @@ function liveFound(this: any, source: string, box: number[], sets: {layer: strin
 type Self = typeof import('./engine-query.ts');
 
 /**
- * The features that the given style layers draw in a rectangle of the screen, from the tiles of the present zoom. `m` is this
+ * The features that the given style layers draw in a rectangle of the screen, from the tiles that the map draws. `m` is this
  * module, and `air` the part `raised` when the map is a globe or has a circle or line layer of a source with `heightMode`.
  */
 export async function queryRendered(this: any, c: Extract<Command, {type: 'queryRendered'}>, m: Self, air?: Parts['raised']): Promise<QueriedFeature[]> {
@@ -169,7 +169,7 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
             boxes.set(key, group);
         }
         for (const {box, pad, move, sets, exact} of boxes.values()) {
-            const asked = new Set<string>(), tiles = tilesUnderBox(this.tr, box, src, pad, exact, this.lod[name], !sets[0].layer);
+            const asked = new Set<string>(), tiles = tilesUnderBox(this.tr, box, src, pad, exact, this.lod[name], circles.has(sets[0].layer!) ? pitched!.near : undefined);
             for (const t of tiles) asked.add(`${t.z}/${t.x}/${t.y}`);
             // (A label can belong to a tile of another zoom than the tiles under the rectangle, as on a tilted map or on the globe.
             // The features of that tile that the label names are asked from it, with a rectangle that touches nothing.)
