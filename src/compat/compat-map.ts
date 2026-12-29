@@ -1117,7 +1117,8 @@ export class Map extends CoreMap {
         names.clear();
         if (given == null) { this.imagesFor = undefined; return; }
         // (An image that both styles have changes when the engine has the new style.)
-        const engineHasStyle = this._held.size ? new Promise(r => { this.once('styledata', r); }) : undefined;
+        // (A style whose resolve fails fires no `styledata`: there `idle` comes alone.)
+        const engineHasStyle = this._held.size ? new Promise(r => { for (const type of ['styledata', 'idle']) this.once(type, r); }) : undefined;
         this.imagesFor = Promise.all([import('./compat-style-images.ts'), engineHasStyle]).then(([m]) => live() ? m.compatImages({hasImage: n => this.imageNames.has(n) || this.imagesComing.has(n), held: () => [...this._held.keys()], restore: (n, s, o) => this._restoreImage(n, s, o), removeImage: n => { super.removeImage(n); }, fire: (t: string, e: Record<string, unknown>) => this.fire(t, e)}, this.rawStyle, names, live, (n, s, o) => super.addImage(n, s, o), this.styleBase) : undefined,
             () => { if (!live()) return; for (const n of [...this._held.keys()]) super.removeImage(n); this.fire('error', {error: new Error('[map-jr-gl] E764 the style: the code for metadata["map-jr:images"] did not load, so the map has no images of the style. Serve the files of the library together.')}); });
     }

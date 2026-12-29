@@ -1271,6 +1271,31 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
         return out;
     }, mode).catch(e => ({error: String(e)}));
     check(`[${mode}] compat: an image of a new style that does not load gives E121 once when the old style had the name (#5718)`, once.svg === 1 && once.url === 1, JSON.stringify(once));
+    // (The code of a projection of addProjection does not load: the resolve of the new style rejects, and the wait for that style ends.)
+    {
+        const pg = await browser.newPage();
+        await pg.route(/\/map-jr-gl-crs-/, r => r.abort());
+        await pg.goto(page.url());
+        const asked = await pg.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(res => setTimeout(res, ms)), asked = [];
+            const style = {version: 8, metadata: {'map-jr:images': {pin: '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>'}}, sources: {spot: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}},
+                layers: [{id: 'spot', type: 'symbol', source: 'spot', layout: {'icon-image': ['step', ['zoom'], 'pin', 3, 'other']}}]};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:200px;height:150px'}));
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style});
+            m.on('error', () => {});
+            m.setMissingStyleImageResolver(name => { asked.push(name); });
+            await m.once('idle');
+            mod.addProjection('test:5718', {definition: '+proj=laea +lat_0=52 +lon_0=10', extent: [-1e6, -1e6, 1e6, 1e6], tileMatrixSet: {tileMatrices: []}});
+            m.setStyle({...style, projection: {type: 'test:5718'}});
+            await wait(1000);
+            m.jumpTo({zoom: 4});
+            for (let i = 0; i < 100 && !asked.length; i++) await wait(100);
+            m.remove(); el.remove();
+            return asked;
+        }, mode).catch(e => [String(e)]);
+        await pg.close();
+        check(`[${mode}] compat: the resolver of missing images still gets a name after a new style whose resolve fails (#5718)`, asked.join() === 'other', JSON.stringify(asked));
+    }
     // #4073: a picture that a template takes in through a slot (`<image href="{{u}}">`, the URL from a feature) is fetched
     // through transformRequest with the kind `Image`, as the other images of the map are.
     {
