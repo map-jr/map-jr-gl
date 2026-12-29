@@ -12977,7 +12977,8 @@ for (const renderer of ['worker', 'main']) {
             const stop = mapState(map).subscribe(s => seen.push(s.loaded));
             await new Promise(r => map.state.subscribe(s => s.loaded, v => v && r()));
             action.update({description: {...description, view: {center: [-74.0, 40.71], zoom: 13}}});
-            await wait(500);
+            // (The view changes with the next frames, which take longer than 500 ms on a slow runner, #5020.)
+            for (const t0 = performance.now(); map.state.get().view.zoom !== 13 && performance.now() - t0 < 8000;) await wait(20);
             const zoom = map.state.get().view.zoom;
             stop(); action.destroy();
             return {first: seen[0], later: seen.includes(true), zoom, canvas: !!el.querySelector('canvas')};
