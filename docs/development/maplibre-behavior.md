@@ -269,6 +269,17 @@ A heatmap is drawn over an opaque fill or background layer above it, as in MapLi
 - **MapLibre GL JS:** On the globe, the line of a label (`symbol-placement: line`) is divided into small cells before `text-max-angle` is tested, and the points are rounded to whole tile units. Where a slanted line crosses a row and a column of cells one unit apart, the rounded line turns by about 25° one way and back, and a label over that place fails the default `text-max-angle` of 45°. A long, straight, slanted line can lose some or all of its labels at low zoom: the line from (-60, 20) to (60, 60) at zoom 1.6 has no label with the text "Slanted line label" (MapLibre GL JS 6.21).
 - **This library (both entries):** `text-max-angle` tests the turns of the line itself, so a straight line gets its labels on the globe as on Mercator.
 
+### Icons and sizes of labels
+
+Each of these is a decision and will stay.
+
+- **A fitted icon with `text-variable-anchor`:** Along a line, MapLibre GL JS hides one with `icon-rotation-alignment: viewport`. At a point, where `icon-pitch-alignment` and `text-pitch-alignment` differ, it draws the icon far from its text. This library draws the icon around its text (#5648).
+- **The size that a fitted icon fits:** MapLibre GL JS fits it to the `text-size` at the next zoom level, this library to the text that is drawn (#5724).
+- **A `text-size` of the zoom alone that gets smaller with the zoom:** MapLibre GL JS draws the text at most at the size of the next zoom level, this library at the size of the style. Other labels along a line can show (#5726).
+- **`icon-offset` along a line:** For an icon that turns with the line, MapLibre GL JS adds 1/24 of the offset a second time. This library does not (#5768).
+- **A fitted icon with an `icon-size` of 0.01 to 0.03:** MapLibre GL JS draws almost none, this library fits it to the text (#5769).
+- **A negative `icon-text-fit-padding` larger than both sides of the text:** MapLibre GL JS draws a mirrored box. This library draws no icon for an image without `stretchX` and `stretchY` (#5779).
+
 ### Feature queries
 
 - **MapLibre GL JS:** `queryRenderedFeatures` and `querySourceFeatures` return an array.
