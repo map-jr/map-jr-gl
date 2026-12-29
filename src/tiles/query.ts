@@ -561,11 +561,11 @@ export function meets(points: number[][], b: ArrayLike<number>, o = 0): boolean 
  * points for a rectangle in the sky. With 3D terrain it is the part of the lines of sight between the highest and the lowest ground in view.
  * The ground at the corners is not enough there: a corner can be on a ridge near the camera, and the ground between two corners far behind it (#5279).
  */
-function groundIn(tr: Transform, [x0, y0, x1, y1]: number[]): number[][] {
-    const {cos, sin, cp, sp, d, mx, my, ppm} = tr.terms, [low, high] = (tr.groundRange ?? [tr.ground, tr.ground]).map(h => d * cp - (h - tr.elevation) * ppm);
+function groundIn(tr: Transform, box: number[]): number[][] {
+    const {cp, sp, d, ppm} = tr.terms, [low, high] = (tr.groundRange ?? [tr.ground, tr.ground]).map(h => d * cp - (h - tr.elevation) * ppm);
     // (Farther than the map draws: the tiles that are asked are those of the view.)
     const far = 1e3, line = sp ? (low / far - d * cp) / sp : -Infinity;
-    let rays = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => tr.rolled(x - tr.cx, y - tr.cy, true));
+    let rays = raysOf(tr, box);
     // (A side of the rectangle that crosses the line where the lowest ground is that far has a line of sight there too.)
     for (let i = 0; i < 4; i++) {
         const a = rays[i], b = rays[(i + 1) % 4];
@@ -578,26 +578,31 @@ function groundIn(tr: Transform, [x0, y0, x1, y1]: number[]): number[][] {
         const down = d * cp + sy * sp;
         return (tr.heightAt ? [Math.max(0, down > 0 ? high / down : 0), down > 0 ? low / down : far] : [low / down]).map(t => {
             t = clamp(t, 0, far);
-            const rx = t * sx, ry = d * sp + t * (sy * cp - d * sp);
-            return [mx + (cos * rx + sin * ry) / tr.worldSize, my + (cos * ry - sin * rx) / tr.worldSize];
+            return onGround(tr, t * sx, d * sp + t * (sy * cp - d * sp));
         });
     });
 }
 
 /**
- * The ground nearer to the camera than the rectangle `box` whose circles of a radius of `r` pixels reach into it, as points in Mercator units
- * for the hull of `groundIn`. A circle with `circle-pitch-scale: map` grows toward the camera, on a steep tilt faster than its distance to the
- * rectangle: the circles of features below the screen then reach up to the horizon and past it.
+ * The ground nearer to the camera than the rectangle `box` whose circles of a radius of `r` pixels reach into it, as points for the hull of
+ * `groundIn`. A circle with `circle-pitch-scale: map` grows toward the camera, on a steep tilt faster than its distance to the rectangle: the
+ * circles of features below the screen then reach up to the horizon and past it.
  */
-function nearGround(tr: Transform, [x0, y0, x1, y1]: number[], r: number): number[][] {
-    const {cos, sin, cp, sp, d, mx, my, ppm} = tr.terms, low = d * cp - (tr.ground - tr.elevation) * ppm;
-    const rays = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => tr.rolled(x - tr.cx, y - tr.cy, true)), xs = rays.map(a => a[0]);
+function nearGround(tr: Transform, box: number[], r: number): number[][] {
+    const {cp, sp, d, ppm} = tr.terms, low = d * cp - (tr.ground - tr.elevation) * ppm, rays = raysOf(tr, box), xs = rays.map(a => a[0]);
     // (The line of sight of the lowest point of the rectangle is `down` below the camera. A circle at the depth `t * d` is `r / t` pixels
     // in radius, so it reaches that line when `t * down` is at least `low - r * sp`.)
-    const down = d * cp + Math.max(...rays.map(a => a[1])) * sp, t = r * sp >= low ? 0 : (low - r * sp) / down;
-    if (!(low > 0 && sp > 0 && t >= 0)) return [];
-    const ry = d * sp + (low * cp - t * d) / sp;
-    return [Math.min(...xs) * t, Math.max(...xs) * t].map(rx => [mx + (cos * rx + sin * ry) / tr.worldSize, my + (cos * ry - sin * rx) / tr.worldSize]);
+    const t = r * sp < low ? (low - r * sp) / (d * cp + Math.max(...rays.map(a => a[1])) * sp) : 0;
+    return low > 0 && t >= 0 && t < Infinity ? [Math.min(...xs), Math.max(...xs)].map(x => onGround(tr, x * t, d * sp + (low * cp - t * d) / sp)) : [];
+}
+
+/** The corners of a rectangle of the screen from the center of the view, with the roll turned back. */
+const raysOf = (tr: Transform, [x0, y0, x1, y1]: number[]) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => tr.rolled(x - tr.cx, y - tr.cy, true));
+
+/** The point in Mercator units of a point of the ground at `rx` pixels to the right of the center of the view and `ry` toward the camera. */
+function onGround(tr: Transform, rx: number, ry: number): number[] {
+    const {cos, sin, mx, my, ws} = tr.terms;
+    return [mx + (cos * rx + sin * ry) / ws, my + (cos * ry - sin * rx) / ws];
 }
 
 /**
