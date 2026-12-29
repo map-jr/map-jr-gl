@@ -12,7 +12,7 @@ no pull requests.
 This entry covers the changes after 0.18.2 (the tag `v0.18.2`). It has only fixes, and no breaking changes. A map can
 look different on the globe between zoom 3 and 4, at the labels of large lakes, and at icons that `icon-text-fit` fits
 to their text. Some queries return other features, and a click of `@map-jr/map-jr-gl/maplibre-compat` can come later
-than before. A map downloads between 2 and 3 KB more.
+than before. A map downloads about 3 KB more.
 
 ### Fixed
 
@@ -28,9 +28,9 @@ than before. A map downloads between 2 and 3 KB more.
   to 1.1 s for these features when the tiles of the view have loaded, where they waited 0.3 s. A click whose features
   are there comes at once. Clicks that wait keep their order, and none comes after `remove()` ([#5757]).
 - Both entries, clicks: a second click is no longer lost when it comes while the map still looks for the features under
-  the first one. `dblclick` comes after its two clicks, where it could come before them, and the other events of the
-  mouse keep their order too. If your code handles `click` and `dblclick`, expect both clicks before each `dblclick`
-  ([#5802]).
+  the first one. `dblclick` comes after its two clicks, where it could come before them. If your code handles `click`
+  and `dblclick`, expect both clicks before each `dblclick`. When the features of a click come late, `click` and
+  `onClick` can come after the `dragstart` of the next drag ([#5802]).
 - Both entries, queries on the globe: `querySourceFeatures`, and `querySource` without a place, read the tiles that the
   map draws. Before, a query below zoom 5 loaded other tiles and left out data that was on the map. Below the `minzoom`
   of the source, they now return nothing ([#5771]).
