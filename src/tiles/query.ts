@@ -600,17 +600,20 @@ function nearGround(tr: Transform, [x0, y0, x1, y1]: number[], r: number): numbe
     return [Math.min(...xs) * t, Math.max(...xs) * t].map(rx => [mx + (cos * rx + sin * ry) / tr.worldSize, my + (cos * ry - sin * rx) / tr.worldSize]);
 }
 
-/** The tiles of the views of `coverOf`, by the terms of the camera (`Transform.terms`): the copy of the camera that the engine makes for each question has the same object while the camera stays. */
-const covers = new WeakMap<Transform['terms'], Map<string, TileID[]>>();
+/**
+ * The tiles of the views of `coverOf`, by the terms of the camera (`Transform.terms`): the copy of the camera that the engine makes for each question has the same object while the camera stays.
+ * A new projection can leave those terms as they are (from a globe to a flat projection), so the code of the globe or of the flat projection (`Transform.globe`) is kept with the tiles.
+ */
+const covers = new WeakMap<Transform['terms'], {globe: Transform['globe']; tiles: Map<string, TileID[]>}>();
 /** The tiles of a source that the map draws in its view. They are kept while the camera stays, because a question comes with each move of the pointer (with 3D terrain they also change with the heights that load). */
 function coverOf(tr: Transform, {minzoom, maxzoom, tileSize}: {minzoom: number; maxzoom: number; tileSize?: number}, lod?: number[]): TileID[] {
     const find = () => tr.tileCover!(minzoom, maxzoom, tileSize, false, lod);
     if (tr.heightAt) return find();
     // (What the terms do not have.)
-    const key = [minzoom, maxzoom, tileSize, lod, tr.width, tr.roll, tr.elevation, tr.padding, tr.globeness, tr.copies].join();
+    const key = [minzoom, maxzoom, tileSize, lod, tr.width, tr.roll, tr.elevation, tr.padding, tr.globeness, tr.copies, tr.flat].join();
     let kept = covers.get(tr.terms);
-    if (!kept) covers.set(tr.terms, kept = new Map());
-    return kept.get(key) ?? kept.set(key, find()).get(key)!;
+    if (!kept || kept.globe !== tr.globe) covers.set(tr.terms, kept = {globe: tr.globe, tiles: new Map()});
+    return kept.tiles.get(key) ?? kept.tiles.set(key, find()).get(key)!;
 }
 
 /**

@@ -514,6 +514,42 @@ export default async function globe({page, mode, workerCan}) {
                 check(`[${mode}] ${name}: queryRenderedFeatures and querySourceFeatures give the features of the tiles that the map draws and request no other (#5772, #5737)`,
                     idle && !beyond.length && !stray.length && !wrong.length && got.points.filter(p => p.found.length).length >= points && (points ? got.view.length > 0 : !drawn.length && !requests.length), JSON.stringify({idle, drawn, beyond, stray, wrong: wrong.slice(0, 5), points: got.points.length}));
             }
+            // A new projection can leave the camera as it is: a query then gives what a map that starts with that projection gives.
+            const path = `/tiles5772-${mode}-switch/`;
+            await page.route(u => u.pathname.startsWith(path), r => {
+                const tile = r.request().url().split(path)[1].replace('.pbf', '');
+                return r.fulfill({status: 200, contentType: 'application/x-protobuf', body: Buffer.from([0x1a, ...len([0x78, 2, 0x0a, 1, 0x61, 0x12, ...len(square), 0x1a, 1, 0x74, 0x22, ...len([0x0a, ...len(text(tile))]), 0x28, 0x80, 0x20])])});
+            });
+            const switched = await page.evaluate(async ([path, renderer]) => {
+                const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
+                const idle = m => Promise.race([new Promise(r => m.once('idle', () => r(true))), new Promise(r => setTimeout(r, 30000, false))]);
+                const make = async type => {
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:800px;height:600px'}));
+                    const m = new Map({container: el, renderer, attributionControl: false, center: [10, 0], zoom: 3, style: {version: 8, projection: {type},
+                        sources: {v: {type: 'vector', tiles: [location.origin + path + '{z}/{x}/{y}.pbf'], maxzoom: 14}}, layers: [{id: 'f', type: 'fill', source: 'v', 'source-layer': 'a'}]}});
+                    await idle(m);
+                    return m;
+                };
+                const answers = async m => {
+                    const out = [];
+                    for (const at of [[400, 300], [60, 60], [740, 300], [200, 500]]) out.push((await m.queryRenderedFeatures(at)).map(f => f.properties.t).sort().join());
+                    return out.join(' ');
+                };
+                const remove = m => { const el = m.getContainer(); m.remove(); el.remove(); };
+                const m = await make('equal-earth'), out = [];
+                await answers(m);
+                for (const type of ['globe', 'equal-earth', 'equirectangular', 'globe']) {
+                    const done = idle(m);
+                    m.setProjection({type});
+                    await done;
+                    const got = await answers(m), fresh = await make(type);
+                    out.push({type, got, want: await answers(fresh)});
+                    remove(fresh);
+                }
+                remove(m);
+                return out;
+            }, [path, mode]);
+            check(`[${mode}] setProjection with the camera still: queryRenderedFeatures reads the tiles of the new projection (#5772)`, switched.every(a => a.got === a.want && a.want.trim()), JSON.stringify(switched));
         }
         // #5566: on the globe, a query at a point finds the round end and the round corner of a line, at once on the page and from the tiles, and a flat end stays exact.
         const capped = await page.evaluate(async renderer => {

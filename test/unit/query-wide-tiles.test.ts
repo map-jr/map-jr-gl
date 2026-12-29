@@ -114,3 +114,14 @@ test('a query of a point in the sky asks no tile without a circle (#5772)', () =
     tr.set([8, 47], 10, 0, 85);
     for (const pad of [0, 50]) assert.deepEqual(tilesUnderBox(tr, [400, 100, 400, 100], {minzoom: 0, maxzoom: 14, tileSize: 512}, pad).filter(t => t.box.every(Number.isFinite)), [], String(pad));
 });
+
+// From a globe to a flat projection, or from one flat projection to another, the camera and `globeness` can stay as they are.
+test('a new projection gives other tiles to a query with the same camera (#5772)', () => {
+    const tr: any = new Transform(), src = {minzoom: 0, maxzoom: 14, tileSize: 512};
+    tr.width = 800; tr.height = 600; tr.globeStops = [0, 1];
+    tr.set([10, 0], 3);
+    for (const z of [3, 2, 3]) {
+        tr.globe = {...globe, covering: () => [{z, x: 2 ** (z - 1), y: 2 ** (z - 1), w: 0, key: `${z}/${2 ** (z - 1)}/${2 ** (z - 1)}`}]};
+        assert.deepEqual(tilesUnderBox(tr, [0, 0, 800, 600], src).map(t => t.z), [z]);
+    }
+});
